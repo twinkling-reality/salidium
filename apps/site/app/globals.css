@@ -1,102 +1,14 @@
 /*
- * The public site.
- *
- * It imports `scale.css` from the product rather than restating it, so the type ramp, the spacing
- * grid, the corner family and the palette are the same objects the application uses. An earlier
- * stylesheet imported only the palette and reinvented everything else: seven type sizes with four
- * steps under 1.10, 41 spacing values including 7, 9, 13, 17 and 94, five radii, and a second
- * easing curve. None of that could produce rank or rhythm, because nothing in it was a system.
- *
- * The one deliberate departure: the sizes below restate the product's ramp in `rem`. The values
- * render identically at a 16px root, but the app is a fixed shell and this is a document, and a
- * document that hard-codes px does not answer a reader who has raised their default text size.
+ * The public site stylesheet.
+ * Imports `tokens.css` so `/` and `/docs` share one unified Cool Studio Mist + Deep Smoked
+ * Obsidian design system aligned with Salidium Live.
  */
-@import "../../../packages/ui/src/styles/scale.css";
+@import "./tokens.css";
+
+@import "./home.css";
 
 :root {
-  --text-xs: 0.6875rem; /* 11px */
-  --text-sm: 0.78125rem; /* 12.5px */
-  --text-base: 0.875rem; /* 14px */
-  --text-md: 0.9375rem; /* 15px */
-  --text-lg: 1.1875rem; /* 19px */
-  --text-xl: 1.4375rem; /* 23px */
-  --text-display: 1.875rem; /* 30px */
-
-  /*
-   * The 4px grid, extended. The app stops at --space-10 because a pane is made of rows; a page is
-   * made of bands, and 7 fills the gap the app never needed between 6 and 8.
-   */
-  --space-7: 28px;
-  --space-12: 48px;
-  --space-16: 64px;
-  --space-20: 80px;
-
-  /*
-   * The step between one thing arriving and the next thing starting.
-   *
-   * Not a motion duration. The two in `scale.css` say how long a change takes and are deliberate
-   * about being the only two; this says how far apart two changes begin, which the product has
-   * never needed because nothing in a fixed app shell arrives in sequence. It is stated here once
-   * with its reason rather than added to the ramp, where a third number would read as a third
-   * duration and invite a fourth.
-   *
-   * 70ms is under the threshold at which two arrivals read as separate events, so the page
-   * composes rather than counting itself out.
-   */
-  --stagger: 70ms;
-
-  /*
-   * The height of a control on this site, which had none.
-   *
-   * The application fixes every control at `--control-h`, 28px, and that is not this: 28 is right
-   * for a 13px shell and small under a 16px document. What the site had instead was nothing, so
-   * each control came out at whatever its own padding and leading added up to. The two halves of
-   * the agent control measured 36.75px at 1440x900 on 2026-08-20 (8 + 8 of padding, an 18.75px
-   * line, and a border on each edge), standing in the same row as a theme toggle already fixed at
-   * 32. Two controls side by side, four and three quarter pixels apart, and neither number on the
-   * 4px grid the rest of the system is spaced on.
-   *
-   * 32 rather than 36 because the toggle was already there and its reasoning was already recorded:
-   * 32 is the rung of the grid nearest what a control on this site was, and taking it moved
-   * nothing. Choosing 36 would have meant moving the one control that had already been settled in
-   * order to leave the two that had not.
-   *
-   * Its own name rather than a redeclared `--control-h`. The site inherits the scale and does not
-   * overwrite it; the shell's control height still means what it says in `scale.css`, and this
-   * says what a control is under a document.
-   */
   --doc-control-h: 32px;
-
-  /* Fainter than a border, because ruled paper is a ground and a border is an edge. */
-  --grid-line: color-mix(in srgb, var(--border) 62%, var(--bg));
-
-  /*
-   * How hard the colour washes push. Light and dark are not symmetrical: in light the palette is
-   * dark hues tinting white, which stays quiet on its own, but in dark the palette inverts to pale
-   * hues over near black, and the same strength turns into bright patches sitting on top of the
-   * card rather than light falling across it. Dark gets roughly a third of the strength and a
-   * blend mode that adds light instead of painting over it.
-   */
-  --wash: 34%;
-  --wash-soft: 22%;
-  --wash-blend: normal;
-  --grain: 0.26;
-}
-
-:root[data-theme="dark"] {
-  --wash: 13%;
-  --wash-soft: 9%;
-  --wash-blend: screen;
-  --grain: 0.14;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --wash: 13%;
-    --wash-soft: 9%;
-    --wash-blend: screen;
-    --grain: 0.14;
-  }
 }
 
 body {
@@ -115,11 +27,6 @@ a {
   text-decoration: none;
 }
 
-/*
- * `color-scheme: light dark` means an unstyled button inherits the UA's `buttonface`, which under
- * a dark-preferring OS paints a solid grey slab. Reset the chrome here so a control has to opt in
- * to a surface rather than opt out of one.
- */
 button {
   padding: 0;
   border: 0;
@@ -129,31 +36,12 @@ button {
   font: inherit;
 }
 
-/*
- * The application's `code` rule, restated because this page imports `scale.css` and not
- * `tokens.css` where it lives. It had lost a line in the copying: without tabular figures a
- * column of counts in a documentation table does not line up, which is the one thing monospace is
- * being asked for here.
- */
 code {
   font-family: var(--font-mono);
-  font-size: 0.94em;
+  font-size: 0.91em;
   font-variant-numeric: tabular-nums;
 }
 
-/*
- * The product's ring, not a second one. `tokens.css` declares `2px solid var(--accent)` at 1px and
- * this page had `--text` at 3px, so the same key on the same design system drew two different
- * marks depending on which half of it you were looking at.
- *
- * Radius belongs to the shape, not to the focus state. Putting it here made the copy button's
- * corners snap from 14px to 5px the moment it was tabbed to, and that argument has now been
- * carried back the other way: the application's own rule no longer sets one either.
- *
- * Everything focusable, not just links and buttons. Scoped to those two it was correct only for as
- * long as they were the only tab stops on the site, and the moment a scrollable figure took one it
- * would have taken it invisibly.
- */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -173,13 +61,6 @@ code {
   position: absolute;
   top: var(--space-2);
   left: var(--space-2);
-  /*
-   * A rung, not a number between two of them. This was 20, which lands between `--z-float` and
-   * `--z-panel` with nothing saying why, and the point of a declared scale is that reading it
-   * tells you the order. This page has no panel and no drawer, so it takes the panel's rung as
-   * the only thing here that is summoned over the document rather than part of it, and it clears
-   * the head and the agent menu, which are the two layers it has to beat.
-   */
   z-index: var(--z-panel);
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-sm);
@@ -194,214 +75,15 @@ code {
 }
 
 /*
- * Held across a theme change, for the frame the swap lands in. See `theme.ts` for why: a global
- * repaint is not a control answering a pointer, and the rules written for one should not ease it.
+ * Held across a theme swap so unrelated page borders and cards repaint atomically,
+ * while exempting the theme toggle icon so its rotational cross-fade remains smooth.
  */
-:root[data-theming] *,
+:root[data-theming] *:not(.theme-toggle):not(.theme-glyph):not(.theme-glyph *),
 :root[data-theming] *::before,
 :root[data-theming] *::after {
   transition: none !important;
 }
 
-/* ------------------------------------------------------------ arriving */
-
-/*
- * The page composes itself rather than appearing.
- *
- * The order is the argument: the name and the claim, then the ways in, then the product. The claim
- * and the capture land on the same beat, because the sentence and the thing that proves it are one
- * statement and arriving apart would make the picture look like decoration that followed.
- *
- * It is the product's own gesture, and it stays a keyframe here while everything else that
- * arrives has become a transition (`.arrives`, scale.css). The rule those follow is that a state
- * which arrives with motion leaves with the same motion reversed, and this one has no leaving to
- * describe: the page composes once, on load, and the cards are still there afterwards. A
- * transition cannot express that at all, because there is no state change to transition from.
- *
- * It used to have a second job. The docs menu ran these same keyframes at 120ms with a negative
- * rise, which made it the product's popover under another name and at another speed, and gave the
- * repository two entrance gestures to keep in step. That one is now `.arrives` like its
- * counterpart in the application, and this is left with the one thing it was always right for.
- *
- * Pure CSS, and one-shot. There is no JavaScript in it, so a visitor without it sees the same page
- * compose in the same order rather than an empty card waiting for a class that never lands.
- */
-@keyframes enter {
-  from {
-    opacity: 0;
-    transform: translateY(var(--enter-rise, 10px));
-  }
-}
-
-.card-claim,
-.card-ways,
-.card-shot,
-.card-claim h1 {
-  /*
-   * `backwards`, so the element holds the first frame through its delay. Without it a delayed
-   * arrival is fully visible until its turn comes and then snaps to nothing to begin, which is
-   * worse than not staging it at all.
-   */
-  animation: enter var(--motion-base) var(--ease) backwards;
-}
-
-.card-ways {
-  animation-delay: var(--stagger);
-}
-
-.card-shot,
-.card-claim h1 {
-  animation-delay: calc(var(--stagger) * 2);
-}
-
-/*
- * The claim is set to arrive from below its own panel, which is already arriving, so it travels
- * the shorter distance. Composed with the panel's, the full distance is the same as the others.
- */
-.card-claim h1 {
-  --enter-rise: 6px;
-}
-
-/*
- * With motion off there is nothing to stage, and the delays have to go with the durations. The
- * blanket at the foot of this file collapses `animation-duration` but says nothing about
- * `animation-delay`, so an entrance held at its first frame for 140ms would still be 140ms of a
- * blank card for the reader who asked for no motion.
- */
-@media (prefers-reduced-motion: reduce) {
-  .card-claim,
-  .card-ways,
-  .card-shot,
-  .card-claim h1 {
-    animation: none;
-  }
-}
-
-/* ---------------------------------------------------------------- home */
-
-/*
- * The home page is one screen and never scrolls. Only this page is locked, which is why the rule
- * is bound to the layout being present rather than set on the document: the docs are a document
- * and have to scroll.
- */
-body:has(.home) {
-  overflow: hidden;
-  background: var(--bg-subtle);
-}
-
-/* `dvh` rather than `vh`, so a mobile browser's collapsing toolbar cannot push the layout over. */
-.home {
-  height: 100dvh;
-  padding: var(--space-4);
-}
-
-/*
- * Three panels rather than one divided card: separate shapes on a ground read as three things you
- * can look at, where hairlines inside a single box read as one thing with rules drawn through it.
- *
- * The row is `minmax(0, 1fr)` rather than the default `auto`. An auto row takes the height of its
- * tallest child, so the layout grew past the window and the bottom of it was clipped away by
- * `overflow: hidden` — it looked like it fitted. Pinning the row, and letting each panel shrink
- * below its content, is what makes "one screen" true rather than merely invisible.
- */
-.card {
-  display: grid;
-  grid-template-columns: minmax(19rem, 23rem) minmax(14rem, 17rem) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  gap: var(--space-3);
-  height: 100%;
-}
-
-.panel {
-  min-height: 0;
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-}
-
-/* ---- left: the name and the claim ---- */
-
-/*
- * Two things and a great deal of nothing, on purpose, and measured rather than assumed: at
- * 1440x900 this panel is 368x868 with 89.3% of it empty, and at 3840x2160 it is 368x2128 with
- * 96.3% empty. Both numbers are the owner's decision, reviewed and kept, and neither is a defect
- * to report again.
- *
- * `justify-content: space-between` is what produces it. The name takes the top and the claim
- * takes the foot, and the distance between them is the whole of the argument: a sentence with
- * nothing crowding it is read as a statement rather than as the first line of a pitch.
- *
- * The claim stands alone. There is no supporting paragraph beneath it, and that has been settled
- * twice: an earlier pass added one and was asked to take it back. The sentence that would go there
- * does exist and is good - the `description` constant at the head of `layout.tsx` says it reads a
- * Claude Code or Codex run and reports what changed, why, which checks passed and what it flagged
- * for a human, on your machine - and it is deliberately left to the link preview, the search result
- * and the documentation rather than printed here. A reader who wants the definition is one press
- * from it in the middle panel.
- */
-.card-claim {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: var(--space-8);
-  overflow: hidden;
-}
-
-/* The ruled ground marks where the page begins, and fades out rather than stopping. */
-.card-claim::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-  background-size: 28px 28px;
-  mask-image: linear-gradient(to bottom, #000, transparent 92%);
-}
-
-.card-brand-row,
-.card-claim h1 {
-  position: relative;
-}
-
-.card-brand-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-/*
- * The name carries the top of the panel at display size, but at the weight the product uses.
- *
- * Not 600: the application reserves that for four small marks that have to hold up at 11 to 13px
- * (a check verdict, a panel title, the selected rail item, a check's method), and borrowing a
- * small-type weight for display type read as a different typeface wearing the same letters. Size
- * alone is enough to make this the first thing seen.
- *
- * Tracking is one of the product's two negative values, not a third invented here. The whole
- * vocabulary is `-0.02em` at display size, which is what `.masthead-title` is set in, and
- * `-0.01em` for every other heading, which is what `tokens.css` gives `h1`, `h2` and `h3`. This
- * rule and the three others on this page that had drifted to `-0.025`, `-0.014`, `-0.022` and
- * `-0.018` now pick whichever of the two their size belongs to.
- */
-.card-brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: clamp(var(--text-xl), 1rem + 0.7vw, var(--text-display));
-  font-weight: 500;
-  letter-spacing: -0.02em;
-}
-
-/*
- * The only icon-only control on the page, because it is the only thing here that is not a place.
- *
- * 32, not 34. The grid this whole system is spaced on is 4px and 34 is not on it, and 32 is the
- * rung nearest what this already was, so it landed on the system without changing what the panel
- * looks like. That number is now `--doc-control-h`, declared at the head of this file, because the
- * agent control in the same row was reaching a different one.
- */
 .theme-toggle {
   display: grid;
   flex-shrink: 0;
@@ -420,554 +102,6 @@ body:has(.home) {
   color: var(--text);
 }
 
-/*
- * The claim sits at the foot, where the reference puts its supporting line.
- *
- * Fluid, like the name above it, and both clamps travel between two rungs of the ramp rather than
- * away from it: the floor is `--text-xl` and the ceiling is `--text-display`, so neither can
- * resolve to anything larger or smaller than the scale already contains. The application does not
- * need this because it is a fixed shell at a fixed base; a document is read from 320px to 2560px
- * and a headline pinned at 30px is too heavy on a phone and too slight on a wide screen.
- *
- * What the two do not share is a rate, and that is worth stating rather than leaving to be
- * discovered. The name grows at 0.7vw from 1rem and the claim at 0.9vw from 0.95rem, so they are
- * the same size at 400px, the claim is the larger between there and 1644px where it reaches the
- * ceiling, and they are level again past 2000px once the name reaches it too. The hierarchy the
- * middle band draws, with the claim outranking the wordmark, therefore exists only in that band.
- * Nothing derives those two rates; they are the measured state of this page, left as they are
- * because the composition is settled and unifying them would resize the name by about 2px.
- */
-h1 {
-  max-width: 20ch;
-  margin: 0;
-  font-size: clamp(var(--text-xl), 0.95rem + 0.9vw, var(--text-display));
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
-  text-wrap: balance;
-}
-
-/* ---- middle: the ways in ---- */
-
-/*
- * Three equal cells: the thing to do, then the two things to read. The icon is what gets scanned
- * here, so it is drawn large and the label is one direct phrase under it, not a sentence.
- */
-/* ---- middle: the ways in ---- */
-
-/*
- * Three separate squircles with air between them, not one panel with rules drawn through it. Each
- * is a whole target: the icon is what gets scanned, and the label under it is one direct phrase.
- */
-.card-ways {
-  display: grid;
-  grid-template-rows: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
-  min-height: 0;
-}
-
-.cell {
-  /*
-   * The distance the answer travels, declared by the surface the way the product declares it
-   * (`primitives.css`). The answer comes up from the foot of the card, the direction the product's
-   * own arrivals use for something belonging to the bottom of the thing it appears in. Translate
-   * rather than scale, for the reason stated there: a scale moves the box, a translate does not.
-   */
-  --rise: 14%;
-  position: relative;
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-5);
-  padding: var(--space-7);
-  color: var(--text-secondary);
-  font-size: var(--text-lg);
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-  text-align: left;
-  overflow: hidden;
-  transition:
-    box-shadow var(--motion-base) var(--ease),
-    color var(--motion-base) var(--ease),
-    transform var(--motion-base) var(--ease);
-}
-
-/*
- * The hover lifts, and a mesh comes up under it. A flat grey fill on a grey ground read as a state
- * that had failed to load; raising the card and warming it from beneath reads as the card coming
- * forward, which is the vocabulary the rest of the layout already uses.
- *
- * Each cell gets its own colour from the product's palette, so the three are distinguishable at a
- * glance without any of them introducing a hue the app does not already own.
- */
-/*
- * Two wash layers, not one. `::before` carries the cell's own tone and `.cell-wash` carries the
- * answer to a click, and they cross-fade. One layer whose `background-image` was rewritten by the
- * state could not: a gradient is not an interpolable value, so the colour changed in a single
- * frame in both directions, and the entrance only looked designed because an animation started it
- * from nothing. Two layers make the exit the entrance run backwards, for free.
- *
- * Every rest rule is fenced with `:not([data-state])`. The hover reveal and the answer have
- * identical specificity, so source order was the only thing separating them.
- */
-.cell::before,
-.cell-wash {
-  position: absolute;
-  z-index: 0;
-  inset: -40%;
-  opacity: 0;
-  /*
-   * Blurred hard. Unblurred radial stops read as discs of colour laid on the card; at this radius
-   * the edges are gone and what is left is a field with light in it. This was the difference
-   * between the wash looking like light and looking like paint.
-   */
-  filter: blur(44px) saturate(1.1);
-  mix-blend-mode: var(--wash-blend);
-  pointer-events: none;
-}
-
-/*
- * The wash drifts while it is up, and the drift is paused rather than removed when it goes down.
- * Detaching the animation reverted the transform in the same frame the opacity started fading, so
- * the field jumped back to its start position on the way out and again on the way in. Paused, it
- * fades out from wherever it had wandered to and resumes from there.
- *
- * This is a loop, so it says its own period rather than borrowing a token: the product's two
- * durations are one-shot, for something that happened, and the note in `scale.css` is explicit
- * that a loop matches nothing and should not be tokenised.
- *
- * 14s, alternating. The wash is 180% of the card and moves 4% of that, so a full traverse is a few
- * pixels: at anything under about ten seconds the eye catches the direction and the card reads as
- * breathing, which is a state, and the card is not in one. At 14s the field is never seen moving,
- * only found to have moved, which is the difference between light in a room and an animation.
- */
-.cell::before {
-  content: "";
-  animation: cell-mesh 14s ease-in-out infinite alternate paused;
-  transition: opacity var(--motion-base) var(--ease);
-}
-
-.cell:not([data-state]):is(:hover, :focus-visible)::before {
-  opacity: 1;
-  animation-play-state: running;
-}
-
-/*
- * Grain over the wash. A blurred field of colour on its own still reads as a cheap gradient; a
- * fine noise laid over it breaks the banding and gives the surface something to catch. Generated
- * by an SVG filter in a data URI, so it costs no request and no asset.
- */
-.cell::after {
-  content: "";
-  position: absolute;
-  z-index: 0;
-  inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-  opacity: 0;
-  mix-blend-mode: overlay;
-  pointer-events: none;
-  transition: opacity var(--motion-base) var(--ease);
-}
-
-.cell:is(:hover, :focus-visible)::after,
-.cell[data-state]::after {
-  opacity: var(--grain);
-}
-
-@keyframes cell-mesh {
-  from {
-    transform: translate3d(-2%, -1%, 0) scale(1);
-  }
-
-  to {
-    transform: translate3d(2%, 2%, 0) scale(1.08);
-  }
-}
-
-.cell[data-tone="install"]::before {
-  background-image:
-    radial-gradient(
-      58% 62% at 12% 8%,
-      color-mix(in srgb, var(--accent) var(--wash), transparent),
-      transparent 72%
-    ),
-    radial-gradient(
-      46% 52% at 88% 82%,
-      color-mix(in srgb, var(--facet-how) var(--wash-soft), transparent),
-      transparent 72%
-    );
-}
-
-.cell[data-tone="docs"]::before {
-  background-image:
-    radial-gradient(
-      54% 60% at 86% 10%,
-      color-mix(in srgb, var(--facet-how) var(--wash), transparent),
-      transparent 72%
-    ),
-    radial-gradient(
-      50% 56% at 10% 86%,
-      color-mix(in srgb, var(--ok) var(--wash-soft), transparent),
-      transparent 72%
-    );
-}
-
-.cell[data-tone="source"]::before {
-  background-image:
-    radial-gradient(
-      56% 60% at 14% 86%,
-      color-mix(in srgb, var(--facet-why) var(--wash), transparent),
-      transparent 72%
-    ),
-    radial-gradient(
-      48% 54% at 88% 12%,
-      color-mix(in srgb, var(--accent) var(--wash-soft), transparent),
-      transparent 72%
-    );
-}
-
-.cell:is(:hover, :focus-visible) {
-  color: var(--text);
-  box-shadow: var(--shadow-float);
-  transform: translateY(-2px);
-}
-
-/* Everything in the cell sits above its own wash. */
-.cell-ico,
-.cell-swap {
-  position: relative;
-  z-index: 1;
-}
-
-.cell-ico {
-  color: var(--text-tertiary);
-  transition: color var(--motion-base) var(--ease);
-}
-
-.cell:is(:hover, :focus-visible) .cell-ico,
-.cell[data-state] .cell-ico {
-  color: var(--text);
-}
-
-/*
- * One line of type occupying one place, said up to three ways: what the cell is for, what the
- * click will do, and - on the card that answers - what it just did.
- *
- * All three share one grid cell and are pinned to its bottom. Aligned to the top, a one-line
- * reveal sat where the first line of a two-line label had been, with a line of air under it - it
- * read as floating. Sharing the last baseline is what makes the swap look like one line changing
- * rather than pieces of text trading places.
- */
-.cell-swap {
-  display: grid;
-  width: 100%;
-  align-items: end;
-}
-
-/*
- * Opacity on `fast`, position on `base`. The outgoing line is gone before it has finished moving,
- * which is what keeps a cross-fade from showing two legible sentences stacked on one baseline at
- * half strength. The split was 220ms against 260ms, two numbers belonging to nothing; the same
- * technique reads better built from the two durations the product already has, and it has a
- * meaning here: the fade is the control answering, the settle is the line changing shape.
- */
-.cell-swap-said,
-.cell-swap-alt,
-.cell-swap-ack {
-  grid-area: 1 / 1;
-  will-change: opacity, transform;
-  transition:
-    opacity var(--motion-fast) var(--ease),
-    transform var(--motion-base) var(--ease);
-}
-
-/* The states are set at the same size, so a swap does not read as a change of rank. */
-.cell-swap-alt,
-.cell-swap-ack {
-  color: var(--text);
-  font-size: var(--text-lg);
-  opacity: 0;
-  transform: translateY(0.5em);
-}
-
-.cell-swap-alt code {
-  font-family: var(--font-mono);
-  font-size: 1em;
-}
-
-/*
- * The mark sits in the corner and is the height of a line of text, filled rather than outlined.
- * An outlined glyph beside the label read as punctuation; solid, in the text colour, it reads as
- * the one thing on the card you are meant to act on.
- */
-.cell-mark {
-  position: absolute;
-  z-index: 1;
-  top: var(--space-7);
-  right: var(--space-7);
-  display: grid;
-  /*
-   * Sized against the type rather than the spacing grid, because it is a mark set beside words and
-   * has to hold its proportion to them at every width the card is read at. 1.5 is the ramp's own
-   * ratio, the one `--leading` is set to; 1.55 was a number with nothing behind it.
-   */
-  width: 1.5em;
-  height: 1.5em;
-  place-items: center;
-  border-radius: 50%;
-  /* scale.css squircles every corner; a circle has to ask for its own shape back. */
-  corner-shape: round;
-  background: var(--bg-muted);
-  color: var(--text-secondary);
-  font-size: var(--text-lg);
-  transition:
-    background var(--motion-base) var(--ease),
-    color var(--motion-base) var(--ease),
-    transform var(--motion-base) var(--ease);
-}
-
-/* Both glyphs occupy the mark and trade places, for the reason `CellBody` gives for the label. */
-.cell-mark-glyph {
-  grid-area: 1 / 1;
-  transition: opacity var(--motion-fast) var(--ease);
-}
-
-.cell-mark-done {
-  opacity: 0;
-}
-
-/*
- * Only the copy that landed trades the arrow for a tick. A failed copy hands the job back to the
- * reader, so the mark keeps pointing at the thing they now have to do by hand; hiding it on both
- * states left the failure wearing an empty disc, which says less than either glyph.
- */
-.cell[data-state="copied"] .cell-mark-go {
-  opacity: 0;
-}
-
-.cell[data-state="copied"] .cell-mark-done {
-  opacity: 1;
-}
-
-/*
- * The nudge answers the pointer and holds while the card is answering a click, because the pointer
- * is still there. The colours do not: they are fenced so the answer's colour wins by selector
- * rather than by sitting lower in the file, which is the same trap the washes were in.
- */
-.cell:is(:hover, :focus-visible) .cell-mark {
-  transform: translate(1px, -1px);
-}
-
-.cell:not([data-state]):is(:hover, :focus-visible) .cell-mark {
-  background: var(--text);
-  color: var(--bg);
-}
-
-.cell:not([data-state]):is(:hover, :focus-visible) .cell-swap-said {
-  opacity: 0;
-  transform: translateY(-0.5em);
-}
-
-.cell:not([data-state]):is(:hover, :focus-visible) .cell-swap-alt {
-  opacity: 1;
-  transform: none;
-}
-
-/* ---- the copy confirmation ---- */
-
-/*
- * The whole card answers the click, not a word in the corner. A small grey "Copied" beside the
- * mark was the least visible part of the least visible corner of the one control on the page, so
- * the confirmation is the card itself: the wash turns to the product's pass colour and comes up
- * once, the corner mark becomes a tick, and the line that showed the command says what happened
- * to it. All of it is one state, so none of it can be seen without the rest.
- *
- * Every part of it is a declared state on an interpolable property rather than an animation, so
- * the card leaves the answer the way it entered it. The entrance used to be a 620ms keyframe and
- * the exit was whatever fell out when the attribute went away: with a pointer still resting on the
- * card - which is where the pointer is, two seconds after a click on it - the answer was replaced
- * by the command in one frame and the green by the purple in another. An animation plays forward
- * and stops. It cannot have an exit, only a second animation kept in step with it by hand.
- */
-.cell-wash {
-  transform: translateY(var(--rise));
-  transition:
-    opacity var(--motion-base) var(--ease),
-    transform var(--motion-base) var(--ease);
-}
-
-
-.cell[data-state] .cell-wash {
-  opacity: 1;
-  transform: none;
-}
-
-.cell[data-answered="copied"] .cell-wash {
-  background-image:
-    radial-gradient(
-      52% 56% at 22% 88%,
-      color-mix(in srgb, var(--ok) var(--wash), transparent),
-      transparent 72%
-    ),
-    radial-gradient(
-      44% 50% at 84% 18%,
-      color-mix(in srgb, var(--ok) var(--wash-soft), transparent),
-      transparent 72%
-    );
-}
-
-.cell[data-answered="failed"] .cell-wash {
-  background-image:
-    radial-gradient(
-      52% 56% at 22% 88%,
-      color-mix(in srgb, var(--warn) var(--wash), transparent),
-      transparent 72%
-    );
-}
-
-/* The answer holds the line whether or not a pointer is still on the card. */
-.cell[data-state] .cell-swap-said {
-  opacity: 0;
-  transform: translateY(-0.5em);
-}
-
-.cell[data-state] .cell-swap-ack {
-  opacity: 1;
-  transform: none;
-}
-
-.cell[data-state="copied"] .cell-mark {
-  background: var(--ok);
-  color: var(--bg);
-}
-
-.cell[data-state="failed"] .cell-mark {
-  background: var(--warn);
-  color: var(--bg);
-}
-
-/*
- * The reveal is the cell telling you what it will do, and the answer is the card telling you what
- * it did, so with motion off both still have to say it: the states swap instantly instead of
- * sliding, and the wash arrives without coming up from anywhere.
- */
-@media (prefers-reduced-motion: reduce) {
-  .cell-swap-said,
-  .cell-swap-alt,
-  .cell-swap-ack,
-  .cell-wash,
-  .cell-mark {
-    transform: none !important;
-  }
-
-  .cell::before {
-    animation: none !important;
-  }
-}
-
-/* ---- right: the product ---- */
-
-/*
- * A wash inside the panel, with the capture inset on top of it: the reference puts the product on
- * a coloured field rather than on the page, and the field is what lifts it. Every colour in it is
- * a product token - the app's accent and its two facet hues - at low strength and heavily blurred,
- * so the page gains depth without gaining a palette.
- */
-.card-shot {
-  position: relative;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  margin: 0;
-  padding: var(--space-8);
-  place-items: center;
-  background: var(--bg);
-  overflow: hidden;
-}
-
-/*
- * A mesh, not a gradient. Six colour points at irregular positions and sizes, blurred until the
- * seams are gone: the eye reads it as one field with depth in it rather than as a band sweeping
- * from one corner to another, which is what a two-stop linear looks like at this scale.
- */
-.card-shot::before {
-  content: "";
-  position: absolute;
-  z-index: 0;
-  inset: -30%;
-  background-image:
-    radial-gradient(
-      30% 26% at 16% 12%,
-      color-mix(in srgb, var(--accent) var(--wash), transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      26% 24% at 76% 10%,
-      color-mix(in srgb, var(--facet-why) var(--wash), transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      34% 30% at 94% 44%,
-      color-mix(in srgb, var(--facet-how) var(--wash), transparent),
-      transparent 72%
-    ),
-    radial-gradient(
-      28% 28% at 6% 64%,
-      color-mix(in srgb, var(--facet-why) var(--wash-soft), transparent),
-      transparent 72%
-    ),
-    radial-gradient(
-      38% 30% at 54% 96%,
-      color-mix(in srgb, var(--accent) var(--wash-soft), transparent),
-      transparent 74%
-    ),
-    radial-gradient(
-      26% 24% at 32% 40%,
-      color-mix(in srgb, var(--ok) var(--wash-soft), transparent),
-      transparent 70%
-    );
-  filter: blur(60px) saturate(1.15);
-  mix-blend-mode: var(--wash-blend);
-}
-
-/*
- * Grain over the mesh. A blurred field of colour on its own reads as a cheap wash; a fine noise
- * laid over it in `overlay` breaks the banding and gives the surface something to catch. The
- * texture is generated by an SVG filter in a data URI, so it costs no request and no asset.
- */
-.card-shot::after {
-  content: "";
-  position: absolute;
-  z-index: 0;
-  inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-  opacity: var(--grain);
-  mix-blend-mode: overlay;
-  pointer-events: none;
-}
-
-/*
- * The box hugs the picture. With `object-fit: contain` the element stayed the size of its grid
- * area while the image inside it shrank to fit, so `border-radius` rounded empty space and the
- * picture's own corners stayed square against the wash. Sizing by `max-*` instead means the
- * element is exactly the rendered image, and the radius lands on the image.
- */
-.shot {
-  position: relative;
-  z-index: 1;
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  max-height: 100%;
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-float);
-}
-
-/*
- * Both themes ship and the stylesheet picks one. A `prefers-color-scheme` <picture> would ignore
- * the site's own theme control, which is the thing a reader actually pressed.
- */
 .shot-dark {
   display: none;
 }
@@ -992,63 +126,49 @@ h1 {
 
 /* --------------------------------------------------------------- docs */
 
-/*
- * The documentation, laid out the way documentation is laid out by the two references this was
- * measured against rather than invented from: linear.app/docs and docs.stripe.com.
- *
- * Both put a persistent navigation column at the left edge of the window and a reading column
- * beside it. Neither centres a narrow box in the middle of the screen, which is what the version
- * before this did, and neither runs an essay whose contents read "Five classes" and "When it
- * cannot tell". Linear's navigation is a list of the product's own nouns, so this one is too.
- *
- * Measured from the references at 1512px:
- *   Linear   nav 280px at the left edge. Body 15px / 24px leading.  h1 32 / 590.
- *   Stripe   nav 255px at the left edge. Body 16px / 26px leading.  h1 32 / 700, h2 21.
- *   Here     nav 260px at the left edge. Body 16px / 26px leading.  h1 32, h2 23, h3 19.
- */
-
-/*
- * The one departure from the product's type ramp, made deliberately. `scale.css` tops its body
- * sizes at 15px because the app is a fixed, dense shell of 28px rows; a document is not, and this
- * page set its content at 14px in the colour the app uses for captions, which is why it read as a
- * footnote to headings that carried nothing. 1rem is not so much a new size as the reader's own:
- * the site restates the ramp in `rem` for exactly this reason.
- */
 .doc-page {
-  --doc-body: 1rem;
-  --doc-lead: 1.62;
-  --doc-nav-w: 16.25rem;
+  --doc-body: 0.96875rem; /* 15.5px */
+  --doc-lead: 1.66;
+  --doc-nav-w: 16rem;
+  --doc-toc-w: 13.5rem;
+  --doc-shell-max: 84rem;
 }
 
 /* ---- head ---- */
 
-/*
- * Opaque, not the app's floating surface. `--float-bg` is for a panel the app deliberately hovers
- * above its own content; a page head is not hovering, it is the top, and a translucent one showed
- * the document sliding through it.
- */
 .doc-head {
   position: sticky;
   top: 0;
-  /* The rungs come from `scale.css`, which this file imports, rather than being restated as the
-     numbers they happen to be. The comment there records the bug that came of writing them out. */
   z-index: var(--z-toolbar);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+.doc-head-inner {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-  padding: var(--space-3) var(--space-6);
+  max-width: var(--doc-shell-max);
+  margin: 0 auto;
+  height: 58px;
+  padding: 0 var(--space-6);
 }
 
 .doc-brand {
   display: inline-flex;
-  min-height: 40px;
+  min-height: 36px;
   align-items: center;
-  gap: var(--space-3);
+  gap: 9px;
   font-size: var(--text-md);
-  font-weight: 500;
+  font-weight: 520;
   letter-spacing: -0.02em;
+  transition: opacity var(--motion-fast) var(--ease);
+}
+
+.doc-brand:hover {
+  opacity: 0.82;
 }
 
 .doc-brand-divider {
@@ -1059,6 +179,7 @@ h1 {
 .doc-brand-section {
   color: var(--text-secondary);
   font-size: var(--text-md);
+  font-weight: 450;
   transition: color var(--motion-fast) var(--ease);
 }
 
@@ -1073,16 +194,168 @@ h1 {
   gap: var(--space-2);
 }
 
-/*
- * Two audiences, one control: the button copies the page as text, and the menu beside it holds the
- * other ways out. Split, because copying is the common case and a menu that has to be opened to
- * reach it costs a click on every visit.
- */
-/*
- * One height, declared once and shared by both halves. `align-items: stretch` is what carries it
- * to the second half, which is the job it was already doing when the first half's own padding was
- * deciding the number.
- */
+/* ---- Cmd+K docs search ---- */
+
+.doc-search-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--doc-control-h);
+  padding: 0 8px 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  transition:
+    background var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.doc-search-trigger:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.doc-search-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+}
+
+.doc-search-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 110px) var(--space-4) var(--space-6);
+  background: rgba(9, 11, 15, 0.48);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.doc-search-dialog {
+  width: min(36rem, 100%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+}
+
+.doc-search-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 12px var(--space-4);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-tertiary);
+}
+
+.doc-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-md);
+  outline: none;
+}
+
+.doc-search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.doc-search-input::-webkit-search-cancel-button,
+.doc-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.doc-search-esc {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.doc-search-esc:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.doc-search-results {
+  max-height: min(56vh, 420px);
+  overflow-y: auto;
+  padding: var(--space-2);
+  display: grid;
+  gap: 2px;
+}
+
+.doc-search-empty {
+  padding: var(--space-8) var(--space-4);
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: var(--text-base);
+}
+
+.doc-search-item {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition: background var(--motion-fast) var(--ease);
+}
+
+.doc-search-item.is-active,
+.doc-search-item:hover {
+  background: var(--bg-subtle);
+}
+
+.doc-search-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.doc-search-item-title {
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 520;
+}
+
+.doc-search-item-group {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.doc-search-item-summary {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .doc-agent {
   position: relative;
   display: flex;
@@ -1098,19 +371,19 @@ h1 {
   border: 1px solid var(--border);
   color: var(--text-secondary);
   font-size: var(--text-sm);
+  font-weight: 460;
+  white-space: nowrap;
   transition:
     background var(--motion-fast) var(--ease),
     border-color var(--motion-fast) var(--ease),
     color var(--motion-fast) var(--ease);
 }
 
-/* Inset only. The height is the row's, above, so vertical padding would only fight it. */
 .doc-agent-copy {
   padding: 0 var(--space-3);
   border-radius: var(--radius-sm) 0 0 var(--radius-sm);
 }
 
-/* The two halves share an edge rather than each drawing their own. */
 .doc-agent-more {
   padding: 0 var(--space-2);
   border-left: 0;
@@ -1141,18 +414,12 @@ h1 {
   top: calc(100% + var(--space-2));
   right: 0;
   display: grid;
-  min-width: 15rem;
+  min-width: 13.5rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg);
   box-shadow: var(--shadow-float);
   padding: var(--space-1);
-  /*
-   * Hangs under its trigger, so it comes down from it and goes back up into it. `.arrives`
-   * (scale.css) carries both directions, and taking it settles two things this rule used to get
-   * wrong on its own: it opened over 120ms while the identical panel in the product opened over
-   * 180ms, and it closed in a single frame because a keyframe has no way to describe leaving.
-   */
   --rise: -4px;
 }
 
@@ -1172,11 +439,6 @@ h1 {
   color: var(--text);
 }
 
-/*
- * Both wordings occupy one place and trade by opacity, and both glyphs do the same, for the reason
- * the home page card gives: replacing the contents of one element changes the only property that
- * cannot be interpolated, so no transition on it can have an exit.
- */
 .doc-swap {
   display: grid;
   align-items: center;
@@ -1209,82 +471,80 @@ h1 {
 
 .doc-mark-glyph {
   grid-area: 1 / 1;
-  transition: opacity var(--motion-fast) var(--ease);
+  transition:
+    opacity var(--motion-fast) var(--ease),
+    transform 180ms var(--hero-ease-out, var(--ease));
 }
 
 .doc-mark-done {
   opacity: 0;
+  transform: scale(0.75);
 }
 
 .doc-mark[data-done] .doc-mark-go {
   opacity: 0;
+  transform: scale(0.75);
 }
 
 .doc-mark[data-done] .doc-mark-done {
   opacity: 1;
+  transform: scale(1);
 }
 
-/* ---- frame ---- */
+/* ---- frame & sidebar ---- */
 
-/*
- * The navigation sits at the left edge of the window and the reading column beside it, which is
- * what both references do. A centred box held the document in the middle of the screen with a
- * void on either side; before that, a 90rem page held one on the right.
- */
 .doc-frame {
   display: grid;
   grid-template-columns: var(--doc-nav-w) minmax(0, 1fr);
   align-items: start;
-}
-
-/*
- * The pair is capped and centred, rather than the reading column being centred inside whatever the
- * window leaves. Centring the column alone opened a 300px gap between the navigation and the text
- * it belongs to, so the two read as unrelated objects that happened to land on the same screen.
- */
-@media (min-width: 76rem) {
-  .doc-head,
-  .doc-frame {
-    max-width: 76rem;
-    margin: 0 auto;
-  }
+  max-width: var(--doc-shell-max);
+  margin: 0 auto;
 }
 
 .doc-nav {
   position: sticky;
-  top: 4rem;
-  display: grid;
-  max-height: calc(100dvh - 4rem);
-  align-content: start;
+  top: 58px;
+  max-height: calc(100dvh - 58px);
   border-right: 1px solid var(--border);
-  padding: var(--space-8) var(--space-6) var(--space-16);
+  padding: var(--space-7) var(--space-4) var(--space-16) var(--space-6);
   overflow-y: auto;
   overscroll-behavior: contain;
   font-size: var(--text-base);
 }
 
-.doc-nav ol {
+.doc-nav-groups {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.doc-nav-group {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.doc-nav-group-title {
+  padding: 0 var(--space-3) var(--space-1);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 560;
+  letter-spacing: -0.01em;
+}
+
+.doc-nav ul {
   display: grid;
   margin: 0;
   padding: 0;
-  gap: 1px;
+  gap: 2px;
   list-style: none;
 }
 
-/*
- * Numbered, and flat. The product has no route table, no navigation and no section constant, so
- * any grouping here would be this stylesheet's opinion wearing the product's name. A number gives
- * a page an address a reader can say out loud, which a group name does not.
- */
 .doc-nav a {
-  display: grid;
-  /* 24px, on the 4px grid. It was 1.6rem, which is 25.6 and on nothing; two digits measure 15px at
-     this size, so the column had 10px of slack to give and still has 9. */
-  grid-template-columns: 1.5rem minmax(0, 1fr);
-  align-items: baseline;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
+  display: block;
+  padding: 7px var(--space-3);
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
+  font-size: var(--text-base);
+  line-height: 1.35;
   transition:
     background var(--motion-fast) var(--ease),
     color var(--motion-fast) var(--ease);
@@ -1295,44 +555,39 @@ h1 {
   color: var(--text);
 }
 
-/*
- * The page you are on is filled rather than ruled. A line in the gutter says "here" and nothing
- * else; a filled row says which row, which is the question a list of twenty answers.
- */
-.doc-nav a[aria-current] {
+.doc-nav a[aria-current="page"] {
   background: var(--bg-muted);
   color: var(--text);
-  font-weight: 500;
+  font-weight: 520;
 }
 
-.doc-nav-n {
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
+/* ---- inner 2-column reading area + On This Page TOC ---- */
+
+.doc-content-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--doc-toc-w);
+  align-items: start;
+  min-width: 0;
 }
 
-/* ---- reading column ---- */
-
-/*
- * The column sits in the space beside the navigation rather than at its edge, and stops at a
- * measure. 44rem at 16px is about 68 characters, between Stripe's 52 and Linear's 87.
- */
-/*
- * The column is wider than the measure, and the text keeps the measure inside it. A capture is the
- * running product photographed at 1400px; held to the same 44rem as a paragraph it renders at a
- * third of its own size and the interface in it becomes texture rather than something to read.
- * Prose is set to read; a picture is set to be legible.
- */
-/*
- * The top padding matches the navigation's, so the first heading and the first item of the list
- * beside it start on one line. They were 16px apart, which is the kind of gap that reads as two
- * unrelated columns rather than one page.
- */
 .doc-main {
   min-width: 0;
-  max-width: 54rem;
+  max-width: 52rem;
   padding: var(--space-8) var(--space-10) var(--space-20);
+  animation: doc-fade-in 200ms var(--hero-ease-out) both;
+}
+
+@keyframes doc-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.doc-index {
+  max-width: 58rem;
 }
 
 .doc-main p,
@@ -1341,51 +596,60 @@ h1 {
 .doc-main h2,
 .doc-terms,
 .doc-command,
+.doc-code,
+.doc-steps,
 .doc-contents,
-.doc-next {
-  max-width: 44rem;
+.doc-pager {
+  max-width: 46rem;
 }
 
 .doc-lede {
-  padding-bottom: var(--space-8);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--border);
 }
 
 .doc-main h1 {
   max-width: none;
   margin: 0;
   font-size: 2rem;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+  font-weight: 520;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
 }
 
-/*
- * More specific than `.doc-main p`, which follows it and would otherwise win on source order and
- * set the lede at the body size. The whole point of a lede is that it is not the body size.
- */
 .doc-main .doc-lede > p {
-  margin: var(--space-4) 0 0;
+  margin: var(--space-3) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-lg);
-  line-height: var(--leading);
+  line-height: 1.52;
+  max-width: 44rem;
 }
 
-/*
- * Headings step 32 / 23 against a 16px body. This page set its subheads at the body size, so a
- * passage title and the sentence under it were the same size and only the weight said which was
- * which. Both references step every level.
- */
 .doc-main h2 {
-  margin: var(--space-12) 0 var(--space-4);
+  margin: var(--space-12) 0 var(--space-3);
+  scroll-margin-top: 5.25rem;
   font-size: var(--text-xl);
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-weight: 520;
+  letter-spacing: -0.018em;
+  line-height: 1.25;
 }
 
 .doc-main p {
   margin: var(--space-4) 0 0;
   font-size: var(--doc-body);
   line-height: var(--doc-lead);
+}
+
+.doc-main p code,
+.doc-main li code,
+.doc-main dd code,
+.doc-main dt code,
+.doc-table td code {
+  padding: 0.08em 0.32em;
+  border-radius: var(--radius-xs);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 0.87em;
 }
 
 .doc-main ul {
@@ -1401,53 +665,375 @@ h1 {
   color: var(--text-tertiary);
 }
 
-/*
- * An underline is for a link inside a sentence, and it says so by name rather than by where it
- * happens to sit. Written as `.doc-main a` it reached every block link on the page: each row of
- * the contents drew a rule along its bottom edge which went to the text colour on hover, putting a
- * near-black bar under a rounded shape. Scoping it to `p, li, dd` did not help, because the
- * contents are a list and each row is an `li`.
- */
 .doc-link {
-  border-bottom: 1px solid var(--border-strong);
-  transition: border-color var(--motion-fast) var(--ease);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  transition:
+    text-decoration-color 150ms var(--hero-ease-out),
+    color 150ms var(--hero-ease-out);
 }
 
 .doc-link:hover {
-  border-bottom-color: var(--text);
+  text-decoration-color: var(--text);
 }
 
-/*
- * 500, like everything else here. The comment on the brand rule says what the application reserves
- * 600 for and why borrowing it reads as a different typeface wearing the same letters. Two weights
- * are enough to carry emphasis when the type is set at a document's size.
- */
 .doc-main strong {
-  font-weight: 500;
+  font-weight: 540;
 }
 
-/* Emphasis here names a thing in the interface, so it is set as a name rather than as a slant. */
 .doc-main em {
   font-style: normal;
-  font-weight: 500;
+  font-weight: 520;
 }
 
-/*
- * A note is an aside, so it is set apart rather than merely greyer: a paragraph that differs from
- * the one above it only in colour reads as the same paragraph, printed worse.
- */
-/*
- * An aside sits on its own ground rather than behind a rule. The rule was a vertical line arriving
- * from nowhere: it belonged to no grid, aligned with nothing, and carried no more meaning than the
- * indent it came with.
- */
 .doc-note {
   margin-top: var(--space-6);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
   padding: var(--space-4) var(--space-5);
   color: var(--text-secondary);
   font-size: var(--text-md);
+  line-height: 1.58;
+}
+
+/* ---- right-hand On This Page TOC ---- */
+
+.doc-toc {
+  position: sticky;
+  top: 58px;
+  max-height: calc(100dvh - 58px);
+  padding: var(--space-8) var(--space-6) var(--space-10) var(--space-2);
+  overflow-y: auto;
+  font-size: var(--text-sm);
+}
+
+.doc-toc-title {
+  margin-bottom: var(--space-3);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: 560;
+  letter-spacing: 0.01em;
+}
+
+.doc-toc ul {
+  display: grid;
+  margin: 0;
+  padding: 0 0 0 var(--space-3);
+  gap: 8px;
+  list-style: none;
+  border-left: 1px solid var(--border);
+}
+
+.doc-toc a {
+  display: block;
+  margin-left: -13px;
+  padding: 2px 0 2px 11px;
+  border-left: 2px solid transparent;
+  color: var(--text-secondary);
+  line-height: 1.38;
+  transition:
+    color var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease);
+}
+
+.doc-toc a:hover {
+  color: var(--text);
+}
+
+.doc-toc a[aria-current="location"] {
+  border-left-color: var(--text);
+  color: var(--text);
+  font-weight: 520;
+}
+
+/* ---- fenced multi-line code blocks & client/language tabs ---- */
+
+.doc-code {
+  margin: var(--space-5) 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  box-shadow: var(--surface-rim);
+  overflow: hidden;
+}
+
+.doc-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 38px;
+  padding: 6px 10px 6px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.doc-code-head--tabs {
+  padding: 0 10px 0 8px;
+}
+
+.doc-code-title {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-code-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.doc-code-lang {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+}
+
+.doc-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition:
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.doc-code-copy:hover {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+.doc-code-copy[data-state="copied"] {
+  color: var(--ok);
+}
+
+.doc-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+}
+
+.doc-tab {
+  position: relative;
+  padding: 10px 11px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 480;
+  white-space: nowrap;
+  transition: color var(--motion-fast) var(--ease);
+}
+
+.doc-tab:hover {
+  color: var(--text);
+}
+
+.doc-tab[aria-selected="true"] {
+  color: var(--text);
+  font-weight: 540;
+}
+
+.doc-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  background: var(--text);
+  border-radius: 2px 2px 0 0;
+}
+
+.doc-code-subhead {
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-subtle) 55%, var(--bg));
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.doc-code-pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.64;
+  color: var(--text);
+  tab-size: 2;
+}
+
+.doc-code-pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+/* ---- numbered workflow steps ---- */
+
+.doc-steps {
+  display: grid;
+  margin: var(--space-6) 0 0;
+  padding: 0;
+  list-style: none;
+  gap: 0;
+}
+
+.doc-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: var(--space-4);
+  padding-bottom: var(--space-7);
+}
+
+.doc-step:last-child {
+  padding-bottom: 0;
+}
+
+.doc-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 32px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--border);
+}
+
+.doc-step-num {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  corner-shape: round;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 560;
+}
+
+.doc-step-body {
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.doc-step-body h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 540;
+  letter-spacing: -0.012em;
+  line-height: 1.35;
+}
+
+.doc-step-body > p {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+}
+
+/* ---- studio-framed product media ---- */
+
+.doc-media {
+  margin: var(--space-6) 0 0;
+  max-width: 48rem;
+}
+
+.doc-media-stage {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-subtle);
+}
+
+.doc-media--studio .doc-media-stage {
+  padding: 20px;
+  background:
+    var(--stage-live-glow),
+    var(--stage-bg);
+}
+
+.doc-media-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.doc-media-caption {
+  margin-top: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.48;
+}
+
+/* ---- comparison tables ---- */
+
+.doc-table-wrap {
+  margin: var(--space-6) 0 0;
+  max-width: 48rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-base);
+  line-height: 1.52;
+}
+
+.doc-table th,
+.doc-table td {
+  padding: 11px 14px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.doc-table thead th {
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 540;
+  white-space: nowrap;
+}
+
+.doc-table tbody tr + tr td {
+  border-top: 1px solid var(--border);
+}
+
+.doc-table tbody td {
+  color: var(--text-secondary);
+}
+
+.doc-table tbody td:first-child {
+  color: var(--text);
+  font-weight: 480;
 }
 
 /* ---- terms ---- */
@@ -1468,7 +1054,7 @@ h1 {
 
 .doc-terms dt {
   font-size: var(--doc-body);
-  font-weight: 500;
+  font-weight: 520;
 }
 
 .doc-terms dd {
@@ -1478,58 +1064,209 @@ h1 {
   line-height: var(--doc-lead);
 }
 
-/* ---- the index ---- */
+/* ---- docs index surface cards & grouped directory ---- */
 
-/*
- * A numbered contents: the page, and the one line saying what it covers. A reader who does not yet
- * know that Salidium calls something "Left" cannot choose it from a list of bare names, and a grid
- * of bordered cards would spend a rule and a corner on each of fourteen one-line entries.
- */
+.doc-start-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: var(--space-8) 0 0;
+  max-width: 52rem;
+}
+
+.doc-start-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  box-shadow: var(--surface-rim);
+  transition: border-color var(--motion-fast) var(--ease);
+}
+
+.doc-start-card:hover {
+  border-color: var(--border-strong);
+}
+
+.doc-start-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.doc-start-card h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 540;
+  letter-spacing: -0.015em;
+}
+
+.doc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  corner-shape: round;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.doc-start-card > p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-base);
+  line-height: 1.56;
+}
+
+.doc-start-card .doc-command {
+  margin-top: auto;
+  padding: 10px 14px;
+  background: var(--bg);
+}
+
+.doc-start-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: auto;
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.doc-start-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.doc-start-keys kbd {
+  font-size: var(--text-xs);
+  min-width: 1.7em;
+  padding: 0.15em 0.45em;
+}
+
+.doc-start-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: var(--space-1);
+}
+
+.doc-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--surface-rim);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition:
+    background 150ms var(--hero-ease-out),
+    border-color 150ms var(--hero-ease-out),
+    opacity 150ms var(--hero-ease-out),
+    transform 80ms var(--hero-ease-out);
+}
+
+.doc-action-btn:hover {
+  background: var(--bg-muted);
+  border-color: var(--border-strong);
+}
+
+.doc-action-btn:active {
+  transform: scale(0.98);
+}
+
+.doc-action-btn--primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+  box-shadow: none;
+}
+
+.doc-action-btn--primary:hover {
+  background: var(--text);
+  border-color: var(--text);
+  opacity: 0.86;
+}
+
+.doc-directory {
+  display: grid;
+  gap: var(--space-10);
+  margin-top: var(--space-12);
+  max-width: 52rem;
+}
+
+.doc-directory-group {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.doc-directory-head h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 520;
+  letter-spacing: -0.015em;
+}
+
+.doc-directory-head p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
 .doc-contents {
   display: grid;
-  margin: var(--space-8) 0 0;
+  margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
+  max-width: none;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
 .doc-contents li + li {
   border-top: 1px solid var(--border);
 }
 
-/*
- * Inset, and squircled. The hover used to paint the whole row edge to edge with square corners
- * butted against the hairline above and below it, which is a band rather than a target. The three
- * cards on the home page are the shape this site already uses for a row you can take.
- */
 .doc-contents a {
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr);
-  gap: 0 var(--space-4);
+  gap: 3px;
   margin: var(--space-1) 0;
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
-  transition:
-    background var(--motion-fast) var(--ease),
-    transform var(--motion-fast) var(--ease);
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .doc-contents a:hover {
   background: var(--bg-subtle);
-  transform: translateX(2px);
-}
-
-.doc-contents-n {
-  grid-row: span 2;
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--text-base);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.6;
 }
 
 .doc-contents-title {
+  color: var(--text);
   font-size: var(--doc-body);
-  font-weight: 500;
+  font-weight: 520;
 }
 
 .doc-contents-summary {
@@ -1540,11 +1277,6 @@ h1 {
 
 /* ---- captured surfaces ---- */
 
-/*
- * A picture of the running product, taken by `scripts/capture-docs.mjs` against a real daemon and
- * clipped to the surface the page is describing. A screenshot of a whole 1400px window scaled into
- * a reading column is texture; clipped, the same capture is legible at the width a document has.
- */
 .doc-shot {
   margin: var(--space-6) 0 0;
   border: 1px solid var(--border);
@@ -1553,39 +1285,16 @@ h1 {
   overflow: hidden;
 }
 
-/*
- * The picture sets the box, rather than sitting inside one sized to the column. Held to the column
- * width with `max-height` capping it, a tall capture shrank to 247px inside a 784px figure and left
- * 537px of empty surface around itself, which is the one thing a frame must never do.
- */
-/*
- * Never wider than its own size, and never a different shape. `srcset` gives the picture an
- * intrinsic size of half its pixels, so `max-width: 100%` only ever scales it down to fit the
- * column: it cannot be blown up, and `height: auto` means it cannot be stretched.
- */
 .doc-shot img {
   display: block;
   max-width: 100%;
   height: auto;
 }
 
-/*
- * A capture that shows one surface in the context of another has to stop somewhere, and stopping
- * mid-word reads as a mistake rather than as a crop. The edge fades instead, which is the device
- * the product already uses on every pane that can still be scrolled: a cut-off row reading as
- * continuing rather than as ending. `mask-image` rather than an overlay, for the reason stated
- * there, which holds here too: an overlay has to know the colour behind it and this sits on two
- * grounds across two themes.
- */
-/*
- * Proportional, not a fixed distance. 56px of fade on a capture whose own ground is nearly white
- * was invisible, and a fade nobody sees is a hard cut with extra CSS behind it.
- */
 .doc-shot.is-cropped img {
   mask-image: linear-gradient(to right, #000 78%, transparent);
 }
 
-/* One theme at a time, chosen by the control the reader pressed rather than by the OS. */
 .doc-shot .shot-dark {
   display: none;
 }
@@ -1600,13 +1309,9 @@ h1 {
 
 /* ---- keys ---- */
 
-/*
- * Key beside meaning, not above it. A key is two characters wide, so stacking it left most of the
- * row empty and made a list of six shortcuts as tall as a page of prose.
- */
 .doc-keys > div {
   display: grid;
-  grid-template-columns: 8rem minmax(0, 1fr);
+  grid-template-columns: 9.5rem minmax(0, 1fr);
   align-items: baseline;
   gap: var(--space-5);
   padding: var(--space-3) 0;
@@ -1614,7 +1319,8 @@ h1 {
 
 .doc-keys dt {
   display: flex;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .doc-keys dd {
@@ -1629,28 +1335,24 @@ kbd {
   border-bottom-width: 2px;
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
-  padding: 0.2em 0.5em;
+  padding: 0.18em 0.5em;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.35;
 }
 
-/* ---- the command ---- */
+/* ---- commands ---- */
 
-/*
- * The line is the control. A bordered box with "Copy" written in it put a second thing on a line
- * that already said what it was, and the label was the widest part of it.
- */
 .doc-command {
   display: flex;
   width: 100%;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-5);
-  margin: var(--space-5) 0 0;
-  padding: var(--space-4) var(--space-5);
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: 13px var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
@@ -1658,12 +1360,22 @@ kbd {
   text-align: left;
   transition:
     border-color var(--motion-fast) var(--ease),
+    background var(--motion-fast) var(--ease),
     color var(--motion-fast) var(--ease);
 }
 
 .doc-command code {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   font-family: var(--font-mono);
-  font-size: var(--doc-body);
+  font-size: var(--text-base);
+  overflow-x: auto;
+}
+
+.doc-command-prompt {
+  color: var(--text-tertiary);
+  user-select: none;
 }
 
 .doc-command .doc-mark {
@@ -1693,123 +1405,64 @@ kbd {
   color: inherit;
 }
 
-/* ---- what comes next ---- */
+/* ---- previous / next page navigation ---- */
 
-/* A reader who finishes a page is given the next one rather than returned to a list. */
-.doc-next {
+.doc-pager {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
   margin-top: var(--space-16);
 }
 
-.doc-next a {
+.doc-pager-link {
   display: grid;
   gap: var(--space-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: var(--space-5);
+  padding: var(--space-4) var(--space-5);
   transition:
     background var(--motion-fast) var(--ease),
     border-color var(--motion-fast) var(--ease);
 }
 
-.doc-next a:hover {
+.doc-pager-link--next {
+  text-align: right;
+}
+
+.doc-pager-link:hover {
   background: var(--bg-subtle);
   border-color: var(--border-strong);
 }
 
-.doc-next-label {
+.doc-pager-label {
   color: var(--text-tertiary);
   font-size: var(--text-sm);
 }
 
-.doc-next-title {
+.doc-pager-title {
   font-size: var(--doc-body);
-  font-weight: 500;
+  font-weight: 520;
 }
 
 /* -------------------------------------------------------- narrow widths */
 
-/*
- * Below three columns the product panel is too narrow to read anything in, so the claim and the
- * ways in sit side by side above it and the capture takes the full width.
- *
- * 1280 rather than 1100, measured. Three columns give the capture a 454px panel at 1150 and a
- * 584px panel at 1280, against 1068px the moment it drops to two, so crossing the old breakpoint
- * upward shrank the picture from 36% of its size to 14%. The band this now covers is every width
- * where the third column cost more than it paid for.
- */
-@media (max-width: 1280px) {
-  /*
-   * The height lock goes with the third column. Kept past this point it gave the capture the full
-   * width and none of the height: at 1024 the panel was 992px wide and 275px tall, so a 2800px
-   * capture drew at 206px, and crossing this breakpoint made the picture smaller rather than
-   * larger. The same lock made the page unscrollable at 200% zoom, where a locked 100dvh is
-   * smaller than the content it is holding.
-   */
-  body:has(.home) {
-    overflow: auto;
+@media (max-width: 1180px) {
+  .doc-content-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .home {
-    height: auto;
-  }
-
-  .card {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .card-shot {
-    grid-column: 1 / -1;
-    border-top: 1px solid var(--border);
-  }
-
-  .card-ways {
-    border-right: 0;
+  .doc-toc {
+    display: none;
   }
 }
 
-/*
- * The one-screen rule is a desktop rule. On a phone the card cannot hold three regions in 100vh
- * without every one of them being unreadable, so the page becomes a page and scrolls.
- */
-@media (max-width: 700px) {
-  body:has(.home) {
-    overflow: auto;
-  }
-
-  .home {
-    height: auto;
-  }
-
-  .card {
+@media (max-width: 860px) {
+  .doc-start-grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
   }
+}
 
-  .card-claim,
-  .card-ways {
-    border-right: 0;
-  }
-
-  .card-ways {
-    border-top: 1px solid var(--border);
-  }
-
-  .card-shot {
-    padding: var(--space-4);
-  }
-
-  /* Given its own height back, the capture is shown whole rather than cropped. */
-  .shot {
-    height: auto;
-    object-fit: contain;
-  }
-
-  /*
-   * Below this the navigation cannot stand beside a reading column without squeezing both, so it
-   * goes above the page as a contents list, which is the only honest thing it can be when it
-   * cannot stay in view.
-   */
+@media (max-width: 740px) {
   .doc-frame {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1819,19 +1472,34 @@ kbd {
     max-height: none;
     border-right: 0;
     border-bottom: 1px solid var(--border);
-    padding: var(--space-6) var(--space-5);
+    padding: var(--space-4) var(--space-5);
     overflow: visible;
   }
 
-  .doc-main {
-    padding: var(--space-10) var(--space-5) var(--space-16);
+  .doc-nav-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: var(--space-4) var(--space-3);
   }
 
-  /*
-   * A capture of a desktop surface shrunk into a phone column is 37% of its own size, which is a
-   * picture of an interface rather than a picture you can read. It keeps its size and the frame
-   * scrolls instead, which is what the reader wanted from it.
-   */
+  .doc-nav-group {
+    align-content: start;
+  }
+
+  .doc-nav-group-title {
+    padding: 0 var(--space-2) 2px;
+    font-size: var(--text-xs);
+  }
+
+  .doc-nav a {
+    padding: 4px var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .doc-main {
+    padding: var(--space-8) var(--space-5) var(--space-16);
+  }
+
   .doc-shot {
     overflow-x: auto;
     overscroll-behavior-x: contain;
@@ -1841,23 +1509,63 @@ kbd {
     max-width: none;
   }
 
-  .doc-head {
-    padding: var(--space-3) var(--space-5);
+  .doc-head-inner {
+    padding: 0 var(--space-5);
+  }
+
+  .doc-search-trigger-label,
+  .doc-search-kbd {
+    display: none;
+  }
+
+  .doc-search-trigger {
+    padding: 0 9px;
+  }
+
+  .doc-pager {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .doc-pager-link--next {
+    text-align: left;
   }
 }
 
 @media (max-width: 480px) {
-  /* A file path is longer than the column at this width and must not be broken mid-name. */
+  .doc-head-inner {
+    padding: 0 var(--space-4);
+    gap: 6px;
+  }
+
+  .doc-brand {
+    gap: 7px;
+    font-size: var(--text-base);
+  }
+
+  .doc-brand-section {
+    font-size: var(--text-base);
+  }
+
+  .doc-head-actions {
+    gap: 6px;
+  }
+
+  .doc-agent-copy {
+    padding: 0 8px;
+    gap: 6px;
+    font-size: var(--text-xs);
+  }
+
   .doc-terms dt code {
     overflow-wrap: anywhere;
   }
+
+  .doc-keys > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
 }
 
-/*
- * Nothing on this page reveals content over time, so there is nothing here to switch off but the
- * interface's own answers to a pointer. The block this replaces targeted eleven selectors, every
- * one of which had been deleted from the markup.
- */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1865,66 +1573,210 @@ kbd {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    /*
-     * Delay as well as duration. An entrance that holds its first frame through a delay is
-     * invisible for that delay however short its duration is, so collapsing only the duration
-     * leaves the reader who asked for no motion looking at nothing for exactly as long.
-     */
     animation-delay: 0s !important;
   }
 }
 
-/* ------------------------------------------------------------------ not found */
+/* ------------------------------------------------------ loading & recovery */
 
-/*
- * One screen, centred, on the same ground the home page uses. The lockup is the largest thing on
- * it because the one question this page has to answer first is which site you are on: the page it
- * replaces answered that with the home page's title and nothing else.
- */
-.notfound {
-  display: grid;
-  min-height: 100dvh;
-  place-items: center;
-  padding: var(--space-6);
-  background: var(--bg-subtle);
+@keyframes skel-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
 }
 
-.notfound-inner {
+.skel {
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 0%,
+    var(--bg-muted) 50%,
+    var(--bg-subtle) 100%
+  );
+  background-size: 200% 100%;
+  animation: skel-shimmer 1.8s linear infinite;
+}
+
+.skel--stage {
+  width: min(820px, 86%);
+  height: min(460px, 78%);
+  border-radius: 12px;
+}
+
+.skel-stack {
+  display: grid;
+  gap: 10px;
+}
+
+.skel--title {
+  width: 280px;
+  height: 26px;
+}
+
+.skel--subtitle {
+  width: 220px;
+  height: 20px;
+}
+
+.skel--pill {
+  width: 152px;
+  height: 40px;
+  border-radius: 9999px;
+}
+
+.skel--doc-h1 {
+  width: 18rem;
+  max-width: 72%;
+  height: 34px;
+  border-radius: var(--radius-sm);
+}
+
+.skel--doc-lede {
+  margin-top: var(--space-3);
+  width: 34rem;
+  max-width: 92%;
+  height: 22px;
+}
+
+.skel-doc-body {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+  max-width: 46rem;
+}
+
+.skel--line {
+  width: 100%;
+  height: 15px;
+}
+
+.skel--line-92 {
+  width: 92%;
+}
+
+.skel--line-84 {
+  width: 84%;
+}
+
+.skel--line-76 {
+  width: 76%;
+}
+
+.skel--doc-h2 {
+  margin-top: var(--space-6);
+  width: 14rem;
+  height: 24px;
+}
+
+.skel--code {
+  margin: var(--space-3) 0;
+  width: 100%;
+  height: 148px;
+  border-radius: var(--radius-md);
+}
+
+.state-shell {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-  align-items: flex-start;
-}
-
-.notfound-brand {
+  min-height: 100dvh;
+  background: var(--bg);
   color: var(--text);
-  transition: color var(--motion-fast) var(--ease);
 }
 
-.notfound-line {
-  margin: 0;
-  max-width: 24ch;
+.state-main {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--space-8) var(--space-6) var(--space-16);
+}
+
+.state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: min(30rem, 100%);
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  box-shadow: var(--surface-rim);
+  animation: doc-fade-in 240ms var(--hero-ease-out) both;
+}
+
+.state-card--inline {
+  margin-top: var(--space-4);
+  width: min(36rem, 100%);
+}
+
+.state-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.state-card .state-title {
+  margin: var(--space-4) 0 0;
   font-size: var(--text-xl);
-  font-weight: 400;
+  font-weight: 520;
   letter-spacing: -0.02em;
-  line-height: 1.35;
-  color: var(--text-secondary);
+  line-height: 1.25;
+  color: var(--text);
 }
 
-.notfound-back {
+.state-card .state-copy {
+  margin: var(--space-2) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-md);
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  text-underline-offset: 3px;
-  transition: color var(--motion-fast) var(--ease);
+  line-height: 1.56;
 }
 
-.notfound-back:hover {
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: var(--space-6);
+}
+
+.state-card .state-links {
+  display: grid;
+  width: 100%;
+  margin: var(--space-6) 0 0;
+  padding: var(--space-4) 0 0;
+  gap: 2px;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.state-links a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  transition:
+    background 150ms var(--hero-ease-out),
+    color 150ms var(--hero-ease-out);
+}
+
+.state-links a:hover {
+  background: var(--bg-muted);
   color: var(--text);
 }
 
-/* The capture is a tab stop now, so its ring needs to sit outside the picture rather than on it. */
-.doc-shot:focus-visible {
+.doc-shot:focus-visible,
+.doc-table-wrap:focus-visible {
   outline-offset: 2px;
 }

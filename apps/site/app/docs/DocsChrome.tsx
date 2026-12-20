@@ -1,15 +1,13 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { BrandMark } from "../../../../packages/ui/src/components/Brand";
 import { useCopy } from "../copy";
 import { useTheme } from "../theme";
-import { PAGES } from "./content";
-
-/* The parts of the documentation that answer something. Everything else is text. */
+import { GROUPS, pagesByGroup, SEARCH_INDEX, type SearchEntry } from "./content";
 
 function Mark({ done }: { done: boolean }) {
   return (
@@ -45,17 +43,208 @@ function Mark({ done }: { done: boolean }) {
   );
 }
 
-/*
- * Handing the page to something that would rather read text.
- *
- * Two audiences, one control, which is how the references do it: the button copies, and the menu
- * beside it offers the other ways out. `docs.exa.ai` puts a split button under its title and
- * advertises `llms.txt` and a `text/markdown` alternate for every page; this does the same, and
- * every route it names is served by the worker rather than assembled here.
- *
- * Not a `<details>` and not a `<select>`: both are on this site's rejected list, and a menu is a
- * button that says whether it is open and a list that says it is a menu.
- */
+function scoreEntry(entry: SearchEntry, tokens: string[]): number {
+  const title = entry.title.toLowerCase();
+  const group = entry.group.toLowerCase();
+  const summary = entry.summary.toLowerCase();
+  let score = 0;
+
+  for (const token of tokens) {
+    if (!entry.keywords.includes(token)) return 0;
+    if (title === token) score += 40;
+    else if (title.startsWith(token)) score += 26;
+    else if (title.includes(token)) score += 16;
+    else if (group.includes(token)) score += 8;
+    else if (summary.includes(token)) score += 6;
+    else score += 3;
+  }
+
+  // Prefer page-level entries over subsections on close ties.
+  if (!entry.section) score += 4;
+  return score;
+}
+
+function DocsSearch() {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const results = useMemo(() => {
+    const clean = query.trim().toLowerCase();
+    if (!clean) {
+      return SEARCH_INDEX.filter((item) => !item.section).slice(0, 8);
+    }
+    const tokens = clean.split(/\s+/).filter(Boolean);
+    return SEARCH_INDEX.map((entry) => ({ entry, score: scoreEntry(entry, tokens) }))
+      .filter((row) => row.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 10)
+      .map((row) => row.entry);
+  }, [query]);
+
+  const safeIdx = Math.min(activeIdx, Math.max(0, results.length - 1));
+
+  useEffect(() => {
+    const onGlobalKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setOpen((was) => !was);
+        return;
+      }
+      if (event.key === "Escape" && open) {
+        event.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onGlobalKey);
+    return () => document.removeEventListener("keydown", onGlobalKey);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+    setActiveIdx(0);
+    triggerRef.current?.focus();
+  };
+
+  const navigate = (href: string) => {
+    setOpen(false);
+    setQuery("");
+    setActiveIdx(0);
+    router.push(href);
+  };
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="doc-search-trigger"
+        onClick={() => setOpen(true)}
+        aria-label="Search Documentation"
+      >
+        <svg
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="7.2" cy="7.2" r="4.8" />
+          <path d="m11 11 3 3" />
+        </svg>
+        <span className="doc-search-trigger-label">Search Docs</span>
+        <span className="doc-search-kbd" aria-hidden="true">
+          ⌘K
+        </span>
+      </button>
+
+      {open && (
+        <div
+          className="doc-search-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) close();
+          }}
+        >
+          <div
+            className="doc-search-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search Documentation"
+          >
+            <div className="doc-search-input-row">
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="7.2" cy="7.2" r="4.8" />
+                <path d="m11 11 3 3" />
+              </svg>
+              <input
+                ref={inputRef}
+                type="search"
+                className="doc-search-input"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActiveIdx(0);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setActiveIdx((i) => (results.length ? (i + 1) % results.length : 0));
+                  } else if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setActiveIdx((i) =>
+                      results.length ? (i - 1 + results.length) % results.length : 0,
+                    );
+                  } else if (event.key === "Enter" && results[safeIdx]) {
+                    event.preventDefault();
+                    navigate(results[safeIdx].href);
+                  }
+                }}
+                placeholder="Search pages, CLI commands, MCP tools, or TrustZones..."
+                aria-label="Search Documentation Query"
+              />
+              <button type="button" className="doc-search-esc" onClick={close}>
+                Esc
+              </button>
+            </div>
+
+            <div className="doc-search-results" role="listbox" aria-label="Search Results">
+              {results.length === 0 ? (
+                <div className="doc-search-empty">No matching pages or sections found.</div>
+              ) : (
+                results.map((item, idx) => (
+                  <button
+                    key={item.href}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === safeIdx}
+                    className={`doc-search-item${idx === safeIdx ? " is-active" : ""}`}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => navigate(item.href)}
+                  >
+                    <span className="doc-search-item-head">
+                      <span className="doc-search-item-title">{item.title}</span>
+                      <span className="doc-search-item-group">
+                        {item.section ? `${item.group} / ${item.section}` : item.group}
+                      </span>
+                    </span>
+                    <span className="doc-search-item-summary">{item.summary}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
   const { state, answered, copy } = useCopy(markdown);
   const [open, setOpen] = useState(false);
@@ -70,8 +259,6 @@ function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setOpen(false);
-      /* Back to what opened it. Closing alone left focus on an element that no longer existed,
-       * which the browser resolves by putting it on the body and losing the reader's place. */
       trigger.current?.focus();
     };
     document.addEventListener("mousedown", away);
@@ -82,10 +269,6 @@ function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
     };
   }, [open]);
 
-  /*
-   * Absolute, because the destination is another site and a relative path would arrive there
-   * meaning nothing. Read at the click rather than baked in, so a preview build points at itself.
-   */
   const ask = (base: string) => () => {
     const url = `${window.location.origin}${mdPath}`;
     window.open(
@@ -98,9 +281,14 @@ function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
 
   return (
     <div className="doc-agent" ref={wrap}>
-      <button className="doc-agent-copy" type="button" onClick={copy} data-state={state === "idle" ? undefined : state}>
+      <button
+        className="doc-agent-copy"
+        type="button"
+        onClick={copy}
+        data-state={state === "idle" ? undefined : state}
+      >
         <span className="doc-swap">
-          <span className="doc-swap-said">Copy page</span>
+          <span className="doc-swap-said">Copy Page</span>
           <span className="doc-swap-ack" aria-hidden="true">
             {answered === "copied" ? "Copied" : "Press ⌘C"}
           </span>
@@ -114,32 +302,37 @@ function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
         ref={trigger}
         aria-expanded={open}
         aria-controls="doc-agent-menu"
-        aria-label="Other ways to take this page"
+        aria-label="More Markdown and AI Options"
         onClick={() => setOpen((was: boolean) => !was)}
       >
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg
+          viewBox="0 0 16 16"
+          width="12"
+          height="12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
           <path d="M4 6l4 4 4-4" />
         </svg>
       </button>
 
-      {/*
-       * A disclosure holding four links, not a menu. `role="menu"` promises arrow-key navigation
-       * and a roving tabindex, and announcing a widget that does not behave like one leaves a
-       * screen reader user pressing keys that do nothing.
-       */}
       <div className={`doc-agent-menu arrives ${open ? "is-open" : ""}`} id="doc-agent-menu">
-          <a href={mdPath} onClick={() => setOpen(false)}>
-            View as Markdown
-          </a>
-          <a href="/llms.txt" onClick={() => setOpen(false)}>
-            All the docs, as llms.txt
-          </a>
-          <button type="button" onClick={ask("https://claude.ai/new?q=")}>
-            Open in Claude
-          </button>
-          <button type="button" onClick={ask("https://chatgpt.com/?q=")}>
-            Open in ChatGPT
-          </button>
+        <a href={mdPath} onClick={() => setOpen(false)}>
+          View as Markdown
+        </a>
+        <a href="/llms.txt" onClick={() => setOpen(false)}>
+          View llms.txt
+        </a>
+        <button type="button" onClick={ask("https://claude.ai/new?q=")}>
+          Open in Claude
+        </button>
+        <button type="button" onClick={ask("https://chatgpt.com/?q=")}>
+          Open in ChatGPT
+        </button>
       </div>
 
       <span className="sr-only" aria-live="polite">
@@ -149,8 +342,6 @@ function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
   );
 }
 
-/* The command line is the control: a bordered box with "Copy" written in it put a second thing on
- * a line that already said what it was, and the label was the widest part of it. */
 export function CopyCommand({ command }: { command: string }) {
   const { state, copy } = useCopy(command);
 
@@ -163,7 +354,12 @@ export function CopyCommand({ command }: { command: string }) {
         data-state={state === "idle" ? undefined : state}
         aria-label={`Copy ${command}`}
       >
-        <code>{command}</code>
+        <code>
+          <span className="doc-command-prompt" aria-hidden="true">
+            $
+          </span>
+          {command}
+        </code>
         <Mark done={state === "copied"} />
       </button>
       <span className="sr-only" aria-live="polite">
@@ -177,36 +373,34 @@ export function CopyCommand({ command }: { command: string }) {
   );
 }
 
-/*
- * The whole documentation, grouped by what the pages are about. Marking the current page comes
- * from the path rather than from watching the viewport: which page you are on is a fact the router
- * already has, where which heading you are near was a guess that had to be observed and could
- * disagree with the address bar.
- */
 function DocsNav() {
   const path = usePathname();
 
   return (
     <nav className="doc-nav" aria-label="Documentation">
-      <ol>
-        {PAGES.map((page) => {
-          const href = `/docs/${page.slug}`;
-          return (
-            <li key={page.slug}>
-              <Link
-                href={href}
-                aria-current={path === href ? "page" : undefined}
-                suppressHydrationWarning
-              >
-                <span className="doc-nav-n" aria-hidden="true">
-                  {page.n}
-                </span>
-                {page.title}
-              </Link>
-            </li>
-          );
-        })}
-      </ol>
+      <div className="doc-nav-groups">
+        {GROUPS.map((group) => (
+          <div className="doc-nav-group" key={group.id}>
+            <div className="doc-nav-group-title">{group.title}</div>
+            <ul>
+              {pagesByGroup(group.id).map((page) => {
+                const href = `/docs/${page.slug}`;
+                return (
+                  <li key={page.slug}>
+                    <Link
+                      href={href}
+                      aria-current={path === href ? "page" : undefined}
+                      suppressHydrationWarning
+                    >
+                      {page.title}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
     </nav>
   );
 }
@@ -225,41 +419,62 @@ export function DocsShell({
   return (
     <div className="doc-page">
       <header className="doc-head">
-        <Link className="doc-brand" href="/" aria-label="Salidium home">
-          <BrandMark size={20} decorative />
-          <span>Salidium</span>
-        </Link>
-        <span className="doc-brand-divider" aria-hidden="true">
-          /
-        </span>
-        <Link className="doc-brand-section" href="/docs">
-          Docs
-        </Link>
+        <div className="doc-head-inner">
+          <Link className="doc-brand" href="/" aria-label="Salidium Home">
+            <BrandMark size={19} decorative />
+            <span>Salidium</span>
+          </Link>
+          <span className="doc-brand-divider" aria-hidden="true">
+            /
+          </span>
+          <Link className="doc-brand-section" href="/docs">
+            Docs
+          </Link>
 
-        <div className="doc-head-actions">
-          <AgentMenu markdown={markdown} mdPath={mdPath} />
-          <button
-            className="theme-toggle"
-            type="button"
-            onClick={toggle}
-            aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-            title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-            suppressHydrationWarning
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              aria-hidden="true"
-              focusable="false"
+          <div className="doc-head-actions">
+            <DocsSearch />
+            <AgentMenu markdown={markdown} mdPath={mdPath} />
+            <button
+              className="theme-toggle"
+              type="button"
+              onClick={toggle}
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+              title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+              suppressHydrationWarning
             >
-              <circle cx="8" cy="8" r="6" />
-              <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" stroke="none" />
-            </svg>
-          </button>
+              <svg
+                className="theme-glyph theme-glyph--moon"
+                viewBox="0 0 18 18"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.45"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M14.2 10.75A5.75 5.75 0 0 1 7.25 3.8a5.85 5.85 0 1 0 6.95 6.95Z" />
+              </svg>
+              <svg
+                className="theme-glyph theme-glyph--sun"
+                viewBox="0 0 18 18"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.45"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <circle cx="9" cy="9" r="3.1" />
+                <path d="M9 2.25v1.45M9 14.3v1.45M2.25 9h1.45M14.3 9h1.45M4.23 4.23l1.03 1.03M12.74 12.74l1.03 1.03M13.77 4.23l-1.03 1.03M5.26 12.74l-1.03 1.03" />
+              </svg>
+            </button>
+          </div>
         </div>
       </header>
 
