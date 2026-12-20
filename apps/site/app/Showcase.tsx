@@ -1,185 +1,135 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { BrandMark } from "../../../packages/ui/src/components/Brand";
 import { useCopy } from "./copy";
 import { useTheme } from "./theme";
 
-/*
- * The page is three regions on a grey ground: the name and the claim, the ways in, and the product.
- *
- * There is no top bar. With two destinations and a theme switch, a full-width strip above the fold
- * spent a band of the screen on three words; the middle column carries them instead, and each cell
- * is a whole target rather than a line of prose with a link buried in it.
- *
- * The image is a real capture of the real interface, produced by `scripts/capture-demo.mjs`: it
- * boots an actual daemon, ingests a run through the real ingest path, and photographs whatever the
- * reducer derives. Nothing in it is drawn for the site, and re-running the script is what updates
- * the page, so the screenshot cannot drift away from what the product does.
- */
-
 const COMMAND = "npx salidium";
+const GITHUB_URL = "https://github.com/twinkling-reality/salidium";
+const MACOS_DOWNLOAD_URL = "https://github.com/twinkling-reality/salidium/releases";
 
-const ANSWERS = {
-  copied: "Copied to your clipboard",
-  failed: "Select it and press ⌘C",
-} as const;
+const TOUR_ALT =
+  "The Salidium interface showing a session list and a visual report for Fix double charges on checkout retry with Why and How diagrams and evidence.";
 
-const ALT =
-  "The Salidium interface: a session list grouped into Needs you, Working and Recent, and a report for Fix double charges on checkout retry. The verdict reads 4 files changed, unverified, with two files changed after the last passing check, and a diagram shows the checkout request and a retry worker each creating a charge for the same order.";
+const LIVE_ALT =
+  "Salidium Live native macOS Smoked Liquid Glass floating overlay with glowing orb, Follow up capsule, and unified answer sheet stepping through Checkout, RetryWorker, OrderKey, and Stripe with syntax-highlighted source code.";
 
-/** Icons carry these cells, so they are drawn large and stroked light. */
-function Ico({ children }: { children: ReactNode }) {
+type StageSurface = "report" | "live";
+
+function CliCommandPill() {
+  const { state, copy } = useCopy(COMMAND);
+  const copied = state === "copied";
+  const failed = state === "failed";
+
   return (
-    <svg
-      className="cell-ico"
-      viewBox="0 0 24 24"
-      width="40"
-      height="40"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.25"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
-
-function MarkGlyph({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <svg
-      className={`cell-mark-glyph cell-mark-${name}`}
-      viewBox="0 0 24 24"
-      width="13"
-      height="13"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
-
-/*
- * A filled mark in the corner, the height of a line of text. Set solid in the text colour so it
- * reads as the one thing on the card you are meant to act on, the way a primary control does.
- *
- * On the card that answers, both glyphs are in the mark at once and trade places by opacity. They
- * used to be one glyph chosen in JSX, which meant the tick appeared and disappeared in a single
- * frame while the disc under it took 180ms to change colour: the two halves of one mark were on
- * different clocks, and only the slower half was designed.
- */
-function CellMark({ answers = false }: { answers?: boolean }) {
-  return (
-    <span className="cell-mark" aria-hidden="true">
-      <MarkGlyph name="go">
-        <path d="M7 17 17 7" />
-        <path d="M8.5 7H17v8.5" />
-      </MarkGlyph>
-      {answers && (
-        <MarkGlyph name="done">
-          <path d="M5 12.5 10 17.5 19 7" />
-        </MarkGlyph>
-      )}
-    </span>
-  );
-}
-
-/*
- * Every cell says what it is, and shows what it does the moment a pointer or focus arrives. The
- * card that answers a click carries a third line for the answer.
- *
- * All three occupy the same grid cell and are aligned to its bottom, so a one-line reveal lands on
- * the same baseline as the last line of a two-line label rather than floating above it. They are
- * three elements rather than one element whose text is replaced, because a cross-fade needs two
- * things to fade between: swapping the contents of a single element changes the one property that
- * cannot be interpolated, and no transition on the element can hide it.
- */
-function CellBody({ said, shown, answer }: { said: string; shown: ReactNode; answer?: string }) {
-  return (
-    <span className="cell-swap">
-      <span className="cell-swap-said">{said}</span>
-      <span className="cell-swap-alt" aria-hidden="true">
-        {shown}
-      </span>
-      {answer !== undefined && (
-        <span className="cell-swap-ack" aria-hidden="true">
-          {answer}
+    <>
+      <button
+        type="button"
+        onClick={copy}
+        className="cta-pill cta-pill--cli"
+        data-state={state === "idle" ? undefined : state}
+        aria-label={`Copy ${COMMAND}`}
+      >
+        <span className="cta-cli-prompt" aria-hidden="true">
+          $
         </span>
-      )}
-    </span>
-  );
-}
-
-function InstallCell() {
-  const { state, answered, copy } = useCopy(COMMAND);
-
-  return (
-    <button
-      className="panel cell"
-      data-tone="install"
-      type="button"
-      onClick={copy}
-      /*
-       * Absent at rest rather than set to "idle", so the stylesheet can say `:not([data-state])`
-       * and mean it. The hover reveal and the answer have identical specificity, and source order
-       * was the only thing keeping them apart: moving one block above the other silently broke the
-       * confirmation. Rest and answer are now mutually exclusive by selector.
-       */
-      data-state={state === "idle" ? undefined : state}
-      /*
-       * The colour of the last answer, kept after the state that produced it has gone. `data-state`
-       * says whether the wash is up; this says what colour it is. Keyed to the state, the gradient
-       * was dropped the frame the attribute cleared and the remaining 180ms of fade ran on a layer
-       * painting nothing, so the words receded and the colour vanished.
-       */
-      data-answered={answered}
-      aria-label={`Copy ${COMMAND}`}
-    >
-      <Ico>
-        <path d="M12 3v11M7.5 10.5 12 15l4.5-4.5" />
-        <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-      </Ico>
-      <CellMark answers />
-      <span className="cell-wash" aria-hidden="true" />
-      <CellBody
-        said="Easy, one line install"
-        shown={<code>{COMMAND}</code>}
-        answer={ANSWERS[answered]}
-      />
+        <code className="cta-cli-code">{COMMAND}</code>
+        <span className="cta-cli-well" aria-hidden="true">
+          <svg
+            className="cta-cli-glyph cta-cli-glyph--copy"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" />
+            <path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5" />
+          </svg>
+          <svg
+            className="cta-cli-glyph cta-cli-glyph--check"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M3.5 8.5 6.5 11.5 12.5 4.75" />
+          </svg>
+        </span>
+      </button>
       <span className="sr-only" aria-live="polite">
-        {state === "copied"
+        {copied
           ? "Copied"
-          : state === "failed"
+          : failed
             ? "Copy failed. Select the command and press Command C."
             : ""}
       </span>
-    </button>
+    </>
+  );
+}
+
+function AppleMark() {
+  return (
+    <svg
+      className="cta-apple-icon"
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M12.66 8.52c-.02-1.88 1.54-2.79 1.61-2.83-.88-1.29-2.25-1.46-2.73-1.48-1.15-.12-2.26.69-2.85.69-.59 0-1.49-.67-2.46-.65-1.25.02-2.41.74-3.05 1.87-1.32 2.29-.34 5.66.93 7.51.63.9 1.37 1.92 2.34 1.88.95-.04 1.31-.61 2.46-.61 1.14 0 1.47.61 2.46.59 1.02-.02 1.66-.92 2.28-1.83.73-1.05 1.02-2.08 1.04-2.13-.02-.01-1.99-.77-2.03-3.01ZM10.78 2.95c.52-.63.87-1.5.77-2.38-.75.03-1.67.5-2.2 1.13-.47.55-.89 1.44-.78 2.3.84.06 1.69-.42 2.21-1.05Z" />
+    </svg>
+  );
+}
+
+function ExpandArrow() {
+  return (
+    <svg
+      className="corner-card-arrow"
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 11 11 5" />
+      <path d="M6.25 5H11v4.75" />
+    </svg>
   );
 }
 
 export function Showcase() {
   const { theme, toggle } = useTheme();
+  const [active, setActive] = useState<StageSurface>("report");
+
+  const reportActive = active === "report";
+  const liveActive = active === "live";
 
   return (
-    <section className="card" aria-labelledby="hero-title">
-      <div className="panel card-claim">
-        <div className="card-brand-row">
-          <div className="card-brand">
-            <BrandMark size={34} decorative />
-            <span>Salidium</span>
-          </div>
-          {/* The one control on the page, so it is the one thing that is only an icon. */}
+    <div className="hero-viewport" data-surface={active}>
+      <header className="hero-topbar">
+        <Link className="hero-brand" href="/" aria-label="Salidium Home">
+          <BrandMark size={19} decorative />
+          <span>Salidium</span>
+        </Link>
+
+        <nav className="hero-nav" aria-label="Primary">
+          <Link href="/docs">Docs</Link>
+          <a href={GITHUB_URL}>GitHub</a>
           <button
             className="theme-toggle"
             type="button"
@@ -189,86 +139,182 @@ export function Showcase() {
             suppressHydrationWarning
           >
             <svg
-              viewBox="0 0 16 16"
-              width="18"
-              height="18"
+              className="theme-glyph theme-glyph--moon"
+              viewBox="0 0 18 18"
+              width="15"
+              height="15"
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.3"
+              strokeWidth="1.45"
+              strokeLinecap="round"
+              strokeLinejoin="round"
               aria-hidden="true"
               focusable="false"
             >
-              <circle cx="8" cy="8" r="6" />
-              <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" stroke="none" />
+              <path d="M14.2 10.75A5.75 5.75 0 0 1 7.25 3.8a5.85 5.85 0 1 0 6.95 6.95Z" />
             </svg>
+            <svg
+              className="theme-glyph theme-glyph--sun"
+              viewBox="0 0 18 18"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.45"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <circle cx="9" cy="9" r="3.1" />
+              <path d="M9 2.25v1.45M9 14.3v1.45M2.25 9h1.45M14.3 9h1.45M4.23 4.23l1.03 1.03M12.74 12.74l1.03 1.03M13.77 4.23l-1.03 1.03M5.26 12.74l-1.03 1.03" />
+            </svg>
+          </button>
+        </nav>
+      </header>
+
+      <section className="hero-canvas" aria-labelledby="hero-title">
+        <div className="hero-stage">
+          <div className="hero-backdrop-word" aria-hidden="true">
+            salidium
+          </div>
+
+          <div className="hero-center-slot">
+            <figure
+              className={`hero-window hero-window--report${reportActive ? " is-active" : ""}`}
+              aria-hidden={!reportActive}
+            >
+              <picture className="shot-picture shot-picture--light">
+                <source media="(prefers-reduced-motion: reduce)" srcSet="/tour-light-static.png" />
+                <source type="image/webp" srcSet="/tour-light.webp" />
+                <img
+                  className="shot shot-light hero-window-img"
+                  src="/tour-light.gif"
+                  alt={TOUR_ALT}
+                  width={1440}
+                  height={920}
+                />
+              </picture>
+              <picture className="shot-picture shot-picture--dark">
+                <source media="(prefers-reduced-motion: reduce)" srcSet="/tour-dark-static.png" />
+                <source type="image/webp" srcSet="/tour-dark.webp" />
+                <img
+                  className="shot shot-dark hero-window-img"
+                  src="/tour-dark.gif"
+                  alt={TOUR_ALT}
+                  width={1440}
+                  height={920}
+                />
+              </picture>
+            </figure>
+
+            <figure
+              className={`hero-window hero-window--live${liveActive ? " is-active" : ""}`}
+              aria-hidden={!liveActive}
+            >
+              <picture className="shot-picture shot-picture--live">
+                <source media="(prefers-reduced-motion: reduce)" srcSet="/live-hud-static.png" />
+                <source type="image/webp" srcSet="/live-hud.webp" />
+                <img
+                  className="hero-window-img hero-window-img--live"
+                  src="/live-hud.png"
+                  alt={LIVE_ALT}
+                  width={1040}
+                  height={780}
+                />
+              </picture>
+            </figure>
+          </div>
+
+          <button
+            id="stage-preview-live"
+            type="button"
+            className={`corner-card corner-card--right${reportActive ? " is-visible" : ""}`}
+            onClick={() => setActive("live")}
+            disabled={!reportActive}
+            tabIndex={reportActive ? 0 : -1}
+            aria-hidden={!reportActive}
+            aria-label="Bring Salidium Live macOS Overlay to Center"
+          >
+            <span className="corner-card-surface">
+              <span className="corner-card-thumb corner-card-thumb--live">
+                <img
+                  src="/live-hud-thumb.png"
+                  alt=""
+                  width={1040}
+                  height={780}
+                  aria-hidden="true"
+                />
+              </span>
+              <span className="corner-card-meta">
+                <span className="corner-card-copy">
+                  <span className="corner-card-title">Salidium Live</span>
+                  <span className="corner-card-sub">macOS Overlay</span>
+                </span>
+                <span className="corner-card-badge" aria-hidden="true">
+                  <ExpandArrow />
+                </span>
+              </span>
+            </span>
+          </button>
+
+          <button
+            id="stage-preview-report"
+            type="button"
+            className={`corner-card corner-card--left${liveActive ? " is-visible" : ""}`}
+            onClick={() => setActive("report")}
+            disabled={!liveActive}
+            tabIndex={liveActive ? 0 : -1}
+            aria-hidden={!liveActive}
+            aria-label="Bring Salidium CLI Visual Reports to Center"
+          >
+            <span className="corner-card-surface">
+              <span className="corner-card-thumb">
+                <img
+                  className="shot shot-light"
+                  src="/tour-light-static.png"
+                  alt=""
+                  width={1440}
+                  height={920}
+                  aria-hidden="true"
+                />
+                <img
+                  className="shot shot-dark"
+                  src="/tour-dark-static.png"
+                  alt=""
+                  width={1440}
+                  height={920}
+                  aria-hidden="true"
+                />
+              </span>
+              <span className="corner-card-meta">
+                <span className="corner-card-copy">
+                  <span className="corner-card-title">Salidium CLI</span>
+                  <span className="corner-card-sub">Visual Reports</span>
+                </span>
+                <span className="corner-card-badge" aria-hidden="true">
+                  <ExpandArrow />
+                </span>
+              </span>
+            </span>
           </button>
         </div>
 
-        <h1 id="hero-title">Agent output, turned into a visual report.</h1>
+        <footer className="hero-foot">
+          <h1 id="hero-title" className="hero-title">
+            Understand software at agent speed.
+            <span className="hero-subtitle">Visual comprehension for every codebase.</span>
+          </h1>
 
-      </div>
-
-      {/*
-       * The three doors, and the one place in this repository that speaks in claims.
-       *
-       * Two of these labels praise the thing they open: "Easy, one line install" says the install
-       * is easy and "Clear, complete documentation" says the documentation is clear and complete.
-       * The application never does this - a grep of `packages/` for easy, simple, seamless,
-       * powerful or effortless returns nothing - and the third label here, "Open source, every
-       * line", states a fact the way the product would.
-       *
-       * That inconsistency is known, deliberate and settled. An earlier pass restated all three as
-       * facts and was asked to put them back. This is a page whose job is to get a stranger to
-       * press something, which is not the job of a report that has to be trusted, and the owner
-       * has kept the difference. It is recorded here so the next reader finds the decision instead
-       * of rediscovering the defect.
-       */}
-      <div className="card-ways">
-        <InstallCell />
-
-        <Link className="panel cell" data-tone="docs" href="/docs">
-          <Ico>
-            <path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H19a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5.5A1.5 1.5 0 0 0 4 20.5z" />
-            <path d="M4 17.5A1.5 1.5 0 0 1 5.5 16H20" />
-          </Ico>
-          <CellMark />
-          <CellBody said="Clear, complete documentation" shown="Open the docs" />
-        </Link>
-
-        <a
-          className="panel cell"
-          data-tone="source"
-          href="https://github.com/twinkling-reality/salidium"
-        >
-          <Ico>
-            <path d="M9 19.5c-4.5 1.4-4.5-2.3-6.3-2.7M15 21v-3.4c0-1-.3-1.7-.8-2.1 2.8-.3 5.8-1.4 5.8-6.2a4.8 4.8 0 0 0-1.3-3.3 4.5 4.5 0 0 0-.2-3.3s-1-.3-3.4 1.3a11.9 11.9 0 0 0-6.1 0C6.6 2.4 5.6 2.7 5.6 2.7a4.5 4.5 0 0 0-.2 3.3A4.8 4.8 0 0 0 4.1 9.3c0 4.8 3 5.9 5.8 6.2-.5.4-.8 1.1-.8 2.1V21" />
-          </Ico>
-          <CellMark />
-          <CellBody said="Open source, every line" shown="Go to GitHub" />
-        </a>
-      </div>
-
-      <figure className="panel card-shot">
-        <img
-          className="shot shot-light"
-          src="/report-light.png"
-          alt={ALT}
-          width={2800}
-          height={2862}
-        />
-        {/*
-         * The same description as the light capture. Only one of the pair is ever rendered, so
-         * marking this one decorative meant the single piece of evidence on the page described
-         * itself to nobody whenever dark was the theme in use.
-         */}
-        <img
-          className="shot shot-dark"
-          src="/report-dark.png"
-          alt={ALT}
-          width={2800}
-          height={2862}
-        />
-      </figure>
-    </section>
+          <div className="hero-actions">
+            <a className="cta-pill cta-pill--primary" href={MACOS_DOWNLOAD_URL}>
+              <AppleMark />
+              <span>Download for macOS</span>
+            </a>
+            <CliCommandPill />
+          </div>
+        </footer>
+      </section>
+    </div>
   );
 }

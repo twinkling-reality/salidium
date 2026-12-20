@@ -1,15 +1,11 @@
 import type { ReactNode } from "react";
+import { CodeBlock, CodeTabsBlock } from "./CodeBlocks";
 import { CopyCommand } from "./DocsChrome";
-import type { Block } from "./content";
+import { headingId, type Block } from "./content";
 import SHOTS from "./shots.json";
 
 type Shot = { width: number; height: number; light: string; dark: string };
 
-/*
- * `code`, **bold** and [links](/to) in one pass, so a sentence is written once and rendered to both
- * the page and the Markdown. Deliberately not a Markdown library: this is the whole of the inline
- * syntax the documentation uses, and a parser for it is a dozen lines.
- */
 const TOKEN = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
 const LINK = /^\[([^\]]+)\]\(([^)]+)\)$/;
 
@@ -17,20 +13,31 @@ export function Inline({ text }: { text: string }): ReactNode {
   return text.split(TOKEN).map((part, i) => {
     if (part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
     if (part.startsWith("**") && part.endsWith("**"))
-      return <strong key={i}>{part.slice(2, -2)}</strong>;
+      return (
+        <strong key={i}>
+          <Inline text={part.slice(2, -2)} />
+        </strong>
+      );
     const link = LINK.exec(part);
     if (link)
       return (
         <a className="doc-link" href={link[2]} key={i}>
-          {link[1]}
+          <Inline text={link[1]} />
         </a>
       );
-    if (part.startsWith("*") && part.endsWith("*")) return <em key={i}>{part.slice(1, -1)}</em>;
+    if (part.startsWith("*") && part.endsWith("*"))
+      return (
+        <em key={i}>
+          <Inline text={part.slice(1, -1)} />
+        </em>
+      );
     return part;
   });
 }
 
 export function Blocks({ blocks }: { blocks: Block[] }) {
+  const seenHeadings = new Map<string, number>();
+
   return blocks.map((block, i) => {
     switch (block.kind) {
       case "p":
@@ -39,8 +46,17 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
             <Inline text={block.text} />
           </p>
         );
-      case "h":
-        return <h2 key={i}>{block.text}</h2>;
+      case "h": {
+        const base = headingId(block.text) || "section";
+        const count = (seenHeadings.get(base) ?? 0) + 1;
+        seenHeadings.set(base, count);
+        const id = count === 1 ? base : `${base}-${count}`;
+        return (
+          <h2 id={id} key={i}>
+            {block.text}
+          </h2>
+        );
+      }
       case "note":
         return (
           <p className="doc-note" key={i}>
@@ -59,36 +75,84 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
         );
       case "command":
         return <CopyCommand command={block.command} key={i} />;
+      case "code":
+        return <CodeBlock lang={block.lang} title={block.title} code={block.code} key={i} />;
+      case "codeTabs":
+        return <CodeTabsBlock label={block.label} tabs={block.tabs} key={i} />;
+      case "steps":
+        return (
+          <ol className="doc-steps" key={i}>
+            {block.items.map((step, idx) => (
+              <li className="doc-step" key={step.title}>
+                <span className="doc-step-num" aria-hidden="true">
+                  {idx + 1}
+                </span>
+                <div className="doc-step-body">
+                  <h3>{step.title}</h3>
+                  <p>
+                    <Inline text={step.body} />
+                  </p>
+                  {step.command && <CopyCommand command={step.command} />}
+                  {step.code && (
+                    <CodeBlock
+                      lang={step.code.lang}
+                      title={step.code.title}
+                      code={step.code.code}
+                    />
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+        );
+      case "table":
+        return (
+          <div className="doc-table-wrap" key={i} role="region" aria-label="Comparison Table">
+            <table className="doc-table">
+              <thead>
+                <tr>
+                  {block.headers.map((head, j) => (
+                    <th key={j} scope="col">
+                      <Inline text={head} />
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {block.rows.map((row, r) => (
+                  <tr key={r}>
+                    {row.map((cell, c) => (
+                      <td key={c}>
+                        <Inline text={cell} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      case "media":
+        return (
+          <figure
+            className={block.frame === "studio" ? "doc-media doc-media--studio" : "doc-media"}
+            key={i}
+          >
+            <div className="doc-media-stage">
+              <img
+                src={block.src}
+                alt={block.alt}
+                width={block.width}
+                height={block.height}
+              />
+            </div>
+            {block.caption && <figcaption className="doc-media-caption">{block.caption}</figcaption>}
+          </figure>
+        );
       case "shot": {
-        /*
-         * A capture of the running product, taken by `scripts/capture-docs.mjs` against a real
-         * daemon and clipped to the surface this page describes.
-         *
-         * `srcset` with a `2x` descriptor rather than a width from the manifest: the file is
-         * captured at twice its size, and this is how a picture says so. The browser then draws it
-         * at half its own pixels, which means it can never be scaled up past its true size even if
-         * the file on disk is not the one the manifest was written for. Sizing it from a number
-         * held somewhere else is what let a stale capture be stretched into a box meant for a
-         * different one.
-         *
-         * The names carry a hash of their bytes, so a changed capture is a changed name and no
-         * cache can serve the old picture at the new size.
-         *
-         * Both themes are in the markup and the stylesheet shows one, because a
-         * `prefers-color-scheme` picture would ignore the theme the reader actually chose. Both
-         * carry the same description: the hidden one is removed from the tree by `display: none`,
-         * so nobody meets it twice, and marking the dark one decorative left every capture on the
-         * site describing itself to nobody whenever dark was the theme in use.
-         */
         const s = (SHOTS as Record<string, Shot>)[block.name];
         if (!s) return null;
         return (
-          /*
-           * Focusable, and named. On a narrow window the figure is a horizontal scroller holding
-           * 870px of picture in 350px of column, and with nothing focusable in it a keyboard could
-           * not reach the right-hand two thirds of any capture on the site. `tabindex` and a role
-           * are what make a scroll container a place the keyboard can go.
-           */
           <figure
             className={block.cropped ? "doc-shot is-cropped" : "doc-shot"}
             key={i}
@@ -116,10 +180,6 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
         );
       }
       case "keys":
-        /*
-         * A shortcut is a key, and it has to look like one. Set as body text, a lone `h` on its own
-         * line reads as a typo rather than as the thing you press.
-         */
         return (
           <dl className="doc-terms doc-keys" key={i}>
             {block.items.map(([ks, meaning]) => (
@@ -129,7 +189,9 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
                     <kbd key={k}>{k}</kbd>
                   ))}
                 </dt>
-                <dd>{meaning}</dd>
+                <dd>
+                  <Inline text={meaning} />
+                </dd>
               </div>
             ))}
           </dl>

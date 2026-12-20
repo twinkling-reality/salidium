@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
-const title = "Salidium: Agent output, turned into a visual report";
+const title = "Salidium: Understand software at agent speed";
 const description =
-  "Salidium reads a Claude Code or Codex run and tells you what changed, why, which checks passed, and what it flagged for a human. Runs on your machine.";
+  "Visual comprehension for every codebase. Turn any repository or coding-agent session into clear diagrams and verified answers with Salidium CLI and the Salidium Live macOS overlay.";
 
 /*
  * The link card. It is a capture of the running interface at 1200x630, written by
