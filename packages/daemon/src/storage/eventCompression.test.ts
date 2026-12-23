@@ -37,6 +37,15 @@ describe('event payload compression', () => {
       status: 'ended',
       latestSeq: 1,
       title: 'Compression test',
+      counts: {
+        turns: 0,
+        toolCalls: 0,
+        filesChanged: 0,
+        linesAdded: 0,
+        linesRemoved: 0,
+        reviewOpen: 0,
+        remaining: 0,
+      },
     };
     const message: StoredEvent = {
       id: `${sessionId}#message`,

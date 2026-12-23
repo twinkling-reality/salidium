@@ -167,7 +167,7 @@ describe('CodexRolloutParser', () => {
         type: 'event_msg',
         payload: { type: 'user_message', message: 'do not turn this into work' },
       },
-    ].map(JSON.stringify);
+    ].map((record) => JSON.stringify(record));
     const warnings = parseAll(invalid, sessionId, threadId);
     expect(warnings).toHaveLength(2);
     expect(warnings.every((event) => event.kind === 'ingest.warning')).toBe(true);

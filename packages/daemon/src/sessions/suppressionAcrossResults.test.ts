@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { RunState } from '@salidium/core';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
@@ -99,7 +100,8 @@ describe('credential-dump suppression', () => {
     }
 
     // The upgrade path writes the newer result into state; it must not undo the suppression.
-    const activity = daemon.registry.snapshot(SESSION)?.state.activities.c1;
+    const activity = (daemon.registry.snapshot(SESSION)?.state as RunState | undefined)?.activities
+      .c1;
     const stateResult = activity?.result as { outputExcerpt?: string } | undefined;
     expect(stateResult?.outputExcerpt).not.toContain('zzzsecretzzz');
   });

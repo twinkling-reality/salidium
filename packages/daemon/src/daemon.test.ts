@@ -150,7 +150,7 @@ describe('daemon', () => {
       historyDays: 0,
       gitEnrichment: false,
       logLevel: 'silent',
-      alertSink: { publish: (alert) => received.push(structuredClone(alert)) },
+      alertSink: { publish: (alert) => void received.push(structuredClone(alert)) },
     });
     try {
       await waitFor(async () => received.find((alert) => alert.kind === 'queue-age'));
@@ -186,7 +186,7 @@ describe('daemon', () => {
       historyDays: 0,
       gitEnrichment: false,
       logLevel: 'silent',
-      alertSink: { publish: (alert) => received.push(structuredClone(alert)) },
+      alertSink: { publish: (alert) => void received.push(structuredClone(alert)) },
     });
     try {
       const oldSchedule = setTimeoutSpy.mock.calls.findIndex((call) => call[1] === 300_000);

@@ -192,7 +192,7 @@ describe('session history warm-up after a reducer upgrade', () => {
     seedOldSession(store, 'ancient', 1, '2024-01-01T10:00:00.000Z');
     let explanations = 0;
     const registry = new SessionRegistry(store, {
-      explainerCadence: 'while-it-works',
+      explainerCadence: 'turn',
       explainSession: async () => {
         explanations += 1;
         return { status: 'failed' } as never;

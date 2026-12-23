@@ -55,6 +55,7 @@ function buildFixtureState(): { state: RunState; links: CanvasLinksInput } {
   }
 
   const links: CanvasLinksInput = {
+    repositories: [],
     files: [
       {
         path: '/repo/app/src/auth.ts',

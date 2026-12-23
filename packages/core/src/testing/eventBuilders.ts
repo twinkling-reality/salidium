@@ -7,6 +7,11 @@ import type {
   ToolResult,
 } from '@salidium/protocol';
 
+/** Each kind of event without the fields the builder fills in. `Omit` alone would merge the kinds. */
+type WithoutEnvelope<E> = E extends CanonicalEvent
+  ? Omit<E, 'id' | 'sessionId' | 'ts' | 'tsSource' | 'source'>
+  : never;
+
 /**
  * Small builders for synthetic event streams in tests. They mimic what a provider adapter
  * produces so reducer tests read like scenarios.
@@ -239,9 +244,7 @@ export class EventBuilder {
     return this.stored({ ...this.base('session:end'), kind: 'session.ended', reason: 'other' });
   }
 
-  raw(
-    e: Omit<CanonicalEvent, 'id' | 'sessionId' | 'ts' | 'tsSource' | 'source'> & { id: string },
-  ): StoredEvent {
+  raw(e: WithoutEnvelope<CanonicalEvent> & { id: string }): StoredEvent {
     return this.stored({ ...this.base(e.id), ...e } as CanonicalEvent);
   }
 }

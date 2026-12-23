@@ -118,7 +118,6 @@ describe('encoded sensitive paths', () => {
     const result: CanonicalEvent = {
       id: `${sessionId}#tool:h1:result`,
       sessionId,
-      provider: 'codex',
       ts: '2026-10-02T00:00:00.000Z',
       tsSource: 'provider',
       source: { provider: 'codex', channel: 'hook' },

@@ -318,7 +318,7 @@ describe('ClaudeCodeTranscriptParser', () => {
       ordered.forEach((event, seq) => {
         applyEvent(state, { ...event, seq } as StoredEvent);
       });
-      const activity = state.activities[ids.edit1];
+      const activity = state.activities[ids.edit1 ?? ''];
       const file = state.files['/repo/app/src/auth/SessionManager.ts'];
       return {
         activity: {
@@ -370,7 +370,7 @@ describe('ClaudeCodeTranscriptParser', () => {
       ordered.forEach((event, seq) => {
         applyEvent(state, { ...event, seq } as StoredEvent);
       });
-      const activity = state.activities[ids.bashFail];
+      const activity = state.activities[ids.bashFail ?? ''];
       return {
         status: activity?.status,
         input: activity?.input,

@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { REDACTION_VERSION, summarizeSession } from '@salidium/core';
+import { REDACTION_VERSION, type RunState, summarizeSession } from '@salidium/core';
 import type { CanonicalEvent, StoredEvent } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PROMPT } from '../enrich/explainer.ts';
@@ -146,7 +146,7 @@ function oldStore(home: string, ids = IDS): string {
   const store = new SqliteStore(path);
   const db = (store as unknown as { db: DatabaseSync }).db;
   db.exec("PRAGMA secure_delete = OFF; DELETE FROM meta WHERE key = 'pages_clean'");
-  const registry = new SessionRegistry(store, { explain: false });
+  const registry = new SessionRegistry(store);
   for (const id of ids) {
     const events = sessionEvents(id);
     store.insertEvents(events);
@@ -154,7 +154,7 @@ function oldStore(home: string, ids = IDS): string {
     store.upsertSession(blank(id));
     const snapshot = registry.snapshot(id);
     if (!snapshot) throw new Error('the session was not read');
-    store.upsertSession(summarizeSession(snapshot.state, Date.now()));
+    store.upsertSession(summarizeSession(snapshot.state as RunState, Date.now()));
     store.replaceChanges(
       id,
       [
@@ -286,7 +286,7 @@ describe('cleaning stored history with the current redaction rules', () => {
     });
 
     // The next read derives the history again, from the cleaned events.
-    const registry = new SessionRegistry(store, { explain: false });
+    const registry = new SessionRegistry(store);
     const snapshot = registry.snapshot(IDS[0] ?? '');
     expect(snapshot?.changes.length).toBeGreaterThan(0);
     expect(JSON.stringify(snapshot)).not.toContain(TOKEN);
@@ -568,7 +568,7 @@ describe('cleaning stored history with the current redaction rules', () => {
     const cleaning = clean(store);
     cleaning.start();
     await cleaning.settled();
-    const registry = new SessionRegistry(store, { explain: false });
+    const registry = new SessionRegistry(store);
     registry.ingest('claude-code:own-new', own('claude-code:own-new'), { cwd: FOLDER });
     registry.flushAll();
     expect(registry.explainerUsage()?.outputTokens).toBe(14);

@@ -11,7 +11,6 @@ describe('generated explanation redaction', () => {
       kind: 'salidium.explanation',
       id: 'claude-code:test#explanation:1',
       sessionId: 'claude-code:test',
-      provider: 'claude-code',
       ts: '2026-08-18T00:00:00.000Z',
       tsSource: 'ingest',
       source: { provider: 'claude-code', channel: 'salidium' },
@@ -44,7 +43,6 @@ describe('MCP file-read suppression', () => {
   const completed: CanonicalEvent = {
     id: 'claude-code:test#result:mcp-1',
     sessionId: 'claude-code:test',
-    provider: 'claude-code',
     ts: '2026-08-18T00:00:00.000Z',
     tsSource: 'provider',
     source: { provider: 'claude-code', channel: 'transcript' },
@@ -157,7 +155,6 @@ describe('command credential-output suppression', () => {
     const completed: CanonicalEvent = {
       id: 'codex:test#result:env-1',
       sessionId: 'codex:test',
-      provider: 'codex',
       ts: '2026-08-18T00:00:00.000Z',
       tsSource: 'provider',
       source: { provider: 'codex', channel: 'transcript' },
@@ -189,7 +186,6 @@ describe('reads that are not shaped as reads', () => {
     ({
       id: 'codex:test#result:r1',
       sessionId: 'codex:test',
-      provider: 'codex',
       ts: '2026-10-02T00:00:00.000Z',
       tsSource: 'provider',
       source: { provider: 'codex', channel: 'rollout' },
@@ -267,7 +263,6 @@ describe('secrets in a file change', () => {
   const change = (lines: string[]): CanonicalEvent => ({
     id: 'claude-code:test#result:edit-1',
     sessionId: 'claude-code:test',
-    provider: 'claude-code',
     ts: '2026-08-18T00:00:00.000Z',
     tsSource: 'provider',
     source: { provider: 'claude-code', channel: 'transcript' },
@@ -279,10 +274,10 @@ describe('secrets in a file change', () => {
       changes: [
         {
           path: '/repo/app/config.ts',
-          kind: 'update',
+          change: 'update',
+          applied: true,
           linesAdded: 1,
           linesRemoved: 1,
-          countsExact: true,
           hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines }],
         },
       ],
@@ -482,7 +477,6 @@ describe('ids that hold text', () => {
         {
           id: 'claude-code:test#p',
           sessionId: 'claude-code:test',
-          provider: 'claude-code',
           ts: '2026-08-18T00:00:00.000Z',
           tsSource: 'provider',
           source: { provider: 'claude-code', channel: 'transcript' },

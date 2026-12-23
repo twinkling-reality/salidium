@@ -434,9 +434,7 @@ describe('session-granular retention', () => {
       expect(store.getSession(expired)).toBeUndefined();
       expect(store.getSource('/provider/expired.jsonl')).toBeDefined();
       expect(store.isSessionTombstoned(expired)).toBe(true);
-      expect(
-        registry.ingest(expired, [{ ...message(expired), seq: undefined } as CanonicalEvent]),
-      ).toBe(0);
+      expect(registry.ingest(expired, [message(expired) as CanonicalEvent])).toBe(0);
       expect(store.getSession(working)).toBeDefined();
       expect(store.getSession(pinned)).toBeDefined();
       expect(store.getSession(live)).toBeDefined();
@@ -466,9 +464,7 @@ describe('session-granular retention', () => {
       expect(store.getSession(sessionId)).toBeUndefined();
       expect(store.getSource(path)).toBeDefined();
       expect(store.isSessionTombstoned(sessionId)).toBe(true);
-      expect(
-        registry.ingest(sessionId, [{ ...message(sessionId), seq: undefined } as CanonicalEvent]),
-      ).toBe(0);
+      expect(registry.ingest(sessionId, [message(sessionId) as CanonicalEvent])).toBe(0);
     } finally {
       registry.close();
       store.close();

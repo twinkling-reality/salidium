@@ -773,7 +773,7 @@ describe('reducer: provider keys on records that still have a prototype', () => 
     expect(state.activityOrder).toEqual(['constructor']);
     expect(state.counters.toolCalls).toBe(1);
     expect(state.verifications.map((v) => v.callId)).toEqual(['constructor']);
-    expect(() => projectSession(state, '2026-01-01T00:00:00.000Z')).not.toThrow();
+    expect(() => projectSession(state, Date.parse('2026-01-01T00:00:00.000Z'))).not.toThrow();
   });
 
   it('records a file at path __proto__ without replacing any prototype', () => {

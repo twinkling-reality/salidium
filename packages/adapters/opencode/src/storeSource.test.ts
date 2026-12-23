@@ -811,7 +811,7 @@ describe('OpenCode raw records', () => {
       raw: undefined,
     });
 
-    store.update(id, ids.answer, stepData(T0 + 60, [{ type: 'text', text: 'Rewritten.' }]));
+    store.update(id, ids.answer ?? '', stepData(T0 + 60, [{ type: 'text', text: 'Rewritten.' }]));
     expect(source.readRawRecord(path, ref)).toEqual({
       raw: undefined,
       reason: 'provider record changed since ingestion',
@@ -1077,7 +1077,7 @@ describe('OpenCode raw records', () => {
       .find((e) => e.source.ref?.recordId === `${id}/${withFile.id}`)?.source.ref;
     const read = createOpenCodeStoreSource().readRawRecord(path, ref ?? {});
     expect(read).toMatchObject({ paths: [name], uris: [uri] });
-    expect(read.uris?.some(isSensitiveUri)).toBe(true);
+    expect('uris' in read && read.uris?.some(isSensitiveUri)).toBe(true);
   });
 
   it('splits an MCP name at its first underscore when nothing sensitive is read', () => {

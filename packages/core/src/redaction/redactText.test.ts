@@ -171,7 +171,7 @@ describe('credentials in structured text', () => {
         '{"aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}',
         '{"aws_secret_access_key": "[AWS_SECRET#1]"}',
       ],
-    ]) {
+    ] as const) {
       expect(redact(text)).toBe(expected);
       expect(() => JSON.parse(redact(text))).not.toThrow();
     }
