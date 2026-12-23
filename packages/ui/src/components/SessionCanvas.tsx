@@ -4,11 +4,9 @@ export {
   BeforeAfter,
   Chain,
   Converge,
-  Explained,
   ExplanationPending,
   Legend,
   type Marks,
-  ObservedBlueprintFallback,
   Tree,
 } from './canvas/NarrativeLens.tsx';
 export { ProjectMapTopologySection } from './canvas/ProjectMapTopologySection.tsx';
