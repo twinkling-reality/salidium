@@ -1418,7 +1418,7 @@ describe('text stored before a rule existed', () => {
       titleSource: 'provider' as const,
       cwd: '/repo/[SECRET#1]',
     };
-    let changed: ((summary: typeof summary) => void) | undefined;
+    let changed: ((changedSummary: typeof summary) => void) | undefined;
     const entryHome = mkdtempSync(join(tmpdir(), 'salidium-consumer-entry-'));
     const { token: entryToken } = createConsumerCredential(entryHome, 'entry test');
     const routes = createConsumerRoutes({

@@ -86,7 +86,7 @@ function mapAt(commit: string): ProjectMap {
     version: 0,
     experimental: true,
     generatedAt: '2026-10-02T12:00:00.000Z',
-    indexer: { name: 'salidium-project-map', version: '0.1.0' },
+    indexer: { name: 'salidium-project-map', version: '0.1.0', git: '2.50.1' },
     repository: {
       root: REPO,
       commit,
@@ -788,7 +788,7 @@ describe('cross-lane worktree blast-radius overlaps', () => {
       ],
       withheld: 0,
       repositories: new Map([
-        [REPO, { status: 'mapped', map: projectMap, commit: { id: END, chosen: 'session-start' } }],
+        [REPO, { status: 'mapped', map: projectMap, commit: END, chosen: 'session-start' }],
       ]),
       session: laneA,
       peerSessions: [laneB, sameWorktreePeer, otherRepoPeer],
@@ -944,10 +944,15 @@ describe('cross-lane worktree blast-radius overlaps', () => {
       }
       for (const [idx, sha] of (opts.commits ?? []).entries()) {
         events.push(
-          ...b.command(`g${idx}`, 'git commit -m "ok"', `[main ${sha.slice(0, 7)}] ok`, {
-            exitCode: 0,
-            gitOperation: { commit: { sha } },
-          }),
+          ...b
+            .command(`g${idx}`, 'git commit -m "ok"', `[main ${sha.slice(0, 7)}] ok`, {
+              exitCode: 0,
+            })
+            .map((event) =>
+              event.kind === 'tool.completed' && event.result?.kind === 'command'
+                ? { ...event, result: { ...event.result, gitOperation: { commit: { sha } } } }
+                : event,
+            ),
         );
       }
       if (opts.status !== 'working' && opts.status !== 'waiting') {

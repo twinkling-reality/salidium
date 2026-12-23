@@ -97,7 +97,7 @@ describe('Wave 6 Daemon: Closed-loop agent session structural attribution', () =
           cwd: repoDir,
           repoRoot: repoDir,
           title: 'Wire panel to database',
-          status: 'done',
+          status: 'ended',
           startedAt: nowIso,
           lastEventAt: nowIso,
           counts: {
@@ -106,15 +106,10 @@ describe('Wave 6 Daemon: Closed-loop agent session structural attribution', () =
             filesChanged: 1,
             linesAdded: 2,
             linesRemoved: 1,
-            checksPassed: 0,
-            checksFailed: 0,
-            errors: 0,
+            reviewOpen: 0,
+            remaining: 0,
           },
-          verdict: 'clean',
-          verification: 'none',
           latestSeq: 2,
-          lastSeenSeq: 0,
-          pinned: false,
         });
         store.insertEvents([
           {
@@ -143,7 +138,9 @@ describe('Wave 6 Daemon: Closed-loop agent session structural attribution', () =
               changes: [
                 {
                   path: join(repoDir, 'src/ui/panel.ts'),
-                  kind: 'edit',
+                  change: 'update',
+                  linesAdded: 1,
+                  linesRemoved: 1,
                   applied: true,
                 },
               ],

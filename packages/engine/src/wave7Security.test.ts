@@ -439,7 +439,7 @@ describe('Wave 7 Engine Security & Persistence', () => {
     const built = await buildSnapshot({ repoRoot: repoDir, snapshotsRoot: snapsDir, repoId });
     const snap = openSnapshot(built.dir);
     const runtime = await loadPreciseRuntime();
-    const pool = new runtime.PreciseIncrementalPool({ maxWorkers: 1, idleMs: 30_000 });
+    const pool = new runtime.PreciseIncrementalPool({ maxResidentRepos: 1, idleTtlMs: 30_000 });
     try {
       // Edit 1 (primes resident BuilderProgram)
       writeFileSync(
@@ -447,6 +447,7 @@ describe('Wave 7 Engine Security & Persistence', () => {
         'export function add(a: number, b: number): number { return a + b + 1; }\n',
       );
       const ov1 = createWorkingTreeOverlay(repoDir, snap);
+      if (!ov1) throw new Error('no overlay for the first edit');
       ov1.refresh(true);
       const vfs1 = ov1.exportVfsOverlay();
       expect(vfs1.dirty).toBe(true);
@@ -459,6 +460,7 @@ describe('Wave 7 Engine Security & Persistence', () => {
         'export function add(a: number, b: number): number { return a + b + 2; }\n',
       );
       const ov2 = createWorkingTreeOverlay(repoDir, snap);
+      if (!ov2) throw new Error('no overlay for the second edit');
       ov2.refresh(true);
       const vfs2 = ov2.exportVfsOverlay();
       expect(vfs2.dirty).toBe(true);

@@ -139,7 +139,7 @@ function sampleMap(commit = END): ProjectMap {
     version: 0,
     experimental: true,
     generatedAt: GENERATED_AT,
-    indexer: { name: 'salidium-project-map', version: '0.1.0' },
+    indexer: { name: 'salidium-project-map', version: '0.1.0', git: '2.50.1' },
     repository: {
       root: REPO,
       commit,

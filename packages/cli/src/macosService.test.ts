@@ -388,7 +388,7 @@ describe('menu bar byte rendering', () => {
 
     const expected = new Set(
       byteLabelVectors.map(([, label]) => {
-        const [value, unit] = label.split(' ');
+        const [value = '', unit] = label.split(' ');
         const decimals = value.includes('.') ? (value.split('.')[1]?.length ?? 0) : 0;
         return unit === 'B' ? 'B' : `%.${decimals}f ${unit}`;
       }),

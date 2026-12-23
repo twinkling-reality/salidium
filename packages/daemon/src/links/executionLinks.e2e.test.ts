@@ -142,7 +142,8 @@ describe('execution links end to end', () => {
     const { body: fromOwner } = await links();
     expect({ ...fromConsumer, generatedAt: '' }).toEqual({ ...fromOwner, generatedAt: '' });
     // The owner token does not open the consumer surface, and nothing opens it without a credential.
-    for (const headers of [{ Authorization: `Bearer ${daemon.token}` }, {}]) {
+    const refusals: Record<string, string>[] = [{ Authorization: `Bearer ${daemon.token}` }, {}];
+    for (const headers of refusals) {
       const refused = await fetch(url, { headers });
       expect(refused.status).toBe(401);
     }

@@ -69,9 +69,11 @@ describe('Daemon security hardening: static boundary, companion privilege isolat
       home,
       port: 0,
       uiDist,
-      explainerMode: 'off',
-      watch: false,
-      backfill: false,
+      userHome: join(root, 'user'),
+      historyDays: 0,
+      gitEnrichment: false,
+      providers: [],
+      logLevel: 'silent',
     });
 
     try {
@@ -140,9 +142,11 @@ describe('Daemon security hardening: static boundary, companion privilege isolat
     const daemon = await startDaemon({
       home,
       port: 0,
-      explainerMode: 'off',
-      watch: false,
-      backfill: false,
+      userHome: join(root, 'user'),
+      historyDays: 0,
+      gitEnrichment: false,
+      providers: [],
+      logLevel: 'silent',
     });
 
     try {
@@ -157,7 +161,7 @@ describe('Daemon security hardening: static boundary, companion privilege isolat
           cwd: repoDir,
           repoRoot: repoDir,
           title: `Debug with key ${secretCanary}`,
-          status: 'done',
+          status: 'ended',
           startedAt: now,
           lastEventAt: now,
           counts: {
@@ -166,15 +170,10 @@ describe('Daemon security hardening: static boundary, companion privilege isolat
             filesChanged: 1,
             linesAdded: 1,
             linesRemoved: 1,
-            checksPassed: 0,
-            checksFailed: 0,
-            errors: 0,
+            reviewOpen: 0,
+            remaining: 0,
           },
-          verdict: 'clean',
-          verification: 'unverified',
           latestSeq: 2,
-          lastSeenSeq: 0,
-          pinned: false,
         });
         store.insertEvents([
           {
@@ -200,7 +199,15 @@ describe('Daemon security hardening: static boundary, companion privilege isolat
             isError: false,
             result: {
               kind: 'fileChanges',
-              changes: [{ path: join(repoDir, 'src/ui/view.ts'), kind: 'edit', applied: true }],
+              changes: [
+                {
+                  path: join(repoDir, 'src/ui/view.ts'),
+                  change: 'update',
+                  linesAdded: 1,
+                  linesRemoved: 1,
+                  applied: true,
+                },
+              ],
             },
           },
         ]);

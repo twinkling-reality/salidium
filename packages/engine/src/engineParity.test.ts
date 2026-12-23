@@ -290,7 +290,11 @@ describe('@salidium/views + @salidium/engine open-core contracts', () => {
       });
       const snap = openSnapshot(built.dir);
       const symbols = SymbolIndex.build(snap);
-      const poly = buildPolyglotStructuralIndex({ snapshot: snap, symbols });
+      const poly = buildPolyglotStructuralIndex({
+        sourceId: '1122334455667788',
+        snapshot: snap,
+        symbols,
+      });
       expect(
         poly.extensions.some(
           (e) => e.lang === 'rust' && e.name === 'Store' && e.implementations.length >= 1,

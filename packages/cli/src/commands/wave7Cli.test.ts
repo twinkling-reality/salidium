@@ -141,7 +141,7 @@ function makeValidScipBytes(relFile: string): Buffer {
     ],
     externalSymbols: [],
   };
-  return encodeScipIndex(idx);
+  return Buffer.from(encodeScipIndex(idx));
 }
 
 afterEach(() => {
@@ -170,7 +170,7 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
     expect(missing.ok).toBe(false);
     if (!missing.ok) {
       expect(missing.reason).toBe('indexer-unavailable');
-      expect(missing.guidance.some((g) => g.installCommand.includes('rust-analyzer'))).toBe(true);
+      expect(missing.guidance?.some((g) => g.installCommand.includes('rust-analyzer'))).toBe(true);
     }
 
     // 2. Valid mock rust-analyzer binary on restricted searchPathDirs -> atomic install 0600 in 0700
@@ -476,11 +476,13 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
 
     // MCP install + hook CLI dry-run entrypoints
     const mcpInstallRes = installMcpClientConfigs({
-      clients: ['claude-code'],
-      homeDir,
+      targets: ['claude-code'],
+      baseDir: homeDir,
       dryRun: true,
     });
     expect(mcpInstallRes.ok).toBe(true);
+    expect(mcpInstallRes.entries.map((entry) => entry.target)).toEqual(['claude-code']);
+    expect(mcpInstallRes.entries[0]?.configPath).toBe(join(homeDir, '.claude.json'));
     const hookHelpIo = makeIo();
     const hookCode = runHookCommand(
       ['hook', 'install', 'codex', `--config-dir=${homeDir}`, '--dry-run', '--json'],

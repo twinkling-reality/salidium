@@ -107,7 +107,6 @@ describe('Wave 7 daemon /api/explorer/search, review export & diagnostics securi
       historyDays: 0,
       gitEnrichment: false,
       historyWarmup: false,
-      autoPrecise: false,
     });
     daemons.push(handle);
 

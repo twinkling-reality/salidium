@@ -106,7 +106,7 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
         cwd: activeRepo,
         repoRoot: activeRepo,
         title: 'Refactor order store',
-        status: 'done',
+        status: 'ended',
         startedAt: nowIso,
         lastEventAt: nowIso,
         counts: {
@@ -115,15 +115,10 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
           filesChanged: 1,
           linesAdded: 2,
           linesRemoved: 1,
-          checksPassed: 0,
-          checksFailed: 0,
-          errors: 0,
+          reviewOpen: 0,
+          remaining: 0,
         },
-        verdict: 'clean',
-        verification: 'none',
         latestSeq: 2,
-        lastSeenSeq: 0,
-        pinned: false,
       });
       seedStore.insertEvents([
         {
@@ -149,7 +144,15 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
           isError: false,
           result: {
             kind: 'fileChanges',
-            changes: [{ path: join(activeRepo, 'src/db/store.ts'), kind: 'edit', applied: true }],
+            changes: [
+              {
+                path: join(activeRepo, 'src/db/store.ts'),
+                change: 'update',
+                linesAdded: 1,
+                linesRemoved: 1,
+                applied: true,
+              },
+            ],
           },
         },
       ]);
@@ -502,7 +505,7 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
         cwd: bigRepo,
         repoRoot: bigRepo,
         title: 'Harden order handler flow',
-        status: 'done',
+        status: 'ended',
         startedAt: nowIso,
         lastEventAt: nowIso,
         counts: {
@@ -511,15 +514,10 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
           filesChanged: 1,
           linesAdded: 3,
           linesRemoved: 1,
-          checksPassed: 1,
-          checksFailed: 0,
-          errors: 0,
+          reviewOpen: 0,
+          remaining: 0,
         },
-        verdict: 'clean',
-        verification: 'passed',
         latestSeq: 2,
-        lastSeenSeq: 0,
-        pinned: false,
       });
       seedStore.insertEvents([
         {
@@ -546,7 +544,13 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
           result: {
             kind: 'fileChanges',
             changes: [
-              { path: join(bigRepo, 'packages/pkg01/src/handler.ts'), kind: 'edit', applied: true },
+              {
+                path: join(bigRepo, 'packages/pkg01/src/handler.ts'),
+                change: 'update',
+                linesAdded: 1,
+                linesRemoved: 1,
+                applied: true,
+              },
             ],
           },
         },

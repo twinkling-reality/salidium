@@ -1,5 +1,6 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { RunState } from '@salidium/core';
 import type {
   DaemonInfo,
   SessionSnapshot,
@@ -145,7 +146,7 @@ describe('session stream replay safety', () => {
   });
 
   it('rejects noncanonical time scrubs before asking the registry to replay', async () => {
-    const stateAtTime = vi.fn(() => ({ state: { latestSeq: 3 } }));
+    const stateAtTime = vi.fn(() => ({ state: { latestSeq: 3 } as RunState }));
     const base = await fixture({ stateAtTime });
     for (const atTime of ['2026-08-19T12:34:56Z', '2026-08-19T08:34:56.000-04:00', 'not-a-time']) {
       const response = await fetch(

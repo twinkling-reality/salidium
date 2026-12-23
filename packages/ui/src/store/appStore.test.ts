@@ -81,7 +81,7 @@ beforeEach(() => {
 
 describe('personalization store lifecycle', () => {
   it('does not let an older profile read overwrite a completed save', async () => {
-    let finishRead = (_value: PersonalizationSettings) => undefined;
+    let finishRead = (_value: PersonalizationSettings): void => undefined;
     const delayedRead = new Promise<PersonalizationSettings>((resolve) => {
       finishRead = resolve;
     });
@@ -183,7 +183,7 @@ describe('daemon connection lifecycle', () => {
 
 describe('operations store lifecycle', () => {
   it('does not let an older health poll overwrite an accepted policy write', async () => {
-    let finishPoll = (_value: OperationsOverview) => undefined;
+    let finishPoll = (_value: OperationsOverview): void => undefined;
     const delayedPoll = new Promise<OperationsOverview>((resolve) => {
       finishPoll = resolve;
     });
@@ -207,7 +207,7 @@ describe('operations store lifecycle', () => {
   });
 
   it('merges acknowledged alerts into the latest health and configuration snapshot', async () => {
-    let finishAcknowledge = (_value: LocalAlertState) => undefined;
+    let finishAcknowledge = (_value: LocalAlertState): void => undefined;
     const acknowledged = new Promise<LocalAlertState>((resolve) => {
       finishAcknowledge = resolve;
     });

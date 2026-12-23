@@ -93,12 +93,13 @@ describe('long sessions', () => {
     for (let i = 0; i < 50; i++) {
       // An explicit id: the builder's own `msg:<seq>` counter restarts per builder, so a second
       // builder's messages collide with the first's and dedupe away.
-      const one = b.raw({
+      const late = {
         id: `late:${i}`,
-        kind: 'agent.message',
+        kind: 'agent.message' as const,
         text: 'one more',
-        phase: 'commentary',
-      });
+        phase: 'commentary' as const,
+      };
+      const one = b.raw(late);
       const t1 = performance.now();
       coordinator.ingest([one]);
       singles.push(performance.now() - t1);

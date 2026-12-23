@@ -94,42 +94,47 @@ function sample(): ExecutionLinks {
           { module: core, kind: 'contains', provenance: 'observed', rule: 'nearest package.json' },
         ],
         neighbours: [
-          ['imports', 'packages/core/src/money.ts', 'probe', false],
-          ['imported-by', 'packages/app/src/checkout.ts', 'exports:development', false],
-          ['imported-by', 'packages/core/src/pay.test.ts', 'ts-extension', true],
-        ]
-          .map(([direction, path, rule, changed], i) => ({
+          ...(
+            [
+              ['imports', 'packages/core/src/money.ts', 'probe', false],
+              ['imported-by', 'packages/app/src/checkout.ts', 'exports:development', false],
+              ['imported-by', 'packages/core/src/pay.test.ts', 'ts-extension', true],
+            ] as const
+          ).map(([direction, path, rule, changed], i) => ({
             direction,
             edge: edge(i),
-            kind: 'imports',
-            provenance: 'observed',
+            kind: 'imports' as const,
+            provenance: 'observed' as const,
             rule,
             node: `file:${path}`,
-            nodeKind: 'file',
+            nodeKind: 'file' as const,
             path,
             name: null,
-            role: String(path).includes('.test.')
-              ? { value: 'test', provenance: 'inferred', rule: 'name matches *.test.* or *.spec.*' }
+            role: path.includes('.test.')
+              ? {
+                  value: 'test' as const,
+                  provenance: 'inferred' as const,
+                  rule: 'name matches *.test.* or *.spec.*',
+                }
               : null,
             changed,
             evidence: [{ path: 'packages/core/src/pay.ts', line: 3 }],
-          }))
-          .concat([
-            {
-              direction: 'imports',
-              edge: edge(9),
-              kind: 'imports',
-              provenance: 'observed',
-              rule: 'external',
-              node: 'package:zod',
-              nodeKind: 'external-package',
-              path: null,
-              name: 'zod',
-              role: null,
-              changed: false,
-              evidence: [],
-            },
-          ]),
+          })),
+          {
+            direction: 'imports',
+            edge: edge(9),
+            kind: 'imports',
+            provenance: 'observed',
+            rule: 'external',
+            node: 'package:zod',
+            nodeKind: 'external-package',
+            path: null,
+            name: 'zod',
+            role: null,
+            changed: false,
+            evidence: [],
+          },
+        ],
         neighboursTotal: 4,
         neighboursTruncated: false,
       },

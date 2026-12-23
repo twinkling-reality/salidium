@@ -174,7 +174,7 @@ describe('the generated explanation fails silently', () => {
     const event = await explain(state, {
       backend: backend(() => Promise.resolve(VALID)),
     });
-    applyEvent(state, { ...(event as never), seq: 2 } as StoredEvent);
+    applyEvent(state, { ...event, seq: 2 } as StoredEvent);
     const view = projectSession(state, Date.parse('2026-01-01T00:01:00.000Z'));
     expect(view.explained).toBeDefined();
     expect(view.verified.runs).toHaveLength(0);

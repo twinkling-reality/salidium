@@ -109,7 +109,8 @@ describe('the list entry cache', () => {
   });
 
   it('rebuilds only the session with new evidence', async () => {
-    summaries[7] = summary(7, { latestSeq: 2, counts: { ...summaries[7].counts, turns: 2 } });
+    const { counts } = summary(7);
+    summaries[7] = summary(7, { latestSeq: 2, counts: { ...counts, turns: 2 } });
     const { count, body } = await rebuilt();
     expect(count).toBe(1);
     expect(body.sessions.find((s) => s.id === 'claude-code:s7')?.evidenceSeq).toBe(2);

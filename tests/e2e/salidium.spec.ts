@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { OperationsOverview } from '@salidium/protocol';
+import type { OperationsOverview } from '../../packages/protocol/dist/index.js';
 import { expect, openSalidium, test } from './fixtures.ts';
 
 async function expectNoA11yViolations(page: import('@playwright/test').Page): Promise<void> {
@@ -979,7 +979,7 @@ test('operations mutations expose pending and failed action states without an un
   page,
   daemon,
 }) => {
-  let finishReset = () => undefined;
+  let finishReset = (): void => undefined;
   const resetReleased = new Promise<void>((resolve) => {
     finishReset = resolve;
   });

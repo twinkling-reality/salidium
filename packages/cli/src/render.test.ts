@@ -88,7 +88,7 @@ describe('renderReport control characters', () => {
           moves: [
             {
               kind: 'action-scope',
-              relation: 'thesis',
+              relation: 'nucleus',
               epistemic: 'observed',
               plainText: 'Updated daemon.ts (+30 -8) across 1 turn.',
               segments: [{ kind: 'text', text: 'Updated daemon.ts (+30 -8) across 1 turn.' }],
@@ -123,9 +123,23 @@ describe('renderReport control characters', () => {
               linesRemoved: 8,
               verifiedAfter: false,
               verificationLevel: 'none',
+              untouchedCallerCount: 0,
+              turnIndexes: [0],
             },
           ],
           driftByPath: { '/repo/packages/daemon/src/daemon.ts': 'invalidated' },
+          regressedChecks: [],
+          newlyPassingChecks: [],
+          newlyExposedCallers: [],
+          verificationTransitions: [],
+          filesAdded: [],
+          filesModified: ['/repo/packages/daemon/src/daemon.ts'],
+          blastRadiusDelta: {
+            unverifiedDependentsBefore: 0,
+            unverifiedDependentsAfter: 0,
+            delta: 0,
+            newlyExposedDependents: [],
+          },
         },
         steering: {
           sessionId: 'claude-code:s1',

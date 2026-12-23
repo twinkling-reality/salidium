@@ -1,0 +1,45 @@
+{
+  // Every package config leaves its tests out, and vitest strips types without reading them, so a
+  // test that passes an option nobody has still runs, on the defaults, and passes. This checks them.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"]
+  },
+  "include": [
+    "packages/*/src/**/*.test.ts",
+    "packages/*/src/**/*.test.tsx",
+    "packages/adapters/*/src/**/*.test.ts",
+    "tests/**/*.ts",
+    "*.config.ts",
+    "vitest.setup.ts"
+  ],
+  // Not correct yet. Take a file off this list when its errors are fixed; add none.
+  "exclude": [
+    "packages/adapters/claude-code/src/transcriptParser.test.ts",
+    "packages/adapters/codex/src/hookPayloads.security.test.ts",
+    "packages/adapters/codex/src/rolloutParser.test.ts",
+    "packages/adapters/opencode/src/storeSource.test.ts",
+    "packages/core/src/canvas/composeCanvasSpec.test.ts",
+    "packages/core/src/query/querySession.test.ts",
+    "packages/core/src/redaction/redactEvent.test.ts",
+    "packages/core/src/redaction/redactText.test.ts",
+    "packages/core/src/state/explainerIsolation.test.ts",
+    "packages/core/src/state/reducer.test.ts",
+    "packages/daemon/src/daemon.test.ts",
+    "packages/daemon/src/sessions/explainerCadence.test.ts",
+    "packages/daemon/src/sessions/explanationStatus.test.ts",
+    "packages/daemon/src/sessions/historyWarmup.test.ts",
+    "packages/daemon/src/sessions/suppressionAcrossResults.test.ts",
+    "packages/daemon/src/storage/eventCompression.test.ts",
+    "packages/daemon/src/storage/storageLifecycle.test.ts"
+  ]
+}

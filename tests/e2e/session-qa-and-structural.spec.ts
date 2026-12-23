@@ -73,9 +73,10 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
       userHome,
       port: 0,
       uiDist,
-      explainerMode: 'off',
-      watch: false,
-      backfill: false,
+      historyDays: 0,
+      gitEnrichment: false,
+      providers: [],
+      logLevel: 'silent',
     });
     baseUrl = `http://127.0.0.1:${daemon.port}`;
     token = daemon.token;
@@ -90,7 +91,7 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
         cwd: repoDir,
         repoRoot: repoDir,
         title: 'Wire panel summary view',
-        status: 'done',
+        status: 'ended',
         startedAt: nowIso,
         lastEventAt: nowIso,
         counts: {
@@ -99,15 +100,10 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
           filesChanged: 1,
           linesAdded: 2,
           linesRemoved: 1,
-          checksPassed: 0,
-          checksFailed: 0,
-          errors: 0,
+          reviewOpen: 0,
+          remaining: 0,
         },
-        verdict: 'unverified',
-        verification: 'unverified',
         latestSeq: 2,
-        lastSeenSeq: 0,
-        pinned: false,
       });
       store.insertEvents([
         {
@@ -136,7 +132,7 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
             changes: [
               {
                 path: join(repoDir, 'src/ui/panel.ts'),
-                kind: 'edit',
+                change: 'update',
                 applied: true,
                 linesAdded: 2,
                 linesRemoved: 1,

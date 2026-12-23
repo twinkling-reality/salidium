@@ -28,18 +28,18 @@ class MiniNode {
     this.nodeName = nodeType === 3 ? '#text' : nodeType === 8 ? '#comment' : this.tagName;
   }
 
-  get firstChild() {
+  get firstChild(): MiniNode | null {
     return this.childNodes[0] ?? null;
   }
-  get lastChild() {
+  get lastChild(): MiniNode | null {
     return this.childNodes[this.childNodes.length - 1] ?? null;
   }
-  get nextSibling() {
+  get nextSibling(): MiniNode | null {
     if (!this.parentNode) return null;
     const idx = this.parentNode.childNodes.indexOf(this);
     return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null;
   }
-  get previousSibling() {
+  get previousSibling(): MiniNode | null {
     if (!this.parentNode) return null;
     const idx = this.parentNode.childNodes.indexOf(this);
     return idx > 0 ? (this.parentNode.childNodes[idx - 1] ?? null) : null;

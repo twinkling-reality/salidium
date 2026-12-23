@@ -11,7 +11,7 @@ import type { HookIngress } from '../ingest/hookIngress.ts';
 import { effectiveCadence } from '../sessions/sessionCoordinator.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
-import { createHttpServer } from './httpServer.ts';
+import { createHttpServer, type HttpServerDeps } from './httpServer.ts';
 
 /**
  * Where the stop stops being a preference and becomes something the daemon schedules from: the
@@ -58,6 +58,7 @@ beforeAll(async () => {
     token: TOKEN,
     port: () => (server.address() as AddressInfo).port,
     info: () => ({}) as DaemonInfo,
+    // Only the routes this file calls; the personalization ones have a test of their own.
     settings: {
       explainer: answer,
       setExplainerSettings: (change) => {
@@ -77,7 +78,7 @@ beforeAll(async () => {
           reason: null,
         };
       },
-    },
+    } as NonNullable<HttpServerDeps['settings']>,
     log: { info: () => {}, warn: () => {}, debug: () => {}, error: () => {} } as never,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

@@ -65,8 +65,22 @@ function baseView(files: FileRow[], runs: SessionView['verified']['runs'] = []):
       claims: [],
     },
     left: { glance: '', items: [] },
+    grounding: {
+      planItems: [],
+      claims: [],
+      stalePlan: false,
+      counts: {
+        corroborated: 0,
+        staticChecked: 0,
+        implementedUnverified: 0,
+        announcedOnly: 0,
+        contradicted: 0,
+        superseded: 0,
+      },
+    },
     turns: [],
     subagents: [],
+    ingest: { warnings: 0, redactions: 0, compactions: 0 },
   };
 }
 
@@ -199,7 +213,12 @@ describe('sessionHygiene', () => {
     const bg = resolveSidebarTitle({
       ...base,
       title: 'Background (from the main orchestrator lane)',
-      worktree: { name: 'lane-receipts', branch: 'lane-receipts' },
+      worktree: {
+        root: '/w/lane-receipts',
+        mainRoot: '/w/acme-checkout',
+        name: 'lane-receipts',
+        branch: 'lane-receipts',
+      },
     });
     expect(bg.title).toBe('lane-receipts');
     expect(bg.subtitle).toBe('background');
@@ -208,7 +227,12 @@ describe('sessionHygiene', () => {
     const readPath = resolveSidebarTitle({
       ...base,
       title: 'Read /Users/alice/dev/checkout/packages/ui/src/App.tsx',
-      worktree: { name: 'refunds', branch: 'refunds' },
+      worktree: {
+        root: '/w/refunds',
+        mainRoot: '/w/acme-checkout',
+        name: 'refunds',
+        branch: 'refunds',
+      },
     });
     expect(readPath.title).toBe('Read App.tsx');
     expect(readPath.subtitle).toBe('refunds');
