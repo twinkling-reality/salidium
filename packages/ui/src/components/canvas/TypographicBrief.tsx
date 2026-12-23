@@ -402,6 +402,7 @@ export function TypographicBrief({
   onRef: (ref: string) => void;
   onOpenStandaloneBrief?: () => void;
 }) {
+  const summariesOn = explanationCadence !== undefined && explanationCadence !== 'off';
   const [localHoveredPaths, setLocalHoveredPaths] = useState<ReadonlySet<string> | null>(null);
   const [localPinnedFile, setLocalPinnedFile] = useState<string | null>(null);
   const [showNoiseFiles, setShowNoiseFiles] = useState(false);
@@ -1127,7 +1128,8 @@ export function TypographicBrief({
                   : 'Written summary added after next reply'}
               </span>
             )}
-          {canPersonalize && onOpenPersonalizer && (
+          {/* Terms change only text a model wrote, so without one this link would lead nowhere. */}
+          {canPersonalize && onOpenPersonalizer && (personalized || summariesOn) && (
             <button type="button" className="ev-brief-inline-link" onClick={onOpenPersonalizer}>
               {personalized ? 'Edit terms' : 'Personalize terms'}
             </button>
