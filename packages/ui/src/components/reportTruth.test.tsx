@@ -1,7 +1,7 @@
 import type { SessionView } from '@salidium/core';
 import type { SessionSummary } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { needsCheck, resolveSessionTrust } from '../lib/sessionHygiene.ts';
+import { attentionCount, needsCheck, resolveSessionTrust } from '../lib/sessionHygiene.ts';
 import { sessionRequests } from '../lib/sessionRequests.ts';
 import { groundingBadge } from './canvas/VerificationMatrixLens.tsx';
 import { facetsForPreset, sourceLabel } from './HistoryFilter.tsx';
@@ -103,5 +103,22 @@ describe('storage growth', () => {
   it('gives no daily figure from the first minutes', () => {
     expect(perDayLabel(growth(15))).toBe('');
     expect(perDayLabel(growth(3590))).toMatch(/\/day$/);
+  });
+});
+
+describe('the number on the Checks tab', () => {
+  const view = {
+    review: {
+      groups: [
+        { rule: 'changes-unverified', severity: 'medium' },
+        { rule: 'claim-without-evidence', severity: 'medium' },
+        { rule: 'git-push', severity: 'info' },
+      ],
+    },
+  } as unknown as SessionView;
+
+  it('counts unchecked files once, not also as the warning about them', () => {
+    expect(attentionCount(view, 0, 2)).toBe(3);
+    expect(attentionCount(view, 1, 0)).toBe(3);
   });
 });

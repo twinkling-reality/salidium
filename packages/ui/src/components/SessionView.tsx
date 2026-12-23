@@ -19,7 +19,12 @@ import { activeExplanationCadence } from '../lib/explanationMode.ts';
 import { cleanSessionTitle, relativeTime, timeOfDay } from '../lib/format.ts';
 import { entrypointMeta, providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
 import { downloadSessionExport } from '../lib/sessionExport.ts';
-import { cleanModelLabel, partitionFiles, resolveWorkspaceDisplay } from '../lib/sessionHygiene.ts';
+import {
+  attentionCount,
+  cleanModelLabel,
+  partitionFiles,
+  resolveWorkspaceDisplay,
+} from '../lib/sessionHygiene.ts';
 import { usePublishedHeight } from '../lib/usePublishedHeight.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { type LiveError, useAppStore } from '../store/appStore.ts';
@@ -455,12 +460,11 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
           ? 'verification'
           : 'brief';
   const canPersonalizeSession = authRealm !== 'companion-readonly' && scrubSeq === undefined;
-  const openReviewsCount = view.review.groups.filter((g) => g.severity !== 'info').length;
   const repoUnverifiedCount = repoFiles.filter((f) => !f.verifiedAfter).length;
   const failingRunsCount = view.verified.runs.filter(
     (r) => r.outcome === 'fail' || r.outcome === 'partial',
   ).length;
-  const fallbackAttentionCount = failingRunsCount + repoUnverifiedCount + openReviewsCount;
+  const fallbackAttentionCount = attentionCount(view, failingRunsCount, repoUnverifiedCount);
   const fallbackAttentionTone: 'bad' | 'warn' | undefined =
     failingRunsCount > 0 ? 'bad' : fallbackAttentionCount > 0 ? 'warn' : undefined;
 

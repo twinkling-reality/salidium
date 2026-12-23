@@ -147,6 +147,17 @@ export interface VerificationTruth {
  * guidance. Prevents contradictory text such as claiming checks passed after edits when
  * modified repository files remain unverified.
  */
+/**
+ * What the number on the Checks tab counts: failing runs, unchecked files, and open warnings. The
+ * warning that files are unchecked is the same fact as those files, so it does not count again.
+ */
+export function attentionCount(view: SessionView, failing: number, unverified: number): number {
+  const warnings = view.review.groups.filter(
+    (g) => g.severity !== 'info' && !(g.rule === 'changes-unverified' && unverified > 0),
+  ).length;
+  return failing + unverified + warnings;
+}
+
 export function summarizeVerificationTruth(
   view: SessionView,
   repoFiles?: ReadonlyArray<FileRow>,

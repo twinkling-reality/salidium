@@ -25,7 +25,11 @@ import {
 import { createPortal } from 'react-dom';
 import type { UiExecutionLinks } from '../../api/client.ts';
 import { basename, timeOfDay } from '../../lib/format.ts';
-import { partitionFiles, summarizeVerificationTruth } from '../../lib/sessionHygiene.ts';
+import {
+  attentionCount,
+  partitionFiles,
+  summarizeVerificationTruth,
+} from '../../lib/sessionHygiene.ts';
 import { canvasStyleToOverrideVars, hasCustomCanvasPalette } from '../../lib/visualPresets.ts';
 import { type CanvasLens, type CanvasStyle, useAppStore } from '../../store/appStore.ts';
 import { PersonalizationSettings } from '../Personalization.tsx';
@@ -938,16 +942,13 @@ export function SessionCanvas(props: SessionCanvasProps) {
     view.turns.length > 1 ||
     view.subagents.length > 0;
 
-  // The warning that files are unchecked is the same fact as those files, which are counted already.
-  const openReviewsCount = view.review.groups.filter(
-    (g) =>
-      g.severity !== 'info' &&
-      !(g.rule === 'changes-unverified' && verificationTruth.repoUnverified > 0),
-  ).length;
-  const attentionCount =
-    verificationTruth.failingRuns.length + verificationTruth.repoUnverified + openReviewsCount;
+  const toReview = attentionCount(
+    view,
+    verificationTruth.failingRuns.length,
+    verificationTruth.repoUnverified,
+  );
   const attentionTone: 'bad' | 'warn' | undefined =
-    verificationTruth.failingRuns.length > 0 ? 'bad' : attentionCount > 0 ? 'warn' : undefined;
+    verificationTruth.failingRuns.length > 0 ? 'bad' : toReview > 0 ? 'warn' : undefined;
 
   const briefView = useMemo<SessionView>(() => {
     if (repoFiles.length === 0 || repoFiles.length >= view.changes.files.length) return view;
@@ -1405,7 +1406,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
     <SessionViewTabs
       activeTab={activePrimaryTab}
       onSelectTab={handleSelectViewTab}
-      attentionCount={attentionCount}
+      attentionCount={toReview}
       attentionTone={attentionTone}
     />
   );
