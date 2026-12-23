@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { claudeCodeAdapter } from '@salidium/adapter-claude-code';
 import { buildSyntheticTranscript } from '@salidium/adapter-claude-code/testing';
+import type { RunState } from '@salidium/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { readCollectionGapLedger } from '../ingest/collectionGaps.ts';
@@ -103,7 +104,7 @@ describe('a session resumed after its history was removed', () => {
     expect(resumed[0]).toBe('2026-08-16');
     expect(new Set(resumed.slice(1))).toEqual(new Set(['2026-12-20']));
     expect(resumed.length).toBeGreaterThan(10);
-    expect(registry.snapshot(sessionId)?.state.cwd).toBe('/repo/app');
+    expect((registry.snapshot(sessionId)?.state as RunState | undefined)?.cwd).toBe('/repo/app');
 
     // The line in time outlives a restart and a full read of the file.
     close();
