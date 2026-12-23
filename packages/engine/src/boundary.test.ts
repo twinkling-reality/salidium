@@ -4,7 +4,7 @@
  * Proves:
  * 1. `@salidium/views` has zero runtime dependencies and zero `node:*` imports (browser-safe).
  * 2. `@salidium/engine` depends ONLY on `@salidium/views`, `node:*`, and optional lazy `typescript/*`.
- * 3. Neither package imports `salidium-live`, Tauri/React/Vite/UI, daemon/CLI, or LLM provider SDKs.
+ * 3. Neither package imports Tauri/React/Vite/UI, daemon/CLI, or LLM provider SDKs.
  * 4. Zero circular workspace dependencies across `packages/*`.
  * 5. Importing `@salidium/engine` and running syntax/graph/impact/review/diagnostics/invariants/
  *    drift/catalog/pack/remote-tour workloads NEVER loads the `typescript` runtime package.
@@ -23,7 +23,6 @@ const VIEWS_DIR = join(REPO_ROOT, 'packages/views');
 const ENGINE_DIR = join(REPO_ROOT, 'packages/engine');
 
 const FORBIDDEN_PACKAGES = [
-  'salidium-live',
   '@tauri-apps/',
   'react',
   'react-dom',
@@ -74,7 +73,7 @@ describe('open-core package boundaries', () => {
     expect(violations).toEqual([]);
   });
 
-  it('@salidium/engine has zero forbidden, UI, daemon, CLI, live, or LLM SDK imports', () => {
+  it('@salidium/engine has zero forbidden, UI, daemon, CLI, or LLM SDK imports', () => {
     const pkg = JSON.parse(readFileSync(join(ENGINE_DIR, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
     };

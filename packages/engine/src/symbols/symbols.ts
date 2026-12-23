@@ -114,7 +114,7 @@ function own(s: string): string {
   return s.length < 13 ? s : Buffer.from(s, 'utf8').toString('utf8');
 }
 
-/** Calibrated on Salidium and salidium-live against the measured retained heap (unit 1f). */
+/** Calibrated against the measured retained heap of real TypeScript repositories. */
 const BYTES_PER_DECL = 400;
 const BYTES_PER_SITE = 60;
 const BYTES_PER_REF = 40;

@@ -2,7 +2,7 @@
  * Open-core contract and parity tests for `@salidium/views` and `@salidium/engine`.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -408,73 +408,6 @@ describe('@salidium/views + @salidium/engine open-core contracts', () => {
       expect(tour.valid).toBe(true);
       expect(tour.view.kind).toBe('tour');
       expect(tour.view.steps.length).toBeGreaterThan(0);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-
-  it('maintains deterministic behavioral parity with sibling salidium-live core when available', async () => {
-    const liveCorePath =
-      '/Users/glendonchin/dev/Technology/salidium-live/service/src/core/index.ts';
-    const liveSnapPath =
-      '/Users/glendonchin/dev/Technology/salidium-live/service/src/repo/snapshot.ts';
-    const liveSymPath =
-      '/Users/glendonchin/dev/Technology/salidium-live/service/src/engine/symbols.ts';
-    if (!existsSync(liveCorePath)) return;
-
-    const tmp = mkdtempSync(join(tmpdir(), 'salidium-parity-'));
-    try {
-      const repoDir = join(tmp, 'repo');
-      const snapsA = join(tmp, 'snapsA');
-      const snapsB = join(tmp, 'snapsB');
-      initGitRepo(repoDir, {
-        'src/alpha.ts': 'export function alpha(n: number): number { return n * 2; }\n',
-        'src/beta.ts':
-          "import { alpha } from './alpha.ts';\nexport function beta(n: number): number { return alpha(n) + 1; }\n",
-      });
-
-      const snapA = openSnapshot(
-        (
-          await buildSnapshot({
-            repoRoot: repoDir,
-            snapshotsRoot: snapsA,
-            repoId: 'aaaaaaaaaaaaaaaa',
-          })
-        ).dir,
-      );
-      const symA = SymbolIndex.build(snapA);
-      const graphA = buildUnderstandingGraph({
-        sourceId: 'aaaaaaaaaaaaaaaa',
-        snapshot: snapA,
-        symbols: symA,
-      });
-      const impactA = graphImpact(graphA, { symbol: 'alpha', direction: 'reverse' });
-
-      const liveCore = await import(liveCorePath);
-      const liveSnapMod = await import(liveSnapPath);
-      const liveSymMod = await import(liveSymPath);
-      const snapB = liveSnapMod.openSnapshot(
-        (
-          await liveSnapMod.buildSnapshot({
-            repoRoot: repoDir,
-            snapshotsRoot: snapsB,
-            repoId: 'aaaaaaaaaaaaaaaa',
-          })
-        ).dir,
-      );
-      const symB = liveSymMod.SymbolIndex.build(snapB);
-      const graphB = liveCore.buildUnderstandingGraph({
-        sourceId: 'aaaaaaaaaaaaaaaa',
-        snapshot: snapB,
-        symbols: symB,
-      });
-      const impactB = liveCore.graphImpact(graphB, { symbol: 'alpha', direction: 'reverse' });
-
-      expect(graphA.subsystems.map((n) => n.id)).toEqual(
-        graphB.subsystems.map((n: { id: string }) => n.id),
-      );
-      expect(impactA.affectedFiles).toEqual(impactB.affectedFiles);
-      expect(impactA.soundness.complete).toBe(impactB.soundness.complete);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

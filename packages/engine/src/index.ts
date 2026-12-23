@@ -1,7 +1,7 @@
 /**
  * `@salidium/engine`: Deterministic zero-LLM headless code comprehension engine.
  *
- * Strictly decoupled from `salidium-live`, overlay/Tauri UI, and LLM provider SDKs.
+ * Strictly decoupled from any UI and from LLM provider SDKs.
  * TypeScript compiler extraction is loaded strictly lazily on demand via dynamic import
  * so non-precise syntax, graph, review, catalog, and remote-tour workloads never load
  * the `typescript` runtime package.

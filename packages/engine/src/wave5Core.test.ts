@@ -8,8 +8,7 @@
  *    - Real `complete: true -> false` compiler soundness regression delta in `ChangeReview`.
  * 3. Portable `SLCP` checkpoint inspect / export / import with adversarial corruption, zip-bomb,
  *    symlink, path-escape, commit-mismatch, and prototype-pollution defenses.
- * 4. Cross-surface cache compatibility (`salidium` <-> `salidium-live`) sharing `SLCP` checkpoints,
- *    `catalog.db`, and `drift.db` safely without schema clash or `0600`/`0700` permission regression.
+ * 4. The portfolio catalog's `0700` directory and `0600` database.
  */
 import { execFileSync } from 'node:child_process';
 import {
@@ -27,12 +26,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  ArchitectureDriftStore,
   analyzeChangeReview,
   analyzeRepoDiagnostics,
   buildSnapshot,
   buildUnderstandingGraph,
-  computeStructuralMetrics,
   createWorkingTreeOverlay,
   extractLinks,
   folderId,
@@ -400,134 +397,15 @@ describe('compiler-backed PreciseIndex, SLCP portable checkpoints, and cross-sur
     }
   }, 45_000);
 
-  it('shares SLCP checkpoints, catalog.db, and drift.db safely with salidium-live without schema clash or permission regression', async () => {
-    const liveCatalogPath =
-      '/Users/glendonchin/dev/Technology/salidium-live/service/src/core/catalog/store.ts';
-    const liveDriftPath =
-      '/Users/glendonchin/dev/Technology/salidium-live/service/src/core/invariants/drift.ts';
-    const liveCheckpointPath =
-      '/Users/glendonchin/dev/Technology/salidium-live/service/src/engine/precise/checkpoint.ts';
-    if (
-      !existsSync(liveCatalogPath) ||
-      !existsSync(liveDriftPath) ||
-      !existsSync(liveCheckpointPath)
-    ) {
-      return;
-    }
-
-    const tmp = makeTempDir('salidium-cross-surface-');
-    const sharedDir = join(tmp, 'shared-salidium-store');
-    const repoDir = join(tmp, 'shared-repo');
-    const commit = initGitRepo(repoDir, {
-      'package.json': JSON.stringify({ name: 'shared-svc', private: true }),
-      'tsconfig.json': JSON.stringify({
-        compilerOptions: {
-          target: 'ES2022',
-          module: 'NodeNext',
-          moduleResolution: 'NodeNext',
-          strict: true,
-        },
-        include: ['src/**/*.ts'],
-      }),
-      'src/index.ts': 'export function greet(name: string): string { return name; }\n',
-    });
-
-    // 1. Shared catalog.db: write from salidium, read + write from salidium-live, read back from salidium.
-    const salidiumCat = PortfolioCatalog.open({ dataDir: sharedDir, home: tmp });
-    const added = salidiumCat.addRoot({
-      path: repoDir,
-      trustZone: 'personal',
-      label: 'Shared Repo',
-    });
-    expect(added.discovered).toBe(1);
-    salidiumCat.close();
-    expect(statSync(sharedDir).mode & 0o777).toBe(0o700);
-    expect(statSync(join(sharedDir, 'catalog.db')).mode & 0o777).toBe(0o600);
-
-    const liveCatMod = await import(liveCatalogPath);
-    const liveCat = liveCatMod.PortfolioCatalog.open({ dataDir: sharedDir, home: tmp });
-    const liveListed = liveCat.listRepos({
-      workspaceTrustZone: 'personal',
-      allowPersonalRecall: true,
-    });
-    expect(
-      liveListed.repos.some((r: { displayName: string }) => r.displayName === 'shared-repo'),
-    ).toBe(true);
-    liveCat.close();
-    expect(statSync(join(sharedDir, 'catalog.db')).mode & 0o777).toBe(0o600);
-
-    // 2. Shared drift.db: write snapshot from salidium, append snapshot from salidium-live, analyze from salidium.
-    const snapsDir = join(sharedDir, 'snapshots');
-    const repoId = folderId(repoDir);
-    const built = await buildSnapshot({ repoRoot: repoDir, snapshotsRoot: snapsDir, repoId });
-    const snap = openSnapshot(built.dir);
-    const metrics = computeStructuralMetrics({
-      snapshot: snap,
-      sourceLinks: extractLinks(repoId, snap),
-    });
-
-    const salidiumDrift = ArchitectureDriftStore.open(sharedDir);
-    salidiumDrift.recordSnapshot(
-      { trustZone: 'personal', workspaceId: 'ws-shared', sourceId: repoId },
-      metrics,
-    );
-    salidiumDrift.close();
-    expect(statSync(join(sharedDir, 'drift.db')).mode & 0o777).toBe(0o600);
-
-    const liveDriftMod = await import(liveDriftPath);
-    const liveDrift = liveDriftMod.ArchitectureDriftStore.open(sharedDir);
-    liveDrift.recordSnapshot(
-      { trustZone: 'personal', workspaceId: 'ws-shared', sourceId: repoId },
-      { ...metrics, edgesCount: metrics.edgesCount + 1 },
-    );
-    const liveDriftReport = liveDrift.analyzeDrift({
-      trustZone: 'personal',
-      workspaceId: 'ws-shared',
-      sourceId: repoId,
-    });
-    expect(liveDriftReport.snapshotsCount).toBe(2);
-    liveDrift.close();
-
-    const salidiumDrift2 = ArchitectureDriftStore.open(sharedDir);
-    const backReport = salidiumDrift2.analyzeDrift({
-      trustZone: 'personal',
-      workspaceId: 'ws-shared',
-      sourceId: repoId,
-    });
-    expect(backReport.snapshotsCount).toBe(2);
-    expect(backReport.latestDelta?.edgesDelta).toBe(1);
-    salidiumDrift2.close();
-    expect(statSync(join(sharedDir, 'drift.db')).mode & 0o777).toBe(0o600);
-
-    // 3. Shared SLCP v2 container format parity between salidium and salidium-live.
-    const runtime = await loadPreciseRuntime();
-    const cpTools = await loadCheckpointTools();
-    const liveCpMod = await import(liveCheckpointPath);
-    const cpPath = cpTools.repoCheckpointPath(snapsDir, repoId);
-    const pool = new runtime.PreciseIncrementalPool({ maxResidentRepos: 1 });
+  it('keeps the portfolio catalog readable by its owner alone', () => {
+    const tmp = makeTempDir('salidium-catalog-mode-');
+    const dataDir = join(tmp, 'store');
+    const catalog = PortfolioCatalog.open({ dataDir, home: tmp });
     try {
-      const builtPrecise = await runtime.loadOrBuildPrecise(
-        snap,
-        { timeoutMs: 30_000 },
-        { repoKey: repoId, pool, checkpointPath: cpPath },
-      );
-      expect(builtPrecise.failure).toBeNull();
-      expect(existsSync(cpPath)).toBe(true);
-      expect(statSync(cpPath).mode & 0o777).toBe(0o600);
-
-      // Verify binary container header matches salidium-live SLCP v2 constants identically.
-      const buf = readFileSync(cpPath);
-      expect(buf.subarray(0, 4).equals(liveCpMod.CHECKPOINT_MAGIC)).toBe(true);
-      expect(buf.readUInt16BE(4)).toBe(liveCpMod.CHECKPOINT_VERSION);
-      expect(buf.readUInt8(6)).toBe(liveCpMod.CHECKPOINT_CODEC_ZSTD);
-      expect(buf.readUInt8(7)).toBe(0);
-
-      // Inspect via salidium portable inspector verifies commit and full payload schema non-destructively.
-      const inspected = cpTools.inspectPreciseCheckpoint(cpPath);
-      expect(inspected.ok).toBe(true);
-      if (inspected.ok) expect(inspected.commit).toBe(commit);
+      expect(statSync(dataDir).mode & 0o777).toBe(0o700);
+      expect(statSync(join(dataDir, 'catalog.db')).mode & 0o777).toBe(0o600);
     } finally {
-      pool.close();
+      catalog.close();
     }
-  }, 45_000);
+  });
 });

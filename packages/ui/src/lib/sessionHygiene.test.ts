@@ -154,8 +154,8 @@ describe('sessionHygiene', () => {
       id: 'claude-code:1',
       provider: 'claude-code',
       providerSessionId: '1',
-      cwd: '/Users/alice/dev/salidium-live',
-      repoRoot: '/Users/alice/dev/salidium-live',
+      cwd: '/Users/alice/dev/acme-checkout',
+      repoRoot: '/Users/alice/dev/acme-checkout',
       status: 'working',
       lastEventAt: '2026-04-01T12:00:00.000Z',
       latestSeq: 10,
@@ -182,7 +182,7 @@ describe('sessionHygiene', () => {
       id: 'claude-code:bg-1',
       provider: 'claude-code',
       providerSessionId: 'bg-1',
-      cwd: '/Users/alice/dev/salidium-live/.claude/worktrees/lane-realsky',
+      cwd: '/Users/alice/dev/acme-checkout/.claude/worktrees/lane-receipts',
       status: 'idle',
       latestSeq: 5,
       counts: {
@@ -199,22 +199,22 @@ describe('sessionHygiene', () => {
     const bg = resolveSidebarTitle({
       ...base,
       title: 'Background (from the main orchestrator lane)',
-      worktree: { name: 'lane-realsky', branch: 'lane-realsky' },
+      worktree: { name: 'lane-receipts', branch: 'lane-receipts' },
     });
-    expect(bg.title).toBe('lane-realsky');
+    expect(bg.title).toBe('lane-receipts');
     expect(bg.subtitle).toBe('background');
-    expect(resolveSessionProject(base)).toBe('salidium-live');
+    expect(resolveSessionProject(base)).toBe('acme-checkout');
 
     const readPath = resolveSidebarTitle({
       ...base,
-      title: 'Read /Users/glendonchin/dev/Technology/salidium/packages/ui/src/App.tsx',
-      worktree: { name: 'albedian', branch: 'albedian' },
+      title: 'Read /Users/alice/dev/checkout/packages/ui/src/App.tsx',
+      worktree: { name: 'refunds', branch: 'refunds' },
     });
     expect(readPath.title).toBe('Read App.tsx');
-    expect(readPath.subtitle).toBe('albedian');
+    expect(readPath.subtitle).toBe('refunds');
 
     const dedup = resolveSidebarTitle(
-      { ...base, title: undefined, repoRoot: '/Users/alice/dev/trip-photo-canvas' },
+      { ...base, title: undefined, repoRoot: '/Users/alice/dev/acme-gallery' },
       false,
       { insideProjectGroup: true },
     );
@@ -226,17 +226,17 @@ describe('sessionHygiene', () => {
     expect(imgTitle.title).toBe('Image prompt · 2 files');
 
     const urlTitle = resolveSidebarTitle(
-      { ...base, title: 'https://www.behance.net/gallery/2360770' },
+      { ...base, title: 'https://www.example.com/gallery/1234567' },
       false,
       { insideProjectGroup: true },
     );
-    expect(urlTitle.title).toBe('Shared behance.net link');
+    expect(urlTitle.title).toBe('Shared example.com link');
 
     expect(
       resolveSessionProject({
         ...base,
-        repoRoot: '/Users/alice/dev/scratch-2026-12-09-38a213',
-        cwd: '/Users/alice/dev/scratch-2026-12-09-38a213',
+        repoRoot: '/Users/alice/dev/scratch-2026-05-01-0a1b2c',
+        cwd: '/Users/alice/dev/scratch-2026-05-01-0a1b2c',
       }),
     ).toBe('Scratch & temp');
 
@@ -276,14 +276,14 @@ describe('sessionHygiene', () => {
     });
 
     const list = [
-      mk('live', 'trip-photo-canvas', '2026-05-01T11:58:00.000Z', 'working', 1),
-      mk('recent-a', 'salidium-live', '2026-05-01T08:00:00.000Z', 'idle', 3),
-      mk('old-a', 'salidium-live', '2026-03-20T08:00:00.000Z', 'working', 8),
+      mk('live', 'acme-gallery', '2026-05-01T11:58:00.000Z', 'working', 1),
+      mk('recent-a', 'acme-checkout', '2026-05-01T08:00:00.000Z', 'idle', 3),
+      mk('old-a', 'acme-checkout', '2026-03-20T08:00:00.000Z', 'working', 8),
       mk('week-b', 'salidium', '2026-04-28T08:00:00.000Z', 'ended', 0),
     ];
 
     const byProject = groupSidebarSessions(list, { mode: 'project', filter: 'all', now });
-    expect(byProject.map((g) => g.title)).toEqual(['Active', 'salidium-live', 'salidium']);
+    expect(byProject.map((g) => g.title)).toEqual(['Active', 'acme-checkout', 'salidium']);
     expect(byProject[0]?.items.map((s) => s.id)).toEqual(['live']);
     expect(byProject[1]?.items.map((s) => s.id)).toEqual(['recent-a', 'old-a']);
 
