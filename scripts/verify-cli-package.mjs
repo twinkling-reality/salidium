@@ -35,19 +35,39 @@ assert.ok(
 assert.ok(readFileSync(resolve(root, 'bundle/ui/index.html'), 'utf8').includes('<!doctype html>'));
 
 const notices = readFileSync(resolve(root, 'THIRD_PARTY_NOTICES'), 'utf8');
-for (const dependency of [
-  'Zod 4.4.3',
-  'React 19.2.8',
-  'Scheduler 0.27.0',
-  'Zustand 5.0.15',
-  'TanStack React Virtual 3.14.9',
-  'TanStack Virtual Core 3.17.7',
-  'Vite 8.2.1',
-  'Rolldown 1.2.4',
-  'esbuild 0.28.2',
-  'Rollup-derived portions',
-])
+/*
+ * The versions come from the lockfile rather than from a list kept here. Written down twice, the
+ * notice and this check agreed with each other and with nothing that ships: both still named
+ * Zod 4.4.3 and Rolldown 1.2.4 long after the bundle had moved on.
+ */
+const lockfile = readFileSync(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
+const locked = lockfile.slice(
+  lockfile.indexOf('\npackages:\n'),
+  lockfile.indexOf('\nsnapshots:\n'),
+);
+const versionOf = (name) => {
+  const found = [...locked.matchAll(/^ {2}'?((?:@[^/@\s]+\/)?[^@\s']+)@([^'\s(:]+)'?:$/gm)].filter(
+    (entry) => entry[1] === name,
+  );
+  assert.equal(found.length, 1, `expected one locked version of ${name}, found ${found.length}`);
+  return found[0][2];
+};
+for (const [label, name] of [
+  ['Zod', 'zod'],
+  ['React', 'react'],
+  ['React DOM', 'react-dom'],
+  ['Scheduler', 'scheduler'],
+  ['Zustand', 'zustand'],
+  ['TanStack React Virtual', '@tanstack/react-virtual'],
+  ['TanStack Virtual Core', '@tanstack/virtual-core'],
+  ['Vite', 'vite'],
+  ['Rolldown', 'rolldown'],
+  ['esbuild', 'esbuild'],
+]) {
+  const dependency = `${label} ${versionOf(name)}`;
   assert.ok(notices.includes(dependency), `third-party notice is missing ${dependency}`);
+}
+assert.ok(notices.includes('Rollup-derived portions'), 'third-party notice is missing Rollup');
 assert.ok(notices.includes('Permission is hereby granted'));
 
 process.stdout.write(
