@@ -1661,6 +1661,39 @@ describe('SessionCanvas', () => {
     expect(sameWorktreeCollisionHtml).toContain('href="#/s/claude-code%3Apeer-live"');
     expect(sameWorktreeCollisionHtml).toContain('Refactor daemon store');
 
+    const idlePeerHtml = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        executionLinks={{
+          ...baseLinks,
+          crossLaneOverlaps: [
+            {
+              sessionId: 'claude-code:peer-idle',
+              status: 'idle',
+              sameWorktree: true,
+              sharedFiles: ['packages/daemon/src/daemon.ts'],
+              sharedDependents: [],
+            },
+          ],
+        }}
+        onRef={() => {}}
+      />,
+    );
+    expect(idlePeerHtml).toContain('Overlap in same worktree');
+    expect(idlePeerHtml).not.toContain('Live collision');
+
     const crossWorktreeHtml = renderToStaticMarkup(
       <SessionCanvas
         view={view}
@@ -2387,12 +2420,13 @@ async function mountWithMiniDom(element: React.ReactElement) {
     root.render(element);
   });
 
+  // The whole body, because a surface that has to clear the toolbar is put there and not in the root.
   return {
-    html: () => container.innerHTML,
+    html: () => doc.body.innerHTML,
     findByAttr: (attr: string, value: string) =>
-      container.findAll((el) => el.getAttribute(attr) === value)[0],
+      doc.body.findAll((el) => el.getAttribute(attr) === value)[0],
     findButtonByText: (text: string) =>
-      container.findAll((el) => el.tagName === 'BUTTON' && el.textContent.trim() === text)[0],
+      doc.body.findAll((el) => el.tagName === 'BUTTON' && el.textContent.trim() === text)[0],
     unmount: async () => {
       await act(async () => {
         root.unmount();

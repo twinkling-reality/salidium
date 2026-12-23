@@ -123,6 +123,8 @@ function isSameDeltaScope(a: SessionDeltaScope | null, b: SessionDeltaScope | nu
 
 interface CollisionPeerDisplay {
   sessionId: string;
+  /** The daemon saw this session working or waiting, not only that it once touched the same files. */
+  live: boolean;
   sessionTitle?: string;
   sameWorktree: boolean;
   branch?: string;
@@ -140,6 +142,7 @@ function collectCollisionPeers(
   for (const item of freshness?.concurrentCollisions ?? []) {
     byId.set(item.sessionId, {
       sessionId: item.sessionId,
+      live: true,
       sessionTitle: item.sessionTitle,
       sameWorktree: item.sameWorktree,
       branch: item.branch,
@@ -165,6 +168,7 @@ function collectCollisionPeers(
     } else {
       byId.set(item.sessionId, {
         sessionId: item.sessionId,
+        live: false,
         sessionTitle: item.sessionTitle,
         sameWorktree: Boolean(item.sameWorktree),
         branch: item.branch,
@@ -194,6 +198,7 @@ function FreshnessBanner({
 
   if (isCollision) {
     const hasSameWorktree = collisionPeers.some((p) => p.sameWorktree);
+    const isLive = collisionPeers.some((p) => p.sameWorktree && p.live);
     const sharedFileSet = new Set<string>();
     const sharedCallerSet = new Set<string>();
     for (const peer of collisionPeers) {
@@ -222,7 +227,11 @@ function FreshnessBanner({
       >
         <div className="canvas-freshness-main">
           <span className="canvas-freshness-badge mono">
-            {hasSameWorktree ? 'Live collision in same worktree' : 'Cross-worktree overlap'}
+            {isLive
+              ? 'Live collision in same worktree'
+              : hasSameWorktree
+                ? 'Overlap in same worktree'
+                : 'Cross-worktree overlap'}
           </span>
           {detailText && <span className="canvas-freshness-summary mono">{detailText}</span>}
         </div>

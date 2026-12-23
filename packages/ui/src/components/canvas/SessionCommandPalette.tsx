@@ -7,6 +7,7 @@ import {
   type SteeringActionKind,
 } from '@salidium/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { UiExecutionLinks } from '../../api/client.ts';
 import { basename } from '../../lib/format.ts';
 import type { VerificationTruth } from '../../lib/sessionHygiene.ts';
@@ -589,7 +590,7 @@ export function SessionCommandPalette({
     }
   }
 
-  return (
+  const palette = (
     // biome-ignore lint/a11y/noStaticElementInteractions: backdrop dismisses modal on outside pointer click.
     <div
       className="session-cmdk-backdrop"
@@ -747,4 +748,9 @@ export function SessionCommandPalette({
       </div>
     </div>
   );
+  // On the body, because the report is a size container and so a stacking context: painted inside
+  // it, no z-index lifts the palette over the toolbar. Inline where there is no body to reach.
+  return typeof document !== 'undefined' && document.body
+    ? createPortal(palette, document.body)
+    : palette;
 }
