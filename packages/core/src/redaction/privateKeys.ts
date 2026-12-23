@@ -1,0 +1,118 @@
+export interface KeySpan {
+  start: number;
+  end: number;
+  secret: string;
+}
+
+const PEM_SPACE = '(?:[ +_]|%20)';
+/** The first or last line of a private key, as written or percent-encoded in a web address. */
+export const PEM_MARK = new RegExp(
+  `-----(BEGIN|END)(?:[ A-Z0-9_+-]|%20){0,100}?PRIVATE${PEM_SPACE}KEY(?:${PEM_SPACE}BLOCK)?-----`,
+  'g',
+);
+/** The farthest apart the two lines may be with anything at all between them. */
+const PEM_ANY_BODY = 4000;
+/** What stands between the lines of a key: breaks, real or escaped, and quotes or diff marks. */
+const PEM_BREAK = /(?:\\+[nrt]?|%0[AD]|[\s"'`,|>#*+-])+/iy;
+const PEM_HEADER =
+  /(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): ?(?:(?!\\+[nr]|%0)[^\n]){0,200}/y;
+const PEM_BODY = /(?:[A-Za-z0-9+/=]|%2[BF]|%3D)+/iy;
+
+function isKeyLine(piece: string): boolean {
+  return piece.length >= 16 && /[A-Z]/.test(piece) && /[a-z0-9+/]/.test(piece);
+}
+
+function isLineEnd(text: string, at: number): boolean {
+  return /^(?:$|[\n\r\\%"'`,])/.test(text.slice(at, at + 1));
+}
+
+/**
+ * Where the lines of a key that begins at `from` stop, or `from` when none follow, and whether
+ * there is nothing but such lines up to `limit`.
+ */
+function keyLinesEnd(text: string, from: number, limit: number): { end: number; reached: boolean } {
+  let at = from;
+  let end = from;
+  let full = false;
+  while (at < limit) {
+    PEM_BREAK.lastIndex = at;
+    at = Math.min(limit, at + (PEM_BREAK.exec(text)?.[0].length ?? 0));
+    if (at >= limit) break;
+    PEM_HEADER.lastIndex = at;
+    const header = PEM_HEADER.exec(text)?.[0];
+    if (header) {
+      at += header.length;
+      continue;
+    }
+    PEM_BODY.lastIndex = at;
+    const piece = PEM_BODY.exec(text)?.[0].slice(0, limit - at) ?? '';
+    if (isKeyLine(piece)) full = true;
+    else {
+      // The last line of a key is short, and so is a checksum line after it.
+      const last = full && isLineEnd(text, at + piece.length);
+      if (!piece || !(last || /^=[A-Za-z0-9+/]{4}$/.test(piece))) return { end, reached: false };
+      full = false;
+    }
+    at += piece.length;
+    end = at;
+  }
+  return { end, reached: true };
+}
+
+/** Where the lines of a key that ends at `to` start, looking back no farther than `from`. */
+function keyLinesStart(text: string, from: number, to: number): number {
+  // Cut out first, so that a search for a break never runs on past `to`.
+  const region = text.slice(from, to);
+  const lines: Array<{ at: number; line: string }> = [];
+  let last = 0;
+  for (const m of region.matchAll(/\\+[nr]|%0[AD]|\n/gi)) {
+    lines.push({ at: from + last, line: region.slice(last, m.index) });
+    last = m.index + m[0].length;
+  }
+  lines.push({ at: from + last, line: region.slice(last) });
+  let start = to;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const { at, line } = lines[i] as { at: number; line: string };
+    const mark = /^[\s"'`,|>#*+-]*/.exec(line)?.[0].length ?? 0;
+    const body = line.slice(mark).replace(/[\s"'`,\\]+$/, '');
+    if (/^(?:[A-Za-z0-9+/=]|%2[BF]|%3D)*$/i.test(body)) {
+      // The first line may be the rest of one that was cut.
+      const cut = body !== '' && (i === 0 || (lines[i - 1]?.line ?? '').startsWith('…'));
+      if (isKeyLine(body) || (cut && start < to)) start = at + mark;
+      else if (start < to && body !== '') break;
+    } else if (/^[A-Z][A-Za-z-]+: /.test(body)) start = start < to ? at + mark : start;
+    else break;
+  }
+  return start;
+}
+
+/**
+ * Private keys, whole or cut. The two lines and all between them are one secret. When one of them
+ * is missing, because an excerpt or a clipped record cut it off, the lines of key material next to
+ * the other are the secret: text that only mentions the line has none and stays.
+ */
+export function privateKeys(text: string): KeySpan[] {
+  const out: KeySpan[] = [];
+  const marks = [...text.matchAll(PEM_MARK)];
+  let from = 0;
+  for (let i = 0; i < marks.length; i++) {
+    const mark = marks[i] as RegExpExecArray;
+    const after = mark.index + mark[0].length;
+    let start = mark.index;
+    let end = after;
+    if (mark[1] === 'BEGIN') {
+      const next = marks[i + 1];
+      const limit = next?.index ?? text.length;
+      const pair = next?.[1] === 'END' ? next : undefined;
+      const near = limit - after <= PEM_ANY_BODY;
+      const lines = pair && near ? undefined : keyLinesEnd(text, after, limit);
+      if (pair && (near || lines?.reached)) {
+        end = limit + pair[0].length;
+        i++;
+      } else if (lines) end = lines.end;
+    } else start = keyLinesStart(text, from, mark.index);
+    from = Math.max(after, end);
+    if (end > after || start < mark.index) out.push({ start, end, secret: text.slice(start, end) });
+  }
+  return out;
+}

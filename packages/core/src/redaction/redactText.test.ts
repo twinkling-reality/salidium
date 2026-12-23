@@ -501,3 +501,197 @@ describe('the text of a diff', () => {
       );
   });
 });
+
+describe('token shapes', () => {
+  const body = 'aB3dE6gH9jK2mN5pQ8sTuV1wX4yZ7cF0';
+  const hex = '0123456789abcdef'.repeat(4);
+  const digits = '1234567890';
+  // Each is built from parts, so this file holds nothing that a scanner takes for a real token.
+  const tokens: Record<string, string> = {
+    'Claude Code sign-in': `sk-ant-oat01-${body}${body}-${body}AA`,
+    'Claude Code refresh': `sk-ant-ort01-${body}${body}`,
+    'Claude Code sign-in, cut': `sk-ant-oat01-${body}`,
+    OpenRouter: `sk-or-v1-${hex}`,
+    DeepSeek: `sk-${hex.slice(0, 32)}`,
+    Groq: `gsk_${body}${body.slice(0, 20)}`,
+    xAI: `xai-${body}${body}`,
+    Replicate: `r8_${body}${body.slice(0, 5)}`,
+    Supabase: `sbp_${hex.slice(0, 40)}`,
+    Linear: `lin_api_${body}${body.slice(0, 8)}`,
+    Shopify: `shpat_${hex.slice(0, 32)}`,
+    'Hugging Face': `hf_${body}ab`,
+    'Google OAuth secret': `GOCSPX-${body.slice(0, 28)}`,
+    'Google access token': `ya29.${body}${body}`,
+    'Stripe webhook': `whsec_${body}`,
+    'Slack app': `xapp-1-${body}-${digits}`,
+    'GitLab runner': `glrt-${body.slice(0, 20)}`,
+    'DigitalOcean OAuth': `doo_v1_${hex}`,
+    Telegram: `${digits.slice(0, 9)}:AA${body}x`,
+    age: `AGE-SECRET-KEY-1${'Q3Z7'.repeat(14)}QZ`,
+  };
+  for (const [name, token] of Object.entries(tokens))
+    it(`redacts a bare ${name} token, alone, in a sentence and in a raw record`, () => {
+      for (const text of [
+        token,
+        `use ${token}, please`,
+        JSON.stringify({ out: `a\n${token}\nb` }),
+      ]) {
+        const out = createRedactor().redact(text);
+        expect(out.findings, text).toHaveLength(1);
+        expect(out.text).not.toContain(token.slice(-16));
+      }
+    });
+
+  it('redacts a value that only its place gives away', () => {
+    const v = 'Zq7xK2mP9rT4';
+    for (const text of [
+      `DefaultEndpointsProtocol=https;AccountName=app;AccountKey=${body}${body}==;EndpointSuffix=x`,
+      `https://discord.com/api/webhooks/1234567890/${body}${body}`,
+      `//registry.npmjs.org/:_authToken=${v}${v}`,
+      `curl -u admin:${v} https://x.test`,
+      `curl -s -X POST --user "admin:${v}" https://x.test`,
+      `mysqldump -h db -u root -p${v} app`,
+      `Cookie: theme=dark; session=${v}${v}`,
+      `https://x.test/cb?access_token=${v}${v}&next=/home`,
+      `redis://:${v}@cache.test:6379`,
+      `postgres://app:p@${v}@db.test/x`,
+      `postgres://app:p/${v}@db.test/x`,
+      `MYSQL_PASS=${v}`,
+      `ENCRYPTION_KEY=${v}${v}`,
+      `credential = "${v}"`,
+      'HEROKU_API_KEY=0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9',
+    ]) {
+      const out = createRedactor().redact(text);
+      expect(out.findings.length, text).toBeGreaterThan(0);
+      expect(out.text, text).not.toContain(v);
+      expect(out.text, text).not.toContain('4617-8293');
+    }
+    expect(
+      createRedactor().redact(`https://x.test/cb?access_token=${v}${v}&next=/home`).text,
+    ).toContain('&next=/home');
+  });
+
+  it('hides the password, not the name, when both are the same', () => {
+    expect(createRedactor().redact('postgres://k7Wq2z:k7Wq2z@db.test/x').text).toBe(
+      'postgres://k7Wq2z:[URL_PASSWORD#1]@db.test/x',
+    );
+  });
+
+  it('takes letters alone for a secret where no code would stand', () => {
+    for (const [text, secret] of [
+      ['postgres://app:correcthorse@db.test/x', 'correcthorse'],
+      ['Authorization: Bearer kJhGfDsAqWeRtYuIoPzXcV', 'kJhGfDsA'],
+      ['DB_PASSWORD=correct-horse-battery\n', 'horse'],
+      ['  export DB_PASSWORD=correcthorse', 'horse'],
+      ['+DB_PASSWORD=correcthorse', 'horse'],
+      [JSON.stringify({ out: 'A=1\nDB_PASSWORD=correcthorse\nB=2' }), 'horse'],
+    ] as const)
+      expect(createRedactor().redact(text).text, text).not.toContain(secret);
+  });
+
+  it('leaves code, examples and plain names alone', () => {
+    for (const text of [
+      'const API_KEY = getApiKey;',
+      'API_KEY=getApiKey()',
+      'SECRET_KEY=SOME_OTHER_NAME',
+      'SECRET_KEY = settings.SECRET_KEY',
+      "const STORAGE_KEY = 'app.explorer.prefs.v2';",
+      'DB_PASSWORD=changeme',
+      'DB_PASSWORD=your-password-here',
+      'postgres://user:password@localhost/db',
+      'postgres://postgres:postgres@localhost:5432/test',
+      'Authorization: Bearer YOUR_ACCESS_TOKEN',
+      'Authorization: Bearer <token>',
+      'http://localhost:8080/path/a@b',
+      'see https://x.test/a, or mail a:b@x.test',
+      'curl -u $USER:$PASS https://x.test',
+      'curl https://x.test/user:name',
+      'mysql -p -u root',
+      'cookie: string;',
+      'primary_key=customer_id',
+      'the sk-learn and sk-ant-colony packages',
+      'class="hf_header" gl-button-group-with-a-long-name',
+    ])
+      expect(createRedactor().redact(text).text, text).toBe(text);
+  });
+});
+
+describe('private keys, whole and cut', () => {
+  const line = (n: number) =>
+    `${n.toString(36)}Ab9+/`.repeat(12).slice(0, 62) + String(n).padStart(2, '0');
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => line(i + 10));
+  const begin = '-----BEGIN RSA PRIVATE KEY-----';
+  const end = '-----END RSA PRIVATE KEY-----';
+  const none = (out: string, body: string[]) => {
+    for (const l of body) expect(out).not.toContain(l.slice(0, 20));
+  };
+
+  it('hides a key of any length, also inside a JSON string', () => {
+    const body = lines(100);
+    const key = [begin, ...body, 'c2hvcnQ=', end].join('\n');
+    for (const text of [
+      `before\n${key}\nafter`,
+      JSON.stringify({ a: 'before', key, b: 'after' }),
+    ]) {
+      const out = createRedactor().redact(text);
+      expect(out.findings).toHaveLength(1);
+      none(out.text, body);
+      expect(out.text).toContain('before');
+      expect(out.text).toContain('after');
+    }
+    expect(JSON.parse(createRedactor().redact(JSON.stringify({ key })).text)).toEqual({
+      key: '[PRIVATE_KEY#1]',
+    });
+  });
+
+  it('hides what is left of a key when either end was cut off', () => {
+    const body = lines(12);
+    const mark = '… [900 chars omitted by Salidium] …';
+    for (const text of [
+      ['log', begin, ...body].join('\n'),
+      ['log', begin, 'Proc-Type: 4,ENCRYPTED', 'DEK-Info: AES-128-CBC,00FF', '', ...body].join(
+        '\n',
+      ),
+      [...body, 'c2hvcnQ=', end, 'log'].join('\n'),
+      [
+        'log',
+        begin,
+        ...body.slice(0, 6),
+        mark,
+        body[6]?.slice(50),
+        ...body.slice(7),
+        end,
+        'log',
+      ].join('\n'),
+      `log ${JSON.stringify([begin, ...body].join('\n'))}`,
+    ]) {
+      const out = createRedactor().redact(text).text;
+      none(out, body);
+      expect(out).toContain('log');
+      expect(out).not.toContain('c2hvcnQ');
+    }
+  });
+
+  it('keeps the text around a cut key', () => {
+    const body = lines(4);
+    const cut = createRedactor().redact([begin, ...body, 'Deploy finished.', 'ok'].join('\n')).text;
+    expect(cut).toBe('[PRIVATE_KEY#1]\nDeploy finished.\nok');
+    const tail = createRedactor().redact(['Deploy started.', ...body, end].join('\n')).text;
+    expect(tail).toBe('Deploy started.\n[PRIVATE_KEY#1]');
+  });
+
+  it('leaves a text that only names the lines of a key', () => {
+    for (const text of [
+      `if (text.includes('${begin}')) return true;`,
+      `The file must start with ${begin} and it did not.`,
+      `Missing ${end} at the end of the file`,
+      `'${begin}',`,
+    ])
+      expect(createRedactor().redact(text).text).toBe(text);
+  });
+
+  it('reads many separate marks without stalling', () => {
+    for (const unit of [begin, end, `${begin}\n`, `${end}\n${line(1)}\n`, `${begin}\n${line(1)}\n`])
+      within(5000, () => createRedactor().redact(unit.repeat(5000)));
+  });
+});

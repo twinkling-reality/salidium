@@ -1,3 +1,5 @@
+import { PEM_MARK, privateKeys } from './privateKeys.ts';
+
 /**
  * Deterministic, zero-network secret redaction. Seeded from gitleaks' high-signal vendor rules
  * (regexes normalized for JS) plus a conservative keyword+value+entropy rule. Applied at ingest
@@ -36,6 +38,8 @@ interface Rule {
    * the run repeats, which is quadratic, or cubic with a marker in the middle.
    */
   wholeRun?: (run: string) => boolean;
+  /** Finds its own spans instead of matching `pattern`. */
+  scan?: (text: string) => Candidate[];
 }
 
 interface Span {
@@ -54,6 +58,10 @@ interface Candidate {
   entropy?: number;
   /** The value proved itself a credential, so no allowlist or entropy bar applies. */
   certain?: boolean;
+  /** The key names a credential, so an identifier such as a UUID is one too. */
+  named?: boolean;
+  /** Letters alone are enough here, because no code would stand in this place. */
+  wordsCount?: boolean;
 }
 
 /**
@@ -79,13 +87,21 @@ function isOpenAiKey(run: string): boolean {
   return marker >= 0 && run.length - (marker + 8) >= 20;
 }
 
+/** A whole key has a fixed ending. One that was cut has not, and still shows by its randomness. */
+function isAnthropicKey(run: string): boolean {
+  if (/^sk-ant-(?:api|admin)\d{2}-[a-zA-Z0-9_-]{80,}AA$/.test(run)) return true;
+  const body = run.replace(/^sk-ant-[a-z]+\d{2}-/, '');
+  return body.length >= 20 && shannonEntropy(body) >= 3.6;
+}
+
 /**
  * Where a credential key may begin: the start of the text, whitespace, a quote, an opening bracket,
  * a list separator, or an escaped line break or tab, because a raw provider record carries tool
  * output as a JSON string and each of its lines starts after a literal `\n`. The `+` or `-` that opens
- * a line of a diff is not part of the line, so a key may begin after it.
+ * a line of a diff is not part of the line, so a key may begin after it. A `?` or `&` opens a
+ * parameter in a web address.
  */
-const KEY_START = String.raw`(?<=^|[\s"'${'`'}{(\[,;]|\\[nrt]|(?:^|[\n"]|\\n)[+-]{1,2})`;
+const KEY_START = String.raw`(?<=^|[\s"'${'`'}{(\[,;?&]|\\[nrt]|(?:^|[\n"]|\\n)[+-]{1,2})`;
 /** The same mark where the key pattern has read it as part of the name, since a name may hold `-`. */
 const DIFF_MARK = /(?<=^|[\n"]|\\n)-{1,2}(?=[A-Z])/y;
 /**
@@ -113,7 +129,7 @@ function keyPattern(start: string, name: string): RegExp {
 
 /** Words that make a key a credential's. A key that ends in one names the credential itself. */
 const CREDENTIAL_WORD =
-  'passw(?:or)?d|secret(?:[_-]?key)?|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token';
+  'passw(?:or)?d|passphrase|[_-]pass|[_-]pwd|secret(?:[_-]?key)?|token|credentials?|client[_-]?secret|auth[_-]?token|(?:api|access|private|encryption|signing|master|account)[_-]?key';
 const NAMES_CREDENTIAL = new RegExp(`(?:${CREDENTIAL_WORD})$`, 'i');
 /** An environment variable's name, as in `.env` files, `export`, and compose `environment:` maps. */
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
@@ -142,197 +158,284 @@ const PLACEHOLDER_NUMBER = /\[[A-Z_]+#(\d+)\]/g;
  */
 const MAX_PLACEHOLDER_NUMBER = 1e9;
 
-const RULES: Rule[] = [
-  {
-    id: 'aws-access-key',
-    label: 'AWS_KEY',
-    pattern: /\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b/g,
-    group: 1,
-    entropy: 3,
-    keywords: ['akia', 'asia', 'abia', 'acca', 'a3t'],
-  },
-  {
-    id: 'aws-secret-key',
-    label: 'AWS_SECRET',
-    pattern:
-      /(?:aws|secret)[\w.-]{0,24}?(?:secret|access)[\w.-]{0,16}?(?:\\*['"])?\s*[:=]\s*(?:\\*['"])?([A-Za-z0-9/+=]{40})\b/gi,
-    group: 1,
-    entropy: 3.5,
-    keywords: ['aws', 'secret'],
-  },
-  {
-    id: 'github-token',
-    label: 'GITHUB_TOKEN',
-    pattern: /\b((?:ghp|gho|ghu|ghs|ghr)_[0-9a-zA-Z_]{20,255}|github_pat_[0-9a-zA-Z_]{22,255})\b/g,
-    group: 1,
-    keywords: ['ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_', 'github_pat_'],
-  },
-  {
-    id: 'gitlab-token',
-    label: 'GITLAB_TOKEN',
-    pattern: /\b(glpat-[0-9a-zA-Z_-]{20,300})\b/g,
-    group: 1,
-    keywords: ['glpat-'],
-  },
-  {
-    id: 'openai-key',
-    label: 'OPENAI_KEY',
-    pattern: new RegExp(
-      String.raw`\b(sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]+|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20}${TERM})`,
-      'g',
-    ),
-    group: 1,
-    wholeRun: isOpenAiKey,
-    keywords: ['t3blbkfj'],
-  },
-  {
-    id: 'anthropic-key',
-    label: 'ANTHROPIC_KEY',
-    pattern: /\b(sk-ant-(?:api|admin)\d{2}-[a-zA-Z0-9_-]+)/g,
-    group: 1,
-    wholeRun: (run) => /^sk-ant-(?:api|admin)\d{2}-[a-zA-Z0-9_-]{80,}AA$/.test(run),
-    keywords: ['sk-ant-'],
-  },
-  {
-    id: 'slack-token',
-    label: 'SLACK_TOKEN',
-    pattern: /\b(xox[abpers]-[0-9]{8,13}-[0-9A-Za-z-]{8,})\b/g,
-    group: 1,
-    keywords: ['xox'],
-  },
-  {
-    id: 'slack-webhook',
-    label: 'SLACK_WEBHOOK',
-    pattern: /(https?:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9+/]{20,})/g,
-    group: 1,
-    keywords: ['hooks.slack.com'],
-  },
-  {
-    id: 'stripe-key',
-    label: 'STRIPE_KEY',
-    pattern: new RegExp(
-      String.raw`\b((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})${TERM}`,
-      'g',
-    ),
-    group: 1,
-    keywords: ['sk_test', 'sk_live', 'sk_prod', 'rk_test', 'rk_live', 'rk_prod'],
-  },
-  {
-    id: 'google-api-key',
-    label: 'GOOGLE_KEY',
-    pattern: new RegExp(String.raw`\b(AIza[\w-]{35})${TERM}`, 'g'),
-    group: 1,
-    entropy: 4,
-    keywords: ['aiza'],
-  },
-  {
-    id: 'npm-token',
-    label: 'NPM_TOKEN',
-    pattern: new RegExp(String.raw`\b(npm_[a-zA-Z0-9]{36})${TERM}`, 'g'),
-    group: 1,
-    keywords: ['npm_'],
-  },
-  {
-    id: 'pypi-token',
-    label: 'PYPI_TOKEN',
-    pattern: /\b(pypi-AgEIcHlwaS5vcmc[\w-]{50,1000})\b/g,
-    group: 1,
-    keywords: ['pypi-ageicHlwas5vcmc'.toLowerCase()],
-  },
-  {
-    id: 'huggingface-token',
-    label: 'HF_TOKEN',
-    pattern: new RegExp(String.raw`\b(hf_[a-zA-Z]{34})${TERM}`, 'g'),
-    group: 1,
-    keywords: ['hf_'],
-  },
-  {
-    id: 'sendgrid-key',
-    label: 'SENDGRID_KEY',
-    pattern: new RegExp(String.raw`\b(SG\.[a-zA-Z0-9=_.-]{66})${TERM}`, 'g'),
-    group: 1,
-    keywords: ['sg.'],
-  },
-  {
-    id: 'digitalocean-token',
-    label: 'DO_TOKEN',
-    pattern: /\b(dop_v1_[a-f0-9]{64})\b/g,
-    group: 1,
-    keywords: ['dop_v1_'],
-  },
-  {
-    id: 'vault-token',
-    label: 'VAULT_TOKEN',
-    pattern: /\b(hvs\.[\w-]{90,120})\b/g,
-    group: 1,
-    keywords: ['hvs.'],
-  },
-  {
-    id: 'jwt',
-    label: 'JWT',
-    pattern: new RegExp(
-      String.raw`\b(ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.[a-zA-Z0-9/\\_-]{10,}={0,2})${TERM}`,
-      'g',
-    ),
-    group: 1,
-    entropy: 3,
-    keywords: ['ey'],
-  },
-  {
-    id: 'private-key',
-    label: 'PRIVATE_KEY',
-    pattern:
-      /(-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,4000}?-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)/g,
-    group: 1,
-    keywords: ['-----begin'],
-  },
-  {
-    id: 'bearer-header',
-    label: 'BEARER_TOKEN',
-    pattern: keyPattern(HEADER_START, String.raw`[\w.-]*?(?:${CREDENTIAL_HEADER})`),
-    group: 0,
-    keywords: ['authorization', 'api-key', '-token'],
-    keyed: 'header',
-  },
-  {
-    id: 'url-credentials',
-    label: 'URL_PASSWORD',
-    // Anchored on the separator. Reading the scheme from its first letter would start again at each
-    // word in a long dotted or hyphenated run.
-    pattern: /(?<=[a-z0-9+.-]):\/\/[^/\s:@]+:([^@\s/]{3,})@/gi,
-    group: 1,
-    keywords: ['://'],
-  },
-  {
-    id: 'generic-secret',
-    label: 'SECRET',
-    pattern: keyPattern(KEY_START, String.raw`[\w.-]{0,30}?(?:${CREDENTIAL_WORD})[\w.-]{0,10}`),
-    group: 0,
-    keywords: [
-      'passw',
-      'secret',
-      'token',
-      'api_key',
-      'api-key',
-      'apikey',
-      'access_key',
-      'access-key',
-      'accesskey',
-      'private_key',
-      'private-key',
-      'privatekey',
-    ],
-    keyed: 'generic',
-  },
-];
+/**
+ * A token begins at a word boundary, or after an escaped line break or tab: a raw record is JSON
+ * text, where the `n` of `\\n` would join the token that opens the next line.
+ */
+const TOKEN_START = String.raw`(?:\b|(?<=\\[nrt]))`;
+const startsToken = (rule: Rule): Rule =>
+  rule.pattern.source.startsWith(String.raw`\b(`)
+    ? {
+        ...rule,
+        pattern: new RegExp(TOKEN_START + rule.pattern.source.slice(2), rule.pattern.flags),
+      }
+    : rule;
 
+const RULES: Rule[] = (
+  [
+    {
+      id: 'aws-access-key',
+      label: 'AWS_KEY',
+      pattern: /\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b/g,
+      group: 1,
+      entropy: 3,
+      keywords: ['akia', 'asia', 'abia', 'acca', 'a3t'],
+    },
+    {
+      id: 'aws-secret-key',
+      label: 'AWS_SECRET',
+      pattern:
+        /(?:aws|secret)[\w.-]{0,24}?(?:secret|access)[\w.-]{0,16}?(?:\\*['"])?\s*[:=]\s*(?:\\*['"])?([A-Za-z0-9/+=]{40})\b/gi,
+      group: 1,
+      entropy: 3.5,
+      keywords: ['aws', 'secret'],
+    },
+    {
+      id: 'github-token',
+      label: 'GITHUB_TOKEN',
+      pattern:
+        /\b((?:ghp|gho|ghu|ghs|ghr)_[0-9a-zA-Z_]{20,255}|github_pat_[0-9a-zA-Z_]{22,255})\b/g,
+      group: 1,
+      keywords: ['ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_', 'github_pat_'],
+    },
+    {
+      id: 'gitlab-token',
+      label: 'GITLAB_TOKEN',
+      pattern: /\b(gl(?:pat|rt|dt|cbt|ptt|ft|soat|agent|imt|ffct)-[0-9a-zA-Z_-]{20,300})\b/g,
+      group: 1,
+      keywords: ['gl'],
+    },
+    {
+      id: 'openai-key',
+      label: 'OPENAI_KEY',
+      pattern: new RegExp(
+        String.raw`\b(sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]+|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20}${TERM})`,
+        'g',
+      ),
+      group: 1,
+      wholeRun: isOpenAiKey,
+      keywords: ['t3blbkfj'],
+    },
+    {
+      id: 'anthropic-key',
+      label: 'ANTHROPIC_KEY',
+      // `api` and `admin` are API keys, `oat` and `ort` the tokens Claude Code itself signs in with.
+      pattern: /\b(sk-ant-[a-z]{2,8}\d{2}-[a-zA-Z0-9_-]+)/g,
+      group: 1,
+      wholeRun: isAnthropicKey,
+      keywords: ['sk-ant-'],
+    },
+    {
+      id: 'slack-token',
+      label: 'SLACK_TOKEN',
+      pattern:
+        /\b(xox[abpers]-[0-9]{8,13}-[0-9A-Za-z-]{8,}|xox[abpers](?:\.xox[bp])?-(?=[A-Za-z-]{0,40}\d)[0-9A-Za-z-]{20,}|xapp-\d-[0-9A-Za-z-]{20,})\b/g,
+      group: 1,
+      keywords: ['xox', 'xapp-'],
+    },
+    {
+      id: 'slack-webhook',
+      label: 'SLACK_WEBHOOK',
+      pattern:
+        /(https?:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9+/]{20,})/g,
+      group: 1,
+      keywords: ['hooks.slack.com'],
+    },
+    {
+      id: 'discord-webhook',
+      label: 'DISCORD_WEBHOOK',
+      pattern: /\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/(\d+\/[\w-]{20,})/g,
+      group: 1,
+      keywords: ['discord'],
+    },
+    {
+      id: 'telegram-token',
+      label: 'TELEGRAM_TOKEN',
+      pattern: /(?:(?<![\w-])|(?<=\\[nrt]))(?:bot)?(\d{8,10}:AA[\w-]{33})(?![\w-])/g,
+      group: 1,
+      keywords: [':aa'],
+    },
+    {
+      id: 'stripe-key',
+      label: 'STRIPE_KEY',
+      pattern: new RegExp(
+        String.raw`\b((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}|whsec_[a-zA-Z0-9+/=]{24,99})${TERM}`,
+        'g',
+      ),
+      group: 1,
+      keywords: ['whsec_', 'sk_test', 'sk_live', 'sk_prod', 'rk_test', 'rk_live', 'rk_prod'],
+    },
+    {
+      id: 'google-api-key',
+      label: 'GOOGLE_KEY',
+      pattern: new RegExp(String.raw`\b(AIza[\w-]{35})${TERM}`, 'g'),
+      group: 1,
+      entropy: 4,
+      keywords: ['aiza'],
+    },
+    {
+      id: 'google-oauth',
+      label: 'GOOGLE_OAUTH',
+      pattern: /\b(ya29\.[\w.-]{20,}|GOCSPX-[\w-]{20,})/g,
+      group: 1,
+      keywords: ['ya29.', 'gocspx-'],
+    },
+    {
+      // Services whose tokens are a fixed prefix and one long run.
+      id: 'service-token',
+      label: 'SERVICE_TOKEN',
+      pattern: new RegExp(
+        String.raw`\b(sk-or-v1-[a-f0-9]{40,64}|sk-[a-f0-9]{32}|gsk_[A-Za-z0-9]{40,80}|xai-[A-Za-z0-9]{40,120}|r8_[A-Za-z0-9]{30,50}|sb[ps]_[a-f0-9]{40}|lin_(?:api|oauth)_[A-Za-z0-9]{32,80}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|AGE-SECRET-KEY-1[0-9A-Z]{58})${TERM}`,
+        'g',
+      ),
+      group: 1,
+      keywords: ['sk-', 'gsk_', 'xai-', 'r8_', 'sbp_', 'sbs_', 'lin_', 'shp', 'age-secret-key-'],
+    },
+    {
+      id: 'azure-key',
+      label: 'AZURE_KEY',
+      pattern: /(?:AccountKey|SharedAccessKey)=([A-Za-z0-9+/]{20,100}={0,2})/gi,
+      group: 1,
+      keywords: ['accountkey=', 'sharedaccesskey='],
+    },
+    {
+      id: 'npmrc-auth',
+      label: 'NPM_TOKEN',
+      pattern: /:_(?:authToken|auth|password)\s{0,3}=\s{0,3}([^\s"'`\\$]{8,500})/g,
+      group: 1,
+      keywords: [':_auth', ':_password'],
+    },
+    {
+      // `curl -u name:password` and `mysql -ppassword`, which name no key.
+      id: 'command-password',
+      label: 'PASSWORD',
+      pattern:
+        /\bcurl\s[^\n|;&]{0,300}?(?<=\s)(?:-u|--user|--proxy-user)[ =]?["']?[^\s:"'$\\]{1,100}:([^\s"'$\\]{3,200})/g,
+      group: 1,
+      keywords: ['curl'],
+    },
+    {
+      id: 'mysql-password',
+      label: 'PASSWORD',
+      pattern:
+        /\b(?:mysql|mysqldump|mysqladmin|mariadb)\s[^\n|;&]{0,300}?(?<=\s)-p([^\s"'$\\]{3,200})/g,
+      group: 1,
+      keywords: ['mysql', 'mariadb'],
+    },
+    {
+      id: 'cookie-header',
+      label: 'COOKIE',
+      // Pairs are kept apart by `;`, so the match has one way to read any text.
+      pattern:
+        /\bcookie["']?\s{0,3}:\s{0,3}\\{0,3}["']?((?:__(?:Host|Secure)-)?[\w.$-]{1,80}=[^\s;"'\\]{0,4000}(?:;\s?[\w.$-]{1,80}=[^\s;"'\\]{0,4000}){0,100})/gi,
+      group: 1,
+      wholeRun: (run) => run.length >= 20,
+      entropy: 3.5,
+      keywords: ['cookie'],
+    },
+    {
+      id: 'npm-token',
+      label: 'NPM_TOKEN',
+      pattern: new RegExp(String.raw`\b(npm_[a-zA-Z0-9]{36})${TERM}`, 'g'),
+      group: 1,
+      keywords: ['npm_'],
+    },
+    {
+      id: 'pypi-token',
+      label: 'PYPI_TOKEN',
+      pattern: /\b(pypi-AgEIcHlwaS5vcmc[\w-]{50,1000})\b/g,
+      group: 1,
+      keywords: ['pypi-ageicHlwas5vcmc'.toLowerCase()],
+    },
+    {
+      id: 'huggingface-token',
+      label: 'HF_TOKEN',
+      pattern: new RegExp(String.raw`\b(hf_[a-zA-Z0-9]{30,})${TERM}`, 'g'),
+      group: 1,
+      keywords: ['hf_'],
+    },
+    {
+      id: 'sendgrid-key',
+      label: 'SENDGRID_KEY',
+      pattern: new RegExp(String.raw`\b(SG\.[a-zA-Z0-9=_.-]{66})${TERM}`, 'g'),
+      group: 1,
+      keywords: ['sg.'],
+    },
+    {
+      id: 'digitalocean-token',
+      label: 'DO_TOKEN',
+      pattern: /\b(do[opr]_v1_[a-f0-9]{64})\b/g,
+      group: 1,
+      keywords: ['_v1_'],
+    },
+    {
+      id: 'vault-token',
+      label: 'VAULT_TOKEN',
+      pattern: /\b(hvs\.[\w-]{90,120})\b/g,
+      group: 1,
+      keywords: ['hvs.'],
+    },
+    {
+      id: 'jwt',
+      label: 'JWT',
+      pattern: new RegExp(
+        String.raw`\b(ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.[a-zA-Z0-9/\\_-]{10,}={0,2})${TERM}`,
+        'g',
+      ),
+      group: 1,
+      entropy: 3,
+      keywords: ['ey'],
+    },
+    {
+      id: 'private-key',
+      label: 'PRIVATE_KEY',
+      pattern: PEM_MARK,
+      group: 0,
+      scan: privateKeys,
+      keywords: ['-----begin', '-----end'],
+    },
+    {
+      id: 'bearer-header',
+      label: 'BEARER_TOKEN',
+      pattern: keyPattern(HEADER_START, String.raw`[\w.-]*?(?:${CREDENTIAL_HEADER})`),
+      group: 0,
+      keywords: ['authorization', 'api-key', '-token'],
+      keyed: 'header',
+    },
+    {
+      id: 'url-credentials',
+      label: 'URL_PASSWORD',
+      // Anchored on the separator. Reading the scheme from its first letter would start again at each
+      // word in a long dotted or hyphenated run. A name may be missing (`redis://:password@`). The
+      // password goes to its last `@`, and may hold a `/`, unless it begins like a port.
+      pattern:
+        /(?<=[a-z0-9+.-]):\/\/[^/\s:@]*:((?!\d{1,5}\/)(?:[^@\s/]+|[^@\s"'`<>\\,;)]{3,256}(?=@[\w[-]))(?:@[^@\s/"'`\\,;?&]+)*)@/gi,
+      group: 1,
+      wholeRun: (run) => run.length >= 3,
+      keywords: ['://'],
+    },
+    {
+      id: 'generic-secret',
+      label: 'SECRET',
+      pattern: keyPattern(KEY_START, String.raw`[\w.-]{0,30}?(?:${CREDENTIAL_WORD})[\w.-]{0,10}`),
+      group: 0,
+      keywords: ['pass', 'pwd', 'secret', 'token', 'credential', 'key'],
+      keyed: 'generic',
+    },
+  ] satisfies Rule[]
+).map(startsToken);
+
+/** Letters without a digit read as words or as a name in code, not as a secret. */
+const WORDS_ONLY = /^[a-zA-Z_.-]+$/;
+const UUID = /^[0-9a-f-]{36}$/i;
+/** What people write where a password goes in an example. */
+const EXAMPLE_WORD =
+  /^(?:(?:your|my|some|the|change|replace|insert|enter|put|set|add|example|sample|dummy|fake|todo)(?:[_.-]|me|this|it|$).*|.*(?:password|passwd|secret|token|key|value|here)|user(?:name)?|pass|pwd|postgres|root|admin|test(?:ing)?|guest|local(?:host)?|default|(?:development|production|staging))$/i;
 const ALLOW_VALUE = [
   /^(true|false|null|none|undefined|changeme|example|placeholder|your[_-]?(api[_-]?)?key|xxx+|<[^>]+>|\$\{?[A-Z_]+\}?|%[A-Z_]+%)$/i,
-  /^[a-zA-Z_.-]+$/, // words only, no digits: not a secret
   /^\/|^\.\.?\//, // paths
   /^https?:\/\//i,
   /^\d+(\.\d+){1,3}$/, // versions / ips
-  /^[0-9a-f-]{36}$/i, // uuids
   /^(?:\*+|•+|\[?redacted\]?|<redacted>)$/i, // already masked
   /^[\w.-]*\[[A-Z_]+(?:#\d+)?\]$/, // a placeholder of ours: text that crosses is redacted twice
   /^(?:\$\{[^}]*\}|\{\{[^}]*\}\}|\{\w[\w.]*\})$/, // a template that is filled in later
@@ -498,6 +601,8 @@ function keyedValue(
       secret,
       entropy: named ? 2 : 3,
       certain: /^basic/i.test(scheme) && isBasicCredential(secret),
+      // Twenty letters in both cases and no separator: a token, where a word would have an end.
+      wordsCount: scheme !== '' && /^[A-Za-z]{20,}$/.test(secret) && /[a-z][A-Z]/.test(secret),
     };
   }
 
@@ -511,11 +616,33 @@ function keyedValue(
     const unquoted = envStyle && !quoted ? ENV_VALUE : GENERIC_VALUE;
     unquoted.lastIndex = start;
     raw = unquoted.exec(text)?.[0] ?? '';
+    // A parameter in a web address ends where the next one begins.
+    if (/[?&]/.test(text[key.index - 1] ?? '')) raw = raw.replace(/[&#].*$/s, '');
     depth = 0;
   }
   const secret = unescapeValue(raw, depth);
   if (secret.length < (strong ? 6 : 12)) return undefined;
-  return { start, end: start + raw.length, secret, entropy: strong ? 2 : 3.5 };
+  return {
+    start,
+    end: start + raw.length,
+    secret,
+    entropy: strong ? 2 : 3.5,
+    named: strong,
+    wordsCount:
+      strong && envStyle && key[4] === '=' && isEnvLine(text, key.index, start + raw.length),
+  };
+}
+
+/**
+ * Whether an assignment stands as in a `.env` file or an `export`: at the start of a line, with
+ * nothing after the value. A constant in code has spaces around its `=`, or a call or a separator
+ * after it.
+ */
+function isEnvLine(text: string, from: number, end: number): boolean {
+  if (!/^(?:$|[\s"'`\\])/.test(text.slice(end, end + 1))) return false;
+  return /(?:^|\n|\\n|["'])[+-]?\s{0,8}(?:export\s{1,4})?$/.test(
+    text.slice(Math.max(0, from - 24), from),
+  );
 }
 
 export interface Redactor {
@@ -568,6 +695,11 @@ export function createRedactor(): Redactor {
     const spans: Span[] = [];
     for (const rule of RULES) {
       if (!rule.keywords.some((k) => lower.includes(k))) continue;
+      if (rule.scan) {
+        for (const { start, end, secret } of rule.scan(text))
+          spans.push({ start, end, ruleId: rule.id, label: rule.label, secret });
+        continue;
+      }
       rule.pattern.lastIndex = 0;
       let m: RegExpExecArray | null;
       // biome-ignore lint/suspicious/noAssignInExpressions: idiomatic global-regex iteration
@@ -579,7 +711,9 @@ export function createRedactor(): Redactor {
           if (found) rule.pattern.lastIndex = Math.max(rule.pattern.lastIndex, found.end);
         } else {
           const value = m[rule.group] ?? m[0];
-          const start = m.index + m[0].indexOf(value);
+          // The value stands at the end of what a rule matches. The same text may come before it,
+          // as when a name and a password are equal.
+          const start = m.index + m[0].lastIndexOf(value);
           const end = start + value.length;
           const whole =
             !rule.wholeRun || (!TOKEN_CHAR.test(text[end] ?? '') && rule.wholeRun(value));
@@ -596,6 +730,11 @@ export function createRedactor(): Redactor {
           rule.id === 'url-credentials'
         ) {
           if (ALLOW_VALUE.some((a) => a.test(secret))) continue;
+          if (WORDS_ONLY.test(secret)) {
+            const words = found.wordsCount || rule.id === 'url-credentials';
+            if (!words || EXAMPLE_WORD.test(secret) || /^[A-Z_]+$|\./.test(secret)) continue;
+          }
+          if (UUID.test(secret) && !found.named) continue;
           // A hex hash is allowed only for the generic rule when the context talks about hashes;
           // "token=<64 hex>" or "Authorization: Bearer <64 hex>" is a credential.
           if (HEX_HASH.test(secret)) {
@@ -688,18 +827,21 @@ export function createRedactor(): Redactor {
 const LITERAL_PREFIX: Record<string, RegExp> = {
   'aws-access-key': /^(A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)/,
   'github-token': /^(gh[posur]_|github_pat_)/,
-  'gitlab-token': /^glpat-/,
+  'gitlab-token': /^gl[a-z]+-/,
   'openai-key': /^sk-(?:proj-|svcacct-|admin-)?/,
-  'anthropic-key': /^sk-ant-(?:api|admin)\d{2}-/,
-  'slack-token': /^xox[abpers]-/,
+  'anthropic-key': /^sk-ant-[a-z]+\d{2}-/,
+  'slack-token': /^(?:xox[abpers]|xapp)-/,
   'slack-webhook': /^https?:\/\/hooks\.slack\.com\//,
-  'stripe-key': /^(sk|rk)_(test|live|prod)_/,
+  'stripe-key': /^(?:(sk|rk)_(test|live|prod)_|whsec_)/,
   'google-api-key': /^AIza/,
+  'google-oauth': /^(?:ya29\.|GOCSPX-)/,
+  'service-token':
+    /^(?:sk-or-v1-|sk-|gsk_|xai-|r8_|sb[ps]_|lin_[a-z]+_|shp[a-z]+_|AGE-SECRET-KEY-)/,
   'npm-token': /^npm_/,
   'pypi-token': /^pypi-/,
   'huggingface-token': /^hf_/,
   'sendgrid-key': /^SG\./,
-  'digitalocean-token': /^dop_v1_/,
+  'digitalocean-token': /^do[opr]_v1_/,
   'vault-token': /^hvs\./,
 };
 
