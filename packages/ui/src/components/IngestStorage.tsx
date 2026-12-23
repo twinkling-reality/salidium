@@ -7,7 +7,7 @@ import type {
   OperationsOverview,
   StorageDeletionPreview,
 } from '@salidium/protocol';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ApiError } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { copyText } from '../lib/copy.ts';
@@ -1055,58 +1055,5 @@ export function IngestStorageContent() {
         </div>
       )}
     </div>
-  );
-}
-
-export function IngestStorageRail({
-  onClose,
-  returnFocusRef,
-}: {
-  onClose: () => void;
-  returnFocusRef: React.RefObject<HTMLButtonElement | null>;
-}) {
-  const railRef = useRef<HTMLElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-
-  useLayoutEffect(() => {
-    const rail = railRef.current;
-    closeRef.current?.focus();
-    return () => {
-      if (!rail?.contains(document.activeElement)) return;
-      requestAnimationFrame(() => returnFocusRef.current?.focus());
-    };
-  }, [returnFocusRef]);
-
-  const close = () => {
-    onClose();
-    requestAnimationFrame(() => returnFocusRef.current?.focus());
-  };
-
-  return (
-    <aside
-      className="studio-sheet ingest-storage"
-      id="ingest-storage-inspector"
-      aria-label="Ingest & Storage"
-      ref={railRef}
-    >
-      <div className="studio-sheet-head">
-        <div className="studio-sheet-title-wrap">
-          <h2 className="studio-sheet-title">Ingest &amp; Storage</h2>
-        </div>
-        <div className="studio-sheet-acts">
-          <button
-            ref={closeRef}
-            type="button"
-            className="studio-sheet-icon-btn"
-            onClick={close}
-            title="Hide Ingest & Storage"
-            aria-label="Hide Ingest & Storage"
-          >
-            <Icon name="close" />
-          </button>
-        </div>
-      </div>
-      <IngestStorageContent />
-    </aside>
   );
 }
