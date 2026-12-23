@@ -38,6 +38,14 @@ interface Rule {
   wholeRun?: (run: string) => boolean;
 }
 
+interface Span {
+  start: number;
+  end: number;
+  ruleId: string;
+  label: string;
+  secret: string;
+}
+
 /** A secret found in the text: the span replaced, and the value it is numbered and judged by. */
 interface Candidate {
   start: number;
@@ -74,9 +82,12 @@ function isOpenAiKey(run: string): boolean {
 /**
  * Where a credential key may begin: the start of the text, whitespace, a quote, an opening bracket,
  * a list separator, or an escaped line break or tab, because a raw provider record carries tool
- * output as a JSON string and each of its lines starts after a literal `\n`.
+ * output as a JSON string and each of its lines starts after a literal `\n`. The `+` or `-` that opens
+ * a line of a diff is not part of the line, so a key may begin after it.
  */
-const KEY_START = String.raw`(?<=^|[\s"'${'`'}{(\[,;]|\\[nrt])`;
+const KEY_START = String.raw`(?<=^|[\s"'${'`'}{(\[,;]|\\[nrt]|(?:^|[\n"]|\\n)[+-]{1,2})`;
+/** The same mark where the key pattern has read it as part of the name, since a name may hold `-`. */
+const DIFF_MARK = /(?<=^|[\n"]|\\n)-{1,2}(?=[A-Z])/y;
 /**
  * A header name starts where a name starts: after anything that cannot be part of one, or after an
  * escaped line break or tab. It may carry a prefix (`HTTP_AUTHORIZATION`, `X-Authorization`,
@@ -455,7 +466,11 @@ function keyedValue(
     end = -1;
   let raw = end >= 0 ? text.slice(start, end) : undefined;
   let weak = false;
-  const name = key[3] ?? '';
+  let name = key[3] ?? '';
+  if (key[2] === undefined && name.startsWith('-')) {
+    DIFF_MARK.lastIndex = key.index;
+    name = name.slice(DIFF_MARK.exec(text)?.[0].length ?? 0);
+  }
 
   if (kind === 'header') {
     let scheme = raw === undefined ? '' : (AUTH_SCHEME.exec(raw)?.[0] ?? '');
@@ -506,6 +521,11 @@ function keyedValue(
 export interface Redactor {
   redact(text: string): RedactionResult;
   /**
+   * Redacts lines as the one text they are, so a secret that spans several is seen whole, and
+   * returns the same number of lines. A line that lies inside such a secret holds its placeholder.
+   */
+  redactLines(lines: readonly string[]): { lines: string[]; findings: number };
+  /**
    * Takes every placeholder number already in `text`, so this redactor never hands one of them out
    * for a different secret, and returns the highest, or 0. `redact` does this for its own text; a
    * caller redacting several texts into one document reserves the later ones first.
@@ -541,83 +561,107 @@ export function createRedactor(): Redactor {
     counter = Math.max(counter, highest);
     return highest;
   };
+  /** The secrets in a text, in order and without overlap. */
+  const find = (text: string): Span[] => {
+    if (!text) return [];
+    const lower = text.toLowerCase();
+    const spans: Span[] = [];
+    for (const rule of RULES) {
+      if (!rule.keywords.some((k) => lower.includes(k))) continue;
+      rule.pattern.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      // biome-ignore lint/suspicious/noAssignInExpressions: idiomatic global-regex iteration
+      while ((m = rule.pattern.exec(text)) !== null) {
+        if (m[0].length === 0) rule.pattern.lastIndex++;
+        let found: Candidate | undefined;
+        if (rule.keyed) {
+          found = keyedValue(text, m.index + m[0].length, m, rule.keyed);
+          if (found) rule.pattern.lastIndex = Math.max(rule.pattern.lastIndex, found.end);
+        } else {
+          const value = m[rule.group] ?? m[0];
+          const start = m.index + m[0].indexOf(value);
+          const end = start + value.length;
+          const whole =
+            !rule.wholeRun || (!TOKEN_CHAR.test(text[end] ?? '') && rule.wholeRun(value));
+          if (value && whole) found = { start, end, secret: value };
+        }
+        if (!found) continue;
+        const { start, end, secret } = found;
+        if (found.certain) {
+          // Proven by its content; the bars below are for values that are only probably secrets.
+        } else if (
+          rule.id === 'generic-secret' ||
+          rule.id === 'bearer-header' ||
+          rule.id === 'aws-secret-key' ||
+          rule.id === 'url-credentials'
+        ) {
+          if (ALLOW_VALUE.some((a) => a.test(secret))) continue;
+          // A hex hash is allowed only for the generic rule when the context talks about hashes;
+          // "token=<64 hex>" or "Authorization: Bearer <64 hex>" is a credential.
+          if (HEX_HASH.test(secret)) {
+            const context = text.slice(
+              Math.max(0, m.index - 40),
+              Math.max(end, m.index + m[0].length),
+            );
+            if (rule.id === 'generic-secret' && HASH_KEYWORD.test(context)) continue;
+            if (
+              rule.id !== 'generic-secret' &&
+              rule.id !== 'bearer-header' &&
+              rule.id !== 'url-credentials'
+            )
+              continue;
+          }
+        }
+        const entropy = found.certain ? undefined : (found.entropy ?? rule.entropy);
+        if (entropy !== undefined && shannonEntropy(secret) < entropy) continue;
+        spans.push({ start, end, ruleId: rule.id, label: rule.label, secret });
+      }
+    }
+    if (spans.length === 0) return [];
+    // Text redacted at ingest is redacted again where it crosses a boundary, by a fresh redactor.
+    // A number already in the text is taken, or two different secrets would share a placeholder.
+    reserve(text);
+    spans.sort((a, b) => a.start - b.start || b.end - a.end);
+    const merged: typeof spans = [];
+    for (const s of spans) {
+      const last = merged[merged.length - 1];
+      if (last && s.start < last.end) continue; // overlapping: keep the earlier/longer
+      merged.push(s);
+    }
+    return merged;
+  };
   return {
     get findingsCount() {
       return findingsCount;
     },
     reserve,
-    redact(text: string): RedactionResult {
-      if (!text) return { text, findings: [] };
-      const lower = text.toLowerCase();
-      const spans: Array<{
-        start: number;
-        end: number;
-        ruleId: string;
-        label: string;
-        secret: string;
-      }> = [];
-      for (const rule of RULES) {
-        if (!rule.keywords.some((k) => lower.includes(k))) continue;
-        rule.pattern.lastIndex = 0;
-        let m: RegExpExecArray | null;
-        // biome-ignore lint/suspicious/noAssignInExpressions: idiomatic global-regex iteration
-        while ((m = rule.pattern.exec(text)) !== null) {
-          if (m[0].length === 0) rule.pattern.lastIndex++;
-          let found: Candidate | undefined;
-          if (rule.keyed) {
-            found = keyedValue(text, m.index + m[0].length, m, rule.keyed);
-            if (found) rule.pattern.lastIndex = Math.max(rule.pattern.lastIndex, found.end);
-          } else {
-            const value = m[rule.group] ?? m[0];
-            const start = m.index + m[0].indexOf(value);
-            const end = start + value.length;
-            const whole =
-              !rule.wholeRun || (!TOKEN_CHAR.test(text[end] ?? '') && rule.wholeRun(value));
-            if (value && whole) found = { start, end, secret: value };
-          }
-          if (!found) continue;
-          const { start, end, secret } = found;
-          if (found.certain) {
-            // Proven by its content; the bars below are for values that are only probably secrets.
-          } else if (
-            rule.id === 'generic-secret' ||
-            rule.id === 'bearer-header' ||
-            rule.id === 'aws-secret-key' ||
-            rule.id === 'url-credentials'
-          ) {
-            if (ALLOW_VALUE.some((a) => a.test(secret))) continue;
-            // A hex hash is allowed only for the generic rule when the context talks about hashes;
-            // "token=<64 hex>" or "Authorization: Bearer <64 hex>" is a credential.
-            if (HEX_HASH.test(secret)) {
-              const context = text.slice(
-                Math.max(0, m.index - 40),
-                Math.max(end, m.index + m[0].length),
-              );
-              if (rule.id === 'generic-secret' && HASH_KEYWORD.test(context)) continue;
-              if (
-                rule.id !== 'generic-secret' &&
-                rule.id !== 'bearer-header' &&
-                rule.id !== 'url-credentials'
-              )
-                continue;
-            }
-          }
-          const entropy = found.certain ? undefined : (found.entropy ?? rule.entropy);
-          if (entropy !== undefined && shannonEntropy(secret) < entropy) continue;
-          spans.push({ start, end, ruleId: rule.id, label: rule.label, secret });
+    redactLines(lines) {
+      const spans = find(lines.join('\n'));
+      const out: string[] = [];
+      let lineStart = 0;
+      let next = 0;
+      for (const line of lines) {
+        const lineEnd = lineStart + line.length;
+        let text = '';
+        let cursor = lineStart;
+        while ((spans[next]?.end ?? Number.POSITIVE_INFINITY) <= lineStart) next++;
+        for (let i = next; i < spans.length; i++) {
+          const s = spans[i] as Span;
+          if (s.start >= lineEnd) break;
+          const start = Math.max(s.start, lineStart);
+          text += line.slice(cursor - lineStart, start - lineStart);
+          text += placeholderFor(s.secret, s.label, numberFor(s.label, s.secret), s.ruleId);
+          cursor = Math.min(s.end, lineEnd);
         }
+        out.push(text + line.slice(cursor - lineStart));
+        lineStart = lineEnd + 1;
       }
-      if (spans.length === 0) return { text, findings: [] };
-      // Text redacted at ingest is redacted again where it crosses a boundary, by a fresh redactor.
-      // A number already in the text is taken, or two different secrets would share a placeholder.
-      reserve(text);
-      spans.sort((a, b) => a.start - b.start || b.end - a.end);
-      const merged: typeof spans = [];
-      for (const s of spans) {
-        const last = merged[merged.length - 1];
-        if (last && s.start < last.end) continue; // overlapping: keep the earlier/longer
-        merged.push(s);
-      }
+      findingsCount += spans.length;
+      return { lines: out, findings: spans.length };
+    },
+    redact(text: string): RedactionResult {
+      const merged = find(text);
+      if (merged.length === 0) return { text, findings: [] };
       let out = '';
       let cursor = 0;
       const findings: RedactionFinding[] = [];

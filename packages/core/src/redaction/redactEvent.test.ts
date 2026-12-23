@@ -262,3 +262,87 @@ describe('reads that are not shaped as reads', () => {
     expect(JSON.stringify(redacted.event)).not.toContain('zzzsecretzzz');
   });
 });
+
+describe('secrets in a file change', () => {
+  const change = (lines: string[]): CanonicalEvent => ({
+    id: 'claude-code:test#result:edit-1',
+    sessionId: 'claude-code:test',
+    provider: 'claude-code',
+    ts: '2026-08-18T00:00:00.000Z',
+    tsSource: 'provider',
+    source: { provider: 'claude-code', channel: 'transcript' },
+    kind: 'tool.completed',
+    callId: 'edit-1',
+    toolName: 'Edit',
+    result: {
+      kind: 'fileChanges',
+      changes: [
+        {
+          path: '/repo/app/config.ts',
+          kind: 'update',
+          linesAdded: 1,
+          linesRemoved: 1,
+          countsExact: true,
+          hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines }],
+        },
+      ],
+    },
+    isError: false,
+  });
+  const stored = (lines: string[]) => {
+    const out = redactEvent(change(lines), createRedactor());
+    const { event } = out;
+    if (event.kind !== 'tool.completed' || event.result.kind !== 'fileChanges')
+      throw new Error('the event changed its kind');
+    return { lines: event.result.changes[0]?.hunks?.[0]?.lines ?? [], findings: out.findings };
+  };
+
+  it('redacts a setting whose name opens the line, on both sides of the change', () => {
+    const old = 'tr0ub4dor-Kx81';
+    const fresh = 'c0rrect-Hq72zz';
+    const out = stored([
+      ' HOST=localhost',
+      `-DB_PASSWORD=${old}`,
+      `+DB_PASSWORD=${fresh}`,
+      `+ADMIN_PASSWORD=${fresh}`,
+    ]);
+    expect(out.findings).toBe(3);
+    expect(out.lines.join('\n')).not.toContain(old);
+    expect(out.lines.join('\n')).not.toContain(fresh);
+    expect(out.lines[0]).toBe(' HOST=localhost');
+    expect(out.lines[1]).toMatch(/^-DB_PASSWORD=.*#1\b/);
+    expect(out.lines[2]).toMatch(/^\+DB_PASSWORD=.*#2\b/);
+    expect(out.lines[3]).toMatch(/^\+ADMIN_PASSWORD=.*#2\b/);
+  });
+
+  it('redacts a private key that spans lines and keeps the shape of the change', () => {
+    const body = [
+      'MIIEowIBAAKCAQEA7bq1x9Zk',
+      'Qm9vZ2llV29vZ2llMTIzNDU2',
+      'c2VjcmV0LWtleS1saW5lLTM=',
+    ];
+    for (const mark of ['+', '-', ' ']) {
+      const input = [
+        ' const before = 1;',
+        `${mark}const key = \`-----BEGIN RSA PRIVATE KEY-----`,
+        ...body.map((line) => mark + line),
+        `${mark}-----END RSA PRIVATE KEY-----\`;`,
+        ' const after = 2;',
+      ];
+      const out = stored(input);
+      expect(out.findings).toBe(1);
+      expect(out.lines.map((line) => line[0])).toEqual(input.map((line) => line[0]));
+      for (const line of body) expect(out.lines.join('\n')).not.toContain(line);
+      expect(out.lines[0]).toBe(input[0]);
+      expect(out.lines[1]).toMatch(/^.const key = `\[PRIVATE_KEY#1/);
+      expect(out.lines.at(-2)).toMatch(/`;$/);
+      expect(out.lines.at(-1)).toBe(input.at(-1));
+    }
+  });
+
+  it('leaves a change without a secret exactly as it was', () => {
+    const lines = [' a', '', '+', '-', '+++i;', '---i;', '+\tconst password = readPassword();'];
+    expect(stored(lines)).toEqual({ lines, findings: 0 });
+    expect(stored([])).toEqual({ lines: [], findings: 0 });
+  });
+});

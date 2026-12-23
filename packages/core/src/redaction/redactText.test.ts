@@ -475,3 +475,29 @@ describe('long token-like runs', () => {
     );
   });
 });
+
+describe('the text of a diff', () => {
+  it('redacts a setting that follows the mark of an added or removed line', () => {
+    const value = 'tr0ub4dor-Kx81';
+    for (const mark of ['+', '-', '++', '--']) {
+      const diff = `@@ -1 +1 @@\n${mark}DB_PASSWORD=${value}\n`;
+      for (const text of [diff, JSON.stringify({ output: diff }), `${mark}DB_PASSWORD=${value}`]) {
+        const out = createRedactor().redact(text);
+        expect(out.text, text).not.toContain(value);
+        expect(out.text, text).toContain(`${mark}DB_PASSWORD=`);
+      }
+    }
+  });
+
+  it('does not take arithmetic or a list for a setting', () => {
+    for (const text of ['x+token=1', 'total-secret=2', '- password reset page', '+ token count'])
+      expect(createRedactor().redact(text).findings, text).toHaveLength(0);
+  });
+
+  it('reads long runs of marks without stalling', () => {
+    for (const text of ['+'.repeat(200_000), '\n-'.repeat(100_000), '\n--'.repeat(100_000)])
+      expect(within(5000, () => createRedactor().redact(`${text} password`)).findings).toHaveLength(
+        0,
+      );
+  });
+});

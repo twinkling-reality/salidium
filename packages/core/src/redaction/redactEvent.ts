@@ -42,6 +42,13 @@ export function redactEvent(
     findings += out.findings.length;
     return out.text;
   };
+  // A hunk is one text, read without the mark that opens each of its lines.
+  const hunk = (lines: string[]): string[] => {
+    const marks = lines.map((line) => /^[ +-]/.exec(line)?.[0] ?? '');
+    const out = redactor.redactLines(lines.map((line, i) => line.slice(marks[i]?.length)));
+    findings += out.findings;
+    return out.lines.map((line, i) => `${marks[i]}${line}`);
+  };
   const opt = (s: string | undefined): string | undefined => (s === undefined ? undefined : r(s));
 
   switch (event.kind) {
@@ -118,7 +125,7 @@ export function redactEvent(
                   (c.movedFrom !== undefined && isSensitivePath(c.movedFrom))
                     ? { ...c, hunks: undefined }
                     : c.hunks
-                      ? { ...c, hunks: c.hunks.map((h) => ({ ...h, lines: h.lines.map(r) })) }
+                      ? { ...c, hunks: c.hunks.map((h) => ({ ...h, lines: hunk(h.lines) })) }
                       : c,
                 ),
               },
