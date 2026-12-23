@@ -243,53 +243,8 @@
   outline-offset: 3px;
 }
 
-/* ---- Whisper-quiet top bar ---- */
-
-.hero-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  height: 58px;
-  padding: 0 36px;
-}
-
-.hero-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--site-ink);
-  font-size: 0.90625rem;
-  font-weight: 520;
-  letter-spacing: -0.02em;
-  transition: opacity var(--motion-fast) var(--ease);
-}
-
-.hero-brand:hover {
-  opacity: 0.82;
-}
-
-.hero-nav {
-  display: flex;
-  align-items: center;
-  gap: 22px;
-}
-
-.hero-nav a {
-  color: var(--site-muted);
-  font-size: 0.84375rem;
-  font-weight: 440;
-  padding: 4px 0;
-  transition: color 150ms var(--hero-ease-out);
-}
-
-.hero-nav a:hover {
-  color: var(--site-ink);
-}
-
 /* Bare whisper-quiet theme icon with stacked moon/sun rotational cross-fade */
-.hero-nav .theme-toggle,
-.doc-head .theme-toggle {
+.site-head .theme-toggle {
   display: grid;
   place-items: center;
   width: 30px;
@@ -306,18 +261,12 @@
     transform 150ms var(--hero-ease-out);
 }
 
-.hero-nav .theme-toggle:hover {
-  background: var(--cta-cli-well);
-  color: var(--site-ink);
-}
-
-.doc-head .theme-toggle:hover {
+.site-head .theme-toggle:hover {
   background: var(--bg-subtle);
   color: var(--text);
 }
 
-.hero-nav .theme-toggle:active,
-.doc-head .theme-toggle:active {
+.site-head .theme-toggle:active {
   transform: scale(0.92);
 }
 
@@ -367,7 +316,7 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 0 36px 26px;
+  padding-bottom: 26px;
 }
 
 @keyframes hero-stage-in {
@@ -957,14 +906,10 @@
     min-height: 100dvh;
   }
 
-  .hero-topbar {
-    padding: 0 20px;
-  }
-
   .hero-canvas {
     flex: 1;
     justify-content: space-between;
-    padding: 0 16px 28px;
+    padding-bottom: 28px;
     gap: 20px;
   }
 
@@ -994,7 +939,7 @@
   .hero-foot {
     flex-direction: column;
     align-items: flex-start;
-    padding: 4px 4px 0;
+    padding: 4px 0 0;
     gap: 18px;
   }
 

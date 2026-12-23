@@ -4,9 +4,8 @@ import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BrandMark } from "../../../../packages/ui/src/components/Brand";
+import { SiteHead } from "../SiteHead";
 import { useCopy } from "../copy";
-import { useTheme } from "../theme";
 import { GROUPS, pagesByGroup, SEARCH_INDEX, type SearchEntry } from "./content";
 
 function Mark({ done }: { done: boolean }) {
@@ -414,71 +413,26 @@ export function DocsShell({
   mdPath: string;
   children: ReactNode;
 }) {
-  const { theme, toggle } = useTheme();
-
   return (
     <div className="doc-page">
-      <header className="doc-head">
-        <div className="doc-head-inner">
-          <Link className="doc-brand" href="/" aria-label="Salidium Home">
-            <BrandMark size={19} decorative />
-            <span>Salidium</span>
-          </Link>
-          <span className="doc-brand-divider" aria-hidden="true">
-            /
-          </span>
-          <Link className="doc-brand-section" href="/docs">
-            Docs
-          </Link>
+      <SiteHead
+        ruled
+        section={
+          <>
+            <span className="doc-brand-divider" aria-hidden="true">
+              /
+            </span>
+            <Link className="doc-brand-section" href="/docs">
+              Docs
+            </Link>
+          </>
+        }
+      >
+        <DocsSearch />
+        <AgentMenu markdown={markdown} mdPath={mdPath} />
+      </SiteHead>
 
-          <div className="doc-head-actions">
-            <DocsSearch />
-            <AgentMenu markdown={markdown} mdPath={mdPath} />
-            <button
-              className="theme-toggle"
-              type="button"
-              onClick={toggle}
-              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-              title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-              suppressHydrationWarning
-            >
-              <svg
-                className="theme-glyph theme-glyph--moon"
-                viewBox="0 0 18 18"
-                width="15"
-                height="15"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.45"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M14.2 10.75A5.75 5.75 0 0 1 7.25 3.8a5.85 5.85 0 1 0 6.95 6.95Z" />
-              </svg>
-              <svg
-                className="theme-glyph theme-glyph--sun"
-                viewBox="0 0 18 18"
-                width="16"
-                height="16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.45"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <circle cx="9" cy="9" r="3.1" />
-                <path d="M9 2.25v1.45M9 14.3v1.45M2.25 9h1.45M14.3 9h1.45M4.23 4.23l1.03 1.03M12.74 12.74l1.03 1.03M13.77 4.23l-1.03 1.03M5.26 12.74l-1.03 1.03" />
-              </svg>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <div className="doc-frame">
+      <div className="site-frame doc-frame">
         <DocsNav />
         {children}
       </div>

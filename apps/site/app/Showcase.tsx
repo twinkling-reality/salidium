@@ -1,13 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { BrandMark } from "../../../packages/ui/src/components/Brand";
+import { PrimaryNav, SiteHead } from "./SiteHead";
 import { useCopy } from "./copy";
-import { useTheme } from "./theme";
 
 const COMMAND = "npx salidium";
-const GITHUB_URL = "https://github.com/twinkling-reality/salidium";
 const MACOS_DOWNLOAD_URL = "https://github.com/twinkling-reality/salidium/releases";
 
 const TOUR_ALT =
@@ -113,7 +110,6 @@ function ExpandArrow() {
 }
 
 export function Showcase() {
-  const { theme, toggle } = useTheme();
   const [active, setActive] = useState<StageSurface>("report");
 
   const reportActive = active === "report";
@@ -121,59 +117,11 @@ export function Showcase() {
 
   return (
     <div className="hero-viewport" data-surface={active}>
-      <header className="hero-topbar">
-        <Link className="hero-brand" href="/" aria-label="Salidium Home">
-          <BrandMark size={19} decorative />
-          <span>Salidium</span>
-        </Link>
+      <SiteHead>
+        <PrimaryNav />
+      </SiteHead>
 
-        <nav className="hero-nav" aria-label="Primary">
-          <Link href="/docs">Docs</Link>
-          <a href={GITHUB_URL}>GitHub</a>
-          <button
-            className="theme-toggle"
-            type="button"
-            onClick={toggle}
-            aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-            title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-            suppressHydrationWarning
-          >
-            <svg
-              className="theme-glyph theme-glyph--moon"
-              viewBox="0 0 18 18"
-              width="15"
-              height="15"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.45"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path d="M14.2 10.75A5.75 5.75 0 0 1 7.25 3.8a5.85 5.85 0 1 0 6.95 6.95Z" />
-            </svg>
-            <svg
-              className="theme-glyph theme-glyph--sun"
-              viewBox="0 0 18 18"
-              width="16"
-              height="16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.45"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <circle cx="9" cy="9" r="3.1" />
-              <path d="M9 2.25v1.45M9 14.3v1.45M2.25 9h1.45M14.3 9h1.45M4.23 4.23l1.03 1.03M12.74 12.74l1.03 1.03M13.77 4.23l-1.03 1.03M5.26 12.74l-1.03 1.03" />
-            </svg>
-          </button>
-        </nav>
-      </header>
-
-      <section className="hero-canvas" aria-labelledby="hero-title">
+      <section className="site-frame hero-canvas" aria-labelledby="hero-title">
         <div className="hero-stage">
           <div className="hero-backdrop-word" aria-hidden="true">
             salidium

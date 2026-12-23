@@ -1,16 +1,13 @@
-import { BrandMark } from "../../../packages/ui/src/components/Brand";
+import { PrimaryNav, SiteHead } from "./SiteHead";
 
 export default function Loading() {
   return (
     <div className="hero-viewport" aria-busy="true" aria-label="Loading">
-      <header className="hero-topbar">
-        <span className="hero-brand">
-          <BrandMark size={19} decorative />
-          <span>Salidium</span>
-        </span>
-      </header>
+      <SiteHead>
+        <PrimaryNav />
+      </SiteHead>
 
-      <section className="hero-canvas">
+      <section className="site-frame hero-canvas">
         <div className="hero-stage">
           <div className="skel skel--stage" />
         </div>

@@ -124,39 +124,49 @@ code {
   }
 }
 
-/* --------------------------------------------------------------- docs */
+/* ---------------------------------------------------- the shared frame */
 
-.doc-page {
-  --doc-body: 0.96875rem; /* 15.5px */
-  --doc-lead: 1.66;
-  --doc-nav-w: 16rem;
-  --doc-toc-w: 13.5rem;
-  --doc-shell-max: 84rem;
+/*
+ * A page without a scroll bar and a page with one are different widths, which moves everything
+ * that is centred or sits on the right. The bar's room is kept on both. `scrollbar-gutter` says
+ * this better and does nothing here: browsers ignore it where the system's own bars overlay the
+ * page, and the styled bar in `tokens.css` takes its width there all the same.
+ */
+html {
+  overflow-y: scroll;
 }
 
-/* ---- head ---- */
+.site-frame {
+  width: 100%;
+  max-width: calc(var(--frame-max) + 2 * var(--frame-gutter));
+  margin-inline: auto;
+  padding-inline: var(--frame-gutter);
+}
 
-.doc-head {
+.site-head {
   position: sticky;
   top: 0;
   z-index: var(--z-toolbar);
-  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  height: var(--head-h);
+  border-bottom: 1px solid transparent;
+}
+
+.site-head--ruled {
+  border-bottom-color: var(--border);
   background: color-mix(in srgb, var(--bg) 86%, transparent);
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
 }
 
-.doc-head-inner {
+.site-head-inner {
   display: flex;
+  height: 100%;
   align-items: center;
   gap: var(--space-2);
-  max-width: var(--doc-shell-max);
-  margin: 0 auto;
-  height: 58px;
-  padding: 0 var(--space-6);
 }
 
-.doc-brand {
+.site-brand {
   display: inline-flex;
   min-height: 36px;
   align-items: center;
@@ -167,8 +177,43 @@ code {
   transition: opacity var(--motion-fast) var(--ease);
 }
 
-.doc-brand:hover {
+.site-brand:hover {
   opacity: 0.82;
+}
+
+.site-head-actions {
+  display: flex;
+  margin-left: auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-right: var(--space-2);
+}
+
+.site-nav a {
+  padding: 4px 0;
+  color: var(--text-tertiary);
+  font-size: 0.84375rem;
+  font-weight: 440;
+  transition: color 150ms var(--hero-ease-out);
+}
+
+.site-nav a:hover {
+  color: var(--text);
+}
+
+/* --------------------------------------------------------------- docs */
+
+.doc-page {
+  --doc-body: 0.96875rem; /* 15.5px */
+  --doc-lead: 1.66;
+  --doc-nav-w: 236px;
+  --doc-toc-w: 13.5rem;
 }
 
 .doc-brand-divider {
@@ -185,13 +230,6 @@ code {
 
 .doc-brand-section:hover {
   color: var(--text);
-}
-
-.doc-head-actions {
-  display: flex;
-  margin-left: auto;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 /* ---- Cmd+K docs search ---- */
@@ -496,17 +534,18 @@ code {
 .doc-frame {
   display: grid;
   grid-template-columns: var(--doc-nav-w) minmax(0, 1fr);
+  column-gap: var(--space-10);
   align-items: start;
-  max-width: var(--doc-shell-max);
-  margin: 0 auto;
 }
 
+/* The rows hang into the gutter by their own padding, so their words start under the logo. */
 .doc-nav {
   position: sticky;
-  top: 58px;
-  max-height: calc(100dvh - 58px);
+  top: var(--head-h);
+  max-height: calc(100dvh - var(--head-h));
+  margin-left: calc(-1 * var(--space-3));
   border-right: 1px solid var(--border);
-  padding: var(--space-7) var(--space-4) var(--space-16) var(--space-6);
+  padding: var(--space-7) var(--space-4) var(--space-16) 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   font-size: var(--text-base);
@@ -566,14 +605,15 @@ code {
 .doc-content-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--doc-toc-w);
+  column-gap: var(--space-10);
   align-items: start;
   min-width: 0;
 }
 
 .doc-main {
   min-width: 0;
-  max-width: 52rem;
-  padding: var(--space-8) var(--space-10) var(--space-20);
+  max-width: 47rem;
+  padding: var(--space-8) 0 var(--space-20);
   animation: doc-fade-in 200ms var(--hero-ease-out) both;
 }
 
@@ -587,7 +627,7 @@ code {
 }
 
 .doc-index {
-  max-width: 58rem;
+  max-width: none;
 }
 
 .doc-main p,
@@ -627,7 +667,7 @@ code {
 
 .doc-main h2 {
   margin: var(--space-12) 0 var(--space-3);
-  scroll-margin-top: 5.25rem;
+  scroll-margin-top: calc(var(--head-h) + 26px);
   font-size: var(--text-xl);
   font-weight: 520;
   letter-spacing: -0.018em;
@@ -703,9 +743,9 @@ code {
 
 .doc-toc {
   position: sticky;
-  top: 58px;
-  max-height: calc(100dvh - 58px);
-  padding: var(--space-8) var(--space-6) var(--space-10) var(--space-2);
+  top: var(--head-h);
+  max-height: calc(100dvh - var(--head-h));
+  padding: var(--space-8) 0 var(--space-10);
   overflow-y: auto;
   font-size: var(--text-sm);
 }
@@ -1071,7 +1111,6 @@ code {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
   margin: var(--space-8) 0 0;
-  max-width: 52rem;
 }
 
 .doc-start-card {
@@ -1214,7 +1253,6 @@ code {
   display: grid;
   gap: var(--space-10);
   margin-top: var(--space-12);
-  max-width: 52rem;
 }
 
 .doc-directory-group {
@@ -1470,9 +1508,10 @@ kbd {
   .doc-nav {
     position: static;
     max-height: none;
+    margin-inline: calc(-1 * var(--frame-gutter));
     border-right: 0;
     border-bottom: 1px solid var(--border);
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) calc(var(--frame-gutter) - var(--space-2));
     overflow: visible;
   }
 
@@ -1497,7 +1536,7 @@ kbd {
   }
 
   .doc-main {
-    padding: var(--space-8) var(--space-5) var(--space-16);
+    padding: var(--space-8) 0 var(--space-16);
   }
 
   .doc-shot {
@@ -1507,10 +1546,6 @@ kbd {
 
   .doc-shot img {
     max-width: none;
-  }
-
-  .doc-head-inner {
-    padding: 0 var(--space-5);
   }
 
   .doc-search-trigger-label,
@@ -1532,28 +1567,27 @@ kbd {
 }
 
 @media (max-width: 480px) {
-  .doc-head-inner {
-    padding: 0 var(--space-4);
+  .site-head-inner,
+  .site-head-actions {
     gap: 6px;
-  }
-
-  .doc-brand {
-    gap: 7px;
-    font-size: var(--text-base);
   }
 
   .doc-brand-section {
     font-size: var(--text-base);
   }
 
-  .doc-head-actions {
-    gap: 6px;
+  /* The copy button keeps its icon and its name, and gives its words' room to the header. */
+  .doc-agent-copy {
+    padding: 0 9px;
   }
 
-  .doc-agent-copy {
-    padding: 0 8px;
-    gap: 6px;
-    font-size: var(--text-xs);
+  .doc-agent-copy .doc-swap {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .doc-terms dt code {

@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BrandMark } from "../../../packages/ui/src/components/Brand";
-
-const GITHUB_URL = "https://github.com/twinkling-reality/salidium";
+import { PrimaryNav, SiteHead } from "./SiteHead";
 
 export const metadata: Metadata = {
   title: "Page Not Found: Salidium",
@@ -12,16 +10,9 @@ export const metadata: Metadata = {
 export default function NotFound() {
   return (
     <div className="state-shell">
-      <header className="hero-topbar">
-        <Link className="hero-brand" href="/" aria-label="Salidium Home">
-          <BrandMark size={19} decorative />
-          <span>Salidium</span>
-        </Link>
-        <nav className="hero-nav" aria-label="Primary">
-          <Link href="/docs">Docs</Link>
-          <a href={GITHUB_URL}>GitHub</a>
-        </nav>
-      </header>
+      <SiteHead>
+        <PrimaryNav />
+      </SiteHead>
 
       <main id="main" className="state-main" tabIndex={-1}>
         <div className="state-card">

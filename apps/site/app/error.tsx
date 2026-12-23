@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BrandMark } from "../../../packages/ui/src/components/Brand";
+import { PrimaryNav, SiteHead } from "./SiteHead";
 
 export default function ErrorPage({
   reset,
@@ -11,15 +11,9 @@ export default function ErrorPage({
 }) {
   return (
     <div className="state-shell">
-      <header className="hero-topbar">
-        <Link className="hero-brand" href="/" aria-label="Salidium Home">
-          <BrandMark size={19} decorative />
-          <span>Salidium</span>
-        </Link>
-        <nav className="hero-nav" aria-label="Primary">
-          <Link href="/docs">Docs</Link>
-        </nav>
-      </header>
+      <SiteHead>
+        <PrimaryNav />
+      </SiteHead>
 
       <main id="main" className="state-main" tabIndex={-1}>
         <div className="state-card">

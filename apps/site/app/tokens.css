@@ -100,6 +100,14 @@
   --space-16: 64px;
   --space-20: 80px;
 
+  /*
+   * One frame for every page. The header, the landing page and the docs all take their height,
+   * gutter and widest edge from here, so nothing moves on the way from one to the other.
+   */
+  --head-h: 64px;
+  --frame-gutter: 24px;
+  --frame-max: 1400px;
+
   /* Corner scale */
   --radius-xs: 4px;
   --radius-sm: 6px;
