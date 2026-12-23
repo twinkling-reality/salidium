@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { afterAll } from 'vitest';
 import { clearProviderStateOverrides } from './packages/adapter-kit/src/testing/providerIsolation.ts';
 
 /*
@@ -10,6 +13,19 @@ import { clearProviderStateOverrides } from './packages/adapter-kit/src/testing/
  * spawns get scratch values back from `isolateProviders`.
  */
 clearProviderStateOverrides();
+
+/*
+ * A daemon that a test starts without naming a `userHome` looks for sessions in the home of
+ * whoever ran the suite, and finds them. An empty home for each test file makes that omission
+ * find nothing. It has a parent of its own because the product treats whatever sits beside a home
+ * as another person's, which would cover every repository a test plants in the temporary directory.
+ */
+const accounts = fs.mkdtempSync(join(tmpdir(), 'salidium-test-home-'));
+const home = join(accounts, 'home');
+fs.mkdirSync(home);
+process.env.HOME = home;
+process.env.USERPROFILE = home;
+afterAll(() => fs.rmSync(accounts, { recursive: true, force: true, maxRetries: 3 }));
 
 /*
  * Processes a test spawns run this repository from TypeScript source, and most of what such a run

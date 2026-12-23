@@ -1,3 +1,4 @@
+import { homedir, userInfo } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import {
   clearProviderStateOverrides,
@@ -6,6 +7,10 @@ import {
 } from './providerIsolation.ts';
 
 describe('provider isolation', () => {
+  it('runs every test in a home of its own, never the account that started the suite', () => {
+    expect(homedir()).not.toBe(userInfo().homedir);
+  });
+
   it('clears every variable that redirects provider state, OpenCode store included', () => {
     const environment: NodeJS.ProcessEnv = {
       CLAUDE_CONFIG_DIR: '/real/claude',
