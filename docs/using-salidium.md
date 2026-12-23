@@ -133,8 +133,9 @@ queue stays there and the command prints its exact observed file count and bytes
 resumes collection, and `salidium resume` does so explicitly. A pause set by `salidium stop` stays
 in effect across inspection and configuration commands until you start, open, or resume Salidium.
 Lifecycle commands whose purpose is to preserve state (`pause`, `stop`, and every `service`
-command) and coordinated `storage optimize` and `storage compact` do not implicitly resume it. Any
-command can be told to leave a pause alone with `--no-resume`, which is for a caller that has
+command) and coordinated `storage optimize` and `storage compact` do not implicitly resume it. Commands that agents and
+scripts run (`mcp`, `check`, `check-session`, `verify-turn`, and `companion` when it only lists) leave
+a pause alone. Any command can be told to leave a pause alone with `--no-resume`, which is for a caller that has
 already seen the daemon answer: the marker it would clear can only be stale if the process that
 clears leases has died, and a live daemon expires its own. If the daemon crashes while paused and
 no ordinary command runs, the marker cannot clear itself. The next command that resumes collection

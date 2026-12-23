@@ -37,6 +37,16 @@ describe('which commands clear a pause', () => {
         expect(clearsPauseOnRun(command, undefined, [], reason)).toBe(false);
   });
 
+  it('never lets a command that an agent or a script runs by itself clear a pause', () => {
+    for (const command of ['mcp', 'check', 'check-session', 'verify-turn', 'hook'])
+      for (const reason of ['manual', 'stop', undefined] as const)
+        expect(clearsPauseOnRun(command, undefined, [], reason), command).toBe(false);
+    for (const read of [undefined, 'list', 'status', 'help'])
+      expect(clearsPauseOnRun('companion', read, [], 'manual'), String(read)).toBe(false);
+    for (const change of ['enable', 'disable', 'pair', 'revoke'])
+      expect(clearsPauseOnRun('companion', change, [], 'manual'), change).toBe(true);
+  });
+
   /*
    * `stop` and `service disable` pause and then remove the daemon, so their marker is all that
    * keeps hooks from spooling into a queue nothing drains. Only bringing the daemon back clears it.

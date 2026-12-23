@@ -14,7 +14,9 @@
  * so a new command cannot inherit recovery by default. A command that is not listed, which is a
  * typo printing the help text, clears nothing.
  *
- * - `informational` prints something that does not depend on Salidium's state: help and version.
+ * - `informational` is not a person returning to Salidium: help and version, and the commands an
+ *   agent, a hook or a script runs by itself. An agent that starts `salidium mcp` in a session must
+ *   not end the pause its owner set for that session.
  * - `lifecycle` exists to preserve or change collection state itself, which is the ADR's own list.
  * - `worker` is a private entrypoint the daemon spawns itself. `__storage-composition` runs every
  *   time Analyze is pressed, and if it resumed, that press would silently undo a deliberate pause.
@@ -56,10 +58,10 @@ export const PAUSE_POLICY = {
   map: 'ordinary',
   consumer: 'ordinary',
   companion: 'ordinary',
-  'check-session': 'ordinary',
-  check: 'ordinary',
-  'verify-turn': 'ordinary',
-  mcp: 'ordinary',
+  'check-session': 'informational',
+  check: 'informational',
+  'verify-turn': 'informational',
+  mcp: 'informational',
   review: 'informational',
   verify: 'informational',
   diagnostics: 'informational',
@@ -111,6 +113,12 @@ export function clearsPauseOnRun(
   if (
     (command === 'storage' || command === 'maintenance') &&
     (argument === 'optimize' || argument === 'compact')
+  )
+    return false;
+  // Looking at the paired devices is one of the things a script does; pairing one is a person.
+  if (
+    command === 'companion' &&
+    (argument === undefined || ['list', 'status', 'help', '--help', '-h'].includes(argument))
   )
     return false;
   return pauseReason !== 'stop';
