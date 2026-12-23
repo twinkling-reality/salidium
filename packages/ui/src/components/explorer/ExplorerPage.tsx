@@ -519,7 +519,8 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
 
   useEffect(() => {
     if (prefs.learnMode !== 'guided' || !selectedRepoId) return;
-    if (tour && tour.view.steps.length > 0) return;
+    // Any answer, an empty one included: a repository with nothing to walk through has no steps.
+    if (tour) return;
     let cancelled = false;
     setTourLoading(true);
     void client
