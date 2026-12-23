@@ -2457,6 +2457,13 @@
   font-size: var(--text-xs);
 }
 
+.composition-log-note {
+  margin: var(--space-2) 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
 /*
  * The hairline is a border rather than an inset shadow so the segments cannot paint over it: an
  * inset shadow sits under an element's own children, and this bar is nothing but children. It

@@ -7,6 +7,7 @@ import { sessionRequests } from '../lib/sessionRequests.ts';
 import { groundingBadge } from './canvas/VerificationMatrixLens.tsx';
 import { facetsForPreset, sourceLabel } from './HistoryFilter.tsx';
 import { perDayLabel } from './IngestStorage.tsx';
+import { writeLogNote } from './StorageComposition.tsx';
 
 describe('what was asked', () => {
   const view = (...prompts: string[]) =>
@@ -158,5 +159,20 @@ describe('what the command palette can find', () => {
     expect(matchCommands('storage', [storage])).toEqual([storage]);
     expect(matchCommands('disk', [storage])).toEqual([storage]);
     expect(matchCommands('', [storage])).toEqual([]);
+  });
+});
+
+describe('two sizes for one store', () => {
+  const mb = 1024 * 1024;
+
+  it('names the write log when the disk holds more than was measured', () => {
+    expect(writeLogNote({ totalBytes: 9 * mb, walBytes: 8 * mb }, mb)).toContain('write log');
+  });
+
+  it('says nothing when there is no difference to explain', () => {
+    expect(writeLogNote({ totalBytes: mb, walBytes: 0 }, mb)).toBeUndefined();
+    expect(writeLogNote({ totalBytes: mb, walBytes: mb / 2 }, 2 * mb)).toBeUndefined();
+    expect(writeLogNote({ totalBytes: null, walBytes: null }, mb)).toBeUndefined();
+    expect(writeLogNote(undefined, mb)).toBeUndefined();
   });
 });

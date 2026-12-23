@@ -1052,7 +1052,11 @@ export function IngestStorageContent() {
         <div className="is-body">
           <OverviewSection overview={overview} now={now} />
           {hasActiveAlerts && <AlertsSection alerts={overview.alerts} />}
-          <StorageCompositionView now={now} storageSizeText={storageSizeText} />
+          <StorageCompositionView
+            now={now}
+            storageSizeText={storageSizeText}
+            store={overview.health.store}
+          />
           <ControlsSection overview={overview} info={info} />
           <RuntimeSection health={overview.health} info={info} now={now} />
           {!hasActiveAlerts && <AlertsSection alerts={overview.alerts} />}

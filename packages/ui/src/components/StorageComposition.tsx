@@ -69,11 +69,33 @@ function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function Parts({ composition }: { composition: StorageComposition }) {
+/**
+ * Why Local store can be larger than this total. The total is the database as SQLite reads it;
+ * the disk also holds the write log, which repeats pages as they change. Right after start the log
+ * is most of what is on disk. The two sizes overlap, so the note never offers them as a sum.
+ */
+export function writeLogNote(
+  store: { totalBytes: number | null; walBytes: number | null } | undefined,
+  measuredBytes: number,
+): string | undefined {
+  if (!store?.walBytes || store.totalBytes === null || store.totalBytes <= measuredBytes) {
+    return undefined;
+  }
+  return `Local store is larger because its write log, ${formatBytes(store.walBytes)} now, repeats recent changes.`;
+}
+
+function Parts({
+  composition,
+  store,
+}: {
+  composition: StorageComposition;
+  store?: { totalBytes: number | null; walBytes: number | null };
+}) {
   const measured = new Map(composition.parts.map((part) => [part.key, part.bytes]));
   const parts = PART_ORDER.map((key) => ({ key, bytes: measured.get(key) ?? 0 }));
   const named = parts.reduce((sum, part) => sum + part.bytes, 0);
   const total = composition.fileBytes && composition.fileBytes > 0 ? composition.fileBytes : named;
+  const logNote = writeLogNote(store, total);
   const share = (bytes: number) => (total > 0 ? (bytes / total) * 100 : 0);
   const percent = (bytes: number) => {
     const value = share(bytes);
@@ -112,6 +134,7 @@ function Parts({ composition }: { composition: StorageComposition }) {
           .join('; ')}
         .
       </p>
+      {logNote && <p className="composition-log-note">{logNote}</p>}
       <ul className="composition-legend">
         {parts.map((part) => {
           const note = partNote(part.key);
@@ -185,9 +208,11 @@ function Projects({
 export function StorageCompositionView({
   now,
   storageSizeText,
+  store,
 }: {
   now: number;
   storageSizeText?: string;
+  store?: { totalBytes: number | null; walBytes: number | null };
 }) {
   const api = useAppStore((state) => state.api);
   const unauthorized = useAppStore((state) => state.unauthorized);
@@ -400,7 +425,7 @@ export function StorageCompositionView({
       )}
       {state === 'ready' && composition && (
         <>
-          <Parts composition={composition} />
+          <Parts composition={composition} store={store} />
           <Projects
             composition={composition}
             busy={busy}
