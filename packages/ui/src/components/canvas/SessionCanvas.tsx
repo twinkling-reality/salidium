@@ -25,6 +25,7 @@ import {
 import { createPortal } from 'react-dom';
 import type { UiExecutionLinks } from '../../api/client.ts';
 import { basename, timeOfDay } from '../../lib/format.ts';
+import type { PaletteCommand } from '../../lib/paletteSearch.ts';
 import {
   attentionCount,
   partitionFiles,
@@ -107,6 +108,7 @@ export interface SessionCanvasProps {
   onOpenAsk?: (query?: string) => void;
   onLinksResolved?: (links: UiExecutionLinks | undefined) => void;
   onRef: (ref: string) => void;
+  menuCommands?: ReadonlyArray<PaletteCommand>;
 }
 
 function isSameDeltaScope(a: SessionDeltaScope | null, b: SessionDeltaScope | null): boolean {
@@ -1476,6 +1478,8 @@ export function SessionCanvas(props: SessionCanvasProps) {
       onOpenAppearance={() => useAppStore.getState().openSettings('appearance')}
       onOpenAsk={onOpenAsk}
       onRef={onRef}
+      sessionId={sessionId}
+      menuCommands={props.menuCommands}
     />
   );
 

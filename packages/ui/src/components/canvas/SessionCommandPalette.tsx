@@ -10,10 +10,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { UiExecutionLinks } from '../../api/client.ts';
 import { basename } from '../../lib/format.ts';
+import { matchCommands, matchSessions, type PaletteCommand } from '../../lib/paletteSearch.ts';
 import type { VerificationTruth } from '../../lib/sessionHygiene.ts';
 import { splitDisplayPath } from '../../lib/sessionHygiene.ts';
 import { answerSessionQuery } from '../../lib/sessionQuery.ts';
 import { useReturnFocus } from '../../lib/useReturnFocus.ts';
+import { useAppStore } from '../../store/appStore.ts';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
 import type { PrimarySessionTab } from './SessionDock.tsx';
@@ -54,11 +56,17 @@ export interface SessionCommandPaletteProps {
   onOpenAppearance: () => void;
   onOpenAsk?: (query?: string) => void;
   onRef: (ref: string) => void;
+  sessionId: string;
+  /** Toolbar and menu controls that live outside the report. Listed only when searched for. */
+  menuCommands?: ReadonlyArray<PaletteCommand>;
 }
+
+const NO_SESSIONS = {};
+const NO_COMMANDS: ReadonlyArray<PaletteCommand> = [];
 
 interface CommandItem {
   id: string;
-  group: 'Run' | 'Actions' | 'Views' | 'Edited files' | 'Review' | 'Turns';
+  group: 'Run' | 'Actions' | 'Views' | 'Sessions' | 'Edited files' | 'Review' | 'Turns';
   label: string;
   sub?: string;
   meta?: string;
@@ -139,7 +147,11 @@ export function SessionCommandPalette({
   onOpenAppearance,
   onOpenAsk,
   onRef,
+  sessionId,
+  menuCommands = NO_COMMANDS,
 }: SessionCommandPaletteProps) {
+  // Read only while open, so a closed palette does no work when another session moves.
+  const sessions = useAppStore((s) => (open ? s.sessions : NO_SESSIONS));
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -411,6 +423,19 @@ export function SessionCommandPalette({
       }
     }
 
+    for (const command of matchCommands(q, menuCommands)) {
+      list.push({
+        id: `menu-${command.id}`,
+        group: 'Actions',
+        label: command.label,
+        icon: command.icon,
+        onSelect: () => {
+          command.run();
+          onClose();
+        },
+      });
+    }
+
     for (const v of VIEW_ITEMS) {
       if (!q || v.label.toLowerCase().includes(q) || v.keywords.toLowerCase().includes(q)) {
         list.push({
@@ -426,6 +451,20 @@ export function SessionCommandPalette({
           },
         });
       }
+    }
+
+    for (const session of matchSessions(q, Object.values(sessions), sessionId)) {
+      list.push({
+        id: `session-${session.id}`,
+        group: 'Sessions',
+        label: session.title,
+        sub: session.project,
+        icon: 'record',
+        onSelect: () => {
+          useAppStore.getState().select(session.id);
+          onClose();
+        },
+      });
     }
 
     const filesSource = repoFiles.length > 0 ? repoFiles : view.changes.files;
@@ -544,6 +583,9 @@ export function SessionCommandPalette({
     onOpenAsk,
     onSelectTab,
     onRef,
+    menuCommands,
+    sessions,
+    sessionId,
   ]);
 
   const clampedIndex = items.length === 0 ? 0 : Math.min(selectedIndex, items.length - 1);
@@ -617,8 +659,8 @@ export function SessionCommandPalette({
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
-            placeholder="Ask a question, jump to file, or run action..."
-            aria-label="Ask a question, jump to file, or run action"
+            placeholder="Ask a question, find a session or file, or run action..."
+            aria-label="Ask a question, find a session or file, or run action"
             spellCheck={false}
             autoComplete="off"
           />
@@ -677,7 +719,7 @@ export function SessionCommandPalette({
         <div className="session-cmdk-list scroll-fade" role="listbox" aria-label="Session commands">
           {grouped.length === 0 ? (
             <p className="session-cmdk-empty">
-              No matching files, checks, or actions for "{trimmed}".
+              No matching sessions, files, checks, or actions for "{trimmed}".
             </p>
           ) : (
             grouped.map(({ group, rows }) => (

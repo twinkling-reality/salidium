@@ -17,6 +17,7 @@ import { buildFixIssuesPrompt } from '../lib/agentPrompts.ts';
 import { copyText } from '../lib/copy.ts';
 import { activeExplanationCadence } from '../lib/explanationMode.ts';
 import { cleanSessionTitle, relativeTime, timeOfDay } from '../lib/format.ts';
+import type { PaletteCommand } from '../lib/paletteSearch.ts';
 import { entrypointMeta, providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
 import { downloadSessionExport } from '../lib/sessionExport.ts';
 import {
@@ -459,6 +460,87 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
         : canvasLens === 'verification'
           ? 'verification'
           : 'brief';
+  const openProjectMap = () => {
+    setMarkedFrom(undefined);
+    if (useAppStore.getState().historyMode !== 'off') setHistoryMode('off');
+    if (useAppStore.getState().settingsOpen) closeSettings();
+    openPanel('where');
+  };
+  const exportSession = () =>
+    downloadSessionExport(
+      {
+        id: sessionId,
+        provider: liveState.provider,
+        title: liveState.title || summary?.title || liveState.cwd,
+        cwd: liveState.cwd,
+        ...(liveState.model ? { model: liveState.model } : {}),
+      },
+      liveView,
+    );
+  // Delete is left out: it asks its question in the masthead, which a palette would hide.
+  const menuCommands: PaletteCommand[] = [
+    {
+      id: 'evidence',
+      label: 'Evidence',
+      icon: 'panel',
+      keywords: 'files checks trail sheet',
+      run: () => {
+        if (useAppStore.getState().panel !== 'evidence') toggleEvidence();
+      },
+    },
+    {
+      id: 'history',
+      label: 'History',
+      icon: 'history',
+      keywords: 'activity log events',
+      run: () => {
+        if (useAppStore.getState().historyMode === 'off') toggleHistory();
+      },
+    },
+    ...(liveView.changes.files.length > 0
+      ? [
+          {
+            id: 'map',
+            label: 'Project Map',
+            icon: 'where' as const,
+            keywords: 'where it sits links',
+            run: openProjectMap,
+          },
+        ]
+      : []),
+    ...(authRealm !== 'companion-readonly'
+      ? [
+          {
+            id: 'models',
+            label: 'Models and written summaries',
+            icon: 'settings' as const,
+            keywords: 'settings usage explainer local only provider',
+            run: () => openSettings('models'),
+          },
+          {
+            id: 'storage',
+            label: 'Ingest & Storage',
+            icon: 'storage' as const,
+            keywords: 'settings disk size retention collection pause compact',
+            run: () => openSettings('storage'),
+          },
+        ]
+      : []),
+    {
+      id: 'export',
+      label: 'Export JSON',
+      icon: 'save',
+      keywords: 'download save session',
+      run: exportSession,
+    },
+    {
+      id: 'docs',
+      label: 'Documentation',
+      icon: 'outbound',
+      keywords: 'help manual docs',
+      run: () => window.open(DOCS, '_blank', 'noreferrer'),
+    },
+  ];
   const canPersonalizeSession = authRealm !== 'companion-readonly' && scrubSeq === undefined;
   const repoUnverifiedCount = repoFiles.filter((f) => !f.verifiedAfter).length;
   const failingRunsCount = view.verified.runs.filter(
@@ -649,10 +731,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                       role="menuitem"
                       onClick={() => {
                         setMoreOpen(false);
-                        setMarkedFrom(undefined);
-                        if (useAppStore.getState().historyMode !== 'off') setHistoryMode('off');
-                        if (useAppStore.getState().settingsOpen) closeSettings();
-                        openPanel('where');
+                        openProjectMap();
                       }}
                     >
                       <Icon name="where" />
@@ -680,16 +759,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                     role="menuitem"
                     onClick={() => {
                       setMoreOpen(false);
-                      downloadSessionExport(
-                        {
-                          id: sessionId,
-                          provider: liveState.provider,
-                          title: liveState.title || summary?.title || liveState.cwd,
-                          cwd: liveState.cwd,
-                          ...(liveState.model ? { model: liveState.model } : {}),
-                        },
-                        liveView,
-                      );
+                      exportSession();
                     }}
                   >
                     <Icon name="save" />
@@ -1134,6 +1204,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                   onOpenAsk={(q) => openAsk(q)}
                   onLinksResolved={setCanvasLinks}
                   onRef={onRef}
+                  menuCommands={menuCommands}
                 />
               </article>
             </div>
