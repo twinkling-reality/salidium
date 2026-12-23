@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { codexAdapter, parseExtraCodexHomes } from './codexAdapter.ts';
+import { CODEX_EXTRA_HOMES_ENV, codexAdapter, codexHomes } from './codexAdapter.ts';
 
 describe('codexAdapter sessionRoots and SALIDIUM_EXTRA_CODEX_HOMES', () => {
   const originalCodexHome = process.env.CODEX_HOME;
@@ -22,27 +22,25 @@ describe('codexAdapter sessionRoots and SALIDIUM_EXTRA_CODEX_HOMES', () => {
     ]);
   });
 
-  it('parses colon- and comma-separated SALIDIUM_EXTRA_CODEX_HOMES and trims whitespace', () => {
-    expect(parseExtraCodexHomes(' /tmp/codex-a : /tmp/codex-b , , /tmp/codex-c ')).toEqual([
-      '/tmp/codex-a',
-      '/tmp/codex-b',
-      '/tmp/codex-c',
-    ]);
+  it('includes default home first and deduplicates colon-separated extra codex homes', () => {
+    expect(
+      codexHomes('/Users/alice', {
+        [CODEX_EXTRA_HOMES_ENV]: '/tmp/codex-a:/tmp/codex-b:/tmp/codex-a',
+      }),
+    ).toEqual([join('/Users/alice', '.codex'), '/tmp/codex-a', '/tmp/codex-b']);
   });
 
-  it('includes sessions, archived_sessions, and root path for each extra codex home (deduplicated)', () => {
+  it('includes sessions and archived_sessions for each extra codex home', () => {
     delete process.env.CODEX_HOME;
-    process.env.SALIDIUM_EXTRA_CODEX_HOMES = '/tmp/sandbox-1:/tmp/sandbox-2, /tmp/sandbox-1 ';
+    process.env.SALIDIUM_EXTRA_CODEX_HOMES = '/tmp/sandbox-1:/tmp/sandbox-2:/tmp/sandbox-1';
     const roots = codexAdapter.sessionRoots('/Users/alice');
     expect(roots).toEqual([
       join('/Users/alice', '.codex', 'sessions'),
       join('/Users/alice', '.codex', 'archived_sessions'),
       join('/tmp/sandbox-1', 'sessions'),
       join('/tmp/sandbox-1', 'archived_sessions'),
-      '/tmp/sandbox-1',
       join('/tmp/sandbox-2', 'sessions'),
       join('/tmp/sandbox-2', 'archived_sessions'),
-      '/tmp/sandbox-2',
     ]);
   });
 
@@ -55,36 +53,6 @@ describe('codexAdapter sessionRoots and SALIDIUM_EXTRA_CODEX_HOMES', () => {
       sessionId: `codex:${threadId}`,
       providerSessionId: threadId,
     });
-  });
-
-  it('matches rollouts when SALIDIUM_EXTRA_CODEX_HOMES points directly at sessions or flat rollout directories without matching unrelated jsonl files', () => {
-    const threadId = '12345678-1234-1234-1234-123456789abc';
-    process.env.SALIDIUM_EXTRA_CODEX_HOMES = '/tmp/direct-sessions/:/tmp/flat-rollouts';
-
-    expect(
-      codexAdapter.matchSessionFile(
-        `/tmp/direct-sessions/2026/10/02/rollout-2026-10-02T12-00-00-${threadId}.jsonl`,
-      ),
-    ).toEqual({
-      sessionId: `codex:${threadId}`,
-      providerSessionId: threadId,
-    });
-    expect(
-      codexAdapter.matchSessionFile(
-        `/tmp/flat-rollouts/rollout-2026-10-02T12-00-00-${threadId}.jsonl`,
-      ),
-    ).toEqual({
-      sessionId: `codex:${threadId}`,
-      providerSessionId: threadId,
-    });
-
-    // Rejects arbitrary unrelated .jsonl files inside configured extra homes and sibling prefix paths
-    expect(codexAdapter.matchSessionFile('/tmp/flat-rollouts/history.jsonl')).toBeUndefined();
-    expect(codexAdapter.matchSessionFile(`/tmp/flat-rollouts/${threadId}.jsonl`)).toBeUndefined();
-    expect(
-      codexAdapter.matchSessionFile(
-        `/tmp/flat-rollouts-other/rollout-2026-10-02T12-00-00-${threadId}.jsonl`,
-      ),
-    ).toBeUndefined();
+    expect(codexAdapter.matchSessionFile('/tmp/sandbox-1/history.jsonl')).toBeUndefined();
   });
 });

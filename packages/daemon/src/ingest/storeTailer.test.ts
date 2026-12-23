@@ -512,8 +512,7 @@ describe('StoreTailer multi-store contract (locateAll)', () => {
     const polledPaths: string[] = [];
     const readPaths: string[] = [];
     const source: StoreSource = {
-      locate: () => '/synthetic/primary.db',
-      locateAll: () => ['/synthetic/primary.db', '/synthetic/extra-a.db', '/synthetic/primary.db'],
+      locateAll: () => ['/synthetic/primary.db', '/synthetic/extra-a.db'],
       changeIndicators: () => [],
       poll: (req) => {
         polledPaths.push(req.path);
@@ -555,7 +554,7 @@ describe('StoreTailer multi-store contract (locateAll)', () => {
     expect(readPaths).toEqual(['/synthetic/extra-a.db|/synthetic/extra-a.db']);
   });
 
-  it('ingests and opens raw evidence across both primary and SALIDIUM_EXTRA_OPENCODE_DBS stores', async () => {
+  it('ingests and opens raw evidence across both primary and SALIDIUM_EXTRA_OPENCODE_STORES stores', async () => {
     const multiTmp = mkdtempSync(join(tmpdir(), 'salidium-opencode-multistore-'));
     const multiHome = join(multiTmp, 'home');
     const multiSalidium = join(multiTmp, 'salidium');
@@ -568,10 +567,10 @@ describe('StoreTailer multi-store contract (locateAll)', () => {
     mkdirSync(projectDir, { recursive: true });
 
     const prevXdg = process.env.XDG_DATA_HOME;
-    const prevExtra = process.env.SALIDIUM_EXTRA_OPENCODE_DBS;
+    const prevExtra = process.env.SALIDIUM_EXTRA_OPENCODE_STORES;
     const prevExplainer = process.env.SALIDIUM_EXPLAINER;
     process.env.XDG_DATA_HOME = multiXdg;
-    process.env.SALIDIUM_EXTRA_OPENCODE_DBS = extraDbPath;
+    process.env.SALIDIUM_EXTRA_OPENCODE_STORES = extraDbPath;
     process.env.SALIDIUM_EXPLAINER = 'off';
 
     const primaryStore = new SyntheticOpenCodeStore(primaryDbPath);
@@ -654,8 +653,8 @@ describe('StoreTailer multi-store contract (locateAll)', () => {
       extraStore.close();
       if (prevXdg === undefined) delete process.env.XDG_DATA_HOME;
       else process.env.XDG_DATA_HOME = prevXdg;
-      if (prevExtra === undefined) delete process.env.SALIDIUM_EXTRA_OPENCODE_DBS;
-      else process.env.SALIDIUM_EXTRA_OPENCODE_DBS = prevExtra;
+      if (prevExtra === undefined) delete process.env.SALIDIUM_EXTRA_OPENCODE_STORES;
+      else process.env.SALIDIUM_EXTRA_OPENCODE_STORES = prevExtra;
       if (prevExplainer === undefined) delete process.env.SALIDIUM_EXPLAINER;
       else process.env.SALIDIUM_EXPLAINER = prevExplainer;
       rmSync(multiTmp, { recursive: true, force: true });

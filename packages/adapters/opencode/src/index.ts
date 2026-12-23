@@ -19,9 +19,8 @@ export {
 export {
   createOpenCodeStoreSource,
   cursorKey,
-  extraOpenCodeStorePaths,
+  OPENCODE_EXTRA_STORES_ENV,
   openCodeStorePath,
   openCodeStorePaths,
-  parseExtraOpenCodeDbs,
 } from './storeSource.ts';
 export { canonicalToolName, mapToolInput, mapToolResult, patchPaths } from './toolMapping.ts';

@@ -5,10 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createOpenCodeStoreSource,
-  extraOpenCodeStorePaths,
+  OPENCODE_EXTRA_STORES_ENV,
   openCodeStorePath,
   openCodeStorePaths,
-  parseExtraOpenCodeDbs,
 } from './storeSource.ts';
 
 function createMinimalOpenCodeDb(dbPath: string, sessionId: string, title: string): void {
@@ -63,27 +62,15 @@ function createMinimalOpenCodeDb(dbPath: string, sessionId: string, title: strin
   db.close();
 }
 
-describe('OpenCode storeSource and SALIDIUM_EXTRA_OPENCODE_DBS', () => {
+describe('OpenCode storeSource and SALIDIUM_EXTRA_OPENCODE_STORES', () => {
   let tempDir: string;
-  const originalExtra = process.env.SALIDIUM_EXTRA_OPENCODE_DBS;
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'salidium-opencode-extra-'));
-    delete process.env.SALIDIUM_EXTRA_OPENCODE_DBS;
   });
 
   afterEach(() => {
-    if (originalExtra === undefined) delete process.env.SALIDIUM_EXTRA_OPENCODE_DBS;
-    else process.env.SALIDIUM_EXTRA_OPENCODE_DBS = originalExtra;
     rmSync(tempDir, { recursive: true, force: true });
-  });
-
-  it('parses colon- and comma-separated SALIDIUM_EXTRA_OPENCODE_DBS entries', () => {
-    expect(parseExtraOpenCodeDbs(' /tmp/a.db : /tmp/b.db , /tmp/c.db , ')).toEqual([
-      '/tmp/a.db',
-      '/tmp/b.db',
-      '/tmp/c.db',
-    ]);
   });
 
   it('locates primary and extra SQLite database files and filters out missing paths', () => {
@@ -99,27 +86,24 @@ describe('OpenCode storeSource and SALIDIUM_EXTRA_OPENCODE_DBS', () => {
     createMinimalOpenCodeDb(extraDb2, 'ses_extra2', 'Sandbox 2 task');
 
     const env = {
-      SALIDIUM_EXTRA_OPENCODE_DBS: `${extraDb1}:${missingDb},${extraDb2}`,
+      [OPENCODE_EXTRA_STORES_ENV]: `${extraDb1}:${missingDb}:${extraDb2}`,
     };
 
-    expect(extraOpenCodeStorePaths(env)).toEqual([extraDb1, extraDb2]);
     expect(openCodeStorePaths(tempDir, env)).toEqual([primaryDb, extraDb1, extraDb2]);
 
     const source = createOpenCodeStoreSource();
-    expect(source.locateAll?.({ userHome: tempDir, env })).toEqual([primaryDb, extraDb1, extraDb2]);
-    process.env.SALIDIUM_EXTRA_OPENCODE_DBS = `${extraDb1},${extraDb2}`;
-    expect(source.locateAll?.(tempDir)).toEqual([primaryDb, extraDb1, extraDb2]);
+    expect(source.locateAll({ userHome: tempDir, env })).toEqual([primaryDb, extraDb1, extraDb2]);
   });
 
-  it('falls back to the first available extra DB in locate() when the primary DB does not exist', () => {
+  it('locates extra stores via locateAll when the primary DB does not exist', () => {
     const extraDb = join(tempDir, 'isolated.db');
     createMinimalOpenCodeDb(extraDb, 'ses_isolated', 'Isolated task');
     const source = createOpenCodeStoreSource();
-    const located = source.locate({
+    const located = source.locateAll({
       userHome: tempDir,
-      env: { SALIDIUM_EXTRA_OPENCODE_DBS: extraDb },
+      env: { [OPENCODE_EXTRA_STORES_ENV]: extraDb },
     });
-    expect(located).toBe(extraDb);
+    expect(located).toEqual([extraDb]);
     expect(source.changeIndicators(extraDb)).toEqual([extraDb, `${extraDb}-wal`]);
   });
 });
