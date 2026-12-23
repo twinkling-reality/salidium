@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { type Theme, useAppStore } from '../store/appStore.ts';
 import { Icon, type IconName } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
@@ -73,37 +73,6 @@ export function ToolButton({
  * Where the documentation is, named once because the toolbar and the first screen both point at it.
  */
 export const DOCS = 'https://salidium.com/docs';
-
-/**
- * The same control as `ToolButton`, for the one thing on the toolbar that is a destination rather
- * than a state.
- *
- * An anchor rather than a button, because it goes somewhere: the keyboard, the context menu and
- * "open in a new tab" all come from the element being the thing it actually is, and none of them
- * can be had from a button with a click handler. It takes `.btn` so it is the same box as every
- * control beside it, which is the whole point of that primitive.
- *
- * It carries a label for the reason the rule above now states. The row is otherwise all state, so
- * this is the only member of it that leaves the application, and the mark says so.
- */
-export function ToolLink({
-  icon,
-  label,
-  href,
-  title,
-}: {
-  icon: IconName;
-  label: string;
-  href: string;
-  title: string;
-}) {
-  return (
-    <a className="btn topbar-btn" href={href} target="_blank" rel="noreferrer" title={title}>
-      <Icon name={icon} />
-      <span>{label}</span>
-    </a>
-  );
-}
 
 /** Closes on Escape and on a pointer landing anywhere outside, which is what a popover owes you. */
 export function useDismiss(open: boolean, close: () => void) {
@@ -294,48 +263,6 @@ export function ThemeToggle() {
         <path d="M14.2 10.75A5.75 5.75 0 0 1 7.25 3.8a5.85 5.85 0 1 0 6.95 6.95Z" />
       </svg>
     </button>
-  );
-}
-
-/**
- * A plain inline expander for a secondary list. Not a section: the page has no sections, and the
- * one place this is used is a list of delegated agents inside Evidence.
- */
-export function Disclosure({
-  label,
-  id,
-  children,
-}: {
-  label: string;
-  id: string;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="disclosure">
-      <button
-        type="button"
-        className="disclosure-toggle"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        aria-controls={`disc-${id}`}
-      >
-        <span className={`chev ${open ? 'is-open' : ''}`} aria-hidden="true">
-          ›
-        </span>
-        {label}
-      </button>
-      {/*
-       * One box that grows, not a box that appears. The body used to be `hidden` and its contents
-       * conditionally rendered, so both halves of the gesture were instant while the chevron
-       * beside it turned over 120ms: one disclosure on two clocks, and only the smaller half was
-       * designed. `visibility` rather than `display` because the row has to keep a height to
-       * animate between, and it holds real controls that must leave the tab order when it shuts.
-       */}
-      <div className={`disclosure-body ${open ? 'is-open' : ''}`} id={`disc-${id}`}>
-        <div>{children}</div>
-      </div>
-    </div>
   );
 }
 

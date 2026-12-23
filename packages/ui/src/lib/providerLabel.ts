@@ -1,5 +1,4 @@
 import type { IconName } from '../components/Icon.tsx';
-import { cleanModelLabel } from './sessionHygiene.ts';
 
 export type ProviderKey = 'claude-code' | 'codex' | 'opencode' | 'ollama' | 'other';
 
@@ -51,13 +50,6 @@ export function providerIcon(provider: string): IconName {
   if (key === 'opencode') return 'opencode';
   if (key === 'ollama') return 'model';
   return 'terminal';
-}
-
-/** Compact model identifier for sidebar rows (strips date suffixes and redundant prefixes). */
-export function shortModelLabel(model: string | undefined): string | undefined {
-  const cleaned = cleanModelLabel(model);
-  if (!cleaned) return undefined;
-  return cleaned.replace(/-\d{8}$/, '').replace(/^claude-/, '');
 }
 
 function humanizeSurface(raw: string): string {

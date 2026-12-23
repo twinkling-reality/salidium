@@ -291,15 +291,6 @@ export function isSessionLive(s: SessionSummary, now: number): boolean {
   return eff === 'working' || eff === 'waiting';
 }
 
-export function isSessionActionable(s: SessionSummary, now: number): boolean {
-  const eff = effectiveSessionStatus(s, now);
-  if (eff === 'waiting') return true;
-  if (s.counts.reviewOpen === 0 || eff === 'ended') return false;
-  if (eff === 'working') return true;
-  const ts = sessionTimestampMs(s);
-  return ts > 0 && now - ts < LIVE_WORKING_WINDOW_MS;
-}
-
 const EPHEMERAL_PROJECT_NAME =
   /^(?:scratch-\d{4}-\d{2}-\d{2}.*|[a-z]|tmp[-_]?.*|temp[-_]?.*|toml(?:-\d+)?)$/i;
 

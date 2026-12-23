@@ -58,8 +58,6 @@ export const UNAVAILABLE: Record<NonNullable<RepositoryLink['unavailable']>, str
     'Salidium cannot read this repository safely (for example, shared Git object directories).',
 };
 
-export const REPOSITORY_UNAVAILABLE_WORDS = UNAVAILABLE;
-
 export const COMMIT_CHOSEN_WORDS: Record<NonNullable<RepositoryLink['commit']>['chosen'], string> =
   {
     'latest-turn-end': 'Latest Turn End',
