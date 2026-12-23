@@ -200,9 +200,11 @@ export function redactEvent(
     case 'tool.failed': {
       // A failure keeps the output before it: `cat .env; exit 1` fails with the file in it.
       const command = context.commandForCall?.(event.callId);
+      const input = context.inputForCall?.(event.callId);
       if (
         (command !== undefined && isCredentialDumpCommand(command)) ||
-        touchesSensitiveFile(context.inputForCall?.(event.callId))
+        touchesSensitiveFile(input) ||
+        (command === undefined && input === undefined && event.source.channel === 'hook')
       )
         return { event: { ...event, errorExcerpt: SUPPRESSED }, findings };
       return { event: { ...event, errorExcerpt: r(event.errorExcerpt) }, findings };

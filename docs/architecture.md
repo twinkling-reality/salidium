@@ -320,9 +320,16 @@ indirection (`f=.env; cat "$f"`, `cat $(echo .env)`, a `for` list, a here-string
 PowerShell, `cmd` and interpreter readers (`python -c`, `node -e`) are not recognized; `yq` given
 only a file (`yq secrets.yaml`, `yq .env`, its expression left out) is read as given an expression;
 Claude Code's Grep `glob` argument and `git show :0:.env` are not checked; a password made only of
-letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code; and events stored before
-a rule changed keep what they stored. Recognizing printing commands from a list of readers is the
+letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code. Recognizing printing commands from a list of readers is the
 weaker design; an allowlist of commands known not to print files would be stronger.
+
+Stored history follows the rules of the running version. `REDACTION_VERSION` names them, and after it
+changes the daemon applies them once to every stored event, in slices between other work and from
+where it stopped after a restart. Only the text of an event is replaced. The checkpoints, change log
+and title derived from a changed session are dropped or redacted with it. Then free pages are
+overwritten, the write-ahead log is emptied, and a store that was written before deleted bytes were
+overwritten (`secure_delete`) is written anew once, when nothing has been recorded for 30 seconds
+and the store is not larger than 2 GB.
 
 General redaction then replaces recognized secrets with stable placeholders so a
 repeated secret remains recognizable without revealing it. Provider records are not copied into a

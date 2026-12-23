@@ -9,11 +9,11 @@ import {
   watch,
 } from 'node:fs';
 import { opendir, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import type { ProviderAdapter, RecordParser } from '@salidium/adapter-kit';
 import type { CanonicalEvent } from '@salidium/protocol';
+import { explainerFolder } from '../enrich/explainerFolder.ts';
 import type { Logger } from '../logging/logger.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
@@ -56,8 +56,7 @@ function isInside(path: string, root: string): boolean {
 
 /** Provider CLIs can persist the helper session despite their no-persistence flag. */
 function isSalidiumExplainerPath(path: string): boolean {
-  const salidiumHome = process.env.SALIDIUM_HOME ?? join(homedir(), '.salidium');
-  return isInside(path, join(salidiumHome, 'explainer'));
+  return isInside(path, explainerFolder());
 }
 
 /**

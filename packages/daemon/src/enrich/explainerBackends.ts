@@ -1,6 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { resolveTrustedExecutable, trustedPathEntries } from '@salidium/adapter-kit';
 import {
@@ -15,6 +14,7 @@ import {
   MAX_EXPLAINER_OUTPUT_BYTES,
   MAX_EXPLAINER_PROCESSES,
 } from './explainerCapacity.ts';
+import { explainerFolder } from './explainerFolder.ts';
 import {
   createOllamaExplainerBackend,
   ollamaGeneratorLabel,
@@ -63,7 +63,7 @@ interface ProcessInvocation {
 }
 
 function explainerCwd(): string {
-  const dir = join(process.env.SALIDIUM_HOME ?? join(homedir(), '.salidium'), 'explainer');
+  const dir = explainerFolder();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }

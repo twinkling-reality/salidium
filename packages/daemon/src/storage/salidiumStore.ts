@@ -136,6 +136,28 @@ export interface SessionTombstone {
   expired: boolean;
 }
 
+/** How far the pass that cleans stored history with the current redaction rules has come. */
+export interface HistoryCleaningRecord {
+  redactionVersion: string;
+  /** Sessions first, then the pages and the log that still hold what was replaced. */
+  phase: 'sessions' | 'pages' | 'done';
+  /** The last finished session, in id order. */
+  afterSession: string;
+  /** The session at work, and the last event read in it. */
+  session?: string;
+  afterSeq?: number;
+  sessionChanged?: boolean;
+  changedSessions: number;
+  changedEvents: number;
+  failedSessions: number;
+}
+
+export interface SessionToClean {
+  sessionId: string;
+  /** Salidium caused it itself, by its first prompt. The mark of an older version is not enough. */
+  own: boolean;
+}
+
 export interface SalidiumStore {
   transaction<T>(fn: () => T): T;
   insertEvents(events: StoredEvent[]): void;
@@ -198,6 +220,28 @@ export interface SalidiumStore {
     state: RunState,
     changes: SemanticChange[],
   ): void;
+  historyCleaning?(): HistoryCleaningRecord | undefined;
+  saveHistoryCleaning?(record: HistoryCleaningRecord): void;
+  sessionToClean?(after: string): SessionToClean | undefined;
+  toolCallsAfter?(sessionId: string, afterSeq: number, limit: number): StoredEvent[];
+  rewriteEvents?(
+    sessionId: string,
+    rows: ReadonlyArray<{ seq: number; event: StoredEvent | null }>,
+    record: HistoryCleaningRecord,
+  ): void;
+  rewriteSessionText?(
+    sessionId: string,
+    summary: SessionSummary,
+    record: HistoryCleaningRecord,
+  ): void;
+  /** One slice of overwriting free pages; true when all are done. */
+  wipeFreePages?(): boolean;
+  /** Whether no page can hold bytes of what was removed or replaced. */
+  pagesAreClean?(): boolean;
+  /** Writes the file anew. False when it is too large or there is no room. */
+  rebuildPages?(maxBytes?: number): boolean;
+  /** Empties the write-ahead log; false while a reader still needs it. */
+  truncateLog?(): boolean;
   usageBackfillProgress?(): UsageBackfillProgress;
   advanceUsageBackfill?(batchSize?: number): UsageBackfillProgress;
   agentMessagesBySession(): Generator<{ sessionId: string; messages: AuditMessageRow[] }>;

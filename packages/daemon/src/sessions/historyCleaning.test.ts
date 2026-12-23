@@ -1,0 +1,575 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { REDACTION_VERSION, summarizeSession } from '@salidium/core';
+import type { CanonicalEvent, StoredEvent } from '@salidium/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PROMPT } from '../enrich/explainer.ts';
+import { createLogger } from '../logging/logger.ts';
+import { decodeEventJsonValue, SqliteStore } from '../storage/sqliteStore.ts';
+import { HistoryCleaning } from './historyCleaning.ts';
+import { SessionRegistry } from './sessionRegistry.ts';
+
+/*
+ * Values that version 0.9.0 stored as they were: a token with a prefix it did not know, a value in
+ * the lines of a file change, what a command printed that reads a credential, and what a
+ * here-document writes into `.env`. Built from parts, so no scanner takes this file for a leak.
+ */
+const TOKEN = `hvs.${'Zk3Qp9Lm2Xv7Rt5Wc8Yb'.repeat(3)}`;
+const HUNK = `pw${'Hunk9Kd2Lq8Zx'}`;
+const PRINTED = 'printed-by-a-vault-lookup-77';
+const WRITTEN = 'written-into-a-dotenv-88';
+const SECRETS = [TOKEN, HUNK, PRINTED, WRITTEN];
+const PLAIN = 'the plain words that stay';
+/** Where every helper of Salidium runs. */
+const FOLDER = '/home/me/.salidium/explainer';
+
+const homes: string[] = [];
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
+function newHome(): string {
+  const home = mkdtempSync(join(tmpdir(), 'salidium-cleaning-'));
+  homes.push(home);
+  return home;
+}
+
+function sessionEvents(sessionId: string, pad = 40): StoredEvent[] {
+  let n = 0;
+  const base = () => ({
+    id: `${sessionId}#e${++n}`,
+    sessionId,
+    provider: 'claude-code' as const,
+    ts: new Date(Date.UTC(2026, 7, 18, 0, 0, n)).toISOString(),
+    tsSource: 'provider' as const,
+    source: {
+      provider: 'claude-code' as const,
+      channel: 'transcript' as const,
+      ref: { path: `/t/${sessionId}.jsonl`, line: n, recordHash: `h${n}` },
+    },
+  });
+  const call = (callId: string, command: string) => ({
+    ...base(),
+    kind: 'tool.called',
+    callId,
+    toolName: 'Bash',
+    title: `Run ${callId}`,
+    input: { kind: 'command', command },
+  });
+  const output = (callId: string, outputExcerpt: string) => ({
+    ...base(),
+    kind: 'tool.completed',
+    callId,
+    toolName: 'Bash',
+    isError: false,
+    result: {
+      kind: 'command',
+      exit: { observation: 'unknown' },
+      outputExcerpt,
+      outputChars: outputExcerpt.length,
+      truncated: false,
+    },
+  });
+  const list: object[] = [
+    { ...base(), kind: 'session.started', cwd: '/repo' },
+    { ...base(), kind: 'turn.started', turnId: 't1', prompt: `Use ${TOKEN} please` },
+    { ...base(), kind: 'agent.message', text: `${PLAIN} ${TOKEN}`, phase: 'commentary' },
+    // The result comes first here, as a hook can deliver it.
+    output('c1', PRINTED),
+    call('c1', 'vault kv get -field=password secret/db'),
+    call('c2', `cat > .env <<'EOF'\nA=${WRITTEN}\nEOF`),
+    output('c2', 'ok'),
+    {
+      ...base(),
+      kind: 'tool.completed',
+      callId: 'c3',
+      toolName: 'Edit',
+      isError: false,
+      result: {
+        kind: 'fileChanges',
+        changes: [
+          {
+            path: '/repo/src/a.ts',
+            op: 'modified',
+            hunks: [
+              {
+                oldStart: 1,
+                oldLines: 0,
+                newStart: 1,
+                newLines: 1,
+                lines: [`+DB_PASSWORD=${HUNK}`],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ];
+  for (let i = 0; i < pad; i++)
+    list.push({
+      ...base(),
+      kind: 'agent.message',
+      text: `Step ${i}. ${'words '.repeat(i * 7)}`,
+      phase: 'commentary',
+    });
+  return list.map((event, seq) => ({ ...event, seq }) as StoredEvent);
+}
+
+const blank = (id: string) =>
+  ({
+    id,
+    provider: 'claude-code',
+    providerSessionId: id.slice('claude-code:'.length),
+    cwd: '/repo',
+    status: 'ended',
+    latestSeq: 0,
+    counts: {},
+  }) as never;
+
+const IDS = ['claude-code:a', 'claude-code:b', 'claude-code:c'];
+
+/**
+ * A store as 0.9.0 left it: the same tables, the text not redacted, deleted bytes left in the file,
+ * checkpoints and a change log derived from the unredacted text, and a removed session.
+ */
+function oldStore(home: string, ids = IDS): string {
+  const path = join(home, 'salidium.db');
+  const store = new SqliteStore(path);
+  const db = (store as unknown as { db: DatabaseSync }).db;
+  db.exec("PRAGMA secure_delete = OFF; DELETE FROM meta WHERE key = 'pages_clean'");
+  const registry = new SessionRegistry(store, { explain: false });
+  for (const id of ids) {
+    const events = sessionEvents(id);
+    store.insertEvents(events);
+    // Loads and replays, which writes the checkpoint, the change log and the summary.
+    store.upsertSession(blank(id));
+    const snapshot = registry.snapshot(id);
+    if (!snapshot) throw new Error('the session was not read');
+    store.upsertSession(summarizeSession(snapshot.state, Date.now()));
+    store.replaceChanges(
+      id,
+      [
+        {
+          sessionId: id,
+          seq: 1,
+          ordinal: 0,
+          ts: '2026-08-18T00:00:02.000Z',
+          facet: 'goal',
+          summary: `Asked to use ${TOKEN}`,
+          epistemic: 'observed',
+          refs: [`${id}#e2`],
+        } as never,
+      ],
+      'old',
+    );
+  }
+  registry.close();
+  if (ids.length === 0) {
+    store.close();
+    return path;
+  }
+  const gone = 'claude-code:gone';
+  store.insertEvents(sessionEvents(gone, 400));
+  store.upsertSession({
+    ...(store.getSession(ids[0] ?? '') as never as object),
+    id: gone,
+  } as never);
+  db.prepare('DELETE FROM events WHERE session_id = ?').run(gone);
+  db.prepare('DELETE FROM sessions WHERE id = ?').run(gone);
+  // Leaves the log behind, as a daemon that was stopped hard does.
+  db.exec("INSERT INTO meta VALUES ('x', '1')");
+  store.close();
+  return path;
+}
+
+function bytes(home: string): string {
+  return readdirSync(home)
+    .filter((file) => file.startsWith('salidium.db'))
+    .map((file) => readFileSync(join(home, file)).toString('latin1'))
+    .join('\n');
+}
+
+/** The planted values found in a text, with what stands before each, so a failure is readable. */
+function left(text: string): string[] {
+  return SECRETS.flatMap((secret) => {
+    const at = text.indexOf(secret);
+    return at < 0 ? [] : [JSON.stringify(text.slice(Math.max(0, at - 60), at + 8))];
+  });
+}
+
+/** Everything the store says, also what is compressed in it, except the record of the pass. */
+function contents(path: string): { text: string; columns: string } {
+  const db = new DatabaseSync(path, { readOnly: true });
+  const text: string[] = [];
+  const columns: string[] = [];
+  for (const { name } of db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all() as { name: string }[])
+    for (const row of db.prepare(`SELECT * FROM "${name}"`).all()) {
+      if (name === 'meta') continue;
+      for (const value of Object.values(row))
+        text.push(value instanceof Uint8Array ? decodeAny(value) : String(value));
+      if (name === 'events') {
+        const { json, ...rest } = row as Record<string, unknown>;
+        const event = JSON.parse(decodeEventJsonValue(json as Uint8Array)) as StoredEvent;
+        columns.push(JSON.stringify([rest, event.id, event.seq, event.ts, event.source]));
+      }
+    }
+  db.close();
+  return { text: text.join('\n'), columns: columns.join('\n') };
+}
+
+function decodeAny(value: Uint8Array): string {
+  const buffer = Buffer.from(value);
+  if (buffer.subarray(0, 4).toString() !== 'SCP1') return decodeEventJsonValue(value);
+  buffer.write('SEV1');
+  return decodeEventJsonValue(buffer);
+}
+
+const log = createLogger({ level: 'silent' } as never);
+
+function clean(
+  store: SqliteStore,
+  extra: Partial<ConstructorParameters<typeof HistoryCleaning>[0]> = {},
+): HistoryCleaning {
+  return new HistoryCleaning({
+    store,
+    log,
+    isPaused: () => false,
+    isQuiet: () => true,
+    release: () => true,
+    ...extra,
+  });
+}
+
+describe('cleaning stored history with the current redaction rules', () => {
+  it('removes what 0.9.0 stored from every file, and keeps everything else', async () => {
+    const home = newHome();
+    const path = oldStore(home);
+    const before = contents(path);
+    expect(left(before.text)).toHaveLength(SECRETS.length);
+    expect(left(bytes(home))).not.toEqual([]);
+
+    const store = new SqliteStore(path);
+    const changed: string[] = [];
+    const cleaning = clean(store, { onChanged: (id) => changed.push(id) });
+    cleaning.start();
+    await cleaning.settled();
+
+    expect(changed).toEqual(IDS);
+    expect(store.historyCleaning()).toMatchObject({
+      redactionVersion: REDACTION_VERSION,
+      phase: 'done',
+      changedSessions: 3,
+      failedSessions: 0,
+    });
+    // Before the store is closed: a running daemon must not keep them in the log either.
+    expect(left(bytes(home))).toEqual([]);
+    const after = contents(path);
+    expect(left(after.text)).toEqual([]);
+    expect(after.columns).toBe(before.columns);
+    expect(after.text.includes(PLAIN)).toBe(true);
+    expect(store.getSession(IDS[0] ?? '')?.title).toContain('Use');
+    expect(
+      (store as unknown as { db: DatabaseSync }).db.prepare('PRAGMA integrity_check').get(),
+    ).toEqual({
+      integrity_check: 'ok',
+    });
+
+    // The next read derives the history again, from the cleaned events.
+    const registry = new SessionRegistry(store, { explain: false });
+    const snapshot = registry.snapshot(IDS[0] ?? '');
+    expect(snapshot?.changes.length).toBeGreaterThan(0);
+    expect(JSON.stringify(snapshot)).not.toContain(TOKEN);
+    registry.close();
+    store.close();
+  });
+
+  it('goes on where it was stopped, and a second run changes nothing', async () => {
+    const home = newHome();
+    const path = oldStore(home);
+    const columns = contents(path).columns;
+    let runs = 0;
+    let stops = 0;
+    for (; runs < 500; runs++) {
+      const store = new SqliteStore(path);
+      let slices = 0;
+      const cleaning = clean(store, {
+        sliceMs: -1,
+        pageEvents: 5,
+        yieldToLoop: async () => {
+          slices += 1;
+          if (slices === 6) {
+            stops += 1;
+            void cleaning.stop();
+          }
+        },
+      });
+      cleaning.start();
+      await cleaning.settled();
+      const done = store.historyCleaning()?.phase === 'done';
+      store.close();
+      if (done) break;
+    }
+    expect(stops).toBeGreaterThan(5);
+    expect(contents(path).columns).toBe(columns);
+    expect(left(contents(path).text)).toEqual([]);
+    expect(left(bytes(home))).toEqual([]);
+
+    const store = new SqliteStore(path);
+    const settled = contents(path);
+    const again = clean(store, { redactionVersion: 'next' });
+    again.start();
+    await again.settled();
+    expect(store.historyCleaning()).toMatchObject({
+      redactionVersion: 'next',
+      phase: 'done',
+      changedSessions: 0,
+      changedEvents: 0,
+    });
+    expect(contents(path)).toEqual(settled);
+    const read = store.sessionToClean.bind(store);
+    store.sessionToClean = () => {
+      throw new Error('a finished pass must not read the history again');
+    };
+    const third = clean(store, { redactionVersion: 'next' });
+    third.start();
+    await third.settled();
+    store.sessionToClean = read;
+    store.close();
+  });
+
+  it('lets another writer in between its slices, and waits when one is at work', async () => {
+    const home = newHome();
+    const path = oldStore(home);
+    const store = new SqliteStore(path);
+    const other = new DatabaseSync(path);
+    other.exec('PRAGMA busy_timeout = 0');
+    let writes = 0;
+    let holding = false;
+    const cleaning = clean(store, {
+      sliceMs: -1,
+      pageEvents: 5,
+      pausePollMs: 5,
+      yieldToLoop: async () => {
+        if (holding) other.exec('COMMIT');
+        // Never refused: the pass holds no lock when it yields.
+        other.exec("INSERT OR REPLACE INTO meta VALUES ('w', '1')");
+        writes += 1;
+        holding = writes % 9 === 0;
+        if (holding) {
+          other.exec("BEGIN IMMEDIATE; INSERT OR REPLACE INTO meta VALUES ('w', '2')");
+          setTimeout(() => {
+            if (holding) other.exec('COMMIT');
+            holding = false;
+          }, 5);
+        }
+      },
+    });
+    (store as unknown as { db: DatabaseSync }).db.exec('PRAGMA busy_timeout = 0');
+    cleaning.start();
+    await cleaning.settled();
+    if (holding) other.exec('COMMIT');
+    holding = false;
+    other.close();
+    expect(writes).toBeGreaterThan(20);
+    expect(store.historyCleaning()).toMatchObject({ phase: 'done', failedSessions: 0 });
+    expect(left(contents(path).text)).toEqual([]);
+    store.close();
+  });
+
+  it('keeps every event of a person who names the marker, also when an older version marked it', async () => {
+    const id = 'claude-code:person';
+    const base = {
+      sessionId: id,
+      ts: '2026-08-18T00:00:00.000Z',
+      tsSource: 'provider' as const,
+      source: { provider: 'claude-code' as const, channel: 'transcript' as const },
+    };
+    const question = 'Why does it start with [salidium-explainer]?';
+    const own = '[salidium-explainer] is a strange name';
+    const work = [
+      { ...base, id: `${id}#1`, kind: 'session.started', cwd: '/repo' },
+      { ...base, id: `${id}#2`, kind: 'turn.started', turnId: 'a', prompt: question },
+      {
+        ...base,
+        id: `${id}#3`,
+        kind: 'agent.message',
+        text: 'It marks calls',
+        phase: 'commentary',
+      },
+      { ...base, id: `${id}#4`, kind: 'turn.started', turnId: 'b', prompt: own },
+      { ...base, id: `${id}#5`, kind: 'agent.message', text: 'Renamed it', phase: 'commentary' },
+    ] as unknown as CanonicalEvent[];
+    const store = new SqliteStore(oldStore(newHome(), []));
+    store.insertEvents(work.map((event, seq) => ({ ...event, seq }) as StoredEvent));
+    store.upsertSession({
+      id,
+      provider: 'claude-code',
+      providerSessionId: 'person',
+      cwd: '/repo',
+      status: 'ended',
+      latestSeq: 4,
+      title: question,
+      internal: true,
+      counts: {},
+    } as never);
+    const cleaning = clean(store);
+    cleaning.start();
+    await cleaning.settled();
+    expect(store.eventsAfter(id, -1).map((event) => event.id)).toEqual(work.map((e) => e.id));
+
+    const registry = new SessionRegistry(store);
+    const live = 'claude-code:live';
+    for (const event of work)
+      registry.ingest(live, [{ ...event, id: event.id.replace(id, live), sessionId: live }], {
+        cwd: '/repo',
+      });
+    registry.flushAll();
+    expect(JSON.stringify(store.eventsAfter(live, -1))).toContain('Renamed it');
+    expect(registry.snapshot(live)?.state).not.toHaveProperty('internal');
+    registry.close();
+    store.close();
+  });
+
+  describe('a session of a person that opens with the marker', () => {
+    const WORK = [
+      { reply: 'I read forty files and found two bugs' },
+      { prompt: 'Now fix the first bug' },
+      { reply: 'Fixed the first bug' },
+    ];
+    type Said = { prompt?: string; reply?: string };
+    const opens = (prompt: string): Said[] => [{ prompt }, ...WORK];
+    const session = (id: string, folder: string | undefined, said: Said[]): CanonicalEvent[] => {
+      let n = 0;
+      const base = () => ({
+        id: `${id}#${++n}`,
+        sessionId: id,
+        ts: `2026-08-18T00:00:0${n}.000Z`,
+        tsSource: 'provider' as const,
+        source: { provider: 'claude-code' as const, channel: 'transcript' as const },
+      });
+      return [
+        ...(folder === undefined ? [] : [{ ...base(), kind: 'session.started', cwd: folder }]),
+        ...said.map(({ prompt, reply }) =>
+          prompt === undefined
+            ? { ...base(), kind: 'agent.message', text: reply, phase: 'commentary' }
+            : { ...base(), kind: 'turn.started', turnId: `t${n}`, prompt },
+        ),
+      ] as unknown as CanonicalEvent[];
+    };
+
+    it.each<[string, string | undefined, Said[]]>([
+      ['asks about the marker', '/repo', opens('Why does it start with [salidium-explainer]?')],
+      ['asks with the marker first', '/repo', opens('[salidium-explainer] is in my list, why?')],
+      ['asks after a blank line', '/repo', opens('\n  [salidium-explainer] what is it?')],
+      ['names the marker alone', '/repo', opens('[salidium-explainer]')],
+      ['pastes the whole prompt to improve it', '/repo', opens(`${PROMPT}\n{"evidence":1}`)],
+      ['pastes it in a code block', '/repo', opens(`\`\`\`\n${PROMPT}\n\`\`\``)],
+      ['is read from the middle', '/repo', [WORK[0] as Said, ...opens(PROMPT)]],
+      ['says something else first', '/repo', [{ prompt: 'Read this' }, ...opens(PROMPT)]],
+      ['pastes it twice', '/repo', [...opens(PROMPT), ...opens(PROMPT)]],
+      ['works in the home folder of Salidium', '/home/me/.salidium', opens(PROMPT)],
+      ['has a folder with a similar name', '/repo/explainer', opens(PROMPT)],
+      ['works below the folder of the helpers', '/me/.salidium/explainer/copy', opens(PROMPT)],
+      ['has no recorded folder', undefined, opens(PROMPT)],
+      ['has an empty folder', '', opens(PROMPT)],
+      ['asks a helper folder about other work', FOLDER, opens('What is in this folder?')],
+    ])('keeps every event when the person %s', async (_name, folder, said) => {
+      const store = new SqliteStore(oldStore(newHome(), []));
+      const registry = new SessionRegistry(store);
+      const [old, live] = ['claude-code:old', 'claude-code:live'];
+      const stored = session(old, folder, said);
+      store.insertEvents(stored.map((event, seq) => ({ ...event, seq }) as StoredEvent));
+      store.upsertSession({
+        id: old,
+        provider: 'claude-code',
+        providerSessionId: 'old',
+        cwd: folder ?? '',
+        status: 'ended',
+        latestSeq: stored.length - 1,
+        title: said.find((item) => item.prompt)?.prompt,
+        internal: true,
+        counts: {},
+      } as never);
+      const cleaning = clean(store);
+      cleaning.start();
+      await cleaning.settled();
+      for (const event of session(live, folder, said))
+        registry.ingest(live, [event], { cwd: folder ?? '' });
+      registry.flushAll();
+      for (const id of [old, live]) {
+        const kept = store.eventsAfter(id, -1);
+        expect(kept.map((event) => event.id)).toEqual(session(id, folder, said).map((e) => e.id));
+        expect(JSON.stringify(kept)).toContain('Fixed the first bug');
+      }
+      registry.close();
+      store.close();
+    });
+  });
+
+  it('keeps only times and usage of a session Salidium caused itself', async () => {
+    const own = (id: string): CanonicalEvent[] => {
+      const base = {
+        sessionId: id,
+        provider: 'claude-code' as const,
+        ts: '2026-08-18T00:00:00.000Z',
+        tsSource: 'provider' as const,
+        source: { provider: 'claude-code' as const, channel: 'transcript' as const },
+      };
+      return [
+        { ...base, id: `${id}#1`, kind: 'session.started', cwd: FOLDER },
+        {
+          ...base,
+          id: `${id}#2`,
+          kind: 'turn.started',
+          turnId: 't',
+          prompt: `[salidium-explainer] They asked: ${PLAIN}`,
+        },
+        { ...base, id: `${id}#3`, kind: 'agent.message', text: PLAIN, phase: 'commentary' },
+        {
+          ...base,
+          id: `${id}#4`,
+          kind: 'agent.usage',
+          messageId: 'm1',
+          inputTokens: 5,
+          outputTokens: 7,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        { ...base, id: `${id}#5`, kind: 'turn.ended', turnId: 't', lastMessage: PLAIN },
+      ] as unknown as CanonicalEvent[];
+    };
+    const home = newHome();
+    const path = oldStore(home, []);
+    let store = new SqliteStore(path);
+    const old = 'claude-code:own-old';
+    store.insertEvents(own(old).map((event, seq) => ({ ...event, seq }) as StoredEvent));
+    store.upsertSession({
+      id: old,
+      provider: 'claude-code',
+      providerSessionId: 'own-old',
+      cwd: FOLDER,
+      status: 'ended',
+      latestSeq: 4,
+      title: `[salidium-explainer] They asked: ${PLAIN}`,
+      internal: true,
+      counts: {},
+    } as never);
+    const cleaning = clean(store);
+    cleaning.start();
+    await cleaning.settled();
+    const registry = new SessionRegistry(store, { explain: false });
+    registry.ingest('claude-code:own-new', own('claude-code:own-new'), { cwd: FOLDER });
+    registry.flushAll();
+    expect(registry.explainerUsage()?.outputTokens).toBe(14);
+    registry.close();
+    store.close();
+    store = new SqliteStore(path);
+    expect(contents(path).text.includes(PLAIN)).toBe(false);
+    expect(bytes(home).includes(PLAIN)).toBe(false);
+    store.close();
+  });
+});

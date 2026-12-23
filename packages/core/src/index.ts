@@ -96,6 +96,11 @@ export {
   hasBlockingStructuralFindings,
   hasStructuralFindings,
 } from './query/structuralSummary.ts';
+export {
+  isOwnText,
+  OWN_SESSION_TITLE,
+  withoutOwnText,
+} from './redaction/ownSessions.ts';
 export type { RedactionContext } from './redaction/redactEvent.ts';
 export { redactEvent } from './redaction/redactEvent.ts';
 export type { RedactionFinding, RedactionResult, Redactor } from './redaction/redactText.ts';
@@ -107,6 +112,7 @@ export {
   isSensitiveUri,
   SUPPRESSED,
 } from './redaction/sensitivePaths.ts';
+export { REDACTION_VERSION } from './redaction/version.ts';
 export { basename, clip, shortSha } from './state/changeLog.ts';
 export { createInitialState, REDUCER_VERSION, reviveState } from './state/createInitialState.ts';
 export { deriveStatus } from './state/deriveStatus.ts';

@@ -5,11 +5,13 @@ import {
   applyEvent,
   createInitialState,
   createRedactor,
+  isOwnText,
   ownEntry,
   REDUCER_VERSION,
   type RunState,
   redactEvent,
   summarizeSession,
+  withoutOwnText,
 } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -31,6 +33,7 @@ import {
   explainedConfiguration,
   hostedExplanationRefused,
 } from '../enrich/explainerBackends.ts';
+import { isExplainerFolder } from '../enrich/explainerFolder.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 
 export interface CoordinatorListener {
@@ -267,7 +270,8 @@ export class SessionCoordinator {
      * at every depth. It is rewritten from the event log on the first load after a bump — which is
      * the same replay that is happening anyway, since no checkpoint at this version can exist.
      */
-    const rewriting = cp === undefined && store.changeLogIsStale(sessionId, REDUCER_VERSION);
+    const rewriting =
+      cp === undefined && latest >= 0 && store.changeLogIsStale(sessionId, REDUCER_VERSION);
     const rederived: SemanticChange[] = [];
     if (latest > after) {
       const PAGE = 5000;
@@ -366,7 +370,7 @@ export class SessionCoordinator {
       // A valid foreign session id is a routing error, not a malformed record for this session.
       return !(typeof envelope?.sessionId === 'string' && envelope.sessionId !== this.sessionId);
     });
-    const prepared = routed.map((candidate) => {
+    const read = routed.map((candidate) => {
       const envelope =
         candidate !== null && typeof candidate === 'object'
           ? (candidate as Record<string, unknown>)
@@ -375,6 +379,27 @@ export class SessionCoordinator {
       const eventId = parsed.success ? parsed.data.id : malformedEventId(this.sessionId, candidate);
       return { envelope, parsed, eventId };
     });
+    // A session Salidium caused by asking for an explanation repeats the text of the one explained.
+    // Its first prompt opens with the marker and it ran in the folder of the helpers. A person can
+    // paste such a prompt, so without that folder everything is kept.
+    const data = read.flatMap(({ parsed }) => (parsed.success ? [parsed.data] : []));
+    const folder =
+      this.state.cwd ||
+      data.flatMap((event) => (event.kind === 'session.started' && event.cwd ? event.cwd : []))[0];
+    const own =
+      isExplainerFolder(folder) &&
+      isOwnText(
+        this.state.turns.find((turn) => turn.prompt)?.prompt ??
+          data.flatMap((event) =>
+            event.kind === 'turn.started' && event.prompt ? [event.prompt] : [],
+          )[0],
+      );
+    const prepared: typeof read = own
+      ? read.flatMap((item) => {
+          const data = item.parsed.success ? withoutOwnText(item.parsed.data) : undefined;
+          return data ? [{ ...item, parsed: { success: true as const, data } }] : [];
+        })
+      : read;
     const persisted = new Set(
       this.store.existingEventIds(
         this.sessionId,

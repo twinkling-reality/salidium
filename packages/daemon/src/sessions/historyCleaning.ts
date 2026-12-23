@@ -1,0 +1,374 @@
+import {
+  createRedactor,
+  OWN_SESSION_TITLE,
+  REDACTION_VERSION,
+  type Redactor,
+  redactEvent,
+  withoutOwnText,
+} from '@salidium/core';
+import type { CanonicalEvent, SessionSummary, StoredEvent, ToolInput } from '@salidium/protocol';
+import type { Logger } from '../logging/logger.ts';
+import type {
+  HistoryCleaningRecord,
+  SalidiumStore,
+  SessionToClean,
+} from '../storage/salidiumStore.ts';
+
+export interface HistoryCleaningOptions {
+  store: SalidiumStore;
+  log: Logger;
+  /** Collection pause or maintenance: no work until it ends. */
+  isPaused: () => boolean;
+  /**
+   * Unloads a session that is held in memory with its old text, so its next use reads the cleaned
+   * events. False when something of it is still unwritten, and then it is asked again.
+   */
+  release: (sessionId: string) => boolean;
+  /** Whether this is a moment to write the whole file anew, which holds the daemon for seconds. */
+  isQuiet: () => boolean;
+  /** Text of the session outside the store can go too. */
+  onChanged?: (sessionId: string) => void;
+  /** The time one slice may take before the event loop runs. */
+  sliceMs?: number;
+  pageEvents?: number;
+  yieldToLoop?: () => Promise<void>;
+  pausePollMs?: number;
+  now?: () => number;
+  redactionVersion?: string;
+}
+
+type CleaningStore = SalidiumStore &
+  Required<
+    Pick<
+      SalidiumStore,
+      | 'historyCleaning'
+      | 'saveHistoryCleaning'
+      | 'sessionToClean'
+      | 'toolCallsAfter'
+      | 'rewriteEvents'
+      | 'rewriteSessionText'
+      | 'wipeFreePages'
+      | 'pagesAreClean'
+      | 'rebuildPages'
+      | 'truncateLog'
+    >
+  >;
+
+/** A larger store would hold the daemon too long. `salidium storage compact` does the same for it. */
+const MAX_REBUILD_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** Names and places in a summary, which link a session to its files and are never text. */
+const SUMMARY_LINKS = new Set(['id', 'provider', 'providerSessionId', 'cwd', 'repoRoot']);
+
+/**
+ * Applies the current redaction rules to history that older rules stored, once per version of them.
+ *
+ * Events are never changed otherwise, and here only their text is: id, order, time and source stay.
+ * It runs in the daemon between other work. A slice reads, redacts and writes for about `sliceMs`,
+ * so no write waits for it, and the place it reached is saved with every write, so a stop loses
+ * nothing. What was derived from a changed session, its checkpoints, change log and title, is
+ * dropped or redacted with it and derived again by the next replay. At the end the free pages and
+ * the write-ahead log, which still hold what was replaced, are overwritten and emptied, and a store
+ * from before deleted bytes were overwritten is written anew once, when nothing is recorded.
+ */
+export class HistoryCleaning {
+  private readonly opts: Required<Omit<HistoryCleaningOptions, 'onChanged' | 'yieldToLoop'>> &
+    Pick<HistoryCleaningOptions, 'onChanged' | 'yieldToLoop'>;
+  private readonly redactor: Redactor = createRedactor();
+  private stopped = false;
+  private running: Promise<void> | undefined;
+  private sliceStart = 0;
+  private readonly sessionsCleaned: Promise<void>;
+  private markSessionsCleaned: () => void = () => {};
+
+  constructor(options: HistoryCleaningOptions) {
+    this.opts = {
+      sliceMs: 40,
+      pageEvents: 200,
+      pausePollMs: 1000,
+      now: Date.now,
+      redactionVersion: REDACTION_VERSION,
+      ...options,
+    };
+    this.sessionsCleaned = new Promise((resolve) => {
+      this.markSessionsCleaned = resolve;
+    });
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = this.run()
+      .catch((error) => {
+        this.opts.log.warn('cleaning stored history stopped; it goes on at the next start', {
+          err: String(error),
+        });
+      })
+      .finally(() => this.markSessionsCleaned());
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await this.running;
+  }
+
+  /** Resolves when the work is done or stopped. */
+  settled(): Promise<void> {
+    return this.running ?? Promise.resolve();
+  }
+
+  /** Resolves when no session changes any more, before the files are done. */
+  sessionsSettled(): Promise<void> {
+    return this.sessionsCleaned;
+  }
+
+  private async run(): Promise<void> {
+    const { log, redactionVersion } = this.opts;
+    const store = this.opts.store as CleaningStore;
+    if (!store.historyCleaning || !store.sessionToClean) return;
+    const saved = store.historyCleaning();
+    let record: HistoryCleaningRecord =
+      saved?.redactionVersion === redactionVersion
+        ? saved
+        : {
+            redactionVersion,
+            phase: 'sessions',
+            afterSession: '',
+            changedSessions: 0,
+            changedEvents: 0,
+            failedSessions: 0,
+          };
+    if (record.phase === 'done') return;
+    this.sliceStart = this.opts.now();
+    if (record.phase === 'sessions') {
+      for (;;) {
+        if (!(await this.breathe())) return;
+        const next = store.sessionToClean(record.afterSession);
+        if (!next) break;
+        try {
+          const cleaned = await this.cleanSession(store, next, record);
+          if (!cleaned) return;
+          record = cleaned;
+        } catch (error) {
+          record = store.historyCleaning() ?? record;
+          const failed = { ...record, failedSessions: record.failedSessions + 1 };
+          const after = await this.finishSession(store, next, failed);
+          if (!after) return;
+          record = after;
+          log.warn('a stored session could not be cleaned', {
+            sessionId: next.sessionId,
+            err: String(error),
+          });
+        }
+      }
+      record = { ...withoutPlace(record), phase: 'pages' };
+      const pages = record;
+      if (!(await this.whenFree(() => store.saveHistoryCleaning(pages)))) return;
+    }
+    this.markSessionsCleaned();
+    for (let done = false; !done; ) {
+      if (!(await this.breathe())) return;
+      const wiped = await this.whenFree(() => {
+        done = store.wipeFreePages();
+      });
+      if (!wiped) return;
+    }
+    if (!(await this.emptyLog(store))) return;
+    let whole = store.pagesAreClean();
+    if (!whole) {
+      while (!this.opts.isQuiet() || this.opts.isPaused()) {
+        if (this.stopped) return;
+        await sleep(this.opts.pausePollMs);
+      }
+      const rebuilt = await this.whenFree(() => {
+        whole = store.rebuildPages(MAX_REBUILD_BYTES);
+      });
+      if (!rebuilt || !(await this.emptyLog(store))) return;
+    }
+    const finished: HistoryCleaningRecord = { ...record, phase: 'done' };
+    if (!(await this.whenFree(() => store.saveHistoryCleaning(finished)))) return;
+    log.info('stored history was cleaned with the current redaction rules', {
+      redactionVersion,
+      changedSessions: record.changedSessions,
+      changedEvents: record.changedEvents,
+      failedSessions: record.failedSessions,
+    });
+    if (!whole)
+      log.info(
+        'run `salidium storage compact` to also remove what older versions left inside the store file',
+      );
+  }
+
+  private async emptyLog(store: CleaningStore): Promise<boolean> {
+    while (!store.truncateLog()) {
+      if (this.stopped) return false;
+      await sleep(this.opts.pausePollMs);
+    }
+    return true;
+  }
+
+  /** The record after the session, or undefined when stopped in the middle of it. */
+  private async cleanSession(
+    store: CleaningStore,
+    session: SessionToClean,
+    before: HistoryCleaningRecord,
+  ): Promise<HistoryCleaningRecord | undefined> {
+    const { sessionId } = session;
+    const resumed = before.session === sessionId;
+    const record: HistoryCleaningRecord = {
+      ...before,
+      session: sessionId,
+      afterSeq: resumed ? before.afterSeq : -1,
+      sessionChanged: resumed ? before.sessionChanged : false,
+    };
+    const calls = await this.toolInputs(store, session);
+    if (!calls) return undefined;
+    for (;;) {
+      if (!(await this.breathe())) {
+        // Also what needed no change counts as done, or a long session might never be finished.
+        store.saveHistoryCleaning(record);
+        return undefined;
+      }
+      const page = store.eventsAfter(
+        sessionId,
+        record.afterSeq ?? -1,
+        undefined,
+        this.opts.pageEvents,
+      );
+      if (page.length === 0) break;
+      const rows: { seq: number; event: StoredEvent | null }[] = [];
+      for (const event of page) {
+        const cleaned = this.cleaned(event, session.own, calls);
+        if (cleaned !== undefined) rows.push({ seq: event.seq, event: cleaned });
+        record.afterSeq = event.seq;
+        if (this.opts.now() - this.sliceStart > this.opts.sliceMs) break;
+      }
+      if (rows.length > 0) {
+        record.sessionChanged = true;
+        record.changedEvents += rows.length;
+        if (!(await this.whenFree(() => store.rewriteEvents(sessionId, rows, record))))
+          return undefined;
+      }
+    }
+    return this.finishSession(store, session, record);
+  }
+
+  private async finishSession(
+    store: CleaningStore,
+    { sessionId, own }: SessionToClean,
+    record: HistoryCleaningRecord,
+  ): Promise<HistoryCleaningRecord | undefined> {
+    const changed = record.session === sessionId && record.sessionChanged;
+    if (changed) {
+      while (!this.opts.release(sessionId)) {
+        if (this.stopped) return undefined;
+        await sleep(this.opts.pausePollMs);
+      }
+      record.changedSessions += 1;
+      this.opts.onChanged?.(sessionId);
+    }
+    const after = { ...withoutPlace(record), afterSession: sessionId };
+    const saved = await this.whenFree(() => {
+      const current = changed ? store.getSession(sessionId) : undefined;
+      if (current) store.rewriteSessionText(sessionId, this.cleanedSummary(current, own), after);
+      else store.saveHistoryCleaning(after);
+    });
+    return saved ? after : undefined;
+  }
+
+  /** What each call of the session was, since a result does not say which file or command it is. */
+  private async toolInputs(
+    store: CleaningStore,
+    session: SessionToClean,
+  ): Promise<Map<string, ToolInput> | undefined> {
+    const inputs = new Map<string, ToolInput>();
+    if (session.own) return inputs;
+    for (let after = -1; ; ) {
+      if (!(await this.breathe())) return undefined;
+      const page = store.toolCallsAfter(session.sessionId, after, this.opts.pageEvents);
+      if (page.length === 0) return inputs;
+      for (const event of page) {
+        after = event.seq;
+        if (event.kind === 'tool.called') inputs.set(event.callId, event.input);
+      }
+    }
+  }
+
+  /** The event as the current rules store it, null when they do not, undefined when it is the same. */
+  private cleaned(
+    stored: StoredEvent,
+    own: boolean,
+    calls: Map<string, ToolInput>,
+  ): StoredEvent | null | undefined {
+    const kept = own ? withoutOwnText(stored) : stored;
+    if (!kept) return null;
+    const { event, findings } = redactEvent(kept as CanonicalEvent, this.redactor, {
+      inputForCall: (id) => calls.get(id),
+      commandForCall: (id) => {
+        const input = calls.get(id);
+        return input?.kind === 'command' ? input.command : undefined;
+      },
+    });
+    if (JSON.stringify(event) === JSON.stringify(stored)) return undefined;
+    const redactions = (stored.redactions ?? 0) + findings;
+    return { ...event, ...(redactions > 0 ? { redactions } : {}) } as StoredEvent;
+  }
+
+  private cleanedSummary(stored: SessionSummary, own: boolean): SessionSummary {
+    const summary = own ? { ...stored, title: OWN_SESSION_TITLE } : stored;
+    const clean = (value: unknown): unknown => {
+      if (typeof value === 'string') return this.redactor.redact(value).text;
+      if (Array.isArray(value)) return value.map(clean);
+      if (value === null || typeof value !== 'object') return value;
+      return Object.fromEntries(
+        Object.entries(value).map(([key, inner]) => [
+          key,
+          SUMMARY_LINKS.has(key) ? inner : clean(inner),
+        ]),
+      );
+    };
+    return clean(summary) as SessionSummary;
+  }
+
+  /** Runs a write, again while another process holds the store. False when stopped. */
+  private async whenFree(write: () => void): Promise<boolean> {
+    while (!this.stopped) {
+      try {
+        write();
+        return true;
+      } catch (error) {
+        if (!isBusy(error)) throw error;
+        await sleep(this.opts.pausePollMs);
+        this.sliceStart = this.opts.now();
+      }
+    }
+    return false;
+  }
+
+  /** Lets other work run when the slice is used up, and waits out a pause. False when stopped. */
+  private async breathe(): Promise<boolean> {
+    if (this.opts.now() - this.sliceStart > this.opts.sliceMs) {
+      await (this.opts.yieldToLoop?.() ?? new Promise<void>((resolve) => setImmediate(resolve)));
+      this.sliceStart = this.opts.now();
+    }
+    while (!this.stopped && this.opts.isPaused()) {
+      await sleep(this.opts.pausePollMs);
+      this.sliceStart = this.opts.now();
+    }
+    return !this.stopped;
+  }
+}
+
+function withoutPlace(record: HistoryCleaningRecord): HistoryCleaningRecord {
+  const { session: _session, afterSeq: _seq, sessionChanged: _changed, ...rest } = record;
+  return rest;
+}
+
+function isBusy(error: unknown): boolean {
+  return /database is locked|SQLITE_BUSY/i.test(String(error));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms).unref?.();
+  });
+}

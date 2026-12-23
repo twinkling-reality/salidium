@@ -3,6 +3,7 @@ import {
   applyEvent,
   cloneState,
   createInitialState,
+  isOwnText,
   REDUCER_VERSION,
   type RunState,
   replayEvents,
@@ -54,7 +55,7 @@ export type RemovalSubscriber = (sessionId: string) => void;
  * is not set yet. Every path that emits a summary must use this — the list and the stream both.
  */
 export function isUserSession(s: SessionSummary): boolean {
-  return !s.internal && !s.title?.includes('[salidium-explainer]');
+  return !s.internal && !isOwnText(s.title);
 }
 
 /** Last activity first, which is the order every session surface presents. */
@@ -598,6 +599,22 @@ export class SessionRegistry {
 
   flushAll(): void {
     for (const c of this.live.values()) c.flush();
+  }
+
+  /**
+   * Unloads a session, so its next use reads it from the store again. False while a write of it
+   * waits for a retry: unloading then would lose those events.
+   */
+  release(sessionId: string): boolean {
+    this.readCache.delete(sessionId);
+    if (this.lastTimeState?.sessionId === sessionId) this.lastTimeState = undefined;
+    const c = this.live.get(sessionId);
+    if (!c) return true;
+    if (!c.flush()) return false;
+    c.discard();
+    this.live.delete(sessionId);
+    this.lastTouched.delete(sessionId);
+    return true;
   }
 
   private evictIdle(maxIdleMs = 30 * 60_000): void {

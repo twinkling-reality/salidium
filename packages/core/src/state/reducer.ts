@@ -1,6 +1,7 @@
 import type { PlanItem, SemanticChange, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { plainText } from '../claims/markdown.ts';
+import { isOwnText } from '../redaction/ownSessions.ts';
 import { deriveMcpVerification, deriveVerification } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
 import { deriveStatus } from './deriveStatus.ts';
@@ -301,7 +302,7 @@ function closeTurn(
 }
 
 function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: ChangeLog) {
-  if (e.prompt?.includes('[salidium-explainer]')) state.internal = true;
+  if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt)) state.internal = true;
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;
   const existing = state.turns.find((t) => t.id === id);
   if (existing) {

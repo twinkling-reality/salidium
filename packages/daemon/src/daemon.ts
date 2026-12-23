@@ -120,6 +120,7 @@ import { allowRepository, listOptedInRepositories, revokeRepository } from './pr
 import { createProjectMapRoutes } from './projectMap/routes.ts';
 import { DaemonProjectMapService } from './projectMap/service.ts';
 import { createHttpServer, type HttpServerDeps } from './server/httpServer.ts';
+import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
@@ -187,6 +188,8 @@ const BUILT_IN_PROVIDERS: readonly ProviderDescriptor[] = [
   codexProvider,
   openCodeProvider,
 ];
+/** Nothing recorded for this long: a moment in which writing the store anew disturbs nobody. */
+const QUIET_BEFORE_REBUILD_MS = 30_000;
 const DEFAULT_RETENTION_SWEEP_INTERVAL_MS = 60 * 60_000;
 
 const require = createRequire(import.meta.url);
@@ -386,6 +389,10 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   };
   registry.onPersistError = (sessionId, err) =>
     log.warn('persist failed; will retry', { sessionId, err: String(err) });
+  let lastRecordedAt = Date.now();
+  registry.subscribeAll(() => {
+    lastRecordedAt = Date.now();
+  });
   registry.onForgottenActivity = (sessionId, since) => {
     log.warn('a forgotten session is in use again; its new work is not recorded', { sessionId });
     try {
@@ -436,17 +443,26 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     log,
   });
   const git = new GitSnapshotEnricher(registry, log);
+  const backgroundWorkIsPaused = () => {
+    if (collectionPaused) return true;
+    const phase = readMaintenanceState(config.home)?.phase;
+    return phase !== undefined && phase !== 'idle' && phase !== 'completed';
+  };
   // After a reducer upgrade, stored sessions are re-derived in the background rather than on
   // first open. Maintenance and a collection pause both hold it.
   const historyWarmup = new HistoryWarmup({
     store,
     log,
     isLive: (sessionId) => registry.peek(sessionId) !== undefined,
-    isPaused: () => {
-      if (collectionPaused) return true;
-      const phase = readMaintenanceState(config.home)?.phase;
-      return phase !== undefined && phase !== 'idle' && phase !== 'completed';
-    },
+    isPaused: backgroundWorkIsPaused,
+  });
+  // Comes before the replay above, which would otherwise derive every changed session twice.
+  const historyCleaning = new HistoryCleaning({
+    store,
+    log,
+    isPaused: backgroundWorkIsPaused,
+    release: (sessionId) => registry.release(sessionId),
+    isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
   });
   const locations = new FileLocationEnricher(registry, log);
   const token = randomBytes(32).toString('hex');
@@ -1170,6 +1186,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     hooks.stop();
     git.stop();
     locations.stop();
+    await historyCleaning.stop();
     await historyWarmup.stop();
     await companion.close();
     // Tell open consumer feeds why they are ending before the connections are cut below.
@@ -1318,7 +1335,12 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       });
     };
     startUsageBackfillWorker();
-    if (overrides.historyWarmup !== false) historyWarmup.start();
+    if (overrides.historyWarmup !== false) {
+      historyCleaning.start();
+      void historyCleaning.sessionsSettled().then(() => {
+        if (!stopped) historyWarmup.start();
+      });
+    }
 
     const sampleOperations = () => {
       if (stopped) return;

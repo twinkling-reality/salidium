@@ -1,8 +1,8 @@
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statfsSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import type { RunState } from '@salidium/core';
+import { isOwnText, type RunState } from '@salidium/core';
 import type {
   CanonicalEvent,
   SemanticChange,
@@ -13,11 +13,13 @@ import type {
   StoredEvent,
 } from '@salidium/protocol';
 import { OPERATIONS_CONTRACT_VERSION } from '@salidium/protocol';
+import { isExplainerFolder } from '../enrich/explainerFolder.ts';
 import type {
   AppliedStorageDeletion,
   AuditMessageRow,
   CheckpointRow,
   HealthHistorySample,
+  HistoryCleaningRecord,
   RawRecordFingerprint,
   ReingestJob,
   RetentionDays,
@@ -26,6 +28,7 @@ import type {
   SalidiumStoreFactory,
   SessionNeedingReplay,
   SessionSearchResult,
+  SessionToClean,
   SessionTombstone,
   SourceCursor,
   UsageBackfillProgress,
@@ -114,6 +117,11 @@ const MATCHES_TERMS = `NOT EXISTS (
                             COALESCE(cwd, '') || ' ' || provider_session_id),
                       json_each.value) = 0)`;
 
+const HISTORY_CLEANING_KEY = 'history_cleaning';
+const PAGES_CLEAN_KEY = 'pages_clean';
+const WIPE_TABLE = 'wipe_free_pages';
+const WIPE_SLICE_BYTES = 8 * 1024 * 1024;
+
 export class SqliteStore implements SalidiumStore {
   private readonly db: DatabaseSync;
   private readonly eventsHaveRowid: boolean;
@@ -137,7 +145,9 @@ export class SqliteStore implements SalidiumStore {
         // The owning daemon already installed the schema and WAL. A helper must not re-run DDL or
         // journal negotiation against that live connection; it only verifies compatibility and
         // waits for short writer transactions.
-        this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+        this.db.exec(
+          'PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;',
+        );
         registerEventDecoder(this.db);
         rejectNewerSchema(this.db);
         const version = existingSchemaVersion(this.db);
@@ -210,6 +220,8 @@ export class SqliteStore implements SalidiumStore {
     // for the other small transaction instead of dropping an ingest/backfill batch on SQLITE_BUSY;
     // the bound also prevents lock contention from turning into an unresponsive process.
     this.db.exec('PRAGMA busy_timeout = 1000;');
+    // SQLite otherwise leaves what it deletes readable in the file until the space is used again.
+    this.db.exec('PRAGMA secure_delete = ON;');
     this.db.exec(
       'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;',
     );
@@ -262,6 +274,7 @@ export class SqliteStore implements SalidiumStore {
     this.eventsHaveRowid = eventsTableHasRowid(this.db);
     this.stmts = this.prepareAll();
     this.stmts.setMeta.run('schema_version', String(SCHEMA_VERSION));
+    if (!hadLegacyTables) this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
     if (hasOptimizedStorageLayout(this.db))
       this.stmts.setMeta.run('storage_layout_version', String(STORAGE_LAYOUT_VERSION));
     this.stmts.pruneFingerprintConflicts.run(MAX_RAW_FINGERPRINT_CONFLICTS - 1);
@@ -474,6 +487,25 @@ export class SqliteStore implements SalidiumStore {
       staleChangeCount: this.db.prepare(
         'SELECT COUNT(*) AS n FROM changes WHERE session_id = ? AND (reducer_version IS NULL OR reducer_version <> ?)',
       ),
+      hasChanges: this.db.prepare('SELECT 1 AS yes FROM changes WHERE session_id = ? LIMIT 1'),
+      sessionAfter: this.db.prepare(
+        'SELECT id, internal, title FROM sessions WHERE id > ? ORDER BY id LIMIT 1',
+      ),
+      firstTurns: this.db.prepare(
+        `SELECT json FROM events WHERE session_id = ? AND kind = 'turn.started' ORDER BY seq LIMIT 8`,
+      ),
+      sessionStarts: this.db.prepare(
+        `SELECT json FROM events WHERE session_id = ? AND kind = 'session.started' ORDER BY seq`,
+      ),
+      callsAfter: this.db.prepare(
+        `SELECT seq, json FROM events
+          WHERE session_id = ? AND kind = 'tool.called' AND seq > ? ORDER BY seq LIMIT ?`,
+      ),
+      rewriteEvent: this.db.prepare('UPDATE events SET json = ? WHERE session_id = ? AND seq = ?'),
+      deleteEvent: this.db.prepare('DELETE FROM events WHERE session_id = ? AND seq = ?'),
+      rewriteSessionText: this.db.prepare(
+        'UPDATE sessions SET title = ?, summary_json = ? WHERE id = ?',
+      ),
       upsertFingerprint: this.db.prepare(`INSERT INTO raw_record_fingerprints
           (path, line, record_hash, captured_at, origin, session_id, event_id)
           VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -580,7 +612,7 @@ export class SqliteStore implements SalidiumStore {
                   AS bytes
            FROM sessions s
           WHERE s.internal = 0
-            AND COALESCE(s.title, '') NOT LIKE '%[salidium-explainer]%'
+            AND COALESCE(s.title, '') NOT LIKE '[salidium-explainer]%'
             AND COALESCE(NULLIF(s.repo_root, ''), NULLIF(s.cwd, ''), '') = ?
           ORDER BY COALESCE(s.last_event_at, s.started_at), s.id`,
       ),
@@ -728,7 +760,8 @@ export class SqliteStore implements SalidiumStore {
     const r = this.stmts.staleChangeCount.get(sessionId, reducerVersion) as
       | { n: number }
       | undefined;
-    return (r?.n ?? 0) > 0;
+    // A session whose text was cleaned has no change log until its next replay writes one.
+    return (r?.n ?? 0) > 0 || this.stmts.hasChanges.get(sessionId) === undefined;
   }
 
   /** Drops a session's checkpoints, so the next load replays its whole event log. */
@@ -746,7 +779,7 @@ export class SqliteStore implements SalidiumStore {
 
   upsertSession(summary: SessionSummary): void {
     const updatedAt = new Date().toISOString();
-    const internal = summary.internal || summary.title?.includes('[salidium-explainer]') ? 1 : 0;
+    const internal = summary.internal || isOwnText(summary.title) ? 1 : 0;
     this.stmts.upsertSession.run(
       summary.id,
       summary.provider,
@@ -1415,7 +1448,7 @@ export class SqliteStore implements SalidiumStore {
           | undefined;
         if (usage && usage.messages > 0)
           this.stmts.addUsageRollup.run(
-            session?.internal || session?.title?.includes('[salidium-explainer]') ? 1 : 0,
+            session?.internal || isOwnText(session?.title) ? 1 : 0,
             usage.messages,
             usage.input_tokens,
             usage.output_tokens,
@@ -1455,7 +1488,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   private isInternalRow(row: { internal?: number; title: string | null }): boolean {
-    return Boolean(row.internal) || Boolean(row.title?.includes('[salidium-explainer]'));
+    return Boolean(row.internal) || isOwnText(row.title);
   }
 
   private deletionCandidateRows(
@@ -1608,7 +1641,7 @@ export class SqliteStore implements SalidiumStore {
             | undefined;
           if (usage && usage.messages > 0)
             this.stmts.addUsageRollup.run(
-              session?.internal || session?.title?.includes('[salidium-explainer]') ? 1 : 0,
+              session?.internal || isOwnText(session?.title) ? 1 : 0,
               usage.messages,
               usage.input_tokens,
               usage.output_tokens,
@@ -1756,6 +1789,170 @@ export class SqliteStore implements SalidiumStore {
     };
   }
 
+  historyCleaning(): HistoryCleaningRecord | undefined {
+    const row = this.stmts.getMeta.get(HISTORY_CLEANING_KEY) as { value: string } | undefined;
+    if (!row) return undefined;
+    try {
+      return JSON.parse(row.value) as HistoryCleaningRecord;
+    } catch {
+      return undefined;
+    }
+  }
+
+  saveHistoryCleaning(record: HistoryCleaningRecord): void {
+    this.stmts.setMeta.run(HISTORY_CLEANING_KEY, JSON.stringify(record));
+  }
+
+  sessionToClean(after: string): SessionToClean | undefined {
+    const row = this.stmts.sessionAfter.get(after) as
+      | { id: string; internal: number; title: string | null }
+      | undefined;
+    if (!row) return undefined;
+    return { sessionId: row.id, own: this.isInternalRow(row) && this.isOwnSession(row.id) };
+  }
+
+  /**
+   * Whether Salidium itself started a session: it ran in the folder of the helpers, and its first
+   * prompt opens with the marker. A prompt alone is no proof, since a person can paste it.
+   */
+  private isOwnSession(sessionId: string): boolean {
+    const started = this.stmts.sessionStarts.all(sessionId) as Array<{ json: EncodedJson }>;
+    const folders = started.map((row) => {
+      const event = decodeEventJson(row.json) as CanonicalEvent;
+      return event.kind === 'session.started' ? event.cwd : undefined;
+    });
+    if (folders.length === 0 || !folders.every(isExplainerFolder)) return false;
+    for (const row of this.stmts.firstTurns.all(sessionId) as Array<{ json: EncodedJson }>) {
+      const event = decodeEventJson(row.json) as CanonicalEvent;
+      if (event.kind === 'turn.started' && event.prompt) return isOwnText(event.prompt);
+    }
+    return false;
+  }
+
+  toolCallsAfter(sessionId: string, afterSeq: number, limit: number): StoredEvent[] {
+    const rows = this.stmts.callsAfter.all(sessionId, afterSeq, limit) as Array<{
+      seq: number;
+      json: EncodedJson;
+    }>;
+    return rows.map((row) => ({ ...decodeEventJson(row.json), seq: row.seq }) as StoredEvent);
+  }
+
+  /**
+   * Replaces the text of stored events, and saves how far the pass came, in one transaction. A null
+   * event is removed. Nothing but the stored JSON changes: id, order, time and kind are columns.
+   */
+  rewriteEvents(
+    sessionId: string,
+    rows: ReadonlyArray<{ seq: number; event: StoredEvent | null }>,
+    record: HistoryCleaningRecord,
+  ): void {
+    this.transaction(() => {
+      for (const { seq, event } of rows)
+        if (event) this.stmts.rewriteEvent.run(encodeEventJson(event), sessionId, seq);
+        else this.stmts.deleteEvent.run(sessionId, seq);
+      this.saveHistoryCleaning(record);
+    });
+  }
+
+  /** Drops what was derived from the old text of a session. Its next replay derives it again. */
+  rewriteSessionText(sessionId: string, summary: SessionSummary, record: HistoryCleaningRecord) {
+    this.transaction(() => {
+      this.stmts.deleteCheckpoints.run(sessionId);
+      this.stmts.deleteChanges.run(sessionId);
+      this.stmts.rewriteSessionText.run(summary.title ?? null, JSON.stringify(summary), sessionId);
+      this.saveHistoryCleaning(record);
+    });
+  }
+
+  /**
+   * Overwrites free pages, whose old contents a store written before `secure_delete` still holds, by
+   * filling them with zeros and freeing them again. One call writes about eight megabytes, so a
+   * caller can let other work in between. Returns whether every free page is done.
+   */
+  wipeFreePages(): boolean {
+    const number = (sql: string) =>
+      Number(Object.values((this.db.prepare(sql).get() ?? {}) as Record<string, unknown>)[0] ?? 0);
+    const pageSize = number('PRAGMA page_size');
+    this.db.exec(`CREATE TABLE IF NOT EXISTS ${WIPE_TABLE} (id INTEGER PRIMARY KEY, b BLOB)`);
+    const fill = this.db.prepare(`INSERT INTO ${WIPE_TABLE} (b) VALUES (zeroblob(?))`);
+    for (let written = 0; written < WIPE_SLICE_BYTES; ) {
+      const free = number('PRAGMA freelist_count');
+      if (free === 0) {
+        // The pages now hold zeros. Freeing them needs no second overwrite.
+        this.db.exec('PRAGMA secure_delete = OFF');
+        try {
+          this.db.exec(`DROP TABLE ${WIPE_TABLE}`);
+        } finally {
+          this.db.exec('PRAGMA secure_delete = ON');
+        }
+        return true;
+      }
+      const bytes = Math.max(1, Math.min(free - 1, WIPE_SLICE_BYTES / pageSize)) * pageSize;
+      fill.run(bytes);
+      written += bytes;
+    }
+    return false;
+  }
+
+  /**
+   * Moves everything into the database file and empties the write-ahead log, which otherwise keeps
+   * the pages as they were before a deletion. Returns false while a reader still needs the log.
+   */
+  truncateLog(): boolean {
+    this.db.exec('PRAGMA busy_timeout = 50;');
+    try {
+      const row = this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as
+        | { busy?: number }
+        | undefined;
+      return row?.busy === 0;
+    } catch {
+      return false;
+    } finally {
+      this.db.exec('PRAGMA busy_timeout = 1000;');
+    }
+  }
+
+  /**
+   * Whether every page was written with `secure_delete`. A store from before it also has old bytes
+   * inside pages that are in use, where a row once was before the page was split.
+   */
+  pagesAreClean(): boolean {
+    return this.stmts.getMeta.get(PAGES_CLEAN_KEY) !== undefined;
+  }
+
+  /**
+   * Writes the whole file anew, which is what removes those. It takes about two and a half seconds
+   * for each gigabyte and nothing else runs meanwhile, so the caller picks the moment. Returns false
+   * when there is no room for the two copies this needs, or the store is larger than `maxBytes`.
+   */
+  rebuildPages(maxBytes = Number.POSITIVE_INFINITY): boolean {
+    const path = this.db.location();
+    const size = path ? statSync(path).size : 0;
+    if (size > maxBytes) return false;
+    if (path) {
+      const disk = statfsSync(path);
+      if (Number(disk.bavail) * Number(disk.bsize) < size * 2.2 + 64 * 1024 * 1024) return false;
+    }
+    // In memory, the copy would take as much of it as the store has bytes.
+    this.db.exec('PRAGMA temp_store = FILE');
+    try {
+      this.db.exec('VACUUM');
+    } finally {
+      this.db.exec('PRAGMA temp_store = MEMORY');
+    }
+    this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+    return true;
+  }
+
+  /**
+   * Leaves nothing of removed sessions in the files, for a command that has the store to itself.
+   * The daemon does the same in the background.
+   */
+  eraseRemoved(): boolean {
+    if (!this.pagesAreClean() && !this.rebuildPages()) while (!this.wipeFreePages());
+    return this.truncateLog();
+  }
+
   /** Offline space reclamation after bounded cleanup batches. */
   compact(): { beforeBytes: number; afterBytes: number } {
     if (!this.usageBackfillProgress().complete)
@@ -1776,6 +1973,7 @@ export class SqliteStore implements SalidiumStore {
     if (before !== 'ok') throw new Error(`refusing to compact a store that failed integrity_check`);
     const beforeBytes = fileBytes();
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM;');
+    this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
     const after = integrity();
     if (after !== 'ok') throw new Error(`compacted store failed integrity_check`);
     const afterBytes = fileBytes();

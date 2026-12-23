@@ -797,7 +797,7 @@ export function migrateToSchema8(db: DatabaseSync, migratedAt = new Date().toISO
   db.exec(`UPDATE sessions
               SET internal = CASE
                     WHEN COALESCE(json_extract(summary_json, '$.internal'), 0) = 1
-                      OR instr(COALESCE(title, ''), '[salidium-explainer]') > 0 THEN 1
+                      OR instr(COALESCE(title, ''), '[salidium-explainer]') = 1 THEN 1
                     ELSE 0
                   END,
                   activity_at = COALESCE(last_event_at, started_at, '')`);
