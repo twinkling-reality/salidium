@@ -1,6 +1,24 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
+/*
+ * Files that hold the product to a budget in milliseconds. A budget says something about the code
+ * only while the code has a processor to run on, and beside a worker on every core it says how
+ * busy the suite is: the same request reads as two milliseconds or two hundred. These files run
+ * after the rest have finished, against the same limits. A new test that asserts elapsed
+ * milliseconds belongs in this list.
+ */
+const TIMED = [
+  'packages/cli/src/commands/stackCommands.test.ts',
+  'packages/daemon/src/performance.test.ts',
+  'packages/daemon/src/explorer/routes.test.ts',
+  'packages/daemon/src/explorer/wave5Explorer.test.ts',
+  'packages/engine/src/securityAudit.test.ts',
+  'packages/engine/src/wave6Core.test.ts',
+  'packages/engine/src/wave7Security.test.ts',
+];
+const NOT_SOURCE = ['**/node_modules/**', '**/dist/**'];
+
 export default defineConfig({
   resolve: {
     conditions: ['development'],
@@ -22,8 +40,25 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['packages/**/src/**/*.test.ts', 'packages/**/src/**/*.test.tsx'],
-    exclude: ['**/node_modules/**', '**/dist/**'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'suite',
+          include: ['packages/**/src/**/*.test.ts', 'packages/**/src/**/*.test.tsx'],
+          exclude: [...NOT_SOURCE, ...TIMED],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'timed',
+          include: TIMED,
+          exclude: NOT_SOURCE,
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
     environment: 'node',
     // Provider isolation: see `packages/adapter-kit/src/testing/providerIsolation.ts`.
     setupFiles: ['./vitest.setup.ts'],
