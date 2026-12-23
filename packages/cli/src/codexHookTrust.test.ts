@@ -70,14 +70,14 @@ describe('Codex hook trust inspection', () => {
     const command = join(bin, 'codex');
     writeFileSync(
       command,
-      // Eight kilobytes a write: at a few bytes each, a busy machine reached the time limit before
-      // the size limit this test is about.
+      // Eight kilobytes a write, and a time limit far above what a mebibyte needs: a busy machine must
+      // not reach the time limit before the size limit this test is about.
       '#!/bin/sh\nx=xxxxxxxx\nfor i in 0 1 2 3 4 5 6 7 8 9; do x="$x$x"; done\nwhile :; do printf %s "$x"; done\n',
     );
     chmodSync(command, 0o700);
 
     await expect(
-      inspectCodexHookTrust(process.cwd(), { PATH: bin, HOME: directory }, 3_000),
+      inspectCodexHookTrust(process.cwd(), { PATH: bin, HOME: directory }, 15_000),
     ).resolves.toEqual({
       trust: 'unknown',
       hooks: 0,
