@@ -3,6 +3,7 @@ import {
   normalizeProviderTimestamp,
   parseMarkdownPlan,
   pathArgumentMetadata,
+  textId,
 } from './recordHelpers.ts';
 
 describe('normalizeProviderTimestamp', () => {
@@ -76,17 +77,17 @@ describe('parseMarkdownPlan', () => {
         'Session Refresh Mutex: Serialize concurrent token refreshes inside SessionManager.',
       items: [
         {
-          id: 'plan:audit current refresh callers',
+          id: textId('plan', 'audit current refresh callers'),
           text: 'Audit current refresh callers',
           status: 'completed',
         },
         {
-          id: 'plan:add async lock around token rotation',
+          id: textId('plan', 'add async lock around token rotation'),
           text: 'Add async lock around token rotation',
           status: 'in_progress',
         },
         {
-          id: 'plan:add concurrent refresh regression test',
+          id: textId('plan', 'add concurrent refresh regression test'),
           text: 'Add concurrent refresh regression test',
           status: 'pending',
         },
@@ -108,12 +109,12 @@ describe('parseMarkdownPlan', () => {
       explanation: 'Adapter Symmetry Plan',
       items: [
         {
-          id: 'plan:add `locateall` to `storesource`',
+          id: textId('plan', 'add `locateall` to `storesource`'),
           text: 'Add `locateAll` to `StoreSource`',
           status: 'pending',
         },
         {
-          id: 'plan:wire `salidium_extra_claude_dirs`',
+          id: textId('plan', 'wire `salidium_extra_claude_dirs`'),
           text: 'Wire `SALIDIUM_EXTRA_CLAUDE_DIRS`',
           status: 'pending',
         },
@@ -129,7 +130,7 @@ describe('parseMarkdownPlan', () => {
       explanation: 'Quick Fix',
       items: [
         {
-          id: 'plan:cap exponential backoff at 5 attempts with jitter enabled.',
+          id: textId('plan', 'cap exponential backoff at 5 attempts with jitter enabled.'),
           text: 'Cap exponential backoff at 5 attempts with jitter enabled.',
           status: 'pending',
         },

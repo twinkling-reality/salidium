@@ -1,3 +1,4 @@
+import { textId } from '@salidium/adapter-kit';
 import { applyEvent, createInitialState, projectSession } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -508,8 +509,8 @@ describe('ClaudeCodeTranscriptParser', () => {
       mode: 'replace',
       explanation: 'Refactor Auth: Serialize refreshes.',
       items: [
-        { id: 'plan:audit callers', text: 'Audit callers', status: 'completed' },
-        { id: 'plan:add mutex', text: 'Add mutex', status: 'pending' },
+        { id: textId('plan', 'audit callers'), text: 'Audit callers', status: 'completed' },
+        { id: textId('plan', 'add mutex'), text: 'Add mutex', status: 'pending' },
       ],
     });
 
@@ -537,8 +538,12 @@ describe('ClaudeCodeTranscriptParser', () => {
       mode: 'replace',
       explanation: 'Migration Plan',
       items: [
-        { id: 'plan:add schema migration', text: 'Add schema migration', status: 'pending' },
-        { id: 'plan:backfill cursors', text: 'Backfill cursors', status: 'pending' },
+        {
+          id: textId('plan', 'add schema migration'),
+          text: 'Add schema migration',
+          status: 'pending',
+        },
+        { id: textId('plan', 'backfill cursors'), text: 'Backfill cursors', status: 'pending' },
       ],
     });
     expect(plans[1]).toMatchObject({
@@ -546,7 +551,7 @@ describe('ClaudeCodeTranscriptParser', () => {
       explanation: 'Update retry jitter constant to 250ms in src/retry.ts.',
       items: [
         {
-          id: 'plan:update retry jitter constant to 250ms in src/retry.ts.',
+          id: textId('plan', 'update retry jitter constant to 250ms in src/retry.ts.'),
           text: 'Update retry jitter constant to 250ms in src/retry.ts.',
           status: 'pending',
         },

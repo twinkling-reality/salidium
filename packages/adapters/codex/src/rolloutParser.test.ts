@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
+import { textId } from '@salidium/adapter-kit';
 import { applyEvent, createInitialState, projectSession } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -1194,12 +1195,12 @@ describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.u
       explanation: 'Multi-Store Ingestion Plan: Route extra store discovery through adapter-kit.',
       items: [
         {
-          id: 'plan:add `storesource.locateall`',
+          id: textId('plan', 'add `storesource.locateall`'),
           text: 'Add `StoreSource.locateAll`',
           status: 'completed',
         },
         {
-          id: 'plan:wire `storetailer.locatepaths`',
+          id: textId('plan', 'wire `storetailer.locatepaths`'),
           text: 'Wire `StoreTailer.locatePaths`',
           status: 'pending',
         },
@@ -1211,8 +1212,8 @@ describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.u
       mode: 'replace',
       explanation: 'Revised Plan',
       items: [
-        { id: 'plan:step alpha', text: 'Step alpha', status: 'pending' },
-        { id: 'plan:step beta', text: 'Step beta', status: 'pending' },
+        { id: textId('plan', 'step alpha'), text: 'Step alpha', status: 'pending' },
+        { id: textId('plan', 'step beta'), text: 'Step beta', status: 'pending' },
       ],
     });
   });

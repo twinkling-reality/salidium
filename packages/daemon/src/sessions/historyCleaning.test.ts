@@ -13,14 +13,15 @@ import { SessionRegistry } from './sessionRegistry.ts';
 
 /*
  * Values that version 0.9.0 stored as they were: a token with a prefix it did not know, a value in
- * the lines of a file change, what a command printed that reads a credential, and what a
- * here-document writes into `.env`. Built from parts, so no scanner takes this file for a leak.
+ * the lines of a file change, what a command printed that reads a credential, what a here-document
+ * writes into `.env`, and the words of a plan item in its id. Built from parts, so no scanner takes this file for a leak.
  */
 const TOKEN = `hvs.${'Zk3Qp9Lm2Xv7Rt5Wc8Yb'.repeat(3)}`;
 const HUNK = `pw${'Hunk9Kd2Lq8Zx'}`;
 const PRINTED = 'printed-by-a-vault-lookup-77';
 const WRITTEN = 'written-into-a-dotenv-88';
-const SECRETS = [TOKEN, HUNK, PRINTED, WRITTEN];
+const STEP = 'the-lowercased-words-of-a-step-99';
+const SECRETS = [TOKEN, HUNK, PRINTED, WRITTEN, STEP];
 const PLAIN = 'the plain words that stay';
 /** Where every helper of Salidium runs. */
 const FOLDER = '/home/me/.salidium/explainer';
@@ -107,6 +108,12 @@ function sessionEvents(sessionId: string, pad = 40): StoredEvent[] {
       },
     },
   ];
+  list.push({
+    ...base(),
+    kind: 'plan.updated',
+    mode: 'replace',
+    items: [{ id: `todo:rotate ${STEP}`, text: 'Rotate [GH_TOKEN#1]', status: 'pending' }],
+  });
   for (let i = 0; i < pad; i++)
     list.push({
       ...base(),

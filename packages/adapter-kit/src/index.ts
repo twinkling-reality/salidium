@@ -29,6 +29,7 @@ export {
   parseMarkdownPlan,
   pathArgumentMetadata,
   safeJson,
+  textId,
 } from './recordHelpers.ts';
 export {
   expandSourceEntry,

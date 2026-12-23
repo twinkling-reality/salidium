@@ -473,3 +473,38 @@ describe('calls that touch a sensitive file', () => {
     expect(result('transcript')).toContain(WORDS);
   });
 });
+
+describe('ids that hold text', () => {
+  it('replaces the id of a plan item that holds a secret, the same way in every update', () => {
+    const token = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`;
+    const plan = (...ids: string[]) =>
+      redactEvent(
+        {
+          id: 'claude-code:test#p',
+          sessionId: 'claude-code:test',
+          provider: 'claude-code',
+          ts: '2026-08-18T00:00:00.000Z',
+          tsSource: 'provider',
+          source: { provider: 'claude-code', channel: 'transcript' },
+          kind: 'plan.updated',
+          mode: 'replace',
+          items: ids.map((id) => ({ id, text: 'Rotate it', status: 'pending' })),
+        } as CanonicalEvent,
+        createRedactor(),
+      ).event as Extract<CanonicalEvent, { kind: 'plan.updated' }>;
+    // The words as an id, as versions up to 0.9.0 stored them. No rule finds a lowercased value.
+    const secret = 'todo:rotate akia-in-lower-case mango-tango';
+    const first = plan('todo:0123456789abcdef', secret, `${secret}#1`).items.map((item) => item.id);
+    expect(JSON.stringify(first)).not.toContain('mango');
+    expect(first[0]).toBe('todo:0123456789abcdef');
+    expect(plan('12', 'step-3', 'task:0123456789abcdef#2').items.map((item) => item.id)).toEqual([
+      '12',
+      'step-3',
+      'task:0123456789abcdef#2',
+    ]);
+    expect(JSON.stringify(plan(`given-${token}`))).not.toContain(token);
+    expect(new Set(first).size).toBe(3);
+    expect(plan(secret).items[0]?.id).toBe(first[1]);
+    expect(plan(...first).items.map((item) => item.id)).toEqual(first);
+  });
+});

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   CanonicalTimestampSchema,
   type Hunk,
@@ -190,6 +191,16 @@ function checklistStatus(marker: string | undefined): PlanItem['status'] {
 }
 
 /**
+ * The id of an item that the provider gives none, so that the same words are the same item however
+ * the list is ordered. It is a digest: an id is stored and shown as it is, never redacted, and must
+ * not hold what the text beside it had removed.
+ */
+export function textId(prefix: string, text: string): string {
+  const words = text.toLowerCase().replace(/\s+/g, ' ').trim();
+  return `${prefix}:${createHash('sha256').update(words).digest('hex').slice(0, 16)}`;
+}
+
+/**
  * Deterministically parses a provider plan document (Claude `ExitPlanMode` markdown, Codex `Plan`
  * items, or `<proposed_plan>` blocks) into bounded `PlanItem`s and a bounded `explanation` header.
  *
@@ -271,7 +282,7 @@ export function parseMarkdownPlan(
     const cleaned = rawText.replace(/\s+/g, ' ').trim();
     if (!cleaned) return undefined;
     const text = excerpt(cleaned, 400, 0).text;
-    const baseKey = `${idPrefix}:${cleaned.toLowerCase().slice(0, 80)}`;
+    const baseKey = textId(idPrefix, cleaned);
     const n = seenKeys.get(baseKey) ?? 0;
     seenKeys.set(baseKey, n + 1);
     return {

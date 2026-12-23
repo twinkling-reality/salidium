@@ -5,6 +5,7 @@ import {
   excerpt,
   parseMarkdownPlan,
   pathArgumentMetadata,
+  textId,
 } from '@salidium/adapter-kit';
 import type {
   ExitStatus,
@@ -393,7 +394,7 @@ export function mapPlanUpdate(
         if (!text) return;
         // Stable identity: an explicit id if the tool gave one, else the normalized text (so
         // reordering does not look like completion), disambiguated when texts repeat.
-        const key = asString(o.id) ?? `todo:${text.toLowerCase().replace(/\s+/g, ' ').trim()}`;
+        const key = asString(o.id) ?? textId('todo', text);
         const n = seenKeys.get(key) ?? 0;
         seenKeys.set(key, n + 1);
         items.push({
@@ -425,7 +426,7 @@ export function mapPlanUpdate(
         mode: 'merge',
         items: [
           {
-            id: id || `task-${text.slice(0, 40)}`,
+            id: id || textId('task', text),
             text,
             status: normalizeStatus(asString(task?.status)) ?? 'pending',
             activeForm: asString(task?.activeForm) ?? asString(input.activeForm),
@@ -483,7 +484,7 @@ export function parseTaskSnapshotItems(rawTasks: unknown[]): PlanItem[] {
     if (!id && !text) continue;
     const activeForm = asString(t.activeForm);
     items.push({
-      id: id || `task-${text.slice(0, 40)}`,
+      id: id || textId('task', text),
       text,
       status: normalizeStatus(asString(t.status)),
       ...(activeForm ? { activeForm } : {}),
