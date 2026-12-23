@@ -13,8 +13,10 @@
   person opts in to and served at `/project-map/v0`; see
   [Using Salidium](using-salidium.md#map-a-repository-experimental). The record below describes the
   prototype as it was measured.
-- **Code:** [`scripts/project-map/`](../scripts/project-map/). Run its checks with
-  `node --test scripts/project-map/project-map.test.mjs`.
+- **Code:** the prototype is kept in the 0.9.0 source, at
+  [`scripts/project-map/`](https://github.com/twinkling-reality/salidium/tree/v0.9.0/scripts/project-map).
+  The daemon's `packages/daemon/src/projectMap` was ported from it, tests included, and has since
+  gone further.
 
 ## Method
 
@@ -189,6 +191,8 @@ flow views stay out of scope until their model cost is approved and their output
 
 ## Reproduce
 
+In a checkout of the `v0.9.0` tag:
+
 ```bash
 node scripts/project-map/index-repository.mjs <repository> <revision> --out map.json
 node scripts/project-map/crosscheck.mjs <repository> <revision> [--worktree <checkout>]
@@ -196,4 +200,4 @@ node --test scripts/project-map/project-map.test.mjs
 ```
 
 The link measurements read real session reports and are not reproducible from this repository;
-[`link.mjs`](../scripts/project-map/link.mjs) is the rule they applied.
+[`link.mjs`](https://github.com/twinkling-reality/salidium/blob/v0.9.0/scripts/project-map/link.mjs) is the rule they applied.

@@ -46,7 +46,7 @@ import {
  * project reference, the directory a manifest governs. Anything decided by a naming convention is
  * labelled inferred and carries its rule. Nothing here calls a model or reads a file system; the
  * caller supplies the tree and a reader for blob contents, so the same function serves the daemon,
- * the CLI and the tests. Ported from the validation prototype in scripts/project-map/.
+ * the CLI and the tests. Ported from the prototype that docs/project-map-validation.md measured.
  */
 
 export const INDEXER_VERSION = '0.1.0';
