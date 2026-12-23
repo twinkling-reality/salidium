@@ -1899,10 +1899,6 @@
   background: var(--ok);
 }
 
-.triad-dot.is-warn {
-  background: var(--warn);
-}
-
 .triad-pop {
   min-width: 248px;
   border-color: var(--border-strong);

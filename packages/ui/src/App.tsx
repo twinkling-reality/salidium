@@ -34,6 +34,7 @@ import { SessionView } from './components/SessionView.tsx';
 import { SettingsSheet } from './components/SettingsSheet.tsx';
 import { useSessionList } from './hooks/useLiveSession.ts';
 import { buildSetupAgentPrompt } from './lib/agentPrompts.ts';
+import { connectedTools } from './lib/connectedTools.ts';
 import { copyText } from './lib/copy.ts';
 import { activeExplanationMode } from './lib/explanationMode.ts';
 import { useModalFocus } from './lib/useModalFocus.ts';
@@ -41,125 +42,36 @@ import { usePublishedHeight } from './lib/usePublishedHeight.ts';
 import { APPEARANCE_KEY, useAppStore } from './store/appStore.ts';
 import { THEME_KEY } from './store/storagePreferences.ts';
 
-interface TriadSeorakVitals {
-  discovered?: boolean;
-  reachable?: boolean;
-  status?: string;
-  costUsd?: number;
-  cost?: number | string;
-  headroomPct?: number;
-  headroom?: number | string;
-}
-
-interface TriadPalateVitals {
-  discovered?: boolean;
-  reachable?: boolean;
-  status?: string;
-  gate?: string;
-  designGate?: string;
-  passed?: boolean;
-}
-
-interface TriadNoruVitals {
-  discovered?: boolean;
-  detected?: boolean;
-  mcpConfigured?: boolean;
-  reachable?: boolean;
-  status?: string;
-  visualCapturesCount?: number;
-  capturesCount?: number;
-}
-
-interface TriadVitals {
-  seorak?: TriadSeorakVitals;
-  palate?: TriadPalateVitals;
-  noru?: TriadNoruVitals;
-}
-
 export function TopbarStatusPills() {
   const authRealm = useAppStore((s) => s.authRealm);
   const operations = useAppStore((s) => s.operations);
   const [open, setOpen] = useState(false);
   const popRef = useDismiss(open, () => setOpen(false));
-  const triad = (operations as { triad?: TriadVitals } | undefined)?.triad;
-  const noruActive = Boolean(
-    triad?.noru?.discovered || triad?.noru?.detected || triad?.noru?.mcpConfigured,
-  );
-  const showTriad = Boolean(
-    triad && (triad.seorak?.discovered || triad.palate?.discovered || noruActive),
-  );
-
-  const triadEntries: Array<{ name: string; detail: string; tone: 'ok' | 'warn' | 'muted' }> = [];
-  if (triad?.seorak?.discovered) {
-    if (triad.seorak.reachable) {
-      const seorakStatus = triad.seorak.status ?? 'online';
-      const costText =
-        typeof triad.seorak.costUsd === 'number'
-          ? `$${triad.seorak.costUsd.toFixed(2)}`
-          : triad.seorak.cost !== undefined
-            ? String(triad.seorak.cost)
-            : '';
-      const headroomText =
-        typeof triad.seorak.headroomPct === 'number'
-          ? `${Math.round(triad.seorak.headroomPct)}% headroom`
-          : triad.seorak.headroom !== undefined
-            ? String(triad.seorak.headroom)
-            : '';
-      const detail = [seorakStatus, costText, headroomText].filter(Boolean).join(' · ');
-      triadEntries.push({ name: 'Seorak', detail, tone: 'ok' });
-    } else {
-      triadEntries.push({
-        name: 'Seorak',
-        detail: triad.seorak.status ?? 'offline',
-        tone: 'muted',
-      });
-    }
-  }
-  if (triad?.palate?.discovered) {
-    const gateLabel =
-      triad.palate.designGate ??
-      triad.palate.gate ??
-      triad.palate.status ??
-      (triad.palate.passed === false ? 'gate warning' : 'gate pass');
-    triadEntries.push({
-      name: 'Palate',
-      detail: gateLabel,
-      tone: triad.palate.passed === false ? 'warn' : 'ok',
-    });
-  }
-  if (noruActive && triad?.noru) {
-    const capCount = triad.noru.visualCapturesCount ?? triad.noru.capturesCount ?? 0;
-    triadEntries.push({
-      name: 'Noru',
-      detail: capCount > 0 ? `${capCount} ${capCount === 1 ? 'capture' : 'captures'}` : 'connected',
-      tone: 'ok',
-    });
-  }
-
-  const hasWarn = triadEntries.some((entry) => entry.tone === 'warn');
+  const tools = connectedTools(operations?.triad);
+  const working = tools.some((tool) => tool.tone === 'ok');
 
   return (
     <>
-      {showTriad && (
+      {tools.length > 0 && (
         <div className="pop" ref={popRef}>
           <button
             type="button"
             className={`btn topbar-btn triad-trigger ${open ? 'is-on' : ''}`}
             data-testid="triad-vitals-pill"
             aria-expanded={open}
-            title="Connected workspace tools"
+            title="Other tools found on this machine"
             onClick={() => setOpen((cur) => !cur)}
           >
-            <span className={`triad-dot ${hasWarn ? 'is-warn' : 'is-ok'}`} aria-hidden="true" />
+            <span className={`triad-dot ${working ? 'is-ok' : ''}`} aria-hidden="true" />
             <span>Tools</span>
-            <span className="mono num">{triadEntries.length}</span>
+            <span className="mono num">{tools.length}</span>
           </button>
           <div className={`pop-panel is-narrow triad-pop arrives ${open ? 'is-open' : ''}`}>
             <div className="pop-head">
-              <span>Connected tools</span>
+              <span>Tools on this machine</span>
             </div>
             <ul className="triad-list">
-              {triadEntries.map((entry) => (
+              {tools.map((entry) => (
                 <li key={entry.name} className="triad-row">
                   <span className="triad-row-name">
                     <span className={`triad-dot is-${entry.tone}`} aria-hidden="true" />
