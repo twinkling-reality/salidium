@@ -209,7 +209,28 @@ export function classifyCommand(command: string): CommandClassification | undefi
   return undefined;
 }
 
-const DESTRUCTIVE: Array<{ id: string; pattern: RegExp; summary: string }> = [
+/**
+ * Whether `flag` follows `command` before a separator. Each stretch between separators is read
+ * once, from its first `command`: a later one in the same stretch cannot see a flag the first did
+ * not, and trying them all is quadratic in a long command.
+ */
+function flagAfter(command: RegExp, flag: RegExp): Pick<RegExp, 'test'> {
+  return {
+    test(text: string): boolean {
+      command.lastIndex = 0;
+      for (let m = command.exec(text); m; m = command.exec(text)) {
+        const rest = /[^|;&]*/y;
+        rest.lastIndex = command.lastIndex;
+        const stretch = rest.exec(text)?.[0] ?? '';
+        if (flag.test(stretch)) return true;
+        command.lastIndex += stretch.length;
+      }
+      return false;
+    },
+  };
+}
+
+const DESTRUCTIVE: Array<{ id: string; pattern: Pick<RegExp, 'test'>; summary: string }> = [
   {
     id: 'rm-rf',
     pattern: /(^|\s)rm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\b/,
@@ -217,7 +238,7 @@ const DESTRUCTIVE: Array<{ id: string; pattern: RegExp; summary: string }> = [
   },
   {
     id: 'git-force-push',
-    pattern: /(^|\s)git\s+push\b[^|;&]*(\s--force\b|\s-f\b|\s--force-with-lease\b)/,
+    pattern: flagAfter(/(^|\s)git\s+push\b/g, /\s--force\b|\s-f\b|\s--force-with-lease\b/),
     summary: 'Force push',
   },
   { id: 'git-reset-hard', pattern: /(^|\s)git\s+reset\s+--hard\b/, summary: 'Hard reset' },
@@ -234,12 +255,48 @@ const DESTRUCTIVE: Array<{ id: string; pattern: RegExp; summary: string }> = [
   },
   {
     id: 'no-verify',
-    pattern: /(^|\s)git\s+(commit|push)\b[^|;&]*\s--no-verify\b/,
+    pattern: flagAfter(/(^|\s)git\s+(commit|push)\b/g, /\s--no-verify\b/),
     summary: 'Skipped git hooks (--no-verify)',
   },
   { id: 'chmod-777', pattern: /(^|\s)chmod\s+(-R\s+)?777\b/, summary: 'chmod 777' },
   { id: 'sudo', pattern: /(^|\s)sudo\s/, summary: 'sudo' },
 ];
+
+const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])\1/g;
+
+/**
+ * Masks each heredoc from its opener to the end of its terminator line. An opener with no
+ * terminator is left as it is. The lines are indexed once, because searching the rest of the
+ * command from every opener takes minutes on a script that holds thousands of them.
+ */
+function maskHeredocs(command: string, mask: (text: string) => string): string {
+  if (!command.includes('<<')) return command;
+  const linesByText = new Map<string, Array<{ start: number; end: number }>>();
+  for (const m of command.matchAll(/[^\n\r\u2028\u2029]+/g)) {
+    const text = m[0].replace(/^[ \t]+/, '').replace(/(?<![ \t])[ \t]+$/, '');
+    const line = { start: m.index, end: m.index + m[0].length };
+    const same = linesByText.get(text);
+    if (same) same.push(line);
+    else linesByText.set(text, [line]);
+  }
+  const nextLine = new Map<string, number>();
+  let out = '';
+  let cursor = 0;
+  HEREDOC.lastIndex = 0;
+  for (let m = HEREDOC.exec(command); m; m = HEREDOC.exec(command)) {
+    const word = m[2] ?? '';
+    const lines = linesByText.get(word) ?? [];
+    let i = nextLine.get(word) ?? 0;
+    while (i < lines.length && (lines[i]?.start ?? 0) < HEREDOC.lastIndex) i++;
+    nextLine.set(word, i);
+    const terminator = lines[i];
+    if (!terminator) continue;
+    out += command.slice(cursor, m.index) + mask(command.slice(m.index, terminator.end));
+    cursor = terminator.end;
+    HEREDOC.lastIndex = cursor;
+  }
+  return out + command.slice(cursor);
+}
 
 /**
  * Blanks out heredoc bodies and quoted strings before scanning for dangerous commands. A shell
@@ -254,8 +311,7 @@ function maskLiterals(command: string): string {
   // leave the masked copy with fewer lines than the real one, and the two would no longer agree
   // on which segment the match landed in — the reader would be shown a different line entirely.
   const blank = (m: string) => m.replace(/[^\n]/g, ' ');
-  return command
-    .replace(/<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[\s\S]*?^[ \t]*\2[ \t]*$/gm, blank)
+  return maskHeredocs(command, blank)
     .replace(/'[^']*'/g, blank)
     .replace(/"[^"]*"/g, blank);
 }

@@ -438,7 +438,12 @@ function clipSegment(s: string, max = 200): string {
  * content ("Adding sample-app://**").
  */
 function trimDanglingMarker(s: string): string {
-  return s.replace(/^(?:`|\*{1,3}|_{1,3})+\s*/, '').replace(/\s*(?:`|\*{1,3}|_{1,3})+$/, '');
+  const t = s.replace(/^[`*_]+\s*/, '');
+  // Walked from the end rather than matched: a pattern tried from every marker in a signature line
+  // ("Name: ________ Date:") rereads the run each time, and an agent message is untrusted input.
+  let end = t.length;
+  while (end > 0 && '`*_'.includes(t.charAt(end - 1))) end--;
+  return end === t.length ? t : t.slice(0, end).trimEnd();
 }
 
 export interface ExtractedClaim {

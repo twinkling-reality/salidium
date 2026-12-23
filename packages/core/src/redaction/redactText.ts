@@ -30,6 +30,12 @@ interface Rule {
    * matches only the key and its separator, and the value is scanned by `keyedValue`.
    */
   keyed?: 'header' | 'generic';
+  /**
+   * Judges a whole run of token characters. `pattern` then matches the run to its end, so a run is
+   * read once: a pattern that has to find its own end inside the run starts again at every prefix
+   * the run repeats, which is quadratic, or cubic with a marker in the middle.
+   */
+  wholeRun?: (run: string) => boolean;
 }
 
 /** A secret found in the text: the span replaced, and the value it is numbered and judged by. */
@@ -55,6 +61,15 @@ interface Candidate {
  * was for: refusing to match a prefix of a longer token.
  */
 const TERM = '(?![A-Za-z0-9._~+/=-])';
+const TOKEN_CHAR = /[A-Za-z0-9._~+/=-]/;
+
+/** The marker inside every OpenAI key, with at least twenty characters on each side of it. */
+function isOpenAiKey(run: string): boolean {
+  const prefix = /^sk-(?:proj|svcacct|admin)-/.exec(run)?.[0];
+  if (prefix === undefined) return true; // the older form, whose length the pattern fixes
+  const marker = run.indexOf('T3BlbkFJ', prefix.length + 20);
+  return marker >= 0 && run.length - (marker + 8) >= 20;
+}
 
 /**
  * Where a credential key may begin: the start of the text, whitespace, a quote, an opening bracket,
@@ -77,8 +92,10 @@ const HEADER_START = String.raw`(?:(?<![\w.-])|(?<=\\[nrt]))`;
  * quote's backslashes, 2 the quote, 3 the key name, 4 the separator with its whitespace.
  */
 function keyPattern(start: string, name: string): RegExp {
+  // Thirty-one backslashes is five levels of nesting. Without a bound, a long run of them is read
+  // again from each of its characters.
   return new RegExp(
-    String.raw`${start}(?:(\\*)(["'${'`'}]))?(${name})\1\2\]?(\s*(?:=>|:=|=|:)\s*)`,
+    String.raw`${start}(?:(\\{0,31})(["'${'`'}]))?(${name})\1\2\]?(\s*(?:=>|:=|=|:)\s*)`,
     'gi',
   );
 }
@@ -150,17 +167,19 @@ const RULES: Rule[] = [
     id: 'openai-key',
     label: 'OPENAI_KEY',
     pattern: new RegExp(
-      String.raw`\b(sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20})${TERM}`,
+      String.raw`\b(sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]+|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20}${TERM})`,
       'g',
     ),
     group: 1,
+    wholeRun: isOpenAiKey,
     keywords: ['t3blbkfj'],
   },
   {
     id: 'anthropic-key',
     label: 'ANTHROPIC_KEY',
-    pattern: new RegExp(String.raw`\b(sk-ant-(?:api|admin)\d{2}-[a-zA-Z0-9_-]{80,}AA)${TERM}`, 'g'),
+    pattern: /\b(sk-ant-(?:api|admin)\d{2}-[a-zA-Z0-9_-]+)/g,
     group: 1,
+    wholeRun: (run) => /^sk-ant-(?:api|admin)\d{2}-[a-zA-Z0-9_-]{80,}AA$/.test(run),
     keywords: ['sk-ant-'],
   },
   {
@@ -267,7 +286,9 @@ const RULES: Rule[] = [
   {
     id: 'url-credentials',
     label: 'URL_PASSWORD',
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:([^@\s/]{3,})@/gi,
+    // Anchored on the separator. Reading the scheme from its first letter would start again at each
+    // word in a long dotted or hyphenated run.
+    pattern: /(?<=[a-z0-9+.-]):\/\/[^/\s:@]+:([^@\s/]{3,})@/gi,
     group: 1,
     keywords: ['://'],
   },
@@ -549,7 +570,10 @@ export function createRedactor(): Redactor {
           } else {
             const value = m[rule.group] ?? m[0];
             const start = m.index + m[0].indexOf(value);
-            if (value) found = { start, end: start + value.length, secret: value };
+            const end = start + value.length;
+            const whole =
+              !rule.wholeRun || (!TOKEN_CHAR.test(text[end] ?? '') && rule.wholeRun(value));
+            if (value && whole) found = { start, end, secret: value };
           }
           if (!found) continue;
           const { start, end, secret } = found;

@@ -1,5 +1,17 @@
+import { runInThisContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { classifySegment, extractClaims, isAsserted } from './classifyAgentMessage.ts';
+
+/** Runs `work` with a deadline that stops it, so a pattern that never finishes fails its test. */
+function within<T>(ms: number, work: () => T): T {
+  const scope = globalThis as { boundedWork?: () => T };
+  scope.boundedWork = work;
+  try {
+    return runInThisContext('boundedWork()', { timeout: ms }) as T;
+  } finally {
+    delete scope.boundedWork;
+  }
+}
 
 /**
  * These synthetic strings preserve the linguistic shapes that exposed false classifications in
@@ -263,5 +275,23 @@ describe('the evidence for a classification has to be on the page', () => {
   it('does not classify on a phrase past the clip', () => {
     const tail = `Your docs call this out by name at RELEASE_CHECKLIST.md:92, and the whole of that paragraph is about the legacy project staying as the local development backend, which is a long way of saying the same thing twice over, ${'and again '.repeat(6)}and the flag is never set.`;
     expect(asserted(tail)).toBe(false);
+  });
+});
+
+describe('messages made of marker runs', () => {
+  it('reads a signature line of underscores or asterisks without stalling', () => {
+    for (const marker of ['_', '*', '`', '_*'])
+      for (const length of [60, 6000]) {
+        const line = `I added a signature line to the template: ${marker.repeat(length)} (date).`;
+        const claims = within(5000, () => extractClaims(line, 'final'));
+        expect(claims).toHaveLength(1);
+        expect(claims[0]?.text).toContain('I added a signature line to the template');
+      }
+  });
+
+  it('still drops a marker left dangling at either edge', () => {
+    expect(extractClaims('** I rewrote the parser in one pass today __', 'final')[0]?.text).toBe(
+      'I rewrote the parser in one pass today',
+    );
   });
 });

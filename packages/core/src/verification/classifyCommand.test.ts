@@ -1,5 +1,17 @@
+import { runInThisContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { classifyCommand, detectDestructiveCommand } from './classifyCommand.ts';
+
+/** Runs `work` with a deadline that stops it, so a pattern that never finishes fails its test. */
+function within<T>(ms: number, work: () => T): T {
+  const scope = globalThis as { boundedWork?: () => T };
+  scope.boundedWork = work;
+  try {
+    return runInThisContext('boundedWork()', { timeout: ms }) as T;
+  } finally {
+    delete scope.boundedWork;
+  }
+}
 
 /**
  * Synthetic script shapes that pin which command segment a destructive-operation warning quotes.
@@ -78,5 +90,30 @@ describe('classifyCommand segmentation', () => {
   it('still classifies real compound commands', () => {
     expect(classifyCommand('npm run build && npm run lint')).toMatchObject({ method: 'build' });
     expect(classifyCommand('node --test tests/a.test.ts')).toMatchObject({ runner: 'node-test' });
+  });
+});
+
+describe('long scripts', () => {
+  it('classifies thousands of repeated openers without stalling', () => {
+    for (const unit of ['<<EOF\n', "<<'A'\n", 'git commit ', 'git push ']) {
+      const script = unit.repeat(200_000 / unit.length);
+      expect(within(5000, () => detectDestructiveCommand(script))).toBeUndefined();
+      expect(within(5000, () => classifyCommand(script))).toBeUndefined();
+    }
+  });
+
+  it('still masks each heredoc that has a terminator and nothing after one that has none', () => {
+    expect(
+      detectDestructiveCommand("cat <<A\nrm -rf a\nA\ncat <<-'B'\nrm -rf b\n\tB\r\necho done"),
+    ).toBeUndefined();
+    expect(detectDestructiveCommand('cat <<A\nrm -rf a')?.segment).toBe('rm -rf a');
+    expect(detectDestructiveCommand('cat <<A\nx\nA\nrm -rf after')?.segment).toBe('rm -rf after');
+  });
+
+  it('finds a flag only between its git command and the next separator', () => {
+    expect(detectDestructiveCommand('git push origin main --force')?.id).toBe('git-force-push');
+    expect(detectDestructiveCommand('git push & git push -f')?.id).toBe('git-force-push');
+    expect(detectDestructiveCommand('git commit -m x --no-verify')?.id).toBe('no-verify');
+    expect(detectDestructiveCommand('git push & tail -f log')).toBeUndefined();
   });
 });

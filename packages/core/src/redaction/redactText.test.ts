@@ -1,6 +1,18 @@
+import { runInThisContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { createRedactor } from './redactText.ts';
 import { isCredentialDumpCommand, isSensitivePath } from './sensitivePaths.ts';
+
+/** Runs `work` with a deadline that stops it, so a pattern that never finishes fails its test. */
+function within<T>(ms: number, work: () => T): T {
+  const scope = globalThis as { boundedWork?: () => T };
+  scope.boundedWork = work;
+  try {
+    return runInThisContext('boundedWork()', { timeout: ms }) as T;
+  } finally {
+    delete scope.boundedWork;
+  }
+}
 
 describe('redactor', () => {
   it('redacts vendor tokens keeping a type-identifying prefix and consistent numbering', () => {
@@ -435,5 +447,31 @@ describe('credentials in structured text', () => {
     ]) {
       expect(createRedactor().redact(text).findings, text).toHaveLength(0);
     }
+  });
+});
+
+describe('long token-like runs', () => {
+  it('reads repeated token prefixes, dotted runs and backslashes without stalling', () => {
+    for (const text of [
+      'sk-ant-api03-'.repeat(20_000),
+      'sk-proj-'.repeat(40_000),
+      `${'a.'.repeat(150_000)}://`,
+      `-token ${'\\'.repeat(300_000)}`,
+    ])
+      expect(within(5000, () => createRedactor().redact(text)).findings).toHaveLength(0);
+  });
+
+  it('takes a token at the end of a run and refuses one that the run continues past', () => {
+    const body = 'aB3dE6gH9jK2mN5pQ8sT';
+    const claude = `sk-ant-api03-${body.repeat(4)}AA`;
+    const openai = `sk-proj-${body}T3BlbkFJ${body}`;
+    for (const secret of [claude, openai, `sk-${body}T3BlbkFJ${body}`]) {
+      expect(createRedactor().redact(`use ${secret}, please`).text).not.toContain(body);
+      expect(createRedactor().redact(`x-${secret}`).text).not.toContain(body);
+    }
+    expect(createRedactor().redact(`${claude}.more`).findings).toHaveLength(0);
+    expect(createRedactor().redact('postgres://app:pa55word@db/x').text).toBe(
+      'postgres://app:[URL_PASSWORD#1]@db/x',
+    );
   });
 });
