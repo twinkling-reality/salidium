@@ -2,6 +2,7 @@ import type { ExecutionLinks } from '@salidium/project-map';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../store/appStore.ts';
 import { Loading } from './Loading.tsx';
+import { SheetPresence } from './SheetSurface.tsx';
 import { StudioSheet } from './StudioSheet.tsx';
 import { refetchDelay, WhereItSits } from './WhereItSits.tsx';
 
@@ -87,9 +88,7 @@ export function WhereItSitsPanel({
     return () => controller.abort();
   }, [open, api, sessionId, attempt, refetches]);
 
-  if (!open) return null;
-
-  return (
+  const sheet = open ? (
     <StudioSheet
       ariaLabel="Project Map"
       title="Project Map"
@@ -122,5 +121,6 @@ export function WhereItSitsPanel({
         )}
       </div>
     </StudioSheet>
-  );
+  ) : null;
+  return <SheetPresence>{sheet}</SheetPresence>;
 }

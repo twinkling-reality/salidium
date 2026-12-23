@@ -4,6 +4,7 @@ import { type SettingsTab, useAppStore } from '../store/appStore.ts';
 import { AppearanceSettings } from './AppearanceSettings.tsx';
 import { IngestStorageContent } from './IngestStorage.tsx';
 import { ExplanationSettings } from './Settings.tsx';
+import { SheetPresence } from './SheetSurface.tsx';
 import { StudioSheet, type StudioSheetTab } from './StudioSheet.tsx';
 
 /**
@@ -11,14 +12,13 @@ import { StudioSheet, type StudioSheetTab } from './StudioSheet.tsx';
  * explanation style), and Ingest & Storage. Works identically across SessionView, ExplorerPage,
  * and FirstRun while leaving 70%+ of the live workspace visible beside it.
  */
-export function SettingsSheet({
-  now,
-  canInspectCanvas,
-}: {
-  now: number;
-  canInspectCanvas: boolean;
-}) {
+export function SettingsSheet(props: { now: number; canInspectCanvas: boolean }) {
   const settingsOpen = useAppStore((s) => s.settingsOpen);
+  return <SheetPresence>{settingsOpen ? <OpenSettingsSheet {...props} /> : null}</SheetPresence>;
+}
+
+/** Everything the sheet reads, so that a closed sheet reads nothing. */
+function OpenSettingsSheet({ now, canInspectCanvas }: { now: number; canInspectCanvas: boolean }) {
   const settingsTab = useAppStore((s) => s.settingsTab);
   const openSettings = useAppStore((s) => s.openSettings);
   const closeSettings = useAppStore((s) => s.closeSettings);
@@ -46,12 +46,10 @@ export function SettingsSheet({
 
   // Focus close control when Storage opens to keep keyboard navigation predictable for E2E & a11y.
   useEffect(() => {
-    if (settingsOpen && activeTab === 'storage') {
+    if (activeTab === 'storage') {
       closeButtonRef.current?.focus();
     }
-  }, [settingsOpen, activeTab]);
-
-  if (!settingsOpen) return null;
+  }, [activeTab]);
 
   const tabs: StudioSheetTab[] | undefined = isCompanion
     ? undefined

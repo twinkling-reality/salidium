@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Icon } from './Icon.tsx';
+import { SheetSurface, useSheetLeaving } from './SheetSurface.tsx';
 
 export interface StudioSheetTab {
   key: string;
@@ -11,8 +12,8 @@ export interface StudioSheetTab {
 
 /**
  * Floating right-side inspector sheet shared by Evidence, History, Settings (Appearance, Models,
- * Storage), and Record Inspection. Floats cleanly over the right edge of the workspace so opening
- * any tool never compresses the Brief or collides with the floating bottom studio dock.
+ * Storage), and Record Inspection. Floats over the right edge of the workspace so opening any tool
+ * never compresses the Brief, and stands between the toolbar and the dock so both stay in reach.
  */
 export function StudioSheet({
   id,
@@ -25,7 +26,6 @@ export function StudioSheet({
   closeTitle = 'Close (Esc)',
   closeAriaLabel,
   closeButtonRef,
-  asideRef,
   wide = false,
   elevated = false,
   className = '',
@@ -43,7 +43,6 @@ export function StudioSheet({
   closeTitle?: string;
   closeAriaLabel?: string;
   closeButtonRef?: React.Ref<HTMLButtonElement>;
-  asideRef?: React.Ref<HTMLElement>;
   wide?: boolean;
   elevated?: boolean;
   className?: string;
@@ -51,8 +50,9 @@ export function StudioSheet({
   escapeEnabled?: boolean;
   children: React.ReactNode;
 }) {
+  const leaving = useSheetLeaving();
   useEffect(() => {
-    if (!escapeEnabled) return;
+    if (!escapeEnabled || leaving) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       // Do not steal Escape when an inner dropdown/popover or input handles it first.
@@ -62,13 +62,13 @@ export function StudioSheet({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [escapeEnabled, onClose]);
+  }, [escapeEnabled, leaving, onClose]);
 
   return (
-    <aside
-      ref={asideRef}
+    <SheetSurface
       id={id}
-      className={`studio-sheet ${wide ? 'is-wide' : ''} ${elevated ? 'is-elevated' : ''} ${className}`.trim()}
+      view={ariaLabel}
+      className={`${wide ? 'is-wide' : ''} ${elevated ? 'is-elevated' : ''} ${className}`.trim()}
       aria-label={ariaLabel}
       data-testid={testId}
     >
@@ -111,6 +111,6 @@ export function StudioSheet({
         </div>
       </header>
       <div className="studio-sheet-body">{children}</div>
-    </aside>
+    </SheetSurface>
   );
 }

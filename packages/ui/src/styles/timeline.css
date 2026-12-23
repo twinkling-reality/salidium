@@ -284,11 +284,3 @@
     padding: var(--space-3) var(--space-4);
   }
 }
-
-/* On a stacked layout the report, time control and inspector must all remain usable.
-   Give the inspector a smaller scrollable share while the time control is exposed. */
-@media (max-width: 900px) {
-  .session.has-inspector:has(.session-main.has-rewind) {
-    grid-template-rows: minmax(0, 1fr) minmax(0, min(220px, 25%));
-  }
-}

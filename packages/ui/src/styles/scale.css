@@ -8,6 +8,10 @@
 :root {
   --z-toolbar: 5;
   --z-float: 6;
+  /* The inspector sheets stand over the page and under the application toolbar, whose menus open
+     over them. Both stay under the narrow session list, which is modal. */
+  --z-sheet: 26;
+  --z-topbar: 27;
   --z-sidebar: 30;
   --z-panel: 40;
   --z-drawer: 50;

@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
+import { useReturnFocus } from '../../lib/useReturnFocus.ts';
 import { Icon } from '../Icon.tsx';
 
 export type PrimarySessionTab = 'brief' | 'system' | 'sequence' | 'verification';
@@ -152,6 +153,9 @@ export function SessionDockedFooter({
   scrubLabel?: string;
   onLive?: () => void;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
+  useReturnFocus(Boolean(activeSheet && sheetContent), panelRef, activeSheet ?? undefined);
+
   useEffect(() => {
     if (!activeSheet) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -167,6 +171,7 @@ export function SessionDockedFooter({
   if (activeSheet && sheetContent) {
     return (
       <section
+        ref={panelRef}
         className={`session-docked-panel is-sheet-${activeSheet}`}
         aria-label={sheetTitle ?? 'Session tools'}
         data-testid={`dock-tray-${activeSheet}`}

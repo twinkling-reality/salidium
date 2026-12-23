@@ -12,6 +12,7 @@ import { basename } from '../../lib/format.ts';
 import type { VerificationTruth } from '../../lib/sessionHygiene.ts';
 import { splitDisplayPath } from '../../lib/sessionHygiene.ts';
 import { answerSessionQuery } from '../../lib/sessionQuery.ts';
+import { useReturnFocus } from '../../lib/useReturnFocus.ts';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
 import type { PrimarySessionTab } from './SessionDock.tsx';
@@ -141,6 +142,8 @@ export function SessionCommandPalette({
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  useReturnFocus(open, modalRef);
 
   useEffect(() => {
     if (!open) {
@@ -596,6 +599,7 @@ export function SessionCommandPalette({
       }}
     >
       <div
+        ref={modalRef}
         className="session-cmdk-modal"
         role="dialog"
         aria-modal="true"

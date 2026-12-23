@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { basename, dirname, shortPath } from '../../lib/format.ts';
 import { fileVerificationBadge, STATIC_CHECK_TITLE } from '../../lib/outcome.ts';
 import { Icon } from '../Icon.tsx';
+import { SheetSurface } from '../SheetSurface.tsx';
 import { EDGE_KIND_WORDS } from '../WhereItSits.tsx';
 
 export type InlineInspectionTarget =
@@ -245,8 +246,8 @@ export function InlineEvidencePopover({
         : token.refs.filter((r) => r.startsWith('file:')).map((r) => r.slice('file:'.length));
 
     return renderSheet(
-      <aside
-        className="ev-inline-popover studio-sheet is-file-inspector"
+      <SheetSurface
+        className="ev-inline-popover is-file-inspector"
         aria-label={`Inspection for ${token.label}`}
       >
         <div className="ev-popover-head">
@@ -320,7 +321,7 @@ export function InlineEvidencePopover({
             })}
           </ul>
         </div>
-      </aside>,
+      </SheetSurface>,
     );
   }
 
@@ -336,8 +337,8 @@ export function InlineEvidencePopover({
     const dirLabel = dirname(relPath);
 
     return renderSheet(
-      <aside
-        className="ev-inline-popover studio-sheet is-file-inspector"
+      <SheetSurface
+        className="ev-inline-popover is-file-inspector"
         aria-label={`Evidence for ${matchedFile.path}`}
       >
         <div className="ev-popover-head">
@@ -532,7 +533,7 @@ export function InlineEvidencePopover({
             )}
           </div>
         )}
-      </aside>,
+      </SheetSurface>,
     );
   }
 
@@ -544,8 +545,8 @@ export function InlineEvidencePopover({
     const relPath = cwd ? shortPath(primaryPath, cwd) : primaryPath;
 
     return renderSheet(
-      <aside
-        className="ev-inline-popover studio-sheet is-file-inspector"
+      <SheetSurface
+        className="ev-inline-popover is-file-inspector"
         aria-label={`Evidence for ${primaryPath}`}
       >
         <div className="ev-popover-head">
@@ -651,7 +652,7 @@ export function InlineEvidencePopover({
             )}
           </div>
         )}
-      </aside>,
+      </SheetSurface>,
     );
   }
 
@@ -664,8 +665,8 @@ export function InlineEvidencePopover({
         : undefined;
 
     return renderSheet(
-      <aside
-        className="ev-inline-popover studio-sheet is-file-inspector"
+      <SheetSurface
+        className="ev-inline-popover is-file-inspector"
         aria-label={`Evidence for ${token.label}`}
       >
         <div className="ev-popover-head">
@@ -720,7 +721,7 @@ export function InlineEvidencePopover({
             </button>
           </div>
         )}
-      </aside>,
+      </SheetSurface>,
     );
   }
 

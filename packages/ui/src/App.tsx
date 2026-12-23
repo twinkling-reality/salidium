@@ -37,6 +37,7 @@ import { buildSetupAgentPrompt } from './lib/agentPrompts.ts';
 import { copyText } from './lib/copy.ts';
 import { activeExplanationMode } from './lib/explanationMode.ts';
 import { useModalFocus } from './lib/useModalFocus.ts';
+import { usePublishedHeight } from './lib/usePublishedHeight.ts';
 import { APPEARANCE_KEY, useAppStore } from './store/appStore.ts';
 import { THEME_KEY } from './store/storagePreferences.ts';
 
@@ -188,6 +189,18 @@ const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform ?? '');
 const COPY_KEY = IS_MAC ? '\u2318C' : 'Ctrl+C';
 const SETTINGS_KEY = IS_MAC ? '\u2318,' : 'Ctrl+,';
 
+const NARROW = '(max-width: 900px)';
+
+/**
+ * The narrow session list is a modal over everything else, so a sheet opened from it, or by the
+ * shortcut while it is open, would arrive underneath. The list makes way first.
+ */
+function toggleAppearanceSettings(): void {
+  const { settingsOpen, sidebarOpen, toggleSidebar, toggleSettings } = useAppStore.getState();
+  if (!settingsOpen && sidebarOpen && window.matchMedia(NARROW).matches) toggleSidebar();
+  toggleSettings('appearance');
+}
+
 /** Ticks once a minute so relative times stay honest without re-rendering on every event. */
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -199,9 +212,9 @@ function useNow(): number {
 }
 
 function useNarrowLayout(): boolean {
-  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches);
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   useEffect(() => {
-    const query = window.matchMedia('(max-width: 900px)');
+    const query = window.matchMedia(NARROW);
     const update = () => setNarrow(query.matches);
     update();
     query.addEventListener('change', update);
@@ -223,7 +236,6 @@ export function App() {
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const settingsOpen = useAppStore((s) => s.settingsOpen);
-  const toggleSettings = useAppStore((s) => s.toggleSettings);
   const syncStoredAppearance = useAppStore((s) => s.syncStoredAppearance);
   const authRealm = useAppStore((s) => s.authRealm);
   const openIngest = useAppStore((s) => s.openIngest);
@@ -353,12 +365,12 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ',') {
         e.preventDefault();
-        useAppStore.getState().toggleSettings('appearance');
+        toggleAppearanceSettings();
         return;
       }
       if (
         e.key === 'Escape' &&
-        window.matchMedia('(max-width: 900px)').matches &&
+        window.matchMedia(NARROW).matches &&
         useAppStore.getState().sidebarOpen
       ) {
         useAppStore.getState().toggleSidebar();
@@ -430,7 +442,7 @@ export function App() {
          */
         onClickCapture={(event) => {
           if (
-            window.matchMedia('(max-width: 900px)').matches &&
+            window.matchMedia(NARROW).matches &&
             (event.target as HTMLElement).closest('.session-row')
           )
             toggleSidebar();
@@ -471,7 +483,7 @@ export function App() {
               onFocus={prefetchExplorer}
               onClick={() => {
                 setExploreMode(true);
-                if (window.matchMedia('(max-width: 900px)').matches && sidebarOpen) {
+                if (window.matchMedia(NARROW).matches && sidebarOpen) {
                   toggleSidebar();
                 }
                 window.location.hash = '#/explore';
@@ -528,7 +540,7 @@ export function App() {
             className={`side-foot-btn ${settingsOpen ? 'is-on' : ''}`}
             aria-expanded={settingsOpen}
             data-testid="sidebar-settings-btn"
-            onClick={() => toggleSettings('appearance')}
+            onClick={toggleAppearanceSettings}
           >
             <Icon name="settings" />
             <span>{authRealm === 'companion-readonly' ? 'Appearance' : 'Settings'}</span>
@@ -587,11 +599,12 @@ function FirstRun() {
   const explainer = useAppStore((state) => state.explainer);
   const authRealm = useAppStore((state) => state.authRealm);
   const explanationMode = activeExplanationMode(explainer);
+  const publishToolbar = usePublishedHeight('--topbar-space');
   const ingestTriggerRef = useRef<HTMLButtonElement>(null);
   return (
     <div className={`first-run ${settingsOpen || statsOpen || ingestOpen ? 'has-inspector' : ''}`}>
       <div className="main-empty first-run-main">
-        <div className="toolbar topbar first-run-actions topbar-right">
+        <div className="toolbar topbar first-run-actions topbar-right" ref={publishToolbar}>
           <TopbarStatusPills />
           {authRealm !== 'companion-readonly' && (
             <>

@@ -20,6 +20,7 @@ import { cleanSessionTitle, relativeTime, timeOfDay } from '../lib/format.ts';
 import { entrypointMeta, providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
 import { downloadSessionExport } from '../lib/sessionExport.ts';
 import { cleanModelLabel, partitionFiles, resolveWorkspaceDisplay } from '../lib/sessionHygiene.ts';
+import { usePublishedHeight } from '../lib/usePublishedHeight.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { type LiveError, useAppStore } from '../store/appStore.ts';
 import { AgentCopyButton } from './AgentCopyButton.tsx';
@@ -36,6 +37,7 @@ import { StatusColumn, VerdictBadge } from './Report.tsx';
 import { SessionAskSheet } from './SessionAskSheet.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
 import { statusGlyph } from './SessionList.tsx';
+import { SheetPresence } from './SheetSurface.tsx';
 import { formatDeletionRange } from './StorageComposition.tsx';
 import { StudioSheet, type StudioSheetTab } from './StudioSheet.tsx';
 import { Timeline } from './Timeline.tsx';
@@ -112,6 +114,19 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
   const [topbarTabsHostEl, setTopbarTabsHostEl] = useState<HTMLDivElement | null>(null);
   const [topbarActionsHostEl, setTopbarActionsHostEl] = useState<HTMLDivElement | null>(null);
   const [dockHostEl, setDockHostEl] = useState<HTMLDivElement | null>(null);
+  const publishToolbar = usePublishedHeight('--topbar-space');
+  const publishDock = usePublishedHeight('--dock-space');
+  const dockHostRef = useCallback(
+    (host: HTMLDivElement | null) => {
+      setDockHostEl(host);
+      const stopPublishing = publishDock(host);
+      return () => {
+        stopPublishing?.();
+        setDockHostEl(null);
+      };
+    },
+    [publishDock],
+  );
   const canvasActionRef = useRef<SessionCanvasActionHandle | null>(null);
   const forgetSession = useAppStore((s) => s.forgetSession);
   const canvasLens = useAppStore((s) => s.canvasLens);
@@ -347,7 +362,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
       return <SessionError error={liveError} onRetry={() => setAttempt((a) => a + 1)} />;
     return (
       <div className="main-empty">
-        <div className="session-actions topbar">
+        <div className="session-actions topbar" ref={publishToolbar}>
           <div className="toolbar session-actions-end topbar-right">
             <TopbarStatusPills />
           </div>
@@ -455,7 +470,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
     >
       <div className={`session-main ${rewindOpen ? 'has-rewind' : ''}`}>
         <div className="session-surface">
-          <div className="session-actions topbar">
+          <div className="session-actions topbar" ref={publishToolbar}>
             <div className="session-topbar-start">
               {!sidebarOpen && (
                 <ToolButton
@@ -1120,7 +1135,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
             </div>
           )}
           {/* Conditional flat docked footer: 0px at rest; renders flush below `.session-content` only when Filter, Steer, Rewind, or Personalize is active. */}
-          <div className="session-dock-host" ref={setDockHostEl} hidden={historyMode === 'table'} />
+          <div className="session-dock-host" ref={dockHostRef} hidden={historyMode === 'table'} />
         </div>
         <Panel id="checks" title="Verified">
           <StatusColumn which="checks" view={view} onRef={onRef} />
@@ -1137,139 +1152,142 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
          */}
         <WhereItSitsPanel sessionId={sessionId} changedKey={whereKey(liveState)} />
       </div>
-      {(() => {
-        if (settingsOpen) return null;
-        const activeSheetMode =
-          panel === 'ask'
-            ? 'ask'
-            : panel === 'evidence' && hasEvidence
-              ? 'evidence'
-              : historyMode === 'rail'
-                ? 'history'
-                : null;
+      <SheetPresence>
+        {(() => {
+          if (settingsOpen) return null;
+          const activeSheetMode =
+            panel === 'ask'
+              ? 'ask'
+              : panel === 'evidence' && hasEvidence
+                ? 'evidence'
+                : historyMode === 'rail'
+                  ? 'history'
+                  : null;
 
-        if (!activeSheetMode) return null;
+          if (!activeSheetMode) return null;
 
-        const sheetTabs: StudioSheetTab[] = [];
-        if (activeSheetMode === 'ask' || askTabPinned) {
+          const sheetTabs: StudioSheetTab[] = [];
+          if (activeSheetMode === 'ask' || askTabPinned) {
+            sheetTabs.push({
+              key: 'ask',
+              label: 'Ask',
+              active: activeSheetMode === 'ask',
+              onSelect: () => {
+                if (activeSheetMode !== 'ask') openAsk();
+              },
+            });
+          }
+          if (hasEvidence) {
+            sheetTabs.push({
+              key: 'evidence',
+              label: 'Evidence',
+              badge:
+                repoFiles.length > 0 ? repoFiles.length : view.changes.files.length || undefined,
+              active: activeSheetMode === 'evidence',
+              onSelect: () => {
+                if (activeSheetMode !== 'evidence') toggleEvidence();
+              },
+            });
+          }
           sheetTabs.push({
-            key: 'ask',
-            label: 'Ask',
-            active: activeSheetMode === 'ask',
+            key: 'history',
+            label: 'History',
+            badge: live.changes.length > 0 ? live.changes.length : undefined,
+            active: activeSheetMode === 'history',
             onSelect: () => {
-              if (activeSheetMode !== 'ask') openAsk();
+              if (activeSheetMode !== 'history') toggleHistory();
             },
           });
-        }
-        if (hasEvidence) {
-          sheetTabs.push({
-            key: 'evidence',
-            label: 'Evidence',
-            badge: repoFiles.length > 0 ? repoFiles.length : view.changes.files.length || undefined,
-            active: activeSheetMode === 'evidence',
-            onSelect: () => {
-              if (activeSheetMode !== 'evidence') toggleEvidence();
-            },
-          });
-        }
-        sheetTabs.push({
-          key: 'history',
-          label: 'History',
-          badge: live.changes.length > 0 ? live.changes.length : undefined,
-          active: activeSheetMode === 'history',
-          onSelect: () => {
-            if (activeSheetMode !== 'history') toggleHistory();
-          },
-        });
 
-        const closeActiveSheet = () => {
-          if (activeSheetMode === 'evidence' || activeSheetMode === 'ask') closePanel();
-          else if (activeSheetMode === 'history') toggleHistory();
-        };
+          const closeActiveSheet = () => {
+            if (activeSheetMode === 'evidence' || activeSheetMode === 'ask') closePanel();
+            else if (activeSheetMode === 'history') toggleHistory();
+          };
 
-        const ariaLabel =
-          activeSheetMode === 'ask'
-            ? 'Session Q&A'
-            : activeSheetMode === 'evidence'
-              ? 'Session evidence'
-              : 'Session history';
+          const ariaLabel =
+            activeSheetMode === 'ask'
+              ? 'Session Q&A'
+              : activeSheetMode === 'evidence'
+                ? 'Session evidence'
+                : 'Session history';
 
-        return (
-          <StudioSheet
-            ariaLabel={ariaLabel}
-            tabs={sheetTabs}
-            testId={`studio-sheet-${activeSheetMode}`}
-            escapeEnabled={rawOpen === undefined}
-            onClose={closeActiveSheet}
-            actions={
-              activeSheetMode === 'history' ? (
-                <button
-                  type="button"
-                  className="studio-sheet-icon-btn"
-                  onClick={() => setHistoryMode('table')}
-                  title="Expand history to full view"
-                  aria-label="Expand history to full view"
-                >
-                  <Icon name="expand" />
-                </button>
-              ) : undefined
-            }
-          >
-            {activeSheetMode === 'ask' && (
-              <SessionAskSheet
-                sessionId={sessionId}
-                sessionTitle={state.title || summary?.title}
-                provider={state.provider}
-                cwd={state.cwd}
-                gitBranch={state.gitBranch}
-                view={view}
-                liveLatestSeq={liveState.latestSeq}
-                links={canvasLinks}
-                structural={structuralSummary}
-                initialQuery={askInitialQuery}
-                initialQueryNonce={askNonce}
-                onRef={onRef}
-                onFocusPath={(path) => {
-                  const short = path.split('/').pop() ?? path;
-                  canvasActionRef.current?.selectTab('system');
-                  canvasActionRef.current?.applyFilter(short);
-                }}
-                onAction={(act) => {
-                  if (act.kind === 'checks') canvasActionRef.current?.selectTab('verification');
-                  else if (act.kind === 'steps') canvasActionRef.current?.selectTab('sequence');
-                  else if (act.kind === 'overview') canvasActionRef.current?.selectTab('system');
-                  else if (act.kind === 'steer') canvasActionRef.current?.openSheet('steer');
-                  else if (act.kind === 'filter') {
-                    canvasActionRef.current?.applyFilter(act.filterQuery ?? 'status:unverified');
-                  }
-                }}
-                onOpenModels={() => openSettings('models')}
-              />
-            )}
-            {activeSheetMode === 'evidence' && (
-              <EvidenceSheet
-                view={view}
-                cwd={state.cwd}
-                onRef={onRef}
-                onOpenChecks={() => {
-                  closePanel();
-                  setCanvasLens('verification');
-                }}
-              />
-            )}
-            {activeSheetMode === 'history' && (
-              <HistoryRail
-                changes={live.changes}
-                scrubTs={live.scrub?.ts}
-                focusSeq={markedFrom}
-                onScrub={onScrub}
-                onLive={onLive}
-                onRef={onRef}
-              />
-            )}
-          </StudioSheet>
-        );
-      })()}
+          return (
+            <StudioSheet
+              ariaLabel={ariaLabel}
+              tabs={sheetTabs}
+              testId={`studio-sheet-${activeSheetMode}`}
+              escapeEnabled={rawOpen === undefined}
+              onClose={closeActiveSheet}
+              actions={
+                activeSheetMode === 'history' ? (
+                  <button
+                    type="button"
+                    className="studio-sheet-icon-btn"
+                    onClick={() => setHistoryMode('table')}
+                    title="Expand history to full view"
+                    aria-label="Expand history to full view"
+                  >
+                    <Icon name="expand" />
+                  </button>
+                ) : undefined
+              }
+            >
+              {activeSheetMode === 'ask' && (
+                <SessionAskSheet
+                  sessionId={sessionId}
+                  sessionTitle={state.title || summary?.title}
+                  provider={state.provider}
+                  cwd={state.cwd}
+                  gitBranch={state.gitBranch}
+                  view={view}
+                  liveLatestSeq={liveState.latestSeq}
+                  links={canvasLinks}
+                  structural={structuralSummary}
+                  initialQuery={askInitialQuery}
+                  initialQueryNonce={askNonce}
+                  onRef={onRef}
+                  onFocusPath={(path) => {
+                    const short = path.split('/').pop() ?? path;
+                    canvasActionRef.current?.selectTab('system');
+                    canvasActionRef.current?.applyFilter(short);
+                  }}
+                  onAction={(act) => {
+                    if (act.kind === 'checks') canvasActionRef.current?.selectTab('verification');
+                    else if (act.kind === 'steps') canvasActionRef.current?.selectTab('sequence');
+                    else if (act.kind === 'overview') canvasActionRef.current?.selectTab('system');
+                    else if (act.kind === 'steer') canvasActionRef.current?.openSheet('steer');
+                    else if (act.kind === 'filter') {
+                      canvasActionRef.current?.applyFilter(act.filterQuery ?? 'status:unverified');
+                    }
+                  }}
+                  onOpenModels={() => openSettings('models')}
+                />
+              )}
+              {activeSheetMode === 'evidence' && (
+                <EvidenceSheet
+                  view={view}
+                  cwd={state.cwd}
+                  onRef={onRef}
+                  onOpenChecks={() => {
+                    closePanel();
+                    setCanvasLens('verification');
+                  }}
+                />
+              )}
+              {activeSheetMode === 'history' && (
+                <HistoryRail
+                  changes={live.changes}
+                  scrubTs={live.scrub?.ts}
+                  focusSeq={markedFrom}
+                  onScrub={onScrub}
+                  onLive={onLive}
+                  onRef={onRef}
+                />
+              )}
+            </StudioSheet>
+          );
+        })()}
+      </SheetPresence>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { useScrollState } from '../lib/useScrollState.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
+import { SheetPresence, SheetSurface } from './SheetSurface.tsx';
 
 interface Raw {
   event: StoredEvent;
@@ -139,7 +140,7 @@ export function RawDrawer() {
     return () => clearTimeout(t);
   }, [copiedJson]);
 
-  if (!rawOpen) return null;
+  if (!rawOpen) return <SheetPresence>{null}</SheetPresence>;
   const rf = data ? recordFacts(data.event) : undefined;
   const rawPayloadText =
     data && data.raw !== null && data.raw !== undefined
@@ -149,158 +150,162 @@ export function RawDrawer() {
       : undefined;
 
   return (
-    <div
-      className="drawer studio-sheet is-wide is-elevated"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="drawer-title"
-      ref={drawerRef}
-      tabIndex={-1}
-    >
-      <div className="drawer-head">
-        <div className="drawer-title-group">
-          <h2 className="drawer-title" id="drawer-title">
-            {rf ? rf.title : 'Source record'}
-          </h2>
-          {rf && <span className="drawer-id mono">{rf.meta}</span>}
-        </div>
-        <div className="drawer-acts">
-          <button
-            type="button"
-            className="studio-sheet-icon-btn"
-            onClick={() => go(step.prev)}
-            disabled={!step.prev}
-            title="Previous record (←)"
-          >
-            <Icon name="prev" />
-            <span className="sr-only">The record before this one</span>
-          </button>
-          <button
-            type="button"
-            className="studio-sheet-icon-btn"
-            onClick={() => go(step.next)}
-            disabled={!step.next}
-            title="Next record (→)"
-          >
-            <Icon name="next" />
-            <span className="sr-only">The record after this one</span>
-          </button>
-          {data && <SaveRecord data={data} />}
-          <span className="toolbar-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className="studio-sheet-icon-btn"
-            onClick={closeRaw}
-            title="Close (Esc)"
-            data-modal-initial="true"
-          >
-            <Icon name="close" />
-            <span className="sr-only">Close</span>
-          </button>
-        </div>
-      </div>
-      <div className="drawer-panes">
-        <div className="drawer-tabs">
-          <button
-            type="button"
-            aria-pressed={pane === 'event'}
-            className={`drawer-tab ${pane === 'event' ? 'is-on' : ''}`}
-            onClick={() => setPane('event')}
-            title="What Salidium derived and stored"
-          >
-            Salidium event
-          </button>
-          <button
-            type="button"
-            aria-pressed={pane === 'raw'}
-            className={`drawer-tab ${pane === 'raw' ? 'is-on' : ''}`}
-            onClick={() => setPane('raw')}
-            title="The original line from the agent's own file"
-          >
-            Provider record
-          </button>
-        </div>
-        {data && (
-          <button
-            type="button"
-            className="drawer-copy-btn"
-            onClick={() => {
-              const payload =
-                pane === 'raw' && rawPayloadText
-                  ? rawPayloadText
-                  : JSON.stringify(data.event, null, 2);
-              void copyText(payload).then((res) => {
-                if (res === 'copied') setCopiedJson(true);
-              });
-            }}
-            title="Copy JSON to clipboard"
-          >
-            <Icon name={copiedJson ? 'check' : 'copy'} />
-            <span>{copiedJson ? 'Copied' : 'Copy JSON'}</span>
-          </button>
-        )}
-      </div>
-      <div className="drawer-body scroll-fade" ref={bodyRef}>
-        {/*
-         * The thrown message on its own, in red, with no title and no way to try again: a reader
-         * who hit `request failed: 500` could only close the drawer. Worded the way the session
-         * error screen words the same failure, and given the same control.
-         */}
-        {error && (
-          <div className="bad" role="alert">
-            <p className="bad-title">Could not load this record</p>
-            <p className="mono">{error}</p>
-            <button type="button" className="btn btn-accent" onClick={load}>
-              Try again
+    <SheetPresence>
+      <SheetSurface
+        as="div"
+        modal
+        surfaceRef={drawerRef}
+        className="drawer is-wide is-elevated"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="drawer-title"
+        tabIndex={-1}
+      >
+        <div className="drawer-head">
+          <div className="drawer-title-group">
+            <h2 className="drawer-title" id="drawer-title">
+              {rf ? rf.title : 'Source record'}
+            </h2>
+            {rf && <span className="drawer-id mono">{rf.meta}</span>}
+          </div>
+          <div className="drawer-acts">
+            <button
+              type="button"
+              className="studio-sheet-icon-btn"
+              onClick={() => go(step.prev)}
+              disabled={!step.prev}
+              title="Previous record (←)"
+            >
+              <Icon name="prev" />
+              <span className="sr-only">The record before this one</span>
+            </button>
+            <button
+              type="button"
+              className="studio-sheet-icon-btn"
+              onClick={() => go(step.next)}
+              disabled={!step.next}
+              title="Next record (→)"
+            >
+              <Icon name="next" />
+              <span className="sr-only">The record after this one</span>
+            </button>
+            {data && <SaveRecord data={data} />}
+            <span className="toolbar-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="studio-sheet-icon-btn"
+              onClick={closeRaw}
+              title="Close (Esc)"
+              data-modal-initial="true"
+            >
+              <Icon name="close" />
+              <span className="sr-only">Close</span>
             </button>
           </div>
-        )}
-        {!data && !error && (
-          <div className="muted" role="status">
-            <Loading label="Loading the record" />
+        </div>
+        <div className="drawer-panes">
+          <div className="drawer-tabs">
+            <button
+              type="button"
+              aria-pressed={pane === 'event'}
+              className={`drawer-tab ${pane === 'event' ? 'is-on' : ''}`}
+              onClick={() => setPane('event')}
+              title="What Salidium derived and stored"
+            >
+              Salidium event
+            </button>
+            <button
+              type="button"
+              aria-pressed={pane === 'raw'}
+              className={`drawer-tab ${pane === 'raw' ? 'is-on' : ''}`}
+              onClick={() => setPane('raw')}
+              title="The original line from the agent's own file"
+            >
+              Provider record
+            </button>
           </div>
-        )}
-        {data && rf && pane === 'event' && (
-          <>
-            <Facts facts={rf.facts} />
-            <h3 className="drawer-sub">How we know</h3>
-            <Facts facts={rf.origin} />
-            {/*
-             * The whole record, still here and still one press away. The named facts above are a
-             * reading of it, and a reading is exactly the thing this drawer exists to let you
-             * check — so it may never be the only thing on offer.
-             */}
-            <details className="drawer-full">
-              <summary>Everything Salidium stored, as it is stored</summary>
-              <pre className="mono">{JSON.stringify(data.event, null, 2)}</pre>
-            </details>
-          </>
-        )}
-        {data && pane === 'raw' && (
-          <>
-            {data.path !== undefined && (
-              <Facts
-                facts={[
-                  {
-                    label: 'Line',
-                    value: `${data.path}:${(data.line ?? 0) + 1}`,
-                    mono: true,
-                    copy: true,
-                  },
-                ]}
-              />
-            )}
-            {data.raw === null || data.raw === undefined ? (
-              <p className="muted">{data.reason ?? 'No raw record.'}</p>
-            ) : (
-              <pre className="mono drawer-raw">
-                {typeof data.raw === 'string' ? data.raw : JSON.stringify(data.raw, null, 2)}
-              </pre>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+          {data && (
+            <button
+              type="button"
+              className="drawer-copy-btn"
+              onClick={() => {
+                const payload =
+                  pane === 'raw' && rawPayloadText
+                    ? rawPayloadText
+                    : JSON.stringify(data.event, null, 2);
+                void copyText(payload).then((res) => {
+                  if (res === 'copied') setCopiedJson(true);
+                });
+              }}
+              title="Copy JSON to clipboard"
+            >
+              <Icon name={copiedJson ? 'check' : 'copy'} />
+              <span>{copiedJson ? 'Copied' : 'Copy JSON'}</span>
+            </button>
+          )}
+        </div>
+        <div className="drawer-body scroll-fade" ref={bodyRef}>
+          {/*
+           * The thrown message on its own, in red, with no title and no way to try again: a reader
+           * who hit `request failed: 500` could only close the drawer. Worded the way the session
+           * error screen words the same failure, and given the same control.
+           */}
+          {error && (
+            <div className="bad" role="alert">
+              <p className="bad-title">Could not load this record</p>
+              <p className="mono">{error}</p>
+              <button type="button" className="btn btn-accent" onClick={load}>
+                Try again
+              </button>
+            </div>
+          )}
+          {!data && !error && (
+            <div className="muted" role="status">
+              <Loading label="Loading the record" />
+            </div>
+          )}
+          {data && rf && pane === 'event' && (
+            <>
+              <Facts facts={rf.facts} />
+              <h3 className="drawer-sub">How we know</h3>
+              <Facts facts={rf.origin} />
+              {/*
+               * The whole record, still here and still one press away. The named facts above are a
+               * reading of it, and a reading is exactly the thing this drawer exists to let you
+               * check — so it may never be the only thing on offer.
+               */}
+              <details className="drawer-full">
+                <summary>Everything Salidium stored, as it is stored</summary>
+                <pre className="mono">{JSON.stringify(data.event, null, 2)}</pre>
+              </details>
+            </>
+          )}
+          {data && pane === 'raw' && (
+            <>
+              {data.path !== undefined && (
+                <Facts
+                  facts={[
+                    {
+                      label: 'Line',
+                      value: `${data.path}:${(data.line ?? 0) + 1}`,
+                      mono: true,
+                      copy: true,
+                    },
+                  ]}
+                />
+              )}
+              {data.raw === null || data.raw === undefined ? (
+                <p className="muted">{data.reason ?? 'No raw record.'}</p>
+              ) : (
+                <pre className="mono drawer-raw">
+                  {typeof data.raw === 'string' ? data.raw : JSON.stringify(data.raw, null, 2)}
+                </pre>
+              )}
+            </>
+          )}
+        </div>
+      </SheetSurface>
+    </SheetPresence>
   );
 }
 

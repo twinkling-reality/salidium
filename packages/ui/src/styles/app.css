@@ -1179,21 +1179,21 @@
 
 @media (min-width: 1120px) {
   .session.has-sheet .session-dock-host:not(:empty),
-  body:has(.studio-sheet) .session-dock-host:not(:empty) {
+  body:has(.studio-sheet:not(.is-leaving)) .session-dock-host:not(:empty) {
     padding-right: 440px;
   }
 
-  body:has(.studio-sheet.is-settings) .session-dock-host:not(:empty) {
+  body:has(.studio-sheet.is-settings:not(.is-leaving)) .session-dock-host:not(:empty) {
     padding-right: 472px;
   }
 
-  body:has(.studio-sheet.is-wide) .session-dock-host:not(:empty) {
+  body:has(.studio-sheet.is-wide:not(.is-leaving)) .session-dock-host:not(:empty) {
     padding-right: 492px;
   }
 }
 
 @media (min-width: 1360px) {
-  body:has(.studio-sheet.is-settings-wide) .session-dock-host:not(:empty) {
+  body:has(.studio-sheet.is-settings-wide:not(.is-leaving)) .session-dock-host:not(:empty) {
     padding-right: 532px;
   }
 }
@@ -1211,7 +1211,7 @@
 .topbar {
   position: sticky;
   top: 0;
-  z-index: var(--z-panel);
+  z-index: var(--z-topbar);
   display: flex;
   align-items: center;
   min-height: var(--topbar-h);
@@ -2434,13 +2434,14 @@
     /* The session toolbar is sticky, opaque and later in the DOM, so at the toolbar's own layer
        this control would be painted out of sight rather than merely behind something. The rule
        below keeps the two out of each other's way; this keeps the recovery control visible. */
-    z-index: calc(var(--z-toolbar) + 1);
+    z-index: calc(var(--z-topbar) + 1);
     display: block;
   }
 
   /* App owns the always-present mobile trigger, including while a session is loading or failed. */
   .app.no-side .session-actions > .btn:first-child,
-  .app.no-side .session-topbar-start > .btn:first-child {
+  .app.no-side .session-topbar-start > .btn:first-child,
+  .app.no-side .ex-topbar-left > .btn:first-child {
     display: none;
   }
 
@@ -2452,7 +2453,8 @@
    * two being in the same place. The row starts clear of the trigger instead, which also makes
    * the one control drawn there read as the head of the row rather than as a mark laid over it.
    */
-  .app.no-side .session-actions {
+  .app.no-side .session-actions,
+  .app.no-side .ex-topbar {
     padding-left: calc(var(--space-2) + var(--control-h) + var(--space-2));
   }
 

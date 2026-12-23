@@ -29,6 +29,7 @@ import { partitionFiles, summarizeVerificationTruth } from '../../lib/sessionHyg
 import { canvasStyleToOverrideVars, hasCustomCanvasPalette } from '../../lib/visualPresets.ts';
 import { type CanvasLens, type CanvasStyle, useAppStore } from '../../store/appStore.ts';
 import { PersonalizationSettings } from '../Personalization.tsx';
+import { SheetPresence } from '../SheetSurface.tsx';
 import { refetchDelay } from '../WhereItSits.tsx';
 import { CanvasDesignInspector } from './CanvasDesignInspector.tsx';
 import { ExecutionSequenceLens } from './ExecutionSequenceLens.tsx';
@@ -1572,25 +1573,27 @@ export function SessionCanvas(props: SessionCanvasProps) {
               }
               onRef={onRef}
             />
-            {briefInspection && (
-              <InlineEvidencePopover
-                target={briefInspection}
-                view={view}
-                links={resolvedLinks}
-                delta={activeDelta}
-                cwd={cwd}
-                onClose={() => setBriefInspection(null)}
-                onRef={onRef}
-                onAddSteeringIntent={handleAddSteeringIntent}
-                onSelectPath={(path) =>
-                  setBriefInspection({
-                    kind: 'node',
-                    nodeKind: 'modified',
-                    path,
-                  })
-                }
-              />
-            )}
+            <SheetPresence>
+              {briefInspection ? (
+                <InlineEvidencePopover
+                  target={briefInspection}
+                  view={view}
+                  links={resolvedLinks}
+                  delta={activeDelta}
+                  cwd={cwd}
+                  onClose={() => setBriefInspection(null)}
+                  onRef={onRef}
+                  onAddSteeringIntent={handleAddSteeringIntent}
+                  onSelectPath={(path) =>
+                    setBriefInspection({
+                      kind: 'node',
+                      nodeKind: 'modified',
+                      path,
+                    })
+                  }
+                />
+              ) : null}
+            </SheetPresence>
           </>
         ))}
 
