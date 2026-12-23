@@ -1,7 +1,7 @@
 import type { PlanItem, SemanticChange, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { plainText } from '../claims/markdown.ts';
-import { deriveVerification } from '../verification/deriveVerification.ts';
+import { deriveMcpVerification, deriveVerification } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
 import { deriveStatus } from './deriveStatus.ts';
 import {
@@ -56,7 +56,10 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
     case 'session.updated':
       if (event.model) state.model = event.model;
       if (event.title) state.title = event.title;
-      if (event.gitBranch) state.gitBranch = event.gitBranch;
+      if (event.gitBranch) {
+        state.gitBranch = event.gitBranch;
+        if (state.worktree) state.worktree.branch = event.gitBranch;
+      }
       if (event.cwd) state.cwd = event.cwd;
       break;
     case 'session.ended':
@@ -149,9 +152,38 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
     case 'git.snapshot':
       onGitSnapshot(state, event, log);
       break;
-    case 'file.located':
-      for (const file of event.files) setEntry(state.fileLocations, file.path, file.repository);
+    case 'file.located': {
+      if (Array.isArray(event.files)) {
+        for (const file of event.files) {
+          setEntry(state.fileLocations, file.path, file.repository);
+          if (file.repository?.root && file.repository?.mainRoot) {
+            const root = file.repository.root;
+            const mainRoot = file.repository.mainRoot;
+            state.worktree = {
+              root,
+              mainRoot,
+              name: root.split(/[\\/]/).filter(Boolean).pop() ?? root,
+              branch: state.gitBranch,
+            };
+          }
+        }
+      }
+      const rawLocated = event as unknown as {
+        payload?: { root?: string; mainRoot?: string };
+        root?: string;
+        mainRoot?: string;
+      };
+      const locatedPayload = rawLocated.payload ?? rawLocated;
+      if (locatedPayload.root && locatedPayload.mainRoot) {
+        state.worktree = {
+          root: locatedPayload.root,
+          mainRoot: locatedPayload.mainRoot,
+          name: locatedPayload.root.split(/[\\/]/).filter(Boolean).pop() ?? locatedPayload.root,
+          branch: state.gitBranch,
+        };
+      }
       break;
+    }
     case 'ingest.warning':
       state.counters.ingestWarnings += 1;
       break;
@@ -192,7 +224,10 @@ function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, 
   if (e.cwd) state.cwd = e.cwd;
   if (e.model) state.model = e.model;
   if (e.entrypoint) state.entrypoint = e.entrypoint;
-  if (e.gitBranch) state.gitBranch = e.gitBranch;
+  if (e.gitBranch) {
+    state.gitBranch = e.gitBranch;
+    if (state.worktree) state.worktree.branch = e.gitBranch;
+  }
   if (e.title) state.title = e.title;
   if (e.transcriptPath) state.transcriptPath = e.transcriptPath;
   if (e.reason === 'compact' || e.reason === 'clear') return;
@@ -538,6 +573,17 @@ function upgradeLateToolCall(
   if (previousInputKind === 'command' && e.input.kind !== 'command') state.counters.commands -= 1;
   const lane = e.agentId ? ownEntry(state.subagents, e.agentId) : undefined;
   if (lane && resultOnlyPlaceholder) lane.toolCalls += 1;
+  if (e.input.kind === 'mcp' && a.status !== 'running' && previousInputKind !== 'mcp') {
+    const verification = deriveMcpVerification(
+      a,
+      a.seqCompleted ?? e.seq,
+      Object.keys(state.files),
+    );
+    if (verification) {
+      recordVerification(state, a, verification, e, log, turn);
+    }
+    return;
+  }
   if (e.input.kind !== 'command' || a.status === 'running' || previousInputKind === 'command')
     return;
 
@@ -649,6 +695,12 @@ function onToolCompleted(state: RunState, e: StoredEventOf<'tool.completed'>, lo
       }
       break;
     default:
+      if (a.kind === 'mcp' || a.input.kind === 'mcp') {
+        const verification = deriveMcpVerification(a, e.seq, Object.keys(state.files));
+        if (verification) {
+          recordVerification(state, a, verification, e, log, turn);
+        }
+      }
       break;
   }
   a.result =
@@ -755,6 +807,20 @@ function upgradeCompletedActivity(
   a.resultFidelity = candidateFidelity;
   a.isError = e.isError;
   a.status = e.isError ? 'failed' : 'completed';
+  if (a.kind === 'mcp' || a.input.kind === 'mcp') {
+    const full: Activity = { ...a, result: e.result };
+    const previousIdx = state.verifications.findIndex((v) => v.callId === a.callId);
+    const previous = previousIdx >= 0 ? state.verifications[previousIdx] : undefined;
+    if (previous) {
+      state.verifications.splice(previousIdx, 1);
+      if (turn) turn.verificationIds = turn.verificationIds.filter((id) => id !== previous.id);
+    }
+    const verification = deriveMcpVerification(full, e.seq, Object.keys(state.files));
+    if (verification) {
+      const changed = previous === undefined || previous.outcome !== verification.outcome;
+      recordVerification(state, a, verification, e, log, turn, changed);
+    }
+  }
   a.result = trimResultForState(e.result);
 }
 
@@ -940,12 +1006,16 @@ function onGitSnapshot(state: RunState, e: StoredEventOf<'git.snapshot'>, log: C
   const prevHead = state.git.head;
   state.git.head = e.head ?? state.git.head;
   state.git.branch = e.branch ?? state.git.branch;
+  if (e.branch) {
+    state.gitBranch = e.branch;
+    if (state.worktree) state.worktree.branch = e.branch;
+  }
   state.git.dirtyCount = e.dirty ? e.dirty.length + (e.dirtyTruncated ? 1 : 0) : undefined;
   state.git.snapshotAt = e.ts;
   if (!state.repoRoot) state.repoRoot = e.repoRoot;
   const anchor = { root: e.repoRoot, head: e.head, branch: e.branch, at: e.ts };
   if (e.trigger === 'session.started' && !state.git.atStart) state.git.atStart = anchor;
-  if (e.trigger === 'turn.ended') state.git.atTurnEnd = anchor;
+  if (e.trigger === 'turn.ended' || e.trigger === 'commit') state.git.atTurnEnd = anchor;
   if (e.head && prevHead && e.head !== prevHead) {
     const known = state.git.commits.find(
       (c) => c.sha && (e.head?.startsWith(c.sha) || c.sha.startsWith(e.head ?? '')),

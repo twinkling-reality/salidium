@@ -19,11 +19,18 @@ import type {
   StoredEvent,
 } from '@salidium/protocol';
 import { create } from 'zustand';
-import { ApiClient, clearToken } from '../api/client.ts';
+import {
+  ApiClient,
+  type AuthRealm,
+  clearToken,
+  getAuthRealm,
+  setAuthRealm as persistAuthRealm,
+} from '../api/client.ts';
 import {
   type CanvasStyleConfig,
   DEFAULT_CANVAS_STYLE_CONFIG,
   loadCanvasStyleConfig,
+  resetCanvasPalette,
   saveCanvasStyleConfig,
 } from '../lib/visualPresets.ts';
 import {
@@ -40,6 +47,8 @@ import {
   sortIds,
 } from './sessionStoreHelpers.ts';
 import {
+  type AppearancePreferences,
+  applyAppearance,
   applyTheme,
   CANVAS_BLAST_KEY,
   CANVAS_DENSITY_KEY,
@@ -49,6 +58,7 @@ import {
   type CanvasDensity,
   type CanvasLens,
   type CanvasStyle,
+  DEFAULT_APPEARANCE,
   DETAIL_KEY,
   type Detail,
   type HistoryMode,
@@ -58,8 +68,10 @@ import {
   SIDE_FOLDS_KEY,
   SIDEBAR_KEY,
   STATS_KEY,
+  saveAppearance,
   storageGet,
   storageSet,
+  storedAppearance,
   storedCanvasDensity,
   storedCanvasLens,
   storedCanvasStyle,
@@ -68,7 +80,10 @@ import {
   storedTheme,
   THEME_KEY,
   type Theme,
+  withAtomicTheming,
 } from './storagePreferences.ts';
+
+export type SettingsTab = 'appearance' | 'models' | 'storage';
 
 export {
   ALL_FACETS,
@@ -80,17 +95,26 @@ export {
   type SessionSearch,
 } from './sessionStoreHelpers.ts';
 export {
+  type AccentColor,
+  APPEARANCE_KEY,
+  type AppearancePreferences,
   type CanvasDensity,
   type CanvasLens,
   type CanvasStyle,
+  type ColorExpression,
+  type ContrastMode,
+  DEFAULT_APPEARANCE,
   type Detail,
   type HistoryMode,
+  type InterfaceDensity,
   NOTHING_RECORDED,
   type PanelId,
+  type SurfaceTheme,
   type Theme,
 } from './storagePreferences.ts';
 
 applyTheme(storedTheme());
+applyAppearance(storedAppearance());
 
 interface AppState {
   api: ApiClient | undefined;
@@ -98,10 +122,16 @@ interface AppState {
   panel: PanelId | undefined;
   openPanel(panel: PanelId): void;
   closePanel(): void;
+  askInitialQuery: string | undefined;
+  askNonce: number;
+  openAsk(query?: string): void;
   sidebarOpen: boolean;
   statsOpen: boolean;
   ingestOpen: boolean;
   ingestFocus: 'storage' | 'operations' | undefined;
+  settingsOpen: boolean;
+  settingsTab: SettingsTab;
+  canvasInspectorOpen: boolean;
   rewindOpen: boolean;
   toggleRewind(): void;
   sessionQuery: string;
@@ -110,6 +140,7 @@ interface AppState {
   historyMode: HistoryMode;
   historyKinds: Facet[];
   theme: Theme;
+  appearance: AppearancePreferences;
   canvasLens: CanvasLens;
   canvasStyle: CanvasStyle;
   canvasDensity: CanvasDensity;
@@ -138,8 +169,10 @@ interface AppState {
   personalized: Record<string, PersonalizedExplanation | undefined>;
   daemonError: { message: string; unreachable: boolean } | undefined;
   authRejected: boolean;
+  authRealm: AuthRealm;
 
-  setToken(token: string): void;
+  setToken(token: string, realm?: AuthRealm): void;
+  setAuthRealm(realm: AuthRealm): void;
   unauthorized(): void;
   setDetail(detail: Detail): void;
   loadExplainer(): void;
@@ -167,12 +200,19 @@ interface AppState {
   toggleIngest(): void;
   openIngest(focus?: 'storage' | 'operations'): void;
   clearIngestFocus(): void;
+  openSettings(tab?: SettingsTab): void;
+  closeSettings(): void;
+  toggleSettings(tab?: SettingsTab): void;
+  setCanvasInspectorOpen(open: boolean): void;
   setSessionQuery(q: string): void;
   setSessionSearch(result: SessionList): void;
   toggleFold(group: string): void;
   setHistoryMode(mode: HistoryMode): void;
   setHistoryKinds(kinds: Facet[]): void;
   setTheme(theme: Theme): void;
+  setAppearance(patch: Partial<AppearancePreferences>): void;
+  resetAppearance(): void;
+  syncStoredAppearance(): void;
   setCanvasLens(lens: CanvasLens): void;
   setCanvasStyle(style: CanvasStyle): void;
   setCanvasDensity(density: CanvasDensity): void;
@@ -180,6 +220,7 @@ interface AppState {
   toggleCanvasVerification(): void;
   updateCanvasStyleConfig(patch: Partial<CanvasStyleConfig>): void;
   resetCanvasStyleConfig(): void;
+  resetCanvasPaletteConfig(): void;
   upsertSessions(list: SessionSummary[]): void;
   removeSession(id: string): void;
   select(id: string | undefined): void;
@@ -204,10 +245,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   api: undefined,
   detail: storedDetail(),
   panel: undefined,
+  askInitialQuery: undefined,
+  askNonce: 0,
   sidebarOpen: storageGet(SIDEBAR_KEY) !== '0',
   statsOpen: storageGet(STATS_KEY) === '1',
   ingestOpen: storageGet(INGEST_KEY) === '1',
   ingestFocus: undefined,
+  settingsOpen: storageGet(STATS_KEY) === '1' || storageGet(INGEST_KEY) === '1',
+  settingsTab:
+    storageGet(INGEST_KEY) === '1'
+      ? 'storage'
+      : storageGet(STATS_KEY) === '1'
+        ? 'models'
+        : 'appearance',
+  canvasInspectorOpen: false,
   rewindOpen: storageGet(REWIND_KEY) === '1',
   sessionQuery: '',
   sessionSearch: undefined,
@@ -215,6 +266,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   historyMode: 'off',
   historyKinds: [...ALL_FACETS],
   theme: storedTheme(),
+  appearance: storedAppearance(),
   canvasLens: storedCanvasLens(),
   canvasStyle: storedCanvasStyle(),
   canvasDensity: storedCanvasDensity(),
@@ -243,15 +295,35 @@ export const useAppStore = create<AppState>((set, get) => ({
   personalized: {},
   daemonError: undefined,
   authRejected: false,
+  authRealm: getAuthRealm(),
 
   openPanel: (panel) => set({ panel }),
   closePanel: () => set({ panel: undefined }),
+  openAsk: (query) =>
+    set((s) => ({
+      panel: 'ask',
+      askInitialQuery: query?.trim() || undefined,
+      askNonce: s.askNonce + 1,
+      settingsOpen: false,
+      statsOpen: false,
+      ingestOpen: false,
+      historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
+    })),
 
-  setToken: (token) => {
+  setAuthRealm: (realm) => {
+    persistAuthRealm(realm);
+    set({ authRealm: realm });
+  },
+
+  setToken: (token, realm) => {
     personalizationLoadGeneration++;
     operationsLoadGeneration++;
+    const resolvedRealm: AuthRealm =
+      realm ?? (token.startsWith('salv_') ? 'companion-readonly' : getAuthRealm());
+    persistAuthRealm(resolvedRealm);
     set({
       api: new ApiClient(token, { onUnauthorized: () => get().unauthorized() }),
+      authRealm: resolvedRealm,
       authRejected: false,
       daemonError: undefined,
       personalization: undefined,
@@ -274,6 +346,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     clearToken();
     set({
       api: undefined,
+      authRealm: 'owner',
       authRejected: true,
       live: {},
       liveErrors: {},
@@ -309,13 +382,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!api || get().operationsPending) return;
     const request = ++operationsLoadGeneration;
     if (!get().operations) set({ collectionLoading: true, collectionError: undefined });
-    void Promise.all([api.operations(), api.info()]).then(
+    const infoPromise = api.info().then((collectionInfo) => {
+      if (api === get().api) {
+        const infoRealm = (collectionInfo as { authRealm?: AuthRealm } | undefined)?.authRealm;
+        if (infoRealm === 'owner' || infoRealm === 'companion-readonly') {
+          persistAuthRealm(infoRealm);
+          set({ authRealm: infoRealm, collectionInfo });
+        }
+      }
+      return collectionInfo;
+    });
+    void Promise.all([api.operations(), infoPromise]).then(
       ([operations, collectionInfo]) => {
         if (request !== operationsLoadGeneration || api !== get().api) return;
+        const infoRealm = (collectionInfo as { authRealm?: AuthRealm } | undefined)?.authRealm;
+        if (infoRealm === 'owner' || infoRealm === 'companion-readonly') {
+          persistAuthRealm(infoRealm);
+        }
         set({
           operations,
           collection: collectionFromOperations(operations),
           collectionInfo,
+          ...(infoRealm === 'owner' || infoRealm === 'companion-readonly'
+            ? { authRealm: infoRealm }
+            : {}),
           collectionLoading: false,
           collectionError: undefined,
         });
@@ -679,8 +769,50 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   setTheme: (theme) => {
     storageSet(THEME_KEY, theme);
-    applyTheme(theme);
+    applyTheme(theme, { atomic: true });
     set({ theme });
+  },
+  setAppearance: (patch) =>
+    set((s) => {
+      const appearance: AppearancePreferences = {
+        ...s.appearance,
+        ...patch,
+      };
+      saveAppearance(appearance);
+      applyAppearance(appearance, { atomic: true });
+      return { appearance };
+    }),
+  resetAppearance: () => {
+    const nextTheme: Theme = 'system';
+    const nextAppearance: AppearancePreferences = { ...DEFAULT_APPEARANCE };
+    storageSet(THEME_KEY, nextTheme);
+    saveAppearance(nextAppearance);
+    saveCanvasStyleConfig(DEFAULT_CANVAS_STYLE_CONFIG);
+    withAtomicTheming(
+      () => {
+        applyTheme(nextTheme);
+        applyAppearance(nextAppearance);
+      },
+      { atomic: true },
+    );
+    set({
+      theme: nextTheme,
+      appearance: nextAppearance,
+      canvasStyleConfig: DEFAULT_CANVAS_STYLE_CONFIG,
+      canvasInspectorOpen: false,
+    });
+  },
+  syncStoredAppearance: () => {
+    const theme = storedTheme();
+    const appearance = storedAppearance();
+    withAtomicTheming(
+      () => {
+        applyTheme(theme);
+        applyAppearance(appearance);
+      },
+      { atomic: true },
+    );
+    set({ theme, appearance });
   },
   setCanvasLens: (canvasLens) => {
     storageSet(CANVAS_LENS_KEY, canvasLens);
@@ -724,6 +856,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       saveCanvasStyleConfig(DEFAULT_CANVAS_STYLE_CONFIG);
       return { canvasStyleConfig: DEFAULT_CANVAS_STYLE_CONFIG };
     }),
+  resetCanvasPaletteConfig: () =>
+    set((s) => {
+      const canvasStyleConfig = resetCanvasPalette(s.canvasStyleConfig);
+      saveCanvasStyleConfig(canvasStyleConfig);
+      return { canvasStyleConfig };
+    }),
+  setCanvasInspectorOpen: (canvasInspectorOpen) => set({ canvasInspectorOpen }),
   toggleSidebar: () =>
     set((s) => {
       const sidebarOpen = !s.sidebarOpen;
@@ -736,24 +875,103 @@ export const useAppStore = create<AppState>((set, get) => ({
       storageSet(REWIND_KEY, rewindOpen ? '1' : '0');
       return { rewindOpen };
     }),
+  openSettings: (tab) =>
+    set((s) => {
+      const requested = tab ?? s.settingsTab ?? 'appearance';
+      const resolvedTab: SettingsTab =
+        s.authRealm === 'companion-readonly' ? 'appearance' : requested;
+      const statsOpen = resolvedTab === 'models';
+      const ingestOpen = resolvedTab === 'storage';
+      storageSet(STATS_KEY, statsOpen ? '1' : '0');
+      storageSet(INGEST_KEY, ingestOpen ? '1' : '0');
+      return {
+        settingsOpen: true,
+        settingsTab: resolvedTab,
+        statsOpen,
+        ingestOpen,
+        ingestFocus: resolvedTab === 'storage' ? s.ingestFocus : undefined,
+        historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
+        panel:
+          s.panel === 'evidence' || s.panel === 'where' || s.panel === 'ask' ? undefined : s.panel,
+      };
+    }),
+  closeSettings: () => {
+    storageSet(STATS_KEY, '0');
+    storageSet(INGEST_KEY, '0');
+    set({
+      settingsOpen: false,
+      statsOpen: false,
+      ingestOpen: false,
+      ingestFocus: undefined,
+    });
+  },
+  toggleSettings: (tab) => {
+    const s = get();
+    const resolvedTab: SettingsTab =
+      s.authRealm === 'companion-readonly' ? 'appearance' : (tab ?? s.settingsTab ?? 'appearance');
+    if (s.settingsOpen && (!tab || s.settingsTab === resolvedTab)) {
+      s.closeSettings();
+    } else {
+      s.openSettings(resolvedTab);
+    }
+  },
   toggleStats: () =>
     set((s) => {
       const statsOpen = !s.statsOpen;
       storageSet(STATS_KEY, statsOpen ? '1' : '0');
       if (statsOpen) storageSet(INGEST_KEY, '0');
-      return { statsOpen, ...(statsOpen ? { ingestOpen: false } : {}) };
+      return {
+        statsOpen,
+        settingsOpen: statsOpen,
+        settingsTab: statsOpen ? 'models' : s.settingsTab,
+        ...(statsOpen
+          ? {
+              ingestOpen: false,
+              ingestFocus: undefined,
+              historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
+              panel:
+                s.panel === 'evidence' || s.panel === 'where' || s.panel === 'ask'
+                  ? undefined
+                  : s.panel,
+            }
+          : {}),
+      };
     }),
   toggleIngest: () =>
     set((s) => {
       const ingestOpen = !s.ingestOpen;
       storageSet(INGEST_KEY, ingestOpen ? '1' : '0');
       if (ingestOpen) storageSet(STATS_KEY, '0');
-      return { ingestOpen, ingestFocus: undefined, ...(ingestOpen ? { statsOpen: false } : {}) };
+      return {
+        ingestOpen,
+        ingestFocus: undefined,
+        settingsOpen: ingestOpen,
+        settingsTab: ingestOpen ? 'storage' : s.settingsTab,
+        ...(ingestOpen
+          ? {
+              statsOpen: false,
+              historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
+              panel:
+                s.panel === 'evidence' || s.panel === 'where' || s.panel === 'ask'
+                  ? undefined
+                  : s.panel,
+            }
+          : {}),
+      };
     }),
   openIngest: (focus) => {
     storageSet(INGEST_KEY, '1');
     storageSet(STATS_KEY, '0');
-    set({ ingestOpen: true, ingestFocus: focus, statsOpen: false, historyMode: 'off' });
+    set((s) => ({
+      ingestOpen: true,
+      ingestFocus: focus,
+      statsOpen: false,
+      settingsOpen: true,
+      settingsTab: 'storage',
+      historyMode: 'off',
+      panel:
+        s.panel === 'evidence' || s.panel === 'where' || s.panel === 'ask' ? undefined : s.panel,
+    }));
   },
   clearIngestFocus: () => set({ ingestFocus: undefined }),
   setSessionQuery: (sessionQuery) => set({ sessionQuery }),
@@ -817,7 +1035,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         selectedId: s.selectedId === id ? sessionOrder[0] : s.selectedId,
       };
     }),
-  select: (id) => set({ selectedId: id, rawOpen: undefined }),
+  select: (id) => set({ selectedId: id, rawOpen: undefined, askInitialQuery: undefined }),
   setListConnection: (listConnection) =>
     set((s) => ({
       listConnection,

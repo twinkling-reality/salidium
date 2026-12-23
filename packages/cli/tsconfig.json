@@ -9,6 +9,12 @@
   "exclude": ["src/**/*.test.ts", "src/**/__fixtures__/**"],
   "references": [
     {
+      "path": "../views"
+    },
+    {
+      "path": "../engine"
+    },
+    {
       "path": "../adapter-kit"
     },
     {

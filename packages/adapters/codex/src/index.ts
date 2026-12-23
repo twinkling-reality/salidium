@@ -1,4 +1,4 @@
-export { codexAdapter, codexProvider } from './codexAdapter.ts';
+export { codexAdapter, codexProvider, parseExtraCodexHomes } from './codexAdapter.ts';
 export { buildCodexHooks, isSalidiumHook } from './hookConfig.ts';
 export {
   CODEX_HOOK_EVENT_BUDGET,
@@ -10,6 +10,8 @@ export {
 export { CodexRolloutParser } from './rolloutParser.ts';
 export {
   extractCodeCellCommands,
+  extractCodeCellPlanUpdates,
+  normalizeCodexPlanStatus,
   parseExecOutput,
   parseShellFunctionArgs,
   patchPaths,

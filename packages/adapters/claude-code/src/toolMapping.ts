@@ -3,6 +3,7 @@ import {
   asString,
   countHunkLines,
   excerpt,
+  parseMarkdownPlan,
   pathArgumentMetadata,
 } from '@salidium/adapter-kit';
 import type {
@@ -372,7 +373,8 @@ export function mapPlanUpdate(
   toolName: string,
   rawInput: unknown,
   structured: unknown,
-): { mode: 'replace' | 'merge'; items: PlanItem[] } | undefined {
+  knownTaskStatus?: (id: string) => PlanItem['status'] | undefined,
+): { mode: 'replace' | 'merge'; items: PlanItem[]; explanation?: string } | undefined {
   const input = asObject(rawInput) ?? {};
   const s = asObject(structured);
   switch (toolName) {
@@ -403,6 +405,17 @@ export function mapPlanUpdate(
       });
       return { mode: 'replace', items };
     }
+    case 'ExitPlanMode': {
+      const planText = asString(s?.plan) ?? asString(input.plan);
+      if (!planText) return undefined;
+      const parsed = parseMarkdownPlan(planText, 'plan');
+      if (!parsed || parsed.items.length === 0) return undefined;
+      return {
+        mode: 'replace',
+        items: parsed.items,
+        explanation: parsed.explanation,
+      };
+    }
     case 'TaskCreate': {
       const task = asObject(s?.task);
       const id = asString(task?.id) ?? '';
@@ -421,26 +434,62 @@ export function mapPlanUpdate(
       };
     }
     case 'TaskUpdate': {
-      const id = asString(input.taskId) ?? '';
+      const task = asObject(s?.task);
+      const id = asString(input.taskId) ?? asString(s?.taskId) ?? asString(task?.id) ?? '';
       if (!id) return undefined;
-      const status = asString(input.status);
-      // Only status changes are semantically meaningful for LEFT; subject/description edits are skipped.
-      if (!status) return undefined;
+      const rawStatus =
+        asString(input.status) ??
+        asString(asObject(s?.statusChange)?.to) ??
+        asString(task?.status) ??
+        asString(s?.status);
+      const text = asString(input.subject) ?? asString(task?.subject) ?? '';
+      const activeForm = asString(input.activeForm) ?? asString(task?.activeForm);
+      if (!rawStatus && !text && !activeForm) return undefined;
+      const status = rawStatus ? normalizeStatus(rawStatus) : (knownTaskStatus?.(id) ?? 'pending');
       return {
         mode: 'merge',
         items: [
           {
             id,
-            text: asString(input.subject) ?? '',
-            status: normalizeStatus(status),
-            activeForm: asString(input.activeForm),
+            text,
+            status,
+            ...(activeForm ? { activeForm } : {}),
           },
         ],
       };
     }
+    case 'TaskList': {
+      const rawTasks = Array.isArray(s?.tasks)
+        ? s.tasks
+        : Array.isArray(structured)
+          ? structured
+          : [];
+      const items = parseTaskSnapshotItems(rawTasks);
+      return items.length > 0 ? { mode: 'merge', items } : undefined;
+    }
     default:
       return undefined;
   }
+}
+
+export function parseTaskSnapshotItems(rawTasks: unknown[]): PlanItem[] {
+  const items: PlanItem[] = [];
+  for (const rawTask of rawTasks) {
+    if (items.length >= 128) break;
+    const t = asObject(rawTask);
+    if (!t) continue;
+    const id = asString(t.id) ?? (typeof t.id === 'number' ? String(t.id) : '');
+    const text = asString(t.subject) ?? asString(t.content) ?? asString(t.title) ?? '';
+    if (!id && !text) continue;
+    const activeForm = asString(t.activeForm);
+    items.push({
+      id: id || `task-${text.slice(0, 40)}`,
+      text,
+      status: normalizeStatus(asString(t.status)),
+      ...(activeForm ? { activeForm } : {}),
+    });
+  }
+  return items;
 }
 
 function normalizeStatus(s: string | undefined): PlanItem['status'] {

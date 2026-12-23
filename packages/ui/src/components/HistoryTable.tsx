@@ -1,23 +1,26 @@
 import type { SemanticChange } from '@salidium/protocol';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { type RefCallback, useCallback, useMemo, useRef } from 'react';
-import { timeOfDay } from '../lib/format.ts';
+import { type RefCallback, useCallback, useMemo, useRef, useState } from 'react';
+import { shortHome, timeOfDay } from '../lib/format.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { useAppStore } from '../store/appStore.ts';
-import { ToolButton } from './Controls.tsx';
-import { FACET_LABEL, HistoryFilter } from './HistoryFilter.tsx';
+import {
+  epistemicLabel,
+  FACET_LABEL,
+  facetsForPreset,
+  HistoryFilter,
+  type HistoryPreset,
+  historyEventLabel,
+  KEY_FACETS,
+  presetForFacets,
+} from './HistoryFilter.tsx';
 import { historyAriaRowCount, historyAriaRowIndex } from './historyAria.ts';
 import { Icon } from './Icon.tsx';
 
+const KEY_SET = new Set(KEY_FACETS);
+
 /**
- * The change log as rows and columns, filling the page.
- *
- * The rail is right for glancing at while you read the session, and wrong for working through four
- * hundred entries: at 320 px every summary wraps to three lines and the time, the kind and the
- * provenance have nowhere to line up. Given the width, they become columns you can read down —
- * which is the whole reason a table exists.
- *
- * Same data, same filter, same scrub-on-click as the rail. Only the shape differs.
+ * Full-width searchable activity explorer for deep session auditing and time-travel scrubbing.
  */
 export function HistoryTable({
   changes,
@@ -33,6 +36,7 @@ export function HistoryTable({
   onRef: (eventId: string) => void;
 }) {
   const kinds = useAppStore((s) => s.historyKinds);
+  const setKinds = useAppStore((s) => s.setHistoryKinds);
   const setHistoryMode = useAppStore((s) => s.setHistoryMode);
   const parentRef = useRef<HTMLDivElement>(null);
   const fadeRef = useScrollState<HTMLDivElement>();
@@ -43,64 +47,174 @@ export function HistoryTable({
     },
     [fadeRef],
   );
+
+  const [query, setQuery] = useState('');
   const on = useMemo(() => new Set(kinds), [kinds]);
-  const rows = useMemo(() => changes.filter((c) => on.has(c.facet)), [changes, on]);
+  const activePreset = presetForFacets(kinds);
+
+  const keyCount = useMemo(() => changes.filter((c) => KEY_SET.has(c.facet)).length, [changes]);
+  const editCount = useMemo(() => changes.filter((c) => c.facet === 'what').length, [changes]);
+  const checkCount = useMemo(() => changes.filter((c) => c.facet === 'verified').length, [changes]);
+  const warningCount = useMemo(() => changes.filter((c) => c.facet === 'review').length, [changes]);
+
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return changes.filter((c) => {
+      if (!on.has(c.facet)) return false;
+      if (
+        q &&
+        !c.summary.toLowerCase().includes(q) &&
+        !historyEventLabel(c).toLowerCase().includes(q) &&
+        !FACET_LABEL[c.facet].toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [changes, on, query]);
+
+  const selectPreset = (next: Exclude<HistoryPreset, 'custom'>) => {
+    setKinds(facetsForPreset(next));
+  };
+
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 40,
+    estimateSize: () => 46,
     overscan: 16,
-    // Same reason as the rail: see `HistoryRail.tsx`.
     useFlushSync: false,
   });
 
   return (
     <div className="htab">
       <header className="htab-head">
-        <h1 className="htab-title">
-          History <span className="num">{rows.length}</span>
-        </h1>
-        <div className="toolbar htab-tools">
+        <div className="htab-head-left">
+          <h1 className="htab-title">
+            Session activity{' '}
+            <span className="num">
+              {rows.length === changes.length
+                ? rows.length.toLocaleString()
+                : `${rows.length.toLocaleString()} of ${changes.length.toLocaleString()}`}
+            </span>
+          </h1>
+        </div>
+        <div className="htab-tools">
+          <div className="sheet-search-wrap htab-search">
+            <Icon name="search" />
+            <input
+              type="search"
+              className="sheet-search-input"
+              placeholder="Search activity..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search session activity"
+            />
+            {query && (
+              <button
+                type="button"
+                className="sheet-search-clear"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+              >
+                <Icon name="close" />
+              </button>
+            )}
+          </div>
           <HistoryFilter />
           {scrubTs !== undefined && (
-            <ToolButton
-              icon="latest"
-              label="Back to live"
-              title="Stop showing a past moment"
-              onClick={onLive}
-            />
+            <button type="button" className="btn btn-accent" onClick={onLive}>
+              <Icon name="latest" />
+              <span>Back to live</span>
+            </button>
           )}
-          <ToolButton
-            icon="panel"
-            label="Show beside"
-            title="Move the history back into the side rail"
+          <button
+            type="button"
+            className="btn"
             onClick={() => setHistoryMode('rail')}
-          />
+            title="Return to floating side sheet"
+          >
+            <Icon name="panel" />
+            <span>Side sheet</span>
+          </button>
         </div>
       </header>
 
-      {/*
-       * Divs with explicit grid roles rather than real table markup. A virtualized list needs its
-       * rows absolutely positioned inside a scrolling box, which means overriding `display` on the
-       * table, the body and every row — and once `display` is not `table-*`, the browser drops the
-       * table semantics anyway. Real `<table>` elements here would buy the appearance of
-       * correctness and cost the accessibility tree the roles it actually needs.
-       */}
-      {/* biome-ignore-start lint/a11y/useSemanticElements: table display is overridden for virtualization, see above */}
-      {/* biome-ignore-start lint/a11y/useFocusableInteractive: grid cells are static; the controls inside them take focus */}
+      <div className="htab-bar">
+        <div className="hist-pills">
+          {keyCount > 0 && (
+            <button
+              type="button"
+              className={`hist-pill ${activePreset === 'key' ? 'is-on' : ''}`}
+              aria-pressed={activePreset === 'key'}
+              onClick={() => selectPreset('key')}
+            >
+              <span>Key</span>
+              <span className="num">{keyCount}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`hist-pill ${activePreset === 'all' ? 'is-on' : ''}`}
+            aria-pressed={activePreset === 'all'}
+            onClick={() => selectPreset('all')}
+          >
+            <span>All</span>
+            <span className="num">{changes.length}</span>
+          </button>
+          {editCount > 0 && (
+            <button
+              type="button"
+              className={`hist-pill ${activePreset === 'edits' ? 'is-on' : ''}`}
+              aria-pressed={activePreset === 'edits'}
+              onClick={() => selectPreset('edits')}
+            >
+              <span>Actions</span>
+              <span className="num">{editCount}</span>
+            </button>
+          )}
+          {checkCount > 0 && (
+            <button
+              type="button"
+              className={`hist-pill ${activePreset === 'checks' ? 'is-on' : ''}`}
+              aria-pressed={activePreset === 'checks'}
+              onClick={() => selectPreset('checks')}
+            >
+              <span>Checks</span>
+              <span className="num">{checkCount}</span>
+            </button>
+          )}
+          {warningCount > 0 && (
+            <button
+              type="button"
+              className={`hist-pill ${activePreset === 'warnings' ? 'is-on' : ''}`}
+              aria-pressed={activePreset === 'warnings'}
+              onClick={() => selectPreset('warnings')}
+            >
+              <span>Warnings</span>
+              <span className="num">{warningCount}</span>
+            </button>
+          )}
+        </div>
+        {scrubTs !== undefined && (
+          <span className="htab-scrub-pill mono">Viewing {timeOfDay(scrubTs)}</span>
+        )}
+      </div>
+
+      {/* biome-ignore-start lint/a11y/useSemanticElements: virtualized table uses explicit ARIA table roles */}
+      {/* biome-ignore-start lint/a11y/useFocusableInteractive: cells are static; controls inside take focus */}
       <div
         className="htab-grid"
         role="table"
-        aria-label="History"
+        aria-label="Session activity"
         aria-rowcount={historyAriaRowCount(rows.length)}
       >
         <div className="htab-row is-head" role="row" aria-rowindex={1}>
-          <span role="columnheader">When</span>
-          <span role="columnheader">Kind</span>
-          <span role="columnheader">Change</span>
-          <span role="columnheader">How we know</span>
+          <span role="columnheader">Time</span>
+          <span role="columnheader">Event</span>
+          <span role="columnheader">Summary</span>
+          <span role="columnheader">Source</span>
           <span role="columnheader">
-            <span className="sr-only">Record</span>
+            <span className="sr-only">Actions</span>
           </span>
         </div>
         <div className="htab-scroll scroll-fade" ref={scrollRef}>
@@ -110,6 +224,7 @@ export function HistoryTable({
               if (!c) return null;
               const isScrub = scrubTs !== undefined && c.ts === scrubTs;
               const isFuture = scrubTs !== undefined && c.ts > scrubTs;
+              const ep = epistemicLabel(c.epistemic);
               return (
                 <div
                   key={`${c.seq}:${c.ordinal}`}
@@ -131,31 +246,31 @@ export function HistoryTable({
                       type="button"
                       className="htab-when mono"
                       onClick={() => onScrub(c.ts, c.seq)}
-                      title="Show the session as of this moment"
+                      title="View session at this moment"
                     >
                       {timeOfDay(c.ts)}
                     </button>
                   </span>
                   <span role="cell" className="htab-kind">
                     <span className="hist-dot" aria-hidden="true" />
-                    {FACET_LABEL[c.facet]}
+                    <span>{historyEventLabel(c)}</span>
                   </span>
                   <span role="cell" className="htab-text">
-                    {c.summary}
+                    {shortHome(c.summary)}
                   </span>
-                  <span role="cell" className="htab-prov">
-                    {c.epistemic === 'observed' ? '' : c.epistemic}
+                  <span role="cell" className="htab-prov" title={ep?.title}>
+                    {ep?.label ?? ''}
                   </span>
-                  <span role="cell">
+                  <span role="cell" className="htab-acts">
                     {c.refs[0] && (
                       <button
                         type="button"
-                        className="tag-ev"
+                        className="htab-record-btn"
                         onClick={() => onRef(c.refs[0] ?? '')}
-                        title="Open the raw record this came from"
+                        title="Open source record"
                       >
                         <Icon name="record" />
-                        record
+                        <span>Record</span>
                       </button>
                     )}
                   </span>
@@ -167,7 +282,11 @@ export function HistoryTable({
       </div>
       {/* biome-ignore-end lint/a11y/useFocusableInteractive: see above */}
       {/* biome-ignore-end lint/a11y/useSemanticElements: see above */}
-      {rows.length === 0 && <p className="rp-empty">No history yet.</p>}
+      {rows.length === 0 && (
+        <p className="sheet-empty">
+          {query ? `No activity matches "${query}".` : 'No activity recorded yet.'}
+        </p>
+      )}
     </div>
   );
 }

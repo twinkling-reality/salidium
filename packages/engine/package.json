@@ -1,0 +1,37 @@
+{
+  "name": "@salidium/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic zero-LLM headless code comprehension engine: UnderstandingGraph, transitive blast radius, soundness-honest diagnostics, invariants, drift, TrustZone catalog, and sandboxed remote tours.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./precise": {
+      "types": "./src/precise/index.ts",
+      "development": "./src/precise/index.ts",
+      "default": "./dist/precise/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "test": "vitest run --root ../.."
+  },
+  "dependencies": {
+    "@salidium/views": "workspace:*"
+  },
+  "peerDependencies": {
+    "typescript": ">=7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
+  }
+}

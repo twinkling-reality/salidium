@@ -503,12 +503,95 @@ export const LocalAlertStateSchema = z
   .strict();
 export type LocalAlertState = z.infer<typeof LocalAlertStateSchema>;
 
+export const NoruTriadStatusSchema = z.object({
+  installed: z.boolean().optional(),
+  discovered: z.boolean().optional(),
+  detected: z.boolean().optional(),
+  mcpConfigured: z.boolean(),
+  appPath: z.string().nullable().optional(),
+  homeDir: z.string().optional(),
+  configuredIn: z.array(z.string()).optional(),
+  visualCapturesCount: z.number().int().nonnegative().optional(),
+});
+
+export interface NoruTriadStatus {
+  installed?: boolean;
+  discovered?: boolean;
+  detected?: boolean;
+  mcpConfigured: boolean;
+  appPath?: string | null;
+  homeDir?: string;
+  configuredIn?: string[];
+  visualCapturesCount?: number;
+}
+
+export const TriadStatusSchema = z.object({
+  checkedAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  seorak: z.object({
+    discovered: z.boolean().optional(),
+    installed: z.boolean().optional(),
+    detected: z.boolean().optional(),
+    reachable: z.boolean(),
+    url: z.string().optional(),
+    endpoint: z.string().optional(),
+    homeDir: z.string().optional(),
+    lastCheckedAt: z.string().optional(),
+    activeSessions: z.number().int().nonnegative().nullable().optional(),
+    totalCostUsd: z.number().nonnegative().nullable().optional(),
+    rateLimitHeadroomPct: z.number().min(0).max(100).nullable().optional(),
+    lineSurvivalPct: z.number().min(0).max(100).nullable().optional(),
+  }),
+  palate: z.object({
+    discovered: z.boolean().optional(),
+    installed: z.boolean().optional(),
+    detected: z.boolean().optional(),
+    homeDir: z.string().optional(),
+    mcpConfigured: z.boolean(),
+    configuredIn: z.array(z.string()).optional(),
+    designChecksCount: z.number().int().nonnegative().nullable().optional(),
+    tasteProfileFound: z.boolean().optional(),
+  }),
+  noru: NoruTriadStatusSchema.optional(),
+});
+
+export interface TriadStatus {
+  checkedAt?: string;
+  updatedAt?: string;
+  seorak: {
+    discovered?: boolean;
+    installed?: boolean;
+    detected?: boolean;
+    reachable: boolean;
+    url?: string;
+    endpoint?: string;
+    homeDir?: string;
+    lastCheckedAt?: string;
+    activeSessions?: number | null;
+    totalCostUsd?: number | null;
+    rateLimitHeadroomPct?: number | null;
+    lineSurvivalPct?: number | null;
+  };
+  palate: {
+    discovered?: boolean;
+    installed?: boolean;
+    detected?: boolean;
+    homeDir?: string;
+    mcpConfigured: boolean;
+    configuredIn?: string[];
+    designChecksCount?: number | null;
+    tasteProfileFound?: boolean;
+  };
+  noru?: NoruTriadStatus;
+}
+
 export const OperationsOverviewSchema = z
   .object({
     contractVersion: z.literal(OPERATIONS_CONTRACT_VERSION),
     config: EffectiveOperationalConfigSchema,
     health: OperationsHealthSnapshotSchema,
     alerts: LocalAlertStateSchema,
+    triad: TriadStatusSchema.optional(),
   })
   .strict();
 export type OperationsOverview = z.infer<typeof OperationsOverviewSchema>;

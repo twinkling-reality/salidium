@@ -9,8 +9,12 @@ import type {
 import { useEffect, useRef, useState } from 'react';
 import { activeExplanationCadence, EXPLANATION_MODE_COPY } from '../lib/explanationMode.ts';
 import { isAutomaticModel, modelName } from '../lib/modelName.ts';
+import { type ProviderKey, providerIcon, providerKey } from '../lib/providerLabel.ts';
+import { cleanModelLabel } from '../lib/sessionHygiene.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
+import { PersonalizationSettings } from './Personalization.tsx';
 
 const STOPS: Array<{ value: ExplainerCadence; name: string }> = [
   { value: 'off', name: EXPLANATION_MODE_COPY.off.label },
@@ -18,13 +22,13 @@ const STOPS: Array<{ value: ExplainerCadence; name: string }> = [
   { value: 'turn', name: EXPLANATION_MODE_COPY.turn.label },
 ];
 
-const BACKENDS: Array<{ value: ExplainerBackend; name: string }> = [
+const BACKENDS: Array<{ value: ExplainerBackend; name: string; provider?: ProviderKey }> = [
   { value: 'auto', name: 'Same as coding' },
-  { value: 'claude', name: 'Claude' },
-  { value: 'codex', name: 'Codex' },
+  { value: 'claude', name: 'Claude', provider: 'claude-code' },
+  { value: 'codex', name: 'Codex', provider: 'codex' },
   // Distinct from "Local only", which means no model call at all. This one is a model call that
   // stays on this machine.
-  { value: 'ollama', name: 'Local model' },
+  { value: 'ollama', name: 'Local model', provider: 'ollama' },
 ];
 
 const CODEX_MODELS = [
@@ -50,16 +54,21 @@ function ModelRow({
   label,
   model,
   detail,
+  provider,
   exact = true,
 }: {
   label: string;
   model: string | null | undefined;
   detail?: string;
+  provider?: ProviderKey;
   exact?: boolean;
 }) {
   return (
-    <div className="mu-model-row">
-      <dt>{label}</dt>
+    <div className="mu-model-row" data-provider={provider}>
+      <dt>
+        {provider && <Icon name={providerIcon(provider)} />}
+        <span>{label}</span>
+      </dt>
       <dd>
         <strong className={exact ? 'mono' : undefined}>{model ?? 'Unavailable'}</strong>
         {detail && <span>{detail}</span>}
@@ -81,7 +90,7 @@ function ChoiceGroup<T extends string>({
 }: {
   legend: string;
   value: T;
-  options: Array<{ value: T; name: string }>;
+  options: Array<{ value: T; name: string; provider?: ProviderKey }>;
   disabled?: boolean;
   onChange: (value: T) => void;
 }) {
@@ -95,16 +104,25 @@ function ChoiceGroup<T extends string>({
             className={option.value === value ? 'is-on' : undefined}
             aria-pressed={option.value === value}
             data-value={option.value}
+            data-provider={option.provider}
             disabled={disabled}
             onClick={() => onChange(option.value)}
             key={option.value}
           >
-            {option.name}
+            {option.provider && <Icon name={providerIcon(option.provider)} />}
+            <span>{option.name}</span>
           </button>
         ))}
       </div>
     </fieldset>
   );
+}
+
+function formatCompactTokens(value: number): string {
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 10_000) return `${(value / 1_000).toFixed(1)}k`;
+  return value.toLocaleString();
 }
 
 function UsageLedger({
@@ -125,33 +143,33 @@ function UsageLedger({
           {label}
           {scope && <small>{scope}</small>}
         </span>
-        <strong>
+        <strong className={!preparing && !usage ? 'is-empty-usage' : undefined}>
           {preparing ? (
             <Loading label="Preparing token history" />
           ) : usage ? (
             `${usage.messages.toLocaleString()} responses`
           ) : (
-            'No token data'
+            'No token data yet'
           )}
         </strong>
       </div>
       {usage && (
         <dl className="mu-usage-grid">
-          <div>
+          <div title={`${usage.inputTokens.toLocaleString()} input tokens`}>
             <dt>Input</dt>
-            <dd>{usage.inputTokens.toLocaleString()}</dd>
+            <dd className="num">{formatCompactTokens(usage.inputTokens)}</dd>
           </div>
-          <div>
+          <div title={`${usage.outputTokens.toLocaleString()} output tokens`}>
             <dt>Output</dt>
-            <dd>{usage.outputTokens.toLocaleString()}</dd>
+            <dd className="num">{formatCompactTokens(usage.outputTokens)}</dd>
           </div>
-          <div>
-            <dt>Cache reused</dt>
-            <dd>{usage.cacheReadTokens.toLocaleString()}</dd>
+          <div title={`${usage.cacheReadTokens.toLocaleString()} cache read tokens`}>
+            <dt>Cache read</dt>
+            <dd className="num">{formatCompactTokens(usage.cacheReadTokens)}</dd>
           </div>
-          <div>
-            <dt>Cache stored</dt>
-            <dd>{usage.cacheWriteTokens.toLocaleString()}</dd>
+          <div title={`${usage.cacheWriteTokens.toLocaleString()} cache write tokens`}>
+            <dt>Cache write</dt>
+            <dd className="num">{formatCompactTokens(usage.cacheWriteTokens)}</dd>
           </div>
         </dl>
       )}
@@ -165,11 +183,15 @@ export function ExplanationSettings({
   workModel,
   sessionUsage,
   generatedModel,
+  sessionId,
+  hasCurrentPresentation,
 }: {
   provider?: ProviderId;
   workModel?: string;
   sessionUsage?: ExplainerUsage;
   generatedModel?: string;
+  sessionId?: string;
+  hasCurrentPresentation?: boolean;
 }) {
   const api = useAppStore((state) => state.api);
   const explainer = useAppStore((state) => state.explainer);
@@ -229,11 +251,14 @@ export function ExplanationSettings({
   const activeCadence = activeExplanationCadence(explainer) ?? 'off';
   const cadenceMode = EXPLANATION_MODE_COPY[activeCadence];
   const explanationsActive = activeCadence !== 'off';
-  const currentExplanationModel = generatedModel ?? route?.model;
+  const sanitizedWorkModel = cleanModelLabel(workModel);
+  const currentExplanationModel = cleanModelLabel(generatedModel) ?? cleanModelLabel(route?.model);
   const shownExplanationModel = visibleModel(currentExplanationModel);
-  const shownNextModel = visibleModel(route?.model);
+  const shownNextModel = visibleModel(cleanModelLabel(route?.model));
   const nextModelChanged = Boolean(
-    generatedModel && route?.model && generatedModel !== route.model,
+    cleanModelLabel(generatedModel) &&
+      cleanModelLabel(route?.model) &&
+      cleanModelLabel(generatedModel) !== cleanModelLabel(route?.model),
   );
   const providerBackend =
     provider === 'codex' ? 'codex' : provider === 'claude-code' ? 'claude' : null;
@@ -267,8 +292,12 @@ export function ExplanationSettings({
       detail: activeBackend ? `${backendName(activeBackend)} chooses` : 'Uses the coding agent',
     });
   }
-  if (workModel && providerBackend === activeBackend) {
-    addModel({ value: workModel, name: workModel, detail: 'Current coding model' });
+  if (sanitizedWorkModel && providerBackend === activeBackend) {
+    addModel({
+      value: sanitizedWorkModel,
+      name: sanitizedWorkModel,
+      detail: 'Current coding model',
+    });
   }
   if (activeBackend === 'codex') {
     for (const choice of CODEX_MODELS) {
@@ -284,11 +313,11 @@ export function ExplanationSettings({
     : explainer.ollama?.refused
       ? `Ollama address refused: ${explainer.ollama.refused}.`
       : ollamaModels?.state === 'unreachable'
-        ? `Ollama is not answering${ollamaEndpoint ? ` at ${ollamaEndpoint}` : ''}.`
+        ? `Ollama is not responding${ollamaEndpoint ? ` at ${ollamaEndpoint}` : ''}.`
         : ollamaModels?.state === 'ready' && ollamaModels.models.length === 0
-          ? 'Ollama has no models installed. Salidium never downloads one.'
+          ? 'No Ollama models are installed yet. Salidium never downloads models automatically.'
           : !explainer.activeModel
-            ? 'Choose an installed model. The local route has no default.'
+            ? 'Choose an installed Ollama model to enable local summaries.'
             : undefined;
   const explanationDetail =
     route?.backend === 'ollama'
@@ -306,17 +335,22 @@ export function ExplanationSettings({
         <dl className="mu-models">
           {provider ? (
             <>
-              <ModelRow label="Coding" model={workModel} />
+              <ModelRow
+                label="Coding"
+                provider={providerKey(provider)}
+                model={sanitizedWorkModel ?? 'Not reported'}
+                exact={Boolean(sanitizedWorkModel)}
+              />
               {explanationsActive ? (
                 <ModelRow
-                  label="Explanation"
+                  label="Summaries"
                   model={shownExplanationModel.name}
                   exact={!shownExplanationModel.automatic}
                   detail={explanationDetail}
                 />
               ) : (
                 <ModelRow
-                  label="Explanation"
+                  label="Summaries"
                   model="Local only"
                   detail="No model calls"
                   exact={false}
@@ -333,14 +367,20 @@ export function ExplanationSettings({
           ) : explanationsActive && ollamaSelected ? (
             <ModelRow
               label="Local model"
+              provider="ollama"
               model={explainer.routes.claudeCode.model}
               detail="Ollama on this machine"
             />
           ) : explanationsActive ? (
             <>
-              <ModelRow label="Claude" model={explainer.routes.claudeCode.model} />
+              <ModelRow
+                label="Claude"
+                provider="claude-code"
+                model={explainer.routes.claudeCode.model}
+              />
               <ModelRow
                 label="Codex"
+                provider="codex"
                 model={visibleModel(explainer.routes.codex.model).name}
                 exact={false}
               />
@@ -361,7 +401,9 @@ export function ExplanationSettings({
           Explanation
         </h3>
 
-        {explainer.envOff && <p className="explain-warning">Disabled by the daemon environment.</p>}
+        {explainer.envOff && (
+          <p className="explain-warning">Summaries are disabled by an environment variable.</p>
+        )}
         {!explainer.envOff && explainer.cadence !== 'off' && ollamaProblem && (
           <p className="explain-warning">{ollamaProblem}</p>
         )}
@@ -372,14 +414,14 @@ export function ExplanationSettings({
           !explainer.routes.codex.backend && (
             <p className="explain-warning">
               {explainer.backendLocked
-                ? 'The locked helper is unavailable.'
-                : 'No selected helper is installed.'}
+                ? 'The locked summary provider is unavailable.'
+                : 'No summary provider is installed on this machine.'}
             </p>
           )}
 
         <div className="mu-control-stack">
           <ChoiceGroup
-            legend="Written Why + How"
+            legend="Session summaries"
             value={explainer.cadence}
             options={STOPS}
             onChange={(cadence) => setExplainer({ cadence })}
@@ -387,13 +429,13 @@ export function ExplanationSettings({
           <p className={`mu-cadence-note is-${activeCadence}`}>{cadenceMode.detail}.</p>
           {explanationsActive && ollamaSelected && (
             <p className="mu-cadence-note">
-              Written by a model in Ollama on this machine
-              {ollamaEndpoint ? ` (${ollamaEndpoint})` : ''}. Nothing leaves it.
+              Runs locally through Ollama{ollamaEndpoint ? ` (${ollamaEndpoint})` : ''}. Nothing
+              leaves this machine.
             </p>
           )}
           {explanationsActive && (
             <ChoiceGroup
-              legend="Agent"
+              legend="Summary provider"
               value={explainer.backend}
               options={BACKENDS}
               disabled={explainer.backendLocked}
@@ -516,6 +558,17 @@ export function ExplanationSettings({
             {explainer.model ? 'Change model…' : 'Choose a model…'}
           </button>
         ) : null}
+      </section>
+
+      <section className="mu-section" aria-labelledby="mu-style">
+        <h3 className="mu-title" id="mu-style">
+          Personalization
+        </h3>
+        <PersonalizationSettings
+          sessionId={sessionId}
+          hasCurrentPresentation={hasCurrentPresentation}
+          autoFocus={false}
+        />
       </section>
 
       <section className="mu-section" aria-labelledby="mu-usage">

@@ -328,11 +328,17 @@ function scoreDiscovery(t: string): Classification | undefined {
 
 const SUMMARY_LEAD =
   /^(?:summary|in summary|to summari[sz]e|here'?s what|what i did|what changed|done\b|completed\b|finished\b|all done\b)/i;
+const SUMMARY_FILE_EDIT_LEAD =
+  /^(?:i(?:'ve| have)\s+)?(?:updated|modified|edited|added|created|rewrote|fixed|wired)\s+/i;
+const EXPLICIT_FILE_REFERENT =
+  /\b[\w@./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|css|scss|json|jsonl|md|rs|swift|py|go|rb|java|kt|sql|sh|toml|yml|yaml|html|astro|vue|svelte)\b/;
 
 function scoreSummary(t: string, phase: Phase): Classification | undefined {
   if (phase !== 'final') return undefined;
   if (SUMMARY_LEAD.test(t))
     return { kind: 'summary', confidence: LEAD_ANCHORED, rule: 'summary-lead' };
+  if (SUMMARY_FILE_EDIT_LEAD.test(t) && EXPLICIT_FILE_REFERENT.test(t))
+    return { kind: 'summary', confidence: CORROBORATED, rule: 'summary-file-edit' };
   return undefined;
 }
 

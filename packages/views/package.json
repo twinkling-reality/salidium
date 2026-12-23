@@ -1,0 +1,22 @@
+{
+  "name": "@salidium/views",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Canonical typed comprehension view schemas, bounded overlay/canvas limits, path hygiene, and snapshot-grounded view validators.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "test": "vitest run --root ../.."
+  },
+  "dependencies": {}
+}

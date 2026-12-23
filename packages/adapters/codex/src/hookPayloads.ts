@@ -8,7 +8,7 @@ import {
   type PlanItem,
   type ToolInput,
 } from '@salidium/protocol';
-import { patchPaths } from './toolMapping.ts';
+import { codexPlanItemsFromRaw, patchPaths } from './toolMapping.ts';
 
 /** Codex hook events Salidium subscribes to (config in ~/.codex/hooks.json). */
 export const CODEX_HOOK_EVENTS = [
@@ -335,19 +335,7 @@ function planFromToolInput(
 ): { items: PlanItem[]; explanation?: string } | undefined {
   if (toolName !== 'update_plan') return undefined;
   const input = asObject(rawInput) ?? {};
-  const plan = Array.isArray(input.plan) ? input.plan : [];
-  const items: PlanItem[] = [];
-  plan.forEach((s, i) => {
-    const o = asObject(s);
-    const text = asString(o?.step) ?? '';
-    if (!text) return;
-    const st = asString(o?.status);
-    items.push({
-      id: `step-${i}`,
-      text,
-      status: st === 'in_progress' ? 'in_progress' : st === 'completed' ? 'completed' : 'pending',
-    });
-  });
+  const items = codexPlanItemsFromRaw(input.plan);
   return items.length ? { items, explanation: asString(input.explanation) } : undefined;
 }
 

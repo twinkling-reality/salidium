@@ -9,65 +9,35 @@ import type {
 import { StorageCompositionSchema } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, resolveToken } from '../api/client.ts';
+import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
+import { copyText } from '../lib/copy.ts';
 import { durationMs, relativeTime } from '../lib/format.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
 
-/**
- * What the local store is made of, measured on request.
- *
- * The readout above says the store is 3 GB and stops there, which is the number that makes someone
- * open this panel and the number that cannot answer why. This section is the second half of that
- * sentence: how much of it is the record of your work, how much is machinery, and how much is
- * space the file is holding but no longer using.
- *
- * It is asked for rather than polled, and it says when it was taken. The measurement reads every
- * stored event, so it is never on the five-second health path; the price of that is that what you
- * are reading is a photograph of a store that has kept growing since. The timestamp is always on
- * screen for that reason, and there is deliberately no attempt to guess whether it has gone stale:
- * a guess that says "still current" while being wrong is worse than a date the reader can judge.
- */
-
-/*
- * One path, two methods. Reading the last measurement and starting the next one are the same
- * resource: the answer a POST produces is exactly what a GET then returns, and a reload cannot
- * replay a POST, so the ten second scan is not something a refresh can start by accident.
- */
 const STORAGE_PATH = '/api/operations/storage';
 
 type PartKey = StorageCompositionPart['key'];
 
-/*
- * The same five names the CLI prints for the same five parts (`salidium storage composition`), so
- * a reader who has seen one is not made to learn the other. Not table names: the question being
- * answered is what the space is for, and no one asks that about a b-tree.
- */
 const PART_LABEL: Record<PartKey, string> = {
   sessions: 'Recorded sessions',
   checkpoints: 'Replay checkpoints',
   provenance: 'Provenance records',
-  structure: 'Indexes and internal structure',
-  reusable: 'Reusable space',
+  structure: 'Indexes and overhead',
+  reusable: 'Reclaimable space',
 };
 
-/*
- * The order is this file's, not the response's. The bar reads as one sentence, heaviest to
- * lightest and evidence before machinery, and a server that reorders its array must not be able to
- * reshuffle a picture whose legend is written in a fixed order beside it.
- */
 const PART_ORDER: PartKey[] = ['sessions', 'checkpoints', 'provenance', 'structure', 'reusable'];
 
-/** Only for the parts whose name does not already say what they are. */
 function partNote(key: PartKey): ReactNode {
-  if (key === 'checkpoints')
-    return 'Derived state that makes replay fast. Storage optimization rebuilds it.';
-  if (key === 'structure')
-    return 'The remainder after the named parts, measured by difference rather than counted.';
+  if (key === 'checkpoints') return 'Cached replay snapshots. Rebuilt automatically if needed.';
+  if (key === 'structure') return 'SQLite indexes and internal metadata.';
   if (key === 'reusable')
     return (
       <>
-        Pages already deleted inside the file. Compact storage or{' '}
-        <code>salidium storage compact</code> returns them to the disk.
+        Freed space waiting inside the database file. Run Compact or{' '}
+        <code className="mono">salidium storage compact</code> to return it to disk.
       </>
     );
   return undefined;
@@ -85,10 +55,6 @@ export function formatDeletionRange(oldestAt: string | null, newestAt: string | 
   return '';
 }
 
-/*
- * The last two segments, because the column is 288 px and the head of an absolute path is the part
- * every row shares. The whole path stays on the row as its title, so nothing is lost.
- */
 function projectTail(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.length > 2 ? parts.slice(-2).join('/') : path;
@@ -107,14 +73,8 @@ function Parts({ composition }: { composition: StorageComposition }) {
   const measured = new Map(composition.parts.map((part) => [part.key, part.bytes]));
   const parts = PART_ORDER.map((key) => ({ key, bytes: measured.get(key) ?? 0 }));
   const named = parts.reduce((sum, part) => sum + part.bytes, 0);
-  /*
-   * The file is the whole, not the sum of the parts. `structure` is the remainder, so the two
-   * agree by construction; falling back to the sum keeps the bar honest rather than empty if a
-   * future measurement ever reports parts without a file size.
-   */
   const total = composition.fileBytes && composition.fileBytes > 0 ? composition.fileBytes : named;
   const share = (bytes: number) => (total > 0 ? (bytes / total) * 100 : 0);
-  // A part that is present but tiny reads as "under 1%" rather than rounding away to nothing.
   const percent = (bytes: number) => {
     const value = share(bytes);
     return value > 0 && value < 1 ? 'under 1%' : `${Math.round(value)}%`;
@@ -179,21 +139,15 @@ function Projects({
   onForgetProject: (projectPath: string) => void;
 }) {
   if (composition.projects.length === 0) return null;
-  /*
-   * Bars compare the listed projects with each other, not with the store. Against the whole file
-   * the second row is already a hairline and the eighth is nothing, which is a picture that only
-   * repeats what the top row's number said.
-   */
   const peak = Math.max(1, ...composition.projects.map((project) => project.bytes));
   return (
     <>
-      <h4 className="composition-subtitle">Projects</h4>
-      <p className="composition-note">Bars compare each project with the largest one listed.</p>
+      <h4 className="ops-sub-title">Largest workspaces</h4>
       <ol className="composition-projects">
         {composition.projects.map((project) => (
           <li key={project.path}>
             <span className="composition-project-name mono" title={project.path || undefined}>
-              <bdi>{project.path ? projectTail(project.path) : 'No project recorded'}</bdi>
+              <bdi>{project.path ? projectTail(project.path) : 'No workspace recorded'}</bdi>
             </span>
             <span className="composition-project-bytes num">{formatBytes(project.bytes)}</span>
             <span className="composition-project-bar" aria-hidden="true">
@@ -220,15 +174,21 @@ function Projects({
       </ol>
       {composition.projectsOmitted > 0 && (
         <p className="composition-omitted">
-          {composition.projectsOmitted.toLocaleString()} more project
-          {composition.projectsOmitted === 1 ? '' : 's'} not listed
+          {composition.projectsOmitted.toLocaleString()} more{' '}
+          {composition.projectsOmitted === 1 ? 'workspace' : 'workspaces'} not shown
         </p>
       )}
     </>
   );
 }
 
-export function StorageCompositionView({ now }: { now: number }) {
+export function StorageCompositionView({
+  now,
+  storageSizeText,
+}: {
+  now: number;
+  storageSizeText?: string;
+}) {
   const api = useAppStore((state) => state.api);
   const unauthorized = useAppStore((state) => state.unauthorized);
   const operationsPending = useAppStore((state) => state.operationsPending);
@@ -240,12 +200,6 @@ export function StorageCompositionView({ now }: { now: number }) {
   const sectionRef = useRef<HTMLElement>(null);
   const [composition, setComposition] = useState<StorageComposition>();
   const [requestError, setRequestError] = useState<string>();
-  /*
-   * A daemon that answers 404 here does not offer the measurement at all, which is the one case
-   * where this section shows nothing instead of an error: the CLI bundle carries its own copy of
-   * this interface, so a build of the UI can be opened by a daemon older than it is, and an error
-   * banner for a feature that machine simply does not have is noise the reader cannot act on.
-   */
   const [offered, setOffered] = useState(true);
   const [starting, setStarting] = useState(false);
   const [pendingScope, setPendingScope] = useState<StorageDeletionScope>();
@@ -254,8 +208,14 @@ export function StorageCompositionView({ now }: { now: number }) {
   const [confirmCompact, setConfirmCompact] = useState(false);
   const [compactResult, setCompactResult] = useState<StorageCompactResult>();
   const [statusNotice, setStatusNotice] = useState<string>();
-  /* Invalidates a read that a newer read, or the POST that starts a measurement, has overtaken. */
+  const [cleanupPromptCopied, setCleanupPromptCopied] = useState(false);
   const generation = useRef(0);
+
+  useEffect(() => {
+    if (!cleanupPromptCopied) return;
+    const t = setTimeout(() => setCleanupPromptCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [cleanupPromptCopied]);
 
   const read = useCallback(async () => {
     const request = ++generation.current;
@@ -297,12 +257,6 @@ export function StorageCompositionView({ now }: { now: number }) {
     } catch (error) {
       if (request === generation.current) setRequestError(failureMessage(error));
     } finally {
-      /*
-       * Unconditionally, unlike the two calls above it. Guarding this one on the generation leaves
-       * the button disabled forever when a reconnect overtakes the POST, and there is never a
-       * second POST in flight to be confused with this one: the button that sends it is disabled
-       * for as long as this flag is set.
-       */
       setStarting(false);
     }
   }, [unauthorized]);
@@ -366,7 +320,7 @@ export function StorageCompositionView({ now }: { now: number }) {
       if (error instanceof ApiError && error.status === 409 && error.preview) {
         setPreview(error.preview);
         setRequestError(
-          'The session count changed while you were reviewing. Confirm the updated count.',
+          'Session count changed while you were reviewing. Confirm the updated total.',
         );
         return;
       }
@@ -388,31 +342,26 @@ export function StorageCompositionView({ now }: { now: number }) {
   }, [compactStorage, start]);
 
   if (!offered) return null;
-  /*
-   * Nothing at all until the first answer arrives. The empty state of this section is a sentence
-   * saying the store has never been measured, and printing that for the 40 ms before the daemon
-   * says otherwise would be telling the reader something false about their own store.
-   */
   if (!composition && !requestError) return null;
 
   const state = composition?.state ?? 'absent';
   const busy = starting || running || previewLoading || operationsPending !== undefined;
   const action =
     state === 'ready'
-      ? 'Measure again'
+      ? 'Rescan storage'
       : state === 'failed'
         ? 'Try again'
         : running
-          ? 'Measuring…'
+          ? 'Scanning…'
           : 'Analyze storage';
   const stamp =
     state === 'ready'
-      ? `Measured ${relativeTime(composition?.computedAt ?? undefined, now)}`.trim()
+      ? `Scanned ${relativeTime(composition?.computedAt ?? undefined, now)}`.trim()
       : running
-        ? 'Measuring'
+        ? 'Scanning'
         : state === 'failed'
-          ? 'Did not finish'
-          : 'Not measured';
+          ? 'Scan failed'
+          : 'Not scanned';
   const rangeText = preview ? formatDeletionRange(preview.oldestAt, preview.newestAt) : '';
 
   return (
@@ -421,33 +370,32 @@ export function StorageCompositionView({ now }: { now: number }) {
       aria-labelledby="is-composition-title"
       ref={sectionRef}
     >
-      <div className="operations-section-head">
-        <h3 className="mu-title" id="is-composition-title">
-          What is using this space
+      <div className="ops-section-head">
+        <h3 className="ops-section-title" id="is-composition-title">
+          Storage breakdown
         </h3>
-        <span>{stamp}</span>
+        <span className="ops-meta-tag">{stamp}</span>
       </div>
       {state === 'absent' && (
-        <p className="composition-note">
-          Nothing has been measured yet. Measuring reads every stored event and reports how much of
-          this store is your recorded sessions, how much is the machinery that serves them, and how
-          much is space the file can give back.
+        <p className="ops-helper-text">
+          Scan the local database to see how much space goes to sessions, replay snapshots, and
+          reclaimable space.
         </p>
       )}
       {running && (
         <>
           <div className="operations-action-status">
-            <Loading label="Measuring the store" />
+            <Loading label="Scanning local database" />
           </div>
-          <p className="composition-note">
-            This reads every stored event and takes several seconds on a large store. Collection
-            keeps running while it works.
+          <p className="ops-helper-text">
+            Scanning every stored event takes a few seconds on large databases. Collection keeps
+            running in the background.
           </p>
         </>
       )}
       {state === 'failed' && (
-        <p className="is-action-error" role="alert">
-          Measurement did not finish. {composition?.failure ?? 'No reason was reported.'}
+        <p className="ops-error-banner" role="alert">
+          Storage scan did not finish. {composition?.failure ?? 'No error details were returned.'}
         </p>
       )}
       {state === 'ready' && composition && (
@@ -460,11 +408,9 @@ export function StorageCompositionView({ now }: { now: number }) {
               void requestDelete({ kind: 'project', project: projectPath })
             }
           />
-          <p className="composition-note">
-            A measurement, not a live reading. It was taken{' '}
-            {relativeTime(composition.computedAt ?? undefined, now) || 'at an unrecorded time'}
-            {composition.elapsedMs === null ? '' : ` and took ${durationMs(composition.elapsedMs)}`}
-            ; the store has kept changing since.
+          <p className="ops-helper-text">
+            Snapshot from {relativeTime(composition.computedAt ?? undefined, now) || 'earlier'}
+            {composition.elapsedMs === null ? '' : ` (${durationMs(composition.elapsedMs)})`}.
           </p>
         </>
       )}
@@ -474,119 +420,146 @@ export function StorageCompositionView({ now }: { now: number }) {
         </div>
       )}
       {pendingScope && preview && (
-        <div className="operations-retention-confirm" role="alert">
+        <div className="ops-confirm-card" role="alert">
           <p>
             {pendingScope.kind === 'project' ? (
               <>
-                Deleting <code>{pendingScope.project}</code> permanently removes{' '}
+                Deleting <code className="mono">{pendingScope.project}</code> permanently removes{' '}
                 <strong>
                   {preview.sessions.toLocaleString()}{' '}
                   {preview.sessions === 1 ? 'session' : 'sessions'}
                 </strong>{' '}
-                ({preview.eventCount.toLocaleString()}{' '}
-                {preview.eventCount === 1 ? 'event' : 'events'}, {formatBytes(preview.bytes)}
+                ({formatBytes(preview.bytes)}
                 {rangeText ? `, ${rangeText}` : ''}). This cannot be undone.
               </>
             ) : (
               <>
-                Deleting all session history permanently removes{' '}
+                Clearing all history permanently removes{' '}
                 <strong>
                   {preview.sessions.toLocaleString()}{' '}
                   {preview.sessions === 1 ? 'session' : 'sessions'}
                 </strong>{' '}
-                ({preview.eventCount.toLocaleString()}{' '}
-                {preview.eventCount === 1 ? 'event' : 'events'}, {formatBytes(preview.bytes)}
-                {rangeText ? `, ${rangeText}` : ''}). Settings, consumer credentials, and hook
-                configuration stay intact.
+                ({formatBytes(preview.bytes)}
+                {rangeText ? `, ${rangeText}` : ''}). Your settings and connected agents stay
+                intact.
               </>
             )}
           </p>
-          <button
-            type="button"
-            className="btn is-confirm"
-            disabled={busy || preview.sessions === 0}
-            onClick={() => void confirmDelete()}
-          >
-            Delete {preview.sessions.toLocaleString()}{' '}
-            {preview.sessions === 1 ? 'session' : 'sessions'}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => {
-              setPendingScope(undefined);
-              setPreview(undefined);
-            }}
-          >
-            Keep sessions
-          </button>
+          <div className="ops-action-row">
+            <button
+              type="button"
+              className="ops-btn ops-btn-danger"
+              disabled={busy || preview.sessions === 0}
+              onClick={() => void confirmDelete()}
+            >
+              Delete {preview.sessions.toLocaleString()}{' '}
+              {preview.sessions === 1 ? 'session' : 'sessions'}
+            </button>
+            <button
+              type="button"
+              className="ops-btn"
+              disabled={busy}
+              onClick={() => {
+                setPendingScope(undefined);
+                setPreview(undefined);
+              }}
+            >
+              Keep sessions
+            </button>
+          </div>
         </div>
       )}
       {confirmCompact && (
-        <div className="operations-retention-confirm" role="alert">
+        <div className="ops-confirm-card" role="alert">
           <p>
-            Compacting storage pauses collection briefly while SQLite reclaims deleted pages and
-            returns reusable space to the disk.
+            Compacting briefly pauses capture while SQLite reclaims deleted pages and returns space
+            to disk.
           </p>
-          <button
-            type="button"
-            className="btn is-confirm"
-            disabled={busy}
-            onClick={() => void runCompact()}
-          >
-            {operationsPending === 'storage-compact' ? 'Compacting…' : 'Compact storage now'}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => setConfirmCompact(false)}
-          >
-            Cancel
-          </button>
+          <div className="ops-action-row">
+            <button
+              type="button"
+              className="ops-btn ops-btn-primary"
+              disabled={busy}
+              onClick={() => void runCompact()}
+            >
+              {operationsPending === 'storage-compact' ? 'Compacting…' : 'Compact now'}
+            </button>
+            <button
+              type="button"
+              className="ops-btn"
+              disabled={busy}
+              onClick={() => setConfirmCompact(false)}
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       )}
       {statusNotice && (
-        <p className="composition-note" role="status">
+        <p className="ops-helper-text" role="status">
           {statusNotice}
         </p>
       )}
       {compactResult && (
-        <p className="composition-note" role="status">
-          Compacted storage from {formatBytes(compactResult.beforeBytes)} to{' '}
+        <p className="ops-helper-text" role="status">
+          Compacted from {formatBytes(compactResult.beforeBytes)} to{' '}
           {formatBytes(compactResult.afterBytes)} (reclaimed{' '}
           {formatBytes(Math.max(0, compactResult.beforeBytes - compactResult.afterBytes))}).
         </p>
       )}
       {requestError && (
-        <p className="is-action-error" role="alert">
+        <p className="ops-error-banner" role="alert">
           Storage action failed. {requestError}
         </p>
       )}
-      <div className="operations-actions">
-        <button type="button" className="btn" disabled={busy} onClick={() => void start()}>
-          {action}
-        </button>
+      <div className="ops-storage-actions">
+        <div className="ops-action-row">
+          <button
+            type="button"
+            className="ops-btn ops-btn-primary"
+            disabled={busy}
+            onClick={() => void start()}
+          >
+            {action}
+          </button>
+          <button
+            type="button"
+            className="ops-btn"
+            disabled={busy}
+            onClick={() => {
+              setPendingScope(undefined);
+              setPreview(undefined);
+              setConfirmCompact(true);
+            }}
+          >
+            Compact
+          </button>
+          <button
+            type="button"
+            className="ops-btn ops-btn-danger"
+            disabled={busy}
+            onClick={() => void requestDelete({ kind: 'all' })}
+          >
+            Clear history…
+          </button>
+        </div>
         <button
           type="button"
-          className="btn"
-          disabled={busy}
+          className={`agent-prompt-link ${cleanupPromptCopied ? 'is-copied' : ''}`}
           onClick={() => {
-            setPendingScope(undefined);
-            setPreview(undefined);
-            setConfirmCompact(true);
+            void copyText(
+              buildSetupAgentPrompt('storage-cleanup', { storageSize: storageSizeText }),
+            ).then((res) => {
+              if (res === 'copied') setCleanupPromptCopied(true);
+            });
           }}
         >
-          Compact Storage
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={busy}
-          onClick={() => void requestDelete({ kind: 'all' })}
-        >
-          Delete All Sessions…
+          <Icon name={cleanupPromptCopied ? 'check' : 'copy'} />
+          <span>
+            {cleanupPromptCopied
+              ? 'Copied cleanup prompt'
+              : 'Copy storage cleanup prompt for agent'}
+          </span>
         </button>
       </div>
     </section>

@@ -8,6 +8,7 @@ import {
   ModuleEcosystemSchema,
   NodeIdSchema,
   ObjectIdSchema,
+  OverlaySourceSchema,
   PROJECT_MAP_LIMITS,
   RepositoryPathSchema,
   RoleSchema,
@@ -187,6 +188,14 @@ export const MembershipSchema = z.object({
   rule: z.string().max(PROJECT_MAP_LIMITS.ruleLength),
 });
 
+export const SurfaceChangedSchema = z.enum(['exports-touched', 'internal-only', 'unknown']);
+export type SurfaceChanged = z.infer<typeof SurfaceChangedSchema>;
+
+export const ImpactKindSchema = z.enum(['symbol-impacted', 'namespace-imported', 'file-coupled']);
+export type ImpactKind = z.infer<typeof ImpactKindSchema>;
+
+const SymbolNameSchema = z.string().min(1).max(120).refine(printable, UNPRINTABLE);
+
 export const NeighbourSchema = z.object({
   direction: z
     .enum(['imports', 'imported-by'])
@@ -208,6 +217,17 @@ export const NeighbourSchema = z.object({
   role: RoleSchema.nullable(),
   changed: z.boolean().describe('The session changed this neighbour too.'),
   evidence: z.array(EvidenceSchema).max(EXECUTION_LINKS_LIMITS.evidencePerNeighbour),
+  impactKind: ImpactKindSchema.optional().describe(
+    'For imported-by neighbours: whether the caller imports a touched symbol, namespace/whole module, or only untouched symbols.',
+  ),
+  importedSymbols: z
+    .array(SymbolNameSchema)
+    .max(128)
+    .optional()
+    .describe('Symbols imported across this edge, when extracted.'),
+  overlay: OverlaySourceSchema.optional().describe(
+    'Present when this neighbour relation comes from an uncommitted working-tree overlay.',
+  ),
 });
 export type Neighbour = z.infer<typeof NeighbourSchema>;
 
@@ -224,6 +244,12 @@ export const FileLinkSchema = z.object({
     .describe('The path relative to `worktree`, as Salidium observed it when the change was live.'),
   node: NodeIdSchema.nullable().describe('For linked, the file node in the map.'),
   role: RoleSchema.nullable().describe('For linked, the role the map infers from naming, if any.'),
+  surfaceChanged: SurfaceChangedSchema.optional().describe(
+    'Whether diff hunks touched exported symbols, stayed internal-only, or had no diff hunks available.',
+  ),
+  overlay: OverlaySourceSchema.optional().describe(
+    'Present when this file node comes from an uncommitted working-tree overlay.',
+  ),
   modules: z
     .array(MembershipSchema)
     .max(EXECUTION_LINKS_LIMITS.modulesPerFile)
@@ -236,6 +262,8 @@ export const FileLinkSchema = z.object({
   neighboursTruncated: z.boolean(),
 });
 export type FileLink = z.infer<typeof FileLinkSchema>;
+export const LinkedFileSchema = FileLinkSchema;
+export type LinkedFile = FileLink;
 
 export const DependentSchema = z.object({
   module: ModuleRefSchema,

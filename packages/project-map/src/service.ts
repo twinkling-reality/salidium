@@ -12,6 +12,13 @@ import type { BoundName, OptedInRepository, ProjectMap, ProjectMapErrorCode } fr
  * Building is the service's alone: on request, never in the background, one build at a time, rate
  * limited, and cached per (repository, commit).
  */
+export interface WorkingTreeOverlayInput {
+  worktreeRoot: string;
+  mainRoot: string;
+  candidatePaths: ReadonlyArray<string>;
+  isAllowedPath?: (relPath: string) => boolean;
+}
+
 export interface ProjectMapService {
   /** Whether the person has opted this main root in, read from the opt-in file now. */
   isOptedIn(mainRoot: string): boolean;
@@ -24,6 +31,11 @@ export interface ProjectMapService {
   commitExists(mainRoot: string, commit: string): Promise<CommitExistsResult>;
   /** The map at that commit, from the cache or built now, or a bounded refusal. */
   getMap(mainRoot: string, commit: string): Promise<MapResult>;
+  /**
+   * Optional bounded working-tree overlay for dirty uncommitted files in an opted-in repository.
+   * Returns a new map without mutating cached committed maps or `/project-map/v0/maps`.
+   */
+  overlayWorkingTree?(baseMap: ProjectMap, input: WorkingTreeOverlayInput): ProjectMap;
 }
 
 export type MapRefusalCode = Extract<

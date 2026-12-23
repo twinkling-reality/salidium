@@ -1,21 +1,11 @@
 @import "./theme.css";
 
 /*
- * Salidium design tokens. One near-achromatic scale with semantic slots (background 1–3,
- * border 4–6, text 9–10), one accent for interaction, status colours only at indicator scale.
- * Light and dark are generated from the same slots. 13 px base on a 4 px grid; monospace for
- * every evidence token (paths, commands, counts, hashes, exit codes) so form encodes provenance.
+ * Salidium design tokens: layout scale, motion, 6 calibrated studio accents, semantic status
+ * palette, provider and workspace landmark hues, file language cues, Color Expression scaling,
+ * and Interface Density tokens.
  */
 :root {
-  /*
-   * The stacking order, declared once.
-   *
-   * These were four numbers written where each layer happened to be defined, and nothing said how
-   * they related: the raw record drawer was 20 and a panel 30, so opening a record from inside a
-   * panel put it *behind* the thing you opened it from, loading forever out of sight. A scale in
-   * one place is checkable by reading it — the record is the escape hatch from every surface, so
-   * it is above all of them, by construction rather than by whoever edited last.
-   */
   --z-toolbar: 5;
   --z-float: 6;
   --z-sidebar: 30;
@@ -38,163 +28,534 @@
   --space-6: 24px;
   --space-8: 32px;
   --space-10: 40px;
-  /*
-   * One family of corners, and they are squircles rather than rounded rectangles: `corner-shape`
-   * draws a superellipse, which is what makes a small control and a large panel look like the same
-   * shape at different sizes — a shared `border-radius` alone does not, because a circular corner
-   * reads heavier the bigger the box gets. Browsers without `corner-shape` fall back to the
-   * rounded rectangle the radius already describes, which is the shape this app had before.
-   */
+
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
   --row-h: 28px;
 
-  /*
-   * Motion. Two durations and one easing curve for the whole app: `fast` for a control answering
-   * a pointer, `base` for anything that changes the shape of the page. Nothing else is invented
-   * locally — a transition written by hand in a component file is a transition that will not match
-   * the one beside it.
-   *
-   * Both are one-shot: something happened, and the interface catches up.
-   *
-   * **A state that arrives with motion leaves with the same motion reversed.** Nothing appears
-   * over 180ms and vanishes in a frame. This was the rule the doctrine never said, so nothing
-   * followed it: every anchored panel, the scrim over the page and the scrubber at its foot were
-   * animated in and then simply deleted, which reads as the interface losing its place rather
-   * than as the reader putting something away. `.arrives` below is how it is said once, and the
-   * reason it is a transition rather than a pair of keyframes is that a keyframe can only
-   * describe arriving: something removed from the document cannot animate, so an exit written as
-   * an animation has to be timed in JavaScript, and the reduced-motion switch at the foot of
-   * `tokens.css` would then turn the animation off while the timer still waited for it.
-   *
-   * **A continuous indicator is not held to any of this.** Its period and its curve are its own,
-   * stated where its `animation` is declared, with the reason — the loading orb pulses at 1.4s
-   * and eases, the skeleton shimmers at 2.4s and is `linear` because a sweep that eases has a
-   * moment where it looks stuck. Tokenising the periods would make `--motion-base` mean two
-   * unrelated things, and a shared curve exists so that things standing next to each other match,
-   * which a loop never does. The note belongs at the `animation` line because that is where the
-   * period is written; the keyframes describe a shape and hold no timing at all.
-   */
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.32, 0, 0.2, 1);
   --motion-fast: 120ms;
   --motion-base: 180ms;
 
-  /*
-   * Controls. Every button, chip and field is built from these four numbers, which is what makes
-   * a row of them line up without anyone measuring: same height, same corner, same inner gap.
-   */
+  /* Controls and density defaults (Comfortable) */
   --control-h: 28px;
   --control-px: 9px;
   --control-radius: var(--radius-sm);
   --control-gap: 6px;
   --icon: 14px;
-  /* The square footprint of controls that flank a floating surface at the pane's foot. */
   --foot-h: 42px;
-  /*
-   * The measured column the document is set in. Shared by the page and its floating scrubber so
-   * the timeline reads as controlling the document rather than the whole window.
-   */
-  --page-w: 1000px;
-  /*
-   * The ground of anything that floats over the page: translucent enough to admit what is behind
-   * it, blurred enough to stay legible over it. Described once so a floating panel and a floating
-   * control cannot end up two different materials.
-   */
-  --float-bg: color-mix(in srgb, var(--bg) 82%, transparent);
-  --float-blur: blur(12px) saturate(1.6);
+  --topbar-h: 44px;
+  --side-row-py: 7px;
+  --side-row-px: 10px;
+  --side-row-gap: 2px;
+  --side-section-gap: 14px;
+  --page-pad-y: 16px;
+  --brief-gap: 32px;
+  --brief-card-pad: 16px;
+  --brief-card-gap: 10px;
+  --sheet-section-gap: 18px;
+  --dock-bottom-pad: 16px;
 
-  /* Scrollbars are a thumb only; the surface behind them is whatever the panel already is. */
-  --scroll-thumb: rgba(55, 53, 47, 0.2);
-  --scroll-thumb-hover: rgba(55, 53, 47, 0.38);
-  /* Width at which prose stops being comfortable to read. */
+  --page-w: 1060px;
+  --float-blur: blur(12px) saturate(1.6);
+  --scroll-thumb: color-mix(in oklch, var(--text) 16%, transparent);
+  --scroll-thumb-hover: color-mix(in oklch, var(--text) 30%, transparent);
   --measure: 68ch;
 
-  --accent: #3b5bdb;
+  /* Default accent: Glacier blue (light) */
+  --accent: #0e64b8;
+  --accent-text: #0b5094;
   --accent-fg: #ffffff;
-  --accent-soft: rgba(59, 91, 219, 0.1);
-  --ok: #147638;
-  --ok-soft: rgba(21, 128, 61, 0.12);
-  --warn: #8a5a12;
-  --warn-soft: rgba(183, 121, 31, 0.14);
-  --danger: #c0392b;
-  --danger-soft: rgba(192, 57, 43, 0.12);
-  /* Two facets have no status meaning to borrow a colour from, so they get their own. */
-  --facet-why: #7c4bb0;
-  --facet-how: #25708a;
-  /*
-   * Provider identity. The one place a brand colour is allowed: which agent produced a session is
-   * a fact you scan for across a list, and it is identity rather than status, so it cannot be
-   * confused with the verdict palette.
-   */
-  --brand-claude: #a8452a;
-  --brand-claude-soft: rgba(217, 119, 87, 0.14);
-  --brand-codex: #0b7a5e;
-  --brand-codex-soft: rgba(16, 163, 127, 0.14);
-  --diff-add-bg: rgba(21, 128, 61, 0.12);
-  --diff-del-bg: rgba(192, 57, 43, 0.12);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  /*
-   * For panels that float over content rather than sitting in the layout, and — at a fraction of
-   * the spread — for controls that do. A 24 px blur around a 42 px box is a halo wider than the box
-   * is tall: it fills the whole shape and the control reads as a grey chip beside a white panel
-   * wearing the same fill. The two were measured side by side before they were split.
-   */
-  --shadow-float: 0 6px 24px rgb(0 0 0 / 10%), 0 1px 3px rgb(0 0 0 / 8%);
-  --shadow-float-sm: 0 2px 8px rgb(0 0 0 / 7%), 0 1px 2px rgb(0 0 0 / 6%);
+  --accent-soft: color-mix(in oklch, var(--accent) 11%, transparent);
+  --accent-border: color-mix(in oklch, var(--accent) 28%, transparent);
+  --selection: color-mix(in oklch, var(--accent) 16%, transparent);
+
+  /* Verification & status palette (light, WCAG AA+ even over tinted soft fills) */
+  --ok: #0e652e;
+  --warn: #7a4909;
+  --raw-warn-fill: #b57616;
+  --danger: #a32220;
+  --info: #0a5c8f;
+
+  /* Raw calibrated provider identity hues (light) */
+  --raw-brand-claude: #94371d;
+  --raw-brand-codex: #07615a;
+  --raw-brand-opencode: #3e4ab0;
+  --raw-brand-other: #475669;
+
+  /* Raw calibrated workspace landmarks (light, iso-lightness band L 0.446-0.459) */
+  --raw-tone-branch: #5e498d;
+  --raw-tone-surface: #30548a;
+  --raw-tone-folder: #3f5877;
+
+  /* Raw calibrated file language cues (light, iso-lightness band L 0.455-0.470) */
+  --raw-lang-ts: #1d5996;
+  --raw-lang-js: #72530e;
+  --raw-lang-style: #764078;
+  --raw-lang-markup: #196172;
+  --raw-lang-data: #4d5d4b;
+  --raw-lang-systems: #8d412c;
+  --raw-lang-script: #326434;
+
+  /* Color Expression defaults (Balanced, light) */
+  --expr-provider-mix: 100%;
+  --expr-landmark-mix: 100%;
+  --expr-chroma-scale: 1;
+  --expr-tint-bg: 10%;
+  --expr-status-tint-bg: 11%;
+  --expr-tint-border: 24%;
+  --expr-pill-text-mix: 0%;
+  --expr-active-bg: 10%;
+  --expr-active-border: 24%;
+  --expr-lang-opacity: 0.9;
+  --expr-ext-tint-pct: 0%;
+
+  /* Derived runtime semantic tokens */
+  --ok-soft: color-mix(in oklch, var(--ok) var(--expr-status-tint-bg), transparent);
+  --ok-border: color-mix(in oklch, var(--ok) var(--expr-tint-border), transparent);
+  --warn-soft: color-mix(in oklch, var(--raw-warn-fill) var(--expr-status-tint-bg), transparent);
+  --warn-border: color-mix(in oklch, var(--raw-warn-fill) var(--expr-tint-border), transparent);
+  --danger-soft: color-mix(in oklch, var(--danger) var(--expr-status-tint-bg), transparent);
+  --danger-border: color-mix(in oklch, var(--danger) var(--expr-tint-border), transparent);
+  --info-soft: color-mix(in oklch, var(--info) var(--expr-status-tint-bg), transparent);
+  --info-border: color-mix(in oklch, var(--info) var(--expr-tint-border), transparent);
+
+  --brand-claude: color-mix(
+    in oklch,
+    var(--raw-brand-claude) var(--expr-provider-mix),
+    var(--text-secondary)
+  );
+  --brand-claude-soft: color-mix(in oklch, var(--brand-claude) var(--expr-tint-bg), transparent);
+  --brand-claude-border: color-mix(
+    in oklch,
+    var(--brand-claude) var(--expr-tint-border),
+    transparent
+  );
+
+  --brand-codex: color-mix(
+    in oklch,
+    var(--raw-brand-codex) var(--expr-provider-mix),
+    var(--text-secondary)
+  );
+  --brand-codex-soft: color-mix(in oklch, var(--brand-codex) var(--expr-tint-bg), transparent);
+  --brand-codex-border: color-mix(
+    in oklch,
+    var(--brand-codex) var(--expr-tint-border),
+    transparent
+  );
+
+  --brand-opencode: color-mix(
+    in oklch,
+    var(--raw-brand-opencode) var(--expr-provider-mix),
+    var(--text-secondary)
+  );
+  --brand-opencode-soft: color-mix(
+    in oklch,
+    var(--brand-opencode) var(--expr-tint-bg),
+    transparent
+  );
+  --brand-opencode-border: color-mix(
+    in oklch,
+    var(--brand-opencode) var(--expr-tint-border),
+    transparent
+  );
+
+  --brand-other: color-mix(
+    in oklch,
+    var(--raw-brand-other) var(--expr-provider-mix),
+    var(--text-secondary)
+  );
+  --brand-other-soft: color-mix(in oklch, var(--brand-other) var(--expr-tint-bg), transparent);
+  --brand-other-border: color-mix(
+    in oklch,
+    var(--brand-other) var(--expr-tint-border),
+    transparent
+  );
+
+  --tone-branch: color-mix(
+    in oklch,
+    var(--raw-tone-branch) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --tone-branch-soft: color-mix(in oklch, var(--tone-branch) var(--expr-tint-bg), transparent);
+  --tone-branch-border: color-mix(
+    in oklch,
+    var(--tone-branch) var(--expr-tint-border),
+    transparent
+  );
+
+  --tone-surface: color-mix(
+    in oklch,
+    var(--raw-tone-surface) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --tone-surface-soft: color-mix(in oklch, var(--tone-surface) var(--expr-tint-bg), transparent);
+  --tone-surface-border: color-mix(
+    in oklch,
+    var(--tone-surface) var(--expr-tint-border),
+    transparent
+  );
+
+  --tone-folder: color-mix(
+    in oklch,
+    var(--raw-tone-folder) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+
+  --lang-ts: color-mix(
+    in oklch,
+    var(--raw-lang-ts) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --lang-js: color-mix(
+    in oklch,
+    var(--raw-lang-js) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --lang-style: color-mix(
+    in oklch,
+    var(--raw-lang-style) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --lang-markup: color-mix(
+    in oklch,
+    var(--raw-lang-markup) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --lang-data: color-mix(
+    in oklch,
+    var(--raw-lang-data) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --lang-systems: color-mix(
+    in oklch,
+    var(--raw-lang-systems) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --lang-script: color-mix(
+    in oklch,
+    var(--raw-lang-script) var(--expr-landmark-mix),
+    var(--text-secondary)
+  );
+  --lang-other: var(--border-strong);
+
+  --facet-why: var(--tone-branch);
+  --facet-how: var(--lang-markup);
+  --diff-add-bg: color-mix(in oklch, var(--ok) 12%, transparent);
+  --diff-del-bg: color-mix(in oklch, var(--danger) 12%, transparent);
+
+  --shadow: 0 1px 2px rgba(17, 20, 24, 0.06);
+  --shadow-float: 0 14px 36px -14px rgba(17, 20, 24, 0.16), 0 2px 6px -2px rgba(17, 20, 24, 0.06);
+  --shadow-float-sm: 0 4px 14px -4px rgba(17, 20, 24, 0.1), 0 1px 3px rgba(17, 20, 24, 0.05);
 }
 
+/* Curated studio accents (light) */
+:root[data-accent="ember"] {
+  --accent: #ad4120;
+  --accent-text: #923418;
+  --accent-fg: #ffffff;
+}
+
+:root[data-accent="emerald"] {
+  --accent: #0e7454;
+  --accent-text: #0a5d43;
+  --accent-fg: #ffffff;
+}
+
+:root[data-accent="cobalt"] {
+  --accent: #3f50b8;
+  --accent-text: #32409b;
+  --accent-fg: #ffffff;
+}
+
+:root[data-accent="plum"] {
+  --accent: #7e3fa3;
+  --accent-text: #673087;
+  --accent-fg: #ffffff;
+}
+
+:root[data-accent="graphite"] {
+  --accent: #252b34;
+  --accent-text: #1b2028;
+  --accent-fg: #f8f9fb;
+}
+
+/* Color Expression presets (light) */
+:root[data-expression="minimal"] {
+  --expr-provider-mix: 32%;
+  --expr-landmark-mix: 22%;
+  --expr-chroma-scale: 0.72;
+  --expr-tint-bg: 0%;
+  --expr-status-tint-bg: 8%;
+  --expr-tint-border: 0%;
+  --expr-pill-text-mix: 0%;
+  --expr-active-bg: 0%;
+  --expr-active-border: 0%;
+  --expr-lang-opacity: 0.45;
+  --expr-ext-tint-pct: 0%;
+}
+
+:root[data-expression="vivid"] {
+  --expr-provider-mix: 100%;
+  --expr-landmark-mix: 100%;
+  --expr-chroma-scale: 1.2;
+  --expr-tint-bg: 14%;
+  --expr-status-tint-bg: 14%;
+  --expr-tint-border: 40%;
+  --expr-pill-text-mix: 72%;
+  --expr-active-bg: 14%;
+  --expr-active-border: 38%;
+  --expr-lang-opacity: 1;
+  --expr-ext-tint-pct: 78%;
+}
+
+/* Dark mode semantic and accent overrides (system preference) */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --accent: #8fa6ff;
-    --accent-fg: #191919;
-    --accent-soft: rgba(143, 166, 255, 0.14);
-    --ok: #5fcf88;
-    --ok-soft: rgba(95, 207, 136, 0.14);
-    --warn: #e0a83c;
-    --warn-soft: rgba(224, 168, 60, 0.16);
-    --danger: #f0736a;
-    --danger-soft: rgba(240, 115, 106, 0.16);
-    --facet-why: #b98ce0;
-    --facet-how: #57b0c9;
-    --brand-claude: #e79b7d;
-    --brand-claude-soft: rgba(217, 119, 87, 0.16);
-    --brand-codex: #4fc4a3;
-    --brand-codex-soft: rgba(16, 163, 127, 0.16);
-    --diff-add-bg: rgba(95, 207, 136, 0.14);
-    --diff-del-bg: rgba(240, 115, 106, 0.14);
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-float: 0 6px 24px rgb(0 0 0 / 44%), 0 1px 3px rgb(0 0 0 / 30%);
-    --shadow-float-sm: 0 2px 8px rgb(0 0 0 / 34%), 0 1px 2px rgb(0 0 0 / 24%);
-    --scroll-thumb: rgba(237, 237, 236, 0.18);
-    --scroll-thumb-hover: rgba(237, 237, 236, 0.34);
+    --accent: #64c4ff;
+    --accent-text: #75cbff;
+    --accent-fg: #090b0f;
+    --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
+    --accent-border: color-mix(in oklch, var(--accent) 30%, transparent);
+    --selection: color-mix(in oklch, var(--accent) 22%, transparent);
+
+    --ok: #5ad88a;
+    --warn: #f0b95e;
+    --raw-warn-fill: #f0b95e;
+    --danger: #f88d86;
+    --info: #6bc4f0;
+
+    --raw-brand-claude: #e89c7e;
+    --raw-brand-codex: #4fd1c5;
+    --raw-brand-opencode: #9aaaf7;
+    --raw-brand-other: #9fb0c6;
+
+    --raw-tone-branch: #baa5e6;
+    --raw-tone-surface: #8ab0e6;
+    --raw-tone-folder: #97b0cf;
+
+    --raw-lang-ts: #7cb4e8;
+    --raw-lang-js: #d9b86c;
+    --raw-lang-style: #d69ed6;
+    --raw-lang-markup: #71bfd0;
+    --raw-lang-data: #a2b59f;
+    --raw-lang-systems: #e49e87;
+    --raw-lang-script: #8cc884;
+
+    --expr-tint-bg: 13%;
+    --expr-status-tint-bg: 14%;
+    --expr-tint-border: 28%;
+    --expr-active-bg: 12%;
+    --expr-active-border: 28%;
+
+    --diff-add-bg: color-mix(in oklch, var(--ok) 14%, transparent);
+    --diff-del-bg: color-mix(in oklch, var(--danger) 14%, transparent);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
+    --shadow-float:
+      inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px -10px rgba(0, 0, 0, 0.72),
+      0 2px 8px rgba(0, 0, 0, 0.48);
+    --shadow-float-sm:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.5),
+      0 1px 3px rgba(0, 0, 0, 0.34);
+  }
+
+  :root:not([data-theme="light"])[data-accent="ember"] {
+    --accent: #f08e68;
+    --accent-text: #f5a07d;
+    --accent-fg: #120d0a;
+  }
+
+  :root:not([data-theme="light"])[data-accent="emerald"] {
+    --accent: #54cf9e;
+    --accent-text: #6bd8ab;
+    --accent-fg: #08120e;
+  }
+
+  :root:not([data-theme="light"])[data-accent="cobalt"] {
+    --accent: #94a8f8;
+    --accent-text: #a8b8fc;
+    --accent-fg: #0b0e18;
+  }
+
+  :root:not([data-theme="light"])[data-accent="plum"] {
+    --accent: #cf9ae9;
+    --accent-text: #daacf2;
+    --accent-fg: #120b17;
+  }
+
+  :root:not([data-theme="light"])[data-accent="graphite"] {
+    --accent: #dce2ea;
+    --accent-text: #e6ebf2;
+    --accent-fg: #0b0e12;
+  }
+
+  :root:not([data-theme="light"])[data-expression="minimal"] {
+    --expr-tint-bg: 0%;
+    --expr-status-tint-bg: 10%;
+    --expr-tint-border: 0%;
+    --expr-active-bg: 0%;
+    --expr-active-border: 0%;
+  }
+
+  :root:not([data-theme="light"])[data-expression="vivid"] {
+    --expr-tint-bg: 17%;
+    --expr-status-tint-bg: 17%;
+    --expr-tint-border: 44%;
+    --expr-active-bg: 16%;
+    --expr-active-border: 40%;
   }
 }
 
+/* Explicit dark mode ([data-theme="dark"]) */
 :root[data-theme="dark"] {
-  --accent: #8fa6ff;
-  --accent-fg: #191919;
-  --accent-soft: rgba(143, 166, 255, 0.14);
-  --ok: #5fcf88;
-  --ok-soft: rgba(95, 207, 136, 0.14);
-  --warn: #e0a83c;
-  --warn-soft: rgba(224, 168, 60, 0.16);
-  --danger: #f0736a;
-  --danger-soft: rgba(240, 115, 106, 0.16);
-  --facet-why: #b98ce0;
-  --facet-how: #57b0c9;
-  --brand-claude: #e79b7d;
-  --brand-claude-soft: rgba(217, 119, 87, 0.16);
-  --brand-codex: #4fc4a3;
-  --brand-codex-soft: rgba(16, 163, 127, 0.16);
-  --diff-add-bg: rgba(95, 207, 136, 0.14);
-  --diff-del-bg: rgba(240, 115, 106, 0.14);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-float: 0 6px 24px rgb(0 0 0 / 44%), 0 1px 3px rgb(0 0 0 / 30%);
-  --shadow-float-sm: 0 2px 8px rgb(0 0 0 / 34%), 0 1px 2px rgb(0 0 0 / 24%);
-  --scroll-thumb: rgba(237, 237, 236, 0.18);
-  --scroll-thumb-hover: rgba(237, 237, 236, 0.34);
+  --accent: #64c4ff;
+  --accent-text: #75cbff;
+  --accent-fg: #090b0f;
+  --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
+  --accent-border: color-mix(in oklch, var(--accent) 30%, transparent);
+  --selection: color-mix(in oklch, var(--accent) 22%, transparent);
+
+  --ok: #5ad88a;
+  --warn: #f0b95e;
+  --raw-warn-fill: #f0b95e;
+  --danger: #f88d86;
+  --info: #6bc4f0;
+
+  --raw-brand-claude: #e89c7e;
+  --raw-brand-codex: #4fd1c5;
+  --raw-brand-opencode: #9aaaf7;
+  --raw-brand-other: #9fb0c6;
+
+  --raw-tone-branch: #baa5e6;
+  --raw-tone-surface: #8ab0e6;
+  --raw-tone-folder: #97b0cf;
+
+  --raw-lang-ts: #7cb4e8;
+  --raw-lang-js: #d9b86c;
+  --raw-lang-style: #d69ed6;
+  --raw-lang-markup: #71bfd0;
+  --raw-lang-data: #a2b59f;
+  --raw-lang-systems: #e49e87;
+  --raw-lang-script: #8cc884;
+
+  --expr-tint-bg: 13%;
+  --expr-status-tint-bg: 14%;
+  --expr-tint-border: 28%;
+  --expr-active-bg: 12%;
+  --expr-active-border: 28%;
+
+  --diff-add-bg: color-mix(in oklch, var(--ok) 14%, transparent);
+  --diff-del-bg: color-mix(in oklch, var(--danger) 14%, transparent);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
+  --shadow-float:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px -10px rgba(0, 0, 0, 0.72),
+    0 2px 8px rgba(0, 0, 0, 0.48);
+  --shadow-float-sm:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.5),
+    0 1px 3px rgba(0, 0, 0, 0.34);
+}
+
+:root[data-theme="dark"][data-accent="ember"] {
+  --accent: #f08e68;
+  --accent-text: #f5a07d;
+  --accent-fg: #120d0a;
+}
+
+:root[data-theme="dark"][data-accent="emerald"] {
+  --accent: #54cf9e;
+  --accent-text: #6bd8ab;
+  --accent-fg: #08120e;
+}
+
+:root[data-theme="dark"][data-accent="cobalt"] {
+  --accent: #94a8f8;
+  --accent-text: #a8b8fc;
+  --accent-fg: #0b0e18;
+}
+
+:root[data-theme="dark"][data-accent="plum"] {
+  --accent: #cf9ae9;
+  --accent-text: #daacf2;
+  --accent-fg: #120b17;
+}
+
+:root[data-theme="dark"][data-accent="graphite"] {
+  --accent: #dce2ea;
+  --accent-text: #e6ebf2;
+  --accent-fg: #0b0e12;
+}
+
+:root[data-theme="dark"][data-expression="minimal"] {
+  --expr-tint-bg: 0%;
+  --expr-status-tint-bg: 10%;
+  --expr-tint-border: 0%;
+  --expr-active-bg: 0%;
+  --expr-active-border: 0%;
+}
+
+:root[data-theme="dark"][data-expression="vivid"] {
+  --expr-tint-bg: 17%;
+  --expr-status-tint-bg: 17%;
+  --expr-tint-border: 44%;
+  --expr-active-bg: 16%;
+  --expr-active-border: 40%;
+}
+
+/* Progressive enhancement for Vivid chroma lift at constant OKLCH lightness */
+@supports (color: oklch(from red l c h)) {
+  :root[data-expression="vivid"] {
+    --brand-claude: oklch(from var(--raw-brand-claude) l calc(c * var(--expr-chroma-scale)) h);
+    --brand-codex: oklch(from var(--raw-brand-codex) l calc(c * var(--expr-chroma-scale)) h);
+    --brand-opencode: oklch(from var(--raw-brand-opencode) l calc(c * var(--expr-chroma-scale)) h);
+    --tone-branch: oklch(from var(--raw-tone-branch) l calc(c * var(--expr-chroma-scale)) h);
+    --tone-surface: oklch(from var(--raw-tone-surface) l calc(c * var(--expr-chroma-scale)) h);
+    --tone-folder: oklch(from var(--raw-tone-folder) l calc(c * var(--expr-chroma-scale)) h);
+    --lang-ts: oklch(from var(--raw-lang-ts) l calc(c * var(--expr-chroma-scale)) h);
+    --lang-js: oklch(from var(--raw-lang-js) l calc(c * var(--expr-chroma-scale)) h);
+    --lang-style: oklch(from var(--raw-lang-style) l calc(c * var(--expr-chroma-scale)) h);
+    --lang-markup: oklch(from var(--raw-lang-markup) l calc(c * var(--expr-chroma-scale)) h);
+    --lang-systems: oklch(from var(--raw-lang-systems) l calc(c * var(--expr-chroma-scale)) h);
+    --lang-script: oklch(from var(--raw-lang-script) l calc(c * var(--expr-chroma-scale)) h);
+  }
+}
+
+/* Interface density presets (placed before pointer: coarse so touch hit targets stay >= 36px) */
+:root[data-density="compact"] {
+  --row-h: 24px;
+  --control-h: 26px;
+  --control-px: 7px;
+  --topbar-h: 40px;
+  --side-row-py: 4px;
+  --side-row-px: 8px;
+  --side-row-gap: 1px;
+  --side-section-gap: 10px;
+  --page-pad-y: 12px;
+  --brief-gap: 20px;
+  --brief-card-pad: 12px;
+  --brief-card-gap: 6px;
+  --sheet-section-gap: 14px;
+  --dock-bottom-pad: 12px;
+}
+
+:root[data-density="spacious"] {
+  --row-h: 34px;
+  --control-h: 32px;
+  --control-px: 11px;
+  --topbar-h: 48px;
+  --side-row-py: 10px;
+  --side-row-px: 12px;
+  --side-row-gap: 3px;
+  --side-section-gap: 18px;
+  --page-pad-y: 22px;
+  --brief-gap: 40px;
+  --brief-card-pad: 20px;
+  --brief-card-gap: 14px;
+  --sheet-section-gap: 22px;
+  --dock-bottom-pad: 20px;
 }
 
 *,
@@ -214,99 +575,34 @@
     corner-shape: squircle;
   }
 
-  /* Circles must stay circles: a squircle at 50% is a rounded square. */
+  /* Circles and micro rounded-squares stay geometrically crisp. */
   [class*="dot"],
   [class*="mark"],
   [class*="pulse"],
+  .theme-toggle,
   .opt-mark,
-  .pop-help {
+  .pop-help,
+  .appearance-swatch,
+  .file-lang-mark {
     corner-shape: round;
   }
 }
 
 /*
- * Arriving, and leaving the same way.
- *
- * Something that was not on screen a moment ago fades in and settles from the direction it came
- * from, and when it goes it retraces that exactly. One gesture, composed by everything that
- * appears: a popover hangs under its trigger and so comes down (`--rise` negative), the scrubber
- * stands at the pane's foot and so comes up, the session list is docked to the window's left edge
- * and so comes in from it (`--slide`). The surface states its own direction; one that only fades
- * states neither.
- *
- * Transform and opacity only, and translate rather than scale, for a reason that is not taste.
- * The page's clearance under the floating foot is measured from the foot's own box
- * (`useFootSpace`), so anything that changes that box animates the document's bottom padding with
- * it and fires a ResizeObserver on every frame. A translate leaves the height exactly where
- * layout put it; a scale does not, because `getBoundingClientRect` reports the transformed
- * rectangle.
- *
- * It is achromatic on purpose. Colour in this app means a verdict (app.css, rule 4), and a panel
- * opening is not a verdict.
- *
- * `visibility` carries the closed state rather than opacity alone. A closed surface is out of the
- * accessibility tree and out of the tab order because it is `visibility: hidden`, which no
- * component has to remember to arrange, and which reaches the end of the fade rather than the
- * start of it: `visibility` is the one property whose interpolation was always defined this way,
- * so a surface on its way to `hidden` stays `visible` for the whole duration and flips on the
- * last frame. `@starting-style` still earns its place: a surface whose subtree React only mounts
- * on the first open is inserted already carrying `.is-open`, and an element that has just entered
- * the document has no before-change style of its own to fade from.
- *
- * This was `display: none` held through the fade by `transition-behavior: allow-discrete`, which
- * is the idiom the specification is written around and the one every article recommends. It does
- * not run in Firefox, and the failure is silent. Measured on 2026-08-20 against Gecko 153,
- * Blink 151 and WebKit 26: the entrance works in all three, and on leaving Firefox reports
- * `display: none` and zero running transitions where the other two report the element still
- * painted at opacity 0.5. The cause is below CSS and no rewriting of these rules reaches it:
- * `display` is not in Gecko's animatable set at all, so `element.animate([{ display: 'block' },
- * { display: 'none' }])` comes back with the `display` key stripped, `@keyframes` drops it too,
- * and a `block` to `flex` change is refused as flatly as a change to `none`. Every arrangement
- * tried failed the same way: the one this file used to have, the textbook pairing of a base
- * `display: none` with an open `.is-open` rule, longhands, `transition: all`, a delayed discrete
- * step, `var()` in the value, `:has()`, a container query, popover, dialog, `::after` and shadow
- * DOM. Not one produced a `transitionrun` for `display` in Firefox, while the same harness saw
- * one under Blink and WebKit for every arrangement that should have had one.
- *
- * `@supports` cannot gate it either, and that is worth stating because it looks like it should:
- * Gecko implements `allow-discrete` properly for other properties, so every honest query about
- * the feature answers true there. Only irrelevant queries have the right truth table today, and
- * a gate keyed to one of those decays into a silent wrong answer the day Firefox ships the
- * unrelated feature it was keyed to.
- *
- * So the closed state is split across two properties that Gecko does interpolate. `visibility`
- * carries the accessibility tree and the tab order; `position` carries the layout footprint, for
- * the two surfaces that have one. `--leave-delay` is what makes the second land at the end of the
- * fade instead of the start: zero while open, so a surface rejoins the flow the moment it is
- * asked for, and one fade long while closed, so the room is given back only once the surface has
- * gone. It is derived from `--motion-base` rather than written down, because a delay that drifts
- * from the duration is a surface that leaves its shape behind or loses it mid-gesture.
- *
- * `content-visibility: hidden` was tried first and is the better fit on paper: it collapses the
- * box on its own, so no surface would need to say anything about `position`. It was reverted.
- * Gecko creates transitions on elements inside skipped contents and then never advances them.
- * Five `CSSTransition`s on one `.opt-mark` inside a popover that had never been opened, stuck at
- * `currentTime: 0` and `playState: 'running'` for as long as the page was up. Anything awaiting
- * `getAnimations()` hangs on them, which is how it was found: the accessibility scan in
- * `tests/e2e/salidium.spec.ts` settles animations before measuring contrast, and it timed out.
- *
- * What that leaves is the fade itself. For those 180ms the surface is still painted and still
- * holds whatever it holds, so it is deaf to the pointer here, and the two surfaces with something
- * focusable in them are marked `inert` from the same boolean that opens them. Neither is a timer
- * and neither is a second source of truth; they are the same state said in the one place CSS
- * cannot reach.
- *
- * Here rather than in `primitives.css` because the public site imports this file and not that
- * one, and a docs menu opening at a different speed from the same panel in the product was the
- * whole of what a second copy bought. Reduced motion needs no counterpart: with `tokens.css`
- * switching transitions off, a surface is simply there and then simply gone, which is the whole
- * of what the motion was going to say.
+ * Held across a theme swap so unrelated page borders and cards repaint atomically,
+ * while exempting the theme toggle icon so its rotational cross-fade stays smooth.
  */
+:root[data-theming] *:not(.theme-toggle):not(.theme-glyph):not(.theme-glyph *),
+:root[data-theming] *::before,
+:root[data-theming] *::after {
+  transition: none !important;
+}
+
 .arrives {
-  /* Zero while open, one fade while closing. See the note above; `app.css` states the values. */
   --leave-delay: 0s;
+  --scale-from: 1;
   opacity: 0;
-  transform: translate(var(--slide, 0), var(--rise, 0));
+  transform: translate(var(--slide, 0), var(--rise, 0)) scale(var(--scale-from, 1));
   transition:
     opacity var(--motion-base) var(--ease),
     transform var(--motion-base) var(--ease),
@@ -314,17 +610,32 @@
     position 0s var(--leave-delay) allow-discrete;
 }
 
-/*
- * Out-specifies whatever the surface itself declares, so each surface keeps stating what it is
- * when it is open and none of them has to restate what it is when it is closed. The two whose
- * closed box the layout can see, `.rewind` under the document it scrubs and `.side` folded out of
- * the shell's grid, add a `position` of their own beside their own rules in `app.css`; the
- * delay above is what times it.
- *
- * Deaf to the pointer from the moment it is dismissed, not from the moment it finishes leaving. A
- * backdrop that is on its way out is still a full-window box for as long as the fade lasts, and
- * catching a click there would reopen the thing the reader has just put away.
- */
+.arrives[data-arrive="down"] {
+  --rise: -5px;
+  --scale-from: 0.985;
+  transform-origin: top center;
+}
+
+.arrives[data-arrive="up"] {
+  --rise: 6px;
+  --scale-from: 0.985;
+  transform-origin: bottom center;
+}
+
+.arrives[data-arrive="left"] {
+  --slide: -8px;
+}
+
+.arrives[data-arrive="right"] {
+  --slide: 8px;
+}
+
+.arrives[data-arrive="fade"] {
+  --rise: 0;
+  --slide: 0;
+  --scale-from: 1;
+}
+
 .arrives:not(.is-open) {
   --leave-delay: var(--motion-base);
   visibility: hidden;
@@ -339,6 +650,28 @@
 @starting-style {
   .arrives.is-open {
     opacity: 0;
-    transform: translate(var(--slide, 0), var(--rise, 0));
+    transform: translate(var(--slide, 0), var(--rise, 0)) scale(var(--scale-from, 1));
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-h: 36px;
+    --control-px: 12px;
+    --row-h: 36px;
+  }
+
+  .canvas-delta-pill,
+  .canvas-mode-btn,
+  .canvas-query-trigger,
+  .canvas-query-chip,
+  .canvas-footprint-row,
+  .canvas-topology-node,
+  .topbar-btn {
+    min-height: 36px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    padding-left: 12px;
+    padding-right: 12px;
   }
 }

@@ -3,6 +3,7 @@ export type SectionMarkerStyle = 'none' | 'square' | 'number';
 export type BackdropFillMode = 'solid' | 'gradient';
 
 export interface CanvasSectionVisibility {
+  briefLead: boolean;
   agentAndTools: boolean;
   editedFilesSummary: boolean;
   checksAndReview: boolean;
@@ -60,6 +61,7 @@ export const DEFAULT_CANVAS_STYLE_CONFIG: CanvasStyleConfig = {
   connectorColor: '#9c988e',
   sectionMarker: 'none',
   sections: {
+    briefLead: true,
     agentAndTools: true,
     editedFilesSummary: false,
     checksAndReview: true,
@@ -311,7 +313,123 @@ export function canvasStyleToInlineVars(config: CanvasStyleConfig): Record<strin
     '--custom-accent-color': config.accentColor,
     '--custom-connector-width': `${config.connectorWidthPx}`,
     '--custom-connector-color': config.connectorColor,
+    '--ev-word-bg-mix': isLightSurface ? '4.5%' : '7.5%',
+    '--ev-prose-letter-spacing': isLightSurface ? '0em' : '0.004em',
   };
+}
+
+/** True when any palette/color/backdrop property differs from DEFAULT_CANVAS_STYLE_CONFIG. */
+export function hasCustomCanvasPalette(config: CanvasStyleConfig): boolean {
+  const d = DEFAULT_CANVAS_STYLE_CONFIG;
+  return (
+    config.fillMode !== d.fillMode ||
+    config.canvasBgPrimary !== d.canvasBgPrimary ||
+    config.canvasBgSecondary !== d.canvasBgSecondary ||
+    config.canvasGradientAngle !== d.canvasGradientAngle ||
+    config.cardBgColor !== d.cardBgColor ||
+    config.cardBgOpacity !== d.cardBgOpacity ||
+    config.borderColor !== d.borderColor ||
+    config.borderOpacity !== d.borderOpacity ||
+    config.headingColor !== d.headingColor ||
+    config.textColor !== d.textColor ||
+    config.mutedTextColor !== d.mutedTextColor ||
+    config.accentColor !== d.accentColor ||
+    config.connectorColor !== d.connectorColor
+  );
+}
+
+/** True when any structural/layout property differs from DEFAULT_CANVAS_STYLE_CONFIG. */
+export function hasCustomCanvasLayout(config: CanvasStyleConfig): boolean {
+  const d = DEFAULT_CANVAS_STYLE_CONFIG;
+  return (
+    config.cardBlurPx !== d.cardBlurPx ||
+    config.cornerRadiusPx !== d.cornerRadiusPx ||
+    config.cardPaddingPx !== d.cardPaddingPx ||
+    config.cardGapPx !== d.cardGapPx ||
+    config.borderWidthPx !== d.borderWidthPx ||
+    config.connectorStyle !== d.connectorStyle ||
+    config.connectorWidthPx !== d.connectorWidthPx ||
+    config.sectionMarker !== d.sectionMarker ||
+    config.sections.briefLead !== d.sections.briefLead ||
+    config.sections.agentAndTools !== d.sections.agentAndTools ||
+    config.sections.editedFilesSummary !== d.sections.editedFilesSummary ||
+    config.sections.checksAndReview !== d.sections.checksAndReview ||
+    config.sections.codeMap !== d.sections.codeMap ||
+    config.sections.coverageMeter !== d.sections.coverageMeter
+  );
+}
+
+/** Resets only custom canvas palette overrides while preserving section visibility and curve settings. */
+export function resetCanvasPalette(config: CanvasStyleConfig): CanvasStyleConfig {
+  const d = DEFAULT_CANVAS_STYLE_CONFIG;
+  return {
+    ...config,
+    fillMode: d.fillMode,
+    canvasBgPrimary: d.canvasBgPrimary,
+    canvasBgSecondary: d.canvasBgSecondary,
+    canvasGradientAngle: d.canvasGradientAngle,
+    cardBgColor: d.cardBgColor,
+    cardBgOpacity: d.cardBgOpacity,
+    borderColor: d.borderColor,
+    borderOpacity: d.borderOpacity,
+    headingColor: d.headingColor,
+    textColor: d.textColor,
+    mutedTextColor: d.mutedTextColor,
+    accentColor: d.accentColor,
+    connectorColor: d.connectorColor,
+  };
+}
+
+/**
+ * Emits only `--custom-*` inline CSS overrides for fields the user explicitly changed away from
+ * DEFAULT_CANVAS_STYLE_CONFIG so global Surface Theme, Dark Mode, Accent Color, and Interface
+ * Density flow cleanly into `.canvas-shell` by default.
+ */
+export function canvasStyleToOverrideVars(config: CanvasStyleConfig): Record<string, string> {
+  const d = DEFAULT_CANVAS_STYLE_CONFIG;
+  const full = canvasStyleToInlineVars(config);
+  const overrides: Record<string, string> = {};
+  const copyVar = (key: string) => {
+    const val = full[key];
+    if (val !== undefined) overrides[key] = val;
+  };
+
+  if (hasCustomCanvasPalette(config)) {
+    copyVar('--custom-canvas-bg');
+    copyVar('--custom-card-bg');
+    copyVar('--custom-card-subtle-bg');
+    copyVar('--custom-border-color');
+    copyVar('--custom-inner-border-color');
+    copyVar('--custom-heading-color');
+    copyVar('--custom-text-color');
+    copyVar('--custom-muted-color');
+    copyVar('--custom-accent-color');
+    copyVar('--custom-connector-color');
+    copyVar('--ev-word-bg-mix');
+    copyVar('--ev-prose-letter-spacing');
+  }
+
+  if (config.cardBlurPx !== d.cardBlurPx) {
+    copyVar('--custom-card-blur');
+  }
+  if (config.cornerRadiusPx !== d.cornerRadiusPx) {
+    copyVar('--custom-radius');
+    copyVar('--custom-radius-inner');
+  }
+  if (config.cardPaddingPx !== d.cardPaddingPx) {
+    copyVar('--custom-padding');
+  }
+  if (config.cardGapPx !== d.cardGapPx) {
+    copyVar('--custom-gap');
+  }
+  if (config.borderWidthPx !== d.borderWidthPx) {
+    copyVar('--custom-border-width');
+  }
+  if (config.connectorWidthPx !== d.connectorWidthPx) {
+    copyVar('--custom-connector-width');
+  }
+
+  return overrides;
 }
 
 export function buildConnectorPath(

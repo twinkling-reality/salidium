@@ -1,4 +1,9 @@
-import { type FeedMessage, FeedMessageSchema } from './schemas.ts';
+import {
+  type ExecutionBriefDocument,
+  ExecutionBriefDocumentSchema,
+  type FeedMessage,
+  FeedMessageSchema,
+} from './schemas.ts';
 
 /**
  * Reads one feed `data:` payload the way the compatibility rules require.
@@ -14,4 +19,12 @@ export function readFeedMessage(data: string | unknown): FeedMessage | null {
   const known = FeedMessageSchema.options.some((option) => option.shape.type.value === type);
   if (!known) return null;
   return FeedMessageSchema.parse(value);
+}
+
+/**
+ * Parses and validates a v1.2 execution brief response (`ExecutionBriefDocument`).
+ */
+export function parseExecutionBrief(input: unknown): ExecutionBriefDocument {
+  const value: unknown = typeof input === 'string' ? JSON.parse(input) : input;
+  return ExecutionBriefDocumentSchema.parse(value);
 }

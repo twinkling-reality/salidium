@@ -36,6 +36,8 @@ import {
   PROTOCOL_VERSION,
   type StorageComposition,
 } from '@salidium/protocol';
+import { loadCompanionConfig } from './companion/config.ts';
+import { CompanionCredentialVerifier } from './companion/credentials.ts';
 import { type DaemonConfig, daemonPaths, resolveDaemonConfig } from './config/daemonConfig.ts';
 import {
   deletePersonalization,
@@ -52,11 +54,13 @@ import {
   writeConsumerDiscovery,
 } from './consumer/discovery.ts';
 import { createConsumerRoutes } from './consumer/routes.ts';
+import { type AskSessionAttempt, askSessionWithBackend } from './enrich/askSession.ts';
 import { explainedConfiguration } from './enrich/explainerBackends.ts';
 import { listOllamaModels } from './enrich/ollamaBackend.ts';
 import { personalizeExplanation } from './enrich/personalizeExplanation.ts';
 import { FileLocationEnricher } from './enrichers/fileLocation.ts';
 import { GitSnapshotEnricher } from './enrichers/gitSnapshot.ts';
+import { createExplorerRoutes } from './explorer/routes.ts';
 import { type CodexHookTrust, inspectCodexHookTrust } from './ingest/codexHookTrust.ts';
 import {
   expireCollectionPause,
@@ -76,6 +80,7 @@ import { HOOK_PAUSE_FILE } from './ingest/limits.ts';
 import { writeRelayScript } from './ingest/relayScript.ts';
 import { StoreTailer } from './ingest/storeTailer.ts';
 import { TranscriptTailer } from './ingest/transcriptTailer.ts';
+import { TriadBridge } from './integrations/triadBridge.ts';
 import { createSessionLinks } from './links/sessionLinks.ts';
 import { createLogger } from './logging/logger.ts';
 import {
@@ -338,6 +343,11 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   const abortPersonalization = () => {
     for (const controller of personalizationCalls.values()) controller.abort();
     personalizationCalls.clear();
+  };
+  const askCalls = new Map<string, AbortController>();
+  const abortAskCalls = () => {
+    for (const controller of askCalls.values()) controller.abort();
+    askCalls.clear();
   };
   const activeExplainer = () =>
     explainedConfiguration(stored.explainerBackend, stored.explainerModel, process.env);
@@ -681,10 +691,44 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   const consumerCredentials = new ConsumerCredentialVerifier(config.home, (reason) =>
     log.warn(reason),
   );
+  const companionAuth = new CompanionCredentialVerifier(config.home, (reason) => log.warn(reason));
+  const companionConfig = () => loadCompanionConfig(config.home);
+  const scanRecentSessionVerifications = () => {
+    let designChecks = 0;
+    let visualCaptures = 0;
+    for (const summary of registry.listSessions().slice(0, 32)) {
+      const state = registry.peek(summary.id)?.state ?? registry.readSession(summary.id)?.state;
+      if (!state) continue;
+      for (const v of state.verifications) {
+        const isNoru =
+          v.runner === 'noru' || v.command.startsWith('noru:') || v.visualObservation !== undefined;
+        if (isNoru) {
+          visualCaptures += 1;
+        } else if (v.method === 'design') {
+          designChecks += 1;
+        }
+      }
+    }
+    return { designChecks, visualCaptures };
+  };
+  const triadBridge = new TriadBridge({
+    userHome: config.userHome,
+    designChecksCount: () => scanRecentSessionVerifications().designChecks,
+    visualCapturesCount: () => scanRecentSessionVerifications().visualCaptures,
+  });
+  let sessionLinksRef: ReturnType<ReturnType<typeof createSessionLinks>['handler']> | undefined;
   const consumer = createConsumerRoutes({
     registry,
     credentials: consumerCredentials,
     discovery,
+    sessionLinks: (req) =>
+      sessionLinksRef
+        ? sessionLinksRef(req)
+        : Promise.resolve({
+            status: 404 as const,
+            error: 'not-found' as const,
+            message: 'session not found',
+          }),
     ...(overrides.now ? { now: overrides.now } : {}),
     log,
   });
@@ -703,6 +747,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     log,
     ...(overrides.now ? { now: overrides.now } : {}),
   }).handler({ maps });
+  sessionLinksRef = sessionLinks;
   const projectMap = createProjectMapRoutes({
     maps,
     credentials: consumerCredentials,
@@ -710,8 +755,16 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     ...(overrides.now ? { now: overrides.now } : {}),
     log,
   });
+  const explorer = createExplorerRoutes({
+    home: config.home,
+    store,
+    catalogHome: config.userHome,
+  });
   const server = createHttpServer({
     consumer,
+    companionAuth,
+    companionConfig,
+    triadBridge,
     storeRecords: {
       isStoreProvider: (provider) =>
         providerRegistry
@@ -925,6 +978,9 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
         };
         writeSettings(config.home, candidate);
         Object.assign(stored, candidate);
+        if (effectiveCadence(stored.explainerCadence) === 'off') {
+          abortAskCalls();
+        }
         // The environment still outranks the choice; it is the choice that was stored, not the
         // effect. A reader who unsets the variable and restarts gets the stop they picked.
         registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));
@@ -982,7 +1038,55 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
         if (profile.revision !== personalization.revision) return { status: 'stale' as const };
         return result;
       },
+      askSession: async (
+        sessionId,
+        request,
+        signal,
+      ): Promise<AskSessionAttempt | { status: 'not-found' }> => {
+        const snapshot = registry.snapshot(sessionId, 0);
+        if (!snapshot) return { status: 'not-found' as const };
+        const cadence = effectiveCadence(stored.explainerCadence);
+        const active = activeExplainer();
+        const previous = askCalls.get(sessionId);
+        previous?.abort();
+        const controller = new AbortController();
+        askCalls.set(sessionId, controller);
+        const onCallerAbort = () => controller.abort();
+        if (signal?.aborted) {
+          controller.abort();
+        } else {
+          signal?.addEventListener('abort', onCallerAbort, { once: true });
+        }
+        try {
+          let links: Parameters<typeof askSessionWithBackend>[2]['links'];
+          if (sessionLinksRef) {
+            const linksResult = await sessionLinksRef({
+              sessionId,
+              query: new URLSearchParams(),
+            });
+            if ('body' in linksResult) {
+              links = linksResult.body as unknown as NonNullable<
+                Parameters<typeof askSessionWithBackend>[2]['links']
+              >;
+            }
+          }
+          return await askSessionWithBackend(snapshot.state as RunState, request, {
+            cadence,
+            mode: active.mode,
+            storedBackend: stored.explainerBackend,
+            model: active.model,
+            links,
+            structural: explorer.getCachedSessionStructuralSummary(sessionId),
+            signal: controller.signal,
+            onFailure: (reason) => log.warn('session ask synthesis failed', { sessionId, reason }),
+          });
+        } finally {
+          signal?.removeEventListener('abort', onCallerAbort);
+          if (askCalls.get(sessionId) === controller) askCalls.delete(sessionId);
+        }
+      },
     },
+    explorer,
     log,
   });
   let stopped = false;
@@ -997,6 +1101,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     if (stopped) return;
     stopped = true;
     abortPersonalization();
+    abortAskCalls();
     if (retentionTimer) clearInterval(retentionTimer);
     if (usageBackfillRetryTimer) clearTimeout(usageBackfillRetryTimer);
     if (usageBackfillWorker) void usageBackfillWorker.terminate();
@@ -1013,6 +1118,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     await historyWarmup.stop();
     // Tell open consumer feeds why they are ending before the connections are cut below.
     consumer.close();
+    explorer.close();
     removeConsumerDiscovery(config.home, process.pid);
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
     // The UI keeps long-lived SSE connections open. `server.close()` stops new requests but waits
@@ -1029,9 +1135,13 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       /* ignore */
     }
   };
+  const initialCompanion = companionConfig();
+  const listenHost = initialCompanion.enabled
+    ? initialCompanion.bindHost || '0.0.0.0'
+    : '127.0.0.1';
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(config.port, '127.0.0.1', () => {
+    server.listen(config.port, listenHost, () => {
       server.off('error', reject);
       resolve();
     });

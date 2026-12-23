@@ -1,7 +1,11 @@
 import type { Explanation, SessionView } from '@salidium/core';
 import type { ExecutionLinks } from '@salidium/project-map';
+import type { SessionSummary } from '@salidium/protocol';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApiClient, UiExecutionLinks } from '../api/client.ts';
 import {
   buildConnectorPath,
   canvasStyleToInlineVars,
@@ -11,12 +15,14 @@ import {
   parseHexRgb,
 } from '../lib/visualPresets.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { InlineEvidencePopover } from './canvas/InlineEvidencePopover.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
+import { SessionRow } from './SessionList.tsx';
 
 function makeSessionView(): SessionView {
   return {
     strip: {
-      status: 'completed',
+      status: 'ended',
       turns: 2,
       filesChanged: 2,
       linesAdded: 48,
@@ -98,7 +104,7 @@ function makeSessionView(): SessionView {
           changeCount: 2,
           linesAdded: 30,
           linesRemoved: 8,
-          kinds: ['edit'],
+          kinds: ['update'],
           lastChangedAt: '2026-04-01T12:01:00.000Z',
           lastCallId: 'call-edit-1',
           verifiedAfter: true,
@@ -110,7 +116,7 @@ function makeSessionView(): SessionView {
           changeCount: 1,
           linesAdded: 18,
           linesRemoved: 4,
-          kinds: ['edit'],
+          kinds: ['update'],
           lastChangedAt: '2026-04-01T12:04:00.000Z',
           lastCallId: 'call-edit-2',
           verifiedAfter: false,
@@ -123,7 +129,7 @@ function makeSessionView(): SessionView {
           command: 'pnpm test',
           at: '2026-04-01T12:02:00.000Z',
           status: 'completed',
-          exit: { code: 0, ok: true },
+          exit: { code: 0, observation: 'explicit' },
           durationMs: 2100,
           isVerification: true,
           turnIndex: 1,
@@ -150,7 +156,7 @@ function makeSessionView(): SessionView {
           outcome: 'pass',
           counts: { passed: 42, failed: 0, total: 42 },
           scope: 'full',
-          exit: { code: 0, ok: true },
+          exit: { code: 0, observation: 'explicit' },
           epistemic: 'observed',
           caveats: [],
           stale: true,
@@ -169,7 +175,7 @@ function makeSessionView(): SessionView {
           outcome: 'pass',
           counts: { passed: 42, failed: 0, total: 42 },
           scope: 'full',
-          exit: { code: 0, ok: true },
+          exit: { code: 0, observation: 'explicit' },
           epistemic: 'observed',
           caveats: [],
           stale: true,
@@ -193,6 +199,19 @@ function makeSessionView(): SessionView {
           refs: [],
         },
       ],
+    },
+    grounding: {
+      planItems: [],
+      claims: [],
+      stalePlan: false,
+      counts: {
+        corroborated: 0,
+        staticChecked: 0,
+        implementedUnverified: 0,
+        announcedOnly: 0,
+        contradicted: 0,
+        superseded: 0,
+      },
     },
     turns: [
       {
@@ -218,7 +237,7 @@ function makeSessionView(): SessionView {
             outcome: 'pass',
             counts: { passed: 42, failed: 0, total: 42 },
             scope: 'full',
-            exit: { code: 0, ok: true },
+            exit: { code: 0, observation: 'explicit' },
             epistemic: 'observed',
             caveats: [],
             stale: true,
@@ -255,7 +274,7 @@ function makeSessionView(): SessionView {
             startedAt: '2026-04-01T12:02:00.000Z',
             status: 'completed',
             isVerification: true,
-            exit: { code: 0, ok: true },
+            exit: { code: 0, observation: 'explicit' },
             eventIds: ['ev-cmd-1'],
           },
         ],
@@ -336,15 +355,21 @@ function makeExplanation(): Explanation {
 describe('SessionCanvas', () => {
   beforeEach(() => {
     useAppStore.setState({
+      api: undefined,
+      sessions: {},
       canvasLens: 'auto',
       canvasStyle: 'blueprint',
       canvasStyleConfig: DEFAULT_CANVAS_STYLE_CONFIG,
     });
   });
 
-  it('defaults Auto lens to deterministic System architecture view when no model explanation exists', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('defaults Auto lens to adaptive Brief view when no failing check exists, and renders Overview cleanly when selected', () => {
     const view = makeSessionView();
-    const html = renderToStaticMarkup(
+    const autoHtml = renderToStaticMarkup(
       <SessionCanvas
         view={view}
         sessionId="sess-1"
@@ -363,22 +388,52 @@ describe('SessionCanvas', () => {
       />,
     );
 
+    expect(autoHtml).toContain('data-canvas-lens="brief"');
+    expect(autoHtml).toContain('ev-brief-grid');
+    expect(autoHtml).toContain('ev-brief-ledger');
+    expect(autoHtml).toContain('1 of 2 edited files changed after the last passing check.');
+    expect(autoHtml).toContain('Observed directly from this session');
+    expect(autoHtml).toContain('session-topbar-tabs');
+    expect(autoHtml).toContain('session-cmdk-btn');
+    expect(autoHtml).not.toContain('session-docked-panel');
+    expect(autoHtml).not.toContain('session-docked-status');
+
+    const html = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        entrypoint="antigravity"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="system"
+        onRef={() => {}}
+      />,
+    );
+
     expect(html).toContain('data-canvas-lens="system"');
     expect(html).toContain('data-canvas-style="blueprint"');
-    expect(html).toContain('Session Overview');
-    expect(html).toContain('Agent &amp; Tools');
+    expect(html).toContain('Overview');
+    expect(html).toContain('Agent and tools');
     expect(html).toContain('Antigravity');
-    expect(html).toContain('Tools Used');
+    expect(html).toContain('Tools used');
     expect(html).toContain('Terminal');
     expect(html).toContain('Edit');
     expect(html).toContain('Read');
     expect(html).toContain('Subagent');
-    expect(html).toContain('Edited Files (2)');
-    expect(html).toContain('Checks &amp; Review');
-    expect(html).toContain('Observed Session Telemetry · Deterministic');
+    expect(html).toContain('Edited files (2)');
+    expect(html).toContain('Checks and review');
+    expect(html).toContain('Observed directly from this session');
   });
 
-  it('defaults Auto lens to Narrative view when a generated model explanation exists', () => {
+  it('defaults Auto lens to Brief with generated explanation sections when an explanation exists', () => {
     const view = makeSessionView();
     const explanation = makeExplanation();
     const html = renderToStaticMarkup(
@@ -399,14 +454,16 @@ describe('SessionCanvas', () => {
       />,
     );
 
-    expect(html).toContain('data-canvas-lens="narrative"');
+    expect(html).toContain('data-canvas-lens="brief"');
     expect(html).toContain(
       'Added multi-lens session canvas with deterministic system, execution, and verification diagrams.',
     );
     expect(html).toContain('Generated by claude-sonnet-4-6');
+    expect(html).toContain('sec-why');
+    expect(html).toContain('sec-how');
   });
 
-  it('renders ObservedBlueprintFallback alongside ExplanationPending when Narrative lens is selected without a model explanation', () => {
+  it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {
     const view = makeSessionView();
     const html = renderToStaticMarkup(
       <SessionCanvas
@@ -428,16 +485,87 @@ describe('SessionCanvas', () => {
       />,
     );
 
-    expect(html).toContain('data-canvas-lens="narrative"');
+    expect(html).toContain('data-canvas-lens="brief"');
     expect(html).toContain('data-canvas-style="studio"');
-    expect(html).toContain('No model-written Why or How.');
-    expect(html).toContain('Observed Progression');
-    expect(html).toContain('Touched Subsystems');
+    expect(html).toContain('Turn on written summaries');
+    expect(html).toContain('Observed directly from this session');
+    expect(html).not.toContain('fd-chain');
   });
 
-  it('renders turn-by-turn Explore / Mutate / Verify swimlanes in Execution lens', () => {
+  it('renders scannable milestone timeline and collapses consecutive exploration chatter in Steps lens', async () => {
     const view = makeSessionView();
-    const html = renderToStaticMarkup(
+    const [firstTurn, secondTurn] = view.turns;
+    if (!firstTurn || !secondTurn) throw new Error('expected baseline turns');
+    view.turns = [
+      firstTurn,
+      {
+        id: 'turn-chatter-1',
+        index: 2,
+        prompt: 'Read helper utils',
+        headline: 'Read helper utils',
+        startedAt: '2026-04-01T12:02:40.000Z',
+        endedAt: '2026-04-01T12:02:45.000Z',
+        outcome: 'completed',
+        activityCount: 2,
+        files: [],
+        linesAdded: 0,
+        linesRemoved: 0,
+        verifications: [],
+        activities: [
+          {
+            callId: 'call-r-1',
+            kind: 'fileRead',
+            title: 'Read a.ts',
+            toolName: 'Read',
+            startedAt: '2026-04-01T12:02:41.000Z',
+            status: 'completed',
+            isVerification: false,
+            eventIds: ['ev-r-1'],
+          },
+          {
+            callId: 'call-r-2',
+            kind: 'search',
+            title: 'Grep foo',
+            toolName: 'Grep',
+            startedAt: '2026-04-01T12:02:42.000Z',
+            status: 'completed',
+            isVerification: false,
+            eventIds: ['ev-r-2'],
+          },
+        ],
+        claims: [],
+      },
+      {
+        id: 'turn-chatter-2',
+        index: 3,
+        prompt: 'Inspect config',
+        headline: 'Inspect config',
+        startedAt: '2026-04-01T12:02:50.000Z',
+        endedAt: '2026-04-01T12:02:55.000Z',
+        outcome: 'completed',
+        activityCount: 1,
+        files: [],
+        linesAdded: 0,
+        linesRemoved: 0,
+        verifications: [],
+        activities: [
+          {
+            callId: 'call-r-3',
+            kind: 'fileRead',
+            title: 'Read tsconfig.json',
+            toolName: 'Read',
+            startedAt: '2026-04-01T12:02:51.000Z',
+            status: 'completed',
+            isVerification: false,
+            eventIds: ['ev-r-3'],
+          },
+        ],
+        claims: [],
+      },
+      { ...secondTurn, index: 4 },
+    ];
+
+    const mounted = await mountWithMiniDom(
       <SessionCanvas
         view={view}
         sessionId="sess-1"
@@ -456,18 +584,41 @@ describe('SessionCanvas', () => {
       />,
     );
 
-    expect(html).toContain('data-canvas-lens="sequence"');
-    expect(html).toContain('Step-by-Step Progress');
-    expect(html).toContain('Inspect daemon storage lifecycle and run tests');
-    expect(html).toContain('Update App.tsx and commit');
-    expect(html).toContain('1. Read &amp; Explored');
-    expect(html).toContain('1 read/search');
-    expect(html).toContain('2. Edited');
-    expect(html).toContain('3. Checked');
+    try {
+      const html = mounted.html();
+      expect(html).toContain('data-canvas-lens="sequence"');
+      expect(html).toContain('Milestones');
+      expect(html).toContain('Inspect daemon storage lifecycle and run tests');
+      expect(html).toContain('Update App.tsx and commit');
+      expect(html).toContain('2 exploration turns collapsed');
+      expect(html).toContain('3 reads');
+      expect(html).not.toContain('Read helper utils');
+
+      const expandChatter = mounted.findByAttr('class', 'ms-chatter-toggle');
+      expect(expandChatter).toBeDefined();
+      await act(async () => {
+        expandChatter?.dispatchClick();
+      });
+      expect(mounted.html()).toContain('Read helper utils');
+      expect(mounted.html()).toContain('Inspect config');
+    } finally {
+      await mounted.unmount();
+    }
   });
 
-  it('renders coverage meter, verified files, and unverified/open attention items in Verification lens', () => {
+  it('renders coverage meter, two-line file rows, and excludes scratch/memory paths in Verification lens', () => {
     const view = makeSessionView();
+    view.changes.files.push({
+      path: '/Users/alice/.claude/projects/-Users-alice-repo/memory/MEMORY.md',
+      changeCount: 1,
+      linesAdded: 6,
+      linesRemoved: 0,
+      kinds: ['update'],
+      lastChangedAt: '2026-04-01T12:04:30.000Z',
+      lastCallId: 'call-mem-1',
+      verifiedAfter: false,
+      turnIndexes: [2],
+    });
     const html = renderToStaticMarkup(
       <SessionCanvas
         view={view}
@@ -488,11 +639,14 @@ describe('SessionCanvas', () => {
     );
 
     expect(html).toContain('data-canvas-lens="verification"');
-    expect(html).toContain('Verification Coverage &amp; Blast Radius');
-    expect(html).toContain('1 of 2 modified files verified after last edit');
+    expect(html).toContain('Verification coverage');
+    expect(html).toContain('1 of 2 edited files verified after last edit');
     expect(html).toContain('50% covered');
-    expect(html).toContain('Verified Surface (1)');
-    expect(html).toContain('Unverified / Needs Attention (3)');
+    expect(html).toContain('Verified files (1)');
+    expect(html).toContain('Needs attention (3)');
+    expect(html).toContain('ver-file-name');
+    expect(html).toContain('ver-file-dir');
+    expect(html).toContain('1 scratch or memory file excluded from repository coverage');
     expect(html).toContain('Edited after last verification');
     expect(html).toContain('Run final verification after UI edit');
   });
@@ -776,8 +930,8 @@ describe('SessionCanvas', () => {
       />,
     );
 
-    expect(html).toContain('Salidium has not been allowed to read this repository, so it has not.');
-    expect(html).toContain('Allow Repository');
+    expect(html).toContain('Allow local read-only mapping');
+    expect(html).toContain('Allow repository');
     expect(html).toContain('salidium map allow /repo');
   });
 
@@ -793,7 +947,7 @@ describe('SessionCanvas', () => {
       outcome: 'fail',
       counts: { passed: 14, failed: 1, total: 15 },
       scope: 'full',
-      exit: { code: 1, epistemic: 'observed' },
+      exit: { code: 1, observation: 'explicit' },
       epistemic: 'observed',
       caveats: [],
       stale: false,
@@ -873,7 +1027,7 @@ describe('SessionCanvas', () => {
     expect(html).toContain('data-connector-style="step"');
     expect(html).toContain('--custom-radius:20px');
     expect(html).toContain('--custom-card-blur:18px');
-    expect(html).toContain('Customize');
+    expect(html).toContain('data-testid="session-cmdk-btn"');
     // Verification block hidden via direct layout toggle
     expect(html).not.toContain('Checks &amp; Review');
     // No hardcoded preset names
@@ -939,4 +1093,1310 @@ describe('SessionCanvas', () => {
       expect(contrastRatio(darkTextRgb, darkTier2Rgb)).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  it('renders standalone Typographic Brief mode with word-sized evidence tokens (.ev-word) and spark-bars', () => {
+    const view = makeSessionView();
+    const html = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        onRef={() => {}}
+      />,
+    );
+
+    expect(html).toContain('data-canvas-lens="brief"');
+    expect(html).toContain('Session brief');
+    expect(html).toContain('ev-word');
+    expect(html).toContain('ev-spark-bar');
+    expect(html).toContain('ev-spark-ticks');
+    expect(html).toContain('daemon.ts');
+    expect(html).toContain('App.tsx');
+    expect(html).toContain('Verification');
+    expect(html).toContain('Changed files');
+    expect(html).toContain('Observed directly from this session');
+  });
+
+  it('renders Summary lead card in Overview and supports toggling it via sections.briefLead', () => {
+    const view = makeSessionView();
+    const htmlWithBriefLead = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="system"
+        onRef={() => {}}
+      />,
+    );
+
+    expect(htmlWithBriefLead).toContain('ev-brief-lead-card');
+    expect(htmlWithBriefLead).toContain('Needs verification');
+    expect(htmlWithBriefLead).toContain('Open brief');
+
+    useAppStore.getState().updateCanvasStyleConfig({
+      sections: {
+        ...DEFAULT_CANVAS_STYLE_CONFIG.sections,
+        briefLead: false,
+      },
+    });
+
+    const htmlWithoutBriefLead = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="system"
+        onRef={() => {}}
+      />,
+    );
+
+    expect(htmlWithoutBriefLead).not.toContain('ev-brief-lead-card');
+  });
+
+  it('renders epistemic Delta Scope bar, invalidated (✓→?) drift badges, Checks lens tab, and InlineEvidencePopover', () => {
+    const view = makeSessionView();
+    const firstFile = view.changes.files[0];
+    if (firstFile) {
+      firstFile.reason = {
+        text: 'Extracted topology brushing state into SessionCanvas',
+        epistemic: 'reported',
+        refs: ['claim-1'],
+        at: '2026-04-01T12:01:00.000Z',
+        author: 'agent',
+      };
+    }
+
+    const htmlDelta = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="system"
+        initialDeltaScope={{ kind: 'since-last-pass' }}
+        onRef={() => {}}
+      />,
+    );
+
+    expect(htmlDelta).toContain('data-delta-active="true"');
+    expect(htmlDelta).toContain('canvas-delta-bar');
+    expect(htmlDelta).toContain('Since last passing check');
+    expect(htmlDelta).toContain('1 invalidated (✓→?)');
+    expect(htmlDelta).toContain('Checks');
+
+    const popoverHtml = renderToStaticMarkup(
+      <InlineEvidencePopover
+        target={{
+          kind: 'node',
+          nodeKind: 'modified',
+          path: '/repo/packages/daemon/src/daemon.ts',
+          callId: 'call-1',
+        }}
+        view={view}
+        cwd="/repo"
+        onClose={() => {}}
+        onRef={() => {}}
+        onAddSteeringIntent={() => {}}
+      />,
+    );
+
+    expect(popoverHtml).toContain('ev-inline-popover');
+    expect(popoverHtml).toContain('Agent note');
+    expect(popoverHtml).toContain('Extracted topology brushing state into SessionCanvas');
+    expect(popoverHtml).toContain('Open Raw Diff Record');
+    expect(popoverHtml).toContain('+ Steer: Revert Edit');
+    expect(popoverHtml).toContain('+ Steer: Reroute Boundary');
+  });
+
+  it('renders Grounded View Algebra bar and Counterfactual Steering Brief panel with planned epistemic posture and SVG topology simulation', () => {
+    const view = makeSessionView();
+    const links: ExecutionLinks = {
+      format: 'salidium.execution-links',
+      version: 0,
+      experimental: true,
+      sessionId: 'sess-1',
+      generatedAt: '2026-04-01T12:05:30.000Z',
+      anchors: { atStart: null, atLatestTurnEnd: null },
+      repositories: [
+        {
+          root: '/repo',
+          worktrees: ['/repo'],
+          status: 'mapped',
+          unavailable: null,
+          commit: null,
+          commitTime: null,
+          mapComplete: true,
+        },
+      ],
+      files: [
+        {
+          path: '/repo/packages/daemon/src/daemon.ts',
+          relativePath: 'packages/daemon/src/daemon.ts',
+          repository: '/repo',
+          worktree: '/repo',
+          status: 'linked',
+          node: 'file:packages/daemon/src/daemon.ts',
+          role: null,
+          modules: [],
+          neighbours: [
+            {
+              direction: 'imported-by',
+              edge: 'e:caller-cli',
+              kind: 'imports',
+              provenance: 'observed',
+              rule: 'ts-relative',
+              node: 'file:packages/cli/src/daemonLaunch.ts',
+              nodeKind: 'file',
+              path: 'packages/cli/src/daemonLaunch.ts',
+              name: null,
+              role: null,
+              changed: false,
+              evidence: [{ path: 'packages/cli/src/daemonLaunch.ts', line: 9 }],
+            },
+          ],
+          neighboursTotal: 1,
+          neighboursTruncated: false,
+        },
+      ],
+      filesTotal: 1,
+      filesOmitted: 0,
+      mapElementsWithheld: 0,
+      modules: [],
+      modulesTruncated: false,
+    };
+
+    const htmlFilter = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="system"
+        executionLinks={links}
+        initialViewQuery="revert App.tsx"
+        onRef={() => {}}
+      />,
+    );
+
+    expect(htmlFilter).toContain('canvas-algebra-bar');
+    expect(htmlFilter).toContain('+ Apply Steer: [REVERT-EDIT] App.tsx');
+
+    const htmlSteer = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="system"
+        executionLinks={links}
+        initialSteeringIntents={[
+          {
+            id: 'steer-1',
+            action: 'reroute-via',
+            targetPath: '/repo/packages/daemon/src/daemon.ts',
+            viaPath: 'packages/daemon/src/adapter.ts',
+            note: 'Preserve daemonLaunch contract',
+            epistemic: 'planned',
+          },
+        ]}
+        onRef={() => {}}
+      />,
+    );
+
+    expect(htmlSteer).toContain('canvas-steering-panel');
+    expect(htmlSteer).toContain('data-epistemic="planned"');
+    expect(htmlSteer).toContain('Next instructions');
+    expect(htmlSteer).toContain(
+      'Reroute `/repo/packages/daemon/src/daemon.ts` changes through `packages/daemon/src/adapter.ts`',
+    );
+    expect(htmlSteer).toContain('is-counterfactual-severed');
+    expect(htmlSteer).toContain('is-counterfactual-reroute');
+    expect(htmlSteer).toContain('via adapter.ts');
+    expect(htmlSteer).toContain('is-steer-protected');
+    expect(htmlSteer).toContain('PROTECTED');
+    expect(htmlSteer).toContain('Decoupled (planned)');
+    expect(htmlSteer).toContain('Copy instructions');
+
+    const htmlSequenceSteer = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="sequence"
+        executionLinks={links}
+        initialSteeringIntents={[
+          {
+            id: 'steer-1',
+            action: 'reroute-via',
+            targetPath: '/repo/packages/daemon/src/daemon.ts',
+            viaPath: 'packages/daemon/src/adapter.ts',
+            epistemic: 'planned',
+          },
+        ]}
+        onRef={() => {}}
+      />,
+    );
+
+    expect(htmlSequenceSteer).toContain('Planned next step');
+    expect(htmlSequenceSteer).toContain('✓ protected daemonLaunch.ts');
+    expect(htmlSequenceSteer).toContain('daemon.ts via adapter.ts');
+    expect(htmlSequenceSteer).toContain('run pnpm test');
+  });
+
+  it('renders touch-first View Algebra toggle, 1-tap preset chips, tap-to-pin hooks, and Noru visual receipt badges', () => {
+    const view = makeSessionView();
+    view.verified.runs.push({
+      id: 'ver-noru-1',
+      callId: 'call-noru-cap',
+      at: '2026-04-01T12:04:30.000Z',
+      label: 'capture_01J9NORUFLOW · main_display · 2732x2048',
+      method: 'test',
+      runner: 'noru',
+      outcome: 'pass',
+      scope: 'full',
+      exit: { code: 0, observation: 'explicit' },
+      epistemic: 'observed',
+      caveats: [],
+      stale: false,
+      command: 'noru:get_latest_capture',
+      turnIndex: 2,
+    });
+
+    const html = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        initialViewQuery="drift:invalidated"
+        onRef={() => {}}
+      />,
+    );
+
+    expect(html).toContain('data-testid="view-algebra-toggle"');
+    expect(html).toContain('data-testid="dock-tray-filter"');
+    expect(html).toContain('data-testid="view-algebra-preset"');
+    expect(html).toContain('drift:invalidated');
+    expect(html).toContain('drift:regressed');
+    expect(html).toContain('drift:blast-expanded');
+    expect(html).toContain('status:unverified');
+    expect(html).toContain('data-testid="noru-visual-receipt-badge"');
+    expect(html).toContain('visual · Noru');
+    expect(html).toContain('capture_01J9NORUFLOW');
+    expect(html).toContain('main_display');
+    expect(html).toContain('2732x2048');
+  });
+
+  it('fetches api.sessionLinks when executionLinks prop is omitted, lighting up Brief and View Algebra with AST callers', async () => {
+    const view = makeSessionView();
+    const fetchedLinks: UiExecutionLinks = {
+      format: 'salidium.execution-links',
+      version: 0,
+      experimental: true,
+      sessionId: 'sess-live-fetch',
+      generatedAt: '2026-04-01T12:05:30.000Z',
+      anchors: { atStart: null, atLatestTurnEnd: null },
+      repositories: [
+        {
+          root: '/repo',
+          worktrees: ['/repo'],
+          status: 'mapped',
+          unavailable: null,
+          commit: null,
+          commitTime: null,
+          mapComplete: true,
+        },
+      ],
+      files: [
+        {
+          path: '/repo/packages/daemon/src/daemon.ts',
+          relativePath: 'packages/daemon/src/daemon.ts',
+          repository: '/repo',
+          worktree: '/repo',
+          status: 'linked',
+          node: 'file:packages/daemon/src/daemon.ts',
+          role: null,
+          modules: [],
+          neighbours: [
+            {
+              direction: 'imported-by',
+              edge: 'e:caller-open',
+              kind: 'imports',
+              provenance: 'observed',
+              rule: 'ts-relative',
+              node: 'file:packages/cli/src/daemonLaunch.ts',
+              nodeKind: 'file',
+              path: 'packages/cli/src/daemonLaunch.ts',
+              name: null,
+              role: null,
+              changed: false,
+              evidence: [{ path: 'packages/cli/src/daemonLaunch.ts', line: 9 }],
+            },
+          ],
+          neighboursTotal: 1,
+          neighboursTruncated: false,
+        },
+      ],
+      filesTotal: 1,
+      filesOmitted: 0,
+      mapElementsWithheld: 0,
+      modules: [],
+      modulesTruncated: false,
+    };
+
+    const sessionLinksMock = vi.fn(async () => fetchedLinks);
+    useAppStore.setState({
+      api: { sessionLinks: sessionLinksMock } as unknown as ApiClient,
+    });
+
+    const mounted = await mountWithMiniDom(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-live-fetch"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        initialViewQuery="unedited callers"
+        onRef={() => {}}
+      />,
+    );
+
+    expect(sessionLinksMock).toHaveBeenCalledTimes(1);
+    expect(sessionLinksMock).toHaveBeenCalledWith('sess-live-fetch', expect.any(AbortSignal));
+
+    const html = mounted.html();
+    expect(html).toContain('daemonLaunch.ts');
+    expect(html).toContain('Filter');
+    await mounted.unmount();
+
+    // When executionLinks IS passed explicitly, zero network calls occur
+    sessionLinksMock.mockClear();
+    const explicitMount = await mountWithMiniDom(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-explicit"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        executionLinks={fetchedLinks}
+        onRef={() => {}}
+      />,
+    );
+    expect(sessionLinksMock).not.toHaveBeenCalled();
+    await explicitMount.unmount();
+  });
+
+  it('renders causal freshness banners for concurrent-collision, superseded-by-session, and head-drifted while staying silent when current', () => {
+    const view = makeSessionView();
+    const baseLinks: UiExecutionLinks = {
+      format: 'salidium.execution-links',
+      version: 0,
+      experimental: true,
+      sessionId: 'sess-1',
+      generatedAt: '2026-04-01T12:05:30.000Z',
+      anchors: { atStart: null, atLatestTurnEnd: null },
+      repositories: [],
+      files: [],
+      filesTotal: 0,
+      filesOmitted: 0,
+      mapElementsWithheld: 0,
+      modules: [],
+      modulesTruncated: false,
+    };
+
+    const currentHtml = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        executionLinks={{
+          ...baseLinks,
+          freshness: {
+            state: 'current',
+            epistemic: 'observed',
+            summary: 'Current with working tree',
+          },
+        }}
+        onRef={() => {}}
+      />,
+    );
+    expect(currentHtml).not.toContain('canvas-freshness-strip');
+
+    const sameWorktreeCollisionHtml = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        executionLinks={{
+          ...baseLinks,
+          freshness: {
+            state: 'concurrent-collision',
+            epistemic: 'observed',
+            summary: 'Concurrent edit in main worktree',
+            concurrentCollisions: [
+              {
+                sessionId: 'claude-code:peer-live',
+                sessionTitle: 'Refactor daemon store',
+                status: 'working',
+                sameWorktree: true,
+                branch: 'feat/store',
+                sharedFiles: ['packages/daemon/src/daemon.ts'],
+                sharedDependents: ['packages/cli/src/open.ts'],
+              },
+            ],
+          },
+        }}
+        onRef={() => {}}
+      />,
+    );
+    expect(sameWorktreeCollisionHtml).toContain('canvas-freshness-strip');
+    expect(sameWorktreeCollisionHtml).toContain('Live collision in same worktree');
+    expect(sameWorktreeCollisionHtml).toContain('1 shared file · 1 shared caller');
+    expect(sameWorktreeCollisionHtml).toContain('href="#/s/claude-code%3Apeer-live"');
+    expect(sameWorktreeCollisionHtml).toContain('Refactor daemon store');
+
+    const crossWorktreeHtml = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        executionLinks={{
+          ...baseLinks,
+          crossLaneOverlaps: [
+            {
+              sessionId: 'codex:lane-2',
+              sessionTitle: 'CLI flag update',
+              status: 'working',
+              sameWorktree: false,
+              worktreeName: 'wt-cli',
+              sharedFiles: [],
+              sharedDependents: ['packages/cli/src/main.ts'],
+            },
+          ],
+        }}
+        onRef={() => {}}
+      />,
+    );
+    expect(crossWorktreeHtml).toContain('Cross-worktree overlap');
+    expect(crossWorktreeHtml).toContain('href="#/s/codex%3Alane-2"');
+
+    const supersededHtml = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        executionLinks={{
+          ...baseLinks,
+          freshness: {
+            state: 'superseded-by-session',
+            epistemic: 'observed',
+            summary: 'Modified later by 1 session',
+            supersedingSessions: [
+              {
+                sessionId: 'codex:followup-9',
+                sessionTitle: 'Fix App.tsx regression',
+                status: 'ended',
+                sharedFiles: ['/repo/packages/ui/src/App.tsx'],
+                verifiedAfter: true,
+              },
+            ],
+          },
+        }}
+        onRef={() => {}}
+      />,
+    );
+    expect(supersededHtml).toContain('Session snapshot · Modified later by 1 session');
+    expect(supersededHtml).toContain('Re-verified ✓');
+    expect(supersededHtml).toContain('href="#/s/codex%3Afollowup-9"');
+
+    const driftedHtml = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="brief"
+        executionLinks={{
+          ...baseLinks,
+          freshness: {
+            state: 'head-drifted',
+            epistemic: 'observed',
+            summary: 'HEAD advanced',
+            anchoredHead: '11111112222222',
+            currentHead: '88888889999999',
+          },
+        }}
+        onRef={() => {}}
+      />,
+    );
+    expect(driftedHtml).toContain('Repository HEAD advanced since this session ended');
+    expect(driftedHtml).toContain('1111111 → 8888888');
+  });
+
+  it('renders VerificationMatrixLens Plan & Claim Grounding badges, static-check ◇ glyph, and full-disclosure +N more expanders', async () => {
+    const view = makeSessionView();
+    view.changes.files = Array.from({ length: 14 }, (_, i) => ({
+      path: `/repo/packages/daemon/src/mod-${i + 1}.ts`,
+      changeCount: 1,
+      linesAdded: 5,
+      linesRemoved: 1,
+      kinds: ['update'],
+      lastChangedAt: '2026-04-01T12:01:00.000Z',
+      lastCallId: `call-mod-${i + 1}`,
+      verifiedAfter: true,
+      verificationLevel: i === 0 ? 'static-check' : 'test',
+      verifiedBy: i === 0 ? 'tsc --build' : '42/42 tests passed',
+      turnIndexes: [1],
+    }));
+
+    view.grounding = {
+      stalePlan: true,
+      counts: {
+        corroborated: 1,
+        staticChecked: 1,
+        implementedUnverified: 0,
+        announcedOnly: 1,
+        contradicted: 1,
+        superseded: 0,
+      },
+      planItems: [
+        {
+          id: 'plan-1',
+          text: 'Harden mod-2.ts and run unit tests',
+          status: 'completed',
+          grounding: 'corroborated',
+          epistemic: 'observed',
+          citedFiles: ['packages/daemon/src/mod-2.ts'],
+          matchedFiles: ['/repo/packages/daemon/src/mod-2.ts'],
+          refs: ['call-mod-2'],
+        },
+        {
+          id: 'plan-2',
+          text: 'Migrate packages/cli/src/neverTouched.ts',
+          status: 'completed',
+          grounding: 'announced-only',
+          epistemic: 'reported',
+          citedFiles: ['packages/cli/src/neverTouched.ts'],
+          matchedFiles: [],
+          refs: [],
+        },
+      ],
+      claims: [
+        {
+          id: 'claim-1',
+          seq: 8,
+          ts: '2026-04-01T12:03:00.000Z',
+          kind: 'verification',
+          text: 'Typechecked mod-1.ts cleanly',
+          grounding: 'static-checked',
+          epistemic: 'reported',
+          citedFiles: ['packages/daemon/src/mod-1.ts'],
+          matchedFiles: ['/repo/packages/daemon/src/mod-1.ts'],
+          refs: ['call-mod-1'],
+        },
+        {
+          id: 'claim-2',
+          seq: 9,
+          ts: '2026-04-01T12:04:00.000Z',
+          kind: 'verification',
+          text: 'All integration suites passed',
+          grounding: 'contradicted',
+          epistemic: 'reported',
+          citedFiles: [],
+          matchedFiles: [],
+          refs: [],
+        },
+      ],
+    };
+
+    const mounted = await mountWithMiniDom(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-grounding"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="verification"
+        onRef={() => {}}
+      />,
+    );
+
+    const initialHtml = mounted.html();
+    expect(initialHtml).toContain('Plan and claim grounding');
+    expect(initialHtml).toContain('Plan list has not been updated since earlier turns');
+    expect(initialHtml).toContain('✓ Proven by test');
+    expect(initialHtml).toContain('! Announced · No edit observed');
+    expect(initialHtml).toContain('is-announced-completed');
+    expect(initialHtml).toContain('◇ Static check only');
+    expect(initialHtml).toContain('✗ Contradicted by check');
+    expect(initialHtml).toContain(
+      'Static check passed (typecheck/build) · no test suite ran after edit',
+    );
+    expect(initialHtml).toContain('◇');
+    expect(initialHtml).toContain('Show all 14 files (+2 more)');
+    expect(initialHtml).not.toContain('mod-14.ts');
+
+    const expandBtn = mounted.findButtonByText('Show all 14 files (+2 more)');
+    expect(expandBtn).toBeDefined();
+    await act(async () => {
+      expandBtn?.dispatchClick();
+    });
+
+    const expandedHtml = mounted.html();
+    expect(expandedHtml).toContain('mod-13.ts');
+    expect(expandedHtml).toContain('mod-14.ts');
+    await mounted.unmount();
+  });
+
+  it('supports multi-subagent (Subagent 2) Delta Scope selection, independent Filter vs Steer toggles, and symbol/overlay topology indicators', async () => {
+    const view = makeSessionView();
+    const secondFile = view.changes.files[1];
+    if (secondFile) {
+      secondFile.lastAgentId = 'sub-2';
+    }
+    view.subagents.push({
+      id: 'sub-2',
+      agentType: 'implementer',
+      description: 'Update UI App shell',
+      startedAt: '2026-04-01T12:03:10.000Z',
+      endedAt: '2026-04-01T12:04:15.000Z',
+      toolCalls: 3,
+      filesChanged: ['/repo/packages/ui/src/App.tsx'],
+      eventId: 'ev-sub-2',
+    });
+
+    const links: UiExecutionLinks = {
+      format: 'salidium.execution-links',
+      version: 0,
+      experimental: true,
+      sessionId: 'sess-subagents',
+      generatedAt: '2026-04-01T12:05:30.000Z',
+      anchors: { atStart: null, atLatestTurnEnd: null },
+      repositories: [
+        {
+          root: '/repo',
+          worktrees: ['/repo'],
+          status: 'mapped',
+          unavailable: null,
+          commit: null,
+          commitTime: null,
+          mapComplete: true,
+        },
+      ],
+      files: [
+        {
+          path: '/repo/packages/daemon/src/daemon.ts',
+          relativePath: 'packages/daemon/src/daemon.ts',
+          repository: '/repo',
+          worktree: '/repo',
+          status: 'linked',
+          node: 'file:packages/daemon/src/daemon.ts',
+          role: null,
+          surfaceChanged: 'internal-only',
+          overlay: 'working-tree',
+          modules: [],
+          neighbours: [
+            {
+              direction: 'imported-by',
+              edge: 'e:sym-1',
+              kind: 'imports',
+              provenance: 'observed',
+              rule: 'ts-relative',
+              node: 'file:packages/cli/src/open.ts',
+              nodeKind: 'file',
+              path: 'packages/cli/src/open.ts',
+              name: null,
+              role: null,
+              changed: false,
+              impactKind: 'symbol-impacted',
+              importedSymbols: ['startDaemon'],
+              overlay: 'working-tree',
+              evidence: [{ path: 'packages/cli/src/open.ts', line: 4 }],
+            },
+            {
+              direction: 'imported-by',
+              edge: 'e:sym-2',
+              kind: 'imports',
+              provenance: 'observed',
+              rule: 'ts-relative',
+              node: 'file:packages/cli/src/status.ts',
+              nodeKind: 'file',
+              path: 'packages/cli/src/status.ts',
+              name: null,
+              role: null,
+              changed: false,
+              impactKind: 'file-coupled',
+              importedSymbols: ['DAEMON_VERSION'],
+              evidence: [{ path: 'packages/cli/src/status.ts', line: 2 }],
+            },
+          ],
+          neighboursTotal: 2,
+          neighboursTruncated: false,
+        },
+      ],
+      filesTotal: 1,
+      filesOmitted: 0,
+      mapElementsWithheld: 0,
+      modules: [],
+      modulesTruncated: false,
+    };
+
+    const mounted = await mountWithMiniDom(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-subagents"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="system"
+        executionLinks={links}
+        onRef={() => {}}
+      />,
+    );
+
+    try {
+      const baseHtml = mounted.html();
+      expect(baseHtml).toContain('Live Uncommitted');
+      expect(baseHtml).toContain('Internal Edit');
+      expect(baseHtml).toContain('Symbol Impact');
+      expect(baseHtml).toContain('imports startDaemon');
+      expect(baseHtml).toContain('Other Symbol');
+
+      // All 4 primary views are immediately visible in the single topbar without a dropdown
+      expect(baseHtml).toContain('data-dock-view="brief"');
+      expect(baseHtml).toContain('data-dock-view="system"');
+      expect(baseHtml).toContain('data-dock-view="sequence"');
+      expect(baseHtml).toContain('data-dock-view="verification"');
+
+      // Touch-first Filter toggle is directly visible (1 tap, zero Options menu nesting)
+      const filterBtn = mounted.findByAttr('data-testid', 'view-algebra-toggle');
+      expect(filterBtn).toBeDefined();
+      await act(async () => {
+        filterBtn?.dispatchClick();
+      });
+      expect(mounted.html()).toContain('Subagent 1');
+      expect(mounted.html()).toContain('Subagent 2');
+
+      // Select Subagent 2 Delta Scope
+      const sub2Btn = mounted.findButtonByText('Subagent 2');
+      expect(sub2Btn).toBeDefined();
+      await act(async () => {
+        sub2Btn?.dispatchClick();
+      });
+      expect(mounted.html()).toContain('data-delta-active="true"');
+      expect(sub2Btn?.getAttribute('aria-pressed')).toBe('true');
+
+      // Open Cmd+K Command Palette and launch Steer to confirm only one docked panel is open
+      const cmdkBtn = mounted.findByAttr('data-testid', 'session-cmdk-btn');
+      expect(cmdkBtn).toBeDefined();
+      await act(async () => {
+        cmdkBtn?.dispatchClick();
+      });
+      expect(mounted.html()).toContain('data-testid="session-cmdk-palette"');
+      const steerOption = mounted.findButtonByText('Draft next instructions (Steer)S');
+      expect(steerOption).toBeDefined();
+      await act(async () => {
+        steerOption?.dispatchClick();
+      });
+      expect(mounted.html()).toContain('canvas-steering-panel');
+      expect(mounted.html()).not.toContain('canvas-algebra-bar');
+      expect(mounted.html()).not.toContain('data-testid="session-cmdk-palette"');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('tightens SessionRow ✓ badge to full-scope code-covering methods and renders worktree branch in sub-row', () => {
+    const baseSummary: SessionSummary = {
+      id: 'claude-code:s-row',
+      provider: 'claude-code',
+      providerSessionId: 's-row',
+      cwd: '/repo',
+      repoRoot: '/repo',
+      worktree: {
+        root: '/repo/.worktrees/agent-2',
+        mainRoot: '/repo',
+        name: 'agent-2',
+        branch: 'feat/multi-lane',
+      },
+      title: 'Implement grounding matrix',
+      status: 'ended',
+      startedAt: '2026-04-01T12:00:00.000Z',
+      lastEventAt: '2026-04-01T12:05:00.000Z',
+      latestSeq: 12,
+      counts: {
+        turns: 2,
+        toolCalls: 6,
+        filesChanged: 2,
+        linesAdded: 24,
+        linesRemoved: 5,
+        reviewOpen: 0,
+        remaining: 0,
+      },
+    };
+
+    const lintOnlyHtml = renderToStaticMarkup(
+      <SessionRow
+        s={{
+          ...baseSummary,
+          lastVerification: {
+            outcome: 'pass',
+            method: 'lint',
+            scope: 'full',
+            at: '2026-04-01T12:04:00.000Z',
+            epistemic: 'observed',
+          },
+        }}
+        selected={false}
+        now={Date.parse('2026-04-01T12:10:00.000Z')}
+        onSelect={() => {}}
+      />,
+    );
+    expect(lintOnlyHtml).not.toContain('session-verified-mark');
+    expect(lintOnlyHtml).toContain('feat/multi-lane');
+
+    const partialTestHtml = renderToStaticMarkup(
+      <SessionRow
+        s={{
+          ...baseSummary,
+          lastVerification: {
+            outcome: 'pass',
+            method: 'test',
+            scope: 'partial',
+            at: '2026-04-01T12:04:00.000Z',
+            epistemic: 'observed',
+          },
+        }}
+        selected={false}
+        now={Date.parse('2026-04-01T12:10:00.000Z')}
+        onSelect={() => {}}
+      />,
+    );
+    expect(partialTestHtml).not.toContain('session-verified-mark');
+
+    const fullTestHtml = renderToStaticMarkup(
+      <SessionRow
+        s={{
+          ...baseSummary,
+          lastVerification: {
+            outcome: 'pass',
+            method: 'test',
+            scope: 'full',
+            at: '2026-04-01T12:04:00.000Z',
+            epistemic: 'observed',
+          },
+        }}
+        selected={false}
+        now={Date.parse('2026-04-01T12:10:00.000Z')}
+        onSelect={() => {}}
+      />,
+    );
+    expect(fullTestHtml).toContain('session-verified-mark');
+  });
 });
+
+interface MiniListener {
+  fn: (event: unknown) => void;
+  capture: boolean;
+}
+
+class MiniDomNode {
+  readonly nodeType: number;
+  readonly tagName: string;
+  readonly nodeName: string;
+  namespaceURI = 'http://www.w3.org/1999/xhtml';
+  childNodes: MiniDomNode[] = [];
+  parentNode: MiniDomNode | null = null;
+  ownerDocument: unknown = null;
+  nodeValue: string | null = null;
+  attributes = new Map<string, string>();
+  listeners: Record<string, MiniListener[]> = {};
+  style: Record<string, unknown> = {
+    setProperty(k: string, v: string) {
+      (this as Record<string, unknown>)[k] = v;
+    },
+    removeProperty(k: string) {
+      delete (this as Record<string, unknown>)[k];
+    },
+  };
+
+  constructor(nodeType: number, tagName = '') {
+    this.nodeType = nodeType;
+    this.tagName = tagName.toUpperCase();
+    this.nodeName = this.tagName || (nodeType === 8 ? '#comment' : '#text');
+  }
+
+  get firstChild(): MiniDomNode | null {
+    return this.childNodes[0] ?? null;
+  }
+
+  get nextSibling(): MiniDomNode | null {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null;
+  }
+
+  get textContent(): string {
+    if (this.nodeType === 3) return this.nodeValue ?? '';
+    if (this.nodeType === 8) return '';
+    return this.childNodes.map((c) => c.textContent).join('');
+  }
+
+  set textContent(val: string) {
+    if (this.nodeType === 3) {
+      this.nodeValue = String(val);
+      return;
+    }
+    this.childNodes = [];
+    if (val !== '') {
+      const textNode = new MiniDomNode(3);
+      textNode.nodeValue = String(val);
+      textNode.ownerDocument = this.ownerDocument;
+      this.appendChild(textNode);
+    }
+  }
+
+  appendChild(child: MiniDomNode): MiniDomNode {
+    if (child.parentNode) child.parentNode.removeChild(child);
+    child.parentNode = this;
+    this.childNodes.push(child);
+    return child;
+  }
+
+  removeChild(child: MiniDomNode): MiniDomNode {
+    const idx = this.childNodes.indexOf(child);
+    if (idx >= 0) {
+      this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+
+  insertBefore(child: MiniDomNode, ref: MiniDomNode | null): MiniDomNode {
+    if (!ref) return this.appendChild(child);
+    if (child.parentNode) child.parentNode.removeChild(child);
+    const idx = this.childNodes.indexOf(ref);
+    child.parentNode = this;
+    if (idx >= 0) this.childNodes.splice(idx, 0, child);
+    else this.childNodes.push(child);
+    return child;
+  }
+
+  setAttribute(key: string, value: string): void {
+    this.attributes.set(key, String(value));
+  }
+
+  setAttributeNS(_ns: string | null, key: string, value: string): void {
+    this.attributes.set(key, String(value));
+  }
+
+  removeAttribute(key: string): void {
+    this.attributes.delete(key);
+  }
+
+  getAttribute(key: string): string | null {
+    return this.attributes.get(key) ?? null;
+  }
+
+  focus(): void {}
+
+  addEventListener(type: string, fn: (event: unknown) => void, capture?: boolean): void {
+    const list = this.listeners[type] ?? [];
+    list.push({ fn, capture: Boolean(capture) });
+    this.listeners[type] = list;
+  }
+
+  removeEventListener(type: string, fn: (event: unknown) => void, capture?: boolean): void {
+    this.listeners[type] = (this.listeners[type] ?? []).filter(
+      (item) => !(item.fn === fn && item.capture === Boolean(capture)),
+    );
+  }
+
+  dispatchClick(): void {
+    const path: MiniDomNode[] = [];
+    let cur: MiniDomNode | null = this;
+    while (cur) {
+      path.push(cur);
+      cur = cur.parentNode;
+    }
+    const ev = {
+      type: 'click',
+      bubbles: true,
+      cancelable: true,
+      target: this,
+      srcElement: this,
+      currentTarget: null as MiniDomNode | null,
+      defaultPrevented: false,
+      metaKey: false,
+      ctrlKey: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {},
+    };
+    for (const node of [...path].reverse()) {
+      ev.currentTarget = node;
+      for (const l of (node.listeners.click ?? []).filter((x) => x.capture)) l.fn(ev);
+    }
+    for (const node of path) {
+      ev.currentTarget = node;
+      for (const l of (node.listeners.click ?? []).filter((x) => !x.capture)) l.fn(ev);
+    }
+  }
+
+  findAll(predicate: (node: MiniDomNode) => boolean, acc: MiniDomNode[] = []): MiniDomNode[] {
+    if (this.nodeType === 1 && predicate(this)) acc.push(this);
+    for (const child of this.childNodes) child.findAll(predicate, acc);
+    return acc;
+  }
+
+  get innerHTML(): string {
+    if (this.nodeType === 3) return escapeHtml(this.nodeValue ?? '');
+    if (this.nodeType === 8) return '';
+    return this.childNodes.map((c) => c.outerHTML).join('');
+  }
+
+  get outerHTML(): string {
+    if (this.nodeType === 3) return escapeHtml(this.nodeValue ?? '');
+    if (this.nodeType === 8) return '';
+    const tag = this.tagName.toLowerCase();
+    const attrs = [...this.attributes.entries()]
+      .map(([k, v]) => `${k}="${escapeAttr(v)}"`)
+      .join(' ');
+    const open = attrs ? `<${tag} ${attrs}>` : `<${tag}>`;
+    return `${open}${this.innerHTML}</${tag}>`;
+  }
+}
+
+class MiniIFrameElement extends MiniDomNode {}
+
+function escapeHtml(raw: string): string {
+  return raw.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function escapeAttr(raw: string): string {
+  return escapeHtml(raw).replaceAll('"', '&quot;');
+}
+
+async function mountWithMiniDom(element: React.ReactElement) {
+  const doc = {
+    nodeType: 9,
+    documentElement: new MiniDomNode(1, 'html'),
+    body: new MiniDomNode(1, 'body'),
+    activeElement: null,
+    defaultView: null as unknown,
+    createElement(tag: string) {
+      const n = new MiniDomNode(1, tag);
+      n.ownerDocument = doc;
+      return n;
+    },
+    createElementNS(ns: string, tag: string) {
+      const n = new MiniDomNode(1, tag);
+      n.namespaceURI = ns;
+      n.ownerDocument = doc;
+      return n;
+    },
+    createTextNode(text: string) {
+      const n = new MiniDomNode(3);
+      n.nodeValue = String(text);
+      n.ownerDocument = doc;
+      return n;
+    },
+    createComment(text: string) {
+      const n = new MiniDomNode(8);
+      n.nodeValue = String(text);
+      n.ownerDocument = doc;
+      return n;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.documentElement.ownerDocument = doc;
+  doc.body.ownerDocument = doc;
+
+  const win = {
+    document: doc,
+    navigator: { userAgent: 'node' },
+    HTMLElement: MiniDomNode,
+    HTMLIFrameElement: MiniIFrameElement,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.defaultView = win;
+
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('navigator', win.navigator);
+  vi.stubGlobal('HTMLElement', MiniDomNode);
+  vi.stubGlobal('HTMLIFrameElement', MiniIFrameElement);
+
+  const container = doc.createElement('div');
+  doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+
+  await act(async () => {
+    root.render(element);
+  });
+
+  return {
+    html: () => container.innerHTML,
+    findByAttr: (attr: string, value: string) =>
+      container.findAll((el) => el.getAttribute(attr) === value)[0],
+    findButtonByText: (text: string) =>
+      container.findAll((el) => el.tagName === 'BUTTON' && el.textContent.trim() === text)[0],
+    unmount: async () => {
+      await act(async () => {
+        root.unmount();
+      });
+    },
+  };
+}

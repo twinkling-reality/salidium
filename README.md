@@ -42,6 +42,49 @@ finds the agents, shows the local settings it wants to update, asks permission, 
 interface. It also asks whether written explanations should stay local-only, run when a session is
 done, or update after each reply. Local only is the default.
 
+## Deterministic Codebase Review, Verification & Explorer
+
+Alongside live session visualization, Salidium includes a local, zero-API-key deterministic engine
+for repository comprehension, structural change review, AST/CFG boundary dataflow, minimal test
+selection, and coding-agent guardrails:
+
+| Command | Purpose |
+| --- | --- |
+| `salidium explore .` | Open the interactive `#/explore` layered architecture canvas (`Cmd+K` / `/` search and live watch). |
+| `salidium review . --base=HEAD~1 --format=sarif` | Run structural change review over working-tree edits or commit ranges with SARIF 2.1.0 output. |
+| `salidium verify . --base=HEAD~1 --fail-on-invariant --fail-on-dataflow` | Unified verification combining `ChangeReview`, `InvariantRegistry`, AST/CFG dataflow, and `AffectedTests` (add `--run-tests` to run `provedTests` only via a strict runner allowlist). |
+| `salidium diagnostics .` | Run 7-family diagnostics (extension points, contracts, soundness, churn, test gaps, dead exports, dataflow). |
+| `salidium tests . --base=HEAD~1` | Select minimal proved vs heuristic affected tests and uncovered entrypoints (read-only). |
+| `salidium scip build . --lang=auto` | Build and validate a local polyglot SCIP compiler index (`rust-analyzer`, `scip-python`, `scip-go`, `scip-typescript`). |
+| `salidium mcp install all --with-guardrails --dry-run` | Preview idempotent local stdio MCP registration and opt-in Claude Code / Codex guardrail hooks. |
+
+- **Sub-50ms warm local CLI & resident incremental precision:** tamper-checked binary caches
+  (`SLIX` symbol index, `SLLK` link cache, `SLCP` v2 zstd compiler checkpoints) and a resident warm
+  `ts.BuilderProgram` pool keep repeated CLI runs, large PR diffs, and dirty-file soundness refreshes
+  fast with zero eager `typescript` loads on non-precise commands.
+- **Interactive `#/explore` web interface:** Depth 0..3 layered architecture canvas with `Cmd+K` / `/`
+  Jump Palette, step-by-step Boundary Dataflow Trace cards (`sql`, `shell`, `fs-path`, `raw-html`,
+  `ssrf`, `dynamic-exec`) with one-click Depth 3 `context.pack` pinning, Affected Tests & Export bar,
+  and bidirectional Session <-> Architecture cross-navigation in Drift Studio.
+- **Read-only local MCP server (`salidium mcp`):** exposes 13 path-scrubbed, `TrustZone`-isolated
+  engine tools (`graph_overview`, `graph_expand`, `graph_trace`, `context_pack`, `change_review`,
+  `check_patch`, `verify_change`, `export_constraints`, `repo_diagnostics`, `affected_tests`,
+  `catalog_recall`, `catalog_compare`, `remote_tour`) plus local session inspection tools.
+
+## Architecture & Security Model
+
+- `packages/views` (`@salidium/views`): pure ES2024+DOM shared types, path confinement, and redaction helpers.
+- `packages/engine` (`@salidium/engine`): headless deterministic snapshot, symbol/link index, AST/CFG dataflow, invariants, drift store, SCIP importer, and lazy TypeScript precision engine.
+- `packages/daemon`: loopback `127.0.0.1` SQLite event store, hook relay, QoS-scheduled `/api/explorer/*` API, and SSE watcher.
+- `packages/ui`: interactive React report, session canvas, and `#/explore` comprehension workspace.
+- `packages/cli` (`salidium`): self-contained bundled CLI with zero runtime dependencies.
+
+All persistent caches and SQLite stores are written with `0600` permissions inside `0700` private
+directories using `O_NOFOLLOW` and cryptographic integrity checks (fail-closed rebuild on tampering).
+Sensitive files (`.env`, private keys, credentials) are excluded before indexing, raw host filesystem
+paths are scrubbed from HTTP, MCP, and SARIF outputs, and portfolio comparisons enforce fail-closed
+`TrustZone` and `ndaLock` isolation.
+
 ## Documentation
 
 The documentation is at [salidium.com/docs](https://salidium.com/docs).

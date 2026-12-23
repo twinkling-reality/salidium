@@ -98,3 +98,25 @@ export function dirname(path: string): string {
 function normalizePath(path: string): string {
   return path.replaceAll('\\', '/');
 }
+
+/**
+ * Cleans raw session titles or prompts that begin with client XML/HTML wrapper tags
+ * (for example Claude Desktop's `<pasted_content id="4c51">` or `<system-reminder>`).
+ * Returns a readable human title or a quiet repository-based fallback when nothing
+ * human-readable remains.
+ */
+export function cleanSessionTitle(
+  raw: string | undefined,
+  fallbackCwd?: string,
+  fallbackId?: string,
+): string {
+  const cleaned = (raw ?? '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length > 0) return cleaned;
+  const repo = fallbackCwd ? basename(fallbackCwd) : '';
+  if (repo) return `${repo} session`;
+  if (fallbackId) return `Session ${fallbackId.slice(0, 8)}`;
+  return 'Untitled session';
+}

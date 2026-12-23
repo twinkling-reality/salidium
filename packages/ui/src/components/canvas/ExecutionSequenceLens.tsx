@@ -1,145 +1,668 @@
-import type { SessionView } from '@salidium/core';
-import { timeOfDay } from '../../lib/format.ts';
-import { outcomeGlyph } from '../../lib/outcome.ts';
+import type {
+  CommitRow,
+  CompiledSteeringBrief,
+  SessionDeltaSummary,
+  SessionView,
+  SteeringActionKind,
+  SteeringIntent,
+  TurnRow,
+} from '@salidium/core';
+import type { ExecutionLinks } from '@salidium/project-map';
+import { useMemo, useState } from 'react';
+import { basename, cleanSessionTitle, timeOfDay } from '../../lib/format.ts';
+import { fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
+import { isNoisePath, partitionFiles } from '../../lib/sessionHygiene.ts';
+import { InlineEvidencePopover, type InlineInspectionTarget } from './InlineEvidencePopover.tsx';
+
+const DRIFT_SHORT_LABELS: Record<
+  string,
+  { short: string; tone: 'bad' | 'warn' | 'good' | 'accent' }
+> = {
+  regressed: { short: 'regressed', tone: 'bad' },
+  invalidated: { short: '✓→?', tone: 'warn' },
+  'blast-expanded': { short: '+blast', tone: 'warn' },
+  'newly-proven': { short: '?→✓', tone: 'good' },
+  'newly-touched': { short: 'new', tone: 'accent' },
+};
+
+export type MilestoneKind =
+  | 'fail'
+  | 'commit'
+  | 'check'
+  | 'edit'
+  | 'pivot'
+  | 'start'
+  | 'end'
+  | 'chatter';
+
+export interface ClassifiedTurn {
+  turn: TurnRow;
+  kind: MilestoneKind;
+  repoFiles: string[];
+  editsCount: number;
+  readsCount: number;
+  commandsCount: number;
+  delegatesCount: number;
+  commits: CommitRow[];
+  hasFailCheck: boolean;
+  hasPassCheck: boolean;
+  isMilestone: boolean;
+}
+
+type TimelineFilter = 'milestones' | 'edits' | 'checks' | 'all';
+
+type TimelineEntry =
+  | { kind: 'turn'; item: ClassifiedTurn }
+  | {
+      kind: 'chatter-group';
+      id: string;
+      items: ClassifiedTurn[];
+      readsCount: number;
+      commandsCount: number;
+    };
+
+export function classifyTimelineTurns(view: SessionView): {
+  items: ClassifiedTurn[];
+  milestoneCount: number;
+  chatterCount: number;
+  editTurnCount: number;
+  checkTurnCount: number;
+  hasTrailingUncheckedGap: boolean;
+  unverifiedRepoCount: number;
+} {
+  const commitByCallId = new Map<string, CommitRow>();
+  for (const commit of view.changes.commits) {
+    if (commit.callId) commitByCallId.set(commit.callId, commit);
+  }
+
+  const items: ClassifiedTurn[] = view.turns.map((turn, idx) => {
+    const repoFiles = turn.files.filter((p) => !isNoisePath(p));
+    let editsCount = 0;
+    let readsCount = 0;
+    let commandsCount = 0;
+    let delegatesCount = 0;
+    let plansCount = 0;
+    let failedCmd = false;
+    const commits: CommitRow[] = [];
+
+    for (const act of turn.activities) {
+      const commit = commitByCallId.get(act.callId);
+      if (commit) commits.push(commit);
+
+      if (act.kind === 'fileEdit' || act.kind === 'fileWrite') {
+        editsCount += 1;
+      } else if (
+        act.kind === 'fileRead' ||
+        act.kind === 'search' ||
+        act.kind === 'webFetch' ||
+        act.kind === 'webSearch' ||
+        act.kind === 'mcp'
+      ) {
+        readsCount += 1;
+      } else if (act.kind === 'command') {
+        if (!act.isVerification) {
+          commandsCount += 1;
+          if (act.exit?.code !== undefined && act.exit.code !== 0) failedCmd = true;
+        }
+      } else if (act.kind === 'subagent') {
+        delegatesCount += 1;
+      } else if (act.kind === 'plan') {
+        plansCount += 1;
+      }
+    }
+
+    const hasFailCheck = turn.verifications.some(
+      (v) => v.outcome === 'fail' || v.outcome === 'partial',
+    );
+    const hasPassCheck = turn.verifications.some((v) => v.outcome === 'pass');
+
+    let kind: MilestoneKind;
+    if (hasFailCheck || failedCmd) {
+      kind = 'fail';
+    } else if (commits.length > 0) {
+      kind = 'commit';
+    } else if (turn.verifications.length > 0) {
+      kind = 'check';
+    } else if (repoFiles.length > 0 || (turn.files.length === 0 && editsCount > 0)) {
+      kind = 'edit';
+    } else if (plansCount > 0 || delegatesCount > 0) {
+      kind = 'pivot';
+    } else if (idx === 0) {
+      kind = 'start';
+    } else if (idx === view.turns.length - 1 && view.turns.length > 1) {
+      kind = 'end';
+    } else {
+      kind = 'chatter';
+    }
+
+    return {
+      turn,
+      kind,
+      repoFiles,
+      editsCount,
+      readsCount,
+      commandsCount,
+      delegatesCount,
+      commits,
+      hasFailCheck,
+      hasPassCheck,
+      isMilestone: kind !== 'chatter',
+    };
+  });
+
+  const { repoFiles } = partitionFiles(view.changes.files);
+  const unverifiedRepoCount = repoFiles.filter((f) => !f.verifiedAfter).length;
+
+  let lastPassIdx = -1;
+  let lastEditIdx = -1;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it) continue;
+    if (it.hasPassCheck) lastPassIdx = i;
+    if (it.repoFiles.length > 0 || it.editsCount > 0) lastEditIdx = i;
+  }
+
+  return {
+    items,
+    milestoneCount: items.filter((it) => it.isMilestone).length,
+    chatterCount: items.filter((it) => !it.isMilestone).length,
+    editTurnCount: items.filter((it) => it.repoFiles.length > 0 || it.editsCount > 0).length,
+    checkTurnCount: items.filter((it) => it.turn.verifications.length > 0 || it.kind === 'fail')
+      .length,
+    hasTrailingUncheckedGap: unverifiedRepoCount > 0 && lastEditIdx > lastPassIdx,
+    unverifiedRepoCount,
+  };
+}
+
+const KIND_LABELS: Record<MilestoneKind, string> = {
+  fail: 'Failed',
+  commit: 'Committed',
+  check: 'Checked',
+  edit: 'Edited',
+  pivot: 'Pivot',
+  start: 'Started',
+  end: 'Latest',
+  chatter: 'Explored',
+};
+
+const KIND_GLYPHS: Record<MilestoneKind, string> = {
+  fail: '✗',
+  commit: '●',
+  check: '✓',
+  edit: '±',
+  pivot: '↳',
+  start: '○',
+  end: '◎',
+  chatter: '·',
+};
 
 export function ExecutionSequenceLens({
   view,
+  cwd,
+  links,
+  delta,
+  steeringIntents,
+  compiledSteering,
+  onAddSteeringIntent,
+  onSelectChecks,
   onRef,
 }: {
   view: SessionView;
+  cwd?: string;
+  links?: ExecutionLinks;
+  delta?: SessionDeltaSummary | null;
+  steeringIntents?: ReadonlyArray<SteeringIntent>;
+  compiledSteering?: CompiledSteeringBrief | null;
+  onAddSteeringIntent?: (intent: {
+    action: SteeringActionKind;
+    targetPath: string;
+    viaPath?: string;
+  }) => void;
+  onSelectChecks?: () => void;
   onRef: (ref: string) => void;
 }) {
+  const [inspectedTarget, setInspectedTarget] = useState<InlineInspectionTarget | null>(null);
+  const [filter, setFilter] = useState<TimelineFilter>('milestones');
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
+
+  const fileRowByPath = useMemo(
+    () => new Map(view.changes.files.map((f) => [f.path, f])),
+    [view.changes.files],
+  );
+
+  const classified = useMemo(() => classifyTimelineTurns(view), [view]);
+
+  const entries = useMemo<TimelineEntry[]>(() => {
+    const src = classified.items;
+    if (filter === 'all') {
+      return src.map((item) => ({ kind: 'turn', item }));
+    }
+    if (filter === 'edits') {
+      return src
+        .filter((item) => item.repoFiles.length > 0 || item.editsCount > 0)
+        .map((item) => ({ kind: 'turn', item }));
+    }
+    if (filter === 'checks') {
+      return src
+        .filter((item) => item.turn.verifications.length > 0 || item.kind === 'fail')
+        .map((item) => ({ kind: 'turn', item }));
+    }
+
+    const out: TimelineEntry[] = [];
+    let pendingChatter: ClassifiedTurn[] = [];
+    const flushChatter = () => {
+      if (pendingChatter.length === 0) return;
+      const first = pendingChatter[0];
+      const last = pendingChatter[pendingChatter.length - 1];
+      out.push({
+        kind: 'chatter-group',
+        id: `chatter:${first?.turn.id ?? 0}:${last?.turn.id ?? 0}`,
+        items: pendingChatter,
+        readsCount: pendingChatter.reduce((sum, it) => sum + it.readsCount, 0),
+        commandsCount: pendingChatter.reduce((sum, it) => sum + it.commandsCount, 0),
+      });
+      pendingChatter = [];
+    };
+
+    for (const item of src) {
+      if (item.isMilestone) {
+        flushChatter();
+        out.push({ kind: 'turn', item });
+      } else {
+        pendingChatter.push(item);
+      }
+    }
+    flushChatter();
+    return out;
+  }, [classified.items, filter]);
+
+  const toggleGroup = (id: string) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const matchIntentForPath = (path: string) => {
+    if (!steeringIntents || steeringIntents.length === 0) return undefined;
+    return steeringIntents.find(
+      (i) =>
+        i.targetPath === path ||
+        path.endsWith(`/${i.targetPath}`) ||
+        i.targetPath.endsWith(`/${path}`) ||
+        basename(i.targetPath) === basename(path),
+    );
+  };
+
+  const revertOrDecoupleIntents = (steeringIntents ?? []).filter(
+    (i) => i.action === 'revert-edit' || i.action === 'decouple-caller',
+  );
+  const rerouteIntents = (steeringIntents ?? []).filter((i) => i.action === 'reroute-via');
+  const verifyIntents = (steeringIntents ?? []).filter((i) => i.action === 'verify-first');
+  const hasCounterfactualSequence =
+    (steeringIntents && steeringIntents.length > 0) || Boolean(compiledSteering);
+
+  const preferredVerifyCommand =
+    view.verified.runs.find((r) => r.outcome === 'fail' || r.outcome === 'partial')?.command ??
+    view.verified.runs.find((r) => r.method === 'test')?.command ??
+    view.verified.runs[0]?.command ??
+    'pnpm test';
+
+  const renderTurnRow = (item: ClassifiedTurn, quiet = false) => {
+    const { turn, kind, repoFiles, readsCount, commandsCount, delegatesCount, commits } = item;
+    const checks = turn.verifications;
+    const isDeltaTurnScope = delta?.scope.kind === 'turn' && delta.scope.turnIndex !== turn.index;
+    const rawPrompt = turn.headline || turn.prompt || '';
+    const cleanedPrompt = cleanSessionTitle(rawPrompt);
+    const promptText =
+      rawPrompt.trim() && cleanedPrompt !== 'Untitled session' ? cleanedPrompt : 'Agent step';
+    const firstFail = checks.find((v) => v.outcome === 'fail' || v.outcome === 'partial');
+    const contextBits: string[] = [];
+    if (readsCount > 0) contextBits.push(`${readsCount} ${readsCount === 1 ? 'read' : 'reads'}`);
+    if (commandsCount > 0) {
+      contextBits.push(`${commandsCount} ${commandsCount === 1 ? 'cmd' : 'cmds'}`);
+    }
+    if (delegatesCount > 0) {
+      contextBits.push(`${delegatesCount} ${delegatesCount === 1 ? 'subagent' : 'subagents'}`);
+    }
+    const primaryActivityRef = turn.activities[0]?.callId;
+
+    return (
+      <li
+        key={turn.id}
+        className={`ms-row is-kind-${kind} ${quiet ? 'is-quiet' : ''} ${isDeltaTurnScope ? 'is-delta-unchanged' : ''}`}
+      >
+        <span className="ms-node mono" aria-hidden="true">
+          {KIND_GLYPHS[kind]}
+        </span>
+        <div className="ms-body">
+          <div className="ms-head">
+            <span className="ms-step-num mono num">#{turn.index + 1}</span>
+            <span className={`ms-kind-tag is-kind-${kind}`}>{KIND_LABELS[kind]}</span>
+            {primaryActivityRef ? (
+              <button
+                type="button"
+                className="ms-prompt"
+                onClick={() => onRef(primaryActivityRef)}
+                title={promptText}
+              >
+                {promptText}
+              </button>
+            ) : (
+              <span className="ms-prompt" title={promptText}>
+                {promptText}
+              </span>
+            )}
+            <span className="ms-time mono">{timeOfDay(turn.startedAt)}</span>
+          </div>
+
+          {(repoFiles.length > 0 ||
+            checks.length > 0 ||
+            commits.length > 0 ||
+            contextBits.length > 0) && (
+            <div className="ms-evidence">
+              {repoFiles.slice(0, 8).map((filePath) => {
+                const row = fileRowByPath.get(filePath);
+                const drift = delta?.driftByPath[filePath];
+                const driftMeta =
+                  drift && drift !== 'unchanged' ? DRIFT_SHORT_LABELS[drift] : undefined;
+                const matchedIntent = matchIntentForPath(filePath);
+                const verBadge = row ? fileVerificationBadge(row) : undefined;
+                return (
+                  <button
+                    key={filePath}
+                    type="button"
+                    className={`ms-chip is-file mono ${matchedIntent ? 'is-planned-steer' : ''}`}
+                    title={filePath}
+                    onClick={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && row?.lastCallId) {
+                        onRef(row.lastCallId);
+                      } else {
+                        setInspectedTarget({
+                          kind: 'node',
+                          nodeKind: 'modified',
+                          path: filePath,
+                          callId: row?.lastCallId,
+                        });
+                      }
+                    }}
+                  >
+                    <span>{basename(filePath)}</span>
+                    {matchedIntent && (
+                      <span className="ev-word-drift" data-tone="accent">
+                        {matchedIntent.action === 'revert-edit'
+                          ? 'revert'
+                          : matchedIntent.action === 'reroute-via'
+                            ? 'reroute'
+                            : 'steer'}
+                      </span>
+                    )}
+                    {driftMeta && (
+                      <span className="ev-word-drift" data-tone={driftMeta.tone}>
+                        {driftMeta.short}
+                      </span>
+                    )}
+                    {verBadge && (
+                      <span
+                        className={`dep-node-status ${verBadge.statusClass}`}
+                        aria-hidden="true"
+                      >
+                        {verBadge.glyph}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {repoFiles.length > 8 && (
+                <span className="ms-quiet-meta mono">+{repoFiles.length - 8} more files</span>
+              )}
+
+              {checks.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  className={`ms-chip is-check is-outcome-${v.outcome} mono`}
+                  title={v.command || v.label}
+                  onClick={() => onRef(v.callId)}
+                >
+                  <span aria-hidden="true">{outcomeGlyph(v.outcome)}</span>
+                  <span>{v.method}</span>
+                  {v.counts?.total !== undefined && (
+                    <span className="num">
+                      {v.counts.passed ?? 0}/{v.counts.total}
+                    </span>
+                  )}
+                </button>
+              ))}
+
+              {commits.map((c) => (
+                <button
+                  key={c.sha}
+                  type="button"
+                  className="ms-chip is-commit mono"
+                  onClick={() => c.callId && onRef(c.callId)}
+                  title={`Commit ${c.sha}`}
+                >
+                  <span>commit {c.sha.slice(0, 7)}</span>
+                </button>
+              ))}
+
+              {turn.linesAdded + turn.linesRemoved > 0 && (
+                <span className="ms-delta mono num">
+                  <span className="add">+{turn.linesAdded}</span>{' '}
+                  <span className="del">-{turn.linesRemoved}</span>
+                </span>
+              )}
+
+              {contextBits.length > 0 && (
+                <span className="ms-quiet-meta">{contextBits.join(' · ')}</span>
+              )}
+            </div>
+          )}
+
+          {firstFail?.failureExcerpt && (
+            <p className="ms-fail-excerpt mono">{firstFail.failureExcerpt.slice(0, 220)}</p>
+          )}
+        </div>
+      </li>
+    );
+  };
+
   return (
-    <section className="ex canvas-diagram" aria-label="Step-by-step progress">
-      <header className="canvas-diagram-head">
-        <h2 className="ex-title">Step-by-Step Progress</h2>
+    <section className="ex canvas-diagram" aria-label="Milestone timeline">
+      <header className="ms-header">
+        <div className="ms-header-left">
+          <h2 className="ex-title">Milestones</h2>
+          <span className="ms-summary mono num">
+            {classified.milestoneCount}{' '}
+            {classified.milestoneCount === 1 ? 'milestone' : 'milestones'}
+            {classified.chatterCount > 0
+              ? ` · ${classified.chatterCount} quiet ${classified.chatterCount === 1 ? 'turn' : 'turns'} folded`
+              : ''}
+          </span>
+        </div>
+        <fieldset className="ms-filter-bar" aria-label="Filter timeline steps">
+          <legend className="sr-only">Timeline filter</legend>
+          {(
+            [
+              ['milestones', 'Milestones', classified.milestoneCount],
+              ['edits', 'Edits', classified.editTurnCount],
+              ['checks', 'Checks', classified.checkTurnCount],
+              ['all', 'All turns', view.turns.length],
+            ] as const
+          ).map(([key, label, count]) => (
+            <button
+              key={key}
+              type="button"
+              className={`ms-filter-btn ${filter === key ? 'is-on' : ''}`}
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
+            >
+              <span>{label}</span>
+              {count > 0 && <span className="ms-filter-count mono num">{count}</span>}
+            </button>
+          ))}
+        </fieldset>
       </header>
 
-      {view.turns.length === 0 ? (
-        <p className="muted">No turns recorded in this session yet.</p>
+      {inspectedTarget && (
+        <InlineEvidencePopover
+          target={inspectedTarget}
+          view={view}
+          links={links}
+          delta={delta}
+          cwd={cwd}
+          onClose={() => setInspectedTarget(null)}
+          onRef={onRef}
+          onAddSteeringIntent={onAddSteeringIntent}
+          onSelectPath={(path) =>
+            setInspectedTarget({
+              kind: 'node',
+              nodeKind: 'modified',
+              path,
+            })
+          }
+        />
+      )}
+
+      {entries.length === 0 && !hasCounterfactualSequence ? (
+        <p className="muted">
+          {view.turns.length === 0
+            ? 'No turns recorded in this session yet.'
+            : 'No turns match this filter.'}
+        </p>
       ) : (
-        <ol className="seq-lanes">
-          {view.turns.map((turn) => {
-            const reads = turn.activities.filter(
-              (a) =>
-                a.kind === 'fileRead' ||
-                a.kind === 'search' ||
-                a.kind === 'webFetch' ||
-                a.kind === 'webSearch' ||
-                a.kind === 'mcp',
-            );
-            const edits = turn.activities.filter(
-              (a) => a.kind === 'fileEdit' || a.kind === 'fileWrite',
-            );
-            const commands = turn.activities.filter(
-              (a) => a.kind === 'command' && !a.isVerification,
-            );
-            const delegates = turn.activities.filter((a) => a.kind === 'subagent');
-            const checks = turn.verifications;
+        <ol className="ms-spine">
+          {entries.map((entry) => {
+            if (entry.kind === 'turn') {
+              return renderTurnRow(entry.item, entry.item.kind === 'chatter');
+            }
+            const isExpanded = expandedGroups.has(entry.id);
+            const firstIdx = entry.items[0]?.turn.index ?? 0;
+            const lastIdx = entry.items[entry.items.length - 1]?.turn.index ?? firstIdx;
+            const spanLabel =
+              entry.items.length === 1
+                ? `1 exploration turn collapsed (#${firstIdx + 1})`
+                : `${entry.items.length} exploration turns collapsed (#${firstIdx + 1} to #${lastIdx + 1})`;
+            const summaryBits: string[] = [];
+            if (entry.readsCount > 0) {
+              summaryBits.push(`${entry.readsCount} ${entry.readsCount === 1 ? 'read' : 'reads'}`);
+            }
+            if (entry.commandsCount > 0) {
+              summaryBits.push(
+                `${entry.commandsCount} ${entry.commandsCount === 1 ? 'command' : 'commands'}`,
+              );
+            }
 
             return (
-              <li key={turn.id} className="seq-turn">
-                <div className="seq-turn-head">
-                  <span className="seq-turn-index num">Step {turn.index + 1}</span>
-                  <span className="seq-turn-prompt">
-                    {turn.headline || turn.prompt || '(prompt not recorded)'}
-                  </span>
-                  <span className="seq-turn-time mono">{timeOfDay(turn.startedAt)}</span>
-                </div>
-
-                <div className="seq-stages">
-                  <div className="seq-stage is-explore">
-                    <span className="seq-stage-label">1. Read &amp; Explored</span>
-                    {reads.length === 0 && commands.length === 0 && delegates.length === 0 ? (
-                      <span className="seq-stage-empty">None</span>
-                    ) : (
-                      <div className="seq-stage-chips">
-                        {reads.length > 0 && (
-                          <button
-                            type="button"
-                            className="seq-chip"
-                            onClick={() => reads[0]?.callId && onRef(reads[0].callId)}
-                          >
-                            {reads.length} {reads.length === 1 ? 'read/search' : 'reads/searches'}
-                          </button>
-                        )}
-                        {commands.length > 0 && (
-                          <button
-                            type="button"
-                            className="seq-chip"
-                            onClick={() => commands[0]?.callId && onRef(commands[0].callId)}
-                          >
-                            {commands.length} {commands.length === 1 ? 'command' : 'commands'}
-                          </button>
-                        )}
-                        {delegates.length > 0 && (
-                          <button
-                            type="button"
-                            className="seq-chip is-accent"
-                            onClick={() => delegates[0]?.callId && onRef(delegates[0].callId)}
-                          >
-                            {delegates.length} {delegates.length === 1 ? 'subagent' : 'subagents'}
-                          </button>
-                        )}
-                      </div>
+              <li key={entry.id} className={`ms-chatter-group ${isExpanded ? 'is-open' : ''}`}>
+                <span className="ms-node is-chatter mono" aria-hidden="true">
+                  ⋯
+                </span>
+                <div className="ms-chatter-body">
+                  <button
+                    type="button"
+                    className="ms-chatter-toggle"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleGroup(entry.id)}
+                  >
+                    <span className="ms-chatter-title">{spanLabel}</span>
+                    {summaryBits.length > 0 && (
+                      <span className="ms-chatter-meta mono">{summaryBits.join(' · ')}</span>
                     )}
-                  </div>
-
-                  <div className="seq-stage is-mutate">
-                    <span className="seq-stage-label">2. Edited</span>
-                    {turn.files.length === 0 && edits.length === 0 ? (
-                      <span className="seq-stage-empty">No edits</span>
-                    ) : (
-                      <div className="seq-stage-chips">
-                        <button
-                          type="button"
-                          className="seq-chip is-edit"
-                          onClick={() => edits[0]?.callId && onRef(edits[0].callId)}
-                        >
-                          {turn.files.length || edits.length}{' '}
-                          {(turn.files.length || edits.length) === 1 ? 'file' : 'files'}
-                          {turn.linesAdded + turn.linesRemoved > 0 && (
-                            <span className="mono">
-                              {' '}
-                              (+{turn.linesAdded}/-{turn.linesRemoved})
-                            </span>
-                          )}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="seq-stage is-verify">
-                    <span className="seq-stage-label">3. Checked</span>
-                    {checks.length === 0 ? (
-                      <span className="seq-stage-empty">
-                        {turn.files.length > 0 ? 'Unchecked in turn' : 'No checks'}
-                      </span>
-                    ) : (
-                      <div className="seq-stage-chips">
-                        {checks.map((v) => (
-                          <button
-                            key={v.id}
-                            type="button"
-                            className={`seq-chip is-outcome-${v.outcome}`}
-                            onClick={() => onRef(v.callId)}
-                          >
-                            <span aria-hidden="true">{outcomeGlyph(v.outcome)}</span> {v.method}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                    <span className="ms-chatter-action">{isExpanded ? 'Collapse' : 'Expand'}</span>
+                  </button>
+                  {isExpanded && (
+                    <ol className="ms-chatter-nested">
+                      {entry.items.map((item) => renderTurnRow(item, true))}
+                    </ol>
+                  )}
                 </div>
               </li>
             );
           })}
+
+          {classified.hasTrailingUncheckedGap && (
+            <li className="ms-row is-gap">
+              <span className="ms-node is-gap mono" aria-hidden="true">
+                ?
+              </span>
+              <div className="ms-body">
+                <div className="ms-head">
+                  <span className="ms-gap-text">
+                    {classified.unverifiedRepoCount}{' '}
+                    {classified.unverifiedRepoCount === 1 ? 'edited file has' : 'edited files have'}{' '}
+                    no passing check after this point
+                  </span>
+                  {onSelectChecks && (
+                    <button type="button" className="ev-brief-inline-link" onClick={onSelectChecks}>
+                      Open checks
+                    </button>
+                  )}
+                </div>
+              </div>
+            </li>
+          )}
+
+          {hasCounterfactualSequence && (
+            <li
+              className="ms-row is-planned-steer"
+              data-epistemic="planned"
+              aria-label="Proposed counterfactual sequence"
+            >
+              <span className="ms-node is-planned mono" aria-hidden="true">
+                →
+              </span>
+              <div className="ms-body">
+                <div className="ms-head">
+                  <span className="ms-step-num mono num">#{view.turns.length + 1}</span>
+                  <span className="ms-kind-tag is-planned">Planned next step</span>
+                  <span className="ms-prompt">
+                    {compiledSteering?.headline ?? 'Proposed course correction'}
+                  </span>
+                </div>
+                <div className="ms-evidence">
+                  {revertOrDecoupleIntents.map((intent) => (
+                    <span key={intent.id} className="ms-chip is-planned-steer mono">
+                      {intent.action === 'revert-edit' ? 'revert' : 'decouple'}{' '}
+                      {basename(intent.targetPath)}
+                    </span>
+                  ))}
+                  {(compiledSteering?.decoupledCallers ?? []).map((caller) => (
+                    <span key={`prot:${caller}`} className="ms-chip is-check is-outcome-pass mono">
+                      ✓ protected {basename(caller)}
+                    </span>
+                  ))}
+                  {rerouteIntents.map((intent) => (
+                    <span key={intent.id} className="ms-chip is-planned-steer mono">
+                      {basename(intent.targetPath)} via{' '}
+                      {basename(intent.viaPath || 'shared adapter')}
+                    </span>
+                  ))}
+                  {verifyIntents.map((intent) => (
+                    <span key={intent.id} className="ms-chip is-planned-steer mono">
+                      verify {basename(intent.targetPath)}
+                    </span>
+                  ))}
+                  <span className="ms-chip is-check is-outcome-pass mono">
+                    run {preferredVerifyCommand}
+                  </span>
+                </div>
+              </div>
+            </li>
+          )}
         </ol>
       )}
 
       <footer className="ex-foot">
         <div className="ex-attribution">
-          <p className="ex-mark">Observed from session records · deterministic</p>
+          <p className="ex-mark">
+            {hasCounterfactualSequence
+              ? 'Observed session milestones + planned steering sequence'
+              : 'Observed from session records · deterministic'}
+          </p>
         </div>
       </footer>
     </section>

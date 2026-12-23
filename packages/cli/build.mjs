@@ -35,8 +35,8 @@ const result = await build({
   platform: 'node',
   format: 'esm',
   target: 'node24',
-  // Node built-ins only. Everything else — the workspace packages and zod — goes in the file.
-  external: ['node:*'],
+  // Node built-ins and optional lazy TypeScript compiler runtime stay external.
+  external: ['node:*', 'typescript', 'typescript/*'],
   legalComments: 'inline',
   metafile: true,
   // Type stripping is a development convenience; the published artifact is plain JS.

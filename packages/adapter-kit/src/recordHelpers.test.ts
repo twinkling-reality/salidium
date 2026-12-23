@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeProviderTimestamp, pathArgumentMetadata } from './recordHelpers.ts';
+import {
+  normalizeProviderTimestamp,
+  parseMarkdownPlan,
+  pathArgumentMetadata,
+} from './recordHelpers.ts';
 
 describe('normalizeProviderTimestamp', () => {
   it('normalizes explicit RFC 3339 offsets and precision to UTC milliseconds', () => {
@@ -48,5 +52,89 @@ describe('pathArgumentMetadata', () => {
     expect(pathArgumentMetadata({ uri: 'file:///repo/100%25.md' }).undecodable).toBe(false);
     expect(pathArgumentMetadata({ url: 'https://x/?q=100%' }).undecodable).toBe(false);
     expect(pathArgumentMetadata({ url: 'file:///repo/100%' }).undecodable).toBe(true);
+  });
+});
+
+describe('parseMarkdownPlan', () => {
+  it('parses markdown checklists and combines header with intro summary', () => {
+    const plan = parseMarkdownPlan(
+      [
+        '# Session Refresh Mutex',
+        '',
+        'Serialize concurrent token refreshes inside SessionManager.',
+        '',
+        '- [x] Audit current refresh callers',
+        '- [~] Add async lock around token rotation',
+        '- [ ] Add concurrent refresh regression test',
+        '```md',
+        '- [ ] Ignored checklist inside fenced code block',
+        '```',
+      ].join('\n'),
+    );
+    expect(plan).toEqual({
+      explanation:
+        'Session Refresh Mutex: Serialize concurrent token refreshes inside SessionManager.',
+      items: [
+        {
+          id: 'plan:audit current refresh callers',
+          text: 'Audit current refresh callers',
+          status: 'completed',
+        },
+        {
+          id: 'plan:add async lock around token rotation',
+          text: 'Add async lock around token rotation',
+          status: 'in_progress',
+        },
+        {
+          id: 'plan:add concurrent refresh regression test',
+          text: 'Add concurrent refresh regression test',
+          status: 'pending',
+        },
+      ],
+    });
+  });
+
+  it('parses numbered steps and unwraps <proposed_plan> tags when no checklist is present', () => {
+    const plan = parseMarkdownPlan(
+      [
+        '<proposed_plan>',
+        '## Adapter Symmetry Plan',
+        '1. Add `locateAll` to `StoreSource`',
+        '2. Wire `SALIDIUM_EXTRA_CLAUDE_DIRS`',
+        '</proposed_plan>',
+      ].join('\n'),
+    );
+    expect(plan).toEqual({
+      explanation: 'Adapter Symmetry Plan',
+      items: [
+        {
+          id: 'plan:add `locateall` to `storesource`',
+          text: 'Add `locateAll` to `StoreSource`',
+          status: 'pending',
+        },
+        {
+          id: 'plan:wire `salidium_extra_claude_dirs`',
+          text: 'Wire `SALIDIUM_EXTRA_CLAUDE_DIRS`',
+          status: 'pending',
+        },
+      ],
+    });
+  });
+
+  it('falls back to a single pending item for prose-only plans and rejects empty text', () => {
+    const prose = parseMarkdownPlan(
+      '# Quick Fix\n\nCap exponential backoff at 5 attempts with jitter enabled.',
+    );
+    expect(prose).toEqual({
+      explanation: 'Quick Fix',
+      items: [
+        {
+          id: 'plan:cap exponential backoff at 5 attempts with jitter enabled.',
+          text: 'Cap exponential backoff at 5 attempts with jitter enabled.',
+          status: 'pending',
+        },
+      ],
+    });
+    expect(parseMarkdownPlan('   \n```ts\nconst x = 1;\n```\n')).toBeUndefined();
   });
 });

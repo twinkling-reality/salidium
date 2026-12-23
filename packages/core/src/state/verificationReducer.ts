@@ -1,6 +1,6 @@
 import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { detectGitCommand } from '../verification/classifyCommand.ts';
-import { deriveVerification } from '../verification/deriveVerification.ts';
+import { deriveMcpVerification, deriveVerification } from '../verification/deriveVerification.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { msBetween } from './fidelity.ts';
 import type { Activity, RunState, Turn, Verification } from './runState.ts';
@@ -133,10 +133,26 @@ export function describeVerification(v: {
   counts?: { passed?: number; failed?: number; skipped?: number; total?: number };
   scope?: string;
   caveats?: string[];
+  visualObservation?: {
+    captureId?: string;
+    target?: string;
+    dimensions?: string;
+  };
 }): string {
   const runner = v.runner ? ` (${v.runner})` : '';
   const c = v.counts;
   const partial = v.scope === 'partial' ? ' [subset]' : '';
+  if (v.method === 'design' && v.visualObservation) {
+    const obsParts = [
+      v.visualObservation.captureId,
+      v.visualObservation.target,
+      v.visualObservation.dimensions,
+    ].filter(Boolean);
+    const obsDetail = obsParts.length > 0 ? ` [${obsParts.join(' · ')}]` : '';
+    if (v.outcome === 'pass') return `Visual capture${obsDetail} passed${runner}`;
+    if (v.outcome === 'fail') return `Visual capture${obsDetail} failed${runner}`;
+    return `Visual capture${obsDetail} result unknown${runner}`;
+  }
   if (v.method === 'test') {
     if (v.outcome === 'pass') {
       if (c?.total !== undefined && c.total > 0) {
@@ -160,7 +176,9 @@ export function describeVerification(v: {
         ? 'Lint'
         : v.method === 'build'
           ? 'Build'
-          : 'Check';
+          : v.method === 'design'
+            ? 'Design check'
+            : 'Check';
   if (v.outcome === 'pass') return `${label} passed${runner}`;
   if (v.outcome === 'fail')
     return `${label} failed${runner}${c?.failed ? ` (${c.failed} error${c.failed === 1 ? '' : 's'})` : ''}`;
@@ -307,6 +325,14 @@ export function recordToolFailure(
     });
     log.add('what', `Command failed: ${clip(a.input.command, 100)}`, 'observed', { exit: e.exit });
     return;
+  }
+  if (a.kind === 'mcp' || a.input.kind === 'mcp') {
+    const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
+    const verification = deriveMcpVerification(a, e.seq, Object.keys(state.files));
+    if (verification) {
+      recordVerification(state, a, verification, e, log, turn);
+      return;
+    }
   }
   state.issues.push({
     id: `tool:${e.id}`,

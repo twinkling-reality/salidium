@@ -18,8 +18,61 @@ export const DEFAULT_OLLAMA_ENDPOINT = `http://127.0.0.1:${DEFAULT_OLLAMA_PORT}`
 /** A model list is metadata, not generated text, but it is still bounded. */
 export const MAX_OLLAMA_TAGS_BYTES = 256 * 1024;
 const TAGS_TIMEOUT_MS = 2_000;
+export const PS_TIMEOUT_MS = 1_500;
 /** `/api/show` carries the modelfile and licence text, so it gets more room than the tag list. */
 export const MAX_OLLAMA_SHOW_BYTES = 1024 * 1024;
+
+export interface OllamaConfig {
+  baseUrl?: string;
+  model?: string;
+  timeoutMs?: number;
+  respectLoadedModels?: boolean;
+  environment?: NodeJS.ProcessEnv;
+}
+
+export function normalizeOllamaModelName(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.toLowerCase().endsWith(':latest') ? trimmed.slice(0, -':latest'.length) : trimmed;
+}
+
+export function ollamaModelsMatch(loadedName: string, targetModel: string): boolean {
+  const a = loadedName.trim();
+  const b = targetModel.trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return normalizeOllamaModelName(a) === normalizeOllamaModelName(b);
+}
+
+/**
+ * Checks `GET /api/ps` to see if Ollama currently has a different model loaded in RAM.
+ * Returns `true` when `models.length > 0` and none of the loaded models match `targetModel`.
+ */
+export async function hasConflictingLoadedOllamaModel(
+  endpoint: Extract<OllamaEndpoint, { ok: true }>,
+  targetModel: string,
+  timeoutMs = PS_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  try {
+    const res = await loopbackRequest(endpoint, 'GET', '/api/ps', undefined, {
+      timeoutMs: Math.max(1, Math.min(PS_TIMEOUT_MS, timeoutMs)),
+      maxBytes: MAX_OLLAMA_TAGS_BYTES,
+      signal,
+    });
+    if (res.status !== 200) return false;
+    const parsed = JSON.parse(res.body) as {
+      models?: Array<{ name?: unknown; model?: unknown }>;
+    };
+    if (!Array.isArray(parsed.models) || parsed.models.length === 0) return false;
+    const loadedNames = parsed.models
+      .map((entry) => (typeof entry?.name === 'string' ? entry.name : entry?.model))
+      .filter((name): name is string => typeof name === 'string' && name.trim().length > 0);
+    if (loadedNames.length === 0) return false;
+    return !loadedNames.some((loaded) => ollamaModelsMatch(loaded, targetModel));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Ollama can run a model on ollama.com and present it locally under a `cloud` tag, proxying every
@@ -248,14 +301,72 @@ export function ollamaGeneratorLabel(model: string): string {
   return label.length <= 120 ? label : model;
 }
 
+function isOllamaConfig(value: NodeJS.ProcessEnv | OllamaConfig): value is OllamaConfig {
+  return (
+    'respectLoadedModels' in value ||
+    'baseUrl' in value ||
+    'environment' in value ||
+    ('model' in value && typeof value.model === 'string' && !('OLLAMA_HOST' in value))
+  );
+}
+
+export class OllamaBackend {
+  private readonly config: OllamaConfig;
+
+  constructor(config: OllamaConfig) {
+    this.config = config;
+  }
+
+  async generate(prompt: string, signal?: AbortSignal): Promise<string | null> {
+    const model = this.config.model;
+    if (!model || isOllamaCloudModelName(model)) return null;
+    const env: NodeJS.ProcessEnv = {
+      ...this.config.environment,
+      ...(this.config.baseUrl ? { OLLAMA_HOST: this.config.baseUrl } : {}),
+    };
+    const endpoint = resolveOllamaEndpoint(env);
+    if (!endpoint.ok) return null;
+    const timeoutMs = this.config.timeoutMs ?? 15_000;
+    const respectLoadedModels = this.config.respectLoadedModels ?? true;
+    if (respectLoadedModels) {
+      const conflict = await hasConflictingLoadedOllamaModel(endpoint, model, timeoutMs, signal);
+      if (conflict) return null;
+    }
+    const body = JSON.stringify({
+      model,
+      messages: [{ role: 'user', content: prompt }],
+      stream: false,
+      think: false,
+      options: { temperature: 0 },
+    });
+    const res = await loopbackRequest(endpoint, 'POST', '/api/chat', body, {
+      timeoutMs,
+      maxBytes: MAX_EXPLAINER_OUTPUT_BYTES,
+      signal,
+    });
+    if (res.status !== 200) return null;
+    return chatOutput(res);
+  }
+}
+
 export function createOllamaExplainerBackend(
-  environment: NodeJS.ProcessEnv = process.env,
+  environmentOrConfig: NodeJS.ProcessEnv | OllamaConfig = process.env,
+  options?: { respectLoadedModels?: boolean },
 ): ExplainerBackend {
+  const config: OllamaConfig = isOllamaConfig(environmentOrConfig)
+    ? environmentOrConfig
+    : { environment: environmentOrConfig, respectLoadedModels: options?.respectLoadedModels };
+  const environment: NodeJS.ProcessEnv = {
+    ...(config.environment ?? process.env),
+    ...(config.baseUrl ? { OLLAMA_HOST: config.baseUrl } : {}),
+  };
+  const respectLoadedModels = config.respectLoadedModels ?? options?.respectLoadedModels ?? true;
+
   return {
     id: 'ollama',
     isAvailable: (env = environment) => resolveOllamaEndpoint(env).ok,
     async generate(request) {
-      const model = request.model;
+      const model = request.model ?? config.model;
       if (!model) throw new Error('the Ollama route needs a model; none is chosen');
       if (isOllamaCloudModelName(model))
         throw new Error('Ollama cloud models leave this machine and are refused');
@@ -269,6 +380,19 @@ export function createOllamaExplainerBackend(
           if (left <= 0) throw new Error(`explainer timed out after ${request.timeoutMs}ms`);
           return left;
         };
+        if (respectLoadedModels) {
+          const conflict = await hasConflictingLoadedOllamaModel(
+            endpoint,
+            model,
+            remaining(),
+            request.signal,
+          );
+          if (conflict) {
+            throw new Error(
+              `ollama currently has another model loaded in memory; skipping ${model} to avoid eviction`,
+            );
+          }
+        }
         const chat = (structured: boolean) =>
           loopbackRequest(
             endpoint,

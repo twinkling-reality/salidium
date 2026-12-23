@@ -18,7 +18,9 @@ import {
 import {
   createOllamaExplainerBackend,
   listOllamaModels,
+  OllamaBackend,
   ollamaGeneratorLabel,
+  ollamaModelsMatch,
   resetOllamaStructuredOutputMemory,
   resolveOllamaEndpoint,
 } from './ollamaBackend.ts';
@@ -50,9 +52,11 @@ let server: Server;
 let port: number;
 let seen: Seen[];
 let handler: Handler;
-/** `/api/show` is asked before every chat; kept apart so `seen` stays the chat and tag requests. */
+/** `/api/show` and `/api/ps` are asked before every chat; kept apart so `seen` stays the chat and tag requests. */
 let shows: string[];
 let showHandler: (res: ServerResponse) => void;
+let psCalls: number;
+let psHandler: (res: ServerResponse) => void;
 const sockets = new Set<import('node:net').Socket>();
 
 function env(): NodeJS.ProcessEnv {
@@ -82,6 +86,8 @@ beforeEach(async () => {
   resetOllamaStructuredOutputMemory();
   seen = [];
   shows = [];
+  psCalls = 0;
+  psHandler = (res) => reply(res, 200, { models: [] });
   showHandler = (res) => reply(res, 200, { details: { format: 'gguf' }, capabilities: [] });
   handler = (_req, res) => reply(res, 200, chat(VALID));
   server = createServer((req, res) => {
@@ -93,6 +99,11 @@ beforeEach(async () => {
       body += chunk;
     });
     req.on('end', () => {
+      if (req.url === '/api/ps') {
+        psCalls += 1;
+        psHandler(res);
+        return;
+      }
       if (req.url === '/api/show') {
         shows.push(body ? String((JSON.parse(body) as { model?: unknown }).model) : '');
         showHandler(res);
@@ -538,4 +549,62 @@ describe('installed Ollama models', () => {
       expect(Date.now() - started).toBeLessThan(5_000);
     }
   }, 20_000);
+});
+
+describe('Ollama /api/ps memory guard', () => {
+  it('defers and never issues /api/chat when another model is loaded in Ollama RAM', async () => {
+    psHandler = (res) =>
+      reply(res, 200, {
+        models: [{ name: 'qwen2.5-coder:32b', model: 'qwen2.5-coder:32b' }],
+      });
+    const explainerBackend = createOllamaExplainerBackend(env());
+    await expect(explainerBackend.generate(request())).rejects.toThrow(/another model loaded/);
+    expect(psCalls).toBe(1);
+    expect(seen).toHaveLength(0);
+
+    const directBackend = new OllamaBackend({
+      baseUrl: `http://127.0.0.1:${port}`,
+      model: MODEL,
+    });
+    expect(await directBackend.generate('Explain this.')).toBeNull();
+    expect(psCalls).toBe(2);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('proceeds with /api/chat when no models are loaded or the same model is loaded (including :latest)', async () => {
+    psHandler = (res) => reply(res, 200, { models: [] });
+    const backend = createOllamaExplainerBackend(env());
+    const resEmpty = await backend.generate(request());
+    expect(resEmpty.output).toBe(VALID);
+    expect(seen).toHaveLength(1);
+
+    psHandler = (res) => reply(res, 200, { models: [{ name: MODEL }] });
+    const resExact = await backend.generate(request());
+    expect(resExact.output).toBe(VALID);
+    expect(seen).toHaveLength(2);
+
+    psHandler = (res) => reply(res, 200, { models: [{ name: 'llama3.2:latest' }] });
+    const resLatest = await backend.generate(request({ model: 'llama3.2' }));
+    expect(resLatest.output).toBe(VALID);
+    expect(seen).toHaveLength(3);
+
+    expect(ollamaModelsMatch('llama3.2:latest', 'llama3.2')).toBe(true);
+    expect(ollamaModelsMatch('llama3.2', 'llama3.2:latest')).toBe(true);
+    expect(ollamaModelsMatch('qwen2.5-coder:32b', 'qwen2.5-coder:7b')).toBe(false);
+  });
+
+  it('allows bypassing the /api/ps memory guard when respectLoadedModels is false', async () => {
+    psHandler = (res) =>
+      reply(res, 200, {
+        models: [{ name: 'qwen2.5-coder:32b' }],
+      });
+    const backend = createOllamaExplainerBackend({
+      environment: env(),
+      respectLoadedModels: false,
+    });
+    const res = await backend.generate(request());
+    expect(res.output).toBe(VALID);
+    expect(psCalls).toBe(0);
+    expect(seen).toHaveLength(1);
+  });
 });

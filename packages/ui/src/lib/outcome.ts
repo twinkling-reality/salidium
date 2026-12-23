@@ -26,3 +26,37 @@ const OUTCOME_GLYPH: Record<string, string> = {
 export function outcomeGlyph(outcome: string): string {
   return OUTCOME_GLYPH[outcome] ?? '?';
 }
+
+export const STATIC_CHECK_TITLE =
+  'Static check passed (typecheck/build) · no test suite ran after edit';
+
+export function fileVerificationBadge(file: {
+  verifiedAfter: boolean;
+  verificationLevel?: 'test' | 'static-check' | 'none';
+}): {
+  glyph: '✓' | '◇' | '?';
+  kind: 'test' | 'static-check' | 'none';
+  statusClass: 'is-ok' | 'is-static' | 'is-warn';
+  title?: string;
+} {
+  if (file.verificationLevel === 'static-check') {
+    return {
+      glyph: '◇',
+      kind: 'static-check',
+      statusClass: 'is-static',
+      title: STATIC_CHECK_TITLE,
+    };
+  }
+  if (file.verificationLevel === 'test' || (file.verifiedAfter && !file.verificationLevel)) {
+    return {
+      glyph: '✓',
+      kind: 'test',
+      statusClass: 'is-ok',
+    };
+  }
+  return {
+    glyph: '?',
+    kind: 'none',
+    statusClass: 'is-warn',
+  };
+}

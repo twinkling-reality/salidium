@@ -9,10 +9,12 @@ import type {
 } from '@salidium/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client.ts';
-import { relativeTime } from '../lib/format.ts';
-import { providerLabel } from '../lib/providerLabel.ts';
+import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
+import { copyText } from '../lib/copy.ts';
+import { relativeTime, shortHome } from '../lib/format.ts';
+import { providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
 import { type OperationsAction, useAppStore } from '../store/appStore.ts';
-import { ToolButton } from './Controls.tsx';
+import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
 import { formatDeletionRange, StorageCompositionView } from './StorageComposition.tsx';
 
@@ -20,21 +22,10 @@ function bytesOrUnavailable(bytes: number | null): string {
   return bytes === null ? 'Unavailable' : formatBytes(bytes);
 }
 
-/*
- * Enum values the reader never has a reason to learn.
- *
- * `health.overall` was rendered straight into the badge, so a store needing attention said
- * "attention" in lower case beside a heading that says "Needs attention" everywhere else, and
- * `maintenance.phase` printed "failure" the same way.
- */
 function healthLabel(overall: OperationsHealthSnapshot['overall']): string {
   if (overall === 'critical') return 'Critical';
   if (overall === 'attention') return 'Needs attention';
   return 'Healthy';
-}
-
-function measureLabel(availability: 'exact' | 'unavailable'): string {
-  return availability === 'exact' ? 'measured' : 'unavailable';
 }
 
 function phaseLabel(phase: NonNullable<OperationsHealthSnapshot['maintenance']>['phase']): string {
@@ -44,47 +35,27 @@ function phaseLabel(phase: NonNullable<OperationsHealthSnapshot['maintenance']>[
   return 'Running';
 }
 
-function alertStateLabel(alert: LocalAlert): string {
-  if (alert.state === 'recovered') return 'Over';
+function alertStateLabel(alert: LocalAlert): string | undefined {
+  if (alert.state === 'recovered') return 'Resolved';
   if (alert.state === 'acknowledged') return 'Acknowledged';
-  if (alert.severity === 'critical') return 'Needs attention now';
-  if (alert.severity === 'warning') return 'Worth a look';
-  return 'For information';
+  if (alert.severity === 'critical') return 'Action needed';
+  if (alert.severity === 'warning') return 'Warning';
+  return undefined;
 }
 
 function retentionLabel(value: OperationsHealthSnapshot['store']['retention']): string {
-  if (value === null) return 'Unavailable';
+  if (value === null) return 'Retention unavailable';
   return value === 'forever' ? 'Kept forever' : `Kept ${value} days`;
 }
 
-/*
- * What a growth rate means over a day, and how much room is left.
- *
- * The panel showed "+499.8 KB/min" and nothing else, which is a true number nobody can act on:
- * the reader cannot tell from it whether the store gains a megabyte a week or a gigabyte a day.
- * Retention defaults to keeping everything, and the only signal that the store is large was an
- * alert at 5 GB, by which point there are 5 GB. A per-day figure and the distance to that mark
- * are the two facts that make it a decision instead of a surprise.
- *
- * Both are plainly labelled projections. A rate measured over an hour of heavy agent use does not
- * continue overnight, and saying "at this rate" is the honest form of that.
- */
 function perDayLabel(estimate: OperationsHealthSnapshot['estimates']['storageGrowth']): string {
   if (!estimate || estimate.value <= 0) return '';
-  return `about ${formatBytes(estimate.value * 60 * 24)} a day at this rate`;
+  return `~${formatBytes(estimate.value * 60 * 24)}/day`;
 }
 
-function headroomLabel(total: number | null, warnAt: number): string {
-  if (total === null) return '';
-  const mark = formatBytes(warnAt);
-  if (total >= warnAt) return `past its ${mark} warning mark`;
-  /*
-   * A store small enough that the room left rounds to the whole mark gets the mark on its own.
-   * Otherwise a fresh install reads "5.00 GB below the 5.00 GB warning mark", which looks like
-   * the same number printed twice by mistake.
-   */
-  const room = formatBytes(warnAt - total);
-  return room === mark ? `warns at ${mark}` : `${room} below its ${mark} warning mark`;
+function formatWindowMinutes(seconds: number): string {
+  const mins = Math.max(1, Math.round(seconds / 60));
+  return `${mins} min`;
 }
 
 function pauseExpiry(value: string): string {
@@ -96,11 +67,14 @@ function pauseExpiry(value: string): string {
   });
 }
 
-function hookStatus(provider: DaemonInfo['providers'][number]): string {
-  if (provider.hookStatus === 'configured') return 'Connected';
-  if (provider.hookStatus === 'partial') return 'Incomplete';
-  if (provider.hookStatus === 'invalid') return 'Needs repair';
-  return 'Not connected';
+function hookStatus(provider: DaemonInfo['providers'][number]): {
+  label: string;
+  tone: 'good' | 'warn' | 'muted';
+} {
+  if (provider.hookStatus === 'configured') return { label: 'Connected', tone: 'good' };
+  if (provider.hookStatus === 'partial') return { label: 'Incomplete', tone: 'warn' };
+  if (provider.hookStatus === 'invalid') return { label: 'Needs repair', tone: 'warn' };
+  return { label: 'Not connected', tone: 'muted' };
 }
 
 function trustStatus(provider: DaemonInfo['providers'][number]): string | undefined {
@@ -109,159 +83,187 @@ function trustStatus(provider: DaemonInfo['providers'][number]): string | undefi
   if (provider.hookTrust === 'managed') return 'Managed';
   if (provider.hookTrust === 'untrusted') return 'Approval required';
   if (provider.hookTrust === 'modified') return 'Changed since approval';
-  return 'Trust unavailable here';
+  return 'Trust unavailable';
 }
 
 function actionLabel(action: OperationsAction): string {
-  if (action === 'policy') return 'Saving local policy';
-  if (action === 'reset') return 'Restoring shipped defaults';
-  if (action === 'drain') return 'Draining one batch';
+  if (action === 'policy') return 'Saving preferences';
+  if (action === 'reset') return 'Restoring defaults';
+  if (action === 'drain') return 'Draining queue';
   if (action === 'alert') return 'Acknowledging alert';
-  if (action === 'disconnect') return 'Disconnecting provider';
-  if (action === 'connect') return 'Connecting provider';
+  if (action === 'disconnect') return 'Disconnecting agent';
+  if (action === 'connect') return 'Connecting agent';
   if (action === 'storage-delete') return 'Deleting session history';
   if (action === 'storage-compact') return 'Compacting storage';
   return 'Updating collection';
 }
 
-/*
- * An absent rate says which of the two reasons it is absent for.
- *
- * Every null read "Needs two samples", including the drain rate sitting beside a queue velocity
- * reporting eighty-four of them. `drainRate` is null whenever the queue is not shrinking, which is
- * a fact about the queue and not about the sample window.
- */
 function rateLabel(
   estimate: OperationsHealthSnapshot['estimates']['queueVelocity'],
   kind: 'queue' | 'storage',
-  absent = 'Needs two measurements',
+  absent = 'Idle',
 ): string {
   if (!estimate) return absent;
-  /*
-   * The sign comes from the number as shown, not the number as measured. A velocity of -0.004
-   * files per minute is negative and rounds to 0.0, which rendered as "−0.0 files/min".
-   */
   const shown =
     kind === 'storage'
       ? formatBytes(Math.abs(estimate.value))
       : Math.abs(estimate.value).toFixed(1);
   const zero = /^[0.]+(?: B)?$/.test(shown);
-  const sign = zero ? '' : estimate.value > 0 ? '+' : '−';
+  if (zero) return kind === 'storage' ? '0 B/min' : '0 files/min';
+  const sign = estimate.value > 0 ? '+' : '-';
   return `${sign}${shown}${kind === 'storage' ? '/min' : ' files/min'}`;
 }
 
-function Readout({ overview, now }: { overview: OperationsOverview; now: number }) {
+function OverviewSection({ overview, now }: { overview: OperationsOverview; now: number }) {
   const { health } = overview;
-  const perDay = perDayLabel(health.estimates.storageGrowth);
-  const absentReason =
-    health.estimates.queueVelocity === null ? 'Needs two measurements' : 'Not shrinking';
-  const headroom = headroomLabel(
-    health.store.totalBytes,
-    overview.config.values.alerts.databaseSizeBytes.value,
+  const warnBytes = overview.config.values.alerts.databaseSizeBytes.value;
+  const overStorageWarn = health.store.totalBytes !== null && health.store.totalBytes >= warnBytes;
+  const storageSub =
+    health.store.totalBytes === null
+      ? retentionLabel(health.store.retention)
+      : overStorageWarn
+        ? `Past ${formatBytes(warnBytes)} alert · ${retentionLabel(health.store.retention)}`
+        : `${retentionLabel(health.store.retention)} · alerts at ${formatBytes(warnBytes)}`;
+
+  const queueFiles = health.queue.files;
+  const queueEmpty = queueFiles === 0;
+  const queuePrimary =
+    queueFiles === null
+      ? 'Unavailable'
+      : queueEmpty
+        ? 'Caught up'
+        : `${queueFiles.toLocaleString()} ${queueFiles === 1 ? 'file' : 'files'}`;
+  const queueSub =
+    queueFiles === null
+      ? 'Queue unreadable'
+      : queueEmpty
+        ? '0 waiting'
+        : `${bytesOrUnavailable(health.queue.bytes)}${
+            health.queue.oldestAt ? ` · oldest ${relativeTime(health.queue.oldestAt, now)}` : ''
+          }`;
+
+  const qv = health.estimates.queueVelocity;
+  const sg = health.estimates.storageGrowth;
+  const isIdle =
+    queueEmpty && (!qv || Math.abs(qv.value) < 0.05) && (!sg || Math.abs(sg.value) < 1);
+  const perDay = perDayLabel(sg);
+  const windowLabel = qv
+    ? formatWindowMinutes(qv.sampleWindowSeconds)
+    : `${health.history.retentionMinutes} min`;
+
+  const drainDisplay = queueEmpty
+    ? 'Idle'
+    : health.estimates.drainRate
+      ? rateLabel(health.estimates.drainRate, 'queue')
+      : qv === null
+        ? 'Waiting for data'
+        : 'Steady';
+
+  const etaDisplay = queueEmpty
+    ? 'Caught up'
+    : health.estimates.timeToEmpty
+      ? `${Math.max(1, Math.round(health.estimates.timeToEmpty.value / 60))} min`
+      : 'Estimating';
+
+  const rateGrid = (
+    <div className="ops-rates-grid">
+      <div className="ops-rate-cell">
+        <span className="ops-rate-label">Queue rate</span>
+        <span className="ops-rate-val mono">{rateLabel(qv, 'queue', 'Waiting')}</span>
+      </div>
+      <div className="ops-rate-cell">
+        <span className="ops-rate-label">Drain rate</span>
+        <span className="ops-rate-val mono">{drainDisplay}</span>
+      </div>
+      <div className="ops-rate-cell">
+        <span className="ops-rate-label">Storage growth</span>
+        <span className="ops-rate-val mono">
+          {rateLabel(sg, 'storage', 'Waiting')}
+          {perDay ? ` (${perDay})` : ''}
+        </span>
+      </div>
+      <div className="ops-rate-cell">
+        <span className="ops-rate-label">Time to empty</span>
+        <span className="ops-rate-val mono">{etaDisplay}</span>
+      </div>
+    </div>
   );
-  const direction =
-    !health.estimates.queueVelocity || health.estimates.queueVelocity.value === 0
-      ? 'steady'
-      : health.estimates.queueVelocity.value < 0
-        ? 'draining'
-        : 'growing';
+
   return (
-    <section className="is-section operations-readout" aria-labelledby="is-readout">
-      <div className="operations-section-head">
-        <h3 className="mu-title" id="is-readout">
-          Current readout
+    <section className="is-section ops-overview" aria-labelledby="is-readout">
+      <div className="ops-section-head">
+        <h3 className="ops-section-title" id="is-readout">
+          Overview
         </h3>
-        <span className={`operations-health is-${health.overall}`}>
+        <span className={`ops-health-pill is-${health.overall}`}>
+          <span className="ops-health-dot" aria-hidden="true" />
           {healthLabel(health.overall)}
         </span>
       </div>
-      <dl className="is-readout">
-        <div>
-          <dt>
-            Collection <small className="measure-kind">measured</small>
-          </dt>
-          <dd>
+
+      <div className="ops-stat-grid">
+        <div className="ops-stat-card">
+          <span className="ops-stat-label">Collection</span>
+          <span className="ops-stat-value">
+            <span
+              className={`ops-inline-dot ${health.collection.state === 'active' ? 'is-good' : 'is-warn'}`}
+              aria-hidden="true"
+            />
             {health.collection.state === 'active' ? 'Active' : 'Paused'}
-            {health.collection.pauseExpiresAt && (
-              <small>until {pauseExpiry(health.collection.pauseExpiresAt)}</small>
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>
-            Waiting to be stored{' '}
-            <small className="measure-kind">{measureLabel(health.queue.availability)}</small>
-          </dt>
-          <dd>
-            {health.queue.files === null
-              ? 'Unavailable'
-              : `${health.queue.files.toLocaleString()} files`}
-            <small>{bytesOrUnavailable(health.queue.bytes)}</small>
-          </dd>
-        </div>
-        <div>
-          <dt>
-            Oldest waiting <small className="measure-kind">measured</small>
-          </dt>
-          <dd>{health.queue.oldestAt ? relativeTime(health.queue.oldestAt, now) : 'None'}</dd>
-        </div>
-        <div>
-          <dt>
-            On this Mac{' '}
-            <small className="measure-kind">{measureLabel(health.store.availability)}</small>
-          </dt>
-          <dd>
-            {bytesOrUnavailable(health.store.totalBytes)}
-            <small>
-              {retentionLabel(health.store.retention)}
-              {headroom ? ` · ${headroom}` : ''}
-            </small>
-          </dd>
-        </div>
-      </dl>
-      <div className={`operations-velocity is-${direction}`}>
-        <span className="operations-velocity-line" aria-hidden="true" />
-        <div>
-          <strong>Queue velocity</strong>
-          <span>{rateLabel(health.estimates.queueVelocity, 'queue')}</span>
-          <small>
-            {health.estimates.queueVelocity ? `${direction} · ` : ''}estimate
-            {health.estimates.queueVelocity
-              ? ` · ${health.estimates.queueVelocity.samples} samples / ${Math.round(health.estimates.queueVelocity.sampleWindowSeconds)}s`
-              : ''}
-          </small>
-        </div>
-        <div>
-          <strong>Drain rate</strong>
-          <span>{rateLabel(health.estimates.drainRate, 'queue', absentReason)}</span>
-          <small>estimate</small>
-        </div>
-        <div>
-          <strong>Storage growth</strong>
-          <span>{rateLabel(health.estimates.storageGrowth, 'storage')}</span>
-          <small>{perDay || 'estimate'}</small>
-        </div>
-        <div>
-          <strong>Time to empty</strong>
-          <span>
-            {health.estimates.timeToEmpty
-              ? `${Math.max(1, Math.round(health.estimates.timeToEmpty.value / 60))} min`
-              : health.queue.files === 0
-                ? 'Already empty'
-                : absentReason}
           </span>
-          <small>estimate</small>
+          <span className="ops-stat-sub">
+            {health.collection.pauseExpiresAt
+              ? `Until ${pauseExpiry(health.collection.pauseExpiresAt)}`
+              : 'Watching local agents'}
+          </span>
+        </div>
+
+        <div className="ops-stat-card">
+          <span className="ops-stat-label">Queue</span>
+          <span className="ops-stat-value">{queuePrimary}</span>
+          <span className="ops-stat-sub">{queueSub}</span>
+        </div>
+
+        <div className={`ops-stat-card ${overStorageWarn ? 'is-warn' : ''}`}>
+          <span className="ops-stat-label">Local store</span>
+          <span className="ops-stat-value mono num">
+            {bytesOrUnavailable(health.store.totalBytes)}
+          </span>
+          <span className="ops-stat-sub">{storageSub}</span>
+        </div>
+
+        <div className="ops-stat-card">
+          <span className="ops-stat-label">Service</span>
+          <span className="ops-stat-value">{health.daemon.pid ? 'Running' : 'Unavailable'}</span>
+          <span className="ops-stat-sub mono">
+            {health.daemon.pid ? `PID ${health.daemon.pid}` : 'No active PID'}
+            {health.daemon.startedAt ? ` · ${relativeTime(health.daemon.startedAt, now)}` : ''}
+          </span>
         </div>
       </div>
-      <p className="operations-retention-note">
-        Health history keeps {health.history.retentionMinutes} minutes locally ·{' '}
-        {health.history.retainedSamples} samples retained
-      </p>
+
+      {isIdle ? (
+        <details className="ops-disclosure">
+          <summary>
+            <span>Activity rates</span>
+            <span className="ops-disclosure-meta">Idle · {windowLabel}</span>
+          </summary>
+          <div className="ops-disclosure-body">{rateGrid}</div>
+        </details>
+      ) : (
+        <div className="ops-rates-panel">
+          <div className="ops-rates-head">
+            <span>Activity rates</span>
+            <span>Last {windowLabel}</span>
+          </div>
+          {rateGrid}
+        </div>
+      )}
     </section>
   );
 }
 
-function Runtime({
+function RuntimeSection({
   health,
   info,
   now,
@@ -270,50 +272,115 @@ function Runtime({
   info: DaemonInfo | undefined;
   now: number;
 }) {
+  const [cmdCopied, setCmdCopied] = useState(false);
+  const [promptCopied, setPromptCopied] = useState(false);
   const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+  const serviceCmd = 'salidium service install';
+
+  useEffect(() => {
+    if (!cmdCopied) return;
+    const t = setTimeout(() => setCmdCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [cmdCopied]);
+
+  useEffect(() => {
+    if (!promptCopied) return;
+    const t = setTimeout(() => setPromptCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [promptCopied]);
+
   return (
-    <section className="is-section operations-runtime" aria-labelledby="operations-runtime-title">
-      <div className="operations-section-head">
-        <h3 className="mu-title" id="operations-runtime-title">
-          Where it runs
+    <section className="is-section ops-runtime" aria-labelledby="operations-runtime-title">
+      <div className="ops-section-head">
+        <h3 className="ops-section-title" id="operations-runtime-title">
+          Background service
         </h3>
-        <span>Local only</span>
+        <span className="ops-meta-tag">Local only</span>
       </div>
-      <dl className="is-readout">
-        <div>
-          <dt>Background service</dt>
-          <dd>
+
+      <dl className="ops-kv-card">
+        <div className="ops-kv-row">
+          <dt>Process</dt>
+          <dd className="mono">
             {health.daemon.pid ? `PID ${health.daemon.pid}` : 'Unavailable'}
             {health.daemon.startedAt && (
-              <small>started {relativeTime(health.daemon.startedAt, now)}</small>
+              <span className="ops-kv-sub">
+                started {relativeTime(health.daemon.startedAt, now)}
+              </span>
             )}
           </dd>
         </div>
-        <div>
-          <dt>Listening on</dt>
-          <dd>
+        <div className="ops-kv-row">
+          <dt>Address</dt>
+          <dd className="mono">
             127.0.0.1:{port}
-            <small>this computer only</small>
+            <span className="ops-kv-sub">this Mac only</span>
           </dd>
         </div>
-        <div>
-          <dt>State stored in</dt>
-          <dd className="operations-runtime-path" title={info?.home}>
-            <bdi>{info?.home ?? 'Unavailable'}</bdi>
+        <div className="ops-kv-row">
+          <dt>Data folder</dt>
+          <dd className="ops-kv-path mono" title={info?.home}>
+            <bdi>{info?.home ? shortHome(info.home) : 'Unavailable'}</bdi>
           </dd>
         </div>
       </dl>
-      <p className="operations-runtime-note">
-        This tab is a control panel, not the service. Closing it does not stop collection. Reopen
-        with <code>salidium open</code>; monitor without a window using{' '}
-        <code>salidium status --watch</code>. On macOS, <code>salidium service install</code> also
-        starts it at login, recovers crashes, and adds a menu-bar control.
+
+      <p className="ops-helper-text">
+        Closing this tab does not stop collection. Salidium keeps running in the background.
       </p>
+
+      <details className="ops-disclosure">
+        <summary>
+          <span>Run at login &amp; CLI commands</span>
+        </summary>
+        <div className="ops-disclosure-body">
+          <p className="ops-helper-text is-tight">
+            Install the macOS login service for automatic restarts and a menu-bar control:
+          </p>
+          <div className="repo-grant-cmd">
+            <span className="repo-grant-prompt mono" aria-hidden="true">
+              $
+            </span>
+            <code className="mono">{serviceCmd}</code>
+            <button
+              type="button"
+              className={`repo-grant-copy ${cmdCopied ? 'is-copied' : ''}`}
+              onClick={() => {
+                void copyText(serviceCmd).then((res) => {
+                  if (res === 'copied') setCmdCopied(true);
+                });
+              }}
+              title={cmdCopied ? 'Copied' : 'Copy command'}
+              aria-label="Copy service install command"
+            >
+              <Icon name={cmdCopied ? 'check' : 'copy'} />
+            </button>
+          </div>
+          <div className="ops-cli-foot">
+            <span className="ops-helper-text is-tight">
+              Reopen anytime with <code className="mono">salidium open</code> or watch via{' '}
+              <code className="mono">salidium status --watch</code>.
+            </span>
+            <button
+              type="button"
+              className={`agent-prompt-link ${promptCopied ? 'is-copied' : ''}`}
+              onClick={() => {
+                void copyText(buildSetupAgentPrompt('service-install')).then((res) => {
+                  if (res === 'copied') setPromptCopied(true);
+                });
+              }}
+            >
+              <Icon name={promptCopied ? 'check' : 'copy'} />
+              <span>{promptCopied ? 'Copied agent prompt' : 'Copy setup prompt for agent'}</span>
+            </button>
+          </div>
+        </div>
+      </details>
     </section>
   );
 }
 
-function Controls({
+function ControlsSection({
   overview,
   info,
 }: {
@@ -327,15 +394,19 @@ function Controls({
   const pending = useAppStore((state) => state.operationsPending);
   const [confirmProvider, setConfirmProvider] = useState<string>();
   const { health } = overview;
+
   return (
     <section className="is-section" aria-labelledby="is-controls">
-      <h3 className="mu-title" id="is-controls">
-        Collection controls
-      </h3>
-      <div className="operations-actions">
+      <div className="ops-section-head">
+        <h3 className="ops-section-title" id="is-controls">
+          Collection &amp; agents
+        </h3>
+      </div>
+
+      <div className="ops-action-row">
         <button
           type="button"
-          className="btn"
+          className="ops-btn"
           disabled={pending !== undefined}
           onClick={() =>
             void setCollection(health.collection.state === 'active' ? 'pause' : 'resume')
@@ -345,7 +416,7 @@ function Controls({
         </button>
         <button
           type="button"
-          className="btn"
+          className="ops-btn"
           disabled={
             pending !== undefined ||
             health.collection.state === 'paused' ||
@@ -353,99 +424,114 @@ function Controls({
           }
           onClick={() => void drainQueue().catch(() => {})}
         >
-          Drain one batch
+          Drain queue
         </button>
       </div>
-      <small className="operations-control-help">
-        Pausing stops new observations for up to 24 hours. Draining makes one bounded batch durable;
-        it never deletes work that failed to persist.
-      </small>
+      <p className="ops-helper-text">
+        Pausing stops new capture for up to 24 hours without deleting saved sessions.
+      </p>
+
       {health.maintenance && (
         <div
-          className={`maintenance-state is-${health.maintenance.phase}`}
+          className={`ops-notice-card is-${health.maintenance.phase}`}
           role={health.maintenance.phase === 'failure' ? 'alert' : 'status'}
           aria-live={health.maintenance.phase === 'failure' ? 'assertive' : 'polite'}
         >
-          <span>
-            {phaseLabel(health.maintenance.phase)}
-            {health.maintenance.progress === null
-              ? ''
-              : ` · ${Math.round(health.maintenance.progress * 100)}%`}
-          </span>
-          <div>
-            <p>{health.maintenance.message}</p>
-            {health.maintenance.failure && <small>{health.maintenance.failure}</small>}
+          <div className="ops-notice-head">
+            <span>{phaseLabel(health.maintenance.phase)}</span>
             {health.maintenance.progress !== null && (
-              <progress
-                aria-label="Maintenance progress"
-                value={health.maintenance.progress}
-                max={1}
-              />
+              <span className="mono">{Math.round(health.maintenance.progress * 100)}%</span>
             )}
           </div>
+          <p>{health.maintenance.message}</p>
+          {health.maintenance.failure && (
+            <small className="ops-notice-error">{health.maintenance.failure}</small>
+          )}
+          {health.maintenance.progress !== null && (
+            <progress
+              aria-label="Maintenance progress"
+              value={health.maintenance.progress}
+              max={1}
+            />
+          )}
         </div>
       )}
-      <div className="is-providers">
-        {(info?.providers ?? []).map((provider) => {
-          const connected =
-            provider.hookStatus === 'configured' || provider.hookStatus === 'partial';
-          const canConnect =
-            (provider.id === 'claude-code' || provider.id === 'codex') &&
-            (provider.hookStatus === 'not-configured' ||
-              provider.hookStatus === 'partial' ||
-              provider.hookStatus === 'invalid');
-          const confirming = confirmProvider === provider.id;
-          return (
-            <div className="is-provider" key={provider.id}>
-              <div>
-                <strong>{provider.displayName ?? provider.id}</strong>
-                <span>{hookStatus(provider)}</span>
-                {trustStatus(provider) && <small>{trustStatus(provider)}</small>}
+
+      {(info?.providers ?? []).length > 0 && (
+        <div className="ops-provider-list">
+          {(info?.providers ?? []).map((provider) => {
+            const connected =
+              provider.hookStatus === 'configured' || provider.hookStatus === 'partial';
+            const canConnect =
+              (provider.id === 'claude-code' || provider.id === 'codex') &&
+              (provider.hookStatus === 'not-configured' ||
+                provider.hookStatus === 'partial' ||
+                provider.hookStatus === 'invalid');
+            const confirming = confirmProvider === provider.id;
+            const status = hookStatus(provider);
+            const trust = trustStatus(provider);
+            return (
+              <div
+                className="ops-provider-row"
+                data-provider={providerKey(provider.id)}
+                key={provider.id}
+              >
+                <div className="ops-provider-lead">
+                  <span className="ops-provider-mark" aria-hidden="true">
+                    <Icon name={providerIcon(provider.id)} />
+                  </span>
+                  <div className="ops-provider-id">
+                    <span className="ops-provider-name">{provider.displayName ?? provider.id}</span>
+                    <span className={`ops-provider-state is-${status.tone}`}>
+                      {status.label}
+                      {trust ? ` · ${trust}` : ''}
+                    </span>
+                  </div>
+                </div>
+                <div className="ops-provider-acts">
+                  {canConnect && (
+                    <button
+                      type="button"
+                      className="ops-btn is-compact"
+                      disabled={pending !== undefined}
+                      onClick={() => void connectHooks(provider.id)}
+                    >
+                      {provider.hookStatus === 'not-configured' ? 'Connect' : 'Repair'}
+                    </button>
+                  )}
+                  {connected && (
+                    <button
+                      type="button"
+                      className={`ops-btn is-compact ${confirming ? 'ops-btn-danger' : ''}`}
+                      disabled={pending !== undefined}
+                      onBlur={() => setConfirmProvider(undefined)}
+                      onClick={() => {
+                        if (!confirming) {
+                          setConfirmProvider(provider.id);
+                          return;
+                        }
+                        setConfirmProvider(undefined);
+                        void disconnectHooks(provider.id);
+                      }}
+                    >
+                      {confirming ? 'Confirm disconnect?' : 'Disconnect'}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="operations-actions">
-                {canConnect && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={pending !== undefined}
-                    onClick={() => void connectHooks(provider.id)}
-                  >
-                    {provider.hookStatus === 'not-configured' ? 'Connect' : 'Repair'}
-                  </button>
-                )}
-                {connected && (
-                  <button
-                    type="button"
-                    className={confirming ? 'btn is-confirm' : 'btn'}
-                    disabled={pending !== undefined}
-                    onBlur={() => setConfirmProvider(undefined)}
-                    onClick={() => {
-                      if (!confirming) {
-                        setConfirmProvider(provider.id);
-                        return;
-                      }
-                      setConfirmProvider(undefined);
-                      void disconnectHooks(provider.id);
-                    }}
-                  >
-                    {confirming
-                      ? `Disconnect ${provider.displayName ?? provider.id}?`
-                      : 'Disconnect'}
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
 
 function Source({ source, environment }: { source: string; environment?: string }) {
+  if (source === 'default') return null;
   return (
     <small className="setting-source">
-      {source === 'environment' ? `Locked by ${environment}` : source}
+      {source === 'environment' ? `Locked by ${environment}` : 'Customized'}
     </small>
   );
 }
@@ -461,12 +547,6 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
   const locked = (source: string) => source === 'environment';
   const busy = pending !== undefined;
   const retention = config.values.retention.days.value;
-  // Narrowing retention is the one control here that destroys evidence rather than adjusting a
-  // preference: the daemon applies the policy on save and its sweep then removes matching sessions
-  // and their events permanently. It presents as a dropdown, and on Firefox and WebKit a closed
-  // <select> commits on each arrow key, so `Forever` is one keystroke from `30 days`. Hold a
-  // narrowing choice locally and make the person confirm the deletion it causes; widening and
-  // `Forever` delete nothing, so they still save immediately.
   const [proposedRetention, setProposedRetention] = useState<typeof retention>();
   const [retentionPreview, setRetentionPreview] = useState<StorageDeletionPreview>();
   const [retentionPreviewLoading, setRetentionPreviewLoading] = useState(false);
@@ -513,21 +593,24 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
   const retentionRange = retentionPreview
     ? formatDeletionRange(retentionPreview.oldestAt, retentionPreview.newestAt)
     : '';
+
   return (
     <section className="is-section operations-policy" aria-labelledby="operations-policy-title">
       <button
-        className="operations-fold"
+        className={`ops-fold-btn ${open ? 'is-open' : ''}`}
         type="button"
         aria-expanded={open}
         aria-controls="operations-policy-settings"
         disabled={busy}
         onClick={toggle}
       >
-        <span>
-          <strong id="operations-policy-title">Local policy</strong>
-          <small>Safe preferences only</small>
+        <span className="ops-fold-copy">
+          <span className="ops-section-title" id="operations-policy-title">
+            Retention &amp; alerts
+          </span>
+          <small>History limits, thresholds, and enabled agents</small>
         </span>
-        <span aria-hidden="true">{open ? '−' : '+'}</span>
+        <Icon name="chevron-down" />
       </button>
       {open && (
         <div className="operations-settings" id="operations-policy-settings">
@@ -558,75 +641,74 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
             </select>
           </label>
           {proposedRetention !== undefined && proposedRetention !== 'forever' && (
-            <div className="operations-retention-confirm" role="alert">
+            <div className="ops-confirm-card" role="alert">
               <p>
                 {retentionPreviewLoading ? (
-                  `Counting sessions with no activity in the last ${proposedRetention} days…`
+                  `Counting sessions older than ${proposedRetention} days…`
                 ) : retentionPreview ? (
                   retentionPreview.sessions > 0 ? (
                     <>
-                      Keeping {proposedRetention} days permanently deletes{' '}
+                      Keeping {proposedRetention} days permanently removes{' '}
                       <strong>
                         {retentionPreview.sessions.toLocaleString()}{' '}
                         {retentionPreview.sessions === 1 ? 'session' : 'sessions'}
                       </strong>{' '}
-                      ({retentionPreview.eventCount.toLocaleString()}{' '}
-                      {retentionPreview.eventCount === 1 ? 'event' : 'events'},{' '}
-                      {formatBytes(retentionPreview.bytes)}
-                      {retentionRange ? `, ${retentionRange}` : ''}) with no activity in the last{' '}
-                      {proposedRetention} days. This cannot be undone.
+                      ({formatBytes(retentionPreview.bytes)}
+                      {retentionRange ? `, ${retentionRange}` : ''}). This cannot be undone.
                     </>
                   ) : (
-                    `No stored sessions are older than ${proposedRetention} days right now. Future sessions with no activity in the last ${proposedRetention} days will be deleted automatically.`
+                    `No stored sessions are older than ${proposedRetention} days right now. Older sessions will be pruned automatically going forward.`
                   )
                 ) : (
-                  `Keeping ${proposedRetention} days permanently deletes every unpinned session with no activity in the last ${proposedRetention} days, and all of its events. This cannot be undone.`
+                  `Keeping ${proposedRetention} days permanently removes unpinned sessions with no activity in the last ${proposedRetention} days. This cannot be undone.`
                 )}
               </p>
-              <button
-                type="button"
-                className="btn is-confirm"
-                disabled={busy || retentionPreviewLoading}
-                onClick={() => {
-                  const days = proposedRetention;
-                  if (retentionPreview) {
-                    void deleteStorage({ kind: 'retention', days }, retentionPreview.sessions)
-                      .then(() => {
-                        setProposedRetention(undefined);
-                        setRetentionPreview(undefined);
-                      })
-                      .catch((error) => {
-                        if (error instanceof ApiError && error.status === 409 && error.preview) {
-                          setRetentionPreview(error.preview);
-                        }
-                      });
-                    return;
-                  }
-                  setProposedRetention(undefined);
-                  change({ retention: { days } });
-                }}
-              >
-                {retentionPreview
-                  ? retentionPreview.sessions > 0
-                    ? `Delete ${retentionPreview.sessions.toLocaleString()} ${retentionPreview.sessions === 1 ? 'session' : 'sessions'}`
-                    : `Keep ${proposedRetention} days`
-                  : 'Delete older sessions'}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() => setProposedRetention(undefined)}
-              >
-                Keep {retentionLabel(retention).toLowerCase()}
-              </button>
+              <div className="ops-action-row">
+                <button
+                  type="button"
+                  className="ops-btn ops-btn-danger"
+                  disabled={busy || retentionPreviewLoading}
+                  onClick={() => {
+                    const days = proposedRetention;
+                    if (retentionPreview) {
+                      void deleteStorage({ kind: 'retention', days }, retentionPreview.sessions)
+                        .then(() => {
+                          setProposedRetention(undefined);
+                          setRetentionPreview(undefined);
+                        })
+                        .catch((error) => {
+                          if (error instanceof ApiError && error.status === 409 && error.preview) {
+                            setRetentionPreview(error.preview);
+                          }
+                        });
+                      return;
+                    }
+                    setProposedRetention(undefined);
+                    change({ retention: { days } });
+                  }}
+                >
+                  {retentionPreview
+                    ? retentionPreview.sessions > 0
+                      ? `Delete ${retentionPreview.sessions.toLocaleString()} ${retentionPreview.sessions === 1 ? 'session' : 'sessions'}`
+                      : `Keep ${proposedRetention} days`
+                    : 'Delete older sessions'}
+                </button>
+                <button
+                  type="button"
+                  className="ops-btn"
+                  disabled={busy}
+                  onClick={() => setProposedRetention(undefined)}
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
           <label className="operations-notification">
             <span>
-              Native desktop notifications
+              Desktop notifications
               <Source {...config.values.alerts.nativeNotifications} />
-              <small className="setting-help">Alert metadata only; never session content.</small>
+              <small className="setting-help">Alert titles only, never session content.</small>
             </span>
             <input
               type="checkbox"
@@ -639,7 +721,7 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
           </label>
           <label>
             <span>
-              Warn when queue age reaches
+              Warn if queue waits
               <Source {...config.values.alerts.queueAgeMinutes} />
             </span>
             <select
@@ -657,7 +739,7 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
           </label>
           <label>
             <span>
-              Warn when storage reaches
+              Warn when storage hits
               <Source {...config.values.alerts.databaseSizeBytes} />
             </span>
             <select
@@ -694,7 +776,7 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
           </label>
           <label>
             <span>
-              Keep health history
+              Health history window
               <Source {...config.values.health.historyMinutes} />
             </span>
             <select
@@ -711,7 +793,7 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
             </select>
           </label>
           <fieldset disabled={busy || locked(config.values.providers.enabled.source)}>
-            <legend>Providers after restart</legend>
+            <legend>Enabled agents (applies on restart)</legend>
             {(['claude-code', 'codex', 'salidium/opencode'] as const).map((provider) => {
               const enabled = config.values.providers.enabled.value.includes(provider);
               return (
@@ -730,27 +812,28 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
                     }
                   />
                   {providerLabel(provider)}
-                  {provider === 'salidium/opencode' && ' (experimental, read only)'}
+                  {provider === 'salidium/opencode' && ' (beta)'}
                 </label>
               );
             })}
           </fieldset>
           {config.restartRequired.length > 0 && (
-            <p className="operations-restart" role="status">
-              Restart Salidium to apply {config.restartRequired.join(', ')}.
+            <p className="ops-notice-inline" role="status">
+              Restart Salidium to apply changes to {config.restartRequired.join(', ')}.
             </p>
           )}
-          <button
-            type="button"
-            className="btn operations-reset"
-            disabled={busy}
-            onClick={() => void reset().catch(() => {})}
-          >
-            Restore shipped defaults
-          </button>
-          <p className="operations-policy-note">
-            Relay reserves, payload ceilings, trust bypasses, SQLite pages, and compression limits
-            are safety invariants and are not customizable here.
+          <div className="ops-action-row">
+            <button
+              type="button"
+              className="ops-btn"
+              disabled={busy}
+              onClick={() => void reset().catch(() => {})}
+            >
+              Reset to defaults
+            </button>
+          </div>
+          <p className="ops-helper-text is-tight">
+            Core storage safety limits and trust boundaries stay locked to protect local data.
           </p>
         </div>
       )}
@@ -758,74 +841,101 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
   );
 }
 
-function Alerts({ alerts }: { alerts: OperationsOverview['alerts'] }) {
+function AlertsSection({ alerts }: { alerts: OperationsOverview['alerts'] }) {
   const acknowledge = useAppStore((state) => state.acknowledgeAlert);
   const pending = useAppStore((state) => state.operationsPending);
   const activeIds = new Set(alerts.active.map((alert) => alert.id));
-  const recovered = alerts.recent.filter(
+  const recoveredRaw = alerts.recent.filter(
     (alert) => alert.state === 'recovered' && !activeIds.has(alert.id),
   );
-
-  const alertRow = (alert: LocalAlert, allowAcknowledge: boolean) => (
-    <li
-      key={alert.id}
-      className={`is-${alert.severity} ${alert.state === 'recovered' ? 'is-recovered' : ''}`}
-      aria-live={
-        alert.severity === 'critical' && alert.state === 'active' ? 'assertive' : undefined
-      }
-      aria-atomic={alert.severity === 'critical' && alert.state === 'active' ? true : undefined}
-    >
-      <div>
-        <strong>
-          {alert.state === 'recovered' ? (alert.recoveryTitle ?? alert.title) : alert.title}
-        </strong>
-        <span>
-          {alert.state === 'recovered' ? (alert.recoveryDetail ?? alert.detail) : alert.detail}
-        </span>
-        <small>{alertStateLabel(alert)}</small>
-      </div>
-      {allowAcknowledge && alert.state === 'active' && (
-        <button
-          type="button"
-          className="btn"
-          disabled={pending !== undefined}
-          onClick={() => void acknowledge(alert.id).catch(() => {})}
-        >
-          {pending === 'alert' ? 'Acknowledging…' : 'Acknowledge'}
-        </button>
-      )}
-    </li>
+  const recovered = recoveredRaw.reduce<Array<{ alert: LocalAlert; count: number }>>(
+    (acc, alert) => {
+      const title = alert.recoveryTitle ?? alert.title;
+      const detail = alert.recoveryDetail ?? alert.detail;
+      const existing = acc.find(
+        (entry) =>
+          (entry.alert.recoveryTitle ?? entry.alert.title) === title &&
+          (entry.alert.recoveryDetail ?? entry.alert.detail) === detail,
+      );
+      if (existing) existing.count += 1;
+      else acc.push({ alert, count: 1 });
+      return acc;
+    },
+    [],
   );
+
+  const alertRow = (alert: LocalAlert, allowAcknowledge: boolean, count = 1) => {
+    const stateTag = alertStateLabel(alert);
+    return (
+      <li
+        key={alert.id}
+        className={`ops-alert-card is-${alert.severity} ${alert.state === 'recovered' ? 'is-recovered' : ''}`}
+        aria-live={
+          alert.severity === 'critical' && alert.state === 'active' ? 'assertive' : undefined
+        }
+        aria-atomic={alert.severity === 'critical' && alert.state === 'active' ? true : undefined}
+      >
+        <div className="ops-alert-body">
+          <div className="ops-alert-head">
+            <span className="ops-alert-title">
+              {alert.state === 'recovered' ? (alert.recoveryTitle ?? alert.title) : alert.title}
+            </span>
+            {count > 1 && <span className="ops-alert-tag mono">{count}x</span>}
+            {stateTag && <span className="ops-alert-tag">{stateTag}</span>}
+          </div>
+          <p className="ops-alert-detail">
+            {alert.state === 'recovered' ? (alert.recoveryDetail ?? alert.detail) : alert.detail}
+          </p>
+        </div>
+        {allowAcknowledge && alert.state === 'active' && (
+          <button
+            type="button"
+            className="ops-btn is-compact"
+            disabled={pending !== undefined}
+            onClick={() => void acknowledge(alert.id).catch(() => {})}
+          >
+            {pending === 'alert' ? 'Saving…' : 'Dismiss'}
+          </button>
+        )}
+      </li>
+    );
+  };
+
   return (
     <section className="is-section" aria-labelledby="operations-alerts-title">
-      <div className="operations-section-head">
-        <h3 className="mu-title" id="operations-alerts-title">
-          Local alerts
+      <div className="ops-section-head">
+        <h3 className="ops-section-title" id="operations-alerts-title">
+          Alerts
         </h3>
-        <span>{alerts.active.length} active</span>
+        <span className="ops-meta-tag">
+          {alerts.active.length === 0 ? 'All clear' : `${alerts.active.length} active`}
+        </span>
       </div>
-      <div aria-live="polite" aria-relevant="additions text">
+      <div className="ops-alerts-stack" aria-live="polite" aria-relevant="additions text">
         {alerts.active.length === 0 ? (
-          <p className="is-empty">Nothing needs attention</p>
+          <p className="ops-empty-line">No active alerts.</p>
         ) : (
-          <ol className="operations-alerts">
-            {alerts.active.map((alert) => alertRow(alert, true))}
-          </ol>
+          <ol className="ops-alerts-list">{alerts.active.map((alert) => alertRow(alert, true))}</ol>
         )}
         {recovered.length > 0 && (
-          <>
-            <h4 className="operations-alerts-subtitle">Recently resolved</h4>
-            <ol className="operations-alerts is-recent">
-              {recovered.map((alert) => alertRow(alert, false))}
-            </ol>
-          </>
+          <details className="ops-disclosure">
+            <summary>
+              <span>Recently resolved</span>
+              <span className="ops-disclosure-meta">{recoveredRaw.length}</span>
+            </summary>
+            <div className="ops-disclosure-body">
+              <ol className="ops-alerts-list is-recent">
+                {recovered.map(({ alert, count }) => alertRow(alert, false, count))}
+              </ol>
+            </div>
+          </details>
         )}
       </div>
     </section>
   );
 }
 
-function Ledger({ health, now }: { health: OperationsHealthSnapshot; now: number }) {
+function LedgerSection({ health, now }: { health: OperationsHealthSnapshot; now: number }) {
   const entries = [
     ...health.gaps.activeEpisodes.map((gap) => ({ ...gap, active: true })),
     ...health.gaps.recoveredEpisodes
@@ -835,54 +945,116 @@ function Ledger({ health, now }: { health: OperationsHealthSnapshot; now: number
   ];
   return (
     <section className="is-section" aria-labelledby="is-ledger">
-      <h3 className="mu-title" id="is-ledger">
-        Collection ledger
-      </h3>
+      <div className="ops-section-head">
+        <h3 className="ops-section-title" id="is-ledger">
+          Collection gaps
+        </h3>
+        <span className="ops-meta-tag">{entries.length === 0 ? 'None' : entries.length}</span>
+      </div>
       {entries.length === 0 ? (
-        <p className="is-empty">No collection gaps observed</p>
+        <p className="ops-empty-line">No gaps recorded.</p>
       ) : (
-        <ol className="is-ledger">
+        <ol className="ops-ledger-list">
           {entries.map((entry) => (
-            <li key={JSON.stringify(entry)}>
+            <li key={JSON.stringify(entry)} className="ops-ledger-row">
               <span
-                className={entry.active ? 'is-gap-mark is-active' : 'is-gap-mark'}
+                className={`ops-inline-dot ${entry.active ? 'is-warn' : 'is-muted'}`}
                 aria-hidden="true"
               />
-              <div>
-                <strong>
+              <div className="ops-ledger-copy">
+                <span className="ops-ledger-title">
                   {entry.reason === 'collection-stopped'
-                    ? 'Stopped interval'
+                    ? 'Collection stopped'
                     : entry.reason === 'collection-paused'
-                      ? 'Paused interval'
+                      ? 'Collection paused'
                       : entry.reason === 'collection-pause-marker-invalid'
-                        ? 'Unreadable pause recovered'
+                        ? 'Pause state recovered'
                         : entry.active
-                          ? 'Gap active'
-                          : 'Gap recovered'}
-                </strong>
-                <span>
-                  {entry.reason.startsWith('collection-')
-                    ? 'Hook-only evidence may be absent'
-                    : (entry.event ?? 'Multiple event types')}{' '}
-                  · count unavailable
+                          ? 'Active capture gap'
+                          : 'Capture gap recovered'}
                 </span>
-                <small>
-                  {entry.firstDroppedAt
-                    ? `first observed ${relativeTime(entry.firstDroppedAt, now)}`
-                    : 'start time unavailable'}
-                </small>
+                <span className="ops-ledger-sub">
+                  {entry.reason.startsWith('collection-')
+                    ? 'Live hook events were not captured during this window'
+                    : (entry.event ?? 'Some events may be missing')}
+                  {entry.firstDroppedAt ? ` · ${relativeTime(entry.firstDroppedAt, now)}` : ''}
+                </span>
               </div>
             </li>
           ))}
         </ol>
       )}
       {health.gaps.omitted > 0 && (
-        <p className="is-omitted">
-          {health.gaps.omitted.toLocaleString()} older episode
-          {health.gaps.omitted === 1 ? '' : 's'} omitted
+        <p className="ops-helper-text is-tight">
+          {health.gaps.omitted.toLocaleString()} older{' '}
+          {health.gaps.omitted === 1 ? 'entry' : 'entries'} omitted.
         </p>
       )}
     </section>
+  );
+}
+
+export function IngestStorageContent() {
+  const api = useAppStore((state) => state.api);
+  const overview = useAppStore((state) => state.operations);
+  const info = useAppStore((state) => state.collectionInfo);
+  const loading = useAppStore((state) => state.collectionLoading);
+  const error = useAppStore((state) => state.collectionError);
+  const pending = useAppStore((state) => state.operationsPending);
+  const actionError = useAppStore((state) => state.operationsActionError);
+  const load = useAppStore((state) => state.loadCollection);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!api) return;
+    load();
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      load();
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [api, load]);
+
+  const hasActiveAlerts = (overview?.alerts.active.length ?? 0) > 0;
+  const storageSizeText =
+    overview?.health.store.totalBytes !== null && overview?.health.store.totalBytes !== undefined
+      ? formatBytes(overview.health.store.totalBytes)
+      : undefined;
+
+  return (
+    <div className="studio-sheet-body models-usage-body scroll-fade">
+      {!overview && loading && <Loading label="Checking local service" block />}
+      {error && (
+        <p className="ops-error-banner" role="alert">
+          {overview
+            ? 'Could not refresh status; showing last update.'
+            : 'Could not reach the local service.'}{' '}
+          {error}
+        </p>
+      )}
+      {actionError && (
+        <p className="ops-error-banner" role="alert">
+          Action could not be completed. {actionError}
+        </p>
+      )}
+      {pending && (
+        <div className="operations-action-status">
+          <Loading label={actionLabel(pending)} />
+        </div>
+      )}
+      {overview && (
+        <div className="is-body">
+          <OverviewSection overview={overview} now={now} />
+          {hasActiveAlerts && <AlertsSection alerts={overview.alerts} />}
+          <StorageCompositionView now={now} storageSizeText={storageSizeText} />
+          <ControlsSection overview={overview} info={info} />
+          <RuntimeSection health={overview.health} info={info} now={now} />
+          {!hasActiveAlerts && <AlertsSection alerts={overview.alerts} />}
+          <PolicySettings config={overview.config} />
+          <LedgerSection health={overview.health} now={now} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -893,15 +1065,6 @@ export function IngestStorageRail({
   onClose: () => void;
   returnFocusRef: React.RefObject<HTMLButtonElement | null>;
 }) {
-  const api = useAppStore((state) => state.api);
-  const overview = useAppStore((state) => state.operations);
-  const info = useAppStore((state) => state.collectionInfo);
-  const loading = useAppStore((state) => state.collectionLoading);
-  const error = useAppStore((state) => state.collectionError);
-  const pending = useAppStore((state) => state.operationsPending);
-  const actionError = useAppStore((state) => state.operationsActionError);
-  const load = useAppStore((state) => state.loadCollection);
-  const [now, setNow] = useState(() => Date.now());
   const railRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -916,69 +1079,34 @@ export function IngestStorageRail({
 
   const close = () => {
     onClose();
-    // WebKit does not focus a button for every pointer activation, so the unmount cleanup cannot
-    // always infer that the close control initiated the transition.
     requestAnimationFrame(() => returnFocusRef.current?.focus());
   };
 
-  useEffect(() => {
-    if (!api) return;
-    load();
-    const timer = setInterval(() => {
-      setNow(Date.now());
-      load();
-    }, 5_000);
-    return () => clearInterval(timer);
-  }, [api, load]);
-
   return (
     <aside
-      className="inspector models-usage ingest-storage"
+      className="studio-sheet ingest-storage"
       id="ingest-storage-inspector"
       aria-label="Ingest & Storage"
       ref={railRef}
     >
-      <div className="inspector-head">
-        <ToolButton
-          icon="panel"
-          title="Hide Ingest & Storage"
-          buttonRef={closeRef}
-          onClick={close}
-        />
-        <span className="inspector-title">Local operations</span>
+      <div className="studio-sheet-head">
+        <div className="studio-sheet-title-wrap">
+          <h2 className="studio-sheet-title">Ingest &amp; Storage</h2>
+        </div>
+        <div className="studio-sheet-acts">
+          <button
+            ref={closeRef}
+            type="button"
+            className="studio-sheet-icon-btn"
+            onClick={close}
+            title="Hide Ingest & Storage"
+            aria-label="Hide Ingest & Storage"
+          >
+            <Icon name="close" />
+          </button>
+        </div>
       </div>
-      <div className="models-usage-body scroll-fade">
-        {!overview && loading && <Loading label="Reading local health" block />}
-        {error && (
-          <p className="is-load-error" role="alert">
-            {overview
-              ? 'Health refresh failed; showing the last readout.'
-              : 'Operations readout unavailable.'}{' '}
-            {error}
-          </p>
-        )}
-        {actionError && (
-          <p className="is-action-error" role="alert">
-            Action not completed. {actionError}
-          </p>
-        )}
-        {pending && (
-          <div className="operations-action-status">
-            <Loading label={actionLabel(pending)} />
-          </div>
-        )}
-        {overview && (
-          <div className="is-body">
-            <Readout overview={overview} now={now} />
-            <StorageCompositionView now={now} />
-            <Runtime health={overview.health} info={info} now={now} />
-            <Alerts alerts={overview.alerts} />
-            <Controls overview={overview} info={info} />
-            <PolicySettings config={overview.config} />
-            <Ledger health={overview.health} now={now} />
-          </div>
-        )}
-      </div>
+      <IngestStorageContent />
     </aside>
   );
 }

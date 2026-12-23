@@ -250,3 +250,88 @@ describe('operations store lifecycle', () => {
     expect(useAppStore.getState().operationsActionError).toBe('request failed: 500');
   });
 });
+
+describe('atomic theme transitions', () => {
+  it('sets data-theming across a double animation frame during interactive theme swaps', () => {
+    const callbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      callbacks.push(cb);
+      return callbacks.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    useAppStore.getState().setTheme('dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(document.documentElement.dataset.theming).toBe('');
+    expect(callbacks).toHaveLength(1);
+
+    callbacks[0]?.(16);
+    expect(document.documentElement.dataset.theming).toBe('');
+    expect(callbacks).toHaveLength(2);
+
+    callbacks[1]?.(32);
+    expect(document.documentElement.dataset.theming).toBeUndefined();
+
+    useAppStore.getState().setTheme('system');
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(document.documentElement.dataset.theming).toBe('');
+    callbacks[2]?.(48);
+    callbacks[3]?.(64);
+    expect(document.documentElement.dataset.theming).toBeUndefined();
+  });
+
+  it('persists and applies appearance preferences, higher contrast, and unified settings tabs', () => {
+    const callbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      callbacks.push(cb);
+      return callbacks.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    useAppStore.getState().setAppearance({
+      surface: 'paper',
+      accent: 'ember',
+      expression: 'vivid',
+      density: 'compact',
+      contrast: 'high',
+    });
+
+    expect(document.documentElement.dataset.surface).toBe('paper');
+    expect(document.documentElement.dataset.accent).toBe('ember');
+    expect(document.documentElement.dataset.expression).toBe('vivid');
+    expect(document.documentElement.dataset.density).toBe('compact');
+    expect(document.documentElement.dataset.contrast).toBe('high');
+
+    // Companion read-only users stay limited to Appearance tab
+    useAppStore.setState({ authRealm: 'companion-readonly' });
+    useAppStore.getState().openSettings('storage');
+    expect(useAppStore.getState().settingsOpen).toBe(true);
+    expect(useAppStore.getState().settingsTab).toBe('appearance');
+
+    // Owner mode opens requested tab and keeps statsOpen/ingestOpen synchronized
+    useAppStore.setState({ authRealm: 'owner' });
+    useAppStore.getState().openSettings('storage');
+    expect(useAppStore.getState().settingsTab).toBe('storage');
+    expect(useAppStore.getState().ingestOpen).toBe(true);
+    expect(useAppStore.getState().statsOpen).toBe(false);
+
+    useAppStore.getState().openSettings('models');
+    expect(useAppStore.getState().settingsTab).toBe('models');
+    expect(useAppStore.getState().statsOpen).toBe(true);
+    expect(useAppStore.getState().ingestOpen).toBe(false);
+
+    useAppStore.getState().closeSettings();
+    expect(useAppStore.getState().settingsOpen).toBe(false);
+    expect(useAppStore.getState().statsOpen).toBe(false);
+    expect(useAppStore.getState().ingestOpen).toBe(false);
+
+    // Reset restores defaults and clears non-default dataset attributes
+    useAppStore.getState().resetAppearance();
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(document.documentElement.dataset.surface).toBeUndefined();
+    expect(document.documentElement.dataset.accent).toBeUndefined();
+    expect(document.documentElement.dataset.expression).toBeUndefined();
+    expect(document.documentElement.dataset.density).toBeUndefined();
+    expect(document.documentElement.dataset.contrast).toBeUndefined();
+  });
+});

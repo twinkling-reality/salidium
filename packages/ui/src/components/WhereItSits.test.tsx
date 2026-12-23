@@ -177,7 +177,8 @@ const text = (html: string) =>
 describe('WhereItSits', () => {
   it('places each changed file in its module at an observed commit', () => {
     const out = text(render(sample()));
-    expect(out).toContain(`/work/acme at ${END.slice(0, 7)} as of the latest turn end observed`);
+    expect(out).toContain(`/work/acme ${END.slice(0, 7)}`);
+    expect(out).toContain('as of the latest turn end · observed');
     expect(out).toContain('@acme/core packages/core/package.json');
     expect(out).toContain('packages/core/src/pay.ts');
     expect(out).toContain('in worktree /work/acme-lane');
@@ -195,7 +196,7 @@ describe('WhereItSits', () => {
   it('keeps ring 2 behind a pressed control', () => {
     const closed = render(sample());
     expect(closed).toContain('aria-pressed="false"');
-    expect(text(closed)).toContain('Show what depends on these modules');
+    expect(text(closed)).toContain('Show dependent modules');
     expect(text(closed)).not.toContain('Depended on by');
     const open = render(sample(), true);
     expect(open).toContain('aria-pressed="true"');
@@ -204,12 +205,12 @@ describe('WhereItSits', () => {
     );
   });
 
-  it('explains every status in plain words', () => {
+  it('explains every status in plain words and folds scratch noise outside Git', () => {
     const out = text(render(sample()));
-    expect(out).toContain('Not in the map at that commit: added after it, or never committed.');
-    expect(out).toContain('In no Git repository when Salidium saw the change.');
-    expect(out).toContain('Salidium did not record which repository held these');
-    expect(out).toContain('Salidium has not been allowed to read this repository, so it has not.');
+    expect(out).toContain('Added after the mapped commit or never committed.');
+    expect(out).toContain('1 scratch or memory file outside Git');
+    expect(out).toContain('Repository was not recorded for these files');
+    expect(out).toContain('Allow local read-only mapping');
   });
 
   it('says how to opt a repository in, quoted to paste, and offers a one-click allow control when wired', () => {
@@ -238,7 +239,7 @@ describe('WhereItSits', () => {
     const repository = links.repositories[0];
     if (!repository) throw new Error('fixture');
     const words: Array<[Partial<typeof repository>, string]> = [
-      [{ status: 'no-revision', commit: null }, 'never saw which commit this repository was at'],
+      [{ status: 'no-revision', commit: null }, 'did not observe a Git commit during this session'],
       [{ status: 'revision-gone', commit: null }, 'no longer exist in this repository'],
       [
         { status: 'map-unavailable', unavailable: 'over-bound' },
@@ -274,13 +275,12 @@ describe('WhereItSits', () => {
         modules: [],
       }),
     );
-    expect(out).toContain('No repository was mapped for this session, so nothing here is placed.');
-    expect(out).not.toContain('commit named above');
+    expect(out).not.toContain('committed Git tree above');
   });
 
   it('has a clear empty state for a session that changed nothing', () => {
     const out = text(render({ ...sample(), files: [], filesTotal: 0, modules: [] }));
-    expect(out).toContain('This session changed no files, so there is nothing to place.');
+    expect(out).toContain('This session changed no files, so there is nothing to map.');
   });
 
   it('draws no component, responsibility or data flow', () => {

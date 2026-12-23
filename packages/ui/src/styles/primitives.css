@@ -228,8 +228,10 @@
 }
 
 .btn.is-on {
-  background: var(--bg-muted);
-  color: var(--text);
+  background: color-mix(in oklch, var(--accent) var(--expr-active-bg), var(--bg-muted));
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklch, var(--accent) var(--expr-active-border), transparent);
+  color: var(--accent-text);
 }
 
 .btn[aria-disabled="true"],
@@ -276,7 +278,7 @@
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 400;
   line-height: 13px;
   text-align: center;
 }
@@ -284,6 +286,55 @@
 .btn-icon {
   width: var(--control-h);
   padding: 0;
+}
+
+/* Bare whisper-quiet theme icon with stacked auto/sun/moon rotational cross-fade */
+.theme-toggle {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  transition:
+    background 160ms var(--ease-out-expo),
+    color 160ms var(--ease-out-expo),
+    transform 150ms var(--ease-out-expo);
+}
+
+.theme-toggle:hover {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+.theme-toggle:active {
+  transform: scale(0.92);
+}
+
+.theme-glyph {
+  grid-area: 1 / 1;
+  display: block;
+  opacity: 0;
+  transform: rotate(-36deg) scale(0.68);
+  transition:
+    opacity 220ms var(--ease-out-expo),
+    transform 260ms var(--ease-out-expo);
+}
+
+.theme-glyph--sun {
+  transform: rotate(36deg) scale(0.68);
+}
+
+.theme-toggle[data-theme-state="system"] .theme-glyph--auto,
+.theme-toggle[data-theme-state="light"] .theme-glyph--sun,
+.theme-toggle[data-theme-state="dark"] .theme-glyph--moon {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
 }
 
 .btn-accent {
@@ -428,8 +479,7 @@
  */
 .tag-key {
   font-size: var(--text-xs);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 450;
   color: var(--text-tertiary);
 }
 
@@ -511,14 +561,153 @@
   color: var(--text-secondary);
 }
 
-/*
- * Monochrome geometric identity: provider tags stay on the grey scale alongside path, branch,
- * surface, and model so colour is reserved exclusively for status and review signals.
- */
-.tag.is-claude-code,
+/* Shared provider semantic variables and landmark primitives */
+[data-provider="claude-code"] {
+  --provider-fg: var(--brand-claude);
+  --provider-soft: var(--brand-claude-soft);
+  --provider-border: var(--brand-claude-border);
+}
+
+[data-provider="codex"] {
+  --provider-fg: var(--brand-codex);
+  --provider-soft: var(--brand-codex-soft);
+  --provider-border: var(--brand-codex-border);
+}
+
+[data-provider="opencode"] {
+  --provider-fg: var(--brand-opencode);
+  --provider-soft: var(--brand-opencode-soft);
+  --provider-border: var(--brand-opencode-border);
+}
+
+[data-provider="ollama"],
+[data-provider="other"] {
+  --provider-fg: var(--brand-other);
+  --provider-soft: var(--brand-other-soft);
+  --provider-border: var(--brand-other-border);
+}
+
+.tag.is-claude-code {
+  background: var(--brand-claude-soft);
+  color: var(--brand-claude);
+}
+
 .tag.is-codex {
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
+  background: var(--brand-codex-soft);
+  color: var(--brand-codex);
+}
+
+.provider-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 6px;
+  border-radius: 999px;
+  background: color-mix(
+    in oklch,
+    var(--provider-fg, var(--text-secondary)) var(--expr-tint-bg),
+    transparent
+  );
+  border: 1px solid
+    color-mix(
+      in oklch,
+      var(--provider-fg, var(--text-secondary)) var(--expr-tint-border),
+      var(--border)
+    );
+  color: color-mix(
+    in oklch,
+    var(--provider-fg, var(--text-secondary)) var(--expr-pill-text-mix),
+    var(--text)
+  );
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.provider-chip .ico {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--provider-fg, var(--text-tertiary));
+}
+
+/* 6x6px rounded-square file language cue (geometrically distinct from circular status glyphs) */
+.file-lang-mark {
+  --lang-hue: var(--lang-other);
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  background: var(--lang-hue);
+  opacity: var(--expr-lang-opacity);
+  vertical-align: middle;
+}
+
+.file-lang-mark[data-lang="ts"] {
+  --lang-hue: var(--lang-ts);
+}
+
+.file-lang-mark[data-lang="js"] {
+  --lang-hue: var(--lang-js);
+}
+
+.file-lang-mark[data-lang="style"] {
+  --lang-hue: var(--lang-style);
+}
+
+.file-lang-mark[data-lang="markup"] {
+  --lang-hue: var(--lang-markup);
+}
+
+.file-lang-mark[data-lang="data"] {
+  --lang-hue: var(--lang-data);
+}
+
+.file-lang-mark[data-lang="systems"] {
+  --lang-hue: var(--lang-systems);
+}
+
+.file-lang-mark[data-lang="script"] {
+  --lang-hue: var(--lang-script);
+}
+
+.file-lang-mark[data-test-file="true"] {
+  background: color-mix(in oklch, var(--lang-hue) 16%, transparent);
+  box-shadow: inset 0 0 0 1.25px var(--lang-hue);
+}
+
+.file-lang-ext {
+  --lang-hue: var(--text);
+  color: color-mix(in oklch, var(--lang-hue) var(--expr-ext-tint-pct), currentColor);
+}
+
+.file-lang-ext[data-lang="ts"] {
+  --lang-hue: var(--lang-ts);
+}
+
+.file-lang-ext[data-lang="js"] {
+  --lang-hue: var(--lang-js);
+}
+
+.file-lang-ext[data-lang="style"] {
+  --lang-hue: var(--lang-style);
+}
+
+.file-lang-ext[data-lang="markup"] {
+  --lang-hue: var(--lang-markup);
+}
+
+.file-lang-ext[data-lang="data"] {
+  --lang-hue: var(--lang-data);
+}
+
+.file-lang-ext[data-lang="systems"] {
+  --lang-hue: var(--lang-systems);
+}
+
+.file-lang-ext[data-lang="script"] {
+  --lang-hue: var(--lang-script);
 }
 
 /* ----------------------------------------------------------------------- links */
@@ -532,7 +721,7 @@
 }
 
 .link:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* -------------------------------------------------------------------- popovers */
@@ -593,10 +782,8 @@
   gap: var(--space-2);
   padding: 2px var(--space-2) var(--space-2);
   font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
+  font-weight: 540;
+  color: var(--text-secondary);
 }
 
 .pop-help {

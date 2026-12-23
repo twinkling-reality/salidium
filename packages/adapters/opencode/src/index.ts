@@ -16,5 +16,12 @@ export {
   restrictedReadsSupported,
   withOpenCodeStore,
 } from './storeAccess.ts';
-export { createOpenCodeStoreSource, cursorKey, openCodeStorePath } from './storeSource.ts';
+export {
+  createOpenCodeStoreSource,
+  cursorKey,
+  extraOpenCodeStorePaths,
+  openCodeStorePath,
+  openCodeStorePaths,
+  parseExtraOpenCodeDbs,
+} from './storeSource.ts';
 export { canonicalToolName, mapToolInput, mapToolResult, patchPaths } from './toolMapping.ts';

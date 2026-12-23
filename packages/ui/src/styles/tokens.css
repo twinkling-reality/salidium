@@ -29,13 +29,41 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Large type is set light and tight; small type stays at normal weight to hold up at 11–12 px. */
+::selection {
+  background: var(--selection);
+  color: var(--text);
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}
+
+/* Restrained heading weight by default; primary session titles earn deliberate emphasis. */
 h1,
 h2,
 h3 {
   margin: 0;
   font-weight: 500;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.018em;
+}
+
+strong,
+b {
+  font-weight: 480;
 }
 
 button,
@@ -53,14 +81,16 @@ button {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
 }
 
+/* IBM Plex Mono ships 400 and 700 only; lock mono text to 400 so it never snaps to heavy bold. */
 code,
 .mono {
   font-family: var(--font-mono);
   font-size: 0.94em;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 

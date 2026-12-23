@@ -1,16 +1,268 @@
 import { z } from 'zod';
 import { SemanticChangeSchema } from './changes.ts';
-import { CanonicalEventSchema, ExplanationEventSchema, StoredEventSchema } from './events.ts';
+import {
+  CanonicalEventSchema,
+  type CanvasBriefSpec,
+  CanvasBriefSpecSchema,
+  type CanvasVerificationMove,
+  CanvasVerificationMoveSchema,
+  type ClaimGroundingStatus,
+  ClaimGroundingStatusSchema,
+  type ConcurrentCollisionRef,
+  ConcurrentCollisionRefSchema,
+  type CrossLaneOverlap,
+  CrossLaneOverlapSchema,
+  ExplanationEventSchema,
+  type GroundedClaimItem,
+  GroundedClaimItemSchema,
+  type GroundedClaimKind,
+  GroundedClaimKindSchema,
+  type GroundedPlanItem,
+  GroundedPlanItemSchema,
+  type SessionFreshness,
+  SessionFreshnessSchema,
+  type SessionFreshnessState,
+  SessionFreshnessStateSchema,
+  type SessionGroundingCounts,
+  SessionGroundingCountsSchema,
+  type SessionGroundingSummary,
+  SessionGroundingSummarySchema,
+  type SessionStatus,
+  SessionStatusSchema,
+  StoredEventSchema,
+  type SupersedingSessionRef,
+  SupersedingSessionRefSchema,
+  type VerificationMethod,
+  VerificationMethodSchema,
+} from './events.ts';
+import type { NoruTriadStatus, TriadStatus } from './operations.ts';
 import { EpistemicSchema, ProviderIdSchema } from './provenance.ts';
 import { CanonicalTimestampSchema } from './timestamps.ts';
+
+export {
+  type CanvasBriefSpec,
+  CanvasBriefSpecSchema,
+  type CanvasVerificationMove,
+  CanvasVerificationMoveSchema,
+  type ClaimGroundingStatus,
+  ClaimGroundingStatusSchema,
+  type ConcurrentCollisionRef,
+  ConcurrentCollisionRefSchema,
+  type CrossLaneOverlap,
+  CrossLaneOverlapSchema,
+  type GroundedClaimItem,
+  GroundedClaimItemSchema,
+  type GroundedClaimKind,
+  GroundedClaimKindSchema,
+  type GroundedPlanItem,
+  GroundedPlanItemSchema,
+  type NoruTriadStatus,
+  type SessionFreshness,
+  SessionFreshnessSchema,
+  type SessionFreshnessState,
+  SessionFreshnessStateSchema,
+  type SessionGroundingCounts,
+  SessionGroundingCountsSchema,
+  type SessionGroundingSummary,
+  SessionGroundingSummarySchema,
+  type SessionStatus,
+  SessionStatusSchema,
+  type SupersedingSessionRef,
+  SupersedingSessionRefSchema,
+  type TriadStatus,
+  type VerificationMethod,
+  VerificationMethodSchema,
+};
+
+export const WorktreeLaneInfoSchema = z.object({
+  root: z.string(),
+  mainRoot: z.string(),
+  name: z.string(),
+  branch: z.string().optional(),
+});
+export interface WorktreeLaneInfo {
+  root: string;
+  mainRoot: string;
+  name: string;
+  branch?: string;
+}
+
+export const MethodStatusSchema = z.object({
+  status: z.enum([
+    'pass',
+    'fail',
+    'partial',
+    'unknown',
+    'verified',
+    'passed',
+    'failed',
+    'stale',
+    'unverified',
+    'none',
+  ]),
+  outcome: z.enum(['pass', 'fail', 'partial', 'unknown']).optional(),
+  passed: z.boolean().optional(),
+  stale: z.boolean().optional(),
+  lastSeq: z.number().int().nonnegative().optional(),
+  lastRunAt: z.string().optional(),
+  command: z.string().optional(),
+  summary: z.string().optional(),
+  runs: z.number().int().nonnegative().optional(),
+});
+export interface MethodStatus {
+  status:
+    | 'pass'
+    | 'fail'
+    | 'partial'
+    | 'unknown'
+    | 'verified'
+    | 'passed'
+    | 'failed'
+    | 'stale'
+    | 'unverified'
+    | 'none';
+  outcome?: 'pass' | 'fail' | 'partial' | 'unknown';
+  passed?: boolean;
+  stale?: boolean;
+  lastSeq?: number;
+  lastRunAt?: string;
+  command?: string;
+  summary?: string;
+  runs?: number;
+}
+
+export const VerificationProjectionSchema = z.object({
+  byMethod: z.object({
+    test: MethodStatusSchema,
+    typecheck: MethodStatusSchema,
+    lint: MethodStatusSchema,
+    build: MethodStatusSchema,
+    design: MethodStatusSchema.optional(),
+    other: MethodStatusSchema.optional(),
+  }),
+});
+export interface VerificationProjection {
+  byMethod: {
+    test: MethodStatus;
+    typecheck: MethodStatus;
+    lint: MethodStatus;
+    build: MethodStatus;
+    design: MethodStatus;
+    other?: MethodStatus;
+  };
+  [key: string]: unknown;
+}
+
+export const CanvasDeltaVerificationTransitionSchema = z.object({
+  method: VerificationMethodSchema,
+  before: z.enum(['passed', 'failed', 'unverified', 'none']),
+  after: z.enum(['passed', 'failed', 'unverified', 'none']),
+  transition: z.enum(['✓ -> ?', '✓ -> ✗', '? -> ✓', '✗ -> ✓', '? -> ✗', 'unchanged']),
+  targetFiles: z.array(z.string()).optional(),
+  command: z.string().optional(),
+  summary: z.string().optional(),
+});
+export interface CanvasDeltaVerificationTransition {
+  method: 'test' | 'typecheck' | 'lint' | 'build' | 'design' | 'other';
+  before: 'passed' | 'failed' | 'unverified' | 'none';
+  after: 'passed' | 'failed' | 'unverified' | 'none';
+  transition: '✓ -> ?' | '✓ -> ✗' | '? -> ✓' | '✗ -> ✓' | '? -> ✗' | 'unchanged';
+  targetFiles?: string[];
+  command?: string;
+  summary?: string;
+}
+
+export const SessionLinksSchema = z.object({
+  repositories: z
+    .array(
+      z.object({
+        root: z.string(),
+        status: z.string(),
+      }),
+    )
+    .optional(),
+  files: z
+    .array(
+      z.object({
+        path: z.string(),
+        relativePath: z.string().nullable(),
+        status: z.string(),
+        neighbours: z.array(
+          z.object({
+            direction: z.enum(['imports', 'imported-by']),
+            edge: z.string(),
+            nodeKind: z.string(),
+            path: z.string().nullable(),
+            name: z.string().nullable(),
+            changed: z.boolean(),
+            role: z
+              .object({
+                value: z.string().optional(),
+                kind: z.string().optional(),
+                rule: z.string(),
+              })
+              .nullable()
+              .optional(),
+          }),
+        ),
+      }),
+    )
+    .optional(),
+  modules: z
+    .array(
+      z.object({
+        dependents: z.array(
+          z.object({
+            edge: z.string(),
+            module: z.object({
+              name: z.string().nullable(),
+              manifest: z.string(),
+            }),
+          }),
+        ),
+      }),
+    )
+    .optional(),
+  crossLaneOverlaps: z.array(CrossLaneOverlapSchema).optional(),
+  freshness: SessionFreshnessSchema.optional(),
+});
+export interface SessionLinks {
+  repositories?: ReadonlyArray<{
+    root: string;
+    status: string;
+  }>;
+  files?: ReadonlyArray<{
+    path: string;
+    relativePath: string | null;
+    status: string;
+    neighbours: ReadonlyArray<{
+      direction: 'imports' | 'imported-by';
+      edge: string;
+      nodeKind: string;
+      path: string | null;
+      name: string | null;
+      changed: boolean;
+      role?: { value?: string; kind?: string; rule: string } | null;
+    }>;
+  }>;
+  modules?: ReadonlyArray<{
+    dependents: ReadonlyArray<{
+      edge: string;
+      module: {
+        name: string | null;
+        manifest: string;
+      };
+    }>;
+  }>;
+  crossLaneOverlaps?: CrossLaneOverlap[];
+  freshness?: SessionFreshness;
+  [key: string]: unknown;
+}
 
 /**
  * Daemon ↔ client wire protocol. The client runs the same reducer as the daemon, so the wire
  * carries events (not view models): a snapshot to start from, then a stream of stored events.
  */
-
-export const SessionStatusSchema = z.enum(['working', 'idle', 'waiting', 'ended', 'unknown']);
-export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
 export const ExplanationStatusSchema = z.enum([
   'generating',
@@ -21,6 +273,22 @@ export const ExplanationStatusSchema = z.enum([
 ]);
 export type ExplanationStatus = z.infer<typeof ExplanationStatusSchema>;
 
+export const SessionTrustStateSchema = z.enum(['verified', 'failed', 'unchecked', 'read-only']);
+export type SessionTrustState = z.infer<typeof SessionTrustStateSchema>;
+
+export const SessionTrustSummarySchema = z.object({
+  state: SessionTrustStateSchema,
+  /** Count of distinct open warning rules (e.g. 2 instead of 149 repeated occurrences). */
+  warningGroups: z.number().int().nonnegative(),
+  /** Highest severity among open non-info warnings, when any exist. */
+  highestSeverity: z.enum(['low', 'medium', 'high']).optional(),
+  /** Plain human label of the top open warning (e.g. "Recursive force delete"). */
+  topWarning: z.string().optional(),
+  /** Number of times `topWarning` occurred when repeated. */
+  topWarningCount: z.number().int().positive().optional(),
+});
+export type SessionTrustSummary = z.infer<typeof SessionTrustSummarySchema>;
+
 /** Compact row for the session list; derived by the reducer, cached by the daemon. */
 export const SessionSummarySchema = z.object({
   id: z.string(),
@@ -28,6 +296,7 @@ export const SessionSummarySchema = z.object({
   providerSessionId: z.string(),
   cwd: z.string(),
   repoRoot: z.string().optional(),
+  worktree: WorktreeLaneInfoSchema.optional(),
   title: z.string().optional(),
   /**
    * Where `title` came from: the provider's own session title, or Salidium's fallback to the first
@@ -67,11 +336,15 @@ export const SessionSummarySchema = z.object({
   lastVerification: z
     .object({
       outcome: z.enum(['pass', 'fail', 'partial', 'unknown']),
+      method: VerificationMethodSchema.optional(),
+      scope: z.enum(['full', 'partial', 'unknown']).optional(),
       at: CanonicalTimestampSchema,
       /** observed = exit code seen; inferred = parsed summary / inferred exit. */
       epistemic: EpistemicSchema,
     })
     .optional(),
+  trust: SessionTrustSummarySchema.optional(),
+  freshness: SessionFreshnessSchema.optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
@@ -140,6 +413,7 @@ export const DaemonInfoSchema = z.object({
   pid: z.number().int(),
   startedAt: CanonicalTimestampSchema,
   home: z.string(),
+  authRealm: z.enum(['owner', 'companion-readonly']).optional(),
   providers: z.array(
     z.object({
       id: ProviderIdSchema,
@@ -411,3 +685,87 @@ export const PersonalizedExplanationSchema = ExplanationEventSchema.pick({
   })
   .strict();
 export type PersonalizedExplanation = z.infer<typeof PersonalizedExplanationSchema>;
+
+export const SessionAskCitationKindSchema = z.enum([
+  'file',
+  'check',
+  'review',
+  'claim',
+  'turn',
+  'command',
+  'commit',
+  'subagent',
+  'caller',
+]);
+export type SessionAskCitationKind = z.infer<typeof SessionAskCitationKindSchema>;
+
+export const SessionAskCitationSchema = z
+  .object({
+    id: z.string().min(1).max(32),
+    kind: SessionAskCitationKindSchema,
+    label: z.string().min(1).max(200),
+    detail: z.string().max(400).optional(),
+    ref: z.string().min(1).max(500).optional(),
+    path: z.string().min(1).max(500).optional(),
+    epistemic: EpistemicSchema,
+  })
+  .strict();
+export type SessionAskCitation = z.infer<typeof SessionAskCitationSchema>;
+
+export const SessionAskEvidencePointSchema = z
+  .object({
+    statement: z.string().min(1).max(500),
+    citationIds: z.array(z.string().min(1).max(32)).max(8),
+  })
+  .strict();
+export type SessionAskEvidencePoint = z.infer<typeof SessionAskEvidencePointSchema>;
+
+export const SessionAskConfidenceSchema = z.enum(['supported', 'partial', 'insufficient']);
+export type SessionAskConfidence = z.infer<typeof SessionAskConfidenceSchema>;
+
+/**
+ * POST /api/sessions/:id/ask request body.
+ * Ephemeral single-turn synthesis over bounded, redacted session evidence.
+ */
+export const SessionAskRequestSchema = z
+  .object({
+    question: z.string().trim().min(2).max(400),
+    focusPath: z.string().trim().min(1).max(500).optional(),
+    priorQuestion: z.string().trim().min(2).max(240).optional(),
+    priorRefs: z.array(z.string().trim().min(1).max(300)).max(8).optional(),
+  })
+  .strict();
+export type SessionAskRequest = z.infer<typeof SessionAskRequestSchema>;
+
+/**
+ * Ephemeral model synthesis answer for one user question.
+ * Never persisted into the session event log and never allowed to alter verdict, verification,
+ * review, remaining items, or claim grounding.
+ */
+export const SessionAskResponseSchema = z
+  .object({
+    question: z.string().min(1).max(400),
+    answer: z.string().min(1).max(2000),
+    confidence: SessionAskConfidenceSchema,
+    evidencePoints: z.array(SessionAskEvidencePointSchema).max(6),
+    citations: z.array(SessionAskCitationSchema).max(24),
+    gaps: z.array(z.string().min(1).max(300)).max(4),
+    suggestedFollowUpForAgent: z.string().min(1).max(600).nullable(),
+    epistemic: z.literal('explained'),
+    model: z.string().min(1).max(120),
+    backend: ExplainerRouteBackendSchema,
+    basedOnSeq: z.number().int().min(-1),
+    generatedAt: CanonicalTimestampSchema,
+  })
+  .strict();
+export type SessionAskResponse = z.infer<typeof SessionAskResponseSchema>;
+
+export const SessionAskErrorCodeSchema = z.enum([
+  'local-only',
+  'hosted-refused',
+  'unavailable',
+  'busy',
+  'timeout',
+  'failed',
+]);
+export type SessionAskErrorCode = z.infer<typeof SessionAskErrorCodeSchema>;

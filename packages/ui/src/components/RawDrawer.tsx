@@ -132,46 +132,55 @@ export function RawDrawer() {
     return () => window.removeEventListener('keydown', onKey);
   }, [rawOpen, go, step]);
 
+  const [copiedJson, setCopiedJson] = useState(false);
+  useEffect(() => {
+    if (!copiedJson) return;
+    const t = setTimeout(() => setCopiedJson(false), 1800);
+    return () => clearTimeout(t);
+  }, [copiedJson]);
+
   if (!rawOpen) return null;
   const rf = data ? recordFacts(data.event) : undefined;
+  const rawPayloadText =
+    data && data.raw !== null && data.raw !== undefined
+      ? typeof data.raw === 'string'
+        ? data.raw
+        : JSON.stringify(data.raw, null, 2)
+      : undefined;
+
   return (
     <div
-      className="drawer"
+      className="drawer studio-sheet is-wide is-elevated"
       role="dialog"
       aria-modal="true"
       aria-labelledby="drawer-title"
       ref={drawerRef}
       tabIndex={-1}
     >
-      {/*
-       * Two rows of chrome, and both carry something. It was five: a title, a line of prose about
-       * why the drawer exists, a pane row empty across two thirds of its width, then the record's
-       * kind and a caption restating the pane you had just pressed. The reason the drawer exists
-       * is carried by the two pane names and their tooltips — which is where a reader asks the
-       * question — rather than by a sentence printed over every record forever. Chrome is iconic
-       * and only the pane names are words, which is the rule `ToolButton` already states.
-       */}
       <div className="drawer-head">
-        <h2 className="drawer-title" id="drawer-title">
-          {rf ? rf.title : 'Source record'}
-        </h2>
+        <div className="drawer-title-group">
+          <h2 className="drawer-title" id="drawer-title">
+            {rf ? rf.title : 'Source record'}
+          </h2>
+          {rf && <span className="drawer-id mono">{rf.meta}</span>}
+        </div>
         <div className="drawer-acts">
           <button
             type="button"
-            className="btn btn-icon"
+            className="studio-sheet-icon-btn"
             onClick={() => go(step.prev)}
             disabled={!step.prev}
-            title="The record before this one (←)"
+            title="Previous record (←)"
           >
             <Icon name="prev" />
             <span className="sr-only">The record before this one</span>
           </button>
           <button
             type="button"
-            className="btn btn-icon"
+            className="studio-sheet-icon-btn"
             onClick={() => go(step.next)}
             disabled={!step.next}
-            title="The record after this one (→)"
+            title="Next record (→)"
           >
             <Icon name="next" />
             <span className="sr-only">The record after this one</span>
@@ -180,9 +189,9 @@ export function RawDrawer() {
           <span className="toolbar-sep" aria-hidden="true" />
           <button
             type="button"
-            className="btn btn-icon"
+            className="studio-sheet-icon-btn"
             onClick={closeRaw}
-            title="Close (Escape)"
+            title="Close (Esc)"
             data-modal-initial="true"
           >
             <Icon name="close" />
@@ -191,36 +200,45 @@ export function RawDrawer() {
         </div>
       </div>
       <div className="drawer-panes">
-        {/*
-         * `btn` rather than a bare element with a state class. With no rule of their own these
-         * two fell through to the reset — transparent, unpadded, unbordered, and the selected one
-         * measured the same colour as the unselected one — so the head read as one title,
-         * "Salidium event Provider record", instead of as two things you can press and one of
-         * them being the one you are looking at. `aria-pressed` was carrying the whole state,
-         * which is correct and invisible.
-         */}
-        <button
-          type="button"
-          aria-pressed={pane === 'event'}
-          className={`btn ${pane === 'event' ? 'is-on' : ''}`}
-          onClick={() => setPane('event')}
-          title="What Salidium derived and stored"
-        >
-          Salidium event
-        </button>
-        <button
-          type="button"
-          aria-pressed={pane === 'raw'}
-          className={`btn ${pane === 'raw' ? 'is-on' : ''}`}
-          onClick={() => setPane('raw')}
-          title="The original line from the agent's own file"
-        >
-          Provider record
-        </button>
-        {/* The right of this row was empty across two thirds of the drawer. It holds the record's
-            identity now — which one, off which channel — where a reader stepping the log with the
-            arrow keys is already looking, and it is no longer repeated in the fact list below. */}
-        {rf && <span className="drawer-id mono">{rf.meta}</span>}
+        <div className="drawer-tabs">
+          <button
+            type="button"
+            aria-pressed={pane === 'event'}
+            className={`drawer-tab ${pane === 'event' ? 'is-on' : ''}`}
+            onClick={() => setPane('event')}
+            title="What Salidium derived and stored"
+          >
+            Salidium event
+          </button>
+          <button
+            type="button"
+            aria-pressed={pane === 'raw'}
+            className={`drawer-tab ${pane === 'raw' ? 'is-on' : ''}`}
+            onClick={() => setPane('raw')}
+            title="The original line from the agent's own file"
+          >
+            Provider record
+          </button>
+        </div>
+        {data && (
+          <button
+            type="button"
+            className="drawer-copy-btn"
+            onClick={() => {
+              const payload =
+                pane === 'raw' && rawPayloadText
+                  ? rawPayloadText
+                  : JSON.stringify(data.event, null, 2);
+              void copyText(payload).then((res) => {
+                if (res === 'copied') setCopiedJson(true);
+              });
+            }}
+            title="Copy JSON to clipboard"
+          >
+            <Icon name={copiedJson ? 'check' : 'copy'} />
+            <span>{copiedJson ? 'Copied' : 'Copy JSON'}</span>
+          </button>
+        )}
       </div>
       <div className="drawer-body scroll-fade" ref={bodyRef}>
         {/*
@@ -384,9 +402,9 @@ function SaveRecord({ data }: { data: Raw }) {
   return (
     <button
       type="button"
-      className="btn btn-icon"
+      className="studio-sheet-icon-btn"
       onClick={save}
-      title="Save both records as a JSON file"
+      title="Download both records as JSON"
     >
       <Icon name="save" />
       <span className="sr-only">Save both records as a JSON file</span>

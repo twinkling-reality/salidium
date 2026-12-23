@@ -694,3 +694,175 @@ describe('what the document can print', () => {
     expect(ExecutionLinksSchema.safeParse(odd).success).toBe(false);
   });
 });
+
+describe('symbol-surface hunk classification in linkExecution', () => {
+  function symbolMap(): ProjectMap {
+    const map = sampleMap();
+    map.nodes = [
+      module('packages/core', '@x/core'),
+      {
+        ...(file('packages/core/src/utils.ts') as Extract<MapNode, { kind: 'file' }>),
+        exports: ['formatMoney', 'parseCurrency'],
+      },
+      file('packages/core/src/callerFormat.ts'),
+      file('packages/core/src/callerParse.ts'),
+      file('packages/core/src/callerNamespace.ts'),
+    ];
+    map.edges = [
+      edge(
+        'module:package.json:packages/core',
+        'contains',
+        'file:packages/core/src/utils.ts',
+        'nearest package.json',
+      ),
+      {
+        ...edge(
+          'file:packages/core/src/callerFormat.ts',
+          'imports',
+          'file:packages/core/src/utils.ts',
+          'exact',
+          1,
+        ),
+        symbols: ['formatMoney'],
+      },
+      {
+        ...edge(
+          'file:packages/core/src/callerParse.ts',
+          'imports',
+          'file:packages/core/src/utils.ts',
+          'exact',
+          1,
+        ),
+        symbols: ['parseCurrency'],
+      },
+      {
+        ...edge(
+          'file:packages/core/src/callerNamespace.ts',
+          'imports',
+          'file:packages/core/src/utils.ts',
+          'exact',
+          1,
+        ),
+        symbols: ['*'],
+      },
+    ];
+    return map;
+  }
+
+  test('classifies comment-only edits as internal-only and down-ranks named callers to file-coupled', () => {
+    const doc = link(
+      [
+        {
+          path: `${REPO}/packages/core/src/utils.ts`,
+          location: at(REPO, 'packages/core/src/utils.ts'),
+          hunkLines: [
+            {
+              header: '@@ -1,4 +1,4 @@ export function formatMoney(cents: number)',
+              removed: ['  // old doc mentioning formatMoney'],
+              added: ['  // updated doc mentioning formatMoney'],
+            },
+          ],
+        },
+      ],
+      [[REPO, mapped(symbolMap())]],
+    );
+
+    const [utils] = doc.files;
+    expect(utils?.surfaceChanged).toBe('internal-only');
+    const byPath = Object.fromEntries(utils?.neighbours.map((n) => [n.path, n]) ?? []);
+    expect(byPath['packages/core/src/callerFormat.ts']).toMatchObject({
+      impactKind: 'file-coupled',
+      importedSymbols: ['formatMoney'],
+    });
+    expect(byPath['packages/core/src/callerParse.ts']).toMatchObject({
+      impactKind: 'file-coupled',
+      importedSymbols: ['parseCurrency'],
+    });
+    expect(byPath['packages/core/src/callerNamespace.ts']).toMatchObject({
+      impactKind: 'namespace-imported',
+      importedSymbols: ['*'],
+    });
+  });
+
+  test('classifies private helper edits as internal-only even when string literals mention exported names', () => {
+    const doc = link(
+      [
+        {
+          path: `${REPO}/packages/core/src/utils.ts`,
+          location: at(REPO, 'packages/core/src/utils.ts'),
+          hunks: [
+            {
+              lines: [
+                ' function normalizeDigits(raw: string) {',
+                '-  throw new Error("formatMoney bad input");',
+                '+  throw new Error("formatMoney invalid digits");',
+                ' }',
+              ],
+            },
+          ],
+        },
+      ],
+      [[REPO, mapped(symbolMap())]],
+    );
+
+    const [utils] = doc.files;
+    expect(utils?.surfaceChanged).toBe('internal-only');
+    expect(
+      utils?.neighbours.find((n) => n.path === 'packages/core/src/callerFormat.ts')?.impactKind,
+    ).toBe('file-coupled');
+  });
+
+  test('marks callers of a touched export symbol-impacted while leaving callers of untouched exports file-coupled', () => {
+    const doc = link(
+      [
+        {
+          path: `${REPO}/packages/core/src/utils.ts`,
+          location: at(REPO, 'packages/core/src/utils.ts'),
+          hunkLines: [
+            '@@ -3,3 +3,3 @@ export function formatMoney(cents: number): string {',
+            '-  return "$" + (cents / 100).toFixed(2);',
+            '+  return "USD " + (cents / 100).toFixed(2);',
+          ],
+        },
+      ],
+      [[REPO, mapped(symbolMap())]],
+    );
+
+    const [utils] = doc.files;
+    expect(utils?.surfaceChanged).toBe('exports-touched');
+    const byPath = Object.fromEntries(utils?.neighbours.map((n) => [n.path, n]) ?? []);
+    expect(byPath['packages/core/src/callerFormat.ts']?.impactKind).toBe('symbol-impacted');
+    expect(byPath['packages/core/src/callerParse.ts']?.impactKind).toBe('file-coupled');
+    expect(byPath['packages/core/src/callerNamespace.ts']?.impactKind).toBe('namespace-imported');
+  });
+
+  test('treats newly added or deleted files as exports-touched and preserves working-tree overlay markers', () => {
+    const map = symbolMap();
+    const utilsNode = map.nodes.find(
+      (n) => n.kind === 'file' && n.path === 'packages/core/src/utils.ts',
+    );
+    if (utilsNode?.kind === 'file') utilsNode.overlay = 'working-tree';
+    if (map.edges[1]) map.edges[1].overlay = 'working-tree';
+
+    const doc = link(
+      [
+        {
+          path: `${REPO}/packages/core/src/utils.ts`,
+          location: at(REPO, 'packages/core/src/utils.ts'),
+          changeKinds: ['add'],
+        },
+      ],
+      [[REPO, mapped(map)]],
+    );
+
+    const [utils] = doc.files;
+    expect(utils?.surfaceChanged).toBe('exports-touched');
+    expect(utils?.overlay).toBe('working-tree');
+    expect(
+      utils?.neighbours.find((n) => n.path === 'packages/core/src/callerFormat.ts'),
+    ).toMatchObject({
+      impactKind: 'symbol-impacted',
+      overlay: 'working-tree',
+    });
+  });
+});

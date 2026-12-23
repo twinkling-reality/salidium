@@ -1,23 +1,192 @@
-import { useEffect, useRef, useState } from 'react';
-import { readToken, rememberToken, resolveToken } from './api/client.ts';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  type AuthRealm,
+  getAuthRealm,
+  readToken,
+  rememberToken,
+  resolveToken,
+} from './api/client.ts';
 import { BrandLockup, BrandMark } from './components/Brand.tsx';
-import { ConnectionBadge, DOCS, ToolButton } from './components/Controls.tsx';
+import {
+  ConnectionBadge,
+  DOCS,
+  ThemeToggle,
+  ToolButton,
+  useDismiss,
+} from './components/Controls.tsx';
 import { Icon } from './components/Icon.tsx';
-import { IngestStorageRail } from './components/IngestStorage.tsx';
+import { Loading } from './components/Loading.tsx';
 import { RawDrawer } from './components/RawDrawer.tsx';
-import { MarksKey, SessionList } from './components/SessionList.tsx';
+
+const loadExplorerPage = () => import('./components/explorer/ExplorerPage.tsx');
+const loadExplorerSidebar = () => import('./components/explorer/ExplorerSidebar.tsx');
+const LazyExplorerPage = lazy(() => loadExplorerPage().then((m) => ({ default: m.ExplorerPage })));
+const LazyExplorerSidebar = lazy(() =>
+  loadExplorerSidebar().then((m) => ({ default: m.ExplorerSidebar })),
+);
+const prefetchExplorer = () => {
+  void loadExplorerPage();
+  void loadExplorerSidebar();
+};
+
+import { SessionList } from './components/SessionList.tsx';
 import { SessionView } from './components/SessionView.tsx';
-import { ExplanationSettings } from './components/Settings.tsx';
+import { SettingsSheet } from './components/SettingsSheet.tsx';
 import { useSessionList } from './hooks/useLiveSession.ts';
+import { buildSetupAgentPrompt } from './lib/agentPrompts.ts';
+import { copyText } from './lib/copy.ts';
 import { activeExplanationMode } from './lib/explanationMode.ts';
 import { useModalFocus } from './lib/useModalFocus.ts';
-import { useAppStore } from './store/appStore.ts';
+import { APPEARANCE_KEY, useAppStore } from './store/appStore.ts';
+import { THEME_KEY } from './store/storagePreferences.ts';
+
+interface TriadSeorakVitals {
+  discovered?: boolean;
+  reachable?: boolean;
+  status?: string;
+  costUsd?: number;
+  cost?: number | string;
+  headroomPct?: number;
+  headroom?: number | string;
+}
+
+interface TriadPalateVitals {
+  discovered?: boolean;
+  reachable?: boolean;
+  status?: string;
+  gate?: string;
+  designGate?: string;
+  passed?: boolean;
+}
+
+interface TriadNoruVitals {
+  discovered?: boolean;
+  detected?: boolean;
+  mcpConfigured?: boolean;
+  reachable?: boolean;
+  status?: string;
+  visualCapturesCount?: number;
+  capturesCount?: number;
+}
+
+interface TriadVitals {
+  seorak?: TriadSeorakVitals;
+  palate?: TriadPalateVitals;
+  noru?: TriadNoruVitals;
+}
+
+export function TopbarStatusPills() {
+  const authRealm = useAppStore((s) => s.authRealm);
+  const operations = useAppStore((s) => s.operations);
+  const [open, setOpen] = useState(false);
+  const popRef = useDismiss(open, () => setOpen(false));
+  const triad = (operations as { triad?: TriadVitals } | undefined)?.triad;
+  const noruActive = Boolean(
+    triad?.noru?.discovered || triad?.noru?.detected || triad?.noru?.mcpConfigured,
+  );
+  const showTriad = Boolean(
+    triad && (triad.seorak?.discovered || triad.palate?.discovered || noruActive),
+  );
+
+  const triadEntries: Array<{ name: string; detail: string; tone: 'ok' | 'warn' | 'muted' }> = [];
+  if (triad?.seorak?.discovered) {
+    if (triad.seorak.reachable) {
+      const seorakStatus = triad.seorak.status ?? 'online';
+      const costText =
+        typeof triad.seorak.costUsd === 'number'
+          ? `$${triad.seorak.costUsd.toFixed(2)}`
+          : triad.seorak.cost !== undefined
+            ? String(triad.seorak.cost)
+            : '';
+      const headroomText =
+        typeof triad.seorak.headroomPct === 'number'
+          ? `${Math.round(triad.seorak.headroomPct)}% headroom`
+          : triad.seorak.headroom !== undefined
+            ? String(triad.seorak.headroom)
+            : '';
+      const detail = [seorakStatus, costText, headroomText].filter(Boolean).join(' · ');
+      triadEntries.push({ name: 'Seorak', detail, tone: 'ok' });
+    } else {
+      triadEntries.push({
+        name: 'Seorak',
+        detail: triad.seorak.status ?? 'offline',
+        tone: 'muted',
+      });
+    }
+  }
+  if (triad?.palate?.discovered) {
+    const gateLabel =
+      triad.palate.designGate ??
+      triad.palate.gate ??
+      triad.palate.status ??
+      (triad.palate.passed === false ? 'gate warning' : 'gate pass');
+    triadEntries.push({
+      name: 'Palate',
+      detail: gateLabel,
+      tone: triad.palate.passed === false ? 'warn' : 'ok',
+    });
+  }
+  if (noruActive && triad?.noru) {
+    const capCount = triad.noru.visualCapturesCount ?? triad.noru.capturesCount ?? 0;
+    triadEntries.push({
+      name: 'Noru',
+      detail: capCount > 0 ? `${capCount} ${capCount === 1 ? 'capture' : 'captures'}` : 'connected',
+      tone: 'ok',
+    });
+  }
+
+  const hasWarn = triadEntries.some((entry) => entry.tone === 'warn');
+
+  return (
+    <>
+      {showTriad && (
+        <div className="pop" ref={popRef}>
+          <button
+            type="button"
+            className={`btn topbar-btn triad-trigger ${open ? 'is-on' : ''}`}
+            data-testid="triad-vitals-pill"
+            aria-expanded={open}
+            title="Connected workspace tools"
+            onClick={() => setOpen((cur) => !cur)}
+          >
+            <span className={`triad-dot ${hasWarn ? 'is-warn' : 'is-ok'}`} aria-hidden="true" />
+            <span>Tools</span>
+            <span className="mono num">{triadEntries.length}</span>
+          </button>
+          <div className={`pop-panel is-narrow triad-pop arrives ${open ? 'is-open' : ''}`}>
+            <div className="pop-head">
+              <span>Connected tools</span>
+            </div>
+            <ul className="triad-list">
+              {triadEntries.map((entry) => (
+                <li key={entry.name} className="triad-row">
+                  <span className="triad-row-name">
+                    <span className={`triad-dot is-${entry.tone}`} aria-hidden="true" />
+                    {entry.name}
+                  </span>
+                  <span className="triad-row-detail mono">{entry.detail}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+      {authRealm === 'companion-readonly' && (
+        <span className="companion-realm-badge" data-testid="companion-realm-badge">
+          Companion · Read-only
+        </span>
+      )}
+    </>
+  );
+}
 
 /** The one command that ends up back here with a token attached, named once because it is quoted twice. */
 const COMMAND = 'salidium open';
 
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform ?? '');
 /** Named for the platform, because "press the copy key" is not something anyone has ever pressed. */
-const COPY_KEY = /Mac|iPhone|iPad/.test(navigator.platform ?? '') ? '\u2318C' : 'Ctrl+C';
+const COPY_KEY = IS_MAC ? '\u2318C' : 'Ctrl+C';
+const SETTINGS_KEY = IS_MAC ? '\u2318,' : 'Ctrl+,';
 
 /** Ticks once a minute so relative times stay honest without re-rendering on every event. */
 function useNow(): number {
@@ -53,19 +222,27 @@ export function App() {
   const listConnection = useAppStore((s) => s.listConnection);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
+  const settingsOpen = useAppStore((s) => s.settingsOpen);
+  const toggleSettings = useAppStore((s) => s.toggleSettings);
+  const syncStoredAppearance = useAppStore((s) => s.syncStoredAppearance);
+  const authRealm = useAppStore((s) => s.authRealm);
   const openIngest = useAppStore((s) => s.openIngest);
   const loadExplainer = useAppStore((s) => s.loadExplainer);
   const loadPersonalization = useAppStore((s) => s.loadPersonalization);
+  const loadCollection = useAppStore((s) => s.loadCollection);
   const sideRef = useRef<HTMLElement>(null);
   const mobileSideTriggerRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowLayout();
   const mobileSidebarOpen = narrow && sidebarOpen;
   const now = useNow();
+  const [exploreMode, setExploreMode] = useState<boolean>(() =>
+    /^#\/explore(?:[?&]|$)/.test(window.location.hash),
+  );
 
   useEffect(() => {
     const apply = () => {
       const token = resolveToken();
-      if (token) setToken(token);
+      if (token) setToken(token, getAuthRealm());
     };
     apply();
     // The CLI may deliver the token via a hash-only navigation on an already-open tab.
@@ -77,8 +254,9 @@ export function App() {
     if (api) {
       loadExplainer();
       loadPersonalization();
+      loadCollection();
     }
-  }, [api, loadExplainer, loadPersonalization]);
+  }, [api, loadExplainer, loadPersonalization, loadCollection]);
 
   /* A profile belongs to the daemon, not this tab. Revalidate when this tab becomes active so a
      save or delete in another tab invalidates any presentation still held only in memory here. */
@@ -96,10 +274,15 @@ export function App() {
     };
   }, [api, loadPersonalization]);
 
-  // Hash routing: #/s/<sessionId>, #/storage, #/operations
+  // Hash routing: #/s/<sessionId>, #/explore, #/storage, #/operations
   useEffect(() => {
     const apply = () => {
       const hash = window.location.hash;
+      if (/^#\/explore(?:[?&]|$)/.test(hash)) {
+        setExploreMode(true);
+        return;
+      }
+      setExploreMode(false);
       if (/^#\/storage(?:[&?]|$)/.test(hash)) {
         openIngest('storage');
         return;
@@ -108,8 +291,24 @@ export function App() {
         openIngest('operations');
         return;
       }
-      const m = /^#\/s\/(.+)$/.exec(hash);
-      if (m?.[1]) select(decodeURIComponent(m[1]));
+      const m = /^#\/s\/([^?&]+)(?:[?&](.+))?$/.exec(hash);
+      if (m?.[1]) {
+        select(decodeURIComponent(m[1]));
+        if (m[2]) {
+          const params = new URLSearchParams(m[2]);
+          const lensParam = params.get('lens');
+          if (
+            lensParam === 'brief' ||
+            lensParam === 'system' ||
+            lensParam === 'sequence' ||
+            lensParam === 'narrative' ||
+            lensParam === 'verification' ||
+            lensParam === 'auto'
+          ) {
+            useAppStore.getState().setCanvasLens(lensParam);
+          }
+        }
+      }
     };
     apply();
     window.addEventListener('hashchange', apply);
@@ -117,6 +316,12 @@ export function App() {
   }, [select, openIngest]);
   useEffect(() => {
     const hash = window.location.hash;
+    if (exploreMode || /^#\/explore(?:[?&]|$)/.test(hash)) {
+      if (!/^#\/explore(?:[?&]|$)/.test(hash) && !/(?:token|companion)=/.test(hash)) {
+        history.replaceState(null, '', `${window.location.pathname}#/explore`);
+      }
+      return;
+    }
     if (
       !selectedId &&
       (/^#\/storage(?:[&?]|$)/.test(hash) || /^#\/operations(?:[&?]|$)/.test(hash))
@@ -124,18 +329,33 @@ export function App() {
       return;
     }
     const target = selectedId ? `#/s/${encodeURIComponent(selectedId)}` : '';
-    if (hash !== target && !/token=/.test(hash))
+    if (hash !== target && !/(?:token|companion)=/.test(hash))
       history.replaceState(null, '', `${window.location.pathname}${target}`);
-  }, [selectedId]);
+  }, [selectedId, exploreMode]);
   // Auto-select the most recent session when nothing is selected.
   useEffect(() => {
-    if (!selectedId && order.length > 0) select(order[0]);
-  }, [selectedId, order, select]);
+    if (!exploreMode && !selectedId && order.length > 0) select(order[0]);
+  }, [exploreMode, selectedId, order, select]);
 
-  // The list toggle lives here rather than in the session view, so it still works on the empty
-  // state — a collapsed sidebar with no session selected would otherwise have no way back.
+  // Cross-tab synchronization for theme and appearance preferences.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_KEY || event.key === APPEARANCE_KEY) {
+        syncStoredAppearance();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [syncStoredAppearance]);
+
+  // Global keyboard shortcuts: `[` toggles sidebar, Cmd+, / Ctrl+, toggles Settings.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ',') {
+        e.preventDefault();
+        useAppStore.getState().toggleSettings('appearance');
+        return;
+      }
       if (
         e.key === 'Escape' &&
         window.matchMedia('(max-width: 900px)').matches &&
@@ -191,7 +411,7 @@ export function App() {
         role={mobileSidebarOpen ? 'dialog' : undefined}
         aria-modal={mobileSidebarOpen ? 'true' : undefined}
         aria-labelledby={mobileSidebarOpen ? 'session-list-title' : undefined}
-        aria-label={mobileSidebarOpen ? undefined : 'Sessions'}
+        aria-label={mobileSidebarOpen ? undefined : exploreMode ? 'Workspace' : 'Sessions'}
         tabIndex={mobileSidebarOpen ? -1 : undefined}
         /*
          * `visibility: hidden` takes a closed panel out of the tab order, but only once it has
@@ -223,16 +443,65 @@ export function App() {
             Salidium
           </span>
           <ConnectionBadge status={listConnection} />
-          {/* The key to the marks a row can carry, asked for rather than standing at the foot of
-              the panel taking a row and a half of the list from it for good. */}
-          {sessionCount > 0 && <MarksKey />}
           {/* The control that folds the list belongs to the list. Same primitive as the toolbar's,
               so it is the same box and the same glyph in both states rather than a stray chevron. */}
           <span data-modal-initial="true">
             <ToolButton icon="panel" title="Hide the session list ([)" onClick={toggleSidebar} />
           </span>
         </div>
-        <SessionList now={now} />
+        {authRealm !== 'companion-readonly' && (
+          <nav className="side-mode-switch" aria-label="Primary workspace mode">
+            <button
+              type="button"
+              className={`side-mode-btn ${!exploreMode ? 'is-active' : ''}`}
+              aria-current={!exploreMode ? 'page' : undefined}
+              onClick={() => {
+                setExploreMode(false);
+                window.location.hash = selectedId ? `#/s/${encodeURIComponent(selectedId)}` : '#/';
+              }}
+              data-testid="nav-sessions-btn"
+            >
+              Sessions
+            </button>
+            <button
+              type="button"
+              className={`side-mode-btn ${exploreMode ? 'is-active' : ''}`}
+              aria-current={exploreMode ? 'page' : undefined}
+              onMouseEnter={prefetchExplorer}
+              onFocus={prefetchExplorer}
+              onClick={() => {
+                setExploreMode(true);
+                if (window.matchMedia('(max-width: 900px)').matches && sidebarOpen) {
+                  toggleSidebar();
+                }
+                window.location.hash = '#/explore';
+              }}
+              data-testid="nav-explorer-btn"
+            >
+              Explorer
+            </button>
+          </nav>
+        )}
+        {exploreMode && authRealm !== 'companion-readonly' ? (
+          <Suspense
+            fallback={
+              <div className="side-empty">
+                <Loading label="Loading explorer" size="sm" />
+              </div>
+            }
+          >
+            <LazyExplorerSidebar
+              now={now}
+              onOpenSession={(id) => {
+                select(id);
+                setExploreMode(false);
+                window.location.hash = `#/s/${encodeURIComponent(id)}`;
+              }}
+            />
+          </Suspense>
+        ) : (
+          <SessionList now={now} />
+        )}
         {/*
          * The banner used to be the thrown message alone: `daemon unreachable (Failed to fetch)`,
          * in red, with nothing to do about it. The message stays, because it says which failure
@@ -253,27 +522,49 @@ export function App() {
             </p>
           </div>
         )}
+        <div className="side-foot">
+          <button
+            type="button"
+            className={`side-foot-btn ${settingsOpen ? 'is-on' : ''}`}
+            aria-expanded={settingsOpen}
+            data-testid="sidebar-settings-btn"
+            onClick={() => toggleSettings('appearance')}
+          >
+            <Icon name="settings" />
+            <span>{authRealm === 'companion-readonly' ? 'Appearance' : 'Settings'}</span>
+            <span className="side-foot-kbd mono">{SETTINGS_KEY}</span>
+          </button>
+        </div>
       </aside>
       <main className="main" inert={mobileSidebarOpen} aria-hidden={mobileSidebarOpen || undefined}>
-        {selectedId ? (
+        {exploreMode && authRealm !== 'companion-readonly' ? (
+          <Suspense
+            fallback={
+              <div className="main-empty">
+                <div className="muted" role="status">
+                  <Loading label="Loading explorer" size="md" />
+                </div>
+              </div>
+            }
+          >
+            <LazyExplorerPage
+              token={api.authToken}
+              sidebarOpen={sidebarOpen}
+              onToggleSidebar={toggleSidebar}
+              onExitExplore={() => {
+                setExploreMode(false);
+                if (!sidebarOpen) toggleSidebar();
+                window.location.hash = selectedId ? `#/s/${encodeURIComponent(selectedId)}` : '#/';
+              }}
+            />
+          </Suspense>
+        ) : selectedId ? (
           <SessionView key={selectedId} sessionId={selectedId} now={now} />
         ) : sessionCount === 0 ? (
           <FirstRun />
-        ) : /*
-         * Nothing, deliberately, and only ever for one frame.
-         *
-         * This branch used to print "Pick a session to see what its agent did." and no reader has
-         * ever seen it: the effect above selects the most recent session the moment nothing is
-         * selected, so `selectedId` is never empty while the list has anything in it, and when it
-         * has nothing the first-run screen takes the other branch. A sentence that cannot be
-         * reached is a sentence nobody maintains against the product it describes.
-         *
-         * What is left is the gap between the render that finds no selection and the effect that
-         * makes one, which is a frame. Printing the first-run copy there would tell a reader with
-         * twenty-four sessions that a report appears when their agent runs.
-         */
-        null}
+        ) : null}
       </main>
+      <SettingsSheet now={now} canInspectCanvas={!exploreMode && Boolean(selectedId)} />
       <div
         className="raw-layer"
         inert={mobileSidebarOpen}
@@ -291,67 +582,90 @@ function FirstRun() {
   const toggleStats = useAppStore((state) => state.toggleStats);
   const ingestOpen = useAppStore((state) => state.ingestOpen);
   const toggleIngest = useAppStore((state) => state.toggleIngest);
+  const settingsOpen = useAppStore((state) => state.settingsOpen);
+  const toggleSettings = useAppStore((state) => state.toggleSettings);
   const explainer = useAppStore((state) => state.explainer);
+  const authRealm = useAppStore((state) => state.authRealm);
   const explanationMode = activeExplanationMode(explainer);
   const ingestTriggerRef = useRef<HTMLButtonElement>(null);
   return (
-    <div className={`first-run ${statsOpen || ingestOpen ? 'has-inspector' : ''}`}>
+    <div className={`first-run ${settingsOpen || statsOpen || ingestOpen ? 'has-inspector' : ''}`}>
       <div className="main-empty first-run-main">
-        <div className="toolbar first-run-actions">
+        <div className="toolbar topbar first-run-actions topbar-right">
+          <TopbarStatusPills />
+          {authRealm !== 'companion-readonly' && (
+            <>
+              <ToolButton
+                icon="stats"
+                label="Models & Usage"
+                on={statsOpen}
+                title={`Show explanation timing, models and usage${explanationMode ? `. ${explanationMode.label}: ${explanationMode.detail}.` : ''}`}
+                onClick={toggleStats}
+              />
+              <ToolButton
+                icon="storage"
+                label="Ingest & Storage"
+                on={ingestOpen}
+                controls="ingest-storage-inspector"
+                expanded={ingestOpen}
+                buttonRef={ingestTriggerRef}
+                title="Show collection state, queued observations, storage, and loss history"
+                onClick={toggleIngest}
+              />
+            </>
+          )}
           <ToolButton
-            icon="stats"
-            label="Models & Usage"
-            on={statsOpen}
-            title={`Show explanation timing, models and usage${explanationMode ? `. ${explanationMode.label}: ${explanationMode.detail}.` : ''}`}
-            onClick={toggleStats}
+            icon="settings"
+            on={settingsOpen}
+            title={
+              authRealm === 'companion-readonly'
+                ? `Appearance (${SETTINGS_KEY})`
+                : `Settings (${SETTINGS_KEY})`
+            }
+            testId="topbar-settings-btn"
+            onClick={() => toggleSettings('appearance')}
           />
-          <ToolButton
-            icon="storage"
-            label="Ingest & Storage"
-            on={ingestOpen}
-            controls="ingest-storage-inspector"
-            expanded={ingestOpen}
-            buttonRef={ingestTriggerRef}
-            title="Show collection state, queued observations, storage, and loss history"
-            onClick={toggleIngest}
-          />
+          <ThemeToggle />
         </div>
-        {
-          /*
-           * The first screen anyone sees, and it used to be "Nothing to show yet." on its own:
-           * a state described, in the larger half of a window whose smaller half was already
-           * telling the reader what to do. Someone who has just installed this does not yet
-           * know it watches an agent they have not started, so the pane that will hold the
-           * report says what will put one there.
-           *
-           * It claims nothing about whether the hooks are connected, because nothing here has
-           * checked that. It says what happens when a run starts, which is true either way.
-           */
-          <div className="main-empty-first">
-            <p>A report appears here when your agent runs.</p>
-            <p className="muted">
-              Start a run in Claude Code or Codex. Salidium reads the session it writes and turns it
-              into what changed, what was checked, and what it flagged for a human.
-            </p>
-            <a className="link" href={DOCS} target="_blank" rel="noreferrer">
-              Read the documentation
-            </a>
-          </div>
-        }
+        <FirstRunEmpty />
       </div>
-      {statsOpen ? (
-        <aside className="inspector models-usage" aria-label="Models & Usage">
-          <div className="inspector-head">
-            <ToolButton icon="panel" title="Hide Models & Usage" onClick={toggleStats} />
-            <span className="inspector-title">Models &amp; Usage</span>
-          </div>
-          <div className="models-usage-body scroll-fade">
-            <ExplanationSettings />
-          </div>
-        </aside>
-      ) : ingestOpen ? (
-        <IngestStorageRail onClose={toggleIngest} returnFocusRef={ingestTriggerRef} />
-      ) : null}
+    </div>
+  );
+}
+
+function FirstRunEmpty() {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(t);
+  }, [copied]);
+
+  return (
+    <div className="main-empty-first">
+      <p>A report appears here when your agent runs.</p>
+      <p className="muted">
+        Start a session in Claude Code or Codex. Salidium reads what happened and shows what
+        changed, what passed checks, and what still needs attention.
+      </p>
+      <div className="main-empty-actions">
+        <button
+          type="button"
+          className={`ops-btn ${copied ? 'is-copied' : ''}`}
+          onClick={() => {
+            void copyText(buildSetupAgentPrompt('setup-first-run')).then((res) => {
+              if (res === 'copied') setCopied(true);
+            });
+          }}
+        >
+          <Icon name={copied ? 'check' : 'copy'} />
+          <span>{copied ? 'Copied setup prompt' : 'Copy setup prompt for agent'}</span>
+        </button>
+        <a className="link" href={DOCS} target="_blank" rel="noreferrer">
+          Read the documentation
+        </a>
+      </div>
     </div>
   );
 }
@@ -375,10 +689,11 @@ function Gate({
   onToken,
 }: {
   authRejected: boolean;
-  onToken: (token: string) => void;
+  onToken: (token: string, realm?: AuthRealm) => void;
 }) {
   /** `idle` → `copied` when the clipboard took it, → `selected` when it would not. */
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'selected'>('idle');
+  const [promptCopied, setPromptCopied] = useState(false);
   const [pasted, setPasted] = useState('');
   const [bad, setBad] = useState(false);
   const cmdRef = useRef<HTMLElement>(null);
@@ -388,6 +703,11 @@ function Gate({
     const t = setTimeout(() => setCopyState('idle'), 2400);
     return () => clearTimeout(t);
   }, [copyState]);
+  useEffect(() => {
+    if (!promptCopied) return;
+    const t = setTimeout(() => setPromptCopied(false), 2000);
+    return () => clearTimeout(t);
+  }, [promptCopied]);
 
   /**
    * Loopback is a secure context and the permission is granted, so this normally just works — but
@@ -424,80 +744,100 @@ function Gate({
       setBad(true);
       return;
     }
+    const realm: AuthRealm =
+      /[#?&]companion=/.test(pasted) || token.startsWith('salv_') ? 'companion-readonly' : 'owner';
     setBad(false);
-    rememberToken(token);
-    onToken(token);
+    rememberToken(token, realm);
+    onToken(token, realm);
   };
 
   return (
-    <div className="gate">
+    <main className="gate">
       <div className="gate-inner">
-        <h1 className="gate-mark">
-          <BrandLockup markSize={34} />
-        </h1>
-        <p className="gate-lede" role={authRejected ? 'alert' : undefined}>
-          {authRejected
-            ? 'The daemon restarted with a new token, so this page signed out.'
-            : 'This page needs the token your daemon is listening for.'}
-        </p>
-        <p className="gate-note">
-          It is rotated every time the daemon starts, so it is never the same one twice.
-        </p>
-
-        <div className="gate-cmd">
-          <code ref={cmdRef}>{COMMAND}</code>
-          <button
-            type="button"
-            className="btn btn-icon"
-            onClick={copy}
-            title={copyState === 'copied' ? 'Copied' : 'Copy the command'}
-          >
-            <Icon name={copyState === 'copied' ? 'check' : 'copy'} />
-            <span className="sr-only">
-              {copyState === 'copied' ? 'Copied' : 'Copy the command'}
-            </span>
-          </button>
+        <div className="gate-brand">
+          <BrandLockup markSize={22} />
         </div>
-        <p className="gate-hint" role={copyState === 'idle' ? undefined : 'status'}>
-          {copyState === 'copied'
-            ? 'Copied. Run it in a terminal; it opens this page with the token attached.'
-            : copyState === 'selected'
-              ? `This window cannot reach the clipboard, so the command is selected. ${COPY_KEY} to take it.`
-              : 'Run it in a terminal; it opens this page with the token attached.'}
+        <h1 className="gate-title" role={authRejected ? 'alert' : undefined}>
+          {authRejected ? 'Reconnect to Salidium' : 'Connect to Salidium'}
+        </h1>
+        <p className="gate-copy">
+          {authRejected
+            ? 'Salidium refreshed its local key after restarting. Run this in your terminal to reconnect.'
+            : 'Run this in your terminal to open your local workspace.'}
         </p>
 
-        {/* Already holding it — from the URL the CLI printed, or from `daemon.json`. */}
-        <form className="gate-paste" onSubmit={submit}>
-          <input
-            ref={fieldRef}
-            className="field gate-field"
-            value={pasted}
-            onChange={(e) => {
-              setPasted(e.target.value);
-              setBad(false);
-            }}
-            placeholder="or paste the token, or the URL carrying it"
-            aria-label="Daemon token, or a URL containing it"
-            aria-invalid={bad || undefined}
-            spellCheck={false}
-            autoComplete="off"
-          />
-          {/*
-           * Always live. Disabled it sat at 45% opacity, which is legal — a disabled control is
-           * exempt from the contrast floor — and still read as broken furniture rather than as a
-           * control waiting for something. An empty submit just puts the caret in the field.
-           */}
-          <button type="submit" className="btn btn-accent">
-            Connect
-          </button>
-        </form>
-        {bad && (
-          <p className="gate-bad" role="alert">
-            That is not a token. It is a long run of hex, and the URL the command prints carries one
-            after <code>#token=</code>.
-          </p>
-        )}
+        <div className="gate-controls">
+          <div className="gate-control gate-cmd">
+            <span className="gate-cmd-prompt mono" aria-hidden="true">
+              $
+            </span>
+            <code ref={cmdRef}>{COMMAND}</code>
+            <button
+              type="button"
+              className={`gate-icon-btn ${copyState === 'copied' ? 'is-copied' : ''}`}
+              onClick={copy}
+              title={copyState === 'copied' ? 'Copied' : 'Copy command'}
+            >
+              <Icon name={copyState === 'copied' ? 'check' : 'copy'} />
+              <span className="sr-only">{copyState === 'copied' ? 'Copied' : 'Copy command'}</span>
+            </button>
+          </div>
+          {copyState === 'selected' && (
+            <p className="gate-hint" role="status">
+              Command selected. Press {COPY_KEY} to copy.
+            </p>
+          )}
+          <div className="gate-agent-row">
+            <button
+              type="button"
+              className={`agent-prompt-link ${promptCopied ? 'is-copied' : ''}`}
+              onClick={() => {
+                void copyText(buildSetupAgentPrompt('connect-gate', { command: COMMAND })).then(
+                  (res) => {
+                    if (res === 'copied') setPromptCopied(true);
+                  },
+                );
+              }}
+            >
+              <Icon name={promptCopied ? 'check' : 'copy'} />
+              <span>
+                {promptCopied
+                  ? 'Copied prompt for your agent'
+                  : 'Or copy a prompt to paste into your agent'}
+              </span>
+            </button>
+          </div>
+
+          <form className="gate-paste" onSubmit={submit}>
+            <div className={`gate-control gate-input-shell ${bad ? 'is-invalid' : ''}`}>
+              <input
+                id="gate-token-input"
+                ref={fieldRef}
+                className="gate-field"
+                value={pasted}
+                onChange={(e) => {
+                  setPasted(e.target.value);
+                  setBad(false);
+                }}
+                placeholder="Or paste a link or key"
+                aria-label="Daemon token, or a URL containing it"
+                aria-invalid={bad || undefined}
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <button type="submit" className={`gate-submit ${pasted.trim() ? 'is-ready' : ''}`}>
+                Connect
+              </button>
+            </div>
+            {bad && (
+              <p className="gate-bad" role="alert">
+                That does not look like a Salidium link or key. Paste the URL printed by{' '}
+                <code>{COMMAND}</code> and try again.
+              </p>
+            )}
+          </form>
+        </div>
       </div>
-    </div>
+    </main>
   );
 }

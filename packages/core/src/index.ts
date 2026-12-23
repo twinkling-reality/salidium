@@ -9,8 +9,37 @@ export type {
 } from './canvas/composeCanvasSpec.ts';
 export {
   collectValidCanvasRefs,
+  composeCanvasBrief,
   composeCanvasSpec,
+  sanitizeBriefProse,
+  scoreFileSalience,
+  VERIFICATION_METHODS,
 } from './canvas/composeCanvasSpec.ts';
+export type {
+  FileDeltaEntry,
+  SessionDeltaScope,
+  SessionDeltaSummary,
+} from './canvas/computeSessionDelta.ts';
+export {
+  computeSessionDelta,
+  resolveAutoCanvasLens,
+} from './canvas/computeSessionDelta.ts';
+export type {
+  CanvasViewAlgebraResult,
+  CanvasViewMatch,
+  CanvasViewQuery,
+  CompiledSteeringBrief,
+  SteeringActionKind,
+  SteeringBrief,
+  SteeringIntent,
+} from './canvas/viewAlgebraAndSteering.ts';
+export {
+  compileSteeringBrief,
+  evaluateCanvasViewQuery,
+  evaluateViewQuery,
+  parseCanvasViewQuery,
+  parseSteeringCommand,
+} from './canvas/viewAlgebraAndSteering.ts';
 export type {
   Classification,
   Confidence,
@@ -25,6 +54,10 @@ export {
   isAsserted,
   looksLikeTask,
 } from './claims/classifyAgentMessage.ts';
+export {
+  extractFileReferents,
+  groundSessionClaimsAndPlan,
+} from './claims/groundSessionClaims.ts';
 export { markdownShape, plainText } from './claims/markdown.ts';
 export { byteLabelVectors, formatBytes } from './format/bytes.ts';
 export { cloneState, replayEvents } from './history/replay.ts';
@@ -34,6 +67,35 @@ export {
   summarizeSession,
   WORKING_STALE_MS,
 } from './projections/summarizeSession.ts';
+export type {
+  EvidenceCatalogItem,
+  QuerySessionOptions,
+  SessionCallerMatch,
+  SessionQueryCoverage,
+  SessionQueryEvidenceItem,
+  SessionQueryIntent,
+  SessionQueryResult,
+  SessionQuerySuggestedAction,
+  SessionStarterQuestion,
+} from './query/querySession.ts';
+export {
+  buildSessionEvidenceCatalog,
+  buildSessionStarterQuestions,
+  querySession,
+} from './query/querySession.ts';
+export type {
+  SessionStructuralSummary,
+  StructuralAffectedTestItem,
+  StructuralContractItem,
+  StructuralDataflowItem,
+  StructuralInvariantItem,
+  StructuralSoundnessItem,
+} from './query/structuralSummary.ts';
+export {
+  buildExplorerDeepLink,
+  hasBlockingStructuralFindings,
+  hasStructuralFindings,
+} from './query/structuralSummary.ts';
 export type { RedactionContext } from './redaction/redactEvent.ts';
 export { redactEvent } from './redaction/redactEvent.ts';
 export type { RedactionFinding, RedactionResult, Redactor } from './redaction/redactText.ts';
@@ -55,5 +117,17 @@ export {
   detectDestructiveCommand,
   detectGitCommand,
 } from './verification/classifyCommand.ts';
-export { deriveVerification } from './verification/deriveVerification.ts';
+export type {
+  CoversCodeMethod,
+  LegacyMcpActivityLike,
+  NoruCaptureMetadata,
+} from './verification/deriveVerification.ts';
+export {
+  COVERS_CODE_METHODS,
+  coversCodeVerification,
+  deriveMcpVerification,
+  deriveVerification,
+  extractNoruCaptureMetadata,
+  isCodeCoveringMethod,
+} from './verification/deriveVerification.ts';
 export { parseRunnerOutput, stripAnsi } from './verification/parseRunnerOutput.ts';

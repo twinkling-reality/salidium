@@ -1,0 +1,355 @@
+import type { FileRow, SessionView } from '@salidium/core';
+import type { SessionSummary } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import {
+  cleanModelLabel,
+  effectiveSessionStatus,
+  formatCompactAge,
+  formatCompactCount,
+  groupSidebarSessions,
+  isNoisePath,
+  partitionFiles,
+  resolveSessionProject,
+  resolveSessionTrust,
+  resolveSidebarTitle,
+  resolveWorkspaceDisplay,
+  splitDisplayPath,
+  summarizeVerificationTruth,
+} from './sessionHygiene.ts';
+import { answerSessionQuery } from './sessionQuery.ts';
+
+function fileRow(path: string, verifiedAfter: boolean, verifiedBy?: string): FileRow {
+  return {
+    path,
+    changeCount: 1,
+    linesAdded: 10,
+    linesRemoved: 2,
+    kinds: ['update'],
+    lastChangedAt: '2026-04-01T12:00:00.000Z',
+    lastCallId: `call-${path}`,
+    verifiedAfter,
+    ...(verifiedBy ? { verifiedBy } : {}),
+    turnIndexes: [1],
+  };
+}
+
+function baseView(files: FileRow[], runs: SessionView['verified']['runs'] = []): SessionView {
+  return {
+    strip: {
+      status: 'ended',
+      turns: 1,
+      filesChanged: files.length,
+      linesAdded: files.reduce((s, f) => s + f.linesAdded, 0),
+      linesRemoved: files.reduce((s, f) => s + f.linesRemoved, 0),
+      commits: 0,
+      reviewOpen: 0,
+      remaining: 0,
+    },
+    verdict: {
+      headline: 'Test',
+      tone: 'neutral',
+      epistemic: 'observed',
+      refs: [],
+    },
+    report: {
+      files: files.map((f) => ({ path: f.path, mark: '~' })),
+      plan: [],
+    },
+    review: { glance: '', items: [], groups: [], resolvedCount: 0 },
+    changes: { glance: '', files, commands: [], commits: [] },
+    verified: {
+      glance: '',
+      runs,
+      summary: runs.map((r) => ({ ...r, laterUnreadable: 0 })),
+      unverifiedFiles: files.filter((f) => !f.verifiedAfter).map((f) => f.path),
+      claims: [],
+    },
+    left: { glance: '', items: [] },
+    turns: [],
+    subagents: [],
+  };
+}
+
+describe('sessionHygiene', () => {
+  it('filters <synthetic> and sentinel model placeholders', () => {
+    expect(cleanModelLabel('<synthetic>')).toBeUndefined();
+    expect(cleanModelLabel('synthetic')).toBeUndefined();
+    expect(cleanModelLabel('<unknown>')).toBeUndefined();
+    expect(cleanModelLabel('  ')).toBeUndefined();
+    expect(cleanModelLabel('claude-sonnet-4-5-20250929')).toBe('claude-sonnet-4-5-20250929');
+  });
+
+  it('classifies scratch and agent memory paths as noise', () => {
+    expect(isNoisePath('/private/tmp/claude-123/scratch.txt')).toBe(true);
+    expect(isNoisePath('/tmp/test-output.json')).toBe(true);
+    expect(isNoisePath('/Users/alice/.claude/projects/-Users-alice-app/memory/MEMORY.md')).toBe(
+      true,
+    );
+    expect(isNoisePath('/Users/alice/.claude/plans/plan-1.md')).toBe(true);
+    expect(isNoisePath('/Users/alice/dev/salidium/packages/ui/src/App.tsx')).toBe(false);
+  });
+
+  it('partitions repo files from noise files cleanly', () => {
+    const files = [
+      fileRow('/repo/src/index.ts', true),
+      fileRow('/private/tmp/notes.md', false),
+      fileRow('/Users/alice/.claude/projects/-repo/memory/feedback.md', false),
+    ];
+    const { repoFiles, noiseFiles } = partitionFiles(files);
+    expect(repoFiles.map((f) => f.path)).toEqual(['/repo/src/index.ts']);
+    expect(noiseFiles).toHaveLength(2);
+  });
+
+  it('resolves workspace display away from /private/tmp when repo files exist', () => {
+    const res = resolveWorkspaceDisplay('/private/tmp/run-42', [
+      { path: '/Users/alice/dev/salidium/packages/ui/src/App.tsx' },
+      { path: '/Users/alice/dev/salidium/packages/ui/src/main.tsx' },
+    ]);
+    expect(res.isTemporary).toBe(false);
+    expect(res.name).toBe('src');
+    expect(res.shortFull).toBe('~/dev/salidium/packages/ui/src');
+
+    const fallback = resolveWorkspaceDisplay('/private/tmp/run-42', []);
+    expect(fallback.isTemporary).toBe(true);
+    expect(fallback.name).toBe('Temporary workspace');
+  });
+
+  it('splits paths cleanly for two-line file rows', () => {
+    const split = splitDisplayPath(
+      '/Users/alice/dev/salidium/packages/ui/src/components/SessionView.tsx',
+      '/Users/alice/dev/salidium',
+    );
+    expect(split.name).toBe('SessionView.tsx');
+    expect(split.dir).toBe('packages/ui/src/components');
+  });
+
+  it('never claims checks passed after edits when repo files remain unverified', () => {
+    const files = [fileRow('/repo/src/a.ts', true, 'vitest'), fileRow('/repo/src/b.ts', false)];
+    const passRun: SessionView['verified']['runs'][number] = {
+      id: 'v1',
+      callId: 'c1',
+      at: '2026-04-01T12:01:00.000Z',
+      label: '10/10 tests passed',
+      method: 'test',
+      runner: 'vitest',
+      outcome: 'pass',
+      scope: 'full',
+      exit: { code: 0, observation: 'explicit' },
+      epistemic: 'observed',
+      caveats: [],
+      stale: true,
+      command: 'pnpm test',
+      turnIndex: 1,
+    };
+    const truth = summarizeVerificationTruth(baseView(files, [passRun]), files);
+    expect(truth.kind).toBe('unverified-after-check');
+    expect(truth.tone).toBe('warn');
+    expect(truth.sentence).toContain('1 of 2 edited files changed after the last passing check');
+    expect(truth.sentence).not.toContain('Checks ran and passed after the edits');
+  });
+
+  it('demotes stale working sessions older than 30 minutes to idle', () => {
+    const now = Date.parse('2026-05-01T12:00:00.000Z');
+    const makeSummary = (overrides: Partial<SessionSummary>): SessionSummary => ({
+      id: 'claude-code:1',
+      provider: 'claude-code',
+      providerSessionId: '1',
+      cwd: '/Users/alice/dev/salidium-live',
+      repoRoot: '/Users/alice/dev/salidium-live',
+      status: 'working',
+      lastEventAt: '2026-04-01T12:00:00.000Z',
+      latestSeq: 10,
+      counts: {
+        turns: 2,
+        toolCalls: 4,
+        filesChanged: 1,
+        linesAdded: 10,
+        linesRemoved: 2,
+        reviewOpen: 2,
+        remaining: 0,
+      },
+      ...overrides,
+    });
+
+    expect(effectiveSessionStatus(makeSummary({}), now)).toBe('idle');
+    expect(
+      effectiveSessionStatus(makeSummary({ lastEventAt: '2026-05-01T11:50:00.000Z' }), now),
+    ).toBe('working');
+  });
+
+  it('resolves distinct sidebar titles for background worktree and raw-path read sessions', () => {
+    const base: SessionSummary = {
+      id: 'claude-code:bg-1',
+      provider: 'claude-code',
+      providerSessionId: 'bg-1',
+      cwd: '/Users/alice/dev/salidium-live/.claude/worktrees/lane-realsky',
+      status: 'idle',
+      latestSeq: 5,
+      counts: {
+        turns: 2,
+        toolCalls: 3,
+        filesChanged: 2,
+        linesAdded: 4254,
+        linesRemoved: 311,
+        reviewOpen: 8,
+        remaining: 0,
+      },
+    };
+
+    const bg = resolveSidebarTitle({
+      ...base,
+      title: 'Background (from the main orchestrator lane)',
+      worktree: { name: 'lane-realsky', branch: 'lane-realsky' },
+    });
+    expect(bg.title).toBe('lane-realsky');
+    expect(bg.subtitle).toBe('background');
+    expect(resolveSessionProject(base)).toBe('salidium-live');
+
+    const readPath = resolveSidebarTitle({
+      ...base,
+      title: 'Read /Users/glendonchin/dev/Technology/salidium/packages/ui/src/App.tsx',
+      worktree: { name: 'albedian', branch: 'albedian' },
+    });
+    expect(readPath.title).toBe('Read App.tsx');
+    expect(readPath.subtitle).toBe('albedian');
+
+    const dedup = resolveSidebarTitle(
+      { ...base, title: undefined, repoRoot: '/Users/alice/dev/trip-photo-canvas' },
+      false,
+      { insideProjectGroup: true },
+    );
+    expect(dedup.title).toBe('Edited 2 files');
+
+    const imgTitle = resolveSidebarTitle({ ...base, title: '[image]' }, false, {
+      insideProjectGroup: true,
+    });
+    expect(imgTitle.title).toBe('Image prompt · 2 files');
+
+    const urlTitle = resolveSidebarTitle(
+      { ...base, title: 'https://www.behance.net/gallery/2360770' },
+      false,
+      { insideProjectGroup: true },
+    );
+    expect(urlTitle.title).toBe('Shared behance.net link');
+
+    expect(
+      resolveSessionProject({
+        ...base,
+        repoRoot: '/Users/alice/dev/scratch-2026-12-09-38a213',
+        cwd: '/Users/alice/dev/scratch-2026-12-09-38a213',
+      }),
+    ).toBe('Scratch & temp');
+
+    expect(formatCompactCount(65555)).toBe('66k');
+    expect(formatCompactCount(4254)).toBe('4.3k');
+    expect(
+      formatCompactAge('2026-05-01T11:55:00.000Z', Date.parse('2026-05-01T12:00:00.000Z')),
+    ).toBe('5m');
+  });
+
+  it('groups sessions by project with active sessions pinned first, or by recency', () => {
+    const now = Date.parse('2026-05-01T12:00:00.000Z');
+    const mk = (
+      id: string,
+      repo: string,
+      lastEventAt: string,
+      status: SessionSummary['status'] = 'idle',
+      reviewOpen = 0,
+    ): SessionSummary => ({
+      id,
+      provider: 'claude-code',
+      providerSessionId: id,
+      cwd: `/Users/alice/dev/${repo}`,
+      repoRoot: `/Users/alice/dev/${repo}`,
+      status,
+      lastEventAt,
+      latestSeq: 5,
+      counts: {
+        turns: 1,
+        toolCalls: 1,
+        filesChanged: 1,
+        linesAdded: 10,
+        linesRemoved: 2,
+        reviewOpen,
+        remaining: 0,
+      },
+    });
+
+    const list = [
+      mk('live', 'trip-photo-canvas', '2026-05-01T11:58:00.000Z', 'working', 1),
+      mk('recent-a', 'salidium-live', '2026-05-01T08:00:00.000Z', 'idle', 3),
+      mk('old-a', 'salidium-live', '2026-03-20T08:00:00.000Z', 'working', 8),
+      mk('week-b', 'salidium', '2026-04-28T08:00:00.000Z', 'ended', 0),
+    ];
+
+    const byProject = groupSidebarSessions(list, { mode: 'project', filter: 'all', now });
+    expect(byProject.map((g) => g.title)).toEqual(['Active', 'salidium-live', 'salidium']);
+    expect(byProject[0]?.items.map((s) => s.id)).toEqual(['live']);
+    expect(byProject[1]?.items.map((s) => s.id)).toEqual(['recent-a', 'old-a']);
+
+    const byTime = groupSidebarSessions(list, { mode: 'recent', filter: 'all', now });
+    expect(byTime.map((g) => g.title)).toEqual(['Active', 'Today', 'This week', 'Earlier']);
+  });
+
+  it('answers plain-language session queries directly from observed files and truth', () => {
+    const files = [
+      fileRow('/repo/src/verified.ts', true, 'vitest'),
+      fileRow('/repo/src/App.tsx', false),
+    ];
+    const view = baseView(files);
+    const truth = summarizeVerificationTruth(view, files);
+
+    const whyAns = answerSessionQuery('why unverified', view, files, truth, '/repo');
+    expect(whyAns.summary).toContain('No test or build check ran');
+    expect(whyAns.matchedFiles.map((f) => f.name)).toEqual(['App.tsx']);
+
+    const fileAns = answerSessionQuery('App.tsx', view, files, truth, '/repo');
+    expect(fileAns.matchedFiles.map((f) => f.name)).toEqual(['App.tsx']);
+  });
+
+  it('resolves sidebar trust from SessionSummary.trust and falls back cleanly for legacy summaries', () => {
+    const now = Date.parse('2026-05-01T12:00:00.000Z');
+    const base: SessionSummary = {
+      id: 'claude-code:t1',
+      provider: 'claude-code',
+      providerSessionId: 't1',
+      cwd: '/repo',
+      repoRoot: '/repo',
+      status: 'idle',
+      lastEventAt: '2026-05-01T11:00:00.000Z',
+      latestSeq: 5,
+      counts: {
+        turns: 4,
+        toolCalls: 6,
+        filesChanged: 3,
+        linesAdded: 20,
+        linesRemoved: 5,
+        reviewOpen: 7,
+        remaining: 0,
+      },
+    };
+
+    const withTrust = resolveSessionTrust(
+      {
+        ...base,
+        trust: {
+          state: 'unchecked',
+          warningGroups: 2,
+          highestSeverity: 'medium',
+          topWarning: 'Recursive force delete',
+          topWarningCount: 6,
+        },
+      },
+      now,
+    );
+    expect(withTrust.kind).toBe('unchecked');
+    expect(withTrust.warningGroups).toBe(2);
+    expect(withTrust.warningSummary).toBe('Recursive force delete (6x)');
+
+    const legacyReadOnly = resolveSessionTrust(
+      { ...base, counts: { ...base.counts, filesChanged: 0, reviewOpen: 0 } },
+      now,
+    );
+    expect(legacyReadOnly.kind).toBe('readonly');
+  });
+});

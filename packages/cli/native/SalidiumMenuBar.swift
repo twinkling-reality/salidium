@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import Foundation
 import WebKit
 
@@ -614,6 +615,7 @@ private final class AppDelegate: NSObject,
             addAction(situation.explain ? "See What Happened" : "Open Salidium",
                       #selector(openSalidium), key: "o")
             addAction("Open in Browser", #selector(openInBrowser), key: "b")
+            addAction("Pair Companion Display (iPad)...", #selector(pairCompanionDisplay))
             if snapshot.collectionPaused {
                 addAction("Resume Recording", #selector(resumeCollection))
             } else {
@@ -695,54 +697,49 @@ private final class AppDelegate: NSObject,
      *
      * Status rides along as a badge, and every state differs in shape as well as colour: a bare
      * mark, a pause glyph, a dot, a dimmed mark. Colour confirms the state and never carries it
-     * alone. The geometry is the canonical mark from `assets/brand/salidium-mark.svg` on its
-     * 64 x 44 viewBox; the packaged helper is a single compiled file with no bundle to hold an
-     * asset, so the paths live here.
+     * alone. The geometry is the canonical Parted Damascus Arch from `assets/brand/salidium-mark.svg`
+     * on its 100 x 100 viewBox; the packaged helper is a single compiled file with no bundle to hold
+     * an asset, so the paths live here.
      */
     private static func markPath() -> NSBezierPath {
         let path = NSBezierPath()
-        path.move(to: NSPoint(x: 12, y: 1.1))
-        path.curve(to: NSPoint(x: 26.1, y: 2.6),
-                   controlPoint1: NSPoint(x: 17.2, y: -0.2), controlPoint2: NSPoint(x: 21.6, y: 0.1))
-        path.line(to: NSPoint(x: 35.2, y: 7.6))
-        path.curve(to: NSPoint(x: 38.2, y: 19.5),
-                   controlPoint1: NSPoint(x: 40.6, y: 10.6), controlPoint2: NSPoint(x: 41.8, y: 15.4))
-        path.line(to: NSPoint(x: 35.5, y: 22.4))
-        path.curve(to: NSPoint(x: 36.3, y: 27.6),
-                   controlPoint1: NSPoint(x: 34.1, y: 23.9), controlPoint2: NSPoint(x: 34.5, y: 26.3))
-        path.line(to: NSPoint(x: 39.8, y: 30.4))
-        path.curve(to: NSPoint(x: 41.1, y: 40.2),
-                   controlPoint1: NSPoint(x: 43.0, y: 32.9), controlPoint2: NSPoint(x: 43.7, y: 37.1))
-        path.curve(to: NSPoint(x: 34.8, y: 42.9),
-                   controlPoint1: NSPoint(x: 39.6, y: 42.0), controlPoint2: NSPoint(x: 37.5, y: 42.9))
-        path.line(to: NSPoint(x: 14.1, y: 42.9))
-        path.curve(to: NSPoint(x: 5.1, y: 36.9),
-                   controlPoint1: NSPoint(x: 9.8, y: 42.9), controlPoint2: NSPoint(x: 6.8, y: 40.8))
-        path.line(to: NSPoint(x: 0.9, y: 27.1))
-        path.curve(to: NSPoint(x: 1.0, y: 18.6),
-                   controlPoint1: NSPoint(x: -0.3, y: 24.4), controlPoint2: NSPoint(x: 0.0, y: 21.3))
-        path.line(to: NSPoint(x: 5.3, y: 7.3))
-        path.curve(to: NSPoint(x: 12, y: 1.1),
-                   controlPoint1: NSPoint(x: 6.5, y: 4.2), controlPoint2: NSPoint(x: 8.8, y: 2.0))
+
+        // Left pier and pointed arch half (100 x 100 viewBox, y increases downward)
+        path.move(to: NSPoint(x: 16.5, y: 87.5))
+        path.line(to: NSPoint(x: 16.5, y: 46.81))
+        path.appendArc(withCenter: NSPoint(x: 39.0, y: 46.81),
+                       radius: 22.5, startAngle: 180.0, endAngle: 232.04, clockwise: false)
+        path.line(to: NSPoint(x: 47.7, y: 11.49))
+        path.line(to: NSPoint(x: 47.7, y: 33.68))
+        path.line(to: NSPoint(x: 35.92, y: 42.87))
+        path.appendArc(withCenter: NSPoint(x: 39.0, y: 46.81),
+                       radius: 5.0, startAngle: 232.04, endAngle: 180.0, clockwise: true)
+        path.line(to: NSPoint(x: 34.0, y: 87.5))
+        path.curve(to: NSPoint(x: 32.0, y: 89.5),
+                   controlPoint1: NSPoint(x: 34.0, y: 88.833), controlPoint2: NSPoint(x: 33.333, y: 89.5))
+        path.line(to: NSPoint(x: 18.5, y: 89.5))
+        path.curve(to: NSPoint(x: 16.5, y: 87.5),
+                   controlPoint1: NSPoint(x: 17.167, y: 89.5), controlPoint2: NSPoint(x: 16.5, y: 88.833))
         path.close()
 
-        path.move(to: NSPoint(x: 46.3, y: 14.1))
-        path.curve(to: NSPoint(x: 52.5, y: 13.7),
-                   controlPoint1: NSPoint(x: 48.1, y: 12.7), controlPoint2: NSPoint(x: 50.5, y: 12.5))
-        path.line(to: NSPoint(x: 58.1, y: 17.0))
-        path.curve(to: NSPoint(x: 63.4, y: 25.4),
-                   controlPoint1: NSPoint(x: 61.2, y: 18.8), controlPoint2: NSPoint(x: 62.9, y: 21.7))
-        path.line(to: NSPoint(x: 64.0, y: 34.8))
-        path.curve(to: NSPoint(x: 57.5, y: 42.9),
-                   controlPoint1: NSPoint(x: 64.3, y: 39.4), controlPoint2: NSPoint(x: 61.9, y: 42.9))
-        path.line(to: NSPoint(x: 50.4, y: 42.9))
-        path.curve(to: NSPoint(x: 44.2, y: 35.9),
-                   controlPoint1: NSPoint(x: 46.3, y: 42.9), controlPoint2: NSPoint(x: 43.8, y: 39.8))
-        path.curve(to: NSPoint(x: 40.8, y: 28.2),
-                   controlPoint1: NSPoint(x: 44.6, y: 32.7), controlPoint2: NSPoint(x: 43.4, y: 30.1))
-        path.curve(to: NSPoint(x: 39.5, y: 20.1),
-                   controlPoint1: NSPoint(x: 38.1, y: 26.2), controlPoint2: NSPoint(x: 37.7, y: 22.7))
+        // Right pier and pointed arch half
+        path.move(to: NSPoint(x: 83.5, y: 87.5))
+        path.line(to: NSPoint(x: 83.5, y: 46.81))
+        path.appendArc(withCenter: NSPoint(x: 61.0, y: 46.81),
+                       radius: 22.5, startAngle: 360.0, endAngle: 307.96, clockwise: true)
+        path.line(to: NSPoint(x: 52.3, y: 11.49))
+        path.line(to: NSPoint(x: 52.3, y: 33.68))
+        path.line(to: NSPoint(x: 64.08, y: 42.87))
+        path.appendArc(withCenter: NSPoint(x: 61.0, y: 46.81),
+                       radius: 5.0, startAngle: 307.96, endAngle: 360.0, clockwise: false)
+        path.line(to: NSPoint(x: 66.0, y: 87.5))
+        path.curve(to: NSPoint(x: 68.0, y: 89.5),
+                   controlPoint1: NSPoint(x: 66.0, y: 88.833), controlPoint2: NSPoint(x: 66.667, y: 89.5))
+        path.line(to: NSPoint(x: 81.5, y: 89.5))
+        path.curve(to: NSPoint(x: 83.5, y: 87.5),
+                   controlPoint1: NSPoint(x: 82.833, y: 89.5), controlPoint2: NSPoint(x: 83.5, y: 88.833))
         path.close()
+
         return path
     }
 
@@ -763,9 +760,9 @@ private final class AppDelegate: NSObject,
     }
 
     private static func statusImage(for state: IconState) -> NSImage {
-        let markHeight: CGFloat = 15
-        let scale = markHeight / 44
-        let markWidth = 64 * scale
+        let markHeight: CGFloat = 17
+        let scale = markHeight / 100
+        let markWidth = 100 * scale
         let badge: CGFloat = (state == .paused || state == .attention) ? 7 : 0
         let size = NSSize(width: markWidth + badge * 0.45, height: markHeight + badge * 0.3)
 
@@ -1031,16 +1028,16 @@ private final class AppDelegate: NSObject,
             card.lineWidth = 2
             card.stroke()
 
-            let scale: CGFloat = 2.4
-            let markWidth = 64 * scale
-            let markHeight = 44 * scale
+            let scale: CGFloat = 1.48
+            let markWidth = 100 * scale
+            let markHeight = 100 * scale
             let offsetX = (rect.width - markWidth) / 2
             let offsetY = (rect.height - markHeight) / 2
             let transform = NSAffineTransform()
             transform.translateX(by: offsetX, yBy: offsetY)
             transform.scaleX(by: scale, yBy: scale)
             transform.concat()
-            NSColor(calibratedRed: 0.95, green: 0.96, blue: 0.97, alpha: 1.0).setFill()
+            NSColor.white.setFill()
             markPath().fill()
             return true
         }
@@ -1281,6 +1278,104 @@ private final class AppDelegate: NSObject,
     @objc private func stopSalidium() {
         releaseWindow()
         runCLI(["stop", "--quiet"], label: "Stopping", failed: "stop")
+    }
+
+    private func runCliCaptureJson(_ arguments: [String]) -> [String: Any]? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: configuration.node)
+        process.arguments = [configuration.cli] + arguments
+        var environment = ProcessInfo.processInfo.environment
+        environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
+        environment["SALIDIUM_HOME"] = configuration.home
+        process.environment = environment
+        let outPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        } catch {
+            return nil
+        }
+    }
+
+    private static func makeQrImage(for urlString: String, dimension: CGFloat = 220) -> NSImage? {
+        guard let data = urlString.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let outputImage = filter.outputImage else { return nil }
+        let extent = outputImage.extent.integral
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        let scaleX = dimension / extent.width
+        let scaleY = dimension / extent.height
+        let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+        let rep = NSCIImageRep(ciImage: scaled)
+        let rawImage = NSImage(size: NSSize(width: dimension, height: dimension))
+        rawImage.addRepresentation(rep)
+        return NSImage(size: NSSize(width: dimension, height: dimension), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            NSGraphicsContext.current?.imageInterpolation = .none
+            rawImage.draw(in: rect.insetBy(dx: 8, dy: 8))
+            return true
+        }
+    }
+
+    @objc func pairCompanionDisplay() {
+        var pairingUrl: String?
+        if let payload = runCliCaptureJson(["companion", "pair", "--json"]) {
+            if let direct = payload["url"] as? String, !direct.isEmpty {
+                pairingUrl = direct
+            } else if let primary = payload["primaryUrl"] as? String, !primary.isEmpty {
+                pairingUrl = primary
+            }
+        }
+        if pairingUrl == nil {
+            if let endpoint = Self.readEndpoint(configuration: configuration) ?? snapshot.endpoint {
+                let host = Host.current().localizedName?
+                    .replacingOccurrences(of: " ", with: "-") ?? "localhost"
+                pairingUrl = "http://\(host).local:\(endpoint.port)/#token=\(endpoint.token)&companion=1"
+            }
+        }
+        guard let resolvedUrl = pairingUrl else {
+            showError("Salidium could not prepare a companion pairing link",
+                      detail: "Start Salidium first, then try pairing again.")
+            return
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Pair Companion Display (iPad)"
+        alert.informativeText = "Scan with the iPad Camera app to open Salidium in Companion Display mode."
+        alert.addButton(withTitle: "Copy Pairing URL")
+        alert.addButton(withTitle: "Done")
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 266))
+        if let qrImage = Self.makeQrImage(for: resolvedUrl, dimension: 220) {
+            let imageView = NSImageView(frame: NSRect(x: 50, y: 40, width: 220, height: 220))
+            imageView.image = qrImage
+            imageView.imageScaling = .scaleProportionallyUpOrDown
+            container.addSubview(imageView)
+        }
+        let urlField = NSTextField(labelWithString: resolvedUrl)
+        urlField.frame = NSRect(x: 0, y: 4, width: 320, height: 28)
+        urlField.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        urlField.textColor = .secondaryLabelColor
+        urlField.alignment = .center
+        urlField.lineBreakMode = .byTruncatingMiddle
+        urlField.isSelectable = true
+        container.addSubview(urlField)
+        alert.accessoryView = container
+
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(resolvedUrl, forType: .string)
+        }
     }
 
     @objc private func turnOffAlwaysOn() {

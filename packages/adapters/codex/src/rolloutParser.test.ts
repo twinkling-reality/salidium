@@ -11,7 +11,11 @@ import { codexAdapter } from './codexAdapter.ts';
 import { parseCodexHookPayload } from './hookPayloads.ts';
 import { writesCommandItems } from './rolloutParser.ts';
 import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
-import { parseExecOutput } from './toolMapping.ts';
+import {
+  extractCodeCellPlanUpdates,
+  normalizeCodexPlanStatus,
+  parseExecOutput,
+} from './toolMapping.ts';
 
 function parseAll(lines: string[], sessionId: string, providerSessionId: string): CanonicalEvent[] {
   const parser = codexAdapter.createRecordParser({
@@ -1104,4 +1108,198 @@ describe('CodexRolloutParser: the command inside a code cell (D8)', () => {
     }
     return [...groups.values()];
   }
+});
+
+describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.update_plan', () => {
+  const THREAD = '01a00001-0000-7000-8000-000000000099';
+  const sessionId = makeSessionId('codex', THREAD);
+  const rec = (type: string, payload: Record<string, unknown>, sec = 0) =>
+    JSON.stringify({
+      timestamp: new Date(Date.parse('2026-08-19T15:00:00.000Z') + sec * 1000).toISOString(),
+      type,
+      payload,
+    });
+
+  it('extracts deterministic plan.updated from item_completed Plan items and deduplicates matching <proposed_plan>', () => {
+    const planMarkdown = [
+      '# Multi-Store Ingestion Plan',
+      '',
+      'Route extra store discovery through adapter-kit.',
+      '',
+      '- [x] Add `StoreSource.locateAll`',
+      '- [ ] Wire `StoreTailer.locatePaths`',
+    ].join('\n');
+
+    const lines = [
+      rec('session_meta', { id: THREAD, cwd: '/repo', cli_version: '0.158.0' }, 0),
+      rec('event_msg', { type: 'task_started', turn_id: 'turn-plan-1' }, 1),
+      rec(
+        'event_msg',
+        {
+          type: 'item_completed',
+          thread_id: THREAD,
+          turn_id: 'turn-plan-1',
+          item: {
+            type: 'Plan',
+            id: 'plan_item_1',
+            text: planMarkdown,
+          },
+        },
+        2,
+      ),
+      // Duplicate <proposed_plan> in final agent_message for the same turn is not emitted twice.
+      rec(
+        'event_msg',
+        {
+          type: 'agent_message',
+          phase: 'final_answer',
+          message: `<proposed_plan>\n${planMarkdown}\n</proposed_plan>`,
+        },
+        3,
+      ),
+      // Plan item from another thread is ignored.
+      rec(
+        'event_msg',
+        {
+          type: 'item_completed',
+          thread_id: '01a0ffff-0000-7000-8000-00000000ffff',
+          turn_id: 'turn-plan-1',
+          item: { type: 'plan', id: 'other_plan', text: '1. Foreign step' },
+        },
+        4,
+      ),
+      // Standalone <proposed_plan> in a new turn emits plan.updated when no Plan item preceded it.
+      rec('event_msg', { type: 'task_started', turn_id: 'turn-plan-2' }, 5),
+      rec(
+        'event_msg',
+        {
+          type: 'agent_message',
+          phase: 'final_answer',
+          message:
+            'Here is the revised plan:\n<proposed_plan>\n## Revised Plan\n1. Step alpha\n2. Step beta\n</proposed_plan>',
+        },
+        6,
+      ),
+    ];
+
+    const events = parseAll(lines, sessionId, THREAD);
+    for (const e of events) expect(() => CanonicalEventSchema.parse(e)).not.toThrow();
+    const plans = events.filter((e) => e.kind === 'plan.updated');
+    expect(plans).toHaveLength(2);
+    expect(plans[0]).toMatchObject({
+      id: `${sessionId}#plan:plan_item_1`,
+      turnId: 'turn-plan-1',
+      mode: 'replace',
+      explanation: 'Multi-Store Ingestion Plan: Route extra store discovery through adapter-kit.',
+      items: [
+        {
+          id: 'plan:add `storesource.locateall`',
+          text: 'Add `StoreSource.locateAll`',
+          status: 'completed',
+        },
+        {
+          id: 'plan:wire `storetailer.locatepaths`',
+          text: 'Wire `StoreTailer.locatePaths`',
+          status: 'pending',
+        },
+      ],
+    });
+    expect(plans[1]).toMatchObject({
+      id: `${sessionId}#plan:proposed:6`,
+      turnId: 'turn-plan-2',
+      mode: 'replace',
+      explanation: 'Revised Plan',
+      items: [
+        { id: 'plan:step alpha', text: 'Step alpha', status: 'pending' },
+        { id: 'plan:step beta', text: 'Step beta', status: 'pending' },
+      ],
+    });
+  });
+
+  it('safely parses tools.update_plan(...) in code-mode exec cells without eval and normalizes statuses', () => {
+    expect(normalizeCodexPlanStatus('inProgress')).toBe('in_progress');
+    expect(normalizeCodexPlanStatus('in_progress')).toBe('in_progress');
+    expect(normalizeCodexPlanStatus('completed')).toBe('completed');
+    expect(normalizeCodexPlanStatus('complete')).toBe('completed');
+    expect(normalizeCodexPlanStatus('pending')).toBe('pending');
+    expect(normalizeCodexPlanStatus('skipped')).toBeUndefined();
+
+    const script = `
+      // Commented tools.update_plan({ plan: [{ step: "ghost", status: "pending" }] })
+      const grep = await tools.exec_command({
+        cmd: 'rg "tools.update_plan({ plan: [{ step: \\"fake\\", status: \\"pending\\" }] })" src/'
+      });
+      await tools.update_plan({
+        explanation: 'Fixing user\\'s {nested} plan parser',
+        plan: [
+          { step: 'Inspect rolloutParser.ts', status: 'complete' },
+          { step: 'Parse code-mode update_plan', status: 'inProgress', },
+          { step: 'Drop unrecognized status', status: 'blocked' },
+          { step: 'Run vitest suite', status: 'pending' },
+        ],
+      });
+    `;
+
+    expect(extractCodeCellPlanUpdates(script)).toEqual([
+      {
+        explanation: "Fixing user's {nested} plan parser",
+        items: [
+          { id: 'step-0', text: 'Inspect rolloutParser.ts', status: 'completed' },
+          { id: 'step-1', text: 'Parse code-mode update_plan', status: 'in_progress' },
+          { id: 'step-2', text: 'Run vitest suite', status: 'pending' },
+        ],
+      },
+    ]);
+
+    const rolloutLines = [
+      rec('session_meta', { id: THREAD, cwd: '/repo', cli_version: '0.158.0' }, 0),
+      rec('event_msg', { type: 'task_started', turn_id: 'turn-exec-plan' }, 1),
+      rec(
+        'response_item',
+        {
+          type: 'custom_tool_call',
+          call_id: 'call_exec_plan_1',
+          name: 'exec',
+          input: script,
+        },
+        2,
+      ),
+      rec(
+        'response_item',
+        {
+          type: 'custom_tool_call_output',
+          call_id: 'call_exec_plan_1',
+          output: 'Script completed\nWall time 0.1 seconds\nOutput:\nPlan updated\n',
+        },
+        3,
+      ),
+    ];
+
+    const events = parseAll(rolloutLines, sessionId, THREAD);
+    for (const e of events) expect(() => CanonicalEventSchema.parse(e)).not.toThrow();
+    expect(parseAll(rolloutLines, sessionId, THREAD).map((e) => e.id)).toEqual(
+      events.map((e) => e.id),
+    );
+
+    const planEvent = events.find((e) => e.kind === 'plan.updated');
+    expect(planEvent).toMatchObject({
+      id: `${sessionId}#plan:call_exec_plan_1`,
+      ts: '2026-08-19T15:00:02.000Z',
+      turnId: 'turn-exec-plan',
+      mode: 'replace',
+      explanation: "Fixing user's {nested} plan parser",
+      items: [
+        { id: 'step-0', text: 'Inspect rolloutParser.ts', status: 'completed' },
+        { id: 'step-1', text: 'Parse code-mode update_plan', status: 'in_progress' },
+        { id: 'step-2', text: 'Run vitest suite', status: 'pending' },
+      ],
+    });
+
+    const state = createInitialState({ sessionId, provider: 'codex', providerSessionId: THREAD });
+    events.forEach((e, seq) => {
+      applyEvent(state, { ...e, seq } as StoredEvent);
+    });
+    expect(state.plan.items).toHaveLength(3);
+    expect(state.plan.explanation).toBe("Fixing user's {nested} plan parser");
+  });
 });

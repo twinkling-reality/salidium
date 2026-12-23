@@ -1,10 +1,14 @@
 import type { SessionView } from '@salidium/core';
-import { commonDir, shortHome } from '../../lib/format.ts';
+import { basename, cleanSessionTitle } from '../../lib/format.ts';
 import { isAutomaticModel } from '../../lib/modelName.ts';
+import {
+  cleanModelLabel,
+  partitionFiles,
+  summarizeVerificationTruth,
+} from '../../lib/sessionHygiene.ts';
 import { Icon } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
 import { PersonalizationSettings } from '../Personalization.tsx';
-import { groupFilesIntoClusters } from './SystemArchitectureLens.tsx';
 
 /** Which shapes a diagram used, so the page can explain only the marks actually on it. */
 export interface Marks {
@@ -295,8 +299,12 @@ export function Explained({
         <Legend marks={marks} />
         <div className="ex-attribution">
           <p className="ex-mark">
-            {personalized ? 'Personalized' : 'Generated'} by{' '}
-            {isAutomaticModel(ex.model) ? 'Codex' : ex.model}
+            {personalized ? 'Personalized' : 'Generated'}
+            {isAutomaticModel(ex.model)
+              ? ' by Codex'
+              : cleanModelLabel(ex.model)
+                ? ` by ${cleanModelLabel(ex.model)}`
+                : ''}
           </p>
         </div>
       </footer>
@@ -322,96 +330,82 @@ function ExHead({ title, summary }: { title: string; summary?: string }) {
   );
 }
 
-function deriveObservedChain(view: SessionView): string[] {
-  const steps: string[] = [];
-  const firstTurn = view.turns[0];
-  if (firstTurn) {
-    steps.push(view.turns.length === 1 ? '1 prompt turn' : `${view.turns.length} prompt turns`);
+function buildObservedSummary(view: SessionView, cwd: string): string {
+  const repo = basename(cwd) || 'this project';
+  const { repoFiles } = partitionFiles(view.changes.files);
+  const truth = summarizeVerificationTruth(view, repoFiles);
+  const turns = view.turns.length;
+  const turnText = turns > 1 ? ` across ${turns} turns` : '';
+
+  if (repoFiles.length === 1 && repoFiles[0]) {
+    const f = repoFiles[0];
+    return `Edited ${basename(f.path)} (+${f.linesAdded}, -${f.linesRemoved}) in ${repo}${turnText}. ${truth.sentence}`;
   }
-  if (view.subagents.length > 0) {
-    steps.push(
-      `${view.subagents.length} ${view.subagents.length === 1 ? 'subagent' : 'subagents'} delegated`,
-    );
+  if (repoFiles.length > 1) {
+    const added = repoFiles.reduce((s, f) => s + f.linesAdded, 0);
+    const removed = repoFiles.reduce((s, f) => s + f.linesRemoved, 0);
+    return `Edited ${repoFiles.length} files (+${added}, -${removed}) in ${repo}${turnText}. ${truth.sentence}`;
   }
-  if (view.changes.files.length > 0) {
-    steps.push(
-      `${view.changes.files.length} ${view.changes.files.length === 1 ? 'file' : 'files'} modified`,
-    );
-  } else if (view.changes.commands.length > 0) {
-    steps.push(
-      `${view.changes.commands.length} ${view.changes.commands.length === 1 ? 'command' : 'commands'} run`,
-    );
+  if (view.changes.commands.length > 0) {
+    return `Ran ${view.changes.commands.length} ${view.changes.commands.length === 1 ? 'command' : 'commands'} in ${repo}${turnText} without editing repository files.`;
   }
-  if (view.verified.runs.length > 0) {
-    const failed = view.verified.summary.filter((v) => v.outcome === 'fail').length;
-    const passed = view.verified.summary.filter((v) => v.outcome === 'pass').length;
-    if (failed > 0) steps.push(`${failed} check ${failed === 1 ? 'kind' : 'kinds'} failing`);
-    else if (passed > 0) steps.push(`${passed} check ${passed === 1 ? 'kind' : 'kinds'} passing`);
-    else steps.push(`${view.verified.runs.length} verification runs`);
-  } else if (view.changes.files.length > 0) {
-    steps.push('No verification run recorded');
-  }
-  if (view.changes.commits.length > 0) {
-    steps.push(
-      `${view.changes.commits.length} ${view.changes.commits.length === 1 ? 'commit' : 'commits'} recorded`,
-    );
-  }
-  return steps;
+  return view.verdict.headline || truth.sentence;
 }
 
-export function ObservedBlueprintFallback({ view, cwd }: { view: SessionView; cwd: string }) {
-  const chainSteps = deriveObservedChain(view);
-  const clusters = groupFilesIntoClusters(view.changes.files, cwd);
-  const rootPath = commonDir(view.changes.files.map((f) => f.path));
-  const branchSteps = clusters
-    .slice(0, 4)
-    .map(
-      (c) =>
-        `${c.name} · ${c.files.length} ${c.files.length === 1 ? 'file' : 'files'} · +${c.linesAdded}/-${c.linesRemoved}`,
-    );
-  const lead =
-    view.report.ask?.text ??
-    view.turns[view.turns.length - 1]?.headline ??
-    view.turns[view.turns.length - 1]?.prompt ??
-    view.verdict.headline;
+export function ObservedBlueprintFallback({
+  view,
+  cwd,
+  explanationStatus,
+  explanationCadence,
+  onOpenModels,
+  onSelectLens,
+}: {
+  view: SessionView;
+  cwd: string;
+  explanationStatus?: 'generating' | 'generated' | 'disabled' | 'unavailable' | 'failed';
+  explanationCadence?: 'off' | 'session' | 'turn';
+  onOpenModels?: () => void;
+  onSelectLens?: (lens: 'system' | 'sequence' | 'verification' | 'brief') => void;
+}) {
+  const whatSummary = buildObservedSummary(view, cwd);
 
   return (
     <section className="ex is-observed-fallback" aria-label="Observed session summary">
-      {lead && <p className="ex-what">{lead}</p>}
+      <p className="ex-what">{whatSummary}</p>
       {view.report.whatNow?.text && (
         <p className="ex-now">
-          <span className="ex-now-key">Latest statement</span>
-          {view.report.whatNow.text}
+          <span className="ex-now-key">Latest</span>
+          {cleanSessionTitle(view.report.whatNow.text)}
         </p>
       )}
-      {chainSteps.length > 0 && (
-        <section className="ex-block" data-diagram-tone="why">
-          <header className="ex-head">
-            <h2 className="ex-title">Observed Progression</h2>
-          </header>
-          <Chain
-            steps={chainSteps}
-            terminal={
-              view.verdict.tone === 'pass'
-                ? 'good'
-                : view.verdict.tone === 'fail'
-                  ? 'bad'
-                  : 'accent'
-            }
-          />
-        </section>
-      )}
-      {branchSteps.length > 0 && (
-        <section className="ex-block" data-diagram-tone="how">
-          <header className="ex-head">
-            <h2 className="ex-title">Touched Subsystems</h2>
-          </header>
-          <Tree root={rootPath ? shortHome(rootPath) : shortHome(cwd)} steps={branchSteps} />
-        </section>
-      )}
+
       <footer className="ex-foot">
         <div className="ex-attribution">
-          <p className="ex-mark">Observed Session Telemetry · Deterministic</p>
+          <p className="ex-mark">
+            {explanationStatus === 'generating' ? (
+              <Loading label="Writing session summary" size="sm" />
+            ) : explanationStatus === 'disabled' ? (
+              'Observed directly from this session · Written summaries off'
+            ) : explanationCadence === 'session' ? (
+              'Observed directly from this session · Written summary added when session finishes'
+            ) : (
+              'Observed directly from this session'
+            )}
+          </p>
+          {explanationStatus === 'disabled' && onOpenModels && (
+            <button type="button" className="ev-brief-inline-link" onClick={onOpenModels}>
+              Turn on summaries
+            </button>
+          )}
+          {onSelectLens && (
+            <button
+              type="button"
+              className="ev-brief-inline-link"
+              onClick={() => onSelectLens('system')}
+            >
+              Overview
+            </button>
+          )}
         </div>
       </footer>
     </section>
@@ -419,8 +413,7 @@ export function ObservedBlueprintFallback({ view, cwd }: { view: SessionView; cw
 }
 
 /**
- * The explanation is the page when the Narrative lens is selected. When there is not one yet, say
- * which of the three reasons applies rather than showing one progress state for all of them.
+ * Status note when a session has zero turns yet or is explicitly rendered standalone.
  */
 export function ExplanationPending({
   turns,
@@ -444,41 +437,41 @@ export function ExplanationPending({
           <Loading label="Reading the session" size="md" />
         </p>
         <p>
-          Your selected agent is writing from a bounded, redacted summary of the session. It takes a
-          few seconds, then the explanation is cached.
+          Writing a plain-English Why and How summary from a bounded, redacted record of this
+          session.
         </p>
       </section>
     );
   if (status === 'disabled')
     return (
       <section className="ex-pending" role="status">
-        <p className="ex-pending-main">No model-written Why or How.</p>
-        <p>Local only makes no model calls. Change it in Models &amp; Usage.</p>
+        <p className="ex-pending-main">Written summaries are off.</p>
+        <p>Local-only mode makes no model calls. Change this any time in Models &amp; Usage.</p>
       </section>
     );
   if (status === 'unavailable')
     return (
       <section className="ex-pending" role="status">
-        <p className="ex-pending-main">No explanation for this session.</p>
+        <p className="ex-pending-main">No written summary for this session.</p>
         <p>
-          No compatible Claude Code or Codex command is available, so nothing was sent. Observed
-          facts are still available in Evidence.
+          No compatible Claude Code or Codex command is available. Observed facts are still
+          available in Evidence.
         </p>
       </section>
     );
   if (status === 'failed')
     return (
       <section className="ex-pending" role="status">
-        <p className="ex-pending-main">No explanation for this session.</p>
+        <p className="ex-pending-main">No written summary for this session.</p>
         <p>
-          The selected agent was asked but returned no usable structured explanation. Observed facts
-          are still available in Evidence; the next turn will try again.
+          The model returned no usable summary. Observed facts are still available in Evidence, and
+          the next turn will try again.
         </p>
       </section>
     );
   return (
     <section className="ex-pending" role="status">
-      <p className="ex-pending-main">No explanation yet.</p>
+      <p className="ex-pending-main">No written summary yet.</p>
       <p>
         {cadence === 'session'
           ? 'One is written after this session ends or goes quiet.'

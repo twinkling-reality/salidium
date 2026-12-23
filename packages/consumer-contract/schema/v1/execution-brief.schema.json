@@ -1,0 +1,2627 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:salidium:consumer:1:execution-brief",
+  "title": "salidium.execution-brief",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "salidium.execution-brief"
+    },
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$",
+      "description": "UTC, millisecond precision, trailing Z. Lexicographic order is time order."
+    },
+    "contract": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^salidium\\.[a-z][a-z0-9-]{0,62}$"
+            },
+            "major": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "minor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "name",
+            "major",
+            "minor"
+          ]
+        },
+        {
+          "type": "string",
+          "maxLength": 120
+        }
+      ]
+    },
+    "execution": {
+      "type": "object",
+      "properties": {
+        "executionId": {
+          "type": "string",
+          "maxLength": 1100
+        },
+        "provider": {
+          "type": "string",
+          "pattern": "^(?:claude-code|codex|[a-z][a-z0-9-]{0,62}\\/[a-z][a-z0-9-]{0,62})$",
+          "description": "claude-code, codex, or a namespaced owner/name extension provider."
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+          "description": "The provider's own session id, exactly as the provider wrote it."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "working",
+            "idle",
+            "waiting",
+            "ended",
+            "unknown"
+          ],
+          "description": "As of generatedAt. A working session silent for fifteen minutes reads idle, so status can change with time alone."
+        }
+      },
+      "required": [
+        "executionId",
+        "provider",
+        "sessionId",
+        "status"
+      ]
+    },
+    "brief": {
+      "type": "object",
+      "properties": {
+        "archetype": {
+          "type": "string",
+          "enum": [
+            "verified-edit",
+            "blast-radius-edit",
+            "failing-or-unverified-edit",
+            "read-only-exploration",
+            "active-mid-flight"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "deterministic",
+            "hybrid-explained"
+          ]
+        },
+        "moves": {
+          "minItems": 2,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "action-scope",
+                  "mechanism-blast",
+                  "epistemic-verification",
+                  "next-focus"
+                ]
+              },
+              "relation": {
+                "type": "string",
+                "enum": [
+                  "nucleus",
+                  "causal-result",
+                  "elaboration",
+                  "evidence",
+                  "concession",
+                  "enablement"
+                ]
+              },
+              "epistemic": {
+                "type": "string",
+                "enum": [
+                  "observed",
+                  "reported",
+                  "inferred",
+                  "planned",
+                  "explained"
+                ],
+                "description": "How Salidium knows this value. Render the classes differently; never merge them."
+              },
+              "segments": {
+                "minItems": 1,
+                "maxItems": 24,
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "text"
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 400
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "text"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "token"
+                        },
+                        "tokenKind": {
+                          "type": "string",
+                          "enum": [
+                            "file",
+                            "file-rollup",
+                            "caller",
+                            "caller-rollup",
+                            "check",
+                            "turn",
+                            "subagent",
+                            "command",
+                            "commit",
+                            "plan",
+                            "review",
+                            "metric"
+                          ]
+                        },
+                        "label": {
+                          "type": "string",
+                          "maxLength": 160
+                        },
+                        "detail": {
+                          "type": "string",
+                          "maxLength": 80
+                        },
+                        "epistemic": {
+                          "type": "string",
+                          "enum": [
+                            "observed",
+                            "reported",
+                            "inferred",
+                            "planned",
+                            "explained"
+                          ],
+                          "description": "How Salidium knows this value. Render the classes differently; never merge them."
+                        },
+                        "tone": {
+                          "type": "string",
+                          "enum": [
+                            "good",
+                            "bad",
+                            "warn",
+                            "accent",
+                            "neutral"
+                          ]
+                        },
+                        "refs": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 400
+                          }
+                        },
+                        "actionRef": {
+                          "type": "string",
+                          "maxLength": 400
+                        },
+                        "focusPath": {
+                          "type": "string",
+                          "maxLength": 400
+                        },
+                        "focusPaths": {
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 400
+                          }
+                        },
+                        "additions": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "deletions": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "checkOutcomes": {
+                          "maxItems": 12,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "pass",
+                              "fail",
+                              "partial",
+                              "unknown"
+                            ]
+                          }
+                        },
+                        "deltaStatus": {
+                          "type": "string",
+                          "enum": [
+                            "invalidated",
+                            "regressed",
+                            "blast-expanded",
+                            "newly-proven",
+                            "newly-touched",
+                            "unchanged"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "tokenKind",
+                        "label",
+                        "epistemic",
+                        "refs"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "plainText": {
+                "type": "string",
+                "maxLength": 600
+              },
+              "refs": {
+                "maxItems": 24,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "relation",
+              "epistemic",
+              "segments",
+              "plainText",
+              "refs"
+            ]
+          }
+        },
+        "crossLaneOverlaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "maxLength": 1100
+              },
+              "sessionTitle": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "working",
+                  "idle",
+                  "waiting",
+                  "ended",
+                  "unknown"
+                ],
+                "description": "As of generatedAt. A working session silent for fifteen minutes reads idle, so status can change with time alone."
+              },
+              "sameWorktree": {
+                "type": "boolean"
+              },
+              "worktreeRoot": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "worktreeName": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "branch": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "sharedFiles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              "sharedDependents": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              }
+            },
+            "required": [
+              "sessionId",
+              "sharedFiles",
+              "sharedDependents"
+            ]
+          }
+        },
+        "grounding": {
+          "type": "object",
+          "properties": {
+            "planItems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "in_progress",
+                      "completed",
+                      "cancelled"
+                    ]
+                  },
+                  "activeForm": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "grounding": {
+                    "type": "string",
+                    "enum": [
+                      "corroborated",
+                      "static-checked",
+                      "implemented-unverified",
+                      "announced-only",
+                      "contradicted",
+                      "superseded",
+                      "unverifiable"
+                    ]
+                  },
+                  "epistemic": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "reported",
+                      "inferred",
+                      "planned",
+                      "explained"
+                    ],
+                    "description": "How Salidium knows this value. Render the classes differently; never merge them."
+                  },
+                  "citedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "matchedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 600
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "text",
+                  "status",
+                  "grounding",
+                  "epistemic",
+                  "citedFiles",
+                  "matchedFiles",
+                  "refs"
+                ]
+              }
+            },
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ts": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$",
+                    "description": "UTC, millisecond precision, trailing Z. Lexicographic order is time order."
+                  },
+                  "turnId": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "discovery",
+                      "approach",
+                      "verification",
+                      "remaining",
+                      "question",
+                      "summary",
+                      "other"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "grounding": {
+                    "type": "string",
+                    "enum": [
+                      "corroborated",
+                      "static-checked",
+                      "implemented-unverified",
+                      "announced-only",
+                      "contradicted",
+                      "superseded",
+                      "unverifiable"
+                    ]
+                  },
+                  "epistemic": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "reported",
+                      "inferred",
+                      "planned",
+                      "explained"
+                    ],
+                    "description": "How Salidium knows this value. Render the classes differently; never merge them."
+                  },
+                  "citedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "matchedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "supersededBySeq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 600
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "seq",
+                  "ts",
+                  "kind",
+                  "text",
+                  "grounding",
+                  "epistemic",
+                  "citedFiles",
+                  "matchedFiles",
+                  "refs"
+                ]
+              }
+            },
+            "stalePlan": {
+              "type": "boolean"
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "corroborated": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "staticChecked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "implementedUnverified": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "announcedOnly": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "contradicted": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "superseded": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "corroborated",
+                "staticChecked",
+                "implementedUnverified",
+                "announcedOnly",
+                "contradicted",
+                "superseded"
+              ]
+            }
+          },
+          "required": [
+            "planItems",
+            "claims",
+            "stalePlan",
+            "counts"
+          ]
+        },
+        "freshness": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "current",
+                "concurrent-collision",
+                "superseded-by-session",
+                "head-drifted",
+                "uncommitted"
+              ]
+            },
+            "epistemic": {
+              "type": "string",
+              "enum": [
+                "observed",
+                "inferred"
+              ]
+            },
+            "summary": {
+              "type": "string",
+              "maxLength": 600
+            },
+            "anchoredHead": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "currentHead": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "supersedingSessions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string",
+                    "maxLength": 1100
+                  },
+                  "sessionTitle": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "working",
+                      "idle",
+                      "waiting",
+                      "ended",
+                      "unknown"
+                    ],
+                    "description": "As of generatedAt. A working session silent for fifteen minutes reads idle, so status can change with time alone."
+                  },
+                  "sharedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "verifiedAfter": {
+                    "type": "boolean"
+                  },
+                  "latestChangeAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$",
+                    "description": "UTC, millisecond precision, trailing Z. Lexicographic order is time order."
+                  }
+                },
+                "required": [
+                  "sessionId",
+                  "sharedFiles"
+                ]
+              }
+            },
+            "concurrentCollisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string",
+                    "maxLength": 1100
+                  },
+                  "sessionTitle": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "working",
+                      "idle",
+                      "waiting",
+                      "ended",
+                      "unknown"
+                    ],
+                    "description": "As of generatedAt. A working session silent for fifteen minutes reads idle, so status can change with time alone."
+                  },
+                  "sameWorktree": {
+                    "type": "boolean"
+                  },
+                  "worktreeRoot": {
+                    "type": "string",
+                    "maxLength": 4096
+                  },
+                  "worktreeName": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "branch": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "sharedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "sharedDependents": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  }
+                },
+                "required": [
+                  "sessionId",
+                  "sameWorktree",
+                  "sharedFiles",
+                  "sharedDependents"
+                ]
+              }
+            }
+          },
+          "required": [
+            "state",
+            "epistemic",
+            "summary"
+          ]
+        },
+        "move1Intent": {
+          "type": "object",
+          "properties": {
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "citedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 600
+                    }
+                  },
+                  "grounding": {
+                    "type": "string",
+                    "enum": [
+                      "corroborated",
+                      "static-checked",
+                      "implemented-unverified",
+                      "announced-only",
+                      "contradicted",
+                      "superseded",
+                      "unverifiable"
+                    ]
+                  },
+                  "supersededBySeq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "move2Footprint": {
+          "type": "object",
+          "properties": {
+            "editedFiles": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 4096
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "verified",
+                      "unverified",
+                      "failed"
+                    ]
+                  },
+                  "linesAdded": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "linesRemoved": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "module": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "drift": {
+                    "type": "string",
+                    "enum": [
+                      "invalidated",
+                      "regressed",
+                      "blast-expanded",
+                      "newly-proven",
+                      "newly-touched",
+                      "unchanged"
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "status"
+                ]
+              }
+            },
+            "modules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "files"
+                ]
+              }
+            },
+            "blastRadius": {
+              "type": "object",
+              "properties": {
+                "unverifiedDependents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "untouchedCallers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                }
+              },
+              "required": [
+                "unverifiedDependents"
+              ]
+            }
+          },
+          "required": [
+            "editedFiles",
+            "blastRadius"
+          ]
+        },
+        "move3Verification": {
+          "type": "object",
+          "properties": {
+            "methods": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "test",
+                      "typecheck",
+                      "lint",
+                      "build",
+                      "design",
+                      "other"
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "partial",
+                      "unknown",
+                      "verified",
+                      "passed",
+                      "failed",
+                      "stale",
+                      "unverified",
+                      "none"
+                    ]
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "partial",
+                      "unknown"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "command": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "stale": {
+                    "type": "boolean"
+                  },
+                  "lastRunAt": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "method",
+                  "status"
+                ]
+              }
+            },
+            "invalidatedCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "unverifiedCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "verifiedCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "failedCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "methods",
+            "invalidatedCount"
+          ]
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 600
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "citedFiles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              },
+              "refs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 600
+                }
+              },
+              "grounding": {
+                "type": "string",
+                "enum": [
+                  "corroborated",
+                  "static-checked",
+                  "implemented-unverified",
+                  "announced-only",
+                  "contradicted",
+                  "superseded",
+                  "unverifiable"
+                ]
+              },
+              "supersededBySeq": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "text"
+            ]
+          }
+        }
+      },
+      "required": [
+        "archetype",
+        "mode",
+        "moves"
+      ]
+    },
+    "grounding": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "planItems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "in_progress",
+                      "completed",
+                      "cancelled"
+                    ]
+                  },
+                  "activeForm": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "grounding": {
+                    "type": "string",
+                    "enum": [
+                      "corroborated",
+                      "static-checked",
+                      "implemented-unverified",
+                      "announced-only",
+                      "contradicted",
+                      "superseded",
+                      "unverifiable"
+                    ]
+                  },
+                  "epistemic": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "reported",
+                      "inferred",
+                      "planned",
+                      "explained"
+                    ],
+                    "description": "How Salidium knows this value. Render the classes differently; never merge them."
+                  },
+                  "citedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "matchedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 600
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "text",
+                  "status",
+                  "grounding",
+                  "epistemic",
+                  "citedFiles",
+                  "matchedFiles",
+                  "refs"
+                ]
+              }
+            },
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ts": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$",
+                    "description": "UTC, millisecond precision, trailing Z. Lexicographic order is time order."
+                  },
+                  "turnId": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "discovery",
+                      "approach",
+                      "verification",
+                      "remaining",
+                      "question",
+                      "summary",
+                      "other"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "grounding": {
+                    "type": "string",
+                    "enum": [
+                      "corroborated",
+                      "static-checked",
+                      "implemented-unverified",
+                      "announced-only",
+                      "contradicted",
+                      "superseded",
+                      "unverifiable"
+                    ]
+                  },
+                  "epistemic": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "reported",
+                      "inferred",
+                      "planned",
+                      "explained"
+                    ],
+                    "description": "How Salidium knows this value. Render the classes differently; never merge them."
+                  },
+                  "citedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "matchedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "supersededBySeq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 600
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "seq",
+                  "ts",
+                  "kind",
+                  "text",
+                  "grounding",
+                  "epistemic",
+                  "citedFiles",
+                  "matchedFiles",
+                  "refs"
+                ]
+              }
+            },
+            "stalePlan": {
+              "type": "boolean"
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "corroborated": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "staticChecked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "implementedUnverified": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "announcedOnly": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "contradicted": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "superseded": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "corroborated",
+                "staticChecked",
+                "implementedUnverified",
+                "announcedOnly",
+                "contradicted",
+                "superseded"
+              ]
+            }
+          },
+          "required": [
+            "planItems",
+            "claims",
+            "stalePlan",
+            "counts"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "freshness": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "current",
+                "concurrent-collision",
+                "superseded-by-session",
+                "head-drifted",
+                "uncommitted"
+              ]
+            },
+            "epistemic": {
+              "type": "string",
+              "enum": [
+                "observed",
+                "inferred"
+              ]
+            },
+            "summary": {
+              "type": "string",
+              "maxLength": 600
+            },
+            "anchoredHead": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "currentHead": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "supersedingSessions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string",
+                    "maxLength": 1100
+                  },
+                  "sessionTitle": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "working",
+                      "idle",
+                      "waiting",
+                      "ended",
+                      "unknown"
+                    ],
+                    "description": "As of generatedAt. A working session silent for fifteen minutes reads idle, so status can change with time alone."
+                  },
+                  "sharedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "verifiedAfter": {
+                    "type": "boolean"
+                  },
+                  "latestChangeAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}(?:Z))$",
+                    "description": "UTC, millisecond precision, trailing Z. Lexicographic order is time order."
+                  }
+                },
+                "required": [
+                  "sessionId",
+                  "sharedFiles"
+                ]
+              }
+            },
+            "concurrentCollisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string",
+                    "maxLength": 1100
+                  },
+                  "sessionTitle": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "working",
+                      "idle",
+                      "waiting",
+                      "ended",
+                      "unknown"
+                    ],
+                    "description": "As of generatedAt. A working session silent for fifteen minutes reads idle, so status can change with time alone."
+                  },
+                  "sameWorktree": {
+                    "type": "boolean"
+                  },
+                  "worktreeRoot": {
+                    "type": "string",
+                    "maxLength": 4096
+                  },
+                  "worktreeName": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "branch": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "sharedFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "sharedDependents": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  }
+                },
+                "required": [
+                  "sessionId",
+                  "sameWorktree",
+                  "sharedFiles",
+                  "sharedDependents"
+                ]
+              }
+            }
+          },
+          "required": [
+            "state",
+            "epistemic",
+            "summary"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "delta": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "since-seq"
+                    },
+                    "sinceSeq": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sinceSeq"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "since-last-pass"
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "turn"
+                    },
+                    "turnIndex": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "turnIndex"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "subagent"
+                    },
+                    "subagentId": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "subagentId"
+                  ]
+                }
+              ]
+            },
+            "label": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "activeFiles": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 4096
+                  },
+                  "drift": {
+                    "type": "string",
+                    "enum": [
+                      "invalidated",
+                      "regressed",
+                      "blast-expanded",
+                      "newly-proven",
+                      "newly-touched",
+                      "unchanged"
+                    ]
+                  },
+                  "linesAdded": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "linesRemoved": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "verifiedAfter": {
+                    "type": "boolean"
+                  },
+                  "verificationLevel": {
+                    "type": "string",
+                    "enum": [
+                      "test",
+                      "static-check",
+                      "none"
+                    ]
+                  },
+                  "untouchedCallerCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "turnIndexes": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "subagentId": {
+                    "type": "string",
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "path",
+                  "drift",
+                  "linesAdded",
+                  "linesRemoved",
+                  "verifiedAfter",
+                  "verificationLevel",
+                  "untouchedCallerCount",
+                  "turnIndexes"
+                ]
+              }
+            },
+            "driftByPath": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "invalidated",
+                  "regressed",
+                  "blast-expanded",
+                  "newly-proven",
+                  "newly-touched",
+                  "unchanged"
+                ]
+              }
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "invalidated": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "regressed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "blastExpanded": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "newlyTouched": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "newlyProven": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "unchanged": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "invalidated",
+                "regressed",
+                "blastExpanded",
+                "newlyTouched",
+                "newlyProven",
+                "unchanged"
+              ]
+            },
+            "regressedChecks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "callId": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "at": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "test",
+                      "typecheck",
+                      "lint",
+                      "build",
+                      "design",
+                      "other"
+                    ]
+                  },
+                  "runner": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "partial",
+                      "unknown"
+                    ]
+                  },
+                  "counts": {
+                    "type": "object",
+                    "properties": {
+                      "passed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "failed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "skipped": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "total": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    }
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "partial",
+                      "unknown"
+                    ]
+                  },
+                  "exit": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "signal": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "observation": {
+                        "type": "string",
+                        "enum": [
+                          "explicit",
+                          "inferred-success",
+                          "inferred-failure",
+                          "unknown"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "observation"
+                    ]
+                  },
+                  "epistemic": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "reported",
+                      "inferred",
+                      "planned",
+                      "explained"
+                    ],
+                    "description": "How Salidium knows this value. Render the classes differently; never merge them."
+                  },
+                  "caveats": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 120
+                    }
+                  },
+                  "stale": {
+                    "type": "boolean"
+                  },
+                  "command": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "summary": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "visualObservation": {
+                    "type": "object",
+                    "properties": {
+                      "captureId": {
+                        "type": "string",
+                        "maxLength": 120
+                      },
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "main_display",
+                          "frontmost_window"
+                        ]
+                      },
+                      "dimensions": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "hasOcrOrAx": {
+                        "type": "boolean"
+                      },
+                      "ocrSummary": {
+                        "type": "string",
+                        "maxLength": 300
+                      },
+                      "ocrOrAxSummary": {
+                        "type": "string",
+                        "maxLength": 300
+                      }
+                    }
+                  },
+                  "failureExcerpt": {
+                    "type": "string",
+                    "maxLength": 800
+                  },
+                  "turnIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "callId",
+                  "at",
+                  "label",
+                  "method",
+                  "outcome",
+                  "scope",
+                  "exit",
+                  "epistemic",
+                  "caveats",
+                  "stale",
+                  "command"
+                ]
+              }
+            },
+            "newlyPassingChecks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "callId": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "at": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "test",
+                      "typecheck",
+                      "lint",
+                      "build",
+                      "design",
+                      "other"
+                    ]
+                  },
+                  "runner": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "partial",
+                      "unknown"
+                    ]
+                  },
+                  "counts": {
+                    "type": "object",
+                    "properties": {
+                      "passed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "failed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "skipped": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "total": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    }
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "partial",
+                      "unknown"
+                    ]
+                  },
+                  "exit": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "signal": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "observation": {
+                        "type": "string",
+                        "enum": [
+                          "explicit",
+                          "inferred-success",
+                          "inferred-failure",
+                          "unknown"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "observation"
+                    ]
+                  },
+                  "epistemic": {
+                    "type": "string",
+                    "enum": [
+                      "observed",
+                      "reported",
+                      "inferred",
+                      "planned",
+                      "explained"
+                    ],
+                    "description": "How Salidium knows this value. Render the classes differently; never merge them."
+                  },
+                  "caveats": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 120
+                    }
+                  },
+                  "stale": {
+                    "type": "boolean"
+                  },
+                  "command": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "summary": {
+                    "type": "string",
+                    "maxLength": 600
+                  },
+                  "visualObservation": {
+                    "type": "object",
+                    "properties": {
+                      "captureId": {
+                        "type": "string",
+                        "maxLength": 120
+                      },
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "main_display",
+                          "frontmost_window"
+                        ]
+                      },
+                      "dimensions": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "hasOcrOrAx": {
+                        "type": "boolean"
+                      },
+                      "ocrSummary": {
+                        "type": "string",
+                        "maxLength": 300
+                      },
+                      "ocrOrAxSummary": {
+                        "type": "string",
+                        "maxLength": 300
+                      }
+                    }
+                  },
+                  "failureExcerpt": {
+                    "type": "string",
+                    "maxLength": 800
+                  },
+                  "turnIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "callId",
+                  "at",
+                  "label",
+                  "method",
+                  "outcome",
+                  "scope",
+                  "exit",
+                  "epistemic",
+                  "caveats",
+                  "stale",
+                  "command"
+                ]
+              }
+            },
+            "newlyExposedCallers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "verificationTransitions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "test",
+                      "typecheck",
+                      "lint",
+                      "build",
+                      "design",
+                      "other"
+                    ]
+                  },
+                  "before": {
+                    "type": "string",
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "unverified",
+                      "none"
+                    ]
+                  },
+                  "after": {
+                    "type": "string",
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "unverified",
+                      "none"
+                    ]
+                  },
+                  "transition": {
+                    "type": "string",
+                    "enum": [
+                      "✓ -> ?",
+                      "✓ -> ✗",
+                      "? -> ✓",
+                      "✗ -> ✓",
+                      "? -> ✗",
+                      "unchanged"
+                    ]
+                  },
+                  "targetFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "command": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "summary": {
+                    "type": "string",
+                    "maxLength": 600
+                  }
+                },
+                "required": [
+                  "method",
+                  "before",
+                  "after",
+                  "transition"
+                ]
+              }
+            },
+            "filesAdded": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "filesModified": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "blastRadiusDelta": {
+              "type": "object",
+              "properties": {
+                "unverifiedDependentsBefore": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "unverifiedDependentsAfter": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "delta": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "newlyExposedDependents": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                }
+              },
+              "required": [
+                "unverifiedDependentsBefore",
+                "unverifiedDependentsAfter",
+                "delta",
+                "newlyExposedDependents"
+              ]
+            }
+          },
+          "required": [
+            "scope",
+            "label",
+            "activeFiles",
+            "driftByPath",
+            "counts",
+            "regressedChecks",
+            "newlyPassingChecks",
+            "newlyExposedCallers"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "viewMatch": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "query": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "raw": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "onlyUnverified": {
+                      "type": "boolean"
+                    },
+                    "onlyWithUneditedCallers": {
+                      "type": "boolean"
+                    },
+                    "onlyVerified": {
+                      "type": "boolean"
+                    },
+                    "onlyFailed": {
+                      "type": "boolean"
+                    },
+                    "onlyRegressed": {
+                      "type": "boolean"
+                    },
+                    "sinceLastPass": {
+                      "type": "boolean"
+                    },
+                    "turnIndex": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "subagentId": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "pathTerms": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 512
+                      }
+                    },
+                    "recommendedLens": {
+                      "type": "string",
+                      "enum": [
+                        "brief",
+                        "system",
+                        "sequence",
+                        "verification",
+                        "narrative"
+                      ]
+                    },
+                    "summaryLabel": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "raw",
+                    "onlyUnverified",
+                    "onlyWithUneditedCallers",
+                    "onlyVerified",
+                    "sinceLastPass",
+                    "pathTerms",
+                    "summaryLabel"
+                  ]
+                }
+              ]
+            },
+            "tokens": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 256
+              }
+            },
+            "matchedFiles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "matchedFilePaths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "matchedModules": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "matchedClaims": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 600
+              }
+            },
+            "matchedVerifications": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "matchedMethods": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "matchedCallers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "matchedCallerPaths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "matchedRefs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 600
+              }
+            },
+            "totalMatches": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "hasMatches": {
+              "type": "boolean"
+            },
+            "inferredDeltaScope": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "since-seq"
+                    },
+                    "sinceSeq": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sinceSeq"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "since-last-pass"
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "turn"
+                    },
+                    "turnIndex": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "turnIndex"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "subagent"
+                    },
+                    "subagentId": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "subagentId"
+                  ]
+                }
+              ]
+            },
+            "summaryText": {
+              "type": "string",
+              "maxLength": 600
+            }
+          },
+          "required": [
+            "query"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "steeringBrief": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "maxLength": 1100
+            },
+            "epistemic": {
+              "type": "string",
+              "const": "planned"
+            },
+            "headline": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "decoupledCallers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "remainingExposedCallers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "pendingVerificationPaths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "directives": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "revert-edit",
+                      "decouple-caller",
+                      "reroute-via",
+                      "verify-first"
+                    ]
+                  },
+                  "targetPath": {
+                    "type": "string",
+                    "maxLength": 4096
+                  },
+                  "viaPath": {
+                    "type": "string",
+                    "maxLength": 4096
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "maxLength": 600
+                  }
+                },
+                "required": [
+                  "action",
+                  "targetPath",
+                  "rationale"
+                ]
+              }
+            },
+            "markdown": {
+              "type": "string",
+              "maxLength": 16384
+            }
+          },
+          "required": [
+            "epistemic",
+            "headline",
+            "decoupledCallers",
+            "remainingExposedCallers",
+            "pendingVerificationPaths",
+            "directives",
+            "markdown"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "contract",
+    "execution",
+    "brief",
+    "delta",
+    "viewMatch",
+    "steeringBrief"
+  ]
+}

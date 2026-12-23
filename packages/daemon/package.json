@@ -25,6 +25,8 @@
     "@salidium/adapter-codex": "workspace:*",
     "@salidium/adapter-opencode": "workspace:*",
     "@salidium/consumer-contract": "workspace:*",
+    "@salidium/views": "workspace:*",
+    "@salidium/engine": "workspace:*",
     "zod": "^4.4.3",
     "@salidium/project-map": "workspace:*"
   }

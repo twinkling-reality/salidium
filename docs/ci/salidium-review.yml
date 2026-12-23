@@ -1,0 +1,60 @@
+# Deterministic, zero-LLM Salidium PR review and SARIF 2.1.0 security/invariant gate.
+# Zero external API keys required. Copy to `.github/workflows/salidium-review.yml`.
+name: Salidium Structural Review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: salidium-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  structural-review:
+    name: ChangeReview, Invariants, and Boundary Dataflow (SARIF)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with PR base history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run deterministic Salidium review and emit SARIF 2.1.0
+        id: salidium
+        continue-on-error: true
+        run: |
+          npx --yes salidium review \
+            --base "${{ github.event.pull_request.base.sha }}" \
+            --head "${{ github.event.pull_request.head.sha }}" \
+            --format=sarif \
+            --fail-on-invariant \
+            --fail-on-risk=high > salidium-review.sarif
+
+      - name: Upload SARIF 2.1.0 results to GitHub Code Scanning
+        if: always() && hashFiles('salidium-review.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: salidium-review.sarif
+          category: salidium-structural-review
+
+      - name: Print Markdown PR summary to workflow step summary
+        if: always()
+        run: |
+          npx --yes salidium review \
+            --base "${{ github.event.pull_request.base.sha }}" \
+            --head "${{ github.event.pull_request.head.sha }}" \
+            --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce blocking invariant and high-risk gate
+        if: steps.salidium.outcome == 'failure'
+        run: exit 1

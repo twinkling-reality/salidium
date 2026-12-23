@@ -7,8 +7,19 @@ import {
   normalizeProviderTimestamp,
   safeJson,
 } from '@salidium/adapter-kit';
-import { type CanonicalEvent, type EventSource, makeEventId } from '@salidium/protocol';
-import { mapPlanUpdate, mapToolInput, mapToolResult, parseFailure } from './toolMapping.ts';
+import {
+  type CanonicalEvent,
+  type EventSource,
+  makeEventId,
+  type PlanItem,
+} from '@salidium/protocol';
+import {
+  mapPlanUpdate,
+  mapToolInput,
+  mapToolResult,
+  parseFailure,
+  parseTaskSnapshotItems,
+} from './toolMapping.ts';
 
 /**
  * Parses Claude Code session transcript JSONL (`~/.claude/projects/<slug>/<sessionId>.jsonl` and
@@ -25,6 +36,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     string,
     { toolName: string; input: unknown; agentId?: string; turnId?: string }
   >();
+  private readonly taskStatuses = new Map<string, PlanItem['status']>();
+  private lastReminderSignature: string | undefined;
   private currentPromptId: string | undefined;
   /** The newest usage already emitted, so an unchanged repeat of it can be dropped — see below. */
   private lastUsage: { messageId: string; figures: string } | undefined;
@@ -129,6 +142,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         break;
       case 'system':
         events.push(...this.parseSystem(record, ts, source, agentId));
+        break;
+      case 'attachment':
+        events.push(...this.parseAttachment(record, ts, source, agentId, lineNo));
         break;
       case 'custom-title':
       case 'ai-title': {
@@ -242,8 +258,12 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             isError: false,
             durationMs,
           });
-          const plan = mapPlanUpdate(toolName, call?.input, structured);
+          const plan = mapPlanUpdate(toolName, call?.input, structured, (id) =>
+            this.taskStatuses.get(id),
+          );
           if (plan && plan.items.length > 0 && !agentId) {
+            this.recordPlanItems(plan.mode, plan.items);
+            this.lastReminderSignature = undefined;
             events.push({
               ...this.base(makeEventId(this.ctx.sessionId, 'plan', callId), ts, source),
               agentId,
@@ -251,6 +271,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
               kind: 'plan.updated',
               mode: plan.mode,
               items: plan.items,
+              ...(plan.explanation ? { explanation: plan.explanation } : {}),
             });
           }
         }
@@ -484,6 +505,49 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       ];
     }
     return [];
+  }
+
+  private parseAttachment(
+    record: Record<string, unknown>,
+    ts: string,
+    source: EventSource,
+    agentId: string | undefined,
+    lineNo: number,
+  ): CanonicalEvent[] {
+    if (agentId) return [];
+    const attachment = asObject(record.attachment) ?? record;
+    if (asString(attachment.type) !== 'task_reminder') return [];
+    const rawTasks = Array.isArray(attachment.content)
+      ? attachment.content
+      : Array.isArray(attachment.tasks)
+        ? attachment.tasks
+        : [];
+    const items = parseTaskSnapshotItems(rawTasks);
+    if (items.length === 0) return [];
+    const signature = JSON.stringify(items);
+    if (signature === this.lastReminderSignature) return [];
+    this.lastReminderSignature = signature;
+    this.recordPlanItems('merge', items);
+    return [
+      {
+        ...this.base(
+          makeEventId(this.ctx.sessionId, 'plan', 'reminder', asString(record.uuid) ?? lineNo),
+          ts,
+          source,
+        ),
+        turnId: this.currentPromptId,
+        kind: 'plan.updated',
+        mode: 'merge',
+        items,
+      },
+    ];
+  }
+
+  private recordPlanItems(mode: 'replace' | 'merge', items: readonly PlanItem[]): void {
+    if (mode === 'replace') this.taskStatuses.clear();
+    for (const item of items) {
+      this.taskStatuses.set(item.id, item.status);
+    }
   }
 }
 

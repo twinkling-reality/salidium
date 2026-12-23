@@ -3,6 +3,8 @@
   "references": [
     { "path": "packages/sync-contract" },
     { "path": "packages/consumer-contract" },
+    { "path": "packages/views" },
+    { "path": "packages/engine" },
     { "path": "packages/project-map" },
     { "path": "packages/protocol" },
     { "path": "packages/core" },

@@ -1,4 +1,9 @@
-import { CanonicalTimestampSchema, type Hunk, ProviderTimestampSchema } from '@salidium/protocol';
+import {
+  CanonicalTimestampSchema,
+  type Hunk,
+  type PlanItem,
+  ProviderTimestampSchema,
+} from '@salidium/protocol';
 
 /**
  * Normalizes a provider timestamp at the adapter boundary.
@@ -160,4 +165,155 @@ export function pathArgumentMetadata(value: unknown): {
   };
   visit(value, 'none', true);
   return { paths, truncated, undecodable };
+}
+
+const MAX_MARKDOWN_PLAN_CHARS = 65_536;
+const MAX_MARKDOWN_PLAN_ITEMS = 64;
+const CHECKLIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX~/-])\]\s+(.+)$/;
+const NUMBERED_ITEM = /^\s*\d+[.)]\s+(.+)$/;
+const HEADING_LINE = /^\s*#{1,6}\s+(.+?)\s*#*$/;
+const HORIZONTAL_RULE = /^\s*(?:[-*_]\s*){3,}$/;
+
+function checklistStatus(marker: string | undefined): PlanItem['status'] {
+  switch (marker) {
+    case 'x':
+    case 'X':
+      return 'completed';
+    case '~':
+    case '/':
+      return 'in_progress';
+    case '-':
+      return 'cancelled';
+    default:
+      return 'pending';
+  }
+}
+
+/**
+ * Deterministically parses a provider plan document (Claude `ExitPlanMode` markdown, Codex `Plan`
+ * items, or `<proposed_plan>` blocks) into bounded `PlanItem`s and a bounded `explanation` header.
+ *
+ * Priority:
+ *  1. Markdown checklist items (`- [ ]`, `- [x]`, `1. [ ]`)
+ *  2. Numbered steps (`1. ...`, `2) ...`)
+ *  3. Prose-only fallback: a single `pending` plan item carrying the bounded summary
+ */
+export function parseMarkdownPlan(
+  markdown: string,
+  idPrefix = 'plan',
+): { items: PlanItem[]; explanation: string } | undefined {
+  if (typeof markdown !== 'string') return undefined;
+  const raw = markdown.slice(0, MAX_MARKDOWN_PLAN_CHARS);
+  const proposed = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/i.exec(raw);
+  const body = (proposed ? (proposed[1] ?? '') : raw).replace(/<\/?proposed_plan>/gi, '').trim();
+  if (!body) return undefined;
+
+  const nonCodeLines: string[] = [];
+  let fenceChar: '`' | '~' | undefined;
+  for (const line of body.split(/\r?\n/)) {
+    const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      const ch = fence[0] as '`' | '~';
+      if (!fenceChar) fenceChar = ch;
+      else if (fenceChar === ch) fenceChar = undefined;
+      continue;
+    }
+    if (!fenceChar) nonCodeLines.push(line);
+  }
+
+  let firstHeading: string | undefined;
+  let sawStepOrSubheading = false;
+  const introLines: string[] = [];
+  const checklistRaw: Array<{ text: string; status: PlanItem['status'] }> = [];
+  const numberedRaw: Array<{ text: string; status: PlanItem['status'] }> = [];
+  const proseLines: string[] = [];
+
+  for (const line of nonCodeLines) {
+    const trimmed = line.trim();
+    if (!trimmed || HORIZONTAL_RULE.test(trimmed)) continue;
+
+    const heading = HEADING_LINE.exec(trimmed)?.[1]?.trim();
+    if (heading) {
+      if (firstHeading === undefined && !sawStepOrSubheading) firstHeading = heading;
+      else sawStepOrSubheading = true;
+      continue;
+    }
+
+    const check = CHECKLIST_ITEM.exec(line);
+    if (check) {
+      sawStepOrSubheading = true;
+      const text = (check[2] ?? '').trim();
+      if (text && checklistRaw.length < MAX_MARKDOWN_PLAN_ITEMS) {
+        checklistRaw.push({ text, status: checklistStatus(check[1]) });
+      }
+      continue;
+    }
+
+    const numbered = NUMBERED_ITEM.exec(line);
+    if (numbered) {
+      sawStepOrSubheading = true;
+      const text = (numbered[1] ?? '').trim();
+      if (text && numberedRaw.length < MAX_MARKDOWN_PLAN_ITEMS) {
+        numberedRaw.push({ text, status: 'pending' });
+      }
+      continue;
+    }
+
+    const cleanedProse = trimmed.replace(/^(?:[-*+]|>)\s+/, '').trim();
+    if (cleanedProse) {
+      proseLines.push(cleanedProse);
+      if (!sawStepOrSubheading) introLines.push(cleanedProse);
+    }
+  }
+
+  const seenKeys = new Map<string, number>();
+  const buildItem = (rawText: string, status: PlanItem['status']): PlanItem | undefined => {
+    const cleaned = rawText.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return undefined;
+    const text = excerpt(cleaned, 400, 0).text;
+    const baseKey = `${idPrefix}:${cleaned.toLowerCase().slice(0, 80)}`;
+    const n = seenKeys.get(baseKey) ?? 0;
+    seenKeys.set(baseKey, n + 1);
+    return {
+      id: n === 0 ? baseKey : `${baseKey}#${n}`,
+      text,
+      status,
+    };
+  };
+
+  const chosenSteps =
+    checklistRaw.length > 0 ? checklistRaw : numberedRaw.length > 0 ? numberedRaw : undefined;
+
+  if (chosenSteps) {
+    const items = chosenSteps
+      .map((s) => buildItem(s.text, s.status))
+      .filter((item): item is PlanItem => item !== undefined);
+    if (items.length === 0) return undefined;
+    const introSummary = introLines.join(' ').replace(/\s+/g, ' ').trim();
+    let rawExplanation: string;
+    if (firstHeading && introSummary && firstHeading.toLowerCase() !== introSummary.toLowerCase()) {
+      rawExplanation = `${firstHeading}: ${introSummary}`;
+    } else if (firstHeading) {
+      rawExplanation = firstHeading;
+    } else if (introSummary) {
+      rawExplanation = introSummary;
+    } else {
+      rawExplanation = items
+        .slice(0, 3)
+        .map((i) => i.text)
+        .join('; ');
+    }
+    return {
+      items,
+      explanation: excerpt(rawExplanation, 300, 0).text,
+    };
+  }
+
+  const proseSummary = proseLines.join(' ').replace(/\s+/g, ' ').trim() || firstHeading || '';
+  const single = buildItem(proseSummary, 'pending');
+  if (!single) return undefined;
+  return {
+    items: [single],
+    explanation: excerpt(firstHeading ?? single.text, 300, 0).text,
+  };
 }

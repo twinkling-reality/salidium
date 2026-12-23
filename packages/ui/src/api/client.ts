@@ -2,6 +2,7 @@ import { type ExecutionLinks, ExecutionLinksSchema } from '@salidium/project-map
 import type {
   CollectionControlRequest,
   CollectionStatus,
+  CrossLaneOverlap,
   DaemonInfo,
   EffectiveOperationalConfig,
   ExplainerSettings,
@@ -15,6 +16,10 @@ import type {
   PersonalizedExplanation,
   QueueInspection,
   SemanticChange,
+  SessionAskErrorCode,
+  SessionAskRequest,
+  SessionAskResponse,
+  SessionFreshness,
   SessionList,
   SessionSnapshot,
   SessionSummary,
@@ -27,18 +32,27 @@ import type {
 } from '@salidium/protocol';
 import {
   CollectionStatusSchema,
+  CrossLaneOverlapSchema,
   EffectiveOperationalConfigSchema,
   LocalAlertStateSchema,
   OllamaModelsSchema,
   OperationsOverviewSchema,
   PersonalizationSettingsSchema,
   PersonalizedExplanationSchema,
+  SessionAskErrorCodeSchema,
+  SessionAskResponseSchema,
+  SessionFreshnessSchema,
   StorageCompactResultSchema,
   StorageDeletionPreviewSchema,
   StorageDeletionResultSchema,
   StreamMessageSchema,
   StreamResnapshotRequiredSchema,
 } from '@salidium/protocol';
+
+export type UiExecutionLinks = ExecutionLinks & {
+  crossLaneOverlaps?: CrossLaneOverlap[];
+  freshness?: SessionFreshness;
+};
 
 /**
  * Thin client for the daemon's loopback API. The token arrives in the URL fragment when the CLI
@@ -54,6 +68,10 @@ export class ApiClient {
   constructor(token: string, opts: { onUnauthorized?: () => void } = {}) {
     this.token = token;
     this.onUnauthorized = opts.onUnauthorized;
+  }
+
+  get authToken(): string {
+    return this.token;
   }
 
   private headers(): HeadersInit {
@@ -348,6 +366,49 @@ export class ApiClient {
     return PersonalizedExplanationSchema.parse(await res.json());
   }
 
+  /**
+   * Explicit, on-demand single-turn model synthesis grounded in the session's redacted evidence.
+   * Rejects cleanly in Local only mode, on OpenCode with hosted backends, or when companion-readonly.
+   */
+  async askSession(
+    sessionId: string,
+    request: SessionAskRequest,
+    signal?: AbortSignal,
+  ): Promise<SessionAskResponse> {
+    let res: Response;
+    try {
+      res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/ask`, {
+        method: 'POST',
+        headers: { ...this.headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+        signal,
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      throw new ApiError(
+        `daemon unreachable${err instanceof Error && err.message ? ` (${err.message})` : ''}`,
+        0,
+      );
+    }
+    if (res.status === 401) {
+      this.onUnauthorized?.();
+      throw new ApiError('unauthorized', 401);
+    }
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => undefined)) as
+        | { error?: string; code?: unknown }
+        | undefined;
+      const parsedCode = SessionAskErrorCodeSchema.safeParse(payload?.code);
+      throw new ApiError(
+        payload?.error ?? `request failed: ${res.status}`,
+        res.status,
+        undefined,
+        parsedCode.success ? parsedCode.data : undefined,
+      );
+    }
+    return SessionAskResponseSchema.parse(await res.json());
+  }
+
   sessions(): Promise<SessionSummary[]> {
     return this.get('/api/sessions');
   }
@@ -376,10 +437,28 @@ export class ApiClient {
   /**
    * Where the session's changed files sit in the codebase. Parsed, because the panel draws status
    * words from its enumerations and a document of another shape must not reach it half-understood.
+   * Preserves optional daemon-attached `crossLaneOverlaps` and `freshness` when valid.
    */
-  sessionLinks(sessionId: string, signal?: AbortSignal): Promise<ExecutionLinks> {
-    return this.get(`/api/sessions/${encodeURIComponent(sessionId)}/links`, signal).then((value) =>
-      ExecutionLinksSchema.parse(value),
+  sessionLinks(sessionId: string, signal?: AbortSignal): Promise<UiExecutionLinks> {
+    return this.get(`/api/sessions/${encodeURIComponent(sessionId)}/links`, signal).then(
+      (value) => {
+        const base = ExecutionLinksSchema.parse(value);
+        if (!value || typeof value !== 'object') {
+          return base;
+        }
+        const record = value as Record<string, unknown>;
+        const overlaps =
+          'crossLaneOverlaps' in record
+            ? CrossLaneOverlapSchema.array().safeParse(record.crossLaneOverlaps)
+            : undefined;
+        const freshness =
+          'freshness' in record ? SessionFreshnessSchema.safeParse(record.freshness) : undefined;
+        return {
+          ...base,
+          ...(overlaps?.success ? { crossLaneOverlaps: overlaps.data } : {}),
+          ...(freshness?.success ? { freshness: freshness.data } : {}),
+        };
+      },
     );
   }
 
@@ -615,14 +694,39 @@ function xhrStream(
 export class ApiError extends Error {
   readonly status: number;
   readonly preview: StorageDeletionPreview | undefined;
-  constructor(message: string, status: number, preview?: StorageDeletionPreview) {
+  readonly code: SessionAskErrorCode | undefined;
+  constructor(
+    message: string,
+    status: number,
+    preview?: StorageDeletionPreview,
+    code?: SessionAskErrorCode,
+  ) {
     super(message);
     this.status = status;
     this.preview = preview;
+    this.code = code;
   }
 }
 
+export type AuthRealm = 'owner' | 'companion-readonly';
+
 const TOKEN_KEY = 'salidium.token';
+const ALT_TOKEN_KEY = 'salidium_token';
+const AUTH_REALM_KEY = 'salidium_auth_realm';
+
+export function setAuthRealm(realm: AuthRealm): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(AUTH_REALM_KEY, realm);
+}
+
+export function getAuthRealm(): AuthRealm {
+  if (typeof localStorage === 'undefined') return 'owner';
+  if (localStorage.getItem(AUTH_REALM_KEY) === 'companion-readonly') {
+    return 'companion-readonly';
+  }
+  const stored = localStorage.getItem(ALT_TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY) ?? '';
+  return stored.startsWith('salv_') ? 'companion-readonly' : 'owner';
+}
 
 /*
  * The token lives in localStorage, so every tab of this interface shares one sign-in and a link
@@ -631,17 +735,65 @@ const TOKEN_KEY = 'salidium.token';
  * one fails once, is forgotten, and the gate asks again.
  */
 
+function scrubHashToken(hash: string, key: 'companion' | 'token'): void {
+  const qIdx = hash.indexOf('?');
+  let cleaned: string;
+  if (qIdx >= 0) {
+    const route = hash.slice(0, qIdx);
+    const params = new URLSearchParams(hash.slice(qIdx + 1));
+    params.delete(key);
+    const rest = params.toString();
+    cleaned = rest ? `${route}?${rest}` : route;
+  } else {
+    const pattern = key === 'companion' ? /[#?&]?companion=[^&#\s]+/ : /[#?&]?token=[^&#\s]+/;
+    cleaned = hash.replace(pattern, '').replace(/^#[?&]/, '#');
+  }
+  const nextUrl = `${window.location.pathname}${window.location.search ?? ''}${cleaned === '#' ? '' : cleaned}`;
+  const hist =
+    typeof window !== 'undefined' && window.history
+      ? window.history
+      : typeof history !== 'undefined'
+        ? history
+        : undefined;
+  hist?.replaceState(null, '', nextUrl);
+}
+
+/** Reads `#companion=<token>` or `#token=<token>` from the URL hash, persists token + realm, and scrubs the hash. */
+export function readTokenFromHash(): string | undefined {
+  if (typeof window === 'undefined' || !window.location?.hash) return undefined;
+  const hash = window.location.hash;
+  const rawParams = hash.startsWith('#') ? hash.slice(1) : hash;
+  const params = new URLSearchParams(rawParams);
+
+  const companionParam =
+    params.get('companion') ?? /(?:^|[#?&])companion=([A-Za-z0-9_-]+)/.exec(hash)?.[1];
+  if (companionParam) {
+    localStorage.setItem(ALT_TOKEN_KEY, companionParam);
+    localStorage.setItem(TOKEN_KEY, companionParam);
+    setAuthRealm('companion-readonly');
+    scrubHashToken(hash, 'companion');
+    return companionParam;
+  }
+
+  const tokenParam =
+    params.get('token') ?? /(?:^|[#?&])token=(salv_[A-Za-z0-9_-]+|[0-9a-f]+)/.exec(hash)?.[1];
+  if (tokenParam) {
+    localStorage.setItem(ALT_TOKEN_KEY, tokenParam);
+    localStorage.setItem(TOKEN_KEY, tokenParam);
+    setAuthRealm(tokenParam.startsWith('salv_') ? 'companion-readonly' : 'owner');
+    scrubHashToken(hash, 'token');
+    return tokenParam;
+  }
+
+  return undefined;
+}
+
 /** Reads the token from the URL fragment (once) or localStorage; strips it from the URL. */
 export function resolveToken(): string | undefined {
-  const hash = window.location.hash;
-  const m = /token=([0-9a-f]+)/.exec(hash);
-  if (m?.[1]) {
-    localStorage.setItem(TOKEN_KEY, m[1]);
-    const cleaned = hash.replace(/[#&]?token=[0-9a-f]+/, '').replace(/^#&/, '#');
-    history.replaceState(null, '', `${window.location.pathname}${cleaned === '#' ? '' : cleaned}`);
-    return m[1];
-  }
-  return localStorage.getItem(TOKEN_KEY) ?? undefined;
+  const fromHash = readTokenFromHash();
+  if (fromHash) return fromHash;
+  if (typeof localStorage === 'undefined') return undefined;
+  return localStorage.getItem(ALT_TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY) ?? undefined;
 }
 
 /**
@@ -649,8 +801,10 @@ export function resolveToken(): string | undefined {
  * does. `resolveToken` already writes the hash's token here; this is the same store, reached from
  * the other door.
  */
-export function rememberToken(token: string): void {
+export function rememberToken(token: string, realm?: AuthRealm): void {
+  localStorage.setItem(ALT_TOKEN_KEY, token);
   localStorage.setItem(TOKEN_KEY, token);
+  setAuthRealm(realm ?? (token.startsWith('salv_') ? 'companion-readonly' : 'owner'));
 }
 
 /**
@@ -660,14 +814,20 @@ export function rememberToken(token: string): void {
  */
 export function readToken(input: string): string | undefined {
   const text = input.trim();
-  const inUrl = /token=([0-9a-f]+)/.exec(text);
-  if (inUrl?.[1]) return inUrl[1];
+  const inCompanionUrl = /companion=(salv_[A-Za-z0-9_-]{8,}|[0-9a-f]{16,})/.exec(text);
+  if (inCompanionUrl?.[1]) return inCompanionUrl[1];
+  const inTokenUrl = /token=(salv_[A-Za-z0-9_-]{8,}|[0-9a-f]+)/.exec(text);
+  if (inTokenUrl?.[1]) return inTokenUrl[1];
+  if (/^salv_[A-Za-z0-9_-]{8,}$/.test(text)) return text;
   return /^[0-9a-f]{16,}$/.test(text) ? text : undefined;
 }
 
 /** Forgets a token the daemon rejected, in every tab, so the gate asks for a fresh `salidium open`. */
 export function clearToken(): void {
+  localStorage.removeItem(ALT_TOKEN_KEY);
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(AUTH_REALM_KEY);
   // A tab from a build that kept the token per tab still holds a copy; drop it with the rest.
+  sessionStorage.removeItem(ALT_TOKEN_KEY);
   sessionStorage.removeItem(TOKEN_KEY);
 }

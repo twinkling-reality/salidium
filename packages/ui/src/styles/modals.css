@@ -17,48 +17,71 @@
   justify-content: safe center;
   align-items: center;
   height: 100%;
-  padding: var(--space-8) var(--space-6);
+  padding: var(--space-8) var(--space-6) clamp(48px, 10vh, 108px);
   overflow-y: auto;
 }
 
-/* Narrower than the document's measure: four short lines and two controls, not prose. */
 .gate-inner {
   width: 100%;
-  max-width: 46ch;
+  max-width: 344px;
 }
 
-.gate-mark {
-  margin: 0 0 var(--space-6);
-  font-size: var(--text-xl);
-  font-weight: 300;
+.gate-brand {
+  margin: 0 0 var(--space-5);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.014em;
+  color: var(--text);
 }
 
-/* What happened, in one sentence, at the size the session page states its own. */
-.gate-lede {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-md);
+.gate-title {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 560;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text);
 }
 
-.gate-note {
-  margin: 0 0 var(--space-6);
+.gate-copy {
+  margin: 0 0 var(--space-5);
+  font-size: 13.5px;
+  line-height: 1.5;
   color: var(--text-secondary);
+  text-wrap: pretty;
 }
 
-/*
- * The cure. It is a command, so it is set in the measured face and given a field of its own with
- * the single control that matters sitting on it — reading a command and retyping it is the step
- * this screen used to make you take. It scrolls rather than wraps: a broken command line reads as
- * two commands.
- */
-.gate-cmd {
+.gate-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Shared 40px pill shell so the terminal command and manual paste field read as one system. */
+.gate-control {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  padding-left: var(--space-4);
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 6px 0 13px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-muted);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  transition:
+    border-color var(--motion-fast) var(--ease),
+    background var(--motion-fast) var(--ease),
+    box-shadow var(--motion-fast) var(--ease);
+}
+
+.gate-control:hover {
+  border-color: var(--border-strong);
+}
+
+.gate-cmd-prompt {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  user-select: none;
 }
 
 .gate-cmd code {
@@ -66,7 +89,9 @@
   min-width: 0;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text);
   white-space: nowrap;
   scrollbar-width: none;
 }
@@ -75,41 +100,119 @@
   display: none;
 }
 
+.gate-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  transition:
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.gate-icon-btn:hover {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+.gate-icon-btn.is-copied {
+  color: var(--ok);
+}
+
+.gate-icon-btn .ico {
+  width: 14px;
+  height: 14px;
+}
+
 .gate-hint {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-sm);
+  margin: -2px 0 2px;
+  font-size: var(--text-xs);
   color: var(--text-tertiary);
 }
 
-/* The second path, behind the hairline this app uses wherever one thing becomes another. */
-.gate-paste {
+.gate-agent-row {
   display: flex;
-  gap: var(--space-2);
-  margin-top: var(--space-6);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--border);
+  justify-content: flex-start;
+  margin-top: -2px;
 }
 
-/*
- * The gate's field is `.field` (primitives.css) plus the two things that make it the gate's: it
- * fills the row, and a token is a measured value so it is set in the monospace face. Its
- * placeholder is prose and stays in the prose face, or an empty field reads as though it already
- * holds something. Everything else — the box, the focus ring, the placeholder colour — is the
- * primitive's, which is the rule that file states: a component composes, it does not restate.
- */
+.gate-paste {
+  margin: 0;
+}
+
+.gate-input-shell:focus-within {
+  border-color: var(--accent);
+  background: var(--bg);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.gate-input-shell.is-invalid {
+  border-color: var(--danger);
+}
+
 .gate-field {
   flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
   font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.gate-field:focus {
+  outline: none;
 }
 
 .gate-field::placeholder {
+  color: var(--text-tertiary);
   font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+.gate-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 520;
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.gate-submit:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 11%, transparent);
+}
+
+.gate-submit.is-ready {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.gate-submit.is-ready:hover {
+  filter: brightness(1.06);
 }
 
 .gate-bad {
-  margin: var(--space-3) 0 0;
+  margin: var(--space-2) 0 0;
   color: var(--danger);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  line-height: 1.45;
 }
 
 .gate-bad code {
@@ -134,86 +237,147 @@
 
 /* -------------------------------------------------------------- drawer */
 
+/* Source Record Sheet: matches the Floating Studio Sheet geometry and elevates cleanly above it. */
 .drawer {
   position: fixed;
-  right: 0;
-  bottom: 0;
+  top: 52px;
+  right: 12px;
+  bottom: 12px;
   z-index: var(--z-drawer);
   display: flex;
   flex-direction: column;
-  width: min(760px, 100vw);
-  max-height: 70vh;
-  border-top: 1px solid var(--border);
-  border-left: 1px solid var(--border);
-  background: var(--bg);
-  box-shadow: var(--shadow);
+  width: min(472px, calc(100vw - 24px));
+  max-height: none;
+  border-radius: 14px;
 }
 
-/*
- * Two rows of chrome, and both carry something.
- *
- * It was five: a title, a sentence of prose about why the drawer exists, a pane row empty across
- * two thirds of its width, then the record's kind and a caption restating the pane just pressed.
- * The kind is the heading now, the record's identity fills the pane row's empty right, and the
- * reason the drawer exists is carried by the two pane names and their tooltips, which is where a
- * reader asks the question. Measured at 760 px: 91 px of head above the first fact.
- */
 .drawer-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  gap: 10px;
+  padding: 12px 10px 10px 16px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.drawer-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .drawer-title {
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: var(--text-md);
+  font-size: 14.5px;
+  font-weight: 520;
   white-space: nowrap;
   text-overflow: ellipsis;
+  color: var(--text);
 }
 
 .drawer-acts {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px;
 }
 
 .drawer-panes {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-4);
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
-/* Which record, and off which channel. It gives way before the pane names at narrow widths. */
+.drawer-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-muted);
+}
+
+.drawer-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  transition:
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.drawer-tab:hover {
+  color: var(--text);
+}
+
+.drawer-tab.is-on {
+  background: color-mix(in oklch, var(--accent) var(--expr-active-bg), var(--seg-active-bg));
+  color: var(--accent-text);
+  font-weight: 480;
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklch, var(--accent) var(--expr-active-border), var(--border));
+}
+
+.drawer-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  transition:
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.drawer-copy-btn:hover {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+.drawer-copy-btn .ico {
+  width: 12px;
+  height: 12px;
+}
+
 .drawer-id {
   min-width: 0;
-  margin-left: auto;
   overflow: hidden;
-  font-size: var(--text-xs);
+  font-size: 11px;
   color: var(--text-tertiary);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .drawer-body {
-  padding: var(--space-4);
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px 20px;
   overflow: auto;
 }
 
 .drawer-sub {
   margin: var(--space-5) 0 var(--space-2);
   font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  text-transform: uppercase;
+  font-weight: 460;
+  color: var(--text-secondary);
 }
 
 /*
@@ -414,10 +578,8 @@
 .panel-title {
   margin: 0;
   font-size: var(--text-sm);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
+  font-weight: 520;
+  color: var(--text);
 }
 
 .panel-close {
@@ -442,29 +604,462 @@
   overflow: auto;
 }
 
-/* -------------------------------------------------------- where it sits */
+/* -------------------------------------------------------- project map & repo grant */
 
-/*
- * The changed files placed in the codebase. Observed paths are monospace, as everywhere else on
- * the report; the rule that resolved each edge sits quiet beside it, because it is how we know
- * rather than what we know. The one inference, a test role, takes the dashed `derived` mark.
- */
+.where-sheet-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+}
+
 .where {
-  display: grid;
-  gap: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
   min-width: 0;
 }
 
 .where-empty {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 12px;
 }
 
 .where-repo {
-  display: grid;
-  gap: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   min-width: 0;
+}
+
+/* Scoped Grant Card: repo identity on left, primary CTA anchored on right, 3 clear guarantees, CLI tucked cleanly inside disclosure. */
+.repo-grant {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+
+.repo-grant-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+.repo-grant-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.repo-grant-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--text-secondary);
+}
+
+.repo-grant-icon .ico {
+  width: 15px;
+  height: 15px;
+}
+
+.repo-grant-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.repo-grant-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.repo-grant-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.repo-grant-cta {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 480;
+}
+
+.repo-grant-lead {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+
+.repo-grant-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--border);
+  list-style: none;
+}
+
+.repo-grant-scope li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.repo-grant-scope .ico {
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--ok);
+}
+
+.repo-grant-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.repo-grant-cli {
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.repo-grant-cli summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: color var(--motion-fast) var(--ease);
+}
+
+.repo-grant-cli summary::-webkit-details-marker {
+  display: none;
+}
+
+.repo-grant-cli summary::before {
+  display: inline-block;
+  content: "›";
+  font-size: 13px;
+  line-height: 1;
+  transition: transform var(--motion-fast) var(--ease);
+}
+
+.repo-grant-cli[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.repo-grant-cli summary:hover {
+  color: var(--text);
+}
+
+.repo-grant-cli-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.repo-grant-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.repo-grant-prompt {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.repo-grant-cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  font-size: 11.5px;
+  color: var(--text);
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.repo-grant-cmd code::-webkit-scrollbar {
+  display: none;
+}
+
+.repo-grant-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  transition:
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.repo-grant-copy:hover {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+.repo-grant-copy.is-copied {
+  color: var(--ok);
+}
+
+.repo-grant-copy .ico {
+  width: 13px;
+  height: 13px;
+}
+
+.repo-grant-revoke {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.repo-grant-cli-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.repo-grant-revoke code {
+  color: var(--text-secondary);
+}
+
+/* Status card for non-opt-in unmapped states (no revision, gone, over-bound, busy) */
+.where-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+
+.where-status-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.where-status-top .ico {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.where-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Mapped repository header banner */
+.where-repo-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+
+.where-repo-banner-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.where-repo-banner-top .ico {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.where-repo-root {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.where-commit-pill {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--border);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.where-repo-banner-sub {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+/* Structured file list sections inside Project Map */
+.where-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.where-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.where-section-title {
+  font-size: 12px;
+  font-weight: 480;
+  color: var(--text-secondary);
+}
+
+.where-section-count {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.where-file-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.where-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.where-file-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+}
+
+.where-file-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.where-file-item-dir {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.where-file-more {
+  align-self: flex-start;
+  padding: 2px 2px;
+}
+
+.where-noise {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.where-noise-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
 }
 
 .where-at {
@@ -487,7 +1082,7 @@
 .where-module {
   min-width: 0;
   padding-left: var(--space-3);
-  border-left: 2px solid var(--border);
+  border-left: 1px solid var(--border);
 }
 
 .where-module-head {
@@ -497,7 +1092,7 @@
   gap: var(--space-2);
   margin: 0 0 var(--space-2);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 480;
 }
 
 .where-files,
@@ -505,6 +1100,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
 }
 
 .where-file + .where-file {
@@ -530,7 +1126,7 @@
   flex-shrink: 0;
   width: 1em;
   font-size: var(--text-xs);
-  color: var(--accent);
+  color: var(--accent-text);
   text-align: center;
 }
 
@@ -549,7 +1145,8 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--space-2);
-  padding: 1px 0;
+  min-width: 0;
+  padding: 2px 0;
   font-size: var(--text-xs);
   color: var(--text-secondary);
   overflow-wrap: anywhere;
@@ -558,9 +1155,7 @@
 .where-label {
   margin: 0 0 2px;
   font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-weight: 480;
   color: var(--text-tertiary);
 }
 
@@ -572,7 +1167,7 @@
 
 .where-changed {
   font-size: var(--text-xs);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .where-none {
@@ -590,36 +1185,9 @@
 
 .where-why {
   margin: 0;
-  font-size: var(--text-sm);
+  font-size: 12.5px;
+  line-height: 1.45;
   color: var(--text-secondary);
-}
-
-.where-unlinked {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.where-optin {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 64ch;
-  font-size: var(--text-sm);
-}
-
-.where-optin p {
-  margin: 0;
-}
-
-.where-command {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  font-size: var(--text-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: all;
 }
 
 .where-foot {
@@ -674,7 +1242,7 @@
 .panel-rail-item.is-on {
   background: var(--bg-muted);
   color: var(--text);
-  font-weight: 600;
+  font-weight: 480;
 }
 
 .panel-rail-count {

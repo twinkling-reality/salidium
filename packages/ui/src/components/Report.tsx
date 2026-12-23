@@ -6,12 +6,13 @@ import type {
   VerdictView,
   VerificationRow,
 } from '@salidium/core';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { basename, commonDir, dirname, shortHome, shortPath, timeOfDay } from '../lib/format.ts';
 import { outcomeGlyph } from '../lib/outcome.ts';
 import { useClamped } from '../lib/useClamped.ts';
 import type { Detail, PanelId } from '../store/appStore.ts';
-import { Disclosure } from './Controls.tsx';
+import { Disclosure, useDismiss } from './Controls.tsx';
+import { Icon } from './Icon.tsx';
 import { SessionFlow } from './SessionFlow.tsx';
 
 export { Explained } from './canvas/NarrativeLens.tsx';
@@ -570,12 +571,44 @@ function ReviewGroupRow({ group, onRef }: { group: ReviewGroup; onRef: (ref: str
 export function VerdictBadge({
   verdict,
   strip,
+  reviewGroups,
+  repoFileCount,
+  rawFileCount,
   onOpen,
+  onOpenChecks,
+  onCopyFixPrompt,
+  onRef,
 }: {
   verdict: VerdictView;
   strip: StripView;
+  reviewGroups?: ReadonlyArray<ReviewGroup>;
+  repoFileCount?: number;
+  rawFileCount?: number;
   onOpen: (panel: PanelId) => void;
+  onOpenChecks?: () => void;
+  onCopyFixPrompt?: () => Promise<'copied' | 'refused'>;
+  onRef?: (ref: string) => void;
 }) {
+  const [warningsOpen, setWarningsOpen] = useState(false);
+  const [fixCopied, setFixCopied] = useState(false);
+  const warningsRef = useDismiss(warningsOpen, () => setWarningsOpen(false));
+
+  useEffect(() => {
+    if (!fixCopied) return;
+    const t = setTimeout(() => setFixCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [fixCopied]);
+
+  const headline =
+    repoFileCount !== undefined &&
+    rawFileCount !== undefined &&
+    repoFileCount > 0 &&
+    repoFileCount < rawFileCount
+      ? verdict.headline.replace(
+          new RegExp(`^${rawFileCount}\\s+files?\\b`),
+          `${repoFileCount} ${repoFileCount === 1 ? 'file' : 'files'}`,
+        )
+      : verdict.headline;
   const note = [
     verdict.because,
     strip.waiting?.summary,
@@ -583,39 +616,175 @@ export function VerdictBadge({
   ]
     .filter(Boolean)
     .join(' ');
+  const handleVerdictClick = () => {
+    if (onOpenChecks) onOpenChecks();
+    else onOpen('checks');
+  };
+
+  const actionableGroups = (reviewGroups ?? []).filter((g) => g.severity !== 'info');
+  const warningCount = actionableGroups.length > 0 ? actionableGroups.length : strip.reviewOpen;
+
   return (
-    <div className="masthead-badges">
+    <div className="masthead-verdict">
       <button
         type="button"
-        className="tag is-open"
+        className="verdict-pill"
         data-tone={verdict.tone}
-        onClick={() => onOpen('checks')}
-        title="Open the checks this verdict was read from"
+        onClick={handleVerdictClick}
+        title={note || 'Open verification checks for this session'}
       >
-        <span className="tag-strong">{verdict.headline}</span>
-        {note && <span className="tag-note">{note}</span>}
+        <span className="verdict-pill-dot" aria-hidden="true" />
+        <span className="verdict-pill-label">{headline}</span>
       </button>
-      {strip.reviewOpen > 0 && (
-        <button
-          type="button"
-          className="tag is-open"
-          data-tone="attention"
-          onClick={() => onOpen('review')}
-          title="Flagged items requiring human review: failing checks, waiting prompts, destructive commands, or unverified claims"
-        >
-          <span className="tag-key">review</span>
-          <span className="num tag-strong">{strip.reviewOpen}</span>
-        </button>
+      {warningCount > 0 && (
+        <div className="pop" ref={warningsRef}>
+          <button
+            type="button"
+            className={`verdict-count ${warningsOpen ? 'is-on' : ''}`}
+            data-tone="attention"
+            data-testid="masthead-warnings-btn"
+            aria-expanded={warningsOpen}
+            onClick={() => {
+              if (actionableGroups.length > 0) setWarningsOpen((o) => !o);
+              else onOpen('review');
+            }}
+            title="Inspect warnings raised during this session"
+          >
+            <span className="num">{warningCount}</span>
+            <span>{warningCount === 1 ? 'warning' : 'warnings'}</span>
+            {actionableGroups.length > 0 && <Icon name="chevron-down" />}
+          </button>
+          {actionableGroups.length > 0 && (
+            <div
+              className={`pop-panel is-narrow masthead-warnings-pop arrives ${warningsOpen ? 'is-open' : ''}`}
+              role="dialog"
+              aria-label="Session warnings"
+              aria-hidden={!warningsOpen || undefined}
+              inert={!warningsOpen}
+            >
+              <div className="pop-head">
+                <span>Warnings in this session</span>
+              </div>
+              <ul className="masthead-warnings-list">
+                {actionableGroups.map((group) => {
+                  const firstItem = group.items[0];
+                  const firstRef = firstItem?.refs[0];
+                  const rawSub = firstItem?.instance
+                    ? firstItem.instance
+                    : firstItem?.summary && firstItem.summary !== group.label
+                      ? firstItem.summary.startsWith(`${group.label}: `)
+                        ? firstItem.summary.slice(group.label.length + 2)
+                        : firstItem.summary
+                      : undefined;
+                  const subIsInstance = Boolean(firstItem?.instance);
+                  return (
+                    <li key={group.rule} className="masthead-warning-item">
+                      {firstRef && onRef ? (
+                        <button
+                          type="button"
+                          className="masthead-warning-btn"
+                          onClick={() => {
+                            setWarningsOpen(false);
+                            onRef(firstRef);
+                          }}
+                        >
+                          <span className="masthead-warning-copy">
+                            <span className="masthead-warning-title">{group.label}</span>
+                            {rawSub && (
+                              <span
+                                className={`masthead-warning-sub${subIsInstance ? ' mono' : ''}`}
+                              >
+                                {rawSub}
+                              </span>
+                            )}
+                          </span>
+                          {group.occurrences > 1 && (
+                            <span className="masthead-warning-count mono num">
+                              {group.occurrences}x
+                            </span>
+                          )}
+                        </button>
+                      ) : (
+                        <div className="masthead-warning-btn is-static">
+                          <span className="masthead-warning-copy">
+                            <span className="masthead-warning-title">{group.label}</span>
+                            {rawSub && (
+                              <span
+                                className={`masthead-warning-sub${subIsInstance ? ' mono' : ''}`}
+                              >
+                                {rawSub}
+                              </span>
+                            )}
+                          </span>
+                          {group.occurrences > 1 && (
+                            <span className="masthead-warning-count mono num">
+                              {group.occurrences}x
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="masthead-warnings-foot">
+                <div className="masthead-warnings-foot-nav">
+                  <button
+                    type="button"
+                    className="masthead-warnings-link"
+                    onClick={() => {
+                      setWarningsOpen(false);
+                      if (onOpenChecks) onOpenChecks();
+                      else onOpen('checks');
+                    }}
+                  >
+                    Open Checks
+                  </button>
+                  <button
+                    type="button"
+                    className="masthead-warnings-link"
+                    onClick={() => {
+                      setWarningsOpen(false);
+                      onOpen('review');
+                    }}
+                  >
+                    Full details
+                  </button>
+                </div>
+                {onCopyFixPrompt && (
+                  <button
+                    type="button"
+                    className={`masthead-warnings-copy ${fixCopied ? 'is-copied' : ''}`}
+                    data-testid="warnings-copy-fix-btn"
+                    onClick={() => {
+                      const result = onCopyFixPrompt();
+                      if (result && typeof result.then === 'function') {
+                        void result.then((status) => {
+                          if (status === 'copied') setFixCopied(true);
+                        });
+                      } else {
+                        setFixCopied(true);
+                      }
+                    }}
+                  >
+                    <Icon name={fixCopied ? 'check' : 'copy'} />
+                    <span>{fixCopied ? 'Copied' : 'Copy fix prompt'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       )}
       {strip.remaining > 0 && (
         <button
           type="button"
-          className="tag is-open"
+          className="verdict-count"
           onClick={() => onOpen('left')}
           title="Remaining plan steps or unresolved checks"
         >
-          <span className="tag-key">remaining</span>
-          <span className="num tag-strong">{strip.remaining}</span>
+          <span className="num">{strip.remaining}</span>
+          <span>left</span>
         </button>
       )}
     </div>

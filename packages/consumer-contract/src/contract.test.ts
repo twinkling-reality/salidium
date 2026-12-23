@@ -8,7 +8,9 @@ import {
   type ConsumerDocumentName,
   consumerJsonSchema,
   consumerJsonSchemaText,
+  ExecutionBriefDocumentSchema,
   FeedMessageSchema,
+  parseExecutionBrief,
   readFeedMessage,
 } from './index.ts';
 
@@ -34,6 +36,8 @@ function documentName(value: { format?: unknown }): ConsumerDocumentName {
  */
 const CURRENT = `${CONSUMER_CONTRACT.major}.${CONSUMER_CONTRACT.minor}`;
 const minorOf = (version: string) => Number(version.split('.')[1]);
+const namesForVersion = (version: string): ConsumerDocumentName[] =>
+  minorOf(version) < 2 ? names.filter((n) => n !== 'execution-brief') : names;
 
 function fixtureSet(version: string) {
   const dir = version === '1.0' ? fixtureDir : new URL(`${version}/`, fixtureDir);
@@ -142,7 +146,7 @@ describe('retained fixtures', () => {
   it.each(fixtureVersions)('%s covers every document and every feed message type', (version) => {
     const set = fixtureSet(version);
     const formats = new Set(set.map(({ value }) => documentName(value)));
-    expect([...formats].sort()).toEqual([...names].sort());
+    expect([...formats].sort()).toEqual([...namesForVersion(version)].sort());
     const feedTypes = new Set(
       set
         .filter(({ value }) => value.format === 'salidium.session-feed')
@@ -181,15 +185,22 @@ describe('retained fixtures', () => {
     for (const { version, dir } of released) {
       expect(version).toMatch(new RegExp(`^${CONSUMER_CONTRACT.major}\\.\\d+$`));
       // A copy missing a document would let that document drift unchecked.
-      expect(readdirSync(dir).sort()).toEqual(names.map((name) => `${name}.schema.json`).sort());
+      expect(readdirSync(dir).sort()).toEqual(
+        namesForVersion(version)
+          .map((name) => `${name}.schema.json`)
+          .sort(),
+      );
     }
   });
 
   it.each(released)(
     'current fixtures validate against the released $version schemas',
-    ({ dir }) => {
+    ({ version, dir }) => {
+      const releasedNames = new Set(namesForVersion(version));
       for (const { file, value } of fixtures) {
-        const validator = z.fromJSONSchema(committedSchema(documentName(value), dir));
+        const docName = documentName(value);
+        if (!releasedNames.has(docName)) continue;
+        const validator = z.fromJSONSchema(committedSchema(docName, dir));
         expect(validator.safeParse(value).success, file).toBe(true);
       }
     },
@@ -303,5 +314,32 @@ describe('reading the feed', () => {
     expect(() =>
       readFeedMessage({ format: 'salidium.session-feed', version: 1, type: 'resync' }),
     ).toThrow();
+  });
+});
+
+describe('parsing v1.2 execution brief documents', () => {
+  it('validates and parses ExecutionBriefDocument with parseExecutionBrief', () => {
+    const briefDoc = fixture('execution-brief.json');
+    expect(briefDoc).toBeDefined();
+    const parsed = parseExecutionBrief(briefDoc);
+    expect(parsed.execution.executionId).toBe('claude-code:sess-brief-42');
+    expect(parsed.brief.archetype).toBe('verified-edit');
+    expect(parsed.delta).toBeNull();
+    expect(parsed.viewMatch).toBeNull();
+    expect(parsed.steeringBrief).toBeNull();
+
+    // Also accepts JSON string input and envelope-free response payload
+    const withoutEnvelope = {
+      contract: CONSUMER_CONTRACT,
+      execution: parsed.execution,
+      brief: parsed.brief,
+      delta: null,
+      viewMatch: null,
+      steeringBrief: null,
+    };
+    expect(parseExecutionBrief(JSON.stringify(withoutEnvelope))).toEqual(withoutEnvelope);
+    expect(ExecutionBriefDocumentSchema.safeParse({ contract: CONSUMER_CONTRACT }).success).toBe(
+      false,
+    );
   });
 });

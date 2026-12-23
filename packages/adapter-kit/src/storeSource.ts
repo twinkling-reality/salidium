@@ -80,6 +80,11 @@ export type StoreRawRecord =
 export interface StoreSource {
   /** The store file for this user, or undefined when the provider has not created one. */
   locate(context: { userHome: string; env: NodeJS.ProcessEnv }): string | undefined;
+  /**
+   * Every store file for this user (primary plus any configured extra stores), or empty when none
+   * exist. Accepts either a `{ userHome, env }` lookup context or a bare `userHome` path.
+   */
+  locateAll?(context: { userHome: string; env?: NodeJS.ProcessEnv } | string): string[];
   /** Files whose size or modification time changes when the provider commits new records. */
   changeIndicators(path: string): string[];
   /** Reads what changed since the cursors, bounded by the row budget. Never writes. */

@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRedactor } from '@salidium/core';
+import { applyEvent, createInitialState, createRedactor } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import {
-  type ExecutionLinks,
   ExecutionLinksSchema,
   type MapEdge,
   type MapNode,
@@ -17,10 +16,18 @@ import {
 import type { CanonicalEvent, DaemonInfo, StoredEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
+import { applyWorkingTreeOverlay } from '../projectMap/workingTreeOverlay.ts';
 import { createHttpServer } from '../server/httpServer.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
-import { createSessionLinks } from './sessionLinks.ts';
+import {
+  computeCrossLaneOverlaps,
+  computeSessionFreshness,
+  computeSessionLinks,
+  createSessionLinks,
+  SessionExecutionLinksSchema,
+  type SessionLinks,
+} from './sessionLinks.ts';
 
 /**
  * The document the interface and consumers read, derived from real ingested events through the
@@ -318,15 +325,16 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function links(sessionId: string): Promise<ExecutionLinks> {
+async function links(sessionId: string): Promise<SessionLinks> {
   const res = await fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}/links`, {
     headers: { Authorization: `Bearer ${TOKEN}` },
   });
   expect(res.status).toBe(200);
   expect(res.headers.get('cache-control')).toBe('no-store');
   const body = await res.json();
-  expect(ExecutionLinksSchema.parse(body)).toEqual(body);
-  return body as ExecutionLinks;
+  expect(ExecutionLinksSchema.safeParse(body).success).toBe(true);
+  expect(SessionExecutionLinksSchema.parse(body)).toEqual(body);
+  return body as SessionLinks;
 }
 
 describe('execution links from ingested sessions', () => {
@@ -673,5 +681,363 @@ describe('carried whole or withheld', () => {
     expect(doc?.filesTotal).toBe(3);
     expect(doc?.filesOmitted).toBe(2);
     expect(doc?.repositories.map((r) => r.root)).toEqual([REPO]);
+  });
+});
+
+describe('cross-lane worktree blast-radius overlaps', () => {
+  test('detects shared edited files and 1-hop AST dependents across distinct worktrees of the same mainRoot', () => {
+    const projectMap = mapAt(END);
+    // In mapAt(END): file:src/retry.ts imports file:src/pay.ts
+    // Add file:src/checkout.ts importing both file:src/pay.ts and file:src/retry.ts
+    projectMap.nodes.push(fileNode('src/checkout.ts'));
+    projectMap.edges.push(
+      {
+        id: edgeId('file:src/checkout.ts', 'imports', 'file:src/pay.ts'),
+        from: 'file:src/checkout.ts',
+        to: 'file:src/pay.ts',
+        kind: 'imports',
+        provenance: 'observed',
+        rule: 'probe',
+        evidence: [],
+        count: 1,
+      },
+      {
+        id: edgeId('file:src/checkout.ts', 'imports', 'file:src/retry.ts'),
+        from: 'file:src/checkout.ts',
+        to: 'file:src/retry.ts',
+        kind: 'imports',
+        provenance: 'observed',
+        rule: 'probe',
+        evidence: [],
+        count: 1,
+      },
+    );
+
+    const laneA = {
+      sessionId: 'claude-code:lane-a',
+      sessionTitle: 'Refactor payment client',
+      mainRoot: REPO,
+      worktreeRoot: `${REPO}-lane-a`,
+      branch: 'feat/pay',
+      editedFiles: ['src/pay.ts'],
+    };
+
+    const laneB = {
+      sessionId: 'claude-code:lane-b',
+      sessionTitle: 'Update retry policy',
+      status: 'working' as const,
+      mainRoot: REPO,
+      worktreeRoot: `${REPO}-lane-b`,
+      branch: 'feat/retry',
+      editedFiles: ['src/retry.ts', 'src/pay.ts'],
+    };
+
+    const sameWorktreePeer = {
+      sessionId: 'claude-code:same-worktree',
+      status: 'waiting' as const,
+      mainRoot: REPO,
+      worktreeRoot: `${REPO}-lane-a`,
+      editedFiles: ['src/pay.ts'],
+    };
+
+    const otherRepoPeer = {
+      sessionId: 'claude-code:other-repo',
+      mainRoot: OTHER,
+      worktreeRoot: `${OTHER}-lane`,
+      editedFiles: ['src/pay.ts'],
+    };
+
+    const overlaps = computeCrossLaneOverlaps(
+      laneA,
+      [laneB, sameWorktreePeer, otherRepoPeer],
+      projectMap,
+    );
+
+    expect(overlaps).toEqual([
+      {
+        sessionId: 'claude-code:lane-b',
+        sessionTitle: 'Update retry policy',
+        status: 'working',
+        sameWorktree: false,
+        worktreeRoot: `${REPO}-lane-b`,
+        worktreeName: 'acme-lane-b',
+        branch: 'feat/retry',
+        sharedFiles: ['src/pay.ts'],
+        sharedDependents: ['src/checkout.ts', 'src/retry.ts'],
+      },
+      {
+        sessionId: 'claude-code:same-worktree',
+        status: 'waiting',
+        sameWorktree: true,
+        worktreeRoot: `${REPO}-lane-a`,
+        worktreeName: 'acme-lane-a',
+        sharedFiles: ['src/pay.ts'],
+        sharedDependents: ['src/checkout.ts', 'src/retry.ts'],
+      },
+    ]);
+
+    const linked = computeSessionLinks({
+      sessionId: laneA.sessionId,
+      generatedAt: '2026-10-02T12:00:00.000Z',
+      anchors: { atStart: null, atLatestTurnEnd: null },
+      files: [
+        {
+          path: `${REPO}-lane-a/src/pay.ts`,
+          location: { root: `${REPO}-lane-a`, path: 'src/pay.ts', mainRoot: REPO },
+        },
+      ],
+      withheld: 0,
+      repositories: new Map([
+        [REPO, { status: 'mapped', map: projectMap, commit: { id: END, chosen: 'session-start' } }],
+      ]),
+      session: laneA,
+      peerSessions: [laneB, sameWorktreePeer, otherRepoPeer],
+    });
+
+    expect(linked.crossLaneOverlaps).toEqual(overlaps);
+  });
+
+  test('overlays live uncommitted working-tree files and populates hunk surfaceChanged and impactKind', async () => {
+    const wtRoot = mkdtempSync(join(tmpdir(), 'salidium-wt-overlay-'));
+    try {
+      mkdirSync(join(wtRoot, 'src'), { recursive: true });
+      writeFileSync(join(wtRoot, 'package.json'), JSON.stringify({ name: 'acme' }), 'utf8');
+      writeFileSync(
+        join(wtRoot, 'src/pay.ts'),
+        'export function charge(cents: number): number {\n  return cents;\n}\nexport function helper(): number { return 1; }\n',
+        'utf8',
+      );
+      writeFileSync(
+        join(wtRoot, 'src/brandNew.ts'),
+        "import { charge } from './pay.ts';\nexport const runCharge = () => charge(100);\n",
+        'utf8',
+      );
+
+      const overlaySessionId = 'claude-code:overlay-hunks-session';
+      const b = new EventBuilder(overlaySessionId, '2026-10-02T11:00:00.000Z');
+      const editPayEvents: StoredEvent[] = [
+        b.sessionStarted(wtRoot, 'model'),
+        snapshot(b, 'git:wt:1', wtRoot, END, 'session.started'),
+        b.turnStarted('Add brandNew and update charge'),
+        b.toolCalled('h1', 'Edit', { kind: 'fileEdit', path: `${wtRoot}/src/pay.ts` }),
+        b.toolCompleted('h1', 'Edit', {
+          kind: 'fileChanges',
+          changes: [
+            {
+              path: `${wtRoot}/src/pay.ts`,
+              change: 'update',
+              linesAdded: 1,
+              linesRemoved: 1,
+              applied: true,
+              hunks: [
+                {
+                  oldStart: 1,
+                  oldLines: 2,
+                  newStart: 1,
+                  newLines: 2,
+                  lines: [
+                    ' export function charge(cents: number): number {',
+                    '-  return Math.max(0, cents);',
+                    '+  return cents;',
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        ...b.edit('h2', `${wtRoot}/src/brandNew.ts`, 2, 0),
+        b.raw({
+          id: 'located:wt',
+          kind: 'file.located',
+          files: [
+            {
+              path: `${wtRoot}/src/pay.ts`,
+              repository: { root: wtRoot, path: 'src/pay.ts', mainRoot: REPO },
+            },
+            {
+              path: `${wtRoot}/src/brandNew.ts`,
+              repository: { root: wtRoot, path: 'src/brandNew.ts', mainRoot: REPO },
+            },
+          ],
+        } as never),
+        b.turnEnded('Updated.'),
+      ];
+      registry.ingest(overlaySessionId, provider(editPayEvents), { cwd: wtRoot });
+      registry.flush(overlaySessionId);
+
+      const overlayMaps: ProjectMapService = {
+        isOptedIn: (r) => r === REPO,
+        repositories: () => [{ root: REPO, allowedAt: '2026-10-02T09:00:00.000Z' }],
+        commitExists: async (r, c) => ({ ok: true, exists: r === REPO && c === END }),
+        getMap: async (_r, c) => {
+          const base = mapAt(c);
+          const payNode = base.nodes.find((n) => n.id === 'file:src/pay.ts');
+          if (payNode && payNode.kind === 'file') payNode.exports = ['charge', 'helper'];
+          const retryEdge = base.edges.find((e) => e.from === 'file:src/retry.ts');
+          if (retryEdge) retryEdge.symbols = ['helper'];
+          return { ok: true, map: base };
+        },
+        overlayWorkingTree: (baseMap, input) =>
+          applyWorkingTreeOverlay(baseMap, { ...input, isOptedIn: (r) => r === REPO }),
+      };
+
+      const doc = await createSessionLinks({ registry, log }).document(
+        overlayMaps,
+        overlaySessionId,
+      );
+      expect(doc).toBeDefined();
+      const brandNewLink = doc?.files.find((f) => f.relativePath === 'src/brandNew.ts');
+      expect(brandNewLink).toMatchObject({
+        status: 'linked',
+        overlay: 'working-tree',
+        node: 'file:src/brandNew.ts',
+      });
+
+      const payLink = doc?.files.find((f) => f.relativePath === 'src/pay.ts');
+      expect(payLink?.surfaceChanged).toBe('exports-touched');
+      const brandNewCaller = payLink?.neighbours.find((n) => n.path === 'src/brandNew.ts');
+      expect(brandNewCaller?.impactKind).toBe('symbol-impacted');
+      const retryCaller = payLink?.neighbours.find((n) => n.path === 'src/retry.ts');
+      expect(retryCaller?.impactKind).toBe('file-coupled');
+    } finally {
+      rmSync(wtRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('computes deterministic causal SessionFreshness across collision, superseding, head-drifted, uncommitted, and current states', async () => {
+    const makeState = (opts: {
+      id: string;
+      status: 'working' | 'waiting' | 'idle' | 'ended';
+      ts: string;
+      files?: string[];
+      commits?: string[];
+      head?: string;
+      worktreeRoot?: string;
+      verifyPass?: boolean;
+    }) => {
+      const wt = opts.worktreeRoot ?? REPO;
+      const b = new EventBuilder(opts.id, opts.ts);
+      const st = createInitialState({
+        sessionId: opts.id,
+        provider: 'claude-code',
+        providerSessionId: opts.id.replace('claude-code:', ''),
+        cwd: wt,
+      });
+      const events: StoredEvent[] = [b.sessionStarted(wt, 'model'), b.turnStarted('Work')];
+      for (const [idx, rel] of (opts.files ?? []).entries()) {
+        events.push(...b.edit(`e${idx}`, `${wt}/${rel}`, 3, 1));
+      }
+      if (opts.files && opts.files.length > 0) {
+        events.push(
+          b.raw({
+            id: 'loc:1',
+            kind: 'file.located',
+            files: opts.files.map((rel) => ({
+              path: `${wt}/${rel}`,
+              repository: { root: wt, path: rel, mainRoot: REPO },
+            })),
+          } as never),
+        );
+      }
+      if (opts.verifyPass) {
+        events.push(...b.command('v1', 'pnpm vitest run', 'Tests  4 passed (4)', { exitCode: 0 }));
+      }
+      for (const [idx, sha] of (opts.commits ?? []).entries()) {
+        events.push(
+          ...b.command(`g${idx}`, 'git commit -m "ok"', `[main ${sha.slice(0, 7)}] ok`, {
+            exitCode: 0,
+            gitOperation: { commit: { sha } },
+          }),
+        );
+      }
+      if (opts.status !== 'working' && opts.status !== 'waiting') {
+        events.push(b.turnEnded('Done.'));
+        if (opts.head) {
+          events.push(snapshot(b, 'git:end', wt, opts.head, 'turn.ended'));
+        }
+        if (opts.status === 'ended') events.push(b.sessionEnded());
+      }
+      for (const ev of events) applyEvent(st, ev);
+      st.status = opts.status;
+      return st;
+    };
+
+    const baseState = makeState({
+      id: 'claude-code:s-base',
+      status: 'ended',
+      ts: '2026-10-02T10:00:00.000Z',
+      files: ['src/pay.ts', 'src/retry.ts', 'src/a.ts', 'src/b.ts'],
+      commits: [START],
+      head: START,
+    });
+
+    // 1. Concurrent collision (same worktree, active working peer)
+    const activePeer = makeState({
+      id: 'claude-code:s-active',
+      status: 'working',
+      ts: '2026-10-02T10:05:00.000Z',
+      files: ['src/pay.ts', 'src/retry.ts'],
+      worktreeRoot: REPO,
+    });
+    const collision = computeSessionFreshness(baseState, [{ state: activePeer }]);
+    expect(collision.state).toBe('concurrent-collision');
+    expect(collision.summary).toBe('Concurrent edit collision with 1 active session on 2 files');
+    expect(collision.concurrentCollisions?.[0]?.sameWorktree).toBe(true);
+
+    // 2. Superseded by later session
+    const laterPeer = makeState({
+      id: 'claude-code:s-later',
+      status: 'ended',
+      ts: '2026-10-02T11:00:00.000Z',
+      files: ['src/pay.ts', 'src/retry.ts'],
+      commits: [END],
+      verifyPass: true,
+    });
+    const superseded = computeSessionFreshness(baseState, [{ state: laterPeer }]);
+    expect(superseded.state).toBe('superseded-by-session');
+    expect(superseded.summary).toBe('2 of 4 edited files were modified in 1 later session');
+    expect(superseded.supersedingSessions?.[0]).toMatchObject({
+      sessionId: 'claude-code:s-later',
+      sharedFiles: ['src/pay.ts', 'src/retry.ts'],
+      verifiedAfter: true,
+    });
+
+    // 3. Head drifted
+    const drifted = computeSessionFreshness(baseState, [], END);
+    expect(drifted.state).toBe('head-drifted');
+    expect(drifted.summary).toBe('Repository HEAD moved since this session ended');
+    expect(drifted.anchoredHead).toBe(START);
+    expect(drifted.currentHead).toBe(END);
+
+    // 4. Uncommitted
+    const uncommittedState = makeState({
+      id: 'claude-code:s-uncommitted',
+      status: 'ended',
+      ts: '2026-10-02T10:00:00.000Z',
+      files: ['src/pay.ts'],
+    });
+    const uncommitted = computeSessionFreshness(uncommittedState, []);
+    expect(uncommitted.state).toBe('uncommitted');
+    expect(uncommitted.summary).toBe('Changes have no recorded git commit in this session');
+
+    // 5. Current
+    const current = computeSessionFreshness(baseState, [], START);
+    expect(current.state).toBe('current');
+    expect(current.summary).toBe('No superseding edits observed across tracked sessions');
+
+    // 6. Owner /api/sessions/:id/brief exposes grounding and freshness
+    const briefRes = await fetch(`${base}/api/sessions/${encodeURIComponent(LIVE)}/brief`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(briefRes.status).toBe(200);
+    const briefBody = (await briefRes.json()) as {
+      grounding?: unknown;
+      freshness?: { state: string } | null;
+      brief?: { freshness?: { state: string }; grounding?: unknown };
+    };
+    expect(briefBody.grounding).toBeDefined();
+    expect(briefBody.freshness).not.toBeNull();
+    expect(briefBody.brief?.freshness).toBeDefined();
+    expect(briefBody.brief?.grounding).toBeDefined();
   });
 });

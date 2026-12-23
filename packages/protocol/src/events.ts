@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EventSourceSchema, ExitStatusSchema } from './provenance.ts';
+import { EpistemicSchema, EventSourceSchema, ExitStatusSchema } from './provenance.ts';
 import { CanonicalTimestampSchema } from './timestamps.ts';
 
 /**
@@ -516,6 +516,357 @@ export const CanvasBlockSchema = z.object({
 });
 export type CanvasBlock = z.infer<typeof CanvasBlockSchema>;
 
+/**
+ * Communicative moves of the engineering supervision brief (Mann & Thompson RST):
+ * - `action-scope`: Nucleus: what changed (or was investigated) and why.
+ * - `mechanism-blast`: Satellite (Elaboration / Result): internal coupling and untouched callers.
+ * - `epistemic-verification`: Satellite (Evidence / Concession): observed checks vs. unverified surface.
+ * - `next-focus`: Satellite (Enablement): immediate human supervision priority.
+ */
+export const CanvasBriefMoveKindSchema = z.enum([
+  'action-scope',
+  'mechanism-blast',
+  'epistemic-verification',
+  'next-focus',
+]);
+export type CanvasBriefMoveKind = z.infer<typeof CanvasBriefMoveKindSchema>;
+
+export const CanvasBriefRhetoricalRelationSchema = z.enum([
+  'nucleus',
+  'elaboration',
+  'causal-result',
+  'evidence',
+  'concession',
+  'enablement',
+]);
+export type CanvasBriefRhetoricalRelation = z.infer<typeof CanvasBriefRhetoricalRelationSchema>;
+
+export const CanvasBriefTokenKindSchema = z.enum([
+  'file',
+  'file-rollup',
+  'caller',
+  'caller-rollup',
+  'check',
+  'command',
+  'subagent',
+  'commit',
+  'review',
+  'plan',
+  'turn',
+  'metric',
+]);
+export type CanvasBriefTokenKind = z.infer<typeof CanvasBriefTokenKindSchema>;
+
+export const CanvasBriefTextSegmentSchema = z.object({
+  kind: z.literal('text'),
+  text: z.string().max(360),
+});
+export type CanvasBriefTextSegment = z.infer<typeof CanvasBriefTextSegmentSchema>;
+
+export const EpistemicDriftKindSchema = z.enum([
+  'invalidated',
+  'regressed',
+  'blast-expanded',
+  'newly-touched',
+  'newly-proven',
+  'unchanged',
+]);
+export type EpistemicDriftKind = z.infer<typeof EpistemicDriftKindSchema>;
+
+export const CanvasBriefTokenSegmentSchema = z.object({
+  kind: z.literal('token'),
+  tokenKind: CanvasBriefTokenKindSchema,
+  /** Concise human-scannable surface text, e.g. "SessionCanvas.tsx" or "+3 more files". */
+  label: z.string().max(160),
+  /** Optional secondary badge text inside the token, e.g. "+84 -12" or "1/7 failed". */
+  detail: z.string().max(80).optional(),
+  /** Epistemic provenance of this specific token. */
+  epistemic: EpistemicSchema,
+  /** Visual tone for semantic styling in the brief. */
+  tone: z.enum(['neutral', 'good', 'warn', 'bad', 'accent']).default('neutral'),
+  /**
+   * Verified ground-truth references (`file:<path>`, `call:<callId>`, `edge:<id>`,
+   * `subagent:<id>`, `turn:<index>`). Guaranteed non-empty and validated against
+   * `collectValidCanvasRefs`.
+   */
+  refs: z.array(z.string().max(300)).min(1).max(16),
+  /** Direct `callId` or `eventId` suitable for passing to `onRef(actionRef)` on click. */
+  actionRef: z.string().max(300).optional(),
+  /** Canonical or relative file path for bidirectional topology hover brushing. */
+  focusPath: z.string().max(300).optional(),
+  /** Multiple canonical or relative file paths for rollup token hover brushing. */
+  focusPaths: z.array(z.string().max(300)).max(16).optional(),
+  /** Epistemic drift status when evaluating a cross-turn or since-seen delta. */
+  deltaStatus: EpistemicDriftKindSchema.optional(),
+  /** Line additions for Tufte word-sized diff spark-bar rendering. */
+  additions: z.number().int().nonnegative().optional(),
+  /** Line deletions for Tufte word-sized diff spark-bar rendering. */
+  deletions: z.number().int().nonnegative().optional(),
+  /** Recent check run outcomes for Tufte word-sized check tick strips. */
+  checkOutcomes: z
+    .array(z.enum(['pass', 'fail', 'partial', 'unknown']))
+    .max(12)
+    .optional(),
+});
+export type CanvasBriefTokenSegment = z.infer<typeof CanvasBriefTokenSegmentSchema>;
+
+export const CanvasBriefSegmentSchema = z.discriminatedUnion('kind', [
+  CanvasBriefTextSegmentSchema,
+  CanvasBriefTokenSegmentSchema,
+]);
+export type CanvasBriefSegment = z.infer<typeof CanvasBriefSegmentSchema>;
+
+export const CanvasBriefMoveSchema = z.object({
+  kind: CanvasBriefMoveKindSchema,
+  relation: CanvasBriefRhetoricalRelationSchema,
+  /** Dominant epistemic class of the move's assertion. */
+  epistemic: EpistemicSchema,
+  /** Structured inline segments (text + interactive provenance tokens). */
+  segments: z.array(CanvasBriefSegmentSchema).min(1).max(24),
+  /** Pre-rendered plain text of `segments` for CLI, screen readers, and copy-to-clipboard. */
+  plainText: z.string().max(600),
+  /** Union of all verified refs cited within this move. */
+  refs: z.array(z.string().max(300)).max(24),
+});
+export type CanvasBriefMove = z.infer<typeof CanvasBriefMoveSchema>;
+
+export const SessionArchetypeSchema = z.enum([
+  'verified-edit',
+  'failing-or-unverified-edit',
+  'blast-radius-edit',
+  'read-only-exploration',
+  'active-mid-flight',
+]);
+export type SessionArchetype = z.infer<typeof SessionArchetypeSchema>;
+
+export const SessionStatusSchema = z.enum(['working', 'idle', 'waiting', 'ended', 'unknown']);
+export type SessionStatus = z.infer<typeof SessionStatusSchema>;
+
+export const CrossLaneOverlapSchema = z.object({
+  sessionId: z.string(),
+  sessionTitle: z.string().optional(),
+  status: SessionStatusSchema.optional(),
+  sameWorktree: z.boolean().optional(),
+  worktreeRoot: z.string().optional(),
+  worktreeName: z.string().optional(),
+  branch: z.string().optional(),
+  sharedFiles: z.array(z.string()),
+  sharedDependents: z.array(z.string()),
+});
+export interface CrossLaneOverlap {
+  sessionId: string;
+  sessionTitle?: string;
+  status?: SessionStatus;
+  sameWorktree?: boolean;
+  worktreeRoot?: string;
+  worktreeName?: string;
+  branch?: string;
+  sharedFiles: string[];
+  sharedDependents: string[];
+}
+
+export const ClaimGroundingStatusSchema = z.enum([
+  'corroborated',
+  'static-checked',
+  'implemented-unverified',
+  'announced-only',
+  'contradicted',
+  'superseded',
+  'unverifiable',
+]);
+export type ClaimGroundingStatus = z.infer<typeof ClaimGroundingStatusSchema>;
+
+export const GroundedPlanItemSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  status: PlanItemStatusSchema,
+  activeForm: z.string().optional(),
+  grounding: ClaimGroundingStatusSchema,
+  epistemic: EpistemicSchema,
+  citedFiles: z.array(z.string()),
+  matchedFiles: z.array(z.string()),
+  reason: z.string().optional(),
+  refs: z.array(z.string()),
+});
+export type GroundedPlanItem = z.infer<typeof GroundedPlanItemSchema>;
+
+export const GroundedClaimKindSchema = z.enum([
+  'status',
+  'discovery',
+  'approach',
+  'verification',
+  'remaining',
+  'question',
+  'summary',
+  'other',
+]);
+export type GroundedClaimKind = z.infer<typeof GroundedClaimKindSchema>;
+
+export const GroundedClaimItemSchema = z.object({
+  id: z.string(),
+  seq: z.number().int().nonnegative(),
+  ts: CanonicalTimestampSchema,
+  turnId: z.string().optional(),
+  agentId: z.string().optional(),
+  kind: GroundedClaimKindSchema,
+  text: z.string(),
+  grounding: ClaimGroundingStatusSchema,
+  epistemic: EpistemicSchema,
+  citedFiles: z.array(z.string()),
+  matchedFiles: z.array(z.string()),
+  supersededBySeq: z.number().int().nonnegative().optional(),
+  reason: z.string().optional(),
+  refs: z.array(z.string()),
+});
+export type GroundedClaimItem = z.infer<typeof GroundedClaimItemSchema>;
+
+export const SessionGroundingCountsSchema = z.object({
+  corroborated: z.number().int().nonnegative(),
+  staticChecked: z.number().int().nonnegative(),
+  implementedUnverified: z.number().int().nonnegative(),
+  announcedOnly: z.number().int().nonnegative(),
+  contradicted: z.number().int().nonnegative(),
+  superseded: z.number().int().nonnegative(),
+});
+export type SessionGroundingCounts = z.infer<typeof SessionGroundingCountsSchema>;
+
+export const SessionGroundingSummarySchema = z.object({
+  planItems: z.array(GroundedPlanItemSchema),
+  claims: z.array(GroundedClaimItemSchema),
+  stalePlan: z.boolean(),
+  counts: SessionGroundingCountsSchema,
+});
+export type SessionGroundingSummary = z.infer<typeof SessionGroundingSummarySchema>;
+
+export const SessionFreshnessStateSchema = z.enum([
+  'current',
+  'concurrent-collision',
+  'superseded-by-session',
+  'head-drifted',
+  'uncommitted',
+]);
+export type SessionFreshnessState = z.infer<typeof SessionFreshnessStateSchema>;
+
+export const SupersedingSessionRefSchema = z.object({
+  sessionId: z.string(),
+  sessionTitle: z.string().optional(),
+  status: z.string().optional(),
+  sharedFiles: z.array(z.string()),
+  verifiedAfter: z.boolean().optional(),
+  latestChangeAt: z.string().optional(),
+});
+export type SupersedingSessionRef = z.infer<typeof SupersedingSessionRefSchema>;
+
+export const ConcurrentCollisionRefSchema = z.object({
+  sessionId: z.string(),
+  sessionTitle: z.string().optional(),
+  status: z.string().optional(),
+  sameWorktree: z.boolean(),
+  worktreeRoot: z.string().optional(),
+  worktreeName: z.string().optional(),
+  branch: z.string().optional(),
+  sharedFiles: z.array(z.string()),
+  sharedDependents: z.array(z.string()),
+});
+export type ConcurrentCollisionRef = z.infer<typeof ConcurrentCollisionRefSchema>;
+
+export const SessionFreshnessSchema = z.object({
+  state: SessionFreshnessStateSchema,
+  epistemic: z.enum(['observed', 'inferred']),
+  summary: z.string(),
+  anchoredHead: z.string().optional(),
+  currentHead: z.string().optional(),
+  supersedingSessions: z.array(SupersedingSessionRefSchema).optional(),
+  concurrentCollisions: z.array(ConcurrentCollisionRefSchema).optional(),
+});
+export type SessionFreshness = z.infer<typeof SessionFreshnessSchema>;
+
+export const VerificationMethodSchema = z.enum([
+  'test',
+  'typecheck',
+  'lint',
+  'build',
+  'design',
+  'other',
+]);
+export type VerificationMethod = z.infer<typeof VerificationMethodSchema>;
+
+export const CanvasVerificationMethodEntrySchema = z.object({
+  method: VerificationMethodSchema,
+  status: z.enum(['verified', 'passed', 'failed', 'stale', 'unverified', 'none']),
+  outcome: z.enum(['pass', 'fail', 'partial', 'unknown']).optional(),
+  label: z.string().optional(),
+  command: z.string().optional(),
+  stale: z.boolean().optional(),
+  lastRunAt: z.string().optional(),
+});
+export type CanvasVerificationMethodEntry = z.infer<typeof CanvasVerificationMethodEntrySchema>;
+
+export const CanvasVerificationMoveSchema = z.object({
+  methods: z.array(CanvasVerificationMethodEntrySchema),
+  invalidatedCount: z.number().int().nonnegative(),
+  unverifiedCount: z.number().int().nonnegative().optional(),
+  verifiedCount: z.number().int().nonnegative().optional(),
+  failedCount: z.number().int().nonnegative().optional(),
+});
+export type CanvasVerificationMove = z.infer<typeof CanvasVerificationMoveSchema>;
+
+export const CanvasFootprintFileSchema = z.object({
+  path: z.string(),
+  status: z.enum(['verified', 'unverified', 'failed']),
+  linesAdded: z.number().int().nonnegative().optional(),
+  linesRemoved: z.number().int().nonnegative().optional(),
+  module: z.string().optional(),
+  drift: EpistemicDriftKindSchema.optional(),
+});
+export type CanvasFootprintFile = z.infer<typeof CanvasFootprintFileSchema>;
+
+export const CanvasFootprintModuleSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  files: z.array(z.string()),
+});
+export type CanvasFootprintModule = z.infer<typeof CanvasFootprintModuleSchema>;
+
+export const CanvasFootprintMoveSchema = z.object({
+  editedFiles: z.array(CanvasFootprintFileSchema),
+  modules: z.array(CanvasFootprintModuleSchema).optional(),
+  blastRadius: z.object({
+    unverifiedDependents: z.number().int().nonnegative(),
+    untouchedCallers: z.array(z.string()).optional(),
+  }),
+});
+export type CanvasFootprintMove = z.infer<typeof CanvasFootprintMoveSchema>;
+
+export const CanvasBriefClaimSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  citedFiles: z.array(z.string()).optional(),
+  refs: z.array(z.string()).optional(),
+  grounding: ClaimGroundingStatusSchema.optional(),
+  supersededBySeq: z.number().int().nonnegative().optional(),
+});
+export type CanvasBriefClaim = z.infer<typeof CanvasBriefClaimSchema>;
+
+export const CanvasBriefSpecSchema = z.object({
+  archetype: SessionArchetypeSchema,
+  /** Whether any move incorporates `explained` model prose alongside deterministic telemetry. */
+  mode: z.enum(['deterministic', 'hybrid-explained']),
+  moves: z.array(CanvasBriefMoveSchema).min(2).max(4),
+  crossLaneOverlaps: z.array(CrossLaneOverlapSchema).optional(),
+  grounding: SessionGroundingSummarySchema.optional(),
+  freshness: SessionFreshnessSchema.optional(),
+  move1Intent: z
+    .object({
+      claims: z.array(CanvasBriefClaimSchema).optional(),
+    })
+    .optional(),
+  move2Footprint: CanvasFootprintMoveSchema.optional(),
+  move3Verification: CanvasVerificationMoveSchema.optional(),
+  claims: z.array(CanvasBriefClaimSchema).optional(),
+});
+export type CanvasBriefSpec = z.infer<typeof CanvasBriefSpecSchema>;
+
 export const CanvasSpecSchema = z.object({
   format: z.literal('salidium.canvas-spec/v1'),
   composer: z.enum(['deterministic', 'model']),
@@ -523,6 +874,8 @@ export const CanvasSpecSchema = z.object({
   headline: z.string().max(240),
   recommendedDensity: z.enum(['files', 'modules']),
   blocks: z.array(CanvasBlockSchema).min(1).max(6),
+  /** Structured 2-to-4 move engineering supervision brief with verified inline provenance tokens. */
+  brief: CanvasBriefSpecSchema.optional(),
 });
 export type CanvasSpec = z.infer<typeof CanvasSpecSchema>;
 

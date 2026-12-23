@@ -25,6 +25,7 @@ export {
   excerpt,
   hunksFromUnifiedDiff,
   normalizeProviderTimestamp,
+  parseMarkdownPlan,
   pathArgumentMetadata,
   safeJson,
 } from './recordHelpers.ts';

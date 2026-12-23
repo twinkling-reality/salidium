@@ -1,3 +1,36 @@
+export type {
+  CompanionConfig,
+  CompanionTlsConfig,
+  DiscoveredCompanionAddresses,
+  EnableCompanionOptions,
+} from './companion/config.ts';
+export {
+  COMPANION_CONFIG_FILE,
+  companionConfigPath,
+  defaultCompanionConfig,
+  disableCompanionMode,
+  discoverCompanionAddresses,
+  enableCompanionMode,
+  loadCompanionConfig,
+  saveCompanionConfig,
+} from './companion/config.ts';
+export type {
+  CompanionCredentialRecord,
+  IssuedCompanionCredential,
+} from './companion/credentials.ts';
+export {
+  COMPANION_CREDENTIALS_FILE,
+  COMPANION_TOKEN_PATTERN,
+  COMPANION_TOKEN_PREFIX,
+  CompanionCredentialVerifier,
+  companionCredentialsPath,
+  issueCompanionCredential,
+  listCompanionCredentials,
+  MAX_COMPANION_CREDENTIALS,
+  revokeCompanionCredential,
+  verifyCompanionToken,
+} from './companion/credentials.ts';
+export { encodeQrMatrix, renderTerminalQr } from './companion/qr.ts';
 export type { DaemonConfig } from './config/daemonConfig.ts';
 export {
   DEFAULT_HISTORY_DAYS,
@@ -62,6 +95,40 @@ export {
   inspectBuiltInHooks,
 } from './ingest/hookConfiguration.ts';
 export { HOOK_PAUSE_FILE, HOOK_PAUSE_LEASE_MS } from './ingest/limits.ts';
+export type {
+  GetTriadStatusOptions,
+  NoruTriadStatus,
+  PalateTriadStatus,
+  SeorakTriadStatus,
+  TriadBridgeOptions,
+  TriadStatus,
+} from './integrations/triadBridge.ts';
+export {
+  DEFAULT_SEORAK_URL,
+  DEFAULT_TRIAD_CACHE_TTL_MS,
+  DEFAULT_TRIAD_TIMEOUT_MS,
+  TriadBridge,
+} from './integrations/triadBridge.ts';
+export type {
+  ComputeSessionFreshnessOptions,
+  CrossLaneOverlap,
+  CrossLaneSessionDescriptor,
+  FreshnessPeerInput,
+  PeerSessionEntry,
+  ReverseImportGraph,
+  SessionLinks,
+  SessionLinksDeps,
+} from './links/sessionLinks.ts';
+export {
+  changedFiles,
+  computeCrossLaneOverlaps,
+  computeSessionFreshness,
+  computeSessionLinks,
+  createSessionLinks,
+  SessionExecutionLinksSchema,
+  sessionAnchors,
+  withholdMapText,
+} from './links/sessionLinks.ts';
 export {
   DEFAULT_LOG_FILES,
   DEFAULT_LOG_MAX_BYTES,
@@ -149,6 +216,14 @@ export {
   revokeRepository,
 } from './projectMap/optIn.ts';
 export { DaemonProjectMapService } from './projectMap/service.ts';
+export type { WorkingTreeOverlayOptions } from './projectMap/workingTreeOverlay.ts';
+export {
+  applyWorkingTreeOverlay,
+  MAX_OVERLAY_FILE_BYTES,
+  MAX_OVERLAY_FILES,
+  normalizeOverlayCandidatePath,
+  overlayWorkingTree,
+} from './projectMap/workingTreeOverlay.ts';
 export { effectiveCadence } from './sessions/sessionCoordinator.ts';
 export type {
   StoreLayoutInspection,

@@ -150,6 +150,7 @@ export function parseClaudeCodeHookPayload(
           kind: 'plan.updated',
           mode: plan.mode,
           items: plan.items,
+          ...(plan.explanation ? { explanation: plan.explanation } : {}),
         });
       return events;
     }

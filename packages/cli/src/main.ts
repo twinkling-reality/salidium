@@ -9,7 +9,24 @@ import {
   SqliteStore,
   startDaemon,
 } from '@salidium/daemon';
+import { runCheckSessionCommand } from './commands/checkSession.ts';
+import { runCompanionCommand } from './commands/companion.ts';
 import { doctorCommand } from './commands/doctor.ts';
+import {
+  runCatalogCommand,
+  runCheckpointCommand,
+  runCompareCommand,
+  runDiagnosticsCommand,
+  runExploreCommand,
+  runGraphCommand,
+  runInvariantsCommand,
+  runPackCommand,
+  runReviewCommand,
+  runScipCommand,
+  runTestsCommand,
+  runTourCommand,
+} from './commands/engineCli.ts';
+import { runHookCommand } from './commands/hookInstall.ts';
 import {
   runAuditClaimsCommand,
   runForgetCommand,
@@ -19,6 +36,8 @@ import {
   runShowCommand,
   runStorageCommand,
 } from './commands/ingest.ts';
+import { runMcpCommand } from './commands/mcp.ts';
+import { runMcpInstallCommand } from './commands/mcpInstall.ts';
 import { runMapCommand } from './commands/projectMap.ts';
 import {
   runConfigCommand,
@@ -27,6 +46,7 @@ import {
   runUpCommand,
   serviceCommand,
 } from './commands/service.ts';
+import { runSetupCommand } from './commands/setup.ts';
 import {
   currentExplanationState,
   ensureDaemon,
@@ -42,6 +62,7 @@ import {
   validateDaemonEnvironment,
 } from './commands/shared.ts';
 import { maintenanceCommand, statusCommand } from './commands/status.ts';
+import { runVerifyCommand } from './commands/verify.ts';
 import { runConsumerCommand } from './consumerCommand.ts';
 import { explanationMode } from './explanationMode.ts';
 import { clearsPauseOnRun } from './pauseOnRun.ts';
@@ -114,6 +135,56 @@ Usage:
                                 Stop mapping a repository and delete its cached maps
   salidium map show REPOSITORY [COMMIT]
                                 Print a summary of the map at a commit (default HEAD)
+  salidium companion pair [NAME]
+                                Mint a persistent read-only companion token and print a QR code
+  salidium companion enable|disable|status|list|revoke
+                                Manage iPad Pro / LAN / Tailscale companion display access
+  salidium check-session [SESSION] [--since=last-pass] [--fail-on-drift]
+                                Evaluate epistemic drift and print a Counterfactual Steering Brief
+  salidium review [PATH] [--base=REF] [--head=REF] [--format=text|json|markdown|sarif]
+                                [--fail-on-invariant] [--fail-on-risk=medium|high] [--precise]
+                                [--repo=PATH] [--export-constraints] [--pack] [--invariants=PATH]
+                                [--record-drift] [--json]
+                                Deterministic structural ChangeReview, invariants, transitive blast radius
+  salidium diagnostics [PATH] [--category=NAME] [--precise] [--repo=PATH] [--drift] [--pack] [--json]
+                                Verified 7-family RepoDiagnostics including AST/CFG boundary dataflow and soundness-honest unused exports
+  salidium verify [PATH] [--base=REF] [--head=REF] [--patch=FILE] [--run-tests]
+                                [--fail-on-invariant] [--fail-on-dataflow] [--fail-on-risk=medium|high]
+                                [--precise] [--session=ID] [--json]
+                                Unified deterministic verification (ChangeReview + Invariants + Dataflow + AffectedTests)
+  salidium graph <overview|expand|trace|impact> [PATH] [--depth=0|1] [--audience=ROLE]
+                                [--precise] [--repo=PATH] [--json]
+                                Deterministic UnderstandingGraph overview, node expand, execution trace, impact
+  salidium invariants <init|check|drift> [PATH] [--force] [--invariants=PATH] [--precise]
+                                [--record] [--format=text|json|sarif] [--json]
+                                Bootstrap, verify, and track longitudinal architectural invariants and drift
+  salidium checkpoint <build|inspect|export|import> [PATH] [--output=FILE] [--commit=REF]
+                                [--expected-commit=SHA] [--json]
+                                Build, verify, export, and import commit-pinned SLCP zstd checkpoints
+  salidium scip <build|import|inspect> [ARG] [PATH] [--lang=rust|python|go|ts|auto]
+                                [--timeout-ms=N] [--in-repo] [--prefix=SUBDIR] [--json]
+                                Build, validate, and install polyglot SCIP compiler indexes (.salidium/index.scip)
+  salidium tests [PATH] [--base=REF] [--head=REF] [--precise] [--prefix=P] [--json]
+                                Minimal affected test selection (proved vs heuristic) and uncovered entrypoints
+  salidium explore [PATH] [--no-open] [--json]
+                                Open interactive Explorer UI or print Depth 0/1 structural overview
+  salidium pack [PATH] [--query=Q] [--symbol=S] [--loc=P:S-E] [--already-shown=P:S-E] [--budget-tokens=N]
+                                Deduplicated token-budgeted surgical context.pack for coding agents
+  salidium catalog <add|roots|remove|rescan|repos|search|recall> [--trust-zone=ZONE] [--nda-lock] [--json]
+                                Manage opt-in repo roots and fail-closed TrustZone portfolio recall
+  salidium compare <CATALOG_ID> [PATH] [--topic=TOPIC] [--trust-zone=ZONE] [--allow-personal] [--nda-lock]
+                                Dual-snapshot-verified ComparisonView against a read-only reference repo
+  salidium tour [PATH] [--curated=ID] [--list-curated] [--url=HTTPS] [--mode=tarball|git] [--json]
+                                Commit-pinned GuidedTourView over local repo or sandboxed OSS snapshot
+  salidium mcp                  Run the Salidium stdio MCP server (session + read-only engine tools)
+  salidium mcp install [claude-code|cursor|codex|antigravity|all] [--with-guardrails] [--dry-run] [--config-dir=PATH] [--json]
+                                Safely configure the local Salidium MCP server and opt-in agent guardrail hooks
+  salidium hook <install|uninstall> [pre-commit|pre-push|claude-code|codex|all] [PATH]
+                                [--agent-hooks=claude-code|codex|all] [--config-dir=PATH] [--dry-run]
+                                [--fail-on-risk=medium|high] [--json]
+                                Install or remove opt-in git invariant/risk gates and Claude Code / Codex guardrail hooks
+  salidium setup [--companion] [--stack]
+                                Configure hooks, discover Seorak/Palate/Noru, and pair iPad Pro
   salidium audit-claims         Measure the claim classifier against every session in your store
                                 --sample=N (default 8), --only=rule, --seed=N, --limit=N, --json
 
@@ -376,6 +447,63 @@ async function main(argv: string[]): Promise<number> {
           err: (text) => process.stderr.write(text),
         },
       );
+    case 'companion':
+      return runCompanionCommand(
+        salidiumHome,
+        arg,
+        args,
+        argv,
+        { json: jsonOutput },
+        {
+          out: (text) => process.stdout.write(text),
+          err: (text) => process.stderr.write(text),
+        },
+      );
+    case 'check-session':
+    case 'check':
+    case 'verify-turn':
+      return runCheckSessionCommand(arg, argv, {
+        home: salidiumHome,
+        json: jsonOutput,
+      });
+    case 'mcp':
+      if (arg === 'install') {
+        return runMcpInstallCommand(argv, { json: jsonOutput });
+      }
+      return runMcpCommand(salidiumHome);
+    case 'hook':
+      return runHookCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'review':
+      return runReviewCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'diagnostics':
+      return runDiagnosticsCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'graph':
+      return runGraphCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'explore':
+      return runExploreCommand(argv, { home: salidiumHome, json: jsonOutput, noOpen });
+    case 'pack':
+      return runPackCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'catalog':
+      return runCatalogCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'compare':
+      return runCompareCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'tour':
+      return runTourCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'invariants':
+      return runInvariantsCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'checkpoint':
+      return runCheckpointCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'scip':
+      return runScipCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'tests':
+      return runTestsCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'verify':
+      return runVerifyCommand(argv, { home: salidiumHome, json: jsonOutput });
+    case 'setup':
+      return runSetupCommand(argv, {
+        home: salidiumHome,
+        json: jsonOutput,
+      });
     case 'doctor':
       return doctorCommand({
         json: jsonOutput,

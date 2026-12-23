@@ -59,6 +59,11 @@ export default defineConfig({
               test: /node_modules\/(?:zustand|@tanstack)\//,
               includeDependenciesRecursively: true,
             },
+            {
+              name: 'salidium-core',
+              test: /packages\/(?:core|protocol|project-map)\/|node_modules\/zod\//,
+              includeDependenciesRecursively: true,
+            },
           ],
         },
       },

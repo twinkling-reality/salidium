@@ -108,7 +108,7 @@ describe("the coordinator's default explainer", () => {
     const { c, sessionId } = coordinator(() => ({ backend: 'ollama', model: 'local:1b' }));
     c.ingest([event(sessionId, 'turn.started', 1), event(sessionId, 'turn.ended', 1)]);
     expect(await settled(c)).toBe('generated');
-    expect(requests).toEqual(['POST /api/show', 'POST /api/chat']);
+    expect(requests).toEqual(['GET /api/ps', 'POST /api/show', 'POST /api/chat']);
     expect(c.state.explained?.model).toBe('local:1b · Ollama');
   });
 
@@ -128,7 +128,7 @@ describe("the coordinator's default explainer", () => {
     c.ingest([event(sessionId, 'turn.started', 2), event(sessionId, 'turn.ended', 2)]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(await settled(c)).toBe('generated');
-    expect(requests).toEqual(['POST /api/show', 'POST /api/chat']);
+    expect(requests).toEqual(['GET /api/ps', 'POST /api/show', 'POST /api/chat']);
   });
 
   it('generates nothing when no stored choice was handed to it', async () => {

@@ -9,6 +9,7 @@ import {
   type ProjectMap,
   ProjectMapSchema,
   type ProjectMapService,
+  type WorkingTreeOverlayInput,
 } from '@salidium/project-map';
 import type { Logger } from '../logging/logger.ts';
 import { DEFAULT_BOUNDS, type MapBounds, MapOverBound } from './build.ts';
@@ -21,6 +22,15 @@ import {
 } from './gitObjects.ts';
 import { OptInVerifier, type StoredRepository } from './optIn.ts';
 import { mapFromObjectStore } from './source.ts';
+import { applyWorkingTreeOverlay } from './workingTreeOverlay.ts';
+
+export {
+  applyWorkingTreeOverlay,
+  MAX_OVERLAY_FILE_BYTES,
+  MAX_OVERLAY_FILES,
+  overlayWorkingTree,
+  type WorkingTreeOverlayOptions,
+} from './workingTreeOverlay.ts';
 
 /** Builds one at a time; a request arriving while this many wait is told to retry. */
 export const MAX_QUEUED_BUILDS = 4;
@@ -181,6 +191,34 @@ export class DaemonProjectMapService implements ProjectMapService {
   async getMap(mainRoot: string, commit: string): Promise<MapResult> {
     const document = await this.getMapDocument(mainRoot, commit);
     return document.ok ? { ok: true, map: document.map } : document;
+  }
+
+  /**
+   * Returns a new `ProjectMap` with dirty uncommitted working-tree files overlaid onto `baseMap`
+   * when `input.mainRoot` is opted in. Never mutates the cached committed map or `/project-map/v0/maps`.
+   */
+  overlayWorkingTree(baseMap: ProjectMap, input: WorkingTreeOverlayInput): ProjectMap {
+    return applyWorkingTreeOverlay(baseMap, {
+      ...input,
+      isOptedIn: (root) => this.isOptedIn(root),
+    });
+  }
+
+  /**
+   * Resolves the committed map at `(mainRoot, commit)` and applies a bounded working-tree overlay
+   * for live uncommitted session files.
+   */
+  async getOverlaidMap(
+    mainRoot: string,
+    commit: string,
+    overlay: Omit<WorkingTreeOverlayInput, 'mainRoot'>,
+  ): Promise<MapResult> {
+    const result = await this.getMap(mainRoot, commit);
+    if (!result.ok) return result;
+    return {
+      ok: true,
+      map: this.overlayWorkingTree(result.map, { ...overlay, mainRoot }),
+    };
   }
 
   /**

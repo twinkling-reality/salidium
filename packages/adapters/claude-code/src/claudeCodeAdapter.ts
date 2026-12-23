@@ -22,12 +22,33 @@ const MAIN_FILE = new RegExp(`/projects/[^/]+/(${UUID})\\.jsonl$`);
 const SUBAGENT_FILE = new RegExp(
   `/projects/[^/]+/(${UUID})/subagents/(?:[^/]+/)*agent-([0-9a-z]+)\\.jsonl$`,
 );
+const EXTRA_MAIN_REL = new RegExp(`^(?:[^/]+/)?(${UUID})\\.jsonl$`);
+const EXTRA_SUBAGENT_REL = new RegExp(
+  `^(?:[^/]+/)?(${UUID})/subagents/(?:[^/]+/)*agent-([0-9a-z]+)\\.jsonl$`,
+);
+
+export function parseExtraClaudeDirs(raw = process.env.SALIDIUM_EXTRA_CLAUDE_DIRS): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[:,]/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+}
 
 export const claudeCodeAdapter: ProviderAdapter = {
   id: 'claude-code',
   sessionRoots(home: string): string[] {
     const configDir = process.env.CLAUDE_CONFIG_DIR ?? join(home, '.claude');
-    return [join(configDir, 'projects')];
+    const roots = new Set<string>([join(configDir, 'projects')]);
+    for (const extraDir of parseExtraClaudeDirs()) {
+      const trimmed = extraDir.replace(/[/\\]+$/, '');
+      if (!trimmed) continue;
+      if (!/(?:^|[/\\])projects$/.test(trimmed)) {
+        roots.add(join(trimmed, 'projects'));
+      }
+      roots.add(trimmed);
+    }
+    return [...roots];
   },
   matchSessionFile(path: string): SessionFileMatch | undefined {
     const normalizedPath = path.replaceAll('\\', '/');
@@ -41,6 +62,26 @@ export const claudeCodeAdapter: ProviderAdapter = {
         providerSessionId: sub[1],
         agentId: sub[2],
       };
+    for (const extraDir of parseExtraClaudeDirs()) {
+      const prefix = extraDir.replaceAll('\\', '/').replace(/\/+$/, '');
+      if (!prefix || !normalizedPath.startsWith(`${prefix}/`)) continue;
+      const rel = normalizedPath.slice(prefix.length + 1);
+      const extraMain = EXTRA_MAIN_REL.exec(rel);
+      if (extraMain?.[1]) {
+        return {
+          sessionId: makeSessionId('claude-code', extraMain[1]),
+          providerSessionId: extraMain[1],
+        };
+      }
+      const extraSub = EXTRA_SUBAGENT_REL.exec(rel);
+      if (extraSub?.[1] && extraSub[2]) {
+        return {
+          sessionId: makeSessionId('claude-code', extraSub[1]),
+          providerSessionId: extraSub[1],
+          agentId: extraSub[2],
+        };
+      }
+    }
     return undefined;
   },
   createRecordParser(ctx: RecordParserContext) {

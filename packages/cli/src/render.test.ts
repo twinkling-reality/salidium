@@ -1,6 +1,6 @@
 import type { SessionView } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
-import { renderReport } from './render.ts';
+import { renderBriefReport, renderReport } from './render.ts';
 
 /**
  * The terminal renderer prints text an agent wrote, or text an agent read somewhere and repeated.
@@ -76,5 +76,82 @@ describe('renderReport control characters', () => {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are the subject.
     const SGR = /\x1b\[[0-9;]*m/g;
     for (const l of bordered) expect([...l.replace(SGR, '')]).toHaveLength(60);
+  });
+
+  it('renders EXECUTIVE BRIEF, EPISTEMIC DELTA, and COUNTERFACTUAL STEERING boxes without control characters', () => {
+    const out = renderBriefReport(
+      {
+        sessionId: 'claude-code:s1',
+        brief: {
+          archetype: 'failing-or-unverified-edit',
+          mode: 'deterministic',
+          moves: [
+            {
+              kind: 'action-scope',
+              relation: 'thesis',
+              epistemic: 'observed',
+              plainText: 'Updated daemon.ts (+30 -8) across 1 turn.',
+              segments: [{ kind: 'text', text: 'Updated daemon.ts (+30 -8) across 1 turn.' }],
+              refs: [],
+            },
+            {
+              kind: 'epistemic-verification',
+              relation: 'evidence',
+              epistemic: 'observed',
+              plainText: '1 of 2 tests failed.',
+              segments: [{ kind: 'text', text: '1 of 2 tests failed.' }],
+              refs: [],
+            },
+          ],
+        },
+        delta: {
+          scope: { kind: 'since-last-pass' },
+          label: 'Since last passing check',
+          counts: {
+            invalidated: 1,
+            newlyProven: 0,
+            regressed: 0,
+            newlyTouched: 0,
+            blastExpanded: 0,
+            unchanged: 0,
+          },
+          activeFiles: [
+            {
+              path: '/repo/packages/daemon/src/daemon.ts',
+              drift: 'invalidated',
+              linesAdded: 30,
+              linesRemoved: 8,
+              verifiedAfter: false,
+              verificationLevel: 'none',
+            },
+          ],
+          driftByPath: { '/repo/packages/daemon/src/daemon.ts': 'invalidated' },
+        },
+        steering: {
+          sessionId: 'claude-code:s1',
+          epistemic: 'planned',
+          headline: '1 counterfactual steering directive (0 downstream callers protected)',
+          decoupledCallers: [],
+          remainingExposedCallers: [],
+          pendingVerificationPaths: ['/repo/packages/daemon/src/daemon.ts'],
+          directives: [
+            {
+              action: 'revert-edit',
+              targetPath: '/repo/packages/daemon/src/daemon.ts',
+              rationale: 'Revert edits to `/repo/packages/daemon/src/daemon.ts`.',
+            },
+          ],
+          markdown: '## Salidium Steering Brief\n- **[REVERT]** Revert edits to `daemon.ts`.',
+        },
+      },
+      opts,
+    );
+
+    expect(out).toContain('SALIDIUM BRIEF');
+    expect(out).toContain('EXECUTIVE BRIEF');
+    expect(out).toContain('EPISTEMIC DELTA');
+    expect(out).toContain('1 invalidated (✓->?)');
+    expect(out).toContain('COUNTERFACTUAL STEERING');
+    expect(out).toContain('Revert edits to `daemon.ts`.');
   });
 });

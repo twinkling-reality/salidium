@@ -1,6 +1,13 @@
 import type { StreamResnapshotRequired } from '@salidium/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClient, clearToken, rememberToken, resolveToken } from './client.ts';
+import {
+  ApiClient,
+  clearToken,
+  getAuthRealm,
+  readToken,
+  rememberToken,
+  resolveToken,
+} from './client.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -38,11 +45,11 @@ describe('ApiClient.stream', () => {
   it('resolves the stream URL again with the newest received cursor on reconnect', async () => {
     vi.useFakeTimers();
     const paths: string[] = [];
-    let resolveFirstMessage = () => undefined;
+    let resolveFirstMessage: () => void = () => undefined;
     const firstMessage = new Promise<void>((resolve) => {
       resolveFirstMessage = resolve;
     });
-    let resolveSecondFetch = () => undefined;
+    let resolveSecondFetch: () => void = () => undefined;
     const secondFetch = new Promise<void>((resolve) => {
       resolveSecondFetch = resolve;
     });
@@ -132,6 +139,50 @@ describe('ApiClient.sessionLinks', () => {
     );
     await expect(new ApiClient('token').sessionLinks('codex:s1')).rejects.toThrow();
   });
+
+  it('preserves valid crossLaneOverlaps and freshness attached to execution links', async () => {
+    const payload = {
+      ...links,
+      crossLaneOverlaps: [
+        {
+          sessionId: 'claude-code:peer-1',
+          sessionTitle: 'Refactor auth middleware',
+          status: 'working' as const,
+          sameWorktree: true,
+          worktreeRoot: '/repo',
+          worktreeName: 'main',
+          branch: 'feat/auth',
+          sharedFiles: ['packages/daemon/src/auth.ts'],
+          sharedDependents: ['packages/cli/src/open.ts'],
+        },
+      ],
+      freshness: {
+        state: 'concurrent-collision' as const,
+        epistemic: 'observed' as const,
+        summary: 'Concurrent session editing packages/daemon/src/auth.ts in the same worktree',
+        concurrentCollisions: [
+          {
+            sessionId: 'claude-code:peer-1',
+            sessionTitle: 'Refactor auth middleware',
+            status: 'working',
+            sameWorktree: true,
+            worktreeRoot: '/repo',
+            worktreeName: 'main',
+            branch: 'feat/auth',
+            sharedFiles: ['packages/daemon/src/auth.ts'],
+            sharedDependents: ['packages/cli/src/open.ts'],
+          },
+        ],
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 })),
+    );
+    const parsed = await new ApiClient('token').sessionLinks('codex:s1');
+    expect(parsed.crossLaneOverlaps).toEqual(payload.crossLaneOverlaps);
+    expect(parsed.freshness).toEqual(payload.freshness);
+  });
 });
 
 /** A Storage stand-in: one per origin for localStorage, one per tab for sessionStorage. */
@@ -192,5 +243,19 @@ describe('owner token storage', () => {
     clearToken();
     openTab(origin, '');
     expect(resolveToken()).toBeUndefined();
+  });
+
+  it('bootstraps #companion=<token> and salv_ tokens into companion-readonly realm and scrubs the hash', () => {
+    const origin = memoryStorage();
+    const COMP_TOKEN = 'salv_9a8b7c6d5e4f3a2b';
+    const tab = openTab(origin, `#companion=${COMP_TOKEN}`);
+    expect(resolveToken()).toBe(COMP_TOKEN);
+    expect(getAuthRealm()).toBe('companion-readonly');
+    expect(origin.getItem('salidium_token')).toBe(COMP_TOKEN);
+    expect(origin.getItem('salidium_auth_realm')).toBe('companion-readonly');
+    expect(tab.hash).toBe('');
+
+    expect(readToken(COMP_TOKEN)).toBe(COMP_TOKEN);
+    expect(readToken(`http://127.0.0.1:4173/#companion=${COMP_TOKEN}`)).toBe(COMP_TOKEN);
   });
 });

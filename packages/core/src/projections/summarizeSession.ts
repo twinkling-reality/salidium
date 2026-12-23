@@ -1,5 +1,6 @@
-import type { SessionSummary } from '@salidium/protocol';
-import type { RunState } from '../state/runState.ts';
+import type { SessionSummary, SessionTrustState, SessionTrustSummary } from '@salidium/protocol';
+import type { ReviewSeverity, RunState } from '../state/runState.ts';
+import { coversCodeVerification } from '../verification/deriveVerification.ts';
 
 /** A session silent for this long is not credibly "working" (transcript-only sessions never signal their end). */
 export const WORKING_STALE_MS = 15 * 60_000;
@@ -12,16 +13,95 @@ export function effectiveStatus(state: RunState, now: number): SessionSummary['s
   return state.status;
 }
 
+const SEVERITY_RANK: Record<Exclude<ReviewSeverity, 'info'>, number> = {
+  low: 1,
+  medium: 2,
+  high: 3,
+};
+
+function deriveTrustSummary(state: RunState): SessionTrustSummary {
+  const openReviews = state.review.filter(
+    (r) => r.resolvedSeq === undefined && r.severity !== 'info',
+  );
+  const groups = new Map<
+    string,
+    { rule: string; label: string; severity: Exclude<ReviewSeverity, 'info'>; count: number }
+  >();
+  for (const item of openReviews) {
+    const sev = item.severity as Exclude<ReviewSeverity, 'info'>;
+    const existing = groups.get(item.rule);
+    if (existing) {
+      existing.count += 1;
+      if (SEVERITY_RANK[sev] > SEVERITY_RANK[existing.severity]) existing.severity = sev;
+    } else {
+      groups.set(item.rule, { rule: item.rule, label: item.label, severity: sev, count: 1 });
+    }
+  }
+
+  const rankedGroups = [...groups.values()].sort((a, b) => {
+    const sevDiff = SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity];
+    if (sevDiff !== 0) return sevDiff;
+    const aGeneric = a.rule === 'changes-unverified' ? 1 : 0;
+    const bGeneric = b.rule === 'changes-unverified' ? 1 : 0;
+    if (aGeneric !== bGeneric) return aGeneric - bGeneric;
+    return b.count - a.count;
+  });
+
+  const lastVerification = state.verifications[state.verifications.length - 1];
+  const hasFailingCheck =
+    lastVerification?.outcome === 'fail' ||
+    lastVerification?.outcome === 'partial' ||
+    state.verifications.some((v) => !v.stale && (v.outcome === 'fail' || v.outcome === 'partial'));
+
+  const editedFiles = Object.values(state.files);
+  let lastCodePassSeq = 0;
+  for (const v of state.verifications) {
+    if (coversCodeVerification(v)) {
+      if (v.seq > lastCodePassSeq) lastCodePassSeq = v.seq;
+    }
+  }
+
+  let trustState: SessionTrustState;
+  if (hasFailingCheck) {
+    trustState = 'failed';
+  } else if (editedFiles.length === 0 && state.counters.filesChanged === 0) {
+    trustState = 'read-only';
+  } else if (
+    editedFiles.length > 0 &&
+    lastCodePassSeq > 0 &&
+    editedFiles.every((f) => f.lastChangeSeq <= lastCodePassSeq)
+  ) {
+    trustState = 'verified';
+  } else {
+    trustState = 'unchecked';
+  }
+
+  const top = rankedGroups[0];
+  return {
+    state: trustState,
+    warningGroups: rankedGroups.length,
+    ...(top
+      ? {
+          highestSeverity: top.severity,
+          topWarning: top.label,
+          topWarningCount: top.count,
+        }
+      : {}),
+  };
+}
+
 /** Compact list-row summary derived from state. `now` only affects the staleness rule above. */
 export function summarizeSession(state: RunState, now: number = Date.now()): SessionSummary {
   const lastVerification = state.verifications[state.verifications.length - 1];
   const promptTitle = state.title ? undefined : firstPromptTitle(state);
+  const trust = deriveTrustSummary(state);
   return {
     id: state.sessionId,
     provider: state.provider,
     providerSessionId: state.providerSessionId,
     cwd: state.cwd,
     repoRoot: state.repoRoot,
+    ...(state.worktree ? { worktree: state.worktree } : {}),
     title: state.title ?? promptTitle,
     ...(state.title
       ? { titleSource: 'provider' as const }
@@ -53,11 +133,14 @@ export function summarizeSession(state: RunState, now: number = Date.now()): Ses
       ? {
           lastVerification: {
             outcome: lastVerification.outcome,
+            method: lastVerification.method,
+            scope: lastVerification.scope,
             at: lastVerification.at,
             epistemic: lastVerification.outcomeEpistemic,
           },
         }
       : {}),
+    trust,
   };
 }
 

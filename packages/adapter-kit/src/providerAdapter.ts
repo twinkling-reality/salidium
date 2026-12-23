@@ -1,5 +1,7 @@
 import type { CanonicalEvent, CanonicalTimestamp, ProviderId } from '@salidium/protocol';
 
+export type { StoreSource } from './storeSource.ts';
+
 export interface SessionFileMatch {
   /** Salidium session id (provider:providerSessionId) this file belongs to. */
   sessionId: string;

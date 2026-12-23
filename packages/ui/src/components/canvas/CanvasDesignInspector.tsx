@@ -55,6 +55,7 @@ export function CanvasDesignInspector({
             <div className="wf-toggle-list">
               {(
                 [
+                  ['briefLead', 'Executive Brief'],
                   ['agentAndTools', 'Agent & Tools'],
                   ['editedFilesSummary', 'Edited Files Card'],
                   ['checksAndReview', 'Checks & Review'],

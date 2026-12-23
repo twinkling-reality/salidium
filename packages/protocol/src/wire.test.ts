@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { SessionListSchema, SessionSummarySchema } from './wire.ts';
+import { TriadStatusSchema } from './operations.ts';
+import {
+  CanvasDeltaVerificationTransitionSchema,
+  ClaimGroundingStatusSchema,
+  CrossLaneOverlapSchema,
+  DaemonInfoSchema,
+  SessionFreshnessSchema,
+  SessionGroundingSummarySchema,
+  SessionListSchema,
+  SessionSummarySchema,
+  VerificationProjectionSchema,
+  WorktreeLaneInfoSchema,
+} from './wire.ts';
 
 const summary = {
   id: 'claude-code:abc',
@@ -55,5 +67,159 @@ describe('SessionListSchema', () => {
       const { [drop]: _gone, ...rest } = list;
       expect(() => SessionListSchema.parse(rest)).toThrow();
     }
+  });
+
+  it('validates worktree lane info, cross-lane overlaps, authRealm, design verification, and TriadStatus (including Noru Flow)', () => {
+    const wt = WorktreeLaneInfoSchema.parse({
+      root: '/repo/.worktrees/feat-auth',
+      mainRoot: '/repo',
+      name: 'feat-auth',
+      branch: 'feat/auth',
+    });
+    expect(wt.name).toBe('feat-auth');
+
+    const withWorktree = SessionSummarySchema.parse({
+      ...summary,
+      worktree: wt,
+    });
+    expect(withWorktree.worktree?.branch).toBe('feat/auth');
+
+    const overlap = CrossLaneOverlapSchema.parse({
+      sessionId: 'claude-code:other',
+      sessionTitle: 'Refactor auth',
+      worktreeRoot: '/repo/.worktrees/feat-auth',
+      worktreeName: 'feat-auth',
+      branch: 'feat/auth',
+      sharedFiles: ['packages/core/src/auth.ts'],
+      sharedDependents: ['packages/daemon/src/server.ts'],
+    });
+    expect(overlap.sharedFiles).toEqual(['packages/core/src/auth.ts']);
+
+    const daemon = DaemonInfoSchema.parse({
+      name: 'salidium',
+      version: '0.8.0',
+      pid: 1234,
+      startedAt: '2026-11-01T10:00:00.000Z',
+      home: '/Users/dev/.salidium',
+      store: { sessions: 4, events: 100 },
+      providers: [],
+      authRealm: 'companion-readonly',
+    });
+    expect(daemon.authRealm).toBe('companion-readonly');
+
+    const verProj = VerificationProjectionSchema.parse({
+      byMethod: {
+        test: { status: 'passed' },
+        typecheck: { status: 'passed' },
+        lint: { status: 'none' },
+        build: { status: 'none' },
+        design: { status: 'passed', command: 'palate:check_design' },
+      },
+    });
+    expect(verProj.byMethod.design?.status).toBe('passed');
+
+    const deltaTrans = CanvasDeltaVerificationTransitionSchema.parse({
+      method: 'design',
+      before: 'passed',
+      after: 'unverified',
+      transition: '✓ -> ?',
+    });
+    expect(deltaTrans.method).toBe('design');
+
+    const triad = TriadStatusSchema.parse({
+      checkedAt: '2026-11-01T10:00:00.000Z',
+      seorak: {
+        discovered: true,
+        reachable: true,
+        url: 'http://127.0.0.1:4319',
+        activeSessions: 2,
+        totalCostUsd: 1.42,
+        rateLimitHeadroomPct: 84,
+        lineSurvivalPct: 91,
+      },
+      palate: {
+        discovered: true,
+        mcpConfigured: true,
+        designChecksCount: 3,
+      },
+      noru: {
+        installed: true,
+        discovered: true,
+        detected: true,
+        mcpConfigured: true,
+        appPath: '/Applications/Noru Flow.app',
+        configuredIn: ['claude-code'],
+        visualCapturesCount: 5,
+      },
+    });
+    expect(triad.noru?.visualCapturesCount).toBe(5);
+
+    const sameTreeOverlap = CrossLaneOverlapSchema.parse({
+      sessionId: 'claude-code:peer',
+      sessionTitle: 'Concurrent edit',
+      status: 'working',
+      sameWorktree: true,
+      sharedFiles: ['packages/core/src/state/reducer.ts'],
+      sharedDependents: [],
+    });
+    expect(sameTreeOverlap.sameWorktree).toBe(true);
+    expect(sameTreeOverlap.status).toBe('working');
+
+    expect(ClaimGroundingStatusSchema.parse('announced-only')).toBe('announced-only');
+    const grounding = SessionGroundingSummarySchema.parse({
+      planItems: [
+        {
+          id: '1',
+          text: 'Update src/foo.ts',
+          status: 'completed',
+          grounding: 'announced-only',
+          epistemic: 'inferred',
+          citedFiles: ['src/foo.ts'],
+          matchedFiles: [],
+          reason: 'Marked completed by agent, but named file was not modified',
+          refs: [],
+        },
+      ],
+      claims: [
+        {
+          id: 'claim:1',
+          seq: 5,
+          ts: '2026-11-01T10:00:00.000Z',
+          kind: 'verification',
+          text: 'All tests pass',
+          grounding: 'superseded',
+          epistemic: 'inferred',
+          citedFiles: [],
+          matchedFiles: [],
+          supersededBySeq: 9,
+          refs: ['call:c2'],
+        },
+      ],
+      stalePlan: false,
+      counts: {
+        corroborated: 0,
+        staticChecked: 0,
+        implementedUnverified: 0,
+        announcedOnly: 1,
+        contradicted: 0,
+        superseded: 1,
+      },
+    });
+    expect(grounding.counts.announcedOnly).toBe(1);
+
+    const freshness = SessionFreshnessSchema.parse({
+      state: 'concurrent-collision',
+      epistemic: 'observed',
+      summary: '1 active peer modifying shared files in the same worktree',
+      concurrentCollisions: [
+        {
+          sessionId: 'claude-code:peer',
+          sameWorktree: true,
+          sharedFiles: ['packages/core/src/state/reducer.ts'],
+          sharedDependents: [],
+        },
+      ],
+    });
+    expect(freshness.state).toBe('concurrent-collision');
   });
 });

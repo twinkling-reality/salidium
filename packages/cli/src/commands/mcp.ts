@@ -1,0 +1,1135 @@
+import { existsSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { composeCanvasSpec, projectSession } from '@salidium/core';
+import {
+  DaemonProjectMapService,
+  daemonPaths,
+  readHeadCommit,
+  SqliteStore,
+} from '@salidium/daemon';
+import {
+  FILE_EDGE_KINDS,
+  type FileNode,
+  fileNodeId,
+  type MapEdge,
+  type MapNode,
+  type ModuleNode,
+  type ProjectMap,
+} from '@salidium/project-map';
+import type { SessionStatus } from '@salidium/protocol';
+import {
+  collectDirtyWorktreeCandidatesSync,
+  evaluateSessionDriftFromState,
+  loadCachedProjectMapSync,
+  loadRepoPeerSessionsSync,
+  loadRunStateFromStore,
+  normalizeComparePath,
+  pathsMatchOrContain,
+  readHeadCommitSync,
+  relativeToRoot,
+  resolveGitRootsSync,
+  resolveLocalSessionUnderstanding,
+  safeListOptedInRepositories,
+} from './checkSession.ts';
+import { ENGINE_MCP_TOOL_NAMES, ENGINE_MCP_TOOLS, handleEngineMcpToolCall } from './mcpEngine.ts';
+import { salidiumHome, VERSION } from './shared.ts';
+
+export interface JsonRpcRequest {
+  jsonrpc: '2.0';
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface HandleMcpOptions {
+  cwd?: string;
+}
+
+export interface FileImpactTargetReport {
+  file: string;
+  relativePath: string | null;
+  status: 'linked' | 'not-in-map' | 'outside-repository' | 'repository-not-mapped';
+  role: 'test' | 'production';
+  overlay?: 'working-tree';
+  exports: string[];
+  modules: Array<{
+    id: string;
+    name: string | null;
+    manifest: string;
+    ecosystem: string;
+  }>;
+  imports: Array<{
+    kind: 'file' | 'module' | 'external-package' | 'builtin';
+    path: string | null;
+    name: string | null;
+    edgeKind: string;
+    importedSymbols: string[];
+    overlay?: 'working-tree';
+  }>;
+  dependents: Array<{
+    path: string;
+    edgeKind: string;
+    importedSymbols: string[];
+    overlay?: 'working-tree';
+  }>;
+  relatedTests: Array<{
+    path: string;
+    distance: 1 | 2;
+    via: string | null;
+    importedSymbols: string[];
+    overlay?: 'working-tree';
+  }>;
+  activePeerSessions: Array<{
+    sessionId: string;
+    title?: string;
+    status: SessionStatus;
+    sameWorktree: boolean;
+    worktreeRoot?: string;
+    branch?: string;
+    touchedTarget: boolean;
+    touchedCallers: string[];
+  }>;
+}
+
+export interface FileImpactResult {
+  repository: {
+    root: string | null;
+    worktreeRoot: string | null;
+    status: 'mapped' | 'not-opted-in' | 'no-cached-map';
+    commit: string | null;
+  };
+  files: FileImpactTargetReport[];
+}
+
+export interface RepoCoordinationSessionItem {
+  sessionId: string;
+  provider: string;
+  title?: string;
+  status: SessionStatus;
+  worktreeRoot: string;
+  branch?: string;
+  startedAt?: string;
+  lastEventAt?: string;
+  editedFiles: string[];
+  unverifiedFiles: string[];
+  grounding: {
+    counts: ReturnType<typeof projectSession>['grounding']['counts'];
+    stalePlan: boolean;
+    contradictedClaims: Array<{ id: string; text: string; reason?: string }>;
+    announcedOnly: Array<{
+      kind: 'plan' | 'claim';
+      id: string;
+      text: string;
+      reason?: string;
+    }>;
+  };
+}
+
+export interface SameWorktreeCollisionEntry {
+  path: string;
+  relativePath: string;
+  worktreeRoot: string;
+  risk: 'high';
+  hasActiveSession: boolean;
+  sessions: Array<{
+    sessionId: string;
+    title?: string;
+    status: SessionStatus;
+    branch?: string;
+    verifiedAfter: boolean;
+    lastChangedAt: string;
+  }>;
+}
+
+export interface CrossWorktreeCollisionEntry {
+  path: string;
+  relativePath: string;
+  worktrees: string[];
+  branches: string[];
+  risk: 'branch-overlap';
+  hasActiveSession: boolean;
+  sessions: Array<{
+    sessionId: string;
+    title?: string;
+    status: SessionStatus;
+    worktreeRoot: string;
+    branch?: string;
+    path: string;
+    verifiedAfter: boolean;
+    lastChangedAt: string;
+  }>;
+}
+
+export interface RepoCoordinationResult {
+  repositoryRoot: string;
+  activeSessions: RepoCoordinationSessionItem[];
+  recentSessions: RepoCoordinationSessionItem[];
+  sessions: RepoCoordinationSessionItem[];
+  collisions: {
+    sameWorktree: SameWorktreeCollisionEntry[];
+    crossWorktree: CrossWorktreeCollisionEntry[];
+  };
+  flags: {
+    unverifiedFiles: Array<{ sessionId: string; path: string }>;
+    contradicted: Array<{ sessionId: string; id: string; text: string; reason?: string }>;
+    announcedOnly: Array<{
+      sessionId: string;
+      kind: 'plan' | 'claim';
+      id: string;
+      text: string;
+      reason?: string;
+    }>;
+  };
+}
+
+const FILE_EDGE_SET = new Set<string>(FILE_EDGE_KINDS);
+
+function indexProjectMap(map: ProjectMap): {
+  nodes: Map<string, MapNode>;
+  outgoing: Map<string, MapEdge[]>;
+  incoming: Map<string, MapEdge[]>;
+} {
+  const nodes = new Map<string, MapNode>();
+  const outgoing = new Map<string, MapEdge[]>();
+  const incoming = new Map<string, MapEdge[]>();
+
+  for (const n of map.nodes) {
+    nodes.set(n.id, n);
+  }
+  for (const e of map.edges) {
+    const out = outgoing.get(e.from);
+    if (out) out.push(e);
+    else outgoing.set(e.from, [e]);
+
+    const inc = incoming.get(e.to);
+    if (inc) inc.push(e);
+    else incoming.set(e.to, [e]);
+  }
+  return { nodes, outgoing, incoming };
+}
+
+export function computeFileImpactSync(
+  home: string,
+  input: { files: readonly string[]; cwd?: string },
+): FileImpactResult {
+  const effectiveCwd = input.cwd ?? process.cwd();
+  const optedInRepos = safeListOptedInRepositories(home);
+
+  const firstProbe =
+    input.files[0] !== undefined
+      ? isAbsolute(input.files[0])
+        ? input.files[0]
+        : resolve(effectiveCwd, input.files[0])
+      : effectiveCwd;
+
+  const gitRoots =
+    resolveGitRootsSync(firstProbe, optedInRepos) ??
+    resolveGitRootsSync(effectiveCwd, optedInRepos);
+
+  const mainRoot = gitRoots?.mainRoot ?? null;
+  const worktreeRoot = gitRoots?.worktreeRoot ?? null;
+
+  const optedRepo = mainRoot
+    ? optedInRepos.find(
+        (r) =>
+          (normalizeComparePath(r.root) ?? r.root) === (normalizeComparePath(mainRoot) ?? mainRoot),
+      )
+    : undefined;
+
+  const peers = mainRoot ? loadRepoPeerSessionsSync(home, mainRoot, { limit: 30 }) : [];
+  const activePeers = peers.filter((p) => p.status === 'working' || p.status === 'waiting');
+
+  let repoStatus: FileImpactResult['repository']['status'] = 'not-opted-in';
+  let resolvedCommit: string | null = null;
+  let overlaidMap: ProjectMap | undefined;
+
+  if (optedRepo && worktreeRoot) {
+    const headCommit = readHeadCommitSync(gitRoots?.gitDir) ?? readHeadCommitSync(optedRepo.gitDir);
+    const cached = loadCachedProjectMapSync(home, optedRepo, [headCommit]);
+    if (!cached) {
+      repoStatus = 'no-cached-map';
+    } else {
+      repoStatus = 'mapped';
+      resolvedCommit = cached.commit;
+
+      const priorityRelPaths: string[] = [];
+      for (const rawFile of input.files) {
+        const abs = isAbsolute(rawFile) ? rawFile : resolve(effectiveCwd, rawFile);
+        const rel = relativeToRoot(abs, worktreeRoot);
+        if (rel && !priorityRelPaths.includes(rel)) priorityRelPaths.push(rel);
+      }
+      for (const peer of peers) {
+        if (
+          peer.worktreeRoot &&
+          (normalizeComparePath(peer.worktreeRoot) ?? peer.worktreeRoot) ===
+            (normalizeComparePath(worktreeRoot) ?? worktreeRoot)
+        ) {
+          for (const key of peer.filesByKey.keys()) {
+            if (!key.startsWith('/') && !priorityRelPaths.includes(key)) {
+              priorityRelPaths.push(key);
+            }
+          }
+        }
+      }
+
+      const candidatePaths = collectDirtyWorktreeCandidatesSync(
+        worktreeRoot,
+        cached.map,
+        priorityRelPaths,
+        true,
+      );
+      const mapsService = new DaemonProjectMapService({ home });
+      overlaidMap =
+        candidatePaths.length > 0
+          ? mapsService.overlayWorkingTree(cached.map, {
+              worktreeRoot,
+              mainRoot: optedRepo.root,
+              candidatePaths,
+            })
+          : cached.map;
+    }
+  }
+
+  const index = overlaidMap ? indexProjectMap(overlaidMap) : undefined;
+
+  const computePeersForFile = (
+    relPath: string | null,
+    callerPaths: readonly string[],
+  ): FileImpactTargetReport['activePeerSessions'] => {
+    if (!relPath) return [];
+    const out: FileImpactTargetReport['activePeerSessions'] = [];
+    for (const peer of activePeers) {
+      const touchedTarget = peer.filesByKey.has(relPath);
+      const touchedCallers = callerPaths.filter((c) => peer.filesByKey.has(c));
+      if (!touchedTarget && touchedCallers.length === 0) continue;
+      const sameWorktree = Boolean(
+        worktreeRoot &&
+          peer.worktreeRoot &&
+          (normalizeComparePath(worktreeRoot) ?? worktreeRoot) ===
+            (normalizeComparePath(peer.worktreeRoot) ?? peer.worktreeRoot),
+      );
+      out.push({
+        sessionId: peer.summary.id,
+        ...(peer.summary.title ? { title: peer.summary.title } : {}),
+        status: peer.status,
+        sameWorktree,
+        ...(peer.worktreeRoot ? { worktreeRoot: peer.worktreeRoot } : {}),
+        ...(peer.branch ? { branch: peer.branch } : {}),
+        touchedTarget,
+        touchedCallers,
+      });
+    }
+    return out;
+  };
+
+  const fileReports: FileImpactTargetReport[] = input.files.map((rawFile) => {
+    const absFile = isAbsolute(rawFile) ? rawFile : resolve(effectiveCwd, rawFile);
+    const relPath = worktreeRoot ? (relativeToRoot(absFile, worktreeRoot) ?? null) : null;
+
+    if (!worktreeRoot || !relPath) {
+      return {
+        file: rawFile,
+        relativePath: null,
+        status: 'outside-repository',
+        role: 'production',
+        exports: [],
+        modules: [],
+        imports: [],
+        dependents: [],
+        relatedTests: [],
+        activePeerSessions: [],
+      };
+    }
+
+    if (repoStatus !== 'mapped' || !index) {
+      return {
+        file: rawFile,
+        relativePath: relPath,
+        status: 'repository-not-mapped',
+        role: 'production',
+        exports: [],
+        modules: [],
+        imports: [],
+        dependents: [],
+        relatedTests: [],
+        activePeerSessions: computePeersForFile(relPath, []),
+      };
+    }
+
+    const maybeNode = index.nodes.get(fileNodeId(relPath));
+    if (maybeNode?.kind !== 'file') {
+      return {
+        file: rawFile,
+        relativePath: relPath,
+        status: 'not-in-map',
+        role: 'production',
+        exports: [],
+        modules: [],
+        imports: [],
+        dependents: [],
+        relatedTests: [],
+        activePeerSessions: computePeersForFile(relPath, []),
+      };
+    }
+
+    const fileNode: FileNode = maybeNode;
+    const modules: FileImpactTargetReport['modules'] = [];
+    for (const inc of index.incoming.get(fileNode.id) ?? []) {
+      if (inc.kind !== 'contains' && inc.kind !== 'compiles') continue;
+      const modNode = index.nodes.get(inc.from);
+      if (modNode?.kind === 'module') {
+        const mn: ModuleNode = modNode;
+        modules.push({
+          id: mn.id,
+          name: mn.name,
+          manifest: mn.manifest,
+          ecosystem: mn.ecosystem,
+        });
+      }
+    }
+    modules.sort((a, b) => a.id.localeCompare(b.id));
+
+    const imports: FileImpactTargetReport['imports'] = [];
+    for (const outEdge of index.outgoing.get(fileNode.id) ?? []) {
+      if (!FILE_EDGE_SET.has(outEdge.kind)) continue;
+      const target = index.nodes.get(outEdge.to);
+      if (!target) continue;
+      const isOverlay =
+        outEdge.overlay === 'working-tree' ||
+        (target.kind === 'file' && target.overlay === 'working-tree');
+      imports.push({
+        kind: target.kind,
+        path: target.kind === 'file' ? target.path : null,
+        name: target.kind === 'file' ? null : target.name,
+        edgeKind: outEdge.kind,
+        importedSymbols: [...(outEdge.symbols ?? [])],
+        ...(isOverlay ? { overlay: 'working-tree' as const } : {}),
+      });
+    }
+    imports.sort((a, b) => (a.path ?? a.name ?? '').localeCompare(b.path ?? b.name ?? ''));
+
+    const dependents: FileImpactTargetReport['dependents'] = [];
+    const relatedTestsMap = new Map<string, FileImpactTargetReport['relatedTests'][number]>();
+    const prodCallerNodes: FileNode[] = [];
+
+    for (const incEdge of index.incoming.get(fileNode.id) ?? []) {
+      if (!FILE_EDGE_SET.has(incEdge.kind)) continue;
+      const caller = index.nodes.get(incEdge.from);
+      if (caller?.kind !== 'file' || caller.id === fileNode.id) continue;
+      const isOverlay = incEdge.overlay === 'working-tree' || caller.overlay === 'working-tree';
+
+      if (caller.role?.value === 'test') {
+        relatedTestsMap.set(caller.path, {
+          path: caller.path,
+          distance: 1,
+          via: null,
+          importedSymbols: [...(incEdge.symbols ?? [])],
+          ...(isOverlay ? { overlay: 'working-tree' as const } : {}),
+        });
+      } else {
+        prodCallerNodes.push(caller);
+        dependents.push({
+          path: caller.path,
+          edgeKind: incEdge.kind,
+          importedSymbols: [...(incEdge.symbols ?? [])],
+          ...(isOverlay ? { overlay: 'working-tree' as const } : {}),
+        });
+      }
+    }
+
+    // 2-hop test discovery through 1-hop production callers
+    for (const prodCaller of prodCallerNodes) {
+      for (const hop2Edge of index.incoming.get(prodCaller.id) ?? []) {
+        if (!FILE_EDGE_SET.has(hop2Edge.kind)) continue;
+        const hop2Caller = index.nodes.get(hop2Edge.from);
+        if (hop2Caller?.kind !== 'file') continue;
+        if (hop2Caller.role?.value !== 'test') continue;
+        if (relatedTestsMap.has(hop2Caller.path)) continue;
+        const isOverlay =
+          hop2Edge.overlay === 'working-tree' || hop2Caller.overlay === 'working-tree';
+        relatedTestsMap.set(hop2Caller.path, {
+          path: hop2Caller.path,
+          distance: 2,
+          via: prodCaller.path,
+          importedSymbols: [...(hop2Edge.symbols ?? [])],
+          ...(isOverlay ? { overlay: 'working-tree' as const } : {}),
+        });
+      }
+    }
+
+    dependents.sort((a, b) => a.path.localeCompare(b.path));
+    const relatedTests = [...relatedTestsMap.values()].sort(
+      (a, b) => a.distance - b.distance || a.path.localeCompare(b.path),
+    );
+
+    const hop1CallerPaths = [
+      ...dependents.map((d) => d.path),
+      ...relatedTests.filter((t) => t.distance === 1).map((t) => t.path),
+    ];
+
+    return {
+      file: rawFile,
+      relativePath: relPath,
+      status: 'linked',
+      role: fileNode.role?.value === 'test' ? 'test' : 'production',
+      ...(fileNode.overlay ? { overlay: fileNode.overlay } : {}),
+      exports: [...(fileNode.exports ?? [])],
+      modules,
+      imports,
+      dependents,
+      relatedTests,
+      activePeerSessions: computePeersForFile(relPath, hop1CallerPaths),
+    };
+  });
+
+  return {
+    repository: {
+      root: optedRepo?.root ?? mainRoot,
+      worktreeRoot,
+      status: repoStatus,
+      commit: resolvedCommit,
+    },
+    files: fileReports,
+  };
+}
+
+export function computeRepoCoordinationSync(
+  home: string,
+  input: { cwd?: string; repoRoot?: string; limit?: number } = {},
+): RepoCoordinationResult {
+  const probe = input.repoRoot ?? input.cwd ?? process.cwd();
+  const optedInRepos = safeListOptedInRepositories(home);
+  const gitRoots = resolveGitRootsSync(probe, optedInRepos);
+  let resolvedMainRoot = gitRoots?.mainRoot ?? normalizeComparePath(probe) ?? resolve(probe);
+
+  // If probe is a subdirectory of a repository recorded only in SQLite session summaries
+  // (e.g. synthetic test paths without a `.git` folder), adopt the recorded repoRoot/mainRoot.
+  if (!gitRoots) {
+    const paths = daemonPaths(home);
+    if (existsSync(paths.db)) {
+      const store = new SqliteStore(paths.db, { readOnly: true });
+      try {
+        for (const s of store.listSessions(60)) {
+          const candidateMain = s.worktree?.mainRoot ?? s.repoRoot;
+          if (!candidateMain) continue;
+          const normMain = normalizeComparePath(candidateMain) ?? candidateMain;
+          if (
+            pathsMatchOrContain(normMain, resolvedMainRoot) &&
+            normMain.length < resolvedMainRoot.length
+          ) {
+            resolvedMainRoot = normMain;
+            break;
+          }
+        }
+      } finally {
+        store.close();
+      }
+    }
+  }
+
+  const clampedLimit = Math.max(1, Math.min(100, Math.trunc(input.limit ?? 20)));
+  const records = loadRepoPeerSessionsSync(home, resolvedMainRoot, {
+    limit: clampedLimit,
+    includeCleanSessions: true,
+  });
+
+  const sessions: RepoCoordinationSessionItem[] = [];
+  const activeSessions: RepoCoordinationSessionItem[] = [];
+  const recentSessions: RepoCoordinationSessionItem[] = [];
+
+  const flags: RepoCoordinationResult['flags'] = {
+    unverifiedFiles: [],
+    contradicted: [],
+    announcedOnly: [],
+  };
+
+  interface TouchEntry {
+    sessionId: string;
+    title?: string;
+    status: SessionStatus;
+    worktreeRoot: string;
+    branch?: string;
+    rawPath: string;
+    verifiedAfter: boolean;
+    lastChangedAt: string;
+  }
+
+  const touchesByRelativeKey = new Map<string, TouchEntry[]>();
+
+  for (const rec of records) {
+    const view = projectSession(rec.state);
+    const worktreeRoot = rec.worktreeRoot ?? rec.state.cwd ?? resolvedMainRoot;
+    const unverifiedFiles = view.changes.files.filter((f) => !f.verifiedAfter).map((f) => f.path);
+
+    const contradictedClaims = view.grounding.claims
+      .filter((c) => c.grounding === 'contradicted')
+      .map((c) => ({
+        id: c.id,
+        text: c.text,
+        ...(c.reason ? { reason: c.reason } : {}),
+      }));
+
+    const announcedOnly: RepoCoordinationSessionItem['grounding']['announcedOnly'] = [
+      ...view.grounding.planItems
+        .filter((p) => p.grounding === 'announced-only')
+        .map((p) => ({
+          kind: 'plan' as const,
+          id: p.id,
+          text: p.text,
+          ...(p.reason ? { reason: p.reason } : {}),
+        })),
+      ...view.grounding.claims
+        .filter((c) => c.grounding === 'announced-only')
+        .map((c) => ({
+          kind: 'claim' as const,
+          id: c.id,
+          text: c.text,
+          ...(c.reason ? { reason: c.reason } : {}),
+        })),
+    ];
+
+    for (const uf of unverifiedFiles) {
+      flags.unverifiedFiles.push({ sessionId: rec.summary.id, path: uf });
+    }
+    for (const cc of contradictedClaims) {
+      flags.contradicted.push({ sessionId: rec.summary.id, ...cc });
+    }
+    for (const ao of announcedOnly) {
+      flags.announcedOnly.push({ sessionId: rec.summary.id, ...ao });
+    }
+
+    const editedFiles: string[] = [];
+    for (const [relKey, fileInfo] of rec.filesByKey) {
+      editedFiles.push(fileInfo.rawPath);
+      const list = touchesByRelativeKey.get(relKey) ?? [];
+      list.push({
+        sessionId: rec.summary.id,
+        ...(rec.summary.title ? { title: rec.summary.title } : {}),
+        status: rec.status,
+        worktreeRoot,
+        ...(rec.branch ? { branch: rec.branch } : {}),
+        rawPath: fileInfo.rawPath,
+        verifiedAfter: fileInfo.verifiedAfter,
+        lastChangedAt: fileInfo.lastChangedAt,
+      });
+      touchesByRelativeKey.set(relKey, list);
+    }
+
+    const item: RepoCoordinationSessionItem = {
+      sessionId: rec.summary.id,
+      provider: rec.summary.provider,
+      ...(rec.summary.title ? { title: rec.summary.title } : {}),
+      status: rec.status,
+      worktreeRoot,
+      ...(rec.branch ? { branch: rec.branch } : {}),
+      ...(rec.state.startedAt ? { startedAt: rec.state.startedAt } : {}),
+      ...(rec.state.lastEventAt ? { lastEventAt: rec.state.lastEventAt } : {}),
+      editedFiles,
+      unverifiedFiles,
+      grounding: {
+        counts: view.grounding.counts,
+        stalePlan: view.grounding.stalePlan,
+        contradictedClaims,
+        announcedOnly,
+      },
+    };
+
+    sessions.push(item);
+    if (item.status === 'working' || item.status === 'waiting') {
+      activeSessions.push(item);
+    } else {
+      recentSessions.push(item);
+    }
+  }
+
+  const sameWorktree: SameWorktreeCollisionEntry[] = [];
+  const crossWorktree: CrossWorktreeCollisionEntry[] = [];
+
+  for (const [relKey, touches] of touchesByRelativeKey) {
+    if (touches.length < 2) continue;
+
+    const byWorktree = new Map<string, TouchEntry[]>();
+    for (const t of touches) {
+      const normWt = normalizeComparePath(t.worktreeRoot) ?? t.worktreeRoot;
+      const bucket = byWorktree.get(normWt) ?? [];
+      bucket.push(t);
+      byWorktree.set(normWt, bucket);
+    }
+
+    for (const [wtRoot, wtTouches] of byWorktree) {
+      if (wtTouches.length >= 2) {
+        const primaryRaw = wtTouches[0]?.rawPath ?? relKey;
+        sameWorktree.push({
+          path: primaryRaw,
+          relativePath: relKey,
+          worktreeRoot: wtRoot,
+          risk: 'high',
+          hasActiveSession: wtTouches.some((t) => t.status === 'working' || t.status === 'waiting'),
+          sessions: wtTouches.map((t) => ({
+            sessionId: t.sessionId,
+            ...(t.title ? { title: t.title } : {}),
+            status: t.status,
+            ...(t.branch ? { branch: t.branch } : {}),
+            verifiedAfter: t.verifiedAfter,
+            lastChangedAt: t.lastChangedAt,
+          })),
+        });
+      }
+    }
+
+    if (byWorktree.size >= 2) {
+      const worktrees = [...byWorktree.keys()];
+      const branches = Array.from(
+        new Set(touches.map((t) => t.branch).filter((b): b is string => Boolean(b))),
+      );
+      crossWorktree.push({
+        path: relKey,
+        relativePath: relKey,
+        worktrees,
+        branches,
+        risk: 'branch-overlap',
+        hasActiveSession: touches.some((t) => t.status === 'working' || t.status === 'waiting'),
+        sessions: touches.map((t) => ({
+          sessionId: t.sessionId,
+          ...(t.title ? { title: t.title } : {}),
+          status: t.status,
+          worktreeRoot: t.worktreeRoot,
+          ...(t.branch ? { branch: t.branch } : {}),
+          path: t.rawPath,
+          verifiedAfter: t.verifiedAfter,
+          lastChangedAt: t.lastChangedAt,
+        })),
+      });
+    }
+  }
+
+  sameWorktree.sort(
+    (a, b) =>
+      Number(b.hasActiveSession) - Number(a.hasActiveSession) || a.path.localeCompare(b.path),
+  );
+  crossWorktree.sort(
+    (a, b) =>
+      Number(b.hasActiveSession) - Number(a.hasActiveSession) ||
+      a.relativePath.localeCompare(b.relativePath),
+  );
+
+  return {
+    repositoryRoot: resolvedMainRoot,
+    activeSessions,
+    recentSessions,
+    sessions,
+    collisions: {
+      sameWorktree,
+      crossWorktree,
+    },
+    flags,
+  };
+}
+
+export function handleMcpRequest(
+  req: JsonRpcRequest,
+  home: string = salidiumHome,
+  options: HandleMcpOptions = {},
+): Record<string, unknown> | null {
+  if (req.method === 'notifications/initialized' || req.id === undefined) {
+    return null;
+  }
+
+  if (req.method === 'initialize') {
+    return {
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        protocolVersion: '2024-11-05',
+        capabilities: {
+          tools: {},
+        },
+        serverInfo: {
+          name: 'salidium-mcp',
+          version: VERSION,
+        },
+      },
+    };
+  }
+
+  if (req.method === 'tools/list') {
+    return {
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        tools: [
+          {
+            name: 'salidium_check_session',
+            description:
+              'Evaluate epistemic drift (invalidated checks ✓->?, regressions, AST blast-radius dependents, claim/plan grounding discrepancies, and peer collisions) and return a Counterfactual Steering Brief.',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                sessionId: {
+                  type: 'string',
+                  description: 'Optional session ID (defaults to most recent session matching cwd)',
+                },
+                since: {
+                  type: 'string',
+                  description: 'Delta scope: last-pass, prev-turn, baseline, or sequence number',
+                },
+                cwd: {
+                  type: 'string',
+                  description:
+                    'Optional working directory used to select the matching session when sessionId is omitted',
+                },
+              },
+            },
+          },
+          {
+            name: 'salidium_get_brief',
+            description:
+              'Return the 4-move CanvasSpec, claim/plan grounding summary, session freshness, SessionDeltaSummary, and SteeringBrief for a session.',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                sessionId: {
+                  type: 'string',
+                  description: 'Optional session ID (defaults to most recent session matching cwd)',
+                },
+                since: {
+                  type: 'string',
+                  description: 'Delta scope: last-pass, prev-turn, baseline, or sequence number',
+                },
+                cwd: {
+                  type: 'string',
+                  description:
+                    'Optional working directory used to select the matching session when sessionId is omitted',
+                },
+              },
+            },
+          },
+          {
+            name: 'salidium_file_impact',
+            description:
+              'Query pre-edit and mid-edit architectural blast radius for candidate files using cached project maps + live working-tree overlay: exported symbols, upstream imports, 1-hop production dependents, 1-hop/2-hop related test files to run, and active peer sessions touching those files.',
+            inputSchema: {
+              type: 'object',
+              required: ['files'],
+              properties: {
+                files: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description:
+                    'Candidate file paths (absolute or relative to cwd) to inspect before or while editing',
+                },
+                cwd: {
+                  type: 'string',
+                  description:
+                    'Optional working directory used to resolve relative file paths and git worktree',
+                },
+              },
+            },
+          },
+          {
+            name: 'salidium_repo_coordination',
+            description:
+              'Return a live multi-agent coordination and causal freshness overview across a repository: active and recent sessions across worktrees, same-worktree vs cross-worktree file collision matrix, unverified files, and contradicted or announced-only claim/plan flags.',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                cwd: {
+                  type: 'string',
+                  description: 'Optional working directory inside the target repository',
+                },
+                repoRoot: {
+                  type: 'string',
+                  description: 'Optional explicit repository root path',
+                },
+                limit: {
+                  type: 'number',
+                  description: 'Maximum number of repository sessions to inspect (default 20)',
+                },
+              },
+            },
+          },
+          ...ENGINE_MCP_TOOLS,
+        ],
+      },
+    };
+  }
+
+  if (req.method === 'tools/call') {
+    const toolName = String(req.params?.name ?? '');
+    const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
+    const effectiveCwd =
+      typeof rawArgs.cwd === 'string' && rawArgs.cwd.trim().length > 0
+        ? rawArgs.cwd.trim()
+        : (options.cwd ?? process.cwd());
+
+    if (toolName === 'salidium_check_session' || toolName === 'salidium_get_brief') {
+      const sessionId =
+        typeof rawArgs.sessionId === 'string' && rawArgs.sessionId.trim().length > 0
+          ? rawArgs.sessionId.trim()
+          : undefined;
+      const since =
+        typeof rawArgs.since === 'string' && rawArgs.since.trim().length > 0
+          ? rawArgs.since.trim()
+          : undefined;
+      const state = loadRunStateFromStore(home, sessionId, { cwd: effectiveCwd });
+
+      if (!state) {
+        return {
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: 'No matching session found in Salidium store.' }],
+          },
+        };
+      }
+
+      const understanding = resolveLocalSessionUnderstanding(home, state);
+      const driftResult = evaluateSessionDriftFromState(state, {
+        since,
+        links: understanding.links,
+      });
+
+      if (toolName === 'salidium_check_session') {
+        return {
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            isError: false,
+            content: [
+              {
+                type: 'text',
+                text: driftResult.hasDrift
+                  ? driftResult.steeringBrief.markdown
+                  : `Session ${driftResult.sessionId} is epistemically clean (0 invalidated, 0 regressed, 0 unverified edited files).`,
+              },
+            ],
+            structuredContent: driftResult,
+          },
+        };
+      }
+
+      const view = projectSession(state);
+      const brief = composeCanvasSpec(view, {
+        links: understanding.links,
+        delta: driftResult.delta,
+      });
+      const briefPayload = {
+        sessionId: state.sessionId,
+        brief,
+        grounding: view.grounding,
+        freshness: understanding.freshness,
+        delta: driftResult.delta,
+        steeringBrief: driftResult.steeringBrief,
+      };
+      return {
+        jsonrpc: '2.0',
+        id: req.id,
+        result: {
+          isError: false,
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(briefPayload, null, 2),
+            },
+          ],
+          structuredContent: briefPayload,
+        },
+      };
+    }
+
+    if (toolName === 'salidium_file_impact') {
+      if (!Array.isArray(rawArgs.files)) {
+        return {
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: 'salidium_file_impact requires a `files` array of file paths.',
+              },
+            ],
+          },
+        };
+      }
+      const files = rawArgs.files.filter((f): f is string => typeof f === 'string' && f.length > 0);
+      const impact = computeFileImpactSync(home, { files, cwd: effectiveCwd });
+      return {
+        jsonrpc: '2.0',
+        id: req.id,
+        result: {
+          isError: false,
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(impact, null, 2),
+            },
+          ],
+          structuredContent: impact,
+        },
+      };
+    }
+
+    if (toolName === 'salidium_repo_coordination') {
+      const repoRoot =
+        typeof rawArgs.repoRoot === 'string' && rawArgs.repoRoot.trim().length > 0
+          ? rawArgs.repoRoot.trim()
+          : undefined;
+      const limit =
+        typeof rawArgs.limit === 'number' && Number.isFinite(rawArgs.limit)
+          ? rawArgs.limit
+          : undefined;
+      const coordination = computeRepoCoordinationSync(home, {
+        cwd: effectiveCwd,
+        ...(repoRoot ? { repoRoot } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      return {
+        jsonrpc: '2.0',
+        id: req.id,
+        result: {
+          isError: false,
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(coordination, null, 2),
+            },
+          ],
+          structuredContent: coordination,
+        },
+      };
+    }
+
+    return {
+      jsonrpc: '2.0',
+      id: req.id,
+      error: {
+        code: -32601,
+        message: `Unknown tool: ${toolName}`,
+      },
+    };
+  }
+
+  return {
+    jsonrpc: '2.0',
+    id: req.id,
+    error: {
+      code: -32601,
+      message: `Method not found: ${req.method}`,
+    },
+  };
+}
+
+async function warmUncachedMapIfOptedIn(
+  req: JsonRpcRequest,
+  home: string,
+  defaultCwd: string,
+): Promise<void> {
+  if (req.method !== 'tools/call') return;
+  const toolName = String(req.params?.name ?? '');
+  if (
+    toolName !== 'salidium_file_impact' &&
+    toolName !== 'salidium_check_session' &&
+    toolName !== 'salidium_get_brief'
+  ) {
+    return;
+  }
+  const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
+  const cwd =
+    typeof rawArgs.cwd === 'string' && rawArgs.cwd.trim().length > 0
+      ? rawArgs.cwd.trim()
+      : defaultCwd;
+  const firstFile =
+    toolName === 'salidium_file_impact' &&
+    Array.isArray(rawArgs.files) &&
+    typeof rawArgs.files[0] === 'string'
+      ? isAbsolute(rawArgs.files[0])
+        ? rawArgs.files[0]
+        : resolve(cwd, rawArgs.files[0])
+      : cwd;
+
+  const optedInRepos = safeListOptedInRepositories(home);
+  if (optedInRepos.length === 0) return;
+
+  const gitRoots =
+    resolveGitRootsSync(firstFile, optedInRepos) ?? resolveGitRootsSync(cwd, optedInRepos);
+  if (!gitRoots) return;
+
+  const optedRepo = optedInRepos.find(
+    (r) =>
+      (normalizeComparePath(r.root) ?? r.root) ===
+      (normalizeComparePath(gitRoots.mainRoot) ?? gitRoots.mainRoot),
+  );
+  if (!optedRepo) return;
+
+  const existing = loadCachedProjectMapSync(home, optedRepo, [
+    readHeadCommitSync(optedRepo.gitDir),
+  ]);
+  if (existing) return;
+
+  try {
+    const commit = await readHeadCommit(optedRepo.gitDir);
+    if (!commit) return;
+    const service = new DaemonProjectMapService({ home });
+    await service.getMap(optedRepo.root, commit);
+  } catch {
+    // Fall through to synchronous handler which reports no-cached-map cleanly.
+  }
+}
+
+export async function handleMcpRequestAsync(
+  req: JsonRpcRequest,
+  home: string = salidiumHome,
+  options: HandleMcpOptions = {},
+): Promise<Record<string, unknown> | null> {
+  if (req.method === 'notifications/initialized' || req.id === undefined) {
+    return null;
+  }
+  if (req.method === 'tools/call') {
+    const toolName = String(req.params?.name ?? '');
+    if (ENGINE_MCP_TOOL_NAMES.has(toolName)) {
+      const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
+      return handleEngineMcpToolCall(req.id, toolName, rawArgs, home, options.cwd ?? process.cwd());
+    }
+  }
+  return handleMcpRequest(req, home, options);
+}
+
+export async function runMcpCommand(
+  home: string = salidiumHome,
+  options: HandleMcpOptions = {},
+): Promise<number> {
+  const defaultCwd = options.cwd ?? process.cwd();
+  const rl = createInterface({
+    input: process.stdin,
+    terminal: false,
+  });
+
+  for await (const line of rl) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const req = JSON.parse(trimmed) as JsonRpcRequest;
+      await warmUncachedMapIfOptedIn(req, home, defaultCwd);
+      const response = await handleMcpRequestAsync(req, home, { cwd: defaultCwd });
+      if (response) {
+        process.stdout.write(`${JSON.stringify(response)}\n`);
+      }
+    } catch (error) {
+      process.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32700,
+            message: error instanceof Error ? error.message : 'Parse error',
+          },
+        })}\n`,
+      );
+    }
+  }
+  return 0;
+}

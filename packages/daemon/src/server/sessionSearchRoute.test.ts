@@ -124,4 +124,26 @@ describe('GET /api/sessions/search', () => {
   it('needs the token, like every other API route', async () => {
     expect((await fetch(`${base}/api/sessions/search?q=codex`)).status).toBe(401);
   });
+
+  it('serves GET /api/sessions/:id/brief with deterministic brief, delta, and counterfactual steering', async () => {
+    const res = await fetch(
+      `${base}/api/sessions/s0/brief?delta=since-last-pass&steer=${encodeURIComponent('revert daemon.ts')}`,
+      {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      sessionId: string;
+      brief: { archetype: string; moves: Array<{ plainText: string }> };
+      delta: { label: string } | null;
+      steering: { epistemic: string; markdown: string } | null;
+    };
+    expect(body.sessionId).toBe('s0');
+    expect(body.brief.archetype).toBeDefined();
+    expect(body.brief.moves.length).toBeGreaterThanOrEqual(2);
+    expect(body.delta?.label).toBe('Since last passing check');
+    expect(body.steering?.epistemic).toBe('planned');
+    expect(body.steering?.markdown).toContain('## Salidium Steering Brief (s0)');
+  });
 });

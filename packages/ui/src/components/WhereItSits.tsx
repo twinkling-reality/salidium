@@ -5,10 +5,17 @@ import type {
   Neighbour,
   RepositoryLink,
 } from '@salidium/project-map';
-import { shortHome } from '../lib/format.ts';
+import { useState } from 'react';
+import { basename, dirname, shortHome } from '../lib/format.ts';
+import { isNoisePath } from '../lib/sessionHygiene.ts';
+import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
+import { Icon } from './Icon.tsx';
+import { RepoAccessCard, shellWord } from './RepoAccessCard.tsx';
+
+export { shellWord };
 
 /*
- * The body of the Where it sits panel; `WhereItSitsPanel` fetches the document and opens it.
+ * The body of the Project Map sheet; `WhereItSitsPanel` fetches the document and opens it.
  * Kept free of the store so it renders the same for a test as for the daemon.
  */
 
@@ -23,11 +30,7 @@ export function refetchDelay(lastFetchAt: number, now: number): number {
 }
 
 const SHORT = 7;
-
-/** A path as one shell word, so the command can be pasted as shown. */
-export function shellWord(path: string): string {
-  return /^[A-Za-z0-9_./~+-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
-}
+const PENDING_FILE_CAP = 8;
 
 const CHOSEN: Record<NonNullable<RepositoryLink['commit']>['chosen'], string> = {
   'latest-turn-end': 'as of the latest turn end',
@@ -40,19 +43,19 @@ export const FILE_WORDS: Record<
   string
 > = {
   'not-in-map':
-    'Not in the map at that commit: added after it, or never committed. Nothing is matched by name instead.',
-  'outside-repository': 'In no Git repository when Salidium saw the change.',
+    'Added after the mapped commit or never committed. Salidium does not guess matches by filename.',
+  'outside-repository': 'Edited outside a Git repository',
   'repository-unknown':
-    'Salidium did not record which repository held these, as for sessions imported from history. It does not guess one.',
+    'Repository was not recorded for these files (for example, imported history).',
 };
 
 export const UNLINKED_FILE_WORDS = FILE_WORDS;
 
 export const UNAVAILABLE: Record<NonNullable<RepositoryLink['unavailable']>, string> = {
   'over-bound': 'This repository is larger than the experimental map reads.',
-  busy: 'Another map was being built. Try again in a moment.',
+  busy: 'Another map is currently building. Try again in a moment.',
   'repository-unsupported':
-    'Salidium cannot read this repository safely, for example because it borrows objects from another directory.',
+    'Salidium cannot read this repository safely (for example, shared Git object directories).',
 };
 
 export const REPOSITORY_UNAVAILABLE_WORDS = UNAVAILABLE;
@@ -75,11 +78,11 @@ export function repositoryWords(repository: RepositoryLink): string {
     case 'mapped':
       return '';
     case 'not-opted-in':
-      return 'Salidium has not been allowed to read this repository, so it has not.';
+      return 'Mapping is not enabled for this repository yet.';
     case 'no-revision':
-      return 'Salidium never saw which commit this repository was at during the session, so it does not pick one.';
+      return 'Salidium did not observe a Git commit during this session, so it cannot anchor a map.';
     case 'revision-gone':
-      return 'The commits Salidium saw during the session no longer exist in this repository: rewritten or removed.';
+      return 'The Git commits observed during this session no longer exist in this repository.';
     case 'map-unavailable':
       return repository.unavailable ? UNAVAILABLE[repository.unavailable] : '';
   }
@@ -87,7 +90,7 @@ export function repositoryWords(repository: RepositoryLink): string {
 
 export const describeRepositoryStatus = repositoryWords;
 
-/** The panel's body, without fetching, so it renders the same for a test as for the daemon. */
+/** The Project Map body, kept store-free so tests and daemon render identically. */
 export function WhereItSits({
   links,
   widened,
@@ -105,18 +108,25 @@ export function WhereItSits({
   allowingRepository?: string;
   allowError?: string;
 }) {
+  const [showScratch, setShowScratch] = useState(false);
+
   const mapped = links.repositories.filter((r) => r.status === 'mapped');
   const unmapped = links.repositories.filter((r) => r.status !== 'mapped');
   const linked = links.files.filter((f) => f.status === 'linked');
   const unlinked = (status: keyof typeof FILE_WORDS) =>
     links.files.filter((f) => f.status === status);
 
-  if (links.files.length === 0)
+  if (links.files.length === 0) {
     return (
       <div className="where-empty">
-        <p className="rp-none">This session changed no files, so there is nothing to place.</p>
+        <p className="sheet-empty">This session changed no files, so there is nothing to map.</p>
       </div>
     );
+  }
+
+  const outsideAll = unlinked('outside-repository');
+  const outsideRepo = outsideAll.filter((f) => !isNoisePath(f.path));
+  const outsideNoise = outsideAll.filter((f) => isNoisePath(f.path));
 
   const anyDependents = links.modules.some((m) => m.dependentsTotal > 0);
   return (
@@ -145,10 +155,10 @@ export function WhereItSits({
                 : 'No module in this repository declares a dependency on these modules'
             }
           >
-            {widened ? 'Hide what depends on these modules' : 'Show what depends on these modules'}
+            {widened ? 'Hide dependent modules' : 'Show dependent modules'}
           </button>
           {!anyDependents && (
-            <span className="rp-caveat">Nothing in the map depends on these modules.</span>
+            <span className="rp-caveat">No other module depends on these modules.</span>
           )}
         </div>
       )}
@@ -167,26 +177,56 @@ export function WhereItSits({
         />
       ))}
 
-      {(['not-in-map', 'outside-repository', 'repository-unknown'] as const).map((status) => {
+      {(['not-in-map', 'repository-unknown'] as const).map((status) => {
         const files = unlinked(status);
         if (files.length === 0) return null;
         return (
-          <section key={status} className="where-unlinked" aria-label={FILE_WORDS[status]}>
+          <section key={status} className="where-section" aria-label={FILE_WORDS[status]}>
+            <div className="where-section-head">
+              <span className="where-section-title">
+                {status === 'not-in-map' ? 'Not in mapped commit' : 'Repository unknown'}
+              </span>
+              <span className="where-section-count num">{files.length}</span>
+            </div>
             <p className="where-why">{FILE_WORDS[status]}</p>
-            <ul className="where-plain">
-              {files.map((f) => (
-                <li key={f.path} className="mono" title={f.path}>
-                  <bdi>{f.relativePath ?? shortHome(f.path)}</bdi>
-                </li>
-              ))}
-            </ul>
+            <CompactFileList files={files} />
           </section>
         );
       })}
 
+      {outsideRepo.length > 0 && (
+        <section className="where-section" aria-label={FILE_WORDS['outside-repository']}>
+          <div className="where-section-head">
+            <span className="where-section-title">{FILE_WORDS['outside-repository']}</span>
+            <span className="where-section-count num">{outsideRepo.length}</span>
+          </div>
+          <CompactFileList files={outsideRepo} />
+        </section>
+      )}
+
+      {outsideNoise.length > 0 && (
+        <section className="where-noise" aria-label="Scratch or memory files outside Git">
+          <div className="where-noise-bar">
+            <span>
+              {outsideNoise.length} scratch or memory {outsideNoise.length === 1 ? 'file' : 'files'}{' '}
+              outside Git
+            </span>
+            <button
+              type="button"
+              className="sheet-text-link"
+              onClick={() => setShowScratch((open) => !open)}
+              aria-expanded={showScratch}
+            >
+              {showScratch ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          {showScratch && <CompactFileList files={outsideNoise} />}
+        </section>
+      )}
+
       {links.mapElementsWithheld > 0 && (
         <p className="viz-foot">
-          Some neighbours or modules are not shown because their names look like secrets.
+          Some neighbours or modules are hidden because their names look like secrets.
         </p>
       )}
 
@@ -196,16 +236,54 @@ export function WhereItSits({
             ? `${links.filesTotal - links.files.length - links.filesOmitted} older changed files not placed. `
             : ''}
           {links.filesOmitted > 0
-            ? `${links.filesOmitted} changed ${links.filesOmitted === 1 ? 'path' : 'paths'} not shown: this view carries a path whole or not at all.`
+            ? `${links.filesOmitted} changed ${links.filesOmitted === 1 ? 'path' : 'paths'} omitted.`
             : ''}
         </p>
       )}
 
-      <footer className="where-foot">
-        {mapped.length > 0
-          ? 'Observed in the committed tree at the commit named above, never the working tree. Test roles are inferred from file names. Experimental.'
-          : 'No repository was mapped for this session, so nothing here is placed. Experimental.'}
-      </footer>
+      {mapped.length > 0 && (
+        <footer className="where-foot">
+          Observed from the committed Git tree above, never your working tree. Test roles are
+          inferred from file names.
+        </footer>
+      )}
+    </div>
+  );
+}
+
+function CompactFileList({ files }: { files: FileLink[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const shown =
+    expanded || files.length <= PENDING_FILE_CAP ? files : files.slice(0, PENDING_FILE_CAP);
+  const remaining = files.length - shown.length;
+
+  return (
+    <div className="where-file-list-wrap">
+      <ul className="where-file-list">
+        {shown.map((f) => {
+          const display = f.relativePath ?? shortHome(f.path);
+          const name = basename(display);
+          const dir = dirname(display);
+          return (
+            <li key={f.path} className="where-file-item" title={f.path}>
+              <FileLangMark path={f.path} />
+              <span className="where-file-item-name mono">
+                <FileNameLabel name={name} path={f.path} />
+              </span>
+              {dir && <span className="where-file-item-dir mono">{dir}</span>}
+            </li>
+          );
+        })}
+      </ul>
+      {remaining > 0 && (
+        <button
+          type="button"
+          className="sheet-text-link where-file-more"
+          onClick={() => setExpanded(true)}
+        >
+          Show {remaining} more {remaining === 1 ? 'file' : 'files'}
+        </button>
+      )}
     </div>
   );
 }
@@ -228,23 +306,20 @@ function MappedRepository({
   for (const f of files) if (f.relativePath) byPath.set(f.relativePath, f);
   return (
     <section className="where-repo" aria-label={`Repository ${repository.root}`}>
-      <p className="where-at">
-        <bdi className="mono" title={repository.root}>
-          {shortHome(repository.root)}
-        </bdi>
-        {commit && (
-          <>
-            {' at '}
-            <span className="mono" title={commit.id}>
+      <div className="where-repo-banner">
+        <div className="where-repo-banner-top">
+          <Icon name="folder" />
+          <bdi className="mono where-repo-root" title={repository.root}>
+            {shortHome(repository.root)}
+          </bdi>
+          {commit && (
+            <span className="where-commit-pill mono" title={commit.id}>
               {commit.id.slice(0, SHORT)}
-            </span>{' '}
-            <span className="where-quiet">{CHOSEN[commit.chosen]}</span>{' '}
-            <span className="rp-derived" title="Salidium read this commit while the session ran">
-              observed
             </span>
-          </>
-        )}
-      </p>
+          )}
+        </div>
+        {commit && <p className="where-repo-banner-sub">{CHOSEN[commit.chosen]} · observed</p>}
+      </div>
       {repository.mapComplete === false && (
         <p className="rp-caveat">
           The map stopped at a size bound, so a missing link here means unknown, not none.
@@ -328,6 +403,7 @@ function ChangedFileRow({ file }: { file: FileLink }) {
         <span className="where-mark" aria-hidden="true">
           ●
         </span>
+        <FileLangMark path={file.path} />
         <bdi className="mono where-file-path" title={file.path}>
           {file.relativePath}
         </bdi>
@@ -344,8 +420,8 @@ function ChangedFileRow({ file }: { file: FileLink }) {
       </p>
       {file.neighboursTotal === 0 ? (
         <p className="where-none">
-          Nothing in the map imports this file, and it imports nothing there. Only JavaScript and
-          TypeScript imports are read; C# files are placed by assembly only.
+          No mapped imports or importers for this file. Only JavaScript and TypeScript imports are
+          resolved; C# files are placed by assembly only.
         </p>
       ) : (
         <div className="where-ring1">
@@ -383,6 +459,7 @@ function NeighbourList({ label, items }: { label: string; items: Neighbour[] }) 
       <ul className="where-plain">
         {items.map((n) => (
           <li key={n.edge}>
+            <FileLangMark path={n.path ?? n.name ?? n.node} />
             <bdi className="mono" title={n.path ?? n.node}>
               {n.path ?? n.name ?? n.node}
             </bdi>
@@ -425,57 +502,42 @@ function UnmappedRepository({
       className={`where-repo where-unmapped is-${repository.status}`}
       aria-label={`Repository ${root}`}
     >
-      <p className="where-at">
-        <bdi className="mono" title={root}>
-          {shortHome(root)}
-        </bdi>
-      </p>
-      <p className="where-why">{repositoryWords(repository)}</p>
-      {repository.status === 'not-opted-in' && (
-        <div className="where-optin">
-          <p>
-            To place these files, allow Salidium to map this repository. It reads committed files
-            only, never your working tree, and only when you open this panel.
-          </p>
-          {onAllowRepository && (
-            <div className="operations-actions">
-              <button
-                type="button"
-                className="btn btn-accent"
-                disabled={allowing}
-                onClick={() => onAllowRepository(root)}
-              >
-                {allowing ? 'Allowing…' : 'Allow this repository'}
-              </button>
-            </div>
-          )}
-          {allowError && (
-            <p className="is-action-error" role="alert">
-              {allowError}
-            </p>
-          )}
-          <pre className="where-command mono">
-            <code>salidium map allow {shellWord(root)}</code>
-          </pre>
-          <p className="where-quiet">
-            Undo it any time with{' '}
-            <span className="mono">salidium map revoke {shellWord(root)}</span>.
-          </p>
+      {repository.status === 'not-opted-in' ? (
+        <RepoAccessCard
+          root={root}
+          onAllowRepository={onAllowRepository}
+          allowing={allowing}
+          allowError={allowError}
+        />
+      ) : (
+        <div className="where-status-card">
+          <div className="where-status-top">
+            <Icon name="folder" />
+            <bdi className="mono where-repo-root" title={root}>
+              {shortHome(root)}
+            </bdi>
+          </div>
+          <p className="where-why">{repositoryWords(repository)}</p>
+          {repository.status === 'map-unavailable' &&
+            repository.unavailable === 'busy' &&
+            onRetry && (
+              <div className="where-status-actions">
+                <button type="button" className="btn" onClick={onRetry}>
+                  Try again
+                </button>
+              </div>
+            )}
         </div>
       )}
-      {repository.status === 'map-unavailable' && repository.unavailable === 'busy' && onRetry && (
-        <button type="button" className="btn" onClick={onRetry}>
-          Try again
-        </button>
-      )}
+
       {files.length > 0 && (
-        <ul className="where-plain">
-          {files.map((f) => (
-            <li key={f.path} className="mono" title={f.path}>
-              <bdi>{f.relativePath ?? f.path}</bdi>
-            </li>
-          ))}
-        </ul>
+        <div className="where-section">
+          <div className="where-section-head">
+            <span className="where-section-title">Files waiting to be mapped</span>
+            <span className="where-section-count num">{files.length}</span>
+          </div>
+          <CompactFileList files={files} />
+        </div>
       )}
     </section>
   );

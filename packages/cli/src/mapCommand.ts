@@ -28,9 +28,10 @@ export const MAP_HELP = `Usage:
                                    Build or reuse the map at COMMIT (a full id; default HEAD) and
                                    print a summary; --json prints the whole map
 
-A project map lists a repository's tracked files, its package and assembly manifests, and the
-imports between its JavaScript and TypeScript files, read from committed Git objects only: never the
-working tree, and never a model. It is built when asked, never in the background.
+A project map lists a repository's tracked files, its package and assembly manifests, the imports
+between its JavaScript, TypeScript, Python, Go, Rust, and Swift files, and C# assembly membership,
+read from committed Git objects only: never the working tree, and never a model. It is built when
+asked, never in the background.
 
 Tools you've given a consumer credential can read the committed structure of every repository
 you allow here: file paths, sizes, imports and manifests, not file contents.

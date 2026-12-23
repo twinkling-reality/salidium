@@ -498,9 +498,68 @@ blast-radius neighbors.
 | `salidium consumer create <label>` / `list` / `revoke <id>` | Manage read-only credentials for local tools. |
 | `salidium map allow <repository>` / `list` / `revoke <repository>` | Choose which repositories Salidium may map (experimental). |
 | `salidium map show <repository> [commit]` | Print a summary of a repository's map at a commit. |
+| `salidium review [path]` | Run structural change review over working-tree edits or `--base <ref> [--head <ref>]`, emit `--format text\|json\|markdown\|sarif` (including AST/CFG boundary dataflow SARIF rules), enforce CI gates (`--fail-on-invariant`, `--fail-on-risk medium\|high`), attach cross-service `--repo <path>`, or enable `--precise` compiler/SCIP soundness. |
+| `salidium verify [path]` | Run unified deterministic verification combining `ChangeReview`, `InvariantRegistry`, AST/CFG `BoundaryDataflow`, and `AffectedTests` over working-tree edits, `--base <ref> [--head <ref>]`, or `--patch <file>`. Supports `--fail-on-invariant`, `--fail-on-dataflow`, `--fail-on-risk=medium\|high`, `--precise`, `--session=<id>`, and opt-in `--run-tests` (executes only `provedTests` via a strict local runner allowlist: `vitest`, `node --test`, `cargo test`, `pytest`, `go test`, using `execFile` with zero shell interpolation, and records verified outcomes in `session_attributions`). |
+| `salidium invariants [init\|check\|drift]` | Bootstrap `.salidium/invariants.json` from deterministic baselines, enforce architectural rules in CI (`--format sarif`), and record or inspect longitudinal coupling and soundness drift (`drift --record`). |
+| `salidium checkpoint [build\|inspect\|export\|import]` | Prebuild, inspect, export, and restore verified commit-pinned `SLCP` v2 zstd compiler checkpoints for sub-30 ms local or CI warm hydration. |
+| `salidium scip [build\|import\|inspect] [arg] [path]` | Detect local SCIP indexers (`rust-analyzer scip`, `scip-python`, `scip-go`, `scip-typescript`) via sandboxed `execFile` (`scip build [--lang=rust\|python\|go\|ts\|auto] [--timeout-ms=N] [--in-repo] [--json]`), validate generated or imported binary indexes through `scip.ts`, and atomically install `.salidium/index.scip` (auto-detected by `--precise`). |
+| `salidium tests [path] [--base <ref>] [--head <ref>]` | Select minimal affected tests using transitive reverse impact and reachability, separating proved-affected tests, heuristic-affected tests, and changed entrypoints with zero test coverage (read-only; never runs tests). |
+| `salidium diagnostics [path]` | Run verified 7-family repository diagnostics including AST/CFG dominance boundary dataflow (`sql`, `shell`, `fs-path`, `raw-html`, `ssrf`, `dynamic-exec`), compiler-backed `proved-unused` dead-code triage, multi-repo `--repo <path>` contracts, and `--precise` mode. |
+| `salidium graph` / `salidium explore [overview\|expand\|trace\|impact]` | Explore Depth 0..3 verified understanding graphs with optional `ComprehensionLens`, `--precise`, and multi-repo `--repo <path>` flags. |
+| `salidium pack [path]` | Build deduplicated, token-budgeted code slices with `--already-shown` range subtraction and `--budget-tokens`. |
+| `salidium catalog` / `salidium compare` | Manage opt-in portfolio roots under fail-closed `TrustZone` / `--nda-lock` isolation and build dual-snapshot comparisons. |
+| `salidium tour [url]` | Generate a sandboxed read-only commit-pinned `GuidedTourView` for a public repository (`oss-reference`). |
+| `salidium mcp` | Run the local stdio MCP server exposing read-only session and path-scrubbed engine tools (supporting opt-in `precise`, `baseRef`/`headRef`, `workspaceRepos`, `affected_tests`, pre-write `check_patch`, and read-only `verify_change`). |
+| `salidium mcp install [claude-code\|cursor\|codex\|antigravity\|all]` | Safely and idempotently register the local Salidium MCP server for coding-agent clients (`--dry-run` previews without writing, `--with-guardrails` installs opt-in Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail hooks, refuses symlinks and corrupt JSON). |
+| `salidium hook [install\|uninstall] [pre-commit\|pre-push\|claude-code\|codex\|all] [path]` | Install or remove opt-in git invariant and structural risk gate hooks (`--dry-run`, `--fail-on-risk=medium\|high`, preserves existing hook commands) and Claude Code / Codex `PreToolUse` / `PostToolUse` guardrail hooks (`--agent-hooks=claude-code\|codex\|all`). |
 | `salidium restart` | Restart Salidium and reopen the interface. |
 | `salidium stop` | Pause collection, account for the queue, and stop the local daemon. |
 | `salidium --version` | Print the installed version. |
+
+## Interactive Explorer and Local MCP Server
+
+The local web interface includes an interactive Explorer view at `#/explore` (see
+[Visual Comprehension Spec](VISUAL_COMPREHENSION_SPEC.md)) backed by loopback `/api/explorer/*`
+endpoints on the local daemon. It provides:
+
+- **Instant Keyboard-First Jump Palette (`Cmd+K` / `/`):** backed by a bounded, path-scrubbed
+  `/api/explorer/search` endpoint over the persisted `SLIX` index, searching subsystems, symbols,
+  files, contracts, and diagnostics across 10k+ file repositories in `< 15 ms` p95.
+- **Layered Architecture & Boundary Map (`Understand`):** bounded Depth 0 concept swimlanes and
+  Depth 1 subsystem nodes with weighted import/contract edges, hover/focus edge highlighting,
+  keyboard arrow traversal, `< 15 ms` warm click-to-expand, and 1:1 `ComprehensionLens` dual-label
+  binding synchronized with the Node Inspector and Depth 3 `context.pack` drawer.
+- **Interactive Blast-Radius & Affected Tests Action Bar (`Understand` Depth 2 & `Change Review`):**
+  multi-hop shortest impact paths with explicit per-hop soundness indicators (`Proved`, `Open: N`,
+  `Syntax`, `Contract`) clickable directly to Depth 3 code slices, paired with an Affected Tests &
+  Export bar showing proved vs heuristic tests, uncovered entrypoints, and one-click actions to
+  copy the minimal test command or export SARIF 2.1.0 and Markdown.
+- **Interactive Boundary Dataflow Trace Explorer (`Diagnostics` & `Change Review`):** step-by-step
+  `source -> assignment -> call hop -> sink` flow cards covering `sql`, `shell`, `fs-path`,
+  `raw-html`, `ssrf`, and `dynamic-exec` with field-sensitive taint, early-return dominance
+  sanitizer badges, and one-click Depth 3 `context.pack` pinning.
+- **Live Working-Tree Watch & Resident Incremental Compiler Upgrade:** authenticated
+  `/api/explorer/events` SSE stream backed by a bounded, symlink-safe file watcher, resident warm
+  `ts.BuilderProgram` dirty-edit refreshes (`< 50 ms`), and `QoSScheduler`-isolated background
+  `PreciseIndex` upgrades that auto-refresh `ChangeReview`, invariant violations, and soundness badges.
+- **Longitudinal Drift Studio & Bidirectional Session <-> Architecture Cross-Navigation (`Drift` & Session Detail):**
+  `TrustZone`-partitioned `drift.db` tracking commit-to-commit coupling, dependency cycles, compiler
+  soundness open sites, contract churn, invariant failure history, hotspot shifts, and closed-loop
+  per-session / per-turn verification and structural delta badges fused from `salidium.db`. Selecting
+  an attributed session highlights its touched subsystems and edges on the Depth 0/1
+  `LayeredArchitectureSvg` canvas, and clicking a subsystem filters attributed sessions in Drift Studio.
+- **Diagnostics, Compare & Tour:** 7-family `RepoDiagnostics` triage, fail-closed `TrustZone` /
+  `NDA lock` comparisons, optional cross-service linked repositories, and read-only commit-pinned tours.
+
+`salidium mcp` exposes 13 read-only, TrustZone-isolated, path-scrubbed engine tools over stdio
+(`graph_overview`, `graph_expand`, `graph_trace`, `context_pack`, `change_review`, `check_patch`,
+`verify_change`, `export_constraints`, `repo_diagnostics`, `affected_tests`, `catalog_recall`,
+`catalog_compare`, `remote_tour`) alongside the local session tools. Use
+`salidium mcp install --dry-run` (optionally with `--with-guardrails`) to preview safe idempotent
+registration and Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail hooks,
+`salidium hook install` to enable opt-in pre-commit / pre-push invariant and risk gates, and
+[`docs/ci/salidium-review.yml`](ci/salidium-review.yml) for zero-API-key GitHub Actions SARIF 2.1.0
+CI scanning.
 
 ## Classifier behavior
 

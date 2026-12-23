@@ -1,5 +1,14 @@
-import type { Epistemic, ExitStatus, PlanItem, SessionStatus } from '@salidium/protocol';
+import type {
+  Epistemic,
+  ExitStatus,
+  MethodStatus,
+  PlanItem,
+  SessionGroundingSummary,
+  SessionStatus,
+  VerificationProjection,
+} from '@salidium/protocol';
 import { headlineOf } from '../claims/classifyAgentMessage.ts';
+import { groundSessionClaimsAndPlan } from '../claims/groundSessionClaims.ts';
 import { basename, clip, shortSha } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import { describeVerification } from '../state/reducer.ts';
@@ -15,6 +24,7 @@ import type {
   WaitingState,
 } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
+import { coversCodeVerification } from '../verification/deriveVerification.ts';
 import { effectiveStatus } from './summarizeSession.ts';
 
 /**
@@ -88,9 +98,13 @@ export interface FileRow {
   linesRemoved: number;
   kinds: FileState['kinds'];
   lastChangedAt: string;
+  lastChangeSeq?: number;
   lastCallId: string;
+  lastAgentId?: string;
   /** A full-scope passing check ran after the last change (derived; see verifiedBy). */
   verifiedAfter: boolean;
+  /** Whether post-edit verification came from behavioral test execution or static type/build check. */
+  verificationLevel?: 'test' | 'static-check' | 'none';
   /** Label of that check, e.g. "45/45 tests passed (vitest)". */
   verifiedBy?: string;
   turnIndexes: number[];
@@ -126,6 +140,7 @@ export interface VerificationRow {
   id: string;
   callId: string;
   at: string;
+  seq?: number;
   label: string;
   method: Verification['method'];
   runner?: string;
@@ -137,6 +152,8 @@ export interface VerificationRow {
   caveats: string[];
   stale: boolean;
   command: string;
+  summary?: string;
+  visualObservation?: Verification['visualObservation'];
   failureExcerpt?: string;
   turnIndex?: number;
 }
@@ -195,6 +212,8 @@ export interface TurnRow {
   headline?: string;
   startedAt: string;
   endedAt?: string;
+  startSeq?: number;
+  endSeq?: number;
   outcome?: Turn['outcome'];
   lastMessage?: string;
   activityCount: number;
@@ -275,10 +294,12 @@ export interface SessionView {
      * count would be the other one.
      */
     summary: VerificationSummaryRow[];
+    byMethod?: VerificationProjection['byMethod'];
     unverifiedFiles: string[];
     claims: Line[];
   };
   left: { glance: string; items: LeftRow[]; planExplanation?: string };
+  grounding: SessionGroundingSummary;
   turns: TurnRow[];
   subagents: Array<{
     id: string;
@@ -287,6 +308,7 @@ export interface SessionView {
     startedAt: string;
     endedAt?: string;
     toolCalls: number;
+    filesChanged?: string[];
     lastMessage?: string;
     /** The record the row is reading from, so it can be opened like everything else. */
     eventId: string;
@@ -313,10 +335,15 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const verificationRows = state.verifications.map((v) => toVerificationRow(state, v));
   const latestVerification = verificationRows[verificationRows.length - 1];
   const files = Object.values(state.files).sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
+  const lastEditSeq = files.reduce((max, f) => Math.max(max, f.lastChangeSeq ?? 0), 0);
   // The last passing check that can vouch for the current tree: full-scope test/build/typecheck
-  // runs (a lint pass or a single-file test subset does not clear "unverified").
+  // runs (a lint pass, design capture, or single-file test subset does not clear "unverified").
   const lastPass = [...state.verifications]
-    .filter((v) => v.outcome === 'pass' && v.scope !== 'partial' && v.method !== 'lint')
+    .filter((v) => coversCodeVerification(v))
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .pop();
+  const lastTestPass = [...state.verifications]
+    .filter((v) => v.outcome === 'pass' && v.scope !== 'partial' && v.method === 'test')
     .sort((a, b) => a.at.localeCompare(b.at))
     .pop();
   const openReview = state.review.filter((r) => r.resolvedSeq === undefined);
@@ -328,18 +355,85 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     )
     .map(toReviewRow);
   const left = leftSection(state);
-  // The main agent's most recent running call, if it started recently; stale running calls
-  // (results that never arrived) and sub-agent lanes are not "what is happening now".
+  // Root foreground running call takes priority; when the root agent is waiting on active
+  // subagent lanes while working, surface the running subagent activity or open subagents.
   const activeCall = [...state.running]
     .reverse()
     .map((id) => ownEntry(state.activities, id))
     .find((a) => a && !a.agentId && now - Date.parse(a.startedAt) < ACTIVE_CALL_MAX_AGE_MS);
 
+  const runningSubCalls =
+    !activeCall && status === 'working'
+      ? [...state.running]
+          .reverse()
+          .map((id) => ownEntry(state.activities, id))
+          .filter((a): a is Activity =>
+            Boolean(a?.agentId && now - Date.parse(a.startedAt) < ACTIVE_CALL_MAX_AGE_MS),
+          )
+      : [];
+  const subCall = runningSubCalls[0];
+  const openSubagents =
+    !activeCall && status === 'working'
+      ? Object.values(state.subagents).filter(
+          (s) => !s.endedAt && now - Date.parse(s.startedAt) < ACTIVE_CALL_MAX_AGE_MS,
+        )
+      : [];
+
+  let activeTitle: string | undefined;
+  let activeSince: string | undefined;
+  let verdictActive: { title: string; startedAt: string; refs: string[] } | undefined;
+
+  if (status === 'working') {
+    if (activeCall) {
+      activeTitle = activeCall.title;
+      activeSince = activeCall.startedAt;
+      verdictActive = {
+        title: activeCall.title,
+        startedAt: activeCall.startedAt,
+        refs: [activeCall.callId],
+      };
+    } else if (subCall) {
+      const activeLaneIds = new Set<string>();
+      for (const c of runningSubCalls) {
+        if (c.agentId) activeLaneIds.add(c.agentId);
+      }
+      for (const s of openSubagents) {
+        activeLaneIds.add(s.id);
+      }
+      const activeSubCount = Math.max(1, activeLaneIds.size);
+      activeTitle =
+        activeSubCount > 1
+          ? `${activeSubCount} subagents active · ${subCall.title}`
+          : `Subagent: ${subCall.title}`;
+      activeSince = subCall.startedAt;
+      verdictActive = {
+        title: activeTitle,
+        startedAt: subCall.startedAt,
+        refs: [subCall.callId],
+      };
+    } else if (openSubagents.length > 0) {
+      const latestOpen = openSubagents[openSubagents.length - 1];
+      if (latestOpen) {
+        const subLabel = latestOpen.description ?? latestOpen.agentType ?? latestOpen.id;
+        activeTitle =
+          openSubagents.length > 1
+            ? `${openSubagents.length} subagents active · ${subLabel}`
+            : `Subagent: ${subLabel}`;
+        activeSince = latestOpen.startedAt;
+        verdictActive = {
+          title: activeTitle,
+          startedAt: latestOpen.startedAt,
+          refs: [latestOpen.eventId],
+        };
+      }
+    }
+  }
+
   const strip: StripView = {
     status,
     statusSince: status === state.status ? state.statusSince : state.lastEventAt,
-    activeTitle: status === 'working' ? activeCall?.title : undefined,
-    activeSince: status === 'working' ? activeCall?.startedAt : undefined,
+    activeTitle,
+    activeSince,
     model: state.model,
     turns: state.turns.length,
     filesChanged: state.counters.filesChanged,
@@ -363,17 +457,19 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const markOf = (f: FileState): '~' | '+' | '-' =>
     f.kinds.includes('delete') ? '-' : f.kinds.includes('add') && f.kinds.length === 1 ? '+' : '~';
 
-  const whatNow = whatLines(state, activeCall, currentTurn, files, status)[0];
+  const effectiveActiveCall = activeCall ?? subCall;
+  const whatNow = whatLines(state, effectiveActiveCall, currentTurn, files, status)[0];
 
-  return {
+  const baseView: Omit<SessionView, 'grounding'> = {
     strip,
     explained: state.explained,
-    verdict: verdict(state, status, activeCall, lastPass, attention.length, files),
+    verdict: verdict(state, status, verdictActive, lastPass, attention.length, files),
     report: {
       whatNow,
       editing:
-        activeCall && (activeCall.kind === 'fileEdit' || activeCall.kind === 'fileWrite')
-          ? activeCall.title
+        effectiveActiveCall &&
+        (effectiveActiveCall.kind === 'fileEdit' || effectiveActiveCall.kind === 'fileWrite')
+          ? effectiveActiveCall.title
           : files[0]?.path,
       ask: currentTurn?.prompt
         ? {
@@ -406,7 +502,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     },
     changes: {
       glance: changesGlance(state),
-      files: files.map((f) => toFileRow(state, f, lastPass)),
+      files: files.map((f) => toFileRow(state, f, lastPass, lastTestPass)),
       commands: state.activityOrder
         .map((id) => ownEntry(state.activities, id))
         .filter((a): a is Activity =>
@@ -419,6 +515,8 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
       glance: verifiedGlance(state, latestVerification),
       runs: verificationRows.slice().reverse(),
       summary: summarizeByMethod(verificationRows),
+      byMethod: projectVerification({ history: state.verifications }, lastEditSeq, files.length > 0)
+        .byMethod,
       unverifiedFiles: files
         .filter((f) => !lastPass || f.lastChangedAt > lastPass.at)
         .map((f) => f.path),
@@ -426,7 +524,24 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     },
     left,
     turns: state.turns.map((t) => toTurnRow(state, t, verificationRows)),
-    subagents: Object.values(state.subagents).map((s) => ({ ...s })),
+    subagents: Object.values(state.subagents).map((s) => {
+      const filesChanged = files
+        .filter(
+          (f) =>
+            f.lastAgentId === s.id ||
+            Object.values(state.activities).some(
+              (a) =>
+                a?.agentId === s.id &&
+                a.result?.kind === 'fileChanges' &&
+                a.result.changes.some((c) => c.path === f.path),
+            ),
+        )
+        .map((f) => f.path);
+      return {
+        ...s,
+        ...(filesChanged.length > 0 ? { filesChanged } : {}),
+      };
+    }),
     ingest: {
       warnings: state.counters.ingestWarnings,
       redactions: state.counters.redactions,
@@ -442,6 +557,11 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
             cacheWriteTokens: state.usage.cacheWriteTokens,
           }
         : undefined,
+  };
+
+  return {
+    ...baseView,
+    grounding: groundSessionClaimsAndPlan(state, baseView),
   };
 }
 
@@ -480,7 +600,7 @@ function countAfter(files: FileState[], at: string | undefined): number {
 function verdict(
   state: RunState,
   status: SessionStatus,
-  active: Activity | undefined,
+  active: { title: string; startedAt: string; refs: string[] } | undefined,
   lastPass: Verification | undefined,
   attention: number,
   files: FileState[],
@@ -524,7 +644,7 @@ function verdict(
       epistemic: 'observed',
       because: changed > 0 ? `${changesGlance(state)} so far.` : undefined,
       at: active.startedAt,
-      refs: [active.callId],
+      refs: active.refs,
     };
 
   const staleFor = countAfter(files, lastPass?.at);
@@ -720,12 +840,70 @@ function summarizeByMethod(rows: VerificationRow[]): VerificationSummaryRow[] {
   return [...chosen.values()];
 }
 
+export function methodStatus(
+  history: ReadonlyArray<Verification>,
+  method: Verification['method'],
+  lastEditSeq: number,
+  hasFiles: boolean,
+): MethodStatus {
+  const runs = history.filter((v) => v.method === method);
+  const last = runs[runs.length - 1];
+  if (!last) {
+    return {
+      status: hasFiles ? 'unverified' : 'none',
+      stale: false,
+      runs: 0,
+    };
+  }
+  const stale = Boolean(last.stale) || (hasFiles && lastEditSeq > last.seq);
+  const passed = (last.passed ?? last.outcome === 'pass') && !stale;
+  const status: MethodStatus['status'] =
+    last.outcome === 'fail' || last.passed === false
+      ? 'failed'
+      : stale
+        ? 'unverified'
+        : last.outcome === 'pass' || last.passed === true
+          ? 'passed'
+          : 'unverified';
+  return {
+    status,
+    outcome: last.outcome,
+    passed,
+    stale,
+    lastSeq: last.seq,
+    lastRunAt: last.timestamp ?? last.at,
+    command: last.command,
+    summary: last.summary ?? describeVerification(last),
+    runs: runs.length,
+  };
+}
+
+export function projectVerification(
+  verifications: ReadonlyArray<Verification> | { history: ReadonlyArray<Verification> },
+  lastEditSeq = 0,
+  hasFiles = false,
+): VerificationProjection {
+  const history = Array.isArray(verifications)
+    ? verifications
+    : (verifications as { history: ReadonlyArray<Verification> }).history;
+  return {
+    byMethod: {
+      test: methodStatus(history, 'test', lastEditSeq, hasFiles),
+      typecheck: methodStatus(history, 'typecheck', lastEditSeq, hasFiles),
+      lint: methodStatus(history, 'lint', lastEditSeq, hasFiles),
+      build: methodStatus(history, 'build', lastEditSeq, hasFiles),
+      design: methodStatus(history, 'design', lastEditSeq, hasFiles),
+    },
+  };
+}
+
 function toVerificationRow(state: RunState, v: Verification): VerificationRow {
   const turn = v.turnId ? state.turns.find((t) => t.id === v.turnId) : undefined;
   return {
     id: v.id,
     callId: v.callId,
     at: v.at,
+    seq: v.seq,
     label: describeVerification(v),
     method: v.method,
     runner: v.runner,
@@ -737,6 +915,8 @@ function toVerificationRow(state: RunState, v: Verification): VerificationRow {
     caveats: v.caveats,
     stale: v.stale,
     command: v.command,
+    ...(v.summary ? { summary: v.summary } : {}),
+    ...(v.visualObservation ? { visualObservation: v.visualObservation } : {}),
     failureExcerpt: v.failureExcerpt,
     turnIndex: turn?.index,
   };
@@ -790,12 +970,24 @@ function groupReview(rows: ReviewRow[]): ReviewGroup[] {
   return [...groups.values()];
 }
 
-function toFileRow(state: RunState, f: FileState, lastPass: Verification | undefined): FileRow {
+function toFileRow(
+  state: RunState,
+  f: FileState,
+  lastPass: Verification | undefined,
+  lastTestPass?: Verification | undefined,
+): FileRow {
   const turnIndexes = f.turnIds
     .map((id) => state.turns.find((t) => t.id === id)?.index)
     .filter((i): i is number => i !== undefined);
   const lastTurnId = f.turnIds[f.turnIds.length - 1];
   const reason = lastTurnId ? nearestReason(state, lastTurnId, f) : undefined;
+  const verifiedAfter = lastPass !== undefined && lastPass.at > f.lastChangedAt;
+  const verifiedByTestAfter = lastTestPass !== undefined && lastTestPass.at > f.lastChangedAt;
+  const verificationLevel: 'test' | 'static-check' | 'none' = verifiedByTestAfter
+    ? 'test'
+    : verifiedAfter
+      ? 'static-check'
+      : 'none';
   return {
     path: f.path,
     changeCount: f.changeCount,
@@ -803,12 +995,12 @@ function toFileRow(state: RunState, f: FileState, lastPass: Verification | undef
     linesRemoved: f.linesRemoved,
     kinds: f.kinds,
     lastChangedAt: f.lastChangedAt,
+    lastChangeSeq: f.lastChangeSeq,
     lastCallId: f.lastCallId,
-    verifiedAfter: lastPass !== undefined && lastPass.at > f.lastChangedAt,
-    verifiedBy:
-      lastPass !== undefined && lastPass.at > f.lastChangedAt
-        ? describeVerification(lastPass)
-        : undefined,
+    lastAgentId: f.lastAgentId,
+    verifiedAfter,
+    verifiedBy: verifiedAfter && lastPass ? describeVerification(lastPass) : undefined,
+    verificationLevel,
     turnIndexes,
     reason,
   };
@@ -966,6 +1158,8 @@ function toTurnRow(state: RunState, t: Turn, verificationRows: VerificationRow[]
     headline: t.headline,
     startedAt: t.startedAt,
     endedAt: t.endedAt,
+    startSeq: t.startSeq,
+    endSeq: t.endSeq,
     outcome: t.outcome,
     lastMessage: t.lastMessage,
     activityCount: activities.length,

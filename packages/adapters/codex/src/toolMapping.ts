@@ -1,5 +1,5 @@
-import { asString } from '@salidium/adapter-kit';
-import type { ExitStatus } from '@salidium/protocol';
+import { asObject, asString, excerpt } from '@salidium/adapter-kit';
+import type { ExitStatus, PlanItem } from '@salidium/protocol';
 
 /**
  * A command that is still running when the tool call yielded. Codex hands the model a handle
@@ -270,4 +270,500 @@ export function patchPaths(patch: string): string[] {
     if (p && !out.includes(p)) out.push(p);
   }
   return out;
+}
+
+const MAX_CODE_CELL_SCAN_CHARS = 65_536;
+const MAX_PLAN_OBJECT_CHARS = 16_384;
+const MAX_STATIC_PARSE_DEPTH = 8;
+const MAX_PLAN_ARRAY_ITEMS = 128;
+const MAX_PLAN_STEPS = 64;
+
+export function normalizeCodexPlanStatus(
+  status: unknown,
+): 'pending' | 'in_progress' | 'completed' | undefined {
+  switch (status) {
+    case 'inProgress':
+    case 'in_progress':
+      return 'in_progress';
+    case 'completed':
+    case 'complete':
+      return 'completed';
+    case 'pending':
+      return 'pending';
+    default:
+      return undefined;
+  }
+}
+
+export function codexPlanItemsFromRaw(rawPlan: unknown): PlanItem[] {
+  if (!Array.isArray(rawPlan)) return [];
+  const items: PlanItem[] = [];
+  for (const rawStep of rawPlan) {
+    if (items.length >= MAX_PLAN_STEPS) break;
+    const stepObj = asObject(rawStep);
+    if (!stepObj) continue;
+    const stepText = asString(stepObj.step)?.trim() ?? '';
+    if (!stepText) continue;
+    const status = normalizeCodexPlanStatus(stepObj.status);
+    if (!status) continue;
+    items.push({
+      id: `step-${items.length}`,
+      text: excerpt(stepText, 500, 0).text,
+      status,
+    });
+  }
+  return items;
+}
+
+/**
+ * Deterministically extracts `tools.update_plan({ explanation, plan: [{ step, status }] })`
+ * arguments from a Codex code-mode `exec` JS cell without `eval`.
+ */
+export function extractCodeCellPlanUpdates(
+  script: string,
+): Array<{ items: PlanItem[]; explanation?: string }> {
+  if (typeof script !== 'string' || !script.includes('update_plan')) return [];
+  const src =
+    script.length > MAX_CODE_CELL_SCAN_CHARS ? script.slice(0, MAX_CODE_CELL_SCAN_CHARS) : script;
+  const updates: Array<{ items: PlanItem[]; explanation?: string }> = [];
+  let prevSigChar = '';
+  let i = 0;
+
+  while (i < src.length) {
+    const ch = src[i] ?? '';
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i + 2);
+      i = nl < 0 ? src.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? src.length : end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedString(src, i, ch);
+      prevSigChar = '"';
+      continue;
+    }
+    if (ch === '`') {
+      i = skipTemplateLiteral(src, i).end;
+      prevSigChar = '`';
+      continue;
+    }
+    if (ch === '/' && canStartRegexLiteral(prevSigChar)) {
+      i = skipRegexLiteral(src, i);
+      prevSigChar = '/';
+      continue;
+    }
+
+    if (
+      ch === 't' &&
+      src.startsWith('tools', i) &&
+      (i === 0 || !/[A-Za-z0-9_$.]/.test(src[i - 1] ?? '')) &&
+      !/[A-Za-z0-9_$]/.test(src[i + 5] ?? '')
+    ) {
+      let cursor = skipWsAndComments(src, i + 5);
+      if (src[cursor] === '.') {
+        cursor = skipWsAndComments(src, cursor + 1);
+        if (
+          src.startsWith('update_plan', cursor) &&
+          !/[A-Za-z0-9_$]/.test(src[cursor + 11] ?? '')
+        ) {
+          cursor = skipWsAndComments(src, cursor + 11);
+          if (src[cursor] === '(') {
+            const argStart = skipWsAndComments(src, cursor + 1);
+            if (src[argStart] === '{') {
+              const objEnd = endOfJsObject(src, argStart, MAX_PLAN_OBJECT_CHARS);
+              if (objEnd >= argStart) {
+                const parsed = parseStaticJsObject(src.slice(argStart, objEnd + 1));
+                if (parsed) {
+                  const items = codexPlanItemsFromRaw(parsed.plan);
+                  if (items.length > 0) {
+                    const rawExp = asString(parsed.explanation)?.trim();
+                    updates.push({
+                      items,
+                      ...(rawExp ? { explanation: excerpt(rawExp, 400, 0).text } : {}),
+                    });
+                  }
+                }
+                i = objEnd + 1;
+                prevSigChar = '}';
+                continue;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    prevSigChar = ch;
+    i++;
+  }
+
+  return updates;
+}
+
+function canStartRegexLiteral(prev: string): boolean {
+  return prev === '' || '([{:;,=!?&|+-*~^%<>'.includes(prev);
+}
+
+function skipWsAndComments(src: string, start: number): number {
+  let i = start;
+  while (i < src.length) {
+    const ch = src[i] ?? '';
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i + 2);
+      i = nl < 0 ? src.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? src.length : end + 2;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function skipQuotedString(src: string, start: number, quote: '"' | "'"): number {
+  let i = start + 1;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) return i + 1;
+    i++;
+  }
+  return src.length;
+}
+
+function skipTemplateLiteral(src: string, start: number): { end: number; interpolated: boolean } {
+  let i = start + 1;
+  let interpolated = false;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '`') return { end: i + 1, interpolated };
+    if (ch === '$' && src[i + 1] === '{') {
+      interpolated = true;
+      const exprEnd = endOfJsObject(src, i + 1, MAX_CODE_CELL_SCAN_CHARS);
+      if (exprEnd < 0) return { end: src.length, interpolated: true };
+      i = exprEnd + 1;
+      continue;
+    }
+    i++;
+  }
+  return { end: src.length, interpolated };
+}
+
+function skipRegexLiteral(src: string, start: number): number {
+  let i = start + 1;
+  let inClass = false;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r') return i + 1;
+    if (ch === '[') inClass = true;
+    else if (ch === ']') inClass = false;
+    else if (ch === '/' && !inClass) {
+      i++;
+      while (i < src.length && /[a-z]/i.test(src[i] ?? '')) i++;
+      return i;
+    }
+    i++;
+  }
+  return src.length;
+}
+
+function endOfJsObject(src: string, openBraceIndex: number, maxSpan: number): number {
+  const limit = Math.min(src.length, openBraceIndex + maxSpan);
+  let depth = 0;
+  let i = openBraceIndex;
+  while (i < limit) {
+    const ch = src[i] ?? '';
+    if (ch === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i + 2);
+      i = nl < 0 ? limit : nl + 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? limit : end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipQuotedString(src, i, ch);
+      continue;
+    }
+    if (ch === '`') {
+      i = skipTemplateLiteral(src, i).end;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return i;
+    i++;
+  }
+  return -1;
+}
+
+function parseStaticJsObject(slice: string): Record<string, unknown> | undefined {
+  try {
+    const json = JSON.parse(slice);
+    const asObj = asObject(json);
+    if (asObj) return asObj;
+  } catch {
+    // Fall through to static JS object-literal parser (unquoted keys, single quotes, trailing commas).
+  }
+
+  let pos = 0;
+
+  const parseStringToken = (): string | undefined => {
+    const q = slice[pos];
+    if (q === '"' || q === "'") {
+      const next = skipQuotedString(slice, pos, q);
+      if (next > slice.length || slice[next - 1] !== q) return undefined;
+      const raw = slice.slice(pos, next);
+      pos = next;
+      return decodeJsString(raw);
+    }
+    if (q === '`') {
+      const tpl = skipTemplateLiteral(slice, pos);
+      if (tpl.end > slice.length || slice[tpl.end - 1] !== '`') return undefined;
+      const inner = slice.slice(pos + 1, tpl.end - 1);
+      pos = tpl.end;
+      if (tpl.interpolated) return undefined;
+      return decodeEscapes(inner);
+    }
+    return undefined;
+  };
+
+  const skipDynamicExpression = (): void => {
+    let paren = 0;
+    let bracket = 0;
+    let brace = 0;
+    while (pos < slice.length) {
+      pos = skipWsAndComments(slice, pos);
+      const ch = slice[pos];
+      if (!ch) break;
+      if (paren === 0 && bracket === 0 && brace === 0 && (ch === ',' || ch === '}' || ch === ']')) {
+        return;
+      }
+      if (ch === '"' || ch === "'") {
+        pos = skipQuotedString(slice, pos, ch);
+        continue;
+      }
+      if (ch === '`') {
+        pos = skipTemplateLiteral(slice, pos).end;
+        continue;
+      }
+      if (ch === '(') paren++;
+      else if (ch === ')' && paren > 0) paren--;
+      else if (ch === '[') bracket++;
+      else if (ch === ']' && bracket > 0) bracket--;
+      else if (ch === '{') brace++;
+      else if (ch === '}' && brace > 0) brace--;
+      pos++;
+    }
+  };
+
+  const parseValue = (depth: number): unknown => {
+    if (depth > MAX_STATIC_PARSE_DEPTH) {
+      skipDynamicExpression();
+      return undefined;
+    }
+    pos = skipWsAndComments(slice, pos);
+    const ch = slice[pos];
+    if (!ch) return undefined;
+    if (ch === '"' || ch === "'" || ch === '`') {
+      let str = parseStringToken();
+      for (;;) {
+        const after = skipWsAndComments(slice, pos);
+        if (slice[after] !== '+') break;
+        const rhsStart = skipWsAndComments(slice, after + 1);
+        const rhsCh = slice[rhsStart];
+        if (rhsCh !== '"' && rhsCh !== "'" && rhsCh !== '`') {
+          pos = after;
+          skipDynamicExpression();
+          return undefined;
+        }
+        pos = rhsStart;
+        const part = parseStringToken();
+        str = str !== undefined && part !== undefined ? str + part : undefined;
+      }
+      return str;
+    }
+    if (ch === '{') return parseObject(depth + 1);
+    if (ch === '[') return parseArray(depth + 1);
+    const ident = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(slice.slice(pos))?.[0];
+    if (ident) {
+      const afterIdent = skipWsAndComments(slice, pos + ident.length);
+      const nextCh = slice[afterIdent];
+      if (!nextCh || nextCh === ',' || nextCh === '}' || nextCh === ']') {
+        pos = afterIdent;
+        if (ident === 'true') return true;
+        if (ident === 'false') return false;
+        if (ident === 'null') return null;
+        return undefined;
+      }
+    }
+    const numMatch = /^-?\d+(?:\.\d+)?/.exec(slice.slice(pos))?.[0];
+    if (numMatch) {
+      const afterNum = skipWsAndComments(slice, pos + numMatch.length);
+      const nextCh = slice[afterNum];
+      if (!nextCh || nextCh === ',' || nextCh === '}' || nextCh === ']') {
+        pos = afterNum;
+        return Number(numMatch);
+      }
+    }
+    skipDynamicExpression();
+    return undefined;
+  };
+
+  const parseArray = (depth: number): unknown[] | undefined => {
+    if (slice[pos] !== '[') return undefined;
+    pos++;
+    const arr: unknown[] = [];
+    while (pos < slice.length) {
+      pos = skipWsAndComments(slice, pos);
+      if (slice[pos] === ']') {
+        pos++;
+        return arr;
+      }
+      if (slice[pos] === ',') {
+        pos++;
+        continue;
+      }
+      const val = parseValue(depth);
+      if (arr.length < MAX_PLAN_ARRAY_ITEMS) arr.push(val);
+      pos = skipWsAndComments(slice, pos);
+      if (slice[pos] === ',') pos++;
+      else if (slice[pos] === ']') {
+        pos++;
+        return arr;
+      } else {
+        skipDynamicExpression();
+      }
+    }
+    return undefined;
+  };
+
+  const parseObject = (depth: number): Record<string, unknown> | undefined => {
+    if (slice[pos] !== '{') return undefined;
+    pos++;
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    while (pos < slice.length) {
+      pos = skipWsAndComments(slice, pos);
+      if (slice[pos] === '}') {
+        pos++;
+        return { ...out };
+      }
+      if (slice[pos] === ',') {
+        pos++;
+        continue;
+      }
+      let key: string | undefined;
+      const ch = slice[pos];
+      if (ch === '"' || ch === "'") {
+        key = parseStringToken();
+      } else {
+        const ident = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(slice.slice(pos))?.[0];
+        if (ident) {
+          key = ident;
+          pos += ident.length;
+        }
+      }
+      if (key === undefined) {
+        skipDynamicExpression();
+        if (slice[pos] === ',') pos++;
+        continue;
+      }
+      pos = skipWsAndComments(slice, pos);
+      if (slice[pos] !== ':') {
+        skipDynamicExpression();
+        if (slice[pos] === ',') pos++;
+        continue;
+      }
+      pos++;
+      const value = parseValue(depth);
+      if (key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+        out[key] = value;
+      }
+      pos = skipWsAndComments(slice, pos);
+      if (slice[pos] === ',') pos++;
+      else if (slice[pos] === '}') {
+        pos++;
+        return { ...out };
+      }
+    }
+    return undefined;
+  };
+
+  return parseObject(0);
+}
+
+function decodeJsString(raw: string): string {
+  if (raw.startsWith('"')) {
+    try {
+      return JSON.parse(raw) as string;
+    } catch {
+      // Fall through to escape decoder.
+    }
+  }
+  return decodeEscapes(raw.slice(1, -1));
+}
+
+function decodeEscapes(inner: string): string {
+  return inner.replace(
+    /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[nrtbfv0'"`\\$]|.)/g,
+    (_, esc: string) => {
+      switch (esc) {
+        case 'n':
+          return '\n';
+        case 'r':
+          return '\r';
+        case 't':
+          return '\t';
+        case 'b':
+          return '\b';
+        case 'f':
+          return '\f';
+        case 'v':
+          return '\v';
+        case '0':
+          return '\0';
+        default:
+          if (esc.startsWith('u{') && esc.endsWith('}')) {
+            const cp = Number.parseInt(esc.slice(2, -1), 16);
+            return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+              ? String.fromCodePoint(cp)
+              : esc;
+          }
+          if (esc.startsWith('u') && esc.length === 5) {
+            return String.fromCharCode(Number.parseInt(esc.slice(1), 16));
+          }
+          if (esc.startsWith('x') && esc.length === 3) {
+            return String.fromCharCode(Number.parseInt(esc.slice(1), 16));
+          }
+          return esc;
+      }
+    },
+  );
 }

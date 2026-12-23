@@ -6,11 +6,13 @@ import { Loading } from './Loading.tsx';
 
 export function PersonalizationSettings({
   sessionId,
-  hasCurrentPresentation,
+  hasCurrentPresentation = false,
+  autoFocus = true,
   onDone,
 }: {
-  sessionId: string;
-  hasCurrentPresentation: boolean;
+  sessionId?: string;
+  hasCurrentPresentation?: boolean;
+  autoFocus?: boolean;
   onDone?: () => void;
 }) {
   const settings = useAppStore((state) => state.personalization);
@@ -37,7 +39,9 @@ export function PersonalizationSettings({
   >('idle');
 
   useEffect(() => load(), [load]);
-  useEffect(() => guidanceRef.current?.focus(), []);
+  useEffect(() => {
+    if (autoFocus) guidanceRef.current?.focus();
+  }, [autoFocus]);
   useEffect(() => {
     if (settings && guidance === undefined) setGuidance(settings.profile.guidance);
   }, [guidance, settings]);
@@ -69,7 +73,9 @@ export function PersonalizationSettings({
   const dirty = trimmedGuidance !== savedGuidance;
   const cadence = activeExplanationCadence(explainer);
   const explainerLoading = explainer === undefined;
-  const canPersonalize = Boolean(cadence && cadence !== 'off' && explainer?.activeBackend);
+  const canPersonalize = Boolean(
+    sessionId && cadence && cadence !== 'off' && explainer?.activeBackend,
+  );
   const busy = status === 'saving' || status === 'generating' || status === 'clearing';
   const needsSave = dirty || !hasEnabledProfile;
   const applied = hasCurrentPresentation && !dirty;
@@ -90,7 +96,7 @@ export function PersonalizationSettings({
         return;
       }
     }
-    if (canPersonalize) {
+    if (canPersonalize && sessionId) {
       try {
         setStatus('generating');
         await personalize(sessionId);
@@ -118,12 +124,12 @@ export function PersonalizationSettings({
   return (
     <form id="personalization-composer" className="ex-personalize" onSubmit={submit}>
       <label className="mu-guidance-label" htmlFor="personalization-guidance">
-        Terms and examples
+        Explanation style
       </label>
       <span className="sr-only" id="personalization-boundary">
         {canPersonalize
-          ? 'Personalizing sends this note and the generated explanation to the selected explanation agent. Evidence and transcripts stay local.'
-          : 'Saving keeps this note on this machine.'}
+          ? 'Personalizing sends this preference and the generated summary to your selected summary provider. Evidence and transcripts stay local.'
+          : 'Saving keeps this preference on this machine.'}
       </span>
       <div className="mu-composer">
         <input
@@ -138,7 +144,7 @@ export function PersonalizationSettings({
           }}
           aria-describedby="personalization-boundary"
           maxLength={800}
-          placeholder="Use kitchen examples…"
+          placeholder="Plain English, skip low-level plumbing, compare to React..."
         />
         <button
           className="btn btn-accent"

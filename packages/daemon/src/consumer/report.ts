@@ -90,7 +90,7 @@ const ACTIVITY: Record<ToolKind, string> = {
   other: 'Working',
 };
 
-function workingHeadline(state: RunState, callId: string | undefined): string {
+export function workingHeadline(state: RunState, callId: string | undefined): string {
   const activity = callId ? ownEntry(state.activities, callId) : undefined;
   if (!activity) return 'Working';
   const input = activity.input;
@@ -275,7 +275,7 @@ function run(row: VerificationRow, text: ConsumerText): VerificationRun {
     id: row.id,
     at: row.at,
     label: text(row.label, 300),
-    method: row.method,
+    method: row.method === 'design' ? 'other' : row.method,
     runner: text(row.runner, 120),
     outcome: row.outcome,
     counts: row.counts

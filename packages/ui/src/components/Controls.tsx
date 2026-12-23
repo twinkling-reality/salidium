@@ -4,8 +4,8 @@ import { Icon, type IconName } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
 
 /**
- * The toolbar controls. Every one of them is the same box — height, corner and hover come from
- * `.btn` in `primitives.css` — and every one of them carries an icon, so the row reads as a set
+ * The toolbar controls. Every one of them is the same box (height, corner and hover come from
+ * `.btn` in `primitives.css`), and every one of them carries an icon, so the row reads as a set
  * rather than as three unrelated widgets that happen to sit next to each other.
  */
 
@@ -18,6 +18,7 @@ export function ToolButton({
   buttonRef,
   disabled,
   title,
+  testId,
   onClick,
 }: {
   icon: IconName;
@@ -26,8 +27,8 @@ export function ToolButton({
    * chrome and the settings.
    *
    * That is the whole rule, and the toolbar broke it in one place: Evidence, Rewind and History
-   * named themselves while Models & usage — which is the same kind of thing, a body of content it
-   * shows and hides — was a bar-chart glyph and a tooltip. The list fold and the theme are icons
+   * named themselves while Models & usage (which is the same kind of thing, a body of content it
+   * shows and hides) was a bar-chart glyph and a tooltip. The list fold and the theme are icons
    * because they act on the window rather than on the session, and because their glyphs are the
    * two everyone already knows.
    *
@@ -45,13 +46,15 @@ export function ToolButton({
   buttonRef?: React.Ref<HTMLButtonElement>;
   disabled?: boolean;
   title: string;
+  testId?: string;
   onClick: () => void;
 }) {
   return (
     <button
       ref={buttonRef}
       type="button"
-      className={`btn ${label ? '' : 'btn-icon'} ${on ? 'is-on' : ''}`}
+      className={`btn topbar-btn ${label ? '' : 'btn-icon'} ${on ? 'is-on' : ''}`}
+      data-testid={testId}
       onClick={onClick}
       aria-pressed={controls ? undefined : on}
       aria-expanded={controls ? (expanded ?? on) : undefined}
@@ -95,7 +98,7 @@ export function ToolLink({
   title: string;
 }) {
   return (
-    <a className="btn" href={href} target="_blank" rel="noreferrer" title={title}>
+    <a className="btn topbar-btn" href={href} target="_blank" rel="noreferrer" title={title}>
       <Icon name={icon} />
       <span>{label}</span>
     </a>
@@ -124,13 +127,103 @@ export function useDismiss(open: boolean, close: () => void) {
 }
 
 /**
- * Light, dark, or whatever the system says. One button cycling three states rather than a menu:
- * there are only three, and the icon shows which one you are in.
+ * Shared `.arrives` motion primitive for popovers, drawers, and floating surfaces.
+ * Keeps the surface mounted so enter and exit share one reverse-symmetric transition,
+ * while toggling `inert` and `aria-hidden` from the same boolean so closed surfaces
+ * immediately leave the keyboard tab order and accessibility tree.
  */
-const THEMES: Array<{ value: Theme; icon: IconName; label: string }> = [
-  { value: 'system', icon: 'auto', label: 'Match the system' },
-  { value: 'light', icon: 'sun', label: 'Light' },
-  { value: 'dark', icon: 'moon', label: 'Dark' },
+export type ArriveDirection = 'down' | 'up' | 'left' | 'right' | 'fade';
+
+export function Arrives({
+  open,
+  direction = 'down',
+  className = '',
+  id,
+  role,
+  ariaLabel,
+  testId,
+  children,
+}: {
+  open: boolean;
+  direction?: ArriveDirection;
+  className?: string;
+  id?: string;
+  role?: 'dialog' | 'menu' | 'region';
+  ariaLabel?: string;
+  testId?: string;
+  children: React.ReactNode;
+}) {
+  const sharedClass = `arrives ${open ? 'is-open' : ''} ${className}`.trim();
+  if (role === 'dialog') {
+    return (
+      <div
+        id={id}
+        role="dialog"
+        aria-label={ariaLabel}
+        aria-hidden={!open || undefined}
+        inert={!open}
+        data-arrive={direction}
+        data-testid={testId}
+        className={sharedClass}
+      >
+        {children}
+      </div>
+    );
+  }
+  if (role === 'menu') {
+    return (
+      <div
+        id={id}
+        role="menu"
+        aria-label={ariaLabel}
+        aria-hidden={!open || undefined}
+        inert={!open}
+        data-arrive={direction}
+        data-testid={testId}
+        className={sharedClass}
+      >
+        {children}
+      </div>
+    );
+  }
+  if (role === 'region') {
+    return (
+      <section
+        id={id}
+        aria-label={ariaLabel}
+        aria-hidden={!open || undefined}
+        inert={!open}
+        data-arrive={direction}
+        data-testid={testId}
+        className={sharedClass}
+      >
+        {children}
+      </section>
+    );
+  }
+  return (
+    <div
+      id={id}
+      aria-hidden={!open || undefined}
+      inert={!open}
+      data-arrive={direction}
+      data-testid={testId}
+      className={sharedClass}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Light, dark, or whatever the system says. One bare circular button cycling three states with
+ * stacked rotational cross-fade glyphs matching apps/site, paired with atomic `data-theming`
+ * page repaints in `storagePreferences.ts`.
+ */
+const THEMES: Array<{ value: Theme; label: string }> = [
+  { value: 'system', label: 'Match the system' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
 ];
 
 export function ThemeToggle() {
@@ -142,12 +235,65 @@ export function ThemeToggle() {
   );
   const cur = THEMES[i] as (typeof THEMES)[number];
   const next = THEMES[(i + 1) % THEMES.length] as (typeof THEMES)[number];
+  const label = `Theme: ${cur.label}. Switch to ${next.label.toLowerCase()}.`;
+
   return (
-    <ToolButton
-      icon={cur.icon}
-      title={`Theme: ${cur.label}. Switch to ${next.label.toLowerCase()}.`}
+    <button
+      type="button"
+      className="theme-toggle"
+      data-theme-state={cur.value}
       onClick={() => setTheme(next.value)}
-    />
+      aria-label={label}
+      title={label}
+    >
+      <svg
+        className="theme-glyph theme-glyph--auto"
+        viewBox="0 0 18 18"
+        width="15"
+        height="15"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <circle cx="9" cy="9" r="5.75" />
+        <path d="M9 3.25a5.75 5.75 0 0 1 0 11.5Z" fill="currentColor" stroke="none" />
+      </svg>
+      <svg
+        className="theme-glyph theme-glyph--sun"
+        viewBox="0 0 18 18"
+        width="16"
+        height="16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <circle cx="9" cy="9" r="3.1" />
+        <path d="M9 2.25v1.45M9 14.3v1.45M2.25 9h1.45M14.3 9h1.45M4.23 4.23l1.03 1.03M12.74 12.74l1.03 1.03M13.77 4.23l-1.03 1.03M5.26 12.74l-1.03 1.03" />
+      </svg>
+      <svg
+        className="theme-glyph theme-glyph--moon"
+        viewBox="0 0 18 18"
+        width="15"
+        height="15"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d="M14.2 10.75A5.75 5.75 0 0 1 7.25 3.8a5.85 5.85 0 1 0 6.95 6.95Z" />
+      </svg>
+    </button>
   );
 }
 
@@ -197,7 +343,7 @@ export function Disclosure({
  * Whether Salidium is still receiving events, and nothing else.
  *
  * It printed "live" whenever the stream was open, which is to say on every session including ones
- * that ended days ago — the word read as a claim about the *session*, whose actual state is in the
+ * that ended days ago. The word read as a claim about the *session*, whose actual state is in the
  * masthead beside its title. A healthy connection is the expected case and says nothing worth a
  * slot on the toolbar, so only the exceptions print.
  *

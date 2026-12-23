@@ -65,6 +65,34 @@ export function openCodeStorePath(userHome: string, env: NodeJS.ProcessEnv): str
   return join(base, 'opencode', 'opencode.db');
 }
 
+export function parseExtraOpenCodeDbs(raw = process.env.SALIDIUM_EXTRA_OPENCODE_DBS): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[:,]/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+}
+
+export function extraOpenCodeStorePaths(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = Object.hasOwn(env, 'SALIDIUM_EXTRA_OPENCODE_DBS')
+    ? env.SALIDIUM_EXTRA_OPENCODE_DBS
+    : process.env.SALIDIUM_EXTRA_OPENCODE_DBS;
+  return parseExtraOpenCodeDbs(raw).filter((p) => isRegularFile(p));
+}
+
+export function openCodeStorePaths(
+  userHome: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const paths = new Set<string>();
+  const primary = openCodeStorePath(userHome, env);
+  if (isRegularFile(primary)) paths.add(primary);
+  for (const extra of extraOpenCodeStorePaths(env)) {
+    paths.add(extra);
+  }
+  return [...paths];
+}
+
 export function cursorKey(storePath: string, sessionId: string): string {
   return `${storePath}#${sessionId}`;
 }
@@ -337,9 +365,12 @@ export function createOpenCodeStoreSource(): StoreSource {
 
   return {
     locate({ userHome, env }) {
-      const path = openCodeStorePath(userHome, env);
-      // Only a regular file: opening a FIFO or device would block the daemon's thread.
-      return isRegularFile(path) ? path : undefined;
+      return openCodeStorePaths(userHome, env)[0];
+    },
+
+    locateAll(context) {
+      if (typeof context === 'string') return openCodeStorePaths(context);
+      return openCodeStorePaths(context.userHome, context.env);
     },
 
     changeIndicators(path) {

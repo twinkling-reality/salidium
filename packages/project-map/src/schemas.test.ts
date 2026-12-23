@@ -147,4 +147,64 @@ describe('salidium.project-map v0', () => {
       baseUrl: 'http://127.0.0.1:47822/project-map/v0',
     });
   });
+
+  test('accepts additive symbol, export, working-tree overlay, and polyglot ecosystem fields', () => {
+    const map = sample();
+    const firstFile = map.nodes[0];
+    if (firstFile?.kind !== 'file') throw new Error('expected file node');
+    firstFile.exports = ['alpha', 'beta'];
+    firstFile.overlay = 'working-tree';
+
+    map.nodes.push(
+      {
+        id: 'module:Cargo.toml:crates/core',
+        kind: 'module',
+        manifest: 'crates/core/Cargo.toml',
+        name: 'my-core',
+        ecosystem: 'cargo',
+      },
+      {
+        id: 'module:go.mod:.',
+        kind: 'module',
+        manifest: 'go.mod',
+        name: 'github.com/acme/repo',
+        ecosystem: 'go',
+      },
+      {
+        id: 'module:pyproject.toml:.',
+        kind: 'module',
+        manifest: 'pyproject.toml',
+        name: 'acme-py',
+        ecosystem: 'python',
+      },
+      {
+        id: 'module:Package.swift:.',
+        kind: 'module',
+        manifest: 'Package.swift',
+        name: 'AcmeKit',
+        ecosystem: 'swift-pm',
+      },
+    );
+
+    const firstEdge = map.edges[0];
+    if (!firstEdge) throw new Error('expected edge');
+    firstEdge.symbols = ['alpha'];
+    firstEdge.overlay = 'working-tree';
+
+    expect(ProjectMapSchema.parse(map)).toEqual(map);
+
+    // Bounds enforced on exports (>256) and symbols (>128)
+    const tooManyExports = sample();
+    const fNode = tooManyExports.nodes[0];
+    if (fNode?.kind === 'file') {
+      fNode.exports = Array.from({ length: 257 }, (_, i) => `sym${i}`);
+    }
+    expect(ProjectMapSchema.safeParse(tooManyExports).success).toBe(false);
+
+    const tooManySymbols = sample();
+    if (tooManySymbols.edges[0]) {
+      tooManySymbols.edges[0].symbols = Array.from({ length: 129 }, (_, i) => `sym${i}`);
+    }
+    expect(ProjectMapSchema.safeParse(tooManySymbols).success).toBe(false);
+  });
 });

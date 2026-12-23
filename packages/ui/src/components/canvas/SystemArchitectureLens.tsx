@@ -1,15 +1,32 @@
-import { composeCanvasSpec, type FileRow, type SessionView } from '@salidium/core';
-import type { ExecutionLinks, FileLink } from '@salidium/project-map';
+import {
+  composeCanvasSpec,
+  type FileRow,
+  type SessionDeltaSummary,
+  type SessionView,
+  type SteeringActionKind,
+  type SteeringIntent,
+} from '@salidium/core';
+import type { FileLink } from '@salidium/project-map';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { UiExecutionLinks } from '../../api/client.ts';
 import { basename, commonDir, dirname, shortHome, shortPath, timeOfDay } from '../../lib/format.ts';
-import { outcomeGlyph } from '../../lib/outcome.ts';
-import { entrypointMeta, providerIcon, providerLabel } from '../../lib/providerLabel.ts';
+import { fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
+import {
+  entrypointMeta,
+  providerIcon,
+  providerKey,
+  providerLabel,
+} from '../../lib/providerLabel.ts';
+import { cleanModelLabel, partitionFiles } from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
 import { type CanvasDensity, useAppStore } from '../../store/appStore.ts';
+import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
 import { refetchDelay } from '../WhereItSits.tsx';
+import { InlineEvidencePopover, type InlineInspectionTarget } from './InlineEvidencePopover.tsx';
 import { ProjectMapTopologySection } from './ProjectMapTopologySection.tsx';
+import { TypographicBrief } from './TypographicBrief.tsx';
 
 export interface ModuleCluster {
   name: string;
@@ -241,12 +258,26 @@ export function SystemArchitectureLens({
   density = 'files',
   showBlastRadius = true,
   showVerification = true,
+  detailLevel = 'standard',
+  delta,
+  steeringIntents,
+  externalBrushedPaths,
+  activeBrushFile,
+  pinnedFile,
+  onHoverFile,
+  onPinFile,
+  onAddSteeringIntent,
   styleConfig,
   executionLinks,
   linksChangedKey,
+  linksManagedByParent = false,
+  loadingLinks: parentLoadingLinks,
+  linksError: parentLinksError,
+  onRetryLinks,
   onAllowRepository,
   allowingRepository,
   allowError,
+  onOpenStandaloneBrief,
   onRef,
 }: {
   view: SessionView;
@@ -258,29 +289,85 @@ export function SystemArchitectureLens({
   density?: CanvasDensity;
   showBlastRadius?: boolean;
   showVerification?: boolean;
+  detailLevel?: 'summary' | 'standard' | 'full';
+  delta?: SessionDeltaSummary | null;
+  steeringIntents?: ReadonlyArray<SteeringIntent>;
+  externalBrushedPaths?: ReadonlySet<string> | null;
+  activeBrushFile?: string | null;
+  pinnedFile?: string | null;
+  onHoverFile?: (path: string | null) => void;
+  onPinFile?: (path: string | null) => void;
+  onAddSteeringIntent?: (intent: {
+    action: SteeringActionKind;
+    targetPath: string;
+    viaPath?: string;
+  }) => void;
   styleConfig: CanvasStyleConfig;
-  executionLinks?: ExecutionLinks;
+  executionLinks?: UiExecutionLinks;
   linksChangedKey?: string;
+  linksManagedByParent?: boolean;
+  loadingLinks?: boolean;
+  linksError?: boolean;
+  onRetryLinks?: () => void;
   onAllowRepository?: (root: string) => void;
   allowingRepository?: string;
   allowError?: string;
+  onOpenStandaloneBrief?: () => void;
   onRef: (ref: string) => void;
 }) {
   const api = useAppStore((s) => s.api);
-  const [fetchedLinks, setFetchedLinks] = useState<ExecutionLinks | undefined>(undefined);
-  const [loadingLinks, setLoadingLinks] = useState(false);
-  const [linksError, setLinksError] = useState(false);
+  const [fetchedLinks, setFetchedLinks] = useState<UiExecutionLinks | undefined>(undefined);
+  const [localLoadingLinks, setLocalLoadingLinks] = useState(false);
+  const [localLinksError, setLocalLinksError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [refetches, setRefetches] = useState(0);
   const [localAllowingRepo, setLocalAllowingRepo] = useState<string | undefined>(undefined);
   const [localAllowError, setLocalAllowError] = useState<string | undefined>(undefined);
+  const [hoveredPath, setHoveredPath] = useState<string | null>(null);
+  const [localPinnedPath, setLocalPinnedPath] = useState<string | null>(null);
+  const [hoveredPaths, setHoveredPaths] = useState<ReadonlySet<string> | null>(null);
+  const [inspectionTarget, setInspectionTarget] = useState<InlineInspectionTarget | null>(null);
+
+  const effectivePinnedFile = pinnedFile !== undefined ? pinnedFile : localPinnedPath;
+  const effectiveHoverFile = effectivePinnedFile ?? activeBrushFile ?? hoveredPath;
+  const effectiveBrushedPaths = hoveredPaths ?? externalBrushedPaths ?? null;
+
+  const handleHoverFile = useCallback(
+    (path: string | null) => {
+      setHoveredPath(path);
+      onHoverFile?.(path);
+    },
+    [onHoverFile],
+  );
+
+  const handlePinFile = useCallback(
+    (path: string | null) => {
+      if (onPinFile) {
+        onPinFile(path);
+      } else {
+        setLocalPinnedPath((prev) => (prev === path ? null : path));
+      }
+    },
+    [onPinFile],
+  );
+
+  const handleHoverPaths = useCallback(
+    (paths: ReadonlyArray<string> | null) => {
+      setHoveredPaths(paths && paths.length > 0 ? new Set(paths) : null);
+      const first = paths?.[0] ?? null;
+      setHoveredPath(first);
+      onHoverFile?.(first);
+    },
+    [onHoverFile],
+  );
 
   const lastFetch = useRef(0);
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seenKey = useRef(linksChangedKey);
 
   const hasFiles = view.changes.files.length > 0;
-  const shouldFetchLinks = executionLinks === undefined && Boolean(api) && hasFiles;
+  const shouldFetchLinks =
+    !linksManagedByParent && executionLinks === undefined && Boolean(api) && hasFiles;
 
   useEffect(() => {
     if (!shouldFetchLinks || linksChangedKey === seenKey.current) return;
@@ -308,18 +395,18 @@ export function SystemArchitectureLens({
     if (!shouldFetchLinks || !api) return;
     const controller = new AbortController();
     lastFetch.current = Date.now();
-    setLoadingLinks((prev) => (fetchedLinks ? prev : true));
-    setLinksError(false);
+    setLocalLoadingLinks((prev) => (fetchedLinks ? prev : true));
+    setLocalLinksError(false);
     api
       .sessionLinks(sessionId, controller.signal)
       .then((nextLinks) => {
         setFetchedLinks(nextLinks);
-        setLoadingLinks(false);
+        setLocalLoadingLinks(false);
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setLoadingLinks(false);
-          setLinksError(true);
+          setLocalLoadingLinks(false);
+          setLocalLinksError(true);
         }
       });
     return () => controller.abort();
@@ -347,8 +434,11 @@ export function SystemArchitectureLens({
     [onAllowRepository, api],
   );
 
-  const retryLinks = useCallback(() => setAttempt((a) => a + 1), []);
+  const localRetryLinks = useCallback(() => setAttempt((a) => a + 1), []);
+  const retryLinks = onRetryLinks ?? localRetryLinks;
   const links = executionLinks ?? fetchedLinks;
+  const loadingLinks = parentLoadingLinks ?? localLoadingLinks;
+  const linksError = parentLinksError ?? localLinksError;
   const effectiveAllowingRepo = allowingRepository ?? localAllowingRepo;
   const effectiveAllowError = allowError ?? localAllowError;
 
@@ -367,9 +457,12 @@ export function SystemArchitectureLens({
     return map;
   }, [links]);
 
+  const { repoFiles } = useMemo(() => partitionFiles(view.changes.files), [view.changes.files]);
+  const displayedFiles = repoFiles.length > 0 ? repoFiles : view.changes.files;
+  const cleanedOverviewModel = cleanModelLabel(view.strip.model);
   const clusters = useMemo(
-    () => groupFilesIntoClusters(view.changes.files, cwd),
-    [view.changes.files, cwd],
+    () => groupFilesIntoClusters(displayedFiles, cwd),
+    [displayedFiles, cwd],
   );
   const checks = view.verified.summary;
   const openReviews = useMemo(
@@ -379,19 +472,43 @@ export function SystemArchitectureLens({
   const toolMix = useMemo(() => deriveToolMix(view), [view]);
   const ep = entrypointMeta(entrypoint);
   const verifiedFilesCount = useMemo(
-    () => view.changes.files.filter((f) => f.verifiedAfter).length,
-    [view.changes.files],
+    () => displayedFiles.filter((f) => f.verifiedAfter).length,
+    [displayedFiles],
   );
-  const totalFilesCount = view.changes.files.length;
+  const totalFilesCount = displayedFiles.length;
   const verifiedPct =
     totalFilesCount > 0 ? Math.round((verifiedFilesCount / totalFilesCount) * 100) : 100;
+  const specView = useMemo<SessionView>(() => {
+    if (repoFiles.length === 0 || repoFiles.length >= view.changes.files.length) return view;
+    const repoPaths = new Set(repoFiles.map((f) => f.path));
+    return {
+      ...view,
+      strip: {
+        ...view.strip,
+        filesChanged: repoFiles.length,
+        linesAdded: repoFiles.reduce((sum, f) => sum + f.linesAdded, 0),
+        linesRemoved: repoFiles.reduce((sum, f) => sum + f.linesRemoved, 0),
+      },
+      changes: {
+        ...view.changes,
+        files: repoFiles,
+      },
+      verified: {
+        ...view.verified,
+        unverifiedFiles: view.verified.unverifiedFiles.filter((p) => repoPaths.has(p)),
+      },
+    };
+  }, [view, repoFiles]);
   const canvasSpec = useMemo(
     () =>
-      composeCanvasSpec(view, {
+      composeCanvasSpec(specView, {
         links,
         explanation: displayedExplanation,
+        delta,
+        crossLaneOverlaps: links?.crossLaneOverlaps,
+        freshness: links?.freshness,
       }),
-    [view, links, displayedExplanation],
+    [specView, links, displayedExplanation, delta],
   );
   const hasFailureChain = canvasSpec.blocks.some((b) => b.kind === 'failure-chain');
   const hasMappedTopology =
@@ -413,11 +530,47 @@ export function SystemArchitectureLens({
 
   return (
     <section className="ex canvas-diagram" aria-label="Session overview diagram">
-      <header className="canvas-diagram-head">
-        <div className="canvas-diagram-title-row">
-          <h2 className="ex-title">Session Overview</h2>
-        </div>
-      </header>
+      <h2 className="sr-only">Overview</h2>
+
+      {styleConfig.sections.briefLead !== false && canvasSpec.brief && (
+        <TypographicBrief
+          view={view}
+          brief={canvasSpec.brief}
+          mode="lead"
+          displayedExplanation={displayedExplanation}
+          hoveredPath={effectiveHoverFile}
+          hoveredPaths={effectiveBrushedPaths}
+          pinnedFile={effectivePinnedFile}
+          onHoverPath={handleHoverFile}
+          onHoverFile={handleHoverFile}
+          onHoverPaths={handleHoverPaths}
+          onPinFile={handlePinFile}
+          onInspectToken={(token) => setInspectionTarget({ kind: 'token', token })}
+          onRef={onRef}
+          onOpenStandaloneBrief={onOpenStandaloneBrief}
+        />
+      )}
+
+      {inspectionTarget && (
+        <InlineEvidencePopover
+          target={inspectionTarget}
+          view={view}
+          links={links}
+          delta={delta}
+          cwd={cwd}
+          onClose={() => setInspectionTarget(null)}
+          onRef={onRef}
+          onAddSteeringIntent={onAddSteeringIntent}
+          onSelectPath={(path) => {
+            handleHoverPaths([path]);
+            setInspectionTarget({
+              kind: 'node',
+              nodeKind: 'modified',
+              path,
+            });
+          }}
+        />
+      )}
 
       {hasFailureChain && <FailureCausalChainSection view={view} cwd={cwd} onRef={onRef} />}
 
@@ -428,26 +581,31 @@ export function SystemArchitectureLens({
           {styleConfig.sections.agentAndTools && (
             <div className="sys-tier is-actors">
               <h3 className="sys-tier-title" data-index={agentIdx}>
-                Agent &amp; Tools
+                Agent and tools
               </h3>
-              <div className="sys-card is-primary">
+              <div className="sys-card is-primary" data-provider={providerKey(provider)}>
                 <div className="sys-card-top">
-                  <span className="sys-badge has-ico">
+                  <span className="sys-badge has-ico" data-provider={providerKey(provider)}>
                     <Icon name={providerIcon(provider)} />
                     Agent
                   </span>
                   {ep && (
-                    <span className="sys-surface-badge" title={`Surface: ${ep.label}`}>
+                    <span
+                      className="sys-surface-badge"
+                      data-surface={ep.key}
+                      data-tint-role={ep.tintRole}
+                      title={`Surface: ${ep.label}`}
+                    >
                       <Icon name={ep.icon} />
                       <span>{ep.label}</span>
                     </span>
                   )}
                 </div>
                 <strong className="sys-card-title">{providerLabel(provider)}</strong>
-                {view.strip.model && (
+                {cleanedOverviewModel && (
                   <span className="sys-card-sub has-ico mono">
                     <Icon name="model" />
-                    <span>{view.strip.model}</span>
+                    <span>{cleanedOverviewModel}</span>
                   </span>
                 )}
                 <span className="sys-card-meta">
@@ -459,7 +617,7 @@ export function SystemArchitectureLens({
 
               {toolMix.length > 0 && (
                 <div className="sys-stack">
-                  <span className="sys-stack-label">Tools Used</span>
+                  <span className="sys-stack-label">Tools used</span>
                   <div className="sys-tool-mix">
                     {toolMix.map((tool) => (
                       <span key={tool.key} className="sys-tool-chip">
@@ -498,8 +656,8 @@ export function SystemArchitectureLens({
 
               <div className="sys-tier is-modules">
                 <h3 className="sys-tier-title" data-index={modulesIdx}>
-                  {view.changes.files.length === 1 ? 'Edited File' : 'Edited Files'} (
-                  {view.changes.files.length})
+                  {displayedFiles.length === 1 ? 'Edited file' : 'Edited files'} (
+                  {displayedFiles.length})
                 </h3>
                 {clusters.length === 0 ? (
                   <div className="sys-card is-muted">
@@ -554,16 +712,44 @@ export function SystemArchitectureLens({
                             <ul className="sys-cluster-files">
                               {cluster.files.slice(0, 5).map((file) => {
                                 const fl = fileLinkByPath.get(file.path);
+                                const verBadge = fileVerificationBadge(file);
+                                const isPinned =
+                                  Boolean(effectivePinnedFile) &&
+                                  (effectivePinnedFile === file.path ||
+                                    file.path.endsWith(`/${effectivePinnedFile}`) ||
+                                    effectivePinnedFile?.endsWith(`/${file.path}`));
+                                const isBrushed =
+                                  isPinned ||
+                                  (Boolean(effectiveHoverFile) &&
+                                    (effectiveHoverFile === file.path ||
+                                      file.path.endsWith(`/${effectiveHoverFile}`) ||
+                                      effectiveHoverFile?.endsWith(`/${file.path}`)));
+                                const fileStateClass =
+                                  verBadge.kind === 'test'
+                                    ? 'is-verified'
+                                    : verBadge.kind === 'static-check'
+                                      ? 'is-static-checked'
+                                      : 'is-unverified';
                                 return (
                                   <li key={file.path}>
                                     <button
                                       type="button"
-                                      className={`sys-file-btn ${file.verifiedAfter ? 'is-verified' : 'is-unverified'}`}
-                                      onClick={() => onRef(file.lastCallId)}
+                                      className={`sys-file-btn canvas-footprint-row ${fileStateClass} ${isBrushed ? 'is-brushed' : ''} ${isPinned ? 'is-pinned' : ''}`}
+                                      data-pinned={isPinned ? 'true' : undefined}
+                                      onMouseEnter={() => handleHoverFile(file.path)}
+                                      onMouseLeave={() => handleHoverFile(null)}
+                                      onClick={() => {
+                                        handlePinFile(file.path);
+                                        onRef(file.lastCallId);
+                                      }}
                                       title={`${file.path} (+${file.linesAdded}/-${file.linesRemoved})`}
                                     >
+                                      <FileLangMark path={file.path} />
                                       <span className="sys-file-name mono">
-                                        {basename(file.path)}
+                                        <FileNameLabel
+                                          name={basename(file.path)}
+                                          path={file.path}
+                                        />
                                       </span>
                                       {fl?.role && (
                                         <span
@@ -573,9 +759,23 @@ export function SystemArchitectureLens({
                                           test
                                         </span>
                                       )}
-                                      <span className="sys-file-status" aria-hidden="true">
-                                        {file.verifiedAfter ? '✓' : '?'}
-                                      </span>
+                                      {verBadge.title ? (
+                                        <span
+                                          className={`sys-file-status ${verBadge.statusClass}`}
+                                          role="img"
+                                          title={verBadge.title}
+                                          aria-label={verBadge.title}
+                                        >
+                                          {verBadge.glyph}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className={`sys-file-status ${verBadge.statusClass}`}
+                                          aria-hidden="true"
+                                        >
+                                          {verBadge.glyph}
+                                        </span>
+                                      )}
                                     </button>
                                   </li>
                                 );
@@ -602,7 +802,7 @@ export function SystemArchitectureLens({
 
               <div className="sys-tier is-gates">
                 <h3 className="sys-tier-title" data-index={checksIdx}>
-                  Checks &amp; Review
+                  Checks and review
                 </h3>
                 {styleConfig.sections.coverageMeter && totalFilesCount > 0 && (
                   <div className="sys-cov-card">
@@ -623,8 +823,8 @@ export function SystemArchitectureLens({
                     <span className="sys-badge">Unverified</span>
                     <strong className="sys-card-title">No checks observed</strong>
                     <span className="sys-card-meta">
-                      {view.changes.files.length > 0
-                        ? `${view.changes.files.length} modified ${view.changes.files.length === 1 ? 'file has' : 'files have'} no recorded test or build check.`
+                      {totalFilesCount > 0
+                        ? `${totalFilesCount} modified ${totalFilesCount === 1 ? 'file has' : 'files have'} no recorded test or build check.`
                         : 'No test, build, or lint runner was observed.'}
                     </span>
                   </div>
@@ -719,6 +919,24 @@ export function SystemArchitectureLens({
             cwd={cwd}
             styleConfig={styleConfig}
             sectionIndex={codeMapIdx}
+            detailLevel={detailLevel}
+            delta={delta}
+            steeringIntents={steeringIntents}
+            externalHoveredPath={effectiveHoverFile}
+            externalHoveredPaths={effectiveBrushedPaths}
+            pinnedFile={effectivePinnedFile}
+            onHoverPath={handleHoverFile}
+            onHoverFile={handleHoverFile}
+            onHoverPaths={handleHoverPaths}
+            onPinFile={handlePinFile}
+            onInspectNode={(node) =>
+              setInspectionTarget({
+                kind: 'node',
+                nodeKind: node.nodeKind,
+                path: node.path,
+                callId: node.callId,
+              })
+            }
             onRef={onRef}
             onRetry={retryLinks}
             onAllowRepository={handleAllowRepository}
@@ -729,7 +947,7 @@ export function SystemArchitectureLens({
 
       <footer className="ex-foot">
         <div className="ex-attribution">
-          <p className="ex-mark">Observed Session Telemetry · Deterministic</p>
+          <p className="ex-mark">Observed directly from this session</p>
         </div>
       </footer>
     </section>

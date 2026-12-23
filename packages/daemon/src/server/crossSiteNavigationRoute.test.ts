@@ -147,4 +147,14 @@ describe('cross-site navigation to the interface shell', () => {
       SHELL,
     );
   });
+
+  it('returns 404 json instead of the HTML shell for unmatched /api/* routes', async () => {
+    const res = await send('/api/explorer/repos', {
+      Authorization: `Bearer ${TOKEN}`,
+      'Sec-Fetch-Site': 'same-origin',
+    });
+    expect(res.status).toBe(404);
+    expect(res.headers['content-type']).toContain('application/json');
+    expect(JSON.parse(res.body)).toEqual({ error: 'not found' });
+  });
 });

@@ -1,15 +1,26 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { extname, join, normalize } from 'node:path';
+import { createServer as createHttpsServer } from 'node:https';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import type { StoreRawRecord } from '@salidium/adapter-kit';
 import {
+  type CanvasLinksInput,
+  compileSteeringBrief,
+  composeCanvasBrief,
+  computeSessionDelta,
   createRedactor,
+  evaluateCanvasViewQuery,
   isCredentialDumpCommand,
   isSensitiveMcpFileRead,
   isSensitivePath,
   isSensitiveUri,
+  parseCanvasViewQuery,
+  parseSteeringCommand,
   projectSession,
+  type SessionDeltaScope,
+  type SessionView,
+  type SteeringIntent,
 } from '@salidium/core';
 import type { SessionLinksHandler } from '@salidium/project-map';
 import type {
@@ -29,6 +40,8 @@ import type {
   PersonalizationSettingsRequest,
   PersonalizedExplanation,
   QueueInspection,
+  SessionAskRequest,
+  SessionAskResponse,
   StorageCompactResult,
   StorageComposition,
   StorageDeletionPreview,
@@ -42,17 +55,24 @@ import {
   ExplainerSettingsRequestSchema,
   OperationalConfigPatchSchema,
   PersonalizationSettingsRequestSchema,
+  SessionAskRequestSchema,
   StorageDeletionRequestSchema,
   StorageDeletionScopeSchema,
 } from '@salidium/protocol';
+import type { CompanionConfig } from '../companion/config.ts';
+import type { CompanionCredentialVerifier } from '../companion/credentials.ts';
 import type { createConsumerRoutes } from '../consumer/routes.ts';
+import { type createExplorerRoutes, isExplorerPath } from '../explorer/routes.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { MAX_INGEST_PAYLOAD_BYTES } from '../ingest/limits.ts';
+import { TriadBridge } from '../integrations/triadBridge.ts';
 import type { Logger } from '../logging/logger.ts';
 import { type createProjectMapRoutes, isProjectMapPath } from '../projectMap/routes.ts';
 import { isUserSession, type SessionRegistry } from '../sessions/sessionRegistry.ts';
 import type { AppliedStorageDeletion } from '../storage/salidiumStore.ts';
 import { startSse } from './sse.ts';
+
+export type AuthRealm = 'owner' | 'companion-readonly';
 
 export interface HttpServerDeps {
   registry: SessionRegistry;
@@ -122,6 +142,24 @@ export interface HttpServerDeps {
       | { status: 'generated'; presentation: PersonalizedExplanation }
       | { status: 'disabled' | 'unavailable' | 'failed' | 'not-found' | 'stale' }
     >;
+    askSession?: (
+      sessionId: string,
+      request: SessionAskRequest,
+      signal?: AbortSignal,
+    ) => Promise<
+      | { status: 'generated'; answer: SessionAskResponse }
+      | {
+          status:
+            | 'not-found'
+            | 'disabled'
+            | 'hosted-refused'
+            | 'unavailable'
+            | 'busy'
+            | 'timeout'
+            | 'aborted'
+            | 'failed';
+        }
+    >;
   };
   /**
    * The read-only consumer contract under `/consumer/v1`. Optional for the same reason as
@@ -147,6 +185,10 @@ export interface HttpServerDeps {
    * Optional like `settings`; without it the path is simply not found.
    */
   sessionLinks?: SessionLinksHandler;
+  companionAuth?: CompanionCredentialVerifier;
+  companionConfig?: () => CompanionConfig;
+  triadBridge?: TriadBridge;
+  explorer?: ReturnType<typeof createExplorerRoutes>;
   log: Logger;
 }
 
@@ -183,77 +225,333 @@ const MIME: Record<string, string> = {
  */
 const MAX_SETTINGS_BODY_BYTES = 4 * 1024;
 
+function resolveDeltaQueryParam(
+  rawDelta: string | null,
+  view: SessionView,
+): SessionDeltaScope | null {
+  if (!rawDelta) return null;
+  const trimmed = rawDelta.trim();
+  if (trimmed === 'since-last-pass' || trimmed === 'since-pass') {
+    return { kind: 'since-last-pass' };
+  }
+  if (trimmed === 'latest-turn' && view.turns.length > 0) {
+    const last = view.turns[view.turns.length - 1];
+    return last ? { kind: 'turn', turnIndex: last.index } : null;
+  }
+  if (trimmed.startsWith('turn:')) {
+    const n = Number.parseInt(trimmed.slice('turn:'.length), 10);
+    if (Number.isFinite(n) && n >= 1) {
+      return { kind: 'turn', turnIndex: n - 1 };
+    }
+  }
+  if (trimmed === 'subagent' && view.subagents[0]) {
+    return { kind: 'subagent', subagentId: view.subagents[0].id };
+  }
+  if (trimmed.startsWith('subagent:')) {
+    const subId = trimmed.slice('subagent:'.length).trim();
+    if (subId) return { kind: 'subagent', subagentId: subId };
+  }
+  if (trimmed.startsWith('since-seq:')) {
+    const seq = Number.parseInt(trimmed.slice('since-seq:'.length), 10);
+    if (Number.isFinite(seq) && seq >= 0) {
+      return { kind: 'since-seq', sinceSeq: seq };
+    }
+  }
+  return null;
+}
+
+function isPrivateOrTailscaleIpv4(hostname: string): boolean {
+  const parts = hostname.split('.');
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => (/^\d+$/.test(p) ? Number.parseInt(p, 10) : -1));
+  if (nums.some((n) => n < 0 || n > 255)) return false;
+  const [a = -1, b = -1] = nums;
+  if (a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function splitHostPort(authority: string): { hostname: string; portPart: string | undefined } {
+  const trimmed = authority.trim().toLowerCase();
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx === -1) return { hostname: trimmed, portPart: undefined };
+    const hostname = trimmed.slice(0, closeIdx + 1);
+    const rest = trimmed.slice(closeIdx + 1);
+    if (rest.startsWith(':')) {
+      return { hostname, portPart: rest.slice(1) };
+    }
+    return { hostname, portPart: undefined };
+  }
+  const colonIdx = trimmed.lastIndexOf(':');
+  if (colonIdx === -1) {
+    return { hostname: trimmed, portPart: undefined };
+  }
+  return {
+    hostname: trimmed.slice(0, colonIdx),
+    portPart: trimmed.slice(colonIdx + 1),
+  };
+}
+
+export function isAllowedHostAuthority(
+  authority: string,
+  port: number,
+  companionConfig?: CompanionConfig,
+): boolean {
+  if (!authority) return false;
+  const expectedPort = String(port);
+  const loopbackSet = new Set([
+    `127.0.0.1:${expectedPort}`,
+    `localhost:${expectedPort}`,
+    `[::1]:${expectedPort}`,
+  ]);
+  const normalized = authority.trim().toLowerCase();
+  if (loopbackSet.has(normalized)) return true;
+
+  if (!companionConfig?.enabled) {
+    return false;
+  }
+
+  if (normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '[::1]') {
+    return true;
+  }
+
+  const { hostname, portPart } = splitHostPort(normalized);
+  const explicitAllowed = new Set(companionConfig.allowedHosts.map((h) => h.trim().toLowerCase()));
+  if (explicitAllowed.has(normalized)) {
+    return true;
+  }
+
+  if (portPart !== undefined && portPart !== expectedPort) {
+    return false;
+  }
+
+  if (explicitAllowed.has(hostname)) {
+    return true;
+  }
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.local$/i.test(hostname)) {
+    return true;
+  }
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+\.ts\.net$/i.test(hostname)) {
+    return true;
+  }
+  if (isPrivateOrTailscaleIpv4(hostname)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function checkHostOrigin(
+  req: IncomingMessage,
+  res: ServerResponse,
+  port: number,
+  companionConfig?: CompanionConfig,
+  options?: {
+    url?: URL;
+    hasValidAuth?: boolean;
+    consumer?: ReturnType<typeof createConsumerRoutes>;
+    projectMap?: ReturnType<typeof createProjectMapRoutes>;
+  },
+): boolean {
+  const consumer = options?.consumer;
+  const projectMap = options?.projectMap;
+  const hostHeader = req.headers.host ?? '';
+  if (!isAllowedHostAuthority(hostHeader, port, companionConfig)) {
+    if (consumer) {
+      consumer.refuse(res, 421, 'host-not-allowed', 'only a loopback Host is accepted');
+    } else if (projectMap) {
+      projectMap.refuse(res, 'host-not-allowed', 'only a loopback Host is accepted');
+    } else {
+      json(res, 421, { error: 'unexpected host' });
+    }
+    return false;
+  }
+
+  const origin = req.headers.origin;
+  const originAuthority = origin ? origin.replace(/^https?:\/\//i, '') : undefined;
+  const originAllowed =
+    originAuthority !== undefined
+      ? isAllowedHostAuthority(originAuthority, port, companionConfig)
+      : true;
+  if (!originAllowed) {
+    if (consumer) {
+      consumer.refuse(res, 403, 'origin-not-allowed', 'cross-origin requests are refused');
+    } else if (projectMap) {
+      projectMap.refuse(res, 'origin-not-allowed', 'cross-origin requests are refused');
+    } else {
+      json(res, 403, { error: 'origin not allowed' });
+    }
+    return false;
+  }
+
+  const url = options?.url ?? new URL(req.url ?? '/', 'http://127.0.0.1');
+  if (req.headers['sec-fetch-site'] === 'cross-site' && !isShellNavigation(req, url)) {
+    const allowedCompanionCrossSite =
+      Boolean(companionConfig?.enabled) &&
+      Boolean(options?.hasValidAuth) &&
+      originAuthority !== undefined &&
+      originAllowed;
+    if (!allowedCompanionCrossSite) {
+      if (consumer) {
+        consumer.refuse(res, 403, 'origin-not-allowed', 'cross-site requests are refused');
+      } else if (projectMap) {
+        projectMap.refuse(res, 'origin-not-allowed', 'cross-site requests are refused');
+      } else {
+        json(res, 403, { error: 'cross-site request' });
+      }
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function createHttpServer(deps: HttpServerDeps): Server {
   const { registry, hooks, token, log } = deps;
-  const allowedHosts = () => {
-    const port = deps.port();
-    return new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
-  };
   const tokenBuf = Buffer.from(token);
   const redactor = createRedactor();
+  const fallbackTriadBridge = deps.triadBridge ?? new TriadBridge();
 
-  const server = createServer((req, res) => {
+  const requestHandler = (req: IncomingMessage, res: ServerResponse) => {
     void handle(req, res).catch((err) => {
       log.warn('request failed', { url: req.url, err: String(err) });
       if (!res.headersSent) json(res, 500, { error: 'internal error' });
       else res.end();
     });
-  });
+  };
+
+  const initialCompanionCfg = deps.companionConfig?.();
+  const server: Server =
+    initialCompanionCfg?.enabled &&
+    initialCompanionCfg.tls?.certPath &&
+    initialCompanionCfg.tls?.keyPath
+      ? (createHttpsServer(
+          {
+            cert: readFileSync(initialCompanionCfg.tls.certPath),
+            key: readFileSync(initialCompanionCfg.tls.keyPath),
+          },
+          requestHandler,
+        ) as unknown as Server)
+      : createServer(requestHandler);
+
+  function authenticateRealm(req: IncomingMessage): AuthRealm | null {
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) return null;
+    const rawToken = header.slice(7).trim();
+    if (!rawToken) return null;
+    const provided = Buffer.from(rawToken);
+    if (provided.length === tokenBuf.length && timingSafeEqual(provided, tokenBuf)) {
+      return 'owner';
+    }
+    if (deps.companionAuth?.verify(rawToken)) {
+      return 'companion-readonly';
+    }
+    return null;
+  }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    const hosts = allowedHosts();
+    const port = deps.port();
+    const companionCfg = deps.companionConfig?.();
+    const authRealm = authenticateRealm(req);
+
     // The guard is identical for every path; only the body a consumer route refuses with differs,
     // so that everything under /consumer answers in the contract's error envelope.
     const consumer =
-      (url.pathname === '/consumer' || url.pathname.startsWith('/consumer/')) && deps.consumer;
-    const projectMap = isProjectMapPath(url.pathname) && deps.projectMap;
-    if (!hosts.has(req.headers.host ?? ''))
-      return consumer
-        ? consumer.refuse(res, 421, 'host-not-allowed', 'only a loopback Host is accepted')
-        : projectMap
-          ? projectMap.refuse(res, 'host-not-allowed', 'only a loopback Host is accepted')
-          : json(res, 421, { error: 'unexpected host' });
-    const origin = req.headers.origin;
-    if (origin && !hosts.has(origin.replace(/^https?:\/\//, '')))
-      return consumer
-        ? consumer.refuse(res, 403, 'origin-not-allowed', 'cross-origin requests are refused')
-        : projectMap
-          ? projectMap.refuse(res, 'origin-not-allowed', 'cross-origin requests are refused')
-          : json(res, 403, { error: 'origin not allowed' });
-    // One cross-site request is admitted: a top-level navigation to the interface shell, so a link
-    // on another site can open Salidium. The shell holds no session data, cannot be framed, and
-    // severs its opener; what it then shows still needs the owner token. Every data route, every
-    // asset, and every other cross-site request is refused here, before routing.
-    if (req.headers['sec-fetch-site'] === 'cross-site' && !isShellNavigation(req, url))
-      return consumer
-        ? consumer.refuse(res, 403, 'origin-not-allowed', 'cross-site requests are refused')
-        : projectMap
-          ? projectMap.refuse(res, 'origin-not-allowed', 'cross-site requests are refused')
-          : json(res, 403, { error: 'cross-site request' });
+      (url.pathname === '/consumer' || url.pathname.startsWith('/consumer/')) && deps.consumer
+        ? deps.consumer
+        : undefined;
+    const projectMap =
+      isProjectMapPath(url.pathname) && deps.projectMap ? deps.projectMap : undefined;
+
+    if (
+      !checkHostOrigin(req, res, port, companionCfg, {
+        url,
+        hasValidAuth: authRealm !== null,
+        consumer,
+        projectMap,
+      })
+    ) {
+      return;
+    }
 
     /*
      * The consumer contract has its own credential and never accepts the owner token, and the owner
-     * routes below never accept a consumer credential. It is dispatched before the owner check so
-     * that the two cannot be confused by a shared prefix.
+     * routes below never accept a consumer credential. Companion viewer credentials are strictly
+     * forbidden from accessing `/consumer/*`.
      */
     if (url.pathname === '/consumer' || url.pathname.startsWith('/consumer/')) {
-      if (deps.consumer) return deps.consumer.handle(req, res, url);
+      if (authRealm === 'companion-readonly') {
+        res.setHeader('Cache-Control', 'no-store');
+        return json(res, 403, { error: 'Companion viewer credentials are read-only' });
+      }
+      if (deps.consumer) {
+        await deps.consumer.handle(req, res, url);
+        return;
+      }
       res.setHeader('Cache-Control', 'no-store');
       return json(res, 404, { error: 'not found' });
     }
-    // The project map is read with a consumer credential and dispatched here for the same reason.
+
+    // The project map is read with a consumer credential, or with an owner / companion-readonly token on GET.
     if (isProjectMapPath(url.pathname)) {
-      if (deps.projectMap) return deps.projectMap.handle(req, res, url);
       res.setHeader('Cache-Control', 'no-store');
+      if (authRealm === 'companion-readonly' && !isReadOnlyHttpMethod(req.method)) {
+        res.setHeader('X-Salidium-Realm', authRealm);
+        return json(res, 403, { error: 'Companion viewer credentials are read-only' });
+      }
+      if (authRealm !== null) {
+        res.setHeader('X-Salidium-Realm', authRealm);
+        if (
+          isReadOnlyHttpMethod(req.method) &&
+          (url.pathname === '/project-map/v0/status' || !deps.projectMap)
+        ) {
+          if (url.pathname === '/project-map/v0/status') {
+            return json(res, 200, {
+              format: 'salidium.project-map-status',
+              version: 0,
+              status: 'ok',
+              authRealm,
+            });
+          }
+          if (url.pathname === '/project-map/v0/repositories') {
+            return json(res, 200, {
+              format: 'salidium.project-map-repositories',
+              version: 0,
+              repositories: [],
+            });
+          }
+        }
+      }
+      if (deps.projectMap) {
+        await deps.projectMap.handle(req, res, url);
+        return;
+      }
+      if (authRealm === null) {
+        return json(res, 401, { error: 'unauthorized' });
+      }
       return json(res, 404, { error: 'not found' });
     }
 
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/hooks/')) {
       res.setHeader('Cache-Control', 'no-store');
-      if (!authorized(req)) return json(res, 401, { error: 'unauthorized' });
+      if (!authRealm) return json(res, 401, { error: 'unauthorized' });
+      if (url.pathname.startsWith('/api/')) {
+        res.setHeader('X-Salidium-Realm', authRealm);
+      }
+      if (authRealm === 'companion-readonly') {
+        if (url.pathname.startsWith('/hooks/')) {
+          return json(res, 403, { error: 'Companion viewer credentials are read-only' });
+        }
+        if (!isReadOnlyHttpMethod(req.method) || !isAllowedCompanionApiPath(url.pathname)) {
+          return json(res, 403, { error: 'Companion viewer credentials are read-only' });
+        }
+      }
     }
 
     if (req.method === 'POST' && url.pathname.startsWith('/hooks/')) {
@@ -272,9 +570,28 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       return;
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/info') return json(res, 200, deps.info());
-    if (req.method === 'GET' && url.pathname === '/api/operations' && deps.operations)
-      return json(res, 200, deps.operations.overview());
+    if (isReadOnlyHttpMethod(req.method) && url.pathname === '/api/health') {
+      return json(res, 200, { ok: true, status: 'healthy', authRealm });
+    }
+    if (isExplorerPath(url.pathname) && deps.explorer) {
+      await deps.explorer.handle(req, res, url);
+      return;
+    }
+    if (isReadOnlyHttpMethod(req.method) && url.pathname === '/api/info') {
+      return json(res, 200, { ...deps.info(), authRealm });
+    }
+    if (isReadOnlyHttpMethod(req.method) && url.pathname === '/api/integrations/triad') {
+      const triad = await fallbackTriadBridge.getStatus({ force: true });
+      return json(res, 200, triad);
+    }
+    if (isReadOnlyHttpMethod(req.method) && url.pathname === '/api/operations' && deps.operations) {
+      const overview = deps.operations.overview();
+      if (deps.triadBridge) {
+        const triad = await deps.triadBridge.getStatus();
+        return json(res, 200, { ...overview, triad });
+      }
+      return json(res, 200, overview);
+    }
     if (url.pathname === '/api/operations/config' && deps.operations) {
       if (req.method === 'GET') return json(res, 200, deps.operations.overview().config);
       const expected = revisionHeader(req);
@@ -578,8 +895,71 @@ export function createHttpServer(deps: HttpServerDeps): Server {
           });
         return json(res, 502, { error: 'personalized presentation failed' });
       }
-      if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
+      if (req.method === 'POST' && rest === 'ask' && deps.settings?.askSession) {
+        let body: string;
+        try {
+          body = await readBody(req, MAX_SETTINGS_BODY_BYTES);
+        } catch {
+          return json(res, 413, { error: 'question payload too large' });
+        }
+        let payload: unknown;
+        try {
+          payload = JSON.parse(body);
+        } catch {
+          return json(res, 400, { error: 'invalid json' });
+        }
+        const parsed = SessionAskRequestSchema.safeParse(payload);
+        if (!parsed.success) return json(res, 400, { error: 'invalid question request' });
+        const controller = new AbortController();
+        const onClose = () => {
+          if (!res.writableEnded) controller.abort();
+        };
+        res.on('close', onClose);
+        try {
+          const result = await deps.settings.askSession(sessionId, parsed.data, controller.signal);
+          if (res.writableEnded) return;
+          if (result.status === 'generated') return json(res, 200, result.answer);
+          if (result.status === 'not-found') return json(res, 404, { error: 'unknown session' });
+          if (result.status === 'disabled')
+            return json(res, 409, {
+              code: 'local-only',
+              error: 'Model synthesis is off in Local only mode.',
+            });
+          if (result.status === 'hosted-refused')
+            return json(res, 409, {
+              code: 'hosted-refused',
+              error:
+                'Hosted models do not run on OpenCode sessions. Select a local Ollama model in Settings > Models.',
+            });
+          if (result.status === 'unavailable')
+            return json(res, 409, {
+              code: 'unavailable',
+              error: 'No configured model backend is available.',
+            });
+          if (result.status === 'busy')
+            return json(res, 429, {
+              code: 'busy',
+              error: 'Another model call is already running. Try again in a moment.',
+            });
+          if (result.status === 'timeout')
+            return json(res, 504, {
+              code: 'timeout',
+              error: 'Model synthesis timed out before returning an answer.',
+            });
+          if (result.status === 'aborted')
+            return json(res, 499, { code: 'failed', error: 'Request canceled.' });
+          return json(res, 502, {
+            code: 'failed',
+            error: 'Model synthesis could not produce a grounded answer.',
+          });
+        } finally {
+          res.off('close', onClose);
+        }
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD')
+        return json(res, 405, { error: 'method not allowed' });
       switch (true) {
+        case rest === '':
         case rest === 'snapshot': {
           const snap = registry.snapshot(sessionId, Number(url.searchParams.get('changes') ?? 300));
           return snap ? json(res, 200, snap) : json(res, 404, { error: 'unknown session' });
@@ -591,6 +971,70 @@ export function createHttpServer(deps: HttpServerDeps): Server {
             : registry.snapshot(sessionId, 0)?.state;
           if (!state) return json(res, 404, { error: 'unknown session' });
           return json(res, 200, projectSession(state as never));
+        }
+        case rest === 'brief': {
+          const at = url.searchParams.get('at');
+          const state = at
+            ? registry.stateAt(sessionId, Number(at))?.state
+            : registry.snapshot(sessionId, 0)?.state;
+          if (!state) return json(res, 404, { error: 'unknown session' });
+          const view = projectSession(state as never);
+          let links: CanvasLinksInput | undefined;
+          if (deps.sessionLinks) {
+            const linksResult = await deps.sessionLinks({
+              sessionId,
+              query: new URLSearchParams(),
+            });
+            if ('body' in linksResult) {
+              links = linksResult.body as unknown as CanvasLinksInput;
+            }
+          }
+          const rawQuery = url.searchParams.get('query');
+          const viewAlgebra = rawQuery?.trim()
+            ? evaluateCanvasViewQuery(view, parseCanvasViewQuery(rawQuery, view), links)
+            : null;
+          const explicitDeltaScope = resolveDeltaQueryParam(url.searchParams.get('delta'), view);
+          const effectiveDeltaScope = explicitDeltaScope ?? viewAlgebra?.inferredDeltaScope ?? null;
+          const delta = effectiveDeltaScope
+            ? computeSessionDelta(view, effectiveDeltaScope, links)
+            : null;
+
+          const steerParams = url.searchParams.getAll('steer');
+          const steeringIntents: SteeringIntent[] = [];
+          for (const rawSteer of steerParams) {
+            for (const segment of rawSteer
+              .split(';')
+              .map((s) => s.trim())
+              .filter(Boolean)) {
+              const parsed = parseSteeringCommand(segment, view, links);
+              if (parsed) steeringIntents.push(parsed);
+            }
+          }
+          const steering =
+            steeringIntents.length > 0 || url.searchParams.get('draftSteering') === '1'
+              ? compileSteeringBrief(view, steeringIntents, {
+                  sessionId,
+                  links,
+                  delta,
+                  structural: deps.explorer?.getCachedSessionStructuralSummary(sessionId),
+                })
+              : null;
+          const brief = composeCanvasBrief(view, {
+            links,
+            explanation: view.explained,
+            delta,
+            ...(links?.crossLaneOverlaps ? { crossLaneOverlaps: links.crossLaneOverlaps } : {}),
+            ...(links?.freshness ? { freshness: links.freshness } : {}),
+          });
+          return json(res, 200, {
+            sessionId,
+            brief,
+            grounding: view.grounding,
+            freshness: links?.freshness ?? null,
+            delta,
+            viewAlgebra,
+            steering,
+          });
         }
         case rest === 'state': {
           const atTime = url.searchParams.get('atTime');
@@ -647,17 +1091,17 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       }
     }
 
-    if (req.method === 'GET' && deps.uiDist) return serveStatic(res, deps.uiDist, url.pathname);
+    if (
+      req.method === 'GET' &&
+      deps.uiDist &&
+      !url.pathname.startsWith('/api/') &&
+      !url.pathname.startsWith('/hooks/')
+    ) {
+      return serveStatic(res, deps.uiDist, url.pathname);
+    }
     return json(res, 404, { error: 'not found' });
   }
   server.on('close', () => deps.consumer?.close());
-
-  function authorized(req: IncomingMessage): boolean {
-    const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) return false;
-    const provided = Buffer.from(header.slice(7));
-    return provided.length === tokenBuf.length && timingSafeEqual(provided, tokenBuf);
-  }
 
   function streamSummaries(res: ServerResponse): void {
     startSse(res);
@@ -865,17 +1309,41 @@ export function createHttpServer(deps: HttpServerDeps): Server {
 
   function serveStatic(res: ServerResponse, dist: string, pathname: string): void {
     const decoded = decodeSegment(pathname);
-    if (decoded === undefined) {
+    if (decoded === undefined || decoded.includes('\0')) {
       badEncoding(res);
       return;
     }
-    const rel = normalize(decoded).replace(/^(\.\.[/\\])+/, '');
-    let file = join(dist, rel === '/' || rel === '' ? 'index.html' : rel);
-    if (!file.startsWith(dist)) {
+    const resolvedDist = existsSync(dist) ? realpathSync(dist) : resolve(dist);
+    const distPrefix = resolvedDist.endsWith(sep) ? resolvedDist : `${resolvedDist}${sep}`;
+    const trimmed = decoded.replace(/^[/\\]+/, '');
+    const normalized = normalize(trimmed);
+    if (
+      normalized === '..' ||
+      normalized.startsWith(`..${sep}`) ||
+      normalized.includes(`${sep}..`)
+    ) {
       json(res, 403, { error: 'forbidden' });
       return;
     }
-    if (!existsSync(file) || statSync(file).isDirectory()) file = join(dist, 'index.html');
+    const candidate =
+      normalized === '' || normalized === '.'
+        ? join(resolvedDist, 'index.html')
+        : resolve(resolvedDist, normalized);
+    if (candidate !== resolvedDist && !candidate.startsWith(distPrefix)) {
+      json(res, 403, { error: 'forbidden' });
+      return;
+    }
+    let file = candidate;
+    if (!existsSync(file) || statSync(file).isDirectory()) {
+      file = join(resolvedDist, 'index.html');
+    } else {
+      const realFile = realpathSync(file);
+      if (realFile !== resolvedDist && !realFile.startsWith(distPrefix)) {
+        json(res, 403, { error: 'forbidden' });
+        return;
+      }
+      file = realFile;
+    }
     if (!existsSync(file)) {
       json(res, 404, { error: 'ui not built' });
       return;
@@ -894,11 +1362,57 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       res.end(readFileSync(file));
       return;
     }
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    const isHashedAsset = file.startsWith(`${resolvedDist}${sep}assets${sep}`);
+    res.setHeader(
+      'Cache-Control',
+      isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+    );
     createReadStream(file).pipe(res);
   }
 
   return server;
+}
+
+function isReadOnlyHttpMethod(method: string | undefined): boolean {
+  return method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+}
+
+function isAllowedCompanionApiPath(pathname: string): boolean {
+  if (
+    pathname === '/api/health' ||
+    pathname === '/api/info' ||
+    pathname === '/api/operations' ||
+    pathname === '/api/operations/config' ||
+    pathname === '/api/operations/queue' ||
+    pathname === '/api/operations/storage' ||
+    pathname === '/api/collection' ||
+    pathname === '/api/settings/explainer' ||
+    pathname === '/api/settings/personalization' ||
+    pathname === '/api/sessions' ||
+    pathname === '/api/sessions/search' ||
+    pathname === '/api/stream' ||
+    pathname === '/api/integrations/triad'
+  ) {
+    return true;
+  }
+  const sessionMatch = /^\/api\/sessions\/([^/]+)(?:\/(.*))?$/.exec(pathname);
+  if (!sessionMatch?.[1]) return false;
+  const rest = sessionMatch[2] ?? '';
+  if (
+    rest === '' ||
+    rest === 'snapshot' ||
+    rest === 'view' ||
+    rest === 'brief' ||
+    rest === 'links' ||
+    rest === 'events' ||
+    rest === 'changes' ||
+    rest === 'state' ||
+    rest === 'stream' ||
+    rest.startsWith('raw/')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**

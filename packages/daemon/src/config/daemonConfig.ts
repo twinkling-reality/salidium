@@ -82,5 +82,7 @@ export function daemonPaths(home: string) {
     logFile: join(home, 'daemon.log'),
     /** Small launcher/uncaught-process stream, separate from the structured rotating daemon log. */
     startupLogFile: join(home, 'daemon-startup.log'),
+    companionConfig: join(home, 'companion.json'),
+    companionCredentials: join(home, 'companion-credentials.json'),
   };
 }

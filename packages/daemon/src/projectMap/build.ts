@@ -14,8 +14,29 @@ import {
   type ProjectMap,
   printable,
 } from '@salidium/project-map';
-import { createResolver, type WorkspacePackage } from './resolve.ts';
-import { type SpecifierKind, scanSpecifiers } from './scan.ts';
+import {
+  parseCargoToml,
+  parseGoMod,
+  parseJsonc,
+  parsePackageSwift,
+  parsePyprojectToml,
+} from './manifests.ts';
+import {
+  type CargoWorkspaceCrate,
+  createResolver,
+  type GoModuleConfig,
+  type PackageImportsOwner,
+  type PythonPackageConfig,
+  type SwiftTargetConfig,
+  type WorkspacePackage,
+} from './resolve.ts';
+import {
+  type Specifier,
+  type SpecifierKind,
+  scanExports,
+  scanImports,
+  scanSpecifiers,
+} from './scan.ts';
 
 /*
  * Builds a `salidium.project-map` v0 document from one commit's tree: every tracked file, the
@@ -84,13 +105,18 @@ export interface BuildInput {
   deadlineMs?: number;
 }
 
-const SCRIPT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const DECLARATION = /\.d\.[cm]?ts$/;
+export const SCRIPT_FILE_RE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|go|rs|swift)$/;
+const SCRIPT = SCRIPT_FILE_RE;
+const POLYGLOT_SCRIPT = /\.(py|pyi|go|rs|swift)$/;
+export const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/;
+const DECLARATION = DECLARATION_FILE_RE;
+const TSCONFIG_FILE_RE = /^tsconfig(?:\.[A-Za-z0-9_-]+)?\.json$/;
 const SYMLINK_MODE = '120000';
 const MAX_SPECIFIER = 512;
 const MAX_INCLUDES_PER_PROJECT = 64;
 const MAX_REFERENCES = 256;
 const MAX_GLOB_SEGMENTS = 16;
+const MAX_EDGE_SYMBOLS = 128;
 /** Work between two yields to the event loop, and the default wall-clock budget of a build. */
 const SLICE_MS = 10;
 export const DEFAULT_BUILD_DEADLINE_MS = 30_000;
@@ -104,8 +130,14 @@ const LANGUAGES: Record<string, string> = {
   jsx: 'javascript',
   mjs: 'javascript',
   cjs: 'javascript',
+  py: 'python',
+  pyi: 'python',
+  go: 'go',
+  rs: 'rust',
+  swift: 'swift',
   cs: 'csharp',
   json: 'json',
+  toml: 'toml',
   md: 'markdown',
   yaml: 'yaml',
   yml: 'yaml',
@@ -123,14 +155,26 @@ const LANGUAGES: Record<string, string> = {
   props: 'msbuild',
 };
 
-const TEST_RULES: { rule: string; test: (path: string) => boolean }[] = [
+export const TEST_RULES: { rule: string; test: (path: string) => boolean }[] = [
   {
     rule: 'name matches *.test.* or *.spec.*',
-    test: (p) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(p),
+    test: (p) => /\.(test|spec)\.[cm]?[jt]sx?$/i.test(p),
+  },
+  {
+    rule: 'name matches *_test.go',
+    test: (p) => /_test\.go$/.test(p),
+  },
+  {
+    rule: 'name matches test_*.py or *_test.py',
+    test: (p) => /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.pyi?$/.test(p),
+  },
+  {
+    rule: 'name matches *Tests.swift or *Spec.swift',
+    test: (p) => /(?:Tests|Spec)\.swift$/.test(p),
   },
   {
     rule: 'under a tests, __tests__ or e2e directory',
-    test: (p) => /(^|\/)(tests?|__tests__|e2e)\//.test(p),
+    test: (p) => /(^|\/)(tests?|__tests__|e2e)\//i.test(p),
   },
   { rule: 'in a project or assembly whose name ends in .Tests', test: (p) => /\.Tests\//.test(p) },
 ];
@@ -147,11 +191,13 @@ const NOT_ANALYZED: Coverage['notAnalyzed'] = [
   },
   {
     subject: 'Shader includes, CSS imports and Markdown links',
-    reason: 'Only JavaScript and TypeScript sources are scanned for references.',
+    reason:
+      'JavaScript, TypeScript, Python, Go, Rust and Swift sources are scanned for file-level import edges, and C# is analyzed at assembly and project level.',
   },
   {
-    subject: 'package.json "imports" (#specifiers) and tsconfig "paths"',
-    reason: 'Specifiers that need them are listed as unresolved, never guessed.',
+    subject: 'External tsconfig "extends" packages and generated build artifacts',
+    reason:
+      'Only committed in-repository manifests, package.json #imports, and relative in-repository tsconfig chains are read; node_modules and build outputs are never consulted.',
   },
   {
     subject: 'Dynamic imports whose specifier is not a literal',
@@ -171,8 +217,14 @@ export function edgeId(from: string, kind: EdgeKind, to: string): string {
   return `e:${createHash('sha256').update(`${from}\0${kind}\0${to}`).digest('hex').slice(0, 16)}`;
 }
 
-const languageOf = (path: string): string =>
+export const languageOfPath = (path: string): string =>
   LANGUAGES[posix.extname(path).slice(1).toLowerCase()] ?? 'other';
+const languageOf = languageOfPath;
+
+export function inferTestRole(path: string): FileNode['role'] {
+  const matched = TEST_RULES.find((r) => r.test(path));
+  return matched ? { value: 'test', provenance: 'inferred', rule: matched.rule } : null;
+}
 const dirOf = (path: string): string => {
   const dir = posix.dirname(path);
   return dir === '.' ? '' : dir;
@@ -239,13 +291,14 @@ function segmentMatches(pattern: string, text: string): boolean {
   return p === pattern.length;
 }
 
-function edgeKindOf(kind: SpecifierKind): EdgeKind {
+export function edgeKindOfSpecifier(kind: SpecifierKind): EdgeKind {
   if (kind === 'import-type' || kind === 'export-type-from') return 'imports-type';
   if (kind === 'export-from') return 're-exports';
   if (kind === 'dynamic') return 'imports-dynamic';
   if (kind === 'require') return 'requires';
   return 'imports';
 }
+const edgeKindOf = edgeKindOfSpecifier;
 
 function parseJson(text: string): Record<string, unknown> | undefined {
   try {
@@ -302,17 +355,29 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
   const readable = (e: BlobEntry) =>
     !isSymlink(e) && e.bytes !== null && e.bytes <= bounds.blobBytes;
 
-  // What is read, in a deterministic order: manifests first, then scripts, by path.
-  const manifests = entries.filter(
-    (e) =>
-      !isSymlink(e) &&
-      (posix.basename(e.path) === 'package.json' || /\.(csproj|asmdef)$/.test(e.path)),
+  // What is read, in a deterministic order: manifests and tsconfigs first, then scripts, by path.
+  const isManifestEntry = (p: string): boolean => {
+    const base = posix.basename(p);
+    return (
+      base === 'package.json' ||
+      base === 'go.mod' ||
+      base === 'Cargo.toml' ||
+      base === 'pyproject.toml' ||
+      base === 'Package.swift' ||
+      /\.(csproj|asmdef)$/.test(p)
+    );
+  };
+  const manifests = entries.filter((e) => !isSymlink(e) && isManifestEntry(e.path));
+  const tsconfigEntries = entries.filter(
+    (e) => !isSymlink(e) && TSCONFIG_FILE_RE.test(posix.basename(e.path)),
   );
   const scriptCandidates = entries.filter((e) => SCRIPT.test(e.path) && !DECLARATION.test(e.path));
   const toRead: BlobEntry[] = [];
+  const queuedReadPaths = new Set<string>();
   const overBudget = new Set<string>();
   let budget = bounds.totalBytes;
-  for (const entry of [...manifests, ...scriptCandidates.filter(readable)]) {
+  for (const entry of [...manifests, ...tsconfigEntries, ...scriptCandidates.filter(readable)]) {
+    if (queuedReadPaths.has(entry.path)) continue;
     if (!readable(entry)) continue;
     const bytes = entry.bytes ?? 0;
     if (bytes > budget) {
@@ -321,6 +386,7 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
       continue;
     }
     budget -= bytes;
+    queuedReadPaths.add(entry.path);
     toRead.push(entry);
   }
   if (scriptCandidates.some((e) => !isSymlink(e) && e.bytes !== null && e.bytes > bounds.blobBytes))
@@ -346,6 +412,21 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
       throw new MapOverBound('nodes', `the map would have more than ${bounds.nodes} nodes`);
     nodes.set(node.id, node);
   };
+  const mergeSymbols = (
+    existing: readonly string[] | undefined,
+    incoming: readonly string[] | undefined,
+  ): string[] | undefined => {
+    if (!existing && !incoming) return undefined;
+    const combined: string[] = [];
+    const seen = new Set<string>();
+    for (const s of [...(existing ?? []), ...(incoming ?? [])]) {
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      combined.push(s);
+      if (combined.length >= MAX_EDGE_SYMBOLS) break;
+    }
+    return combined.length > 0 ? combined : undefined;
+  };
   const addEdge = (
     edge: Omit<MapEdge, 'id' | 'evidence' | 'count'>,
     evidence: MapEdge['evidence'][number],
@@ -356,16 +437,24 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
       if (existing.evidence.length < PROJECT_MAP_LIMITS.evidencePerEdge)
         existing.evidence.push(evidence);
       existing.count += 1;
+      const merged = mergeSymbols(existing.symbols, edge.symbols);
+      if (merged) existing.symbols = merged;
       return;
     }
     if (edges.size >= bounds.edges)
       throw new MapOverBound('edges', `the map would have more than ${bounds.edges} edges`);
-    edges.set(id, { id, ...edge, evidence: [evidence], count: 1 });
+    const initialSymbols = mergeSymbols(undefined, edge.symbols);
+    edges.set(id, {
+      id,
+      ...edge,
+      ...(initialSymbols ? { symbols: initialSymbols } : {}),
+      evidence: [evidence],
+      count: 1,
+    });
   };
 
   for (const entry of entries) {
     await pace();
-    const test = TEST_RULES.find((r) => r.test(entry.path));
     const node: FileNode = {
       id: fileNodeId(entry.path),
       kind: 'file',
@@ -374,29 +463,60 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
       language: languageOf(entry.path),
       bytes: entry.bytes,
       blob: entry.oid,
-      role: test ? { value: 'test', provenance: 'inferred', rule: test.rule } : null,
+      role: inferTestRole(entry.path),
     };
     addNode(node);
   }
 
+  // Inert `tsconfig*.json` configs for path alias & baseUrl resolution.
+  const tsconfigs = new Map<string, Record<string, unknown>>();
+  for (const entry of tsconfigEntries) {
+    await pace();
+    const text = contentOf(entry);
+    if (text === undefined) continue;
+    const parsedCfg = parseJsonc(text);
+    if (parsedCfg) tsconfigs.set(entry.path, parsedCfg);
+  }
+
   // Modules: what each manifest declares and the files it governs.
   const npmOwners = new Map<string, string>();
+  const packageImportsByDir = new Map<string, PackageImportsOwner>();
   const workspace = new Map<string, WorkspacePackage & { id: string; dependencies: Set<string> }>();
   const packageByModule = new Map<string, string>();
   const asmdefOwners = new Map<string, string>();
   const asmdefByName = new Map<string, { id: string; references: string[]; path: string }>();
   const csprojects: { id: string; dir: string; path: string; text: string }[] = [];
+
+  const goOwners = new Map<string, string>();
+  const goModules: GoModuleConfig[] = [];
+  const goByModulePath = new Map<string, { id: string; requires: string[] }>();
+
+  const cargoOwners = new Map<string, string>();
+  const cargoCrates = new Map<string, CargoWorkspaceCrate>();
+  const cargoModules: Array<{ id: string; dependencies: string[] }> = [];
+  const cargoModuleByCrate = new Map<string, string>();
+
+  const pythonOwners = new Map<string, string>();
+  const pythonPackages: PythonPackageConfig[] = [];
+  const pythonModules: Array<{ id: string; dependencies: string[] }> = [];
+  const pythonModuleByNormName = new Map<string, string>();
+
+  const swiftOwners = new Map<string, string>();
+  const swiftTargets = new Map<string, SwiftTargetConfig>();
+  const swiftTargetModules = new Map<string, { id: string; dependencies: string[] }>();
+
   const manifestErrors: string[] = [];
   for (const entry of manifests) {
     await pace();
     const dir = dirOf(entry.path);
+    const base = posix.basename(entry.path);
     const text = contentOf(entry);
     if (text === undefined) {
       // Too large, over budget or missing: the module is unknown, so say so.
       manifestErrors.push(entry.path);
       continue;
     }
-    if (entry.path.endsWith('package.json')) {
+    if (base === 'package.json') {
       const manifest = parseJson(text);
       if (!manifest) {
         manifestErrors.push(entry.path);
@@ -412,6 +532,17 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
         ecosystem: manifest.unity ? 'unity-package' : 'npm',
       });
       npmOwners.set(dir, id);
+      if (
+        manifest.imports &&
+        typeof manifest.imports === 'object' &&
+        !Array.isArray(manifest.imports)
+      ) {
+        packageImportsByDir.set(dir, {
+          dir,
+          ...(name ? { name } : {}),
+          imports: manifest.imports,
+        });
+      }
       if (name) {
         const dependencies = new Set<string>();
         for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
@@ -423,11 +554,109 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
           name,
           dir,
           exports: manifest.exports,
+          imports: manifest.imports,
           main: typeof manifest.main === 'string' ? manifest.main : undefined,
           id,
           dependencies,
         });
         packageByModule.set(id, name);
+      }
+    } else if (base === 'go.mod') {
+      const parsedGo = parseGoMod(text);
+      const id = `module:go.mod:${dir || '.'}`;
+      addNode({
+        id,
+        kind: 'module',
+        manifest: entry.path,
+        name: parsedGo.modulePath,
+        ecosystem: 'go',
+      });
+      goOwners.set(dir, id);
+      if (parsedGo.modulePath) {
+        goModules.push({ dir, modulePath: parsedGo.modulePath });
+        goByModulePath.set(parsedGo.modulePath, { id, requires: parsedGo.requires });
+      }
+    } else if (base === 'Cargo.toml') {
+      const parsedCargo = parseCargoToml(text);
+      const id = `module:Cargo.toml:${dir || '.'}`;
+      addNode({
+        id,
+        kind: 'module',
+        manifest: entry.path,
+        name: parsedCargo.name,
+        ecosystem: 'cargo',
+      });
+      cargoOwners.set(dir, id);
+      cargoModules.push({ id, dependencies: parsedCargo.dependencies });
+      if (parsedCargo.name) {
+        const crateIdent = (parsedCargo.libName ?? parsedCargo.name).replaceAll('-', '_');
+        let entryFile: string | undefined;
+        if (parsedCargo.libPath) {
+          const normLib = posix.normalize(posix.join(dir || '.', parsedCargo.libPath));
+          if (!normLib.startsWith('..')) entryFile = normLib;
+        }
+        const crateInfo: CargoWorkspaceCrate = {
+          name: parsedCargo.name,
+          crateIdent,
+          dir,
+          ...(entryFile ? { entryFile } : {}),
+        };
+        cargoCrates.set(crateIdent, crateInfo);
+        cargoCrates.set(parsedCargo.name, crateInfo);
+        cargoModuleByCrate.set(parsedCargo.name, id);
+        cargoModuleByCrate.set(crateIdent, id);
+      }
+    } else if (base === 'pyproject.toml') {
+      const parsedPy = parsePyprojectToml(text);
+      const id = `module:pyproject.toml:${dir || '.'}`;
+      addNode({
+        id,
+        kind: 'module',
+        manifest: entry.path,
+        name: parsedPy.name,
+        ecosystem: 'python',
+      });
+      pythonOwners.set(dir, id);
+      pythonModules.push({ id, dependencies: parsedPy.dependencies });
+      if (parsedPy.name) {
+        pythonPackages.push({ dir, name: parsedPy.name });
+        pythonModuleByNormName.set(parsedPy.name.toLowerCase().replaceAll('_', '-'), id);
+      }
+    } else if (base === 'Package.swift') {
+      const parsedSwift = parsePackageSwift(text, dir);
+      if (parsedSwift.targets.length > 0) {
+        const pkgId = `module:Package.swift:${dir || '.'}`;
+        addNode({
+          id: pkgId,
+          kind: 'module',
+          manifest: entry.path,
+          name: parsedSwift.packageName,
+          ecosystem: 'swift-pm',
+        });
+        swiftOwners.set(dir, pkgId);
+        for (const t of parsedSwift.targets) {
+          const targetId = `module:Package.swift:${dir || '.'}:${t.name}`;
+          addNode({
+            id: targetId,
+            kind: 'module',
+            manifest: entry.path,
+            name: t.name,
+            ecosystem: 'swift-pm',
+          });
+          if (t.dir) swiftOwners.set(t.dir, targetId);
+          swiftTargets.set(t.name, { name: t.name, dir: t.dir, isTest: t.isTest });
+          swiftTargetModules.set(t.name, { id: targetId, dependencies: t.dependencies });
+        }
+      } else {
+        const id = `module:Package.swift:${dir || '.'}`;
+        addNode({
+          id,
+          kind: 'module',
+          manifest: entry.path,
+          name: parsedSwift.packageName,
+          ecosystem: 'swift-pm',
+        });
+        swiftOwners.set(dir, id);
       }
     } else if (entry.path.endsWith('.asmdef')) {
       const manifest = parseJson(text);
@@ -464,6 +693,7 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
   for (const entry of entries) {
     await pace();
     const dir = dirOf(entry.path);
+    const base = posix.basename(entry.path);
     if (entry.path.endsWith('.cs')) {
       const assembly = nearest(dir, asmdefOwners);
       if (assembly)
@@ -478,6 +708,70 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
           manifestEvidence(assembly),
         );
       continue;
+    }
+    if (entry.path.endsWith('.go') || base === 'go.mod') {
+      const goOwner = nearest(dir, goOwners);
+      if (goOwner) {
+        addEdge(
+          {
+            from: goOwner,
+            to: fileNodeId(entry.path),
+            kind: 'contains',
+            provenance: 'observed',
+            rule: 'nearest go.mod',
+          },
+          manifestEvidence(goOwner),
+        );
+        continue;
+      }
+    }
+    if (entry.path.endsWith('.rs') || base === 'Cargo.toml') {
+      const cargoOwner = nearest(dir, cargoOwners);
+      if (cargoOwner) {
+        addEdge(
+          {
+            from: cargoOwner,
+            to: fileNodeId(entry.path),
+            kind: 'contains',
+            provenance: 'observed',
+            rule: 'nearest Cargo.toml',
+          },
+          manifestEvidence(cargoOwner),
+        );
+        continue;
+      }
+    }
+    if (entry.path.endsWith('.py') || entry.path.endsWith('.pyi') || base === 'pyproject.toml') {
+      const pyOwner = nearest(dir, pythonOwners);
+      if (pyOwner) {
+        addEdge(
+          {
+            from: pyOwner,
+            to: fileNodeId(entry.path),
+            kind: 'contains',
+            provenance: 'observed',
+            rule: 'nearest pyproject.toml',
+          },
+          manifestEvidence(pyOwner),
+        );
+        continue;
+      }
+    }
+    if (entry.path.endsWith('.swift')) {
+      const swiftOwner = nearest(dir, swiftOwners);
+      if (swiftOwner) {
+        addEdge(
+          {
+            from: swiftOwner,
+            to: fileNodeId(entry.path),
+            kind: 'contains',
+            provenance: 'observed',
+            rule: base === 'Package.swift' ? 'nearest Package.swift' : 'Package.swift target',
+          },
+          manifestEvidence(swiftOwner),
+        );
+        continue;
+      }
     }
     const owner = nearest(dir, npmOwners);
     if (owner)
@@ -508,6 +802,79 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
           },
           manifestEvidence(pkg.id),
         );
+    }
+  }
+  for (const goMod of goByModulePath.values()) {
+    await pace();
+    for (const req of goMod.requires) {
+      const target = goByModulePath.get(req);
+      if (target && target.id !== goMod.id) {
+        addEdge(
+          {
+            from: goMod.id,
+            to: target.id,
+            kind: 'depends-on',
+            provenance: 'observed',
+            rule: 'go.mod require on a module in this tree',
+          },
+          manifestEvidence(goMod.id),
+        );
+      }
+    }
+  }
+  for (const cargoMod of cargoModules) {
+    await pace();
+    for (const dep of cargoMod.dependencies) {
+      const targetId =
+        cargoModuleByCrate.get(dep) ?? cargoModuleByCrate.get(dep.replaceAll('-', '_'));
+      if (targetId && targetId !== cargoMod.id) {
+        addEdge(
+          {
+            from: cargoMod.id,
+            to: targetId,
+            kind: 'depends-on',
+            provenance: 'observed',
+            rule: 'Cargo.toml dependency on a crate in this tree',
+          },
+          manifestEvidence(cargoMod.id),
+        );
+      }
+    }
+  }
+  for (const pyMod of pythonModules) {
+    await pace();
+    for (const dep of pyMod.dependencies) {
+      const targetId = pythonModuleByNormName.get(dep.toLowerCase().replaceAll('_', '-'));
+      if (targetId && targetId !== pyMod.id) {
+        addEdge(
+          {
+            from: pyMod.id,
+            to: targetId,
+            kind: 'depends-on',
+            provenance: 'observed',
+            rule: 'pyproject.toml dependency on a package in this tree',
+          },
+          manifestEvidence(pyMod.id),
+        );
+      }
+    }
+  }
+  for (const swiftMod of swiftTargetModules.values()) {
+    await pace();
+    for (const dep of swiftMod.dependencies) {
+      const target = swiftTargetModules.get(dep);
+      if (target && target.id !== swiftMod.id) {
+        addEdge(
+          {
+            from: swiftMod.id,
+            to: target.id,
+            kind: 'depends-on',
+            provenance: 'observed',
+            rule: 'Package.swift target dependency',
+          },
+          manifestEvidence(swiftMod.id),
+        );
+      }
     }
   }
   for (const assembly of asmdefByName.values()) {
@@ -616,8 +983,13 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
     }
   }
 
-  // File edges from what each script imports.
-  const resolve = createResolver(files, workspace);
+  // Pass 1 over scripts: extract top-level exports & import specifiers so cross-file symbol resolution sees exports.
+  const exportsByFile = new Map<string, readonly string[]>();
+  const scannedScripts: Array<{
+    entry: BlobEntry;
+    specifiers: Specifier[];
+  }> = [];
+
   const specifierKinds: Coverage['specifierKinds'] = {
     import: 0,
     importType: 0,
@@ -638,6 +1010,7 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
   };
   let dynamicWithoutLiteral = 0;
   const parsed = new Set<string>();
+
   for (const entry of scriptCandidates) {
     await pace();
     if (!readable(entry) || overBudget.has(entry.path)) continue;
@@ -645,10 +1018,18 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
     if (source === undefined) continue;
     parsed.add(entry.path);
     const from = fileNodeId(entry.path);
-    const owner = workspace.get(
-      packageByModule.get(nearest(dirOf(entry.path), npmOwners) ?? '') ?? '',
-    );
-    const scanned = scanSpecifiers(source);
+    const scanned = POLYGLOT_SCRIPT.test(entry.path)
+      ? {
+          specifiers: scanImports(source, entry.path).map((imp) => ({
+            specifier: imp.specifier,
+            kind: (imp.kind === 'static' ? 'import' : imp.kind) as SpecifierKind,
+            line: imp.line,
+            ...(imp.symbols ? { symbols: imp.symbols } : {}),
+          })),
+          dynamicWithoutLiteral: 0,
+          incomplete: false,
+        }
+      : scanSpecifiers(source, entry.path);
     dynamicWithoutLiteral += scanned.dynamicWithoutLiteral;
     if (scanned.incomplete) {
       boundsReached.add('scan-steps');
@@ -661,7 +1042,35 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
         edgeTo: 'none',
       });
     }
-    for (const found of scanned.specifiers) {
+    const fileExports = scanExports(source, entry.path);
+    exportsByFile.set(entry.path, fileExports);
+    const fileNode = nodes.get(from);
+    if (fileNode && fileNode.kind === 'file') {
+      fileNode.exports = fileExports;
+    }
+    scannedScripts.push({ entry, specifiers: scanned.specifiers });
+  }
+
+  // Pass 2 over scripts: resolve specifiers into file, module, external, or builtin edges.
+  const resolve = createResolver(files, workspace, {
+    tsconfigs,
+    packageImportsByDir,
+    cargoCrates,
+    goModules,
+    pythonPackages,
+    swiftTargets,
+    exportsByFile,
+  });
+
+  for (const { entry, specifiers } of scannedScripts) {
+    await pace();
+    const from = fileNodeId(entry.path);
+    const owner = workspace.get(
+      packageByModule.get(nearest(dirOf(entry.path), npmOwners) ?? '') ?? '',
+    );
+    const isRustImporter = entry.path.toLowerCase().endsWith('.rs');
+
+    for (const found of specifiers) {
       await pace();
       specifierKinds[kindKey[found.kind]] += 1;
       const kind = edgeKindOf(found.kind);
@@ -681,6 +1090,7 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
         found.specifier,
         entry.path,
         kind === 'requires' ? 'require' : 'import',
+        found.symbols,
       );
       if (resolved.class === 'file') {
         let rule = resolved.rule;
@@ -689,13 +1099,39 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
           resolved.package &&
           owner &&
           owner.name !== resolved.package &&
-          !owner.dependencies.has(resolved.package)
+          !owner.dependencies.has(resolved.package) &&
+          !rule.startsWith('imports:')
         )
           rule += ', undeclared';
-        addEdge(
-          { from, to: fileNodeId(resolved.target), kind, provenance: 'observed', rule },
-          evidence,
-        );
+
+        const targetFiles = resolved.targets ?? [resolved.target];
+        for (const targetFile of targetFiles) {
+          let edgeSymbols = found.symbols;
+          // In Rust, `use crate::worker;` imports the module `worker.rs` as a namespace (`['*']`).
+          if (isRustImporter && edgeSymbols && edgeSymbols.length === 1 && edgeSymbols[0] !== '*') {
+            const sym = edgeSymbols[0];
+            if (
+              sym &&
+              (targetFile === `${sym}.rs` ||
+                targetFile.endsWith(`/${sym}.rs`) ||
+                targetFile === `${sym}/mod.rs` ||
+                targetFile.endsWith(`/${sym}/mod.rs`))
+            ) {
+              edgeSymbols = ['*'];
+            }
+          }
+          addEdge(
+            {
+              from,
+              to: fileNodeId(targetFile),
+              kind,
+              provenance: 'observed',
+              rule,
+              ...(edgeSymbols ? { symbols: edgeSymbols } : {}),
+            },
+            evidence,
+          );
+        }
       } else if (resolved.class === 'external' || resolved.class === 'builtin') {
         const name = cleanName(resolved.package);
         if (!name) {
@@ -712,7 +1148,17 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
         const builtin = resolved.class === 'builtin';
         const id = `${builtin ? 'builtin' : 'package'}:${name}`;
         addNode({ id, kind: builtin ? 'builtin' : 'external-package', name });
-        addEdge({ from, to: id, kind, provenance: 'observed', rule: resolved.class }, evidence);
+        addEdge(
+          {
+            from,
+            to: id,
+            kind,
+            provenance: 'observed',
+            rule: resolved.class,
+            ...(found.symbols ? { symbols: found.symbols } : {}),
+          },
+          evidence,
+        );
       } else {
         if (resolved.reason === 'exports-too-large') boundsReached.add('exports-size');
         const pkg = resolved.package ? workspace.get(resolved.package) : undefined;
@@ -726,6 +1172,7 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
               kind,
               provenance: 'observed',
               rule: `workspace package, ${resolved.reason}`,
+              ...(found.symbols ? { symbols: found.symbols } : {}),
             },
             evidence,
           );
@@ -763,7 +1210,12 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
       row = {
         language,
         analysis:
-          language === 'typescript' || language === 'javascript'
+          language === 'typescript' ||
+          language === 'javascript' ||
+          language === 'python' ||
+          language === 'go' ||
+          language === 'rust' ||
+          language === 'swift'
             ? 'file-edges'
             : language === 'csharp'
               ? 'assembly-membership'

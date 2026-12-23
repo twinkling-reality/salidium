@@ -135,6 +135,9 @@ export const RoleSchema = z.object({
   rule: Text(PROJECT_MAP_LIMITS.ruleLength),
 });
 
+export const OverlaySourceSchema = z.literal('working-tree');
+export type OverlaySource = z.infer<typeof OverlaySourceSchema>;
+
 export const FileNodeSchema = z.object({
   id: NodeIdSchema,
   kind: z.literal('file'),
@@ -146,10 +149,28 @@ export const FileNodeSchema = z.object({
   ),
   blob: ObjectIdSchema,
   role: RoleSchema.nullable().describe('Null when no rule suggests a role.'),
+  exports: z
+    .array(Clean(120))
+    .max(256)
+    .optional()
+    .describe('Top-level exported symbol names lexically declared by this file, when scanned.'),
+  overlay: OverlaySourceSchema.optional().describe(
+    'Present when this node reflects uncommitted working-tree state overlaid onto a base commit map.',
+  ),
 });
 export type FileNode = z.infer<typeof FileNodeSchema>;
 
-export const ModuleEcosystemSchema = z.enum(['npm', 'unity-package', 'unity-assembly', 'msbuild']);
+export const ModuleEcosystemSchema = z.enum([
+  'npm',
+  'unity-package',
+  'unity-assembly',
+  'msbuild',
+  'python',
+  'go',
+  'cargo',
+  'swift-pm',
+]);
+export type ModuleEcosystem = z.infer<typeof ModuleEcosystemSchema>;
 
 export const ModuleNodeSchema = z.object({
   id: NodeIdSchema,
@@ -219,8 +240,20 @@ export const MapEdgeSchema = z.object({
   ),
   evidence: z.array(EvidenceSchema).max(PROJECT_MAP_LIMITS.evidencePerEdge),
   count: z.number().int().positive().describe('How many places in the tree state this edge.'),
+  symbols: z
+    .array(Clean(120))
+    .max(128)
+    .optional()
+    .describe(
+      "Imported symbol names referenced across this edge, or ['*'] for namespace, default, or whole-module imports.",
+    ),
+  overlay: OverlaySourceSchema.optional().describe(
+    'Present when this edge was derived from an uncommitted working-tree overlay.',
+  ),
 });
 export type MapEdge = z.infer<typeof MapEdgeSchema>;
+export const EdgeSchema = MapEdgeSchema;
+export type Edge = MapEdge;
 
 /**
  * What a language's files received. JavaScript and TypeScript get file edges; C# gets assembly and

@@ -43,7 +43,7 @@ export class StoreTailer {
   private readonly env: NodeJS.ProcessEnv;
   private readonly pollIntervalMs: number;
   private readonly rowBudget: number;
-  private readonly tracked = new Map<ProviderId, Tracked>();
+  private readonly tracked = new Map<ProviderId, Map<string, Tracked>>();
   private readonly failures = new Map<
     ProviderId,
     { attempts: number; retryAt: number; message: string }
@@ -79,7 +79,11 @@ export class StoreTailer {
   }
 
   countForProvider(providerId: string): number {
-    return this.tracked.get(providerId as ProviderId)?.cursors.size ?? 0;
+    const byPath = this.tracked.get(providerId as ProviderId);
+    if (!byPath) return 0;
+    let total = 0;
+    for (const tracked of byPath.values()) total += tracked.cursors.size;
+    return total;
   }
 
   /** Reads re-ingest jobs, then the history window, then keeps polling. */
@@ -127,7 +131,8 @@ export class StoreTailer {
   ): StoreRawRecord | undefined {
     const provider = this.providers.find((p) => p.id === providerId);
     if (!provider || !this.startedWith) return undefined;
-    const path = provider.source.locate({ userHome: this.startedWith.userHome, env: this.env });
+    const paths = this.locatePaths(provider, this.startedWith.userHome);
+    const path = ref.path && paths.includes(ref.path) ? ref.path : paths[0];
     if (!path) return { raw: undefined, reason: 'provider store no longer on disk' };
     return provider.source.readRawRecord(path, ref);
   }
@@ -185,9 +190,22 @@ export class StoreTailer {
       .join('|');
   }
 
+  private locatePaths(provider: StoreProvider, userHome: string): string[] {
+    if (provider.source.locateAll) {
+      return [...new Set(provider.source.locateAll({ userHome, env: this.env }))];
+    }
+    const primary = provider.source.locate({ userHome, env: this.env });
+    return primary ? [primary] : [];
+  }
+
   private trackedFor(provider: StoreProvider, path: string): Tracked {
-    const existing = this.tracked.get(provider.id);
-    if (existing?.path === path) return existing;
+    let byPath = this.tracked.get(provider.id);
+    if (!byPath) {
+      byPath = new Map<string, Tracked>();
+      this.tracked.set(provider.id, byPath);
+    }
+    const existing = byPath.get(path);
+    if (existing) return existing;
     const cursors = new Map<string, StoreCursor>();
     for (const source of this.store.allSources()) {
       if (source.provider !== provider.id || storePathOf(source.path) !== path) continue;
@@ -195,7 +213,7 @@ export class StoreTailer {
       if (cursor) cursors.set(cursor.key, cursor);
     }
     const tracked: Tracked = { provider, path, signature: '', cursors };
-    this.tracked.set(provider.id, tracked);
+    byPath.set(path, tracked);
     return tracked;
   }
 
@@ -204,76 +222,93 @@ export class StoreTailer {
     started: { userHome: string; historyDays: number },
     initial: boolean,
   ): Promise<void> {
-    const path = provider.source.locate({ userHome: started.userHome, env: this.env });
-    const jobs = this.store.pendingReingestJobs().filter((job) => job.provider === provider.id);
-    if (!path) {
-      for (const job of jobs) {
+    const paths = this.locatePaths(provider, started.userHome);
+    const allJobs = this.store.pendingReingestJobs().filter((job) => job.provider === provider.id);
+    if (paths.length === 0) {
+      for (const job of allJobs) {
         this.store.startReingestJob(job.id);
         this.store.finishReingestJob(job.id, 'missing', 'provider store no longer exists');
       }
       return;
     }
-    const tracked = this.trackedFor(provider, path);
-    let origin: 'ingest' | 'backfill' = 'ingest';
-    if (jobs.length) {
-      this.log.info('re-ingesting provider store evidence', {
-        provider: provider.id,
-        jobs: jobs.length,
-      });
-      for (const job of jobs) {
-        this.store.startReingestJob(job.id);
-        this.forget(tracked, job);
-      }
-      origin = 'backfill';
-      tracked.signature = '';
-    }
-    const signature = this.signature(provider, path);
-    if (!initial && !jobs.length && signature === tracked.signature) return;
-    const activeSinceMs = Math.max(0, Date.now() - started.historyDays * 24 * 60 * 60_000);
-    let complete = true;
-    for (let round = 0; ; round++) {
-      if (this.stopped || this.paused) {
-        complete = false;
-        break;
-      }
-      // A backstop: a source that keeps asking for more is read again on the next tick rather
-      // than holding this one, and the providers after it, forever.
-      if (round >= MAX_ROUNDS_PER_TICK) {
-        complete = false;
-        this.log.warn('provider store read did not finish in one tick', { provider: provider.id });
-        break;
-      }
-      const result = provider.source.poll({
-        path,
-        activeSinceMs,
-        cursors: tracked.cursors,
-        observedAt: new Date().toISOString(),
-        maxRecordBytes: MAX_INGEST_PAYLOAD_BYTES,
-        rowBudget: this.rowBudget,
-      });
-      for (const batch of result.batches) {
-        if (batch.events.length)
-          this.registry.ingest(batch.cursor.sessionId, batch.events, { fingerprintOrigin: origin });
-        // The cursor is the recovery boundary: persist the events first. On failure the old cursor
-        // stays, and the next poll reads the same rows again; event ids make that harmless.
-        if (!this.registry.flush(batch.cursor.sessionId)) {
-          complete = false;
-          continue;
-        }
-        this.store.upsertSource(storeCursorToSource(batch.cursor, provider.id));
-        tracked.cursors.set(batch.cursor.key, batch.cursor);
-      }
-      if (!result.more) break;
-      // Each round is bounded in rows, bytes and time; yield after every one so requests are served.
-      await yieldToLoop();
-    }
-    if (complete) tracked.signature = signature;
-    for (const job of jobs)
-      this.store.finishReingestJob(
-        job.id,
-        complete ? 'completed' : 'failed',
-        complete ? undefined : 'read or persistence failed; retry on next daemon start',
+    const matchedJobIds = new Set<number>();
+    for (const path of paths) {
+      const tracked = this.trackedFor(provider, path);
+      const jobs = allJobs.filter(
+        (job) => job.path === tracked.path || storePathOf(job.path) === tracked.path,
       );
+      for (const job of jobs) matchedJobIds.add(job.id);
+      let origin: 'ingest' | 'backfill' = 'ingest';
+      if (jobs.length) {
+        this.log.info('re-ingesting provider store evidence', {
+          provider: provider.id,
+          jobs: jobs.length,
+        });
+        for (const job of jobs) {
+          this.store.startReingestJob(job.id);
+          this.forget(tracked, job);
+        }
+        origin = 'backfill';
+        tracked.signature = '';
+      }
+      const signature = this.signature(provider, path);
+      if (!initial && !jobs.length && signature === tracked.signature) continue;
+      const activeSinceMs = Math.max(0, Date.now() - started.historyDays * 24 * 60 * 60_000);
+      let complete = true;
+      for (let round = 0; ; round++) {
+        if (this.stopped || this.paused) {
+          complete = false;
+          break;
+        }
+        // A backstop: a source that keeps asking for more is read again on the next tick rather
+        // than holding this one, and the providers after it, forever.
+        if (round >= MAX_ROUNDS_PER_TICK) {
+          complete = false;
+          this.log.warn('provider store read did not finish in one tick', {
+            provider: provider.id,
+          });
+          break;
+        }
+        const result = provider.source.poll({
+          path,
+          activeSinceMs,
+          cursors: tracked.cursors,
+          observedAt: new Date().toISOString(),
+          maxRecordBytes: MAX_INGEST_PAYLOAD_BYTES,
+          rowBudget: this.rowBudget,
+        });
+        for (const batch of result.batches) {
+          if (batch.events.length)
+            this.registry.ingest(batch.cursor.sessionId, batch.events, {
+              fingerprintOrigin: origin,
+            });
+          // The cursor is the recovery boundary: persist the events first. On failure the old cursor
+          // stays, and the next poll reads the same rows again; event ids make that harmless.
+          if (!this.registry.flush(batch.cursor.sessionId)) {
+            complete = false;
+            continue;
+          }
+          this.store.upsertSource(storeCursorToSource(batch.cursor, provider.id));
+          tracked.cursors.set(batch.cursor.key, batch.cursor);
+        }
+        if (!result.more) break;
+        // Each round is bounded in rows, bytes and time; yield after every one so requests are served.
+        await yieldToLoop();
+      }
+      if (complete) tracked.signature = signature;
+      for (const job of jobs)
+        this.store.finishReingestJob(
+          job.id,
+          complete ? 'completed' : 'failed',
+          complete ? undefined : 'read or persistence failed; retry on next daemon start',
+        );
+    }
+    for (const job of allJobs) {
+      if (!matchedJobIds.has(job.id)) {
+        this.store.startReingestJob(job.id);
+        this.store.finishReingestJob(job.id, 'missing', 'provider store no longer exists');
+      }
+    }
   }
 
   /**

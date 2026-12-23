@@ -449,4 +449,208 @@ describe('ClaudeCodeTranscriptParser', () => {
       ),
     ).toBeUndefined();
   });
+
+  it('extracts approved ExitPlanMode plans from toolUseResult.plan (>=2.1) and input.plan (2.0), ignoring rejected plans', () => {
+    const asstExit = (uuid: string, callId: string, input: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'assistant',
+        uuid,
+        timestamp: '2026-08-19T12:00:00.000Z',
+        cwd: '/repo/app',
+        sessionId: pid,
+        version: '2.1.233',
+        message: {
+          role: 'assistant',
+          model: 'claude-opus-5',
+          id: `msg_${uuid}`,
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', id: callId, name: 'ExitPlanMode', input }],
+        },
+      });
+    const userRes = (
+      uuid: string,
+      callId: string,
+      isError: boolean,
+      content: string,
+      toolUseResult: unknown,
+    ) =>
+      JSON.stringify({
+        type: 'user',
+        uuid,
+        timestamp: '2026-08-19T12:00:02.000Z',
+        promptId: 'p-plan',
+        cwd: '/repo/app',
+        sessionId: pid,
+        version: '2.1.233',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: callId, content, is_error: isError }],
+        },
+        toolUseResult,
+      });
+
+    // Claude >=2.1 checklist plan in toolUseResult.plan
+    const v21Events = parseAll(
+      [
+        asstExit('a-p1', 'call_exit_v21', {}),
+        userRes('u-p1', 'call_exit_v21', false, 'User approved plan', {
+          plan: '# Refactor Auth\n\nSerialize refreshes.\n\n- [x] Audit callers\n- [ ] Add mutex',
+        }),
+      ],
+      sessionId,
+      pid,
+    );
+    for (const e of v21Events) expect(() => CanonicalEventSchema.parse(e)).not.toThrow();
+    const v21Plan = v21Events.find((e) => e.kind === 'plan.updated');
+    expect(v21Plan).toMatchObject({
+      id: `${sessionId}#plan:call_exit_v21`,
+      kind: 'plan.updated',
+      mode: 'replace',
+      explanation: 'Refactor Auth: Serialize refreshes.',
+      items: [
+        { id: 'plan:audit callers', text: 'Audit callers', status: 'completed' },
+        { id: 'plan:add mutex', text: 'Add mutex', status: 'pending' },
+      ],
+    });
+
+    // Claude 2.0 numbered steps in input.plan + prose-only fallback
+    const v20Events = parseAll(
+      [
+        asstExit('a-p2', 'call_exit_v20', {
+          plan: '## Migration Plan\n1. Add schema migration\n2. Backfill cursors',
+        }),
+        userRes('u-p2', 'call_exit_v20', false, 'Plan approved', {}),
+        asstExit('a-p3', 'call_exit_prose', {
+          plan: 'Update retry jitter constant to 250ms in src/retry.ts.',
+        }),
+        userRes('u-p3', 'call_exit_prose', false, 'Plan approved', {}),
+        asstExit('a-p4', 'call_exit_rej', { plan: '# Rejected\n- [ ] Never run' }),
+        userRes('u-p4', 'call_exit_rej', true, 'User rejected tool use', 'User rejected tool use'),
+      ],
+      sessionId,
+      pid,
+    );
+    for (const e of v20Events) expect(() => CanonicalEventSchema.parse(e)).not.toThrow();
+    const plans = v20Events.filter((e) => e.kind === 'plan.updated');
+    expect(plans).toHaveLength(2);
+    expect(plans[0]).toMatchObject({
+      mode: 'replace',
+      explanation: 'Migration Plan',
+      items: [
+        { id: 'plan:add schema migration', text: 'Add schema migration', status: 'pending' },
+        { id: 'plan:backfill cursors', text: 'Backfill cursors', status: 'pending' },
+      ],
+    });
+    expect(plans[1]).toMatchObject({
+      mode: 'replace',
+      explanation: 'Update retry jitter constant to 250ms in src/retry.ts.',
+      items: [
+        {
+          id: 'plan:update retry jitter constant to 250ms in src/retry.ts.',
+          text: 'Update retry jitter constant to 250ms in src/retry.ts.',
+          status: 'pending',
+        },
+      ],
+    });
+  });
+
+  it('reconciles mid-stream TaskUpdate via TaskList / task_reminder and merges subject-only TaskUpdate', () => {
+    const callRec = (uuid: string, callId: string, name: string, input: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'assistant',
+        uuid,
+        timestamp: '2026-08-19T12:10:00.000Z',
+        cwd: '/repo/app',
+        sessionId: pid,
+        version: '2.1.233',
+        message: {
+          role: 'assistant',
+          model: 'claude-opus-5',
+          id: `msg_${uuid}`,
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', id: callId, name, input }],
+        },
+      });
+    const resRec = (uuid: string, callId: string, toolUseResult: unknown) =>
+      JSON.stringify({
+        type: 'user',
+        uuid,
+        timestamp: '2026-08-19T12:10:01.000Z',
+        promptId: 'p-tasks',
+        cwd: '/repo/app',
+        sessionId: pid,
+        version: '2.1.233',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: callId, content: 'ok', is_error: false }],
+        },
+        toolUseResult,
+      });
+    const reminderRec = (uuid: string, tasks: unknown[]) =>
+      JSON.stringify({
+        type: 'attachment',
+        uuid,
+        timestamp: '2026-08-19T12:10:02.000Z',
+        cwd: '/repo/app',
+        sessionId: pid,
+        version: '2.1.233',
+        attachment: {
+          type: 'task_reminder',
+          content: tasks,
+        },
+      });
+
+    const stream = [
+      // Mid-stream TaskUpdate arrives without an earlier TaskCreate (empty text initially).
+      callRec('a-t1', 'call_tu_1', 'TaskUpdate', { taskId: '1', status: 'in_progress' }),
+      resRec('u-t1', 'call_tu_1', {
+        taskId: '1',
+        statusChange: { from: 'pending', to: 'in_progress' },
+      }),
+      // task_reminder snapshot fills in task #1's subject and adds task #2.
+      reminderRec('att-rem-1', [
+        { id: '1', subject: 'Initial subject from reminder', status: 'in_progress' },
+        { id: '2', subject: 'Write integration test', status: 'pending' },
+      ]),
+      // Consecutive identical task_reminder is deduplicated.
+      reminderRec('att-rem-dup', [
+        { id: '1', subject: 'Initial subject from reminder', status: 'in_progress' },
+        { id: '2', subject: 'Write integration test', status: 'pending' },
+      ]),
+      // Subject-only TaskUpdate (no status field) merges updated text without resetting status!
+      callRec('a-t2', 'Task_tu_2', 'TaskUpdate', {
+        taskId: '1',
+        subject: 'Refined subject via TaskUpdate',
+      }),
+      resRec('u-t2', 'Task_tu_2', { taskId: '1', updatedFields: ['subject'], success: true }),
+      // TaskList reconciles task #2 to completed and adds task #3.
+      callRec('a-t3', 'call_tl_1', 'TaskList', {}),
+      resRec('u-t3', 'call_tl_1', {
+        tasks: [
+          { id: '1', subject: 'Refined subject via TaskUpdate', status: 'in_progress' },
+          { id: '2', subject: 'Write integration test', status: 'completed' },
+          { id: '3', subject: 'Run Biome check', status: 'pending' },
+        ],
+      }),
+    ];
+
+    const parsed = parseAll(stream, sessionId, pid);
+    for (const e of parsed) expect(() => CanonicalEventSchema.parse(e)).not.toThrow();
+    const planEvents = parsed.filter((e) => e.kind === 'plan.updated');
+    expect(planEvents).toHaveLength(4);
+
+    const state = createInitialState({
+      sessionId,
+      provider: 'claude-code',
+      providerSessionId: pid,
+    });
+    parsed.forEach((e, seq) => {
+      applyEvent(state, { ...e, seq } as StoredEvent);
+    });
+    expect(state.plan.items).toEqual([
+      { id: '1', text: 'Refined subject via TaskUpdate', status: 'in_progress' },
+      { id: '2', text: 'Write integration test', status: 'completed' },
+      { id: '3', text: 'Run Biome check', status: 'pending' },
+    ]);
+  });
 });

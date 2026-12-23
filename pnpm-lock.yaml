@@ -109,12 +109,18 @@ importers:
       '@salidium/daemon':
         specifier: workspace:*
         version: link:../daemon
+      '@salidium/engine':
+        specifier: workspace:*
+        version: link:../engine
       '@salidium/project-map':
         specifier: workspace:*
         version: link:../project-map
       '@salidium/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@salidium/views':
+        specifier: workspace:*
+        version: link:../views
 
   packages/consumer-contract:
     dependencies:
@@ -148,15 +154,30 @@ importers:
       '@salidium/core':
         specifier: workspace:*
         version: link:../core
+      '@salidium/engine':
+        specifier: workspace:*
+        version: link:../engine
       '@salidium/project-map':
         specifier: workspace:*
         version: link:../project-map
       '@salidium/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@salidium/views':
+        specifier: workspace:*
+        version: link:../views
       zod:
         specifier: ^4.4.3
         version: 4.4.3
+
+  packages/engine:
+    dependencies:
+      '@salidium/views':
+        specifier: workspace:*
+        version: link:../views
+      typescript:
+        specifier: '>=7.0.0'
+        version: 7.0.2
 
   packages/project-map:
     dependencies:
@@ -199,6 +220,9 @@ importers:
       '@salidium/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@salidium/views':
+        specifier: workspace:*
+        version: link:../views
       '@tanstack/react-virtual':
         specifier: ^3.14.9
         version: 3.14.9(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -211,6 +235,8 @@ importers:
       zustand:
         specifier: ^5.0.15
         version: 5.0.15(@types/react@19.2.18)(react@19.2.8)
+
+  packages/views: {}
 
 packages:
 

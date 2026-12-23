@@ -53,6 +53,7 @@ export interface RunState {
   providerSessionId: string;
   cwd: string;
   repoRoot?: string;
+  worktree?: { root: string; mainRoot: string; name: string; branch?: string };
   title?: string;
   model?: string;
   entrypoint?: string;
@@ -172,7 +173,7 @@ export interface FileState {
   linesRemovedUnknown?: true;
 }
 
-export type VerificationMethod = 'test' | 'typecheck' | 'lint' | 'build' | 'other';
+export type VerificationMethod = 'test' | 'typecheck' | 'lint' | 'build' | 'design' | 'other';
 export type VerificationOutcome = 'pass' | 'fail' | 'partial' | 'unknown';
 
 export interface VerificationCounts {
@@ -182,16 +183,31 @@ export interface VerificationCounts {
   total?: number;
 }
 
+export interface VisualObservation {
+  captureId?: string;
+  target?: 'main_display' | 'frontmost_window';
+  dimensions?: string;
+  hasOcrOrAx?: boolean;
+  ocrSummary?: string;
+  ocrOrAxSummary?: string;
+}
+
 export interface Verification {
   id: string;
   callId: string;
   turnId?: string;
   at: string;
+  timestamp?: string;
   seq: number;
   command: string;
   runner?: string;
   method: VerificationMethod;
   outcome: VerificationOutcome;
+  passed?: boolean;
+  exitCode?: number;
+  targets?: string[];
+  summary?: string;
+  visualObservation?: VisualObservation;
   counts?: VerificationCounts;
   scope: 'full' | 'partial' | 'unknown';
   exit: ExitStatus;

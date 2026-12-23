@@ -12,6 +12,7 @@ const PRIMARY_SESSION = 'claude-code:e2e-primary';
 export interface BrowserDaemon {
   url: string;
   token: string;
+  salidiumHome: string;
   primarySession: string;
   appendEdit(path: string): void;
 }
@@ -155,6 +156,7 @@ export const test = base.extend<Record<string, never>, WorkerFixtures>({
         await use({
           url: `http://127.0.0.1:${handle.port}`,
           token: handle.token,
+          salidiumHome,
           primarySession: PRIMARY_SESSION,
           appendEdit(path: string) {
             nextEdit += 1;

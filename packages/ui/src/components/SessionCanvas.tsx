@@ -18,4 +18,5 @@ export {
   type ModuleCluster,
   SystemArchitectureLens,
 } from './canvas/SystemArchitectureLens.tsx';
+export { TypographicBrief } from './canvas/TypographicBrief.tsx';
 export { VerificationMatrixLens } from './canvas/VerificationMatrixLens.tsx';

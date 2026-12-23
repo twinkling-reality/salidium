@@ -6,6 +6,7 @@ import {
   excerpt,
   hunksFromUnifiedDiff,
   normalizeProviderTimestamp,
+  parseMarkdownPlan,
   pathArgumentMetadata,
   safeJson,
 } from '@salidium/adapter-kit';
@@ -15,12 +16,13 @@ import {
   type ExitStatus,
   type FileChange,
   makeEventId,
-  type PlanItem,
   type ToolInput,
 } from '@salidium/protocol';
 import {
   codeCellPoll,
+  codexPlanItemsFromRaw,
   extractCodeCellCommands,
+  extractCodeCellPlanUpdates,
   type ParsedExecOutput,
   parseExecOutput,
   parseShellFunctionArgs,
@@ -84,6 +86,7 @@ export class CodexRolloutParser implements RecordParser {
   private currentTurnId: string | undefined;
   private modelSeen: string | undefined;
   private lastReasoning: string | undefined;
+  private lastProposedPlanSignature: string | undefined;
   /**
    * `/root/implementer` → the thread id that lane was started with.
    *
@@ -233,6 +236,7 @@ export class CodexRolloutParser implements RecordParser {
     switch (t) {
       case 'task_started': {
         const turnId = asString(p.turn_id);
+        if (turnId && turnId !== this.currentTurnId) this.lastProposedPlanSignature = undefined;
         if (turnId) this.currentTurnId = turnId;
         return [];
       }
@@ -274,6 +278,7 @@ export class CodexRolloutParser implements RecordParser {
             truncated: ex.truncated || undefined,
             phase,
           },
+          ...this.proposedPlanEvents(message, base, lineNo),
         ];
       }
       case 'agent_reasoning': {
@@ -324,7 +329,7 @@ export class CodexRolloutParser implements RecordParser {
         return this.patchApplied(callId, changes, p.success === false, base);
       }
       case 'item_completed':
-        return this.itemCompleted(p, base);
+        return this.itemCompleted(p, base, lineNo);
       case 'mcp_tool_call_end': {
         const callId = asString(p.call_id) ?? `mcp-${lineNo}`;
         const inv = asObject(p.invocation);
@@ -512,6 +517,18 @@ export class CodexRolloutParser implements RecordParser {
           ];
         }
         if (name === 'exec') {
+          const planUpdates = extractCodeCellPlanUpdates(input);
+          const planEvents: CanonicalEvent[] = planUpdates.map((plan, idx) => ({
+            ...base(
+              idx === 0 ? makeEventId(sid, 'plan', callId) : makeEventId(sid, 'plan', callId, idx),
+            ),
+            kind: 'plan.updated',
+            mode: 'replace',
+            items: plan.items,
+            ...(plan.explanation !== undefined ? { explanation: plan.explanation } : {}),
+          }));
+          if (planEvents.length > 0) this.lastProposedPlanSignature = undefined;
+
           const polls = codeCellPoll(input);
           // Only when the command it polls is one we saw yield. A handle we never saw start
           // cannot be attributed to anything, and silently filing the cell under it would drop
@@ -524,10 +541,22 @@ export class CodexRolloutParser implements RecordParser {
               turnId: this.currentTurnId,
               polls,
             });
-            return [];
+            return planEvents;
           }
           const cmds = extractCodeCellCommands(input);
-          if (this.itemBased) return this.codeCellCalled(callId, cmds, base);
+          if (this.itemBased) return [...this.codeCellCalled(callId, cmds, base), ...planEvents];
+          if (
+            cmds.length === 0 &&
+            planEvents.length > 0 &&
+            !/tools\s*\.\s*(?:write_stdin|wait|apply_patch)\s*\(/.test(input)
+          ) {
+            this.calls.set(callId, {
+              toolName: 'exec',
+              input: { kind: 'plan' },
+              turnId: this.currentTurnId,
+            });
+            return planEvents;
+          }
           const command = cmds.length
             ? cmds.join(' && ')
             : (input.trim().split('\n')[0] ?? 'code cell');
@@ -555,6 +584,7 @@ export class CodexRolloutParser implements RecordParser {
               input: call,
               title,
             },
+            ...planEvents,
           ];
         }
         const call: ToolInput = { kind: 'other', summary: name };
@@ -578,6 +608,7 @@ export class CodexRolloutParser implements RecordParser {
         if (!call) return [];
         if (call.polls) return this.pollResult(call, output, base);
         if (call.codeCell) return this.codeCellCompleted(callId, output, base);
+        if (call.input.kind === 'plan') return [];
         if (call.toolName === 'exec') {
           const parsed = parseExecOutput(output);
           this.trackRunning(callId, 'exec', parsed);
@@ -601,31 +632,91 @@ export class CodexRolloutParser implements RecordParser {
       }
       case 'agent_message':
         return this.interAgentMessage(p, base, lineNo);
+      case 'message':
+        if (asString(p.role) === 'assistant') {
+          return this.proposedPlanEvents(outputText(p.content), base, asString(p.id) ?? lineNo);
+        }
+        return [];
       default:
-        return []; // message, reasoning: covered by event_msg records in legacy mode
+        return []; // reasoning: covered by event_msg records in legacy mode
     }
+  }
+
+  private proposedPlanEvents(text: string, base: BaseFn, idTag: string | number): CanonicalEvent[] {
+    if (!text.includes('<proposed_plan>')) return [];
+    const bounded = text.slice(0, 65_536);
+    const out: CanonicalEvent[] = [];
+    let idx = 0;
+    for (const match of bounded.matchAll(/<proposed_plan>([\s\S]*?)<\/proposed_plan>/gi)) {
+      const parsed = parseMarkdownPlan(match[1] ?? '', 'plan');
+      if (!parsed || parsed.items.length === 0) continue;
+      const sig = JSON.stringify(parsed);
+      if (sig === this.lastProposedPlanSignature) continue;
+      this.lastProposedPlanSignature = sig;
+      out.push({
+        ...base(
+          idx === 0
+            ? makeEventId(this.ctx.sessionId, 'plan', 'proposed', idTag)
+            : makeEventId(this.ctx.sessionId, 'plan', 'proposed', idTag, idx),
+        ),
+        kind: 'plan.updated',
+        mode: 'replace',
+        items: parsed.items,
+        explanation: parsed.explanation,
+      });
+      idx++;
+    }
+    return out;
   }
 
   /**
    * An item Codex finished, in the item-based rollouts every build since 0.144 writes.
    *
-   * Only `FileChange` is read here. Those builds no longer persist `patch_apply_end`, so without it
-   * a rollout says nothing about the files a session changed; only a hook, when one ran, reported
-   * the paths, with no lines. The item is the applied result, one per patch, carrying the same
-   * `changes` map `patch_apply_end` did. Its id is the call id of a direct `apply_patch`, and for a
-   * patch applied inside a code-mode `exec` cell it is the `exec-<uuid>` id that Codex's hook
-   * reports for the nested call, so the hook's zero-line placeholder and this record reduce to one
-   * activity. The patch text inside the cell's script is what the agent meant to apply, not what
-   * was applied, and is deliberately not read as a change.
+   * Reads `FileChange`, `CommandExecution` (0.149+), and `Plan` items. Those builds no longer
+   * persist `patch_apply_end`, so without `FileChange` a rollout says nothing about the files a
+   * session changed; only a hook, when one ran, reported the paths, with no lines. The item is the
+   * applied result, one per patch, carrying the same `changes` map `patch_apply_end` did. Its id
+   * is the call id of a direct `apply_patch`, and for a patch applied inside a code-mode `exec`
+   * cell it is the `exec-<uuid>` id that Codex's hook reports for the nested call, so the hook's
+   * zero-line placeholder and this record reduce to one activity.
    */
-  private itemCompleted(p: Record<string, unknown>, base: BaseFn): CanonicalEvent[] {
+  private itemCompleted(
+    p: Record<string, unknown>,
+    base: BaseFn,
+    lineNo: number,
+  ): CanonicalEvent[] {
     const item = asObject(p.item);
     const type = asString(item?.type);
-    if (!item || (type !== 'FileChange' && type !== 'CommandExecution')) return [];
+    if (
+      !item ||
+      (type !== 'FileChange' && type !== 'CommandExecution' && type !== 'Plan' && type !== 'plan')
+    )
+      return [];
     // Every observed item names this rollout's own thread. One from another thread belongs to that
     // thread's rollout, which is its own session, and counting it here would count it twice.
     const thread = asString(p.thread_id);
     if (thread && thread !== this.ctx.providerSessionId) return [];
+    if (type === 'Plan' || type === 'plan') {
+      const planId = asString(item.id) ?? `item-${lineNo}`;
+      const rawText = asString(item.text) ?? outputText(item.content);
+      if (!rawText.trim()) return [];
+      const parsed = parseMarkdownPlan(rawText, 'plan');
+      if (!parsed || parsed.items.length === 0) return [];
+      const sig = JSON.stringify(parsed);
+      if (sig === this.lastProposedPlanSignature) return [];
+      this.lastProposedPlanSignature = sig;
+      const turnId = asString(p.turn_id);
+      const withTurn: BaseFn = turnId ? (id) => ({ ...base(id), turnId }) : base;
+      return [
+        {
+          ...withTurn(makeEventId(this.ctx.sessionId, 'plan', planId)),
+          kind: 'plan.updated',
+          mode: 'replace',
+          items: parsed.items,
+          explanation: parsed.explanation,
+        },
+      ];
+    }
     if (type === 'CommandExecution') {
       const parent = this.commandExecution(item);
       return this.itemBased ? this.nestedCommand(item, p, parent, base) : [];
@@ -952,20 +1043,8 @@ export class CodexRolloutParser implements RecordParser {
         return [];
       case 'update_plan': {
         const explanation = asString(args.explanation);
-        const plan = Array.isArray(args.plan) ? args.plan : [];
-        const items: PlanItem[] = [];
-        plan.forEach((s, i) => {
-          const o = asObject(s);
-          const text = asString(o?.step) ?? '';
-          if (!text) return;
-          const st = asString(o?.status);
-          items.push({
-            id: `step-${i}`,
-            text,
-            status:
-              st === 'in_progress' ? 'in_progress' : st === 'completed' ? 'completed' : 'pending',
-          });
-        });
+        const items = codexPlanItemsFromRaw(args.plan);
+        this.lastProposedPlanSignature = undefined;
         remember(name, { kind: 'plan' });
         if (items.length === 0) return [];
         return [

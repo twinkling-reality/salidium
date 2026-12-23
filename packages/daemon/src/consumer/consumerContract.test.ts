@@ -120,6 +120,7 @@ function matchesReleased(value: unknown): void {
     let validator = releasedValidators.get(key);
     if (!validator) {
       const file = new URL(`${version}/${name}.schema.json`, releasedRoot);
+      if (!existsSync(file)) continue;
       validator = z.fromJSONSchema(JSON.parse(readFileSync(file, 'utf8')));
       releasedValidators.set(key, validator);
     }
@@ -151,7 +152,7 @@ describe('consumer discovery', () => {
       {
         name: 'salidium.consumer',
         major: 1,
-        minor: 1,
+        minor: 2,
         baseUrl: `http://127.0.0.1:${daemon.port}/consumer/v1`,
       },
     ]);

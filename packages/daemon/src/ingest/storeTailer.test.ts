@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { StoreSource } from '@salidium/adapter-kit';
 import {
   idleData,
   SyntheticOpenCodeStore,
@@ -16,7 +17,11 @@ import type { StoredEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createConsumerCredential } from '../consumer/credentials.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import type { Logger } from '../logging/logger.ts';
+import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
+import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
+import { StoreTailer } from './storeTailer.ts';
 
 /*
  * The OpenCode provider end to end inside one daemon process: a synthetic OpenCode 2.0.18 store
@@ -499,5 +504,161 @@ describe('OpenCode through the daemon', () => {
       raw: null,
       reason: 'this provider is not enabled in Salidium, so its store is not read',
     });
+  });
+});
+
+describe('StoreTailer multi-store contract (locateAll)', () => {
+  it('polls every store returned by source.locateAll without provider-id hardcoding', async () => {
+    const polledPaths: string[] = [];
+    const readPaths: string[] = [];
+    const source: StoreSource = {
+      locate: () => '/synthetic/primary.db',
+      locateAll: () => ['/synthetic/primary.db', '/synthetic/extra-a.db', '/synthetic/primary.db'],
+      changeIndicators: () => [],
+      poll: (req) => {
+        polledPaths.push(req.path);
+        return { batches: [], more: false };
+      },
+      readRawRecord: (path, ref) => {
+        readPaths.push(`${path}|${ref.path ?? ''}`);
+        return { raw: '{}', paths: [], commands: [] };
+      },
+    };
+    const tailer = new StoreTailer({
+      providers: [{ id: 'acme/custom-store' as never, source }],
+      registry: { ingest: () => 0, flush: () => true } as unknown as SessionRegistry,
+      store: {
+        pendingReingestJobs: () => [],
+        allSources: () => [],
+        upsertSource: () => {},
+        startReingestJob: () => {},
+        finishReingestJob: () => {},
+      } as unknown as SalidiumStore,
+      log: {
+        info: () => {},
+        warn: () => {},
+        debug: () => {},
+        error: () => {},
+      } as unknown as Logger,
+      env: {},
+      pollIntervalMs: 60_000,
+    });
+    await tailer.start('/synthetic-home', 7);
+    tailer.readRawRecord('acme/custom-store', {
+      path: '/synthetic/extra-a.db',
+      recordId: 'r1',
+      recordHash: 'sha256:0',
+    });
+    tailer.stop();
+
+    expect(polledPaths).toEqual(['/synthetic/primary.db', '/synthetic/extra-a.db']);
+    expect(readPaths).toEqual(['/synthetic/extra-a.db|/synthetic/extra-a.db']);
+  });
+
+  it('ingests and opens raw evidence across both primary and SALIDIUM_EXTRA_OPENCODE_DBS stores', async () => {
+    const multiTmp = mkdtempSync(join(tmpdir(), 'salidium-opencode-multistore-'));
+    const multiHome = join(multiTmp, 'home');
+    const multiSalidium = join(multiTmp, 'salidium');
+    const multiXdg = join(multiTmp, 'xdg');
+    const primaryDbPath = join(multiXdg, 'opencode', 'opencode.db');
+    const extraDbPath = join(multiTmp, 'isolated-agent', 'opencode.db');
+    const projectDir = join(multiHome, 'repo');
+    mkdirSync(join(multiXdg, 'opencode'), { recursive: true });
+    mkdirSync(join(multiTmp, 'isolated-agent'), { recursive: true });
+    mkdirSync(projectDir, { recursive: true });
+
+    const prevXdg = process.env.XDG_DATA_HOME;
+    const prevExtra = process.env.SALIDIUM_EXTRA_OPENCODE_DBS;
+    const prevExplainer = process.env.SALIDIUM_EXPLAINER;
+    process.env.XDG_DATA_HOME = multiXdg;
+    process.env.SALIDIUM_EXTRA_OPENCODE_DBS = extraDbPath;
+    process.env.SALIDIUM_EXPLAINER = 'off';
+
+    const primaryStore = new SyntheticOpenCodeStore(primaryDbPath);
+    const extraStore = new SyntheticOpenCodeStore(extraDbPath);
+    let multiDaemon: DaemonHandle | undefined;
+    try {
+      const primaryNativeId = primaryStore.session({
+        directory: projectDir,
+        title: 'Primary store session',
+        timeCreated: T0,
+      });
+      primaryStore.message(primaryNativeId, 'user', userData('Primary prompt', T0 + 10));
+      primaryStore.message(primaryNativeId, 'idle', idleData('succeeded', T0 + 20));
+
+      const extraNativeId = extraStore.session({
+        directory: projectDir,
+        title: 'Extra store session',
+        timeCreated: T0,
+      });
+      extraStore.message(extraNativeId, 'user', userData('Extra prompt', T0 + 10));
+      extraStore.message(
+        extraNativeId,
+        'assistant',
+        stepData(T0 + 20, [tools.edit('call_extra_e1', T0 + 21, `${projectDir}/a.js`, 'a.js')], {
+          finish: 'stop',
+        }),
+      );
+      extraStore.message(extraNativeId, 'idle', idleData('succeeded', T0 + 30));
+
+      multiDaemon = await startDaemon({
+        home: multiSalidium,
+        userHome: multiHome,
+        port: 0,
+        providers: ['salidium/opencode'] as never,
+        gitEnrichment: false,
+        historyDays: 36_500,
+        logLevel: 'silent',
+        alertSink: { publish: () => {} },
+      });
+
+      const localApi = async <T>(path: string): Promise<T> => {
+        const res = await fetch(`http://127.0.0.1:${multiDaemon?.port}${path}`, {
+          headers: { Authorization: `Bearer ${multiDaemon?.token}` },
+        });
+        return (await res.json()) as T;
+      };
+
+      const primarySessionId = `salidium/opencode:${primaryNativeId}`;
+      const extraSessionId = `salidium/opencode:${extraNativeId}`;
+
+      await waitFor(async () => {
+        const list = await localApi<Array<{ id: string }>>('/api/sessions');
+        return list.some((s) => s.id === primarySessionId) &&
+          list.some((s) => s.id === extraSessionId)
+          ? true
+          : undefined;
+      });
+
+      const info = await localApi<{
+        providers: Array<{ id: string; sourcesWatched: number }>;
+      }>('/api/info');
+      expect(info.providers).toEqual([
+        expect.objectContaining({ id: 'salidium/opencode', sourcesWatched: 2 }),
+      ]);
+
+      const extraEvents = await waitFor(async () => {
+        const list = await localApi<StoredEvent[]>(
+          `/api/sessions/${encodeURIComponent(extraSessionId)}/events?after=-1&limit=100`,
+        );
+        return list.some((e) => e.kind === 'tool.completed') ? list : undefined;
+      });
+      const extraEdit = extraEvents.find((e) => e.kind === 'tool.completed');
+      const raw = await localApi<{ raw: { content: Array<{ name: string }> } | null }>(
+        `/api/sessions/${encodeURIComponent(extraSessionId)}/raw/${encodeURIComponent(extraEdit?.id ?? '')}`,
+      );
+      expect(raw.raw?.content[0]?.name).toBe('edit');
+    } finally {
+      await multiDaemon?.stop();
+      primaryStore.close();
+      extraStore.close();
+      if (prevXdg === undefined) delete process.env.XDG_DATA_HOME;
+      else process.env.XDG_DATA_HOME = prevXdg;
+      if (prevExtra === undefined) delete process.env.SALIDIUM_EXTRA_OPENCODE_DBS;
+      else process.env.SALIDIUM_EXTRA_OPENCODE_DBS = prevExtra;
+      if (prevExplainer === undefined) delete process.env.SALIDIUM_EXPLAINER;
+      else process.env.SALIDIUM_EXPLAINER = prevExplainer;
+      rmSync(multiTmp, { recursive: true, force: true });
+    }
   });
 });

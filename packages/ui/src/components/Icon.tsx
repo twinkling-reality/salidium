@@ -47,7 +47,18 @@ export type IconName =
   | 'ide'
   | 'model'
   | 'globe'
-  | 'mcp';
+  | 'mcp'
+  | 'diff'
+  | 'pulse'
+  | 'flow'
+  | 'live'
+  | 'map'
+  | 'more'
+  | 'chevron-down'
+  | 'arrow-up'
+  | 'sparkles'
+  | 'expand'
+  | 'settings';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   commit: (
@@ -293,6 +304,67 @@ const PATHS: Record<IconName, React.ReactNode> = {
   mcp: (
     <>
       <path d="M5.5 6V3.5M10.5 6V3.5M4 6h8v2.5a4 4 0 0 1-8 0ZM8 12.5v2" />
+    </>
+  ),
+  /* Local diff / change review: calm plus and minus delta lines. */
+  diff: (
+    <>
+      <path d="M8 3.2v4.6M5.7 5.5h4.6M5.2 11.8h5.6" />
+    </>
+  ),
+  /* Health / diagnostics pulse waveform. */
+  pulse: (
+    <>
+      <path d="M2 8.5h2.7l1.8-4.2 2.6 7.4 1.8-3.2H14" />
+    </>
+  ),
+  /* Directed flow / trace path between two nodes. */
+  flow: (
+    <>
+      <circle cx="3.8" cy="11.5" r="1.6" />
+      <path d="M5.4 11.5h2.1a2.5 2.5 0 0 0 2.5-2.5V6.8a2.2 2.2 0 0 1 2.2-2.2h1.3" />
+      <path d="M11.6 2.8 13.7 4.6l-2.1 1.8" />
+    </>
+  ),
+  /* Live activity broadcast arcs. */
+  live: (
+    <>
+      <circle cx="8" cy="8" r="1.6" />
+      <path d="M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6" />
+    </>
+  ),
+  /* Architectural map return / overview grid. */
+  map: (
+    <>
+      <rect x="2.5" y="3" width="4.5" height="4.2" rx="1" />
+      <rect x="9" y="8.8" width="4.5" height="4.2" rx="1" />
+      <path d="M7 5.1h1.5a1.5 1.5 0 0 1 1.5 1.5v2.2" />
+    </>
+  ),
+  /* Overflow utility menu trigger. */
+  more: (
+    <>
+      <circle cx="3.8" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="12.2" cy="8" r="1.15" fill="currentColor" stroke="none" />
+    </>
+  ),
+  'chevron-down': <path d="m4.5 6.2 3.5 3.6 3.5-3.6" />,
+  'arrow-up': <path d="M8 12.5V3.5M4.2 7.3 8 3.5l3.8 3.8" />,
+  sparkles: (
+    <>
+      <path d="M8 2.2 9.3 6.7 13.8 8 9.3 9.3 8 13.8 6.7 9.3 2.2 8 6.7 6.7Z" />
+    </>
+  ),
+  expand: (
+    <>
+      <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 2.2v1.5M8 12.3v1.5M2.2 8h1.5M12.3 8h1.5M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9 11 5M5 11l-1.1 1.1" />
     </>
   ),
 };

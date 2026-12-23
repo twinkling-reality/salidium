@@ -1,4 +1,8 @@
-export { claudeCodeAdapter, claudeCodeProvider } from './claudeCodeAdapter.ts';
+export {
+  claudeCodeAdapter,
+  claudeCodeProvider,
+  parseExtraClaudeDirs,
+} from './claudeCodeAdapter.ts';
 export type { HookCommandSpec, HookGroup } from './hookConfig.ts';
 export { buildClaudeCodeHooks, isSalidiumHook, SALIDIUM_HOOK_MARKER } from './hookConfig.ts';
 export {

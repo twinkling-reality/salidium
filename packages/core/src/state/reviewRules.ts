@@ -1,5 +1,9 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { detectDestructiveCommand, detectGitCommand } from '../verification/classifyCommand.ts';
+import {
+  coversCodeVerification,
+  isCodeCoveringMethod,
+} from '../verification/deriveVerification.ts';
 import type { ChangeLog } from './changeLog.ts';
 import { clip } from './changeLog.ts';
 import { ownEntry } from './keyedRecord.ts';
@@ -50,15 +54,36 @@ function resolve(state: RunState, event: StoredEvent, predicate: (r: ReviewItem)
  * "tests don't pass yet", "run the tests to make sure they pass") from counting as a claim.
  */
 const VERIFICATION_CLAIM =
-  /\b(?:all\s+)?(tests?|checks?|build|typecheck|lint)\s+(?:are\s+|is\s+|now\s+|still\s+)?(pass|passes|passed|passing|green|succeeds|succeeded|clean)\b/i;
+  /\b(all\s+(?:\d+\s+)?)?(tests?|suites?|specs?|checks?|builds?|typechecks?|lint|compile)\s+(?:are\s+|is\s+|now\s+|still\s+|all\s+)?(pass|passes|passed|passing|green|succeeds|succeeded|clean)\b/gi;
 const CLAIM_NEGATION =
   /\b(not|n't|never|should|will|would|until|once|need to|needs to|make sure|to see if|whether|if)\b[^.\n]{0,40}$/i;
 
-function claimsVerification(text: string): boolean {
-  const m = VERIFICATION_CLAIM.exec(text);
-  if (!m) return false;
-  const before = text.slice(Math.max(0, m.index - 60), m.index);
-  return !CLAIM_NEGATION.test(before);
+interface ParsedVerificationClaim {
+  claimed: boolean;
+  claimsTests: boolean;
+  claimsAllTests: boolean;
+  claimsLintOnly: boolean;
+}
+
+function parseVerificationClaims(text: string): ParsedVerificationClaim {
+  const matches: Array<{ noun: string; hasAll: boolean }> = [];
+  VERIFICATION_CLAIM.lastIndex = 0;
+  for (let m = VERIFICATION_CLAIM.exec(text); m !== null; m = VERIFICATION_CLAIM.exec(text)) {
+    const before = text.slice(Math.max(0, m.index - 60), m.index);
+    if (CLAIM_NEGATION.test(before)) continue;
+    const noun = (m[2] ?? '').toLowerCase();
+    const hasAll = Boolean(m[1]) || /\ball\s+(?:pass|passes|passed|passing|green)\b/i.test(m[0]);
+    matches.push({ noun, hasAll });
+  }
+  if (matches.length === 0) {
+    return { claimed: false, claimsTests: false, claimsAllTests: false, claimsLintOnly: false };
+  }
+  const claimsTests = matches.some((m) => /^(?:tests?|suites?|specs?)$/.test(m.noun));
+  const claimsAllTests = matches.some(
+    (m) => /^(?:tests?|suites?|specs?)$/.test(m.noun) && m.hasAll,
+  );
+  const claimsLintOnly = matches.every((m) => m.noun === 'lint');
+  return { claimed: true, claimsTests, claimsAllTests, claimsLintOnly };
 }
 
 function applyVerificationReview(state: RunState, event: StoredEvent, log: ChangeLog): void {
@@ -75,15 +100,10 @@ function applyVerificationReview(state: RunState, event: StoredEvent, log: Chang
   } else if (v.outcome === 'pass' && v.scope !== 'partial') {
     /*
      * A pass always clears its own method's failure. It clears "unverified changes" only when it
-     * is the kind of run that counts as covering the work, which is the same three-part test
-     * `lastPass` applies in the projection: not partial scope, and not lint.
-     *
-     * Without the method test a passing lint dropped this item while the verdict above it still
-     * read "N files changed, unverified" and Coverage still drew the files uncovered. One report
-     * gave two answers to the same question, and the one it silently withdrew was the one a
-     * person was meant to act on.
+     * is the kind of run that counts as covering source code (`test`, `typecheck`, or `build` at
+     * non-partial scope — never `lint` or `design`).
      */
-    const covers = v.method !== 'lint';
+    const covers = coversCodeVerification(v);
     resolve(
       state,
       event,
@@ -214,7 +234,7 @@ export function applyReviewRulesAfterEvent(
       }
       if (turn) {
         const lastPass = [...state.verifications]
-          .filter((v) => v.outcome === 'pass' && v.scope !== 'partial' && v.method !== 'lint')
+          .filter((v) => coversCodeVerification(v))
           .sort((a, b) => a.at.localeCompare(b.at))
           .pop();
         const changedAfter = Object.values(state.files).filter(
@@ -249,18 +269,78 @@ export function applyReviewRulesAfterEvent(
             });
           }
         }
-        if (event.lastMessage && claimsVerification(event.lastMessage)) {
-          const observedInTurn = state.verifications.some(
-            (v) => v.turnId === turn.id && v.outcome === 'pass',
-          );
-          if (!observedInTurn) {
-            open(state, event, log, {
-              id: `claim-without-evidence:${turn.id}`,
-              rule: 'claim-without-evidence',
-              severity: 'medium',
-              label: 'Agent reports checks passing, but no passing check was observed this turn',
-              detail: clip(event.lastMessage, 300),
-            });
+        if (event.lastMessage) {
+          const parsedClaim = parseVerificationClaims(event.lastMessage);
+          if (parsedClaim.claimed) {
+            const turnPasses = state.verifications.filter(
+              (v) => v.turnId === turn.id && v.outcome === 'pass',
+            );
+            const multiFileChanged =
+              turn.filesTouched.length > 1 || Object.keys(state.files).length > 1;
+            const editedAfter = (passAt: string): boolean =>
+              turn.filesTouched.some((path) => {
+                const f = ownEntry(state.files, path);
+                return Boolean(f && f.lastChangedAt > passAt);
+              });
+
+            let unsupportedLabel: string | undefined;
+
+            if (parsedClaim.claimsTests) {
+              const testPasses = turnPasses.filter((v) => v.method === 'test');
+              const fullTestPasses = testPasses.filter((v) => v.scope !== 'partial');
+              const latestTestPass = [...(fullTestPasses.length > 0 ? fullTestPasses : testPasses)]
+                .sort((a, b) => a.at.localeCompare(b.at))
+                .pop();
+              if (testPasses.length === 0) {
+                unsupportedLabel =
+                  'Agent reports tests passing, but no passing test run was observed this turn';
+              } else if (
+                fullTestPasses.length === 0 &&
+                (multiFileChanged || parsedClaim.claimsAllTests)
+              ) {
+                unsupportedLabel =
+                  'Agent reports tests passing, but only a partial test subset was observed this turn';
+              } else if (latestTestPass && editedAfter(latestTestPass.at)) {
+                unsupportedLabel =
+                  'Agent reports checks passing, but files were edited after the last passing check';
+              }
+            } else if (parsedClaim.claimsLintOnly) {
+              const lintPasses = turnPasses.filter((v) => v.method === 'lint');
+              const latestLintPass = [...lintPasses].sort((a, b) => a.at.localeCompare(b.at)).pop();
+              if (!latestLintPass) {
+                unsupportedLabel =
+                  'Agent reports checks passing, but no passing check was observed this turn';
+              } else if (editedAfter(latestLintPass.at)) {
+                unsupportedLabel =
+                  'Agent reports checks passing, but files were edited after the last passing check';
+              }
+            } else {
+              const codePasses = turnPasses.filter((v) => isCodeCoveringMethod(v.method));
+              const fullCodePasses = codePasses.filter((v) => v.scope !== 'partial');
+              const latestTurnPass = [...(fullCodePasses.length > 0 ? fullCodePasses : codePasses)]
+                .sort((a, b) => a.at.localeCompare(b.at))
+                .pop();
+              if (codePasses.length === 0) {
+                unsupportedLabel =
+                  'Agent reports checks passing, but no passing check was observed this turn';
+              } else if (fullCodePasses.length === 0 && multiFileChanged) {
+                unsupportedLabel =
+                  'Agent reports checks passing, but only a partial check subset was observed this turn';
+              } else if (latestTurnPass && editedAfter(latestTurnPass.at)) {
+                unsupportedLabel =
+                  'Agent reports checks passing, but files were edited after the last passing check';
+              }
+            }
+
+            if (unsupportedLabel) {
+              open(state, event, log, {
+                id: `claim-without-evidence:${turn.id}`,
+                rule: 'claim-without-evidence',
+                severity: 'medium',
+                label: unsupportedLabel,
+                detail: clip(event.lastMessage, 300),
+              });
+            }
           }
         }
       }
@@ -289,6 +369,8 @@ function describeFailure(v: {
         ? 'Lint'
         : v.method === 'build'
           ? 'Build'
-          : 'Check';
+          : v.method === 'design'
+            ? 'Design check'
+            : 'Check';
   return `${label} failing${runner}${v.counts?.failed ? ` (${v.counts.failed} errors)` : ''}`;
 }

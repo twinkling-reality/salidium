@@ -15,7 +15,7 @@ import {
   type StorageDeletionScope,
 } from '@salidium/protocol';
 import { auditClaims, renderAudit } from '../auditClaims.ts';
-import { renderReport } from '../render.ts';
+import { type BriefPayload, renderBriefReport, renderReport } from '../render.ts';
 import { providerDisplayName, sessionSearchQuery } from '../showSession.ts';
 import { liveStoreWriteBlocked, presenceOf, salidiumHome, storeHasWriter } from './shared.ts';
 import { maintenanceCommand } from './status.ts';
@@ -97,6 +97,43 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
   }
   const view = await api<never>(`/api/sessions/${encodeURIComponent(picked.id)}/view`);
   const daemonInfo = await api<DaemonInfo>('/api/info');
+  const wantBrief =
+    argv.includes('--brief') ||
+    Boolean(flag('delta')) ||
+    Boolean(flag('query')) ||
+    Boolean(flag('steer'));
+  if (wantBrief) {
+    const params = new URLSearchParams();
+    const deltaFlag = flag('delta');
+    const queryFlag = flag('query');
+    if (deltaFlag) params.set('delta', deltaFlag);
+    if (queryFlag) params.set('query', queryFlag);
+    for (const a of argv) {
+      if (a.startsWith('--steer=')) {
+        params.append('steer', a.slice('--steer='.length));
+      } else if (a === '--steer') {
+        params.set('draftSteering', '1');
+      }
+    }
+    const qs = params.toString();
+    const briefPayload = await api<BriefPayload>(
+      `/api/sessions/${encodeURIComponent(picked.id)}/brief${qs ? `?${qs}` : ''}`,
+    );
+    if (argv.includes('--json')) {
+      process.stdout.write(`${JSON.stringify(briefPayload, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write(
+      renderBriefReport(briefPayload, {
+        width: flag('width') ? Number(flag('width')) : undefined,
+        project: pathBasename(picked.cwd),
+        agent: providerDisplayName(picked.provider, daemonInfo.providers),
+        status: picked.status,
+        cwd: picked.cwd,
+      }),
+    );
+    return 0;
+  }
   const levels: Record<string, 0 | 1 | 2> = { summary: 0, detail: 1, source: 2 };
   process.stdout.write(
     renderReport(view, {

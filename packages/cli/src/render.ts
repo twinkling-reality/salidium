@@ -1,4 +1,11 @@
-import type { ReportView, SessionView } from '@salidium/core';
+import type {
+  CanvasViewAlgebraResult,
+  CompiledSteeringBrief,
+  ReportView,
+  SessionDeltaSummary,
+  SessionView,
+} from '@salidium/core';
+import type { CanvasBriefSpec } from '@salidium/protocol';
 
 /**
  * The terminal rendering of the same report the UI draws. Both read one `SessionView`, so the
@@ -224,5 +231,70 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
   }
 
   // Every line, whether it went through `wrap` or was pushed whole.
+  return `${out.map(plain).join('\n')}\n`;
+}
+
+export interface BriefPayload {
+  sessionId: string;
+  brief: CanvasBriefSpec;
+  delta?: SessionDeltaSummary | null;
+  viewAlgebra?: CanvasViewAlgebraResult | null;
+  steering?: CompiledSteeringBrief | null;
+}
+
+export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): string {
+  const width = Math.min(Math.max(opts.width ?? process.stdout.columns ?? 80, 48), 100);
+  const out: string[] = [];
+
+  out.push('SALIDIUM BRIEF');
+  out.push(`Project:   ${opts.project}`);
+  out.push(`Agent:     ${opts.agent}`);
+  out.push(`Status:    ${opts.status}`);
+  out.push(`Archetype: ${payload.brief.archetype} (${payload.brief.mode})`);
+  out.push('');
+
+  const briefLines: string[] = [];
+  payload.brief.moves.forEach((move, idx) => {
+    if (idx > 0) briefLines.push('');
+    briefLines.push(`[${idx + 1}/${payload.brief.moves.length}] ${move.plainText}`);
+  });
+  out.push(...box('EXECUTIVE BRIEF', briefLines, width), '');
+
+  if (payload.delta) {
+    const d = payload.delta;
+    const deltaLines: string[] = [
+      `Scope: ${d.label}`,
+      `Counts: ${d.counts.invalidated} invalidated (✓->?), ${d.counts.regressed} regressed, ${d.counts.newlyProven} newly proven (?->✓), ${d.counts.newlyTouched} newly touched`,
+    ];
+    for (const entry of d.activeFiles.slice(0, 8)) {
+      deltaLines.push(
+        `· [${entry.drift}] ${entry.path} (+${entry.linesAdded} -${entry.linesRemoved})`,
+      );
+    }
+    out.push(...box('EPISTEMIC DELTA', deltaLines, width), '');
+  }
+
+  if (payload.viewAlgebra) {
+    const va = payload.viewAlgebra;
+    const vaLines: string[] = [va.summaryText];
+    for (const fp of va.matchedFilePaths.slice(0, 6)) {
+      vaLines.push(`· edited: ${fp}`);
+    }
+    for (const cp of va.matchedCallerPaths.slice(0, 6)) {
+      vaLines.push(`· caller: ${cp}`);
+    }
+    out.push(...box('VIEW ALGEBRA', vaLines, width), '');
+  }
+
+  if (payload.steering) {
+    const st = payload.steering;
+    const steerLines: string[] = [
+      `Posture: ${st.epistemic} · ${st.headline}`,
+      '',
+      ...st.markdown.split('\n'),
+    ];
+    out.push(...box('COUNTERFACTUAL STEERING', steerLines, width), '');
+  }
+
   return `${out.map(plain).join('\n')}\n`;
 }
