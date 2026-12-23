@@ -42,6 +42,7 @@ import {
   openBrowser,
   presenceOf,
   readEffectiveOperationalConfig,
+  resetOfflineRetention,
   salidiumHome,
   setCollectionState,
   stopDaemon,
@@ -201,6 +202,7 @@ export async function runConfigCommand(
       if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
       effective = (await response.json()) as EffectiveOperationalConfig;
     } else {
+      resetOfflineRetention(configKey);
       resetOperationalConfig(salidiumHome, configKey);
       synchronizeOfflineRetention();
       effective = await readEffectiveOperationalConfig(d, presence);

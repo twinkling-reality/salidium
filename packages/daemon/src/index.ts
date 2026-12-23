@@ -147,6 +147,7 @@ export type {
   OperationalConfigRead,
 } from './operations/configuration.ts';
 export {
+  chooseRetentionPolicy,
   createFileOperationalConfigBackend,
   DEFAULT_OPERATIONAL_CONFIG,
   isOperationalConfigKey,
@@ -156,6 +157,7 @@ export {
   operationalConfigPaths,
   readOperationalConfig,
   resetOperationalConfig,
+  resetRetentionCopy,
   resolveOperationalConfig,
   setOperationalConfigValue,
   updateOperationalConfig,

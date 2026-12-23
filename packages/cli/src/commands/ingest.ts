@@ -2,9 +2,11 @@ import { existsSync, statfsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { formatBytes, basename as pathBasename } from '@salidium/core';
 import {
+  chooseRetentionPolicy,
   daemonPaths,
   inspectStoreLayout,
   readDaemonJson,
+  resolveOperationalConfig,
   runRetentionCompactionMaintenance,
   SqliteStore,
 } from '@salidium/daemon';
@@ -289,6 +291,10 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
   }
   if (arg !== undefined && (await liveStoreWriteBlocked('change or apply retention'))) return 2;
   const store = new SqliteStore(db, { readOnly: arg === undefined });
+  // The configuration file decides. The store's own value counts only where the file has none.
+  const effectivePolicy = () =>
+    resolveOperationalConfig(salidiumHome, { retentionFallback: store.retentionPolicy() }).values
+      .retention.days.value;
   try {
     if (arg === 'apply') {
       const running = readDaemonJson(salidiumHome);
@@ -298,7 +304,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
         );
         return 2;
       }
-      const applied = store.applyRetention();
+      const applied = store.applyRetention(effectivePolicy());
       process.stdout.write(
         `Forgot ${applied.sessions.length} complete session${applied.sessions.length === 1 ? '' : 's'} (${formatBytes(applied.bytes)}, ${applied.eventCount} events). SQLite can reuse the freed pages; run \`salidium retention compact\` offline to return them to the OS.\n`,
       );
@@ -332,14 +338,14 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
         process.stderr.write('retention must be forever, 30, 90, or 365 days\n');
         return 2;
       }
-      store.setRetentionPolicy(policy);
+      chooseRetentionPolicy(salidiumHome, store, policy);
       process.stdout.write(
         policy === 'forever'
           ? 'Session history is kept forever. Nothing was deleted.\n'
           : `Sessions older than ${policy} days will expire automatically in bounded batches. Working, waiting, and pinned sessions are never eligible.\n`,
       );
     }
-    const policy = store.retentionPolicy();
+    const policy = effectivePolicy();
     const preview = store.retentionPreview(policy);
     const storeBytes = [db, `${db}-wal`].reduce(
       (bytes, path) => bytes + (existsSync(path) ? statSync(path).size : 0),

@@ -1,0 +1,115 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The commands read their home once, when they are imported.
+const home = vi.hoisted(() => {
+  const path = `${process.env.TMPDIR ?? '/tmp'}/salidium-retention-command-${process.pid}`;
+  process.env.SALIDIUM_HOME = path;
+  return path;
+});
+const { runRetentionCommand } = await import('./ingest.ts');
+const { runConfigCommand } = await import('./service.ts');
+
+const userHome = mkdtempSync(join(tmpdir(), 'salidium-retention-user-'));
+const db = join(home, 'salidium.db');
+let output = '';
+
+beforeEach(() => {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  output = '';
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    output += String(chunk);
+    return true;
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(home, { recursive: true, force: true });
+});
+afterAll(() => {
+  delete process.env.SALIDIUM_HOME;
+  rmSync(userHome, { recursive: true, force: true });
+});
+
+/** One start and stop, as a person's next login would do. Returns the policy it ran with. */
+async function startOnce(reset?: 'retention.days' | 'all') {
+  const daemon = await startDaemon({
+    home,
+    userHome,
+    port: 0,
+    providers: [],
+    gitEnrichment: false,
+    historyDays: 0,
+    logLevel: 'silent',
+  });
+  try {
+    if (reset) {
+      const query = reset === 'all' ? '' : `?key=${reset}`;
+      const response = await fetch(
+        `http://127.0.0.1:${daemon.port}/api/operations/config${query}`,
+        { method: 'DELETE', headers: { Authorization: `Bearer ${daemon.token}` } },
+      );
+      expect(response.status).toBe(200);
+    }
+  } finally {
+    await daemon.stop();
+  }
+  const store = new SqliteStore(db, { readOnly: true });
+  try {
+    return store.retentionPolicy();
+  } finally {
+    store.close();
+  }
+}
+
+describe('the retention policy across a restart', () => {
+  it('keeps a limit chosen from the command line', async () => {
+    await startOnce();
+    expect(await runRetentionCommand('90')).toBe(0);
+    expect(await startOnce()).toBe(90);
+    expect(await runRetentionCommand('30')).toBe(0);
+    expect(await startOnce()).toBe(30);
+  });
+
+  it('keeps history forever once the command has said so', async () => {
+    await startOnce();
+    await runRetentionCommand('90');
+    await startOnce();
+
+    expect(await runRetentionCommand('forever')).toBe(0);
+    expect(output).toContain('Session history is kept forever.');
+    expect(await startOnce()).toBe('forever');
+    output = '';
+    await runRetentionCommand(undefined);
+    expect(output).toContain('Policy: forever');
+  });
+
+  it.each(['retention.days', 'all'] as const)(
+    'turns deletion off when %s is reset, stopped or running',
+    async (scope) => {
+      for (const running of [false, true]) {
+        await startOnce();
+        await runRetentionCommand('30');
+        expect(await startOnce()).toBe(30);
+
+        if (running) expect(await startOnce(scope)).toBe('forever');
+        else {
+          const keys = scope === 'all' ? [] : [scope];
+          expect(await runConfigCommand('reset', keys, { json: false, quiet: true })).toBe(0);
+        }
+        expect(await startOnce()).toBe('forever');
+        expect(readOperationalConfig(home).stored.settings.retention).toBeUndefined();
+      }
+    },
+  );
+
+  it('leaves the limit in place when another setting is reset', async () => {
+    await startOnce();
+    await runRetentionCommand('30');
+    expect(await runConfigCommand('reset', ['git.enabled'], { json: false, quiet: true })).toBe(0);
+    expect(await startOnce()).toBe(30);
+  });
+});

@@ -94,6 +94,7 @@ import {
   DEFAULT_OPERATIONAL_CONFIG,
   isOperationalConfigKey,
   readOperationalConfig,
+  resetRetentionCopy,
   updateOperationalConfig,
 } from './operations/configuration.ts';
 import { writePrivateJsonAtomic } from './operations/files.ts';
@@ -814,6 +815,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
                   throw new Error(`unknown configuration key: ${key}`);
                 })();
         configBackend.reset(validatedKey, { expectedRevision });
+        resetRetentionCopy(store, validatedKey);
         return applyOperationalConfig();
       },
       inspectQueue: (limit: number) => {

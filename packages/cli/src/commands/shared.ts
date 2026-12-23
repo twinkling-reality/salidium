@@ -18,11 +18,13 @@ import {
   inspectCodexHookTrust,
   inspectQueue,
   inspectStoreLayout,
+  type OperationalConfigKey,
   observeCollectionStatus,
   oldestWaitingAt,
   readDaemonJson,
   readMaintenanceState,
   readSettings,
+  resetRetentionCopy,
   resolveOperationalConfig,
   rotateLogFile,
   SCHEMA_VERSION,
@@ -133,6 +135,18 @@ export async function readEffectiveOperationalConfig(
     migrate: true,
     retentionFallback: localRetention() ?? undefined,
   });
+}
+
+/** Before an offline reset: see `resetRetentionCopy`. First, so a store that is busy changes nothing. */
+export function resetOfflineRetention(key: OperationalConfigKey | undefined): void {
+  const db = daemonPaths(salidiumHome).db;
+  if (!existsSync(db)) return;
+  const store = new SqliteStore(db);
+  try {
+    resetRetentionCopy(store, key);
+  } finally {
+    store.close();
+  }
 }
 
 export function synchronizeOfflineRetention(): void {

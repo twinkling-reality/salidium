@@ -398,6 +398,34 @@ export function migrateRetentionPolicy(
   return next;
 }
 
+/** The copy of the retention policy the store keeps for its own sweeps. */
+export interface RetentionCopy {
+  setRetentionPolicy(policy: OperationsRetentionDays): void;
+}
+
+/**
+ * Records a retention choice. The configuration file decides and the store's copy follows, because
+ * every start copies the file over the store: a choice written only to the store lasts until then.
+ */
+export function chooseRetentionPolicy(
+  home: string,
+  store: RetentionCopy,
+  policy: OperationsRetentionDays,
+): void {
+  updateOperationalConfig(home, { retention: { days: policy } });
+  store.setRetentionPolicy(policy);
+}
+
+/**
+ * Returns the store's copy to the shipped default when a reset removes the stored choice. An absent
+ * choice is otherwise read as one made before the configuration file existed, and the limit the
+ * person just removed would be migrated back out of the store.
+ */
+export function resetRetentionCopy(store: RetentionCopy, key?: OperationalConfigKey): void {
+  if (key === undefined || key === 'retention.days')
+    store.setRetentionPolicy(DEFAULT_OPERATIONAL_CONFIG.retention.days);
+}
+
 function patchForKey(key: OperationalConfigKey, input: unknown): OperationalConfigPatch {
   const [group, field] = key.split('.') as [keyof OperationalConfigPatch, string];
   return { [group]: { [field]: input } } as OperationalConfigPatch;
