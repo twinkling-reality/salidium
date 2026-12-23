@@ -18,12 +18,15 @@ import {
   parseCanvasViewQuery,
   parseSteeringCommand,
   projectSession,
+  redactEvent,
   type SessionDeltaScope,
   type SessionView,
   type SteeringIntent,
+  SUPPRESSED,
 } from '@salidium/core';
 import type { SessionLinksHandler } from '@salidium/project-map';
 import type {
+  CanonicalEvent,
   CollectionControlRequest,
   CollectionStatus,
   DaemonInfo,
@@ -175,6 +178,8 @@ export interface HttpServerDeps {
     isStoreProvider: (provider: string) => boolean;
     read: (provider: string, ref: NonNullable<EventSource['ref']>) => StoreRawRecord | undefined;
   };
+  /** The events one line of a provider file stands for, read on their own. */
+  eventsInRecord?: (event: StoredEvent, line: string) => CanonicalEvent[];
   /**
    * The experimental project map under `/project-map/v0`, read with a consumer credential.
    * Optional for the same reason as `consumer`.
@@ -1334,6 +1339,12 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         raw: null,
         reason: 'raw record identity unavailable; re-ingest this session',
       });
+    if (sharesSuppressedRecord(event, line))
+      return json(res, 200, {
+        event,
+        raw: null,
+        reason: 'suppressed: sensitive file contents or credential dump',
+      });
     let record: unknown;
     try {
       record = JSON.parse(redactor.redact(line).text);
@@ -1348,6 +1359,29 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       ...(sidecar
         ? { fingerprint: { capturedAt: sidecar.capturedAt, origin: sidecar.origin } }
         : {}),
+    });
+  }
+
+  /**
+   * One provider record can stand for several events: a tool call and the usage of the message it
+   * was in, or two calls. The whole record is shown, so it is withheld when any of them is. The
+   * record is read again for its events, and what was stored for each, or beside this one from the
+   * same line, is asked too: a result does not say which file it came from, its stored event does.
+   */
+  function sharesSuppressedRecord(event: StoredEvent, line: string): boolean {
+    const ref = event.source.ref;
+    const beside = registry
+      .eventsAfter(event.sessionId, event.seq - 64, event.seq + 64, 128)
+      .filter(
+        (other) => other.source.ref?.path === ref?.path && other.source.ref?.line === ref?.line,
+      );
+    if (beside.some(isSuppressedRecord)) return true;
+    return (deps.eventsInRecord?.(event, line) ?? []).some((read) => {
+      const stored = registry.eventById(event.sessionId, read.id);
+      return (
+        isSuppressedRecord(redactEvent(read, createRedactor()).event) ||
+        (stored !== undefined && isSuppressedRecord(stored))
+      );
     });
   }
 
@@ -1495,7 +1529,9 @@ function isShellNavigation(req: IncomingMessage, url: URL): boolean {
  * The ingest layer structurally suppresses reads of credential files and env dumps; the raw
  * drill-through must not reopen them from disk. Regex redaction alone cannot cover a whole .env.
  */
-function isSuppressedRecord(event: StoredEvent): boolean {
+function isSuppressedRecord(event: CanonicalEvent): boolean {
+  // Whatever ingest withheld, in any field: a command that writes `.env`, a failed edit of it.
+  if (JSON.stringify(event).includes(SUPPRESSED)) return true;
   if (event.kind === 'tool.called') {
     const i = event.input;
     if (

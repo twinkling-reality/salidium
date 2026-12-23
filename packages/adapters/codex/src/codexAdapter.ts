@@ -12,6 +12,7 @@ import { makeSessionId } from '@salidium/protocol';
 import {
   CODEX_HOOK_EVENT_BUDGET,
   parseCodexHookPayload,
+  toolCallFromCodexHook,
   transcriptPathFromCodexHook,
 } from './hookPayloads.ts';
 import { CodexRolloutParser } from './rolloutParser.ts';
@@ -58,6 +59,9 @@ export const codexAdapter: ProviderAdapter = {
   },
   parseHookPayload(payload: unknown, ctx: HookParseContext) {
     return parseCodexHookPayload(payload, ctx);
+  },
+  toolCallFromHook(payload: unknown) {
+    return toolCallFromCodexHook(payload);
   },
   transcriptPathFromHook(payload: unknown) {
     return transcriptPathFromCodexHook(payload);

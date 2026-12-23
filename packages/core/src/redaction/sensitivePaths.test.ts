@@ -583,3 +583,48 @@ describe('the last option-parsing cases', () => {
     },
   );
 });
+
+describe('commands that print a bare credential', () => {
+  it.each([
+    'gcloud auth print-access-token',
+    'gcloud --quiet auth application-default print-access-token',
+    'gcloud secrets versions access latest --secret=db',
+    'az account get-access-token --resource x',
+    'aws configure get aws_secret_access_key --profile x',
+    'aws secretsmanager get-secret-value --secret-id db --query SecretString --output text',
+    'aws ssm get-parameter --name /db/password --with-decryption',
+    'gh auth token',
+    'op read op://vault/db/password',
+    'vault kv get -field=password secret/db',
+    'pass show db/prod',
+    'security find-generic-password -s db -w',
+    'heroku config:get DATABASE_URL',
+    'kubectl get secret db -o yaml',
+    'terraform output -raw db_password',
+    'echo $DB_PASSWORD',
+    'echo "token: ${GITHUB_TOKEN}"',
+    'cd x && printf "%s" "$API_KEY"',
+  ])('withholds the output of %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'gcloud auth list',
+    'aws configure get region',
+    'aws s3 ls',
+    'gh auth status',
+    'gh pr view',
+    'op whoami',
+    'pass ls',
+    'security find-certificate -a',
+    'kubectl get pods -o yaml',
+    'kubectl get secrets',
+    'terraform output -raw url',
+    'echo $HOME',
+    'echo $GITHUB_TOKEN | docker login --password-stdin',
+    'echo "TOKEN=$GITHUB_TOKEN" > settings.txt',
+    'gh auth token | docker login --password-stdin',
+  ])('keeps the output of %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+});

@@ -1,3 +1,4 @@
+import { maskHeredocs } from '../heredocs.ts';
 import type { VerificationMethod } from '../state/runState.ts';
 
 export interface CommandClassification {
@@ -261,42 +262,6 @@ const DESTRUCTIVE: Array<{ id: string; pattern: Pick<RegExp, 'test'>; summary: s
   { id: 'chmod-777', pattern: /(^|\s)chmod\s+(-R\s+)?777\b/, summary: 'chmod 777' },
   { id: 'sudo', pattern: /(^|\s)sudo\s/, summary: 'sudo' },
 ];
-
-const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])\1/g;
-
-/**
- * Masks each heredoc from its opener to the end of its terminator line. An opener with no
- * terminator is left as it is. The lines are indexed once, because searching the rest of the
- * command from every opener takes minutes on a script that holds thousands of them.
- */
-function maskHeredocs(command: string, mask: (text: string) => string): string {
-  if (!command.includes('<<')) return command;
-  const linesByText = new Map<string, Array<{ start: number; end: number }>>();
-  for (const m of command.matchAll(/[^\n\r\u2028\u2029]+/g)) {
-    const text = m[0].replace(/^[ \t]+/, '').replace(/(?<![ \t])[ \t]+$/, '');
-    const line = { start: m.index, end: m.index + m[0].length };
-    const same = linesByText.get(text);
-    if (same) same.push(line);
-    else linesByText.set(text, [line]);
-  }
-  const nextLine = new Map<string, number>();
-  let out = '';
-  let cursor = 0;
-  HEREDOC.lastIndex = 0;
-  for (let m = HEREDOC.exec(command); m; m = HEREDOC.exec(command)) {
-    const word = m[2] ?? '';
-    const lines = linesByText.get(word) ?? [];
-    let i = nextLine.get(word) ?? 0;
-    while (i < lines.length && (lines[i]?.start ?? 0) < HEREDOC.lastIndex) i++;
-    nextLine.set(word, i);
-    const terminator = lines[i];
-    if (!terminator) continue;
-    out += command.slice(cursor, m.index) + mask(command.slice(m.index, terminator.end));
-    cursor = terminator.end;
-    HEREDOC.lastIndex = cursor;
-  }
-  return out + command.slice(cursor);
-}
 
 /**
  * Blanks out heredoc bodies and quoted strings before scanning for dangerous commands. A shell

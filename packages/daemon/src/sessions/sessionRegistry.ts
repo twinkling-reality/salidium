@@ -1,3 +1,4 @@
+import type { HookedCall } from '@salidium/adapter-kit';
 import {
   applyEvent,
   cloneState,
@@ -246,13 +247,13 @@ export class SessionRegistry {
   ingest(
     sessionId: string,
     events: CanonicalEvent[],
-    hint?: { cwd?: string; fingerprintOrigin?: 'ingest' | 'backfill' },
+    hint?: { cwd?: string; fingerprintOrigin?: 'ingest' | 'backfill'; call?: HookedCall },
   ): number {
     if (events.length === 0) return 0;
     const tombstone = this.store.sessionTombstone(sessionId);
     const wanted = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, events) : events;
     if (wanted.length === 0) return 0;
-    return this.get(sessionId, hint).ingest(wanted, hint?.fingerprintOrigin);
+    return this.get(sessionId, hint).ingest(wanted, hint?.fingerprintOrigin, hint?.call);
   }
 
   /**

@@ -1,4 +1,4 @@
-import type { CanonicalEvent, CanonicalTimestamp, ProviderId } from '@salidium/protocol';
+import type { CanonicalEvent, CanonicalTimestamp, ProviderId, ToolInput } from '@salidium/protocol';
 
 export type { StoreSource } from './storeSource.ts';
 
@@ -33,6 +33,12 @@ export interface HookParseContext {
   receivedAt: CanonicalTimestamp;
 }
 
+/** The call a result hook reports on. */
+export interface HookedCall {
+  callId: string;
+  input: ToolInput;
+}
+
 export interface ProviderAdapter {
   readonly id: ProviderId;
   /** Directories to watch for session files (absolute; ~ expanded by the daemon). */
@@ -42,6 +48,11 @@ export interface ProviderAdapter {
   createRecordParser(ctx: RecordParserContext): RecordParser;
   /** Hook payload (already parsed JSON) → events. Returns [] for unknown/irrelevant payloads. */
   parseHookPayload(payload: unknown, ctx: HookParseContext): CanonicalEvent[];
+  /**
+   * The call a result hook belongs to, as the payload itself repeats it. Hooks arrive in any order,
+   * so what a command was must not depend on its own hook having come first.
+   */
+  toolCallFromHook?(payload: unknown): HookedCall | undefined;
   /** Extracts the transcript path a hook payload advertises, so the daemon can start tailing. */
   transcriptPathFromHook(
     payload: unknown,

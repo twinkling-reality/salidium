@@ -4,9 +4,10 @@ import {
   isCredentialDumpCommand,
   isSensitiveMcpFileRead,
   isSensitivePath,
+  namesSensitiveMcpFile,
+  SUPPRESSED,
+  withoutSensitiveWrites,
 } from './sensitivePaths.ts';
-
-const SUPPRESSED = '[contents suppressed: sensitive file or credential dump]';
 
 export interface RedactionContext {
   /** Resolves the command string for a call id (tool.completed does not carry it). */
@@ -16,12 +17,18 @@ export interface RedactionContext {
 }
 
 /**
- * Whether a call reads a sensitive file, whatever shape its result takes: a native read, an MCP
- * filesystem read, or a search inside one (Grep over `.env` returns its lines).
+ * Whether a call touches a sensitive file, whatever shape its result takes: a native read, an MCP
+ * filesystem read, a search inside one (Grep over `.env` returns its lines), or a change, whose
+ * failure quotes the lines it looked for.
  */
-function readsSensitiveFile(input: ToolInput | undefined): boolean {
-  if (input?.kind === 'mcp') return isSensitiveMcpFileRead(input);
-  if (input?.kind === 'fileRead' || input?.kind === 'search')
+function touchesSensitiveFile(input: ToolInput | undefined): boolean {
+  if (input?.kind === 'mcp') return isSensitiveMcpFileRead(input) || namesSensitiveMcpFile(input);
+  if (
+    input?.kind === 'fileRead' ||
+    input?.kind === 'fileEdit' ||
+    input?.kind === 'fileWrite' ||
+    input?.kind === 'search'
+  )
     return input.path !== undefined && isSensitivePath(input.path);
   return false;
 }
@@ -63,20 +70,35 @@ export function redactEvent(
       return { event: { ...event, text: r(event.text) }, findings };
     case 'tool.called': {
       const input = event.input;
-      const title = r(event.title);
+      const title = r(input.kind === 'command' ? withoutSensitiveWrites(event.title) : event.title);
       switch (input.kind) {
         case 'command':
           return {
             event: {
               ...event,
               title,
-              input: { ...input, command: r(input.command), description: opt(input.description) },
+              input: {
+                ...input,
+                command: r(withoutSensitiveWrites(input.command)),
+                description: opt(input.description),
+              },
             },
             findings,
           };
         case 'mcp':
           return {
-            event: { ...event, title, input: { ...input, argsExcerpt: opt(input.argsExcerpt) } },
+            event: {
+              ...event,
+              title,
+              input: {
+                ...input,
+                ...(input.pathArgs ? { pathArgs: input.pathArgs.map(r) } : {}),
+                argsExcerpt:
+                  input.argsExcerpt !== undefined && namesSensitiveMcpFile(input)
+                    ? SUPPRESSED
+                    : opt(input.argsExcerpt),
+              },
+            },
             findings,
           };
         case 'question':
@@ -92,7 +114,15 @@ export function redactEvent(
           };
         case 'search':
           return {
-            event: { ...event, title, input: { ...input, query: r(input.query) } },
+            event: {
+              ...event,
+              title,
+              input: {
+                ...input,
+                query: r(input.query),
+                ...(input.path !== undefined ? { path: r(input.path) } : {}),
+              },
+            },
             findings,
           };
         case 'subagent':
@@ -109,7 +139,12 @@ export function redactEvent(
       switch (result.kind) {
         case 'command': {
           const command = context.commandForCall?.(event.callId);
-          const dump = command !== undefined && isCredentialDumpCommand(command);
+          // A result can be delivered before, or without, the call it belongs to. Then nobody can
+          // say what the command printed.
+          const dump =
+            command === undefined
+              ? event.source.channel === 'hook'
+              : isCredentialDumpCommand(command);
           const outputExcerpt = dump ? SUPPRESSED : r(result.outputExcerpt);
           return { event: { ...event, result: { ...result, outputExcerpt } }, findings };
         }
@@ -147,7 +182,7 @@ export function redactEvent(
           };
         case 'generic': {
           const input = context.inputForCall?.(event.callId);
-          if (readsSensitiveFile(input)) {
+          if (touchesSensitiveFile(input)) {
             return {
               event: { ...event, result: { ...result, excerpt: SUPPRESSED } },
               findings,
@@ -167,7 +202,7 @@ export function redactEvent(
       const command = context.commandForCall?.(event.callId);
       if (
         (command !== undefined && isCredentialDumpCommand(command)) ||
-        readsSensitiveFile(context.inputForCall?.(event.callId))
+        touchesSensitiveFile(context.inputForCall?.(event.callId))
       )
         return { event: { ...event, errorExcerpt: SUPPRESSED }, findings };
       return { event: { ...event, errorExcerpt: r(event.errorExcerpt) }, findings };

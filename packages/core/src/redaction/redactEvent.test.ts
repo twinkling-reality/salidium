@@ -1,4 +1,4 @@
-import type { CanonicalEvent } from '@salidium/protocol';
+import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
@@ -344,5 +344,132 @@ describe('secrets in a file change', () => {
     const lines = [' a', '', '+', '-', '+++i;', '---i;', '+\tconst password = readPassword();'];
     expect(stored(lines)).toEqual({ lines, findings: 0 });
     expect(stored([])).toEqual({ lines: [], findings: 0 });
+  });
+});
+
+describe('calls that touch a sensitive file', () => {
+  const base = {
+    id: 'claude-code:test#e',
+    sessionId: 'claude-code:test',
+    provider: 'claude-code' as const,
+    ts: '2026-08-18T00:00:00.000Z',
+    tsSource: 'provider' as const,
+    source: { provider: 'claude-code' as const, channel: 'transcript' as const },
+    callId: 'c1',
+  };
+  const WORDS = 'correct horse battery staple';
+  const called = (input: ToolInput, title = 'Do it'): string =>
+    JSON.stringify(
+      redactEvent(
+        { ...base, kind: 'tool.called', toolName: 't', title, input } as CanonicalEvent,
+        createRedactor(),
+      ).event,
+    );
+  const failed = (input: ToolInput): string =>
+    JSON.stringify(
+      redactEvent(
+        {
+          ...base,
+          kind: 'tool.failed',
+          toolName: 't',
+          errorExcerpt: `String to replace not found: ${WORDS}`,
+          cause: 'error',
+        } as CanonicalEvent,
+        createRedactor(),
+        { inputForCall: () => input },
+      ).event,
+    );
+
+  it('withholds the error of a failed change to it', () => {
+    for (const path of ['/repo/.env', '/repo/config/prod-secrets.yaml']) {
+      expect(failed({ kind: 'fileEdit', path })).not.toContain(WORDS);
+      expect(failed({ kind: 'fileWrite', path })).not.toContain(WORDS);
+      expect(
+        failed({ kind: 'mcp', server: 'fs', tool: 'edit_file', pathArgs: [path] }),
+      ).not.toContain(WORDS);
+    }
+    expect(failed({ kind: 'fileEdit', path: '/repo/src/a.ts' })).toContain(WORDS);
+  });
+
+  it('withholds the arguments of an MCP write to it, and keeps those of another write', () => {
+    const write = (path: string) =>
+      called({
+        kind: 'mcp',
+        server: 'fs',
+        tool: 'write_file',
+        pathArgs: [path],
+        argsExcerpt: JSON.stringify({ path, content: WORDS }),
+      });
+    expect(write('/repo/.env')).not.toContain(WORDS);
+    expect(write('/repo/.env')).toContain('/repo/.env');
+    expect(write('/repo/notes.md')).toContain(WORDS);
+  });
+
+  it('withholds what a command writes into it, and keeps the command', () => {
+    for (const command of [
+      `cat > .env <<'EOF'\nRECOVERY=${WORDS}\nEOF\necho done`,
+      `cat <<EOF >> config/.env.local\nRECOVERY=${WORDS}\nEOF\necho done`,
+      `sudo tee -a /srv/app/.env <<-EOF\n\tRECOVERY=${WORDS}\n\tEOF\necho done`,
+      `echo "RECOVERY=${WORDS}" >> .env; echo done`,
+      `printf 'RECOVERY=%s' "${WORDS}" > .env && echo done`,
+    ]) {
+      const out = called({ kind: 'command', command }, `Run: ${command.split('\n')[0]}`);
+      expect(out, command).not.toContain(WORDS);
+      expect(out, command).toContain('.env');
+      expect(out, command).toContain('echo done');
+    }
+    // A command that was cut has no end to its document.
+    expect(called({ kind: 'command', command: `cat > .env <<EOF\nA=${WORDS}` })).not.toContain(
+      WORDS,
+    );
+    for (const command of [
+      `cat > notes.md <<'EOF'\n${WORDS} > .env\nEOF`,
+      `echo "${WORDS}" >> notes.md`,
+      `echo "${WORDS}" && cp .env.example copy`,
+    ])
+      expect(called({ kind: 'command', command }), command).toContain(WORDS);
+  });
+
+  it('redacts the paths of an MCP call and of a search', () => {
+    const url = 'postgres://app:pwmcpurl77@db.example.invalid/x';
+    const token = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`;
+    const mcp = called({
+      kind: 'mcp',
+      server: 'db',
+      tool: 'query',
+      pathArgs: [url, `/tmp/${token}`],
+    });
+    expect(mcp).not.toContain('pwmcpurl77');
+    expect(mcp).not.toContain(token);
+    expect(mcp).toContain('db.example.invalid');
+    expect(called({ kind: 'search', query: 'x', path: `src/${token}` })).not.toContain(token);
+  });
+
+  it('withholds a command result from a hook when nothing says what the command was', () => {
+    const result = (channel: 'hook' | 'transcript', command?: string) =>
+      JSON.stringify(
+        redactEvent(
+          {
+            ...base,
+            source: { provider: 'claude-code', channel },
+            kind: 'tool.completed',
+            toolName: 'Bash',
+            result: {
+              kind: 'command',
+              exit: { observation: 'unknown' },
+              outputExcerpt: WORDS,
+              outputChars: WORDS.length,
+              truncated: false,
+            },
+            isError: false,
+          } as CanonicalEvent,
+          createRedactor(),
+          { commandForCall: () => command },
+        ).event,
+      );
+    expect(result('hook')).not.toContain(WORDS);
+    expect(result('hook', 'ls')).toContain(WORDS);
+    expect(result('hook', 'cat .env')).not.toContain(WORDS);
+    expect(result('transcript')).toContain(WORDS);
   });
 });

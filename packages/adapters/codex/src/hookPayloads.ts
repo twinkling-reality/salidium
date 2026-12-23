@@ -1,4 +1,4 @@
-import type { HookParseContext } from '@salidium/adapter-kit';
+import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
 import { asObject, asString, excerpt, pathArgumentMetadata } from '@salidium/adapter-kit';
 import {
   type CanonicalEvent,
@@ -337,6 +337,14 @@ function planFromToolInput(
   const input = asObject(rawInput) ?? {};
   const items = codexPlanItemsFromRaw(input.plan);
   return items.length ? { items, explanation: asString(input.explanation) } : undefined;
+}
+
+/** The tool call a hook payload describes, for a result that arrives before its call. */
+export function toolCallFromCodexHook(payload: unknown): HookedCall | undefined {
+  const p = asObject(payload);
+  const callId = asString(p?.tool_use_id);
+  if (!p || !callId || p.tool_input === undefined) return undefined;
+  return { callId, input: mapCodexToolInput(asString(p.tool_name) ?? 'tool', p.tool_input).input };
 }
 
 export function transcriptPathFromCodexHook(

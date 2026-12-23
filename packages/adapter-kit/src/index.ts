@@ -5,6 +5,7 @@
  * The daemon owns file watching, tailing, HTTP ingress, and persistence.
  */
 export type {
+  HookedCall,
   HookParseContext,
   ProviderAdapter,
   RecordParser,

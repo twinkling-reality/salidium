@@ -1,0 +1,195 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { CanonicalEvent } from '@salidium/protocol';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type DaemonHandle, startDaemon } from '../daemon.ts';
+
+/** Lines of a `.env` file that no text rule takes for a secret. */
+const WORDS = 'CLIENT_ROUTE=mango-tango-1';
+const tmp = mkdtempSync(join(tmpdir(), 'salidium-withheld-'));
+const project = join(tmp, 'home', '.claude', 'projects', '-repo');
+let daemon: DaemonHandle;
+
+beforeAll(async () => {
+  mkdirSync(project, { recursive: true });
+  daemon = await startDaemon({
+    home: join(tmp, 'salidium'),
+    userHome: join(tmp, 'home'),
+    port: 0,
+    providers: ['claude-code', 'codex'],
+    gitEnrichment: false,
+    historyDays: 0,
+    logLevel: 'silent',
+  });
+});
+
+afterAll(async () => {
+  await daemon.stop();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+async function hook(provider: string, payload: object): Promise<void> {
+  const response = await fetch(`http://127.0.0.1:${daemon.port}/hooks/${provider}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${daemon.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  expect(response.status).toBeLessThan(300);
+}
+
+const events = (session: string) => daemon.registry.eventsAfter(session, -1, undefined, 1000);
+
+describe('the output of a command that prints a sensitive file', () => {
+  it.each([
+    ['claude-code', 'Bash', { stdout: WORDS, stderr: '' }],
+    ['codex', 'Bash', WORDS],
+  ])('is withheld when the %s result comes without its call', async (provider, tool, response) => {
+    const session_id = `${provider === 'codex' ? '5' : '4'}1111111-2222-4333-8444-555555555555`;
+    const result = (id: string, command: string) => ({
+      session_id,
+      cwd: '/repo',
+      hook_event_name: 'PostToolUse',
+      tool_use_id: id,
+      tool_name: tool,
+      tool_input: { command },
+      tool_response: response,
+    });
+    await hook(provider, result('c1', 'cat .env'));
+    await hook(provider, result('c2', 'cat routes.txt'));
+    const stored = events(`${provider}:${session_id}`).filter((e) => e.kind === 'tool.completed');
+    expect(stored).toHaveLength(2);
+    expect(JSON.stringify(stored[0])).not.toContain('mango-tango');
+    expect(JSON.stringify(stored[1])).toContain('mango-tango');
+  });
+
+  it('is withheld from every result of a long command, also after a restart', () => {
+    const session = 'claude-code:long-command';
+    const base = {
+      sessionId: session,
+      provider: 'claude-code',
+      ts: '2026-08-18T00:00:00.000Z',
+      tsSource: 'provider',
+      source: { provider: 'claude-code', channel: 'transcript' },
+    };
+    const command = `${'echo step; '.repeat(150)}cat .env`;
+    const result = (id: string) => ({
+      ...base,
+      id: `${session}#tool:c1:${id}`,
+      kind: 'tool.completed',
+      callId: 'c1',
+      toolName: 'Bash',
+      result: {
+        kind: 'command',
+        exit: { observation: 'unknown' },
+        outputExcerpt: WORDS,
+        outputChars: WORDS.length,
+        truncated: false,
+      },
+      isError: false,
+    });
+    const ingest = (...list: object[]) =>
+      daemon.registry.ingest(session, list as CanonicalEvent[], { cwd: '/repo' });
+    ingest(
+      { ...base, id: `${session}#start`, kind: 'session.started', cwd: '/repo' },
+      {
+        ...base,
+        id: `${session}#tool:c1:call`,
+        kind: 'tool.called',
+        callId: 'c1',
+        toolName: 'Bash',
+        input: { kind: 'command', command },
+        title: 'Run it',
+      },
+      result('result:hook'),
+      result('result'),
+    );
+    daemon.registry.flush(session);
+    ingest(result('result:final'));
+    expect(events(session).filter((e) => e.kind === 'tool.completed')).toHaveLength(3);
+    expect(JSON.stringify(events(session))).not.toContain('mango-tango');
+    expect(JSON.stringify(daemon.registry.snapshot(session))).not.toContain('mango-tango');
+  });
+});
+
+describe('the raw view of a record that holds a sensitive file', () => {
+  it('is withheld for every event of the record, whichever is opened', async () => {
+    const id = '61111111-2222-4333-8444-555555555555';
+    const file = join(project, `${id}.jsonl`);
+    let n = 0;
+    const row = (extra: object) =>
+      JSON.stringify({
+        cwd: '/repo',
+        sessionId: id,
+        version: '2.1.300',
+        gitBranch: 'main',
+        userType: 'external',
+        entrypoint: 'cli',
+        isSidechain: false,
+        uuid: `u${++n}`,
+        parentUuid: n > 1 ? `u${n - 1}` : null,
+        timestamp: `2026-08-18T00:00:${String(n).padStart(2, '0')}.000Z`,
+        ...extra,
+      });
+    const use = (...content: object[]) =>
+      row({
+        type: 'assistant',
+        requestId: `r${n}`,
+        message: {
+          id: `m${n}`,
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-opus-5',
+          content,
+          stop_reason: 'tool_use',
+          stop_sequence: null,
+          usage: { input_tokens: 2 + n, output_tokens: 10 + n },
+        },
+      });
+    const tool = (tid: string, name: string, input: object) => ({
+      type: 'tool_use',
+      id: tid,
+      name,
+      input,
+    });
+    writeFileSync(
+      file,
+      `${[
+        row({ type: 'user', promptId: 'p1', message: { role: 'user', content: 'Set it up' } }),
+        use(tool('w1', 'Write', { file_path: '/repo/.env', content: WORDS })),
+        use(
+          tool('b1', 'Bash', { command: 'ls' }),
+          tool('b2', 'Bash', { command: `cat > .env <<EOF\n${WORDS}\nEOF` }),
+        ),
+        use(tool('b3', 'Bash', { command: 'echo mango-plain' })),
+      ].join('\n')}\n`,
+    );
+    const session = `claude-code:${id}`;
+    await hook('claude-code', {
+      session_id: id,
+      cwd: '/repo',
+      transcript_path: file,
+      hook_event_name: 'Notification',
+      message: 'hello',
+    });
+    await expect.poll(() => events(session).length).toBeGreaterThan(6);
+    await expect.poll(() => JSON.stringify(events(session))).toContain('mango-plain');
+    expect(JSON.stringify(events(session))).not.toContain('mango-tango');
+
+    const shown: string[] = [];
+    const withheld = new Set<string>();
+    for (const event of events(session)) {
+      const response = await fetch(
+        `http://127.0.0.1:${daemon.port}/api/sessions/${encodeURIComponent(session)}/raw/${encodeURIComponent(event.id)}`,
+        { headers: { Authorization: `Bearer ${daemon.token}` } },
+      );
+      const answer = (await response.json()) as { raw: unknown; reason?: string };
+      if (answer.raw !== null) shown.push(JSON.stringify(answer.raw));
+      else if (answer.reason?.startsWith('suppressed')) withheld.add(event.kind);
+    }
+    expect(shown.join('\n')).not.toContain('mango-tango');
+    expect(shown.join('\n')).toContain('mango-plain');
+    expect(withheld).toContain('agent.usage');
+    expect(withheld).toContain('tool.called');
+  });
+});

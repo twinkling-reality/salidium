@@ -302,7 +302,16 @@ match a sensitive name and carries enough of it (its stem, a leading dot for a d
 first three or more characters of the name: `.env*`, `.e*`, `*.pem`, `cred*`, `~/.kube/*`, but not
 `*.json`), or as `git show <rev>:<path>`. A pattern or program operand (`grep 'process\.env'`,
 `awk '/\.env/'`, `git log -S .env`) and a filter (`--exclude=.env`, `rg -g '!.env'`) are never
-read as paths, and `set` and `export` count as dumps only when bare.
+read as paths, and `set` and `export` count as dumps only when bare. So does a command of a cloud or
+secret tool that prints a bare credential (`gh auth token`, `gcloud auth print-access-token`,
+`op read`, `echo $API_TOKEN`), unless its output goes to a pipe or a file.
+
+What is written to a sensitive file is withheld as well: the arguments of an MCP write, the error of
+a failed edit, which quotes the lines it looked for, and the here-document or `echo` text a command
+sends into the file. The decision uses the whole command and, for a hook, the call the payload itself
+repeats, so it does not depend on which hook came first. A command result from a hook that names no
+command is withheld. The raw view asks about the whole provider record: when any event of a record is
+withheld, the record is.
 
 Known limits: Windows 8.3 short names are not recognized; a recursive read of a directory that
 merely contains a sensitive file (`grep -r KEY .`) is not caught; output is suppressed per command,
@@ -310,7 +319,8 @@ not filtered line by line where a prefix such as `path:` names a sensitive file;
 indirection (`f=.env; cat "$f"`, `cat $(echo .env)`, a `for` list, a here-string) is not followed;
 PowerShell, `cmd` and interpreter readers (`python -c`, `node -e`) are not recognized; `yq` given
 only a file (`yq secrets.yaml`, `yq .env`, its expression left out) is read as given an expression;
-Claude Code's Grep `glob` argument and `git show :0:.env` are not checked; and events stored before
+Claude Code's Grep `glob` argument and `git show :0:.env` are not checked; a password made only of
+letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code; and events stored before
 a rule changed keep what they stored. Recognizing printing commands from a list of readers is the
 weaker design; an allowlist of commands known not to print files would be stronger.
 

@@ -796,6 +796,24 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     token,
     port: () => port,
     uiDist: config.uiDist ?? defaultUiDist(),
+    eventsInRecord: (event, line) => {
+      const ref = event.source.ref;
+      const adapter = adapters.find((candidate) => candidate.id === event.source.provider);
+      if (!adapter || !ref?.path) return [];
+      try {
+        return adapter
+          .createRecordParser({
+            sessionId: event.sessionId,
+            providerSessionId: parseSessionId(event.sessionId)?.providerSessionId ?? '',
+            agentId: event.agentId,
+            path: ref.path,
+            observedAt: event.ts,
+          })
+          .parseRecord(line, ref.line ?? 0);
+      } catch {
+        return [];
+      }
+    },
     info,
     collection: {
       status: collectionStatus,

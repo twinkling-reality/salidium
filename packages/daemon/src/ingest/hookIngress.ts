@@ -158,7 +158,11 @@ export class HookIngress {
     let sessionId: string | undefined;
     if (events.length) {
       sessionId = events[0]?.sessionId;
-      if (sessionId) accepted = this.registry.ingest(sessionId, events, { cwd: transcript?.cwd });
+      if (sessionId)
+        accepted = this.registry.ingest(sessionId, events, {
+          cwd: transcript?.cwd,
+          call: adapter.toolCallFromHook?.(payload),
+        });
     }
     if (transcript) {
       // Only files under the provider's own state directories are ever tailed, whatever a hook

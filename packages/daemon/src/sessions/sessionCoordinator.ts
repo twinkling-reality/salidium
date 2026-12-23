@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { inspect } from 'node:util';
+import type { HookedCall } from '@salidium/adapter-kit';
 import {
   applyEvent,
   createInitialState,
@@ -345,7 +346,11 @@ export class SessionCoordinator {
   /** Ingests events; returns the number accepted (not duplicates). Synchronous and fast. */
   private explainedSeq = -1;
 
-  ingest(events: CanonicalEvent[], fingerprintOrigin: 'ingest' | 'backfill' = 'ingest'): number {
+  ingest(
+    events: CanonicalEvent[],
+    fingerprintOrigin: 'ingest' | 'backfill' = 'ingest',
+    call?: HookedCall,
+  ): number {
     if (this.closed) return 0;
     const accepted: StoredEvent[] = [];
     const changes: SemanticChange[] = [];
@@ -379,8 +384,11 @@ export class SessionCoordinator {
     for (const { envelope, parsed, eventId } of prepared) {
       const red = parsed.success
         ? redactEvent(parsed.data, this.redactor, {
-            commandForCall: (id) => this.commandForCall(id),
-            inputForCall: (id) => this.inputForCall(id),
+            commandForCall: (id) =>
+              call?.callId === id && call.input.kind === 'command'
+                ? call.input.command
+                : this.commandForCall(id, accepted),
+            inputForCall: (id) => (call?.callId === id ? call.input : this.inputForCall(id)),
           })
         : undefined;
       // Re-ingestion must be able to strengthen old provenance even when the canonical event id
@@ -484,13 +492,24 @@ export class SessionCoordinator {
    * enough on its own.
    *
    * The reduced state is the durable answer: the `tool.called` is applied before any result, it
-   * keeps its input, and it costs no memory that is not already held.
+   * keeps its input, and it costs no memory that is not already held. It keeps only the start of a
+   * long command, though, and what prints the secret may be at the end, so then the stored event
+   * is read.
    */
-  private commandForCall(callId: string): string | undefined {
+  private commandForCall(callId: string, batch: StoredEvent[]): string | undefined {
     const remembered = this.commands.get(callId);
     if (remembered !== undefined) return remembered;
-    const input = ownEntry(this.state.activities, callId)?.input;
-    return input?.kind === 'command' ? input.command : undefined;
+    const activity = ownEntry(this.state.activities, callId);
+    if (activity?.input.kind !== 'command') return undefined;
+    if (!activity.input.command.endsWith('…')) return activity.input.command;
+    for (const id of activity.eventIds) {
+      const event =
+        [...batch, ...this.pendingEvents].find((recent) => recent.id === id) ??
+        this.store.eventById(this.sessionId, id);
+      if (event?.kind === 'tool.called' && event.input.kind === 'command')
+        return event.input.command;
+    }
+    return activity.input.command;
   }
 
   private inputForCall(callId: string): ToolInput | undefined {

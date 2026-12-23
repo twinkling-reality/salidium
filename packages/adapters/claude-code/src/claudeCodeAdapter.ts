@@ -11,6 +11,7 @@ import { makeSessionId } from '@salidium/protocol';
 import {
   CLAUDE_CODE_HOOK_EVENT_BUDGET,
   parseClaudeCodeHookPayload,
+  toolCallFromClaudeCodeHook,
   transcriptPathFromClaudeCodeHook,
 } from './hookPayloads.ts';
 import { ClaudeCodeTranscriptParser } from './transcriptParser.ts';
@@ -89,6 +90,9 @@ export const claudeCodeAdapter: ProviderAdapter = {
   },
   parseHookPayload(payload: unknown, ctx: HookParseContext) {
     return parseClaudeCodeHookPayload(payload, ctx);
+  },
+  toolCallFromHook(payload: unknown) {
+    return toolCallFromClaudeCodeHook(payload);
   },
   transcriptPathFromHook(payload: unknown) {
     return transcriptPathFromClaudeCodeHook(payload);

@@ -1,4 +1,8 @@
 import type { ToolInput } from '@salidium/protocol';
+import { maskHeredocs } from '../heredocs.ts';
+
+/** Stands where the contents of a sensitive file, or a credential dump, would have been. */
+export const SUPPRESSED = '[contents suppressed: sensitive file or credential dump]';
 
 /**
  * Paths whose *contents* must never be persisted or shown, even when a tool read them.
@@ -321,9 +325,18 @@ export function isSensitiveMcpFileRead(input: McpInput): boolean {
   // A filesystem read with path metadata beyond the bound is suppressed conservatively: the
   // omitted entry may be the sensitive one, and selecting the first N must not become a bypass.
   if (input.pathArgsTruncated || input.pathArgsUndecodable) return true;
+  return namesSensitiveMcpFile(input);
+}
+
+/**
+ * Whether an MCP call names a sensitive file, whatever it does with it: the arguments of a write
+ * hold the new contents, and the error of a failed edit quotes the old ones.
+ */
+export function namesSensitiveMcpFile(input: McpInput): boolean {
   if (input.pathArgs?.some(isSensitivePath)) return true;
   const args = input.argsExcerpt;
   if (!args) return false;
+  if (args.includes(SUPPRESSED)) return true;
   try {
     const parsed = JSON.parse(args) as unknown;
     // A few filesystem MCPs accept a bare path string instead of an object.
@@ -711,6 +724,8 @@ interface ShellSegment {
   words: string[];
   /** Files read on standard input (`< .env`). */
   inputs: string[];
+  /** Its output goes to another command or to a file, so a reader never sees it. */
+  taken: boolean;
 }
 
 /**
@@ -723,6 +738,7 @@ function shellSegments(command: string): ShellSegment[] {
   const segments: ShellSegment[] = [];
   let words: string[] = [];
   let inputs: string[] = [];
+  let taken = false;
   let word = '';
   let quote: "'" | '"' | "$'" | undefined;
   let escaped = false;
@@ -737,9 +753,10 @@ function shellSegments(command: string): ShellSegment[] {
   };
   const flushSegment = () => {
     flushWord();
-    if (words.length || inputs.length) segments.push({ words, inputs });
+    if (words.length || inputs.length) segments.push({ words, inputs, taken });
     words = [];
     inputs = [];
+    taken = false;
     redirect = undefined;
   };
   const chars = [...command];
@@ -787,6 +804,7 @@ function shellSegments(command: string): ShellSegment[] {
       continue;
     }
     if (char === '|' || char === ';' || char === '&' || char === '(' || char === ')') {
+      if (char === '|' && chars[i + 1] !== '|' && chars[i - 1] !== '|') taken = true;
       flushSegment();
       continue;
     }
@@ -804,6 +822,7 @@ function shellSegments(command: string): ShellSegment[] {
       continue;
     }
     if (char === '>') {
+      if (!/^[2-9]$/.test(word)) taken = true;
       flushWord();
       while (chars[i + 1] === '>' || chars[i + 1] === '|' || chars[i + 1] === '&') i++;
       redirect = 'drop';
@@ -1368,6 +1387,50 @@ function forwardedNames(segments: ShellSegment[]): string[] {
   return names;
 }
 
+/** A name whose value is a credential, as an option, a setting or a variable names it. */
+const CREDENTIAL_NAME =
+  /secret|token|passw|passphrase|credential|api[_-]?key|access[_-]?key|private[_-]?key/i;
+
+/**
+ * Commands of cloud and secret tools that print a bare credential, which no text rule can tell
+ * from any other word. Each entry is the words that follow the program, options left out, as one
+ * pattern over them joined by spaces.
+ */
+const CREDENTIAL_PRINTERS: Record<string, RegExp> = {
+  gcloud:
+    /^(?:beta |alpha )?auth (?:application-default )?print-(?:access|identity)-token|^secrets versions access/,
+  az: /^account get-access-token|^keyvault secret show|^storage account keys list/,
+  aws: /^secretsmanager get-secret-value|^sts (?:get-session-token|assume-role)|^ecr get-login-password|^ssm get-parameters?\b|^configure (?:get .*(?:secret|token|key)|export-credentials)/,
+  gh: /^auth token/,
+  op: /^(?:read|item get)\b/,
+  vault: /^(?:kv get|read|token (?:create|lookup))\b/,
+  pass: /^(?:show |(?!ls|find|insert|edit|generate|rm|mv|cp|git|init|help|version)\S)/,
+  security: /^find-(?:generic|internet)-password/,
+  heroku: /^config\b/,
+  doppler: /^secrets\b/,
+  kubectl: /^get secrets?\b/,
+  terraform: /^output .*(?:secret|token|passw|credential|key)/i,
+  tofu: /^output .*(?:secret|token|passw|credential|key)/i,
+};
+
+function printsCredential(executable: string, args: string[], taken: boolean): boolean {
+  if (taken) return false;
+  if (executable === 'echo' || executable === 'printf')
+    return args.some((arg) => {
+      for (const [, name] of arg.matchAll(/\$\{?([A-Za-z_]\w{0,200})/g))
+        if (CREDENTIAL_NAME.test(name ?? '')) return true;
+      return false;
+    });
+  const printer = CREDENTIAL_PRINTERS[executable];
+  if (!printer) return false;
+  const words = args.filter((arg) => !arg.startsWith('-')).join(' ');
+  if (!printer.test(words)) return false;
+  // These print where a value is, unless the option that prints the value is there too.
+  if (executable === 'security') return args.some((arg) => /^-[a-z]*[wg]/.test(arg));
+  if (executable === 'kubectl') return args.some((arg) => /^(?:-o|--output)/.test(arg));
+  return true;
+}
+
 function dumps(command: string, depth: number): boolean {
   if (depth > MAX_NESTED_SCRIPTS) return true;
   const { outer, inner } = substitutions(command);
@@ -1383,6 +1446,7 @@ function dumps(command: string, depth: number): boolean {
     const { executable, args } = call;
     if (call.script !== undefined && dumps(call.script, depth + 1)) return true;
     if (ENV_OUTPUT_COMMANDS.has(executable)) return true;
+    if (printsCredential(executable, args, segment.taken)) return true;
     if (BARE_ENV_OUTPUT_COMMANDS.has(executable) && printsVariables(args)) return true;
     if (executable === 'env' && envCommandIsDump(args)) return true;
     if (SHELLS.has(executable)) {
@@ -1416,4 +1480,40 @@ function dumps(command: string, depth: number): boolean {
  */
 export function isCredentialDumpCommand(command: string): boolean {
   return dumps(command, 0);
+}
+
+/** Where a command writes to: the target of a redirection, or of `tee`. */
+const WRITE_TARGET = /(?:>{1,2}\|?|\btee(?:\s+-a)?)\s*(["']?)([^\s"'|;&<>()]{1,4096})\1/g;
+/** The text an `echo` or a `printf` writes to a file: 1 the program, 2 the text, 3 the file. */
+const WRITTEN_TEXT =
+  /\b(echo|printf)(?=[\s])((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^"'|;&\n<>]){0,500})>{1,2}\|?\s*["']?([^\s"'|;&<>()]{1,4096})/g;
+
+/**
+ * A command without the text it writes into a sensitive file: the body of a here-document that
+ * goes to `.env`, or what an `echo` appends to it. The command itself stays readable.
+ */
+export function withoutSensitiveWrites(command: string): string {
+  if (!command.includes('>') && !command.includes('tee')) return command;
+  const bodies = maskHeredocs(
+    command,
+    (text, at) => {
+      const firstBreak = text.indexOf('\n');
+      if (firstBreak < 0) return text;
+      const before = command.slice(Math.max(0, at - 2000), at);
+      const line = before.slice(before.lastIndexOf('\n') + 1) + text.slice(0, firstBreak);
+      for (const m of line.matchAll(WRITE_TARGET))
+        if (isSensitiveShellWord(m[2] ?? '')) {
+          const lastBreak = text.lastIndexOf('\n');
+          const end = lastBreak > firstBreak ? text.slice(lastBreak) : '';
+          return `${text.slice(0, firstBreak + 1)}${SUPPRESSED}${end}`;
+        }
+      return text;
+    },
+    true,
+  );
+  return bodies.replace(WRITTEN_TEXT, (whole, program: string, text: string, target: string) =>
+    isSensitiveShellWord(target)
+      ? `${program} ${SUPPRESSED} ${whole.slice(program.length + text.length)}`
+      : whole,
+  );
 }
