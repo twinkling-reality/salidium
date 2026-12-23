@@ -61,6 +61,10 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/npm-install" "$RUNNER_TEMP"/salidium-*.tgz --ignore-scripts --no-audit --no-fund
           "$RUNNER_TEMP/npm-install/node_modules/.bin/salidium" help > /dev/null
 
+          # `help` and the daemon keep working when a single command is broken by bundling, so call
+          # one of each group. The script brings its own empty home and repository.
+          node "$GITHUB_WORKSPACE/scripts/smoke-cli-commands.mjs" "$RUNNER_TEMP/npm-install/node_modules/.bin/salidium"
+
           export SALIDIUM_HOME="$RUNNER_TEMP/home"
           # Let the OS reserve an available port; fixed ports can collide on hosted runners.
           export SALIDIUM_PORT=0
@@ -167,6 +171,18 @@ jobs:
 
       - name: Check the publishable package shape
         run: pnpm --filter salidium exec npm pack --dry-run
+
+      # The menu bar app ships as source and is compiled on the user's Mac by `service install`,
+      # which is otherwise the first time anything reads it.
+      - name: Run the packed commands and compile the packed menu bar source
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          pnpm --filter salidium exec npm pack --pack-destination "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/install"
+          tar -xzf "$RUNNER_TEMP"/salidium-*.tgz -C "$RUNNER_TEMP/install" --strip-components=1
+          node scripts/smoke-cli-commands.mjs "$RUNNER_TEMP/install/bundle/salidium.mjs"
+          /usr/bin/swiftc -swift-version 5 -typecheck "$RUNNER_TEMP/install/bundle/native/SalidiumMenuBar.swift"
 
   browser-e2e:
     name: Browser E2E and accessibility

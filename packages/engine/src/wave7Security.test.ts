@@ -52,6 +52,9 @@ import {
   snapshotIndexCachePath,
 } from './index.ts';
 
+// Assembled, so that the repository itself holds nothing a scanner would report.
+const FAKE_GITHUB_TOKEN = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`;
+
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -202,54 +205,76 @@ describe('Wave 7 Engine Security & Persistence', () => {
     }
   });
 
-  it('maintains bit-for-bit manifest parity between serial and parallel buildSnapshot and blocks blobs.pack tampering', async () => {
+  it('writes the same snapshot serially, in parallel workers and packed, and refuses a tampered blobs.pack', async () => {
+    // Above the 256 files where workers start. Below it every build is serial and this compares
+    // one path with itself, so the workers are counted rather than assumed.
     const files: Record<string, string> = {
       'package.json': JSON.stringify({ name: 'par-snap', type: 'module' }),
+      'src/token.ts': `export const token = '${FAKE_GITHUB_TOKEN}';\n`,
     };
-    for (let i = 0; i < 64; i++) {
-      files[`src/mod${String(i).padStart(2, '0')}.ts`] =
+    for (let i = 0; i < 300; i++) {
+      files[`src/part${i % 7}/mod${String(i).padStart(3, '0')}.ts`] =
         `export const VAL_${i} = ${i};\nexport function fn${i}(x: number): number { return x + VAL_${i}; }\n`;
     }
     const { root, repoDir, repoId } = initGitRepo(files);
-    const serialRoot = join(root, 'serial-snaps');
-    const parallelRoot = join(root, 'parallel-snaps');
 
-    const serialBuilt = await buildSnapshot({
-      repoRoot: repoDir,
-      snapshotsRoot: serialRoot,
-      repoId,
-      maxWorkers: 1,
-    });
-    const parallelBuilt = await buildSnapshot({
-      repoRoot: repoDir,
-      snapshotsRoot: parallelRoot,
-      repoId,
-      maxWorkers: 4,
-    });
-
-    const serialManifest = readFileSync(join(serialBuilt.dir, 'manifest.json'), 'utf8');
-    const parallelManifest = readFileSync(join(parallelBuilt.dir, 'manifest.json'), 'utf8');
-    expect(parallelManifest).toBe(serialManifest);
-
-    // Verify packed store if created, and confirm tampering with blobs.pack fails closed
-    const packPath = join(parallelBuilt.dir, 'blobs.pack');
-    const snap = openSnapshot(parallelBuilt.dir);
-    expect(snap.read('src/mod00.ts')?.text).toContain('VAL_0');
-    if (existsSync(packPath)) {
-      const buf = Buffer.from(readFileSync(packPath));
-      buf[buf.length - 1] = ((buf[buf.length - 1] ?? 0) ^ 0xff) & 0xff;
-      writeFileSync(packPath, buf, { mode: 0o600 });
-      const reopened = openSnapshot(parallelBuilt.dir);
-      // Reading a tampered blob must return null or throw fail-closed integrity error
-      let tamperedDetected = false;
+    const build = async (
+      name: string,
+      options: { parallel: boolean; storage: 'files' | 'packed' },
+    ) => {
+      let workers = 0;
+      const count = () => {
+        workers++;
+      };
+      process.on('worker', count);
       try {
-        for (const f of reopened.manifest.files) {
-          if (reopened.read(f.path) === null) tamperedDetected = true;
-        }
-      } catch {
-        tamperedDetected = true;
+        const built = await buildSnapshot({
+          repoRoot: repoDir,
+          snapshotsRoot: join(root, name),
+          repoId,
+          ...options,
+        });
+        return { dir: built.dir, workers };
+      } finally {
+        process.off('worker', count);
       }
-      expect(tamperedDetected).toBe(true);
+    };
+    const serial = await build('serial', { parallel: false, storage: 'files' });
+    const parallel = await build('parallel', { parallel: true, storage: 'files' });
+    const packed = await build('packed', { parallel: true, storage: 'packed' });
+    expect(serial.workers).toBe(0);
+    expect(parallel.workers).toBeGreaterThan(1);
+    expect(packed.workers).toBeGreaterThan(1);
+
+    const manifest = (dir: string) => readFileSync(join(dir, 'manifest.json'), 'utf8');
+    expect(manifest(parallel.dir)).toBe(manifest(serial.dir));
+    expect(manifest(packed.dir)).toBe(manifest(serial.dir));
+
+    const reference = openSnapshot(serial.dir);
+    const paths = reference.manifest.files.map((file) => file.path);
+    expect([...paths].sort()).toEqual(Object.keys(files).sort());
+    for (const { dir } of [parallel, packed]) {
+      const other = openSnapshot(dir);
+      for (const path of paths) expect(other.read(path)?.text).toBe(reference.read(path)?.text);
+      expect(other.read('src/token.ts')?.text).not.toContain(FAKE_GITHUB_TOKEN);
+    }
+
+    const packPath = join(packed.dir, 'blobs.pack');
+    const original = readFileSync(packPath);
+    const readable = () => {
+      try {
+        const snapshot = openSnapshot(packed.dir);
+        return paths.filter((path) => snapshot.read(path) !== null);
+      } catch {
+        return [];
+      }
+    };
+    expect(readable()).toEqual(paths);
+    for (const at of [0, Math.floor(original.length / 2), original.length - 1]) {
+      const tampered = Buffer.from(original);
+      tampered[at] = (tampered[at] ?? 0) ^ 0xff;
+      writeFileSync(packPath, tampered, { mode: 0o600 });
+      expect(readable(), `flipped byte at ${at}`).toEqual([]);
     }
   });
 

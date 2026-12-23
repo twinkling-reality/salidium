@@ -121,6 +121,8 @@ jobs:
           node "$GITHUB_WORKSPACE/scripts/verify-cli-package.mjs" "$RUNNER_TEMP/unpacked"
           "$RUNNER_TEMP/install/node_modules/.bin/salidium" --version
           "$RUNNER_TEMP/install/node_modules/.bin/salidium" help > /dev/null
+          # One real call per command group; see the same line in ci.yml.
+          node "$GITHUB_WORKSPACE/scripts/smoke-cli-commands.mjs" "$RUNNER_TEMP/install/node_modules/.bin/salidium"
 
           export SALIDIUM_HOME="$RUNNER_TEMP/home"
           # Let the OS reserve an available port; fixed ports can collide on hosted runners.
