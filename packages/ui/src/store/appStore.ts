@@ -1073,6 +1073,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const cur = get().live[id];
     if (!cur) return;
     let applied = 0;
+    const known = cur.changes.length;
     for (const e of events) {
       const c = applyEvent(cur.state, e);
       if (c.length) cur.changes.push(...c);
@@ -1085,7 +1086,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       cur.changes.sort(byTime);
     }
     if (applied === 0 && changes.length === 0) return;
-    set((s) => ({ live: { ...s.live, [id]: { ...cur, revision: cur.revision + 1 } } }));
+    // A new array when something was added, because the lists that show it are memoised on it.
+    const next = cur.changes.length > known ? [...cur.changes] : cur.changes;
+    set((s) => ({
+      live: { ...s.live, [id]: { ...cur, changes: next, revision: cur.revision + 1 } },
+    }));
   },
   setLiveConnection: (id, connection, error) =>
     set((s) => {

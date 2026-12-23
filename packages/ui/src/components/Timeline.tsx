@@ -99,13 +99,8 @@ export function Timeline({
    * `seq` is the running maximum rather than the row's own, because the store's order is by
    * timestamp and `seq` is not monotone within it. Handing `onScrub` the row's own number could
    * send a sequence behind state the reader can already see.
-   *
-   * `changes.length` is in the dependencies beside `changes` because the store pushes into that
-   * array in place (`appStore.applyEvents`), so its identity never changes and a memo keyed on it
-   * alone would never see a new event. The chart this replaces got away with that by accident: it
-   * depended on `span`, which moved every time the shared clock ticked.
    */
-  const stops = useMemo(() => timelineStops(changes), [changes, changes.length]);
+  const stops = useMemo(() => timelineStops(changes), [changes]);
   const hasStops = stops.length > 0;
   const segments = useMemo(() => timelineSegments(turns, stops), [turns, stops]);
   const segmentStrip = useRef<HTMLDivElement>(null);

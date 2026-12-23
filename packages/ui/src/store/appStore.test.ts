@@ -1,3 +1,5 @@
+import { createInitialState } from '@salidium/core';
+import { EventBuilder } from '@salidium/core/testing';
 import type {
   EffectiveOperationalConfig,
   LocalAlertState,
@@ -333,5 +335,26 @@ describe('atomic theme transitions', () => {
     expect(document.documentElement.dataset.expression).toBeUndefined();
     expect(document.documentElement.dataset.density).toBeUndefined();
     expect(document.documentElement.dataset.contrast).toBeUndefined();
+  });
+
+  it('publishes a new list of changes when an event adds one', () => {
+    const session = new EventBuilder('claude-code:live');
+    const id = session.sessionId;
+    const store = useAppStore.getState();
+    store.initLive(
+      id,
+      createInitialState({ sessionId: id, provider: 'claude-code', providerSessionId: 'live' }),
+      [],
+    );
+    const list = () => useAppStore.getState().live[id]?.changes;
+
+    const before = list();
+    store.applyEvents(
+      id,
+      [session.sessionStarted('/repo'), ...session.edit('edit-1', '/repo/a.ts', 3, 1)],
+      [],
+    );
+    expect(list()?.length).toBeGreaterThan(0);
+    expect(list()).not.toBe(before);
   });
 });
