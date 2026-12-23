@@ -695,3 +695,19 @@ describe('private keys, whole and cut', () => {
       within(5000, () => createRedactor().redact(unit.repeat(5000)));
   });
 });
+
+describe('Vault tokens of every length', () => {
+  it.each(['hvs', 'hvb', 'hvr'])('hides a short %s token and a long one', (kind) => {
+    for (const length of [24, 60, 95, 180]) {
+      const token = `${kind}.${'Zk3Qp9Lm2Xv7Rt5Wc8Yb'.repeat(10).slice(0, length)}`;
+      expect(createRedactor().redact(`Use ${token} please`).text, String(length)).not.toContain(
+        token,
+      );
+    }
+  });
+
+  it('keeps names that only look like one', () => {
+    for (const text of ['hvs.close()', 'hvs.a-readable-name', 'const x = hvs.token_count_total;'])
+      expect(createRedactor().redact(text).text).toBe(text);
+  });
+});

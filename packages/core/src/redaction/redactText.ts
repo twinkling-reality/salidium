@@ -371,9 +371,12 @@ const RULES: Rule[] = (
     {
       id: 'vault-token',
       label: 'VAULT_TOKEN',
-      pattern: /\b(hvs\.[\w-]{90,120})\b/g,
+      // A root token has 24 characters after the prefix, others about 95; `b` and `r` are the
+      // batch and recovery kinds.
+      pattern: /\b(hv[sbr]\.[\w-]{24,300})(?![\w-])/g,
       group: 1,
-      keywords: ['hvs.'],
+      entropy: 3,
+      keywords: ['hvs.', 'hvb.', 'hvr.'],
     },
     {
       id: 'jwt',
