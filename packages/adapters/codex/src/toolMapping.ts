@@ -641,7 +641,10 @@ function parseStaticJsObject(slice: string): Record<string, unknown> | undefined
     if (slice[pos] !== '[') return undefined;
     pos++;
     const arr: unknown[] = [];
+    let turn = -1;
     while (pos < slice.length) {
+      if (pos === turn) return undefined; // stopped at a bracket this array cannot close
+      turn = pos;
       pos = skipWsAndComments(slice, pos);
       if (slice[pos] === ']') {
         pos++;
@@ -669,7 +672,10 @@ function parseStaticJsObject(slice: string): Record<string, unknown> | undefined
     if (slice[pos] !== '{') return undefined;
     pos++;
     const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    let turn = -1;
     while (pos < slice.length) {
+      if (pos === turn) return undefined; // stopped at a bracket this object cannot close
+      turn = pos;
       pos = skipWsAndComments(slice, pos);
       if (slice[pos] === '}') {
         pos++;

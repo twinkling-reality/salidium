@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { runInThisContext } from 'node:vm';
 import { linkExecution, ProjectMapSchema } from '@salidium/project-map';
 import { describe, expect, it } from 'vitest';
 import { type BlobEntry, buildProjectMap } from './build.ts';
@@ -29,7 +30,26 @@ function makeFiles(entries: Record<string, string>): {
   };
 }
 
+/** Runs `work` with a deadline that stops it, so a loop that never ends fails its test. */
+function within<T>(ms: number, work: () => T): T {
+  const scope = globalThis as { boundedWork?: () => T };
+  scope.boundedWork = work;
+  try {
+    return runInThisContext('boundedWork()', { timeout: ms }) as T;
+  } finally {
+    delete scope.boundedWork;
+  }
+}
+
 describe('polyglot lexical import & export scanner', () => {
+  it('reads a long run of # in a Swift file once', () => {
+    const source = `import Foundation\n${'#'.repeat(500_000)}\npublic func ready() {}\n`;
+    expect(within(5000, () => scanSwiftImports(source)).map((i) => i.specifier)).toEqual([
+      'Foundation',
+    ]);
+    expect(within(5000, () => scanExports(source, 'a.swift'))).toEqual(['ready']);
+  });
+
   it('remains backward-compatible when scanImports is called with 1 argument (JS/TS) and extracts symbols', () => {
     const source = `
       // import fake from 'comment';

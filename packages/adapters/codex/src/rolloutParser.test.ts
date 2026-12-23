@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { runInThisContext } from 'node:vm';
 import { applyEvent, createInitialState, projectSession } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -1301,5 +1302,41 @@ describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.u
     });
     expect(state.plan.items).toHaveLength(3);
     expect(state.plan.explanation).toBe("Fixing user's {nested} plan parser");
+  });
+});
+
+/** Runs `work` with a deadline that stops it, so a loop that never ends fails its test. */
+function within<T>(ms: number, work: () => T): T {
+  const scope = globalThis as { boundedWork?: () => T };
+  scope.boundedWork = work;
+  try {
+    return runInThisContext('boundedWork()', { timeout: ms }) as T;
+  } finally {
+    delete scope.boundedWork;
+  }
+}
+
+describe('plan calls with a bracket out of place', () => {
+  const call = `await tools.update_plan({plan:[{step:"a",status:"pending"},{step:"b",status:"pending"}]});`;
+
+  it('gives up on a malformed plan instead of reading it forever', () => {
+    for (const script of [
+      call.replace('}]})', '}})'),
+      'await tools.update_plan({plan:[});',
+      'await tools.update_plan({plan:]});',
+      'await tools.update_plan({]:1});',
+      'await tools.update_plan({plan:[{step:/[)\\]]/.test(name) ? "a" : "b",status:"pending"}]});',
+    ])
+      expect(within(5000, () => extractCodeCellPlanUpdates(script))).toBeDefined();
+  });
+
+  it('returns for every plan that is one character away from a good one', () => {
+    for (let i = 0; i < call.length; i++)
+      for (const typed of ['', '}', ']', '{', '[', ')', '(', '"', ','])
+        for (const kept of [i, i + 1]) {
+          const script = call.slice(0, i) + typed + call.slice(kept);
+          within(5000, () => extractCodeCellPlanUpdates(script));
+        }
+    expect(extractCodeCellPlanUpdates(call)[0]?.items).toHaveLength(2);
   });
 });

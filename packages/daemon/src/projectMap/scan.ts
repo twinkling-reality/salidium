@@ -1086,6 +1086,10 @@ export function scanSwiftImports(source: string): ScannedImport[] {
         i = j;
         continue;
       }
+      // No string opens here. Skip the whole run, or a long one is counted again from each #.
+      tokens.push({ type: 'punct', value: '#', line });
+      i = j;
+      continue;
     }
     if (c === '"') {
       const startLine = line;
@@ -2628,6 +2632,10 @@ export function scanSwiftExports(source: string): string[] {
         i = j;
         continue;
       }
+      // No string opens here. Skip the whole run, or a long one is counted again from each #.
+      tokens.push({ type: 'punct', value: '#', line });
+      i = j;
+      continue;
     }
     if (c === '"') {
       const triple = source[i + 1] === '"' && source[i + 2] === '"';
