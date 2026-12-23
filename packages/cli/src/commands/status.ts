@@ -445,7 +445,7 @@ export async function maintenanceCommand(
           quiet: true,
         });
         if (drained !== 0) throw new Error('the durable queue did not empty before the deadline');
-        await setCollectionState('pause', 'manual');
+        await setCollectionState('pause', 'maintenance');
         const stopped = await stopDaemon();
         if (!stopped?.signaled || !stopped.exited)
           throw new Error('the daemon did not stop cleanly');
@@ -524,7 +524,7 @@ export async function maintenanceCommand(
           quiet: true,
         });
         if (drained !== 0) throw new Error('the durable queue did not empty before the deadline');
-        await setCollectionState('pause', 'manual');
+        await setCollectionState('pause', 'maintenance');
         const stopped = await stopDaemon();
         if (!stopped?.signaled || !stopped.exited)
           throw new Error('the daemon did not stop cleanly');

@@ -142,6 +142,10 @@ no ordinary command runs, the marker cannot clear itself. The next command that 
 preserves that interval in the collection-gap ledger instead of silently forgetting it.
 
 Use `salidium pause` to stop new hook and transcript observations without stopping the interface.
+What your agents do during such a pause is never recorded: Salidium keeps the start and end of the
+pause, and leaves out everything the transcripts date between them, also after a restart or a new
+import. A pause set by `salidium stop` or by storage maintenance is different. It only holds
+collection up, and the transcripts from that time are read when Salidium runs again.
 Use **Ingest & Storage** in the interface for the same control and its **Local operations** view:
 queue and store readings that are exact or explicitly unavailable, clearly labelled rate estimates,
 maintenance and alert state, safe local policy, hook connection state, and the collection-gap

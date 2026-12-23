@@ -477,7 +477,11 @@ export type CollectionStatus = z.infer<typeof CollectionStatusSchema>;
 
 export const CollectionControlRequestSchema = z.object({
   action: z.enum(['pause', 'resume']),
-  reason: z.enum(['manual', 'stop']).optional(),
+  /**
+   * `manual` is a person asking for privacy: what happens until the resume is never recorded.
+   * `stop` and `maintenance` only hold collection up, and the transcripts are caught up after them.
+   */
+  reason: z.enum(['manual', 'stop', 'maintenance']).optional(),
 });
 export type CollectionControlRequest = z.infer<typeof CollectionControlRequestSchema>;
 

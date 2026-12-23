@@ -355,7 +355,7 @@ async function main(argv: string[]): Promise<number> {
         );
       }
       process.stdout.write(
-        `Collection is paused until Salidium starts again or you run \`salidium resume\`. Observed queue at pause: ${queueLabel(collection)}. New hook and transcript observations will not be collected while paused.\n`,
+        `Collection is paused until Salidium starts again or you run \`salidium resume\`. Observed queue at pause: ${queueLabel(collection)}. Agents' transcripts from that time are read when it starts again; what only a hook reports is not. To leave a time out for good, use \`salidium pause\`.\n`,
       );
       return stopped === undefined || (stopped.signaled && stopped.exited) ? 0 : 1;
     }
@@ -365,7 +365,7 @@ async function main(argv: string[]): Promise<number> {
         if (jsonOutput) process.stdout.write(`${JSON.stringify(status)}\n`);
         else
           process.stdout.write(
-            `Collection paused until ${status.pause?.expiresAt ?? 'the pause is cleared'}. Observed queue now: ${queueLabel(status)}.\n`,
+            `Collection paused until ${status.pause?.expiresAt ?? 'the pause is cleared'}. Work done until then, or until \`salidium resume\`, is not recorded, also not later. Observed queue now: ${queueLabel(status)}.\n`,
           );
       }
       return 0;

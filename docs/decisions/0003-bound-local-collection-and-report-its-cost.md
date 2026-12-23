@@ -47,6 +47,9 @@ instead of a claim the implementation cannot keep.
    crashes while paused and no resuming command is run, automatic wall-clock expiry is not
    guaranteed; the next command that resumes collection must preserve the stopped interval in the
    collection-gap ledger while it resumes collection.
+   A pause a person sets also leaves out what the transcripts date inside it, however late they
+   are read; `paused-intervals.json` keeps those spans. A pause set by a stop or by maintenance
+   only holds collection up, and the transcripts are caught up after it.
 
 ## Consequences
 

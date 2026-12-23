@@ -68,8 +68,10 @@ import { COLLECTION_GAP_LEDGER_FILE, recordCollectionGap } from './ingest/collec
 import {
   expireCollectionPause,
   observeCollectionStatus,
+  type PauseReason,
   pauseCollection,
   readCollectionPause,
+  readPausedIntervals,
   resumeCollection,
 } from './ingest/collectionState.ts';
 import {
@@ -138,7 +140,7 @@ export interface DaemonHandle {
   tailer: TranscriptTailer;
   collectionStatus(): CollectionStatus;
   operationsSnapshot(): OperationsHealthSnapshot;
-  pauseCollection(reason?: 'manual' | 'stop'): CollectionStatus;
+  pauseCollection(reason?: PauseReason): CollectionStatus;
   resumeCollection(): CollectionStatus;
   companionStatus(): CompanionStatus;
   stop(): Promise<void>;
@@ -455,6 +457,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     log,
   });
   let collectionPaused = existsSync(paths.pauseFile);
+  registry.pausedIntervals = readPausedIntervals(config.home);
   if (collectionPaused) {
     tailer.pause();
     storeTailer.pause();
@@ -548,7 +551,14 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       anyHooksConfigured: inspections.some((inspection) => inspection.status !== 'not-configured'),
     });
   };
-  const setCollectionPaused = (reason: 'manual' | 'stop' = 'manual'): CollectionStatus => {
+  const collectAgain = () => {
+    registry.pausedIntervals = readPausedIntervals(config.home);
+    collectionPaused = false;
+    tailer.resume();
+    storeTailer.resume();
+    hooks.drainSpool();
+  };
+  const setCollectionPaused = (reason: PauseReason = 'manual'): CollectionStatus => {
     pauseCollection(config.home, reason);
     collectionPaused = true;
     tailer.pause();
@@ -557,10 +567,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   };
   const setCollectionActive = (): CollectionStatus => {
     resumeCollection(config.home);
-    collectionPaused = false;
-    tailer.resume();
-    storeTailer.resume();
-    hooks.drainSpool();
+    collectAgain();
     return collectionStatus();
   };
 
@@ -1445,18 +1452,12 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     const reconcileCollectionPause = () => {
       const markerExists = existsSync(join(config.home, HOOK_PAUSE_FILE));
       if (collectionPaused && markerExists && expireCollectionPause(config.home)) {
-        collectionPaused = false;
-        tailer.resume();
-        storeTailer.resume();
-        hooks.drainSpool();
+        collectAgain();
         log.info('collection pause expired');
         return;
       }
       if (collectionPaused && !markerExists) {
-        collectionPaused = false;
-        tailer.resume();
-        storeTailer.resume();
-        hooks.drainSpool();
+        collectAgain();
         log.info('collection resumed');
       } else if (!collectionPaused && markerExists) {
         collectionPaused = true;

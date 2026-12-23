@@ -295,7 +295,7 @@ export function hookTrustLabel(trust: string | null): string {
 
 export async function setCollectionState(
   action: 'pause' | 'resume',
-  reason: 'manual' | 'stop' = 'manual',
+  reason: 'manual' | 'stop' | 'maintenance' = 'manual',
 ): Promise<CollectionStatus> {
   const daemon = readDaemonJson(salidiumHome);
   const presence = await presenceOf(daemon);

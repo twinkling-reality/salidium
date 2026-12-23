@@ -25,6 +25,7 @@ import {
 } from '@salidium/protocol';
 import type { ExplanationAttempt } from '../enrich/explainer.ts';
 import { hostedExplanationRefused } from '../enrich/explainerBackends.ts';
+import type { PausedInterval } from '../ingest/collectionState.ts';
 import type {
   AppliedStorageDeletion,
   RetentionPreview,
@@ -82,6 +83,12 @@ export class SessionRegistry {
   private readonly reportedForgotten = new Set<string>();
   /** The opening record of a session that retention removed, held until new work arrives. */
   private readonly earlierStarts = new Map<string, CanonicalEvent>();
+  /** The spans a person paused. Nothing the providers date into one is recorded. */
+  pausedIntervals: readonly PausedInterval[] = [];
+  /** Whether the latest dated record of a session was in a pause, for the undated ones after it. */
+  private readonly inPause = new Map<string, boolean>();
+  /** Calls left out because they began in a pause; their results come later and are left out too. */
+  private readonly callsInPause = new Set<string>();
   private readonly readCache = new Map<string, RunState>();
   private lastTimeState:
     | { sessionId: string; ts: string; latestSeq: number; state: RunState }
@@ -254,9 +261,54 @@ export class SessionRegistry {
   ): number {
     if (events.length === 0) return 0;
     const tombstone = this.store.sessionTombstone(sessionId);
-    const wanted = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, events) : events;
+    const present = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, events) : events;
+    const wanted = this.pausedIntervals.length
+      ? this.eventsOutsidePauses(sessionId, present)
+      : present;
     if (wanted.length === 0) return 0;
     return this.get(sessionId, hint).ingest(wanted, hint?.fingerprintOrigin, hint?.call);
+  }
+
+  /**
+   * What happened outside every pause a person set.
+   *
+   * Providers write their files while Salidium is paused, and every read of a file starts at its
+   * beginning, so the time of a record decides and not the place it was read from. That also holds
+   * for a file read weeks later and after a restart.
+   */
+  private eventsOutsidePauses(sessionId: string, events: CanonicalEvent[]): CanonicalEvent[] {
+    const outside: CanonicalEvent[] = [];
+    const dated = (event: CanonicalEvent) =>
+      event.tsSource === 'provider' || event.source?.channel === 'hook';
+    const inside = (event: CanonicalEvent) =>
+      this.pausedIntervals.some(({ from, to }) => from <= event.ts && event.ts <= to);
+    // An undated file record is stamped with the time it was read, and belongs with the one before.
+    // At the start of a file it belongs with the first dated one, and is left out when there is none yet.
+    const first = events.find(dated);
+    let paused = this.inPause.get(sessionId) ?? (first ? inside(first) : true);
+    for (const event of events) {
+      const channel = event.source?.channel;
+      if (channel === 'salidium') {
+        outside.push(event);
+        continue;
+      }
+      if (dated(event)) paused = inside(event);
+      const call = 'callId' in event && event.callId ? `${sessionId} ${event.callId}` : undefined;
+      if (paused) {
+        if (event.kind === 'session.started') this.earlierStarts.set(sessionId, event);
+        if (event.kind === 'tool.called' && call) this.callsInPause.add(call);
+        continue;
+      }
+      // Without its call nothing says what a result shows, so no rule could redact it.
+      if (call && channel !== 'hook' && this.callsInPause.has(call)) continue;
+      outside.push(event);
+    }
+    if (first) this.inPause.set(sessionId, paused);
+    if (!outside.some((event) => event.source?.channel !== 'salidium')) return outside;
+    // Where the session runs is said once, at its start.
+    const start = this.earlierStarts.get(sessionId);
+    this.earlierStarts.delete(sessionId);
+    return start ? [start, ...outside] : outside;
   }
 
   /**

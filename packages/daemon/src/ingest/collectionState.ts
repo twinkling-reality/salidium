@@ -26,16 +26,32 @@ import {
   HOOK_SHED_SECOND_FILE,
 } from './limits.ts';
 
+/** Why a pause is set. Only a person's own pause leaves out what happens while it lasts. */
+export type PauseReason = 'manual' | 'stop' | 'maintenance';
+
 export interface CollectionPause {
   version: 1;
   pausedAt: string;
   expiresAt: string;
   reason: 'manual' | 'stop';
+  /**
+   * Since when a person asked for a pause themselves, or null when only a stop or maintenance did.
+   * A stop during a pause does not end what was asked, so this stays until the resume.
+   */
+  manualFrom: string | null;
 }
+
+/** A span a person paused, both ends included. Work in it is never recorded, however late it is read. */
+export interface PausedInterval {
+  from: string;
+  to: string;
+}
+
+export const PAUSED_INTERVALS_FILE = 'paused-intervals.json';
 
 export function pauseCollection(
   home: string,
-  reason: CollectionPause['reason'] = 'manual',
+  reason: PauseReason = 'manual',
   now = new Date(),
 ): CollectionPause {
   const previous = readCollectionPause(home);
@@ -57,6 +73,7 @@ export function pauseCollection(
     pausedAt: previous?.pausedAt ?? now.toISOString(),
     expiresAt: new Date(now.getTime() + HOOK_PAUSE_LEASE_MS).toISOString(),
     reason: previous?.reason === 'stop' || reason === 'stop' ? 'stop' : 'manual',
+    manualFrom: previous?.manualFrom ?? (reason === 'manual' ? now.toISOString() : null),
   };
   writePrivateJson(join(home, HOOK_PAUSE_FILE), pause);
   return pause;
@@ -75,7 +92,14 @@ export function readCollectionPause(home: string): CollectionPause | undefined {
       (value.reason !== 'manual' && value.reason !== 'stop')
     )
       return undefined;
-    return value as CollectionPause;
+    // A marker of version 0.9.0 or earlier says no more than its reason.
+    const manualFrom =
+      value.manualFrom === undefined && value.reason === 'manual'
+        ? value.pausedAt
+        : typeof value.manualFrom === 'string' && Number.isFinite(Date.parse(value.manualFrom))
+          ? value.manualFrom
+          : null;
+    return { ...(value as CollectionPause), manualFrom };
   } catch {
     return undefined;
   }
@@ -85,6 +109,16 @@ export function resumeCollection(home: string, now = new Date()): boolean {
   const path = join(home, HOOK_PAUSE_FILE);
   if (!existsSync(path)) return false;
   const pause = readCollectionPause(home);
+  // Before the marker goes: if this cannot be written, collection stays paused.
+  if (!pause || pause.manualFrom !== null) {
+    // Nobody can say what an unreadable marker was for, so it counts as a person's pause.
+    const from = pause?.manualFrom ?? statSync(path).mtime.toISOString();
+    const lease = pause ? Date.parse(pause.expiresAt) : now.getTime();
+    addPausedInterval(home, {
+      from: new Date(from).toISOString(),
+      to: new Date(Math.min(now.getTime(), lease)).toISOString(),
+    });
+  }
   recordCollectionGap(
     join(home, COLLECTION_GAP_LEDGER_FILE),
     {
@@ -103,6 +137,38 @@ export function resumeCollection(home: string, now = new Date()): boolean {
   );
   unlinkSync(path);
   return true;
+}
+
+/** Every span a person paused, oldest first. */
+export function readPausedIntervals(home: string): PausedInterval[] {
+  try {
+    const value = JSON.parse(readFileSync(join(home, PAUSED_INTERVALS_FILE), 'utf8')) as {
+      intervals?: unknown;
+    };
+    if (!Array.isArray(value.intervals)) return [];
+    return value.intervals.filter(
+      (entry): entry is PausedInterval =>
+        typeof entry?.from === 'string' &&
+        typeof entry?.to === 'string' &&
+        Number.isFinite(Date.parse(entry.from)) &&
+        Number.isFinite(Date.parse(entry.to)),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function addPausedInterval(home: string, added: PausedInterval): void {
+  if (added.to < added.from) return;
+  const merged: PausedInterval[] = [];
+  for (const next of [...readPausedIntervals(home), added].sort((a, b) =>
+    a.from < b.from ? -1 : 1,
+  )) {
+    const last = merged.at(-1);
+    if (last && next.from <= last.to) last.to = next.to > last.to ? next.to : last.to;
+    else merged.push({ ...next });
+  }
+  writePrivateJson(join(home, PAUSED_INTERVALS_FILE), { version: 1, intervals: merged });
 }
 
 export function expireCollectionPause(home: string, now = new Date()): boolean {

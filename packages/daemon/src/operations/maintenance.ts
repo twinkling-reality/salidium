@@ -434,7 +434,7 @@ export function runStorageOptimizationMaintenance(
   };
   try {
     publish();
-    if (!wasPaused) pauseCollection(home, 'manual', clock());
+    if (!wasPaused) pauseCollection(home, 'maintenance', clock());
     const queueAfterPause = inspectQueue(home, { now: clock() });
     if (!queueAfterPause.exactTotals || (queueAfterPause.totalFiles ?? 0) > 0)
       throw new Error(
