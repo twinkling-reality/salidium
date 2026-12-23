@@ -43,6 +43,11 @@ const CHUNK = 256 * 1024;
 const NEWLINE = 0x0a;
 export const SOURCE_IDLE_EVICT_MS = 60 * 60_000;
 
+/** A database that is locked, full or unreadable, as opposed to a record that cannot be applied. */
+function isStoreError(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'ERR_SQLITE_ERROR';
+}
+
 function isInside(path: string, root: string): boolean {
   const resolvedPath = resolve(path);
   const resolvedRoot = resolve(root);
@@ -320,6 +325,13 @@ export class TranscriptTailer {
     } catch (err) {
       this.log.warn('tail read failed', { path, err: String(err) });
       complete = false;
+      // The offset is already past the lines the store refused, and the next good read would save a
+      // cursor beyond them. Read the file again from its start; event ids make that harmless. Any
+      // other error would only repeat, so the read goes on after it.
+      if (isStoreError(err)) {
+        src.offset = 0;
+        src.parserSynced = false;
+      }
     } finally {
       src.reading = false;
     }

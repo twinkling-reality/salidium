@@ -182,6 +182,8 @@ export class SessionCoordinator {
   private readonly opts: ResolvedCoordinatorOptions;
   private closed = false;
   private flushFailures = 0;
+  /** Provenance for events already stored, whose write failed and is retried by the next flush. */
+  private pendingFingerprints: Array<{ event: CanonicalEvent; origin: 'ingest' | 'backfill' }> = [];
   private explanationStatus: ExplanationStatus | undefined;
   /** The status last written on the session row, so a later outcome is not dropped. */
   private persistedExplanationStatus: ExplanationStatus | undefined;
@@ -384,7 +386,7 @@ export class SessionCoordinator {
       // Re-ingestion must be able to strengthen old provenance even when the canonical event id
       // dedupes. Compare the same redacted shape that was stored; a changed raw record must never
       // authenticate older immutable event payload under a newly observed hash.
-      if (red) this.store.recordRawFingerprint(red.event, fingerprintOrigin);
+      if (red) this.recordFingerprint(red.event, fingerprintOrigin);
       if (this.seen.has(eventId) || persisted.has(eventId)) continue;
       let stored: StoredEvent;
       let c: SemanticChange[];
@@ -446,6 +448,26 @@ export class SessionCoordinator {
     this.scheduleSummary();
     if (turnEnded) this.explainAtBoundary(sessionEnded);
     return accepted.length;
+  }
+
+  /**
+   * A failed write must not leave `ingest` half way: the events before it in the batch are already
+   * in the live state and marked as seen, so a caller that reads the batch again would skip them,
+   * and the ones after it would be skipped by a caller that does not. The write waits for the next
+   * flush instead. Later ones queue behind it without trying, because each try can wait for the
+   * whole busy timeout.
+   */
+  private recordFingerprint(event: CanonicalEvent, origin: 'ingest' | 'backfill'): void {
+    if (this.pendingFingerprints.length === 0) {
+      try {
+        this.store.recordRawFingerprint(event, origin);
+        return;
+      } catch (err) {
+        this.onError?.(err);
+        this.scheduleFlush();
+      }
+    }
+    this.pendingFingerprints.push({ event, origin });
   }
 
   /**
@@ -632,8 +654,8 @@ export class SessionCoordinator {
     }
     if (this.discarded) return true;
     const statusOnly = this.pendingEvents.length === 0 && this.pendingChanges.length === 0;
-    if (statusOnly && !this.explanationNeedsPersist()) return true;
-    if (statusOnly && this.state.latestSeq < 0) return true;
+    if (statusOnly && (!this.explanationNeedsPersist() || this.state.latestSeq < 0))
+      return this.flushFingerprints();
     const events = this.pendingEvents;
     const changes = this.pendingChanges;
     this.pendingEvents = [];
@@ -645,21 +667,39 @@ export class SessionCoordinator {
         this.store.upsertSession(this.summaryForStore());
       });
       this.persistedExplanationStatus = this.explanationStatusForStore();
-      this.flushFailures = 0;
-      return true;
     } catch (err) {
       this.pendingEvents = [...events, ...this.pendingEvents];
       this.pendingChanges = [...changes, ...this.pendingChanges];
-      this.flushFailures += 1;
-      this.onError?.(err);
-      const backoff = Math.min(
-        30_000,
-        this.opts.flushDelayMs * 2 ** Math.min(this.flushFailures, 8),
-      );
-      this.flushTimer = setTimeout(() => this.flush(), backoff);
-      this.flushTimer.unref?.();
+      this.retryFlush(err);
       return false;
     }
+    return this.flushFingerprints();
+  }
+
+  /** Writes the fingerprints an earlier failure left waiting. Events go first and never wait on it. */
+  private flushFingerprints(): boolean {
+    const waiting = this.pendingFingerprints;
+    if (waiting.length > 0) {
+      try {
+        this.store.transaction(() => {
+          for (const { event, origin } of waiting) this.store.recordRawFingerprint(event, origin);
+        });
+      } catch (err) {
+        this.retryFlush(err);
+        return false;
+      }
+      this.pendingFingerprints = [];
+    }
+    this.flushFailures = 0;
+    return true;
+  }
+
+  private retryFlush(err: unknown): void {
+    this.flushFailures += 1;
+    this.onError?.(err);
+    const backoff = Math.min(30_000, this.opts.flushDelayMs * 2 ** Math.min(this.flushFailures, 8));
+    this.flushTimer = setTimeout(() => this.flush(), backoff);
+    this.flushTimer.unref?.();
   }
 
   checkpoint(): void {
@@ -697,5 +737,6 @@ export class SessionCoordinator {
     }
     this.pendingEvents = [];
     this.pendingChanges = [];
+    this.pendingFingerprints = [];
   }
 }

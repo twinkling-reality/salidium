@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ProviderAdapter } from '@salidium/adapter-kit';
 import type { CanonicalEvent } from '@salidium/protocol';
@@ -276,6 +278,108 @@ describe('TranscriptTailer', () => {
     await sleep(120);
     expect(store.latestSeq('claude-code:s1')).toBe(0);
     expect(store.getSource(file)).toBeUndefined();
+  });
+
+  describe('when the database refuses a write', () => {
+    /** Records that name their line and hash, as the real adapters' do. */
+    const fingerprinted: ProviderAdapter = {
+      ...lineAdapter,
+      createRecordParser: (ctx) => {
+        const parser = lineAdapter.createRecordParser(ctx);
+        return {
+          parseRecord: (line, lineNo) =>
+            parser.parseRecord(line, lineNo).map((event) => ({
+              ...event,
+              source: {
+                ...event.source,
+                ref: {
+                  path: ctx.path,
+                  line: lineNo,
+                  recordHash: `sha256:${createHash('sha256').update(line).digest('hex')}`,
+                },
+              },
+            })),
+        };
+      },
+    };
+
+    function restart(): void {
+      tailer.stop();
+      registry.close();
+      store.close();
+      store = new SqliteStore(join(tmp, 'db.sqlite'));
+      registry = new SessionRegistry(store);
+      tailer = new TranscriptTailer({
+        adapters: [fingerprinted],
+        registry,
+        store,
+        log: createLogger('silent'),
+        sweepIntervalMs: 50,
+      });
+    }
+
+    const stored = () =>
+      store
+        .eventsAfter('claude-code:s1', -1)
+        .map((event) => (event.kind === 'agent.message' ? event.text : event.kind));
+
+    it('keeps turns read while another process holds the lock after a restart', async () => {
+      restart();
+      writeFileSync(file, '{"n":1}\n{"n":2}\n');
+      tailer.track(file);
+      await messages();
+      restart();
+
+      appendFileSync(file, '{"n":3}\n');
+      const other = new DatabaseSync(join(tmp, 'db.sqlite'));
+      try {
+        other.exec('BEGIN IMMEDIATE');
+        tailer.track(file);
+        // The store waits a second for the lock before it gives up, so the read has failed by now.
+        await sleep(100);
+        other.exec('COMMIT');
+      } finally {
+        other.close();
+      }
+      appendFileSync(file, '{"n":4}\n');
+      tailer.track(file);
+      await expect.poll(stored).toEqual(['line 1', 'line 2', 'line 3', 'line 4']);
+      await expect.poll(() => store.getSource(file)?.byteOffset).toBe(statSync(file).size);
+      restart();
+      expect(stored()).toEqual(['line 1', 'line 2', 'line 3', 'line 4']);
+    });
+
+    it('reads the lines again when the store fails before it takes them', async () => {
+      restart();
+      await tailer.start(tmp, 0);
+      const existing = store.existingEventIds.bind(store);
+      let failures = 2;
+      store.existingEventIds = (...args) => {
+        if (failures-- > 0)
+          throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
+        return existing(...args);
+      };
+      writeFileSync(file, '{"n":1}\n{"n":2}\n');
+      tailer.track(file);
+      await expect.poll(stored).toEqual(['line 1', 'line 2']);
+      await expect.poll(() => store.getSource(file)?.byteOffset).toBe(statSync(file).size);
+    });
+
+    it('goes on after an error that reading again would only repeat', async () => {
+      restart();
+      await tailer.start(tmp, 0);
+      const existing = store.existingEventIds.bind(store);
+      store.existingEventIds = (sessionId, ids) => {
+        if (ids.some((id) => id.endsWith('msg:1'))) throw new Error('cannot apply this record');
+        return existing(sessionId, ids);
+      };
+      writeFileSync(file, '{"n":1}\n');
+      tailer.track(file);
+      await sleep(150);
+      appendFileSync(file, '{"n":2}\n');
+      tailer.track(file);
+      await expect.poll(stored).toEqual(['line 2']);
+    });
   });
 
   it('delivers a record written across two appends exactly once', async () => {

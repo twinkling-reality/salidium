@@ -107,3 +107,51 @@ describe('SessionCoordinator runtime validation', () => {
     store.close();
   });
 });
+
+describe('SessionCoordinator when a fingerprint cannot be written', () => {
+  it('stores the new events around it and writes it with a later flush', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'salidium-fingerprint-'));
+    dirs.push(dir);
+    const store = new SqliteStore(join(dir, 'db.sqlite'));
+    const sessionId = 'claude-code:fingerprint';
+    const event = (n: number): CanonicalEvent => ({
+      id: `${sessionId}#msg:${n}`,
+      sessionId,
+      ts: `2026-08-16T10:30:0${n}.000Z`,
+      tsSource: 'provider',
+      source: { provider: 'claude-code', channel: 'transcript' },
+      kind: 'agent.message',
+      text: `line ${n}`,
+    });
+    const coordinator = SessionCoordinator.load({
+      sessionId,
+      provider: 'claude-code',
+      providerSessionId: 'fingerprint',
+      store,
+      listener: { onEvents() {}, onSummary() {} },
+      options: { explain: false },
+    });
+    coordinator.ingest([event(1)]);
+    expect(coordinator.flush()).toBe(true);
+
+    let locked = true;
+    const written: string[] = [];
+    store.recordRawFingerprint = (candidate) => {
+      if (candidate.id !== event(1).id) return false;
+      if (locked) throw new Error('database is locked');
+      written.push(candidate.id);
+      return true;
+    };
+    expect(coordinator.ingest([event(2), event(1), event(3)])).toBe(2);
+    // Unfinished, so a caller must not save a cursor past these lines yet.
+    expect(coordinator.flush()).toBe(false);
+    expect(store.eventsAfter(sessionId, -1).map((stored) => stored.id)).toEqual(
+      [1, 2, 3].map((n) => event(n).id),
+    );
+    locked = false;
+    expect(coordinator.flush()).toBe(true);
+    expect(written).toEqual([event(1).id]);
+    coordinator.close();
+    store.close();
+  });
+});
