@@ -52,6 +52,9 @@ for (const name of names) {
  * minor's in `fixtures/v1/<major.minor>/`. The current minor's set must be exactly what the shipped
  * runtime accepts and validate under the shipped schema and every released copy; an older set must
  * still validate under its own released copy, which is what it was published against.
+ *
+ * A minor version may add a document, so each version answers for the documents it published and
+ * not for later ones. It may never drop one: every version has to hold all of its predecessor's.
  */
 const schemaFile = (name, released) =>
   require.resolve(
@@ -60,7 +63,13 @@ const schemaFile = (name, released) =>
 const validates = (name, value, released) =>
   z.fromJSONSchema(JSON.parse(readFileSync(schemaFile(name, released), 'utf8'))).safeParse(value)
     .success;
-const releasedVersions = readdirSync(new URL('schema/v1/released/', rootUrl));
+const minorOf = (version) => Number(version.split('.')[1]);
+const byMinor = (left, right) => minorOf(left) - minorOf(right);
+const releasedVersions = readdirSync(new URL('schema/v1/released/', rootUrl)).sort(byMinor);
+const releasedNames = (version) =>
+  readdirSync(new URL(`schema/v1/released/${version}/`, rootUrl))
+    .filter((file) => file.endsWith('.schema.json'))
+    .map((file) => file.slice(0, -'.schema.json'.length));
 const current = `${CONSUMER_CONTRACT.major}.${CONSUMER_CONTRACT.minor}`;
 const fixtureRoot = new URL('fixtures/v1/', rootUrl);
 const versions = [
@@ -70,21 +79,32 @@ const versions = [
     .map((entry) => entry.name),
 ];
 if (!versions.includes(current)) throw new Error(`no retained fixtures for ${current}`);
+const documentsOf = new Map([
+  ...releasedVersions.map((version) => [version, releasedNames(version)]),
+  [current, names],
+]);
+const documented = [...documentsOf.keys()].sort(byMinor);
+for (const [index, version] of documented.entries())
+  for (const name of documentsOf.get(documented[index - 1]) ?? [])
+    if (!documentsOf.get(version).includes(name))
+      throw new Error(`${version} dropped ${name}, which ${documented[index - 1]} published`);
 let fixtureCount = 0;
 for (const version of versions) {
+  const expected = documentsOf.get(version);
+  if (!expected) throw new Error(`${version} has retained fixtures but no released schemas`);
   const dir = version === '1.0' ? fixtureRoot : new URL(`${version}/`, fixtureRoot);
   const files = readdirSync(dir).filter((file) => file.endsWith('.json'));
   const covered = new Set();
   for (const file of files) {
     const value = JSON.parse(readFileSync(new URL(file, dir), 'utf8'));
     const name = String(value.format).replace(/^salidium\./, '');
-    if (!names.includes(name))
+    if (!expected.includes(name))
       throw new Error(`${version}/${file}: unrecognized format ${value.format}`);
     if (version === current) {
       CONSUMER_DOCUMENTS[name].parse(value);
       if (!validates(name, value)) throw new Error(`${file}: rejected by the shipped JSON Schema`);
       for (const released of releasedVersions)
-        if (!validates(name, value, released))
+        if (documentsOf.get(released).includes(name) && !validates(name, value, released))
           throw new Error(`${file}: rejected by the released ${released} JSON Schema`);
     } else if (!validates(name, value, version)) {
       throw new Error(`${version}/${file}: rejected by its own released JSON Schema`);
@@ -92,7 +112,7 @@ for (const version of versions) {
     covered.add(name);
     fixtureCount += 1;
   }
-  for (const name of names)
+  for (const name of expected)
     if (!covered.has(name)) throw new Error(`no ${version} fixture covers ${name}`);
 }
 
