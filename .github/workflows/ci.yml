@@ -18,6 +18,39 @@ permissions:
   contents: read
 
 jobs:
+  # In a job of its own, because an advisory is news about somebody else's package. As the first
+  # step of `check` it skipped lint, build and tests on every commit until the update was made, and
+  # a real break in that time looked the same as the advisory. It is as strict as it was: any high
+  # advisory still fails the run, and the release workflows still stop on one.
+  audit:
+    name: Dependency advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+
+      - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # All three read lockfiles, so nothing is installed. Each runs whatever the one before it
+      # found, and the first says whether an advisory reaches what users install.
+      - name: What the CLI ships
+        run: pnpm audit --prod --audit-level high
+
+      - name: Everything in the workspace, build and test tools included
+        if: ${{ !cancelled() }}
+        run: pnpm audit --audit-level high
+
+      # `npm audit --audit-level=high` with named, dated exceptions; see the script for why.
+      - name: The site
+        if: ${{ !cancelled() }}
+        working-directory: apps/site
+        run: node scripts/audit.mjs
+
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -33,8 +66,6 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-
-      - run: pnpm audit --audit-level high
 
       - run: pnpm lint
 
@@ -267,9 +298,6 @@ jobs:
           cache-dependency-path: apps/site/package-lock.json
 
       - run: npm ci
-
-      # `npm audit --audit-level=high` with named, dated exceptions; see the script for why.
-      - run: node scripts/audit.mjs
 
       - run: npm run lint
 
