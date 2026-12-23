@@ -234,12 +234,17 @@ export {
   overlayWorkingTree,
 } from './projectMap/workingTreeOverlay.ts';
 export { effectiveCadence } from './sessions/sessionCoordinator.ts';
+export { type ErasedOutside, eraseOutsideStore } from './storage/eraseOutside.ts';
 export type {
   StoreLayoutInspection,
   StoreOptimizationOptions,
   StoreOptimizationResult,
 } from './storage/optimizeStore.ts';
-export { inspectStoreLayout, optimizeStoreLayout } from './storage/optimizeStore.ts';
+export {
+  inspectStoreLayout,
+  optimizeStoreLayout,
+  removeStaleStoreCopies,
+} from './storage/optimizeStore.ts';
 export type {
   AuditMessageRow,
   CheckpointRow,

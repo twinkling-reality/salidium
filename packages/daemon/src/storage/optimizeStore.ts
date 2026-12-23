@@ -6,12 +6,13 @@ import {
   fsyncSync,
   linkSync,
   openSync,
+  readdirSync,
   renameSync,
   statfsSync,
   statSync,
   unlinkSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   decodeCheckpointValue,
@@ -413,6 +414,38 @@ function unlinkIfPresent(path: string): void {
 }
 
 /**
+ * Removes copies of the store that an interrupted optimization left beside it. Nothing else reads
+ * them, and each holds the whole history, also of sessions forgotten since. The store itself has to
+ * open first, because one of the two kinds is what a failed swap would be recovered from.
+ */
+export function removeStaleStoreCopies(path: string): number {
+  if (!existsSync(path)) return 0;
+  const name = basename(path);
+  const copies = readdirSync(dirname(path)).flatMap((file) => {
+    if (!file.startsWith(`${name}.`)) return [];
+    const match = /^\.(?:optimizing|pre-optimize)-(\d+)-\d+(?:-wal|-shm|-journal)?$/.exec(
+      file.slice(name.length),
+    );
+    // A copy whose process still runs is at work.
+    return match && !otherProcessRuns(Number(match[1])) ? [join(dirname(path), file)] : [];
+  });
+  if (copies.length === 0) return 0;
+  if (inspectStoreLayout(path).schemaVersion === undefined) return 0;
+  for (const copy of copies) unlinkIfPresent(copy);
+  return copies.length;
+}
+
+function otherProcessRuns(pid: number): boolean {
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
  * Rewrites the authoritative store into a verified sibling, then atomically swaps one directory
  * entry. The source is not changed until the copy has passed counts, logical digests, and SQLite's
  * integrity check. A hard-link rollback copy remains until the replacement reopens successfully.
@@ -421,6 +454,7 @@ export function optimizeStoreLayout(
   path: string,
   options: StoreOptimizationOptions = {},
 ): StoreOptimizationResult {
+  removeStaleStoreCopies(path);
   const beforeLayout = inspectStoreLayout(path);
   const walPath = `${path}-wal`;
   const beforeBytes = statSync(path).size + (existsSync(walPath) ? statSync(walPath).size : 0);

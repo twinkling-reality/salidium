@@ -1,0 +1,110 @@
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { parseSessionId } from '@salidium/protocol';
+import { UNATTRIBUTED_SUFFIX } from '../ingest/limits.ts';
+import { removeStaleStoreCopies } from './optimizeStore.ts';
+
+export interface ErasedOutside {
+  /** Hook payloads that had been set aside and were never recorded. */
+  payloads: number;
+  /** Rows about a session in the Explorer's own database. */
+  explorerRows: number;
+  /** What could not be removed, in a form that is safe to log. */
+  problems: string[];
+}
+
+/**
+ * Removes what Salidium keeps about forgotten sessions beside its store: the Explorer's row with the
+ * title and prompts of a session, and raw hook payloads the drain had set aside. Forgetting
+ * everything also removes the Explorer's copies of source files and any copy of the store that an
+ * interrupted optimization left. It never throws: the sessions themselves are gone already, and the
+ * caller says what is left.
+ */
+export function eraseOutsideStore(
+  home: string,
+  forgotten: readonly string[] | 'all',
+): ErasedOutside {
+  const erased: ErasedOutside = { payloads: 0, explorerRows: 0, problems: [] };
+  const attempt = (what: string, work: () => void) => {
+    try {
+      work();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      erased.problems.push(code ? `${what} (${code})` : what);
+    }
+  };
+  if (forgotten !== 'all' && forgotten.length === 0) return erased;
+  attempt('Explorer records', () => {
+    erased.explorerRows = eraseExplorerRows(join(home, 'engine', 'drift', 'drift.db'), forgotten);
+  });
+  attempt('payloads set aside', () => {
+    erased.payloads = eraseSetAside(join(home, 'spool', 'pending'), forgotten);
+  });
+  if (forgotten === 'all') {
+    attempt('Explorer source copies', () =>
+      rmSync(join(home, 'engine', 'snapshots'), { recursive: true, force: true }),
+    );
+    attempt('leftover store copies', () => removeStaleStoreCopies(join(home, 'salidium.db')));
+  }
+  return erased;
+}
+
+/** Only the Explorer's row, for a session whose text was cleaned and not forgotten. */
+export function eraseExplorerRecord(home: string, sessionId: string): void {
+  eraseExplorerRows(join(home, 'engine', 'drift', 'drift.db'), [sessionId]);
+}
+
+function eraseExplorerRows(path: string, forgotten: readonly string[] | 'all'): number {
+  if (!existsSync(path)) return 0;
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('PRAGMA busy_timeout = 1000; PRAGMA secure_delete = ON;');
+    const known = db
+      .prepare("SELECT 1 AS yes FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get('session_attributions');
+    if (!known) return 0;
+    const removed =
+      forgotten === 'all'
+        ? Number(db.prepare('DELETE FROM session_attributions').run().changes)
+        : Number(
+            db
+              .prepare(
+                'DELETE FROM session_attributions WHERE session_id IN (SELECT value FROM json_each(?))',
+              )
+              .run(JSON.stringify(forgotten)).changes,
+          );
+    // This small database was written without overwriting what it deletes, so it is rebuilt.
+    if (removed > 0 || forgotten === 'all') {
+      db.exec('VACUUM');
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    }
+    return removed;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Payloads are set aside because they name no provider or are too large, and so before anything in
+ * them is redacted. Which session one belongs to is only in its content.
+ */
+function eraseSetAside(pending: string, forgotten: readonly string[] | 'all'): number {
+  if (!existsSync(pending)) return 0;
+  const names =
+    forgotten === 'all'
+      ? []
+      : forgotten.map((id) => Buffer.from(parseSessionId(id)?.providerSessionId ?? id));
+  let removed = 0;
+  for (const file of readdirSync(pending)) {
+    if (!file.endsWith('.oversized') && !file.endsWith(UNATTRIBUTED_SUFFIX)) continue;
+    const path = join(pending, file);
+    if (forgotten !== 'all') {
+      const content = readFileSync(path);
+      if (!names.some((name) => content.includes(name))) continue;
+    }
+    rmSync(path, { force: true });
+    removed += 1;
+  }
+  return removed;
+}

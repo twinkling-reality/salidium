@@ -4,8 +4,10 @@ import { formatBytes, basename as pathBasename } from '@salidium/core';
 import {
   chooseRetentionPolicy,
   daemonPaths,
+  eraseOutsideStore,
   inspectStoreLayout,
   readDaemonJson,
+  removeStaleStoreCopies,
   resolveOperationalConfig,
   runRetentionCompactionMaintenance,
   SqliteStore,
@@ -305,6 +307,10 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
         return 2;
       }
       const applied = store.applyRetention(effectivePolicy());
+      eraseTraces(
+        store,
+        applied.sessions.map((session) => session.id),
+      );
       process.stdout.write(
         `Forgot ${applied.sessions.length} complete session${applied.sessions.length === 1 ? '' : 's'} (${formatBytes(applied.bytes)}, ${applied.eventCount} events). SQLite can reuse the freed pages; run \`salidium retention compact\` offline to return them to the OS.\n`,
       );
@@ -325,6 +331,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
         );
         return 2;
       }
+      removeStaleStoreCopies(db);
       runRetentionCompactionMaintenance(salidiumHome, () => store.compact());
       const compactedBytes = statSync(db).size;
       process.stdout.write(
@@ -369,6 +376,23 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
   } finally {
     store.close();
   }
+}
+
+/** The rest of a removal while Salidium is stopped: what is kept elsewhere, and the freed pages. */
+function eraseTraces(store: SqliteStore, removed: readonly string[] | 'all'): void {
+  if (removed !== 'all' && removed.length === 0) return;
+  const erased = eraseOutsideStore(salidiumHome, removed);
+  const problems = store.eraseRemoved()
+    ? erased.problems
+    : [...erased.problems, 'the write-ahead log, which another program is reading'];
+  if (erased.payloads > 0)
+    process.stderr.write(
+      `Also removed ${erased.payloads} hook payload${erased.payloads === 1 ? '' : 's'} that had been set aside.\n`,
+    );
+  if (problems.length > 0)
+    process.stderr.write(
+      `Not removed: ${problems.join('; ')}. Run \`salidium storage compact\` to remove what is left in the database files.\n`,
+    );
 }
 
 export async function runStorageCommand(
@@ -503,6 +527,7 @@ export async function runStorageCommand(
       const applied = store.applyStorageDeletion(scope);
       if (applied.status !== 'deleted') return 1;
       const result = applied.result;
+      eraseTraces(store, scope.kind === 'all' ? 'all' : applied.removedSessionIds);
       if (!options.quiet) {
         if (options.json) process.stdout.write(`${JSON.stringify(result)}\n`);
         else
@@ -653,6 +678,7 @@ export async function runForgetCommand(
       process.stderr.write(`unknown session: ${arg}\n`);
       return 1;
     }
+    eraseTraces(store, [arg]);
   } finally {
     store.close();
   }

@@ -77,6 +77,8 @@ export class SessionRegistry {
   onPersistError: ((sessionId: string, err: unknown) => void) | undefined;
   /** Called once for each forgotten session in which the agent goes on working, unrecorded. */
   onForgottenActivity: ((sessionId: string, since: string) => void) | undefined;
+  /** Called after sessions were removed, for what is kept about them outside the store. */
+  onRemoved: ((removed: readonly string[] | 'all') => void) | undefined;
   private readonly reportedForgotten = new Set<string>();
   /** The opening record of a session that retention removed, held until new work arrives. */
   private readonly earlierStarts = new Map<string, CanonicalEvent>();
@@ -548,7 +550,10 @@ export class SessionRegistry {
     }
     this.lastTouched.delete(sessionId);
     this.readCache.delete(sessionId);
-    if (this.store.forgetSession(sessionId) && userSession) this.notifyRemoved(sessionId);
+    if (this.store.forgetSession(sessionId)) {
+      if (userSession) this.notifyRemoved(sessionId);
+      this.onRemoved?.([sessionId]);
+    }
   }
 
   previewDeletion(scope: StorageDeletionScope, now = new Date()): StorageDeletionPreview {
@@ -583,6 +588,7 @@ export class SessionRegistry {
         this.readCache.delete(id);
         if (userIds.has(id)) this.notifyRemoved(id);
       }
+      this.onRemoved?.(scope.kind === 'all' ? 'all' : applied.removedSessionIds);
     }
     return applied;
   }
@@ -594,6 +600,7 @@ export class SessionRegistry {
       ...this.live.keys(),
     ]);
     for (const row of removed.sessions) this.notifyRemoved(row.id);
+    if (removed.sessions.length > 0) this.onRemoved?.(removed.sessions.map((row) => row.id));
     return removed;
   }
 

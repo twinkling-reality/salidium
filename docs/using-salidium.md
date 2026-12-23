@@ -257,6 +257,13 @@ session while keeping your settings, consumer credentials, and hook configuratio
 everything…** or `salidium storage forget --all [--yes]`. Every deletion records session tombstones
 and preserves source cursors so deleted transcripts are not re-imported.
 
+A deletion overwrites what it removes, in the store file and in its write-ahead log, and also
+removes the Explorer's record of those sessions and any hook payload set aside that belongs to
+them. Forgetting everything removes all set aside payloads and the Explorer's copies of source
+files too. A store that was larger than 2 GB when it was upgraded from version 0.9.0 or earlier can
+keep fragments of old text inside the file, as SQLite moves rows between pages; `salidium storage
+compact` writes the file anew and is the step that leaves none.
+
 When a new version recognizes more kinds of secrets, the daemon goes through the stored history once
 in the background and applies the new rules to it. Only the text changes: every event keeps its id,
 order, time and source. The log says when it is done and how many events changed.
@@ -273,8 +280,9 @@ answer carries the moment it was true rather than presenting itself as live.
 
 `salidium maintenance queue` lists bounded queue metadata without reading payloads. Its totals count
 envelopes waiting to be stored. Quarantined files, an oversized payload or an envelope that names no
-provider, are listed after them with their own count: they are kept as evidence, each was recorded
-as a collection gap, and no drain will store them.
+provider, are listed after them with their own count: they are kept as evidence until you
+forget the session they belong to or everything, each was recorded as a collection gap, and no drain
+will store them.
 `salidium maintenance drain` asks the running daemon to make bounded batches durable; repeat or add
 `--wait=SECONDS` to wait for empty. `salidium maintenance optimize --dry-run` reports the queue and
 free-space preflight. The actual optimize flow drains, pauses, stops, checkpoints, performs the

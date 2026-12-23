@@ -124,7 +124,8 @@ import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
-import { inspectStoreLayout } from './storage/optimizeStore.ts';
+import { eraseExplorerRecord, eraseOutsideStore } from './storage/eraseOutside.ts';
+import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeStore.ts';
 import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
 import { createSqliteStore, SCHEMA_VERSION } from './storage/sqliteStore.ts';
 
@@ -312,6 +313,16 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   const adapters = providerRegistry.adaptersFor(config.providers);
 
   const store = (overrides.storeFactory ?? createSqliteStore)(paths.db);
+  let logRetryTimer: NodeJS.Timeout | undefined;
+  try {
+    const copies = removeStaleStoreCopies(paths.db);
+    if (copies > 0)
+      log.info('removed store copies left by an interrupted optimization', { copies });
+  } catch (err) {
+    log.warn('store copies left by an interrupted optimization were not removed', {
+      err: String(err),
+    });
+  }
   const persistedOperations = configBackend.read({ migrate: true });
   if (
     persistedOperations.stored.settings.retention?.days === undefined &&
@@ -389,10 +400,26 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   };
   registry.onPersistError = (sessionId, err) =>
     log.warn('persist failed; will retry', { sessionId, err: String(err) });
+  const emptyLog = () => {
+    if (!store.truncateLog || store.truncateLog()) return;
+    // A reader still needs the log. What was removed must not stay in it, so this is asked again.
+    logRetryTimer ??= setInterval(() => {
+      if (!store.truncateLog?.()) return;
+      clearInterval(logRetryTimer);
+      logRetryTimer = undefined;
+    }, 2_000);
+    logRetryTimer.unref();
+  };
   let lastRecordedAt = Date.now();
   registry.subscribeAll(() => {
     lastRecordedAt = Date.now();
   });
+  registry.onRemoved = (removed) => {
+    const erased = eraseOutsideStore(config.home, removed);
+    for (const problem of erased.problems)
+      log.warn('something about forgotten sessions could not be removed', { what: problem });
+    emptyLog();
+  };
   registry.onForgottenActivity = (sessionId, since) => {
     log.warn('a forgotten session is in use again; its new work is not recorded', { sessionId });
     try {
@@ -463,6 +490,16 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     isPaused: backgroundWorkIsPaused,
     release: (sessionId) => registry.release(sessionId),
     isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
+    onChanged: (sessionId) => {
+      try {
+        eraseExplorerRecord(config.home, sessionId);
+      } catch (err) {
+        log.warn('the Explorer record of a cleaned session was not removed', {
+          sessionId,
+          err: String(err),
+        });
+      }
+    },
   });
   const locations = new FileLocationEnricher(registry, log);
   const token = randomBytes(32).toString('hex');
@@ -1186,6 +1223,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     hooks.stop();
     git.stop();
     locations.stop();
+    if (logRetryTimer) clearInterval(logRetryTimer);
     await historyCleaning.stop();
     await historyWarmup.stop();
     await companion.close();
