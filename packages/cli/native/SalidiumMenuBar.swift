@@ -1280,6 +1280,7 @@ private final class AppDelegate: NSObject,
         runCLI(["stop", "--quiet"], label: "Stopping", failed: "stop")
     }
 
+    /// The command's JSON, also when it refused: a refusal says why in its `message`.
     private func runCliCaptureJson(_ arguments: [String]) -> [String: Any]? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: configuration.node)
@@ -1293,9 +1294,8 @@ private final class AppDelegate: NSObject,
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
             let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
             return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         } catch {
             return nil
@@ -1325,33 +1325,45 @@ private final class AppDelegate: NSObject,
         }
     }
 
+    private func confirmOpeningToNetwork(_ refusal: [String: Any]) -> Bool {
+        let host = refusal["host"] as? String ?? "this Mac"
+        let port = refusal["port"] as? Int ?? 0
+        let encrypted = refusal["encrypted"] as? Bool ?? false
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Open Salidium to other devices on your network?"
+        alert.informativeText = "Salidium will listen on \(host), port \(port). "
+            + (encrypted
+                ? "The connection is encrypted with your certificate. "
+                : "The connection is not encrypted: anyone who can watch this network can read what the paired device shows, your prompts and replies included, and can copy its key. ")
+            + "A paired device can read every session and change nothing. It stays open until you run “salidium companion disable”."
+        alert.addButton(withTitle: "Open and Pair")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     @objc func pairCompanionDisplay() {
-        var pairingUrl: String?
-        if let payload = runCliCaptureJson(["companion", "pair", "--json"]) {
-            if let direct = payload["url"] as? String, !direct.isEmpty {
-                pairingUrl = direct
-            } else if let primary = payload["primaryUrl"] as? String, !primary.isEmpty {
-                pairingUrl = primary
-            }
+        var payload = runCliCaptureJson(["companion", "pair", "--json"])
+        if let refusal = payload, refusal["error"] as? String == "confirmation-required" {
+            guard confirmOpeningToNetwork(refusal) else { return }
+            payload = runCliCaptureJson(["companion", "pair", "--yes", "--json"])
         }
-        if pairingUrl == nil {
-            if let endpoint = Self.readEndpoint(configuration: configuration) ?? snapshot.endpoint {
-                let host = Host.current().localizedName?
-                    .replacingOccurrences(of: " ", with: "-") ?? "localhost"
-                pairingUrl = "http://\(host).local:\(endpoint.port)/#token=\(endpoint.token)&companion=1"
-            }
-        }
-        guard let resolvedUrl = pairingUrl else {
-            showError("Salidium could not prepare a companion pairing link",
-                      detail: "Start Salidium first, then try pairing again.")
+        guard let resolvedUrl = payload?["url"] as? String, !resolvedUrl.isEmpty else {
+            showError("Salidium could not pair a device",
+                      detail: payload?["message"] as? String
+                          ?? "Start Salidium first, then try pairing again.")
             return
         }
+        let encrypted = payload?["encrypted"] as? Bool ?? false
 
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "Pair Companion Display (iPad)"
-        alert.informativeText = "Scan with the iPad Camera app to open Salidium in Companion Display mode."
+        alert.informativeText = "Scan with the iPad Camera app to read your sessions there."
+            + (encrypted ? "" : " The connection is not encrypted.")
+            + " To close it again, run “salidium companion disable”."
         alert.addButton(withTitle: "Copy Pairing URL")
         alert.addButton(withTitle: "Done")
 

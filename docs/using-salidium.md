@@ -459,6 +459,40 @@ like the other `SALIDIUM_*` overrides; re-run `salidium service install` after c
 Salidium 0.9.0 and later read these settings, which a tool can tell from `salidium.version` in
 the discovery document.
 
+## Read your sessions on another device
+
+An iPad or another device on your network can show your sessions while an agent works. Start
+Salidium, then run:
+
+```sh
+salidium companion pair "Kitchen tablet"
+```
+
+Salidium says what it is about to open and asks first. After a yes it prints a QR code and a link for
+that device. A paired device can read every session, raw records included, and can change nothing.
+
+**The connection is not encrypted unless you give a certificate.** Anyone who can watch the network
+can read what the device shows, your prompts and replies included, and can copy its key and use it.
+On a network you do not trust, use one of these:
+
+- `--tls-cert=PATH --tls-key=PATH` encrypts it with your own certificate.
+- `--url=https://NAME` with no certificate is for something that already forwards https to this
+  computer, such as `tailscale serve`. Salidium then listens on `127.0.0.1` only and opens nothing to
+  the network. Forward to the companion port it prints, never to Salidium's own port.
+
+What stays open, and how to close it:
+
+- Salidium listens for paired devices on one address and on the port after its own, `47823` by
+  default. `--host=IP` and `--port=N` choose others, and only those options change what is stored.
+  If this computer's address changes, as it can on another network, pair again with `--host`.
+- `salidium companion status` says whether anything is open, and where.
+- `salidium companion revoke ID` unpairs one device. `salidium companion disable` closes the listener
+  for all of them. Both work at once, with no restart.
+- A device's key does not expire, and disabling does not unpair. `salidium companion list` shows them.
+
+Your system's firewall may ask whether to accept incoming connections for Node. Salidium does not
+change firewall settings.
+
 ## Map a repository (experimental)
 
 Salidium can map a repository at one commit: its tracked files, the modules its `package.json`,
@@ -534,6 +568,7 @@ blast-radius neighbors.
 | `salidium service uninstall` | Remove only the macOS service runtime and LaunchAgents; keep local data. |
 | `salidium explanations` | Show or change model-call frequency. |
 | `salidium consumer create <label>` / `list` / `revoke <id>` | Manage read-only credentials for local tools. |
+| `salidium companion pair [name]` / `status` / `list` / `revoke <id>` / `disable` | Let another device on your network read your sessions. Asks before it opens anything. |
 | `salidium map allow <repository>` / `list` / `revoke <repository>` | Choose which repositories Salidium may map (experimental). |
 | `salidium map show <repository> [commit]` | Print a summary of a repository's map at a commit. |
 | `salidium review [path]` | Run structural change review over working-tree edits or `--base <ref> [--head <ref>]`, emit `--format text\|json\|markdown\|sarif` (including AST/CFG boundary dataflow SARIF rules), enforce CI gates (`--fail-on-invariant`, `--fail-on-risk medium\|high`), attach cross-service `--repo <path>`, or enable `--precise` compiler/SCIP soundness. |

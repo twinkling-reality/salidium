@@ -415,4 +415,17 @@ describe('menu bar byte rendering', () => {
     expect(swift).toContain('title: "Open in Browser"');
     expect(swift).toContain('#selector(openInBrowser)');
   });
+
+  it('pairs a device only through the command that asks, and never with the owner token', () => {
+    const swift = readFileSync(
+      join(import.meta.dirname, '..', 'native', 'SalidiumMenuBar.swift'),
+      'utf8',
+    );
+    const body = /@objc func pairCompanionDisplay\(\)[\s\S]*?\n {4}}/.exec(swift)?.[0] ?? '';
+    const asks = body.indexOf('guard confirmOpeningToNetwork(');
+    const agrees = body.indexOf('"--yes"');
+    expect(asks).toBeGreaterThan(0);
+    expect(agrees).toBeGreaterThan(asks);
+    expect(body).not.toContain('token');
+  });
 });

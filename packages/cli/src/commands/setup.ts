@@ -1,33 +1,37 @@
 import { homedir } from 'node:os';
 import {
-  type CompanionConfig,
   connectBuiltInHooks,
   DEFAULT_PORT,
   daemonPaths,
   disableCompanionMode,
-  discoverCompanionAddresses,
-  enableCompanionMode,
-  type IssuedCompanionCredential,
-  inspectBuiltInHooks,
-  issueCompanionCredential,
   loadCompanionConfig,
   readDaemonJson,
-  renderTerminalQr,
   TriadBridge,
   type TriadStatus,
   writeRelayScript,
 } from '@salidium/daemon';
+import {
+  type CompanionCliIo,
+  type CompanionDaemon,
+  type CompanionPairing,
+  type CompanionRefusal,
+  pairCompanion,
+  pairingLines,
+  runningCompanionDaemon,
+} from './companion.ts';
 import { ensureDaemon, salidiumHome } from './shared.ts';
 
 export const SETUP_HELP = `Usage:
-  salidium setup [--companion] [--no-companion] [--stack] [--name=LABEL] [--url=BASE_URL] [--json]
+  salidium setup [--companion] [--no-companion] [--stack] [--name=LABEL] [--url=BASE_URL] [--yes]
+                 [--json]
 
 Local-first setup for Salidium and sibling stack integrations:
   1. Configures provider hooks (Claude Code & Codex) idempotently
-  2. Starts or verifies the local Salidium background daemon on 127.0.0.1 by default
+  2. Starts or verifies the local Salidium background daemon on 127.0.0.1
   3. Auto-discovers sibling stack services (Seorak :4317, Palate MCP, Noru Flow perception)
-  4. When --companion or --stack is passed, enables Companion Display mode (0.0.0.0) before
-     starting the daemon and prints the iPad Pro pairing QR code (--no-companion disables it)
+  4. When --companion or --stack is passed, pairs an iPad or other device and prints its QR code.
+     That opens Salidium to your network, so it asks first, unless --yes is given
+     (--no-companion closes it)
 `;
 
 export interface SetupCommandOptions {
@@ -37,16 +41,15 @@ export interface SetupCommandOptions {
   stack?: boolean;
   json?: boolean;
   skipDaemon?: boolean;
+  yes?: boolean;
   label?: string;
   urlOverride?: string;
   triadBridge?: TriadBridge;
   ensureDaemon?: () => Promise<{ port: number; pid: number }>;
+  companionDaemon?: CompanionDaemon;
 }
 
-export interface SetupCommandIo {
-  out: (text: string) => void;
-  err: (text: string) => void;
-}
+export type SetupCommandIo = CompanionCliIo;
 
 export async function runSetupCommand(
   argv: readonly string[],
@@ -78,37 +81,23 @@ export async function runSetupCommand(
   writeRelayScript(paths.hooksDir, home);
 
   const hooksConfigured: string[] = [];
+  const hooksRefused: { provider: string; reason: string }[] = [];
   for (const provider of ['claude-code', 'codex'] as const) {
     try {
-      inspectBuiltInHooks(provider, userHome, home);
       connectBuiltInHooks(provider, userHome, home);
       hooksConfigured.push(provider);
-    } catch {
-      // Ignore provider hook configuration failure if provider home is absent.
+    } catch (error) {
+      hooksRefused.push({
+        provider,
+        reason: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
   const nameFlag = argv.find((a) => a.startsWith('--name='))?.slice('--name='.length);
   const urlFlag = argv.find((a) => a.startsWith('--url='))?.slice('--url='.length);
-  const label = options.label ?? nameFlag ?? 'iPad Pro Companion';
-  const urlOverride = options.urlOverride ?? urlFlag;
-
-  let preparedCompanion:
-    | {
-        config: CompanionConfig;
-        issued: IssuedCompanionCredential;
-      }
-    | undefined;
-
-  if (explicitDisableCompanion && loadCompanionConfig(home).enabled) {
-    disableCompanionMode(home);
-  } else if (enableCompanion) {
-    const config = enableCompanionMode(home, {
-      ...(urlOverride ? { pairingBaseUrl: urlOverride } : {}),
-    });
-    const issued = issueCompanionCredential(home, label);
-    preparedCompanion = { config, issued };
-  }
+  const label = options.label ?? nameFlag;
+  const url = options.urlOverride ?? urlFlag;
 
   let port = readDaemonJson(home)?.port ?? DEFAULT_PORT;
   let pid: number | null = readDaemonJson(home)?.pid ?? null;
@@ -127,29 +116,30 @@ export async function runSetupCommand(
   const bridge = options.triadBridge ?? new TriadBridge({ userHome });
   const triad: TriadStatus = await bridge.getStatus({ force: true });
 
-  let pairing: {
-    id: string;
-    name: string;
-    token: string;
-    url: string;
-    candidateUrls: string[];
-  } | null = null;
-
-  if (preparedCompanion) {
-    const { config: companionConfig, issued } = preparedCompanion;
-    const addresses = discoverCompanionAddresses(port, companionConfig);
-    const baseUrl = (urlOverride || addresses.primaryUrl).replace(/\/+$/, '');
-    const pairingUrl = `${baseUrl}/#companion=${issued.token}`;
-    pairing = {
-      id: issued.id,
-      name: issued.name,
-      token: issued.token,
-      url: pairingUrl,
-      candidateUrls: addresses.urls.map(
-        (u) => `${u.replace(/\/+$/, '')}/#companion=${issued.token}`,
-      ),
-    };
+  // After the daemon is up: pairing hands out a link only once something answers on it.
+  let pairing: CompanionPairing | null = null;
+  let companionRefused: CompanionRefusal | null = null;
+  if (explicitDisableCompanion) {
+    if (loadCompanionConfig(home).enabled) {
+      disableCompanionMode(home);
+      await (options.companionDaemon ?? runningCompanionDaemon(home)).apply();
+    }
+  } else if (enableCompanion) {
+    const paired = await pairCompanion(
+      home,
+      label,
+      url ? { pairingBaseUrl: url } : {},
+      {
+        json: jsonOutput,
+        yes: options.yes ?? argv.includes('--yes'),
+        ...(options.companionDaemon ? { daemon: options.companionDaemon } : {}),
+      },
+      io,
+    );
+    if (paired.ok) pairing = paired.value;
+    else companionRefused = paired.refusal;
   }
+  const exitCode = companionRefused ? 1 : 0;
 
   if (jsonOutput) {
     io.out(
@@ -157,19 +147,22 @@ export async function runSetupCommand(
         {
           daemon: { port, pid, home },
           hooksConfigured,
+          hooksRefused,
           triad,
           companion: pairing,
+          companionRefused,
         },
         null,
         2,
       )}\n`,
     );
-    return 0;
+    return exitCode;
   }
 
   const lines: string[] = [
     `Salidium stack setup complete (port ${port}${pid ? `, pid ${pid}` : ''}).`,
-    `Hooks configured: ${hooksConfigured.length > 0 ? hooksConfigured.join(', ') : 'none detected'}`,
+    `Hooks configured: ${hooksConfigured.length > 0 ? hooksConfigured.join(', ') : 'none'}`,
+    ...hooksRefused.map(({ provider, reason }) => `  ${provider} was not configured: ${reason}`),
     '',
     'Stack Discovery:',
     `  Seorak (:4317) : ${
@@ -202,23 +195,16 @@ export async function runSetupCommand(
   ];
 
   if (pairing) {
-    lines.push(
-      '',
-      `iPad Pro Companion Display (${pairing.name}, credential ${pairing.id}):`,
-      '',
-      renderTerminalQr(pairing.url),
-      '',
-      `  Pairing URL: ${pairing.url}`,
-      '  Scan with the iPad Camera app and tap "Add to Home Screen" for full-screen companion mode.',
-      '',
-    );
+    lines.push('', 'Companion Display:', '', ...pairingLines(pairing));
+  } else if (companionRefused) {
+    lines.push('', `Companion Display: not paired. ${companionRefused.message}`);
   } else {
     lines.push(
       '',
-      `Companion Display: disabled (bound to 127.0.0.1:${port}; pass --companion or --stack to pair an iPad Pro).`,
+      'Companion Display: not paired. To read sessions on an iPad: salidium companion pair',
     );
   }
 
   io.out(`${lines.join('\n')}\n`);
-  return 0;
+  return exitCode;
 }

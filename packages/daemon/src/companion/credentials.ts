@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { withCredentialLock } from '../consumer/credentialLock.ts';
 
 export const COMPANION_CREDENTIALS_FILE = 'companion-credentials.json';
 export const COMPANION_TOKEN_PREFIX = 'salv_';
@@ -120,6 +121,14 @@ export function issueCompanionCredential(
   now: Date = new Date(),
 ): IssuedCompanionCredential {
   const parsedName = CompanionNameSchema.parse(name);
+  return withCredentialLock(dataDir, () => issueWhileLocked(dataDir, parsedName, now));
+}
+
+function issueWhileLocked(
+  dataDir: string,
+  parsedName: string,
+  now: Date,
+): IssuedCompanionCredential {
   const file = readCompanionCredentialFile(dataDir);
   const activeCount = file.credentials.filter((c) => !c.revokedAt).length;
   if (activeCount >= MAX_COMPANION_CREDENTIALS) {
@@ -167,6 +176,10 @@ export function revokeCompanionCredential(
   id: string,
   now: Date = new Date(),
 ): boolean {
+  return withCredentialLock(dataDir, () => revokeWhileLocked(dataDir, id, now));
+}
+
+function revokeWhileLocked(dataDir: string, id: string, now: Date): boolean {
   const file = readCompanionCredentialFile(dataDir);
   let changed = false;
   const updated = file.credentials.map((record) => {

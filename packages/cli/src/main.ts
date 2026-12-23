@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { resolve, sep } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
 import {
@@ -10,7 +11,7 @@ import {
   startDaemon,
 } from '@salidium/daemon';
 import { runCheckSessionCommand } from './commands/checkSession.ts';
-import { runCompanionCommand } from './commands/companion.ts';
+import { type CompanionCliIo, runCompanionCommand } from './commands/companion.ts';
 import { doctorCommand } from './commands/doctor.ts';
 import {
   runCatalogCommand,
@@ -136,9 +137,9 @@ Usage:
   salidium map show REPOSITORY [COMMIT]
                                 Print a summary of the map at a commit (default HEAD)
   salidium companion pair [NAME]
-                                Mint a persistent read-only companion token and print a QR code
+                                Let an iPad or other device read your sessions (asks first)
   salidium companion enable|disable|status|list|revoke
-                                Manage iPad Pro / LAN / Tailscale companion display access
+                                Open, close and inspect access for paired devices
   salidium check-session [SESSION] [--since=last-pass] [--fail-on-drift]
                                 Evaluate epistemic drift and print a Counterfactual Steering Brief
   salidium review [PATH] [--base=REF] [--head=REF] [--format=text|json|markdown|sarif]
@@ -214,6 +215,26 @@ resume is run, because nothing drains the queue while it is stopped. Add --no-re
 to leave a pause in place, for a caller that has already seen the daemon answer and so cannot be
 recovering a marker its dead owner left behind.
 `;
+
+/** Output, and a question only where a person can see it and answer. */
+function terminalIo(): CompanionCliIo {
+  return {
+    out: (text) => process.stdout.write(text),
+    err: (text) => process.stderr.write(text),
+    ...(process.stdin.isTTY && process.stdout.isTTY
+      ? {
+          ask: async (question) => {
+            const prompt = createInterface({ input: process.stdin, output: process.stdout });
+            try {
+              return /^(y|yes)$/i.test((await prompt.question(`${question} [y/N] `)).trim());
+            } finally {
+              prompt.close();
+            }
+          },
+        }
+      : {}),
+  };
+}
 
 async function main(argv: string[]): Promise<number> {
   const assumeYes = argv.includes('--yes') || argv.includes('-y');
@@ -459,11 +480,8 @@ async function main(argv: string[]): Promise<number> {
         arg,
         args,
         argv,
-        { json: jsonOutput },
-        {
-          out: (text) => process.stdout.write(text),
-          err: (text) => process.stderr.write(text),
-        },
+        { json: jsonOutput, yes: assumeYes },
+        terminalIo(),
       );
     case 'check-session':
     case 'check':
@@ -506,10 +524,11 @@ async function main(argv: string[]): Promise<number> {
     case 'verify':
       return runVerifyCommand(argv, { home: salidiumHome, json: jsonOutput });
     case 'setup':
-      return runSetupCommand(argv, {
-        home: salidiumHome,
-        json: jsonOutput,
-      });
+      return runSetupCommand(
+        argv,
+        { home: salidiumHome, json: jsonOutput, yes: assumeYes },
+        terminalIo(),
+      );
     case 'doctor':
       return doctorCommand({
         json: jsonOutput,

@@ -6,12 +6,17 @@ export type {
 } from './companion/config.ts';
 export {
   COMPANION_CONFIG_FILE,
+  companionBindHost,
   companionConfigPath,
+  companionScheme,
+  DEFAULT_COMPANION_BIND_HOST,
   defaultCompanionConfig,
   disableCompanionMode,
   discoverCompanionAddresses,
   enableCompanionMode,
+  isLoopbackAddress,
   loadCompanionConfig,
+  localNetworkAddresses,
   saveCompanionConfig,
 } from './companion/config.ts';
 export type {
@@ -30,6 +35,7 @@ export {
   revokeCompanionCredential,
   verifyCompanionToken,
 } from './companion/credentials.ts';
+export type { CompanionStatus } from './companion/listener.ts';
 export { encodeQrMatrix, renderTerminalQr } from './companion/qr.ts';
 export type { DaemonConfig } from './config/daemonConfig.ts';
 export {

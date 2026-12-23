@@ -367,9 +367,21 @@ the local preference file and cancels work in flight.
 
 ## Local security boundary
 
-The daemon binds to `127.0.0.1` and requires a random bearer token stored in `daemon.json`. Requests
-also enforce local host and origin rules. The state directory is created with owner-only
-permissions, and sensitive files use owner-only modes.
+The daemon binds to `127.0.0.1`, always and whatever else is configured, and requires a random bearer
+token stored in `daemon.json`. Requests also enforce local host and origin rules. The state directory
+is created with owner-only permissions, and sensitive files use owner-only modes.
+
+Companion mode adds a second listener for paired devices, and is off until a person agrees to open it
+(`companion/listener.ts`). The two listeners share their handlers, and which one a request arrived on
+decides what can authorize it: the owner token on the first, a device credential on the second, never
+the other way around. So nothing about a remote client has to be judged from its address or headers.
+The second listener has no consumer contract or project map, refuses hooks and the Explorer, and
+allows only reading. It accepts a Host only for its own addresses, private and Tailscale IPv4 ranges,
+`*.local`, `*.ts.net`, and names the person added. It follows `companion.json` without a restart; an
+address or certificate it cannot use leaves it closed, never open in plain text, and leaves the first
+listener untouched. A device credential is stored only as a SHA-256 digest in the owner-only
+`companion-credentials.json`. Every streamed message checks that its device is still paired and the
+mode still on, and idle streams are checked once a second.
 
 Hook installation invokes an absolute relay path. The relay uses a trusted shell, resets its
 environment and path, bounds request time, and sends authentication through curl configuration on

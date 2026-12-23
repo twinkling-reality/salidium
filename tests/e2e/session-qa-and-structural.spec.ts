@@ -4,11 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect } from '@playwright/test';
-import {
-  issueCompanionCredential,
-  SqliteStore,
-  startDaemon,
-} from '../../packages/daemon/dist/index.js';
+import { SqliteStore, startDaemon } from '../../packages/daemon/dist/index.js';
+import { pairDevice } from './pairedDevice.ts';
 
 function initGitRepo(dir: string, files: Record<string, string>): void {
   mkdirSync(dir, { recursive: true });
@@ -223,7 +220,10 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
   base(
     'companion-readonly keeps local Q&A working while hiding model synthesis and Explorer controls with zero network errors',
     async ({ browser }) => {
-      const minted = issueCompanionCredential(home, 'e2e-qa-companion');
+      const minted = await pairDevice(
+        { url: baseUrl, token, salidiumHome: home },
+        'e2e-qa-companion',
+      );
       const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
       try {
         const page = await context.newPage();
@@ -232,7 +232,7 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
           if (res.status() === 403) failed403s.push(`${res.status()} ${res.url()}`);
         });
 
-        await page.goto(`${baseUrl}/#companion=${minted.token}`);
+        await page.goto(`${minted.url}/#companion=${minted.token}`);
         await expect(page.locator('h1.masthead-title')).toHaveText('Wire panel summary view');
 
         // Explorer switcher is hidden in companion-readonly

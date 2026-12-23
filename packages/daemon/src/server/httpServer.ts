@@ -59,8 +59,9 @@ import {
   StorageDeletionRequestSchema,
   StorageDeletionScopeSchema,
 } from '@salidium/protocol';
-import type { CompanionConfig } from '../companion/config.ts';
+import { type CompanionConfig, companionBindHost } from '../companion/config.ts';
 import type { CompanionCredentialVerifier } from '../companion/credentials.ts';
+import type { CompanionStatus, CompanionTlsMaterial } from '../companion/listener.ts';
 import type { createConsumerRoutes } from '../consumer/routes.ts';
 import { type createExplorerRoutes, isExplorerPath } from '../explorer/routes.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
@@ -185,8 +186,21 @@ export interface HttpServerDeps {
    * Optional like `settings`; without it the path is simply not found.
    */
   sessionLinks?: SessionLinksHandler;
+  /** Recognizes a paired device's credential. */
   companionAuth?: CompanionCredentialVerifier;
-  companionConfig?: () => CompanionConfig;
+  /**
+   * Present on the listener paired devices use and absent on the one for this machine. It decides
+   * which credential can open anything at all: the owner token here, a device credential there.
+   */
+  companion?: {
+    config: () => CompanionConfig;
+    tls?: CompanionTlsMaterial;
+  };
+  /** What the owner's CLI asks of the companion listener. Never offered on that listener itself. */
+  companionControl?: {
+    status: () => CompanionStatus;
+    apply: () => Promise<CompanionStatus>;
+  };
   triadBridge?: TriadBridge;
   explorer?: ReturnType<typeof createExplorerRoutes>;
   log: Logger;
@@ -212,12 +226,17 @@ const MIME: Record<string, string> = {
   '.map': 'application/json; charset=utf-8',
 };
 
+/** How soon an idle stream ends once its device lost access. A stream with news ends at once. */
+const VIEWER_CHECK_MS = 1_000;
+
 /**
- * Loopback-only HTTP server: hook ingress, JSON API, server-sent event streams, static UI.
- * Security model (see docs/architecture.md): bind 127.0.0.1; every /api and /hooks request needs
- * the daemon token; Host must be a loopback authority; a present Origin must be our own origin
- * (defeats DNS rebinding and cross-site requests from other local pages); API responses are
- * never cacheable; the UI shell gets a strict CSP and loads nothing remote.
+ * The HTTP server: hook ingress, JSON API, server-sent event streams, static UI. The daemon opens
+ * one on 127.0.0.1, always, and a second for paired devices only while companion mode is enabled.
+ * Security model (see docs/architecture.md): every /api and /hooks request needs the daemon token,
+ * which the companion listener never accepts; Host must be a loopback authority, or on the
+ * companion listener one of its own addresses; a present Origin must be our own origin (defeats
+ * DNS rebinding and cross-site requests from other local pages); API responses are never
+ * cacheable; the UI shell gets a strict CSP and loads nothing remote.
  */
 /**
  * A settings body is one short JSON object, so it is bounded on its own terms rather than by
@@ -295,6 +314,16 @@ function splitHostPort(authority: string): { hostname: string; portPart: string 
   };
 }
 
+function hostOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Only a loopback authority, unless this is the companion listener, which passes its config. */
 export function isAllowedHostAuthority(
   authority: string,
   port: number,
@@ -320,6 +349,11 @@ export function isAllowedHostAuthority(
 
   const { hostname, portPart } = splitHostPort(normalized);
   const explicitAllowed = new Set(companionConfig.allowedHosts.map((h) => h.trim().toLowerCase()));
+  // The addresses its own pairing links carry are always its own.
+  const bindHost = companionBindHost(companionConfig).toLowerCase();
+  explicitAllowed.add(bindHost.includes(':') ? `[${bindHost}]` : bindHost);
+  const pairingHost = hostOf(companionConfig.pairingBaseUrl);
+  if (pairingHost) explicitAllowed.add(pairingHost);
   if (explicitAllowed.has(normalized)) {
     return true;
   }
@@ -410,7 +444,7 @@ export function checkHostOrigin(
 }
 
 export function createHttpServer(deps: HttpServerDeps): Server {
-  const { registry, hooks, token, log } = deps;
+  const { registry, hooks, token, log, companion } = deps;
   const tokenBuf = Buffer.from(token);
   const redactor = createRedactor();
   const fallbackTriadBridge = deps.triadBridge ?? new TriadBridge();
@@ -423,33 +457,47 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     });
   };
 
-  const initialCompanionCfg = deps.companionConfig?.();
-  const server: Server =
-    initialCompanionCfg?.enabled &&
-    initialCompanionCfg.tls?.certPath &&
-    initialCompanionCfg.tls?.keyPath
-      ? (createHttpsServer(
-          {
-            cert: readFileSync(initialCompanionCfg.tls.certPath),
-            key: readFileSync(initialCompanionCfg.tls.keyPath),
-          },
-          requestHandler,
-        ) as unknown as Server)
-      : createServer(requestHandler);
+  const server: Server = companion?.tls
+    ? (createHttpsServer(companion.tls, requestHandler) as unknown as Server)
+    : createServer(requestHandler);
 
-  function authenticateRealm(req: IncomingMessage): AuthRealm | null {
+  /** Which device each open reply on the companion listener belongs to. */
+  const viewers = new Map<ServerResponse, string>();
+  function stillPermitted(res: ServerResponse): boolean {
+    const device = viewers.get(res);
+    if (device === undefined) return true;
+    return Boolean(companion?.config().enabled && deps.companionAuth?.stillValid(device));
+  }
+  if (companion) {
+    const check = setInterval(() => {
+      for (const res of [...viewers.keys()]) if (!stillPermitted(res)) res.destroy();
+    }, VIEWER_CHECK_MS);
+    check.unref();
+    server.on('close', () => clearInterval(check));
+  }
+
+  /** Writes one message, unless the device it is for has lost access since the stream opened. */
+  function sendMessage(res: ServerResponse, message: StreamMessage): void {
+    if (stillPermitted(res)) res.write(`data: ${JSON.stringify(message)}\n\n`);
+    else res.destroy();
+  }
+
+  function authenticateRealm(req: IncomingMessage, res: ServerResponse): AuthRealm | null {
     const header = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) return null;
     const rawToken = header.slice(7).trim();
     if (!rawToken) return null;
     const provided = Buffer.from(rawToken);
-    if (provided.length === tokenBuf.length && timingSafeEqual(provided, tokenBuf)) {
+    if (!companion && provided.length === tokenBuf.length && timingSafeEqual(provided, tokenBuf)) {
       return 'owner';
     }
-    if (deps.companionAuth?.verify(rawToken)) {
-      return 'companion-readonly';
+    const device = deps.companionAuth?.verify(rawToken);
+    if (!device) return null;
+    if (companion) {
+      viewers.set(res, device.id);
+      res.once('close', () => viewers.delete(res));
     }
-    return null;
+    return 'companion-readonly';
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -457,8 +505,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     const port = deps.port();
-    const companionCfg = deps.companionConfig?.();
-    const authRealm = authenticateRealm(req);
+    const companionCfg = companion?.config();
+    const authRealm = authenticateRealm(req, res);
 
     // The guard is identical for every path; only the body a consumer route refuses with differs,
     // so that everything under /consumer answers in the contract's error envelope.
@@ -483,7 +531,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     /*
      * The consumer contract has its own credential and never accepts the owner token, and the owner
      * routes below never accept a consumer credential. Companion viewer credentials are strictly
-     * forbidden from accessing `/consumer/*`.
+     * forbidden from accessing `/consumer/*`, which the companion listener does not carry at all.
      */
     if (url.pathname === '/consumer' || url.pathname.startsWith('/consumer/')) {
       if (authRealm === 'companion-readonly') {
@@ -501,6 +549,9 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     // The project map is read with a consumer credential, or with an owner / companion-readonly token on GET.
     if (isProjectMapPath(url.pathname)) {
       res.setHeader('Cache-Control', 'no-store');
+      if (authRealm === 'companion-readonly' && !companion) {
+        return json(res, 403, { error: 'A paired device uses the companion address' });
+      }
       if (authRealm === 'companion-readonly' && !isReadOnlyHttpMethod(req.method)) {
         res.setHeader('X-Salidium-Realm', authRealm);
         return json(res, 403, { error: 'Companion viewer credentials are read-only' });
@@ -545,6 +596,9 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         res.setHeader('X-Salidium-Realm', authRealm);
       }
       if (authRealm === 'companion-readonly') {
+        if (!companion) {
+          return json(res, 403, { error: 'A paired device uses the companion address' });
+        }
         if (url.pathname.startsWith('/hooks/')) {
           return json(res, 403, { error: 'Companion viewer credentials are read-only' });
         }
@@ -572,6 +626,11 @@ export function createHttpServer(deps: HttpServerDeps): Server {
 
     if (isReadOnlyHttpMethod(req.method) && url.pathname === '/api/health') {
       return json(res, 200, { ok: true, status: 'healthy', authRealm });
+    }
+    if (url.pathname === '/api/companion' && deps.companionControl) {
+      if (req.method === 'GET') return json(res, 200, deps.companionControl.status());
+      if (req.method === 'POST') return json(res, 200, await deps.companionControl.apply());
+      return json(res, 405, { error: 'method not allowed' });
     }
     if (isExplorerPath(url.pathname) && deps.explorer) {
       await deps.explorer.handle(req, res, url);
@@ -1105,7 +1164,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
 
   function streamSummaries(res: ServerResponse): void {
     startSse(res);
-    const send = (m: StreamMessage) => res.write(`data: ${JSON.stringify(m)}\n\n`);
+    const send = (m: StreamMessage) => sendMessage(res, m);
     for (const s of registry.listSessions()) send({ type: 'session', summary: s });
     const unsub = registry.subscribeSummaries((summary) => {
       if (isUserSession(summary)) send({ type: 'session', summary });
@@ -1127,7 +1186,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       json(res, 404, { error: 'unknown session' });
       return;
     }
-    const send = (m: StreamMessage) => res.write(`data: ${JSON.stringify(m)}\n\n`);
+    const send = (m: StreamMessage) => sendMessage(res, m);
     // Subscribe first, then replay the gap, so nothing is lost between the two.
     let replaying = true;
     const buffered: StreamMessage[] = [];

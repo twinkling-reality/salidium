@@ -7,6 +7,8 @@ import { applyEvent, createInitialState, REDUCER_VERSION, summarizeSession } fro
 import {
   allowRepository,
   daemonPaths,
+  disableCompanionMode,
+  enableCompanionMode,
   listCompanionCredentials,
   loadCompanionConfig,
   ProjectMapCache,
@@ -21,12 +23,11 @@ import {
   evaluateSessionDriftFromState,
   runCheckSessionCommand,
 } from './checkSession.ts';
-import { runCompanionCommand } from './companion.ts';
 import { type FileImpactResult, handleMcpRequest, type RepoCoordinationResult } from './mcp.ts';
 import { runSetupCommand } from './setup.ts';
 import { VERSION } from './shared.ts';
 
-describe('CLI Companion, Check-Session, MCP, and Setup commands', () => {
+describe('CLI Check-Session, MCP, and Setup commands', () => {
   const tempDirs: string[] = [];
   const servers: Server[] = [];
 
@@ -47,77 +48,6 @@ describe('CLI Companion, Check-Session, MCP, and Setup commands', () => {
       const dir = tempDirs.pop();
       if (dir) rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it('mints a persistent salv_ companion token, prints QR code, lists, and revokes', () => {
-    const home = makeTempDir('salidium-cli-companion-');
-    let stdout = '';
-    let stderr = '';
-    const io = {
-      out: (t: string) => {
-        stdout += t;
-      },
-      err: (t: string) => {
-        stderr += t;
-      },
-    };
-
-    const pairExit = runCompanionCommand(
-      home,
-      'pair',
-      ['iPad Pro Test'],
-      ['companion', 'pair', 'iPad Pro Test', '--url=http://192.168.1.50:47822'],
-      { json: true },
-      io,
-    );
-    expect(pairExit).toBe(0);
-    expect(stderr).toBe('');
-    const paired = JSON.parse(stdout) as {
-      id: string;
-      token: string;
-      url: string;
-      name: string;
-    };
-    expect(paired.token).toMatch(/^salv_[0-9a-f]{12}_[0-9a-f]{64}$/);
-    expect(paired.url).toBe(`http://192.168.1.50:47822/#companion=${paired.token}`);
-
-    stdout = '';
-    const qrExit = runCompanionCommand(
-      home,
-      'pair',
-      ['iPad ASCII'],
-      ['companion', 'pair', 'iPad ASCII', '--url=http://192.168.1.50:47822'],
-      { json: false },
-      io,
-    );
-    expect(qrExit).toBe(0);
-    expect(stdout).toContain('Scan the QR code above with the iPad Pro Camera app');
-    expect(stdout).toContain('http://192.168.1.50:47822/#companion=salv_');
-
-    stdout = '';
-    const listExit = runCompanionCommand(
-      home,
-      'list',
-      [],
-      ['companion', 'list'],
-      { json: true },
-      io,
-    );
-    expect(listExit).toBe(0);
-    const listed = JSON.parse(stdout) as { credentials: Array<{ id: string }> };
-    expect(listed.credentials).toHaveLength(2);
-
-    stdout = '';
-    const revokeExit = runCompanionCommand(
-      home,
-      'revoke',
-      [paired.id],
-      ['companion', 'revoke', paired.id],
-      { json: true },
-      io,
-    );
-    expect(revokeExit).toBe(0);
-    expect(JSON.parse(stdout)).toEqual({ id: paired.id, revoked: true });
   });
 
   it('evaluates epistemic drift in <10ms and exits 2 with --fail-on-drift when verification is invalidated', async () => {
@@ -281,7 +211,7 @@ describe('CLI Companion, Check-Session, MCP, and Setup commands', () => {
     expect(result.content[0]?.text).toContain('## Salidium Steering Brief');
   });
 
-  it('bare salidium setup stays local-first on 127.0.0.1 while --companion and --stack prepare companion config before daemon boot', async () => {
+  it('salidium setup opens nothing to the network, and with --companion or --stack only after a yes', async () => {
     const bareHome = makeTempDir('salidium-setup-bare-');
     const userHome = makeTempDir('salidium-setup-user-');
 
@@ -319,50 +249,68 @@ describe('CLI Companion, Check-Session, MCP, and Setup commands', () => {
     const bareParsed = JSON.parse(bareJsonOut) as { companion: unknown };
     expect(bareParsed.companion).toBeNull();
     expect(loadCompanionConfig(bareHome).enabled).toBe(false);
-    expect(loadCompanionConfig(bareHome).bindHost).toBe('127.0.0.1');
+    expect(loadCompanionConfig(bareHome).bindHost).toBeUndefined();
     expect(listCompanionCredentials(bareHome)).toHaveLength(0);
 
-    // 2. `salidium setup --companion` writes companion.json (0.0.0.0) BEFORE ensureDaemon() runs
+    // 2. `salidium setup --companion` pairs once the daemon runs, and only after a yes
     const companionHome = makeTempDir('salidium-setup-comp-');
-    let configSeenAtDaemonBoot: ReturnType<typeof loadCompanionConfig> | undefined;
-    let credentialsCountAtBoot = 0;
+    // A Mac with an address, whatever network this test runs on.
+    enableCompanionMode(companionHome, { bindHost: '192.168.1.50' });
+    disableCompanionMode(companionHome);
+    const events: string[] = [];
     let companionOut = '';
-
-    const companionExit = await runSetupCommand(
-      ['setup', '--companion'],
-      {
-        home: companionHome,
-        userHome,
-        json: false,
-        ensureDaemon: async () => {
-          configSeenAtDaemonBoot = loadCompanionConfig(companionHome);
-          credentialsCountAtBoot = listCompanionCredentials(companionHome).length;
-          return { port: 48999, pid: 12345 };
+    const setupCompanion = (yes: boolean) =>
+      runSetupCommand(
+        ['setup', '--companion'],
+        {
+          home: companionHome,
+          userHome,
+          json: false,
+          yes,
+          ensureDaemon: async () => {
+            events.push('daemon');
+            return { port: 48999, pid: 12345 };
+          },
+          companionDaemon: {
+            status: async () => ({ state: 'off' }),
+            apply: async () => {
+              events.push('opened');
+              return { state: 'listening', host: '192.168.1.50', port: 49000, scheme: 'http' };
+            },
+          },
         },
-      },
-      {
-        out: (t) => {
-          companionOut += t;
+        {
+          out: (t) => {
+            companionOut += t;
+          },
+          err: () => {},
         },
-        err: () => {},
-      },
-    );
-    expect(companionExit).toBe(0);
-    expect(configSeenAtDaemonBoot?.enabled).toBe(true);
-    expect(configSeenAtDaemonBoot?.bindHost).toBe('0.0.0.0');
-    expect(credentialsCountAtBoot).toBe(1);
-    expect(companionOut).toContain(':48999/#companion=salv_');
+      );
+    expect(await setupCompanion(false)).toBe(1);
+    expect(companionOut).toContain('Not encrypted');
+    expect(companionOut).not.toContain('#companion=');
+    expect(events).toEqual(['daemon']);
+    expect(loadCompanionConfig(companionHome).enabled).toBe(false);
+    expect(listCompanionCredentials(companionHome)).toHaveLength(0);
 
-    // 3. `salidium setup --stack` discovers Seorak, Palate, and Noru Flow and pairs iPad Pro
+    companionOut = '';
+    expect(await setupCompanion(true)).toBe(0);
+    expect(events).toEqual(['daemon', 'daemon', 'opened']);
+    expect(companionOut).toContain('http://192.168.1.50:49000/#companion=salv_');
+    expect(companionOut).toContain('not encrypted');
+
+    // 3. `salidium setup --stack` discovers Seorak, Palate, and Noru Flow, and says why it did not
+    //    pair while nothing is running
     const stackHome = makeTempDir('salidium-setup-stack-');
     let stackOut = '';
     const stackExit = await runSetupCommand(
-      ['setup', '--stack', '--url=http://192.168.1.77:47822'],
+      ['setup', '--stack', '--url=http://192.168.1.77:47823'],
       {
         home: stackHome,
         userHome,
         skipDaemon: true,
         json: false,
+        yes: true,
       },
       {
         out: (t) => {
@@ -371,20 +319,20 @@ describe('CLI Companion, Check-Session, MCP, and Setup commands', () => {
         err: () => {},
       },
     );
-    expect(stackExit).toBe(0);
-    expect(loadCompanionConfig(stackHome).enabled).toBe(true);
+    expect(stackExit).toBe(1);
+    expect(loadCompanionConfig(stackHome).enabled).toBe(false);
+    expect(stackOut).toContain('Companion Display: not paired. Salidium is not running');
     expect(stackOut).toContain('Seorak (:4317)');
     expect(stackOut).toContain('Palate (MCP)');
     expect(stackOut).toContain('Noru Flow');
     expect(stackOut).toContain('1 captures');
-    expect(stackOut).toContain('http://192.168.1.77:47822/#companion=salv_');
 
     // 4. `--no-companion` explicitly disables companion mode even when `--stack` is passed
     let noCompOut = '';
     const noCompExit = await runSetupCommand(
       ['setup', '--stack', '--no-companion', '--json'],
       {
-        home: stackHome,
+        home: companionHome,
         userHome,
         skipDaemon: true,
         json: true,
@@ -398,8 +346,10 @@ describe('CLI Companion, Check-Session, MCP, and Setup commands', () => {
     );
     expect(noCompExit).toBe(0);
     expect((JSON.parse(noCompOut) as { companion: unknown }).companion).toBeNull();
-    expect(loadCompanionConfig(stackHome).enabled).toBe(false);
-    expect(loadCompanionConfig(stackHome).bindHost).toBe('127.0.0.1');
+    expect(loadCompanionConfig(companionHome)).toMatchObject({
+      enabled: false,
+      bindHost: '192.168.1.50',
+    });
   });
 
   it('check-session unwraps HTTP { state, seq } fallback, selects session by cwd, and flags grounding discrepancies', async () => {

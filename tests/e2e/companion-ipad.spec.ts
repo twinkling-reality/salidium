@@ -1,12 +1,12 @@
-import { issueCompanionCredential } from '../../packages/daemon/dist/index.js';
 import { expect, test } from './fixtures.ts';
+import { pairDevice } from './pairedDevice.ts';
 
 test.describe('iPad Pro Companion Display & Touch Ergonomics', () => {
   test('bootstraps via #companion=<token>, scrubs hash, enforces read-only realm, and supports touch View Algebra at 834x1194 and 1194x834', async ({
     browser,
     daemon,
   }) => {
-    const minted = issueCompanionCredential(daemon.salidiumHome, 'ipad-pro-e2e');
+    const minted = await pairDevice(daemon, 'ipad-pro-e2e');
     expect(minted.token).toMatch(/^salv_[0-9a-f]{12}_[0-9a-f]{64}$/);
 
     // 1. Test iPad Pro 11" Portrait (834x1194)
@@ -16,7 +16,7 @@ test.describe('iPad Pro Companion Display & Touch Ergonomics', () => {
     });
     try {
       const page = await context.newPage();
-      await page.goto(`${daemon.url}/#companion=${minted.token}`);
+      await page.goto(`${minted.url}/#companion=${minted.token}`);
 
       // URL hash should have #companion=... scrubbed while preserving session navigation
       await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
@@ -49,7 +49,7 @@ test.describe('iPad Pro Companion Display & Touch Ergonomics', () => {
           });
           return res.status;
         },
-        { url: daemon.url, token: minted.token },
+        { url: minted.url, token: minted.token },
       );
       expect(postStatus).toBe(403);
 

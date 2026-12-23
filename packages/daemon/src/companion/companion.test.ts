@@ -1,9 +1,12 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { request as httpsRequest } from 'node:https';
-import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { createServer as createHttpsServer, request as httpsRequest } from 'node:https';
+import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseExecutionBrief } from '@salidium/consumer-contract';
 import { applyEvent, createInitialState, type RunState, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
@@ -14,10 +17,12 @@ import { consumerDiscovery } from '../consumer/discovery.ts';
 import { createConsumerRoutes } from '../consumer/routes.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { createLogger } from '../logging/logger.ts';
-import { createHttpServer } from '../server/httpServer.ts';
+import { createHttpServer, isAllowedHostAuthority } from '../server/httpServer.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import {
+  type CompanionConfig,
   companionConfigPath,
+  defaultCompanionConfig,
   disableCompanionMode,
   discoverCompanionAddresses,
   enableCompanionMode,
@@ -32,6 +37,7 @@ import {
   revokeCompanionCredential,
   verifyCompanionToken,
 } from './credentials.ts';
+import { createCompanionListener } from './listener.ts';
 import { encodeQrMatrix, renderTerminalQr } from './qr.ts';
 
 function derLen(length: number): Buffer {
@@ -196,19 +202,69 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
         allowedHosts: ['my-mac.tailnet.ts.net', '192.168.1.50'],
       });
       expect(enabled.enabled).toBe(true);
-      expect(enabled.bindHost).toBe('0.0.0.0');
+      expect(enabled.bindHost).toBeUndefined();
       expect(enabled.allowedHosts).toContain('my-mac.tailnet.ts.net');
 
       const cfgStat = statSync(companionConfigPath(dataDir));
       expect(cfgStat.mode & 0o777).toBe(0o600);
 
-      const discovered = discoverCompanionAddresses(47822, enabled);
-      expect(discovered.primaryUrl).toMatch(/^http:\/\/.+:47822$/);
-      expect(discovered.urls.some((u) => u.includes('my-mac.tailnet.ts.net:47822'))).toBe(true);
-
       const disabled = disableCompanionMode(dataDir);
       expect(disabled.enabled).toBe(false);
-      expect(disabled.bindHost).toBe('127.0.0.1');
+      expect(disabled.allowedHosts).toEqual(enabled.allowedHosts);
+    });
+
+    it.each([
+      ['nothing while disabled', { enabled: false, bindHost: '192.168.1.50' }, []],
+      ['nothing on loopback', { bindHost: '127.0.0.1' }, []],
+      ['nothing before an address is chosen', {}, []],
+      ['the one address it listens on', { bindHost: '100.64.0.9' }, ['http://100.64.0.9:47823']],
+      ['an IPv6 address', { bindHost: 'fd00::9' }, ['http://[fd00::9]:47823']],
+      [
+        'the address given for the link first',
+        { bindHost: '127.0.0.1', pairingBaseUrl: 'https://mac.example.com' },
+        ['https://mac.example.com'],
+      ],
+      [
+        'https with a certificate, and the names it was told of',
+        {
+          bindHost: '100.64.0.9',
+          allowedHosts: ['mac.example.com', 'other.example.com:8443'],
+          tls: { certPath: '/cert.pem', keyPath: '/key.pem' },
+        },
+        [
+          'https://100.64.0.9:47823',
+          'https://mac.example.com:47823',
+          'https://other.example.com:8443',
+        ],
+      ],
+    ])('lists %s', (_, given, urls) => {
+      const config: CompanionConfig = { ...defaultCompanionConfig(), enabled: true, ...given };
+      const discovered = discoverCompanionAddresses(47823, config);
+      expect(discovered.urls).toEqual(urls);
+      expect(discovered.primaryUrl).toBe(urls[0]);
+    });
+
+    it('stores certificate paths the daemon can open from its own folder', () => {
+      const dataDir = makeTempDir();
+      enableCompanionMode(dataDir, { tls: { certPath: 'cert.pem', keyPath: './keys/key.pem' } });
+      expect(loadCompanionConfig(dataDir).tls).toEqual({
+        certPath: join(process.cwd(), 'cert.pem'),
+        keyPath: join(process.cwd(), 'keys', 'key.pem'),
+      });
+    });
+
+    it('answers to every address its links carry', () => {
+      for (const given of [
+        { bindHost: '203.0.113.7' },
+        { bindHost: 'fd00::9' },
+        { bindHost: '127.0.0.1', pairingBaseUrl: 'https://mac.example.com' },
+        { bindHost: '100.64.0.9', allowedHosts: ['mac.example.com', 'other.example.com:8443'] },
+      ]) {
+        const config: CompanionConfig = { ...defaultCompanionConfig(), enabled: true, ...given };
+        for (const url of discoverCompanionAddresses(47823, config).urls)
+          expect(isAllowedHostAuthority(new URL(url).host, 47823, config), url).toBe(true);
+        expect(isAllowedHostAuthority('elsewhere.example.com', 47823, config)).toBe(false);
+      }
     });
   });
 
@@ -304,13 +360,12 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
       });
 
       const ownerToken = 'owner_secret_token_123456';
-      const server = createHttpServer({
+      const shared = {
         registry,
         hooks,
         token: ownerToken,
-        port: () => port,
         info: () => ({
-          name: 'salidium',
+          name: 'salidium' as const,
           version: '0.1.0',
           pid: process.pid,
           startedAt: '2026-11-07T18:00:00.000Z',
@@ -318,20 +373,24 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
           providers: [],
         }),
         companionAuth: companionVerifier,
-        companionConfig: () => companionConfig,
-        consumer: consumerRoutes,
         log,
+      };
+      const local = createHttpServer({ ...shared, port: () => port, consumer: consumerRoutes });
+      let companionPort = 0;
+      const server = createHttpServer({
+        ...shared,
+        port: () => companionPort,
+        companion: { config: () => companionConfig },
       });
 
-      await new Promise<void>((resolve) => {
-        server.listen(0, '127.0.0.1', () => {
-          port = (server.address() as AddressInfo).port;
-          resolve();
-        });
-      });
+      await new Promise<void>((resolve) => local.listen(0, '127.0.0.1', resolve));
+      port = (local.address() as AddressInfo).port;
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      companionPort = (server.address() as AddressInfo).port;
 
       try {
-        const baseUrl = `http://127.0.0.1:${port}`;
+        const localUrl = `http://127.0.0.1:${port}`;
+        const baseUrl = `http://127.0.0.1:${companionPort}`;
         const companionHeaders = {
           Authorization: `Bearer ${companionCred.token}`,
         };
@@ -384,7 +443,7 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
         const lanRes = await fetch(`${baseUrl}/api/sessions`, {
           headers: {
             ...companionHeaders,
-            Origin: `http://192.168.1.25:${port}`,
+            Origin: `http://192.168.1.25:${companionPort}`,
           },
         });
         expect(lanRes.status).toBe(200);
@@ -428,7 +487,7 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
         // 8. Consumer brief route works with both salidium_consumer_ and salc_ tokens
         for (const token of [stdConsumer.token, salcConsumer.token]) {
           const execBriefRes = await fetch(
-            `${baseUrl}/consumer/v1/executions/claude-code/sess-companion-1/brief?delta=last-pass&steer=1`,
+            `${localUrl}/consumer/v1/executions/claude-code/sess-companion-1/brief?delta=last-pass&steer=1`,
             {
               headers: { Authorization: `Bearer ${token}` },
             },
@@ -452,6 +511,41 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
       } finally {
         consumerRoutes.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
+        await new Promise<void>((resolve) => local.close(() => resolve()));
+      }
+    });
+
+    it('closes at once though a connection has not finished its TLS handshake', async () => {
+      const dataDir = makeTempDir();
+      const { certPem, keyPem } = generateSelfSignedTestCert();
+      const tls = { certPath: join(dataDir, 'cert.pem'), keyPath: join(dataDir, 'key.pem') };
+      writeFileSync(tls.certPath, certPem, { mode: 0o600 });
+      writeFileSync(tls.keyPath, keyPem, { mode: 0o600 });
+      let enabled = true;
+      let accepted: Promise<unknown> = Promise.resolve();
+      const listener = createCompanionListener({
+        config: () => ({ ...defaultCompanionConfig(), enabled, tls }),
+        defaultPort: () => 0,
+        createServer: (surface) => {
+          const server = createHttpsServer(surface.tls ?? {}, (_, res) => res.end());
+          accepted = once(server, 'connection');
+          return server as unknown as Server;
+        },
+        log: createLogger('silent'),
+      });
+      const opened = await listener.apply();
+      if (opened.state !== 'listening') throw new Error(JSON.stringify(opened));
+      const silent = connect(opened.port, '127.0.0.1');
+      silent.on('error', () => {});
+      try {
+        await accepted;
+        enabled = false;
+        expect(await Promise.race([listener.apply(), sleep(3_000, 'still open')])).toEqual({
+          state: 'off',
+        });
+      } finally {
+        silent.destroy();
+        await listener.close();
       }
     });
 
@@ -470,12 +564,13 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
       const companionVerifier = new CompanionCredentialVerifier(dataDir);
       const companionCred = companionVerifier.issue('TLS iPad');
       const tlsCompanionConfig = enableCompanionMode(dataDir, {
+        bindHost: '192.168.1.50',
         allowedHosts: ['ipad-tls.local'],
         tls: { certPath, keyPath },
       });
 
       const discovered = discoverCompanionAddresses(47822, tlsCompanionConfig);
-      expect(discovered.primaryUrl.startsWith('https://')).toBe(true);
+      expect(discovered.primaryUrl).toMatch(/^https:\/\//);
 
       let port = 0;
       const server = createHttpServer({
@@ -505,7 +600,10 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
           providers: [],
         }),
         companionAuth: companionVerifier,
-        companionConfig: () => tlsCompanionConfig,
+        companion: {
+          config: () => tlsCompanionConfig,
+          tls: { cert: readFileSync(certPath), key: readFileSync(keyPath) },
+        },
         log,
       });
 

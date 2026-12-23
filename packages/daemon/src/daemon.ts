@@ -37,8 +37,9 @@ import {
   parseSessionId,
   type StorageComposition,
 } from '@salidium/protocol';
-import { loadCompanionConfig } from './companion/config.ts';
+import { companionConfigReader } from './companion/config.ts';
 import { CompanionCredentialVerifier } from './companion/credentials.ts';
+import { type CompanionStatus, createCompanionListener } from './companion/listener.ts';
 import { type DaemonConfig, daemonPaths, resolveDaemonConfig } from './config/daemonConfig.ts';
 import {
   deletePersonalization,
@@ -118,7 +119,7 @@ import { mainRootOf } from './projectMap/mainRoot.ts';
 import { allowRepository, listOptedInRepositories, revokeRepository } from './projectMap/optIn.ts';
 import { createProjectMapRoutes } from './projectMap/routes.ts';
 import { DaemonProjectMapService } from './projectMap/service.ts';
-import { createHttpServer } from './server/httpServer.ts';
+import { createHttpServer, type HttpServerDeps } from './server/httpServer.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
@@ -137,6 +138,7 @@ export interface DaemonHandle {
   operationsSnapshot(): OperationsHealthSnapshot;
   pauseCollection(reason?: 'manual' | 'stop'): CollectionStatus;
   resumeCollection(): CollectionStatus;
+  companionStatus(): CompanionStatus;
   stop(): Promise<void>;
 }
 
@@ -710,7 +712,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     log.warn(reason),
   );
   const companionAuth = new CompanionCredentialVerifier(config.home, (reason) => log.warn(reason));
-  const companionConfig = () => loadCompanionConfig(config.home);
+  const companionConfig = companionConfigReader(config.home);
   const scanRecentSessionVerifications = () => {
     let designChecks = 0;
     let visualCaptures = 0;
@@ -778,10 +780,8 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     store,
     catalogHome: config.userHome,
   });
-  const server = createHttpServer({
-    consumer,
+  const serverDeps: HttpServerDeps = {
     companionAuth,
-    companionConfig,
     triadBridge,
     storeRecords: {
       isStoreProvider: (provider) =>
@@ -790,7 +790,6 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
           .some((descriptor) => descriptor.adapter.id === provider && descriptor.storeSource),
       read: (provider, ref) => storeTailer.readRawRecord(provider, ref),
     },
-    projectMap,
     sessionLinks,
     registry,
     hooks,
@@ -1107,6 +1106,25 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     },
     explorer,
     log,
+  };
+  const companion = createCompanionListener({
+    config: companionConfig,
+    defaultPort: () => (config.port === 0 ? 0 : port + 1),
+    createServer: ({ tls, port: companionPort }) =>
+      createHttpServer({
+        ...serverDeps,
+        port: companionPort,
+        companion: { config: companionConfig, ...(tls ? { tls } : {}) },
+      }),
+    log,
+  });
+  // The consumer contract and the project map are for tools on this machine, so only its own
+  // listener carries them.
+  const server = createHttpServer({
+    ...serverDeps,
+    consumer,
+    projectMap,
+    companionControl: { status: companion.status, apply: companion.apply },
   });
   let stopped = false;
   let retentionTimer: NodeJS.Timeout | undefined;
@@ -1135,6 +1153,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     git.stop();
     locations.stop();
     await historyWarmup.stop();
+    await companion.close();
     // Tell open consumer feeds why they are ending before the connections are cut below.
     consumer.close();
     explorer.close();
@@ -1154,13 +1173,9 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       /* ignore */
     }
   };
-  const initialCompanion = companionConfig();
-  const listenHost = initialCompanion.enabled
-    ? initialCompanion.bindHost || '0.0.0.0'
-    : '127.0.0.1';
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(config.port, listenHost, () => {
+    server.listen(config.port, '127.0.0.1', () => {
       server.off('error', reject);
       resolve();
     });
@@ -1191,6 +1206,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     hooks.startSpoolWatcher();
     writePrivateJsonAtomic(paths.daemonJson, daemonJson);
     writeConsumerDiscovery(config.home, discovery());
+    await companion.apply();
     const initialBackfill = Promise.all([
       tailer.start(config.userHome, config.historyDays),
       storeTailer.start(config.userHome, config.historyDays),
@@ -1384,6 +1400,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       operationsSnapshot,
       pauseCollection: setCollectionPaused,
       resumeCollection: setCollectionActive,
+      companionStatus: companion.status,
       stop,
     };
   } catch (error) {
