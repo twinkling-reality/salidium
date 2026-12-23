@@ -123,7 +123,8 @@ and other local data; installation enables and starts the updated login items.
 ## Running and stopping
 
 Run `npx salidium` again the next day. It starts the background service if needed, reuses it if it is
-already running, and opens the page with its current token. `salidium status` reports both the service
+already running, and opens the page with its current token. When its output is not a terminal, as when
+an agent or a script runs it, the address is printed without that token. `salidium status` reports both the service
 and the active explanation mode.
 
 `salidium stop` pauses new collection before it stops the background service. Work already in the

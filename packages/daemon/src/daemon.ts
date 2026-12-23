@@ -17,7 +17,7 @@ import { codexProvider } from '@salidium/adapter-codex';
 import { type ProviderDescriptor, ProviderRegistry } from '@salidium/adapter-kit';
 import { openCodeProvider } from '@salidium/adapter-opencode';
 import type { ExperimentalContractEntry } from '@salidium/consumer-contract';
-import type { RunState } from '@salidium/core';
+import { type RunState, redactAlways } from '@salidium/core';
 import { projectMapContractEntry } from '@salidium/project-map';
 import {
   type CollectionStatus,
@@ -508,6 +508,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   });
   const locations = new FileLocationEnricher(registry, log);
   const token = randomBytes(32).toString('hex');
+  const forgetToken = redactAlways(token, 'SALIDIUM_TOKEN');
   const startedAt = new Date().toISOString();
 
   const descriptorsById = new Map(
@@ -1260,6 +1261,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     await closed;
     registry.close();
     store.close();
+    forgetToken();
     try {
       const current = readDaemonJson(config.home);
       if (current?.pid === process.pid) unlinkSync(paths.daemonJson);

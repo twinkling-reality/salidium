@@ -99,9 +99,10 @@ function isAnthropicKey(run: string): boolean {
  * a list separator, or an escaped line break or tab, because a raw provider record carries tool
  * output as a JSON string and each of its lines starts after a literal `\n`. The `+` or `-` that opens
  * a line of a diff is not part of the line, so a key may begin after it. A `?` or `&` opens a
- * parameter in a web address.
+ * parameter in a web address, and `#` the part after it that a sign-in link carries
+ * its token in, where a value follows at once.
  */
-const KEY_START = String.raw`(?<=^|[\s"'${'`'}{(\[,;?&]|\\[nrt]|(?:^|[\n"]|\\n)[+-]{1,2})`;
+const KEY_START = String.raw`(?:(?<=^|[\s"'${'`'}{(\[,;?&]|\\[nrt]|(?:^|[\n"]|\\n)[+-]{1,2})|(?<=#)(?=[\w-]{1,64}=[^\s&#]))`;
 /** The same mark where the key pattern has read it as part of the name, since a name may hold `-`. */
 const DIFF_MARK = /(?<=^|[\n"]|\\n)-{1,2}(?=[A-Z])/y;
 /**
@@ -148,6 +149,9 @@ const GENERIC_VALUE = /[A-Za-z0-9_+/=.~!#$%^&*-]*/y;
  * placeholders is read as one.
  */
 const ENV_VALUE = /(?:[^\s"'`\\;|()<>,}[\]]|\[[^\s"'`\\[\]]*\])*/y;
+/** The same two for a parameter in a web address, which ends where the next one begins. */
+const GENERIC_PARAMETER = /[A-Za-z0-9_+/=.~!$%^*-]*/y;
+const ENV_PARAMETER = /(?:[^\s"'`\\;|()<>,}[\]&#]|\[[^\s"'`\\[\]]*\])*/y;
 /** A placeholder already in the text, whose number a fresh redactor must not hand out again. */
 const PLACEHOLDER_NUMBER = /\[[A-Z_]+#(\d+)\]/g;
 /**
@@ -377,6 +381,14 @@ const RULES: Rule[] = (
       group: 1,
       entropy: 3,
       keywords: ['hvs.', 'hvb.', 'hvr.'],
+    },
+    {
+      // What pairs a phone or tablet with this Salidium.
+      id: 'salidium-viewer-token',
+      label: 'SALIDIUM_TOKEN',
+      pattern: /\b(salv_[0-9a-f]{12}_[0-9a-f]{64})(?![\w-])/g,
+      group: 1,
+      keywords: ['salv_'],
     },
     {
       id: 'jwt',
@@ -616,11 +628,16 @@ function keyedValue(
   const envStyle = key[2] === undefined && ENV_NAME.test(name) && /^\s*[:=]/.test(key[4] ?? '');
   const strong = !weak && NAMES_CREDENTIAL.test(name) && (quoted || envStyle);
   if (raw === undefined) {
-    const unquoted = envStyle && !quoted ? ENV_VALUE : GENERIC_VALUE;
+    const env = envStyle && !quoted;
+    const unquoted = /[?&#]/.test(text[key.index - 1] ?? '')
+      ? env
+        ? ENV_PARAMETER
+        : GENERIC_PARAMETER
+      : env
+        ? ENV_VALUE
+        : GENERIC_VALUE;
     unquoted.lastIndex = start;
     raw = unquoted.exec(text)?.[0] ?? '';
-    // A parameter in a web address ends where the next one begins.
-    if (/[?&]/.test(text[key.index - 1] ?? '')) raw = raw.replace(/[&#].*$/s, '');
     depth = 0;
   }
   const secret = unescapeValue(raw, depth);
@@ -664,6 +681,19 @@ export interface Redactor {
   readonly findingsCount: number;
 }
 
+/** Values this process knows to be secret, whatever stands around them. */
+const KNOWN_SECRETS = new Map<string, string>();
+
+/**
+ * Has every redactor of this process replace a value wherever it stands. For Salidium's own access
+ * token, which a rule cannot tell from a hash when a command prints it bare. Returns the way back.
+ */
+export function redactAlways(value: string, label: string): () => void {
+  if (value.length < 16) throw new Error('a value this short would be replaced in ordinary text');
+  KNOWN_SECRETS.set(value, label);
+  return () => void KNOWN_SECRETS.delete(value);
+}
+
 /**
  * Creates a redactor whose placeholder numbering is stable per session: the same secret text
  * always maps to the same label number, without storing the plaintext.
@@ -696,6 +726,9 @@ export function createRedactor(): Redactor {
     if (!text) return [];
     const lower = text.toLowerCase();
     const spans: Span[] = [];
+    for (const [secret, label] of KNOWN_SECRETS)
+      for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
+        spans.push({ start: at, end: at + secret.length, ruleId: 'known-secret', label, secret });
     for (const rule of RULES) {
       if (!rule.keywords.some((k) => lower.includes(k))) continue;
       if (rule.scan) {

@@ -493,7 +493,7 @@ export function buildSetupAgentPrompt(
         cmd,
         '```',
         '',
-        'If the browser does not open automatically, print the local URL with token so I can paste it into Salidium.',
+        'If the browser does not open, tell me so. Do not print or read the access token.',
       ].join('\n');
     }
     case 'setup-first-run': {

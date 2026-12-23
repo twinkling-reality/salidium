@@ -41,6 +41,7 @@ import {
   localExplanationState,
   openBrowser,
   presenceOf,
+  printedUrl,
   readEffectiveOperationalConfig,
   resetOfflineRetention,
   salidiumHome,
@@ -606,7 +607,7 @@ export async function runUpCommand(options: {
     process.stdout.write(ui.running(mode.label, mode.detail));
     process.stdout.write(ui.open(url, !options.noOpen));
   } else {
-    process.stdout.write(`${url}\n`);
+    process.stdout.write(`${printedUrl(running)}\n`);
   }
   return 0;
 }

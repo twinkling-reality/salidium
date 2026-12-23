@@ -266,3 +266,10 @@ describe('agentPrompts', () => {
     expect(fix).toContain('src/orders.ts:18');
   });
 });
+
+describe('prompts about the local workspace', () => {
+  it('never ask an agent for the access token', () => {
+    for (const kind of ['connect-gate', 'explorer-restart'] as const)
+      expect(buildSetupAgentPrompt(kind)).not.toMatch(/with token|#token/i);
+  });
+});

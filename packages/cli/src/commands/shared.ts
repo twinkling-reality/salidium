@@ -399,6 +399,14 @@ export function uiUrl(d: DaemonJson, target?: 'storage' | 'operations'): string 
   return `http://127.0.0.1:${d.port}/#${prefix}token=${d.token}`;
 }
 
+/**
+ * The address to print. Its token opens everything Salidium holds, so it is printed only where a
+ * person reads it: an agent or a script that runs the command would keep it in its own record.
+ */
+export function printedUrl(d: DaemonJson, terminal = Boolean(process.stdout.isTTY)): string {
+  return terminal ? uiUrl(d) : `http://127.0.0.1:${d.port}/ (sign in with \`salidium open\`)`;
+}
+
 export interface ExplanationState {
   stored: ExplainerCadence;
   effective: ExplainerCadence;

@@ -1,6 +1,6 @@
 import { runInThisContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { createRedactor } from './redactText.ts';
+import { createRedactor, redactAlways } from './redactText.ts';
 import { isCredentialDumpCommand, isSensitivePath } from './sensitivePaths.ts';
 
 /** Runs `work` with a deadline that stops it, so a pattern that never finishes fails its test. */
@@ -708,6 +708,50 @@ describe('Vault tokens of every length', () => {
 
   it('keeps names that only look like one', () => {
     for (const text of ['hvs.close()', 'hvs.a-readable-name', 'const x = hvs.token_count_total;'])
+      expect(createRedactor().redact(text).text).toBe(text);
+  });
+});
+
+describe('the links and tokens of Salidium itself', () => {
+  const token = '11402c61a2f2f1436be47290655ec5ea58ed6634348bf2de5cddfd28026a27f0';
+
+  it.each([
+    `http://127.0.0.1:47822/#token=${token}`,
+    `http://127.0.0.1:47822/#/storage&token=${token}`,
+    `open http://127.0.0.1:47822/#token=${token}&view=now please`,
+    `http://192.168.1.42:47822/#companion=salv_a1b2c3d4e5f6_${token}`,
+    `paired: salv_a1b2c3d4e5f6_${token}`,
+    `https://app.test/callback#access_token=${token}&state=1`,
+  ])('are masked in %s', (text) => {
+    const redacted = createRedactor().redact(text).text;
+    expect(redacted).not.toContain(token);
+    expect(redacted.includes('&view=now please')).toBe(text.includes('&view=now please'));
+  });
+
+  it('are masked bare once the value is known, and not before or after', () => {
+    const text = `sha ${token}, again ${token}`;
+    expect(createRedactor().redact(text).text).toBe(text);
+    const redactor = createRedactor();
+    const forget = redactAlways(token, 'SALIDIUM_TOKEN');
+    try {
+      expect(redactor.redact(text).text).toBe('sha [SALIDIUM_TOKEN#1], again [SALIDIUM_TOKEN#1]');
+      expect(redactor.redact(`{"token":"${token}"}`).text).not.toContain(token);
+    } finally {
+      forget();
+    }
+    expect(createRedactor().redact(text).text).toBe(text);
+    expect(() => redactAlways('short', 'X')).toThrow();
+  });
+
+  it('are read in linear time, and never reach into the next line', () => {
+    const next = createRedactor().redact('#token=\n-DB_PASSWORD: c0rrect-Hq72zz').text;
+    expect(next).not.toContain('c0rrect-Hq72zz');
+    for (const unit of ['#token=', '#token=a#', '?token=a?'])
+      within(1_000, () => createRedactor().redact(unit.repeat(256_000 / unit.length)));
+  });
+
+  it('leaves anchors, colors and issue numbers alone', () => {
+    for (const text of ['docs/guide.md#token-storage', 'see #123', '#fff', 'page#section=2'])
       expect(createRedactor().redact(text).text).toBe(text);
   });
 });

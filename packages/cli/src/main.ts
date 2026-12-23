@@ -54,6 +54,7 @@ import {
   explanationStateLabel,
   implicitlyResumeCollection,
   openBrowser,
+  printedUrl,
   queueLabel,
   salidiumHome,
   setCollectionState,
@@ -415,7 +416,7 @@ async function main(argv: string[]): Promise<number> {
       if (!noOpen) openBrowser(uiUrl(running));
       const explanations = await currentExplanationState(running, 'reachable');
       process.stdout.write(
-        `daemon running (pid ${running.pid})\nExplanations: ${explanationStateLabel(explanations)}\n${uiUrl(running)}\n`,
+        `daemon running (pid ${running.pid})\nExplanations: ${explanationStateLabel(explanations)}\n${printedUrl(running)}\n`,
       );
       return 0;
     }
