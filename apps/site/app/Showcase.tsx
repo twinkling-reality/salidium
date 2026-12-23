@@ -251,7 +251,7 @@ export function Showcase() {
         <footer className="hero-foot">
           <h1 id="hero-title" className="hero-title">
             Understand software at agent speed.
-            <span className="hero-subtitle">Visual comprehension for every codebase.</span>
+            <span className="hero-subtitle">Interactive comprehension for modern software.</span>
           </h1>
 
           <div className="hero-actions">

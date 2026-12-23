@@ -56,7 +56,7 @@ test("server-renders the Salidium landing page", async () => {
 
   // Two-tone hero thesis, CTAs, and Title Case corner dock labels.
   assert.match(html, /<h1 id="hero-title"[^>]*>Understand software at agent speed\./);
-  assert.match(html, /Visual comprehension for every codebase\./);
+  assert.match(html, /Interactive comprehension for modern software\./);
   assert.match(html, /npx salidium/);
   assert.match(html, /Download for macOS/);
   assert.match(html, /Salidium Live/);
