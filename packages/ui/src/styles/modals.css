@@ -221,6 +221,7 @@
 
 .session-error {
   max-width: 52ch;
+  padding: 0 var(--space-4);
   text-align: left;
 }
 

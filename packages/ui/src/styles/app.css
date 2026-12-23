@@ -722,6 +722,18 @@
   padding: 6px;
 }
 
+/* Its button is in the middle of a wrapped toolbar here, with less room to the left of it than the
+   menu is wide. */
+@media (max-width: 680px) {
+  .agent-copy-split {
+    position: static;
+  }
+
+  .agent-copy-menu {
+    right: var(--space-4);
+  }
+}
+
 .agent-copy-item {
   display: flex;
   flex-direction: column;
@@ -775,12 +787,14 @@
   position: relative;
 }
 
-.first-run-actions {
+/* Both classes, to win over `.topbar`, which is sticky and would put this row in the flow. */
+.first-run-actions.topbar {
   position: absolute;
   top: 0;
   right: 0;
-  z-index: var(--z-toolbar);
-  padding: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
 }
 
 /* ------------------------------------------------------- session rows */
@@ -1462,6 +1476,23 @@
   border-color: var(--border-strong);
   background: var(--bg);
   box-shadow: var(--shadow-float);
+}
+
+/* The button is at the left of a narrow report, so the list opens from the row's own edge. */
+@container page (max-width: 680px) {
+  .masthead-verdict {
+    position: relative;
+  }
+
+  .masthead-verdict > .pop {
+    position: static;
+  }
+
+  .masthead-warnings-pop {
+    right: auto;
+    left: 0;
+    max-width: min(340px, 100cqw);
+  }
 }
 
 .masthead-warnings-list {
@@ -2450,6 +2481,7 @@
    * the one control drawn there read as the head of the row rather than as a mark laid over it.
    */
   .app.no-side .session-actions,
+  .app.no-side .first-run-actions,
   .app.no-side .ex-topbar {
     padding-left: calc(var(--space-2) + var(--control-h) + var(--space-2));
   }

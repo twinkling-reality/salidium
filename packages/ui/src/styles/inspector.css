@@ -23,8 +23,10 @@
   overflow: hidden;
   border-radius: 14px;
   background: var(--sheet-bg);
-  backdrop-filter: blur(22px) saturate(1.4);
+  /* The prefixed one first: the build keeps only the last of the two, and Chrome and Firefox read
+     only the plain name. Without it the report behind shows through the sheet, sharp. */
   -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
   box-shadow: var(--sheet-shadow);
   animation: studioSheetIn 200ms cubic-bezier(0.23, 1, 0.32, 1);
   transition: width var(--motion-base) var(--ease);
@@ -1057,6 +1059,7 @@
   margin: 0 auto;
   min-height: 0;
   padding: 0 var(--space-6) var(--space-4);
+  container: history-table / inline-size;
 }
 
 .htab-head {
@@ -1154,6 +1157,36 @@
 
 .htab-row:not(.is-head):hover {
   background: var(--bg-subtle);
+}
+
+/* Five columns leave the summary a letter wide here, so it takes a line of its own. The headings
+   name columns that are then gone, and stay for a screen reader. */
+@container history-table (max-width: 640px) {
+  .htab-row:not(.is-head) {
+    grid-template-areas:
+      "when kind prov acts"
+      "text text text text";
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px var(--space-3);
+  }
+
+  .htab-text {
+    grid-area: text;
+  }
+
+  .htab-acts {
+    grid-area: acts;
+  }
+
+  .htab-row.is-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .htab-row.is-scrub {
