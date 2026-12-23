@@ -278,6 +278,13 @@ export interface SalidiumStore {
 
   retentionPolicy(): RetentionDays;
   setRetentionPolicy(policy: RetentionDays): void;
+  /**
+   * Whether the limit in this store is the one last taken over from the configuration file.
+   * `changed` is a limit that version 0.9.0 or older wrote here and nowhere else.
+   */
+  retentionAgreement(): 'agreed' | 'changed' | 'unset';
+  /** Takes over the limit of the configuration file and remembers that it came from there. */
+  agreeRetentionPolicy(policy: RetentionDays): void;
   retentionPreview(
     policy?: RetentionDays,
     now?: Date,

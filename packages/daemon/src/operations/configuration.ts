@@ -162,8 +162,12 @@ export function readOperationalConfig(
     } catch (primaryError) {
       if (existsSync(paths.previous)) {
         try {
+          const stored = migrateOperationalConfig(readJsonFile(paths.previous), now);
+          // The older copy may hold a shorter limit than the one in force, and a sweep cannot be
+          // taken back. Without one here, the limit the store kept is used.
+          delete stored.settings.retention;
           return {
-            stored: migrateOperationalConfig(readJsonFile(paths.previous), now),
+            stored,
             recoveredFromPrevious: true,
             migrated: false,
             warning: `current configuration is invalid; using the recoverable previous copy (${String(primaryError)})`,
@@ -400,7 +404,43 @@ export function migrateRetentionPolicy(
 
 /** The copy of the retention policy the store keeps for its own sweeps. */
 export interface RetentionCopy {
-  setRetentionPolicy(policy: OperationsRetentionDays): void;
+  retentionPolicy(): OperationsRetentionDays;
+  retentionAgreement(): 'agreed' | 'changed' | 'unset';
+  agreeRetentionPolicy(policy: OperationsRetentionDays): void;
+}
+
+function longerRetention(
+  a: OperationsRetentionDays,
+  b: OperationsRetentionDays,
+): OperationsRetentionDays {
+  if (a === 'forever' || b === 'forever') return 'forever';
+  return a > b ? a : b;
+}
+
+/**
+ * Brings the file and the store to one limit. The file decides, except over a limit that version
+ * 0.9.0 wrote to the store alone: there the longer one is kept, because what a shorter one deletes
+ * does not come back. Returns the two limits when they differed in that way.
+ */
+export function reconcileRetention(
+  backend: Pick<OperationalConfigBackend, 'read' | 'update' | 'migrateRetention'>,
+  store: RetentionCopy,
+): { file: OperationsRetentionDays; store: OperationsRetentionDays } | undefined {
+  const read = backend.read({ migrate: true });
+  const file = read.stored.settings.retention?.days;
+  const kept = store.retentionPolicy();
+  if (file === undefined) {
+    // A damaged file is left as it is for the person to repair, and the store's limit holds.
+    if (!read.warning && kept !== DEFAULT_OPERATIONAL_CONFIG.retention.days)
+      backend.migrateRetention(kept);
+    store.agreeRetentionPolicy(kept);
+    return undefined;
+  }
+  const differs = file !== kept && store.retentionAgreement() === 'changed';
+  const days = differs ? longerRetention(file, kept) : file;
+  if (days !== file) backend.update({ retention: { days } });
+  store.agreeRetentionPolicy(days);
+  return differs ? { file, store: kept } : undefined;
 }
 
 /**
@@ -409,11 +449,11 @@ export interface RetentionCopy {
  */
 export function chooseRetentionPolicy(
   home: string,
-  store: RetentionCopy,
+  store: Pick<RetentionCopy, 'agreeRetentionPolicy'>,
   policy: OperationsRetentionDays,
 ): void {
   updateOperationalConfig(home, { retention: { days: policy } });
-  store.setRetentionPolicy(policy);
+  store.agreeRetentionPolicy(policy);
 }
 
 /**
@@ -421,9 +461,12 @@ export function chooseRetentionPolicy(
  * choice is otherwise read as one made before the configuration file existed, and the limit the
  * person just removed would be migrated back out of the store.
  */
-export function resetRetentionCopy(store: RetentionCopy, key?: OperationalConfigKey): void {
+export function resetRetentionCopy(
+  store: Pick<RetentionCopy, 'agreeRetentionPolicy'>,
+  key?: OperationalConfigKey,
+): void {
   if (key === undefined || key === 'retention.days')
-    store.setRetentionPolicy(DEFAULT_OPERATIONAL_CONFIG.retention.days);
+    store.agreeRetentionPolicy(DEFAULT_OPERATIONAL_CONFIG.retention.days);
 }
 
 function patchForKey(key: OperationalConfigKey, input: unknown): OperationalConfigPatch {

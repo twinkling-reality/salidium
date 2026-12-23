@@ -159,7 +159,10 @@ Operational policy is a versioned sparse document in `operations-config.json`. O
 same-directory atomic replacement retains `operations-config.previous.json` as a recovery copy.
 Effective resolution applies shipped defaults, stored choices, and then compatible environment
 overrides, and reports the source of every value. Existing `settings.json` explainer preferences and
-SQLite retention metadata migrate into this single authority. Invalid current and previous files
+SQLite retention metadata migrate into this single authority. Version 0.9.0 could write a retention
+limit to the store alone; when the first start finds two different limits, the longer one is kept and
+the log says so. A damaged file never brings back the limit of the previous copy: the limit the store
+holds stays in force until the file is repaired. Invalid current and previous files
 fall back to safe defaults, including explanations off, so corruption cannot silently resume model
 calls. Provider settings use the same atomic replacement discipline but are not Salidium policy.
 
@@ -194,7 +197,8 @@ Session retention defaults to `forever`. A user can opt into 30, 90, or 365 days
 discovery has had time to identify live work, the daemon removes complete inactive sessions in
 bounded hourly batches while preserving source cursors and tombstones so old provider files cannot
 resurrect deleted sessions. The tombstone of an expired session is a line in time rather than a ban:
-work after its cutoff starts the session again, and everything before stays out. The tombstone of a
+work after its cutoff starts the session again, and everything before stays out. A new title or
+model alone does not count as work. The tombstone of a
 forgotten session admits nothing, and new work in it is recorded as a collection gap. Currently loaded and pinned sessions are excluded; stored status is not
 trusted as the only liveness signal. Aggregate token usage is rolled forward before automatic
 expiry. `salidium retention compact` performs an integrity-checked offline compaction after a

@@ -1,0 +1,150 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const home = vi.hoisted(() => {
+  const path = `${process.env.TMPDIR ?? '/tmp'}/salidium-retention-limits-${process.pid}`;
+  process.env.SALIDIUM_HOME = path;
+  return path;
+});
+const { runRetentionCommand } = await import('./ingest.ts');
+const { runConfigCommand } = await import('./service.ts');
+
+const userHome = mkdtempSync(join(tmpdir(), 'salidium-retention-limits-user-'));
+const db = join(home, 'salidium.db');
+const config = join(home, 'operations-config.json');
+const quiet = { json: false, quiet: true };
+
+beforeEach(() => {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(home, { recursive: true, force: true });
+});
+afterAll(() => {
+  delete process.env.SALIDIUM_HOME;
+  rmSync(userHome, { recursive: true, force: true });
+});
+
+const start = () =>
+  startDaemon({
+    home,
+    userHome,
+    port: 0,
+    providers: [],
+    gitEnrichment: false,
+    historyDays: 0,
+    logLevel: 'silent',
+  });
+const policy = () => {
+  const store = new SqliteStore(db, { readOnly: true });
+  try {
+    return store.retentionPolicy();
+  } finally {
+    store.close();
+  }
+};
+async function startOnce() {
+  await (await start()).stop();
+  return policy();
+}
+function withStore(run: (store: SqliteStore) => void): void {
+  const store = new SqliteStore(db);
+  run(store);
+  store.close();
+}
+
+describe('a retention choice and the ways it could be lost', () => {
+  it.each(['cut off', 'edited by hand'])(
+    'does not return to an older limit when the configuration file is %s',
+    async (damage) => {
+      await startOnce();
+      await runRetentionCommand('30');
+      expect(await startOnce()).toBe(30);
+      expect(await runRetentionCommand('forever')).toBe(0);
+      expect(await startOnce()).toBe('forever');
+      const text = readFileSync(config, 'utf8');
+      writeFileSync(
+        config,
+        damage === 'cut off' ? text.slice(0, 40) : text.replace('"forever"', '"never"'),
+      );
+      expect(await startOnce()).toBe('forever');
+    },
+  );
+
+  it('keeps a choice of forever that 0.9.0 wrote to the store just before the update', async () => {
+    await startOnce();
+    await runConfigCommand('set', ['retention.days', '90'], quiet);
+    expect(await startOnce()).toBe(90);
+    // `salidium retention forever` in 0.9.0 writes only this.
+    withStore((store) => store.setRetentionPolicy('forever'));
+    expect(await startOnce()).toBe('forever');
+  });
+
+  it('changes nothing when the command fails because the database is busy', async () => {
+    await startOnce();
+    const other = new DatabaseSync(db);
+    other.exec('BEGIN IMMEDIATE');
+    let failed = false;
+    try {
+      failed = (await runRetentionCommand('30')) !== 0;
+    } catch {
+      failed = true;
+    } finally {
+      other.exec('ROLLBACK');
+      other.close();
+    }
+    expect(failed).toBe(true);
+    expect(await startOnce()).toBe('forever');
+  }, 20_000);
+
+  it('holds with a store from before the configuration file', async () => {
+    await startOnce();
+    rmSync(config, { force: true });
+    withStore((store) => store.setRetentionPolicy(365));
+    expect(await runRetentionCommand('forever')).toBe(0);
+    expect(await startOnce()).toBe('forever');
+    rmSync(config, { force: true });
+    withStore((store) => store.setRetentionPolicy(365));
+    expect(await runConfigCommand('reset', [], quiet)).toBe(0);
+    expect(await startOnce()).toBe('forever');
+  });
+
+  it('keeps the limit when a damaged configuration file has no older copy', async () => {
+    await startOnce();
+    await runRetentionCommand('90');
+    expect(await startOnce()).toBe(90);
+    rmSync(join(home, 'operations-config.previous.json'), { force: true });
+    writeFileSync(config, '{');
+    expect(await startOnce()).toBe(90);
+  });
+
+  it('holds with two daemons on one home', async () => {
+    await startOnce();
+    await runRetentionCommand('30');
+    const first = await start();
+    const second = await start();
+    try {
+      const response = await fetch(`http://127.0.0.1:${first.port}/api/operations/config`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${first.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ retention: { days: 'forever' } }),
+      });
+      expect(response.status).toBe(200);
+      expect(second.registry.applyRetention(new Date('2100-01-01T00:00:00Z')).policy).toBe(
+        'forever',
+      );
+    } finally {
+      await second.stop();
+      await first.stop();
+    }
+    expect(await startOnce()).toBe('forever');
+    expect(readOperationalConfig(home).stored.settings.retention?.days).toBe('forever');
+  });
+});

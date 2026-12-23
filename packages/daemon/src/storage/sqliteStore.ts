@@ -1351,6 +1351,19 @@ export class SqliteStore implements SalidiumStore {
     this.stmts.setMeta.run('retention_days', String(policy));
   }
 
+  retentionAgreement(): 'agreed' | 'changed' | 'unset' {
+    const days = this.stmts.getMeta.get('retention_days') as { value?: string } | undefined;
+    if (days?.value === undefined) return 'unset';
+    const agreed = this.stmts.getMeta.get('retention_agreed') as { value?: string } | undefined;
+    return agreed?.value === days.value ? 'agreed' : 'changed';
+  }
+
+  agreeRetentionPolicy(policy: RetentionDays): void {
+    if (this.retentionPolicy() === policy && this.retentionAgreement() === 'agreed') return;
+    this.setRetentionPolicy(policy);
+    this.stmts.setMeta.run('retention_agreed', String(policy));
+  }
+
   pinSession(sessionId: string, pinned = true): boolean {
     if (!this.getSession(sessionId)) return false;
     if (pinned) this.stmts.pinSession.run(sessionId, new Date().toISOString());

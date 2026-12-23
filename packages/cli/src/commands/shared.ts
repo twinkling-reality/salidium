@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { formatBytes } from '@salidium/core';
 import {
   resumeCollection as clearCollectionPause,
+  createFileOperationalConfigBackend,
   createHealthSnapshot,
   type DaemonJson,
   daemonPaths,
@@ -23,7 +24,9 @@ import {
   oldestWaitingAt,
   readDaemonJson,
   readMaintenanceState,
+  readOperationalConfig,
   readSettings,
+  reconcileRetention,
   resetRetentionCopy,
   resolveOperationalConfig,
   rotateLogFile,
@@ -149,17 +152,15 @@ export function resetOfflineRetention(key: OperationalConfigKey | undefined): vo
   }
 }
 
-export function synchronizeOfflineRetention(): void {
+/** After an offline change. `chosen` is true when that change set the retention limit itself. */
+export function synchronizeOfflineRetention(chosen = false): void {
   const db = daemonPaths(salidiumHome).db;
   if (!existsSync(db)) return;
-  const effective = resolveOperationalConfig(salidiumHome, {
-    migrate: true,
-    retentionFallback: localRetention() ?? undefined,
-  });
   const store = new SqliteStore(db);
   try {
-    if (store.retentionPolicy() !== effective.values.retention.days.value)
-      store.setRetentionPolicy(effective.values.retention.days.value);
+    const limit = readOperationalConfig(salidiumHome).stored.settings.retention?.days;
+    if (chosen && limit !== undefined) store.agreeRetentionPolicy(limit);
+    else reconcileRetention(createFileOperationalConfigBackend(salidiumHome), store);
   } finally {
     store.close();
   }

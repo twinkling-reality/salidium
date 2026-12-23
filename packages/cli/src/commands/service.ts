@@ -187,7 +187,7 @@ export async function runConfigCommand(
         effective = (await response.json()) as EffectiveOperationalConfig;
       } else {
         setOperationalConfigValue(salidiumHome, configKey, parsedValue);
-        synchronizeOfflineRetention();
+        synchronizeOfflineRetention(configKey === 'retention.days');
         effective = await readEffectiveOperationalConfig(d, presence);
       }
     } else if (d && presence === 'reachable' && current) {

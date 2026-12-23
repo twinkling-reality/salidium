@@ -163,6 +163,7 @@ export {
   OPERATIONAL_CONFIG_KEYS,
   operationalConfigPaths,
   readOperationalConfig,
+  reconcileRetention,
   resetOperationalConfig,
   resetRetentionCopy,
   resolveOperationalConfig,

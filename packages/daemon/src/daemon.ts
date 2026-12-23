@@ -100,6 +100,7 @@ import {
   DEFAULT_OPERATIONAL_CONFIG,
   isOperationalConfigKey,
   readOperationalConfig,
+  reconcileRetention,
   resetRetentionCopy,
   updateOperationalConfig,
 } from './operations/configuration.ts';
@@ -326,12 +327,13 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       err: String(err),
     });
   }
-  const persistedOperations = configBackend.read({ migrate: true });
-  if (
-    persistedOperations.stored.settings.retention?.days === undefined &&
-    store.retentionPolicy() !== DEFAULT_OPERATIONAL_CONFIG.retention.days
-  )
-    configBackend.migrateRetention(store.retentionPolicy());
+  const twoLimits = reconcileRetention(configBackend, store);
+  if (twoLimits)
+    log.warn('two retention limits were stored, the longer one is kept', {
+      ...twoLimits,
+      kept: store.retentionPolicy(),
+      next: 'salidium retention',
+    });
   const operationalConfig = (): EffectiveOperationalConfig => {
     const effective = configBackend.resolve({
       migrate: true,
@@ -346,9 +348,6 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       restartRequired.push('providers.enabled');
     return { ...effective, restartRequired };
   };
-  const initiallyEffective = operationalConfig();
-  if (store.retentionPolicy() !== initiallyEffective.values.retention.days.value)
-    store.setRetentionPolicy(initiallyEffective.values.retention.days.value);
   /*
    * The stop is read once, here, and the environment is folded into it once, here. Everything
    * downstream is handed a single answer to "when does the explainer run", so there is no second
@@ -651,8 +650,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   let refreshHealthSampling: (() => void) | undefined;
   const applyOperationalConfig = (): EffectiveOperationalConfig => {
     const effective = operationalConfig();
-    if (store.retentionPolicy() !== effective.values.retention.days.value)
-      store.setRetentionPolicy(effective.values.retention.days.value);
+    store.agreeRetentionPolicy(effective.values.retention.days.value);
     const nextSettings = readSettings(config.home);
     Object.assign(stored, nextSettings);
     registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));
