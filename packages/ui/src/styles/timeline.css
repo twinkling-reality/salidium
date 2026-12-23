@@ -278,9 +278,3 @@
 .rewind:not(.is-open) {
   position: absolute;
 }
-
-@media (max-width: 600px) {
-  .session-foot {
-    padding: var(--space-3) var(--space-4);
-  }
-}

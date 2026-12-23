@@ -1140,7 +1140,6 @@
 
 .where-neighbours .where-plain li,
 .where-ring2 .where-plain li,
-.where-unlinked .where-plain li,
 .where-unmapped .where-plain li {
   display: flex;
   flex-wrap: wrap;

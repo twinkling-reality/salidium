@@ -2,13 +2,6 @@
  * System Architecture, 3-Column Dependency Topology, Sequence & Verification
  * ------------------------------------------------------------------------ */
 
-.canvas-diagram-title-row {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-2);
-}
-
 .dil-failure-chain {
   margin-bottom: var(--space-5);
   padding: var(--space-3);
@@ -1554,19 +1547,6 @@ button.ms-prompt:hover {
   font-size: 11px;
 }
 
-.canvas-query-trigger-slash {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 4px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 1.2;
-}
-
 .ev-word-visual-badge,
 .ev-word-design-badge {
   display: inline-flex;
@@ -1634,7 +1614,6 @@ button.ms-prompt:hover {
     display: none;
   }
 
-  .seq-stages,
   .ver-columns,
   .sys-topology-grid,
   .sys-topology-grid.dep-graph-board {

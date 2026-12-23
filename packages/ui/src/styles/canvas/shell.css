@@ -21,34 +21,6 @@
   --canvas-radius-inner: var(--custom-radius-inner, var(--radius-sm));
 }
 
-.canvas-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-
-.canvas-switch {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.canvas-switch-label {
-  float: left;
-  padding: 0 var(--space-2) 0 0;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-
 .canvas-pill {
   display: inline-flex;
   align-items: center;
@@ -72,28 +44,6 @@
 
 .canvas-pill.is-on .ico {
   color: var(--text);
-}
-
-.canvas-pill-badge {
-  padding: 0 5px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-muted);
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 16px;
-  color: var(--text-tertiary);
-}
-
-.canvas-pill.is-on .canvas-pill-badge {
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-}
-
-.canvas-controls-end {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .canvas-pill:hover {
@@ -225,7 +175,6 @@
 
 .canvas-shell .sys-tier,
 .canvas-shell .sys-topology-col,
-.canvas-shell .seq-turn,
 .canvas-shell .ver-meter,
 .canvas-shell .ver-col,
 .canvas-shell .ver-grounding {
@@ -247,8 +196,7 @@
 .canvas-shell .sys-card,
 .canvas-shell .sys-cluster,
 .canvas-shell .sys-cov-card,
-.canvas-shell .dep-node-card,
-.canvas-shell .seq-stage {
+.canvas-shell .dep-node-card {
   border-width: var(--custom-border-width, 1px);
   border-color: var(--canvas-border-inner);
   border-radius: var(--canvas-radius-inner);

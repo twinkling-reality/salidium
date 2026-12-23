@@ -1035,57 +1035,6 @@
   color: var(--ex-text);
 }
 
-.ex-hero-sub {
-  margin: 8px 0 0;
-  font-size: 14px;
-  color: var(--ex-text-2);
-  max-width: 56ch;
-  text-wrap: balance;
-}
-
-/* Changes view top bar */
-.ex-changes-nav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.ex-changes-nav-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.ex-back-btn {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ex-text-2);
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.ex-back-btn:hover {
-  background: var(--ex-surface-2);
-  color: var(--ex-text);
-}
-
-.ex-changes-h1 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--ex-text);
-}
-
 /* ==========================================================================
    Open Dot-Grid Spatial Canvas (Zero Boxed Card Wall)
    ========================================================================== */
@@ -2034,11 +1983,6 @@
 /* ==========================================================================
    Review Sub-Navigation & Flat Hairline Lists (Changes, Gaps, History, Compare)
    ========================================================================== */
-.ex-review-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
 
 .ex-sub-switch {
   display: inline-flex;
@@ -2277,20 +2221,6 @@
 
 .ex-text-flag.is-partial,
 .ex-partial-text {
-  color: var(--ex-partial);
-}
-
-.ex-sound-tag {
-  font-size: 11px;
-  color: var(--ex-text-3);
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--ex-border);
-}
-
-.ex-sound-tag.is-partial {
-  border-style: dashed;
-  border-color: var(--ex-partial-border);
   color: var(--ex-partial);
 }
 
@@ -3686,10 +3616,6 @@
 @media (max-width: 780px) {
   .ex-doc-scroll {
     padding: 16px 16px 56px;
-  }
-
-  .ex-doc-title {
-    font-size: 22px;
   }
 
   .ex-kbd-hint {

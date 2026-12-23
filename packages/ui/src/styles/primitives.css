@@ -146,15 +146,6 @@
 }
 
 /*
- * For a pane whose top edge is already held by a sticky bar. Fading there would fade the bar
- * itself, and the bar is opaque chrome — it is the boundary the fade would otherwise be drawing.
- * Last, so it wins the tie against the two rules above at equal specificity.
- */
-.scroll-fade.at-bottom-only {
-  --fade-top: 0px;
-}
-
-/*
  * Arriving is `.arrives` in `scale.css`, not a keyframe here.
  *
  * It was `@keyframes arrive`, which could only describe the half where something appears: an
@@ -342,64 +333,10 @@
   color: var(--accent-fg);
 }
 
-/*
- * A button that floats over the page rather than resting in a bar with it. It needs a ground of its
- * own to stay legible over whatever it is laid across, and that ground is the same material as the
- * panels it sits beside (`--float-bg`, `--float-blur`) so a floating control and a floating panel
- * on one line read as one set of objects rather than two.
- *
- * It takes the foot height and the panel corner so a control flanking the scrubber reads as part of
- * the same floating object.
- */
-.btn-float {
-  width: var(--foot-h);
-  height: var(--foot-h);
-  padding: 0;
-  /*
-   * A floating control is normally dropped into a container that is transparent to the pointer, so
-   * that the page underneath stays usable in the space around it — and it inherits that
-   * transparency and stops taking clicks. It has to opt back in, or it is a button you can only
-   * press from a script. The disabled rule above out-specifies this and still wins.
-   */
-  pointer-events: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--float-bg);
-  box-shadow: var(--shadow-float-sm);
-  backdrop-filter: var(--float-blur);
-}
-
-.btn-float:hover {
-  background: var(--bg-muted);
-  color: var(--text);
-}
-
 .btn-accent:hover {
   background: var(--accent);
   color: var(--accent-fg);
   filter: brightness(1.08);
-}
-
-/*
- * The value a button reports, as a filled pill. A label and its value set as two plain words in a
- * row read as one phrase that has gone wrong; the pill makes the second word obviously the state
- * of the first.
- */
-.btn-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 7px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-muted);
-  color: var(--text);
-  font-size: var(--text-xs);
-  line-height: 1;
-}
-
-.btn:hover .btn-pill,
-.btn.is-on .btn-pill {
-  background: var(--bg);
 }
 
 /* The icon slot. Sized once here so no component picks its own glyph size. */
@@ -437,130 +374,6 @@
 
 /* ------------------------------------------------------------------------ tags */
 
-/*
- * A tag states a fact; a button performs an action. They are deliberately different shapes — a tag
- * is shorter, has no hover and never looks pressable — because a row of facts that reads as a row
- * of controls invites clicks that do nothing.
- *
- * `data-tone` tints one when the fact carries a verdict. Everything else stays on the grey scale.
- */
-.tag {
-  --tone: var(--border-strong);
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  max-width: 100%;
-  padding: 3px var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  line-height: 1.4;
-}
-
-.tag.has-ico {
-  align-items: center;
-  gap: 6px;
-}
-
-.tag.has-ico .ico {
-  width: 12px;
-  height: 12px;
-  color: var(--text-tertiary);
-}
-
-.tag-strong {
-  color: var(--text);
-}
-
-/*
- * What the value is. A bare `main` or `claude-opus-5` is only legible to someone who already knows
- * the shape of the data; the key is the difference between a fact and a token.
- */
-.tag-key {
-  font-size: var(--text-xs);
-  font-weight: 450;
-  color: var(--text-tertiary);
-}
-
-.tag-note {
-  color: var(--text-tertiary);
-}
-
-/* An action inside a tag: bordered and carrying its icon, so it reads as a control rather than as
-   another word in the sentence. Underlined text alone disappeared into the caveat beside it. */
-.tag-ev {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px 1px 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  text-decoration: none;
-}
-
-.tag-ev:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.tag-ev .ico {
-  width: 11px;
-  height: 11px;
-}
-
-.tag[data-tone="pass"] {
-  --tone: var(--ok);
-}
-.tag[data-tone="fail"] {
-  --tone: var(--danger);
-}
-.tag[data-tone="attention"] {
-  --tone: var(--warn);
-}
-.tag[data-tone="working"] {
-  --tone: var(--accent);
-}
-
-/*
- * A toned tag is filled, not barred. A colour bar down the leading edge was doing the work of a
- * fill at a tenth of its legibility, and it is a tic rather than a device — the fill says the same
- * thing at a glance and leaves the tag a single shape.
- */
-.tag[data-tone="pass"] {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-
-.tag[data-tone="fail"] {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.tag[data-tone="attention"] {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.tag[data-tone="working"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.tag[data-tone] .tag-strong {
-  color: inherit;
-  font-weight: 500;
-}
-
-/* Only the verdict itself is tinted. A whole sentence of caveat set in the tone colour reads as
-   more alarm than the caveat is, and is harder to read than the thing it qualifies. */
-.tag[data-tone] .tag-note,
-.tag[data-tone] .tag-ev {
-  color: var(--text-secondary);
-}
-
 /* Shared provider semantic variables and landmark primitives */
 [data-provider="claude-code"] {
   --provider-fg: var(--brand-claude);
@@ -585,16 +398,6 @@
   --provider-fg: var(--brand-other);
   --provider-soft: var(--brand-other-soft);
   --provider-border: var(--brand-other-border);
-}
-
-.tag.is-claude-code {
-  background: var(--brand-claude-soft);
-  color: var(--brand-claude);
-}
-
-.tag.is-codex {
-  background: var(--brand-codex-soft);
-  color: var(--brand-codex);
 }
 
 .provider-chip {
@@ -811,16 +614,6 @@
 .pop-help .ico {
   width: 12px;
   height: 12px;
-}
-
-.pop-note {
-  margin: 0 0 var(--space-2);
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  color: var(--text-secondary);
 }
 
 /* ---------------------------------------------------------------------- options */
