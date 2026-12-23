@@ -4,10 +4,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +19,6 @@ import {
   installClaudeCodeHooks,
   installCodexHooks,
   relayCommand,
-  writeJsonWithBackup,
 } from './hookInstaller.ts';
 
 const temporaryDirectories: string[] = [];
@@ -119,31 +119,30 @@ describe('provider hook configuration', () => {
     expect(existsSync(`${settingsPath}.salidium-backup`)).toBe(false);
   });
 
-  it('keeps the original provider JSON when the atomic replacement fails', () => {
+  it('writes through a linked settings file, and says why when the link is broken', () => {
     const userHome = temporaryHome();
-    const directory = join(userHome, '.claude');
-    const settingsPath = join(directory, 'settings.json');
-    mkdirSync(directory, { recursive: true });
-    const original = '{\n  "model": "keep-me"\n}\n';
-    writeFileSync(settingsPath, original, { mode: 0o600 });
+    const salidiumHome = join(userHome, '.salidium');
+    const link = join(userHome, '.claude', 'settings.json');
+    const target = join(userHome, 'dotfiles.json');
+    mkdirSync(join(userHome, '.claude'));
+    writeFileSync(target, '{ "model": "mine" }\n');
+    symlinkSync(target, link);
 
-    expect(() =>
-      writeJsonWithBackup(settingsPath, { model: 'replacement' }, () => {
-        throw new Error('injected replace failure');
-      }),
-    ).toThrow(/injected replace failure/);
+    installClaudeCodeHooks(userHome, salidiumHome);
+    expect(readlinkSync(link)).toBe(target);
+    expect(inspectHooks('claude-code', userHome, salidiumHome).status).toBe('configured');
+    expect(readFileSync(target, 'utf8')).toContain('SALIDIUM_HOOK=1');
+    installClaudeCodeHooks(userHome, salidiumHome, true);
+    expect(readlinkSync(link)).toBe(target);
+    expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual({ model: 'mine', hooks: {} });
 
-    expect(readFileSync(settingsPath, 'utf8')).toBe(original);
-    expect(readFileSync(`${settingsPath}.salidium-backup`, 'utf8')).toBe(original);
-    expect(readdirSync(directory).filter((name) => name.endsWith('.tmp'))).toEqual([]);
-  });
-
-  it('creates a new provider settings file with private permissions', () => {
-    const userHome = temporaryHome();
-    const settingsPath = join(userHome, '.codex', 'hooks.json');
-    writeJsonWithBackup(settingsPath, { hooks: {} });
-    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ hooks: {} });
-    if (process.platform !== 'win32') expect(statSync(settingsPath).mode & 0o777).toBe(0o600);
+    rmSync(target);
+    for (const remove of [false, true])
+      expect(() => installClaudeCodeHooks(userHome, salidiumHome, remove)).toThrow(
+        /is a link to .*dotfiles\.json, and there is no file there/,
+      );
+    expect(inspectHooks('claude-code', userHome, salidiumHome).status).toBe('invalid');
+    expect(existsSync(target)).toBe(false);
   });
 
   it.each([

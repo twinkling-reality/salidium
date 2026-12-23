@@ -1,26 +1,12 @@
-import { randomBytes } from 'node:crypto';
-import {
-  chmodSync,
-  closeSync,
-  copyFileSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   buildClaudeCodeHooks,
   isSalidiumHook as isClaudeSalidiumHook,
 } from '@salidium/adapter-claude-code';
 import { buildCodexHooks, isSalidiumHook as isCodexSalidiumHook } from '@salidium/adapter-codex';
-import { writeRelayScript } from '@salidium/daemon';
+import { readProviderSettings, writeProviderSettings, writeRelayScript } from '@salidium/daemon';
 
 export type HookProviderId = 'claude-code' | 'codex';
 export type HookConfigurationStatus = 'configured' | 'not-configured' | 'partial' | 'invalid';
@@ -47,16 +33,6 @@ interface HookGroup {
   hooks: unknown[];
 }
 
-function readJson(path: string): Record<string, unknown> {
-  if (!existsSync(path)) return {};
-  const text = readFileSync(path, 'utf8');
-  if (!text.trim()) return {};
-  const parsed = JSON.parse(text) as unknown;
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-    throw new Error(`${path} is not a JSON object`);
-  return parsed as Record<string, unknown>;
-}
-
 function readHookMap(file: Record<string, unknown>, path: string): Record<string, HookGroup[]> {
   if (file.hooks === undefined) return {};
   if (typeof file.hooks !== 'object' || file.hooks === null || Array.isArray(file.hooks))
@@ -72,42 +48,6 @@ function readHookMap(file: Record<string, unknown>, path: string): Record<string
     }
   }
   return hooks as Record<string, HookGroup[]>;
-}
-
-type ReplaceFile = (temporary: string, destination: string) => void;
-
-/** Writes provider settings by replacing one complete, flushed file in the same directory. */
-export function writeJsonWithBackup(
-  path: string,
-  value: unknown,
-  replaceFile: ReplaceFile = renameSync,
-): void {
-  const directory = dirname(path);
-  mkdirSync(directory, { recursive: true });
-  if (existsSync(path)) copyFileSync(path, `${path}.salidium-backup`);
-  const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o600;
-  const temporary = join(
-    directory,
-    `.${basename(path)}.salidium-${process.pid}-${randomBytes(6).toString('hex')}.tmp`,
-  );
-  try {
-    const descriptor = openSync(temporary, 'wx', mode);
-    try {
-      writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`);
-      fsyncSync(descriptor);
-    } finally {
-      closeSync(descriptor);
-    }
-    chmodSync(temporary, mode);
-    replaceFile(temporary, path);
-  } catch (error) {
-    try {
-      unlinkSync(temporary);
-    } catch {
-      /* Never hide the original write, flush, or replace failure. */
-    }
-    throw error;
-  }
 }
 
 /** Merges one canonical Salidium hook group per event while preserving every unrelated entry. */
@@ -205,7 +145,7 @@ export function inspectHooks(
   const ours = desiredHooks(provider, salidiumHome);
   const events = Object.keys(ours);
   try {
-    const existing = readHookMap(readJson(path), path);
+    const existing = readHookMap(readProviderSettings(path), path);
     const isOurs = salidiumPredicate(provider);
     const plan = mergeHookGroups(existing, ours, isOurs);
     const ownedEvents = new Set<string>();
@@ -259,7 +199,7 @@ function mutateHooks(
     );
   }
   const path = settingsPath(provider, userHome, env);
-  const file = readJson(path);
+  const file = readProviderSettings(path);
   const existing = readHookMap(file, path);
   const ours = remove ? {} : desiredHooks(provider, salidiumHome);
   const merged = mergeHookGroups(existing, ours, salidiumPredicate(provider));
@@ -269,7 +209,7 @@ function mutateHooks(
     writeRelayScript(join(salidiumHome, 'hooks'), salidiumHome, env);
     relayChanged = !isDeepStrictEqual(before, relaySnapshot(salidiumHome));
   }
-  if (merged.changed) writeJsonWithBackup(path, { ...file, hooks: merged.hooks });
+  if (merged.changed) writeProviderSettings(path, { ...file, hooks: merged.hooks });
   return {
     provider,
     settingsPath: path,
@@ -309,7 +249,7 @@ export function hooksInstalled(
   const has = (provider: HookProviderId) => {
     const path = settingsPath(provider, userHome, env);
     try {
-      const hooks = readHookMap(readJson(path), path);
+      const hooks = readHookMap(readProviderSettings(path), path);
       const isOurs = salidiumPredicate(provider);
       return Object.values(hooks).some((groups) =>
         groups.some((group) => group.hooks.some(isOurs)),

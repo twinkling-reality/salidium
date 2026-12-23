@@ -1,21 +1,11 @@
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   buildClaudeCodeHooks,
   isSalidiumHook as isClaudeSalidiumHook,
 } from '@salidium/adapter-claude-code';
 import { buildCodexHooks, isSalidiumHook as isCodexSalidiumHook } from '@salidium/adapter-codex';
+import { readProviderSettings, writeProviderSettings } from './providerSettingsFile.ts';
 
 export type BuiltInHookProvider = 'claude-code' | 'codex';
 export type HookConfigurationStatus = 'configured' | 'not-configured' | 'partial' | 'invalid';
@@ -44,7 +34,7 @@ export function inspectBuiltInHooks(
   const desired = desiredHooks(provider, salidiumHome);
   const events = Object.keys(desired);
   try {
-    const existing = readHookMap(readJson(path), path);
+    const existing = readHookMap(readProviderSettings(path), path);
     const isOurs = hookPredicate(provider);
     const ownedEvents = new Set<string>();
     const missingEvents: string[] = [];
@@ -89,7 +79,7 @@ export function connectBuiltInHooks(
     );
   }
   const path = hookSettingsPath(provider, userHome, env);
-  const file = readJson(path);
+  const file = readProviderSettings(path);
   const existing = readHookMap(file, path);
   const ours = desiredHooks(provider, salidiumHome);
   const isOurs = hookPredicate(provider);
@@ -103,7 +93,7 @@ export function connectBuiltInHooks(
     if (merged.length > 0) hooks[event] = merged;
   }
   if (isDeepStrictEqual(existing, hooks)) return { changed: false, settingsPath: path };
-  writeJsonWithBackup(path, { ...file, hooks });
+  writeProviderSettings(path, { ...file, hooks });
   return { changed: true, settingsPath: path };
 }
 
@@ -114,7 +104,7 @@ export function disconnectBuiltInHooks(
   env: NodeJS.ProcessEnv = process.env,
 ): { changed: boolean; settingsPath: string } {
   const path = hookSettingsPath(provider, userHome, env);
-  const file = readJson(path);
+  const file = readProviderSettings(path);
   const existing = readHookMap(file, path);
   const isOurs = hookPredicate(provider);
   const hooks: Record<string, HookGroup[]> = {};
@@ -125,7 +115,7 @@ export function disconnectBuiltInHooks(
     if (kept.length > 0) hooks[event] = kept;
   }
   if (isDeepStrictEqual(existing, hooks)) return { changed: false, settingsPath: path };
-  writeJsonWithBackup(path, { ...file, hooks });
+  writeProviderSettings(path, { ...file, hooks });
   return { changed: true, settingsPath: path };
 }
 
@@ -155,16 +145,6 @@ function hookPredicate(provider: BuiltInHookProvider): (spec: unknown) => boolea
   return provider === 'claude-code' ? isClaudeSalidiumHook : isCodexSalidiumHook;
 }
 
-function readJson(path: string): Record<string, unknown> {
-  if (!existsSync(path)) return {};
-  const text = readFileSync(path, 'utf8');
-  if (!text.trim()) return {};
-  const value = JSON.parse(text) as unknown;
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new Error(`${path} is not a JSON object`);
-  return value as Record<string, unknown>;
-}
-
 function readHookMap(file: Record<string, unknown>, path: string): Record<string, HookGroup[]> {
   if (file.hooks === undefined) return {};
   if (!file.hooks || typeof file.hooks !== 'object' || Array.isArray(file.hooks))
@@ -180,23 +160,4 @@ function readHookMap(file: Record<string, unknown>, path: string): Record<string
     }
   }
   return hooks as Record<string, HookGroup[]>;
-}
-
-function writeJsonWithBackup(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  if (existsSync(path)) copyFileSync(path, `${path}.salidium-backup`);
-  const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o600;
-  const temporary = join(dirname(path), `.${basename(path)}.salidium-${process.pid}.tmp`);
-  try {
-    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode });
-    chmodSync(temporary, mode);
-    renameSync(temporary, path);
-  } catch (error) {
-    try {
-      unlinkSync(temporary);
-    } catch {
-      /* Keep the original write failure. */
-    }
-    throw error;
-  }
 }

@@ -10,8 +10,10 @@ npx salidium
 
 On first run, Salidium detects Claude Code and Codex from their local commands or state directories.
 It shows the settings files it wants to update and asks one combined permission question. Approved
-connections are merged with existing settings; unrelated hooks are preserved. If Salidium changes
-Codex hooks, approve them once in `/hooks` before Codex runs them.
+connections are merged with existing settings; unrelated hooks are preserved. A settings file that is
+a link, as in a dotfiles folder, stays a link, and the file behind it is the one that changes. If that
+file is missing or read-only, Salidium says so and changes nothing. If Salidium changes Codex hooks,
+approve them once in `/hooks` before Codex runs them.
 
 The same setup asks about the optional written Why and How. **Local only** is selected by default
 and makes no model calls. **When done** makes one call after a session ends or goes quiet. **Each

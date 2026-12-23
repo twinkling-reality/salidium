@@ -795,13 +795,15 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     if (hookRoute?.[1] && deps.collection) {
       const provider = decodeSegment(hookRoute[1]);
       if (provider === undefined) return badEncoding(res);
-      if (req.method === 'DELETE') {
-        const status = deps.collection.disconnect(provider);
-        return status ? json(res, 200, status) : json(res, 404, { error: 'unknown provider' });
-      }
-      if (req.method === 'POST' && deps.collection.connect) {
+      const change =
+        req.method === 'DELETE'
+          ? deps.collection.disconnect
+          : req.method === 'POST'
+            ? deps.collection.connect
+            : undefined;
+      if (change) {
         try {
-          const status = deps.collection.connect(provider);
+          const status = change(provider);
           return status ? json(res, 200, status) : json(res, 404, { error: 'unknown provider' });
         } catch (error) {
           return json(res, 400, { error: error instanceof Error ? error.message : String(error) });

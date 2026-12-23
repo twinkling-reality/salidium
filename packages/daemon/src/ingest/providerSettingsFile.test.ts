@@ -1,0 +1,189 @@
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { startDaemon } from '../daemon.ts';
+import {
+  connectBuiltInHooks,
+  disconnectBuiltInHooks,
+  inspectBuiltInHooks,
+} from './hookConfiguration.ts';
+import { writeProviderSettings } from './providerSettingsFile.ts';
+
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    for (const folder of ['dotfiles', 'user/.claude', 'user/.codex'])
+      if (existsSync(join(root, folder))) chmodSync(join(root, folder), 0o700);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const PROVIDERS = [
+  ['claude-code', '.claude/settings.json'],
+  ['codex', '.codex/hooks.json'],
+] as const;
+
+/** A home whose settings file is a link into a folder of dotfiles, as people keep them. */
+function linkedHome(settings: string) {
+  const root = mkdtempSync(join(tmpdir(), 'salidium-linked-settings-'));
+  roots.push(root);
+  const userHome = join(root, 'user');
+  const link = join(userHome, settings);
+  const target = join(root, 'dotfiles', 'agent.json');
+  mkdirSync(dirname(link), { recursive: true });
+  mkdirSync(dirname(target));
+  writeFileSync(target, '{\n  "model": "mine"\n}\n', { mode: 0o640 });
+  symlinkSync('../../dotfiles/agent.json', link);
+  return { root, userHome, home: join(root, 'salidium'), link, target };
+}
+
+const env = {};
+
+describe('provider settings kept behind a link', () => {
+  it.each(PROVIDERS)('connects and disconnects %s in the real file', (provider, settings) => {
+    const { userHome, home, link, target } = linkedHome(settings);
+    const original = readFileSync(target, 'utf8');
+
+    expect(connectBuiltInHooks(provider, userHome, home, env).changed).toBe(true);
+    expect(readlinkSync(link)).toBe('../../dotfiles/agent.json');
+    expect(JSON.parse(readFileSync(target, 'utf8'))).toMatchObject({
+      model: 'mine',
+      hooks: expect.any(Object),
+    });
+    expect(statSync(target).mode & 0o777).toBe(0o640);
+    expect(inspectBuiltInHooks(provider, userHome, home, env).status).toBe('configured');
+
+    // The copy of what was there goes beside the link, not into someone's dotfiles.
+    expect(readFileSync(`${link}.salidium-backup`, 'utf8')).toBe(original);
+    expect(readdirSync(dirname(target))).toEqual(['agent.json']);
+
+    expect(disconnectBuiltInHooks(provider, userHome, env).changed).toBe(true);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual({ model: 'mine', hooks: {} });
+  });
+
+  it('writes through a link to the whole folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-linked-settings-'));
+    roots.push(root);
+    const userHome = join(root, 'user');
+    mkdirSync(join(root, 'dotfiles'));
+    mkdirSync(userHome);
+    symlinkSync(join(root, 'dotfiles'), join(userHome, '.claude'));
+    connectBuiltInHooks('claude-code', userHome, join(root, 'salidium'), env);
+    expect(lstatSync(join(userHome, '.claude')).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(root, 'dotfiles', 'settings.json'))).toBe(true);
+  });
+
+  it.each(PROVIDERS)('refuses a broken %s link and leaves it as it is', (provider, settings) => {
+    const { userHome, home, link, target } = linkedHome(settings);
+    rmSync(target);
+    expect(() => connectBuiltInHooks(provider, userHome, home, env)).toThrow(
+      `${link} is a link to ../../dotfiles/agent.json, and there is no file there`,
+    );
+    expect(readlinkSync(link)).toBe('../../dotfiles/agent.json');
+    expect(existsSync(target)).toBe(false);
+    expect(readdirSync(dirname(link))).toEqual([settings.split('/')[1]]);
+    expect(inspectBuiltInHooks(provider, userHome, home, env)).toMatchObject({
+      status: 'invalid',
+      issue: expect.stringContaining('there is no file there'),
+    });
+  });
+
+  it('refuses a link to a folder that is not there, and a link to itself', () => {
+    const { root, userHome, home, link } = linkedHome('.claude/settings.json');
+    rmSync(link);
+    symlinkSync('settings.json', link);
+    expect(() => connectBuiltInHooks('claude-code', userHome, home, env)).toThrow(/is a link to/);
+    rmSync(join(userHome, '.claude'), { recursive: true });
+    symlinkSync(join(root, 'gone'), join(userHome, '.claude'));
+    expect(() => connectBuiltInHooks('claude-code', userHome, home, env)).toThrow(/is a link to/);
+    expect(existsSync(join(root, 'gone'))).toBe(false);
+  });
+
+  // Permission bits do not stop the superuser.
+  it.runIf(process.getuid?.() !== 0).each([
+    ['file', (target: string) => target, 0o440],
+    ['folder', (target: string) => dirname(target), 0o500],
+  ] as const)('refuses a read-only %s and changes nothing', (_, readOnly, mode) => {
+    const { userHome, home, link, target } = linkedHome('.claude/settings.json');
+    const original = readFileSync(target, 'utf8');
+    chmodSync(readOnly(target), mode);
+    expect(() => connectBuiltInHooks('claude-code', userHome, home, env)).toThrow(
+      /agent\.json is read-only|dotfiles is read-only/,
+    );
+    expect(readFileSync(target, 'utf8')).toBe(original);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readdirSync(dirname(link))).toEqual(['settings.json']);
+  });
+
+  it('tells the settings page why it refused, connecting and disconnecting', async () => {
+    const { root, userHome, home, target } = linkedHome('.claude/settings.json');
+    const daemon = await startDaemon({
+      home,
+      port: 0,
+      userHome,
+      historyDays: 0,
+      gitEnrichment: false,
+      providers: ['claude-code'],
+      logLevel: 'silent',
+    });
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = join(userHome, '.claude');
+    try {
+      rmSync(target);
+      for (const method of ['POST', 'DELETE']) {
+        const response = await fetch(
+          `http://127.0.0.1:${daemon.port}/api/collection/hooks/claude-code`,
+          { method, headers: { Authorization: `Bearer ${daemon.token}` } },
+        );
+        expect(response.status, method).toBe(400);
+        expect(((await response.json()) as { error: string }).error).toContain(
+          'there is no file there',
+        );
+      }
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previous;
+      await daemon.stop();
+    }
+    expect(existsSync(join(root, 'dotfiles', 'agent.json'))).toBe(false);
+  });
+});
+
+describe('writing provider settings', () => {
+  it('keeps the original when the replacement fails', () => {
+    const { link, target } = linkedHome('.claude/settings.json');
+    const original = readFileSync(target, 'utf8');
+    expect(() =>
+      writeProviderSettings(link, { model: 'replacement' }, () => {
+        throw new Error('injected replace failure');
+      }),
+    ).toThrow(/injected replace failure/);
+    expect(readFileSync(target, 'utf8')).toBe(original);
+    expect(readFileSync(`${link}.salidium-backup`, 'utf8')).toBe(original);
+    expect(readdirSync(dirname(target))).toEqual(['agent.json']);
+  });
+
+  it('creates a new file only its owner can read', () => {
+    const { userHome } = linkedHome('.claude/settings.json');
+    const path = join(userHome, '.codex', 'hooks.json');
+    writeProviderSettings(path, { hooks: {} });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ hooks: {} });
+    if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+});
