@@ -1,4 +1,12 @@
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -130,6 +138,76 @@ describe('built-in backend invocations', () => {
       else process.env.SALIDIUM_HOME = previousHome;
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  /** A stand-in for the Codex CLI, for as long as `use` runs. */
+  async function withCodex(script: string, use: (root: string) => Promise<void>): Promise<void> {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-explainer-codex-'));
+    const previousHome = process.env.SALIDIUM_HOME;
+    try {
+      writeFileSync(join(root, 'codex'), script);
+      chmodSync(join(root, 'codex'), 0o700);
+      process.env.SALIDIUM_HOME = join(root, 'state');
+      await use(root);
+    } finally {
+      if (previousHome === undefined) delete process.env.SALIDIUM_HOME;
+      else process.env.SALIDIUM_HOME = previousHome;
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  const codexIn = (root: string) =>
+    resolveExplainerBackend('codex', { PATH: root, SALIDIUM_EXPLAINER: 'codex' });
+
+  it.each([
+    ['short', 'usage limit reached, try again', 'limit reached'],
+    ['long', 'you are not logged in', 'not signed in'],
+    ['long', 'something new', 'reason not recognized'],
+  ])(
+    'says why a call failed without the %s prompt the CLI printed (%s)',
+    async (size, says, reason) => {
+      // What `codex exec` does: the whole input on the error stream, then its own words.
+      const script = `#!/bin/sh\n/bin/cat >&2\nprintf '\\n%s\\n' '${says}' >&2\nexit 1\n`;
+      const secret =
+        'Marguerite asked for the merger file; see the api key note and the rate limit.';
+      await withCodex(script, async (root) => {
+        const evidence = size === 'long' ? `${secret} `.repeat(300) : secret;
+        const failure = await codexIn(root)
+          ?.generate({ ...request, evidence })
+          .then(
+            () => 'no failure',
+            (error) => String(error),
+          );
+        expect(failure).toBe(`Error: codex exited 1: ${reason}`);
+      });
+    },
+  );
+
+  it.each(['canceled', 'timed out'])('stops the program behind a wrapper when %s', async (how) => {
+    const script = '#!/bin/sh\n/bin/sleep 30 &\nprintf %s "$!" > "$SALIDIUM_HOME/child"\nwait\n';
+    await withCodex(script, async (root) => {
+      const controller = new AbortController();
+      const pending = codexIn(root)?.generate({
+        ...request,
+        timeoutMs: how === 'timed out' ? 1_000 : 60_000,
+        signal: controller.signal,
+      });
+      const failed = expect(pending).rejects.toThrow(`explainer ${how}`);
+      const file = join(root, 'state', 'child');
+      await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8') !== '').toBe(true);
+      const child = Number(readFileSync(file, 'utf8'));
+      if (how === 'canceled') controller.abort();
+      await failed;
+      await expect
+        .poll(() => {
+          try {
+            process.kill(child, 0);
+            return 'running';
+          } catch {
+            return 'gone';
+          }
+        })
+        .toBe('gone');
+    });
   });
 
   it('never starts more than two explainer processes globally', async () => {

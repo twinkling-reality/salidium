@@ -1,6 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { resolveTrustedExecutable, trustedPathEntries } from '@salidium/adapter-kit';
 import {
   type ExplainerBackend as ExplainerBackendSelection,
@@ -68,6 +68,50 @@ function explainerCwd(): string {
   return dir;
 }
 
+/** Helper processes that run now. Each leads its own process group. */
+const running = new Set<ChildProcessWithoutNullStreams>();
+
+/**
+ * Stops a helper and everything it started. An npm install of Codex is a small wrapper around the
+ * real program, and killing the wrapper alone leaves the program running with the prompt.
+ */
+function killGroup(child: ChildProcessWithoutNullStreams): void {
+  if (child.pid === undefined) return;
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    child.kill('SIGKILL');
+  }
+}
+
+// A group of its own no longer gets the interrupt of the terminal the daemon was started in.
+process.once('exit', () => {
+  for (const child of running) killGroup(child);
+});
+
+/** Room for a prompt at its limit and what the helper says after it. */
+const MAX_FAILURE_TEXT = 64 * 1024;
+
+const FAILURE_REASONS: ReadonlyArray<readonly [reason: string, says: RegExp]> = [
+  [
+    'not signed in',
+    /\b(?:401|unauthori[sz]ed|not logged in|log ?in|sign ?in|api key|authenticat)/i,
+  ],
+  ['limit reached', /\b(?:429|rate limit|usage limit|quota|too many requests|credit)/i],
+  ['no connection', /\b(?:ENOTFOUND|ECONN\w+|ETIMEDOUT|network|offline|dns|connect(?:ion)?)\b/i],
+  ['option refused', /\b(?:unexpected argument|unknown (?:option|feature|flag)|unrecognized)/i],
+  ['model refused', /\bmodel\b/i],
+];
+
+/**
+ * Why a helper failed, in fixed words only. `codex exec` prints the whole prompt on its error
+ * stream, so none of that stream may reach an error, the log or the diagnostic bundle.
+ */
+function failureReason(stderr: string, sent: string): string {
+  const own = stderr.split(sent.trim()).join(' ').slice(-1_000);
+  return FAILURE_REASONS.find(([, says]) => says.test(own))?.[0] ?? 'reason not recognized';
+}
+
 function runProcess(
   invocation: ProcessInvocation,
   timeoutMs: number,
@@ -90,7 +134,9 @@ function runProcess(
         // its child processes must see only the same trusted PATH used to detect the provider.
         env: { ...process.env, PATH: path, SALIDIUM_INTERNAL: '1' },
         stdio: ['pipe', 'pipe', 'pipe'],
+        detached: true,
       });
+      running.add(child);
     } catch (error) {
       release();
       reject(error);
@@ -103,6 +149,7 @@ function runProcess(
     let timer: NodeJS.Timeout | undefined;
     const cleanup = () => {
       if (timer) clearTimeout(timer);
+      running.delete(child);
       signal?.removeEventListener('abort', abort);
       release();
     };
@@ -113,7 +160,7 @@ function runProcess(
       reject(error);
     };
     const abort = () => {
-      child.kill('SIGKILL');
+      killGroup(child);
       fail(new Error('explainer canceled'));
     };
     signal?.addEventListener('abort', abort, { once: true });
@@ -122,20 +169,21 @@ function runProcess(
       return;
     }
     timer = setTimeout(() => {
-      child.kill('SIGKILL');
+      killGroup(child);
       fail(new Error(`explainer timed out after ${timeoutMs}ms`));
     }, timeoutMs);
     child.stdout.on('data', (data) => {
       outBytes += Buffer.byteLength(data);
       if (outBytes > MAX_EXPLAINER_OUTPUT_BYTES) {
-        child.kill('SIGKILL');
+        killGroup(child);
         fail(new Error(`explainer output exceeded ${MAX_EXPLAINER_OUTPUT_BYTES} bytes`));
         return;
       }
       out += data;
     });
     child.stderr.on('data', (data) => {
-      if (err.length < 8_192) err += String(data).slice(0, 8_192 - err.length);
+      // The end says what went wrong; what comes before it can be the whole prompt.
+      err = (err + String(data)).slice(-MAX_FAILURE_TEXT);
     });
     child.on('error', (error) => {
       fail(error);
@@ -146,10 +194,8 @@ function runProcess(
       cleanup();
       if (code === 0) resolve(out);
       else {
-        const detail = err.trim();
-        const excerpt =
-          detail.length <= 1_000 ? detail : `${detail.slice(0, 200)} … ${detail.slice(-800)}`;
-        reject(new Error(`${invocation.command} exited ${code}: ${excerpt}`));
+        const reason = failureReason(err, invocation.input ?? '');
+        reject(new Error(`${basename(invocation.command)} exited ${code}: ${reason}`));
       }
     });
     child.stdin.end(invocation.input);
