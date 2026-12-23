@@ -13,7 +13,7 @@ export type CopyAnswer = Exclude<CopyState, "idle">;
 
 /*
  * How long a control holds its answer before handing itself back. This is a dwell, not a motion
- * duration: the two tokens in `scale.css` govern how long a change takes, and nothing there
+ * duration: the two tokens in `tokens.css` govern how long a change takes, and nothing there
  * governs how long a finished state stays up. Long enough to read six words, short enough that a
  * reader who has already moved to their terminal does not come back to a control still
  * congratulating itself.

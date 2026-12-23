@@ -2,49 +2,49 @@
   "evidence": {
     "width": 880,
     "height": 232,
-    "light": "evidence-light-ea5b9d58.png",
-    "dark": "evidence-dark-15c72039.png"
+    "light": "evidence-light-4b831feb.png",
+    "dark": "evidence-dark-b64b9a98.png"
   },
   "gate": {
-    "width": 485,
+    "width": 508,
     "height": 393,
-    "light": "gate-light-dce69376.png",
-    "dark": "gate-dark-e533ba2d.png"
+    "light": "gate-light-b513c444.png",
+    "dark": "gate-dark-c5945c81.png"
   },
   "history": {
     "width": 1064,
     "height": 560,
-    "light": "history-light-bb6204b9.png",
-    "dark": "history-dark-44561803.png"
+    "light": "history-light-b64fd84a.png",
+    "dark": "history-dark-a619158a.png"
   },
   "masthead": {
     "width": 892,
     "height": 225,
-    "light": "masthead-light-19b898be.png",
-    "dark": "masthead-dark-9a1926e7.png"
+    "light": "masthead-light-9c82dbd4.png",
+    "dark": "masthead-dark-516b1129.png"
   },
   "models-usage": {
     "width": 320,
-    "height": 708,
-    "light": "models-usage-light-09d9fcad.png",
-    "dark": "models-usage-dark-9aa45577.png"
+    "height": 741,
+    "light": "models-usage-light-19b5a81d.png",
+    "dark": "models-usage-dark-7a3e253f.png"
   },
   "record": {
     "width": 760,
     "height": 381,
-    "light": "record-light-6c10ae0a.png",
-    "dark": "record-dark-e4e42922.png"
+    "light": "record-light-350181ea.png",
+    "dark": "record-dark-ef24fde0.png"
   },
   "rewind": {
     "width": 892,
-    "height": 128,
-    "light": "rewind-light-64b8e863.png",
-    "dark": "rewind-dark-14ff6d5c.png"
+    "height": 125,
+    "light": "rewind-light-9683140e.png",
+    "dark": "rewind-dark-8fed783f.png"
   },
   "sessions": {
     "width": 940,
     "height": 560,
-    "light": "sessions-light-05eda51b.png",
-    "dark": "sessions-dark-3cf7dfee.png"
+    "light": "sessions-light-61f501db.png",
+    "dark": "sessions-dark-2c0a1b6d.png"
   }
 }
