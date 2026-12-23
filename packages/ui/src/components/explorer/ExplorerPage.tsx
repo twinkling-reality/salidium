@@ -25,6 +25,7 @@ import {
 } from '../../api/explorerClient.ts';
 import { buildSetupAgentPrompt } from '../../lib/agentPrompts.ts';
 import { copyText } from '../../lib/copy.ts';
+import { needsWalkthrough } from '../../lib/explorerWalkthrough.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import {
   type ExplorerDrawerTab,
@@ -120,6 +121,9 @@ function parseHashRoute(): InitialExplorerRoute {
   }
   return base;
 }
+
+/** As someone who installed it runs it. A checkout has `pnpm salidium` for the same thing. */
+const RESTART_COMMAND = 'salidium restart --no-open';
 
 export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: ExplorerPageProps) {
   const client = useMemo(() => new ExplorerClient(token), [token]);
@@ -518,9 +522,7 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
   }, [overview, changeReview, mapLens, handleSelectNode]);
 
   useEffect(() => {
-    if (prefs.learnMode !== 'guided' || !selectedRepoId) return;
-    // Any answer, an empty one included: a repository with nothing to walk through has no steps.
-    if (tour) return;
+    if (!selectedRepoId || !needsWalkthrough(prefs.learnMode, tour)) return;
     let cancelled = false;
     setTourLoading(true);
     void client
@@ -1337,12 +1339,12 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                   Salidium from this workspace, then retry.
                 </p>
                 <div className="ex-cmd-row">
-                  <code className="mono ex-cmd-code">pnpm salidium restart --no-open</code>
+                  <code className="mono ex-cmd-code">{RESTART_COMMAND}</code>
                   <button
                     type="button"
                     className="ex-cmd-copy"
                     onClick={() => {
-                      void copyText('pnpm salidium restart --no-open').then((res) => {
+                      void copyText(RESTART_COMMAND).then((res) => {
                         if (res === 'copied') {
                           setRestartCmdCopied(true);
                           window.setTimeout(() => setRestartCmdCopied(false), 1800);
@@ -1367,7 +1369,9 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                     type="button"
                     className={`btn ex-btn-secondary ${restartPromptCopied ? 'is-copied' : ''}`}
                     onClick={() => {
-                      void copyText(buildSetupAgentPrompt('explorer-restart')).then((res) => {
+                      void copyText(
+                        buildSetupAgentPrompt('explorer-restart', { command: RESTART_COMMAND }),
+                      ).then((res) => {
                         if (res === 'copied') {
                           setRestartPromptCopied(true);
                           window.setTimeout(() => setRestartPromptCopied(false), 1800);
