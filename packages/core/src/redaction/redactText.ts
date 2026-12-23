@@ -98,13 +98,14 @@ function isAnthropicKey(run: string): boolean {
  * Where a credential key may begin: the start of the text, whitespace, a quote, an opening bracket,
  * a list separator, or an escaped line break or tab, because a raw provider record carries tool
  * output as a JSON string and each of its lines starts after a literal `\n`. The `+` or `-` that opens
- * a line of a diff is not part of the line, so a key may begin after it. A `?` or `&` opens a
+ * a line of a diff is not part of the line, so a key may begin after it, and in the diff of a merge
+ * after a space and the mark of the second parent. A `?` or `&` opens a
  * parameter in a web address, and `#` the part after it that a sign-in link carries
  * its token in, where a value follows at once.
  */
-const KEY_START = String.raw`(?:(?<=^|[\s"'${'`'}{(\[,;?&]|\\[nrt]|(?:^|[\n"]|\\n)[+-]{1,2})|(?<=#)(?=[\w-]{1,64}=[^\s&#]))`;
+const KEY_START = String.raw`(?:(?<=^|[\s"'${'`'}{(\[,;?&]|\\[nrt]|(?:^|[\n"]|\\n)(?:[+-]{1,2}| [+-]))|(?<=#)(?=[\w-]{1,64}=[^\s&#]))`;
 /** The same mark where the key pattern has read it as part of the name, since a name may hold `-`. */
-const DIFF_MARK = /(?<=^|[\n"]|\\n)-{1,2}(?=[A-Z])/y;
+const DIFF_MARK = /(?<=(?:^|[\n"]|\\n) ?)-{1,2}(?=[A-Z])/y;
 /**
  * A header name starts where a name starts: after anything that cannot be part of one, or after an
  * escaped line break or tab. It may carry a prefix (`HTTP_AUTHORIZATION`, `X-Authorization`,
@@ -681,6 +682,45 @@ export interface Redactor {
   readonly findingsCount: number;
 }
 
+/**
+ * A terminal escape sequence, as it is or as a raw provider record writes it. A color in front of a
+ * token ends in a letter, which would make the token look like the rest of a longer word.
+ */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the escape character is what this finds.
+const COLOR = /(?:\x1b|\\u001b|\\x1b)\[[0-9;:?]{0,40}[A-Za-z]/gi;
+
+/** The text without its colors, and where a position in it was before; undefined without any. */
+function withoutColors(
+  text: string,
+): { text: string; original: (position: number) => number } | undefined {
+  if (!text.includes('\x1b') && !/[ux]0{0,2}1b/i.test(text)) return undefined;
+  const pieces: Array<{ at: number; from: number }> = [];
+  let plain = '';
+  let from = 0;
+  for (const color of text.matchAll(COLOR)) {
+    pieces.push({ at: plain.length, from });
+    plain += text.slice(from, color.index);
+    from = color.index + color[0].length;
+  }
+  if (from === 0) return undefined;
+  pieces.push({ at: plain.length, from });
+  plain += text.slice(from);
+  return {
+    text: plain,
+    original: (position) => {
+      let low = 0;
+      let high = pieces.length - 1;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if ((pieces[middle]?.at ?? 0) <= position) low = middle;
+        else high = middle - 1;
+      }
+      const piece = pieces[low] ?? { at: 0, from: 0 };
+      return piece.from + position - piece.at;
+    },
+  };
+}
+
 /** Values this process knows to be secret, whatever stands around them. */
 const KNOWN_SECRETS = new Map<string, string>();
 
@@ -721,8 +761,18 @@ export function createRedactor(): Redactor {
     counter = Math.max(counter, highest);
     return highest;
   };
-  /** The secrets in a text, in order and without overlap. */
+  /** The secrets in a text, in order and without overlap, whatever colors a terminal gave it. */
   const find = (text: string): Span[] => {
+    const plain = withoutColors(text);
+    if (!plain) return findPlain(text);
+    return findPlain(plain.text).map((span) => ({
+      ...span,
+      start: plain.original(span.start),
+      // The end is after the last character of the secret, not after the color that follows it.
+      end: plain.original(span.end - 1) + 1,
+    }));
+  };
+  const findPlain = (text: string): Span[] => {
     if (!text) return [];
     const lower = text.toLowerCase();
     const spans: Span[] = [];

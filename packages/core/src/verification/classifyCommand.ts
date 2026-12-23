@@ -337,7 +337,9 @@ export function detectDestructiveCommand(
   return undefined;
 }
 
-const GIT_OPTS = String.raw`(?:(?:-C\s+\S+|-c\s+\S+|--[\w-]+(?:=\S+)?|-\w)\s+)*`;
+// `-c` and `-C` always take a value. Read as a bare flag too, a row of them had a number of readings
+// that grew with every one, and a command of 119 characters took six seconds.
+const GIT_OPTS = String.raw`(?:(?:-[cC]\s+\S+|--[\w-]+(?:=\S+)?|-(?![cC]\s)\w)\s+){0,50}`;
 const GIT_COMMIT = new RegExp(String.raw`(^|\s)git\s+${GIT_OPTS}commit\b`);
 const GIT_PUSH = new RegExp(String.raw`(^|\s)git\s+${GIT_OPTS}push\b`);
 
