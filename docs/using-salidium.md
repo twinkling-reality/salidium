@@ -323,7 +323,17 @@ are never overwritten.
 
 Optional visual explanations use the installed Claude Code or Codex CLI you select. When enabled,
 Salidium sends that CLI a bounded, locally redacted summary of the ask, attributed statements, file
-names, and check outcomes at the cadence you chose. The CLI may contact its provider and consume
+names, and check outcomes at the cadence you chose. Only turns that end while Salidium runs start a
+call by themselves, never sessions it reads in from earlier.
+
+A question you ask about a session sends more, because it is answered from the session itself: your
+question, your prompts, the agent's statements and final reply, the commands it ran with the start of
+their output, the paths of changed files with up to three added lines of each, check outcomes, and
+findings of the Repo Explorer when the session ran inside a repository you opened there that is not
+locked. All of it is redacted by the same rules and bounded to 14 KiB. A question is refused in
+**Local only** mode.
+
+The CLI may contact its provider and consume
 your plan or API allowance. The invocation disables tools, treats evidence as untrusted data, and
 accepts only a bounded runtime-validated result. Generated text cannot decide Verified, Left, or
 Review.

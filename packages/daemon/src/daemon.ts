@@ -60,6 +60,7 @@ import { type AskSessionAttempt, askSessionWithBackend } from './enrich/askSessi
 import { explainedConfiguration } from './enrich/explainerBackends.ts';
 import { listOllamaModels } from './enrich/ollamaBackend.ts';
 import { personalizeExplanation } from './enrich/personalizeExplanation.ts';
+import { structuralFindingsAllowed } from './enrich/structuralScope.ts';
 import { FileLocationEnricher } from './enrichers/fileLocation.ts';
 import { GitSnapshotEnricher } from './enrichers/gitSnapshot.ts';
 import { createExplorerRoutes } from './explorer/routes.ts';
@@ -374,6 +375,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     explainedConfiguration(stored.explainerBackend, stored.explainerModel, process.env);
   const registry = new SessionRegistry(store, {
     explainerCadence: effectiveCadence(stored.explainerCadence),
+    explainSince: new Date(overrides.now?.() ?? Date.now()).toISOString(),
     // The coordinator resolves this against the environment itself, so the stored choice, not a
     // default, decides the writer on every path that can generate an explanation.
     explainerChoice: () => ({ backend: stored.explainerBackend, model: stored.explainerModel }),
@@ -840,6 +842,15 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     store,
     catalogHome: config.userHome,
   });
+  const scopedExplorer: typeof explorer = {
+    ...explorer,
+    getCachedSessionStructuralSummary: (sessionId) => {
+      const session = store.getSession(sessionId);
+      return structuralFindingsAllowed(config.home, session?.repoRoot ?? session?.cwd)
+        ? explorer.getCachedSessionStructuralSummary(sessionId)
+        : undefined;
+    },
+  };
   const serverDeps: HttpServerDeps = {
     companionAuth,
     triadBridge,
@@ -1076,6 +1087,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
         Object.assign(stored, candidate);
         if (effectiveCadence(stored.explainerCadence) === 'off') {
           abortAskCalls();
+          abortPersonalization();
         }
         // The environment still outranks the choice; it is the choice that was stored, not the
         // effect. A reader who unsets the variable and restarts gets the stop they picked.
@@ -1117,6 +1129,8 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       personalize: async (sessionId) => {
         const snapshot = registry.snapshot(sessionId, 0);
         if (!snapshot) return { status: 'not-found' as const };
+        if (effectiveCadence(stored.explainerCadence) === 'off')
+          return { status: 'disabled' as const };
         const profile = personalization;
         const active = activeExplainer();
         const previous = personalizationCalls.get(sessionId);
@@ -1172,7 +1186,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
             storedBackend: stored.explainerBackend,
             model: active.model,
             links,
-            structural: explorer.getCachedSessionStructuralSummary(sessionId),
+            structural: scopedExplorer.getCachedSessionStructuralSummary(sessionId),
             signal: controller.signal,
             onFailure: (reason) => log.warn('session ask synthesis failed', { sessionId, reason }),
           });
@@ -1182,7 +1196,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
         }
       },
     },
-    explorer,
+    explorer: scopedExplorer,
     log,
   };
   const companion = createCompanionListener({

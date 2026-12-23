@@ -64,7 +64,10 @@ function sessionEnded(sessionId: string): CanonicalEvent {
 }
 
 /** A coordinator that records every explainer call instead of making one. */
-function coordinatorAt(cadence: ExplainerCadence, opts: { idleEndMs?: number } = {}) {
+function coordinatorAt(
+  cadence: ExplainerCadence,
+  opts: { idleEndMs?: number; explainSince?: string } = {},
+) {
   const path = mkdtempSync(join(tmpdir(), 'salidium-cadence-'));
   temporaryDirectories.push(path);
   const store = new SqliteStore(join(path, 'test.db'));
@@ -80,6 +83,7 @@ function coordinatorAt(cadence: ExplainerCadence, opts: { idleEndMs?: number } =
       cadence,
       flushDelayMs: 10_000,
       idleEndMs: opts.idleEndMs ?? 30 * 60_000,
+      ...(opts.explainSince ? { explainSince: opts.explainSince } : {}),
       // Resolves to a failure, so nothing is ingested and the guards see exactly the sequence the
       // events produced. What is under test is how often it is asked, not what comes back.
       explainSession: async (state) => {
@@ -98,6 +102,29 @@ async function settle(): Promise<void> {
 }
 
 describe('when the explainer runs', () => {
+  it.each(['turn', 'session'] as const)(
+    'never calls by itself for history that ended before it started, at the %s stop',
+    async (cadence) => {
+      const { coordinator, calls, sessionId } = coordinatorAt(cadence, {
+        idleEndMs: 5,
+        explainSince: '2200-01-01T00:00:00.000Z',
+      });
+      coordinator.ingest([turnStarted(sessionId, 1), turnEnded(sessionId, 1)]);
+      coordinator.ingest([sessionEnded(sessionId)]);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(calls).toEqual([]);
+      coordinator.requestExplanation();
+      await settle();
+      expect(calls).toHaveLength(1);
+      coordinator.ingest([
+        turnStarted(sessionId, 2),
+        { ...turnEnded(sessionId, 2), ts: '2200-01-01T00:00:00.000Z' },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(calls).toHaveLength(2);
+    },
+  );
+
   it('never calls at the off stop, however many turns end', async () => {
     const { coordinator, calls, sessionId } = coordinatorAt('off');
     for (let n = 1; n <= 3; n++) {

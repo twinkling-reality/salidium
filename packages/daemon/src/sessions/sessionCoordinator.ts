@@ -83,6 +83,11 @@ export interface CoordinatorOptions {
   explain?: boolean;
   /** When to ask. `off` never, `session` once the session stops, `turn` at every turn end. */
   cadence?: ExplainerCadence;
+  /**
+   * Turns that ended before this instant are history that is being read in, and never start a call
+   * by themselves. The explicit request still explains them.
+   */
+  explainSince?: string;
   /** How long a `session`-stop session must be silent before it counts as over. */
   idleEndMs?: number;
   /**
@@ -248,6 +253,7 @@ export class SessionCoordinator {
       // explicit opt-in, including in future coordinator call sites that bypass the registry.
       cadence: 'off',
       idleEndMs: IDLE_END_MS,
+      explainSince: '',
       explainSession: explainWithStoredChoice(args.options?.explainerChoice),
       now: Date.now,
       ...withoutChoice(args.options),
@@ -361,6 +367,7 @@ export class SessionCoordinator {
     // Two boundaries, not one. `turnEnded` is the checkpoint boundary and covers both records;
     // `sessionEnded` is the only one the `session` stop fires on directly.
     let turnEnded = false;
+    let endedNow = false;
     let sessionEnded = false;
     const routed = (events as unknown[]).filter((candidate) => {
       const envelope =
@@ -464,8 +471,13 @@ export class SessionCoordinator {
         this.commands.set(stored.callId, stored.input.command);
       accepted.push(stored);
       if (c.length) changes.push(...c);
-      if (stored.kind === 'turn.ended' || stored.kind === 'session.ended') turnEnded = true;
-      if (stored.kind === 'session.ended') sessionEnded = true;
+      if (stored.kind === 'turn.ended' || stored.kind === 'session.ended') {
+        turnEnded = true;
+        if (stored.ts >= this.opts.explainSince) {
+          endedNow = true;
+          if (stored.kind === 'session.ended') sessionEnded = true;
+        }
+      }
       if (stored.kind === 'tool.completed' || stored.kind === 'tool.failed')
         this.commands.delete(stored.callId);
     }
@@ -479,7 +491,7 @@ export class SessionCoordinator {
     if (turnEnded || this.eventsSinceCheckpoint >= this.opts.checkpointEvery)
       this.scheduleCheckpoint();
     this.scheduleSummary();
-    if (turnEnded) this.explainAtBoundary(sessionEnded);
+    if (endedNow) this.explainAtBoundary(sessionEnded);
     return accepted.length;
   }
 

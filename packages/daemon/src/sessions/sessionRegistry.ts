@@ -100,6 +100,8 @@ export class SessionRegistry {
   private explainerCadence: ExplainerCadence = 'off';
   /** Handed to every coordinator this registry loads; see `CoordinatorOptions.now`. */
   private readonly now: (() => number) | undefined;
+  /** Handed to every coordinator this registry loads; see `CoordinatorOptions.explainSince`. */
+  private readonly explainSince: string;
   /** Reads the daemon's current helper routing at call time, so settings apply without a restart. */
   private readonly explainerChoice: (() => StoredExplainerChoice) | undefined;
   private readonly explainSession:
@@ -114,11 +116,13 @@ export class SessionRegistry {
       /** The stored helper choice; see `CoordinatorOptions.explainerChoice`. */
       explainerChoice?: () => StoredExplainerChoice;
       now?: () => number;
+      explainSince?: string;
     } = {},
   ) {
     this.store = store;
     if (opts.explainerCadence) this.explainerCadence = opts.explainerCadence;
     this.now = opts.now;
+    this.explainSince = opts.explainSince ?? '';
     this.explainSession = opts.explainSession;
     this.explainerChoice = opts.explainerChoice;
     this.listener = {
@@ -169,6 +173,7 @@ export class SessionRegistry {
         listener: this.listener,
         options: {
           cadence: this.explainerCadence,
+          explainSince: this.explainSince,
           ...(this.explainSession ? { explainSession: this.explainSession } : {}),
           ...(this.explainerChoice ? { explainerChoice: this.explainerChoice } : {}),
           ...(this.now ? { now: this.now } : {}),

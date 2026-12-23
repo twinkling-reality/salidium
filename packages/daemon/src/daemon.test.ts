@@ -320,6 +320,16 @@ describe('daemon', () => {
     }
   });
 
+  it('refuses to personalize an explanation while no model calls are allowed', async () => {
+    const id = `claude-code:${pid}`;
+    await waitFor(async () => (daemon.registry.snapshot(id, 0) ? true : undefined));
+    const answer = await api(`/api/sessions/${encodeURIComponent(id)}/personalized-presentation`, {
+      method: 'POST',
+      body: '{}',
+    });
+    expect(answer).toEqual({ status: 409, body: { error: 'written Why and How is local only' } });
+  });
+
   it('does not create a retention sweep under the default Forever policy', async () => {
     const home = join(tmp, 'retention-forever');
     const seeded = new SqliteStore(join(home, 'salidium.db'));
