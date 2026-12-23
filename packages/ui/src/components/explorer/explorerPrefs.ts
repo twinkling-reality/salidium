@@ -71,18 +71,3 @@ export function saveExplorerPrefs(prefs: ExplorerPreferences): void {
     // Ignore storage quota / privacy mode errors
   }
 }
-
-export function describeCustomSummary(prefs: ExplorerPreferences): string {
-  const modeLabel =
-    prefs.learnMode === 'reading'
-      ? 'Reading'
-      : prefs.learnMode === 'guided'
-        ? 'Step-by-step'
-        : 'Diagram';
-  if (prefs.framing === 'code') return `${modeLabel} · Code`;
-  if (prefs.framing === 'tech' && prefs.referenceTech) {
-    const opt = REFERENCE_TECH_OPTIONS.find((o) => o.id === prefs.referenceTech);
-    return `${modeLabel} · Like ${opt?.label ?? prefs.referenceTech}`;
-  }
-  return modeLabel;
-}
