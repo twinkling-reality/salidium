@@ -64,6 +64,13 @@ function byRecency(a: SessionSummary, b: SessionSummary): number {
   return (b.lastEventAt ?? b.startedAt ?? '').localeCompare(a.lastEventAt ?? a.startedAt ?? '');
 }
 
+/** Whether an event shows that somebody is working, and not only that a title or a row changed. */
+function isWork(event: CanonicalEvent): boolean {
+  return !['session.started', 'session.updated', 'session.ended', 'ingest.warning'].includes(
+    event.kind,
+  );
+}
+
 export class SessionRegistry {
   private readonly store: SalidiumStore;
   private readonly live = new Map<string, SessionCoordinator>();
@@ -83,6 +90,10 @@ export class SessionRegistry {
   private readonly reportedForgotten = new Set<string>();
   /** The opening record of a session that retention removed, held until new work arrives. */
   private readonly earlierStarts = new Map<string, CanonicalEvent>();
+  /** The model such a session last named. A provider may say it once and never again. */
+  private readonly earlierModels = new Map<string, string>();
+  /** A new title or model of a removed session, held until work shows that somebody is in it. */
+  private readonly heldUpdates = new Map<string, Map<string, CanonicalEvent>>();
   /** The spans a person paused. Nothing the providers date into one is recorded. */
   pausedIntervals: readonly PausedInterval[] = [];
   /** Whether the latest dated record of a session was in a pause, for the undated ones after it. */
@@ -300,7 +311,7 @@ export class SessionRegistry {
       if (dated(event)) paused = inside(event);
       const call = 'callId' in event && event.callId ? `${sessionId} ${event.callId}` : undefined;
       if (paused) {
-        if (event.kind === 'session.started') this.earlierStarts.set(sessionId, event);
+        this.rememberOpening(sessionId, event);
         if (event.kind === 'tool.called' && call) this.callsInPause.add(call);
         continue;
       }
@@ -311,9 +322,23 @@ export class SessionRegistry {
     if (first) this.inPause.set(sessionId, paused);
     if (!outside.some((event) => event.source?.channel !== 'salidium')) return outside;
     // Where the session runs is said once, at its start.
+    return [...this.takeOpening(sessionId), ...outside];
+  }
+
+  private rememberOpening(sessionId: string, event: CanonicalEvent): void {
+    if (event.kind === 'session.started') this.earlierStarts.set(sessionId, event);
+    if (event.kind === 'session.updated' && event.model)
+      this.earlierModels.set(sessionId, event.model);
+  }
+
+  /** The opening record that was left out, with the last model that was, once. */
+  private takeOpening(sessionId: string): CanonicalEvent[] {
     const start = this.earlierStarts.get(sessionId);
+    const model = this.earlierModels.get(sessionId);
     this.earlierStarts.delete(sessionId);
-    return start ? [start, ...outside] : outside;
+    this.earlierModels.delete(sessionId);
+    if (start?.kind !== 'session.started') return [];
+    return [model ? { ...start, model } : start];
   }
 
   /**
@@ -344,8 +369,7 @@ export class SessionRegistry {
       if (event.tsSource === 'provider' || channel === 'hook')
         current = Date.parse(event.ts) > since;
       if (current) later.push(event);
-      else if (tombstone.expired && event.kind === 'session.started')
-        this.earlierStarts.set(sessionId, event);
+      else if (tombstone.expired) this.rememberOpening(sessionId, event);
     }
     if (later.length === 0) return later;
     if (!tombstone.expired) {
@@ -357,9 +381,15 @@ export class SessionRegistry {
     }
     // The record that opens the file is older than the limit, and it alone says where the session
     // runs. It comes back with the first new work and never on its own.
-    const start = this.earlierStarts.get(sessionId);
-    this.earlierStarts.delete(sessionId);
-    return start ? [start, ...later] : later;
+    if (!this.summaryOf(sessionId) && !later.some(isWork)) {
+      const held = this.heldUpdates.get(sessionId) ?? new Map<string, CanonicalEvent>();
+      for (const event of later) held.set(event.id, event);
+      this.heldUpdates.set(sessionId, held);
+      return [];
+    }
+    const held = [...(this.heldUpdates.get(sessionId)?.values() ?? [])];
+    this.heldUpdates.delete(sessionId);
+    return [...this.takeOpening(sessionId), ...held, ...later];
   }
 
   /** Persists one session's accepted events before an external recovery cursor is advanced. */

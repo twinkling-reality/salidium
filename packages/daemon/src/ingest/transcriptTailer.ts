@@ -249,6 +249,19 @@ export class TranscriptTailer {
     this.pokeTimers.set(path, t);
   }
 
+  /**
+   * Version 0.9.0 dropped all work in a session that its retention had removed, and still moved the
+   * cursor to the end. Such a file was written after the limit while the session has no record.
+   */
+  private passedOverWork(sessionId: string, writtenMs: number): boolean {
+    const tombstone = this.store.sessionTombstone(sessionId);
+    return (
+      tombstone?.expired === true &&
+      writtenMs > Date.parse(tombstone.cutoff) &&
+      !this.store.getSession(sessionId)
+    );
+  }
+
   private ensureTracked(path: string, forceFromStart = false): TrackedSource | undefined {
     if (isSalidiumExplainerPath(path)) return undefined;
     const existing = this.sources.get(path);
@@ -275,7 +288,10 @@ export class TranscriptTailer {
         try {
           const st = statSync(path);
           alreadyIngested =
-            !forceFromStart && st.ino === cursor.inode && st.size === cursor.byteOffset;
+            !forceFromStart &&
+            st.ino === cursor.inode &&
+            st.size === cursor.byteOffset &&
+            !this.passedOverWork(m.sessionId, st.mtimeMs);
         } catch {
           alreadyIngested = false;
         }
@@ -576,7 +592,13 @@ export class TranscriptTailer {
       if (cursor) {
         try {
           const current = await stat(f.path);
-          if (current.ino === cursor.inode && current.size === cursor.byteOffset) continue;
+          const covered = current.ino === cursor.inode && current.size === cursor.byteOffset;
+          const sessionId = this.adapters
+            .map((adapter) => adapter.matchSessionFile(f.path)?.sessionId)
+            .find((id) => id !== undefined);
+          const passedOver =
+            initial && sessionId !== undefined && this.passedOverWork(sessionId, current.mtimeMs);
+          if (covered && !passedOver) continue;
         } catch {
           continue;
         }
