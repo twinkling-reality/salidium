@@ -25,6 +25,33 @@ async function expectNoA11yViolations(page: import('@playwright/test').Page): Pr
   ).toEqual([]);
 }
 
+/** Session tools that are not on the toolbar itself live in its "More session actions" menu. */
+async function chooseSessionAction(
+  page: import('@playwright/test').Page,
+  name: string,
+): Promise<void> {
+  await page.getByRole('button', { name: 'More session actions' }).click();
+  await page.getByRole('menuitem', { name }).click();
+}
+
+/** Appearance, Models and Storage are tabs of one settings sheet. */
+async function openModelSettings(
+  page: import('@playwright/test').Page,
+): Promise<import('@playwright/test').Locator> {
+  await page.locator('.toolbar').getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  return page.getByRole('complementary', { name: 'Models & Usage' });
+}
+
+async function openStorageSettings(
+  page: import('@playwright/test').Page,
+): Promise<import('@playwright/test').Locator> {
+  await chooseSessionAction(page, 'Ingest & Storage');
+  return page.getByRole('complementary', { name: 'Ingest & Storage' });
+}
+
+const PERSONALIZE_EDITOR = 'Personalize terms and examples';
+
 test('generated diagrams, personalization, and report export keep their boundaries', async ({
   page,
   daemon,
@@ -88,21 +115,16 @@ test('generated diagrams, personalization, and report export keep their boundari
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expectNoA11yViolations(page);
 
-  const personalize = page.getByRole('region', { name: 'Generated explanation' });
-  const personalizeControl = page
-    .locator('.toolbar')
-    .getByRole('button', { name: 'Personalize', exact: true });
-  await expect(personalizeControl.locator('svg')).toHaveCount(1);
-  await personalizeControl.click();
+  await chooseSessionAction(page, 'Personalize terms');
+  const personalize = page.getByRole('region', { name: PERSONALIZE_EDITOR });
   await personalize
-    .getByLabel('Terms and examples')
+    .getByLabel('Explanation style')
     .fill('I run payment operations. Use restaurant kitchens and logistics as examples.');
   await expect(personalize).toContainText('Unsaved changes');
   await personalize.getByRole('button', { name: 'Save terms', exact: true }).click();
   await expect(personalize).toContainText('Saved on this machine');
-  await expect(personalize.getByRole('button', { name: 'Personalize', exact: true })).toHaveCount(
-    0,
-  );
+  // Explanations are off, so saving the note must not offer to send it to a model.
+  await expect(personalize.getByRole('button', { name: 'Apply', exact: true })).toHaveCount(0);
   await expectNoA11yViolations(page);
   const deleteTerms = personalize.getByRole('button', {
     name: 'Delete saved terms',
@@ -114,15 +136,13 @@ test('generated diagrams, personalization, and report export keep their boundari
     .toBe('1px');
   await deleteTerms.click();
   await expect(personalize).toContainText('Not saved');
-  await personalizeControl.click();
-  await expect(personalize.getByLabel('Terms and examples')).toBeHidden();
+  await chooseSessionAction(page, 'Personalize terms');
+  await expect(personalize).toBeHidden();
 
-  if (!narrow) {
-    const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export' }).click();
-    const download = await downloadPromise;
-    expect(download.suggestedFilename()).toBe('salidium-improve-checkout-safeguards.json');
-  }
+  const downloadPromise = page.waitForEvent('download');
+  await chooseSessionAction(page, 'Export JSON');
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe('salidium-improve-checkout-safeguards.json');
 });
 
 test('an explicit personalization call stays reversible and presentation-only', async ({
@@ -225,24 +245,26 @@ test('an explicit personalization call stays reversible and presentation-only', 
   });
 
   await openSalidium(page, daemon);
-  const panel = page.getByRole('region', { name: 'Generated explanation' });
-  await page.locator('.toolbar').getByRole('button', { name: 'Personalize', exact: true }).click();
+  const panel = page.getByRole('region', { name: PERSONALIZE_EDITOR });
+  await chooseSessionAction(page, 'Personalize terms');
   await panel
-    .getByLabel('Terms and examples')
+    .getByLabel('Explanation style')
     .fill('I run a restaurant kitchen. Use kitchen tickets and handoffs as examples.');
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(panel, 'a finished personalization puts its editor away').toBeHidden();
 
+  // The report's own control says whether this report is currently personalized.
   const explanation = page.getByRole('region', { name: 'Generated explanation' });
-  const personalizedControl = page
-    .locator('.toolbar')
-    .getByRole('button', { name: 'Personalized', exact: true });
-  await expect(personalizedControl).toBeVisible();
-  await expect(personalizedControl.locator('svg')).toHaveCount(1);
-  await personalizedControl.click();
+  const editTerms = explanation.getByRole('button', { name: 'Edit terms', exact: true });
+  await expect(editTerms).toBeVisible();
+  await editTerms.click();
   await expect(panel.getByRole('button', { name: 'Applied', exact: true })).toBeDisabled();
   await expect(panel).toContainText('Saved on this machine');
-  await personalizedControl.click();
-  await expect(explanation.locator('.ex-version-row')).toContainText('I run a restaurant kitchen');
+  await panel.getByRole('button', { name: `Close ${PERSONALIZE_EDITOR}` }).click();
+  await expect(panel).toBeHidden();
+  await expect(explanation.locator('.ev-brief-saved-terms')).toContainText(
+    'I run a restaurant kitchen',
+  );
   await expect(explanation).toContainText('Two tickets reach one payment gate.');
   await expect(explanation).toContainText('In your terms');
   await expect(explanation).toContainText('Personalized by test-personalizer');
@@ -251,17 +273,11 @@ test('an explicit personalization call stays reversible and presentation-only', 
     name: 'Personalized',
     exact: true,
   });
-  await expect(originalVersion.locator('svg')).toHaveCount(1);
-  await expect(personalizedVersion.locator('svg')).toHaveCount(1);
-  await expect
-    .poll(() => originalVersion.evaluate((button) => getComputedStyle(button).borderTopWidth))
-    .toBe('1px');
-  await expect
-    .poll(() => personalizedVersion.evaluate((button) => getComputedStyle(button).borderTopWidth))
-    .toBe('1px');
+  await expect(personalizedVersion).toHaveAttribute('aria-pressed', 'true');
   await originalVersion.click();
-  await expect(personalizedControl).toBeVisible();
   await expect(originalVersion).toHaveAttribute('aria-pressed', 'true');
+  // Reading the original does not discard the personalized version or hide that there is one.
+  await expect(personalizedVersion).toHaveAttribute('aria-pressed', 'false');
   await expect(explanation).toContainText(
     'Two checks converge before the payment request can start.',
   );
@@ -272,29 +288,27 @@ test('an explicit personalization call stays reversible and presentation-only', 
   await expectNoA11yViolations(page);
 
   failGeneration = true;
-  await personalizedControl.click();
-  await panel.getByLabel('Terms and examples').fill('Use logistics handoffs instead.');
+  await editTerms.click();
+  await panel.getByLabel('Explanation style').fill('Use logistics handoffs instead.');
   await expect(panel).toContainText('Unsaved changes');
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(panel).toContainText('Saved, but this report was not updated. Try again.');
   await expect(panel).toContainText('Saved on this machine');
   await expect(
-    page.locator('.toolbar').getByRole('button', { name: 'Personalize', exact: true }),
+    explanation.getByRole('button', { name: 'Personalize terms', exact: true }),
   ).toBeVisible();
-  await expect(panel.locator('.ex-version-row')).toHaveCount(0);
+  await expect(originalVersion).toHaveCount(0);
+  await expect(explanation).toContainText('Generated by test-explainer');
 
   await page.reload();
-  const restoredControl = page
-    .locator('.toolbar')
-    .getByRole('button', { name: 'Personalize', exact: true });
-  await expect(restoredControl).toBeVisible();
-  await restoredControl.click();
-  await expect(page.getByLabel('Terms and examples')).toHaveValue(
+  await expect(
+    explanation.getByRole('button', { name: 'Personalize terms', exact: true }),
+  ).toBeVisible();
+  await chooseSessionAction(page, 'Personalize terms');
+  await expect(panel.getByLabel('Explanation style')).toHaveValue(
     'Use logistics handoffs instead.',
   );
-  await expect(page.getByRole('region', { name: 'Generated explanation' })).toContainText(
-    'Saved on this machine',
-  );
+  await expect(panel).toContainText('Saved on this machine');
 });
 
 interface RecordedExit {
@@ -438,29 +452,39 @@ test('session evidence, source drill-through, and live updates remain accessible
    * to carry a route to what defines it. This used to be reachable only before a reader's first
    * run had ever happened, which is to say never again afterwards.
    */
-  const docs = page.getByRole('link', { name: 'Docs' });
+  const moreActions = page.getByRole('button', { name: 'More session actions' });
+  await moreActions.click();
+  const docs = page.getByRole('menuitem', { name: 'Documentation' });
   await expect(docs).toBeVisible();
   await expect(docs).toHaveAttribute('href', 'https://salidium.com/docs');
   await expect(docs).toHaveAttribute('target', '_blank');
+  await page.keyboard.press('Escape');
+  await expect(docs).toBeHidden();
+  await expect(moreActions).toBeFocused();
 
-  const evidenceTrigger = page.getByRole('button', { name: 'Evidence' });
+  const evidenceTrigger = page.getByRole('button', { name: 'Evidence', exact: true });
   await evidenceTrigger.click();
-  const evidence = page.getByRole('dialog', { name: 'Evidence' });
+  const evidence = page.getByRole('complementary', { name: 'Session evidence', exact: true });
   await expect(evidence).toBeVisible();
-  await expect(evidence.getByRole('button', { name: /Coverage\s+1/ })).toBeVisible();
-  await expect(evidence.getByRole('button', { name: /Checks\s+1/ })).toBeVisible();
-  await expect(evidence.getByRole('button', { name: /Changed\s+1/ })).toBeVisible();
-  await expect(evidence.getByRole('button', { name: /What happened\s+1/ })).toBeVisible();
+  await expect(evidence).toContainText('1 of 1 file verified since last edit');
+  await expect(evidence.getByRole('tab', { name: /Files\s*1/ })).toBeVisible();
+  await expect(evidence.getByRole('tab', { name: /Checks\s*1/ })).toBeVisible();
+  await expect(evidence.getByRole('tab', { name: /Trail\s*1/ })).toBeVisible();
   await expectNoA11yViolations(page);
 
-  await evidence.getByRole('button', { name: /Changed\s+1/ }).click();
-  await expect(evidence.getByRole('button', { name: /^cart\.ts/ })).toBeVisible();
+  await evidence.getByRole('tab', { name: /Checks/ }).click();
+  await expect(evidence).toContainText('Passing 12/12');
+  await evidence.getByRole('tab', { name: /Trail/ }).click();
+  await expect(evidence.getByRole('heading', { name: /Turns\s*1/ })).toBeVisible();
+  await evidence.getByRole('tab', { name: /Files/ }).click();
+  await expect(evidence.getByRole('button', { name: /cart\.ts/ })).toBeVisible();
 
   daemon.appendEdit('/repo/checkout/src/shipping.ts');
-  await expect(evidence.getByRole('button', { name: /Changed\s+2/ })).toBeVisible();
-  await expect(evidence.getByRole('button', { name: /^shipping\.ts/ })).toBeVisible();
+  await expect(evidence.getByRole('tab', { name: /Files\s*2/ })).toBeVisible();
+  // The new edit has no check after it, so the panel must not count it as verified.
+  await expect(evidence).toContainText('1 of 2 files verified since last edit');
 
-  const recordTrigger = evidence.getByRole('button', { name: /^shipping\.ts/ });
+  const recordTrigger = evidence.getByRole('button', { name: /shipping\.ts/ });
   await recordTrigger.click();
   const source = page.locator('.drawer[role="dialog"]');
   await expect(source).toBeVisible();
@@ -472,7 +496,6 @@ test('session evidence, source drill-through, and live updates remain accessible
   await expect(recordTrigger).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(evidence).toBeHidden();
-  await expect(evidenceTrigger).toBeFocused();
 });
 
 test('sessions without evidence omit the control and panel', async ({ page, daemon }, testInfo) => {
@@ -484,7 +507,9 @@ test('sessions without evidence omit the control and panel', async ({ page, daem
   await page.getByRole('button', { name: /Empty transcript/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Empty transcript' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Evidence' })).toHaveCount(0);
-  await expect(page.getByRole('dialog', { name: 'Evidence' })).toHaveCount(0);
+  await expect(
+    page.getByRole('complementary', { name: 'Session evidence', exact: true }),
+  ).toHaveCount(0);
   await expectNoA11yViolations(page);
 });
 
@@ -495,10 +520,7 @@ test('models and usage keeps both ledgers and explanation controls in one rail',
   test.skip(testInfo.project.name.includes('narrow'), 'desktop flow');
   await openSalidium(page, daemon);
 
-  const modelsButton = page.getByRole('button', { name: 'Models & Usage', exact: true });
-  await expect(modelsButton).not.toContainText('Local only');
-  await modelsButton.click();
-  const models = page.getByRole('complementary', { name: 'Models & Usage' });
+  const models = await openModelSettings(page);
   await expect(models.getByRole('heading', { name: 'Models' })).toBeVisible();
   await expect(models).toContainText('test-model');
   await expect(models).toContainText('No token data');
@@ -512,7 +534,6 @@ test('models and usage keeps both ledgers and explanation controls in one rail',
   await expect(models.getByRole('button', { name: 'Choose a model' })).toHaveCount(0);
 
   await models.getByRole('button', { name: 'When done' }).click();
-  await expect(modelsButton).not.toContainText('When done');
   await expect(models).toContainText('claude-haiku-4-5-20251001');
   await expect(models.getByRole('button', { name: 'Same as coding' })).toHaveAttribute(
     'aria-pressed',
@@ -623,8 +644,7 @@ test('a local Ollama model is a distinct writer that offers only installed model
     });
   });
   await openSalidium(page, daemon);
-  await page.getByRole('button', { name: 'Models & Usage', exact: true }).click();
-  const models = page.getByRole('complementary', { name: 'Models & Usage' });
+  const models = await openModelSettings(page);
   expect(modelListRequests).toBe(0);
 
   await models.getByRole('button', { name: 'Local model', exact: true }).click();
@@ -632,9 +652,10 @@ test('a local Ollama model is a distinct writer that offers only installed model
     'aria-pressed',
     'true',
   );
-  await expect(models).toContainText('Ollama on this machine (http://127.0.0.1:11434)');
-  await expect(models).toContainText('Nothing leaves it');
-  await expect(models).toContainText('Choose an installed model. The local route has no default.');
+  await expect(models).toContainText('Runs locally through Ollama (http://127.0.0.1:11434)');
+  await expect(models).toContainText('Nothing leaves this machine');
+  // The local route has no default, so nothing is written until the reader picks a model.
+  await expect(models).toContainText('Choose an installed Ollama model to enable local summaries.');
   // Local only still means no model call; the two are never the same button.
   await expect(models.getByRole('button', { name: 'Local only', exact: true })).toHaveAttribute(
     'aria-pressed',
@@ -651,7 +672,7 @@ test('a local Ollama model is a distinct writer that offers only installed model
     choices.getByRole('button', { name: /local-b:7b Installed in Ollama/ }),
   ).toHaveAttribute('aria-current', 'true');
   await expect(models).toContainText('local-b:7b · Ollama');
-  await expect(models).not.toContainText('Choose an installed model');
+  await expect(models).not.toContainText('Choose an installed Ollama model');
   expect(settings).toMatchObject({ backend: 'ollama', model: 'local-b:7b' });
   await expectNoA11yViolations(page);
 });
@@ -669,10 +690,9 @@ test('the narrow layout uses the same models and usage rail', async ({
     0,
   );
   await sessions.getByRole('button', { name: 'Hide the session list' }).click();
-  await page.getByRole('button', { name: 'Models & Usage', exact: true }).click();
+  const models = await openModelSettings(page);
 
   await expect(sessions).toBeHidden();
-  const models = page.getByRole('complementary', { name: 'Models & Usage' });
   await expect(models).toBeVisible();
   await expect(models.getByRole('heading', { name: 'Models' })).toBeVisible();
   await expect(models.getByRole('heading', { name: 'Explanation' })).toBeVisible();
@@ -688,22 +708,17 @@ test('ingest and storage reports local cost and controls collection', async ({ p
     await page.getByRole('button', { name: 'Hide the session list' }).click();
   }
 
-  const ingestTrigger = page.getByRole('button', { name: 'Ingest & Storage', exact: true });
-  await ingestTrigger.click();
-  const ingest = page.getByRole('complementary', { name: 'Ingest & Storage' });
+  const ingest = await openStorageSettings(page);
   await expect(ingest).toBeVisible();
-  await expect(ingestTrigger).toHaveAttribute('aria-expanded', 'true');
   await expect(ingest).toHaveAttribute('id', 'ingest-storage-inspector');
   await expect(ingest.getByTitle('Hide Ingest & Storage')).toBeFocused();
-  await expect(ingest.getByRole('heading', { name: 'Current readout' })).toBeVisible();
-  await expect(ingest).toContainText('Queue velocity');
-  await expect(ingest).toContainText('Drain rate');
-  await expect(ingest.getByRole('heading', { name: 'Local alerts' })).toBeVisible();
-  await expect(ingest.getByRole('button', { name: 'Local policy' })).toBeVisible();
-  await expect(ingest.getByText('Active', { exact: true })).toBeVisible();
-  await expect(ingest).toContainText('Waiting to be stored');
-  await expect(ingest).toContainText('On this Mac');
-  await expect(ingest).toContainText('Kept forever');
+  const overview = ingest.getByRole('region', { name: 'Overview' });
+  await expect(overview).toContainText('Healthy');
+  await expect(overview.locator('.ops-stat-card', { hasText: 'Collection' })).toContainText(
+    'Active',
+  );
+  await expect(overview.locator('.ops-stat-card', { hasText: 'Queue' })).toContainText('waiting');
+  await expect(overview).toContainText('Kept forever');
   /*
    * Where the store stands against the size that raises an alert.
    *
@@ -712,40 +727,44 @@ test('ingest and storage reports local cost and controls collection', async ({ p
    * enough that the room left rounds to the whole mark, which is the case that used to render as
    * "5.00 GB below the 5.00 GB warning mark".
    */
-  await expect(ingest).toContainText('warns at 5.00 GB');
-  await expect(ingest.getByRole('heading', { name: 'Where it runs' })).toBeVisible();
-  await expect(ingest).toContainText('Closing it does not stop collection');
-  await expect(ingest).toContainText('127.0.0.1:');
-  await expect(ingest.getByRole('heading', { name: 'Collection ledger' })).toBeVisible();
-  await expect(ingest).toContainText('No collection gaps observed');
+  await expect(overview).toContainText('alerts at 5.00 GB');
+  await overview.getByText('Activity rates').click();
+  await expect(overview.getByText('Queue rate')).toBeVisible();
+  await expect(overview.getByText('Drain rate')).toBeVisible();
 
-  await ingest.getByRole('button', { name: 'Local policy' }).click();
+  const alerts = ingest.getByRole('region', { name: 'Alerts', exact: true });
+  await expect(alerts).toContainText('No active alerts');
+  const service = ingest.getByRole('region', { name: 'Background service' });
+  await expect(service).toContainText('Closing this tab does not stop collection');
+  await expect(service).toContainText('127.0.0.1:');
+  await expect(service).toContainText('this Mac only');
+  const gaps = ingest.getByRole('region', { name: 'Collection gaps' });
+  await expect(gaps).toContainText('No gaps recorded');
+
+  const policy = ingest.getByRole('button', { name: /Retention & alerts/ });
+  await policy.click();
   const queueAgePolicy = ingest
     .locator('.operations-settings > label')
-    .filter({ hasText: 'Warn when queue age reaches' });
+    .filter({ hasText: 'Warn if queue waits' });
   await queueAgePolicy.locator('select').selectOption('30');
-  await expect(queueAgePolicy.locator('.setting-source')).toHaveText('stored');
-  const nativeNotifications = ingest.getByRole('checkbox', {
-    name: /Native desktop notifications/,
-  });
+  await expect(queueAgePolicy.locator('.setting-source')).toHaveText('Customized');
+  const nativeNotifications = ingest.getByRole('checkbox', { name: /Desktop notifications/ });
   await nativeNotifications.click();
   await expect(nativeNotifications).toBeChecked();
-  await ingest.getByRole('button', { name: 'Restore shipped defaults' }).click();
-  await expect(ingest.getByRole('button', { name: 'Local policy' })).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
-  await ingest.getByRole('button', { name: 'Local policy' }).click();
-  await expect(queueAgePolicy.locator('.setting-source')).toHaveText('default');
+  await ingest.getByRole('button', { name: 'Reset to defaults' }).click();
+  await expect(policy).toHaveAttribute('aria-expanded', 'false');
+  await policy.click();
+  await expect(queueAgePolicy.locator('select')).not.toHaveValue('30');
+  await expect(queueAgePolicy.locator('.setting-source')).toHaveCount(0);
   await expect(nativeNotifications).not.toBeChecked();
 
   await ingest.getByRole('button', { name: 'Pause collection' }).click();
   await expect(ingest.getByRole('button', { name: 'Resume collection' })).toBeVisible();
-  await expect(ingest.getByText(/^Paused/)).toBeVisible();
+  await expect(overview.getByText('Paused', { exact: true })).toBeVisible();
   await ingest.getByRole('button', { name: 'Resume collection' }).click();
   await expect(ingest.getByRole('button', { name: 'Pause collection' })).toBeVisible();
-  await expect(ingest).toContainText('Paused interval');
-  await expect(ingest).toContainText('Hook-only evidence may be absent · count unavailable');
+  await expect(gaps).toContainText('Collection paused');
+  await expect(gaps).toContainText('Live hook events were not captured during this window');
 
   const layout = await ingest.evaluate((element) => {
     const rect = element.getBoundingClientRect();
@@ -755,15 +774,15 @@ test('ingest and storage reports local cost and controls collection', async ({ p
       overflow: document.documentElement.scrollWidth - innerWidth,
     };
   });
-  expect(layout.width).toBeLessThanOrEqual(narrow ? 390 : 320);
-  expect(layout.right).toBe(0);
+  // The sheet floats over the page's right edge: inside the window, and on a desktop leaving most
+  // of the report readable beside it.
+  expect(layout.width).toBeLessThanOrEqual(narrow ? 390 : 520);
+  expect(layout.right).toBeGreaterThanOrEqual(0);
   expect(layout.overflow).toBe(0);
   await expectNoA11yViolations(page);
 
-  await ingest.getByTitle('Hide Ingest & Storage').click();
+  await page.keyboard.press('Escape');
   await expect(ingest).toBeHidden();
-  await expect(ingestTrigger).toHaveAttribute('aria-expanded', 'false');
-  await expect(ingestTrigger).toBeFocused();
 });
 
 /*
@@ -781,37 +800,36 @@ test('what is using this space measures on request and accounts for the whole fi
   if (page.viewportSize()?.width === 390) {
     await page.getByRole('button', { name: 'Hide the session list' }).click();
   }
-  await page.getByRole('button', { name: 'Ingest & Storage', exact: true }).click();
-  const ingest = page.getByRole('complementary', { name: 'Ingest & Storage' });
+  const ingest = await openStorageSettings(page);
   const composition = ingest.locator('.is-composition');
   await expect(composition).toBeVisible();
 
   // Never measured is a state it says out loud, rather than a store of no size.
-  await expect(composition).toContainText('Not measured');
-  await expect(composition).toContainText('Nothing has been measured yet');
+  await expect(composition).toContainText('Not scanned');
+  await expect(composition).toContainText('Scan the local database to see how much space');
   const measure = composition.getByRole('button', { name: 'Analyze storage' });
   await expect(measure).toBeEnabled();
 
   await measure.click();
-  await expect(composition.getByRole('button', { name: 'Measure again' })).toBeEnabled({
+  await expect(composition.getByRole('button', { name: 'Rescan storage' })).toBeEnabled({
     timeout: 20_000,
   });
-  await expect(composition).toContainText('Measured');
+  await expect(composition).toContainText('Scanned');
 
   for (const part of [
     'Recorded sessions',
     'Replay checkpoints',
     'Provenance records',
-    'Indexes and internal structure',
-    'Reusable space',
+    'Indexes and overhead',
+    'Reclaimable space',
   ]) {
     await expect(composition.getByText(part, { exact: true })).toBeVisible();
   }
-  // The two that are not obvious from their names say what they are.
-  await expect(composition).toContainText('Storage optimization rebuilds it');
-  await expect(composition).toContainText('measured by difference rather than counted');
+  // The parts that are not obvious from their names say what they are.
+  await expect(composition).toContainText('Rebuilt automatically if needed');
+  await expect(composition).toContainText('SQLite indexes and internal metadata');
   // Never presented as live.
-  await expect(composition).toContainText('A measurement, not a live reading');
+  await expect(composition).toContainText(/Snapshot from .+\(.+\)\./);
 
   /*
    * The bar is the claim that the parts are the whole, so it is checked as geometry rather than as
@@ -829,7 +847,7 @@ test('what is using this space measures on request and accounts for the whole fi
   expect(filled).toBeLessThanOrEqual(100.5);
 
   // The fixture records one project, and a truncated list would have to say it was truncated.
-  await expect(composition.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await expect(composition.getByRole('heading', { name: 'Largest workspaces' })).toBeVisible();
   await expect(composition.locator('.composition-projects li').first()).toBeVisible();
 
   const layout = await ingest.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -898,8 +916,7 @@ test('rare operations failures remain legible and actionable', async ({
   await openSalidium(page, daemon);
   const narrow = testInfo.project.name.includes('narrow');
   if (narrow) await page.getByRole('button', { name: 'Hide the session list' }).click();
-  await page.getByRole('button', { name: 'Ingest & Storage', exact: true }).click();
-  const ingest = page.getByRole('complementary', { name: 'Ingest & Storage' });
+  const ingest = await openStorageSettings(page);
 
   /*
    * Every state a reader sees here is in words, not in the enum that produced it.
@@ -912,12 +929,15 @@ test('rare operations failures remain legible and actionable', async ({
   await expect(ingest.getByText('Maintenance needs recovery')).toBeVisible();
   await expect(ingest.getByText('The original store is intact.')).toBeVisible();
   await expect(ingest.getByText('Verification stopped before replacement.')).toBeVisible();
-  await expect(ingest.getByText('Did not finish · 65%', { exact: true })).toBeVisible();
+  await expect(ingest.getByText('Logical digest mismatch; source store preserved.')).toBeVisible();
+  const maintenance = ingest.getByRole('alert').filter({ hasText: 'Verification stopped' });
+  await expect(maintenance.getByText('Did not finish', { exact: true })).toBeVisible();
+  await expect(maintenance.getByText('65%', { exact: true })).toBeVisible();
   await expect(ingest.getByRole('progressbar', { name: 'Maintenance progress' })).toHaveAttribute(
     'value',
     '0.65',
   );
-  await expect(ingest.getByText('Needs attention now', { exact: true })).toBeVisible();
+  await expect(ingest.getByText('Action needed', { exact: true })).toBeVisible();
 
   /*
    * A resolved alert is shown in its own words rather than the ones that raised it.
@@ -927,12 +947,14 @@ test('rare operations failures remain legible and actionable', async ({
    * notification had the same fault from the same source: "Recovered: The durable queue is
    * growing".
    */
-  await expect(ingest.getByText('Recently resolved')).toBeVisible();
+  await ingest.getByText('Recently resolved').click();
   await expect(ingest.getByText('Salidium is recording everything again')).toBeVisible();
   await expect(ingest.getByText('Collection is complete from here on.')).toBeVisible();
   await expect(ingest.getByText('Salidium missed some activity')).toHaveCount(0);
-  await expect(ingest.getByText('Over', { exact: true })).toBeVisible();
-  await expect(ingest.getByRole('button', { name: 'Acknowledge' })).toBeVisible();
+  await expect(ingest.getByText('Resolved', { exact: true })).toBeVisible();
+  // Only the alert that is still open can be dismissed.
+  await expect(ingest.getByRole('button', { name: 'Dismiss' })).toHaveCount(1);
+  await expect(ingest.getByRole('button', { name: 'Dismiss' })).toBeVisible();
   await ingest.getByText('Maintenance needs recovery').scrollIntoViewIfNeeded();
   await page.screenshot({
     path: testInfo.outputPath('operations-critical-alert.png'),
@@ -976,25 +998,24 @@ test('operations mutations expose pending and failed action states without an un
   if (page.viewportSize()?.width === 390) {
     await page.getByRole('button', { name: 'Hide the session list' }).click();
   }
-  await page.getByRole('button', { name: 'Ingest & Storage', exact: true }).click();
-  const ingest = page.getByRole('complementary', { name: 'Ingest & Storage' });
-  const policy = ingest.getByRole('button', { name: 'Local policy' });
+  const ingest = await openStorageSettings(page);
+  const policy = ingest.getByRole('button', { name: /Retention & alerts/ });
   if ((await policy.getAttribute('aria-expanded')) !== 'true') await policy.click();
-  const reset = ingest.getByRole('button', { name: 'Restore shipped defaults' });
+  const reset = ingest.getByRole('button', { name: 'Reset to defaults' });
   await expect(reset).toBeEnabled();
   await reset.click();
 
-  await expect(ingest.getByText('Restoring shipped defaults')).toBeVisible();
+  await expect(ingest.getByText('Restoring defaults')).toBeVisible();
   await expect(reset).toBeDisabled();
   finishReset();
   await expect(ingest.getByRole('alert')).toContainText(
-    'Action not completed. request failed: 500',
+    'Action could not be completed. request failed: 500',
   );
   await expect(reset).toBeEnabled();
   expect(pageErrors).toEqual([]);
 });
 
-test('a compact desktop keeps Personalize visible and its editor inside the report', async ({
+test('a compact desktop keeps Personalize reachable and its editor inside the page', async ({
   page,
   daemon,
 }, testInfo) => {
@@ -1013,32 +1034,36 @@ test('a compact desktop keeps Personalize visible and its editor inside the repo
 
   const sessions = page.getByRole('dialog', { name: 'Salidium' });
   await sessions.getByRole('button', { name: 'Hide the session list' }).click();
-  const personalizeControl = page
-    .locator('.toolbar')
-    .getByRole('button', { name: 'Personalize', exact: true });
-  await expect(personalizeControl).toBeVisible();
+  await expect(page.getByRole('button', { name: 'More session actions' })).toBeInViewport({
+    ratio: 1,
+  });
+  await page.getByRole('button', { name: 'More session actions' }).click();
+  const personalizeControl = page.getByRole('menuitem', { name: 'Personalize terms' });
+  await expect(personalizeControl).toBeInViewport({ ratio: 1 });
   await expect(personalizeControl.locator('svg')).toHaveCount(1);
-  const personalize = page.getByRole('region', { name: 'Generated explanation' });
   await personalizeControl.click();
-  await expect(personalize.getByLabel('Terms and examples')).toBeVisible();
-  await expect(personalize.getByRole('button', { name: 'Save terms', exact: true })).toBeVisible();
+  const personalize = page.getByRole('region', { name: PERSONALIZE_EDITOR });
+  await expect(personalize.getByLabel('Explanation style')).toBeInViewport({ ratio: 1 });
+  await expect(personalize.getByRole('button', { name: 'Save terms', exact: true })).toBeInViewport(
+    { ratio: 1 },
+  );
 
   const layout = await personalize.locator('.ex-personalize').evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return {
       right: Math.round(innerWidth - rect.right),
       width: Math.round(rect.width),
-      inspector: document.querySelectorAll('.inspector').length,
+      sheets: document.querySelectorAll('.studio-sheet').length,
       overflow: document.documentElement.scrollWidth - innerWidth,
     };
   });
   expect(layout.width).toBeLessThanOrEqual(512);
   expect(layout.right).toBeGreaterThan(0);
-  expect(layout.inspector).toBe(0);
+  expect(layout.sheets, 'the editor does not arrive as a sheet over the report').toBe(0);
   expect(layout.overflow).toBe(0);
 
   await page.setViewportSize({ width: 320, height: 568 });
-  await expect(personalize.getByLabel('Terms and examples')).toBeVisible();
+  await expect(personalize.getByLabel('Explanation style')).toBeInViewport({ ratio: 1 });
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBe(0);
@@ -1065,38 +1090,30 @@ test('a session that delegated says what came back', async ({ page, daemon }, te
     page.getByRole('heading', { level: 1, name: 'Find the unbounded queries' }),
   ).toBeVisible();
 
-  await page.getByRole('button', { name: 'Evidence' }).click();
-  await page.getByRole('button', { name: /What happened/ }).click();
+  await page.getByRole('button', { name: 'Evidence', exact: true }).click();
+  const evidence = page.getByRole('complementary', { name: 'Session evidence', exact: true });
+  await evidence.getByRole('tab', { name: /Trail/ }).click();
+  await expect(evidence.getByRole('heading', { name: /Delegated agents\s*2/ })).toBeVisible();
 
-  const delegated = page.getByRole('button', { name: 'Delegated to 2 agents, 1 reported back' });
-  await expect(delegated).toBeVisible();
-  await delegated.click();
-
-  const rows = page.locator('.rows .row.is-quote');
+  const rows = evidence.locator('.ev-agent-row');
   await expect(rows).toHaveCount(2);
-  await expect(rows.filter({ hasText: 'Read the reporting endpoints' })).toContainText(
-    'ended without reporting',
-  );
+  const silent = rows.filter({ hasText: 'Read the reporting endpoints' });
+  await expect(silent).toContainText('Finished without reporting back');
 
   const reported = rows.filter({ hasText: 'Read the orders endpoints' });
-  const clamped = await reported
-    .locator('.rp-statement-body')
-    .evaluate((el) => el.scrollHeight - el.clientHeight > 1);
+  const statement = reported.locator('.ev-agent-msg');
+  const clamped = await statement.evaluate((el) => el.scrollHeight - el.clientHeight > 1);
   expect(clamped, 'the fixture statement is long enough to be cut off at this width').toBe(true);
-  const more = reported.getByRole('button', { name: 'more' });
+  const more = reported.getByRole('button', { name: 'Show more' });
   await expect(more, 'so the control that opens it is offered').toBeVisible();
 
   await more.click();
-  await expect(reported.getByRole('button', { name: 'less' })).toBeVisible();
-  const opened = await reported
-    .locator('.rp-statement-body')
-    .evaluate((el) => el.scrollHeight - el.clientHeight > 1);
+  await expect(reported.getByRole('button', { name: 'Show less' })).toBeVisible();
+  const opened = await statement.evaluate((el) => el.scrollHeight - el.clientHeight > 1);
   expect(opened, 'and opening it shows the whole statement').toBe(false);
 
-  /* The lane that wrote one line is not clamped, so it is offered no control at all. */
-  await expect(
-    rows.filter({ hasText: 'Read the reporting endpoints' }).getByRole('button', { name: 'more' }),
-  ).toHaveCount(0);
+  /* The lane that ended silently has nothing behind it, so it is offered no control at all. */
+  await expect(silent.getByRole('button', { name: 'Show more' })).toHaveCount(0);
 
   await expectNoA11yViolations(page);
 });
@@ -1167,23 +1184,24 @@ test('rewind reveals a separate control area and preserves the selected report',
   }
   const report = page.getByRole('region', { name: 'Generated explanation' });
   await expect(report).toBeVisible();
-  const surface = page.locator('.session-surface');
-  const closed = await surface.boundingBox();
+  const content = page.locator('.session-content');
+  const closed = await content.boundingBox();
   expect(closed).not.toBeNull();
 
-  const rewind = page.getByRole('button', { name: 'Rewind', exact: true });
-  await rewind.click();
+  const tray = page.locator('.rewind');
+  const toggleRewind = () => chooseSessionAction(page, 'Rewind timeline');
+  await toggleRewind();
   await expect(page.locator('.tl-segment').first()).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const surface = document.querySelector('.session-surface')?.getBoundingClientRect();
-        const foot = document.querySelector('.session-foot')?.getBoundingClientRect();
-        return surface && foot ? surface.bottom - foot.top : Infinity;
+        const report = document.querySelector('.session-content')?.getBoundingClientRect();
+        const dock = document.querySelector('.session-dock-host')?.getBoundingClientRect();
+        return report && dock ? report.bottom - dock.top : Infinity;
       }),
     )
     .toBeLessThanOrEqual(1);
-  const opened = await surface.boundingBox();
+  const opened = await content.boundingBox();
   expect(opened?.y, 'revealing controls keeps the report header in place').toBe(closed?.y);
   expect(opened?.width, 'revealing controls does not rescale or rewrap the report').toBe(
     closed?.width,
@@ -1193,7 +1211,9 @@ test('rewind reveals a separate control area and preserves the selected report',
   // This is a real point-in-time reconstruction: the first recorded turn precedes the
   // generated explanation, so it must disappear rather than merely select a turn control.
   const segments = page.locator('.tl-segment');
-  const toolbarHeight = await rewind.evaluate((button) => button.getBoundingClientRect().height);
+  const toolbarHeight = await page
+    .getByRole('button', { name: 'More session actions' })
+    .evaluate((button) => button.getBoundingClientRect().height);
   const segmentHeights = await segments.evaluateAll((buttons) =>
     buttons.map((button) => button.getBoundingClientRect().height),
   );
@@ -1221,7 +1241,7 @@ test('rewind reveals a separate control area and preserves the selected report',
   expect(firstBand.offset, 'the turn selector begins at its recorded span').toBeLessThanOrEqual(1);
   expect(firstBand.painted, 'the recorded turn span is painted').toBe(true);
   await segments.first().click();
-  await expect(page.locator('.scrub-note')).toContainText('Anything later is hidden');
+  await expect(page.locator('.scrub-note')).toContainText('Later changes are hidden');
   await expect(report).toBeHidden();
   const slider = page.getByRole('slider', {
     name: 'Show the session as it stood at a moment in time',
@@ -1241,12 +1261,11 @@ test('rewind reveals a separate control area and preserves the selected report',
   await expect(slider).toHaveAttribute('aria-valuetext', /later events hidden/);
   await expect(page.locator('.rewind')).not.toContainText(/Moment \d+ of \d+/);
 
-  await rewind.click();
-  await expect(rewind).toBeFocused();
-  await expect(page.locator('.rewind')).toBeHidden();
+  await toggleRewind();
+  await expect(tray).toBeHidden();
   await expect(page.locator('.scrub-note')).toBeVisible();
   await expect(report).toBeHidden();
-  await rewind.click();
+  await toggleRewind();
   await expect(slider).toHaveValue(nextChange);
   await expect(segments.first()).toHaveClass(/is-on/);
 
@@ -1321,8 +1340,7 @@ test('rewind reveals a separate control area and preserves the selected report',
 
   await slider.focus();
   await slider.press('Escape');
-  await expect(page.locator('.rewind')).toBeHidden();
-  await expect(rewind).toBeFocused();
+  await expect(tray).toBeHidden();
 });
 
 test('rewind stays usable beside narrow history with reduced motion', async ({
@@ -1335,14 +1353,15 @@ test('rewind stays usable beside narrow history with reduced motion', async ({
   await openSalidium(page, daemon);
   await page.getByRole('button', { name: 'Hide the session list' }).click();
   await page.getByRole('button', { name: 'History', exact: true }).click();
-  await page.getByRole('button', { name: 'Rewind', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: 'Session history' })).toBeVisible();
+  await chooseSessionAction(page, 'Rewind timeline');
   await expect(page.locator('.tl-segment').first()).toBeVisible();
 
   const geometry = await page.evaluate(() => {
     const pane = document.querySelector('.session-main') as HTMLElement;
     const surface = document.querySelector('.session-surface') as HTMLElement;
     const content = document.querySelector('.session-content') as HTMLElement;
-    const foot = document.querySelector('.session-foot') as HTMLElement;
+    const foot = document.querySelector('.session-dock-host') as HTMLElement;
     const strip = document.querySelector('.tl-segments') as HTMLElement;
     const surfaceBox = surface.getBoundingClientRect();
     const footBox = foot.getBoundingClientRect();
@@ -1367,13 +1386,15 @@ test('rewind stays usable beside narrow history with reduced motion', async ({
     'history and replay leave a scrollable report visible',
   ).toBeGreaterThan(40);
   expect(geometry.contentBottom).toBeLessThanOrEqual(geometry.surfaceBottom + 1);
-  expect(geometry.surfaceBottom).toBeLessThanOrEqual(geometry.footTop + 1);
+  expect(geometry.contentBottom).toBeLessThanOrEqual(geometry.footTop + 1);
   expect(geometry.footBottom).toBeLessThanOrEqual(geometry.paneBottom + 1);
   expect(geometry.stripLeft).toBeGreaterThanOrEqual(0);
   expect(geometry.stripRight).toBeLessThanOrEqual(320);
   expect(geometry.motion).toBe(0);
 
   const first = page.locator('.tl-segment').first();
+  // Pressed as a reader would, so a control painted under another surface fails here.
+  await first.click({ trial: true, timeout: 5_000 });
   await first.focus();
   await first.press('Enter');
   await expect(page.locator('.scrub-note')).toBeVisible();
@@ -1395,8 +1416,8 @@ test('rewind stays usable beside narrow history with reduced motion', async ({
   await expectNoA11yViolations(page);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Models & Usage', exact: true }).click();
-  await expect(page.locator('.inspector.models-usage')).toBeVisible();
+  await openModelSettings(page);
+  await expect(page.getByRole('complementary', { name: 'Models & Usage' })).toBeVisible();
   await expect(page.locator('.rewind')).toBeVisible();
   await expect
     .poll(() => page.locator('.session-content').evaluate((element) => element.clientHeight))
@@ -1424,35 +1445,36 @@ test('a surface that arrives with motion also leaves with it', async ({
   test.skip(testInfo.project.name.includes('narrow'), 'desktop flow');
   await openSalidium(page, daemon);
 
-  // The panel over the page.
-  await page.getByRole('button', { name: 'Evidence' }).click();
-  await expect(page.getByRole('dialog', { name: 'Evidence' })).toBeVisible();
-  await watchExit(page, '.panel-scrim');
-  await page.getByTitle('Close (Esc)').click();
-  const panelLeaving = await recordedExit(page);
-  // Asserted before the two below, which a vanished element would otherwise satisfy by absence.
-  expect(panelLeaving.found, 'the scrim is still in the document while it leaves').toBe(true);
-  expect(panelLeaving.running, 'the scrim leaves over time').toContain('opacity');
-  expect(panelLeaving.visibility, 'the scrim is still painted while it leaves').toBe('visible');
-  expect(panelLeaving.display, 'and still holds a box while it leaves').not.toBe('none');
-  const panelSettled = await settled(page, '.panel-scrim');
-  expect(panelSettled.visibility).toBe('hidden');
-  expect(panelSettled.candidates, 'and there was something in it to reach').toBeGreaterThan(0);
-  expect(panelSettled.focusable, 'a closed panel holds nothing focusable').toBe(0);
+  // The menus that arrive over the report's corner.
+  for (const [name, selector] of [
+    ['More session actions', '.session-more-menu'],
+    ['More copy for agent options', '.agent-copy-menu'],
+  ] as const) {
+    const trigger = page.getByRole('button', { name });
+    await trigger.click();
+    await expect(page.locator(`${selector}.is-open`)).toBeVisible();
+    await watchExit(page, selector);
+    await trigger.click();
+    const leaving = await recordedExit(page);
+    // Asserted before the two below, which a vanished element would otherwise satisfy by absence.
+    expect(leaving.found, `${name}: still in the document while it leaves`).toBe(true);
+    expect(leaving.running, `${name}: leaves over time`).toContain('opacity');
+    expect(leaving.visibility, `${name}: still painted while it leaves`).toBe('visible');
+    expect(leaving.display, `${name}: still holds a box while it leaves`).not.toBe('none');
+    const closed = await settled(page, selector);
+    expect(closed.visibility).toBe('hidden');
+    expect(closed.candidates, `${name}: there was something in it to reach`).toBeGreaterThan(0);
+    expect(closed.focusable, `${name}: holds nothing focusable once closed`).toBe(0);
+  }
 
-  // The scrubber at the pane's foot, whose height the document reserves.
-  await page.getByRole('button', { name: 'Rewind', exact: true }).click();
-  await expect(page.locator('.rewind')).toBeVisible();
-  await watchExit(page, '.rewind');
-  await page.getByRole('button', { name: 'Rewind', exact: true }).click();
-  const footLeaving = await recordedExit(page);
-  expect(footLeaving.found, 'the scrubber is still in the document while it leaves').toBe(true);
-  expect(footLeaving.running, 'the scrubber leaves over time').toContain('opacity');
-  expect(footLeaving.visibility, 'the scrubber is still painted while it leaves').toBe('visible');
-  expect(footLeaving.display, 'and still holds a box while it leaves').not.toBe('none');
-  const footSettled = await settled(page, '.rewind');
-  expect(footSettled.visibility).toBe('hidden');
-  expect(footSettled.focusable, 'closed replay controls leave the keyboard order').toBe(0);
+  // The scrubber at the pane's foot arrives without motion, so it may leave without it. What it
+  // may not do is keep its controls in the keyboard order.
+  await chooseSessionAction(page, 'Rewind timeline');
+  const tray = page.locator('.session-docked-panel');
+  await expect(tray).toBeVisible();
+  expect(await tray.evaluate((element) => element.getAnimations().length)).toBe(0);
+  await chooseSessionAction(page, 'Rewind timeline');
+  await expect(tray).toHaveCount(0);
 
   /*
    * The foreground reserves the measured tray height while it is open. After the tray leaves,
@@ -1462,13 +1484,103 @@ test('a surface that arrives with motion also leaves with it', async ({
     .poll(() =>
       page.evaluate(() => {
         const pane = document.querySelector('.session-main') as HTMLElement;
-        const surface = document.querySelector('.session-surface') as HTMLElement;
+        const report = document.querySelector('.session-content') as HTMLElement;
         return Math.abs(
-          pane.getBoundingClientRect().bottom - surface.getBoundingClientRect().bottom,
+          pane.getBoundingClientRect().bottom - report.getBoundingClientRect().bottom,
         );
       }),
     )
     .toBeLessThanOrEqual(1);
+});
+
+/*
+ * The same rule for the sheet that Evidence, History and Settings share.
+ *
+ * It slides in over 200ms, so it has to leave over time as well. The exit is recorded from inside
+ * the page, as above, by watching whether the sheet is still painted on the frame after it was
+ * dismissed.
+ */
+test('the inspector sheet that slides in also leaves with motion', async ({
+  page,
+  daemon,
+}, testInfo) => {
+  test.skip(testInfo.project.name.includes('narrow'), 'desktop flow');
+  await openSalidium(page, daemon);
+  await page.getByRole('button', { name: 'Evidence', exact: true }).click();
+  const sheet = page.locator('.studio-sheet');
+  await expect(sheet).toBeVisible();
+  const arrives = await sheet.evaluate(async (element) => {
+    const { animationName } = getComputedStyle(element);
+    await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
+    return animationName;
+  });
+  expect(arrives, 'the sheet arrives with motion').not.toBe('none');
+
+  const leaving = await sheet.evaluate(async (element) => {
+    element.querySelector<HTMLButtonElement>('button[title="Close (Esc)"]')?.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { painted: element.isConnected, moving: element.getAnimations().length > 0 };
+  });
+  expect(leaving.painted, 'the sheet is still in the document while it leaves').toBe(true);
+  expect(leaving.moving, 'and leaves over time').toBe(true);
+  await expect(sheet).toBeHidden();
+});
+
+/*
+ * Putting a tool away hands the keyboard back to the control that opened it.
+ *
+ * Focus that falls to the page body sends the next Tab to the top of the document, so a keyboard
+ * reader loses their place every time they look at a setting.
+ */
+for (const tool of ['Ingest & Storage', 'Personalize terms', 'Rewind timeline']) {
+  test(`closing ${tool} returns the keyboard to the session menu`, async ({ page, daemon }) => {
+    await openSalidium(page, daemon);
+    if (page.viewportSize()?.width === 390) {
+      await page.getByRole('button', { name: 'Hide the session list' }).click();
+    }
+    const surface = page.locator('.studio-sheet, .session-docked-panel');
+    await chooseSessionAction(page, tool);
+    await expect(surface).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(surface).toBeHidden();
+    await expect(page.getByRole('button', { name: 'More session actions' })).toBeFocused();
+  });
+}
+
+test('closing Evidence returns the keyboard to its toolbar control', async ({ page, daemon }) => {
+  await openSalidium(page, daemon);
+  if (page.viewportSize()?.width === 390) {
+    await page.getByRole('button', { name: 'Hide the session list' }).click();
+  }
+  const trigger = page.getByRole('button', { name: 'Evidence', exact: true });
+  await trigger.click();
+  const evidence = page.getByRole('complementary', { name: 'Session evidence', exact: true });
+  await expect(evidence).toBeVisible();
+  // From inside the sheet, which is where a keyboard reader is when they close it.
+  await evidence.getByRole('button', { name: 'Close Session evidence' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(evidence).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+/*
+ * The toolbar wraps to several rows on a narrow screen. A sheet placed for a one-row toolbar puts
+ * its own tabs and close control underneath it, and a touch reader has no Escape key.
+ */
+test('a narrow screen can reach the tabs and close control of a sheet', async ({
+  page,
+  daemon,
+}, testInfo) => {
+  test.skip(!testInfo.project.name.includes('narrow'), 'narrow flow');
+  await openSalidium(page, daemon);
+  await page.getByRole('button', { name: 'Hide the session list' }).click();
+  await page.locator('.toolbar').getByRole('button', { name: 'Settings' }).click();
+  const sheet = page.locator('.studio-sheet');
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('button', { name: 'Storage', exact: true }).click();
+  await expect(sheet).toHaveAttribute('aria-label', 'Ingest & Storage');
+  await sheet.getByRole('button', { name: 'Hide Ingest & Storage' }).click();
+  await expect(sheet).toBeHidden();
 });
 
 /*
