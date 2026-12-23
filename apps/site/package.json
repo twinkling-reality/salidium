@@ -36,12 +36,13 @@
     "typescript": "5.9.3",
     "typescript-eslint": "8.59.3",
     "vinext": "1.0.0-beta.6",
-    "vite": "8.2.4",
+    "vite": "8.2.6",
     "wrangler": "4.155.0"
   },
   "overrides": {
     "js-yaml": "^4.3.2",
-    "sharp": "^0.35.4"
+    "sharp": "^0.35.4",
+    "ws": "^8.23.0"
   },
   "type": "module"
 }
