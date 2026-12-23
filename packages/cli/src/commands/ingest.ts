@@ -656,6 +656,8 @@ export async function runForgetCommand(
   } finally {
     store.close();
   }
-  process.stdout.write(`Forgot ${arg}; its source cursor remains tombstoned.\n`);
+  process.stdout.write(
+    `Forgot ${arg}. If the session is continued, Salidium does not record the new work either.\n`,
+  );
   return 0;
 }

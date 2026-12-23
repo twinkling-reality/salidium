@@ -193,7 +193,9 @@ hard-linked rollback copy remains until the replacement reopens successfully.
 Session retention defaults to `forever`. A user can opt into 30, 90, or 365 days; after startup
 discovery has had time to identify live work, the daemon removes complete inactive sessions in
 bounded hourly batches while preserving source cursors and tombstones so old provider files cannot
-resurrect deleted sessions. Currently loaded and pinned sessions are excluded; stored status is not
+resurrect deleted sessions. The tombstone of an expired session is a line in time rather than a ban:
+work after its cutoff starts the session again, and everything before stays out. The tombstone of a
+forgotten session admits nothing, and new work in it is recorded as a collection gap. Currently loaded and pinned sessions are excluded; stored status is not
 trusted as the only liveness signal. Aggregate token usage is rolled forward before automatic
 expiry. `salidium retention compact` performs an integrity-checked offline compaction after a
 free-space preflight; cleanup itself leaves pages available for SQLite to reuse. New checkpoints use

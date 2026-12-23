@@ -27,6 +27,7 @@ import type {
   AppliedStorageDeletion,
   RetentionPreview,
   SalidiumStore,
+  SessionTombstone,
 } from '../storage/salidiumStore.ts';
 import {
   type CoordinatorListener,
@@ -72,6 +73,11 @@ export class SessionRegistry {
   private evictTimer: NodeJS.Timeout | undefined;
   /** Called when a coordinator fails to persist a batch (it will retry with backoff). */
   onPersistError: ((sessionId: string, err: unknown) => void) | undefined;
+  /** Called once for each forgotten session in which the agent goes on working, unrecorded. */
+  onForgottenActivity: ((sessionId: string, since: string) => void) | undefined;
+  private readonly reportedForgotten = new Set<string>();
+  /** The opening record of a session that retention removed, held until new work arrives. */
+  private readonly earlierStarts = new Map<string, CanonicalEvent>();
   private readonly readCache = new Map<string, RunState>();
   private lastTimeState:
     | { sessionId: string; ts: string; latestSeq: number; state: RunState }
@@ -243,10 +249,56 @@ export class SessionRegistry {
     hint?: { cwd?: string; fingerprintOrigin?: 'ingest' | 'backfill' },
   ): number {
     if (events.length === 0) return 0;
-    // Retention and explicit Forget keep source cursors, so an old provider file cannot silently
-    // recreate a session the user deliberately removed.
-    if (this.store.isSessionTombstoned(sessionId)) return 0;
-    return this.get(sessionId, hint).ingest(events, hint?.fingerprintOrigin);
+    const tombstone = this.store.sessionTombstone(sessionId);
+    const wanted = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, events) : events;
+    if (wanted.length === 0) return 0;
+    return this.get(sessionId, hint).ingest(wanted, hint?.fingerprintOrigin);
+  }
+
+  /**
+   * What a removed session may still record.
+   *
+   * Providers keep the session id when a person resumes, and append to the same file. The limit
+   * that removed a session applies to what it held then, so later work starts it again and the
+   * tombstone stays as the line that keeps the old part out of every later read of the file. A
+   * session a person forgot stays forgotten whatever happens in it, and that is reported.
+   */
+  private eventsAfterRemoval(
+    sessionId: string,
+    tombstone: SessionTombstone,
+    events: CanonicalEvent[],
+  ): CanonicalEvent[] {
+    const since = Date.parse(tombstone.expired ? tombstone.cutoff : tombstone.deletedAt);
+    const later: CanonicalEvent[] = [];
+    let current = false;
+    for (const event of events) {
+      const { channel } = event.source ?? {};
+      if (channel === 'salidium') {
+        // Our own notes about a session, such as a late Git snapshot, are not work done in it.
+        if (tombstone.expired && this.summaryOf(sessionId)) later.push(event);
+        continue;
+      }
+      // A file record without a time of its own is stamped with the time it was read. It belongs
+      // with the record before it.
+      if (event.tsSource === 'provider' || channel === 'hook')
+        current = Date.parse(event.ts) > since;
+      if (current) later.push(event);
+      else if (tombstone.expired && event.kind === 'session.started')
+        this.earlierStarts.set(sessionId, event);
+    }
+    if (later.length === 0) return later;
+    if (!tombstone.expired) {
+      if (!this.reportedForgotten.has(sessionId)) {
+        this.reportedForgotten.add(sessionId);
+        this.onForgottenActivity?.(sessionId, later[0]?.ts ?? tombstone.deletedAt);
+      }
+      return [];
+    }
+    // The record that opens the file is older than the limit, and it alone says where the session
+    // runs. It comes back with the first new work and never on its own.
+    const start = this.earlierStarts.get(sessionId);
+    this.earlierStarts.delete(sessionId);
+    return start ? [start, ...later] : later;
   }
 
   /** Persists one session's accepted events before an external recovery cursor is advanced. */

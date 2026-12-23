@@ -127,6 +127,15 @@ export interface SessionNeedingReplay {
   latestSeq: number;
 }
 
+/** What remains of a removed session: when it went, and why. */
+export interface SessionTombstone {
+  deletedAt: string;
+  /** The session held nothing newer than this when it was removed. */
+  cutoff: string;
+  /** Removed by the retention limit, as opposed to a person who asked for it to be forgotten. */
+  expired: boolean;
+}
+
 export interface SalidiumStore {
   transaction<T>(fn: () => T): T;
   insertEvents(events: StoredEvent[]): void;
@@ -241,6 +250,7 @@ export interface SalidiumStore {
   isSessionPinned(sessionId: string): boolean;
   pinnedSessionIds(): string[];
   isSessionTombstoned(sessionId: string): boolean;
+  sessionTombstone(sessionId: string): SessionTombstone | undefined;
   forgetSession(sessionId: string, now?: Date): boolean;
   previewStorageDeletion?(
     scope: StorageDeletionScope,

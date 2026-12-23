@@ -255,6 +255,11 @@ session while keeping your settings, consumer credentials, and hook configuratio
 everything…** or `salidium storage forget --all [--yes]`. Every deletion records session tombstones
 and preserves source cursors so deleted transcripts are not re-imported.
 
+A session you forgot stays forgotten. If you continue it in the agent, its new work is not recorded
+either, and Salidium adds an entry to **Collection gaps** to say so. A session that a 30, 90, or
+365 day limit removed is different: when you resume it, Salidium records the new work from there and
+leaves the old part out.
+
 The measurement reads the header of every stored event, so it takes about ten seconds on a store of
 a few gigabytes. It is never run on a timer and never as part of health. The daemon runs it on a
 worker with its own connection, so collection and control are unaffected while it works, and the

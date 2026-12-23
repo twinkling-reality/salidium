@@ -26,6 +26,7 @@ import type {
   SalidiumStoreFactory,
   SessionNeedingReplay,
   SessionSearchResult,
+  SessionTombstone,
   SourceCursor,
   UsageBackfillProgress,
   UsageTotals,
@@ -1335,7 +1336,19 @@ export class SqliteStore implements SalidiumStore {
   }
 
   isSessionTombstoned(sessionId: string): boolean {
-    return Boolean(this.stmts.tombstone.get(sessionId));
+    return this.sessionTombstone(sessionId) !== undefined;
+  }
+
+  sessionTombstone(sessionId: string): SessionTombstone | undefined {
+    const row = this.stmts.tombstone.get(sessionId) as
+      | { deleted_at: string; cutoff: string; reason: string }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      deletedAt: row.deleted_at,
+      cutoff: row.cutoff,
+      expired: row.reason.startsWith('retention:'),
+    };
   }
 
   retentionPreview(

@@ -34,6 +34,7 @@ import {
   type OperationsOverview,
   type PersonalizationSettingsRequest,
   PROTOCOL_VERSION,
+  parseSessionId,
   type StorageComposition,
 } from '@salidium/protocol';
 import { loadCompanionConfig } from './companion/config.ts';
@@ -62,6 +63,7 @@ import { FileLocationEnricher } from './enrichers/fileLocation.ts';
 import { GitSnapshotEnricher } from './enrichers/gitSnapshot.ts';
 import { createExplorerRoutes } from './explorer/routes.ts';
 import { type CodexHookTrust, inspectCodexHookTrust } from './ingest/codexHookTrust.ts';
+import { COLLECTION_GAP_LEDGER_FILE, recordCollectionGap } from './ingest/collectionGaps.ts';
 import {
   expireCollectionPause,
   observeCollectionStatus,
@@ -382,6 +384,21 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   };
   registry.onPersistError = (sessionId, err) =>
     log.warn('persist failed; will retry', { sessionId, err: String(err) });
+  registry.onForgottenActivity = (sessionId, since) => {
+    log.warn('a forgotten session is in use again; its new work is not recorded', { sessionId });
+    try {
+      recordCollectionGap(join(config.home, COLLECTION_GAP_LEDGER_FILE), {
+        reason: 'session-forgotten',
+        provider: parseSessionId(sessionId)?.provider ?? null,
+        event: 'New work in a session you forgot is not recorded',
+        pressure: null,
+        firstDroppedAt: since,
+        exactCount: null,
+      });
+    } catch (err) {
+      log.warn('activity in a forgotten session was not recorded as a gap', { err: String(err) });
+    }
+  };
   const tailer = new TranscriptTailer({
     adapters,
     registry,
