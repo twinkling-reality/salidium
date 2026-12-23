@@ -48,8 +48,14 @@ function retentionLabel(value: OperationsHealthSnapshot['store']['retention']): 
   return value === 'forever' ? 'Kept forever' : `Kept ${value} days`;
 }
 
-function perDayLabel(estimate: OperationsHealthSnapshot['estimates']['storageGrowth']): string {
-  if (!estimate || estimate.value <= 0) return '';
+/**
+ * Nothing before about an hour of samples, which is as far back as the daemon keeps them by
+ * default: the first minutes read the whole backlog, and that is no day's pace.
+ */
+export function perDayLabel(
+  estimate: OperationsHealthSnapshot['estimates']['storageGrowth'],
+): string {
+  if (!estimate || estimate.value <= 0 || estimate.sampleWindowSeconds < 55 * 60) return '';
   return `~${formatBytes(estimate.value * 60 * 24)}/day`;
 }
 

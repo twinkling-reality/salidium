@@ -65,6 +65,21 @@ const GROUNDING_BADGE_META: Record<
   },
 };
 
+/**
+ * The record says `contradicted` for a check that failed and also for a claim no check covers. Only
+ * the first is a contradiction, so the second gets its own words, with the reason in the open.
+ */
+export function groundingBadge(
+  item: { grounding: ClaimGroundingStatus; refs: readonly string[]; reason?: string },
+  runs: ReadonlyArray<{ callId: string; outcome: string }>,
+): { label: string; tone: string; title?: string; reason?: string } {
+  const badge = GROUNDING_BADGE_META[item.grounding];
+  if (item.grounding !== 'contradicted') return { ...badge, title: item.reason ?? badge.title };
+  const failed = runs.some((r) => r.outcome !== 'pass' && item.refs.includes(`call:${r.callId}`));
+  if (failed) return { ...badge, title: item.reason ?? badge.title };
+  return { label: '? Not supported by a check', tone: 'warn', reason: item.reason };
+}
+
 function matchesBrushedPath(filePath: string, activeBrushFile?: string | null): boolean {
   if (!activeBrushFile) return false;
   const clean = activeBrushFile.replace(/^(?:mod:|imp:|up:|file:)/, '');
@@ -619,7 +634,7 @@ export function VerificationMatrixLens({
               <span className="sys-stack-label">Asserted claims ({grounding.claims.length})</span>
               <ul className="ver-grounding-list">
                 {visibleClaims.map((claim) => {
-                  const badge = GROUNDING_BADGE_META[claim.grounding];
+                  const badge = groundingBadge(claim, view.verified.runs);
                   const primaryMatched = claim.matchedFiles[0];
 
                   return (
@@ -663,11 +678,14 @@ export function VerificationMatrixLens({
                               .join(', ')}
                           </span>
                         )}
+                        {badge.reason && (
+                          <span className="ver-grounding-files">{badge.reason}</span>
+                        )}
                       </div>
                       <span
                         className="ver-grounding-badge mono"
                         data-tone={badge.tone}
-                        title={claim.reason ?? badge.title}
+                        title={badge.title}
                       >
                         {badge.label}
                       </span>

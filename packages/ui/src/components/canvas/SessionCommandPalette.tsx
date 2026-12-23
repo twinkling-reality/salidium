@@ -741,9 +741,6 @@ export function SessionCommandPalette({
           <span>
             <kbd className="mono">↵</kbd> Select
           </span>
-          <span>
-            <kbd className="mono">1-4</kbd> Switch view
-          </span>
         </div>
       </div>
     </div>

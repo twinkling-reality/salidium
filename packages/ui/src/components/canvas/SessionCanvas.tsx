@@ -521,6 +521,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
   const [localPersonalizerOpen, setLocalPersonalizerOpen] = useState(false);
   const [viewQueryText, setViewQueryText] = useState<string>(props.initialViewQuery ?? '');
   const [steerCommandText, setSteerCommandText] = useState<string>('');
+  const [steerNotUnderstood, setSteerNotUnderstood] = useState(false);
   const [steeringIntents, setSteeringIntents] = useState<SteeringIntent[]>(() =>
     props.initialSteeringIntents ? [...props.initialSteeringIntents] : [],
   );
@@ -937,7 +938,12 @@ export function SessionCanvas(props: SessionCanvasProps) {
     view.turns.length > 1 ||
     view.subagents.length > 0;
 
-  const openReviewsCount = view.review.groups.filter((g) => g.severity !== 'info').length;
+  // The warning that files are unchecked is the same fact as those files, which are counted already.
+  const openReviewsCount = view.review.groups.filter(
+    (g) =>
+      g.severity !== 'info' &&
+      !(g.rule === 'changes-unverified' && verificationTruth.repoUnverified > 0),
+  ).length;
   const attentionCount =
     verificationTruth.failingRuns.length + verificationTruth.repoUnverified + openReviewsCount;
   const attentionTone: 'bad' | 'warn' | undefined =
@@ -1217,12 +1223,16 @@ export function SessionCanvas(props: SessionCanvasProps) {
                 type="text"
                 className="canvas-algebra-field mono"
                 value={steerCommandText}
-                onChange={(e) => setSteerCommandText(e.target.value)}
+                onChange={(e) => {
+                  setSteerCommandText(e.target.value);
+                  setSteerNotUnderstood(false);
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && parsedDirectSteerCmd) {
+                  if (e.key !== 'Enter') return;
+                  if (parsedDirectSteerCmd) {
                     e.preventDefault();
                     handleApplyDirectSteerCommand();
-                  }
+                  } else if (steerCommandText.trim()) setSteerNotUnderstood(true);
                 }}
                 placeholder='Add directive ("revert X", "reroute X via Y", "verify X first")...'
                 aria-label="Enter counterfactual steering directive"
@@ -1242,6 +1252,12 @@ export function SessionCanvas(props: SessionCanvasProps) {
                 </button>
               )}
             </div>
+            {steerNotUnderstood && (
+              <p className="session-steer-miss" role="status">
+                Not understood. This field takes only these forms, with a file of this session:
+                revert X, reroute X via Y, decouple X, verify X first.
+              </p>
+            )}
 
             <datalist id={`steer-via-list-${sessionId}`}>
               {steeringViaCandidates.map((cand) => (
@@ -1364,6 +1380,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
     copiedSteering,
     steeringIntents,
     steerCommandText,
+    steerNotUnderstood,
     parsedDirectSteerCmd,
     handleApplyDirectSteerCommand,
     sessionId,

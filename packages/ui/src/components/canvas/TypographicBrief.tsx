@@ -17,6 +17,7 @@ import {
   splitDisplayPath,
   summarizeVerificationTruth,
 } from '../../lib/sessionHygiene.ts';
+import { sessionRequests } from '../../lib/sessionRequests.ts';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
@@ -545,10 +546,7 @@ export function TypographicBrief({
   };
 
   const cleanedModelAttr = ex ? cleanModelLabel(ex.model) : undefined;
-  const rawAsk = view.report.ask?.text ?? '';
-  const cleanedAsk = cleanSessionTitle(rawAsk);
-  const showAskQuote =
-    !ex && Boolean(rawAsk.trim()) && cleanedAsk !== 'Untitled session' && cleanedAsk.length > 12;
+  const requests = ex ? undefined : sessionRequests(view);
 
   const latestFail =
     verificationTruth.failingRuns[verificationTruth.failingRuns.length - 1] ??
@@ -696,10 +694,17 @@ export function TypographicBrief({
                 </p>
               )}
 
-              {showAskQuote && (
+              {requests && (
                 <div className="ev-brief-ask">
                   <span className="ev-brief-ask-label">Original request</span>
-                  <p className="ev-brief-ask-text">{cleanedAsk}</p>
+                  <p className="ev-brief-ask-text">{requests.original}</p>
+                </div>
+              )}
+
+              {requests?.latest && (
+                <div className="ev-brief-ask">
+                  <span className="ev-brief-ask-label">Latest request</span>
+                  <p className="ev-brief-ask-text">{requests.latest}</p>
                 </div>
               )}
 

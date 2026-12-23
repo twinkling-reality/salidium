@@ -1868,6 +1868,7 @@ describe('SessionCanvas', () => {
           kind: 'verification',
           text: 'All integration suites passed',
           grounding: 'contradicted',
+          reason: 'No matching passing verification run was observed',
           epistemic: 'reported',
           citedFiles: [],
           matchedFiles: [],
@@ -1902,7 +1903,10 @@ describe('SessionCanvas', () => {
     expect(initialHtml).toContain('! Announced · No edit observed');
     expect(initialHtml).toContain('is-announced-completed');
     expect(initialHtml).toContain('◇ Static check only');
-    expect(initialHtml).toContain('✗ Contradicted by check');
+    // No run is cited, so no check contradicts it.
+    expect(initialHtml).toContain('? Not supported by a check');
+    expect(initialHtml).not.toContain('Contradicted by check');
+    expect(initialHtml).toContain('No matching passing verification run was observed');
     expect(initialHtml).toContain(
       'Static check passed (typecheck/build) · no test suite ran after edit',
     );

@@ -6,13 +6,13 @@ import { shortHome, timeOfDay } from '../lib/format.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { useAppStore } from '../store/appStore.ts';
 import {
-  epistemicLabel,
   FACET_LABEL,
   facetsForPreset,
   type HistoryPreset,
   historyEventLabel,
   KEY_FACETS,
   presetForFacets,
+  sourceLabel,
 } from './HistoryFilter.tsx';
 import { Icon } from './Icon.tsx';
 
@@ -250,7 +250,7 @@ export function HistoryRail({
               if (!c) return null;
               const isScrub = scrubTs !== undefined && c.ts === scrubTs;
               const isFuture = scrubTs !== undefined && c.ts > scrubTs;
-              const ep = epistemicLabel(c.epistemic);
+              const ep = sourceLabel(c);
               return (
                 <div
                   key={`${c.seq}:${c.ordinal}`}

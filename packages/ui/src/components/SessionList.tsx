@@ -6,6 +6,7 @@ import {
   formatCompactCount,
   groupSidebarSessions,
   isSessionLive,
+  needsCheck,
   resolveSessionProject,
   resolveSessionTrust,
   resolveSidebarTitle,
@@ -127,14 +128,7 @@ export function SessionList({ now }: { now: number }) {
   const real = useMemo(() => rows.filter((s) => !isEmpty(s)), [rows]);
 
   const activeCount = useMemo(() => real.filter((s) => isSessionLive(s, now)).length, [real, now]);
-  const uncheckedCount = useMemo(
-    () =>
-      real.filter((s) => {
-        const k = resolveSessionTrust(s, now).kind;
-        return k === 'unchecked' || k === 'failed';
-      }).length,
-    [real, now],
-  );
+  const uncheckedCount = useMemo(() => real.filter((s) => needsCheck(s, now)).length, [real, now]);
   const verifiedCount = useMemo(
     () => real.filter((s) => resolveSessionTrust(s, now).kind === 'verified').length,
     [real, now],
@@ -551,6 +545,11 @@ export function SessionRow({
             )}
           </span>
           <span className="session-title">{title}</span>
+          {trust.failing && trust.kind !== 'failed' && (
+            <span className="session-trust-glyph is-failed" title="Check failed" aria-hidden="true">
+              <Icon name="close" />
+            </span>
+          )}
           {age && (
             <span className="session-when mono" title="Last activity">
               {age}

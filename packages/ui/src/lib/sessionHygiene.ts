@@ -520,6 +520,8 @@ export type SidebarTrustKind =
 export interface ResolvedSidebarTrust {
   kind: SidebarTrustKind;
   label: string;
+  /** The last check failed, also while the session still runs and `kind` says only that. */
+  failing: boolean;
   warningGroups: number;
   warningSummary?: string;
 }
@@ -537,35 +539,38 @@ export function resolveSessionTrust(s: SessionSummary, now: number): ResolvedSid
       : s.trust.topWarning
     : undefined;
 
+  const failing = s.trust
+    ? s.trust.state === 'failed'
+    : s.lastVerification?.outcome === 'fail' || s.lastVerification?.outcome === 'partial';
+  const rest = { failing, warningGroups, warningSummary };
+
   if (effStatus === 'working') {
-    return { kind: 'working', label: 'Running', warningGroups, warningSummary };
+    return { kind: 'working', label: failing ? 'Running, check failed' : 'Running', ...rest };
   }
   if (effStatus === 'waiting') {
-    return { kind: 'waiting', label: 'Waiting for you', warningGroups, warningSummary };
+    return {
+      kind: 'waiting',
+      label: failing ? 'Waiting for you, check failed' : 'Waiting for you',
+      ...rest,
+    };
   }
 
   if (s.trust) {
     switch (s.trust.state) {
       case 'failed':
-        return { kind: 'failed', label: 'Check failed', warningGroups, warningSummary };
+        return { kind: 'failed', label: 'Check failed', ...rest };
       case 'verified':
-        return { kind: 'verified', label: 'Verified', warningGroups, warningSummary };
+        return { kind: 'verified', label: 'Verified', ...rest };
       case 'read-only':
-        return { kind: 'readonly', label: 'Read-only', warningGroups, warningSummary };
+        return { kind: 'readonly', label: 'Read-only', ...rest };
       default:
-        return { kind: 'unchecked', label: 'Unchecked', warningGroups, warningSummary };
+        return { kind: 'unchecked', label: 'Unchecked', ...rest };
     }
   }
 
-  const hasFail =
-    s.lastVerification?.outcome === 'fail' || s.lastVerification?.outcome === 'partial';
-  if (hasFail) {
-    return { kind: 'failed', label: 'Check failed', warningGroups, warningSummary };
-  }
+  if (failing) return { kind: 'failed', label: 'Check failed', ...rest };
 
-  if (s.counts.filesChanged === 0) {
-    return { kind: 'readonly', label: 'Read-only', warningGroups, warningSummary };
-  }
+  if (s.counts.filesChanged === 0) return { kind: 'readonly', label: 'Read-only', ...rest };
 
   const verifiedPass =
     s.counts.reviewOpen === 0 &&
@@ -573,10 +578,16 @@ export function resolveSessionTrust(s: SessionSummary, now: number): ResolvedSid
     (!s.lastVerification.method ||
       (isCodeCoveringMethod(s.lastVerification.method) && s.lastVerification.scope !== 'partial'));
   if (verifiedPass) {
-    return { kind: 'verified', label: 'Verified', warningGroups: 0 };
+    return { kind: 'verified', label: 'Verified', failing, warningGroups: 0 };
   }
 
-  return { kind: 'unchecked', label: 'Unchecked', warningGroups, warningSummary };
+  return { kind: 'unchecked', label: 'Unchecked', ...rest };
+}
+
+/** Edits nothing checked, or a check that failed. Edits of a session still at work do not count yet. */
+export function needsCheck(s: SessionSummary, now: number): boolean {
+  const trust = resolveSessionTrust(s, now);
+  return trust.kind === 'unchecked' || trust.failing;
 }
 
 export interface SidebarGroup {
@@ -594,10 +605,7 @@ export function groupSidebarSessions(
 
   const filtered = sessions.filter((s) => {
     if (filter === 'active') return isSessionLive(s, now);
-    if (filter === 'unchecked') {
-      const trust = resolveSessionTrust(s, now);
-      return trust.kind === 'unchecked' || trust.kind === 'failed';
-    }
+    if (filter === 'unchecked') return needsCheck(s, now);
     if (filter === 'verified') {
       return resolveSessionTrust(s, now).kind === 'verified';
     }

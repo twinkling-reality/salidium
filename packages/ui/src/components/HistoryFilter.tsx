@@ -26,10 +26,14 @@ export function historyEventLabel(change: Pick<SemanticChange, 'facet' | 'summar
   return 'Action';
 }
 
-export const KEY_FACETS: readonly Facet[] = ['what', 'verified', 'review', 'left'];
+export const KEY_FACETS: readonly Facet[] = ['why', 'what', 'verified', 'review', 'left'];
 
-export function epistemicLabel(epistemic: Epistemic): { label: string; title: string } | undefined {
+export function sourceLabel(
+  change: Pick<SemanticChange, 'epistemic' | 'detail'>,
+): { label: string; title: string } | undefined {
+  const epistemic: Epistemic = change.epistemic;
   if (epistemic === 'observed') return undefined;
+  if (change.detail?.author === 'user') return { label: 'You', title: 'Written by you' };
   if (epistemic === 'reported') {
     return {
       label: 'Agent note',

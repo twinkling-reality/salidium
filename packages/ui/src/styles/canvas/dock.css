@@ -134,6 +134,12 @@
  * Superhuman / Linear Cmd+K Command Palette
  * ============================================================================ */
 
+.session-steer-miss {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .session-cmdk-backdrop {
   position: fixed;
   inset: 0;

@@ -57,7 +57,11 @@ export function SessionViewTabs({
             aria-selected={active}
             className={`session-view-tab canvas-mode-btn ${active ? 'is-on' : ''}`}
             data-dock-view={tab.key}
-            title={`${tab.label} (${tab.shortcut})`}
+            title={
+              showAttention
+                ? `${tab.label}, ${attentionCount} to review (${tab.shortcut})`
+                : `${tab.label} (${tab.shortcut})`
+            }
             onKeyDown={(e) => handleKeyDown(e, idx)}
             onClick={() => onSelectTab(tab.key)}
           >
