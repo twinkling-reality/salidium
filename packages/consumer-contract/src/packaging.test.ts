@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { CONSUMER_CONTRACT } from './schemas.ts';
 
 /**
  * Like the sync contract, this package is published, so its manifest is a promise to people
@@ -11,6 +12,7 @@ import { describe, expect, it } from 'vitest';
  */
 const packageRoot = new URL('../', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('package.json', packageRoot), 'utf8')) as {
+  version: string;
   files: string[];
   exports: Record<string, unknown>;
 };
@@ -59,6 +61,19 @@ describe('published package manifest', () => {
   it('ships the JSON Schema, for consumers that do not use TypeScript', () => {
     expect(manifest.files).toContain('schema');
     expect(existsSync(fileURLToPath(new URL('schema/v1', packageRoot)))).toBe(true);
+  });
+
+  /*
+   * Expected to fail: discovery announces 1.2, which added the execution brief, while the package
+   * is still 1.1.0. Whether the brief stays in the contract is decided together with the engine it
+   * reads from. Settling it either way makes this pass, and vitest then asks for `.fails` to go.
+   */
+  it.fails('is versioned as the contract its runtime announces', () => {
+    const [major, minor] = manifest.version.split('.').map(Number);
+    expect({ major, minor }).toEqual({
+      major: CONSUMER_CONTRACT.major,
+      minor: CONSUMER_CONTRACT.minor,
+    });
   });
 
   it('depends on nothing in this workspace', () => {
