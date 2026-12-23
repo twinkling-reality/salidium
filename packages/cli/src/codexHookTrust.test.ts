@@ -70,7 +70,9 @@ describe('Codex hook trust inspection', () => {
     const command = join(bin, 'codex');
     writeFileSync(
       command,
-      '#!/bin/sh\nwhile :; do printf "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"; done\n',
+      // Eight kilobytes a write: at a few bytes each, a busy machine reached the time limit before
+      // the size limit this test is about.
+      '#!/bin/sh\nx=xxxxxxxx\nfor i in 0 1 2 3 4 5 6 7 8 9; do x="$x$x"; done\nwhile :; do printf %s "$x"; done\n',
     );
     chmodSync(command, 0o700);
 
