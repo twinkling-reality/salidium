@@ -1070,7 +1070,7 @@ export function handleMcpRequest(
       jsonrpc: '2.0',
       id: req.id,
       error: {
-        code: -32601,
+        code: -32602,
         message: `Unknown tool: ${toolName}`,
       },
     };
