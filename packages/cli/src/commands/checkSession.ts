@@ -1056,31 +1056,8 @@ export function evaluateSessionDriftFromState(
   const supersedingSessions = freshness?.supersedingSessions;
 
   const extraLines: string[] = [];
-  const contradictedClaims = grounding.claims.filter((c) => c.grounding === 'contradicted');
-  const announcedOnlyPlans = grounding.planItems.filter((p) => p.grounding === 'announced-only');
-  const announcedOnlyClaims = grounding.claims.filter((c) => c.grounding === 'announced-only');
-
-  if (
-    contradictedClaims.length > 0 ||
-    announcedOnlyPlans.length > 0 ||
-    announcedOnlyClaims.length > 0
-  ) {
-    extraLines.push('', '### 4. Claim & Plan Grounding Discrepancies (`inferred`)');
-    for (const c of contradictedClaims.slice(0, 4)) {
-      extraLines.push(`- **[CONTRADICTED]** "${c.text}"${c.reason ? ` (${c.reason})` : ''}`);
-    }
-    for (const p of announcedOnlyPlans.slice(0, 4)) {
-      extraLines.push(`- **[ANNOUNCED-ONLY PLAN]** "${p.text}"${p.reason ? ` (${p.reason})` : ''}`);
-    }
-    for (const c of announcedOnlyClaims.slice(0, 4)) {
-      extraLines.push(
-        `- **[ANNOUNCED-ONLY CLAIM]** "${c.text}"${c.reason ? ` (${c.reason})` : ''}`,
-      );
-    }
-  }
-
   if (concurrentCollisions && concurrentCollisions.length > 0) {
-    extraLines.push('', '### 5. Concurrent Multi-Agent Collisions (`observed`)');
+    extraLines.push('', '### 4. Concurrent Multi-Agent Collisions (`observed`)');
     for (const col of concurrentCollisions.slice(0, 4)) {
       const scopeTag = col.sameWorktree ? 'same-worktree' : 'cross-worktree';
       const filesLabel =
@@ -1109,9 +1086,7 @@ export function evaluateSessionDriftFromState(
     delta.counts.regressed > 0 ||
     delta.counts.blastExpanded > 0 ||
     unverifiedDependents > 0 ||
-    unverifiedFiles.length > 0 ||
-    grounding.counts.contradicted > 0 ||
-    grounding.counts.announcedOnly > 0;
+    unverifiedFiles.length > 0;
 
   return {
     sessionId: state.sessionId,

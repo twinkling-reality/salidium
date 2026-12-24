@@ -121,15 +121,20 @@ describe('deterministic session query engine (querySession)', () => {
     ).toBe(true);
   });
 
-  it('surfaces contradicted claims and announced-only plan items', () => {
+  it('puts what the agent said beside the record, without a verdict', () => {
     const { state, links } = buildFixtureState();
     const view = projectSession(state, Date.parse('2026-12-20T10:10:00.000Z'));
 
-    const res = querySession('Which claims were contradicted?', view, { links, cwd: state.cwd });
-    expect(res.intent).toBe('grounding');
-    expect(res.tone).toBe('bad');
-    expect(res.summary).toContain('contradicted');
-    expect(res.evidence.some((e) => e.kind === 'claim')).toBe(true);
+    const asked = 'What did the agent say, and what was recorded?';
+    for (const question of [asked, 'Which claims were contradicted?']) {
+      const res = querySession(question, view, { links, cwd: state.cwd });
+      expect(res.intent).toBe('grounding');
+      expect(res.tone).toBe('neutral');
+      expect(res.summary).toContain('can be put beside what was recorded');
+      expect(res.evidence.length).toBeGreaterThan(0);
+      expect(res.evidence.every((e) => e.kind === 'claim' && e.tone === 'neutral')).toBe(true);
+      expect(JSON.stringify(res.evidence)).not.toMatch(/contradict|announced|unverifiable|proven/i);
+    }
   });
 
   it('answers subagent and turn-specific queries deterministically', () => {

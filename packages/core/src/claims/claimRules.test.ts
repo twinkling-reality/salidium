@@ -96,7 +96,7 @@ describe('rule 26: words without a run behind them', () => {
 
   it.each([
     ['10 tests passed, 2 failed.', 'corroborated'],
-    ['All tests pass.', 'contradicted'],
+    ['All tests pass.', 'unverifiable'],
   ])('says of "%s" after a failed run: %s', (says, grounding) => {
     const view = session([A, run('npm test', FAIL, 1)], says);
     expect(view.grounding.claims.map((claim) => claim.grounding)).toEqual([grounding]);
@@ -117,8 +117,10 @@ describe('rule 26: words without a run behind them', () => {
   it('does not accuse the agent over a file that a command may have changed', () => {
     const says = 'Updated src/pay.ts and the tests.';
     const byCommand = session([run("sed -i '' s/a/b/ src/pay.ts", '')], says);
-    expect(byCommand.grounding.counts.announcedOnly).toBe(0);
-    expect(session([run('cat src/pay.ts', '')], says).grounding.counts.announcedOnly).toBe(1);
+    expect(byCommand.grounding.claims[0]?.reason).not.toContain('was recorded');
+    const nothing = session([run('cat src/pay.ts', '')], says);
+    expect(nothing.grounding.claims[0]?.reason).toBe('No edit of pay.ts was recorded');
+    expect(nothing.grounding.counts.announcedOnly).toBe(0);
   });
 });
 
@@ -150,7 +152,7 @@ describe('rule 25: proven by a test', () => {
       ['corroborated', 'Modified and verified by passing tests'],
       ['unverifiable', 'In progress, not done yet'],
       ['unverifiable', 'Pending plan item, not done yet'],
-      ['announced-only', 'Marked completed by agent, but no edit of the named file was recorded'],
+      ['unverifiable', 'No edit of tax.ts was recorded'],
     ]);
     // The same for what the agent sums up.
     expect(view.grounding.claims.map((claim) => claim.grounding)).toEqual(['unverifiable']);

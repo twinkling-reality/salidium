@@ -1316,21 +1316,6 @@ export function composeCanvasBrief(
   }
 
   const grounding = view.grounding;
-  const announcedOnlyItems = grounding
-    ? [
-        ...grounding.planItems.filter((p) => p.grounding === 'announced-only'),
-        ...grounding.claims.filter((c) => c.grounding === 'announced-only'),
-      ]
-    : [];
-
-  if (announcedOnlyItems.length > 0 && verSegs.length > 0) {
-    verRelation = 'concession';
-    verSegs.push({
-      kind: 'text',
-      text: ` ${announcedOnlyItems.length} announced ${announcedOnlyItems.length === 1 ? 'item lacks' : 'items lack'} observed file edits.`,
-    });
-  }
-
   if (verSegs.length > 0) {
     moves.push(
       finalizeBriefMove('epistemic-verification', verRelation, verEpistemic, verSegs, validRefs),
@@ -1468,12 +1453,6 @@ export function composeCanvasBrief(
       makeFileToken(unverifiedFiles[0], { includeDelta: false, tone: 'warn' }),
       { kind: 'text', text: '.' },
     );
-  } else if (announcedOnlyItems[0]) {
-    focusEpistemic = 'inferred';
-    focusSegs.push({
-      kind: 'text',
-      text: `Next focus: verify announced item "${sanitizeClauseProse(announcedOnlyItems[0].text, 100)}" (no matching file edits observed).`,
-    });
   } else if (view.left.items.length > 0 && view.left.items[0]) {
     const topLeft = view.left.items[0];
     focusEpistemic = topLeft.epistemic;

@@ -29,6 +29,20 @@ const SUMMARY_DONE_LEAD = /^(?:done|completed|finished|all done|what changed|wha
 const READ_ONLY_PREFIX =
   /\b(?:read|reading|inspected|inspecting|checked|checking|viewed|viewing|from|per|see)\s+[`'"]?$/i;
 
+/** Said of a sentence about checks that names neither one nor its result. */
+export const NAMES_NO_CHECK = 'Names no check and its result';
+/** How every reason begins that says no edit was recorded for a file the agent names. */
+export const NO_EDIT = 'No edit ';
+
+/** A kind of check, as a person says it. */
+const RUN_NAME: Record<string, string> = {
+  test: 'test run',
+  typecheck: 'typecheck',
+  build: 'build',
+  lint: 'lint run',
+};
+const runName = (method: string): string => RUN_NAME[method] ?? 'check';
+
 interface FileEditEvent {
   path: string;
   seq: number;
@@ -274,6 +288,10 @@ interface Grounding {
   refs?: string[];
 }
 
+/**
+ * What was recorded about a sentence on checks. It never calls the sentence wrong. Against sentences
+ * of known truth every such verdict fell on a true one, so the reader gets the recorded run instead.
+ */
 function groundVerificationClaim(
   c: Claim,
   state: RunState,
@@ -294,7 +312,7 @@ function groundVerificationClaim(
     return {
       grounding: 'unverifiable',
       epistemic: 'reported',
-      reason: 'Names no check and its result',
+      reason: NAMES_NO_CHECK,
       refs: [],
     };
   const matching = state.verifications.filter((v) => bearsOut(said, v.method)).sort(compareRuns);
@@ -306,7 +324,7 @@ function groundVerificationClaim(
   );
   if (later)
     return {
-      ...inferred('superseded', 'Overtaken by a later verification run in this session', later),
+      ...inferred('superseded', `A later ${runName(later.method)} was recorded`, later),
       supersededBySeq: later.seq,
     };
 
@@ -316,11 +334,14 @@ function groundVerificationClaim(
   );
   if (said.fails) {
     if (failure)
-      return inferred('corroborated', 'Matches observed failing verification run', failure);
-    // Bad news without a run is no overclaim. It only cannot be checked.
+      return inferred(
+        'corroborated',
+        `A ${runName(failure.method)} before this did not pass`,
+        failure,
+      );
     return newest?.outcome === 'pass' && !said.passes
-      ? inferred('contradicted', 'Agent reported failure, but observed check passed', newest)
-      : inferred('unverifiable', 'Agent reported failure, and no failing run was observed', newest);
+      ? inferred('unverifiable', `The last ${runName(newest.method)} before this passed`, newest)
+      : inferred('unverifiable', 'No failed run was recorded before this', newest);
   }
 
   if (!newest) {
@@ -328,18 +349,18 @@ function groundVerificationClaim(
       state.verifications.filter((v) => v.outcome === 'pass' && !isAfterClaim(v, c)),
     );
     return inferred(
-      'contradicted',
-      said.tests && otherPass
-        ? `Agent claimed tests passed, but only ${otherPass.method} ran`
-        : 'No matching passing verification run was observed',
+      'unverifiable',
+      `No ${saidCheck(said)} was recorded before this${otherPass ? `. A ${runName(otherPass.method)} passed` : ''}`,
       otherPass,
     );
   }
   const [open] = openFailures(matching);
   if (open)
     return inferred(
-      'contradicted',
-      `Latest ${open.method} run did not pass (${open.outcome})`,
+      'unverifiable',
+      open === newest
+        ? `The last ${runName(open.method)} before this did not pass`
+        : `An earlier ${runName(open.method)} did not pass, and no later run shows it fixed`,
       open,
     );
   const passes = matching.filter((v) => v.outcome === 'pass');
@@ -348,21 +369,24 @@ function groundVerificationClaim(
   if (!pass || (newest.outcome === 'unknown' && newest !== pass))
     return inferred(
       'unverifiable',
-      `The result of the ${newest.method} run was not observed`,
+      `The result of the last ${runName(newest.method)} before this was not recorded`,
       newest,
     );
 
   const before = editTimeline.filter((e) => !isAfterClaim(e, c));
   if (!full && (new Set(before.map((e) => e.path)).size > 1 || (said.tests && said.all)))
     return inferred(
-      'contradicted',
-      'Only a partial subset check ran while multiple files changed or all tests claimed',
+      'unverifiable',
+      pass.method === 'test'
+        ? 'Only some of the tests ran before this, and they passed'
+        : `The last ${runName(pass.method)} before this covered only a part, and it passed`,
       pass,
     );
-  if (before.some((e) => compareRuns(e, pass) > 0))
+  const changed = new Set(before.filter((e) => compareRuns(e, pass) > 0).map((e) => e.path)).size;
+  if (changed > 0)
     return inferred(
-      'contradicted',
-      'Files were modified after the last passing check before this claim',
+      'unverifiable',
+      `${changed} ${changed === 1 ? 'file' : 'files'} changed after the last ${runName(pass.method)} that passed`,
       pass,
     );
 
@@ -373,16 +397,19 @@ function groundVerificationClaim(
       grounding: 'superseded',
       epistemic: 'inferred',
       supersededBySeq: laterEdit.seq,
-      reason: 'Files were modified in a later step after this verification claim',
+      reason: `The last ${runName(pass.method)} before this passed. Files changed later`,
       refs: [`call:${pass.callId}`, `file:${laterEdit.path}`],
     };
   return pass.method === 'test'
-    ? inferred('corroborated', 'Backed by passing behavioral test run', pass)
-    : inferred(
-        'static-checked',
-        `Backed by passing ${pass.method} run (no behavioral test run)`,
-        pass,
-      );
+    ? inferred('corroborated', 'The last test run before this passed', pass)
+    : inferred('static-checked', `The last ${runName(pass.method)} before this passed`, pass);
+}
+
+/** The check that a sentence speaks of, when no run of it was recorded. */
+function saidCheck(said: ReturnType<typeof readCheckClaim>): string {
+  const kinds = (['typecheck', 'build', 'lint'] as const).filter((kind) => said[kind]);
+  if (said.tests) return runName('test');
+  return kinds[0] && kinds.length === 1 ? runName(kinds[0]) : 'check';
 }
 
 /** What the record shows about one step of the plan. Only a named file links a step to a check. */
@@ -409,16 +436,12 @@ function groundPlanItem(
     return {
       grounding: 'corroborated',
       epistemic: 'inferred',
-      reason: 'Named test file executed and passed',
+      reason: 'The test file it names ran and passed',
       refs: [`call:${passes[0].callId}`],
     };
   if (citedFiles.some((cf) => changedByCommand(cf, state)))
     return plain('No edit tool changed the named file. A command ran that may have');
-  return {
-    grounding: 'announced-only',
-    epistemic: 'inferred',
-    reason: 'Marked completed by agent, but no edit of the named file was recorded',
-  };
+  return plain(`${NO_EDIT}of ${citedFiles.map(basename).join(', ')} was recorded`);
 }
 
 /**
@@ -584,11 +607,7 @@ export function groundSessionClaimsAndPlan(
           return reported('In-flight approach; file not yet modified');
         if (citedFiles.some((cf) => changedByCommand(cf, state)))
           return reported('No edit tool changed the named file. A command ran that may have');
-        return {
-          grounding: 'announced-only',
-          epistemic: 'inferred',
-          reason: 'Announced approach for named file, but no edit of it was recorded',
-        };
+        return reported(`${NO_EDIT}of ${citedFiles.map(basename).join(', ')} was recorded`);
       }
       case 'remaining': {
         const edit = editTimeline.find((e) => isAfterClaim(e, c) && names(e));
@@ -626,11 +645,7 @@ export function groundSessionClaimsAndPlan(
               !changedByCommand(cf, state),
           );
           if (untouched.length > 0)
-            return {
-              grounding: 'announced-only',
-              epistemic: 'inferred',
-              reason: `Agent claimed modifications to ${untouched.join(', ')}, but no edit of it was recorded`,
-            };
+            return reported(`${NO_EDIT}of ${untouched.map(basename).join(', ')} was recorded`);
         }
         if (matchedRows.length > 0) return fromFiles();
         return reported(

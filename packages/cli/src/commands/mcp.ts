@@ -125,13 +125,6 @@ export interface RepoCoordinationSessionItem {
   grounding: {
     counts: ReturnType<typeof projectSession>['grounding']['counts'];
     stalePlan: boolean;
-    contradictedClaims: Array<{ id: string; text: string; reason?: string }>;
-    announcedOnly: Array<{
-      kind: 'plan' | 'claim';
-      id: string;
-      text: string;
-      reason?: string;
-    }>;
   };
 }
 
@@ -181,14 +174,6 @@ export interface RepoCoordinationResult {
   };
   flags: {
     unverifiedFiles: Array<{ sessionId: string; path: string }>;
-    contradicted: Array<{ sessionId: string; id: string; text: string; reason?: string }>;
-    announcedOnly: Array<{
-      sessionId: string;
-      kind: 'plan' | 'claim';
-      id: string;
-      text: string;
-      reason?: string;
-    }>;
   };
 }
 
@@ -635,8 +620,6 @@ export function computeRepoCoordinationSync(
 
   const flags: RepoCoordinationResult['flags'] = {
     unverifiedFiles: [],
-    contradicted: [],
-    announcedOnly: [],
   };
 
   interface TouchEntry {
@@ -657,43 +640,9 @@ export function computeRepoCoordinationSync(
     const worktreeRoot = rec.worktreeRoot ?? rec.state.cwd ?? resolvedMainRoot;
     const unverifiedFiles = view.changes.files.filter((f) => !f.verifiedAfter).map((f) => f.path);
 
-    const contradictedClaims = view.grounding.claims
-      .filter((c) => c.grounding === 'contradicted')
-      .map((c) => ({
-        id: c.id,
-        text: c.text,
-        ...(c.reason ? { reason: c.reason } : {}),
-      }));
-
-    const announcedOnly: RepoCoordinationSessionItem['grounding']['announcedOnly'] = [
-      ...view.grounding.planItems
-        .filter((p) => p.grounding === 'announced-only')
-        .map((p) => ({
-          kind: 'plan' as const,
-          id: p.id,
-          text: p.text,
-          ...(p.reason ? { reason: p.reason } : {}),
-        })),
-      ...view.grounding.claims
-        .filter((c) => c.grounding === 'announced-only')
-        .map((c) => ({
-          kind: 'claim' as const,
-          id: c.id,
-          text: c.text,
-          ...(c.reason ? { reason: c.reason } : {}),
-        })),
-    ];
-
     for (const uf of unverifiedFiles) {
       flags.unverifiedFiles.push({ sessionId: rec.summary.id, path: uf });
     }
-    for (const cc of contradictedClaims) {
-      flags.contradicted.push({ sessionId: rec.summary.id, ...cc });
-    }
-    for (const ao of announcedOnly) {
-      flags.announcedOnly.push({ sessionId: rec.summary.id, ...ao });
-    }
-
     const editedFiles: string[] = [];
     for (const [relKey, fileInfo] of rec.filesByKey) {
       editedFiles.push(fileInfo.rawPath);
@@ -725,8 +674,6 @@ export function computeRepoCoordinationSync(
       grounding: {
         counts: view.grounding.counts,
         stalePlan: view.grounding.stalePlan,
-        contradictedClaims,
-        announcedOnly,
       },
     };
 
@@ -941,7 +888,7 @@ export function handleMcpRequest(
           {
             name: 'salidium_repo_coordination',
             description:
-              'Return a live multi-agent coordination and causal freshness overview across a repository: active and recent sessions across worktrees, same-worktree vs cross-worktree file collision matrix, unverified files, and contradicted or announced-only claim/plan flags.',
+              'Return a live multi-agent coordination and causal freshness overview across a repository: active and recent sessions across worktrees, same-worktree vs cross-worktree file collision matrix, and unverified files.',
             inputSchema: {
               type: 'object',
               properties: {

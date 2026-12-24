@@ -360,7 +360,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     });
   });
 
-  it('check-session unwraps HTTP { state, seq } fallback, selects session by cwd, and flags grounding discrepancies', async () => {
+  it('check-session unwraps HTTP { state, seq } fallback, selects session by cwd, and lets no sentence of the agent decide', async () => {
     // Part A: HTTP fallback unwrapping `{ state, seq }` + `cwd`-based selection
     const httpHome = makeTempDir('salidium-check-http-');
     mkdirSync(httpHome, { recursive: true });
@@ -464,12 +464,12 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     expect(httpParsed.sessionId).toBe(targetSessionId);
     expect(httpParsed.hasDrift).toBe(false);
 
-    // Part B: SQLite `cwd` selection across multiple sessions + contradicted & announced-only grounding drift
+    // Part B: SQLite `cwd` selection across multiple sessions + an agent whose sentences no record bears out
     const storeHome = makeTempDir('salidium-check-grounding-');
     mkdirSync(storeHome, { recursive: true });
     const store = new SqliteStore(daemonPaths(storeHome).db);
 
-    // Older session in `/workspace/alpha` with contradicted verification claim + announced-only plan item
+    // Older session in `/workspace/alpha` with a sentence and a step that no record bears out
     const alphaId = 'claude-code:alpha-grounding';
     const alphaState = createInitialState({
       sessionId: alphaId,
@@ -580,14 +580,13 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
         err: () => {},
       },
     );
-    expect(alphaExit).toBe(2);
+    expect(alphaExit).toBe(0);
     const alphaResult = JSON.parse(alphaOut) as CheckSessionResult;
     expect(alphaResult.sessionId).toBe(alphaId);
-    expect(alphaResult.hasDrift).toBe(true);
-    expect(alphaResult.grounding.counts.announcedOnly).toBeGreaterThan(0);
-    expect(alphaResult.grounding.counts.contradicted).toBeGreaterThan(0);
-    expect(alphaResult.steeringBrief.markdown).toContain('[CONTRADICTED]');
-    expect(alphaResult.steeringBrief.markdown).toContain('[ANNOUNCED-ONLY PLAN]');
+    // Only what the agent said is open here, and that decides nothing.
+    expect(alphaResult.grounding.claims.length).toBeGreaterThan(0);
+    expect(alphaResult.hasDrift).toBe(false);
+    expect(alphaResult.steeringBrief.markdown).not.toMatch(/CONTRADICTED|ANNOUNCED/);
   });
 
   it('mcp advertises all 4 tools and executes salidium_file_impact with cached map + dirty working-tree overlay and salidium_repo_coordination collisions', () => {

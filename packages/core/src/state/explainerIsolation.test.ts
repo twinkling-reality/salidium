@@ -48,8 +48,8 @@ describe('core epistemic invariants: explainer isolation, verification coverage,
     expect(before.review.items.length).toBeGreaterThan(0);
     expect(before.left.items.length).toBeGreaterThan(0);
     expect(before.verified.unverifiedFiles).toEqual(['/repo/salidium/packages/core/src/auth.ts']);
-    expect(before.grounding.counts.announcedOnly).toBe(1);
-    expect(before.grounding.counts.contradicted).toBe(1);
+    expect(before.grounding.planItems[1]?.reason).toBe('No edit of untouched.ts was recorded');
+    expect(before.grounding.claims.length).toBeGreaterThan(0);
 
     // Apply a model-generated explanation claiming everything is verified and complete
     applyEvent(

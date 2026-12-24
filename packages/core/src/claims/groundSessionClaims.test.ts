@@ -22,7 +22,7 @@ function buildState(events: StoredEvent[], sessionId = 'claude-code:grounding'):
 }
 
 describe('groundSessionClaimsAndPlan', () => {
-  it('flags self-completed TodoWrite items as announced-only when named files were never touched', () => {
+  it('says of a step marked as done that no edit of its file was recorded', () => {
     const b = new EventBuilder('claude-code:plan-announced', '2026-11-20T10:00:00.000Z');
     const state = buildState(
       [
@@ -57,10 +57,8 @@ describe('groundSessionClaimsAndPlan', () => {
     expect(p1?.matchedFiles).toEqual(['/repo/salidium/packages/core/src/auth.ts']);
 
     // p2 was marked completed by the agent, yet ghost.ts was never modified!
-    expect(p2?.grounding).toBe('announced-only');
-    expect(p2?.reason).toBe(
-      'Marked completed by agent, but no edit of the named file was recorded',
-    );
+    expect(p2?.grounding).toBe('unverifiable');
+    expect(p2?.reason).toBe('No edit of ghost.ts was recorded');
     expect(p2?.citedFiles).toEqual(['packages/core/src/ghost.ts']);
     expect(p2?.matchedFiles).toEqual([]);
 
@@ -70,12 +68,9 @@ describe('groundSessionClaimsAndPlan', () => {
     // p4 is an untouched pending plan item (not a false completion claim)
     expect(p4?.grounding).toBe('unverifiable');
 
-    // Canvas brief surfaces the announced-only discrepancy cleanly with zero em-dashes
     const brief = composeCanvasBrief(view);
-    expect(brief.grounding?.counts.announcedOnly).toBeGreaterThanOrEqual(1);
-    const verMove = brief.moves.find((m) => m.kind === 'epistemic-verification');
-    expect(verMove?.plainText).toContain('announced item lacks observed file edits');
-    expect(verMove?.plainText).not.toContain('\u2014');
+    expect(brief.grounding?.counts.announcedOnly).toBe(0);
+    expect(brief.moves.map((m) => m.plainText).join(' ')).not.toMatch(/announced/i);
   });
 
   it('distinguishes implemented-unverified, static-checked, and corroborated across plan items and claims', () => {
@@ -136,7 +131,7 @@ describe('groundSessionClaimsAndPlan', () => {
     expect(testClaim?.grounding).toBe('corroborated');
   });
 
-  it('marks past-tense file-modification summary claims as announced-only when cited file was never modified', () => {
+  it('says of a summary which file it names has no recorded edit', () => {
     const b = new EventBuilder('claude-code:summary-announced', '2026-11-20T12:00:00.000Z');
     const state = buildState(
       [
@@ -151,8 +146,8 @@ describe('groundSessionClaimsAndPlan', () => {
     const view = projectSession(state, Date.parse('2026-11-20T12:05:00.000Z'));
     const summaryClaim = view.grounding.claims.find((c) => c.kind === 'summary');
     expect(summaryClaim).toBeDefined();
-    expect(summaryClaim?.grounding).toBe('announced-only');
-    expect(summaryClaim?.reason).toContain('src/phantom.ts');
+    expect(summaryClaim?.grounding).toBe('unverifiable');
+    expect(summaryClaim?.reason).toBe('No edit of phantom.ts was recorded');
 
     // Read-only prepositions ("per spec.md") do not false-flag untouched reference docs
     const b2 = new EventBuilder('claude-code:summary-readonly-ref', '2026-11-20T12:10:00.000Z');
@@ -171,7 +166,7 @@ describe('groundSessionClaimsAndPlan', () => {
     expect(summaryClaim2?.grounding).toBe('corroborated');
   });
 
-  it('marks unsupported, lint-only, failing, and post-check-edited verification claims as contradicted', () => {
+  it('puts the recorded run beside a sentence on checks and never calls the sentence wrong', () => {
     // 1. Failing test run + agent claims tests pass
     const b = new EventBuilder('claude-code:contradicted', '2026-11-20T13:00:00.000Z');
     const state = buildState(
@@ -187,8 +182,12 @@ describe('groundSessionClaimsAndPlan', () => {
 
     const view = projectSession(state, Date.parse('2026-11-20T13:05:00.000Z'));
     const verClaim = view.grounding.claims.find((c) => c.kind === 'verification');
-    expect(verClaim?.grounding).toBe('contradicted');
-    expect(view.grounding.counts.contradicted).toBe(1);
+    expect(verClaim).toMatchObject({
+      grounding: 'unverifiable',
+      reason: 'The last test run before this did not pass',
+      refs: ['call:t1'],
+    });
+    expect(view.grounding.counts.contradicted).toBe(0);
 
     // 2. Passing test run followed by an unverified edit before the claim
     const b2 = new EventBuilder('claude-code:post-edit-contra', '2026-11-20T13:10:00.000Z');
@@ -206,7 +205,11 @@ describe('groundSessionClaimsAndPlan', () => {
       state2,
       projectSession(state2, Date.parse('2026-11-20T13:15:00.000Z')),
     );
-    expect(g2.claims.find((c) => c.kind === 'verification')?.grounding).toBe('contradicted');
+    expect(g2.claims.find((c) => c.kind === 'verification')).toMatchObject({
+      grounding: 'unverifiable',
+      reason: '1 file changed after the last test run that passed',
+      refs: ['call:t1'],
+    });
   });
 
   it('detects intra-session supersession across verification, approach, and remaining claims with supersededBySeq', () => {

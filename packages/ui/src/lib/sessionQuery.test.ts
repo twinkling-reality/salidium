@@ -159,11 +159,11 @@ function makeView(): { view: SessionView; repoFiles: FileRow[]; links: UiExecuti
           ts: '2026-12-20T12:03:00.000Z',
           kind: 'verification',
           text: 'All tests pass.',
-          grounding: 'contradicted',
+          grounding: 'unverifiable',
           epistemic: 'inferred',
           citedFiles: [],
           matchedFiles: [],
-          reason: 'Latest test run did not pass (fail)',
+          reason: 'The last test run before this did not pass',
           refs: ['call-vitest'],
         },
       ],
@@ -173,7 +173,7 @@ function makeView(): { view: SessionView; repoFiles: FileRow[]; links: UiExecuti
         staticChecked: 0,
         implementedUnverified: 0,
         announcedOnly: 0,
-        contradicted: 1,
+        contradicted: 0,
         superseded: 0,
       },
     },
@@ -224,13 +224,13 @@ describe('UI sessionQuery adapter', () => {
     expect(ans.summary).not.toContain('–');
   });
 
-  it('produces contextual starter questions prioritizing failures, unverified files, callers, and claims', () => {
+  it('produces contextual starter questions prioritizing failures, unverified files, callers, and what the agent said', () => {
     const { view, repoFiles, links } = makeView();
     const starters = getSessionStarterQuestions(view, repoFiles, links);
     expect(starters.length).toBe(4);
     expect(starters[0]?.label).toContain('fail');
     expect(starters.some((s) => s.label.includes('unverified'))).toBe(true);
     expect(starters.some((s) => s.label.includes('callers'))).toBe(true);
-    expect(starters.some((s) => s.label.includes('claims'))).toBe(true);
+    expect(starters.some((s) => s.label.includes('What did the agent say'))).toBe(true);
   });
 });

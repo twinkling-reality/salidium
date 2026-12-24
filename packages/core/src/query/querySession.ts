@@ -1,11 +1,7 @@
-import type {
-  Epistemic,
-  GroundedClaimItem,
-  GroundedPlanItem,
-  SessionAskCitationKind,
-} from '@salidium/protocol';
+import type { Epistemic, GroundedClaimItem, SessionAskCitationKind } from '@salidium/protocol';
 import type { CanvasLinksInput } from '../canvas/composeCanvasSpec.ts';
 import { computeSessionDelta, type SessionDeltaSummary } from '../canvas/computeSessionDelta.ts';
+import { type SaidAndRecorded, saidAndRecorded } from '../claims/saidAndRecorded.ts';
 import type {
   CommandRow,
   FileRow,
@@ -367,51 +363,29 @@ function reviewToEvidence(group: ReviewGroup): SessionQueryEvidenceItem {
   };
 }
 
-function claimToEvidence(claim: GroundedClaimItem): SessionQueryEvidenceItem {
-  const statusLabel: Record<GroundedClaimItem['grounding'], string> = {
-    corroborated: 'Proven by test',
-    'static-checked': 'Static check only',
-    'implemented-unverified': 'Edited, unchecked',
-    'announced-only': 'Announced, no edit observed',
-    contradicted: 'Contradicted by observed checks',
-    superseded: 'Superseded later',
-    unverifiable: 'Unverifiable',
-  };
+function saidToEvidence(row: SaidAndRecorded): SessionQueryEvidenceItem {
   return {
-    id: `claim:${claim.id}`,
+    id: `claim:${row.id}`,
     kind: 'claim',
-    label: cleanProse(clip(claim.text, 120)),
-    detail: `${statusLabel[claim.grounding]}${claim.reason ? ` · ${cleanProse(clip(claim.reason, 120))}` : ''}`,
-    tone:
-      claim.grounding === 'contradicted'
-        ? 'bad'
-        : claim.grounding === 'announced-only' || claim.grounding === 'implemented-unverified'
-          ? 'warn'
-          : claim.grounding === 'corroborated'
-            ? 'good'
-            : 'neutral',
-    epistemic: claim.epistemic,
-    ref: claim.refs[0] ?? claim.id,
-    path: claim.matchedFiles[0],
+    label: cleanProse(clip(row.said, 120)),
+    detail: cleanProse(clip(row.recorded, 160)),
+    tone: 'neutral',
+    epistemic: 'reported',
+    ref: row.ref ?? row.id,
+    path: row.files[0],
   };
 }
 
-function planItemToEvidence(item: GroundedPlanItem): SessionQueryEvidenceItem {
-  return {
-    id: `plan:${item.id}`,
-    kind: 'claim',
-    label: cleanProse(clip(item.text, 120)),
-    detail: item.reason ? `${item.status} · ${cleanProse(item.reason)}` : item.status,
-    tone:
-      item.grounding === 'announced-only' || item.grounding === 'implemented-unverified'
-        ? 'warn'
-        : item.grounding === 'corroborated'
-          ? 'good'
-          : 'neutral',
-    epistemic: item.epistemic,
-    ref: item.refs[0],
-    path: item.matchedFiles[0],
-  };
+function claimToEvidence(claim: GroundedClaimItem, view: SessionView): SessionQueryEvidenceItem {
+  const row = saidAndRecorded(view).rows.find((r) => r.id === claim.id);
+  return saidToEvidence(
+    row ?? {
+      id: claim.id,
+      said: claim.text,
+      recorded: 'It names no check and no changed file, so there is nothing to put beside it',
+      files: [],
+    },
+  );
 }
 
 function commandToEvidence(cmd: CommandRow): SessionQueryEvidenceItem {
@@ -800,7 +774,6 @@ export function querySession(
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const allCallers = collectUneditedCallers(options.links);
   const groundingClaims = view.grounding?.claims ?? [];
-  const groundingPlan = view.grounding?.planItems ?? [];
   const safeCommands = view.changes.commands.filter(isSafeCommand);
   const namedFiles = findNamedFiles(terms, q, files);
 
@@ -817,7 +790,7 @@ export function querySession(
       q,
     );
   const asksGrounding =
-    /\b(contradict(?:s|ed|ing|ion|ions)?|announced|claim(?:s|ed|ing)?|lie(?:s|d)?|lying|hallucinat(?:e|ed|es|ing|ion|ions)?|plan|todo(?:s)?|stale\s+plan|accurate|truth)\b/i.test(
+    /\b(contradict(?:s|ed|ing|ion|ions)?|announced|claim(?:s|ed|ing)?|lie(?:s|d)?|lying|hallucinat(?:e|ed|es|ing|ion|ions)?|plan|todo(?:s)?|stale\s+plan|accurate|truth|agent\s+(?:say|says|said|tell|told))\b/i.test(
       q,
     );
   const asksVerification = ASKS_VERIFICATION.test(q);
@@ -1275,7 +1248,7 @@ export function querySession(
     const evidence: SessionQueryEvidenceItem[] = [
       ...namedFiles.slice(0, 4).map((f) => fileToEvidence(f, options.cwd)),
       ...fileCallers.slice(0, 3).map((c) => callerToEvidence(c, options.cwd)),
-      ...fileClaims.slice(0, 3).map(claimToEvidence),
+      ...fileClaims.slice(0, 3).map((claim) => claimToEvidence(claim, view)),
       ...fileTurns.slice(-2).map(turnToEvidence),
     ];
 
@@ -1325,50 +1298,24 @@ export function querySession(
 
   // 4. Claim and plan grounding
   if (asksGrounding) {
-    const flaggedClaims = groundingClaims.filter(
-      (c) =>
-        c.grounding === 'contradicted' ||
-        c.grounding === 'announced-only' ||
-        c.grounding === 'implemented-unverified',
-    );
-    const flaggedPlan = groundingPlan.filter(
-      (p) => p.grounding === 'announced-only' || p.grounding === 'implemented-unverified',
-    );
-    const counts = view.grounding?.counts;
-    const issuesTotal = (counts?.contradicted ?? 0) + (counts?.announcedOnly ?? 0);
-    const evidence: SessionQueryEvidenceItem[] = [
-      ...flaggedClaims.slice(0, 5).map(claimToEvidence),
-      ...flaggedPlan.slice(0, 3).map(planItemToEvidence),
-      ...(flaggedClaims.length === 0 ? groundingClaims.slice(0, 4).map(claimToEvidence) : []),
-    ];
-
-    let summary: string;
-    if (issuesTotal > 0) {
-      const parts: string[] = [];
-      if (counts && counts.contradicted > 0) {
-        parts.push(`${counts.contradicted} contradicted`);
-      }
-      if (counts && counts.announcedOnly > 0) {
-        parts.push(`${counts.announcedOnly} announced without observed edits`);
-      }
-      summary = `Claim grounding found ${parts.join(' and ')}${view.grounding?.stalePlan ? ', plus a stale plan' : ''}.`;
-    } else if (groundingClaims.length > 0 || groundingPlan.length > 0) {
-      summary = `No contradicted or unedited claims were found across ${groundingClaims.length} grounded ${groundingClaims.length === 1 ? 'claim' : 'claims'} and ${groundingPlan.length} plan ${groundingPlan.length === 1 ? 'item' : 'items'}.`;
-    } else {
-      summary = 'No asserted claims or plan items were recorded in this session.';
-    }
+    const { rows, unrecorded } = saidAndRecorded(view);
+    const evidence = rows.slice(0, 8).map(saidToEvidence);
+    const nothing =
+      unrecorded > 0
+        ? `${unrecorded} ${unrecorded === 1 ? 'other sentence names' : 'other sentences name'} no check and no changed file.`
+        : '';
+    const summary =
+      rows.length > 0
+        ? `${rows.length} ${rows.length === 1 ? 'thing' : 'things'} the agent said can be put beside what was recorded.${nothing ? ` ${nothing}` : ''}`
+        : 'Nothing the agent said names a check or a changed file, so the record cannot be put beside it.';
+    const shown = new Set(rows.slice(0, 8).map((row) => row.id));
 
     return {
       query,
       intent: 'grounding',
-      coverage: asksSynthesis && issuesTotal > 0 ? 'partial' : 'direct',
-      epistemic: 'inferred',
-      tone:
-        (counts?.contradicted ?? 0) > 0
-          ? 'bad'
-          : (counts?.announcedOnly ?? 0) > 0 || view.grounding?.stalePlan
-            ? 'warn'
-            : 'good',
+      coverage: asksSynthesis && rows.length > 0 ? 'partial' : 'direct',
+      epistemic: 'reported',
+      tone: 'neutral',
       summary,
       evidence: dedupeEvidence(evidence),
       matchedFiles: namedFiles,
@@ -1376,8 +1323,7 @@ export function querySession(
       matchedReviews: openReviews.filter((g) => g.rule === 'claim-without-evidence'),
       matchedTurns,
       matchedCommands,
-      matchedClaims:
-        flaggedClaims.length > 0 ? flaggedClaims.slice(0, 6) : groundingClaims.slice(0, 6),
+      matchedClaims: groundingClaims.filter((claim) => shown.has(claim.id)).slice(0, 6),
       matchedCallers,
       suggestedActions: [{ label: 'Open Checks', kind: 'checks' }],
       looksLikeQuestion,
@@ -1884,7 +1830,7 @@ export function querySession(
     ...namedFiles.slice(0, 4).map((f) => fileToEvidence(f, options.cwd)),
     ...matchedRuns.slice(0, 3).map(runToEvidence),
     ...matchedReviews.slice(0, 3).map(reviewToEvidence),
-    ...matchedClaims.slice(0, 3).map(claimToEvidence),
+    ...matchedClaims.slice(0, 3).map((claim) => claimToEvidence(claim, view)),
     ...matchedCommands.slice(0, 3).map(commandToEvidence),
     ...matchedCallers.slice(0, 3).map((c) => callerToEvidence(c, options.cwd)),
     ...matchedTurns.slice(0, 3).map(turnToEvidence),
@@ -1971,8 +1917,7 @@ export function buildSessionStarterQuestions(
   const failingRuns = openFailures(view.verified.runs);
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const callers = collectUneditedCallers(options.links);
-  const contradicted =
-    (view.grounding?.counts.contradicted ?? 0) + (view.grounding?.counts.announcedOnly ?? 0);
+  const said = saidAndRecorded(view).rows.length;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
   const structural = options.structural ?? null;
 
@@ -2017,11 +1962,11 @@ export function buildSessionStarterQuestions(
       tone: 'warn',
     });
   }
-  if (contradicted > 0) {
+  if (said > 0) {
     out.push({
-      label: `Which claims lack evidence (${contradicted})?`,
-      query: 'Which claims were contradicted or announced without edits?',
-      tone: 'bad',
+      label: 'What did the agent say, and what was recorded?',
+      query: 'What did the agent say, and what was recorded?',
+      tone: 'neutral',
     });
   }
   if (openReviews.length > 0 && out.length < 4) {
@@ -2283,23 +2228,22 @@ export function buildSessionEvidenceCatalog(
     });
   }
 
-  // 4. Grounding contradictions / announced-only / matched claims
+  // 4. What the agent said, beside what was recorded
+  const said = saidAndRecorded(view);
   const allClaims = [
     ...local.matchedClaims,
-    ...(view.grounding?.claims.filter(
-      (c) => c.grounding === 'contradicted' || c.grounding === 'announced-only',
-    ) ?? []),
+    ...said.rows.flatMap((row) => view.grounding.claims.filter((c) => c.id === row.id)).slice(0, 4),
   ];
   for (const c of allClaims) {
     push(`claim:${c.id}`, {
       kind: 'claim',
       label: cleanProse(clip(c.text, 90)),
-      detail: c.grounding,
+      detail: said.rows.find((row) => row.id === c.id)?.recorded ?? 'Nothing recorded about it',
       ref: c.refs[0] ?? c.id,
       path: c.matchedFiles[0],
       epistemic: c.epistemic,
       snippet: cleanProse(
-        `Agent claim (${c.kind}, grounding=${c.grounding}): "${clip(c.text, 220)}"${c.reason ? `; assessment: ${clip(c.reason, 160)}` : ''}`,
+        `The agent said (${c.kind}): "${clip(c.text, 220)}"; recorded: ${said.rows.find((row) => row.id === c.id)?.recorded ?? 'nothing about it'}`,
       ),
     });
   }
