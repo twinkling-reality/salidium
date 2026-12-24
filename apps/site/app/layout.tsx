@@ -3,7 +3,7 @@ import "./globals.css";
 
 const title = "Salidium: Understand software at agent speed";
 const description =
-  "Interactive comprehension for modern software. Turn any repository or coding-agent session into clear diagrams and verified answers with Salidium CLI and the Salidium Live macOS overlay.";
+  "Interactive comprehension for modern software. Turn a Claude Code or Codex session into a report you can check: what changed, why, and what was tested.";
 
 /*
  * The link card. It is a capture of the running interface at 1200x630, written by
