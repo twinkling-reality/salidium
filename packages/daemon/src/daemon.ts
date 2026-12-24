@@ -1,13 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  statfsSync,
-  statSync,
-  unlinkSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,6 +129,7 @@ import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
+import { compactionShortage } from './storage/compactionRoom.ts';
 import { eraseExplorerRecord, eraseOutsideStore } from './storage/eraseOutside.ts';
 import { waitForHistory } from './storage/historyClaim.ts';
 import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeStore.ts';
@@ -1004,20 +997,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         if (store.usageBackfillProgress?.().complete === false) {
           throw new Error('historical usage preparation must finish before compacting the store');
         }
-        if (existsSync(paths.db)) {
-          const walPath = `${paths.db}-wal`;
-          const dbBytes = statSync(paths.db).size;
-          const walBytes = existsSync(walPath) ? statSync(walPath).size : 0;
-          const free = statfsSync(paths.db);
-          const freeBytes = Number(free.bavail) * Number(free.bsize);
-          const requiredBytes =
-            dbBytes + walBytes + Math.ceil(Math.max(64 * 1024 * 1024, dbBytes * 0.1));
-          if (freeBytes < requiredBytes) {
-            throw new Error(
-              `compaction needs at least ${Math.ceil(requiredBytes / (1024 * 1024))} MiB free on disk`,
-            );
-          }
-        }
+        const shortage = existsSync(paths.db) ? compactionShortage(paths.db) : undefined;
+        if (shortage) throw new Error(shortage);
         const wasMeasuring = composition.state === 'ready' || composition.state === 'running';
         if (compositionWorker) {
           const running = compositionWorker;

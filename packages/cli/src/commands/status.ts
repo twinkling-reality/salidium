@@ -1,12 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, statfsSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { formatBytes } from '@salidium/core';
 import {
   acknowledgeLocalAlert,
   claimHistory,
   collectionStatusFromHealth,
+  compactionShortage,
   type DaemonJson,
   daemonPaths,
   HistoryInUseError,
@@ -581,15 +582,9 @@ export async function maintenanceCommand(
       return 2;
     }
     const walPath = `${db}-wal`;
-    const dbBytes = statSync(db).size;
-    const walBytes = existsSync(walPath) ? statSync(walPath).size : 0;
-    const free = statfsSync(db);
-    const freeBytes = Number(free.bavail) * Number(free.bsize);
-    const requiredBytes = dbBytes + walBytes + Math.max(64 * 1024 * 1024, dbBytes * 0.1);
-    if (freeBytes < requiredBytes) {
-      process.stderr.write(
-        `compaction needs about ${formatBytes(requiredBytes)} free; only ${formatBytes(freeBytes)} is available\n`,
-      );
+    const shortage = compactionShortage(db);
+    if (shortage) {
+      process.stderr.write(`${shortage}\n`);
       return 2;
     }
     return whileStopped('compact', daemon, presence, options, () => {

@@ -1,8 +1,9 @@
-import { existsSync, statfsSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { formatBytes, basename as pathBasename } from '@salidium/core';
 import {
   chooseRetentionPolicy,
+  compactionShortage,
   createFileOperationalConfigBackend,
   daemonPaths,
   eraseOutsideStore,
@@ -338,15 +339,9 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
       const dbBytes = statSync(db).size;
       const walPath = `${db}-wal`;
       const walBytes = existsSync(walPath) ? statSync(walPath).size : 0;
-      const free = statfsSync(db);
-      const freeBytes = Number(free.bavail) * Number(free.bsize);
-      // SQLite VACUUM builds a temporary copy before atomically replacing the database. Keep
-      // explicit headroom rather than discovering an undersized disk halfway through it.
-      const requiredBytes = dbBytes + walBytes + Math.max(64 * 1024 * 1024, dbBytes * 0.1);
-      if (freeBytes < requiredBytes) {
-        process.stderr.write(
-          `compaction needs about ${formatBytes(requiredBytes)} free; only ${formatBytes(freeBytes)} is available\n`,
-        );
+      const shortage = compactionShortage(db);
+      if (shortage) {
+        process.stderr.write(`${shortage}\n`);
         return 2;
       }
       removeStaleStoreCopies(db);

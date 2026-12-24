@@ -239,6 +239,7 @@ export {
   overlayWorkingTree,
 } from './projectMap/workingTreeOverlay.ts';
 export { effectiveCadence } from './sessions/sessionCoordinator.ts';
+export { compactionShortage } from './storage/compactionRoom.ts';
 export { type ErasedOutside, eraseOutsideStore } from './storage/eraseOutside.ts';
 export { claimHistory, HistoryInUseError, historyIsClaimed } from './storage/historyClaim.ts';
 export type {

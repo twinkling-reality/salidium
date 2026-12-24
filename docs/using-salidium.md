@@ -305,7 +305,8 @@ Two of the parts are worth knowing about. Replay checkpoints are derived state t
 open quickly, and `salidium storage optimize` rebuilds them more compactly. Reusable space is pages
 that deleted history has already freed inside the file but that have not gone back to the disk;
 **Compact storage** in the panel or `salidium storage compact` coordinates a brief pause and returns
-them to the operating system.
+them to the operating system. Meanwhile it needs free disk for about twice what the store still
+holds, and says so before it starts when that is not there.
 
 From the same storage panel (or from the CLI), you can preview and confirm what a deletion will
 remove before anything is deleted: the exact session count, event count, byte size, and date range.

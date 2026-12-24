@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, statfsSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
@@ -14,6 +14,7 @@ import type {
 } from '@salidium/protocol';
 import { OPERATIONS_CONTRACT_VERSION } from '@salidium/protocol';
 import { isExplainerFolder } from '../enrich/explainerFolder.ts';
+import { compactionShortage } from './compactionRoom.ts';
 import type {
   AppliedStorageDeletion,
   AuditMessageRow,
@@ -1977,21 +1978,20 @@ export class SqliteStore implements SalidiumStore {
    */
   rebuildPages(maxBytes = Number.POSITIVE_INFINITY): boolean {
     const path = this.db.location();
-    const size = path ? statSync(path).size : 0;
-    if (size > maxBytes) return false;
-    if (path) {
-      const disk = statfsSync(path);
-      if (Number(disk.bavail) * Number(disk.bsize) < size * 2.2 + 64 * 1024 * 1024) return false;
-    }
-    // In memory, the copy would take as much of it as the store has bytes.
+    if (path && (statSync(path).size > maxBytes || compactionShortage(path))) return false;
+    this.vacuum();
+    this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+    return true;
+  }
+
+  /** In memory, the temporary copy would take as much of it as the store has bytes. */
+  private vacuum(): void {
     this.db.exec('PRAGMA temp_store = FILE');
     try {
       this.db.exec('VACUUM');
     } finally {
       this.db.exec('PRAGMA temp_store = MEMORY');
     }
-    this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
-    return true;
   }
 
   /**
@@ -2007,6 +2007,9 @@ export class SqliteStore implements SalidiumStore {
   compact(): { beforeBytes: number; afterBytes: number } {
     if (!this.usageBackfillProgress().complete)
       throw new Error('historical usage preparation must finish before compacting the store');
+    const path = this.db.location();
+    const shortage = path ? compactionShortage(path) : undefined;
+    if (shortage) throw new Error(shortage);
     const scalar = (sql: string): number => {
       const row = this.db.prepare(sql).get() as Record<string, unknown> | undefined;
       const value = row ? Object.values(row)[0] : 0;
@@ -2022,7 +2025,8 @@ export class SqliteStore implements SalidiumStore {
     const before = integrity();
     if (before !== 'ok') throw new Error(`refusing to compact a store that failed integrity_check`);
     const beforeBytes = fileBytes();
-    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM;');
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    this.vacuum();
     this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
     const after = integrity();
     if (after !== 'ok') throw new Error(`compacted store failed integrity_check`);

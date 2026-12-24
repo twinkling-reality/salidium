@@ -223,10 +223,12 @@ pattern and was cleared away does not count. A session in a provider's database 
 database was written within the limit and holds something Salidium has not read, for instance while
 collection is paused or the provider is not enabled.
 Aggregate token usage is rolled forward before automatic
-expiry. `salidium retention compact` performs an integrity-checked offline compaction after a
-free-space preflight; cleanup itself leaves pages available for SQLite to reuse. New checkpoints use
-a versioned binary fast gzip encoding; existing plaintext and base64 checkpoints remain readable,
-and corrupt cache rows are discarded in favor of replaying the authoritative event log.
+expiry. `salidium retention compact` performs an integrity-checked offline compaction. It is refused
+before it starts unless the disk has room for what the store holds twice: once in SQLite's temporary
+folder, so that the copy takes no memory, and once in the write-ahead log. Cleanup itself leaves
+pages available for SQLite to reuse. New checkpoints use a versioned binary fast gzip encoding;
+existing plaintext and base64 checkpoints remain readable, and corrupt cache rows are discarded in
+favor of replaying the authoritative event log.
 
 Structured and launcher logs use bounded numbered rotation. Logs contain operational fields rather
 than transcript content.
