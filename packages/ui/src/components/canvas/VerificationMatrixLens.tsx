@@ -92,6 +92,7 @@ export function VerificationMatrixLens({
   const verifiedFiles = counted.filter((f) => f.verifiedAfter);
   const unverifiedFiles = counted.filter((f) => !f.verifiedAfter);
   const totalFiles = counted.length;
+  const known = view.changes.atLeast ? ' known' : '';
   const hasAside = totalFiles < effectiveFiles.length;
   const pct = totalFiles > 0 ? Math.round((verifiedFiles.length / totalFiles) * 100) : 100;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
@@ -174,8 +175,7 @@ export function VerificationMatrixLens({
         <div className="ver-meter">
           <div className="ver-meter-head">
             <strong>
-              {verifiedFiles.length} of {totalFiles} edited {totalFiles === 1 ? 'file' : 'files'}{' '}
-              verified after last edit
+              {`${verifiedFiles.length} of ${totalFiles}${known} edited ${totalFiles === 1 ? 'file' : 'files'} verified after last edit`}
             </strong>
             <span className="mono num">{pct}% covered</span>
           </div>
@@ -302,7 +302,7 @@ export function VerificationMatrixLens({
           view.left.items.length === 0 ? (
             <p className="muted">
               {totalFiles > 0
-                ? `Every ${hasAside ? 'recorded edit' : 'edited file'} was followed by a passing check and no review items are open.`
+                ? `Every ${hasAside ? 'recorded' : known ? 'known edited' : 'edited'} ${hasAside ? 'edit' : 'file'} was followed by a passing check and no review items are open.`
                 : (view.changes.unrecorded ?? 'No files changed and no review items are open.')}
             </p>
           ) : (

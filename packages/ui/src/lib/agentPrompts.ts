@@ -160,7 +160,7 @@ export function buildSessionHandoffPrompt(input: SessionPromptInput): string {
 
   if (repoFiles.length > 0) {
     lines.push('');
-    lines.push(`## Edited files (${repoFiles.length})`);
+    lines.push(`## Edited files (${view.changes.atLeast ? 'at least ' : ''}${repoFiles.length})`);
     for (const file of repoFiles.slice(0, MAX_PROMPT_FILES)) {
       lines.push(formatFileLine(file, cwd));
     }
@@ -328,7 +328,7 @@ export function buildSessionMarkdownSummary(input: SessionPromptInput): string {
   }
 
   if (repoFiles.length > 0) {
-    lines.push(`## Changed files (${repoFiles.length})`);
+    lines.push(`## Changed files (${view.changes.atLeast ? 'at least ' : ''}${repoFiles.length})`);
     for (const file of repoFiles.slice(0, MAX_PROMPT_FILES)) {
       lines.push(formatFileLine(file, cwd));
     }

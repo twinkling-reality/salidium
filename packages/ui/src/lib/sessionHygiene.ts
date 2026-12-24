@@ -216,6 +216,10 @@ export function summarizeVerificationTruth(
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const failingRuns = openFailures(view.verified.runs);
   const passingRuns = view.verified.runs.filter((r) => r.outcome === 'pass');
+  const { atLeast } = view.changes;
+  const noun = files.length === 1 ? 'file' : 'files';
+  const inTotal = `${atLeast ? 'at least ' : ''}${files.length} edited ${noun}`;
+  const covered = `${files.length}${atLeast ? ' known' : ''} edited ${noun}`;
   const staticOnly =
     verifiedFiles.length > 0 &&
     verifiedFiles.every((f) => fileVerificationBadge(f).kind === 'static-check');
@@ -268,10 +272,9 @@ export function summarizeVerificationTruth(
     return {
       kind: passingRuns.length > 0 ? 'unverified-after-check' : 'unread-checks',
       tone: 'warn',
-      headline: `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file' : 'files'} unchecked`,
+      headline: `${unverifiedFiles.length} of ${inTotal} unchecked`,
       sentence:
-        reason ??
-        `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file' : 'files'} changed after the last passing check.`,
+        reason ?? `${unverifiedFiles.length} of ${inTotal} changed after the last passing check.`,
       repoTotal: files.length,
       repoVerified: verifiedFiles.length,
       repoUnverified: unverifiedFiles.length,
@@ -285,7 +288,7 @@ export function summarizeVerificationTruth(
       kind: 'unchecked-edits',
       tone: 'warn',
       headline: `No checks after ${files.length === 1 ? 'edit' : 'edits'}`,
-      sentence: `No test or build check ran after editing ${files.length} ${files.length === 1 ? 'file' : 'files'}.`,
+      sentence: `No test or build check ran after editing ${countOfFiles(files.length, atLeast)}.`,
       repoTotal: files.length,
       repoVerified: verifiedFiles.length,
       repoUnverified: unverifiedFiles.length,
@@ -299,7 +302,7 @@ export function summarizeVerificationTruth(
       kind: 'static-only',
       tone: 'neutral',
       headline: 'Static checks passed',
-      sentence: `Static checks passed across ${files.length} edited ${files.length === 1 ? 'file' : 'files'}; no test suite ran after the last edit.`,
+      sentence: `Static checks passed across ${covered}; no test suite ran after the last edit.`,
       repoTotal: files.length,
       repoVerified: verifiedFiles.length,
       repoUnverified: 0,
@@ -311,8 +314,8 @@ export function summarizeVerificationTruth(
   return {
     kind: 'verified',
     tone: 'good',
-    headline: `All ${files.length} edited ${files.length === 1 ? 'file' : 'files'} verified`,
-    sentence: `Passing checks covered all ${files.length} edited ${files.length === 1 ? 'file' : 'files'} after the last edit.`,
+    headline: `All ${covered} verified`,
+    sentence: `Passing checks covered all ${covered} after the last edit.`,
     repoTotal: files.length,
     repoVerified: verifiedFiles.length,
     repoUnverified: 0,

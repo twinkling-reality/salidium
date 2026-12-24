@@ -834,8 +834,7 @@ export function TypographicBrief({
                   <div className="ev-ledger-cov-row">
                     <span className="ev-ledger-cov-label">{verificationTruth.headline}</span>
                     <span className="mono num ev-ledger-cov-pct">
-                      {verificationTruth.repoVerified}/{verificationTruth.repoTotal} · {coveragePct}
-                      %
+                      {`${verificationTruth.repoVerified}/${verificationTruth.repoTotal}${view.changes.atLeast ? ' known' : ''} · ${coveragePct}%`}
                     </span>
                   </div>
                   <div className="ver-meter-bar ev-ledger-bar" aria-hidden="true">
@@ -917,7 +916,10 @@ export function TypographicBrief({
             <section className="ev-ledger-section">
               <div className="ev-ledger-head">
                 <h2 className="ev-ledger-title">
-                  Changed files <span className="mono num ev-ledger-count">{repoFiles.length}</span>
+                  Changed files{' '}
+                  <span className="mono num ev-ledger-count">
+                    {`${view.changes.atLeast ? 'at least ' : ''}${repoFiles.length}`}
+                  </span>
                 </h2>
                 <span className="ev-ledger-delta mono num">
                   <FileLines counts={totalLines(repoFiles)} />

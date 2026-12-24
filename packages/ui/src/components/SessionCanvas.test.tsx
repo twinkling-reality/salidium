@@ -6,7 +6,11 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, UiExecutionLinks } from '../api/client.ts';
-import { buildFixIssuesPrompt, buildSessionHandoffPrompt } from '../lib/agentPrompts.ts';
+import {
+  buildFixIssuesPrompt,
+  buildSessionHandoffPrompt,
+  buildSessionMarkdownSummary,
+} from '../lib/agentPrompts.ts';
 import { summarizeVerificationTruth } from '../lib/sessionHygiene.ts';
 import {
   buildConnectorPath,
@@ -646,6 +650,84 @@ describe('SessionCanvas', () => {
     expect(page('brief').split(unread)).toHaveLength(2);
     for (const build of [buildFixIssuesPrompt, buildSessionHandoffPrompt])
       expect(build({ view, cwd: '/repo', sessionId: 'sess-1' })).not.toContain('+0');
+  });
+
+  it('says that the number of files is a floor wherever the page counts them', () => {
+    const view = makeSessionView();
+    const [first, second] = view.changes.files;
+    if (!first || !second) throw new Error('the view has two files');
+    const pages = (secondIsChecked: boolean, runs: boolean, atLeast?: true) => {
+      const verified = { verifiedAfter: true, verificationLevel: 'test' as const };
+      const shown: SessionView = {
+        ...view,
+        changes: {
+          ...view.changes,
+          files: [
+            { ...first, ...(runs ? verified : { verifiedAfter: false }) },
+            { ...second, ...(secondIsChecked ? verified : { verifiedAfter: false }) },
+          ],
+          ...(atLeast ? { atLeast } : {}),
+        },
+        verified: {
+          ...view.verified,
+          runs: runs ? view.verified.runs.filter((run) => run.outcome === 'pass') : [],
+          summary: [],
+          byMethod: runs ? view.verified.byMethod : undefined,
+          unverifiedFiles: secondIsChecked ? [] : [second.path],
+        },
+        review: { ...view.review, items: [], groups: [] },
+        left: { ...view.left, items: [] },
+      };
+      const page = (lens: 'brief' | 'system' | 'verification') =>
+        renderToStaticMarkup(
+          <SessionCanvas
+            view={shown}
+            sessionId="sess-1"
+            provider="claude-code"
+            cwd="/repo"
+            displayedExplanation={undefined}
+            showingPersonalized={false}
+            hasAlternate={false}
+            personalizerOpen={false}
+            onClosePersonalizer={() => {}}
+            hasCurrentPresentation={false}
+            explanationStatus="disabled"
+            explanationCadence="off"
+            lens={lens}
+            onRef={() => {}}
+          />,
+        );
+      return {
+        brief: page('brief'),
+        system: page('system'),
+        checks: page('verification'),
+        sheet: renderToStaticMarkup(<EvidenceSheet view={shown} cwd="/repo" onRef={() => {}} />),
+        prompts: [buildSessionHandoffPrompt, buildSessionMarkdownSummary].map((build) =>
+          build({ view: shown, cwd: '/repo', sessionId: 'sess-1' }),
+        ),
+      };
+    };
+
+    const whole = pages(true, true);
+    for (const text of [whole.brief, whole.system, whole.checks, whole.sheet, ...whole.prompts])
+      expect(text).not.toMatch(/at least|known/i);
+
+    const covered = pages(true, true, true);
+    expect(covered.brief).toContain('All 2 known edited files verified');
+    expect(covered.brief).toContain('ev-ledger-count">at least 2<');
+    expect(covered.brief).toContain('2/2 known · 100%');
+    expect(covered.system).toContain('Edited files (at least 2)');
+    expect(covered.system).toContain('2/2 known · 100%');
+    expect(covered.checks).toContain('2 of 2 known edited files verified after last edit');
+    expect(covered.checks).toContain('Every known edited file was followed by a passing check');
+    expect(covered.sheet).toMatch(/2 of 2<\/strong> known files verified since last edit/);
+    expect(covered.prompts[0]).toContain('## Edited files (at least 2)');
+    expect(covered.prompts[1]).toContain('## Changed files (at least 2)');
+
+    expect(pages(false, true, true).brief).toContain('1 of at least 2 edited files unchecked');
+    const unchecked = pages(false, false, true);
+    expect(unchecked.prompts[1]).toContain('ran after editing at least 2 files.');
+    expect(unchecked.system).toContain('At least 2 modified files have no recorded test');
   });
 
   it('stays green when only a command names a file that changed after the check, and says so', () => {

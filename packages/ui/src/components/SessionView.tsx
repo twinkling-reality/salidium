@@ -417,6 +417,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
       : ex;
   const showingPersonalized = personalized && !showOriginalTerms;
   const { repoFiles } = partitionFiles(view.changes.files, state.cwd);
+  const evidenceFiles = repoFiles.length || view.changes.files.length;
   const workspace = resolveWorkspaceDisplay(state.cwd, repoFiles);
   const cleanedModel = cleanModelLabel(state.model);
   const ep = entrypointMeta(state.entrypoint ?? summary?.entrypoint);
@@ -1216,8 +1217,9 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
             sheetTabs.push({
               key: 'evidence',
               label: 'Evidence',
-              badge:
-                repoFiles.length > 0 ? repoFiles.length : view.changes.files.length || undefined,
+              badge: evidenceFiles
+                ? `${evidenceFiles}${view.changes.atLeast ? '+' : ''}`
+                : undefined,
               active: activeSheetMode === 'evidence',
               onSelect: () => {
                 if (activeSheetMode !== 'evidence') toggleEvidence();

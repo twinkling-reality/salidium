@@ -132,6 +132,7 @@ export function EvidenceSheet({
             <strong className="num">
               {coveredCount} of {counted.length}
             </strong>{' '}
+            {view.changes.atLeast && 'known '}
             {counted.length === 1 ? 'file' : 'files'} verified since last edit
           </span>
           <span className="ev-sheet-cov-pct mono num">{coveragePct}%</span>

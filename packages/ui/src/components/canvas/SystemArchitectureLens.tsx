@@ -603,8 +603,8 @@ export function SystemArchitectureLens({
 
               <div className="sys-tier is-modules">
                 <h3 className="sys-tier-title" data-index={modulesIdx}>
-                  {displayedFiles.length === 1 ? 'Edited file' : 'Edited files'} (
-                  {displayedFiles.length})
+                  {displayedFiles.length === 1 ? 'Edited file' : 'Edited files'}
+                  {` (${view.changes.atLeast ? 'at least ' : ''}${displayedFiles.length})`}
                 </h3>
                 {clusters.length === 0 ? (
                   <div className="sys-card is-muted">
@@ -764,7 +764,7 @@ export function SystemArchitectureLens({
                     <div className="sys-cov-head">
                       <span className="sys-stack-label">Coverage</span>
                       <span className="mono num sys-cov-pct">
-                        {verifiedFilesCount}/{totalFilesCount} · {verifiedPct}%
+                        {`${verifiedFilesCount}/${totalFilesCount}${view.changes.atLeast ? ' known' : ''} · ${verifiedPct}%`}
                       </span>
                     </div>
                     <div className="ver-meter-bar" aria-hidden="true">
@@ -780,7 +780,7 @@ export function SystemArchitectureLens({
                     <strong className="sys-card-title">No checks observed</strong>
                     <span className="sys-card-meta">
                       {totalFilesCount > 0
-                        ? `${totalFilesCount} modified ${totalFilesCount === 1 ? 'file has' : 'files have'} no recorded test or build check.`
+                        ? `${view.changes.atLeast ? 'At least ' : ''}${totalFilesCount} modified ${totalFilesCount === 1 ? 'file has' : 'files have'} no recorded test or build check.`
                         : 'No test, build, or lint runner was observed.'}
                     </span>
                   </div>

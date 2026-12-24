@@ -190,8 +190,9 @@ export function VerdictBadge({
     repoFileCount > 0 &&
     repoFileCount < rawFileCount
       ? verdict.headline.replace(
-          new RegExp(`^${rawFileCount}\\s+files?\\b`),
-          `${repoFileCount} ${repoFileCount === 1 ? 'file' : 'files'}`,
+          new RegExp(`^(At least )?${rawFileCount}\\s+files?\\b`),
+          (_, atLeast = '') =>
+            `${atLeast}${repoFileCount} ${repoFileCount === 1 ? 'file' : 'files'}`,
         )
       : verdict.headline;
   const note = [
