@@ -142,10 +142,13 @@ reached, each hook invocation writes its own spool envelope and atomically renam
 daemon atomically claims ready files before ingestion. Legacy shared spool files remain readable for
 upgrade recovery, but new senders never concurrently append to one record. When no daemon is alive
 and the oldest envelope has waited seven days, the relay sets its terminal marker instead of saving
-more, so an abandoned installation does not keep a growing copy of prompts. The relay names each
-envelope by its provider without starting a subprocess, so a full process table cannot strip the
-provider from the name. An envelope whose name still carries no valid provider id is never read or
-deleted: the drain sets it aside under an `.unattributed` name, which never replaces an existing
+more, so an abandoned installation does not keep a growing copy of prompts. Starting a program costs
+the relay more than anything it works out, and an agent runs it for every tool call, so what the
+shell can do itself is written in the shell and a test names the programs that a delivered hook may
+start. The relay names each envelope without starting a subprocess for the provider or the last part
+of the name, so a full process table cannot strip the provider from it. It takes only a name that no
+other hook has, because containers that share the folder can have the same process number in the same
+second. An envelope whose name still carries no valid provider id is never read or deleted: the drain sets it aside under an `.unattributed` name, which never replaces an existing
 file, and records one collection gap without a loss count for each pass that sets any aside. At
 most 1,000 files are quarantined. Past that bound such envelopes stay in place, still counted by
 the relay against its ceiling, and one more gap records that the quarantine is full. Quarantined files appear in queue inspection under their own count. They do not count

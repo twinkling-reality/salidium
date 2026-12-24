@@ -10,6 +10,8 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -17,7 +19,7 @@ import type { ProviderAdapter } from '@salidium/adapter-kit';
 import { isolateProviders } from '@salidium/adapter-kit/testing';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { writeRelayScript } from './daemon.ts';
+import { startDaemon, writeRelayScript } from './daemon.ts';
 import { HookIngress } from './ingest/hookIngress.ts';
 import {
   HOOK_ABANDONED_AFTER_SECONDS,
@@ -37,7 +39,11 @@ import {
 } from './ingest/limits.ts';
 import type { TranscriptTailer } from './ingest/transcriptTailer.ts';
 import { createLogger } from './logging/logger.ts';
+import { writePrivateJsonAtomic } from './operations/files.ts';
 import type { SessionRegistry } from './sessions/sessionRegistry.ts';
+
+/** What /bin/sh is on one system or another. */
+const SHELLS = ['/bin/sh', '/bin/dash', '/bin/bash'].filter((path) => existsSync(path));
 
 describe('the installed hook relay', () => {
   it.each([
@@ -71,6 +77,31 @@ describe('the installed hook relay', () => {
         });
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('takes the place of the script of an older version when Salidium starts', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-update-'));
+    try {
+      const home = join(root, 'state');
+      const relay = join(home, 'hooks', 'relay.sh');
+      mkdirSync(join(home, 'hooks'), { recursive: true });
+      writeFileSync(relay, '#!/bin/sh\n# an older version\n');
+      const daemon = await startDaemon({
+        home,
+        userHome: root,
+        port: 0,
+        providers: [],
+        gitEnrichment: false,
+        historyDays: 0,
+        logLevel: 'silent',
+      });
+      await daemon.stop();
+      const written = readFileSync(relay, 'utf8');
+      writeRelayScript(join(root, 'hooks'), home);
+      expect(written).toBe(readFileSync(join(root, 'hooks', 'relay.sh'), 'utf8'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -172,8 +203,8 @@ describe('the installed hook relay', () => {
    * On 2026-09-09 a full process table left envelopes named `_<time>-<pid>-<random>.json`, and one
    * `_<time>-<pid>-.json`. macOS /bin/sh reproduces both under a tight `ulimit -u`: when the fork
    * inside a `$(... | tr ...)` substitution fails, the substitution expands to nothing and the
-   * script carries on. A `tr` that prints nothing stands in for that failed fork here. The random
-   * suffix may still come out empty; the provider must not.
+   * script carries on. Programs that print nothing stand in for that failed fork here. Neither the
+   * provider nor the last part, which keeps two senders with one process number apart, needs one.
    */
   it('names the provider in a spooled envelope even when a subprocess produces nothing', async () => {
     const root = mkdtempSync(join(tmpdir(), 'salidium-relay-nofork-'));
@@ -183,8 +214,8 @@ describe('the installed hook relay', () => {
       const pendingDir = join(home, 'spool', 'pending');
       const failingBin = join(root, 'installed', 'bin');
       mkdirSync(failingBin, { recursive: true });
-      writeFileSync(join(failingBin, 'tr'), '#!/bin/sh\nexit 1\n');
-      chmodSync(join(failingBin, 'tr'), 0o700);
+      for (const program of ['tr', 'od', 'sed'])
+        writeFileSync(join(failingBin, program), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
       const relay = writeRelayScript(join(home, 'hooks'), home, {
         PATH: [failingBin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
       });
@@ -207,8 +238,8 @@ describe('the installed hook relay', () => {
         await sleep(10);
       }
       expect(ready.sort()).toEqual([
-        expect.stringMatching(/^claude-code_\d+-\d+-[0-9a-f]*\.ready\.json$/),
-        expect.stringMatching(/^salidium~opencode_\d+-\d+-[0-9a-f]*\.ready\.json$/),
+        expect.stringMatching(/^claude-code_\d+-\d+-[0-9a-f]+\.ready\.json$/),
+        expect.stringMatching(/^salidium~opencode_\d+-\d+-[0-9a-f]+\.ready\.json$/),
       ]);
       // Two slashes is no provider id. The relay refuses it rather than write a name holding a slash.
       expect(readdirSync(pendingDir).some((name) => name.startsWith('a~'))).toBe(false);
@@ -227,9 +258,207 @@ describe('the installed hook relay', () => {
       expect(readdirSync(pendingDir).sort()).toEqual(ready);
       const script = readFileSync(relay, 'utf8');
       const naming = script.slice(script.lastIndexOf('\nPROVIDER='));
-      expect(naming.slice(0, naming.indexOf('\nFILE='))).not.toContain('$(');
+      expect(naming.slice(0, naming.indexOf('\nNAME='))).not.toContain('$(');
     } finally {
       isolation.dispose();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /*
+   * An agent runs the relay for every tool call, a few thousand times on a working day, and nearly
+   * all of its cost is the start of other programs. This names the ones a delivered hook may start.
+   */
+  it('starts each program that a delivered hook needs once, and no other', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-programs-'));
+    const isolation = isolateProviders();
+    const seen: { url?: string; authorization?: string; body: string }[] = [];
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        seen.push({ url: request.url, authorization: request.headers.authorization, body });
+        response.end('{}');
+      });
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const home = join(root, 'state');
+      const pendingDir = join(home, 'spool', 'pending');
+      const bin = join(root, 'installed', 'bin');
+      const started = join(root, 'started');
+      mkdirSync(bin, { recursive: true });
+      const standard = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+      const programs =
+        'cat chmod cut curl date expr grep awk head mkdir mktemp mv nohup od perl rm rmdir sed setsid sh sleep stat tail tr wc';
+      for (const program of programs.split(' ')) {
+        const real = standard.map((dir) => join(dir, program)).find((path) => existsSync(path));
+        if (!real) continue;
+        const counted = `#!/bin/sh\nprintf '%s\\n' ${program} >> '${started}'\nexec ${real} "$@"\n`;
+        writeFileSync(join(bin, program), counted, { mode: 0o700 });
+      }
+      const relay = writeRelayScript(join(home, 'hooks'), home, { PATH: bin });
+      const token = 'a1'.repeat(32);
+      const { port } = server.address() as AddressInfo;
+      writePrivateJsonAtomic(join(home, 'daemon.json'), { pid: process.pid, port, token });
+
+      const deliver = async (body: string) => {
+        const before = seen.length;
+        writeFileSync(started, '');
+        const hook = spawn('/bin/sh', [relay, 'claude-code', 'PostToolUse', 'shed-second'], {
+          env: isolation.environment({}, {}),
+          stdio: ['pipe', 'ignore', 'ignore'],
+        });
+        hook.stdin.end(body);
+        for (let attempt = 0; attempt < 500; attempt++) {
+          if (seen.length > before && readdirSync(pendingDir).length === 0) break;
+          await sleep(10);
+        }
+        expect(seen.slice(before)).toEqual([
+          { url: '/hooks/claude-code', authorization: `Bearer ${token}`, body },
+        ]);
+        expect(readdirSync(pendingDir)).toEqual([]);
+        return readFileSync(started, 'utf8').trim().split('\n').sort();
+      };
+
+      expect(await deliver('{"first":"makes the folder"}')).toContain('mkdir');
+      const detach = existsSync(join(bin, 'setsid')) ? 'setsid' : 'perl';
+      expect(await deliver('{"second":"finds it"}')).toEqual(
+        ['curl', 'date', detach, 'head', 'rm', 'sh', 'wc'].sort(),
+      );
+    } finally {
+      server.close();
+      isolation.dispose();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  const token = '0f'.repeat(32);
+  it.each([
+    ['as the daemon writes it', JSON.stringify({ pid: 7, port: 4321, token }, null, 2), true],
+    ['on one line', JSON.stringify({ pid: 7, port: 4321, token, version: '1' }), true],
+    ['with the token first', `{ "token":  "${token}",\n"port":  4321}`, true],
+    [
+      'with other ports further down',
+      `{"port": 4321, "token": "${token}", "a": {"port": 1}}\n{"port": 2, "token": "ff"}`,
+      true,
+    ],
+    ['without a token', '{"port": 4321}', false],
+    ['without a port', `{"token": "${token}"}`, false],
+    ['with a port that is no number', `{"port": "4321", "token": "${token}"}`, false],
+    ['with a token that is not ours', '{"port": 4321, "token": "a\\"\\nurl = \\"http://x"}', false],
+    ['with a token that never ends', `{"port": 4321, "token": "${token}`, false],
+    ['with nothing in it', '', false],
+  ])('finds the daemon from its file %s', (_, file, sent) => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-address-'));
+    try {
+      const home = join(root, 'state');
+      const pendingDir = join(home, 'spool', 'pending');
+      const bin = join(root, 'installed', 'bin');
+      const called = join(root, 'called');
+      mkdirSync(bin, { recursive: true });
+      mkdirSync(pendingDir, { recursive: true });
+      const curl = `#!/bin/sh\n{ printf '%s\\n' "$@"; cat; } > '${called}'\n`;
+      writeFileSync(join(bin, 'curl'), curl, { mode: 0o700 });
+      writeFileSync(join(home, 'daemon.json'), file);
+      const hook = join(pendingDir, 'codex_1-2-cc.json');
+      writeFileSync(hook, '{"hook_event_name":"Stop"}');
+      const relay = writeRelayScript(join(home, 'hooks'), home, {
+        PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+      });
+
+      const args = [relay, '--send', 'codex', 'Stop', 'lifecycle', hook];
+      expect(spawnSync('/bin/sh', args, { env: {} }).status).toBe(0);
+
+      expect(existsSync(called)).toBe(sent);
+      if (sent) {
+        const words = readFileSync(called, 'utf8');
+        expect(words).toContain('\nhttp://127.0.0.1:4321/hooks/codex\n');
+        expect(words).toContain(`\nheader = "Authorization: Bearer ${token}"\n`);
+      }
+      expect(readdirSync(pendingDir)).toEqual(sent ? [] : ['codex_1-2-cc.ready.json']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /*
+   * Containers that share the folder count their processes on their own, so two hooks can have one
+   * number in one second. The last part of the name is the same here too, as in a shell without
+   * random numbers.
+   */
+  it.each(SHELLS)(
+    'takes no name that another hook has or had a moment ago, in %s',
+    async (shell) => {
+      const root = mkdtempSync(join(tmpdir(), 'salidium-relay-names-'));
+      try {
+        const home = join(root, 'state');
+        const pendingDir = join(home, 'spool', 'pending');
+        const bin = join(root, 'installed', 'bin');
+        mkdirSync(bin, { recursive: true });
+        mkdirSync(pendingDir, { recursive: true });
+        writeFileSync(join(bin, 'date'), '#!/bin/sh\necho 1700000000\n', { mode: 0o700 });
+        writeFileSync(join(root, 'uuid'), '0-0-0-0-beef\n');
+        const relay = writeRelayScript(join(home, 'hooks'), home, {
+          PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+        });
+        const script = readFileSync(relay, 'utf8');
+        expect(script).toContain('/proc/sys/kernel/random/uuid');
+        writeFileSync(relay, script.replaceAll('/proc/sys/kernel/random/uuid', join(root, 'uuid')));
+        // It keeps its process number when it becomes the relay.
+        const others = join(root, 'others.sh');
+        writeFileSync(
+          others,
+          `NAME='${pendingDir}'/codex_1700000000-$$-beef
+          printf sending > "$NAME.json"
+          printf waiting > "$NAME-1.ready.json"
+          printf read > "$NAME-2.ready.json.processing"
+          exec ${shell} '${relay}' codex Stop lifecycle`,
+        );
+        const result = spawnSync('/bin/sh', [others], { env: {}, input: '{"own":1}' });
+        expect(result.status).toBe(0);
+        expect(result.stderr.toString()).toBe('');
+        const held = () =>
+          readdirSync(pendingDir)
+            .filter((name) => name.startsWith('codex'))
+            .map((name) => [
+              name.replace(/-\d+-beef/, ''),
+              readFileSync(join(pendingDir, name), 'utf8'),
+            ]);
+        await expect.poll(held, { timeout: 10_000 }).toEqual([
+          ['codex_1700000000-1.ready.json', 'waiting'],
+          ['codex_1700000000-2.ready.json.processing', 'read'],
+          ['codex_1700000000-3.ready.json', '{"own":1}'],
+          ['codex_1700000000.json', 'sending'],
+        ]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('cuts an oversized hook short before it hands it to the sender', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-oversized-'));
+    try {
+      const home = join(root, 'state');
+      const pendingDir = join(home, 'spool', 'pending');
+      const relay = writeRelayScript(join(home, 'hooks'), home, { PATH: '/usr/bin:/bin' });
+      const result = spawnSync('/bin/sh', [relay, 'codex', 'Stop', 'lifecycle'], {
+        env: {},
+        input: Buffer.alloc(MAX_INGEST_PAYLOAD_BYTES + 1, 0x78),
+      });
+      expect(result.status).toBe(0);
+      let ready: string | undefined;
+      for (let attempt = 0; attempt < 500 && !ready; attempt++) {
+        ready = readdirSync(pendingDir).find((name) => name.endsWith('.ready.json'));
+        if (!ready) await sleep(10);
+      }
+      expect(JSON.parse(readFileSync(join(pendingDir, ready ?? ''), 'utf8'))).toEqual({
+        [TRUNCATED_HOOK_PAYLOAD_KEY]: true,
+        limitBytes: MAX_INGEST_PAYLOAD_BYTES,
+      });
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });

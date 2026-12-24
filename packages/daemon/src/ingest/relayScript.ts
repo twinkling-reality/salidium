@@ -24,6 +24,10 @@ import {
  * It POSTs the hook's stdin JSON to the daemon and, if the daemon is unreachable, atomically
  * publishes the unique pending payload as a ready spool file the daemon drains on its next start.
  * It always exits 0 so it can never surface an error in the agent's session.
+ *
+ * An agent runs it for every tool call, and nearly all of its cost is the start of other programs.
+ * What the shell can do itself is therefore written in the shell. relayScript.test.ts names the
+ * programs that a delivered hook may start.
  */
 function shellQuote(value: string): string {
   if (/[\r\n]/.test(value)) throw new Error('Shell values must not contain newlines');
@@ -79,22 +83,36 @@ esac
 if [ "$1" = "--send" ]; then
   PROVIDER="$2"
   if [ "$#" -ge 5 ]; then
+    # The relay that started this sender has bounded the file already.
     EVENT="$3"; PRESSURE="$4"; FILE="$5"
   else
-    # Compatibility for a sender already detached while Salidium replaced the relay script.
+    # Compatibility for a sender already detached while Salidium replaced the relay script. The
+    # relay that wrote its file may not have bounded it.
     EVENT="Unknown"; PRESSURE="retain"; FILE="$3"
-  fi
-  # Bound old/external pending files too, not just stdin captured by this version of the relay.
-  PAYLOAD_SIZE=$(wc -c < "$FILE" 2>/dev/null | tr -d ' ')
-  case "$PAYLOAD_SIZE" in ''|*[!0-9]*) PAYLOAD_SIZE=0;; esac
-  if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
-    printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
-    PAYLOAD_SIZE=$(wc -c < "$FILE" 2>/dev/null | tr -d ' ')
+    PAYLOAD_SIZE=$(wc -c < "$FILE" 2>/dev/null); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
+    case "$PAYLOAD_SIZE" in ''|*[!0-9]*) PAYLOAD_SIZE=0;; esac
+    if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
+      printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
+    fi
   fi
   DAEMON_JSON="$HOME_DIR/daemon.json"; SPOOL_DIR="$HOME_DIR/spool"; PENDING="$SPOOL_DIR/pending"
   if [ -r "$DAEMON_JSON" ]; then
-    PORT=$(sed -n 's/.*"port": *\\([0-9]*\\).*/\\1/p' "$DAEMON_JSON" | head -n1)
-    TOKEN=$(sed -n 's/.*"token": *"\\([0-9a-f]*\\)".*/\\1/p' "$DAEMON_JSON" | head -n1)
+    # Port and token from one reading of the file, so they always belong to the same daemon. The
+    # first of each counts. Only digits and only a whole hexadecimal token go on to curl.
+    PORT=''; TOKEN=''
+    while IFS= read -r LINE || [ -n "$LINE" ]; do
+      [ -n "$PORT" ] || case "$LINE" in *'"port":'*)
+        PORT=\${LINE#*'"port":'}; PORT=\${PORT#"\${PORT%%[! ]*}"}; PORT=\${PORT%%[!0-9]*};;
+      esac
+      [ -n "$TOKEN" ] || case "$LINE" in *'"token":'*)
+        TOKEN=\${LINE#*'"token":'}; TOKEN=\${TOKEN#"\${TOKEN%%[! ]*}"}
+        case "$TOKEN" in
+          '"'*'"'*) TOKEN=\${TOKEN#'"'}; TOKEN=\${TOKEN%%'"'*};;
+          *) TOKEN='';;
+        esac;;
+      esac
+    done < "$DAEMON_JSON"
+    case "$TOKEN" in *[!0-9a-f]*) TOKEN='';; esac
     if [ -n "$PORT" ] && [ -n "$TOKEN" ]; then
       # The token travels to curl via a config on stdin, never on the command line (argv is public).
       printf 'header = "Authorization: Bearer %s"\\n' "$TOKEN" | curl -fsS -m 3 -K - -o /dev/null -X POST \\
@@ -232,12 +250,36 @@ case "$PROVIDER" in
   *) PROVIDER_FILE="$PROVIDER";;
 esac
 PENDING="$HOME_DIR/spool/pending"
-mkdir -p "$PENDING" 2>/dev/null && chmod 700 "$HOME_DIR/spool" "$PENDING" 2>/dev/null
-FILE="$PENDING/\${PROVIDER_FILE}_$(date -u +%s)-$$-$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \\n').json"
+[ -d "$PENDING" ] ||
+  { mkdir -p "$PENDING" 2>/dev/null && chmod 700 "$HOME_DIR/spool" "$PENDING" 2>/dev/null; }
+# On one computer the second and the process number already tell two hooks apart, but containers
+# that share this folder count their processes on their own. Linux hands out random numbers as a
+# file, and the shell of macOS has them as a variable.
+UNIQUE=''
+[ -r /proc/sys/kernel/random/uuid ] && IFS= read -r UNIQUE < /proc/sys/kernel/random/uuid
+UNIQUE="\${UNIQUE##*-}"
+NAME="$PENDING/\${PROVIDER_FILE}_$(date -u +%s)-$$-\${UNIQUE:-\${RANDOM:-0}}"
+# Where there is neither, a name can still repeat, so the shell takes only one that is free (set -C)
+# and otherwise counts on. Another sender may have given its file the next name in this moment. That
+# is seen when it is asked after the own file is there, and not before.
+FILE="$NAME.json"; COUNT=0
+set -C
+while :; do
+  if printf '' 2>/dev/null > "$FILE"; then
+    [ -e "\${FILE%.json}.ready.json" ] || [ -e "\${FILE%.json}.ready.json.processing" ] || break
+    rm -f "$FILE"
+  elif [ ! -e "$FILE" ]; then
+    exit 0
+  fi
+  COUNT=$((COUNT + 1)); [ "$COUNT" -lt 100 ] || exit 0
+  FILE="$NAME-$COUNT.json"
+done
+set +C
 # Read at most limit + one byte and replace an oversized record with a small valid marker. Closing
 # stdin with the relay bounds work too; an attacker cannot make this hook drain an arbitrary body.
 head -c ${MAX_INGEST_PAYLOAD_BYTES + 1} > "$FILE" 2>/dev/null || exit 0
-PAYLOAD_SIZE=$(wc -c < "$FILE" 2>/dev/null | tr -d ' ')
+# Some versions of wc put spaces in front of the number.
+PAYLOAD_SIZE=$(wc -c < "$FILE" 2>/dev/null); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
 case "$PAYLOAD_SIZE" in ''|*[!0-9]*) PAYLOAD_SIZE=0;; esac
 if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
   printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
