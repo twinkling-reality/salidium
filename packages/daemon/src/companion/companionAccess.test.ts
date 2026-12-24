@@ -6,6 +6,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { EMPTY_PERSONALIZATION } from '../config/personalization.ts';
 import { createConsumerCredential } from '../consumer/credentials.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import {
@@ -205,6 +206,21 @@ describe('the companion listener', () => {
       const { status } = await get(port, path, bearer(daemon.token), method);
       expect(status, `${method} ${path}`).toBe(401);
     }
+  });
+
+  it('does not give the note a person wrote for their own explanations to a device', async () => {
+    const { device, daemon, port } = await startPaired();
+    const path = '/api/settings/personalization';
+    const saved = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
+      method: 'PUT',
+      headers: { ...bearer(daemon.token), 'If-Match': 'none', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, profile: { guidance: 'I am new to payments.' } }),
+    });
+    expect(saved.status).toBe(200);
+
+    const seen = await get(port, path, bearer(device.token));
+    expect(seen.status).toBe(200);
+    expect(JSON.parse(seen.body)).toEqual(EMPTY_PERSONALIZATION);
   });
 
   it('does not carry the consumer contract or the project map, which are for this machine', async () => {

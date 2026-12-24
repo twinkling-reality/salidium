@@ -65,6 +65,7 @@ import {
 import { type CompanionConfig, companionBindHost } from '../companion/config.ts';
 import type { CompanionCredentialVerifier } from '../companion/credentials.ts';
 import type { CompanionStatus, CompanionTlsMaterial } from '../companion/listener.ts';
+import { EMPTY_PERSONALIZATION } from '../config/personalization.ts';
 import type { createConsumerRoutes } from '../consumer/routes.ts';
 import { type createExplorerRoutes, isExplorerPath } from '../explorer/routes.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
@@ -908,7 +909,13 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     }
 
     if (url.pathname === '/api/settings/personalization' && deps.settings) {
-      if (req.method === 'GET') return json(res, 200, deps.settings.personalization());
+      // The note is the owner's own. A page on a paired device asks for the setting at its start.
+      if (req.method === 'GET')
+        return json(
+          res,
+          200,
+          authRealm === 'owner' ? deps.settings.personalization() : EMPTY_PERSONALIZATION,
+        );
       if (req.method === 'PUT') {
         const body = await readBody(req, MAX_SETTINGS_BODY_BYTES);
         let payload: unknown;
