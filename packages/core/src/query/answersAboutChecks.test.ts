@@ -96,6 +96,76 @@ describe('a question about one kind of check', () => {
   });
 });
 
+describe('a question about what broke and who uses a file', () => {
+  const B = edit('src/tax.ts');
+  const ask = (question: string, work: Work[], notInMap: readonly string[] = []) => {
+    const { view } = session(work);
+    const files = view.changes.files.map(({ path }) => {
+      const relativePath = path.slice(ROOT.length + 1);
+      const status = notInMap.includes(relativePath) ? 'repository-not-mapped' : 'linked';
+      return { path, relativePath, status, neighbours: [] };
+    });
+    return querySession(question, view, { links: { repositories: [], files } });
+  };
+
+  it.each<[string, Work[], string[], string, string]>([
+    ['a failing check', [A, run('npx vitest run', FAIL, 1)], [], '2 of 12 tests failed', 'bad'],
+    ['no check', [A], [], '1 of 1 file has no passing check that covers the last edit.', 'warn'],
+    ['a passing check', [A, TESTS], [], 'No unedited downstream callers were found', 'good'],
+    ['no map', [A, TESTS], ['src/pay.ts'], 'use the edited file is not known, because', 'neutral'],
+    ['half a map', [A, B, TESTS], ['src/pay.ts'], '1 of 2 files are not in it.', 'neutral'],
+    ['no edit', [TESTS], [], 'No edits were recorded in this session.', 'neutral'],
+  ])('names %s when it is asked what broke', (_, work, notInMap, says, tone) => {
+    const answer = ask('Did you break anything?', work, notInMap);
+    expect(answer.summary).toContain(says);
+    expect(answer.tone).toBe(tone);
+  });
+
+  it('never says that nothing uses a file of a repository without a map', () => {
+    expect(ask('What depends on pay.ts?', [A, TESTS], ['src/pay.ts'])).toMatchObject({
+      tone: 'neutral',
+      summary: 'Which files use pay.ts is not known, because no project map covers it.',
+    });
+  });
+
+  it.each(['Is cart.ts verified?', 'Who uses src/cart.ts?', 'Did cart.ts break?'])(
+    'gives no answer from other files to %s',
+    (question) => {
+      const answer = ask(question, [A, TESTS]);
+      expect(answer.tone).toBe('neutral');
+      expect(answer.summary).toMatch(
+        /^No edit of (src\/)?cart\.ts was recorded in this session\.$/,
+      );
+      expect(ask(question.replace('cart', 'pay'), [A, TESTS]).summary).toContain('pay.ts');
+    },
+  );
+
+  it.each(['Any lint violations?', 'What did eslint complain about?'])(
+    'answers %s from lint, also when a file is called rules.ts',
+    (question) => {
+      const lint = (output: string, exit: number) => [
+        edit('src/rules.ts'),
+        run('npx eslint .', output, exit),
+      ];
+      expect(ask(question, lint('src/rules.ts\n  3:1  error  Unexpected any\n', 1)).tone).toBe(
+        'bad',
+      );
+      expect(ask(question, lint('', 0)).summary).toContain('The last lint run passed');
+    },
+  );
+
+  it('takes no part of a path for the subject of another question', () => {
+    const answer = ask('Did it use subagents?', [edit('src/useCart.ts'), TESTS]);
+    expect(answer.summary).toBe('No delegated subagents were observed in this session.');
+    expect(ask('What changed in useCart?', [edit('src/useCart.ts'), TESTS]).intent).toBe('file');
+  });
+
+  it('counts one file as one', () => {
+    expect(ask('Is everything verified?', [A, TESTS]).summary).toMatch(/^The edited file was /);
+    expect(ask('Is everything verified?', [A, B, TESTS]).summary).toMatch(/^All 2 edited files /);
+  });
+});
+
 describe('a question about a turn, a reason or a file', () => {
   const work = [edit('src/a.ts'), next('Add logout'), edit('src/logout.ts'), TESTS];
 

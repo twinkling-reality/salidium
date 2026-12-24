@@ -676,7 +676,11 @@ function summarizeStructuralHeadline(structural: SessionStructuralSummary): stri
   return 'Engine analysis found no broken invariants, contract diffs, soundness regressions, or boundary dataflow issues.';
 }
 
-const ASKS_OUTCOME = /\b(clean|ok|okay|succeed(?:s|ed)?|works?|run|ran|result)\b/i;
+const ASKS_OUTCOME =
+  /\b(clean|ok|okay|succeed(?:s|ed)?|works?|run|ran|result|complain\w*|report(?:s|ed)?|find|found|say|said|output)\b/i;
+/** A file named with its ending. "Next.js" looks the same, so it only stops an assurance. */
+const FILE_WITH_ENDING =
+  /[\w@/-][\w@./-]*\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kts?|swift|cs|c|cc|cpp|h|hpp|php|vue|svelte|css|scss|html|sql|sh|json|ya?ml|toml|md)\b/i;
 const ASKS_WHY = /\b(why|reasons?|what\s+for)\b/i;
 
 const METHOD_WORDS: ReadonlyArray<[VerificationRow['method'], RegExp]> = [
@@ -763,11 +767,11 @@ export function querySession(
       q,
     );
   const asksFailure =
-    /\b(fail(?:s|ed|ing|ure|ures)?|error(?:s)?|broke|broken|red|crash(?:ed|es|ing)?|bug(?:s)?|exception(?:s)?|stack\s*trace)\b/i.test(
+    /\b(fail(?:s|ed|ing|ure|ures)?|error(?:s)?|broke|broken|violat\w*|red|crash(?:ed|es|ing)?|bug(?:s)?|exception(?:s)?|stack\s*trace)\b/i.test(
       q,
     );
   const asksBlastRadius =
-    /\b(caller(?:s)?|depend(?:s|ed|ing|ent|ents|ency|encies)?|downstream|blast|impact(?:ed|s)?|break(?:s|ing)?|imported\s+by|import\s+this|unedited)\b/i.test(
+    /\b(caller(?:s)?|depend(?:s|ed|ing|ent|ents|ency|encies)?|downstream|blast|impact(?:ed|s)?|break(?:s|ing)?|imported\s+by|import\s+this|(?:who|what)\s+(?:calls|uses|imports)|(?:called|used)\s+by|unedited)\b/i.test(
       q,
     );
   const asksGrounding =
@@ -801,6 +805,11 @@ export function querySession(
     );
   const asksChanges =
     /\b(what\s+changed|changed|edits|edited|modified|diff|touched|summary)\b/i.test(q);
+  // "Did you break anything?" is about the checks first, and only then about who uses the files.
+  const asksIfItBroke =
+    /\bbreak(?:s|ing)?\b/i.test(q) &&
+    !/\b(?:callers?|depend\w*|downstream|blast|impact\w*|import\w*|unedited)\b/i.test(q);
+  const namesFile = namedFiles.some((file) => q.includes(basename(file.path).toLowerCase()));
 
   const matchedRuns = view.verified.runs
     .filter((r) => {
@@ -941,11 +950,32 @@ export function querySession(
     };
   }
 
+  // The state of other files is no answer to a question about a file that was not edited.
+  const otherFile = namedFiles.length === 0 ? FILE_WITH_ENDING.exec(query)?.[0] : undefined;
+  if (otherFile && (asksFailure || asksBlastRadius || asksVerification))
+    return {
+      query,
+      intent: 'file',
+      coverage: 'needs-synthesis',
+      epistemic: 'observed',
+      tone: 'neutral',
+      summary: `No edit of ${otherFile} was recorded in this session.`,
+      evidence: [],
+      matchedFiles: [],
+      matchedRuns: matchedRuns.slice(0, 6),
+      matchedReviews: [],
+      matchedTurns,
+      matchedCommands,
+      matchedClaims,
+      matchedCallers: [],
+      suggestedActions: [],
+      looksLikeQuestion,
+    };
+
   // 1. One kind of check, answered from the runs of that kind alone
   if (
     askedMethod &&
-    (askedMethod === 'lint' ||
-      !namedFiles.some((file) => q.includes(basename(file.path).toLowerCase()))) &&
+    (askedMethod === 'lint' || !namesFile) &&
     (asksVerification || asksFailure || ASKS_OUTCOME.test(q)) &&
     !(asksFailure && failingRuns.length > 0)
   ) {
@@ -971,7 +1001,7 @@ export function querySession(
   }
 
   // 1b. Failure diagnosis
-  if (asksFailure) {
+  if (asksFailure || (asksIfItBroke && failingRuns.length > 0)) {
     const failedCmds = safeCommands.filter(
       (c) => c.status === 'failed' || (c.exit?.code !== undefined && c.exit.code !== 0),
     );
@@ -1094,17 +1124,40 @@ export function querySession(
       };
     }
     const targetPhrase =
-      namedFiles.length === 1 ? ` ${basename(namedFiles[0]?.path ?? '')}` : ' the edited files';
+      namedFiles.length === 1
+        ? ` ${basename(namedFiles[0]?.path ?? '')}`
+        : ` the edited ${scopeFiles.length === 1 ? 'file' : 'files'}`;
+    const inMap = new Set(
+      options.links.files
+        .filter((file) => file.status === 'linked')
+        .map((file) => normalizePath(file.path)),
+    );
+    const outsideMap = scopeFiles.filter((file) => !inMap.has(normalizePath(file.path))).length;
+    const uncovered = asksIfItBroke ? scopeFiles.filter((file) => !file.verifiedAfter).length : 0;
+    let summary: string;
+    if (scopeFiles.length === 0) summary = 'No edits were recorded in this session.';
+    else if (callers.length > 0)
+      summary = `${callers.length} unedited downstream ${callers.length === 1 ? 'caller imports' : 'callers import'}${targetPhrase}.`;
+    else if (outsideMap === scopeFiles.length)
+      summary = `Which files use${targetPhrase} is not known, because no project map covers ${scopeFiles.length === 1 ? 'it' : 'them'}.`;
+    else
+      summary = `No unedited downstream callers were found importing${targetPhrase} in the project map.${
+        outsideMap > 0 ? ` ${outsideMap} of ${scopeFiles.length} files are not in it.` : ''
+      }`;
+    if (uncovered > 0)
+      summary += ` ${uncovered} of ${scopeFiles.length} ${scopeFiles.length === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.`;
     return {
       query,
       intent: 'blast-radius',
       coverage: asksSynthesis && callers.length > 0 ? 'partial' : 'direct',
       epistemic: 'inferred',
-      tone: callers.length > 0 ? 'warn' : 'good',
-      summary:
-        callers.length > 0
-          ? `${callers.length} unedited downstream ${callers.length === 1 ? 'caller imports' : 'callers import'}${targetPhrase}.`
-          : `No unedited downstream callers were found importing${targetPhrase} in the project map.`,
+      tone:
+        callers.length > 0 || uncovered > 0
+          ? 'warn'
+          : scopeFiles.length === 0 || outsideMap > 0
+            ? 'neutral'
+            : 'good',
+      summary,
       evidence: dedupeEvidence(evidence),
       matchedFiles: scopeFiles.slice(0, 6),
       matchedRuns,
@@ -1125,8 +1178,14 @@ export function querySession(
     };
   }
 
-  // 3. Specific file inquiry (takes priority over generic verification when a file is named)
-  if (namedFiles.length > 0 && !asksGrounding && !asksCommits) {
+  // 3. Specific file inquiry (takes priority over generic verification when a file is named). A word
+  // that is only a part of a path names no file when the question is about something else.
+  if (
+    namedFiles.length > 0 &&
+    !asksGrounding &&
+    !asksCommits &&
+    (namesFile || !(asksSubagents || asksRemaining))
+  ) {
     const primary = namedFiles[0];
     const primaryNorm = primary ? normalizePath(primary.path) : '';
     const fileClaims = groundingClaims.filter(
@@ -1285,11 +1344,11 @@ export function querySession(
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
       tone = 'warn';
     } else if (staticOnly) {
-      summary = `All ${files.length} edited ${files.length === 1 ? 'file' : 'files'} passed static checks only; no behavioral test suite ran after the last edit.`;
+      summary = `${files.length === 1 ? 'The edited file' : `All ${files.length} edited files`} passed static checks only; no behavioral test suite ran after the last edit.`;
       tone = 'neutral';
     } else {
       const staticFiles = files.filter((f) => f.verificationLevel === 'static-check').length;
-      summary = `All ${files.length} edited ${files.length === 1 ? 'file' : 'files'} were verified by passing checks after the last edit.${
+      summary = `${files.length === 1 ? 'The edited file was' : `All ${files.length} edited files were`} verified by passing checks after the last edit.${
         staticFiles > 0
           ? ` ${staticFiles} of them only by a type check or a build, not by a test.`
           : ''
