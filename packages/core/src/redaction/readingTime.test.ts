@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { privateKeys } from './privateKeys.ts';
-import { withoutSensitiveWrites } from './sensitivePaths.ts';
+import { patchesSensitiveFile, withoutSensitiveWrites } from './sensitiveWrites.ts';
 
 const END = '-----END PRIVATE KEY-----';
 
-/** Milliseconds for the best of three runs, so a pause of the machine does not decide. */
+/** Milliseconds of processor time for the best of five runs, since others use this machine too. */
 function best(run: () => void): number {
   let least = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < 3; i++) {
-    const from = performance.now();
+  for (let i = 0; i < 5; i++) {
+    const from = process.threadCpuUsage();
     run();
-    least = Math.min(least, performance.now() - from);
+    const { user, system } = process.threadCpuUsage(from);
+    least = Math.min(least, (user + system) / 1000);
   }
   return least;
 }
@@ -27,6 +28,16 @@ describe('the time a rule takes grows with the text and not with its square', ()
       'quotes of both kinds that never end',
       (n: number) => withoutSensitiveWrites(`${`echo "'`.repeat(n / 7)}" > out.txt`),
     ],
+    [
+      'here-documents without an end',
+      (n) => withoutSensitiveWrites('cat <<A > .env\n'.repeat(n / 15)),
+    ],
+    ['open brackets', (n) => withoutSensitiveWrites(`${'echo "$('.repeat(n / 8)}> .env`)],
+    [
+      'variables made of others',
+      (n) => withoutSensitiveWrites(`${'A=$A$A;'.repeat(n / 7)}echo a > $A`),
+    ],
+    ['a patch of backslashes', (n) => patchesSensitiveFile(`*** Add File: ${'\\'.repeat(n)}`)],
     ['many writers', (n: number) => withoutSensitiveWrites(`${'echo a '.repeat(n / 7)}> .env`)],
   ])('for %s', (_name, read) => {
     const short = best(() => read(20_000));

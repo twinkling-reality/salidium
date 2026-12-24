@@ -117,6 +117,7 @@ export {
   isSensitiveUri,
   SUPPRESSED,
 } from './redaction/sensitivePaths.ts';
+export { patchesSensitiveFile } from './redaction/sensitiveWrites.ts';
 export { REDACTION_VERSION } from './redaction/version.ts';
 export { basename, clip, shortSha } from './state/changeLog.ts';
 export { withoutPrivate } from './state/commandWrites.ts';

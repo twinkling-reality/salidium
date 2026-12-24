@@ -189,6 +189,7 @@ export function parseClaudeCodeHookPayload(
           kind: 'permission.requested',
           toolName,
           summary: mapped.title,
+          ...(mapped.input.kind === 'command' ? { command: mapped.input.command } : {}),
         },
       ];
     }

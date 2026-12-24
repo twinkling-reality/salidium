@@ -456,6 +456,32 @@ describe('calls that touch a sensitive file', () => {
       expect(called({ kind: 'command', command }), command).toContain(WORDS);
   });
 
+  it('withholds it in the title and in a request for permission, which hold a part of the command', () => {
+    for (const command of [
+      `echo "RECOVERY=${WORDS}\nMODE=live" > .env`,
+      `echo "RECOVERY=${WORDS} ${'x'.repeat(150)}" >> .env`,
+    ]) {
+      const title = `Run: ${command.split('\n')[0]?.slice(0, 119)}…`;
+      expect(called({ kind: 'command', command }, title)).not.toContain(WORDS);
+      const { event } = redactEvent(
+        { ...base, kind: 'permission.requested', toolName: 'Bash', summary: title, command },
+        createRedactor(),
+      );
+      expect(event).toMatchObject({ summary: expect.stringMatching(/^Run: echo \[contents/) });
+      expect(event).not.toHaveProperty('command');
+    }
+    const plain = { kind: 'command', command: `echo "${WORDS}"\nls` } as const;
+    expect(called(plain, `Run: echo "${WORDS}"`)).toContain(`Run: echo \\"${WORDS}`);
+  });
+
+  it('withholds what a script prints that writes it or patches it', () => {
+    const sensitive = (text: string) =>
+      called({ kind: 'other', scriptTexts: [text] } as ToolInput).includes('"sensitive":true');
+    expect(sensitive(`echo "A=${WORDS}" > .env`)).toBe(true);
+    expect(sensitive(`*** Begin Patch\n*** Add File: .env\n+A=1`)).toBe(true);
+    expect(sensitive(`echo "A=${WORDS}" > a.txt`)).toBe(false);
+  });
+
   it('redacts the paths of an MCP call and of a search', () => {
     const url = 'postgres://app:pwmcpurl77@db.example.invalid/x';
     const token = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`;

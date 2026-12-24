@@ -425,6 +425,8 @@ export const PermissionRequestedEventSchema = Base.extend({
   kind: z.literal('permission.requested'),
   toolName: z.string(),
   summary: z.string(),
+  /** The whole command, to decide what of the summary may be kept. Never stored. */
+  command: z.string().optional(),
 });
 
 export const NotificationEventSchema = Base.extend({

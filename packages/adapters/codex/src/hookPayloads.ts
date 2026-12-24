@@ -221,6 +221,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           kind: 'permission.requested',
           toolName,
           summary: mapped.title,
+          ...(mapped.input.kind === 'command' ? { command: mapped.input.command } : {}),
         },
       ];
     }
