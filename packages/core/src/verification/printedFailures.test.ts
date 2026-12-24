@@ -44,7 +44,7 @@ function session(steps: readonly Step[]) {
   events.push(b.turnEnded('Done.'));
   for (const event of events) applyEvent(state, event);
   const now = Date.parse(state.lastEventAt ?? '') + 1000;
-  return { view: projectSession(state, now), trust: summarizeSession(state, now).trust.state };
+  return { view: projectSession(state, now), trust: summarizeSession(state, now).trust?.state };
 }
 
 /** What npm prints under a script that failed. */

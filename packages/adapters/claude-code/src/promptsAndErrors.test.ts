@@ -9,6 +9,7 @@ const ID = `claude-code:${SESSION}`;
 function read(records: object[]) {
   const parser = claudeCodeAdapter.createRecordParser({
     sessionId: ID,
+    providerSessionId: SESSION,
     path: '/t/x.jsonl',
     observedAt: '2026-12-01T00:00:00.000Z',
   });
