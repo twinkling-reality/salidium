@@ -2,6 +2,7 @@ import { isOwnSummary, type RunState } from '@salidium/core';
 import type {
   Facet,
   SemanticChange,
+  SessionList,
   SessionSummary,
   StorageDeletionResult,
 } from '@salidium/protocol';
@@ -84,10 +85,27 @@ export function merged(
   return sessions;
 }
 
+const lastSeen = (s: SessionSummary) => s.lastEventAt ?? s.startedAt ?? '';
+
 export function sortIds(sessions: Record<string, SessionSummary>): string[] {
   return Object.values(sessions)
-    .sort((a, b) =>
-      (b.lastEventAt ?? b.startedAt ?? '').localeCompare(a.lastEventAt ?? a.startedAt ?? ''),
-    )
+    .sort((a, b) => lastSeen(b).localeCompare(lastSeen(a)))
+    .map((s) => s.id);
+}
+
+/**
+ * The sessions of the page that the daemon no longer has. `list` is its newest part when the store
+ * is larger, and then an older session that is not in it may still be there.
+ */
+export function removedSessions(
+  held: Record<string, SessionSummary>,
+  { sessions, matched }: Pick<SessionList, 'sessions' | 'matched'>,
+  told: ReadonlySet<string>,
+): string[] {
+  const there = new Set(sessions.map((s) => s.id));
+  const from = sessions.length < matched ? sessions.map(lastSeen).sort()[0] : '';
+  return Object.values(held)
+    .filter((s) => !there.has(s.id) && !told.has(s.id))
+    .filter((s) => from === '' || (from !== undefined && lastSeen(s) > from))
     .map((s) => s.id);
 }

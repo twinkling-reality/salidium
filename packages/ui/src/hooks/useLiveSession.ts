@@ -1,9 +1,10 @@
 import type { RunState } from '@salidium/core';
 import type { SemanticChange, StoredEvent } from '@salidium/protocol';
 import { useEffect } from 'react';
-import { ApiError } from '../api/client.ts';
+import { type ApiClient, ApiError } from '../api/client.ts';
 import type { LiveError } from '../store/appStore.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { removedSessions } from '../store/sessionStoreHelpers.ts';
 import { classifyStreamSequence } from './streamSequence.ts';
 
 function toLiveError(err: unknown): LiveError {
@@ -121,37 +122,67 @@ export function useLiveSession(sessionId: string | undefined, attempt = 0): void
 /** Global session list: initial fetch + summary stream. */
 export function useSessionList(): void {
   const api = useAppStore((s) => s.api);
-  useEffect(() => {
-    if (!api) return;
-    let cancelled = false;
-    api.sessions().then(
+  useEffect(() => (api ? followSessionList(api) : undefined), [api]);
+}
+
+export function followSessionList(
+  api: Pick<ApiClient, 'sessions' | 'searchSessions' | 'stream'>,
+): () => void {
+  let cancelled = false;
+  // Rows from before this connection: the page goes on with a new key after the daemon restarted.
+  let cut = useAppStore.getState().sessionOrder.length > 0;
+  /** What the stream has named since it was last opened. */
+  let told = new Set<string>();
+  // The stream says what is there, and says of a removal only while it is open. So after a cut the
+  // daemon is asked again, and what it no longer has goes.
+  const dropRemoved = () => {
+    const mine = new Set<string>();
+    told = mine;
+    api.searchSessions('').then(
       (list) => {
-        if (cancelled) return;
-        const store = useAppStore.getState();
-        store.upsertSessions(list);
-        store.setDaemonError(undefined);
+        if (cancelled || told !== mine) return;
+        for (const id of removedSessions(useAppStore.getState().sessions, list, mine))
+          useAppStore.getState().removeSession(id);
       },
-      (err) => {
-        if (cancelled || (err instanceof ApiError && err.status === 401)) return;
-        // Status 0 is the client's own "never reached it"; anything else came back from a daemon
-        // that is alive, and telling that reader to start one would be wrong.
-        useAppStore.getState().setDaemonError({
-          message: err instanceof Error ? err.message : String(err),
-          unreachable: err instanceof ApiError && err.status === 0,
-        });
-      },
+      () => undefined,
     );
-    const stop = api.stream(
-      '/api/stream',
-      (m) => {
-        if (m.type === 'session') useAppStore.getState().upsertSessions([m.summary]);
-        if (m.type === 'sessionRemoved') useAppStore.getState().removeSession(m.id);
-      },
-      (status) => useAppStore.getState().setListConnection(status),
-    );
-    return () => {
-      cancelled = true;
-      stop();
-    };
-  }, [api]);
+  };
+  api.sessions().then(
+    (list) => {
+      if (cancelled) return;
+      const store = useAppStore.getState();
+      store.upsertSessions(list);
+      store.setDaemonError(undefined);
+    },
+    (err) => {
+      if (cancelled || (err instanceof ApiError && err.status === 401)) return;
+      // Status 0 is the client's own "never reached it"; anything else came back from a daemon
+      // that is alive, and telling that reader to start one would be wrong.
+      useAppStore.getState().setDaemonError({
+        message: err instanceof Error ? err.message : String(err),
+        unreachable: err instanceof ApiError && err.status === 0,
+      });
+    },
+  );
+  const stop = api.stream(
+    '/api/stream',
+    (m) => {
+      if (m.type === 'session') {
+        told.add(m.summary.id);
+        useAppStore.getState().upsertSessions([m.summary]);
+      }
+      if (m.type === 'sessionRemoved') useAppStore.getState().removeSession(m.id);
+    },
+    (status) => {
+      useAppStore.getState().setListConnection(status);
+      if (status === 'reconnecting') cut = true;
+      if (status !== 'open' || !cut) return;
+      cut = false;
+      dropRemoved();
+    },
+  );
+  return () => {
+    cancelled = true;
+    stop();
+  };
 }
