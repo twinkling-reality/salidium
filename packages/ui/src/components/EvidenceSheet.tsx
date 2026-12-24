@@ -83,8 +83,8 @@ export function EvidenceSheet({
   const [showHidden, setShowHidden] = useState(false);
 
   const { repoFiles, noiseFiles } = useMemo(
-    () => partitionFiles(view.changes.files),
-    [view.changes.files],
+    () => partitionFiles(view.changes.files, cwd),
+    [view.changes.files, cwd],
   );
   const activeFiles = showHidden
     ? view.changes.files

@@ -10,15 +10,19 @@ import { fileVerificationBadge } from './outcome.ts';
 
 const SYNTHETIC_OR_PLACEHOLDER_MODEL = /^(?:<[^>]+>|synthetic|unknown|none|null|undefined|n\/a)$/i;
 
-const NOISE_PATH_PATTERNS: ReadonlyArray<RegExp> = [
+/** The directories a system clears by itself, up to where one program's files begin. */
+const TEMP_ROOT_PATTERNS: ReadonlyArray<RegExp> = [
   /^\/(?:private\/)?tmp(?:\/|$)/i,
-  /^\/(?:private\/)?var\/folders(?:\/|$)/i,
+  /^\/(?:private\/)?var\/folders(?:\/[^/]+\/[^/]+\/T)?(?:\/|$)/i,
+  /^[A-Za-z]:\/(?:Users\/[^/]+\/AppData\/Local\/Temp|Windows\/Temp)(?:\/|$)/i,
+];
+
+const NOISE_PATH_PATTERNS: ReadonlyArray<RegExp> = [
   /\/\.claude\/projects\/[^/]+\/memory(?:\/|$)/i,
   /\/\.claude\/(?:plans|todos)(?:\/|$)/i,
   /\/\.claude\/projects\/[^/]+\/(?:subagents|tool-results)(?:\/|$)/i,
   /\/\.codex\/sessions(?:\/|$)/i,
   /\/\.gemini\/antigravity\/brain(?:\/|$)/i,
-  /^[A-Za-z]:\/(?:Users\/[^/]+\/AppData\/Local\/Temp|Windows\/Temp)(?:\/|$)/i,
 ];
 
 function normalizePath(path: string): string {
@@ -41,12 +45,33 @@ export function cleanModelLabel(model: string | null | undefined): string | unde
  * Identifies ephemeral scratch paths (`/private/tmp`, `/tmp`, `/var/folders`) and agent
  * memory/plan directories (`~/.claude/projects/.../memory`) that should not pollute
  * repository coverage counts or masthead workspace identity.
+ *
+ * `root` is where the session worked. When that is itself a directory below a temporary one, such
+ * as a clone in `/tmp/fix`, the files in it are the work and not scratch.
  */
-export function isNoisePath(path: string | null | undefined): boolean {
+export function isNoisePath(path: string | null | undefined, root?: string): boolean {
   if (!path) return false;
   const normalized = normalizePath(path.trim());
   if (!normalized) return false;
-  return NOISE_PATH_PATTERNS.some((pattern) => pattern.test(normalized));
+  if (NOISE_PATH_PATTERNS.some((pattern) => pattern.test(normalized))) return true;
+  return (
+    TEMP_ROOT_PATTERNS.some((pattern) => pattern.test(normalized)) &&
+    !isInsideTempRoot(normalized, root)
+  );
+}
+
+function isInsideTempRoot(path: string, root: string | undefined): boolean {
+  // macOS reaches one directory as both `/tmp` and `/private/tmp`.
+  const plain = (value: string) =>
+    normalizePath(value.trim())
+      .replace(/^\/private(?=\/(?:tmp|var)\/)/i, '')
+      .replace(/\/+$/, '');
+  const base = plain(root ?? '');
+  const below = TEMP_ROOT_PATTERNS.some((pattern) => {
+    const prefix = pattern.exec(base)?.[0];
+    return prefix !== undefined && base.length > prefix.length;
+  });
+  return below && plain(path).startsWith(`${base}/`);
 }
 
 /**
@@ -54,11 +79,12 @@ export function isNoisePath(path: string | null | undefined): boolean {
  */
 export function partitionFiles<T extends { path: string }>(
   files: ReadonlyArray<T>,
+  root?: string,
 ): { repoFiles: T[]; noiseFiles: T[] } {
   const repoFiles: T[] = [];
   const noiseFiles: T[] = [];
   for (const file of files) {
-    if (isNoisePath(file.path)) noiseFiles.push(file);
+    if (isNoisePath(file.path, root)) noiseFiles.push(file);
     else repoFiles.push(file);
   }
   return { repoFiles, noiseFiles };

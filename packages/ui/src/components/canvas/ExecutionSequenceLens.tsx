@@ -80,7 +80,10 @@ export function turnCheckResult(
   return runs.length > 0 ? 'unread' : 'none';
 }
 
-export function classifyTimelineTurns(view: SessionView): {
+export function classifyTimelineTurns(
+  view: SessionView,
+  cwd?: string,
+): {
   items: ClassifiedTurn[];
   milestoneCount: number;
   chatterCount: number;
@@ -95,7 +98,7 @@ export function classifyTimelineTurns(view: SessionView): {
   }
 
   const items: ClassifiedTurn[] = view.turns.map((turn, idx) => {
-    const repoFiles = turn.files.filter((p) => !isNoisePath(p));
+    const repoFiles = turn.files.filter((p) => !isNoisePath(p, cwd));
     let editsCount = 0;
     let readsCount = 0;
     let commandsCount = 0;
@@ -164,7 +167,7 @@ export function classifyTimelineTurns(view: SessionView): {
     };
   });
 
-  const { repoFiles } = partitionFiles(view.changes.files);
+  const { repoFiles } = partitionFiles(view.changes.files, cwd);
   const unverifiedRepoCount = repoFiles.filter((f) => !f.verifiedAfter).length;
 
   let lastPassIdx = -1;
@@ -246,7 +249,7 @@ export function ExecutionSequenceLens({
     [view.changes.files],
   );
 
-  const classified = useMemo(() => classifyTimelineTurns(view), [view]);
+  const classified = useMemo(() => classifyTimelineTurns(view, cwd), [view, cwd]);
 
   const entries = useMemo<TimelineEntry[]>(() => {
     const src = classified.items;

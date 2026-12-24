@@ -136,8 +136,8 @@ export function VerificationMatrixLens({
   }, [copiedFix]);
 
   const { repoFiles, noiseFiles } = useMemo(
-    () => partitionFiles(view.changes.files),
-    [view.changes.files],
+    () => partitionFiles(view.changes.files, cwd),
+    [view.changes.files, cwd],
   );
   const effectiveFiles = repoFiles.length > 0 ? repoFiles : view.changes.files;
   const excludedNoiseFiles = repoFiles.length > 0 ? noiseFiles : [];

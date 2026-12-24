@@ -249,9 +249,9 @@ export function ProjectMapTopologySection({
     }> = [];
     const seenEditedPaths = new Set<string>();
 
-    const hasNonNoiseFiles = files.some((f) => !isNoisePath(f.path));
+    const hasNonNoiseFiles = files.some((f) => !isNoisePath(f.path, cwd));
     for (const lf of linkedFiles) {
-      if (hasNonNoiseFiles && isNoisePath(lf.path)) continue;
+      if (hasNonNoiseFiles && isNoisePath(lf.path, cwd)) continue;
       const relPath = lf.relativePath ?? shortPath(lf.path, cwd).replace(/^\.\//, '');
       if (seenEditedPaths.has(relPath)) continue;
       seenEditedPaths.add(relPath);
@@ -261,7 +261,7 @@ export function ProjectMapTopologySection({
       allEditedCandidates.push({ relPath, fileRow, linkedFile: lf });
     }
     for (const f of files) {
-      if (hasNonNoiseFiles && isNoisePath(f.path)) continue;
+      if (hasNonNoiseFiles && isNoisePath(f.path, cwd)) continue;
       const relPath = shortPath(f.path, cwd).replace(/^\.\//, '');
       if (seenEditedPaths.has(relPath)) continue;
       seenEditedPaths.add(relPath);
@@ -1320,7 +1320,7 @@ export function ProjectMapTopologySection({
           (f) =>
             f.status === 'repository-not-mapped' &&
             f.repository === repository.root &&
-            !isNoisePath(f.path),
+            !isNoisePath(f.path, cwd),
         );
         const allowing = allowingRepository === repository.root;
         const repoAllowError = allowingRepository === repository.root ? allowError : undefined;
@@ -1369,7 +1369,9 @@ export function ProjectMapTopologySection({
       })}
 
       {(['not-in-map', 'outside-repository', 'repository-unknown'] as const).map((status) => {
-        const unlinked = links.files.filter((f) => f.status === status && !isNoisePath(f.path));
+        const unlinked = links.files.filter(
+          (f) => f.status === status && !isNoisePath(f.path, cwd),
+        );
         if (unlinked.length === 0) return null;
         return (
           <div key={status} className="sys-unlinked-card">

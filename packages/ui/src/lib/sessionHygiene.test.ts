@@ -104,6 +104,21 @@ describe('sessionHygiene', () => {
     expect(isNoisePath('/Users/alice/dev/salidium/packages/ui/src/App.tsx')).toBe(false);
   });
 
+  it('counts the files of a clone in a temporary directory as the work it is', () => {
+    const files = ['/private/tmp/fix/src/a.ts', '/private/tmp/notes.md', '/repo/b.ts'].map((p) =>
+      fileRow(p, false),
+    );
+    const repo = (root?: string) => partitionFiles(files, root).repoFiles.map((f) => f.path);
+    expect(repo('/tmp/fix')).toEqual(['/private/tmp/fix/src/a.ts', '/repo/b.ts']);
+    expect(repo('/repo')).toEqual(['/repo/b.ts']);
+    // The temporary directory itself is no project, and neither is a name that only starts alike.
+    expect(repo('/private/tmp')).toEqual(['/repo/b.ts']);
+    expect(repo('/tmp/fi')).toEqual(['/repo/b.ts']);
+    expect(isNoisePath('/tmp/fix/.claude/plans/x.md', '/tmp/fix')).toBe(true);
+    expect(isNoisePath('/var/folders/k4/x1/T/fix/a.ts', '/var/folders/k4/x1/T/fix')).toBe(false);
+    expect(isNoisePath('/var/folders/k4/x1/T/a.ts', '/var/folders/k4/x1/T')).toBe(true);
+  });
+
   it('partitions repo files from noise files cleanly', () => {
     const files = [
       fileRow('/repo/src/index.ts', true),

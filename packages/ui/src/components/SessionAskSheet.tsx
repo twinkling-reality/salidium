@@ -177,7 +177,10 @@ export function SessionAskSheet({
     return () => clearTimeout(timer);
   }, [copiedSource]);
 
-  const { repoFiles } = useMemo(() => partitionFiles(view.changes.files), [view.changes.files]);
+  const { repoFiles } = useMemo(
+    () => partitionFiles(view.changes.files, cwd),
+    [view.changes.files, cwd],
+  );
   const truth = useMemo(() => summarizeVerificationTruth(view, repoFiles), [view, repoFiles]);
   const starterQuestions = useMemo(
     () => getSessionStarterQuestions(view, repoFiles, links, structural),

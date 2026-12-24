@@ -361,7 +361,10 @@ export function SystemArchitectureLens({
     return map;
   }, [links]);
 
-  const { repoFiles } = useMemo(() => partitionFiles(view.changes.files), [view.changes.files]);
+  const { repoFiles } = useMemo(
+    () => partitionFiles(view.changes.files, cwd),
+    [view.changes.files, cwd],
+  );
   const displayedFiles = repoFiles.length > 0 ? repoFiles : view.changes.files;
   const cleanedOverviewModel = cleanModelLabel(view.strip.model);
   const clusters = useMemo(

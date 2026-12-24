@@ -329,13 +329,14 @@ function BriefSegments({
 function sanitizeBriefMoves(
   moves: ReadonlyArray<CanvasBriefMove>,
   hasRepoFiles: boolean,
+  cwd: string,
 ): CanvasBriefMove[] {
   if (!hasRepoFiles) return [...moves];
   return moves.map((move) => {
     const filteredSegments = move.segments.filter((seg) => {
       if (seg.kind !== 'token') return true;
       if (seg.tokenKind !== 'file') return true;
-      return !isNoisePath(seg.focusPath);
+      return !isNoisePath(seg.focusPath, cwd);
     });
     return filteredSegments.length > 0 ? { ...move, segments: filteredSegments } : move;
   });
@@ -433,8 +434,8 @@ export function TypographicBrief({
   };
 
   const { repoFiles, noiseFiles } = useMemo(
-    () => partitionFiles(view.changes.files),
-    [view.changes.files],
+    () => partitionFiles(view.changes.files, cwd),
+    [view.changes.files, cwd],
   );
   const verificationTruth = useMemo(
     () => summarizeVerificationTruth(view, repoFiles),
@@ -442,7 +443,7 @@ export function TypographicBrief({
   );
 
   const enrichedMoves = useMemo(() => {
-    const cleaned = sanitizeBriefMoves(brief.moves, repoFiles.length > 0);
+    const cleaned = sanitizeBriefMoves(brief.moves, repoFiles.length > 0, cwd);
     return cleaned.map((move) => {
       if (move.kind !== 'epistemic-verification') return move;
       const extraReceiptTokens = extractReceiptTokens(view, move.segments);
@@ -457,7 +458,7 @@ export function TypographicBrief({
         segments: [...move.segments, ...extraSegments],
       };
     });
-  }, [brief.moves, repoFiles.length, view]);
+  }, [brief.moves, repoFiles.length, view, cwd]);
 
   const untouchedCallers = useMemo(() => {
     if (!links) return [] as Array<{ path: string; targetPath: string }>;
@@ -467,14 +468,14 @@ export function TypographicBrief({
       if (lf.status !== 'linked') continue;
       for (const n of lf.neighbours) {
         if (n.direction === 'imported-by' && n.nodeKind === 'file' && n.path && !n.changed) {
-          if (isNoisePath(n.path) || seen.has(n.path)) continue;
+          if (isNoisePath(n.path, cwd) || seen.has(n.path)) continue;
           seen.add(n.path);
           list.push({ path: n.path, targetPath: lf.path });
         }
       }
     }
     return list;
-  }, [links]);
+  }, [links, cwd]);
 
   if (mode === 'lead') {
     return (

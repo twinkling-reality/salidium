@@ -891,7 +891,10 @@ export function SessionCanvas(props: SessionCanvasProps) {
 
   const isDefaultPalette = !hasCustomCanvasPalette(styleConfig);
 
-  const { repoFiles } = useMemo(() => partitionFiles(view.changes.files), [view.changes.files]);
+  const { repoFiles } = useMemo(
+    () => partitionFiles(view.changes.files, cwd),
+    [view.changes.files, cwd],
+  );
   const verificationTruth = useMemo(
     () => summarizeVerificationTruth(view, repoFiles),
     [view, repoFiles],

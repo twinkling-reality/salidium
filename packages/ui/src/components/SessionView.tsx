@@ -406,7 +406,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
         }
       : ex;
   const showingPersonalized = personalized && !showOriginalTerms;
-  const { repoFiles } = partitionFiles(view.changes.files);
+  const { repoFiles } = partitionFiles(view.changes.files, state.cwd);
   const workspace = resolveWorkspaceDisplay(state.cwd, repoFiles);
   const cleanedModel = cleanModelLabel(state.model);
   const ep = entrypointMeta(state.entrypoint ?? summary?.entrypoint);
