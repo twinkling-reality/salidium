@@ -1484,9 +1484,57 @@ export function isCredentialDumpCommand(command: string): boolean {
 
 /** Where a command writes to: the target of a redirection, or of `tee`. */
 const WRITE_TARGET = /(?:>{1,2}\|?|\btee(?:\s+-a)?)\s*(["']?)([^\s"'|;&<>()]{1,4096})\1/g;
-/** The text an `echo` or a `printf` writes to a file: 1 the program, 2 the text, 3 the file. */
-const WRITTEN_TEXT =
-  /\b(echo|printf)(?=[\s])((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^"'|;&\n<>]){0,500})>{1,2}\|?\s*["']?([^\s"'|;&<>()]{1,4096})/g;
+const WRITER = /\b(?:echo|printf)(?=\s)/g;
+const WRITER_TARGET = />{1,2}\|?\s*["']?([^\s"'|;&<>()]{1,4096})/y;
+
+/** Replaces the text an `echo` or a `printf` writes into a sensitive file. */
+function withoutWrittenText(command: string): string {
+  // The first redirection after a place depends on the place and on the quote it is in. Every place
+  // read once is remembered, so many unfinished quotes do not make each reading start again.
+  const read = [new Int32Array(0), new Int32Array(0), new Int32Array(0)];
+  const ends: number[] = [];
+  const redirection = (from: number): number => {
+    if (read[0]?.length === 0) for (let q = 0; q < 3; q++) read[q] = new Int32Array(command.length);
+    const run = ends.push(-1);
+    let quote = 0;
+    for (let at = from; at < command.length; at++) {
+      const before = read[quote]?.[at] ?? 0;
+      if (before > 0) {
+        ends[run - 1] = ends[before - 1] ?? -1;
+        break;
+      }
+      (read[quote] as Int32Array)[at] = run;
+      const char = command[at];
+      if (char === '\\' && quote !== 2) at++;
+      else if (quote === 1) quote = char === '"' ? 0 : 1;
+      else if (quote === 2) quote = char === "'" ? 0 : 2;
+      else if (char === '"') quote = 1;
+      else if (char === "'") quote = 2;
+      else if (char === '>') {
+        ends[run - 1] = at;
+        break;
+      } else if (char && '|;&\n<'.includes(char)) break;
+    }
+    return ends[run - 1] ?? -1;
+  };
+  let out = '';
+  let cursor = 0;
+  const sensitive = new Map<number, boolean>();
+  for (const writer of command.matchAll(WRITER)) {
+    if (writer.index < cursor) continue;
+    const from = writer.index + writer[0].length;
+    const end = redirection(from);
+    if (end < 0) continue;
+    if (!sensitive.has(end)) {
+      WRITER_TARGET.lastIndex = end;
+      sensitive.set(end, isSensitiveShellWord(WRITER_TARGET.exec(command)?.[1] ?? ''));
+    }
+    if (!sensitive.get(end)) continue;
+    out += `${command.slice(cursor, from)} ${SUPPRESSED} `;
+    cursor = end;
+  }
+  return out + command.slice(cursor);
+}
 
 /**
  * A command without the text it writes into a sensitive file: the body of a here-document that
@@ -1511,9 +1559,5 @@ export function withoutSensitiveWrites(command: string): string {
     },
     true,
   );
-  return bodies.replace(WRITTEN_TEXT, (whole, program: string, text: string, target: string) =>
-    isSensitiveShellWord(target)
-      ? `${program} ${SUPPRESSED} ${whole.slice(program.length + text.length)}`
-      : whole,
-  );
+  return withoutWrittenText(bodies);
 }

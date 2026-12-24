@@ -59,13 +59,20 @@ function keyLinesEnd(text: string, from: number, limit: number): { end: number; 
   return { end, reached: true };
 }
 
+/** The end of a line without the marks and spaces that close it, read once from the back. */
+function endWithout(line: string, from: number): number {
+  let end = line.length;
+  while (end > from && /[\s"'`,\\]/.test(line[end - 1] ?? '')) end--;
+  return end;
+}
+
 /** Where the lines of a key that ends at `to` start, looking back no farther than `from`. */
 function keyLinesStart(text: string, from: number, to: number): number {
   // Cut out first, so that a search for a break never runs on past `to`.
   const region = text.slice(from, to);
   const lines: Array<{ at: number; line: string }> = [];
   let last = 0;
-  for (const m of region.matchAll(/\\+[nr]|%0[AD]|\n/gi)) {
+  for (const m of region.matchAll(/(?<!\\)\\+[nr]|%0[AD]|\n/gi)) {
     lines.push({ at: from + last, line: region.slice(last, m.index) });
     last = m.index + m[0].length;
   }
@@ -74,7 +81,7 @@ function keyLinesStart(text: string, from: number, to: number): number {
   for (let i = lines.length - 1; i >= 0; i--) {
     const { at, line } = lines[i] as { at: number; line: string };
     const mark = /^[\s"'`,|>#*+-]*/.exec(line)?.[0].length ?? 0;
-    const body = line.slice(mark).replace(/[\s"'`,\\]+$/, '');
+    const body = line.slice(mark, endWithout(line, mark));
     if (/^(?:[A-Za-z0-9+/=]|%2[BF]|%3D)*$/i.test(body)) {
       // The first line may be the rest of one that was cut.
       const cut = body !== '' && (i === 0 || (lines[i - 1]?.line ?? '').startsWith('…'));
