@@ -13,9 +13,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import {
+  endStop,
   expireCollectionPause,
   type PauseReason,
   pauseCollection,
+  readCollectionPause,
   readPausedIntervals,
   resumeCollection,
 } from '../ingest/collectionState.ts';
@@ -210,6 +212,24 @@ describe('what counts as a pause a person set', () => {
       [0, 24 * HOUR],
       [50 * HOUR, 74 * HOUR],
     ]);
+  });
+
+  it('stays when a daemon starts by itself, until the time the person was told', () => {
+    pauseCollection(home, 'manual', at(0));
+    endStop(home, at(10));
+    pauseCollection(home, 'stop', at(20));
+    endStop(home, at(30));
+    expect(readCollectionPause(home)).toMatchObject({
+      reason: 'manual',
+      manualFrom: at(0).toISOString(),
+      expiresAt: at(24 * 60).toISOString(),
+    });
+    endStop(home, at(25 * 60));
+    expect(readCollectionPause(home)).toBeUndefined();
+    pauseCollection(home, 'stop', at(26 * 60));
+    endStop(home, at(27 * 60));
+    expect(readCollectionPause(home)).toBeUndefined();
+    expect(ends()).toEqual([[0, 24 * 60]]);
   });
 
   it('is a pause from version 0.9.0, and a marker nobody can read', () => {

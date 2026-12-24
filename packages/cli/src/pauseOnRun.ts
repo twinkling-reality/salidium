@@ -15,12 +15,14 @@
  * typo printing the help text, clears nothing.
  *
  * - `informational` is not a person returning to Salidium: help and version, and the commands an
- *   agent, a hook or a script runs by itself. An agent that starts `salidium mcp` in a session must
+ *   agent, a hook, a script or the menu bar runs by itself. An agent that starts `salidium mcp` in a session must
  *   not end the pause its owner set for that session.
  * - `lifecycle` exists to preserve or change collection state itself, which is the ADR's own list.
  * - `worker` is a private entrypoint the daemon spawns itself. `__storage-composition` runs every
  *   time Analyze is pressed, and if it resumed, that press would silently undo a deliberate pause.
  * - `starts-daemon` brings back the process that drains the queue.
+ * - `daemon` is that process. The login service runs it after a crash or a restart of the computer, and
+ *   `storage compact` after its work, so it ends a stop and leaves a person's own pause (`endStop`).
  * - `ordinary` is everything else, and is the recovery step ADR 0003 describes.
  */
 export const PAUSE_POLICY = {
@@ -40,7 +42,7 @@ export const PAUSE_POLICY = {
   start: 'starts-daemon',
   open: 'starts-daemon',
   restart: 'starts-daemon',
-  daemon: 'starts-daemon',
+  daemon: 'daemon',
   show: 'ordinary',
   config: 'ordinary',
   maintenance: 'ordinary',
@@ -57,7 +59,7 @@ export const PAUSE_POLICY = {
   forget: 'ordinary',
   map: 'ordinary',
   consumer: 'ordinary',
-  companion: 'ordinary',
+  companion: 'informational',
   'check-session': 'informational',
   check: 'informational',
   'verify-turn': 'informational',
@@ -80,7 +82,7 @@ export const PAUSE_POLICY = {
   doctor: 'ordinary',
 } as const satisfies Record<
   string,
-  'informational' | 'lifecycle' | 'worker' | 'starts-daemon' | 'ordinary'
+  'informational' | 'lifecycle' | 'worker' | 'starts-daemon' | 'daemon' | 'ordinary'
 >;
 
 /**
@@ -113,12 +115,6 @@ export function clearsPauseOnRun(
   if (
     (command === 'storage' || command === 'maintenance') &&
     (argument === 'optimize' || argument === 'compact')
-  )
-    return false;
-  // Looking at the paired devices is one of the things a script does; pairing one is a person.
-  if (
-    command === 'companion' &&
-    (argument === undefined || ['list', 'status', 'help', '--help', '-h'].includes(argument))
   )
     return false;
   return pauseReason !== 'stop';

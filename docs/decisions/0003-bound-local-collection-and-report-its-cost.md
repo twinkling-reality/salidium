@@ -42,7 +42,8 @@ instead of a claim the implementation cannot keep.
 6. An ordinary pause is a 24-hour lease. The running daemon clears it when it expires, and an
    ordinary CLI command implicitly resumes an ordinary pause. A pause written by `salidium stop`
    stays in place across inspection and configuration commands until Salidium is explicitly started,
-   opened, restarted, or resumed. State-preserving lifecycle and offline maintenance commands never
+   opened, restarted, or resumed. A daemon that starts by itself, after a crash or at login, ends a
+   stop and leaves a pause a person set until its lease runs out. State-preserving lifecycle and offline maintenance commands never
    implicitly resume collection. The relay keeps the zero-subprocess marker check. If the daemon
    crashes while paused and no resuming command is run, automatic wall-clock expiry is not
    guaranteed; the next command that resumes collection must preserve the stopped interval in the

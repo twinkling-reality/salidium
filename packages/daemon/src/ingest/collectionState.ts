@@ -156,6 +156,28 @@ export function resumeCollection(home: string, now = new Date()): boolean {
   return true;
 }
 
+/**
+ * Lets a daemon that starts take up its work: a stop ends, and a pause a person set stays until the
+ * time they were told. The login service starts a daemon after a crash or a restart of the computer,
+ * and that is no person who came back.
+ */
+export function endStop(home: string, now = new Date()): void {
+  const pause = readCollectionPause(home);
+  if (pause?.manualUntil == null || Date.parse(pause.manualUntil) <= now.getTime()) {
+    resumeCollection(home, now);
+    return;
+  }
+  if (pause.reason === 'manual') return;
+  if (outlastsImport(home, pause, now))
+    recordPauseGap(home, 'collection-stopped-past-history', pause.pausedAt, now);
+  writePrivateJson(join(home, HOOK_PAUSE_FILE), {
+    ...pause,
+    pausedAt: pause.manualFrom ?? pause.pausedAt,
+    expiresAt: pause.manualUntil,
+    reason: 'manual',
+  } satisfies CollectionPause);
+}
+
 /** Writes down the span a person paused, up to the end they were told, and that it is a gap. */
 function closeManualPause(home: string, pause: CollectionPause, now: Date): void {
   const until = Date.parse(pause.manualUntil ?? pause.expiresAt);

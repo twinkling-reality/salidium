@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
 import {
   DEFAULT_PORT,
+  endStop,
   readCollectionPause,
   readSettings,
   SqliteStore,
@@ -271,6 +272,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     case 'daemon': {
       validateDaemonEnvironment();
+      if (!argv.includes('--no-resume')) endStop(salidiumHome);
       const handle = await startDaemon({ home: salidiumHome, version: VERSION });
       const shutdown = () => void handle.stop().then(() => process.exit(0));
       process.on('SIGINT', shutdown);

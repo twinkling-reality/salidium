@@ -41,10 +41,9 @@ describe('which commands clear a pause', () => {
     for (const command of ['mcp', 'check', 'check-session', 'verify-turn', 'hook'])
       for (const reason of ['manual', 'stop', undefined] as const)
         expect(clearsPauseOnRun(command, undefined, [], reason), command).toBe(false);
-    for (const read of [undefined, 'list', 'status', 'help'])
-      expect(clearsPauseOnRun('companion', read, [], 'manual'), String(read)).toBe(false);
-    for (const change of ['enable', 'disable', 'pair', 'revoke'])
-      expect(clearsPauseOnRun('companion', change, [], 'manual'), change).toBe(true);
+    // The menu bar runs `companion pair` during a pause and shows nothing about an end of it.
+    for (const action of [undefined, 'list', 'status', 'enable', 'disable', 'pair', 'revoke'])
+      expect(clearsPauseOnRun('companion', action, [], 'manual'), String(action)).toBe(false);
   });
 
   /*
@@ -54,7 +53,7 @@ describe('which commands clear a pause', () => {
   it('keeps a stop pause until a command starts the daemon again', () => {
     for (const command of ['status', 'show', 'storage', 'config', 'doctor', 'install-hooks'])
       expect(clearsPauseOnRun(command, undefined, [], 'stop')).toBe(false);
-    for (const command of ['up', 'start', 'open', 'restart', 'daemon'])
+    for (const command of ['up', 'start', 'open', 'restart'])
       expect(clearsPauseOnRun(command, undefined, [], 'stop')).toBe(true);
     expect(clearsPauseOnRun('storage', 'optimize', [], 'stop')).toBe(false);
     expect(clearsPauseOnRun('storage', 'compact', [], 'stop')).toBe(false);
