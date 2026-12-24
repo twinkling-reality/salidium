@@ -3,33 +3,9 @@ import type { SessionSummary } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { matchCommands, matchSessions } from '../lib/paletteSearch.ts';
 import { attentionCount, needsCheck, resolveSessionTrust } from '../lib/sessionHygiene.ts';
-import { sessionRequests } from '../lib/sessionRequests.ts';
 import { facetsForPreset, sourceLabel } from './HistoryFilter.tsx';
 import { perDayLabel } from './IngestStorage.tsx';
 import { writeLogNote } from './StorageComposition.tsx';
-
-describe('what was asked', () => {
-  const view = (...prompts: string[]) =>
-    ({
-      turns: prompts.map((prompt) => ({ prompt })),
-      report: { ask: { text: prompts.at(-1) ?? '' } },
-    }) as unknown as SessionView;
-
-  it('calls the first request the original one, and a later one the latest', () => {
-    expect(sessionRequests(view('Move invoice numbering', 'Backfill the existing rows'))).toEqual({
-      original: 'Move invoice numbering',
-      latest: 'Backfill the existing rows',
-    });
-  });
-
-  it('says it once when there was one request, and nothing when there was none', () => {
-    expect(sessionRequests(view('Move invoice numbering'))).toEqual({
-      original: 'Move invoice numbering',
-    });
-    expect(sessionRequests(view('ok'))).toBeUndefined();
-    expect(sessionRequests(view())).toBeUndefined();
-  });
-});
 
 describe('who said it', () => {
   it("does not credit the person's request to the agent", () => {

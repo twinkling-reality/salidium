@@ -22,6 +22,7 @@ import {
   parseHexRgb,
 } from '../lib/visualPresets.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { LastExchange } from './AgentText.tsx';
 import { InlineEvidencePopover } from './canvas/InlineEvidencePopover.tsx';
 import { EvidenceSheet } from './EvidenceSheet.tsx';
 import { RepoAccessCard } from './RepoAccessCard.tsx';
@@ -567,28 +568,6 @@ describe('SessionCanvas', () => {
       expect(page(lens)).not.toContain('failure status');
     }
 
-    const inspector = renderToStaticMarkup(
-      <InlineEvidencePopover
-        target={{
-          kind: 'token',
-          token: {
-            kind: 'token',
-            tokenKind: 'check',
-            label: run.label,
-            tone: 'bad',
-            epistemic: 'observed',
-            refs: [`call:${run.callId}`],
-            actionRef: run.callId,
-          },
-        }}
-        view={view}
-        onClose={() => {}}
-        onRef={() => {}}
-      />,
-    );
-    expect(inspector).toContain(line(failed));
-    expect(inspector).toContain('exit 0');
-
     Object.assign(view.changes, { files: [], unrecorded: 'Commands ran that may write files.' });
     view.review.groups = [];
     view.left.items = [];
@@ -636,7 +615,7 @@ describe('SessionCanvas', () => {
       );
     const inspector = renderToStaticMarkup(
       <InlineEvidencePopover
-        target={{ kind: 'node', nodeKind: 'modified', path: named.path }}
+        target={{ nodeKind: 'modified', path: named.path }}
         view={view}
         onClose={() => {}}
         onRef={() => {}}
@@ -778,7 +757,7 @@ describe('SessionCanvas', () => {
         sheet: renderToStaticMarkup(<EvidenceSheet view={shown} cwd="/repo" onRef={() => {}} />),
         inspector: renderToStaticMarkup(
           <InlineEvidencePopover
-            target={{ kind: 'node', nodeKind: 'modified', path: readme.path }}
+            target={{ nodeKind: 'modified', path: readme.path }}
             view={shown}
             onClose={() => {}}
             onRef={() => {}}
@@ -939,7 +918,7 @@ describe('SessionCanvas', () => {
     );
     const inspector = renderToStaticMarkup(
       <InlineEvidencePopover
-        target={{ kind: 'node', nodeKind: 'modified', path: file.path }}
+        target={{ nodeKind: 'modified', path: file.path }}
         view={shown}
         onClose={() => {}}
         onRef={() => {}}
@@ -964,7 +943,7 @@ describe('SessionCanvas', () => {
     const sheet = renderToStaticMarkup(<EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />);
     const inspector = renderToStaticMarkup(
       <InlineEvidencePopover
-        target={{ kind: 'node', nodeKind: 'modified', path: second.path }}
+        target={{ nodeKind: 'modified', path: second.path }}
         view={view}
         onClose={() => {}}
         onRef={() => {}}
@@ -2101,37 +2080,65 @@ describe('SessionCanvas', () => {
     }
   });
 
-  it('renders standalone Typographic Brief mode with word-sized evidence tokens (.ev-word) and spark-bars', () => {
+  it('shows the last request and the last answer whole, and no sentence made from file names', () => {
     const view = makeSessionView();
-    const html = renderToStaticMarkup(
-      <SessionCanvas
-        view={view}
-        sessionId="sess-1"
-        provider="claude-code"
-        cwd="/repo"
-        displayedExplanation={undefined}
-        showingPersonalized={false}
-        hasAlternate={false}
-        personalizerOpen={false}
-        onClosePersonalizer={() => {}}
-        hasCurrentPresentation={false}
-        explanationStatus="disabled"
-        explanationCadence="off"
-        lens="brief"
-        onRef={() => {}}
-      />,
-    );
+    const request = `Add studio lenses.\n\n${'Keep every name as it is. '.repeat(30)}THE END`;
+    const answer = `## Done\n\n${'The lenses are in. '.repeat(100)}\n\n- \`App.tsx\` has **both**\n\n| Test | Result |\n|---|---|\n| lens | passed |\n\n\`\`\`\nnpm test\n\`\`\`\n\nNot pushed.`;
+    if (view.report.ask) view.report.ask.text = request;
+    const [last] = view.turns.slice(-1);
+    if (last) last.lastMessage = answer;
+    const page = (lens: 'brief' | 'system', explained?: Explanation) =>
+      renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={explained}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus={explained ? 'generated' : 'disabled'}
+          explanationCadence="off"
+          lens={lens}
+          onRef={() => {}}
+        />,
+      );
+    for (const html of [page('brief'), page('system'), page('brief', makeExplanation())]) {
+      expect(html).toContain(request);
+      expect(html).toContain('The lenses are in. '.repeat(100).trim());
+      for (const part of [
+        '<h3>Done</h3>',
+        '<code>App.tsx</code> has <strong>both</strong>',
+        '<th>Result</th>',
+        '<td>passed</td>',
+        '<pre>npm test</pre>',
+        '<p>Not pushed.</p>',
+      ])
+        expect(html).toContain(part);
+      expect(html).not.toMatch(/data-move-kind|No answer to this request|Modified <|Removed </);
+    }
+    const brief = page('brief');
+    for (const part of ['Session brief', 'Changed files', 'Observed directly from this session'])
+      expect(brief).toContain(part);
+  });
 
-    expect(html).toContain('data-canvas-lens="brief"');
-    expect(html).toContain('Session brief');
-    expect(html).toContain('ev-word');
-    expect(html).toContain('ev-spark-bar');
-    expect(html).toContain('ev-spark-ticks');
-    expect(html).toContain('daemon.ts');
-    expect(html).toContain('App.tsx');
-    expect(html).toContain('Verification');
-    expect(html).toContain('Changed files');
-    expect(html).toContain('Observed directly from this session');
+  it('says when the last request has no recorded answer, and whose answer it shows then', () => {
+    const view = makeSessionView();
+    const [first, last] = view.turns;
+    if (!first || !last) throw new Error('the session has two turns');
+    first.lastMessage = 'The first part is in.';
+    last.lastMessage = undefined;
+    const page = () => renderToStaticMarkup(<LastExchange view={view} />);
+    expect(page()).toContain('No answer to this request is recorded.');
+    expect(page()).toMatch(/Answer to an earlier request.*The first part is in\./);
+    view.strip.status = 'working';
+    expect(page()).toContain('No answer to this request is recorded yet.');
+    last.lastMessage = 'All of it is in.';
+    expect(page()).toMatch(/Last answer.*All of it is in\./);
+    expect(page()).not.toMatch(/No answer|earlier|The first part/);
   });
 
   it('renders Summary lead card in Overview and supports toggling it via sections.briefLead', () => {
@@ -2230,7 +2237,6 @@ describe('SessionCanvas', () => {
     const popoverHtml = renderToStaticMarkup(
       <InlineEvidencePopover
         target={{
-          kind: 'node',
           nodeKind: 'modified',
           path: '/repo/packages/daemon/src/daemon.ts',
           callId: 'call-1',
@@ -2411,9 +2417,9 @@ describe('SessionCanvas', () => {
     expect(htmlSequenceSteer).toContain('run pnpm test');
   });
 
-  it('renders touch-first View Algebra toggle, 1-tap preset chips, tap-to-pin hooks, and Noru visual receipt badges', () => {
+  it('renders touch-first View Algebra toggle, 1-tap preset chips, tap-to-pin hooks, and a capture of the screen among the checks', () => {
     const view = makeSessionView();
-    view.verified.runs.push({
+    const capture = {
       id: 'ver-noru-1',
       callId: 'call-noru-cap',
       at: '2026-04-01T12:04:30.000Z',
@@ -2428,7 +2434,9 @@ describe('SessionCanvas', () => {
       stale: false,
       command: 'noru:get_latest_capture',
       turnIndex: 2,
-    });
+    } satisfies SessionView['verified']['runs'][number];
+    view.verified.runs.push(capture);
+    view.verified.summary.push({ ...capture, laterUnreadable: 0 });
 
     const html = renderToStaticMarkup(
       <SessionCanvas
@@ -2460,11 +2468,7 @@ describe('SessionCanvas', () => {
       'drift:invalidated',
       'drift:invalidated',
     ]);
-    expect(html).toContain('data-testid="noru-visual-receipt-badge"');
-    expect(html).toContain('visual · Noru');
-    expect(html).toContain('capture_01J9NORUFLOW');
-    expect(html).toContain('main_display');
-    expect(html).toContain('2732x2048');
+    expect(html).toContain('title="noru:get_latest_capture"');
   });
 
   it('fetches api.sessionLinks when executionLinks prop is omitted, lighting up Brief and View Algebra with AST callers', async () => {

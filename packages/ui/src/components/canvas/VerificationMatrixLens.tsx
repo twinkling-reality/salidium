@@ -175,13 +175,6 @@ export function VerificationMatrixLens({
           onClose={() => openInspection(null)}
           onRef={onRef}
           onAddSteeringIntent={onAddSteeringIntent}
-          onSelectPath={(path) =>
-            openInspection({
-              kind: 'node',
-              nodeKind: 'modified',
-              path,
-            })
-          }
         />
       )}
 
@@ -237,7 +230,6 @@ export function VerificationMatrixLens({
                             onRef(file.lastCallId);
                           } else {
                             openInspection({
-                              kind: 'node',
                               nodeKind: 'modified',
                               path: file.path,
                               callId: file.lastCallId,
@@ -349,7 +341,6 @@ export function VerificationMatrixLens({
                             onRef(file.lastCallId);
                           } else {
                             openInspection({
-                              kind: 'node',
                               nodeKind: 'modified',
                               path: file.path,
                               callId: file.lastCallId,
@@ -498,7 +489,6 @@ export function VerificationMatrixLens({
         onRef={onRef}
         onOpenFile={(path, ref) =>
           openInspection({
-            kind: 'node',
             nodeKind: 'modified',
             path,
             ...(ref ? { callId: ref } : {}),

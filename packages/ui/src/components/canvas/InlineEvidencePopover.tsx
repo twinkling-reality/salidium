@@ -7,7 +7,7 @@ import {
   sourceOf,
 } from '@salidium/core';
 import type { ExecutionLinks, FileLink, Neighbour } from '@salidium/project-map';
-import type { CanvasBriefTokenSegment, EpistemicDriftKind } from '@salidium/protocol';
+import type { EpistemicDriftKind } from '@salidium/protocol';
 import { type ReactElement, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { basename, dirname, shortPath } from '../../lib/format.ts';
@@ -19,17 +19,11 @@ import { Icon } from '../Icon.tsx';
 import { SheetSurface, useSheetLeaving } from '../SheetSurface.tsx';
 import { EDGE_KIND_WORDS } from '../WhereItSits.tsx';
 
-export type InlineInspectionTarget =
-  | {
-      kind: 'token';
-      token: CanvasBriefTokenSegment;
-    }
-  | {
-      kind: 'node';
-      nodeKind: 'modified' | 'upstream' | 'blast';
-      path: string;
-      callId?: string;
-    };
+export interface InlineInspectionTarget {
+  nodeKind: 'modified' | 'upstream' | 'blast';
+  path: string;
+  callId?: string;
+}
 
 export const DRIFT_BADGE_META: Record<
   Exclude<EpistemicDriftKind, 'unchanged'>,
@@ -182,7 +176,6 @@ export function InlineEvidencePopover({
   cwd,
   onClose,
   onRef,
-  onSelectPath,
   onAddSteeringIntent,
 }: {
   target: InlineInspectionTarget;
@@ -192,7 +185,6 @@ export function InlineEvidencePopover({
   cwd?: string;
   onClose: () => void;
   onRef: (ref: string) => void;
-  onSelectPath?: (path: string) => void;
   onAddSteeringIntent?: (intent: {
     action: SteeringActionKind;
     targetPath: string;
@@ -213,112 +205,15 @@ export function InlineEvidencePopover({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [leaving, onClose]);
 
-  // Portal into document.body in the browser so file/token inspection opens immediately as a
+  // Portal into document.body in the browser so file inspection opens immediately as a
   // Floating Studio Sheet at the right edge; stay inline under SSR/unit tests.
   const renderSheet = (node: ReactElement) =>
     typeof document !== 'undefined' && document.body ? createPortal(node, document.body) : node;
 
-  // Resolve primary path if this target represents a file, caller, or node
-  const primaryPath =
-    target.kind === 'node'
-      ? target.path
-      : target.token.tokenKind === 'file' || target.token.tokenKind === 'caller'
-        ? target.token.focusPath
-        : undefined;
+  const { path: primaryPath } = target;
+  const matchedFile = findMatchingFileRow(view, primaryPath, cwd);
 
-  const matchedFile = primaryPath ? findMatchingFileRow(view, primaryPath, cwd) : undefined;
-
-  // Case 1: Rollup token (file-rollup or caller-rollup)
-  if (
-    target.kind === 'token' &&
-    (target.token.tokenKind === 'file-rollup' || target.token.tokenKind === 'caller-rollup')
-  ) {
-    const token = target.token;
-    const paths =
-      token.focusPaths && token.focusPaths.length > 0
-        ? token.focusPaths
-        : token.refs.filter((r) => r.startsWith('file:')).map((r) => r.slice('file:'.length));
-
-    return renderSheet(
-      <SheetSurface
-        className="ev-inline-popover is-file-inspector"
-        aria-label={`Inspection for ${token.label}`}
-      >
-        <div className="ev-popover-head">
-          <div className="ev-popover-title-group">
-            <h4 className="ev-popover-title mono">{token.label}</h4>
-            <span className="ev-popover-sub">
-              {token.tokenKind === 'file-rollup' ? 'Modified files' : 'Unedited callers'} · observed
-            </span>
-          </div>
-          <div className="ev-popover-head-right">
-            <button
-              type="button"
-              className="studio-sheet-icon-btn"
-              onClick={onClose}
-              aria-label="Close inspection sheet"
-              title="Close (Esc)"
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-        </div>
-        <div className="ev-popover-scroll">
-          <ul className="ev-popover-rollup-list">
-            {paths.map((p) => {
-              const row = findMatchingFileRow(view, p, cwd);
-              const callerLinks = !row ? extractCallerTargetDetails(links, p) : [];
-              const firstEdge = callerLinks[0];
-              return (
-                <li key={p} className="ev-popover-rollup-item">
-                  <button
-                    type="button"
-                    className="ev-popover-rollup-btn mono"
-                    onClick={() => {
-                      if (onSelectPath) {
-                        onSelectPath(p);
-                      } else if (row?.lastCallId) {
-                        onRef(row.lastCallId);
-                      }
-                    }}
-                  >
-                    <span className="ev-popover-rollup-name">{basename(p)}</span>
-                    <span className="ev-popover-rollup-dir">{dirname(p)}</span>
-                  </button>
-                  {row ? (
-                    (() => {
-                      const rowBadge = fileVerificationBadge(row);
-                      return (
-                        <span className="ev-popover-rollup-meta mono num">
-                          <FileLines counts={row} />{' '}
-                          <span className={rowBadge.statusClass} title={rowBadge.title}>
-                            {rowBadge.glyph}
-                          </span>
-                        </span>
-                      );
-                    })()
-                  ) : firstEdge ? (
-                    <span className="ev-popover-rollup-meta mono">
-                      {firstEdge.impactKind === 'symbol-impacted'
-                        ? 'Symbol impact · '
-                        : firstEdge.impactKind === 'file-coupled'
-                          ? 'Other symbol · '
-                          : ''}
-                      {firstEdge.rule}
-                      {firstEdge.line ? ` · L${firstEdge.line}` : ''}
-                      {firstEdge.overlay === 'working-tree' ? ' · Uncommitted' : ''}
-                    </span>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      </SheetSurface>,
-    );
-  }
-
-  // Case 2: Edited file (either via token or topology node)
+  // An edited file
   if (matchedFile) {
     const drift = delta?.driftByPath[matchedFile.path];
     const driftMeta = drift && drift !== 'unchanged' ? DRIFT_BADGE_META[drift] : undefined;
@@ -535,194 +430,115 @@ export function InlineEvidencePopover({
     );
   }
 
-  // Case 3: Unedited caller or upstream dependency file/package
-  if (primaryPath) {
-    const callerTargets = extractCallerTargetDetails(links, primaryPath);
-    const hasLiveOverlay = callerTargets.some((t) => t.overlay === 'working-tree');
-    const actionRef = target.kind === 'node' ? target.callId : target.token.actionRef;
-    const relPath = cwd ? shortPath(primaryPath, cwd) : primaryPath;
+  // An unedited caller, or a file or package it depends on
+  const callerTargets = extractCallerTargetDetails(links, primaryPath);
+  const hasLiveOverlay = callerTargets.some((t) => t.overlay === 'working-tree');
+  const actionRef = target.callId;
+  const relPath = cwd ? shortPath(primaryPath, cwd) : primaryPath;
 
-    return renderSheet(
-      <SheetSurface
-        className="ev-inline-popover is-file-inspector"
-        aria-label={`Evidence for ${primaryPath}`}
-      >
-        <div className="ev-popover-head">
-          <div className="ev-popover-title-group">
-            <h4 className="ev-popover-title mono">{basename(primaryPath)}</h4>
-            <span className="ev-popover-sub">
-              {dirname(relPath) && <span className="mono">{dirname(relPath)} · </span>}
-              {target.kind === 'node' && target.nodeKind === 'upstream'
-                ? 'Imported dependency'
-                : 'Unedited downstream caller'}
-              {hasLiveOverlay ? ' · Uncommitted' : ''}
-            </span>
-          </div>
-          <div className="ev-popover-head-right">
-            <button
-              type="button"
-              className="studio-sheet-icon-btn"
-              onClick={onClose}
-              aria-label="Close inspection sheet"
-              title="Close (Esc)"
-            >
-              <Icon name="close" />
-            </button>
-          </div>
+  return renderSheet(
+    <SheetSurface
+      className="ev-inline-popover is-file-inspector"
+      aria-label={`Evidence for ${primaryPath}`}
+    >
+      <div className="ev-popover-head">
+        <div className="ev-popover-title-group">
+          <h4 className="ev-popover-title mono">{basename(primaryPath)}</h4>
+          <span className="ev-popover-sub">
+            {dirname(relPath) && <span className="mono">{dirname(relPath)} · </span>}
+            {target.nodeKind === 'upstream' ? 'Imported dependency' : 'Unedited downstream caller'}
+            {hasLiveOverlay ? ' · Uncommitted' : ''}
+          </span>
         </div>
-
-        <div className="ev-popover-scroll">
-          <div className="ev-popover-grid">
-            <div className="ev-popover-cell">
-              <span className="ev-popover-cell-label">Dependency links</span>
-              {callerTargets.length > 0 ? (
-                <ul className="ev-popover-rollup-list">
-                  {callerTargets.map((t, idx) => {
-                    const targetFile = findMatchingFileRow(view, t.targetPath, cwd);
-                    const targetBadge = targetFile ? fileVerificationBadge(targetFile) : undefined;
-                    const kindWord =
-                      EDGE_KIND_WORDS[t.kind as keyof typeof EDGE_KIND_WORDS] ?? t.kind;
-                    return (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: static edge list
-                      <li key={`${t.targetPath}:${idx}`} className="ev-popover-rollup-item">
-                        <span className="mono">
-                          {t.direction === 'imports-edited' ? 'Imports ' : 'Imported by '}
-                          <strong>{basename(t.targetPath)}</strong>
-                          {t.impactKind === 'symbol-impacted' && (
-                            <span className="ev-word-drift" data-tone="warn">
-                              Symbol impact
-                            </span>
-                          )}
-                        </span>
-                        <span className="ev-popover-rollup-meta mono">
-                          {kindWord}
-                          {t.line ? ` · L${t.line}` : ''}
-                          {targetBadge?.glyph && (
-                            <span
-                              className={` ${targetBadge.statusClass}`}
-                              title={targetBadge.title}
-                            >
-                              {' '}
-                              ({targetBadge.glyph})
-                            </span>
-                          )}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="ev-popover-reason">
-                  Linked in the project dependency graph with no direct edits in this session.
-                </p>
-              )}
-            </div>
-          </div>
+        <div className="ev-popover-head-right">
+          <button
+            type="button"
+            className="studio-sheet-icon-btn"
+            onClick={onClose}
+            aria-label="Close inspection sheet"
+            title="Close (Esc)"
+          >
+            <Icon name="close" />
+          </button>
         </div>
+      </div>
 
-        {(actionRef || onAddSteeringIntent) && (
-          <div className="ev-popover-foot">
-            {onAddSteeringIntent && (
-              <div className="ev-popover-steer-group">
-                <button
-                  type="button"
-                  className="ev-popover-action-btn is-planned"
-                  onClick={() =>
-                    onAddSteeringIntent({
-                      action: 'decouple-caller',
-                      targetPath: primaryPath,
-                    })
-                  }
-                >
-                  + Steer: Decouple Caller
-                </button>
-              </div>
+      <div className="ev-popover-scroll">
+        <div className="ev-popover-grid">
+          <div className="ev-popover-cell">
+            <span className="ev-popover-cell-label">Dependency links</span>
+            {callerTargets.length > 0 ? (
+              <ul className="ev-popover-rollup-list">
+                {callerTargets.map((t, idx) => {
+                  const targetFile = findMatchingFileRow(view, t.targetPath, cwd);
+                  const targetBadge = targetFile ? fileVerificationBadge(targetFile) : undefined;
+                  const kindWord =
+                    EDGE_KIND_WORDS[t.kind as keyof typeof EDGE_KIND_WORDS] ?? t.kind;
+                  return (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: static edge list
+                    <li key={`${t.targetPath}:${idx}`} className="ev-popover-rollup-item">
+                      <span className="mono">
+                        {t.direction === 'imports-edited' ? 'Imports ' : 'Imported by '}
+                        <strong>{basename(t.targetPath)}</strong>
+                        {t.impactKind === 'symbol-impacted' && (
+                          <span className="ev-word-drift" data-tone="warn">
+                            Symbol impact
+                          </span>
+                        )}
+                      </span>
+                      <span className="ev-popover-rollup-meta mono">
+                        {kindWord}
+                        {t.line ? ` · L${t.line}` : ''}
+                        {targetBadge?.glyph && (
+                          <span className={` ${targetBadge.statusClass}`} title={targetBadge.title}>
+                            {' '}
+                            ({targetBadge.glyph})
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="ev-popover-reason">
+                Linked in the project dependency graph with no direct edits in this session.
+              </p>
             )}
-            {actionRef && (
+          </div>
+        </div>
+      </div>
+
+      {(actionRef || onAddSteeringIntent) && (
+        <div className="ev-popover-foot">
+          {onAddSteeringIntent && (
+            <div className="ev-popover-steer-group">
               <button
                 type="button"
-                className="ev-popover-primary-btn"
-                onClick={() => onRef(actionRef)}
+                className="ev-popover-action-btn is-planned"
+                onClick={() =>
+                  onAddSteeringIntent({
+                    action: 'decouple-caller',
+                    targetPath: primaryPath,
+                  })
+                }
               >
-                <Icon name="record" />
-                <span>Inspect Linked Edit Record</span>
+                + Steer: Decouple Caller
               </button>
-            )}
-          </div>
-        )}
-      </SheetSurface>,
-    );
-  }
-
-  // Case 4: Check / Turn / Subagent / Command / Review token
-  if (target.kind === 'token') {
-    const token = target.token;
-    const matchedRun =
-      token.tokenKind === 'check' && token.actionRef
-        ? view.verified.runs.find((r) => r.callId === token.actionRef)
-        : undefined;
-
-    return renderSheet(
-      <SheetSurface
-        className="ev-inline-popover is-file-inspector"
-        aria-label={`Evidence for ${token.label}`}
-      >
-        <div className="ev-popover-head">
-          <div className="ev-popover-title-group">
-            <h4 className="ev-popover-title mono">{token.label}</h4>
-            <span className="ev-popover-sub">
-              {token.tokenKind} · {token.epistemic}
-            </span>
-          </div>
-          <div className="ev-popover-head-right">
-            <button
-              type="button"
-              className="studio-sheet-icon-btn"
-              onClick={onClose}
-              aria-label="Close inspection sheet"
-              title="Close (Esc)"
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-        </div>
-
-        <div className="ev-popover-scroll">
-          {matchedRun && (
-            <div className="ev-popover-grid">
-              <div className="ev-popover-cell">
-                <span className="ev-popover-cell-label">Command and scope</span>
-                <div className="ev-popover-cell-value mono">
-                  {matchedRun.command} · scope: {matchedRun.scope}
-                  {matchedRun.exit?.code !== undefined ? ` · exit ${matchedRun.exit.code}` : ''}
-                </div>
-                <CheckNote note={matchedRun.note} />
-              </div>
-              {matchedRun.failureExcerpt && (
-                <div className="ev-popover-cell">
-                  <span className="ev-popover-cell-label">Failure output</span>
-                  <pre className="ev-popover-pre mono">{matchedRun.failureExcerpt}</pre>
-                </div>
-              )}
             </div>
           )}
-        </div>
-
-        {token.actionRef && (
-          <div className="ev-popover-foot">
+          {actionRef && (
             <button
               type="button"
               className="ev-popover-primary-btn"
-              onClick={() => token.actionRef && onRef(token.actionRef)}
+              onClick={() => onRef(actionRef)}
             >
               <Icon name="record" />
-              <span>Open Raw Event Record</span>
+              <span>Inspect Linked Edit Record</span>
             </button>
-          </div>
-        )}
-      </SheetSurface>,
-    );
-  }
-
-  return null;
+          )}
+        </div>
+      )}
+    </SheetSurface>,
+  );
 }

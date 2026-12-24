@@ -247,7 +247,6 @@
     --custom-text-color: var(--gray-10) !important;
     --custom-muted-color: var(--gray-8) !important;
     --custom-connector-color: var(--gray-6) !important;
-    --ev-word-bg-mix: 8% !important;
     --ev-prose-letter-spacing: 0.004em !important;
   }
 }
@@ -262,7 +261,6 @@
   --custom-text-color: var(--gray-10) !important;
   --custom-muted-color: var(--gray-8) !important;
   --custom-connector-color: var(--gray-6) !important;
-  --ev-word-bg-mix: 8% !important;
   --ev-prose-letter-spacing: 0.004em !important;
 }
 

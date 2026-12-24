@@ -216,10 +216,11 @@ them in again and reads recent work from the agents' own session files.
 The interactive session canvas at the top of a report adapts its layout (`salidium.canvas-spec/v1`)
 to observed session telemetry and repository dependency links:
 
-- Four tabs show one session in four ways. **Brief** says what changed, why, and what still needs a
-  look. **Overview** shows the agent and its tools, the edited files, the checks, and the code map
-  (`Code Map & Impact`). **Steps** lists the turns in order. **Checks** shows which edited files a
-  passing check covers and what needs attention.
+- Four tabs show one session in four ways. **Brief** shows your last request and the agent's last
+  answer in their own words, then what changed and what still needs a look. **Overview** shows the
+  agent and its tools, the edited files, the checks, and the code map (`Code Map & Impact`).
+  **Steps** lists the turns in order. **Checks** shows which edited files a passing check covers and
+  what needs attention.
 - The code map in **Overview** has three levels of detail: `summary` leaves the map out and groups
   the edited files by folder, `standard` shows what they import and which files depend on them, and
   `full` shows more of both, with the rule and the line behind each link. Open the command menu

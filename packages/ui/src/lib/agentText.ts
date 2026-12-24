@@ -1,0 +1,112 @@
+/**
+ * Reads the marks an agent writes its answer with, so that the page can set headings, lists, tables
+ * and code. Nothing is left out: a mark this does not know stays in the text as it was written.
+ */
+export type TextBlock =
+  | { kind: 'heading' | 'text' | 'quote'; text: string }
+  | { kind: 'item'; mark: string; depth: number; text: string }
+  | { kind: 'code'; text: string }
+  | { kind: 'table'; head?: string[]; rows: string[][] }
+  | { kind: 'rule' };
+
+/** Three marks that close on the same line are code inside a sentence. */
+const FENCE = /^(\s*)(`{3,}(?!.*`)|~{3,})/;
+const HEADING = /^\s{0,3}#{1,6}\s+(\S.*)$/;
+const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const QUOTE = /^\s{0,3}>\s?(.*)$/;
+const ROW = /^\s*\|/;
+const DEEPEST = 3;
+
+function cells(line: string): string[] {
+  const inner = line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '');
+  return inner.split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll('\\|', '|'));
+}
+
+export function textBlocks(text: string): TextBlock[] {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const blocks: TextBlock[] = [];
+  /** The block that a next line without a mark goes on with. Line breaks are kept as written. */
+  let open: { kind: string; text: string } | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? '';
+    const fence = FENCE.exec(line);
+    const item = ITEM.exec(line);
+    const quote = QUOTE.exec(line);
+    const heading = HEADING.exec(line)?.[1];
+    if (fence) {
+      const [, indent = '', mark = ''] = fence;
+      const code: string[] = [];
+      const end = (at: string) => {
+        const words = at.trim();
+        return words.length >= mark.length && words === (mark[0] ?? '').repeat(words.length);
+      };
+      while (++i < lines.length && !end(lines[i] ?? '')) {
+        const inside = lines[i] ?? '';
+        code.push(inside.startsWith(indent) ? inside.slice(indent.length) : inside);
+      }
+      blocks.push({ kind: 'code', text: code.join('\n') });
+      open = undefined;
+    } else if (!line.trim()) {
+      open = undefined;
+    } else if (ROW.test(line)) {
+      const rows = [cells(line)];
+      while (ROW.test(lines[i + 1] ?? '')) rows.push(cells(lines[++i] ?? ''));
+      const headed = rows[1]?.every((cell) => /^:?-+:?$/.test(cell)) ?? false;
+      blocks.push(
+        headed ? { kind: 'table', head: rows[0], rows: rows.slice(2) } : { kind: 'table', rows },
+      );
+      open = undefined;
+    } else if (heading) {
+      blocks.push({ kind: 'heading', text: heading.trimEnd().replace(/\s#+$/, '').trimEnd() });
+      open = undefined;
+    } else if (RULE.test(line)) {
+      blocks.push({ kind: 'rule' });
+      open = undefined;
+    } else if (item) {
+      const [, indent = '', mark = '', words = ''] = item;
+      const depth = Math.min(DEEPEST, Math.floor(indent.replaceAll('\t', '    ').length / 2));
+      const block = { kind: 'item' as const, mark, depth, text: words };
+      blocks.push(block);
+      open = block;
+    } else if (quote && open?.kind !== 'quote') {
+      const block = { kind: 'quote' as const, text: quote[1] ?? '' };
+      blocks.push(block);
+      open = block;
+    } else if (open) {
+      open.text += `\n${open.kind === 'quote' && quote ? quote[1] : line.trim()}`;
+    } else {
+      const block = { kind: 'text' as const, text: line.trim() };
+      blocks.push(block);
+      open = block;
+    }
+  }
+  return blocks;
+}
+
+export type TextPart =
+  | { kind: 'plain' | 'code'; text: string }
+  | { kind: 'bold'; text: string }
+  | { kind: 'link'; text: string; to: string };
+
+const INLINE =
+  /(`+)(?!`)(.+?)(?<!`)\1(?!`)|\*\*(?=\S)(.+?)(?<=\S)\*\*|\[([^\]\n]+)\]\(([^()\s]+)\)/gs;
+
+/** The parts of one passage: code, bold words and links, and what stands between them. */
+export function textParts(text: string): TextPart[] {
+  const parts: TextPart[] = [];
+  let from = 0;
+  for (const match of text.matchAll(INLINE)) {
+    if (match.index > from) parts.push({ kind: 'plain', text: text.slice(from, match.index) });
+    const [, , code, bold, label, to] = match;
+    if (code !== undefined) parts.push({ kind: 'code', text: code });
+    else if (bold !== undefined) parts.push({ kind: 'bold', text: bold });
+    else if (label !== undefined && to !== undefined) parts.push({ kind: 'link', text: label, to });
+    from = match.index + match[0].length;
+  }
+  if (from < text.length) parts.push({ kind: 'plain', text: text.slice(from) });
+  return parts;
+}

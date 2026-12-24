@@ -1,6 +1,5 @@
 import {
   compileSteeringBrief,
-  composeCanvasBrief,
   computeSessionDelta,
   evaluateCanvasViewQuery,
   parseCanvasViewQuery,
@@ -928,42 +927,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
   const attentionTone: 'bad' | 'warn' | undefined =
     verificationTruth.failingRuns.length > 0 ? 'bad' : toReview > 0 ? 'warn' : undefined;
 
-  const briefView = useMemo<SessionView>(() => {
-    if (repoFiles.length === 0 || repoFiles.length >= view.changes.files.length) return view;
-    const repoPaths = new Set(repoFiles.map((f) => f.path));
-    const repoAdded = repoFiles.reduce((sum, f) => sum + f.linesAdded, 0);
-    const repoRemoved = repoFiles.reduce((sum, f) => sum + f.linesRemoved, 0);
-    return {
-      ...view,
-      strip: {
-        ...view.strip,
-        filesChanged: repoFiles.length,
-        linesAdded: repoAdded,
-        linesRemoved: repoRemoved,
-      },
-      changes: {
-        ...view.changes,
-        files: repoFiles,
-      },
-      verified: {
-        ...view.verified,
-        unverifiedFiles: view.verified.unverifiedFiles.filter((p) => repoPaths.has(p)),
-      },
-    };
-  }, [view, repoFiles]);
-
-  const briefSpec = useMemo(
-    () =>
-      composeCanvasBrief(briefView, {
-        links: resolvedLinks,
-        explanation: displayedExplanation,
-        delta: activeDelta,
-        crossLaneOverlaps: resolvedLinks?.crossLaneOverlaps,
-        freshness: effectiveFreshness,
-      }),
-    [briefView, resolvedLinks, displayedExplanation, activeDelta, effectiveFreshness],
-  );
-
   // Build docked panel body for filter / steer / personalize / rewind
   const { sheetTitle, sheetContent } = useMemo(() => {
     if (activeSheet === 'filter') {
@@ -1529,7 +1492,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
           <>
             <TypographicBrief
               view={view}
-              brief={briefSpec}
               mode="standalone"
               cwd={cwd}
               links={resolvedLinks}
@@ -1547,15 +1509,12 @@ export function SessionCanvas(props: SessionCanvasProps) {
               onOpenPersonalizer={() => handleOpenSheet('terms')}
               onSelectLens={(nextLens) => setCanvasLens(nextLens)}
               hoveredPath={activeBrushFile}
-              hoveredPaths={effectiveBrushedPaths}
               pinnedFile={pinnedFile}
               onHoverPath={setHoveredFile}
               onHoverFile={setHoveredFile}
               onPinFile={handleTogglePinFile}
-              onInspectToken={(token) => setBriefInspection({ kind: 'token', token })}
               onInspectPath={(path, callId) =>
                 setBriefInspection({
-                  kind: 'node',
                   nodeKind: 'modified',
                   path,
                   callId,
@@ -1574,13 +1533,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
                   onClose={() => setBriefInspection(null)}
                   onRef={onRef}
                   onAddSteeringIntent={handleAddSteeringIntent}
-                  onSelectPath={(path) =>
-                    setBriefInspection({
-                      kind: 'node',
-                      nodeKind: 'modified',
-                      path,
-                    })
-                  }
                 />
               ) : null}
             </SheetPresence>

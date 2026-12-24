@@ -313,7 +313,6 @@ export function canvasStyleToInlineVars(config: CanvasStyleConfig): Record<strin
     '--custom-accent-color': config.accentColor,
     '--custom-connector-width': `${config.connectorWidthPx}`,
     '--custom-connector-color': config.connectorColor,
-    '--ev-word-bg-mix': isLightSurface ? '4.5%' : '7.5%',
     '--ev-prose-letter-spacing': isLightSurface ? '0em' : '0.004em',
   };
 }
@@ -405,7 +404,6 @@ export function canvasStyleToOverrideVars(config: CanvasStyleConfig): Record<str
     copyVar('--custom-muted-color');
     copyVar('--custom-accent-color');
     copyVar('--custom-connector-color');
-    copyVar('--ev-word-bg-mix');
     copyVar('--ev-prose-letter-spacing');
   }
 

@@ -414,7 +414,6 @@ export function ExecutionSequenceLens({
                         onRef(row.lastCallId);
                       } else {
                         setInspectedTarget({
-                          kind: 'node',
                           nodeKind: 'modified',
                           path: filePath,
                           callId: row?.lastCallId,
@@ -546,13 +545,6 @@ export function ExecutionSequenceLens({
           onClose={() => setInspectedTarget(null)}
           onRef={onRef}
           onAddSteeringIntent={onAddSteeringIntent}
-          onSelectPath={(path) =>
-            setInspectedTarget({
-              kind: 'node',
-              nodeKind: 'modified',
-              path,
-            })
-          }
         />
       )}
 

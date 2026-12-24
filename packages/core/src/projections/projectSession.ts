@@ -551,7 +551,8 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
           : files[0]?.path,
       ask: asked?.prompt
         ? {
-            text: clip(asked.prompt, 300),
+            // Whole: the page shows it in the person's own words. Turn headers have the short form.
+            text: [asked.prompt, ...(asked.added ?? []).map((more) => more.text)].join('\n\n'),
             epistemic: 'reported',
             refs: [],
             at: asked.startedAt,

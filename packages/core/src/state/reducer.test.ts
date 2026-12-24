@@ -105,6 +105,17 @@ describe('reducer: straightforward successful task', () => {
   });
 });
 
+describe('the last request', () => {
+  it('is kept whole, with what the person added while the agent worked on it', () => {
+    const b = new EventBuilder();
+    const request = `Move the invoices.\n\n${'Keep every number. '.repeat(40)}THE END`;
+    const turn = (id: string, prompt: string) =>
+      b.raw({ id, kind: 'turn.started', turnId: 'p1', prompt });
+    const { state } = run([b.sessionStarted(), turn('one', request), turn('two', 'Also the docs')]);
+    expect(projectSession(state).report.ask?.text).toBe(`${request}\n\nAlso the docs`);
+  });
+});
+
 describe('reducer: unverified claim and destructive commands', () => {
   it('flags a claim of passing tests when nothing ran, and destructive commands', () => {
     const b = new EventBuilder();

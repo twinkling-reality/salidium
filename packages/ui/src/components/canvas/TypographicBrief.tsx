@@ -7,14 +7,9 @@ import {
   totalLines,
 } from '@salidium/core';
 import type { ExecutionLinks } from '@salidium/project-map';
-import type {
-  CanvasBriefMove,
-  CanvasBriefSegment,
-  CanvasBriefSpec,
-  CanvasBriefTokenSegment,
-} from '@salidium/protocol';
+import type { CanvasBriefSpec } from '@salidium/protocol';
 import { useMemo, useState } from 'react';
-import { basename, cleanSessionTitle, timeOfDay } from '../../lib/format.ts';
+import { basename, timeOfDay } from '../../lib/format.ts';
 import { isAutomaticModel } from '../../lib/modelName.ts';
 import { checkResult, fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
 import {
@@ -27,7 +22,7 @@ import {
   splitDisplayPath,
   summarizeVerificationTruth,
 } from '../../lib/sessionHygiene.ts';
-import { sessionRequests } from '../../lib/sessionRequests.ts';
+import { LastExchange } from '../AgentText.tsx';
 import { CheckNote, OfAnotherSession } from '../CheckNote.tsx';
 import { FileLines, FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
@@ -63,308 +58,9 @@ function matchesSinglePath(
   return focusPath.endsWith(`/${cleanHover}`) || cleanHover.endsWith(`/${focusPath}`);
 }
 
-export function matchesTokenHover(
-  seg: CanvasBriefTokenSegment,
-  hoveredPath: string | null | undefined,
-  hoveredPaths?: ReadonlySet<string> | null,
-): boolean {
-  const tokenPaths =
-    seg.focusPaths && seg.focusPaths.length > 0
-      ? seg.focusPaths
-      : seg.focusPath
-        ? [seg.focusPath]
-        : [];
-  if (tokenPaths.length === 0) return false;
-
-  if (hoveredPaths && hoveredPaths.size > 0) {
-    for (const tp of tokenPaths) {
-      for (const hp of hoveredPaths) {
-        if (matchesSinglePath(tp, hp)) return true;
-      }
-    }
-  }
-  if (hoveredPath) {
-    for (const tp of tokenPaths) {
-      if (matchesSinglePath(tp, hoveredPath)) return true;
-    }
-  }
-  return false;
-}
-
-function extractReceiptTokens(
-  view: SessionView,
-  existingSegments: ReadonlyArray<CanvasBriefSegment>,
-): CanvasBriefTokenSegment[] {
-  const extraTokens: CanvasBriefTokenSegment[] = [];
-  const existingText = existingSegments
-    .map((s) => (s.kind === 'text' ? s.text : `${s.label} ${s.detail ?? ''}`))
-    .join(' ');
-
-  for (const run of view.verified.runs) {
-    const rawCmd = run.command ?? '';
-    const rawLabel = run.label ?? '';
-    const rawSummary = (run as { summary?: string }).summary ?? '';
-    const combined = `${rawCmd} ${rawLabel} ${rawSummary}`.trim();
-
-    const isNoru =
-      rawCmd.startsWith('noru:') ||
-      run.runner === 'noru' ||
-      /\bcapture_[A-Za-z0-9_-]+/.test(combined);
-    const isPalate =
-      rawCmd.startsWith('palate:') ||
-      run.runner === 'palate' ||
-      (run.method as string) === 'design';
-
-    if (!isNoru && !isPalate) continue;
-
-    const captureMatch = /\b(capture_[A-Za-z0-9_-]+)\b/.exec(combined);
-    const targetMatch = /\b(main_display|frontmost_window)\b/.exec(combined);
-    const dimMatch = /\b(\d{2,5}\s*[x×]\s*\d{2,5})\b/.exec(combined);
-
-    if (isNoru) {
-      const capId = captureMatch?.[1] ?? (rawCmd.startsWith('noru:') ? rawCmd : 'noru-capture');
-      if (existingText.includes(capId) && existingText.includes('Noru')) continue;
-      const detailParts = [
-        captureMatch?.[1],
-        targetMatch?.[1],
-        dimMatch?.[1]?.replace(/\s+/g, ''),
-      ].filter((p): p is string => Boolean(p));
-      const detail =
-        detailParts.length > 0
-          ? detailParts.join(' · ')
-          : rawSummary || (rawLabel !== rawCmd ? rawLabel : undefined);
-      extraTokens.push({
-        kind: 'token',
-        tokenKind: 'check',
-        label: rawCmd.startsWith('noru:') ? rawCmd : 'noru:get_latest_capture',
-        detail,
-        epistemic: run.epistemic ?? 'observed',
-        tone: run.outcome === 'fail' ? 'bad' : run.outcome === 'partial' ? 'warn' : 'good',
-        refs: [run.callId],
-        actionRef: run.callId,
-      });
-    } else if (isPalate) {
-      if (existingText.toLowerCase().includes('palate')) continue;
-      extraTokens.push({
-        kind: 'token',
-        tokenKind: 'check',
-        label: rawCmd.startsWith('palate:') ? rawCmd : 'palate:design-gate',
-        detail: rawSummary || rawLabel || undefined,
-        epistemic: run.epistemic ?? 'observed',
-        tone: run.outcome === 'fail' ? 'bad' : run.outcome === 'partial' ? 'warn' : 'good',
-        refs: [run.callId],
-        actionRef: run.callId,
-      });
-    }
-  }
-  return extraTokens;
-}
-
-function WordSizedToken({
-  seg,
-  isBrushed,
-  isPinned = false,
-  onHoverPath,
-  onHoverPaths,
-  onPinFile,
-  onInspectToken,
-  onRef,
-}: {
-  seg: CanvasBriefTokenSegment;
-  isBrushed: boolean;
-  isPinned?: boolean;
-  onHoverPath?: (path: string | null) => void;
-  onHoverPaths?: (paths: ReadonlyArray<string> | null) => void;
-  onPinFile?: (path: string | null) => void;
-  onInspectToken?: (seg: CanvasBriefTokenSegment) => void;
-  onRef: (ref: string) => void;
-}) {
-  const hasDelta = seg.additions !== undefined && seg.deletions !== undefined;
-  const totalDelta = hasDelta ? Math.max(1, (seg.additions ?? 0) + (seg.deletions ?? 0)) : 1;
-  const addPct = hasDelta ? Math.round(((seg.additions ?? 0) / totalDelta) * 100) : 0;
-  const delPct = hasDelta ? Math.max(0, 100 - addPct) : 0;
-  const driftMeta =
-    seg.deltaStatus && seg.deltaStatus !== 'unchanged'
-      ? DRIFT_BADGE_META[seg.deltaStatus]
-      : undefined;
-
-  const combinedText = `${seg.label} ${seg.detail ?? ''}`;
-  const isNoruReceipt =
-    seg.label.startsWith('noru:') ||
-    /\bcapture_[A-Za-z0-9_-]+/.test(combinedText) ||
-    /\bnoru\b/i.test(combinedText);
-  const isPalateReceipt = seg.label.startsWith('palate:') || /\bpalate\b/i.test(combinedText);
-
-  const primaryFocusPath = seg.focusPath ?? seg.focusPaths?.[0] ?? null;
-
-  const handleEnter = () => {
-    const paths =
-      seg.focusPaths && seg.focusPaths.length > 0
-        ? seg.focusPaths
-        : seg.focusPath
-          ? [seg.focusPath]
-          : [];
-    if (paths.length > 0 && onHoverPaths) {
-      onHoverPaths(paths);
-    }
-    if (primaryFocusPath && onHoverPath) {
-      onHoverPath(primaryFocusPath);
-    }
-  };
-  const handleLeave = () => {
-    if (onHoverPaths) {
-      onHoverPaths(null);
-    }
-    if (primaryFocusPath && onHoverPath) {
-      onHoverPath(null);
-    }
-  };
-  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (primaryFocusPath && onPinFile) {
-      onPinFile(primaryFocusPath);
-    }
-    if ((e.metaKey || e.ctrlKey) && seg.actionRef) {
-      onRef(seg.actionRef);
-      return;
-    }
-    if (onInspectToken) {
-      onInspectToken(seg);
-      return;
-    }
-    if (seg.actionRef) {
-      onRef(seg.actionRef);
-    }
-  };
-
-  return (
-    <button
-      type="button"
-      className={`ev-word canvas-claim-cite ${primaryFocusPath ? 'canvas-footprint-row' : ''} ${isBrushed || isPinned ? 'is-brushed' : ''} ${isPinned ? 'is-pinned' : ''}`}
-      data-tone={seg.tone}
-      data-epistemic={seg.epistemic}
-      data-token-kind={seg.tokenKind}
-      data-delta-status={seg.deltaStatus}
-      data-pinned={isPinned ? 'true' : undefined}
-      onMouseEnter={handleEnter}
-      onMouseLeave={handleLeave}
-      onFocus={handleEnter}
-      onBlur={handleLeave}
-      onClick={handleClick}
-      title={
-        seg.actionRef
-          ? `${seg.label}${seg.detail ? ` (${seg.detail})` : ''} · ${seg.epistemic} · Click to inspect evidence`
-          : `${seg.label}${seg.detail ? ` (${seg.detail})` : ''} · ${seg.epistemic}`
-      }
-    >
-      {isNoruReceipt && !seg.label.includes('visual · Noru') && (
-        <span className="ev-word-visual-badge mono" data-testid="noru-visual-receipt-badge">
-          visual · Noru
-        </span>
-      )}
-      {isPalateReceipt && !seg.label.includes('design · Palate') && (
-        <span className="ev-word-design-badge mono" data-testid="palate-design-receipt-badge">
-          design · Palate
-        </span>
-      )}
-      <span className="ev-word-label">{seg.label}</span>
-      {driftMeta && (
-        <span className="ev-word-drift" data-tone={driftMeta.tone} title={driftMeta.label}>
-          {driftMeta.short}
-        </span>
-      )}
-      {hasDelta ? (
-        <span className="ev-word-delta">
-          <span className="ev-word-add">+{seg.additions}</span>
-          <span className="ev-word-del">-{seg.deletions}</span>
-          <span className="ev-spark-bar" aria-hidden="true">
-            <span className="is-add" style={{ width: `${addPct}%` }} />
-            <span className="is-del" style={{ width: `${delPct}%` }} />
-          </span>
-        </span>
-      ) : seg.detail ? (
-        <span className="ev-word-detail">{seg.detail}</span>
-      ) : null}
-      {seg.checkOutcomes && seg.checkOutcomes.length > 0 && (
-        <span className="ev-spark-ticks" aria-hidden="true">
-          {seg.checkOutcomes.map((outcome, idx) => (
-            <span
-              // biome-ignore lint/suspicious/noArrayIndexKey: ordered chronological check sequence
-              key={`${idx}:${outcome}`}
-              className={`ev-spark-tick is-${outcome}`}
-            />
-          ))}
-        </span>
-      )}
-    </button>
-  );
-}
-
-function BriefSegments({
-  segments,
-  hoveredPath,
-  hoveredPaths,
-  pinnedFile,
-  onHoverPath,
-  onHoverPaths,
-  onPinFile,
-  onInspectToken,
-  onRef,
-}: {
-  segments: ReadonlyArray<CanvasBriefSegment>;
-  hoveredPath?: string | null;
-  hoveredPaths?: ReadonlySet<string> | null;
-  pinnedFile?: string | null;
-  onHoverPath?: (path: string | null) => void;
-  onHoverPaths?: (paths: ReadonlyArray<string> | null) => void;
-  onPinFile?: (path: string | null) => void;
-  onInspectToken?: (seg: CanvasBriefTokenSegment) => void;
-  onRef: (ref: string) => void;
-}) {
-  return (
-    <>
-      {segments.map((seg, idx) => {
-        if (seg.kind === 'text') {
-          // biome-ignore lint/suspicious/noArrayIndexKey: static interleaved text segment
-          return <span key={`t:${idx}`}>{seg.text}</span>;
-        }
-        return (
-          <WordSizedToken
-            // biome-ignore lint/suspicious/noArrayIndexKey: static interleaved token segment
-            key={`k:${idx}:${seg.label}`}
-            seg={seg}
-            isBrushed={matchesTokenHover(seg, hoveredPath, hoveredPaths)}
-            isPinned={Boolean(pinnedFile && matchesTokenHover(seg, pinnedFile, null))}
-            onHoverPath={onHoverPath}
-            onHoverPaths={onHoverPaths}
-            onPinFile={onPinFile}
-            onInspectToken={onInspectToken}
-            onRef={onRef}
-          />
-        );
-      })}
-    </>
-  );
-}
-
-function sanitizeBriefMoves(
-  moves: ReadonlyArray<CanvasBriefMove>,
-  hasRepoFiles: boolean,
-  cwd: string,
-): CanvasBriefMove[] {
-  if (!hasRepoFiles) return [...moves];
-  return moves.map((move) => {
-    const filteredSegments = move.segments.filter((seg) => {
-      if (seg.kind !== 'token') return true;
-      if (seg.tokenKind !== 'file') return true;
-      return !isNoisePath(seg.focusPath, cwd);
-    });
-    return filteredSegments.length > 0 ? { ...move, segments: filteredSegments } : move;
-  });
-}
-
 export function TypographicBrief({
   view,
-  brief,
+  archetype,
   mode,
   cwd = '',
   links,
@@ -382,19 +78,17 @@ export function TypographicBrief({
   onOpenPersonalizer,
   onSelectLens,
   hoveredPath,
-  hoveredPaths,
   pinnedFile,
   onHoverPath,
   onHoverFile,
-  onHoverPaths,
   onPinFile,
-  onInspectToken,
   onInspectPath,
   onRef,
   onOpenStandaloneBrief,
 }: {
   view: SessionView;
-  brief: CanvasBriefSpec;
+  /** Names the kind of session on the card of the Overview. */
+  archetype?: CanvasBriefSpec['archetype'];
   mode: 'standalone' | 'lead';
   cwd?: string;
   links?: ExecutionLinks | null;
@@ -412,25 +106,20 @@ export function TypographicBrief({
   onOpenPersonalizer?: () => void;
   onSelectLens?: (lens: 'system' | 'sequence' | 'verification' | 'brief') => void;
   hoveredPath?: string | null;
-  hoveredPaths?: ReadonlySet<string> | null;
   pinnedFile?: string | null;
   onHoverPath?: (path: string | null) => void;
   onHoverFile?: (path: string | null) => void;
-  onHoverPaths?: (paths: ReadonlyArray<string> | null) => void;
   onPinFile?: (path: string | null) => void;
-  onInspectToken?: (seg: CanvasBriefTokenSegment) => void;
   onInspectPath?: (path: string, callId?: string) => void;
   onRef: (ref: string) => void;
   onOpenStandaloneBrief?: () => void;
 }) {
   const summariesOn = explanationCadence !== undefined && explanationCadence !== 'off';
-  const [localHoveredPaths, setLocalHoveredPaths] = useState<ReadonlySet<string> | null>(null);
   const [localPinnedFile, setLocalPinnedFile] = useState<string | null>(null);
   const [showNoiseFiles, setShowNoiseFiles] = useState(false);
 
   const effectivePinnedFile = pinnedFile !== undefined ? pinnedFile : localPinnedFile;
   const effectiveHoveredPath = effectivePinnedFile ?? hoveredPath;
-  const effectiveHoveredPaths = hoveredPaths ?? localHoveredPaths;
 
   const handleHoverPath = (path: string | null) => {
     onHoverPath?.(path);
@@ -445,14 +134,6 @@ export function TypographicBrief({
     }
   };
 
-  const handleHoverPaths = (paths: ReadonlyArray<string> | null) => {
-    if (onHoverPaths) {
-      onHoverPaths(paths);
-    } else {
-      setLocalHoveredPaths(paths && paths.length > 0 ? new Set(paths) : null);
-    }
-  };
-
   const { repoFiles, noiseFiles } = useMemo(
     () => partitionFiles(view.changes.files, cwd),
     [view.changes.files, cwd],
@@ -461,24 +142,6 @@ export function TypographicBrief({
     () => summarizeVerificationTruth(view, repoFiles),
     [view, repoFiles],
   );
-
-  const enrichedMoves = useMemo(() => {
-    const cleaned = sanitizeBriefMoves(brief.moves, repoFiles.length > 0, cwd);
-    return cleaned.map((move) => {
-      if (move.kind !== 'epistemic-verification') return move;
-      const extraReceiptTokens = extractReceiptTokens(view, move.segments);
-      if (extraReceiptTokens.length === 0) return move;
-      const extraSegments: CanvasBriefSegment[] = [];
-      for (const tok of extraReceiptTokens) {
-        extraSegments.push({ kind: 'text', text: ' ' });
-        extraSegments.push(tok);
-      }
-      return {
-        ...move,
-        segments: [...move.segments, ...extraSegments],
-      };
-    });
-  }, [brief.moves, repoFiles.length, view, cwd]);
 
   const untouchedCallers = useMemo(() => {
     if (!links) return [] as Array<{ path: string; targetPath: string }>;
@@ -501,7 +164,7 @@ export function TypographicBrief({
     return (
       <section className="ev-brief ev-brief-lead-card" aria-label="Session summary">
         <div className="ev-brief-lead-top">
-          <span className="ev-brief-archetype">{briefLabel(brief.archetype, view)}</span>
+          {archetype && <span className="ev-brief-archetype">{briefLabel(archetype, view)}</span>}
           {onOpenStandaloneBrief && (
             <button
               type="button"
@@ -513,34 +176,10 @@ export function TypographicBrief({
             </button>
           )}
         </div>
-        <p className="ev-brief-paragraph">
-          {enrichedMoves.map((move, mIdx) => (
-            <span key={move.kind} className="ev-brief-move-inline" data-move-kind={move.kind}>
-              {mIdx > 0 && ' '}
-              <BriefSegments
-                segments={move.segments}
-                hoveredPath={effectiveHoveredPath}
-                hoveredPaths={effectiveHoveredPaths}
-                pinnedFile={effectivePinnedFile}
-                onHoverPath={handleHoverPath}
-                onHoverPaths={handleHoverPaths}
-                onPinFile={handlePinFile}
-                onInspectToken={onInspectToken}
-                onRef={onRef}
-              />
-            </span>
-          ))}
-        </p>
+        <LastExchange view={view} />
       </section>
     );
   }
-
-  const scopeAndImpactMoves = enrichedMoves.filter(
-    (m) => m.kind === 'action-scope' || m.kind === 'mechanism-blast',
-  );
-  const verifyAndFocusMoves = enrichedMoves.filter(
-    (m) => m.kind === 'epistemic-verification' || m.kind === 'next-focus',
-  );
 
   const rankedRepoFiles = [...repoFiles].sort((a, b) => {
     const aUnver = isUnchecked(a) ? 1 : 0;
@@ -567,7 +206,6 @@ export function TypographicBrief({
   };
 
   const cleanedModelAttr = ex ? cleanModelLabel(ex.model) : undefined;
-  const requests = ex ? undefined : sessionRequests(view);
 
   const [latestFail] = verificationTruth.failingRuns;
 
@@ -625,115 +263,14 @@ export function TypographicBrief({
                 </div>
               )}
 
-              {scopeAndImpactMoves.length > 0 && (
-                <div className="ev-brief-grounded">
-                  <p className="ev-brief-paragraph">
-                    {scopeAndImpactMoves.map((move, idx) => (
-                      <span
-                        key={move.kind}
-                        className="ev-brief-move-inline"
-                        data-move-kind={move.kind}
-                      >
-                        {idx > 0 && ' '}
-                        <BriefSegments
-                          segments={move.segments}
-                          hoveredPath={effectiveHoveredPath}
-                          hoveredPaths={effectiveHoveredPaths}
-                          pinnedFile={effectivePinnedFile}
-                          onHoverPath={handleHoverPath}
-                          onHoverPaths={handleHoverPaths}
-                          onPinFile={handlePinFile}
-                          onInspectToken={onInspectToken}
-                          onRef={onRef}
-                        />
-                      </span>
-                    ))}
-                  </p>
-                </div>
-              )}
+              <div className="ev-brief-grounded">
+                <LastExchange view={view} />
+              </div>
             </>
           ) : (
             <div className="ev-brief-thesis">
-              {scopeAndImpactMoves.length > 0 && (
-                <p className="ev-brief-lead">
-                  {scopeAndImpactMoves.map((move, idx) => (
-                    <span
-                      key={move.kind}
-                      className="ev-brief-move-inline"
-                      data-move-kind={move.kind}
-                    >
-                      {idx > 0 && ' '}
-                      <BriefSegments
-                        segments={move.segments}
-                        hoveredPath={effectiveHoveredPath}
-                        hoveredPaths={effectiveHoveredPaths}
-                        pinnedFile={effectivePinnedFile}
-                        onHoverPath={handleHoverPath}
-                        onHoverPaths={handleHoverPaths}
-                        onPinFile={handlePinFile}
-                        onInspectToken={onInspectToken}
-                        onRef={onRef}
-                      />
-                    </span>
-                  ))}
-                </p>
-              )}
-
-              {verifyAndFocusMoves.length > 0 ? (
-                <p className="ev-brief-paragraph is-verification">
-                  {verifyAndFocusMoves.map((move, idx) => (
-                    <span
-                      key={move.kind}
-                      className="ev-brief-move-inline"
-                      data-move-kind={move.kind}
-                    >
-                      {idx > 0 && ' '}
-                      <BriefSegments
-                        segments={move.segments}
-                        hoveredPath={effectiveHoveredPath}
-                        hoveredPaths={effectiveHoveredPaths}
-                        pinnedFile={effectivePinnedFile}
-                        onHoverPath={handleHoverPath}
-                        onHoverPaths={handleHoverPaths}
-                        onPinFile={handlePinFile}
-                        onInspectToken={onInspectToken}
-                        onRef={onRef}
-                      />
-                    </span>
-                  ))}
-                </p>
-              ) : (
-                <p className="ev-brief-paragraph is-verification">{verificationTruth.sentence}</p>
-              )}
-
-              {(verificationTruth.kind === 'unverified-after-check' ||
-                verificationTruth.kind === 'unread-checks') && (
-                <p className="ev-brief-truth-note" data-tone="warn">
-                  <span className="ev-brief-truth-dot" aria-hidden="true" />
-                  <span>{verificationTruth.sentence}</span>
-                </p>
-              )}
-
-              {requests && (
-                <div className="ev-brief-ask">
-                  <span className="ev-brief-ask-label">Original request</span>
-                  <p className="ev-brief-ask-text">{requests.original}</p>
-                </div>
-              )}
-
-              {requests?.latest && (
-                <div className="ev-brief-ask">
-                  <span className="ev-brief-ask-label">Latest request</span>
-                  <p className="ev-brief-ask-text">{requests.latest}</p>
-                </div>
-              )}
-
-              {view.report.whatNow?.text && (
-                <p className="ev-brief-now">
-                  <span className="ev-brief-now-label">Latest update</span>
-                  <span>{cleanSessionTitle(view.report.whatNow.text)}</span>
-                </p>
-              )}
+              <LastExchange view={view} />
+              <p className="ev-brief-paragraph is-verification">{verificationTruth.sentence}</p>
             </div>
           )}
 

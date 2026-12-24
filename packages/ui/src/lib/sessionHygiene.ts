@@ -263,7 +263,7 @@ export function summarizeVerificationTruth(
       kind: 'failing',
       tone: 'bad',
       headline: `${failingRuns.length} ${failingRuns.length === 1 ? 'check' : 'checks'} failing`,
-      sentence: `${failLabel} failed in this session.`,
+      sentence: `${failLabel}${/\bfailed\b/.test(failLabel) ? '' : ' failed in this session'}.`,
       repoTotal: files.length,
       repoVerified: verifiedFiles.length,
       repoUnverified: unverifiedFiles.length,

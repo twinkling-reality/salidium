@@ -8,8 +8,9 @@
  *   customizer bindings, View Algebra bar (`.canvas-algebra-bar`), and Steering Brief panel
  * - `./canvas/topology.css`: 3-Tier System Architecture (`.sys-*`), 3-Column Dependency
  *   Topology & SVG gutters (`.dep-*`), Execution Swimlane (`.seq-*`), Verification Matrix (`.ver-*`)
- * - `./canvas/brief.css`: Editorial Typographic Brief (`.ev-brief`), Word-Sized Evidence Tokens
- *   (`.ev-word`), Delta bar (`.canvas-delta-bar`), and Inline Evidence Popover (`.ev-inline-popover`)
+ * - `./canvas/brief.css`: Editorial Typographic Brief (`.ev-brief`), last request and answer
+ *   (`.exchange`, `.agent-text`), Delta bar (`.canvas-delta-bar`), and Inline Evidence Popover
+ *   (`.ev-inline-popover`)
  */
 @import "./canvas/narrative.css";
 @import "./canvas/shell.css";

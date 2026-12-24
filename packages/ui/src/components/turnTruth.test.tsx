@@ -46,6 +46,18 @@ describe('a check that is still failing', () => {
     );
   });
 
+  it('is not called failed twice when its result says so', () => {
+    const failed = (label: string) =>
+      summarizeVerificationTruth({
+        verified: {
+          runs: [{ ...run('t', 'test', 'fail', '2026-04-01T12:00:00.000Z'), label }],
+        },
+        changes: { files: [] },
+      } as never).sentence;
+    expect(failed('1 of 5 tests failed (node-test)')).toBe('1 of 5 tests failed (node-test).');
+    expect(failed('npm test')).toBe('npm test failed in this session.');
+  });
+
   it('is counted once, and not at all when it passed since', () => {
     const at = (minute: number) => `2026-04-01T12:0${minute}:00.000Z`;
     const typecheck = [

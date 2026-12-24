@@ -1487,23 +1487,8 @@ button.ms-prompt:hover {
   }
 }
 
-.ev-word-visual-badge,
-.ev-word-design-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 5px;
-  margin-right: 4px;
-  border-radius: var(--radius-xs);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 10px;
-  font-weight: 460;
-  letter-spacing: 0.02em;
-}
-
 .dep-node-card.is-pinned,
-.sys-file-btn.is-pinned,
-.ev-word.is-pinned {
+.sys-file-btn.is-pinned {
   border-color: var(--custom-accent-color, var(--accent));
   box-shadow: 0 0 0 1.5px var(--custom-accent-color, var(--accent));
 }

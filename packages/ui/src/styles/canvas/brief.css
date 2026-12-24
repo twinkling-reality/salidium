@@ -1,5 +1,5 @@
 /* ============================================================================
- * Adaptive Editorial Brief, Word-Sized Evidence Tokens & Inline Popover
+ * Editorial Brief, Last Request and Answer & Inline Popover
  * ============================================================================ */
 
 .ev-brief {
@@ -130,50 +130,165 @@
   flex-shrink: 0;
 }
 
-.ev-brief-truth-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  margin: 0;
-  padding: 6px 11px;
-  border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border));
-  border-radius: var(--radius-sm);
-  background: var(--warn-soft);
-  color: var(--text);
-  font-size: var(--text-xs);
-  line-height: 1.4;
+/* What the person asked for last and what the agent answered last, whole */
+.exchange {
+  min-width: 0;
 }
 
-.ev-brief-truth-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--warn);
-}
-
-.ev-brief-ask {
-  margin-top: var(--space-2);
+.exchange.is-request {
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
 }
 
-.ev-brief-ask-label {
-  display: block;
-  margin-bottom: 4px;
+.ev-brief-lead-card .exchange.is-request {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.ev-brief-lead-card .exchange + .exchange,
+.ev-brief-grounded .exchange + .exchange {
+  margin-top: var(--space-3);
+}
+
+.exchange-label {
+  margin: 0 0 4px;
   font-size: var(--text-xs);
   font-weight: 460;
+  line-height: 1.4;
   color: var(--text-tertiary);
 }
 
-.ev-brief-ask-text {
+.exchange-time {
+  margin-left: 4px;
+  font-weight: 400;
+}
+
+.exchange-request,
+.exchange-open {
   margin: 0;
   font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--text-secondary);
+}
+
+.exchange-request {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.agent-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--canvas-fg, var(--text));
+  overflow-wrap: anywhere;
+}
+
+.agent-text :is(h3, p, ul, blockquote, pre, hr) {
+  margin: 0;
+}
+
+.agent-text h3 {
+  margin-top: var(--space-2);
+  font-size: 14.5px;
+  font-weight: 540;
+  line-height: 1.5;
+  color: var(--canvas-heading, var(--text));
+}
+
+.agent-text h3:first-child {
+  margin-top: 0;
+}
+
+.agent-text :is(p, li, blockquote) {
+  white-space: pre-line;
+}
+
+.agent-text ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-text li {
+  display: grid;
+  grid-template-columns: minmax(14px, auto) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.agent-text li[data-depth="1"] {
+  margin-left: 20px;
+}
+
+.agent-text li[data-depth="2"] {
+  margin-left: 40px;
+}
+
+.agent-text li[data-depth="3"] {
+  margin-left: 60px;
+}
+
+.agent-text-mark {
+  color: var(--text-tertiary);
+}
+
+.agent-text strong {
+  font-weight: 540;
+}
+
+.agent-text :is(code, pre) {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.agent-text pre {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.agent-text blockquote {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.agent-text hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.agent-text-wide {
+  overflow-x: auto;
+}
+
+.agent-text table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.agent-text :is(th, td) {
+  min-width: 80px;
+  padding: 4px var(--space-3) 4px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.agent-text th {
+  font-weight: 540;
 }
 
 .ev-brief-version-bar {
@@ -623,173 +738,8 @@
 }
 
 /*
- * Word-Sized Evidence Token (.ev-word)
+ * Badge of a file that changed since the chosen moment (.ev-word-drift)
  */
-.ev-word {
-  display: inline;
-  max-width: 100%;
-  padding: 1px 4px;
-  margin-inline: 1px;
-  border: 0;
-  border-radius: 3px;
-  background: color-mix(
-    in srgb,
-    var(--canvas-fg, var(--text)) var(--ev-word-bg-mix, 5%),
-    transparent
-  );
-  color: var(--canvas-fg, var(--text));
-  font-family: var(--font-mono);
-  font-size: 0.9em;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums slashed-zero;
-  line-height: inherit;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-  text-decoration-line: underline;
-  text-decoration-style: solid;
-  text-decoration-color: color-mix(
-    in srgb,
-    var(--canvas-border, var(--border-strong)) 90%,
-    transparent
-  );
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  cursor: pointer;
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease),
-    text-decoration-color var(--motion-fast) var(--ease);
-}
-
-.ev-word[data-epistemic="inferred"],
-.ev-word[data-epistemic="planned"] {
-  text-decoration-style: dashed;
-}
-
-.ev-word:hover,
-.ev-word.is-brushed {
-  background: color-mix(in srgb, var(--canvas-accent, var(--accent)) 14%, transparent);
-  color: var(--canvas-heading, var(--text));
-  text-decoration-color: var(--canvas-accent, var(--accent));
-  text-decoration-thickness: 1.5px;
-}
-
-.ev-word:focus-visible {
-  outline: 2px solid var(--canvas-accent, var(--accent));
-  outline-offset: 1px;
-  text-decoration: none;
-}
-
-.ev-word[data-tone="good"] {
-  text-decoration-color: color-mix(in srgb, var(--ok) 72%, transparent);
-}
-
-.ev-word[data-tone="good"]:hover,
-.ev-word[data-tone="good"].is-brushed {
-  background: var(--ok-soft);
-  color: var(--ok);
-  text-decoration-color: var(--ok);
-}
-
-.ev-word[data-tone="warn"] {
-  background: color-mix(in srgb, var(--warn) 9%, transparent);
-  text-decoration-color: color-mix(in srgb, var(--warn) 78%, transparent);
-}
-
-.ev-word[data-tone="warn"]:hover,
-.ev-word[data-tone="warn"].is-brushed {
-  background: var(--warn-soft);
-  text-decoration-color: var(--warn);
-}
-
-.ev-word[data-tone="bad"] {
-  background: color-mix(in srgb, var(--danger) 9%, transparent);
-  text-decoration-color: color-mix(in srgb, var(--danger) 80%, transparent);
-}
-
-.ev-word[data-tone="bad"]:hover,
-.ev-word[data-tone="bad"].is-brushed {
-  background: var(--danger-soft);
-  text-decoration-color: var(--danger);
-}
-
-.ev-word-detail {
-  margin-left: 4px;
-  font-size: 0.9em;
-  font-weight: 400;
-  color: var(--canvas-muted, var(--text-secondary));
-}
-
-.ev-word-delta {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: 5px;
-  font-size: 0.9em;
-  font-weight: 400;
-  white-space: nowrap;
-  vertical-align: baseline;
-}
-
-.ev-word-add {
-  color: color-mix(in srgb, var(--ok) 76%, var(--canvas-fg, var(--text)));
-}
-
-.ev-word-del {
-  color: color-mix(in srgb, var(--danger) 76%, var(--canvas-fg, var(--text)));
-}
-
-.ev-spark-bar {
-  display: inline-flex;
-  width: 16px;
-  height: 4px;
-  margin-left: 2px;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--canvas-fg, var(--text)) 14%, transparent);
-  overflow: hidden;
-  vertical-align: middle;
-  transform: translateY(-1px);
-}
-
-.ev-spark-bar > .is-add {
-  height: 100%;
-  background: var(--ok);
-}
-
-.ev-spark-bar > .is-del {
-  height: 100%;
-  background: var(--danger);
-}
-
-.ev-spark-ticks {
-  display: inline-flex;
-  align-items: center;
-  gap: 1.5px;
-  margin-left: 5px;
-  vertical-align: middle;
-  transform: translateY(-1px);
-}
-
-.ev-spark-tick {
-  width: 2.5px;
-  height: 8px;
-  border-radius: 0.5px;
-  background: var(--border-strong);
-}
-
-.ev-spark-tick.is-pass {
-  background: var(--ok);
-}
-
-.ev-spark-tick.is-fail,
-.ev-spark-tick.is-partial {
-  height: 10px;
-  background: var(--danger);
-}
-
 /* ============================================================================
  * Epistemic Delta Comprehension & Inline Evidence Popover (ADR 0007)
  * ============================================================================ */
@@ -1046,53 +996,6 @@
 .ev-popover-edge.is-warn {
   background: var(--warn-soft);
   color: var(--warn);
-}
-
-.ev-popover-rollup-list {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ev-popover-rollup-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--bg-subtle);
-  font-size: 12px;
-}
-
-.ev-popover-rollup-btn {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.ev-popover-rollup-btn:hover .ev-popover-rollup-name {
-  text-decoration: underline;
-  color: var(--accent);
-}
-
-.ev-popover-rollup-name {
-  font-weight: 400;
-}
-
-.ev-popover-rollup-dir,
-.ev-popover-rollup-meta {
-  color: var(--text-tertiary);
-  font-size: 11px;
 }
 
 .ev-popover-pre {

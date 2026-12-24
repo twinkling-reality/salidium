@@ -489,17 +489,8 @@ export function SystemArchitectureLens({
       {styleConfig.sections.briefLead !== false && canvasSpec.brief && (
         <TypographicBrief
           view={view}
-          brief={canvasSpec.brief}
+          archetype={canvasSpec.brief.archetype}
           mode="lead"
-          displayedExplanation={displayedExplanation}
-          hoveredPath={effectiveHoverFile}
-          hoveredPaths={effectiveBrushedPaths}
-          pinnedFile={effectivePinnedFile}
-          onHoverPath={handleHoverFile}
-          onHoverFile={handleHoverFile}
-          onHoverPaths={handleHoverPaths}
-          onPinFile={handlePinFile}
-          onInspectToken={(token) => setInspectionTarget({ kind: 'token', token })}
           onRef={onRef}
           onOpenStandaloneBrief={onOpenStandaloneBrief}
         />
@@ -515,14 +506,6 @@ export function SystemArchitectureLens({
           onClose={() => setInspectionTarget(null)}
           onRef={onRef}
           onAddSteeringIntent={onAddSteeringIntent}
-          onSelectPath={(path) => {
-            handleHoverPaths([path]);
-            setInspectionTarget({
-              kind: 'node',
-              nodeKind: 'modified',
-              path,
-            });
-          }}
         />
       )}
 
@@ -903,7 +886,6 @@ export function SystemArchitectureLens({
             onPinFile={handlePinFile}
             onInspectNode={(node) =>
               setInspectionTarget({
-                kind: 'node',
                 nodeKind: node.nodeKind,
                 path: node.path,
                 callId: node.callId,
