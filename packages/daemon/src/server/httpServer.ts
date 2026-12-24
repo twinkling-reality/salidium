@@ -3,7 +3,7 @@ import { createReadStream, existsSync, readFileSync, realpathSync, statSync } fr
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
-import { pipeline } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import type { StoreRawRecord } from '@salidium/adapter-kit';
 import {
   type CanvasLinksInput,
@@ -239,8 +239,13 @@ const MIME: Record<string, string> = {
 
 /** How soon an idle stream ends once its device lost access. A stream with news ends at once. */
 const VIEWER_CHECK_MS = 1_000;
-/** A reader that is far behind for this long is gone. One that reads takes even a long replay sooner. */
-export const STALLED_READER_MS = 10_000;
+/**
+ * A reader that is far behind and takes nothing at all for this long is gone. Not much shorter: the
+ * system frees its own buffer in large steps, so a slow reader seems to rest between two of them.
+ */
+export const STALLED_READER_MS = 30_000;
+/** So little that a slow reader takes it in far less than that time. */
+const STREAM_PIECE_BYTES = 64 * 1024;
 
 /**
  * The HTTP server: hook ingress, JSON API, server-sent event streams, static UI. The daemon opens
@@ -489,29 +494,42 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     server.on('close', () => clearInterval(check));
   }
 
-  /** Since when the reader of a stream has not taken all that was written to it. */
-  const behindSince = new WeakMap<ServerResponse, number>();
-  function stoppedReading(res: ServerResponse): boolean {
-    const since = behindSince.get(res);
-    return (
-      since !== undefined &&
-      res.writableLength > MAX_FEED_BUFFER_BYTES &&
-      Date.now() - since > STALLED_READER_MS
-    );
+  /**
+   * What each stream still has to hand to its reader, and when that reader last took something. It
+   * goes out in pieces, each when the one before was taken: of all that is written at once, Node says
+   * only at the end that it was taken, however long a slow reader has been reading.
+   */
+  const outboxes = new WeakMap<ServerResponse, { waiting: Readable; takenAt: number }>();
+  function outboxOf(res: ServerResponse) {
+    const known = outboxes.get(res);
+    if (known) return known;
+    const outbox = { waiting: new Readable({ read() {} }), takenAt: Date.now() };
+    outboxes.set(res, outbox);
+    res.on('drain', () => {
+      outbox.takenAt = Date.now();
+    });
+    outbox.waiting.pipe(res);
+    return outbox;
   }
 
   /**
-   * Writes one message, unless the device it is for has lost access since the stream opened, or has
+   * Sends one message, unless the device it is for has lost access since the stream opened, or has
    * stopped reading, as a tablet does that went to sleep. The page connects again and catches up.
    */
   function sendMessage(res: ServerResponse, message: StreamMessage): void {
-    if (!stillPermitted(res) || stoppedReading(res)) {
+    const outbox = outboxOf(res);
+    const { waiting } = outbox;
+    if (waiting.readableLength === 0) outbox.takenAt = Date.now();
+    const stoppedReading =
+      waiting.readableLength > MAX_FEED_BUFFER_BYTES &&
+      Date.now() - outbox.takenAt > STALLED_READER_MS;
+    if (!stillPermitted(res) || stoppedReading) {
       res.destroy();
       return;
     }
-    if (res.write(`data: ${JSON.stringify(message)}\n\n`) || behindSince.has(res)) return;
-    behindSince.set(res, Date.now());
-    res.once('drain', () => behindSince.delete(res));
+    const text = Buffer.from(`data: ${JSON.stringify(message)}\n\n`);
+    for (let at = 0; at < text.length; at += STREAM_PIECE_BYTES)
+      waiting.push(text.subarray(at, at + STREAM_PIECE_BYTES));
   }
 
   function authenticateRealm(req: IncomingMessage, res: ServerResponse): AuthRealm | null {

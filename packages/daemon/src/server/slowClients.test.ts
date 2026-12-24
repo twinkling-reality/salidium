@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { get, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DaemonInfo, SessionSummary } from '@salidium/protocol';
@@ -84,6 +84,10 @@ describe('a stream of the page', () => {
       },
       subscribeRemovals: () => () => {},
     });
+    let socket: Socket | undefined;
+    server.once('connection', (opened) => {
+      socket = opened;
+    });
     const response = await new Promise<IncomingMessage>((resolve) =>
       get({ port, path: '/api/stream', headers: { Authorization: `Bearer ${TOKEN}` } }, resolve),
     );
@@ -96,19 +100,48 @@ describe('a stream of the page', () => {
       const now = Date.now() + ms;
       vi.spyOn(Date, 'now').mockReturnValue(now);
     };
-    return { response, sayMuch, later, ended };
+    /** Until the system keeps all it can for the reader, so that nothing more is taken. */
+    const full = async () => {
+      for (let before = -1; before !== socket?.bytesWritten; ) {
+        before = socket?.bytesWritten ?? 0;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    return { response, sayMuch, later, full, ended };
   }
 
   it('ends when its reader has taken nothing for long, instead of holding all of it', async () => {
-    const { sayMuch, later, ended } = await stream();
+    const { sayMuch, later, full, ended } = await stream();
     sayMuch();
+    await full();
     later(STALLED_READER_MS - 1_000);
     sayMuch();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await full();
     expect(ended).not.toHaveBeenCalled();
     later(2_000);
     sayMuch();
     await expect.poll(() => ended.mock.calls.length).toBe(1);
+  });
+
+  it('goes on for a reader that is far behind and slow, as long as it reads', async () => {
+    const { response, sayMuch, later, full, ended } = await stream();
+    let taken = 0;
+    let allowed = 0;
+    response.on('data', (chunk: Buffer) => {
+      taken += chunk.length;
+      if (taken > allowed) response.pause();
+    });
+    sayMuch();
+    for (let round = 1; round <= 4; round++) {
+      // Less than half of what waits, so there is no moment at which it has everything.
+      allowed += 4 * 1024 * 1024;
+      response.resume();
+      await expect.poll(() => taken).toBeGreaterThan(allowed);
+      await full();
+      later(STALLED_READER_MS - 1_000);
+      sayMuch();
+    }
+    expect(ended).not.toHaveBeenCalled();
   });
 
   it('goes on for a reader that keeps up, however much comes at once', async () => {
