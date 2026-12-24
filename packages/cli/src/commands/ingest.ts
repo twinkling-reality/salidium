@@ -147,9 +147,17 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
       }
     }
     const qs = params.toString();
-    const briefPayload = await api<BriefPayload>(
-      `/api/sessions/${encodeURIComponent(picked.id)}/brief${qs ? `?${qs}` : ''}`,
+    const response = await fetch(
+      `http://127.0.0.1:${d.port}/api/sessions/${encodeURIComponent(picked.id)}/brief${qs ? `?${qs}` : ''}`,
+      { headers: { Authorization: `Bearer ${d.token}` } },
     );
+    if (response.status === 400) {
+      const { error } = (await response.json()) as { error: string };
+      process.stderr.write(`${error}\n`);
+      return 2;
+    }
+    if (!response.ok) throw new Error(`the brief of ${picked.id}: ${response.status}`);
+    const briefPayload = (await response.json()) as BriefPayload;
     if (argv.includes('--json')) {
       process.stdout.write(`${JSON.stringify(briefPayload, null, 2)}\n`);
       return 0;
