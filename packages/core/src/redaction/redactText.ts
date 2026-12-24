@@ -13,6 +13,9 @@ export interface RedactionFinding {
   ruleId: string;
   start: number;
   end: number;
+  /** Where the secret stood in the text that was given. */
+  from: number;
+  to: number;
 }
 
 export interface RedactionResult {
@@ -580,7 +583,7 @@ const ALLOW_VALUE = [
   /^(?:\$\{[^}]*\}|\{\{[^}]*\}\}|\{\w[\w.]*\})$/, // a template that is filled in later
 ];
 /** A placeholder of ours with what stood in front of it: text that crosses is redacted twice. */
-const ENDS_IN_PLACEHOLDER = /^[\w.-]*\[[A-Z_]+(?:#\d+)?\]$/;
+export const ENDS_IN_PLACEHOLDER = /^[\w.-]*\[[A-Z_]+(?:#\d+)?\]$/;
 /** A path or a web address, which after a key of its own names where the secret is. */
 const ALLOW_PLACE = /^\.{0,2}\/|^https?:\/\//i;
 /** The same with more than one name in it. One name behind a `/` may be a password. */
@@ -1178,6 +1181,8 @@ export function createRedactor(used = 0): Redactor {
           ruleId: s.ruleId,
           start: out.length,
           end: out.length + placeholder.length,
+          from: s.start,
+          to: s.end,
         });
         out += placeholder;
         cursor = s.end;
