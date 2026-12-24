@@ -850,11 +850,13 @@ export interface Redactor {
 }
 
 /**
- * A terminal escape sequence, as it is or as a raw provider record writes it. A color in front of a
- * token ends in a letter, which would make the token look like the rest of a longer word.
+ * A terminal escape sequence, as it is or as a raw provider record or a script writes it, with the
+ * choice of letters that `tput sgr0` prints before a color. A color in front of a token ends in a
+ * letter, which would make the token look like the rest of a longer word.
  */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape character is what this finds.
-const COLOR = /(?:\x1b|\\u001b|\\x1b)\[[0-9;:?]{0,40}[A-Za-z]/gi;
+const COLOR = /(?:\x1b|\\(?:u001b|u\{1b\}|x1b|0?33|e))(?:\[[0-9;:?]{0,40}[A-Za-z]|\([A-Z0-9])/gi;
+const WRITTEN_COLOR = /\\(?:u001b|u\{1b\}|x1b|0?33|e)[[(]/i;
 
 interface PlainText {
   text: string;
@@ -866,7 +868,7 @@ interface PlainText {
 
 /** The text without its colors; undefined without any. */
 function withoutColors(text: string): PlainText | undefined {
-  if (!text.includes('\x1b') && !/[ux]0{0,2}1b/i.test(text)) return undefined;
+  if (!text.includes('\x1b') && !WRITTEN_COLOR.test(text)) return undefined;
   const pieces: Array<{ at: number; from: number }> = [];
   let plain = '';
   let from = 0;
@@ -956,7 +958,7 @@ export function createRedactor(): Redactor {
       const start = plain.original(span.start);
       // The end is after the last character of the secret, not after the color that follows it.
       let end = plain.original(span.end - 1) + 1;
-      if (!/^\\(?:u001b|x1b)\[/i.test(text.slice(end, end + 7))) return { ...span, start, end };
+      if (text.slice(end, end + 9).search(WRITTEN_COLOR) !== 0) return { ...span, start, end };
       // A command in a record writes a color with two backslashes or more. All of them are the
       // color's: with one of them gone, the record would no longer be JSON.
       while (end > start + 1 && text[end - 1] === '\\') end--;
