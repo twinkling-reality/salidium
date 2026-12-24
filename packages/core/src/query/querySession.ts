@@ -705,6 +705,31 @@ const METHOD_NAMES: Partial<Record<VerificationRow['method'], string>> = {
   test: 'test',
 };
 
+/** The runs that failed and what to say of them, where each of these checks passed since. */
+function failedAndFixed(runs: readonly VerificationRow[]): {
+  runs: VerificationRow[];
+  text?: string;
+} {
+  const failed = runs.filter((run) => run.outcome === 'fail' || run.outcome === 'partial');
+  const [latest] = failed;
+  if (!latest) return { runs: [] };
+  const byMethod = new Map<string, number>();
+  for (const { method } of failed) byMethod.set(method, (byMethod.get(method) ?? 0) + 1);
+  const counted = [...byMethod].map(
+    ([method, n]) =>
+      `${n} ${METHOD_NAMES[method as VerificationRow['method']] ?? method} ${n === 1 ? 'run' : 'runs'}`,
+  );
+  const [last] = runs.filter((run) => run.method === latest.method);
+  const many = counted.length > 1;
+  return {
+    runs: failed,
+    text:
+      !many && last?.outcome === 'pass'
+        ? `${counted[0]} failed earlier. The last one passed: ${last.label}.`
+        : `${many ? `${counted.slice(0, -1).join(', ')} and ${counted.at(-1)}` : counted[0]} failed earlier, and passed since.`,
+  };
+}
+
 /** The kinds of check a question is about. None for a question for files, which is a wider one. */
 function methodsAskedAbout(q: string): VerificationRow['method'][] {
   if (/\b(?:files?|which|untested|affected|add(?:ed)?|wrote|written)\b/i.test(q)) return [];
@@ -1115,16 +1140,22 @@ export function querySession(
         looksLikeQuestion,
       };
     }
-    if (failedCmds.length > 0) {
-      const latestCmd = failedCmds[failedCmds.length - 1];
+    const fixed = failedAndFixed(view.verified.runs);
+    const itsCalls = new Set(fixed.runs.map((run) => run.callId));
+    const others = failedCmds.filter((c) => !itsCalls.has(c.callId));
+    if (failedCmds.length > 0 || fixed.text) {
+      const latestCmd = others.at(-1);
+      const exited = `${others.length} ${fixed.text ? 'other ' : ''}shell ${others.length === 1 ? 'command' : 'commands'} exited non-zero (latest: ${clip(latestCmd?.command ?? '', 64)}).`;
       return {
         query,
         intent: 'failure',
         coverage: asksSynthesis ? 'partial' : 'direct',
         epistemic: 'observed',
-        tone: 'bad',
-        summary: `No test or build check failed, but ${failedCmds.length} shell ${failedCmds.length === 1 ? 'command' : 'commands'} exited non-zero (latest: ${clip(latestCmd?.command ?? '', 64)}).`,
-        evidence: dedupeEvidence(evidence),
+        tone: latestCmd ? 'bad' : unverifiedFiles.length > 0 ? 'warn' : 'neutral',
+        summary: fixed.text
+          ? [fixed.text, latestCmd && exited].filter(Boolean).join(' ')
+          : `No test or build check failed, but ${exited}`,
+        evidence: dedupeEvidence([...fixed.runs.slice(0, 3).map(runToEvidence), ...evidence]),
         matchedFiles: namedFiles,
         matchedRuns: view.verified.runs.slice(0, 4),
         matchedReviews: openReviews.slice(0, 4),

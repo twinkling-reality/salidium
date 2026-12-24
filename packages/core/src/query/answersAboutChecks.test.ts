@@ -272,6 +272,7 @@ describe('a question about what is left and what failed', () => {
   const ask = (question: string, work: Work[]) => querySession(question, session(work).view);
   const README = edit('README.md');
   const CODEGEN = run('npm run codegen');
+  const FAILED = run('npx vitest run', FAIL, 1);
 
   it.each<[string, Work[], string]>([
     [
@@ -296,6 +297,33 @@ describe('a question about what is left and what failed', () => {
         summary: 'No remaining items, active waits, or unverified edits are open.',
         tone: 'good',
       });
+  });
+
+  it('names the runs that failed before the last one passed', () => {
+    const many = Array.from({ length: 8 }, () => [A, FAILED]).flat();
+    expect(ask('What failed?', [...many, A, TESTS])).toMatchObject({
+      summary: '8 test runs failed earlier. The last one passed: 12/12 tests passed (vitest).',
+      tone: 'neutral',
+    });
+    expect(ask('What failed?', [A, FAILED, TESTS]).summary).toBe(
+      '1 test run failed earlier. The last one passed: 12/12 tests passed (vitest).',
+    );
+    const BUILD = [run('npm run build', '', 1), run('npm run build', 'built')];
+    expect(ask('What failed?', [A, FAILED, TESTS, ...BUILD]).summary).toBe(
+      '1 build run and 1 test run failed earlier, and passed since.',
+    );
+  });
+
+  it('keeps apart the commands that failed and were no check', () => {
+    const LS = run('ls none', 'ls: none: No such file or directory', 1);
+    expect(ask('What failed?', [A, FAILED, TESTS, LS])).toMatchObject({
+      summary:
+        '1 test run failed earlier. The last one passed: 12/12 tests passed (vitest). 1 other shell command exited non-zero (latest: ls none).',
+      tone: 'bad',
+    });
+    expect(ask('What failed?', [A, TESTS, LS]).summary).toBe(
+      'No test or build check failed, but 1 shell command exited non-zero (latest: ls none).',
+    );
   });
 });
 
