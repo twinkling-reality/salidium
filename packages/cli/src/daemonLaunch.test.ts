@@ -836,7 +836,7 @@ describe('detached daemon launch failures', () => {
       expect(reingest.status).toBe(2);
       expect(reingest.stderr).toMatch(/stop Salidium.*offline maintenance/);
 
-      const retention = run(home, ['retention', '30'], '0');
+      const retention = run(home, ['retention', 'apply'], '0');
       expect(retention.status).toBe(2);
       expect(retention.stderr).toMatch(/stop Salidium.*offline maintenance/);
     } finally {

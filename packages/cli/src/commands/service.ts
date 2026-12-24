@@ -32,6 +32,7 @@ import {
 } from '../terminalUi.ts';
 import {
   agreeOfflineRetention,
+  changeLiveConfig,
   currentExplanationState,
   type ExplanationState,
   ensureDaemon,
@@ -169,33 +170,21 @@ export async function runConfigCommand(
   const configKey = key && isOperationalConfigKey(key) ? key : undefined;
   let effective: EffectiveOperationalConfig;
   try {
-    const current =
-      d && presence === 'reachable' ? await readEffectiveOperationalConfig(d, presence) : undefined;
     if (action === 'set') {
       const rawValue = args[1];
       if (!configKey || rawValue === undefined)
         throw new Error('configuration set request did not contain a supported key and value');
       const parsedValue = parseConfigValue(configKey, rawValue);
-      if (d && presence === 'reachable' && current) {
-        const response = await fetch(`http://127.0.0.1:${d.port}/api/operations/config`, {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${d.token}`,
-            'Content-Type': 'application/json',
-            'If-Match': String(current.revision),
-          },
-          body: JSON.stringify(configPatch(configKey, parsedValue)),
-          signal: AbortSignal.timeout(2_000),
-        });
-        if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
-        effective = (await response.json()) as EffectiveOperationalConfig;
+      if (d && presence === 'reachable') {
+        effective = await changeLiveConfig(d, configPatch(configKey, parsedValue));
       } else {
         settleOfflineRetention();
         setOperationalConfigValue(salidiumHome, configKey, parsedValue);
         agreeOfflineRetention();
         effective = await readEffectiveOperationalConfig(d, presence);
       }
-    } else if (d && presence === 'reachable' && current) {
+    } else if (d && presence === 'reachable') {
+      const current = await readEffectiveOperationalConfig(d, presence);
       const query = key ? `?key=${encodeURIComponent(key)}` : '';
       const response = await fetch(`http://127.0.0.1:${d.port}/api/operations/config${query}`, {
         method: 'DELETE',

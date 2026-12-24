@@ -20,6 +20,7 @@ import {
 } from '@salidium/daemon';
 import {
   type DaemonInfo,
+  RetentionDaysSchema,
   StorageDeletionPreviewSchema,
   StorageDeletionResultSchema,
   type StorageDeletionScope,
@@ -35,6 +36,7 @@ import {
   sessionSearchQuery,
 } from '../showSession.ts';
 import {
+  changeLiveConfig,
   liveStoreWriteBlocked,
   presenceOf,
   salidiumHome,
@@ -348,8 +350,25 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
     process.stderr.write(`no store at ${db}\n`);
     return 1;
   }
-  if (arg !== undefined && (await liveStoreWriteBlocked('change or apply retention'))) return 2;
-  const store = new SqliteStore(db, { readOnly: arg === undefined });
+  const setsLimit = arg !== undefined && arg !== 'apply' && arg !== 'compact';
+  const limit = RetentionDaysSchema.safeParse(arg === 'forever' ? arg : Number(arg)).data;
+  if (setsLimit && limit === undefined) {
+    process.stderr.write('retention must be forever, 30, 90, or 365 days\n');
+    return 2;
+  }
+  // A running daemon takes a new limit itself. The rest needs the store alone.
+  const daemon = readDaemonJson(salidiumHome);
+  const live = setsLimit && (await presenceOf(daemon)) === 'reachable';
+  if (daemon && live) {
+    try {
+      await changeLiveConfig(daemon, { retention: { days: limit } });
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      return 2;
+    }
+  } else if (arg !== undefined && (await liveStoreWriteBlocked('change or apply retention')))
+    return 2;
+  const store = new SqliteStore(db, { readOnly: arg === undefined || live });
   try {
     const unusable = arg === undefined || arg === 'apply' ? settingsFileProblem(store) : undefined;
     if (unusable) process.stdout.write(`${unusable}\n`);
@@ -404,17 +423,12 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
       );
       return 0;
     }
-    if (arg !== undefined) {
-      const policy = arg === 'forever' ? 'forever' : Number(arg);
-      if (policy !== 'forever' && policy !== 30 && policy !== 90 && policy !== 365) {
-        process.stderr.write('retention must be forever, 30, 90, or 365 days\n');
-        return 2;
-      }
-      chooseRetentionPolicy(salidiumHome, store, policy);
+    if (limit !== undefined) {
+      if (!live) chooseRetentionPolicy(salidiumHome, store, limit);
       process.stdout.write(
-        policy === 'forever'
+        limit === 'forever'
           ? 'Session history is kept forever. Nothing was deleted.\n'
-          : `Sessions older than ${policy} days will expire automatically in bounded batches. Working, waiting, and pinned sessions are never eligible.\n`,
+          : `Sessions older than ${limit} days will expire automatically in bounded batches. Working, waiting, and pinned sessions are never eligible.\n`,
       );
     }
     const policy = retentionInForce(createFileOperationalConfigBackend(salidiumHome), store);

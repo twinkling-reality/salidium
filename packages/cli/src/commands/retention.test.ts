@@ -155,6 +155,46 @@ describe('a deletion while another process works on the history', () => {
   });
 });
 
+describe('a limit set while Salidium runs', () => {
+  it('is taken by the running daemon, which cleaning up is not', async () => {
+    let errors = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors += String(chunk);
+      return true;
+    });
+    const daemon = await startDaemon({
+      home,
+      userHome,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    try {
+      expect(await runRetentionCommand('90'), errors).toBe(0);
+      expect(output).toContain('Policy: 90 days\n');
+      const response = await fetch(`http://127.0.0.1:${daemon.port}/api/operations/config`, {
+        headers: { Authorization: `Bearer ${daemon.token}` },
+      });
+      expect(await response.json()).toMatchObject({
+        values: { retention: { days: { value: 90 } } },
+      });
+      output = '';
+      expect(await runRetentionCommand('forever')).toBe(0);
+      expect(output).toContain('Policy: forever\n');
+
+      expect(await runRetentionCommand('45')).toBe(2);
+      expect(errors).toBe('retention must be forever, 30, 90, or 365 days\n');
+      expect(await runRetentionCommand('compact')).toBe(2);
+      expect(await runRetentionCommand('apply')).toBe(2);
+      expect(readOperationalConfig(home).stored.settings.retention).toEqual({ days: 'forever' });
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
 describe('the retention policy across a restart', () => {
   it('keeps a limit chosen from the command line', async () => {
     await startOnce();

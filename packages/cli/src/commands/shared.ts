@@ -149,6 +149,26 @@ export async function readEffectiveOperationalConfig(
   });
 }
 
+/** Has the running daemon make a change of settings, unless they changed since they were read. */
+export async function changeLiveConfig(
+  daemon: DaemonJson,
+  patch: Record<string, Record<string, unknown>>,
+): Promise<EffectiveOperationalConfig> {
+  const { revision } = await readEffectiveOperationalConfig(daemon, 'reachable');
+  const response = await fetch(`http://127.0.0.1:${daemon.port}/api/operations/config`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${daemon.token}`,
+      'Content-Type': 'application/json',
+      'If-Match': String(revision),
+    },
+    body: JSON.stringify(patch),
+    signal: AbortSignal.timeout(2_000),
+  });
+  if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
+  return EffectiveOperationalConfigSchema.parse(await response.json());
+}
+
 function withOfflineStore(run: (store: SqliteStore) => void): void {
   const db = daemonPaths(salidiumHome).db;
   if (!existsSync(db)) return;

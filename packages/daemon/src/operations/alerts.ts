@@ -133,7 +133,7 @@ function whatCanBeFreed(store: OperationsHealthSnapshot['store'], home: string):
   if (free >= (store.totalBytes ?? 0) / 10)
     return `${formatBytes(free)} of that is free space which deleted history left, and this gives it back to the disk: npx salidium storage compact`;
   return store.retention === 'forever'
-    ? 'All of it is history, which is kept forever. This deletes what is older than 90 days: npx salidium retention 90'
+    ? 'All of it is history, which is kept forever. This keeps the last 90 days from now on: npx salidium retention 90'
     : `All of it is history, which is kept for ${store.retention} days. This shows which projects take the most: npx salidium storage composition`;
 }
 
