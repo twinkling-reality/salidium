@@ -1230,12 +1230,14 @@ export class SqliteStore implements SalidiumStore {
   ): boolean {
     const ref = event.source.ref;
     if (!ref?.path || ref.line === undefined || !ref.recordHash) return false;
-    const capturedAt = new Date().toISOString();
     const existing = this.eventById(event.sessionId, event.id);
     // Current adapters persist the hash inline for new events. The sidecar exists solely to
     // strengthen an already-durable legacy event; writing before that event exists creates a race
     // where a changed duplicate can replace the hash during write-behind.
     if (!existing) return false;
+    // An event with its own hash is never looked up here. Every restart reads the whole file again.
+    if (existing.source.ref?.recordHash === ref.recordHash) return true;
+    const capturedAt = new Date().toISOString();
     if (!isDeepStrictEqual(comparableEvent(existing), comparableEvent(event))) {
       this.stmts.fingerprintConflict.run(
         ref.path,

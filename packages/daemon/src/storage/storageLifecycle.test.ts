@@ -421,6 +421,34 @@ describe('raw fingerprint backfill', () => {
   });
 });
 
+it('keeps no second copy of a hash that the event carries itself', () => {
+  const { store } = temporaryStore();
+  const event = message('codex:own-hash');
+  const ref = (letter: string) => ({
+    path: '/provider/s.jsonl',
+    line: 3,
+    recordHash: `sha256:${letter.repeat(64)}`,
+  });
+  const from = (letter: string, text = 'the words') => ({
+    ...event,
+    text,
+    source: { provider: 'codex', channel: 'rollout', ref: ref(letter) },
+  });
+  store.insertEvents([from('a') as StoredEvent]);
+  const read = (letter: string, text?: string) =>
+    store.recordRawFingerprint(from(letter, text) as CanonicalEvent);
+  expect(read('a')).toBe(true);
+  // The same line read by a later version, which takes more from it.
+  expect(read('a', 'the words, all of them')).toBe(true);
+  const { db } = store as unknown as { db: DatabaseSync };
+  const rows = (table: string) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n;
+  const kept = () => [rows('raw_record_fingerprints'), rows('raw_fingerprint_conflicts')];
+  expect(kept()).toEqual([0, 0]);
+  expect(read('b', 'other words')).toBe(false);
+  expect(kept()).toEqual([0, 1]);
+  store.close();
+});
+
 describe('session-granular retention', () => {
   it('previews and removes only old unpinned sessions that are not live, while preserving cursors', () => {
     const { store } = temporaryStore();
