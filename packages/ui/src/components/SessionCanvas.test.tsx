@@ -902,6 +902,7 @@ describe('SessionCanvas', () => {
       changed('after', '07'),
       { ...changed('written', '06'), lastCallId: 'v2', lastChangePlace: 0 },
       { ...changed('generated', '06'), lastCallId: 'v2', lastChangePlace: 2 },
+      changed('written-then-edited', '06', '09'),
       { ...changed('named', '03'), aside: true as const },
     ];
     const failed = { id: 'v2', callId: 'v2', startedAt: at('04'), at: at('06'), place: 1 };
@@ -926,10 +927,10 @@ describe('SessionCanvas', () => {
     );
     const [, chain = ''] = html.split('data-dil-block="failure-chain"');
     const [list = ''] = chain.split('2. Failing Command');
-    expect(list).toContain('1. Edited Before Failure (6)');
+    expect(list).toContain('1. Edited Before Failure (7)');
     const names = [...list.matchAll(/sys-node-name mono">([^<]+)</g)].map((match) => match[1]);
     expect(names).toEqual(['built.ts', 'twice.ts', 'three.ts', 'four.ts']);
-    expect(list).toContain('+2 more');
+    expect(list).toContain('+3 more');
   });
 
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {

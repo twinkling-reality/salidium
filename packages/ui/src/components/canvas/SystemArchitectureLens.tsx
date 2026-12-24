@@ -196,7 +196,11 @@ function FailureCausalChainSection({
 
   const editedBefore = countedFiles(view.changes.files).filter(
     (file) =>
-      file.firstChangedAt < (latestFail.startedAt ?? latestFail.at) || beganAfter(latestFail, file),
+      file.firstChangedAt < (latestFail.startedAt ?? latestFail.at) ||
+      beganAfter(latestFail, file) ||
+      // Written by the failing command itself and edited again since: nothing says any more
+      // whether it was before the check, so it is named.
+      (file.firstChangedAt === latestFail.at && file.lastCallId !== latestFail.callId),
   );
 
   return (
