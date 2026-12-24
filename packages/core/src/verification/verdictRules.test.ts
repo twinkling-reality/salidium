@@ -118,9 +118,9 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
   ],
   [
     '3',
-    'two suites pass',
+    'two suites pass, and whether they are all is not known',
     [A, { run: 'npm run test:unit && npm run test:e2e', prints: PASS + PASS }],
-    'verified',
+    'unchecked',
   ],
   ['3', 'one suite per package', [A, { run: 'pnpm -r test', prints: FAIL + PASS }], 'failed'],
   [

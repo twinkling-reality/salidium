@@ -78,6 +78,12 @@ const RULES: RunnerRule[] = [
       /^mvnw?\s+(?!.*-D(?:skipTests|maven\.test\.skip)(?:=true)?(?=\s|$))(?:\S+\s+)*?(?:test|verify|package|install)(?=\s|$)/,
   },
   { runner: 'deno', method: 'test', pattern: /^deno\s+test(\s|$)/ },
+  {
+    runner: 'deno',
+    method: 'test',
+    pattern: /^deno\s+task\s+test(?::[\w:-]+)?(\s|$)/,
+    scopeUnknown: true,
+  },
   { runner: 'turbo', method: 'test', pattern: task('test'), scopeUnknown: true },
   { runner: 'node-test', method: 'test', pattern: /^node\s+(--[^\s]+\s+)*--test(\s|$)/ },
   { runner: 'tsc', method: 'typecheck', pattern: /^tsc(\s|$)/ },
@@ -121,7 +127,7 @@ const RULES: RunnerRule[] = [
   {
     runner: 'npm-script',
     method: 'test',
-    pattern: /^(npm|pnpm|yarn|bun)\s+(run\s+)?test(:[\w-]+)?(\s|$)/,
+    pattern: /^(npm|pnpm|yarn|bun)\s+(run\s+)?test(:[\w:-]+)?(\s|$)/,
     scopeUnknown: true,
   },
   {
@@ -166,7 +172,8 @@ const NAMES_A_RUNNER = new RegExp(
   ].join('|')})\\b`,
 );
 
-const WATCH = /(^|\s)(--watch(?!=false)(=\S+)?|--watchAll(?!=false)|-w)(\s|$)/;
+const WATCH =
+  /(^|\s)(--watch(?!=false)(=\S+)?|--watchAll(?!=false)|-w)(\s|$)|^(?:npm|pnpm|yarn|bun|deno)\s+(?:run\s+|task\s+)?\w+(?::[\w-]+)*:watch(?=[:\s]|$)/;
 
 /** Package-manager script names that are commands themselves, not binaries to unwrap. */
 const PM_SCRIPTS = new Set([

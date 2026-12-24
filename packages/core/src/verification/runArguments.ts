@@ -71,6 +71,13 @@ const EVERYTHING = /^(?:\.|\.\/|\.\/\.\.\.|\.\.\.|\*\*?|all)$/;
 /** The folders that hold all tests of a project, by custom. */
 const ALL_TESTS = /^(?:\.\/)?(?:tests?|spec|specs|__tests__)\/?$/;
 
+/** `test:ci` runs all tests, by custom, and `test:unit` those of its name only. */
+const runsAll = (script: string) =>
+  script
+    .split(':')
+    .slice(1)
+    .every((part) => /^(?:all|ci|run|once|coverage|cov|full)$/.test(part));
+
 /**
  * Whether the arguments leave part of the project out: a file, a folder, a name or a filter. The word
  * after an option that is not known to take a value counts, because claiming a subset is the safer error.
@@ -85,8 +92,13 @@ export function isNarrowed(runner: string, method: string, text: string): boolea
   let words = text.split(/\s+/).slice(1);
   if (script) {
     // `npm run test:unit -- a.test.ts`: the manager's own words end at the script's name.
-    const name = words.findIndex((word) => word !== 'run' && !word.startsWith('-'));
-    words = words.slice(name + 1).filter((word) => word !== '--');
+    const at = words.findIndex((word) => word !== 'run' && !word.startsWith('-'));
+    if (method === 'test' && !runsAll(words[at] ?? '')) return true;
+    words = words.slice(at + 1).filter((word) => word !== '--');
+  }
+  if (runner === 'deno' && words[0] === 'task') {
+    if (!runsAll(words[1] ?? '')) return true;
+    words = words.slice(2);
   }
   const own = OWN_WORDS[runner];
   for (let i = 0; i < words.length; i += 1) {

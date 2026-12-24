@@ -148,6 +148,32 @@ describe('gradle told to leave the tests out', () => {
   });
 });
 
+describe('a script that runs some of the tests', () => {
+  it.each(['npm run test:unit', 'pnpm test:changed', 'yarn test:unit:ci', 'deno task test:unit'])(
+    'is a part: %s',
+    (run) => {
+      const { trust, view } = session(PAY, { run, prints: PASS });
+      expect(trust).toBe('unchecked');
+      expect(view.verdict.because).toContain('only a part');
+      expect(session(PAY, TESTS, { run, exit: 1 }).trust).toBe('failed');
+      expect(session(PAY, { run, exit: 1 }, { run, prints: PASS }).trust).toBe('unchecked');
+    },
+  );
+  it.each([
+    'npm run test:watch',
+    'pnpm test:unit:watch',
+    'yarn test:watch',
+    'deno task test:watch',
+  ])('is no check while it watches: %s', (run) => {
+    expect(session(PAY, { run, prints: PASS }).view.verified.runs).toEqual([]);
+    expect(session(PAY, TESTS, { run, exit: 1 }).trust).toBe('verified');
+  });
+  it.each(['npm test', 'npm run test:ci', 'pnpm test:run', 'yarn test:coverage', 'deno task test'])(
+    'is the whole by custom: %s',
+    (run) => expect(session(PAY, { run, prints: PASS }).trust).toBe('verified'),
+  );
+});
+
 describe('a check that is not there', () => {
   /** What npm, pnpm, make, deno, cargo, uv, Python and the shells print; yarn, bun and gradle by their sources. */
   it.each<[string, string, number]>([
