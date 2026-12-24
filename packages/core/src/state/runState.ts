@@ -199,6 +199,8 @@ export interface FileState {
   linesUnknown?: true;
   /** Only the words of commands say that it changed, or it changed while others worked too. */
   inferred?: true;
+  /** It changed during a command of this session while another worked here, so it may be its work. */
+  shared?: true;
   /** Where in the command of `lastCallId` the last change stands. */
   lastChangePlace?: number;
   /** It was not there before this session. */

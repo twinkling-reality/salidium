@@ -63,6 +63,7 @@ import { personalizeExplanation } from './enrich/personalizeExplanation.ts';
 import { structuralFindingsAllowed } from './enrich/structuralScope.ts';
 import { FileLocationEnricher } from './enrichers/fileLocation.ts';
 import { GitSnapshotEnricher } from './enrichers/gitSnapshot.ts';
+import { SharedFolderEnricher } from './enrichers/sharedFolder.ts';
 import { createExplorerRoutes } from './explorer/routes.ts';
 import { COLLECTION_GAP_LEDGER_FILE, recordCollectionGap } from './ingest/collectionGaps.ts';
 import {
@@ -534,6 +535,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     },
   });
   const locations = new FileLocationEnricher(registry, log);
+  const sharedFolders = new SharedFolderEnricher(registry, log);
   const token = randomBytes(32).toString('hex');
   const forgetToken = redactAlways(token, 'SALIDIUM_TOKEN');
   const startedAt = new Date().toISOString();
@@ -1281,6 +1283,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     hooks.stop();
     git.stop();
     locations.stop();
+    sharedFolders.stop();
     if (logRetryTimer) clearInterval(logRetryTimer);
     await historyCleaning.stop();
     await historyWarmup.stop();
@@ -1331,6 +1334,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       protocolVersion: PROTOCOL_VERSION,
       storeSchemaVersion: SCHEMA_VERSION,
     };
+    sharedFolders.start();
     if (config.gitEnrichment) {
       git.start();
       // Reading where a changed file lives is repository observation too, under the same switch.

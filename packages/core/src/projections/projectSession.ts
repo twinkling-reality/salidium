@@ -113,6 +113,8 @@ export interface FileRow {
   linesUnknown?: true;
   /** Only the words of commands say that it changed. */
   inferred?: true;
+  /** It changed while another session worked in the same folder, so it may be the work of that one. */
+  shared?: true;
   /**
    * Shown, and not counted as unchecked: named only by words beside recorded files (`inferred`), or
    * a document that changed after the checks.
@@ -391,7 +393,10 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     .filter((file) => !judged.scratch.has(file.path))
     .sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   const lastEditSeq = files.reduce(
-    (max, f) => (groupOf(state, f) === 'document' ? max : Math.max(max, f.lastChangeSeq ?? 0)),
+    (max, f) =>
+      groupOf(state, f) === 'document' || judged.aside.has(f.path)
+        ? max
+        : Math.max(max, f.lastChangeSeq ?? 0),
     0,
   );
   const changes = countChanges(state);
@@ -666,9 +671,10 @@ function lookUp(state: RunState): LookedUp {
     claims.sort((a, b) => a.ts.localeCompare(b.ts));
   let latestEdit = '';
   const callsThatEdited = new Set<string>();
-  const { scratch } = judgeSession(state);
+  const { scratch, aside } = judgeSession(state);
   const judgedFiles = Object.values(state.files).filter(
-    (file) => !scratch.has(file.path) && groupOf(state, file) !== 'document',
+    (file) =>
+      !scratch.has(file.path) && !aside.has(file.path) && groupOf(state, file) !== 'document',
   );
   for (const file of judgedFiles) {
     if (file.lastChangedAt > latestEdit) latestEdit = file.lastChangedAt;
@@ -929,6 +935,13 @@ export function lineDelta(
 
 /** Said of a file whose name comes only from the words of a command. */
 export const NAMED_BY_A_COMMAND = 'named by a command';
+export const CHANGED_BESIDE_ANOTHER = 'changed while another session worked here';
+
+/** Why a file may not be the work of the agent, where no record of its own says that it is. */
+export function sourceOf(file: Pick<FileRow, 'inferred' | 'shared'>): string | undefined {
+  if (file.shared) return CHANGED_BESIDE_ANOTHER;
+  return file.inferred ? NAMED_BY_A_COMMAND : undefined;
+}
 
 type LineCounts = { linesAdded: number; linesRemoved: number; linesUnknown?: true };
 
@@ -1360,6 +1373,7 @@ function toFileRow(
     ...(f.lastChangePlace === undefined ? {} : { lastChangePlace: f.lastChangePlace }),
     ...(f.linesUnknown ? { linesUnknown: true as const } : {}),
     ...(f.inferred ? { inferred: true as const } : {}),
+    ...(f.shared ? { shared: true as const } : {}),
     ...(aside ? { aside: true as const } : {}),
     lastCallId: f.lastCallId,
     lastAgentId: f.lastAgentId,

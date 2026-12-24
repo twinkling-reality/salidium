@@ -8,7 +8,7 @@ import {
 } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
-import { forgetEdits, hasRecordedFile, noteEdit, outdateRuns } from './editOrder.ts';
+import { forgetEdits, hasRecordedFile, missedAnEdit, noteEdit, outdateRuns } from './editOrder.ts';
 import {
   applyFileChange,
   changeVerb,
@@ -30,6 +30,26 @@ export function knownName(state: RunState, path: string): string {
   const others = [path.startsWith('/private/') ? path.slice('/private'.length) : `/private${path}`];
   if (state.cwd && isWithinFolder(state.cwd, path)) others.push(pathBelow(state.cwd, path));
   return others.find((other) => ownEntry(state.files, other)) ?? path;
+}
+
+/**
+ * Files that a command is recorded to have changed, and that another session in the same folder may
+ * have changed in that time. What the session changed at another time as well is its own.
+ */
+export function markShared(state: RunState, callId: string, paths: readonly string[]): void {
+  let marked = false;
+  for (const path of paths) {
+    const file = ownEntry(state.files, knownName(state, path));
+    if (file?.lastCallId !== callId || file.changeCount !== 1 || file.shared) continue;
+    Object.assign(file, { inferred: true, shared: true });
+    marked = true;
+  }
+  if (!marked) return;
+  judgeTurnsAgain(state);
+  forgetEdits(state);
+  // A run that only missed the work of the other session is not outdated.
+  for (const run of state.verifications)
+    if (run.stale && !missedAnEdit(state, run)) run.stale = false;
 }
 
 const withoutPrivate = (path: string) => path.replace(/^\/private(?=\/)/, '');
@@ -292,7 +312,7 @@ function applyRecorded(
     applyFileChange(state, a, change, e, alone ? log : quiet, turn, { place, printed });
     if (others && !known) {
       const file = ownEntry(state.files, path);
-      if (file) file.inferred = true;
+      if (file) Object.assign(file, { inferred: true, shared: true });
       forgetEdits(state);
     }
     paths.push(path);

@@ -274,6 +274,11 @@ export class SessionRegistry {
     return this.live.get(sessionId);
   }
 
+  /** The states of the sessions that are loaded, without this one. */
+  *besides(sessionId: string): Generator<RunState> {
+    for (const [id, session] of this.live) if (id !== sessionId) yield session.state;
+  }
+
   ingest(
     sessionId: string,
     events: CanonicalEvent[],

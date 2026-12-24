@@ -31,7 +31,7 @@ export function filesAreAFloor(state: RunState): boolean {
   let named = namedByWords.get(judged);
   if (named === undefined) {
     named = Object.values(state.files).some(
-      ({ inferred, path }) => inferred === true && !judged.scratch.has(path),
+      ({ inferred, shared, path }) => inferred === true && !shared && !judged.scratch.has(path),
     );
     namedByWords.set(judged, named);
   }

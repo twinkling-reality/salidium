@@ -479,6 +479,11 @@ export const FileLocatedEventSchema = Base.extend({
       }),
     )
     .max(64),
+  /**
+   * Files that a command of this session is recorded to have changed while another session worked
+   * in the same folder and changed them too, so whose work they are is not known.
+   */
+  shared: z.object({ callId: z.string(), paths: z.array(z.string()).max(64) }).optional(),
 });
 
 /** Ingest problems are events too, so the UI can say "3 records could not be parsed" honestly. */

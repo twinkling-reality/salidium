@@ -13,7 +13,7 @@ import { commandWrites } from '../shell/commandWrites.ts';
 import { lastWorkingStep, plannedChecks } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
-import { applyCommandWrites, lastStepOf } from './commandWrites.ts';
+import { applyCommandWrites, lastStepOf, markShared } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
 import { noteEdit } from './editOrder.ts';
 import {
@@ -184,6 +184,7 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
           }
         }
       }
+      if (event.shared) markShared(state, event.shared.callId, event.shared.paths);
       const rawLocated = event as unknown as {
         payload?: { root?: string; mainRoot?: string };
         root?: string;

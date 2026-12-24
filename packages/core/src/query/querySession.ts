@@ -10,9 +10,9 @@ import {
   type FileRow,
   isUnchecked,
   lineDelta,
-  NAMED_BY_A_COMMAND,
   type ReviewGroup,
   type SessionView,
+  sourceOf,
   type TurnRow,
   totalLines,
   type VerificationRow,
@@ -312,7 +312,7 @@ function fileToEvidence(file: FileRow, cwd?: string): SessionQueryEvidenceItem {
       : undefined;
   const detailParts = [
     fileVerificationText(file),
-    file.inferred ? NAMED_BY_A_COMMAND : undefined,
+    sourceOf(file),
     turnsNote,
     file.reason?.text ? cleanProse(clip(file.reason.text, 140)) : undefined,
   ].filter(Boolean);
@@ -1410,7 +1410,7 @@ export function querySession(
           }`;
       const later =
         view.verified.mayHaveChanged ??
-        (aside && `${basename(aside.path)} is ${NAMED_BY_A_COMMAND}, and no check covers it.`);
+        (aside && `${basename(aside.path)}: ${sourceOf(aside)}, and no check covers it.`);
       if (later) summary += ` ${later}`;
       else if (note) summary += ` ${basename(note.path)} changed later.`;
       tone = staticOnly || later ? 'neutral' : 'good';
@@ -2101,7 +2101,7 @@ export function buildSessionEvidenceCatalog(
     const hunkPreview = addedPreview ? clip(addedPreview, 160) : '';
     return cleanProse(
       [
-        `File ${relativeDisplayPath(f.path, state.cwd)} (${[lineDelta(f), f.inferred ? NAMED_BY_A_COMMAND : '', fileVerificationText(f)].filter(Boolean).join(', ')})`,
+        `File ${relativeDisplayPath(f.path, state.cwd)} (${[lineDelta(f), sourceOf(f), fileVerificationText(f)].filter(Boolean).join(', ')})`,
         f.turnIndexes.length > 0 ? `turns: ${f.turnIndexes.map((i) => i + 1).join(',')}` : '',
         f.reason?.text ? `agent rationale: ${clip(f.reason.text, 180)}` : '',
         hunkPreview && !hunkPreview.includes('[contents suppressed')

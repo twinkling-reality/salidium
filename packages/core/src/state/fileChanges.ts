@@ -111,6 +111,7 @@ export function noteFate(file: FileState, change: FileChangeKind, printed = fals
   else delete file.gone;
   if (printed) file.printed = true;
   else delete file.printed;
+  delete file.shared;
 }
 
 const isEarlier = (a: FileState, b: FileState) =>
