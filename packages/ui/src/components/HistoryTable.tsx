@@ -268,6 +268,7 @@ export function HistoryTable({
                         type="button"
                         className="htab-record-btn"
                         onClick={() => onRef(c.refs[0] ?? '')}
+                        aria-label={`Record ${timeOfDay(c.ts)}, ${shortHome(c.summary)}`}
                         title="Open source record"
                       >
                         <Icon name="record" />

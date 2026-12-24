@@ -244,15 +244,25 @@ export function HistoryRail({
             )}
           </div>
         ) : (
-          <div style={{ height: totalSize, position: 'relative' }}>
+          // biome-ignore lint/a11y/useSemanticElements: only the rows on the screen exist, each placed by script, and a list style would have to be taken off every one.
+          <div
+            role="list"
+            aria-label="Session activity"
+            style={{ height: totalSize, position: 'relative' }}
+          >
             {virtualizer.getVirtualItems().map((vi) => {
               const c = filtered[vi.index];
               if (!c) return null;
               const isScrub = scrubTs !== undefined && c.ts === scrubTs;
               const isFuture = scrubTs !== undefined && c.ts > scrubTs;
               const ep = sourceLabel(c);
+              const event = `${timeOfDay(c.ts)}, ${shortHome(c.summary)}`;
               return (
+                // biome-ignore lint/a11y/useSemanticElements: see above
                 <div
+                  role="listitem"
+                  aria-setsize={filtered.length}
+                  aria-posinset={vi.index + 1}
                   key={`${c.seq}:${c.ordinal}`}
                   data-index={vi.index}
                   ref={virtualizer.measureElement}
@@ -283,6 +293,7 @@ export function HistoryRail({
                             type="button"
                             className="hist-act-btn"
                             onClick={() => onScrub(c.ts, c.seq)}
+                            aria-label={`${isScrub ? 'Viewing' : 'Moment'} ${event}`}
                             title="Show the session as it stood at this moment"
                           >
                             <Icon name="history" />
@@ -293,6 +304,7 @@ export function HistoryRail({
                               type="button"
                               className="hist-act-btn"
                               onClick={() => onRef(c.refs[0] ?? '')}
+                              aria-label={`Record ${event}`}
                               title="Open the source record behind this event"
                             >
                               <Icon name="record" />

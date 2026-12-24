@@ -184,6 +184,7 @@ function Projects({
                   <button
                     type="button"
                     className="link"
+                    aria-label={`Delete ${projectTail(project.path)}`}
                     disabled={busy}
                     onClick={() => onForgetProject(project.path)}
                   >
