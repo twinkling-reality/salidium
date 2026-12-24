@@ -282,7 +282,11 @@ function normalizeToolName(tool: string): string {
 }
 
 function isPathArgument(key: string): boolean {
-  return /^(?:path|paths|file|files|file_?path|file_?paths)$/i.test(key) || URI_KEY.test(key);
+  return (
+    /(?:^|[_-])(?:path|file|file_?path|file_?name)s?$/i.test(key) ||
+    /[a-z0-9](?:Path|File|File[Nn]ame)s?$/.test(key) ||
+    URI_KEY.test(key)
+  );
 }
 
 type PathContext = 'none' | 'path' | 'uri';
@@ -347,7 +351,7 @@ export function namesSensitiveMcpFile(input: McpInput): boolean {
     // fields only, alone or in a list; scanning all strings would suppress unrelated
     // database/browser MCP evidence. A quote or a backslash may be escaped inside the value.
     const fields =
-      /["'](path|paths|file|files|file_?path|file_?paths|uri|uris|url|urls|href|hrefs)["']\s*:\s*(\[\s*)?((?:"(?:[^"\\]|\\.)*"\s*,\s*)*"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/gi;
+      /["']([\w-]{0,40}(?:path|file|file_?name)s?|uris?|urls?|hrefs?)["']\s*:\s*(\[\s*)?((?:"(?:[^"\\]|\\.)*"\s*,\s*)*"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/gi;
     for (const match of args.matchAll(fields)) {
       const check = URI_KEY.test(match[1] ?? '') ? isSensitiveUri : isSensitivePath;
       for (const quoted of (match[3] ?? '').matchAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g))
