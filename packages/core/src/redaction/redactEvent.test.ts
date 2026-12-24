@@ -2,7 +2,7 @@ import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
-import { isSensitiveMcpFileRead } from './sensitivePaths.ts';
+import { isCredentialDumpCommand, isSensitiveMcpFileRead } from './sensitivePaths.ts';
 
 describe('generated explanation redaction', () => {
   it('redacts every model-written string before the event is persisted or broadcast', () => {
@@ -488,6 +488,27 @@ describe('calls that touch a sensitive file', () => {
     expect(event).toMatchObject({
       input: { command: expect.stringMatching(/^API_TOKEN=\[SECRET#\d\]&&cat \.env$/) },
     });
+  });
+
+  it('is not taken by a secret before it, and takes no secret apart', () => {
+    const body = 'MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun';
+    const key = `-----BEGIN RSA PRIVATE KEY-----\n${body}\n${body}\n-----END RSA PRIVATE KEY-----`;
+    const taken = 'API_TOKEN=abc123xyz789q&&cat .env';
+    for (const [command, secret] of [
+      [`cat > a.txt <<'EOF'\n${key}\nEOF\n${taken}`, body],
+      [`ssh-add - <<< "${key}"\n${taken}`, body],
+      [`export DB_PASSWORD='hunter;Horse9|Kw3'\n${taken}`, 'Horse9'],
+      [`${taken}; export DB_PASSWORD='hunter;Horse9|Kw3'`, 'Horse9'],
+      [`bash -c '${taken}'`, 'abc123xyz789q'],
+      [`echo "it's\n${taken}`, 'abc123xyz789q'],
+    ] as const) {
+      const stored = called({ kind: 'command', command });
+      expect(stored, command).not.toContain(secret);
+      expect(stored, command).toMatch(/cat (?:\.env|'\[contents suppressed[^']*\/\.env')/);
+      const text = JSON.parse(stored).input.command as string;
+      expect(isCredentialDumpCommand(text), command).toBe(true);
+      expect(JSON.parse(called({ kind: 'command', command: text })).input.command).toBe(text);
+    }
   });
 
   it('redacts the paths of an MCP call and of a search', () => {
