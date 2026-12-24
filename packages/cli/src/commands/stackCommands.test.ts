@@ -288,6 +288,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
             companionOut += t;
           },
           err: () => {},
+          ask: async () => yes,
         },
       );
     expect(await setupCompanion(false)).toBe(1);
@@ -322,6 +323,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
           stackOut += t;
         },
         err: () => {},
+        ask: async () => true,
       },
     );
     expect(stackExit).toBe(1);

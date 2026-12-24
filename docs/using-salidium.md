@@ -525,6 +525,8 @@ salidium companion pair "Kitchen tablet"
 
 Salidium says what it is about to open and asks first. After a yes it prints a QR code and a link for
 that device. A paired device can read every session, raw records included, and can change nothing.
+Run it yourself in a terminal: the link is a key, so Salidium does not print it when an agent or a
+script runs the command.
 
 **The connection is not encrypted unless you give a certificate.** Anyone who can watch the network
 can read what the device shows, your prompts and replies included, and can copy its key and use it.

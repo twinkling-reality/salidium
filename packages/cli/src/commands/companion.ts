@@ -96,7 +96,14 @@ export interface CompanionPairing {
 }
 
 export interface CompanionRefusal {
-  error: 'invalid' | 'not-running' | 'no-address' | 'confirmation-required' | 'declined' | 'failed';
+  error:
+    | 'invalid'
+    | 'not-running'
+    | 'no-address'
+    | 'no-terminal'
+    | 'confirmation-required'
+    | 'declined'
+    | 'failed';
   message: string;
   host?: string;
   port?: number;
@@ -327,11 +334,11 @@ async function openCompanion(
     if (options.json || !io.ask)
       return refuse(
         'confirmation-required',
-        `${notice}Nothing was changed. Run it again with --yes to agree.`,
+        `${notice}Nothing was opened. The person who uses this computer has to agree, in a terminal or with --yes.`,
         { host: bindHost, port, encrypted },
       );
     io.out(notice);
-    if (!(await io.ask('Open it?'))) return refuse('declined', 'Nothing was changed.');
+    if (!(await io.ask('Open it?'))) return refuse('declined', 'Nothing was opened.');
   }
 
   const config = enableCompanionMode(home, {
@@ -367,6 +374,14 @@ export async function pairCompanion(
   options: CompanionCommandOptions,
   io: CompanionCliIo,
 ): Promise<Outcome<CompanionPairing>> {
+  // The link and its QR code are a key that lasts. An agent that runs this would keep them in its
+  // record, which every paired device can read, so a revoked one could come back with it. With --json
+  // there is no QR code, and the redaction of records knows the key in the link.
+  if (!options.json && !io.ask)
+    return refuse(
+      'no-terminal',
+      'Pairing shows a key that only you should see, so a person has to run it in a terminal: salidium companion pair. No device was paired.',
+    );
   const opened = await openCompanion(home, request, true, options, io);
   if (!opened.ok) return opened;
   const { config, status, undo } = opened.value;
@@ -426,7 +441,7 @@ export function pairingLines(pairing: CompanionPairing): string[] {
 function report(refusal: CompanionRefusal, json: boolean, io: CompanionCliIo): number {
   if (json) io.out(`${JSON.stringify(refusal, null, 2)}\n`);
   else io.err(`${refusal.message}\n`);
-  return refusal.error === 'invalid' || refusal.error === 'confirmation-required' ? 2 : 1;
+  return ['invalid', 'no-terminal', 'confirmation-required'].includes(refusal.error) ? 2 : 1;
 }
 
 export async function runCompanionCommand(

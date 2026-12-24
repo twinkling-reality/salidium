@@ -56,7 +56,14 @@ function standIn(home: string, reason?: string): CompanionDaemon {
 async function run(
   home: string,
   args: string[],
-  options: { answer?: boolean; yes?: boolean; json?: boolean; daemon?: CompanionDaemon } = {},
+  options: {
+    /** What the person at the terminal says. Nobody is there without this or `yes`. */
+    answer?: boolean;
+    yes?: boolean;
+    terminal?: boolean;
+    json?: boolean;
+    daemon?: CompanionDaemon;
+  } = {},
 ) {
   const seen = { out: '', err: '', questions: 0 };
   const [sub, ...rest] = args;
@@ -77,7 +84,7 @@ async function run(
       err: (text) => {
         seen.err += text;
       },
-      ...(options.answer === undefined
+      ...(!(options.terminal ?? (options.yes || options.answer !== undefined))
         ? {}
         : {
             ask: async () => {
@@ -122,6 +129,18 @@ describe('salidium companion pair', () => {
     });
     expect((await run(home, ['pair', LAN])).code).toBe(2);
     expectNothingChanged(home);
+  });
+
+  it('makes no key where an agent or a script would record it, even with --yes', async () => {
+    const home = makeHome();
+    const paired = await run(home, ['pair', LAN], { yes: true, terminal: false });
+    expect(paired.code).toBe(2);
+    expect(paired.err).toContain('in a terminal');
+    expect(`${paired.out}${paired.err}`).not.toMatch(/salv_|█|▀|▄/);
+    expectNothingChanged(home);
+    // The menu bar shows the key in a window of its own, and asks there.
+    const window = await run(home, ['pair', LAN], { yes: true, terminal: false, json: true });
+    expect((JSON.parse(window.out) as CompanionPairing).url).toContain('#companion=salv_');
   });
 
   it('gives a link to the address it listens on, and only that one, after a yes', async () => {
@@ -174,7 +193,9 @@ describe('salidium companion pair', () => {
 
   it('listens on loopback behind something that forwards https, with nothing to ask', async () => {
     const home = makeHome();
-    const { code, out } = await run(home, ['pair', '--url=https://mac.tailnet.ts.net/']);
+    const { code, out } = await run(home, ['pair', '--url=https://mac.tailnet.ts.net/'], {
+      answer: false,
+    });
     expect(code).toBe(0);
     expect(out).toContain('https://mac.tailnet.ts.net/#companion=salv_');
     expect(out).toContain('must forward that address to 127.0.0.1, port 47823');
@@ -321,6 +342,7 @@ describe('a pairing with the daemon running', () => {
           err: (text) => {
             err += text;
           },
+          ask: async () => true,
         },
       );
       expect(code).toBe(1);
