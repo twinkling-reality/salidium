@@ -332,6 +332,8 @@ export const SessionSummarySchema = z.object({
      * Absent in summaries written before it existed, when no provider could report such a change.
      */
     linesRemovedExact: z.boolean().optional(),
+    /** A change was recorded without its lines, so both line counts are lower bounds. */
+    linesUnknown: z.literal(true).optional(),
     reviewOpen: z.number().int().nonnegative(),
     remaining: z.number().int().nonnegative(),
   }),

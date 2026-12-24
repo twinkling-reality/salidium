@@ -1,3 +1,4 @@
+import { SessionSummarySchema } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { createInitialState } from '../state/createInitialState.ts';
 import { summarizeSession } from './summarizeSession.ts';
@@ -57,6 +58,21 @@ describe('summarizeSession trust summary', () => {
       topWarning: 'Recursive force delete',
       topWarningCount: 6,
     });
+  });
+
+  it('says that the line counts are floors once a change gave none', () => {
+    const state = createInitialState({
+      sessionId: 'claude-code:s1',
+      provider: 'claude-code',
+      providerSessionId: 's1',
+      cwd: '/repo',
+    });
+    state.latestSeq = 4;
+    state.counters.linesAdded = 12;
+    expect(summarizeSession(state).counts).not.toHaveProperty('linesUnknown');
+    state.counters.linesUnknown = true;
+    const { counts } = SessionSummarySchema.parse(summarizeSession(state));
+    expect(counts).toMatchObject({ linesAdded: 12, linesUnknown: true });
   });
 
   it('marks session verified only when a full-scope code-covering pass follows all edits', () => {

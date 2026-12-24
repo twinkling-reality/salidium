@@ -120,6 +120,7 @@ export function summarizeSession(state: RunState, now: number = Date.now()): Ses
       linesAdded: state.counters.linesAdded,
       linesRemoved: state.counters.linesRemoved,
       linesRemovedExact: !state.counters.linesRemovedUnknown,
+      ...(state.counters.linesUnknown ? { linesUnknown: true as const } : {}),
       reviewOpen: state.review.filter((r) => r.resolvedSeq === undefined && r.severity !== 'info')
         .length,
       remaining: state.plan.items.filter(
