@@ -1,4 +1,6 @@
+import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
 
 // What stands before, after or around a secret must not bring it out. Every value is made up, and
@@ -6,6 +8,15 @@ import { createRedactor } from './redactText.ts';
 const VALUE = 'q7Rk2mXv9Lp4Wz8T';
 
 const redact = (text: string): string => createRedactor().redact(text).text;
+
+function redactHunk(lines: string[]): string {
+  const event = {
+    kind: 'tool.completed',
+    callId: 'call',
+    result: { kind: 'fileChanges', changes: [{ path: 'deploy.yml', hunks: [{ lines }] }] },
+  } as unknown as CanonicalEvent;
+  return JSON.stringify(redactEvent(event, createRedactor()).event);
+}
 
 /**
  * How many times longer four times the text takes: about 4 in proportion, 16 for the square. Counts
@@ -38,4 +49,41 @@ describe('many parameters in one web address', () => {
       'https://a.test/?token=[SECRET#1]&x=1&API_TOKEN=[SECRET#1]#top',
     );
   });
+});
+
+describe('a key without a value and the key after it', () => {
+  it.each([
+    ['yaml, unquoted', `credentials:\n  client_secret: ${VALUE}`],
+    ['yaml, quoted', `credentials:\n  access_token: "${VALUE}"`],
+    ['prose', `Here are the credentials:\nclient_secret = ${VALUE}`],
+    ['env file, new key word', `DB_PASS=\nAPI_KEY="${VALUE}"`],
+    ['env file, encryption key', `ENCRYPTION_KEY=\nSTRIPE_TOKEN="${VALUE}"`],
+    ['quoted key', `passphrase:\n  "api_key": "${VALUE}"`],
+    ['raw record', JSON.stringify({ out: `credentials:\n  client_secret: ${VALUE}` })],
+    ['one address in front of another', `https://https://bob:${VALUE}@a.test`],
+  ])('hides the value: %s', (_, text) => {
+    expect(redact(text)).not.toContain(VALUE);
+  });
+
+  it.each([
+    ['env lines', ['+  DB_PASSWORD=', `+  API_KEY="${VALUE}"`]],
+    ['yaml secrets', ['+secrets:', `+  access_token: "${VALUE}"`]],
+    ['yaml token', [' token:', `+  client_secret: ${VALUE}`]],
+    ['headers', ['+x-api-key:', `+Authorization: Bearer ${VALUE}`]],
+  ])('hides the value in a file change: %s', (_, lines) => {
+    expect(redactHunk(lines)).not.toContain(VALUE);
+  });
+
+  it('keeps the name of the next key when it is only a word', () => {
+    expect(redact(`credentials:\n  client_secret: ${VALUE}`)).toBe(
+      'credentials:\n  client_secret: [SECRET#1]',
+    );
+  });
+
+  it.each(['TOKEN=/{', '{TOKEN=', 'token:"', 'credentials:\n', 'T_PASS=T_PASS='])(
+    'reads a long run of keys in linear time: %j',
+    (unit) => {
+      expect(growth(unit)).toBeLessThan(10);
+    },
+  );
 });

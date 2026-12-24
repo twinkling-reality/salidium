@@ -782,6 +782,12 @@ export function createRedactor(): Redactor {
       end: plain.original(span.end - 1) + 1,
     }));
   };
+  /**
+   * One rule never takes text away from its own next match: the search goes on inside a value after a
+   * key, which may be the next key (`credentials:` at the end of a line), and inside a match that was
+   * refused. Only so many characters are read again, since keys that each open a value to the end of
+   * a long run would take quadratic time.
+   */
   const findPlain = (text: string): Span[] => {
     if (!text) return [];
     const lower = text.toLowerCase();
@@ -797,15 +803,19 @@ export function createRedactor(): Redactor {
         continue;
       }
       rule.pattern.lastIndex = 0;
+      let readAgain = 4 * text.length + 10_000;
       let m: RegExpExecArray | null;
       // biome-ignore lint/suspicious/noAssignInExpressions: idiomatic global-regex iteration
       while ((m = rule.pattern.exec(text)) !== null) {
-        if (m[0].length === 0) rule.pattern.lastIndex++;
+        const after = Math.max(rule.pattern.lastIndex, m.index + 1);
         let found: Candidate | undefined;
         if (rule.keyed) {
           found = keyedValue(text, m.index + m[0].length, m, rule.keyed);
-          if (found) rule.pattern.lastIndex = Math.max(rule.pattern.lastIndex, found.end);
+          if (found) readAgain -= found.end - found.start;
+          if (found && readAgain < 0) rule.pattern.lastIndex = Math.max(after, found.end);
         } else {
+          readAgain -= m[0].length;
+          if (readAgain >= 0) rule.pattern.lastIndex = m.index + 1;
           const value = m[rule.group] ?? m[0];
           // The value stands at the end of what a rule matches. The same text may come before it,
           // as when a name and a password are equal.
@@ -850,6 +860,7 @@ export function createRedactor(): Redactor {
         const entropy = found.certain ? undefined : (found.entropy ?? rule.entropy);
         if (entropy !== undefined && shannonEntropy(secret) < entropy) continue;
         spans.push({ start, end, ruleId: rule.id, label: rule.label, secret });
+        if (!rule.keyed) rule.pattern.lastIndex = after;
       }
     }
     if (spans.length === 0) return [];
