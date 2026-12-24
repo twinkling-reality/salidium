@@ -1527,6 +1527,16 @@ describe('what a code cell names, for the rules about sensitive files', () => {
     expect(Object.values(texts.at(-1) ?? {})[0]).not.toContain(command);
   });
 
+  it.each([
+    String.raw`await tools.exec_command({cmd: "cat \x2eenv"})`,
+    String.raw`await tools.exec_command({cmd: 'cat \u{2e}env'})`,
+    'await tools.exec_command({cmd: "cat \\\n.env"})',
+    'const f = 1; // a `quote\nconst c = "cat .env"; // and another `',
+    "/* don't */ const c = 'cat .env'",
+  ])('reads each text as the script does: %j', (script) => {
+    expect(codeCellTexts(script)).toContain('cat .env');
+  });
+
   it('takes time in proportion to a text that never ends', () => {
     const from = performance.now();
     codeCellTexts(`${'\\`'.repeat(100_000)}\``);
