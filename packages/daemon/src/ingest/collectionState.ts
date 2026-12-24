@@ -55,6 +55,8 @@ export interface PausedInterval {
 }
 
 export const PAUSED_INTERVALS_FILE = 'paused-intervals.json';
+/** Kept twice: without the spans, work that a person kept out would be read after all. */
+const PAUSED_INTERVALS = [PAUSED_INTERVALS_FILE, 'paused-intervals.copy.json'];
 
 export function pauseCollection(
   home: string,
@@ -158,6 +160,7 @@ export function resumeCollection(home: string, now = new Date()): boolean {
  * and that is no person who came back.
  */
 export function endStop(home: string, now = new Date()): void {
+  repairPausedIntervals(home);
   const pause = readCollectionPause(home);
   if (pause?.manualUntil == null || Date.parse(pause.manualUntil) <= now.getTime()) {
     resumeCollection(home, now);
@@ -239,13 +242,27 @@ export function checkImportReach(home: string, historyDays: number, now = new Da
   noteReadUntil(home, new Date(Math.min(now.getTime(), reach + day)));
 }
 
-/** Every span a person paused, oldest first. */
+/** Every span a person paused, oldest first, from both files: one of them may be damaged. */
 export function readPausedIntervals(home: string): PausedInterval[] {
+  return joined(PAUSED_INTERVALS.flatMap((name) => pausedIntervalsIn(join(home, name)) ?? []));
+}
+
+/** The same spans, oldest first, with those that touch as one. */
+function joined(spans: PausedInterval[]): PausedInterval[] {
+  const merged: PausedInterval[] = [];
+  for (const next of spans.sort((a, b) => (a.from < b.from ? -1 : 1))) {
+    const last = merged.at(-1);
+    if (last && next.from <= last.to) last.to = next.to > last.to ? next.to : last.to;
+    else merged.push({ ...next });
+  }
+  return merged;
+}
+
+/** Undefined when the file is missing or cannot be read. */
+function pausedIntervalsIn(path: string): PausedInterval[] | undefined {
   try {
-    const value = JSON.parse(readFileSync(join(home, PAUSED_INTERVALS_FILE), 'utf8')) as {
-      intervals?: unknown;
-    };
-    if (!Array.isArray(value.intervals)) return [];
+    const value = JSON.parse(readFileSync(path, 'utf8')) as { intervals?: unknown };
+    if (!Array.isArray(value.intervals)) return undefined;
     return value.intervals.filter(
       (entry): entry is PausedInterval =>
         typeof entry?.from === 'string' &&
@@ -254,21 +271,29 @@ export function readPausedIntervals(home: string): PausedInterval[] {
         Number.isFinite(Date.parse(entry.to)),
     );
   } catch {
-    return [];
+    return undefined;
   }
 }
 
-function addPausedInterval(home: string, added: PausedInterval): void {
-  if (added.to < added.from) return;
-  const merged: PausedInterval[] = [];
-  for (const next of [...readPausedIntervals(home), added].sort((a, b) =>
-    a.from < b.from ? -1 : 1,
-  )) {
-    const last = merged.at(-1);
-    if (last && next.from <= last.to) last.to = next.to > last.to ? next.to : last.to;
-    else merged.push({ ...next });
+function addPausedInterval(home: string, { from, to }: PausedInterval): void {
+  // A clock that was set back in the pause ends it before its start. What lies between was paused.
+  const added = to < from ? { from: to, to: from } : { from, to };
+  const intervals = joined([...readPausedIntervals(home), added]);
+  for (const name of PAUSED_INTERVALS) writePausedIntervals(home, name, intervals);
+}
+
+const writePausedIntervals = (home: string, name: string, intervals: PausedInterval[]) =>
+  writePrivateJson(join(home, name), { version: 1, intervals });
+
+/** Writes a file of the spans again that is damaged, or that an older version did not have. */
+function repairPausedIntervals(home: string): void {
+  const damaged = PAUSED_INTERVALS.filter((name) => !pausedIntervalsIn(join(home, name)));
+  if (damaged.length === 0 || damaged.length === PAUSED_INTERVALS.length) return;
+  try {
+    for (const name of damaged) writePausedIntervals(home, name, readPausedIntervals(home));
+  } catch {
+    // The other file still has them, and the next start tries again.
   }
-  writePrivateJson(join(home, PAUSED_INTERVALS_FILE), { version: 1, intervals: merged });
 }
 
 export function expireCollectionPause(home: string, now = new Date()): boolean {

@@ -174,6 +174,64 @@ describe('work done during a pause', () => {
     expect(sessions.map((session) => session.id)).toEqual([`claude-code:${across}`]);
     expect(sessions[0]?.cwd).toBe('/repo');
   });
+
+  const later = 'aaaaaaaa-0000-4000-8000-000000000023';
+  const calls = (minute: number, id: string, name: string, input: object) =>
+    line(later, minute, {
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+    });
+
+  it('leaves out a plan that was written then and approved after it', async () => {
+    pauseThen('manual');
+    const plan = '# Plan\n\n1. step-of-the-pause one\n2. step-of-the-pause two\n';
+    const content = [{ type: 'tool_result', tool_use_id: 'toolu_p', content: 'Approved' }];
+    writeFileSync(
+      file(later),
+      says(later, 5, 'before') +
+        calls(15, 'toolu_p', 'ExitPlanMode', { plan }) +
+        line(later, 25, {
+          type: 'user',
+          message: { role: 'user', content },
+          toolUseResult: { plan, isAgent: false },
+        }) +
+        says(later, 30, 'after-the-pause'),
+    );
+    await run();
+    await expect.poll(() => kept('after-the-pause')).toHaveLength(1);
+    expect(kept('step-of-the-pause')).toEqual([]);
+  });
+
+  it('leaves out what a hook says of a call that began then, and keeps it of a later one', async () => {
+    writeFileSync(file(later), says(later, 5, 'before'));
+    const daemon = await run();
+    await expect.poll(() => kept('before')).toHaveLength(1);
+    const now = () => (Date.now() - start) / MINUTE;
+    const moment = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const result = (id: string, command: string, stdout: string) =>
+      daemon.hooks.handle('claude-code', {
+        hook_event_name: 'PostToolUse',
+        session_id: later,
+        transcript_path: file(later),
+        cwd: '/repo',
+        tool_name: 'Bash',
+        tool_use_id: id,
+        tool_input: { command },
+        tool_response: { stdout, stderr: '', interrupted: false },
+      });
+    daemon.pauseCollection('manual');
+    appendFileSync(file(later), calls(now(), 'toolu_in', 'Bash', { command: 'echo paused-one' }));
+    await moment();
+    daemon.resumeCollection();
+    await moment();
+    // The hook comes before the file is read again, and once more after it.
+    expect(result('toolu_in', 'echo paused-one', 'output-of-it')).toBe(0);
+    appendFileSync(file(later), calls(now(), 'toolu_out', 'Bash', { command: 'echo later-one' }));
+    await expect.poll(() => kept('later-one'), { timeout: 5000 }).toHaveLength(1);
+    expect(result('toolu_in', 'echo paused-one', 'output-of-it')).toBe(0);
+    expect(result('toolu_out', 'echo later-one', 'its-own-output')).toBe(1);
+    expect(kept('paused-one', 'output-of-it', 'its-own-output')).toEqual(['its-own-output']);
+  });
 });
 
 describe('what counts as a pause a person set', () => {
@@ -193,6 +251,34 @@ describe('what counts as a pause a person set', () => {
       [1, 9],
       [25, 30],
     ]);
+  });
+
+  it.each(['paused-intervals.json', 'paused-intervals.copy.json'])(
+    'is still known when %s is damaged, and the next start repairs the file',
+    (name) => {
+      pauseThen('manual');
+      const path = join(home, name);
+      const whole = readFileSync(path, 'utf8');
+      for (const damaged of [whole.slice(0, 40), '', '{}']) {
+        writeFileSync(path, damaged);
+        expect(ends()).toEqual([[10, 20]]);
+        endStop(home);
+        expect(readFileSync(path, 'utf8')).toBe(whole);
+      }
+      rmSync(path);
+      pauseCollection(home, 'manual', at(40));
+      resumeCollection(home, at(50));
+      expect(ends()).toEqual([
+        [10, 20],
+        [40, 50],
+      ]);
+    },
+  );
+
+  it('is kept when the clock was set back in it', () => {
+    pauseCollection(home, 'manual', at(20));
+    resumeCollection(home, at(15));
+    expect(ends()).toEqual([[15, 20]]);
   });
 
   it('ends with its lease, whenever that is noticed', () => {

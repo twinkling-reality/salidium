@@ -129,6 +129,30 @@ describe('Codex', () => {
     expect(registry.summaryOf(sessionId)?.model).toBe('gpt-5.6');
   });
 
+  it('goes on without the branch and the title of the part that retention removed', async () => {
+    const [head = '', ...rest] = before.split('\n');
+    const { payload, ...record } = JSON.parse(head);
+    const opening = { git: { branch: 'old-branch' }, thread_name: { name: 'old-title' } };
+    const line = JSON.stringify({ ...record, payload: { ...payload, ...opening } });
+    writeFileSync(file, [line, ...rest].join('\n'));
+    expect(JSON.stringify(await read(file, sessionId))).toMatch(/old-branch.*old-title/);
+    expire(sessionId, new Date('2026-12-01T00:00:00.000Z'), codexAdapter);
+    appendFileSync(file, after);
+    const kept = [await read(file, sessionId), registry.summaryOf(sessionId)];
+    expect(JSON.stringify(kept)).not.toMatch(/old-(?:branch|title)/);
+  });
+
+  it('does not bring a removed session back for work that a pause leaves out', async () => {
+    await read(file, sessionId);
+    expire(sessionId, new Date('2026-12-01T00:00:00.000Z'), codexAdapter);
+    registry.pausedIntervals = [
+      { from: '2026-12-20T00:00:00.000Z', to: '2026-12-21T00:00:00.000Z' },
+    ];
+    appendFileSync(file, after);
+    expect(await read(file, sessionId)).toEqual([]);
+    expect(registry.listSessions()).toEqual([]);
+  });
+
   it('keeps out all of a forgotten session, before and after it goes on', async () => {
     await read(file, sessionId);
     registry.forget(sessionId);

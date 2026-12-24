@@ -75,6 +75,16 @@ function isWork(event: CanonicalEvent): boolean {
   );
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The call that an event belongs to. The id of a plan says which call set it. */
+function callOf(event: CanonicalEvent): string | undefined {
+  if (event.kind === 'plan.updated') return /#plan:(.+?)(?::\d{1,3})?$/.exec(event.id)?.[1];
+  return 'callId' in event ? event.callId : undefined;
+}
+
+const isResult = ({ kind }: CanonicalEvent) => kind === 'tool.completed' || kind === 'tool.failed';
+
 export class SessionRegistry {
   private readonly store: SalidiumStore;
   private readonly live = new Map<string, SessionCoordinator>();
@@ -290,11 +300,12 @@ export class SessionRegistry {
     hint?: { cwd?: string; fingerprintOrigin?: 'ingest' | 'backfill'; call?: HookedCall },
   ): number {
     if (events.length === 0) return 0;
+    // Pauses first: work that a pause leaves out does not bring a removed session back.
+    const outside = this.pausedIntervals.length
+      ? this.eventsOutsidePauses(sessionId, events)
+      : events;
     const tombstone = this.store.sessionTombstone(sessionId);
-    const present = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, events) : events;
-    const wanted = this.pausedIntervals.length
-      ? this.eventsOutsidePauses(sessionId, present)
-      : present;
+    const wanted = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, outside) : outside;
     if (wanted.length === 0) return 0;
     return this.get(sessionId, hint).ingest(wanted, hint?.fingerprintOrigin, hint?.call);
   }
@@ -308,6 +319,7 @@ export class SessionRegistry {
    */
   private eventsOutsidePauses(sessionId: string, events: CanonicalEvent[]): CanonicalEvent[] {
     const outside: CanonicalEvent[] = [];
+    const unknown = new Set<string>();
     const dated = (event: CanonicalEvent) =>
       event.tsSource === 'provider' || event.source?.channel === 'hook';
     const inside = (event: CanonicalEvent) =>
@@ -323,14 +335,20 @@ export class SessionRegistry {
         continue;
       }
       if (dated(event)) paused = inside(event);
-      const call = 'callId' in event && event.callId ? `${sessionId} ${event.callId}` : undefined;
+      const callId = callOf(event);
+      const call = callId ? `${sessionId} ${callId}` : undefined;
       if (paused) {
         this.rememberOpening(sessionId, event);
         if (event.kind === 'tool.called' && call) this.callsInPause.add(call);
         continue;
       }
-      // Without its call nothing says what a result shows, so no rule could redact it.
-      if (call && channel !== 'hook' && this.callsInPause.has(call)) continue;
+      if (callId && call) {
+        // A result belongs to the pause its call began in, and so does a plan approved after it.
+        if (this.callsInPause.has(call)) continue;
+        if (channel === 'hook' && isResult(event) && this.mayBeOfPause(sessionId, callId, event.ts))
+          unknown.add(call);
+        if (unknown.has(call)) continue;
+      }
       outside.push(event);
     }
     if (first) this.inPause.set(sessionId, paused);
@@ -339,8 +357,22 @@ export class SessionRegistry {
     return [...this.takeOpening(sessionId), ...outside];
   }
 
+  /**
+   * Whether a hook speaks of a call that no record names yet, soon after a pause. The call may have
+   * begun in it. The file of the session says so within a moment, and it has the result as well.
+   */
+  private mayBeOfPause(sessionId: string, callId: string, ts: string): boolean {
+    const end = this.pausedIntervals.findLast(({ to }) => to <= ts)?.to;
+    if (end === undefined || Date.parse(ts) - Date.parse(end) > DAY_MS) return false;
+    return !this.readSession(sessionId)?.state.activities[callId];
+  }
+
   private rememberOpening(sessionId: string, event: CanonicalEvent): void {
-    if (event.kind === 'session.started') this.earlierStarts.set(sessionId, event);
+    if (event.kind === 'session.started') {
+      // Where it runs still holds later. Its branch and its title are of the part that is left out.
+      const { gitBranch: _branch, title: _title, ...start } = event;
+      this.earlierStarts.set(sessionId, start);
+    }
     if (event.kind === 'session.updated' && event.model)
       this.earlierModels.set(sessionId, event.model);
   }
