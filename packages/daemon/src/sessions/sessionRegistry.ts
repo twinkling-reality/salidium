@@ -324,8 +324,6 @@ export class SessionRegistry {
       : events;
     const tombstone = this.store.sessionTombstone(sessionId);
     const wanted = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, outside) : outside;
-    // Its new events must not be counted on from the old ones, nor be erased with them.
-    if (tombstone && wanted.length > 0) this.store.eraseForgotten?.({ sessionId });
     if (wanted.length === 0) return 0;
     return this.get(sessionId, hint).ingest(wanted, hint?.fingerprintOrigin, hint?.call);
   }
@@ -469,6 +467,9 @@ export class SessionRegistry {
       this.heldUpdates.set(sessionId, held);
       return [];
     }
+    // The new events must not be counted on from the old ones, nor be erased with them. This can
+    // fail, so it comes before anything that is held here is taken: the next try needs it too.
+    this.store.eraseForgotten?.({ sessionId });
     const held = [...(this.heldUpdates.get(sessionId)?.values() ?? [])];
     this.heldUpdates.delete(sessionId);
     return [...this.takeOpening(sessionId), ...held, ...later];

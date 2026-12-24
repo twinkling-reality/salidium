@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { EventBuilder } from '@salidium/core/testing';
+import type { CanonicalEvent } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startDaemon } from './daemon.ts';
 import { createLogger } from './logging/logger.ts';
@@ -153,6 +154,39 @@ describe('forgetting in steps', () => {
     registry.flush(id);
     expect(store.eraseForgotten()).toBe(true);
     expect(store.eventsAfter(id, -1).map(({ ts }) => ts.slice(0, 4))).toEqual(['2026', '2026']);
+    registry.close();
+    store.close();
+  });
+
+  it('keeps the opening of a resumed session for the next try when erasing fails', () => {
+    record(1_500);
+    const [id] = FORGOTTEN as [string];
+    const store = new SqliteStore(path);
+    const registry = new SessionRegistry(store);
+    store.setRetentionPolicy(30);
+    store.pinSession(KEPT);
+    registry.applyRetention(new Date('2026-01-01T00:00:00.000Z'));
+    const old = new EventBuilder(id, '2020-01-01T08:00:00.000Z');
+    registry.ingest(id, [old.sessionStarted('/repos/gone')]);
+    const b = new EventBuilder(id, '2026-01-02T08:00:00.000Z');
+    const model = { ...b.message('m'), id: 'model', kind: 'session.updated', model: 'opus' };
+    registry.ingest(id, [model as unknown as CanonicalEvent]);
+    const work = [b.turnStarted('Back again')];
+
+    const eraseForgotten = store.eraseForgotten.bind(store);
+    store.eraseForgotten = () => {
+      throw new Error('database is locked');
+    };
+    expect(() => registry.ingest(id, work)).toThrow('database is locked');
+    store.eraseForgotten = eraseForgotten;
+    registry.ingest(id, work);
+    registry.flush(id);
+    expect(store.eventsAfter(id, -1).map(({ kind }) => kind)).toEqual([
+      'session.started',
+      'session.updated',
+      'turn.started',
+    ]);
+    expect(store.getSession(id)?.cwd).toBe('/repos/gone');
     registry.close();
     store.close();
   });
