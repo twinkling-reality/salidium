@@ -199,6 +199,27 @@ them in again and reads recent work from the agents' own session files.
 - **Left** contains unfinished, failing, or unknown work.
 - **Review** calls out claims and actions that still need a person.
 
+### What the words about files and checks mean
+
+- **No check needed** and **Only documents changed**: every changed file is a document, which is
+  Markdown, reStructuredText, AsciiDoc, a log, or a `.txt` file in a `docs` folder. A document that
+  changes after the tests takes nothing away from them. MDX counts as code.
+- **Documents changed**: only documents are known to have changed, and commands may have changed more
+  files. The report names the command, or the file that its words name. This is no all-clear.
+- **Scratch files not counted**: what the work leaves behind, such as caches, temporary files outside
+  the project, the output of a check, and files that were made and removed again. The report names
+  them and leaves them out of the numbers.
+- **At least 3 files** and **3 known files**: more files may have changed than Salidium can name,
+  because a command changed files and no record lists them all.
+- **Named by a command**: the words of a command say that it changed the file, and no record
+  confirms it.
+- **Changed while another session worked here**: another agent session in the same folder changed the
+  file at that time. The report shows the file, says when no check covers it, and does not ask this
+  session for one.
+- **Part only**: the run looked at some of the tests or files, so it covers no file.
+- **Coverage not known**: a script file such as `scripts/check.sh` ran the check, and Salidium cannot
+  see what the script leaves out. It covers no file either. `npm test` counts as a run of all tests.
+
 The interactive session canvas at the top of a report adapts its layout (`salidium.canvas-spec/v1`)
 to observed session telemetry and repository dependency links:
 
@@ -729,7 +750,8 @@ lines are then not known, and a program that writes files without naming them is
 that may have changed more files.
 
 Words can be wrong: a branch is not taken, or a pattern matches nothing. So a change that only the
-words of a command name is shown and never takes a check away. Where a session has no other record
+words of a command name is shown and takes no check away. The exception is a file of the session that
+a command surely moved or removed: it needs a new check. Where a session has no other record
 of its changes, the named files do count, and the verdict says that commands named them.
 
 The claim classifier is deliberately conservative. A statement it cannot place remains available in

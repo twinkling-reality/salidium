@@ -357,6 +357,14 @@ Verification parsing recognizes common test, build, typecheck, and lint commands
 runner outcome from tool results. A command name alone is not proof. Unsupported wrappers, truncated
 output, missing exit information, and contradictory results remain unknown or require review.
 
+Each changed file belongs to one of three groups. Most need a passing check after their last change.
+Documents and logs are counted and need none. Scratch files, which are caches, temporary files, the
+output of a check, and files made and removed again, are not counted. A command that writes files
+without naming them makes every number of files a floor, written as "at least", and then a session of
+which only documents are known to have changed is not called one that needs no check. A file that
+another session in the same folder changed at the same time is marked and asks for no check here. A
+run of only a part, or one that a script file such as `scripts/check.sh` started, covers no file.
+
 Agent prose is classified conservatively into attributed statements such as intent, discovery,
 approach, completion, or limitation. Unclassified prose remains available in the record but is not
 forced into a report section. `salidium audit-claims` lets a user measure those rules against their
