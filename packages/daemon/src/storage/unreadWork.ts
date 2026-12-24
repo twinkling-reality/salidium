@@ -1,6 +1,6 @@
 import { readdirSync, type Stats, statSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import { claudeCodeProvider } from '@salidium/adapter-claude-code';
+import { basename, dirname, join, sep } from 'node:path';
+import { CLAUDE_EXTRA_DIRS_ENV, claudeCodeProvider } from '@salidium/adapter-claude-code';
 import { CODEX_EXTRA_HOMES_ENV, codexProvider } from '@salidium/adapter-codex';
 import { type ProviderAdapter, removedFromPattern } from '@salidium/adapter-kit';
 import { OPENCODE_EXTRA_STORES_ENV } from '@salidium/adapter-opencode';
@@ -56,7 +56,7 @@ function outOfReach(folder: string): boolean {
   return orUnknown(
     () =>
       !present(folder) &&
-      ![CODEX_EXTRA_HOMES_ENV, OPENCODE_EXTRA_STORES_ENV].some((name) =>
+      ![CLAUDE_EXTRA_DIRS_ENV, CODEX_EXTRA_HOMES_ENV, OPENCODE_EXTRA_STORES_ENV].some((name) =>
         removedFromPattern(process.env[name], folder),
       ),
   );
@@ -72,7 +72,8 @@ interface SessionFolders {
 
 /**
  * The folders of the agent a session file belongs to. They are read from the path of the file, not
- * from the settings of this process: the command and the daemon can run with different ones.
+ * from the settings of this process, where it tells them: the command and the daemon can run with
+ * different ones.
  */
 function sessionFolders(
   path: string,
@@ -93,6 +94,9 @@ function sessionFolders(
         all: [...known].map((n) => join(home, n)),
       };
     }
+    // A Claude folder that a setting names may hold the projects themselves. Only the setting says so.
+    const own = adapter.sessionRoots('/').find((root) => path.startsWith(`${root}${sep}`));
+    if (own) return { adapter, own, all: [own] };
   }
   return undefined;
 }

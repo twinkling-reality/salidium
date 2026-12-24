@@ -569,6 +569,36 @@ describe('a session that was used after Salidium last read it', () => {
     expect(eventDays()).toEqual([day(120), day(20)]);
   });
 
+  describe('in a Claude folder that a setting names', () => {
+    const extra = join(userHome, 'extra');
+    const inside = (...parts: string[]) => join(extra, ...parts, `${providerSessionId}.jsonl`);
+    afterEach(() => rmSync(extra, { recursive: true, force: true }));
+
+    it('stays when its project folder was renamed, or while the folder is not there', async () => {
+      vi.stubEnv('SALIDIUM_EXTRA_CLAUDE_DIRS', extra);
+      await readOnce(120, inside('-repo-app'));
+      goOn(20, inside('-repo-app'));
+      renameSync(join(extra, '-repo-app'), join(extra, '-repo-renamed'));
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(eventDays()).toEqual([day(120)]);
+      renameSync(extra, `${extra}-away`);
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(eventDays()).toEqual([day(120)]);
+      renameSync(`${extra}-away`, extra);
+      utimesSync(inside('-repo-renamed'), on(100), on(100));
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(eventDays()).toEqual([]);
+    });
+
+    it('goes with the folder that a tool made for one task and cleared away', async () => {
+      vi.stubEnv('SALIDIUM_EXTRA_CLAUDE_DIRS', join(extra, 'task-*'));
+      await readOnce(120, inside('task-1', 'projects', '-repo-app'));
+      rmSync(join(extra, 'task-1'), { recursive: true });
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(eventDays()).toEqual([]);
+    });
+  });
+
   describe('in Codex', () => {
     const native = '00000000-0000-4000-8000-0000000000aa';
     const name = `rollout-2020-01-01T00-00-00-${native}.jsonl`;
