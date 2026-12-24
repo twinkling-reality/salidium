@@ -618,3 +618,28 @@ describe('what limits the result of a run', () => {
     expect(answer).not.toMatch(/exit-hidden|hidden-by/);
   });
 });
+
+it.each<[string, string, string]>([
+  ['make test', '', 'Tests passed (make)'],
+  [
+    'python -m unittest',
+    'Ran 7 tests in 0.010s\n\nOK (skipped=1)\n',
+    '6/7 tests passed, 1 skipped (unittest)',
+  ],
+  [
+    'python3 -m unittest discover -s tests',
+    'Ran 7 tests in 0.010s\n\nFAILED (failures=1, errors=1)\n',
+    '2 of 7 tests failed (unittest)',
+  ],
+  [
+    'python -m unittest tests.test_pay',
+    'Ran 2 tests in 0.010s\n\nOK\n',
+    '2/2 tests passed (unittest) [subset]',
+  ],
+  ['python -m unittest', 'Ran 0 tests in 0.000s\n\nNO TESTS RAN\n', 'No tests ran (unittest)'],
+  ['make test', 'Ran 7 tests in 0.010s\n\nOK\n', '7/7 tests passed (unittest)'],
+])('%s is a test run', (run, prints, label) => {
+  expect(
+    session([{ edit: 'a.py' }, { run, prints }]).view.verified.runs.map((row) => row.label),
+  ).toEqual([label.replace(' (make)', ' (make) (exit inferred)')]);
+});

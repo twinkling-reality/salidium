@@ -73,6 +73,8 @@ function outcomeFromCounts(c: VerificationCounts | undefined): VerificationOutco
 
 type Parser = (text: string) => RunnerSummary | undefined;
 
+const UNITTEST_END = /^Ran (\d+) tests? in [\d.]+s\s*^(OK|FAILED|NO TESTS RAN)(?: \(([^)\n]*)\))?/m;
+
 const parsers: Record<string, Parser> = {
   vitest: (t) => {
     const tests = lastMatch(/^\s*Tests\s+(.+?)\s*\((\d+)\)\s*$/m, t);
@@ -119,6 +121,29 @@ const parsers: Record<string, Parser> = {
     }
     counts.total = (counts.passed ?? 0) + (counts.failed ?? 0) + (counts.skipped ?? 0);
     return { runner: 'pytest', outcome: outcomeFromCounts(counts), counts, rule: 'pytest.summary' };
+  },
+  unittest: (t) => {
+    const m = lastMatch(UNITTEST_END, t);
+    if (!m) return undefined;
+    const total = Number(m[1]);
+    const count = (name: string) =>
+      Number(new RegExp(`\\b${name}=(\\d+)`).exec(m[3] ?? '')?.[1] ?? 0);
+    const failed = count('failures') + count('errors') + count('unexpected successes');
+    const skipped = count('skipped');
+    if (total === 0 || m[2] === 'NO TESTS RAN')
+      return { runner: 'unittest', outcome: 'unknown', rule: 'unittest.none' };
+    const counts: VerificationCounts = {
+      passed: Math.max(0, total - failed - skipped),
+      ...(failed > 0 ? { failed } : {}),
+      ...(skipped > 0 ? { skipped } : {}),
+      total,
+    };
+    return {
+      runner: 'unittest',
+      outcome: m[2] === 'OK' ? 'pass' : 'fail',
+      counts,
+      rule: 'unittest.summary',
+    };
   },
   cargo: (t) => {
     const all = [
@@ -406,6 +431,7 @@ const ALIASES: Record<string, string[]> = {
     'eslint',
     'biome',
     'pytest',
+    'unittest',
     'astro',
   ],
   ruff: [],
@@ -416,7 +442,7 @@ const ALIASES: Record<string, string[]> = {
   'go-build': ['go'],
   'swift-build': ['swift'],
   'vite-build': [],
-  make: ['vitest', 'jest', 'pytest', 'cargo', 'go'],
+  make: ['vitest', 'jest', 'pytest', 'cargo', 'go', 'unittest', 'mocha', 'node-test', 'playwright'],
   gradle: [],
   maven: [],
   'golangci-lint': [],
@@ -435,6 +461,7 @@ export const RUNNER_METHOD: Record<string, string> = {
   mocha: 'test',
   'node-test': 'test',
   pytest: 'test',
+  unittest: 'test',
   cargo: 'test',
   go: 'test',
   swift: 'test',
@@ -488,6 +515,7 @@ const SUMMARY_END: Readonly<Record<string, RegExp>> = {
   vitest: /^\s*Tests\s+.+?\(\d+\)[ \t]*$(?:\n\s*(?:Type )?Errors\s.*$)*/gm,
   jest: /^Tests:\s+.+?\d+\s+total\s*$/gm,
   pytest: /^=+\s+.+?\s+in\s+[\d.]+s(?:\s+\([^)]*\))?\s+=+\s*$/gm,
+  unittest: new RegExp(UNITTEST_END.source, 'gm'),
   playwright: /^\s*\d+ passed(?: \([^)]*\))?\s*$/gm,
   xcodebuild: /\*\* (?:TEST|BUILD) (?:SUCCEEDED|FAILED|EXECUTE FAILED) \*\*/g,
   dotnet:

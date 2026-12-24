@@ -48,6 +48,7 @@ const RULES: RunnerRule[] = [
   { runner: 'playwright', method: 'test', pattern: /^playwright\s+test(\s|$)/ },
   { runner: 'mocha', method: 'test', pattern: /^mocha(\s|$)/ },
   { runner: 'pytest', method: 'test', pattern: /^(pytest|py\.test)(\s|$)/ },
+  { runner: 'unittest', method: 'test', pattern: /^unittest(\s|$)/ },
   { runner: 'cargo', method: 'test', pattern: /^cargo\s+(nextest\s+run|test)(\s|$)/ },
   { runner: 'go', method: 'test', pattern: /^go\s+test(\s|$)/ },
   {

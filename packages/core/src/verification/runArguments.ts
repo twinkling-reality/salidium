@@ -40,6 +40,7 @@ const valued = (runner: string, option: string) =>
 
 /** Subcommands and other words that belong to the runner and choose nothing. */
 const OWN_WORDS: Readonly<Record<string, RegExp>> = {
+  unittest: /^discover$/,
   vitest: /^(?:run|watch|dev|related|bench)$/,
   playwright: /^test$/,
   cargo: /^(?:nextest|run|test)$/,
@@ -74,6 +75,8 @@ export function isNarrowed(runner: string, method: string, text: string): boolea
   if (NARROWING.test(text)) return true;
   // One project of the settings, not another folder as for the compiler.
   if (/^(?:vitest|playwright)$/.test(runner) && /\s--project(?=\s|=)/.test(text)) return true;
+  // `discover -s tests` looks in the usual place; another folder or pattern is a part.
+  if (runner === 'unittest' && /\s(?:-p|--pattern)(?=\s|=)/.test(text)) return true;
   const script = runner === 'npm-script';
   let words = text.split(/\s+/).slice(1);
   if (script) {
