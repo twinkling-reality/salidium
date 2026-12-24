@@ -462,6 +462,10 @@
   color: var(--text);
 }
 
+.session-docked-panel:focus {
+  outline: none;
+}
+
 .session-docked-panel-head {
   display: flex;
   align-items: center;

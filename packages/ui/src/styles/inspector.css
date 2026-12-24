@@ -32,6 +32,11 @@
   transition: width var(--motion-base) var(--ease);
 }
 
+/* It takes the keyboard when it opens. Its own edge already shows where that is. */
+.studio-sheet:focus {
+  outline: none;
+}
+
 @media (max-width: 1119px) {
   .studio-sheet {
     bottom: calc(var(--dock-space, 0px) + 12px);

@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useRef } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
 const CONTROL =
   'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
@@ -11,10 +11,13 @@ const CONTROL =
  * `activeElement` is a shortcut, where the opener is whatever held the keyboard.
  */
 let clicked: HTMLElement | null = null;
+/** Whether the reader has done anything yet. A page that loads with a sheet open has no opener. */
+let acted = false;
 if (typeof document !== 'undefined') {
   document.addEventListener(
     'click',
     (event) => {
+      acted = true;
       clicked = event.target instanceof Element ? event.target.closest<HTMLElement>(CONTROL) : null;
     },
     true,
@@ -22,6 +25,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener(
     'keydown',
     () => {
+      acted = true;
       clicked = null;
     },
     true,
@@ -43,6 +47,24 @@ function returnTarget(element: HTMLElement | null): HTMLElement | undefined {
   if (canTakeFocus(element)) return element;
   const menuButton = element.closest('.pop')?.querySelector<HTMLElement>('button[aria-expanded]');
   return menuButton && canTakeFocus(menuButton) ? menuButton : undefined;
+}
+
+/**
+ * Brings the keyboard to a surface that is not modal when the reader opens it, so the next Tab
+ * reaches what is in it and a screen reader says its name. A surface that puts focus on a field of
+ * its own keeps that. Give the surface `tabIndex={-1}`.
+ */
+export function useTakeFocus(
+  open: boolean,
+  surfaceRef: RefObject<HTMLElement | null>,
+  view = '',
+): void {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `view` is the signal that the surface now shows something else.
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!open || !acted || !surface || surface.contains(document.activeElement)) return;
+    surface.focus({ preventScroll: true });
+  }, [open, view, surfaceRef]);
 }
 
 /**

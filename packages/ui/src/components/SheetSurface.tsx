@@ -9,7 +9,7 @@ import {
   useReducer,
   useRef,
 } from 'react';
-import { useReturnFocus } from '../lib/useReturnFocus.ts';
+import { useReturnFocus, useTakeFocus } from '../lib/useReturnFocus.ts';
 
 const SheetLeaving = createContext<{ leaving: boolean; onLeft: () => void }>({
   leaving: false,
@@ -46,8 +46,8 @@ export function useSheetLeaving(): boolean {
 }
 
 /**
- * The box of every floating sheet: it slides in, slides out by the same distance, and gives the
- * keyboard back to the control that opened it. A sheet that is leaving is still painted, so it is
+ * The box of every floating sheet: it slides in, slides out by the same distance, takes the
+ * keyboard when it opens and gives it back to the control that opened it. A sheet that is leaving is still painted, so it is
  * inert for as long as that lasts.
  */
 export function SheetSurface({
@@ -61,7 +61,7 @@ export function SheetSurface({
 }: HTMLAttributes<HTMLElement> & {
   as?: 'aside' | 'div';
   surfaceRef?: RefObject<HTMLElement | null>;
-  /** A modal sheet has `useModalFocus`, which already gives the keyboard back. */
+  /** A modal sheet has `useModalFocus`, which already moves the keyboard. */
   modal?: boolean;
   /** What the sheet shows, when one sheet is switched between several things. */
   view?: string;
@@ -71,6 +71,7 @@ export function SheetSurface({
   const { leaving, onLeft } = useContext(SheetLeaving);
 
   useReturnFocus(!leaving && !modal, ref, view);
+  useTakeFocus(!leaving && !modal, ref, view);
 
   useLayoutEffect(() => {
     if (!leaving) return;
@@ -87,6 +88,7 @@ export function SheetSurface({
 
   return (
     <Tag
+      tabIndex={-1}
       {...attributes}
       ref={ref as RefObject<HTMLDivElement | null>}
       className={`studio-sheet ${leaving ? 'is-leaving' : ''} ${className ?? ''}`.trim()}
