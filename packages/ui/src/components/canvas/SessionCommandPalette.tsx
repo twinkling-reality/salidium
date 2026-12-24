@@ -15,6 +15,7 @@ import type { VerificationTruth } from '../../lib/sessionHygiene.ts';
 import { splitDisplayPath } from '../../lib/sessionHygiene.ts';
 import { answerSessionQuery } from '../../lib/sessionQuery.ts';
 import { useReturnFocus } from '../../lib/useReturnFocus.ts';
+import { useSettled } from '../../lib/useSettled.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
@@ -60,6 +61,9 @@ export interface SessionCommandPaletteProps {
   /** Toolbar and menu controls that live outside the report. Listed only when searched for. */
   menuCommands?: ReadonlyArray<PaletteCommand>;
 }
+
+const LIST_ID = 'session-cmdk-list';
+const optionId = (index: number) => `session-cmdk-option-${index}`;
 
 const NO_SESSIONS = {};
 const NO_COMMANDS: ReadonlyArray<PaletteCommand> = [];
@@ -588,10 +592,27 @@ export function SessionCommandPalette({
     sessionId,
   ]);
 
+  // Said once typing has paused, or every letter would be read over the last.
+  const outcome = !open
+    ? ''
+    : [
+        trimmed.length >= 2 ? (queryAnswer?.summary ?? '') : '',
+        items.length === 0
+          ? `No match for ${trimmed}.`
+          : `${items.length} ${items.length === 1 ? 'result' : 'results'}.`,
+      ]
+        .filter(Boolean)
+        .join(' ');
+  const announcement = useSettled(outcome, 500);
+
   const clampedIndex = items.length === 0 ? 0 : Math.min(selectedIndex, items.length - 1);
 
   useEffect(() => {
     if (!open) return;
+    const moveTo = (index: number) => {
+      setSelectedIndex(index);
+      document.getElementById(optionId(index))?.scrollIntoView({ block: 'nearest' });
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -599,11 +620,12 @@ export function SessionCommandPalette({
         onClose();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex((i) => (items.length > 0 ? (i + 1) % items.length : 0));
+        moveTo(items.length > 0 ? (clampedIndex + 1) % items.length : 0);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIndex((i) => (items.length > 0 ? (i - 1 + items.length) % items.length : 0));
-      } else if (e.key === 'Enter') {
+        moveTo(items.length > 0 ? (clampedIndex - 1 + items.length) % items.length : 0);
+      } else if (e.key === 'Enter' && e.target === inputRef.current) {
+        // Only from the field. A focused button is pressed by its own Enter.
         const active = items[clampedIndex];
         if (active) {
           e.preventDefault();
@@ -653,6 +675,11 @@ export function SessionCommandPalette({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={items.length > 0}
+            aria-controls={LIST_ID}
+            aria-autocomplete="list"
+            aria-activedescendant={items.length > 0 ? optionId(clampedIndex) : undefined}
             className="session-cmdk-input"
             value={query}
             onChange={(e) => {
@@ -716,7 +743,12 @@ export function SessionCommandPalette({
           </div>
         )}
 
-        <div className="session-cmdk-list scroll-fade" role="listbox" aria-label="Session commands">
+        <div
+          id={LIST_ID}
+          className="session-cmdk-list scroll-fade"
+          role="listbox"
+          aria-label="Session commands"
+        >
           {grouped.length === 0 ? (
             <p className="session-cmdk-empty">
               No matching sessions, files, checks, or actions for "{trimmed}".
@@ -730,6 +762,7 @@ export function SessionCommandPalette({
                   return (
                     <button
                       key={item.id}
+                      id={optionId(idx)}
                       type="button"
                       role="option"
                       aria-selected={active}
@@ -775,6 +808,10 @@ export function SessionCommandPalette({
             ))
           )}
         </div>
+
+        <p className="sr-only" aria-live="polite">
+          {announcement}
+        </p>
 
         <div className="session-cmdk-foot" aria-hidden="true">
           <span>
