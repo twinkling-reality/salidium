@@ -196,3 +196,16 @@ describe('the ports of a container', () => {
     expect(redact(`mysql -u root -p${password} app`)).toBe('mysql -u root -p[PASSWORD#1] app');
   });
 });
+
+describe('a full stop after a token', () => {
+  it.each([`Using ${NPM}.`, `Using ${NPM}. Then`, `Using ${NPM}...`, `Is it ${JWT}.\nYes`])(
+    'ends the sentence and not the hiding: %s',
+    (text) => {
+      expect(redact(text)).not.toContain(RUN);
+    },
+  );
+
+  it('belongs to a longer name when more of it follows', () => {
+    expect(redact(`${NPM}.more`)).toBe(`${NPM}.more`);
+  });
+});

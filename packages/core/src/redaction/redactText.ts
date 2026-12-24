@@ -74,10 +74,11 @@ interface Candidate {
  * terminators means every delimiter nobody thought of is a hole.
  *
  * Stated the other way round it is closed by construction, and still does the job the enumeration
- * was for: refusing to match a prefix of a longer token.
+ * was for: refusing to match a prefix of a longer token. A full stop belongs to the token only when
+ * more of it follows, since it also ends a sentence.
  */
-const TERM = '(?![A-Za-z0-9._~+/=-])';
-const TOKEN_CHAR = /[A-Za-z0-9._~+/=-]/;
+const TERM = String.raw`(?!\.*[A-Za-z0-9_~+/=-])`;
+const TOKEN_GOES_ON = /\.*[A-Za-z0-9_~+/=-]/y;
 
 /** The marker inside every OpenAI key, with at least twenty characters on each side of it. */
 function isOpenAiKey(run: string): boolean {
@@ -834,8 +835,8 @@ export function createRedactor(): Redactor {
           // as when a name and a password are equal.
           const start = m.index + m[0].lastIndexOf(value);
           const end = start + value.length;
-          const whole =
-            !rule.wholeRun || (!TOKEN_CHAR.test(text[end] ?? '') && rule.wholeRun(value));
+          TOKEN_GOES_ON.lastIndex = end;
+          const whole = !rule.wholeRun || (!TOKEN_GOES_ON.test(text) && rule.wholeRun(value));
           if (value && whole) found = { start, end, secret: value };
         }
         if (!found) continue;
