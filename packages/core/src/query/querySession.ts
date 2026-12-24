@@ -682,6 +682,10 @@ const ASKS_OUTCOME =
 const FILE_WITH_ENDING =
   /[\w@/-][\w@./-]*\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kts?|swift|cs|c|cc|cpp|h|hpp|php|vue|svelte|css|scss|html|sql|sh|json|ya?ml|toml|md)\b/i;
 const ASKS_WHY = /\b(why|reasons?|what\s+for)\b/i;
+const ASKS_FAILURE =
+  /\b(fail(?:s|ed|ing|ure|ures)?|error(?:s)?|broke|broken|violat\w*|red|crash(?:ed|es|ing)?|bug(?:s)?|exception(?:s)?|stack\s*trace)\b/i;
+const ASKS_VERIFICATION =
+  /\b(unverif(?:ied|y)?|uncheck(?:ed)?|untested|not\s+check(?:ed)?|not\s+test(?:ed)?|not\s+verif(?:ied)?|verif(?:y|ied|ication|ying)?|test(?:s|ed|ing)?|suite(?:s)?|check(?:s|ed|ing)?|pass(?:es|ed|ing)?|green|coverage|stale)\b/i;
 
 const METHOD_WORDS: ReadonlyArray<[VerificationRow['method'], RegExp]> = [
   ['lint', /\b(?:lint|linter|linting|eslint|biome|ruff|clippy|stylelint)\b/i],
@@ -758,6 +762,28 @@ function answerForMethods(
   };
 }
 
+/** Whether a check was run on a file, or named it in what it printed about a failure. */
+function mentionsFile(run: VerificationRow, file: string): boolean {
+  const said = `${run.command ?? ''} ${run.label} ${run.failureExcerpt ?? ''}`.toLowerCase();
+  const name = basename(file).toLowerCase();
+  return said.split(/[^\w@.-]+/).some((word) => word === name);
+}
+
+/** What the runs that mention one file show. A run of that file alone is all that was asked for. */
+function answerForFile(
+  runs: readonly VerificationRow[],
+  openFailing: readonly VerificationRow[],
+): Pick<SessionQueryResult, 'summary' | 'tone' | 'detail'> {
+  const answer = answerForMethods(
+    [...new Set(runs.map((run) => run.method))],
+    runs.map((run) => ({ ...run, scope: 'full' as const })),
+    openFailing.filter((run) => runs.includes(run)),
+  );
+  // Which tests of the file ran is in the command.
+  const command = runs[0]?.command;
+  return { ...answer, detail: answer.detail ?? (command && `Command: ${clip(command, 160)}`) };
+}
+
 export function querySession(
   rawQuery: string,
   view: SessionView,
@@ -790,10 +816,7 @@ export function querySession(
     /\b(invariant(?:s)?|broken\s+rule(?:s)?|architectur(?:e|al)\s+rule(?:s)?|rule(?:s)?\s+(?:(?:are|were|got|is|was|have\s+been)\s+)?(?:broken|violat(?:ed|ion|ions)|fail(?:ed|ing))|contract(?:s)?|api\s+diff(?:s)?|boundary\s+diff(?:s)?|dataflow|taint|ssrf|sql\s+injection|security\s+(?:finding|issue|risk)(?:s)?|soundness|open\s+site(?:s)?|coupling|cycle(?:s)?|circular|structural|affected\s+test(?:s)?)\b/i.test(
       q,
     );
-  const asksFailure =
-    /\b(fail(?:s|ed|ing|ure|ures)?|error(?:s)?|broke|broken|violat\w*|red|crash(?:ed|es|ing)?|bug(?:s)?|exception(?:s)?|stack\s*trace)\b/i.test(
-      q,
-    );
+  const asksFailure = ASKS_FAILURE.test(q);
   const asksBlastRadius =
     /\b(caller(?:s)?|depend(?:s|ed|ing|ent|ents|ency|encies)?|downstream|blast|impact(?:ed|s)?|break(?:s|ing)?|imported\s+by|import\s+this|(?:who|what)\s+(?:calls|uses|imports)|(?:called|used)\s+by|unedited)\b/i.test(
       q,
@@ -802,10 +825,7 @@ export function querySession(
     /\b(contradict(?:s|ed|ing|ion|ions)?|announced|claim(?:s|ed|ing)?|lie(?:s|d)?|lying|hallucinat(?:e|ed|es|ing|ion|ions)?|plan|todo(?:s)?|stale\s+plan|accurate|truth)\b/i.test(
       q,
     );
-  const asksVerification =
-    /\b(unverif(?:ied|y)?|uncheck(?:ed)?|untested|not\s+check(?:ed)?|not\s+test(?:ed)?|not\s+verif(?:ied)?|verif(?:y|ied|ication|ying)?|test(?:s|ed|ing)?|suite(?:s)?|check(?:s|ed|ing)?|pass(?:es|ed|ing)?|green|coverage|stale)\b/i.test(
-      q,
-    );
+  const asksVerification = ASKS_VERIFICATION.test(q);
   const asksReview =
     /\b(review(?:s|ed)?|flag(?:s|ged)?|warn(?:s|ing|ings|ed)?|risk(?:s|y)?|destructive|attention)\b/i.test(
       q,
@@ -979,25 +999,56 @@ export function querySession(
   // "What changed in Next.js?" names no file.
   const asksForItsEdit =
     /\b(?:chang|edit|touch|modif)\w*/i.test(q) && !/^[^/]*\.js$/i.test(otherFile ?? '');
-  if (otherFile && (asksFailure || asksBlastRadius || asksVerification || asksForItsEdit))
-    return {
-      query,
-      intent: 'file',
-      coverage: 'needs-synthesis',
-      epistemic: 'observed',
-      tone: 'neutral',
-      summary: `No edit of ${otherFile} was recorded in this session.`,
-      evidence: [],
-      matchedFiles: [],
-      matchedRuns: matchedRuns.slice(0, 6),
-      matchedReviews: [],
-      matchedTurns,
-      matchedCommands,
-      matchedClaims,
-      matchedCallers: [],
-      suggestedActions: [],
-      looksLikeQuestion,
-    };
+  if (otherFile && (asksFailure || asksBlastRadius || asksVerification || asksForItsEdit)) {
+    // A file called pay.test.ts asks for no test by its name alone.
+    const rest = q.replace(otherFile.toLowerCase(), ' ');
+    const asksWhatFailed = ASKS_FAILURE.test(rest) || asksIfItBroke;
+    const asksForAResult = !asksForItsEdit && (asksWhatFailed || ASKS_VERIFICATION.test(rest));
+    const itsRuns = asksForAResult
+      ? view.verified.runs.filter((run) => mentionsFile(run, otherFile))
+      : [];
+    if (itsRuns.length > 0)
+      return {
+        query,
+        intent: asksWhatFailed ? 'failure' : 'verification',
+        coverage: asksSynthesis ? 'partial' : 'direct',
+        epistemic: itsRuns[0]?.epistemic ?? 'observed',
+        ...answerForFile(itsRuns, openFailing),
+        evidence: dedupeEvidence(itsRuns.slice(0, 6).map(runToEvidence)),
+        matchedFiles: [],
+        matchedRuns: itsRuns.slice(0, 6),
+        matchedReviews: [],
+        matchedTurns,
+        matchedCommands,
+        matchedClaims,
+        matchedCallers: [],
+        suggestedActions: [{ label: 'Open Checks', kind: 'checks' }],
+        looksLikeQuestion,
+      };
+    // An open failure is no secret, whatever file the question names.
+    const isAboutTheChecks =
+      asksForAResult &&
+      ((asksWhatFailed && failingRuns.length > 0) || methodsAskedAbout(rest).length > 0);
+    if (!isAboutTheChecks)
+      return {
+        query,
+        intent: 'file',
+        coverage: 'needs-synthesis',
+        epistemic: 'observed',
+        tone: 'neutral',
+        summary: `No edit of ${otherFile} was recorded in this session.`,
+        evidence: [],
+        matchedFiles: [],
+        matchedRuns: matchedRuns.slice(0, 6),
+        matchedReviews: [],
+        matchedTurns,
+        matchedCommands,
+        matchedClaims,
+        matchedCallers: [],
+        suggestedActions: [],
+        looksLikeQuestion,
+      };
+  }
 
   // 1. Named kinds of check, answered from the runs of those kinds alone
   if (
@@ -1356,7 +1407,7 @@ export function querySession(
     let tone: SessionQueryResult['tone'] = 'neutral';
     if (failingRuns.length > 0) {
       const latestFail = failingRuns[0];
-      summary = `${failingRuns.length} ${failingRuns.length === 1 ? 'check' : 'checks'} failed (latest: ${latestFail?.label || latestFail?.method || 'check'}), and ${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file remains' : 'files remain'} unverified.`;
+      summary = `${failingRuns.length} ${failingRuns.length === 1 ? 'check' : 'checks'} failed (latest: ${latestFail?.label || latestFail?.method || 'check'}).${unverifiedFiles.length > 0 ? ` ${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.` : ''}`;
       tone = 'bad';
     } else if (files.length === 0) {
       summary =

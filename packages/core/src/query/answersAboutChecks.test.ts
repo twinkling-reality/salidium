@@ -155,6 +155,45 @@ describe('a question about what broke and who uses a file', () => {
     expect(ask(question.replace('cart', 'pay'), [A, TESTS]).summary).toContain('pay.ts');
   });
 
+  describe('about a file that was not edited, whose check is on record', () => {
+    const ITS_TEST = 'npx vitest run src/cart.test.ts';
+    const TYPES = 'src/cart.ts(3,1): error TS2322: Type "x" is not assignable.\n';
+    it.each<[string, Work[], string, string]>([
+      ['Did cart.test.ts fail?', [A, run(ITS_TEST, FAIL, 1)], '2 of 12 tests failed', 'bad'],
+      ['Did cart.test.ts pass?', [A, run(ITS_TEST, FAIL, 1)], '2 of 12 tests failed', 'bad'],
+      ['Why does cart.test.ts fail?', [A, run(ITS_TEST, FAIL, 1)], '2 of 12', 'bad'],
+      ['Did cart.test.ts pass?', [A, run(ITS_TEST, PASS)], 'The last test run passed', 'good'],
+      // Another failure is not the failure of this file.
+      [
+        'Did cart.test.ts pass?',
+        [A, run(ITS_TEST, PASS), run('npx vitest run src/tax.test.ts', FAIL, 1)],
+        'The last test run passed',
+        'good',
+      ],
+      ['Is cart.ts broken?', [A, run('npx tsc', TYPES, 2)], 'type check', 'bad'],
+      ['Did cart.ts break?', [A, run('npx tsc', TYPES, 2)], 'type check', 'bad'],
+      // Nothing names the file, but something fails.
+      ['Is cart.ts broken?', [A, run('npm run build', '', 1)], 'failed', 'bad'],
+      // The question is about the build. "Vue.js" only looks like a file.
+      ['Did the build pass with Vue.js?', [A, run('npm run build', '', 1)], 'build', 'bad'],
+      // The name of the file asks for no test.
+      ['Who edited cart.test.ts?', [A, run(ITS_TEST, FAIL, 1)], 'No edit of', 'neutral'],
+      ['Did cart.test.ts pass?', [A, TESTS], 'No edit of cart.test.ts', 'neutral'],
+      ['Did art.ts pass?', [A, run('npx tsc', TYPES, 2)], 'No edit of art.ts', 'neutral'],
+    ])('%s', (question, work, says, tone) => {
+      const answer = ask(question, work);
+      expect(answer.summary).toContain(says);
+      expect(answer.tone).toBe(tone);
+    });
+  });
+
+  it('says nothing about unchecked files when there are none', () => {
+    const work = [A, TESTS, run('npx eslint .', 'src/x.ts\n  1:1  error  no-undef\n', 1)];
+    const { summary } = querySession('Is it verified?', session(work).view);
+    expect(summary).toMatch(/^1 check failed \(latest: .*\)\.$/);
+    expect(summary).not.toContain('edited');
+  });
+
   it('takes the name of a library for no file', () => {
     expect(ask('What changed in Next.js?', [A, TESTS]).summary).not.toContain('No edit of');
   });
