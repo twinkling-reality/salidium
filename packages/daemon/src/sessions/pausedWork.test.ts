@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import {
   appendFileSync,
   existsSync,
@@ -129,6 +132,77 @@ describe('work done during a pause', () => {
     expect(readPausedIntervals(home)).toEqual([]);
     await run();
     await expect.poll(() => kept('during-stop', 'during-maintenance')).toHaveLength(2);
+  });
+
+  it('is kept to the last line and hook when it was done while the page compacted the store', async () => {
+    const session = 'aaaaaaaa-0000-4000-8000-000000000020';
+    const text = () => randomBytes(6_000).toString('base64');
+    writeFileSync(
+      file(session),
+      Array.from({ length: 400 }, () => says(session, 1, text())).join(''),
+    );
+    const daemon = await run();
+    const compact = async () => {
+      const response = await fetch(
+        `http://127.0.0.1:${daemon.port}/api/operations/storage/compact`,
+        { method: 'POST', headers: { Authorization: `Bearer ${daemon.token}` } },
+      );
+      return response.status;
+    };
+    await expect.poll(compact, { timeout: 10_000 }).toBe(200);
+
+    // Another process, because the daemon does nothing else while it compacts.
+    const agent = join(root, 'agent.mjs');
+    writeFileSync(
+      agent,
+      `import { appendFileSync, existsSync, renameSync, writeFileSync } from 'node:fs';
+      const [file, pending, session, stop] = process.argv.slice(2);
+      let n = 1000;
+      for (; !existsSync(stop) && n < 9999; n++) {
+        const timestamp = new Date().toISOString();
+        const message = { role: 'user', content: 'line-' + n };
+        const said = { type: 'user', uuid: 'w' + n, promptId: 'w' + n, sessionId: session, cwd: '/repo', timestamp, message };
+        appendFileSync(file, JSON.stringify(said) + String.fromCharCode(10));
+        const hook = pending + '/claude-code_' + n;
+        writeFileSync(hook + '.json', JSON.stringify({
+          hook_event_name: 'PostToolUse', session_id: session, transcript_path: file, cwd: '/repo',
+          tool_name: 'Bash', tool_use_id: 'toolu_' + n, tool_input: { command: "echo" },
+          tool_response: { stdout: '', stderr: '', interrupted: false },
+        }));
+        renameSync(hook + '.json', hook + '.ready.json');
+        if (n === 1020) process.stdout.write('working');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+      process.exitCode = n < 9999 ? 0 : 1;`,
+    );
+    const pending = join(home, 'spool', 'pending');
+    mkdirSync(pending, { recursive: true });
+    const enough = join(root, 'enough');
+    const working = spawn(process.execPath, [agent, file(session), pending, session, enough], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const ended = once(working, 'exit');
+    await once(working.stdout, 'data');
+    expect(await compact()).toBe(200);
+    writeFileSync(enough, '');
+    expect(await ended).toEqual([0, null]);
+
+    const steps = readFileSync(file(session), 'utf8').trim().split('\n').length - 400;
+    expect(steps).toBeGreaterThan(20);
+    const words = Array.from({ length: steps }, (_, n) => [
+      `line-${n + 1000}`,
+      `toolu_${n + 1000}`,
+    ]);
+    const missing = () => {
+      const recorded = JSON.stringify(
+        daemon.registry
+          .eventsAfter(`claude-code:${session}`, 400)
+          .filter((event) => event.kind !== 'session.updated'),
+      );
+      return words.flat().filter((word) => !recorded.includes(word));
+    };
+    await expect.poll(missing, { timeout: 10_000, interval: 200 }).toEqual([]);
+    expect(readPausedIntervals(home)).toEqual([]);
   });
 
   it('leaves out a session that only ran then, with its title and the results of its calls', async () => {
