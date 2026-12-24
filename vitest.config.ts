@@ -6,13 +6,15 @@ import { defineConfig } from 'vitest/config';
  * only while the code has a processor to run on, and beside a worker on every core it says how
  * busy the suite is: the same request reads as two milliseconds or two hundred. These files run
  * after the rest have finished, against the same limits. A new test that asserts elapsed
- * milliseconds belongs in this list.
+ * milliseconds belongs in this list. Where no request or other process has part in it, ask
+ * `process.cpuUsage()` instead: it does not count the time in which other programs had the processor.
  */
 const TIMED = [
   'packages/cli/src/commands/stackCommands.test.ts',
   'packages/daemon/src/performance.test.ts',
   'packages/daemon/src/explorer/routes.test.ts',
   'packages/daemon/src/explorer/wave5Explorer.test.ts',
+  'packages/daemon/src/explorer/wave7Explorer.test.ts',
   'packages/engine/src/securityAudit.test.ts',
   'packages/engine/src/wave6Core.test.ts',
   'packages/engine/src/wave7Security.test.ts',

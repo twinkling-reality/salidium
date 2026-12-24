@@ -144,10 +144,11 @@ describe('sensitive path normalization', () => {
     const hostile = Array.from({ length: 32 }, (_, i) =>
       `/${i}${'secret'.repeat(150)}%252525252525252541`.slice(0, 1000),
     );
-    const started = performance.now();
+    const from = process.cpuUsage();
     isSensitiveMcpFileRead({ kind: 'mcp', server: 'fs', tool: 'read_file', pathArgs: hostile });
     // Generous: the unbounded version took over a second; this guards the order of magnitude.
-    expect(performance.now() - started).toBeLessThan(500);
+    const { user, system } = process.cpuUsage(from);
+    expect((user + system) / 1000).toBeLessThan(500);
   });
 
   it.each([

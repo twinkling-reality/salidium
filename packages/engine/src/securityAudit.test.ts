@@ -16,7 +16,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
@@ -589,7 +588,7 @@ describe('Adversarial Security Audit: @salidium/engine', () => {
       const snap = openSnapshot(built.dir);
       const syms = SymbolIndex.build(snap);
 
-      const t0 = performance.now();
+      const from = process.cpuUsage();
       const poly = buildPolyglotStructuralIndex({
         sourceId: folderId(repoDir),
         snapshot: snap,
@@ -640,7 +639,8 @@ describe('Adversarial Security Audit: @salidium/engine', () => {
       // Corrupted 64 KiB tar buffer must fail fast on checksum.
       expect(() => parseTarBounded(Buffer.alloc(65_536, 0x55), 100)).toThrow();
 
-      const elapsedMs = performance.now() - t0;
+      const { user, system } = process.cpuUsage(from);
+      const elapsedMs = (user + system) / 1000;
       expect(elapsedMs).toBeLessThan(400);
     } finally {
       rmSync(work, { recursive: true, force: true });

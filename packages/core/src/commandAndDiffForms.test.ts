@@ -46,9 +46,10 @@ describe('a git command with many options', () => {
   // 26 flags take about 20 ms, and each flag after that multiplies the time by about 1.6.
   it.each(['-c', '-C'])('reads a git command with %s repeated in linear time', (flag) => {
     const time = (count: number) => {
-      const started = performance.now();
+      const from = process.cpuUsage();
       detectGitWork(`git ${`${flag} `.repeat(count)}x`);
-      return performance.now() - started;
+      const { user, system } = process.cpuUsage(from);
+      return (user + system) / 1000;
     };
     time(20);
     expect(time(30)).toBeLessThan(20);

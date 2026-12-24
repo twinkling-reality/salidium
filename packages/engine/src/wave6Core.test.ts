@@ -21,7 +21,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   ArchitectureDriftStore,
@@ -753,9 +752,10 @@ describe('Wave 6 Workstream 3: Deterministic Boundary Dataflow & Minimal Affecte
     const snap = openSnapshot(built.dir);
     const symbols = SymbolIndex.build(snap);
 
-    const t0 = performance.now();
+    const from = process.cpuUsage();
     const res = analyzeBoundaryDataflow({ sourceId: repoId, snapshot: snap, symbols, maxHops: 4 });
-    const elapsed = performance.now() - t0;
+    const { user, system } = process.cpuUsage(from);
+    const elapsed = (user + system) / 1000;
     expect(elapsed).toBeLessThan(250);
     expect(res.summary.filesAnalyzed).toBe(2);
   });
@@ -1006,7 +1006,6 @@ describe('Wave 6 Workstream 4: Read-Only check_patch Guardrail & Drift Session A
       probePath,
       `
 import { registerHooks } from 'node:module';
-import { performance } from 'node:perf_hooks';
 let tsLoads = 0;
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -1022,9 +1021,10 @@ registerHooks({
 const { openSnapshot } = await import(${JSON.stringify(snapEntry)});
 const { loadOrBuildPrecise } = await import(${JSON.stringify(cacheEntry)});
 const s = openSnapshot(${JSON.stringify(snap.dir)});
-const t0 = performance.now();
+const from = process.cpuUsage();
 const res = await loadOrBuildPrecise(s, { timeoutMs: 30_000 }, { repoKey: ${JSON.stringify(repoId)}, checkpointPath: ${JSON.stringify(cpPath)} });
-const ms = Math.round((performance.now() - t0) * 100) / 100;
+const { user, system } = process.cpuUsage(from);
+const ms = (user + system) / 1000;
 console.log(JSON.stringify({ tsLoads, ms, hit: res.checkpoint?.hit === true, buildComplete: res.index?.buildComplete === true }));
 `,
     );

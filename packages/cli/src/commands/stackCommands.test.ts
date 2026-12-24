@@ -170,9 +170,10 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     store.saveCheckpoint(sessionId, 6, REDUCER_VERSION, state);
     store.close();
 
-    const t0 = performance.now();
+    const from = process.cpuUsage();
     const directEval = evaluateSessionDriftFromState(state, { since: 'last-pass' });
-    const elapsedMs = performance.now() - t0;
+    const { user, system } = process.cpuUsage(from);
+    const elapsedMs = (user + system) / 1000;
     expect(elapsedMs).toBeLessThan(25);
     expect(directEval.hasDrift).toBe(true);
     expect(directEval.counts.invalidated).toBeGreaterThan(0);
