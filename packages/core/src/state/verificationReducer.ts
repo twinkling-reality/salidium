@@ -1,11 +1,13 @@
 import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { detectGitWork } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { beganAfter, closes, isAnswered } from '../verification/judgeRuns.ts';
+import { closes, isAnswered } from '../verification/judgeRuns.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { applyCommandWrites } from './commandWrites.ts';
+import { missedAnEdit } from './editOrder.ts';
 import { msBetween } from './fidelity.ts';
 import type { Activity, RunState, Turn, Verification } from './runState.ts';
+import { judgeTurnsAgain } from './settledTurns.ts';
 
 const READ_ONLY_COMMAND =
   /^\s*(ls|cat|head|tail|grep|rg|find|fd|pwd|which|echo|wc|tree|stat|file|du|df|env|printenv|git\s+(status|log|diff|show|blame|branch|remote|rev-parse|ls-files)|sed\s+-n|awk|jq|less|more|type|node\s+-e|python3?\s+-c|open|curl\s+-s)\b/;
@@ -92,11 +94,8 @@ export function recordVerification(
   turn: Turn | undefined,
   logChange = true,
 ) {
-  // The run may be read after the edit it did not see.
-  const files = Object.values(state.files);
-  const recorded = files.filter((file) => !file.inferred);
-  if ((recorded.length > 0 ? recorded : files).some((file) => !beganAfter(verification, file)))
-    verification.stale = true;
+  judgeTurnsAgain(state);
+  if (missedAnEdit(state, verification)) verification.stale = true;
   state.verifications.push(verification);
   turn?.verificationIds.push(verification.id);
   if (logChange) {
@@ -274,6 +273,7 @@ export function markSourceConflict(
 
   const turn = a.turnId ? state.turns.find((candidate) => candidate.id === a.turnId) : undefined;
   const previous = state.verifications.find((v) => v.callId === a.callId);
+  judgeTurnsAgain(state);
   state.verifications = state.verifications.filter((v) => v.callId !== a.callId);
   if (turn)
     turn.verificationIds = turn.verificationIds.filter(

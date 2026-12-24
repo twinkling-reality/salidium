@@ -347,8 +347,11 @@ const ONLY_LOOKS =
  * Where the last step stands that is neither a check nor known to only look. A file that changed
  * while the command ran, and that its words do not name, can have been changed as late as there.
  */
-export function lastWorkingStep(command: string, from?: string): number | undefined {
-  const checks = new Set(plannedChecks(command, from).map(({ place }) => place));
+export function lastWorkingStep(
+  command: string,
+  planned: readonly PlannedCheck[],
+): number | undefined {
+  const checks = new Set(planned.map(({ place }) => place));
   return splitSegments(command)
     .map(({ masked, place }) => ({ masked, place: place + masked.search(/\S|$/) }))
     .findLast(({ masked, place }) => !checks.has(place) && !ONLY_LOOKS.test(masked.trim()))?.place;
@@ -618,6 +621,7 @@ const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace
  */
 export function detectGitWork(command: string): GitWork {
   const work: GitWork = {};
+  if (!command.includes('git')) return work;
   for (const segment of splitSegments(command)) {
     const firstLine = segment.real.trimStart().split('\n', 1)[0] ?? '';
     const words =

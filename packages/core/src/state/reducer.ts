@@ -15,6 +15,7 @@ import { deriveMcpVerification, deriveVerifications } from '../verification/deri
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
 import { applyCommandWrites } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
+import { noteEdit } from './editOrder.ts';
 import {
   absorbed,
   callFidelity,
@@ -37,6 +38,7 @@ import {
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Claim, RunState, SubagentState, Turn } from './runState.ts';
+import { judgeTurnsAgain } from './settledTurns.ts';
 import {
   markSourceConflict,
   onCommandCompleted,
@@ -83,6 +85,7 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
   }
   if (event.redactions) state.counters.redactions += event.redactions;
   if (absorbed(state, event)) return log.changes;
+  if (event.kind.startsWith('session.') || event.kind.startsWith('turn.')) judgeTurnsAgain(state);
 
   switch (event.kind) {
     case 'session.started':
@@ -491,6 +494,35 @@ function onAgentMessage(state: RunState, e: StoredEventOf<'agent.message'>, log:
   recordClaim(state, e, text, phase, log, turn);
 }
 
+interface KnownClaims {
+  list: readonly Claim[];
+  read: number;
+  /** The first claim with these words in this turn. */
+  byText: Map<string, Claim>;
+  /** Turns in which the main agent said something. */
+  spoken: Set<string | undefined>;
+}
+
+const knownClaims = new WeakMap<RunState, KnownClaims>();
+const claimKey = (turnId: string | undefined, text: string) => `${turnId ?? ''}\0${text}`;
+
+/** What was said so far. A long session has thousands of sentences, so each is read once. */
+function claimsSoFar(state: RunState): KnownClaims {
+  let known = knownClaims.get(state);
+  if (known?.list !== state.claims || known.read > state.claims.length) {
+    known = { list: state.claims, read: 0, byText: new Map(), spoken: new Set() };
+    knownClaims.set(state, known);
+  }
+  for (; known.read < state.claims.length; known.read++) {
+    const claim = state.claims[known.read];
+    if (!claim) continue;
+    const key = claimKey(claim.turnId, claim.text);
+    if (!known.byText.has(key)) known.byText.set(key, claim);
+    if (!claim.agentId) known.spoken.add(claim.turnId);
+  }
+  return known;
+}
+
 function recordClaim(
   state: RunState,
   e: StoredEvent,
@@ -500,9 +532,7 @@ function recordClaim(
   turn: Turn | undefined,
 ) {
   const extracted = extractClaims(text, phase);
-  const isFirstOfTurn =
-    turn !== undefined &&
-    state.claims.filter((c) => c.turnId === turn.id && !c.agentId).length === 0;
+  const isFirstOfTurn = turn !== undefined && !claimsSoFar(state).spoken.has(turn.id);
   for (const [i, part] of extracted.entries()) {
     const claim: Claim = {
       id: i === 0 ? e.id : `${e.id}::${i}`,
@@ -518,7 +548,7 @@ function recordClaim(
       phase,
       epistemic: 'reported',
     };
-    const known = state.claims.find((c) => c.text === claim.text && c.turnId === claim.turnId);
+    const known = claimsSoFar(state).byText.get(claimKey(claim.turnId, claim.text));
     // The transcript has the last message twice: as it was said, and as the end of the turn.
     if (known && (phase !== 'final' || known.phase === 'final')) continue;
     if (known) {
@@ -607,7 +637,7 @@ function keptInput(
   const writes = found.files.length + found.unread.length > 0 ? { writes: found } : {};
   if (input.command.length <= 1200) return { input, ...writes };
   const checks = plannedChecks(input.command, input.cwd ?? (cwd || undefined));
-  const lastStep = lastWorkingStep(input.command, input.cwd ?? (cwd || undefined));
+  const lastStep = lastWorkingStep(input.command, checks);
   return {
     input: { ...input, command: `${input.command.slice(0, 1200)}…` },
     ...(lastStep === undefined ? {} : { lastStep }),
@@ -953,6 +983,7 @@ function upgradeCompletedActivity(
     const full: Activity = { ...a, result: e.result, exit: e.result.exit };
     const previous = state.verifications.filter((v) => v.callId === a.callId);
     if (previous.length > 0) {
+      judgeTurnsAgain(state);
       state.verifications = state.verifications.filter((v) => v.callId !== a.callId);
       if (turn)
         turn.verificationIds = turn.verificationIds.filter(
@@ -972,6 +1003,7 @@ function upgradeCompletedActivity(
   }
   if (e.result.kind === 'fileChanges' && a.result?.kind === 'fileChanges') {
     if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
+    judgeTurnsAgain(state);
     for (const change of e.result.changes) {
       const old = a.result.changes.find((c) => c.path === change.path);
       if (!old || (!old.applied && change.applied)) {
@@ -996,6 +1028,7 @@ function upgradeCompletedActivity(
       file.lastChangedAt = e.ts;
       file.lastChangeSeq = e.seq;
       file.lastAgentId = e.agentId;
+      noteEdit(state, file);
       if (oldLines === 0 && newLines > 0) {
         log.add(
           'what',
@@ -1031,10 +1064,10 @@ function upgradeCompletedActivity(
   a.status = e.isError ? 'failed' : 'completed';
   if (a.kind === 'mcp' || a.input.kind === 'mcp') {
     const full: Activity = { ...a, result: e.result };
-    const previousIdx = state.verifications.findIndex((v) => v.callId === a.callId);
-    const previous = previousIdx >= 0 ? state.verifications[previousIdx] : undefined;
+    const previous = state.verifications.find((v) => v.callId === a.callId);
     if (previous) {
-      state.verifications.splice(previousIdx, 1);
+      judgeTurnsAgain(state);
+      state.verifications = state.verifications.filter((v) => v !== previous);
       if (turn) turn.verificationIds = turn.verificationIds.filter((id) => id !== previous.id);
     }
     const verification = deriveMcpVerification(full, e.seq, Object.keys(state.files));
@@ -1130,6 +1163,7 @@ function upgradeFailedActivity(
   if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
   const evidenceIds = new Set(a.eventIds);
   const turn = a.turnId ? state.turns.find((candidate) => candidate.id === a.turnId) : undefined;
+  judgeTurnsAgain(state);
   state.verifications = state.verifications.filter(
     (verification) => verification.callId !== a.callId,
   );

@@ -73,18 +73,6 @@ export function beganAfter(run: JudgedRun, file: Omit<JudgedFile, 'path'>): bool
   );
 }
 
-interface NamedFiles {
-  files: Record<string, { inferred?: true } | undefined>;
-}
-
-/**
- * Whether a check has to cover the file. One that only the words of a command name may never have
- * changed, so it takes nothing away while the session has a record of any other file.
- */
-export function countsForChecks(state: NamedFiles, file: { inferred?: true }): boolean {
-  return !file.inferred || !Object.values(state.files).some((one) => one && !one.inferred);
-}
-
 /** `base` is the folder a relative path is meant from: the session's own. */
 export function coversFile(run: JudgedRun, file: JudgedFile, base?: string): boolean {
   if (!isFullCodePass(run) || !beganAfter(run, file)) return false;
@@ -106,11 +94,6 @@ function isScratchPath(path: string, base: string | undefined): boolean {
     /^(?:\/private)?\/(?:tmp|var\/folders|var\/tmp)\//.test(path) ||
     /\/\.(?:claude|codex)\/(?!worktrees\/)/.test(path)
   );
-}
-
-/** The full passes, newest first: what `coveringRun` looks through. */
-export function fullCodePasses<T extends JudgedRun>(runs: readonly T[]): T[] {
-  return runs.filter(isFullCodePass).sort((a, b) => compareRuns(b, a));
 }
 
 /**
@@ -163,6 +146,22 @@ function suspects(failure: JudgedRun): JudgedRun[] {
 /** Whether passes answer a failure: every check of its command that may be the one that failed. */
 export function isAnswered(passes: readonly JudgedRun[], failure: JudgedRun): boolean {
   return suspects(failure).every((one) => passes.some((pass) => closes(pass, one)));
+}
+
+/**
+ * Whether new runs can change which failures are open. One without a result cannot, and a pass only
+ * when it answers one of them: what it answers otherwise stood behind another failure already.
+ */
+export function canChangeOpenFailures(
+  open: readonly JudgedRun[],
+  added: readonly JudgedRun[],
+): boolean {
+  return added.some(
+    (run) =>
+      isFailure(run) ||
+      (run.outcome === 'pass' &&
+        open.some((failure) => suspects(failure).some((one) => closes(run, one)))),
+  );
 }
 
 /**

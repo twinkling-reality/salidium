@@ -1,12 +1,13 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { bearsOut, readCheckClaim } from '../claims/checkClaims.ts';
 import { detectDestructiveCommand, detectGitWork } from '../verification/classifyCommand.ts';
-import { beganAfter, compareRuns, openFailures } from '../verification/judgeRuns.ts';
-import { judgeSession } from '../verification/judgeSession.ts';
+import { beganAfter, compareRuns } from '../verification/judgeRuns.ts';
+import { judgeSession, sessionFailures } from '../verification/judgeSession.ts';
 import type { ChangeLog } from './changeLog.ts';
 import { clip } from './changeLog.ts';
 import { ownEntry } from './keyedRecord.ts';
 import type { ReviewItem, ReviewSeverity, RunState, Turn } from './runState.ts';
+import { isSettled, judgeTurnsAgain, markSettled } from './settledTurns.ts';
 
 /**
  * Deterministic rules that decide what a human should look at. Each rule owns a stable id
@@ -22,8 +23,8 @@ function open(
     refs?: string[];
     epistemic?: ReviewItem['epistemic'];
   },
-): void {
-  if (state.review.some((r) => r.id === item.id && r.resolvedSeq === undefined)) return;
+): boolean {
+  if (state.review.some((r) => r.id === item.id && r.resolvedSeq === undefined)) return false;
   // Composed here rather than at each rule, so the one-line form and the two fields a grouped
   // view reads cannot drift apart.
   const summary = item.instance ? `${item.label}: ${item.instance}` : item.label;
@@ -41,11 +42,21 @@ function open(
       severity: item.severity,
     });
   }
+  return true;
 }
 
-function resolve(state: RunState, event: StoredEvent, predicate: (r: ReviewItem) => boolean): void {
+function resolve(
+  state: RunState,
+  event: StoredEvent,
+  predicate: (r: ReviewItem) => boolean,
+): boolean {
+  let any = false;
   for (const r of state.review)
-    if (r.resolvedSeq === undefined && predicate(r)) r.resolvedSeq = event.seq;
+    if (r.resolvedSeq === undefined && predicate(r)) {
+      r.resolvedSeq = event.seq;
+      any = true;
+    }
+  return any;
 }
 
 /**
@@ -53,9 +64,10 @@ function resolve(state: RunState, event: StoredEvent, predicate: (r: ReviewItem)
  * after every new result, so a result that arrives late is judged like one that came in time.
  */
 function applyVerificationReview(state: RunState, event: StoredEvent, log: ChangeLog): void {
-  if (!state.verifications.some((v) => v.seq === event.seq)) return;
+  // What an event brings stands last.
+  if (state.verifications.at(-1)?.seq !== event.seq) return;
   const stillFailing = new Set<string>();
-  for (const v of openFailures(state.verifications)) {
+  for (const v of sessionFailures(state)) {
     const id = `verification-failed:${v.method}`;
     // The newest failure of a kind speaks for the kind.
     if (stillFailing.has(id)) continue;
@@ -170,7 +182,7 @@ export function applyReviewRulesAfterEvent(
       // What a finished turn said is judged again when more of its work comes in.
       const known = ownEntry(state.activities, event.callId)?.turnId;
       const turn = state.turns.find((t) => t.id === known);
-      if (turn?.endedAt) judgeEndedTurn(state, turn, event, log);
+      if (turn?.endedAt && !isSettled(state, turn)) judgeEndedTurn(state, turn, event, log);
       break;
     }
     case 'turn.ended': {
@@ -201,6 +213,7 @@ export function applyReviewRulesAfterEvent(
 function judgeEndedTurn(state: RunState, turn: Turn, event: StoredEvent, log: ChangeLog): void {
   const judged = judgeSession(state);
   const { lastPass, subsetPass } = judged;
+  let changed = false;
   // What only words name opens nothing.
   const uncovered = judged.uncovered.filter((file) => !file.inferred);
   if (turn.filesTouched.length > 0 && uncovered.length > 0) {
@@ -220,9 +233,11 @@ function judgeEndedTurn(state: RunState, turn: Turn, event: StoredEvent, log: Ch
     const known = state.review.find(
       (r) => r.rule === 'changes-unverified' && r.resolvedSeq === undefined,
     );
-    if (known) Object.assign(known, { label, summary: label, severity, detail });
-    else
-      open(state, event, log, {
+    if (known) {
+      changed = known.label !== label || known.severity !== severity || known.detail !== detail;
+      Object.assign(known, { label, summary: label, severity, detail });
+    } else
+      changed = open(state, event, log, {
         id: `changes-unverified:${event.seq}`,
         rule: 'changes-unverified',
         severity,
@@ -234,22 +249,26 @@ function judgeEndedTurn(state: RunState, turn: Turn, event: StoredEvent, log: Ch
   const id = `claim-without-evidence:${turn.id}`;
   const label = turn.lastMessage ? unprovenClaim(state, turn, turn.lastMessage) : undefined;
   if (label)
-    open(state, event, log, {
-      id,
-      rule: 'claim-without-evidence',
-      severity: 'medium',
-      label,
-      detail: clip(turn.lastMessage ?? '', 300),
-    });
+    changed =
+      open(state, event, log, {
+        id,
+        rule: 'claim-without-evidence',
+        severity: 'medium',
+        label,
+        detail: clip(turn.lastMessage ?? '', 300),
+      }) || changed;
   // Settled when the run behind the words is found, or when a later full pass covers everything.
   const settled = judged.failures.length === 0 && uncovered.length === 0 ? lastPass : undefined;
-  resolve(
-    state,
-    event,
-    (r) =>
-      r.rule === 'claim-without-evidence' &&
-      ((r.id === id && !label) || (settled !== undefined && settled.at > r.createdAt)),
-  );
+  changed =
+    resolve(
+      state,
+      event,
+      (r) =>
+        r.rule === 'claim-without-evidence' &&
+        ((r.id === id && !label) || (settled !== undefined && settled.at > r.createdAt)),
+    ) || changed;
+  if (changed) judgeTurnsAgain(state);
+  else markSettled(state, turn);
 }
 
 /** Why the agent's word that checks pass has nothing behind it, or undefined when it has. */

@@ -1,5 +1,13 @@
 import type { FileState, RunState, Verification } from '../state/runState.ts';
-import { coveringRun, fullCodePasses, newestRun, openFailures } from './judgeRuns.ts';
+import {
+  canChangeOpenFailures,
+  compareRuns,
+  coveringRun,
+  coversFile,
+  isFullCodePass,
+  newestRun,
+  openFailures,
+} from './judgeRuns.ts';
 
 export interface SessionJudgment {
   /** Checks that still fail, newest first. */
@@ -18,57 +26,165 @@ export interface SessionJudgment {
   unseen?: Verification;
 }
 
-const lastJudgment = new WeakMap<RunState, { basis: string; judgment: SessionJudgment }>();
-
 /**
- * What the checks of a session show, for everything that states a verdict. It is asked after almost
- * every event, and helpers go on for thousands of them after a turn has ended. So the answer is kept
- * until a file or a run changes: each change of one gives it the number of the event.
+ * What is remembered of a session between two looks. A session is judged after almost every event,
+ * and helpers go on for thousands of them after a turn has ended. So a new run is held against the
+ * files once, and a file against the older runs only when it changed itself.
  */
-export function judgeSession(state: RunState): SessionJudgment {
-  const basis = basisOf(state);
-  const known = lastJudgment.get(state);
-  if (known?.basis === basis) return known.judgment;
-  const judgment = judge(state);
-  lastJudgment.set(state, { basis, judgment });
-  return judgment;
+interface Kept {
+  /** The list the runs were read from, and how many of them. Runs join at its end. */
+  list: readonly Verification[];
+  runs: Verification[];
+  /** Full passes of code, newest first. */
+  passes: Verification[];
+  /** The newest run of a kind that is not about looks, and the newest pass of a part. */
+  newest: Verification | undefined;
+  subset: Verification | undefined;
+  /** Undefined after a change, until somebody asks. */
+  failures: Verification[] | undefined;
+  /** What the files were not held against yet. */
+  added: Verification[];
+  removed: Set<Verification>;
+  cwd: string;
+  files: Map<string, KeptFile>;
+  /** The last answer, until a run or a file changes. */
+  judgment: SessionJudgment | undefined;
 }
 
-function basisOf(state: RunState): string {
-  let runs = 0;
-  for (const run of state.verifications) runs += run.seq;
-  let files = 0;
-  let edits = 0;
-  let named = 0;
-  for (const path in state.files) {
-    files += 1;
-    edits += state.files[path]?.lastChangeSeq ?? 0;
-    if (state.files[path]?.inferred) named += 1;
+interface KeptFile {
+  path: string;
+  inferred: boolean;
+  at: string;
+  seq: number | undefined;
+  callId: string | undefined;
+  place: number | undefined;
+  run: Verification | undefined;
+}
+
+const kept = new WeakMap<RunState, Kept>();
+
+/** Brings what is known of the runs up to date. A run is replaced or taken out, never rewritten. */
+function takeInRuns(state: RunState): Kept {
+  const { verifications } = state;
+  let known = kept.get(state);
+  if (!known) {
+    known = {
+      list: [],
+      runs: [],
+      passes: [],
+      newest: undefined,
+      subset: undefined,
+      failures: undefined,
+      added: [],
+      removed: new Set(),
+      cwd: state.cwd,
+      files: new Map(),
+      judgment: undefined,
+    };
+    kept.set(state, known);
   }
-  return `${state.verifications.length} ${runs} ${files} ${named} ${edits} ${state.cwd}`;
+  const { runs } = known;
+  if (
+    known.list === verifications &&
+    runs.length <= verifications.length &&
+    runs.at(-1) === verifications[runs.length - 1]
+  )
+    addRuns(known, verifications.slice(runs.length));
+  else replaceRuns(known, verifications);
+  known.list = verifications;
+  return known;
 }
 
-function judge(state: RunState): SessionJudgment {
-  const passes = fullCodePasses(state.verifications);
+function replaceRuns(known: Kept, now: readonly Verification[]): void {
+  const removed = new Set<Verification>();
+  const stay: Verification[] = [];
+  for (const run of known.runs) {
+    if (now[stay.length] === run) stay.push(run);
+    else removed.add(run);
+  }
+  const added = now.slice(stay.length);
+  if (removed.size > 0) {
+    known.judgment = undefined;
+    known.runs = stay;
+    known.passes = known.passes.filter((run) => !removed.has(run));
+    known.added = known.added.filter((run) => !removed.has(run));
+    for (const run of removed) known.removed.add(run);
+    const codeRuns = stay.filter(isAboutCode);
+    known.newest = newestRun(codeRuns);
+    known.subset = newestRun(codeRuns.filter(isPassOfPart));
+    known.failures = undefined;
+  }
+  addRuns(known, added);
+}
+
+function addRuns(known: Kept, added: readonly Verification[]): void {
+  if (added.length === 0) return;
+  known.judgment = undefined;
+  for (const run of added) {
+    known.runs.push(run);
+    if (isFullCodePass(run)) {
+      const older = known.passes.findIndex((pass) => compareRuns(pass, run) < 0);
+      known.passes.splice(older < 0 ? known.passes.length : older, 0, run);
+      known.added.push(run);
+    }
+    if (!isAboutCode(run)) continue;
+    known.newest = newestRun(known.newest ? [known.newest, run] : [run]);
+    if (isPassOfPart(run)) known.subset = newestRun(known.subset ? [known.subset, run] : [run]);
+  }
+  if (known.failures && canChangeOpenFailures(known.failures, added)) known.failures = undefined;
+}
+
+const isAboutCode = (run: Verification) => run.method !== 'design';
+const isPassOfPart = (run: Verification) => run.outcome === 'pass' && run.scope === 'partial';
+
+/** The checks of a session that still fail, newest first. */
+export function sessionFailures(state: RunState): Verification[] {
+  const known = takeInRuns(state);
+  known.failures ??= openFailures(known.runs);
+  return known.failures;
+}
+
+/** What the checks of a session show, for everything that states a verdict. */
+export function judgeSession(state: RunState): SessionJudgment {
+  const failures = sessionFailures(state);
+  const known = takeInRuns(state);
+  const base = state.cwd || undefined;
+  const files = Object.values(state.files);
+  if (known.judgment && known.cwd === state.cwd && areSame(known.files, files))
+    return known.judgment;
+  const before = known.cwd === state.cwd ? known.files : new Map<string, KeptFile>();
+  const now = new Map<string, KeptFile>();
+  const recorded = files.some((file) => !file.inferred);
   const covered = new Map<string, Verification>();
   const uncovered: FileState[] = [];
-  const files = Object.values(state.files);
-  const recorded = files.some((file) => !file.inferred);
   const aside = new Set<string>();
   for (const file of files) {
+    let entry = before.get(file.path);
+    if (entry && isSameChange(entry, file) && !(entry.run && known.removed.has(entry.run))) {
+      for (const run of known.added) if (coversBetter(run, entry.run, file, base)) entry.run = run;
+    } else
+      entry = {
+        path: file.path,
+        inferred: Boolean(file.inferred),
+        at: file.lastChangedAt,
+        seq: file.lastChangeSeq,
+        callId: file.lastCallId,
+        place: file.lastChangePlace,
+        run: coveringRun(known.passes, file, base),
+      };
+    now.set(file.path, entry);
     if (recorded && file.inferred) aside.add(file.path);
-    const run = coveringRun(passes, file, state.cwd || undefined);
-    if (run) covered.set(file.path, run);
+    if (entry.run) covered.set(file.path, entry.run);
     else if (!aside.has(file.path)) uncovered.push(file);
   }
-  const [lastPass] = passes;
-  const codeRuns = state.verifications.filter((run) => run.method !== 'design');
-  const newest = newestRun(codeRuns);
-  const subset = newestRun(
-    codeRuns.filter((run) => run.outcome === 'pass' && run.scope === 'partial'),
-  );
-  return {
-    failures: openFailures(state.verifications),
+  known.files = now;
+  known.cwd = state.cwd;
+  known.added = [];
+  known.removed.clear();
+  const [lastPass] = known.passes;
+  const { subset, newest } = known;
+  known.judgment = {
+    failures,
     covered,
     uncovered,
     aside,
@@ -76,4 +192,41 @@ function judge(state: RunState): SessionJudgment {
     ...(subset && (!lastPass || subset.at > lastPass.at) ? { subsetPass: subset } : {}),
     ...(newest?.outcome === 'unknown' ? { unseen: newest } : {}),
   };
+  return known.judgment;
+}
+
+/** Whether these are the files of the last look, unchanged and in the same order. */
+function areSame(before: ReadonlyMap<string, KeptFile>, files: readonly FileState[]): boolean {
+  if (before.size !== files.length) return false;
+  let index = 0;
+  for (const entry of before.values()) {
+    const file = files[index++];
+    if (!file || entry.path !== file.path || !isSameChange(entry, file)) return false;
+  }
+  return true;
+}
+
+function isSameChange(entry: KeptFile, file: FileState): boolean {
+  return (
+    entry.inferred === Boolean(file.inferred) &&
+    entry.seq === file.lastChangeSeq &&
+    entry.at === file.lastChangedAt &&
+    entry.callId === file.lastCallId &&
+    entry.place === file.lastChangePlace
+  );
+}
+
+/** Whether a new run takes the place of `known` in what `coveringRun` answers. */
+function coversBetter(
+  run: Verification,
+  known: Verification | undefined,
+  file: FileState,
+  base: string | undefined,
+): boolean {
+  if (run.at < file.lastChangedAt) return false;
+  if (known) {
+    const isTest = run.method === 'test';
+    if (isTest !== (known.method === 'test') ? !isTest : compareRuns(run, known) <= 0) return false;
+  }
+  return coversFile(run, file, base);
 }

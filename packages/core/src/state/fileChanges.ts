@@ -1,8 +1,9 @@
 import type { FileChange, StoredEvent, StoredEventOf } from '@salidium/protocol';
-import { beganAfter } from '../verification/judgeRuns.ts';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
+import { forgetEdits, noteEdit, outdateRuns } from './editOrder.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from './runState.ts';
+import { judgeTurnsAgain } from './settledTurns.ts';
 
 /**
  * Sticky: once any change replaced a file without saying what it held, its removed count and the
@@ -80,12 +81,15 @@ export function inferKindFromResult(e: StoredEventOf<'tool.completed'>): Activit
 export function renameFile(state: RunState, old: string, path: string): void {
   const from = ownEntry(state.files, old);
   if (!from) return;
+  judgeTurnsAgain(state);
   delete state.files[old];
   for (const t of state.turns)
     if (t.filesTouched.includes(old))
       t.filesTouched = [...new Set(t.filesTouched.map((name) => (name === old ? path : name)))];
-  if (ownEntry(state.files, path)) state.counters.filesChanged -= 1;
-  else {
+  if (ownEntry(state.files, path)) {
+    state.counters.filesChanged -= 1;
+    forgetEdits(state);
+  } else {
     from.path = path;
     setEntry(state.files, path, from);
   }
@@ -113,6 +117,7 @@ export function applyFileChange(
     log.add('review', `Patch not applied: ${basename(change.path)}`, 'observed');
     return;
   }
+  judgeTurnsAgain(state);
   if (change.movedFrom && change.movedFrom !== change.path)
     renameFile(state, change.movedFrom, change.path);
   const existing = ownEntry(state.files, change.path);
@@ -158,7 +163,8 @@ export function applyFileChange(
   if (turn && !turn.filesTouched.includes(change.path)) turn.filesTouched.push(change.path);
   state.counters.linesAdded += change.linesAdded;
   state.counters.linesRemoved += change.linesRemoved;
-  for (const v of state.verifications) if (!v.stale && !beganAfter(v, file)) v.stale = true;
+  noteEdit(state, file);
+  outdateRuns(state, file);
 
   const verb = changeVerb(change.change);
   const delta =

@@ -1,12 +1,13 @@
 import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
 import type { CommandWrite, UnreadWrite } from '../shell/commandWrites.ts';
-import { lastWorkingStep } from '../verification/classifyCommand.ts';
+import { lastWorkingStep, plannedChecks } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
-import { beganAfter, countsForChecks } from '../verification/judgeRuns.ts';
 import { basename, ChangeLog } from './changeLog.ts';
+import { forgetEdits, hasRecordedFile, noteEdit, outdateRuns } from './editOrder.ts';
 import { applyFileChange, changeVerb, markRemovedUnknown, renameFile } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn, UnreadChange } from './runState.ts';
+import { judgeTurnsAgain } from './settledTurns.ts';
 
 const MAX_UNREAD = 50;
 /** Up to this many files a command changed are told one by one. */
@@ -38,6 +39,7 @@ export function applyCommandWrites(
   const changed =
     e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
   if (!a.writes && !changed) return;
+  judgeTurnsAgain(state);
   // What waits for a check that failed did not run.
   const failed = state.verifications
     .filter((run) => run.callId === a.callId && run.outcome === 'fail' && !run.others)
@@ -108,8 +110,9 @@ export function applyCommandWrites(
     } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
     if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
     if (turn && !turn.filesTouched.includes(path)) turn.filesTouched.push(path);
-    if (countsForChecks(state, file))
-      for (const v of state.verifications) if (!v.stale && !beganAfter(v, file)) v.stale = true;
+    noteEdit(state, file);
+    // Beside a recorded file, what only words name takes nothing away.
+    if (!hasRecordedFile(state)) outdateRuns(state, file);
     touched.push({ file, verb: changeVerb(write.change) });
   }
   if (touched.length > TOLD_ALONE)
@@ -161,7 +164,9 @@ function applyRecorded(
   const byGit = open.some(({ what }) => BY_GIT.test(what));
   const command = a.input.kind === 'command' ? a.input : undefined;
   const lastStep =
-    a.lastStep ?? (command && lastWorkingStep(command.command, command.cwd || state.cwd));
+    a.lastStep ??
+    (command &&
+      lastWorkingStep(command.command, plannedChecks(command.command, command.cwd || state.cwd)));
   // A person can edit while the tests run. Only a check that is told to write has written it.
   const writes = CHECK_THAT_WRITES.test(command?.command ?? '');
   const alone = changed.files.length <= TOLD_ALONE;
@@ -186,6 +191,7 @@ function applyRecorded(
     if (others && !known) {
       const file = ownEntry(state.files, path);
       if (file) file.inferred = true;
+      forgetEdits(state);
     }
     paths.push(path);
   }
