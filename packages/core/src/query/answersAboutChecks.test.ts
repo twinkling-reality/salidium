@@ -143,17 +143,21 @@ describe('a question about what broke and who uses a file', () => {
     });
   });
 
-  it.each(['Is cart.ts verified?', 'Who uses src/cart.ts?', 'Did cart.ts break?'])(
-    'gives no answer from other files to %s',
-    (question) => {
-      const answer = ask(question, [A, TESTS]);
-      expect(answer.tone).toBe('neutral');
-      expect(answer.summary).toMatch(
-        /^No edit of (src\/)?cart\.ts was recorded in this session\.$/,
-      );
-      expect(ask(question.replace('cart', 'pay'), [A, TESTS]).summary).toContain('pay.ts');
-    },
-  );
+  it.each([
+    'Is cart.ts verified?',
+    'Who uses src/cart.ts?',
+    'Did cart.ts break?',
+    'Did it change src/cart.ts?',
+  ])('gives no answer from other files to %s', (question) => {
+    const answer = ask(question, [A, TESTS]);
+    expect(answer.tone).toBe('neutral');
+    expect(answer.summary).toMatch(/^No edit of (src\/)?cart\.ts was recorded in this session\.$/);
+    expect(ask(question.replace('cart', 'pay'), [A, TESTS]).summary).toContain('pay.ts');
+  });
+
+  it('takes the name of a library for no file', () => {
+    expect(ask('What changed in Next.js?', [A, TESTS]).summary).not.toContain('No edit of');
+  });
 
   it.each(['Any lint violations?', 'What did eslint complain about?'])(
     'answers %s from lint, also when a file is called rules.ts',

@@ -976,7 +976,10 @@ export function querySession(
 
   // The state of other files is no answer to a question about a file that was not edited.
   const otherFile = namedFiles.length === 0 ? FILE_WITH_ENDING.exec(query)?.[0] : undefined;
-  if (otherFile && (asksFailure || asksBlastRadius || asksVerification))
+  // "What changed in Next.js?" names no file.
+  const asksForItsEdit =
+    /\b(?:chang|edit|touch|modif)\w*/i.test(q) && !/^[^/]*\.js$/i.test(otherFile ?? '');
+  if (otherFile && (asksFailure || asksBlastRadius || asksVerification || asksForItsEdit))
     return {
       query,
       intent: 'file',
