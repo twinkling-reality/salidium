@@ -288,6 +288,41 @@ describe('work that ends after its call came back', () => {
     },
   );
 
+  const FAILED = ' ❯ a.test.ts (12 tests | 2 failed)\n\n      Tests  2 failed | 10 passed (12)\n';
+  const PASSED = ' ✓ a.test.ts (12 tests)\n\n      Tests  12 passed (12)\n';
+
+  it.each<[string, string, number, string[]]>([
+    ['npx vitest run; npx tsc --noEmit', FAILED, 0, ['vitest fail', 'tsc pass']],
+    ['npm test', FAILED, 0, ['vitest fail']],
+    ['npx vitest run && npx tsc --noEmit', PASSED, 1, ['vitest pass', 'tsc fail']],
+    // Only one of the two was seen.
+    ['npx vitest run a; npx vitest run b; echo done', PASSED, 0, ['vitest unknown']],
+    ['npx vitest run', PASSED, 0, ['vitest pass']],
+  ])(
+    'what %s printed before it went on is kept beside its end',
+    (command, printed, code, checks) => {
+      const lines = (helper: boolean) => {
+        const moved = `${printed}Command did not complete within its 120s timeout and was moved to the background (ID: task1). Output is being written to: /tmp/task1.output. If it exits while you are still working you will be notified.`;
+        const words = `Background command "${command}" ${code ? 'failed with exit code 1' : 'completed (exit code 0)'}`;
+        return [
+          user('test it', P1),
+          call('t1', 'Bash', { command }),
+          helper
+            ? user([{ type: 'tool_result', tool_use_id: 't1', content: moved }])
+            : result('t1', moved, { stdout: printed, stderr: '', backgroundTaskId: 'task1' }),
+          user(NOTICE('t1', code ? 'failed' : 'completed', words)),
+        ];
+      };
+      for (const agentId of ['abc', undefined]) {
+        const events = parse(lines(agentId !== undefined), agentId);
+        const { verifications } = reduce(events);
+        expect(verifications.map((run) => `${run.runner} ${run.outcome}`)).toEqual(checks);
+        // The notice repeats the command, also a text that it writes into a sensitive file.
+        expect(JSON.stringify(events.slice(-1))).not.toMatch(/npx|npm|moved to the background/);
+      }
+    },
+  );
+
   it('a test run that only prints the words about a time limit has its result', () => {
     const stdout =
       'Command did not complete within its 120s timeout and was moved to the background (ID: x). Output is being written to: /tmp/x.output.\n✓ a.test.ts (3 tests)';
