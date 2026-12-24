@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,9 +10,12 @@ import { installMcpClientConfigs } from './mcpInstall.ts';
 import { type BackgroundParts, runUninstallCommand } from './uninstall.ts';
 
 const roots: string[] = [];
+const daemons: ChildProcess[] = [];
 
 afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  // Also after a timeout, which leaves the test where it waits.
+  for (const daemon of daemons.splice(0)) daemon.kill('SIGKILL');
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
 const SETTINGS = '.claude/settings.json';
@@ -171,16 +174,13 @@ describe('a Salidium folder that is deleted while Salidium runs', () => {
         SALIDIUM_EXPLAINER: 'off',
       },
     });
+    daemons.push(daemon);
     const exit = once(daemon, 'exit');
-    try {
-      // It says so once it is up. Before that it still writes into the folder.
-      await once(daemon.stdout, 'data');
-      expect(existsSync(join(home, 'daemon.json'))).toBe(true);
-      rmSync(home, { recursive: true, maxRetries: 5, retryDelay: 20 });
-      expect(await exit).toEqual([0, null]);
-      expect(existsSync(home)).toBe(false);
-    } finally {
-      daemon.kill('SIGKILL');
-    }
+    // It says so once it is up. Before that it still writes into the folder.
+    await once(daemon.stdout, 'data');
+    expect(existsSync(join(home, 'daemon.json'))).toBe(true);
+    rmSync(home, { recursive: true, maxRetries: 5, retryDelay: 20 });
+    expect(await exit).toEqual([0, null]);
+    expect(existsSync(home)).toBe(false);
   }, 30_000);
 });
