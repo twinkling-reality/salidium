@@ -1,8 +1,10 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const RETRY_MS = 100;
+const LOCK = 'history.lock';
+const OWNER = 'history.pid';
 
 /**
  * Makes this process the one that writes the history in `home`, and returns what gives that up, or
@@ -12,17 +14,37 @@ const RETRY_MS = 100;
  */
 export function claimHistory(home: string): (() => void) | undefined {
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  const lock = new DatabaseSync(join(home, 'history.lock'), { timeout: 0 });
+  let lock: DatabaseSync | undefined;
+  try {
+    lock = lockFile(home);
+  } catch (error) {
+    if (!/file is not a database/.test(String(error))) throw error;
+    // Nothing is kept in this file, so whatever wrote into it must not keep Salidium from starting.
+    truncateSync(join(home, LOCK), 0);
+    lock = lockFile(home);
+  }
+  if (!lock) return undefined;
+  const held = lock;
+  try {
+    writeFileSync(join(home, OWNER), `${process.pid}\n`, { mode: 0o600 });
+  } catch {
+    // Only the message to a second Salidium needs the number.
+  }
+  return () => {
+    if (held.isOpen) held.close();
+  };
+}
+
+function lockFile(home: string): DatabaseSync | undefined {
+  const lock = new DatabaseSync(join(home, LOCK), { timeout: 0 });
   try {
     lock.exec('PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE');
+    return lock;
   } catch (error) {
     lock.close();
     if (/database is locked/.test(String(error))) return undefined;
     throw error;
   }
-  return () => {
-    if (lock.isOpen) lock.close();
-  };
 }
 
 /** Whether another process, or this one, writes the history in `home` right now. */
@@ -45,6 +67,18 @@ export async function waitForHistory(home: string, waitMs: number): Promise<() =
 
 export class HistoryInUseError extends Error {
   constructor(home: string) {
-    super(`another Salidium process is using the history in ${home}; stop it first`);
+    const pid = holderOf(home);
+    super(
+      `another Salidium process${pid ? ` (${pid})` : ''} is using the history in ${home}; stop it first${pid ? `, or end process ${pid} when \`stop\` does not find it` : ''}`,
+    );
+  }
+}
+
+/** The process that has the claim. Only asked while one has it, so the number is not an old one. */
+function holderOf(home: string): number | undefined {
+  try {
+    return Number.parseInt(readFileSync(join(home, OWNER), 'utf8'), 10) || undefined;
+  } catch {
+    return undefined;
   }
 }

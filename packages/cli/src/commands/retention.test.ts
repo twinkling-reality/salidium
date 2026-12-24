@@ -118,7 +118,7 @@ describe('a deletion while another process works on the history', () => {
     const release = claimHistory(home);
     try {
       expect(await all()).toBe(2);
-      expect(errors).toContain('another Salidium process is using the history');
+      expect(errors).toMatch(/another Salidium process( \(\d+\))? is using the history/);
       expect(await runForgetCommand('claude-code:a', true)).toBe(2);
       expect(await runRetentionCommand('apply')).toBe(2);
     } finally {

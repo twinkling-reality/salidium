@@ -562,7 +562,7 @@ describe('detached daemon launch failures', () => {
 
     const second = run(home, ['daemon'], '0');
     expect(second.status).toBe(1);
-    expect(second.stderr).toContain('another Salidium process is using the history');
+    expect(second.stderr).toMatch(/another Salidium process( \(\d+\))? is using the history/);
     expect(readFileSync(join(home, 'daemon.json'), 'utf8')).toBe(record);
     expect(run(home, ['stop'], '0').status).toBe(0);
   }, 30_000);

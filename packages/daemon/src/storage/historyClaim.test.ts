@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -31,6 +31,26 @@ describe('the claim on a history', () => {
     release?.();
     (await next)();
     expect(historyIsClaimed(home)).toBe(false);
+  });
+
+  it('names the process that has it, so that a person can end one that hangs', async () => {
+    const home = newHome();
+    const release = claimHistory(home);
+    await expect(waitForHistory(home, 0)).rejects.toThrow(`(${process.pid})`);
+    release?.();
+  });
+
+  it.each([
+    ['a line of text', 'left here by a tool\n'],
+    ['a page of zeros', '\0'.repeat(4096)],
+    ['a long text', 'x'.repeat(10_000)],
+  ])('starts when the lock file holds %s', (_, content) => {
+    const home = newHome();
+    writeFileSync(join(home, 'history.lock'), content);
+    const release = claimHistory(home);
+    expect(release).toBeTypeOf('function');
+    expect(claimHistory(home)).toBeUndefined();
+    release?.();
   });
 
   it('ends with a process that is killed', async () => {

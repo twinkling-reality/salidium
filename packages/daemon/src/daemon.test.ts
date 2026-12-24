@@ -447,7 +447,7 @@ describe('daemon', () => {
     const first = await startDaemon(options);
     const record = readFileSync(join(home, 'daemon.json'), 'utf8');
     await expect(startDaemon({ ...options, historyWaitMs: 0 })).rejects.toThrow(
-      /another Salidium process is using the history/,
+      /another Salidium process \(\d+\) is using the history/,
     );
     expect(readFileSync(join(home, 'daemon.json'), 'utf8')).toBe(record);
 
