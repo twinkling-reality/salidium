@@ -188,7 +188,7 @@ describe('a link with a key the daemon refuses', () => {
     useAppStore.getState().unauthorized();
     expect(useAppStore.getState().authRejected).toBe('companion-readonly');
     expect(gateText('companion-readonly').command).toBe('npx salidium companion pair');
-    expect(gateText('companion-readonly').copy).toContain('computer');
+    expect(gateText('companion-readonly').copy).toContain('scan the code');
     expect(gateText('owner').command).toBe('npx salidium open');
   });
 });

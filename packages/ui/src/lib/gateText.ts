@@ -10,7 +10,7 @@ export function gateText(rejected: false | AuthRealm): {
   if (rejected === 'companion-readonly')
     return {
       title: 'This device no longer has access',
-      copy: 'Access was removed on the computer that runs Salidium. To connect again, run this there and open the new link on this device.',
+      copy: 'Access was removed on the computer that runs Salidium. To connect again, run this there and scan the code it prints with this device, or open the link below it.',
       command: `${CLI} companion pair`,
     };
   if (rejected)
