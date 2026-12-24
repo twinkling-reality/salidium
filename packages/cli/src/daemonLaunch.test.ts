@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -343,6 +344,27 @@ describe('detached daemon launch failures', () => {
     } finally {
       if (watcher.pid && processExists(watcher.pid)) watcher.kill('SIGTERM');
       run(home, ['stop'], '0');
+    }
+  }, 30_000);
+
+  it('stops in order when the terminal it runs in is closed', async () => {
+    const home = temporaryHome();
+    const daemon = spawn(process.execPath, ['--conditions=development', entry, 'daemon'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: providers(home).environment({
+        SALIDIUM_HOME: home,
+        SALIDIUM_PORT: '0',
+        SALIDIUM_HISTORY_DAYS: '0',
+        SALIDIUM_NO_GIT: '1',
+      }),
+    });
+    try {
+      await once(daemon.stdout, 'data');
+      daemon.kill('SIGHUP');
+      // Killed by the signal, it could not end the model call that it had started.
+      expect(await once(daemon, 'exit')).toEqual([0, null]);
+    } finally {
+      await dispose(daemon);
     }
   }, 30_000);
 

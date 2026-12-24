@@ -155,6 +155,14 @@ describe('built-in backend invocations', () => {
       rmSync(root, { recursive: true, force: true });
     }
   }
+  const state = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return 'running';
+    } catch {
+      return 'gone';
+    }
+  };
   const codexIn = (root: string) =>
     resolveExplainerBackend('codex', { PATH: root, SALIDIUM_EXPLAINER: 'codex' });
 
@@ -197,16 +205,38 @@ describe('built-in backend invocations', () => {
       const child = Number(readFileSync(file, 'utf8'));
       if (how === 'canceled') controller.abort();
       await failed;
-      await expect
-        .poll(() => {
-          try {
-            process.kill(child, 0);
-            return 'running';
-          } catch {
-            return 'gone';
-          }
-        })
-        .toBe('gone');
+      await expect.poll(() => state(child)).toBe('gone');
+    });
+  });
+
+  it('says why a call failed when the CLI ends before it has read a long prompt', async () => {
+    const script = "#!/bin/sh\necho 'error: unexpected argument' >&2\nexit 2\n";
+    const uncaught: unknown[] = [];
+    const note = (error: unknown) => uncaught.push(error);
+    process.on('uncaughtException', note);
+    try {
+      await withCodex(script, async (root) => {
+        // More than a pipe holds, so the rest is still to be written when the program is gone.
+        const evidence = 'x'.repeat(1024 * 1024);
+        await expect(codexIn(root)?.generate({ ...request, evidence })).rejects.toThrow(
+          'codex exited 2: option refused',
+        );
+        await new Promise((done) => setTimeout(done, 100));
+      });
+    } finally {
+      process.off('uncaughtException', note);
+    }
+    // The daemon has no handler for these, so it would end here.
+    expect(uncaught.map(String)).toEqual([]);
+  });
+
+  it('leaves nothing running after a call that answered', async () => {
+    const script =
+      '#!/bin/sh\n/bin/sleep 30 >/dev/null 2>&1 </dev/null &\nprintf %s "$!" > "$SALIDIUM_HOME/child"\necho ok\n';
+    await withCodex(script, async (root) => {
+      await expect(codexIn(root)?.generate(request)).resolves.toMatchObject({ output: 'ok\n' });
+      const child = Number(readFileSync(join(root, 'state', 'child'), 'utf8'));
+      await expect.poll(() => state(child)).toBe('gone');
     });
   });
 

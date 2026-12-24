@@ -148,6 +148,8 @@ function runProcess(
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
     const cleanup = () => {
+      // Also after an answer: what the helper left in the background belongs to nobody.
+      killGroup(child);
       if (timer) clearTimeout(timer);
       running.delete(child);
       signal?.removeEventListener('abort', abort);
@@ -159,23 +161,19 @@ function runProcess(
       cleanup();
       reject(error);
     };
-    const abort = () => {
-      killGroup(child);
-      fail(new Error('explainer canceled'));
-    };
+    const abort = () => fail(new Error('explainer canceled'));
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) {
       abort();
       return;
     }
-    timer = setTimeout(() => {
-      killGroup(child);
-      fail(new Error(`explainer timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
+    timer = setTimeout(
+      () => fail(new Error(`explainer timed out after ${timeoutMs}ms`)),
+      timeoutMs,
+    );
     child.stdout.on('data', (data) => {
       outBytes += Buffer.byteLength(data);
       if (outBytes > MAX_EXPLAINER_OUTPUT_BYTES) {
-        killGroup(child);
         fail(new Error(`explainer output exceeded ${MAX_EXPLAINER_OUTPUT_BYTES} bytes`));
         return;
       }
@@ -198,6 +196,8 @@ function runProcess(
         reject(new Error(`${basename(invocation.command)} exited ${code}: ${reason}`));
       }
     });
+    // A helper that ends before it has read everything says why with its exit code.
+    child.stdin.on('error', () => {});
     child.stdin.end(invocation.input);
   });
 }

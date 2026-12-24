@@ -315,6 +315,7 @@ async function main(argv: string[]): Promise<number> {
       const shutdown = () => void handle.stop().then(() => process.exit(0));
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
+      process.on('SIGHUP', shutdown);
       process.stdout.write(
         `salidium daemon on http://127.0.0.1:${handle.port} (home ${handle.config.home})\n`,
       );
