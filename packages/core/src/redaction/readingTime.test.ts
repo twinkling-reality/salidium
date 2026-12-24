@@ -33,6 +33,20 @@ describe('the time a rule takes grows with the text and not with its square', ()
       'here-documents without an end',
       (n) => withoutSensitiveWrites('cat <<A > .env\n'.repeat(n / 15)),
     ],
+    [
+      'here-documents in one another',
+      (n) => withoutSensitiveWrites(`${'sh <<A\n'.repeat(n / 14)}> .env${'\nA'.repeat(n / 14)}`),
+    ],
+    [
+      'an open quote on many lines',
+      (n) => withoutSensitiveWrites(`sh <<A\necho "${`"it's\n> .env\n`.repeat(n / 13)}\nA`),
+    ],
+    ['texts of a script', (n) => withoutSensitiveWrites(`node -e "${"('.env','".repeat(n / 9)}"`)],
+    [
+      'names of folders in a script',
+      (n) =>
+        withoutSensitiveWrites(`python3 -c "open('.env', 'w').write('${'aB/'.repeat(n / 3)}')"`),
+    ],
     ['open brackets', (n) => withoutSensitiveWrites(`${'echo "$('.repeat(n / 8)}> .env`)],
     [
       'variables made of others',

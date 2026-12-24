@@ -43,10 +43,16 @@ interface Word {
   inner: Inner[];
 }
 
+interface Given extends Edit {
+  word?: Word;
+  /** The body has an end. Without one, what it holds is read as a part of the command. */
+  ended?: boolean;
+}
+
 interface Stage {
   words: Word[];
   /** The bodies of its here-documents, and the words of its here-strings. */
-  given: Edit[];
+  given: Given[];
   outputs: string[];
 }
 
@@ -255,7 +261,7 @@ function read(command: string): Reading {
       for (const body of waiting) {
         const last = lineOf(body.word, i);
         const end = last ? last.from - 1 : command.length;
-        if (end > i) body.stage.given.push({ from: i, to: end, text: SUPPRESSED });
+        if (end > i) body.stage.given.push({ from: i, to: end, text: SUPPRESSED, ended: !!last });
         if (last) i = last.to;
       }
       waiting = [];
@@ -298,7 +304,7 @@ function read(command: string): Reading {
       i = Math.max(word.to, i + 1);
       if (/^\d$/.test(word.text) && !word.quoted && /[<>]/.test(command[i] ?? '')) continue;
       piped = false;
-      if (expects === 'given') stage.given.push({ from: word.from, to: word.to });
+      if (expects === 'given') stage.given.push({ from: word.from, to: word.to, word });
       else if (expects === 'output') stage.outputs.push(word.text);
       else if (expects === undefined) {
         stage.words.push(word);
@@ -333,7 +339,13 @@ interface Call {
   args: Word[];
 }
 
+/** What stands before a command in a Dockerfile, a workflow, a Makefile or a table of cron. */
+const BEFORE_A_COMMAND = /^(?:RUN|-|[\w-]+:|[\d*/,-]+)$/;
+
 function callOf(stage: Stage): Call | undefined {
+  const writer = stage.words.findIndex((word) => !BEFORE_A_COMMAND.test(word.text));
+  const name = stage.words[writer]?.text.replace(/^[@+-]+/, '') ?? '';
+  if (WRITERS.has(name)) return { executable: name, args: stage.words.slice(writer + 1) };
   const call = invocation(stage.words.map((word) => word.text));
   if (!call) return undefined;
   const args = call.args.length > 0 ? stage.words.slice(-call.args.length) : [];
@@ -493,11 +505,25 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
       const scripts = call && INTERPRETERS.test(call.executable) ? stage.given : [];
       for (const { from, to } of scripts)
         out.push(...literals(command.slice(from, to), from, call?.executable ?? ''));
-      for (const word of stage.words) {
+      // The text of a here-document can be a script itself, whatever it is given to.
+      for (const { from, to, ended } of depth < MAX_NESTED ? stage.given : []) {
+        if (!ended) continue;
+        const inner = edits(command.slice(from, to), depth + 1);
+        writes ||= inner.writes;
+        for (const edit of inner.edits)
+          out.push({ ...edit, from: edit.from + from, to: edit.to + from });
+      }
+      const words = [...stage.words, ...stage.given.flatMap(({ word }) => word ?? [])];
+      for (const [w, word] of words.entries()) {
         if (depth >= MAX_NESTED) break;
+        // A script that is given to a shell writes for itself, one in its words for what it is given.
+        const goesOn = (found: boolean) => {
+          if (w < stage.words.length) nested ||= found;
+          else writes ||= found;
+        };
         if (word.joined) {
           const kept = edits(word.text, depth + 1);
-          nested ||= kept.writes;
+          goesOn(kept.writes);
           if (kept.edits.length > 0)
             out.push({
               from: word.from,
@@ -512,7 +538,7 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
           if (call && part.kind !== '(' && INTERPRETERS.test(call.executable))
             out.push(...literals(raw, part.from, call.executable));
           const inner = edits(raw, depth + 1, quotes.replace(part.kind, ''));
-          nested ||= inner.writes;
+          goesOn(inner.writes);
           for (const edit of inner.edits)
             out.push({ ...edit, from: edit.from + part.from, to: edit.to + part.from });
         }
@@ -522,15 +548,15 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
     if (!direct && !nested) continue;
     for (const [k, stage] of statement.stages.entries()) {
       const call = calls[n]?.[k];
-      out.push(...stage.given.map((edit) => ({ text: mark, ...edit })));
+      out.push(...stage.given.map(({ from, to, text = mark }) => ({ from, to, text })));
       if (direct || (call && WRITERS.has(call.executable)))
         out.push(...textsOf(command, call, stage, mark));
     }
   }
   // Then what comes after the open quote was taken for a text, so each line is read alone as well.
-  if (leftOpen && depth === 0 && command.includes('\n'))
+  if (leftOpen && depth <= MAX_NESTED && command.includes('\n'))
     for (const m of command.matchAll(/[^\n]+/g))
-      for (const edit of edits(m[0], 1).edits)
+      for (const edit of edits(m[0], depth + 1, quotes).edits)
         out.push({ ...edit, from: edit.from + m.index, to: edit.to + m.index });
   return { edits: out, writes };
 }
