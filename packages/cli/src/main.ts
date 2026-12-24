@@ -210,6 +210,9 @@ Environment:
   SALIDIUM_NO_GIT=1      Disable read-only git snapshots and changed-file locations
   SALIDIUM_EXPLAINER     Visual explainer: auto, claude, codex, ollama, or off (default auto)
   SALIDIUM_EXPLAIN_MODEL Optional model override for the selected explainer
+  SALIDIUM_EXTRA_CLAUDE_DIRS
+                         Claude folders to read beside CLAUDE_CONFIG_DIR (or ~/.claude), the same
+                         way as the next setting
   SALIDIUM_EXTRA_CODEX_HOMES
                          Codex homes to read beside CODEX_HOME (or ~/.codex): absolute paths
                          separated by ':'; one path component may be a * pattern

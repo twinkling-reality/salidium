@@ -183,6 +183,7 @@ describe('macOS always-on service', () => {
       environment: {
         PATH: `${join(value.root, 'node_modules', '.bin')}:/usr/bin:/bin`,
         SALIDIUM_PORT: '49111',
+        SALIDIUM_EXTRA_CLAUDE_DIRS: '/data/claude-confined/*',
         SALIDIUM_EXTRA_CODEX_HOMES: '/data/codex-home:/data/codex-confined/*',
         SALIDIUM_EXTRA_OPENCODE_STORES: '/data/opencode-sandbox-*/data/opencode/opencode.db',
         CLAUDE_CONFIG_DIR: '/data/claude',
@@ -221,6 +222,9 @@ describe('macOS always-on service', () => {
     const menuPlist = readFileSync(paths.menuPlist, 'utf8');
     expect(daemonPlist).toContain(paths.daemonLauncher);
     expect(daemonPlist).toContain('<key>SALIDIUM_PORT</key>\n      <string>49111</string>');
+    expect(daemonPlist).toContain(
+      '<key>SALIDIUM_EXTRA_CLAUDE_DIRS</key>\n      <string>/data/claude-confined/*</string>',
+    );
     expect(daemonPlist).toContain(
       '<key>SALIDIUM_EXTRA_CODEX_HOMES</key>\n      <string>/data/codex-home:/data/codex-confined/*</string>',
     );

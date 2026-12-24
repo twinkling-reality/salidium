@@ -3,6 +3,7 @@ import {
   applyEvent,
   cloneState,
   createInitialState,
+  effectiveStatus,
   isOwnText,
   REDUCER_VERSION,
   type RunState,
@@ -398,7 +399,7 @@ export class SessionRegistry {
   }
 
   listSessions(): SessionSummary[] {
-    const fromStore = this.store.listSessions();
+    const fromStore = this.store.listSessions().map((summary) => this.agedNow(summary));
     const byId = new Map(fromStore.map((s) => [s.id, s]));
     for (const [id, c] of this.live) byId.set(id, c.summary);
     // Salidium's own enrichment calls are real agent sessions; they are not the user's work.
@@ -431,7 +432,7 @@ export class SessionRegistry {
     // SQLite's lower() is ASCII-only.
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const { sessions, matched, total } = this.store.searchSessions(terms, opts.limit);
-    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const byId = new Map(sessions.map((s) => [s.id, this.agedNow(s)]));
     for (const [id, c] of this.live) if (byId.has(id)) byId.set(id, c.summary);
     return {
       sessions: [...byId.values()]
@@ -442,6 +443,12 @@ export class SessionRegistry {
       total,
       query,
     };
+  }
+
+  /** A stored summary keeps the status of the moment it was written. Silence has aged it since. */
+  private agedNow(summary: SessionSummary): SessionSummary {
+    const status = effectiveStatus(summary, (this.now ?? Date.now)());
+    return status === summary.status ? summary : { ...summary, status };
   }
 
   /** The stop new coordinators are loaded with, and the one every live coordinator now follows. */
@@ -576,6 +583,11 @@ export class SessionRegistry {
   eventById(sessionId: string, eventId: string): StoredEvent | undefined {
     this.live.get(sessionId)?.flush();
     return this.store.eventById(sessionId, eventId);
+  }
+
+  /** The files this session was read from, under the names they had when they were last read. */
+  sourcePaths(sessionId: string): string[] {
+    return this.store.sourcesForSession(sessionId).map((source) => source.path);
   }
 
   rawFingerprint(sessionId: string, eventId: string, path: string, line: number) {

@@ -662,7 +662,9 @@ describe('daemon', () => {
         .body;
       return s.summary.status === 'ended' ? s : undefined;
     });
-    expect(after.summary.counts).toEqual(before.summary.counts);
+    // The permission was still open. In a session that is over, nobody waits for it any more.
+    expect(before.summary.counts.reviewOpen).toBe(1);
+    expect(after.summary.counts).toEqual({ ...before.summary.counts, reviewOpen: 0 });
     expect(after.seq).toBe(before.seq + 1);
     const allChanges = (
       await api<Array<{ facet: string; summary: string }>>(

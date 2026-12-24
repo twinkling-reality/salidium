@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { basename, extname, join, normalize, resolve, sep } from 'node:path';
 import type { StoreRawRecord } from '@salidium/adapter-kit';
 import {
   type CanvasLinksInput,
@@ -1302,9 +1302,16 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         raw: null,
         reason: 'no provider record (hook or derived event)',
       });
-    if (!existsSync(ref.path))
+    // An archived Codex session moves with its name. The hash below says whether it is the record.
+    const { path: readFrom } = ref;
+    const path = existsSync(readFrom)
+      ? readFrom
+      : registry
+          .sourcePaths(sessionId)
+          .find((source) => basename(source) === basename(readFrom) && existsSync(source));
+    if (!path)
       return json(res, 200, { event, raw: null, reason: 'provider file no longer on disk' });
-    const read = await readLine(ref.path, ref.line, MAX_INGEST_PAYLOAD_BYTES);
+    const read = await readLine(path, ref.line, MAX_INGEST_PAYLOAD_BYTES);
     if (read.oversized)
       return json(res, 200, {
         event,

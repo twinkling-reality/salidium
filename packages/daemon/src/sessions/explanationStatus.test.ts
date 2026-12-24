@@ -222,4 +222,62 @@ describe('explanation runtime status', () => {
     coordinator.close();
     store.close();
   });
+
+  it('explains a turn that ends while an earlier one is being explained', async () => {
+    const path = mkdtempSync(join(tmpdir(), 'salidium-explanation-overlap-'));
+    temporaryDirectories.push(path);
+    const store = new SqliteStore(join(path, 'test.db'));
+    const sessionId = 'claude-code:overlap';
+    const waiting: Array<() => void> = [];
+    const turns: number[] = [];
+    const coordinator = SessionCoordinator.load({
+      sessionId,
+      provider: 'claude-code',
+      providerSessionId: 'overlap',
+      store,
+      listener: { onEvents: () => {}, onSummary: () => {} },
+      options: {
+        explain: true,
+        cadence: 'turn',
+        flushDelayMs: 10_000,
+        explainSince: '2026-01-01T00:00:00.000Z',
+        explainSession: (state) => {
+          turns.push(state.turns.length);
+          const { latestSeq } = state;
+          return new Promise((resolve) => {
+            waiting.push(() => resolve(generated(sessionId, latestSeq)));
+          });
+        },
+      },
+    });
+    const turn = (n: number): CanonicalEvent[] => {
+      const start = turnStarted(sessionId);
+      const at = (second: number) => `2026-08-18T00:0${n}:0${second}.000Z`;
+      return [
+        { ...start, id: `${sessionId}#turn:${n}:start`, turnId: `t${n}`, ts: at(0) },
+        {
+          ...start,
+          id: `${sessionId}#turn:${n}:end`,
+          turnId: `t${n}`,
+          ts: at(1),
+          kind: 'turn.ended',
+          outcome: 'completed',
+        } as CanonicalEvent,
+      ];
+    };
+    const settled = () => new Promise((resolve) => setImmediate(resolve));
+    coordinator.ingest(turn(1));
+    coordinator.ingest(turn(2));
+    coordinator.ingest(turn(3));
+    expect(turns).toEqual([1]);
+    waiting.shift()?.();
+    await settled();
+    // One more for all that ended meanwhile, and none after that.
+    expect(turns).toEqual([1, 3]);
+    waiting.shift()?.();
+    await settled();
+    expect(turns).toEqual([1, 3]);
+    coordinator.close();
+    store.close();
+  });
 });

@@ -1,6 +1,8 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { claudeCodeAdapter, parseExtraClaudeDirs } from './claudeCodeAdapter.ts';
+import { claudeCodeAdapter, extraClaudeDirs } from './claudeCodeAdapter.ts';
 
 describe('claudeCodeAdapter sessionRoots and SALIDIUM_EXTRA_CLAUDE_DIRS', () => {
   const originalConfigDir = process.env.CLAUDE_CONFIG_DIR;
@@ -21,18 +23,27 @@ describe('claudeCodeAdapter sessionRoots and SALIDIUM_EXTRA_CLAUDE_DIRS', () => 
     ]);
   });
 
-  it('parses colon- and comma-separated SALIDIUM_EXTRA_CLAUDE_DIRS and trims whitespace', () => {
-    expect(parseExtraClaudeDirs(' /tmp/claude-a : /tmp/claude-b , , /tmp/claude-c ')).toEqual([
-      '/tmp/claude-a',
-      '/tmp/claude-b',
-      '/tmp/claude-c',
-    ]);
+  it('reads the setting in the form of the Codex and OpenCode ones', () => {
+    const tool = realpathSync(mkdtempSync(join(tmpdir(), 'salidium-claude-dirs-')));
+    try {
+      for (const name of ['box-1', 'box-2', 'other']) mkdirSync(join(tool, name));
+      const dirs = (value: string) => extraClaudeDirs({ SALIDIUM_EXTRA_CLAUDE_DIRS: value }).sort();
+      expect(dirs(`${tool}/box-*`)).toEqual([join(tool, 'box-1'), join(tool, 'box-2')]);
+      expect(dirs(' /tmp/claude-a : /tmp/with,comma ')).toEqual([
+        '/tmp/claude-a',
+        '/tmp/with,comma',
+      ]);
+      expect(dirs('relative/folder')).toEqual([]);
+      expect(extraClaudeDirs({})).toEqual([]);
+    } finally {
+      rmSync(tool, { recursive: true, force: true });
+    }
   });
 
   it('includes projects and root paths for extra Claude homes without duplicating /projects/projects', () => {
     delete process.env.CLAUDE_CONFIG_DIR;
     process.env.SALIDIUM_EXTRA_CLAUDE_DIRS =
-      '/tmp/claude-agent-1:/tmp/claude-agent-2/projects, /tmp/claude-agent-1 ';
+      '/tmp/claude-agent-1:/tmp/claude-agent-2/projects: /tmp/claude-agent-1 ';
     expect(claudeCodeAdapter.sessionRoots('/Users/alice')).toEqual([
       join('/Users/alice', '.claude', 'projects'),
       join('/tmp/claude-agent-1', 'projects'),

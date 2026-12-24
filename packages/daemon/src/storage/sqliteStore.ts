@@ -577,7 +577,6 @@ export class SqliteStore implements SalidiumStore {
                   AS bytes
            FROM sessions s
           WHERE COALESCE(s.last_event_at, s.started_at) < ?
-            AND s.status NOT IN ('working', 'waiting')
             AND NOT EXISTS (SELECT 1 FROM session_pins p WHERE p.session_id = s.id)
             AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE x.value = s.id)
           ORDER BY COALESCE(s.last_event_at, s.started_at), s.id

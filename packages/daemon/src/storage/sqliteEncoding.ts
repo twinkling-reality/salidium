@@ -29,6 +29,9 @@ export function comparableEvent(event: CanonicalEvent | StoredEvent): unknown {
   const source = copy.source as Record<string, unknown> | undefined;
   const ref = source?.ref as Record<string, unknown> | undefined;
   if (ref) delete ref.recordHash;
+  // Codex moves the file of an archived session. The record in it is the same one.
+  if (ref) delete ref.path;
+  delete copy.transcriptPath;
   return copy;
 }
 

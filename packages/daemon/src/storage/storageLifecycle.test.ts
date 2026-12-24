@@ -352,6 +352,13 @@ describe('raw fingerprint backfill', () => {
     expect(store.recordRawFingerprint(changed as CanonicalEvent, 'backfill')).toBe(false);
     expect(store.rawFingerprint(sessionId, stored.id, path, 3)?.recordHash).toBe(hashA);
 
+    // The file of an archived Codex session moves, and its records stay what they are.
+    const moved = {
+      ...same,
+      source: { ...same.source, ref: { ...same.source.ref, path: '/provider/archived/s.jsonl' } },
+    };
+    expect(store.recordRawFingerprint(moved as CanonicalEvent, 'backfill')).toBe(true);
+
     const next = {
       ...same,
       id: `${sessionId}#message-after-rotation`,
@@ -379,7 +386,7 @@ describe('raw fingerprint backfill', () => {
 });
 
 describe('session-granular retention', () => {
-  it('previews and removes only inactive unpinned non-live sessions while preserving cursors', () => {
+  it('previews and removes only old unpinned sessions that are not live, while preserving cursors', () => {
     const { store } = temporaryStore();
     const expired = 'codex:expired';
     const working = 'codex:working';
@@ -426,16 +433,17 @@ describe('session-granular retention', () => {
     try {
       const usageBefore = store.usageTotals(false);
       const preview = store.retentionPreview(30, new Date('2026-08-19T00:00:00.000Z'));
-      expect(preview.sessions.map((row) => row.id)).toEqual([expired, live]);
+      // An agent that was killed says "working" for good. The time of its last event counts.
+      expect(preview.sessions.map((row) => row.id)).toEqual([expired, live, working]);
 
       const removed = registry.applyRetention(new Date('2026-08-19T00:00:00.000Z'));
-      expect(removed.sessions.map((row) => row.id)).toEqual([expired]);
-      expect(removedIds).toEqual([expired]);
+      expect(removed.sessions.map((row) => row.id)).toEqual([expired, working]);
+      expect(removedIds).toEqual([expired, working]);
       expect(store.getSession(expired)).toBeUndefined();
       expect(store.getSource('/provider/expired.jsonl')).toBeDefined();
       expect(store.isSessionTombstoned(expired)).toBe(true);
       expect(registry.ingest(expired, [message(expired) as CanonicalEvent])).toBe(0);
-      expect(store.getSession(working)).toBeDefined();
+      expect(store.getSession(working)).toBeUndefined();
       expect(store.getSession(pinned)).toBeDefined();
       expect(store.getSession(live)).toBeDefined();
       expect(store.usageTotals(false)).toEqual(usageBefore);

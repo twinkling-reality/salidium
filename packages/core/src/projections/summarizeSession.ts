@@ -7,7 +7,10 @@ import { judgeSession } from '../verification/judgeSession.ts';
 /** A session silent for this long is not credibly "working" (transcript-only sessions never signal their end). */
 export const WORKING_STALE_MS = 15 * 60_000;
 
-export function effectiveStatus(state: RunState, now: number): SessionSummary['status'] {
+export function effectiveStatus(
+  state: Pick<SessionSummary, 'status' | 'lastEventAt'>,
+  now: number,
+): SessionSummary['status'] {
   if (state.status === 'working' && state.lastEventAt) {
     const age = now - Date.parse(state.lastEventAt);
     if (Number.isFinite(age) && age > WORKING_STALE_MS) return 'idle';

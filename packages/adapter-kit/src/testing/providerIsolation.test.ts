@@ -30,10 +30,15 @@ describe('provider isolation', () => {
     try {
       const env = isolation.environment(
         {},
-        { PATH: '', SALIDIUM_EXTRA_CODEX_HOMES: '/real/tool/codex-home' },
+        {
+          PATH: '',
+          SALIDIUM_EXTRA_CODEX_HOMES: '/real/tool/codex-home',
+          SALIDIUM_EXTRA_CLAUDE_DIRS: '/real/tool/claude',
+        },
       );
       expect(env.XDG_DATA_HOME).toBe(isolation.xdgDataHome);
       expect(env).not.toHaveProperty('SALIDIUM_EXTRA_CODEX_HOMES');
+      expect(env).not.toHaveProperty('SALIDIUM_EXTRA_CLAUDE_DIRS');
     } finally {
       isolation.dispose();
     }

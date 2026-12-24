@@ -98,6 +98,27 @@ describe('SessionRegistry clock', () => {
     expect(statusWith(() => Date.parse('2026-08-20T16:20:00.000Z'))).toBe('idle');
   });
 
+  it('ages a stored session that nobody loaded since', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'salidium-registry-aged-'));
+    const store = new SqliteStore(join(dir, 'db.sqlite'));
+    const minutes = (n: number) => () => Date.parse(started) + n * 60_000;
+    const before = new SessionRegistry(store, { now: minutes(1) });
+    working(before, 'claude-code:killed');
+    before.close();
+    expect(store.listSessions()[0]?.status).toBe('working');
+    for (const [later, status] of [
+      [10, 'working'],
+      [20, 'idle'],
+    ] as const) {
+      const after = new SessionRegistry(store, { now: minutes(later) });
+      expect(after.listSessions()[0]?.status).toBe(status);
+      expect(after.searchSessions({ limit: 5 }).sessions[0]?.status).toBe(status);
+      after.close();
+    }
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('falls back to the wall clock, under which a turn started in the past is stale', () => {
     expect(statusWith(undefined)).toBe('idle');
   });

@@ -203,6 +203,8 @@ export class SessionCoordinator {
   private readonly explainerChoice: (() => StoredExplainerChoice) | undefined;
   /** Owns the one provider call this coordinator may have in flight. */
   private explanationAbort: AbortController | undefined;
+  /** A boundary was reached while an explanation of an earlier one was being written. */
+  private explainAgain = false;
   /** The stop in force for this session; the registry pushes a change to every live coordinator. */
   private cadence: ExplainerCadence;
   private idleEndTimer: NodeJS.Timeout | undefined;
@@ -646,7 +648,10 @@ export class SessionCoordinator {
       return;
     }
     if (this.state.internal) return;
-    if (this.explanationAbort) return;
+    if (this.explanationAbort) {
+      this.explainAgain = true;
+      return;
+    }
     if (this.explainedSeq === this.state.latestSeq) return;
     if (this.explanationIsCurrent()) return;
     if (this.state.turns.length === 0) return;
@@ -661,11 +666,13 @@ export class SessionCoordinator {
         if (controller.signal.aborted || this.closed) return;
         // Marked done either way: a session whose evidence the agent cannot turn into an
         // explanation would otherwise be retried, and paid for, on every open.
+        const movedOn = this.state.latestSeq !== seq;
         if (result.status === 'generated') this.ingest([result.event]);
         this.explanationStatus = result.status;
         // Read after ingesting, so the explanation's own event counts as covered. Taking the
-        // sequence from before the call would leave this guard permanently one behind.
-        this.explainedSeq = result.status === 'generated' ? this.state.latestSeq : seq;
+        // sequence from before the call would leave this guard permanently one behind. What came
+        // while it was being written is not covered.
+        this.explainedSeq = result.status === 'generated' && !movedOn ? this.state.latestSeq : seq;
       })
       .catch(() => {
         if (controller.signal.aborted || this.closed) return;
@@ -676,6 +683,9 @@ export class SessionCoordinator {
         if (this.closed) return;
         this.scheduleSummary();
         if (this.explanationNeedsPersist()) this.scheduleFlush();
+        if (!this.explainAgain) return;
+        this.explainAgain = false;
+        this.scheduleExplanation();
       });
   }
 

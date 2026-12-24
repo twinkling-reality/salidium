@@ -500,6 +500,7 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
       'SALIDIUM_EXPLAINER',
       'SALIDIUM_EXPLAIN_MODEL',
       'SALIDIUM_LOG',
+      'SALIDIUM_EXTRA_CLAUDE_DIRS',
       'SALIDIUM_EXTRA_CODEX_HOMES',
       'SALIDIUM_EXTRA_OPENCODE_STORES',
       // Where the agents themselves keep their settings and sessions.

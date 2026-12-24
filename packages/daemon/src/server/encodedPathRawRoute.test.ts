@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { mapToolInput, mapToolResult } from '@salidium/adapter-claude-code';
 import { mapCodexToolInput } from '@salidium/adapter-codex';
 import type { CanonicalEvent, ToolInput, ToolResult } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import { SqliteStore } from '../storage/sqliteStore.ts';
 
 /**
  * A sensitive file named in another spelling (a percent-encoded `file:` URI, a different case, a
@@ -331,4 +332,34 @@ it('opens the record on disk behind a call that a hook reported first', async ()
   expect((await raw(session, `${call}:hook`)).raw).toEqual((await raw(session, call)).raw);
   expect((await raw(session, `${call}:hook`)).raw).not.toBeNull();
   expect((await raw(session, `${session}#tool:c2:call:hook`)).reason).toMatch(/^no provider/);
+});
+
+it('finds the records of a session whose file moved into the archive', async () => {
+  const { session, call } = ingest(
+    'codex',
+    'shell',
+    { kind: 'command', command: 'ls' },
+    { failed: 'x' },
+  );
+  const before = await raw(session, call);
+  expect(before.raw).not.toBeNull();
+  const from = stored(session, call)?.source.ref?.path ?? '';
+  const folder = join(dirname(from), 'archived_sessions');
+  mkdirSync(folder, { recursive: true });
+  const to = join(folder, basename(from));
+  renameSync(from, to);
+  expect((await raw(session, call)).reason).toBe('provider file no longer on disk');
+  const store = new SqliteStore(join(tmp, 'salidium', 'salidium.db'));
+  store.upsertSource({
+    path: to,
+    sessionId: session,
+    provider: 'codex',
+    byteOffset: 0,
+    lineNo: 0,
+  });
+  store.close();
+  expect((await raw(session, call)).raw).toEqual(before.raw);
+  // Another record on that line is not taken for the one that was read.
+  writeFileSync(to, readFileSync(to, 'utf8').replaceAll('ls', 'rm'));
+  expect((await raw(session, call)).raw).toBeNull();
 });

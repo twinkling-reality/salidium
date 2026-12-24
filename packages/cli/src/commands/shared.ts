@@ -210,6 +210,7 @@ export async function readOperationsOverview(
   const db = daemonPaths(salidiumHome).db;
   let schemaVersion: number | null = null;
   let layoutVersion: number | null = null;
+  let storeProblem: string | undefined;
   let history: Parameters<typeof createHealthSnapshot>[0]['history'] = [];
   if (existsSync(db)) {
     try {
@@ -225,8 +226,9 @@ export async function readOperationsOverview(
       } finally {
         store.close();
       }
-    } catch {
-      /* Older or damaged stores are represented as unavailable, not opened for migration here. */
+    } catch (error) {
+      // An older store is not opened for migration here. A damaged one keeps the daemon from starting.
+      storeProblem = storeDamage(error);
     }
   }
   const health = createHealthSnapshot({
@@ -256,6 +258,7 @@ export async function readOperationsOverview(
     history,
     schemaVersion,
     layoutVersion,
+    ...(storeProblem ? { storeProblem } : {}),
   });
   return {
     contractVersion: 1,
@@ -263,6 +266,33 @@ export async function readOperationsOverview(
     health,
     alerts: await evaluateLocalAlerts(salidiumHome, health, config),
   };
+}
+
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
+
+/** What SQLite says about a file that is damaged or no store at all, or nothing for other errors. */
+export function storeDamage(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !('errcode' in error)) return undefined;
+  const code = Number(error.errcode) & 0xff;
+  return code === SQLITE_CORRUPT || code === SQLITE_NOTADB ? error.message : undefined;
+}
+
+/** Why the store of this home cannot be read, or nothing. Reads only its first pages. */
+export function storeProblemNow(): string | undefined {
+  const { db } = daemonPaths(salidiumHome);
+  if (!existsSync(db)) return undefined;
+  try {
+    inspectStoreLayout(db);
+    return undefined;
+  } catch (error) {
+    return storeDamage(error);
+  }
+}
+
+/** What a person can do about a store that cannot be read. */
+export function storeDamageAdvice(): string {
+  return `The store cannot be read, so Salidium cannot start: ${daemonPaths(salidiumHome).db}. Put a copy of it back, or move the file away: Salidium then starts a new store from the recent session files of your agents.`;
 }
 
 export function queueLabel(status: CollectionStatus): string {

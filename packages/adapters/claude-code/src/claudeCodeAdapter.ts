@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import {
+  expandSourceList,
   type HookParseContext,
   PROVIDER_ADAPTER_CONTRACT_VERSION,
   type ProviderAdapter,
@@ -23,17 +24,21 @@ const MAIN_FILE = new RegExp(`/projects/[^/]+/(${UUID})\\.jsonl$`);
 const SUBAGENT_FILE = new RegExp(
   `/projects/[^/]+/(${UUID})/subagents/(?:[^/]+/)*agent-([0-9a-z]+)\\.jsonl$`,
 );
+const SESSION_FILE_NAME = new RegExp(`/(?:${UUID}|agent-[0-9a-z]+)\\.jsonl$`);
 const EXTRA_MAIN_REL = new RegExp(`^(?:[^/]+/)?(${UUID})\\.jsonl$`);
 const EXTRA_SUBAGENT_REL = new RegExp(
   `^(?:[^/]+/)?(${UUID})/subagents/(?:[^/]+/)*agent-([0-9a-z]+)\\.jsonl$`,
 );
 
-export function parseExtraClaudeDirs(raw = process.env.SALIDIUM_EXTRA_CLAUDE_DIRS): string[] {
-  if (!raw) return [];
-  return raw
-    .split(/[:,]/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
+/**
+ * Claude configuration folders read beside the person's own, for tools that run Claude Code with
+ * one of their own. Each entry is a folder like `~/.claude`, or its `projects` folder, in the form
+ * the other two settings use. See `expandSourceList`.
+ */
+export const CLAUDE_EXTRA_DIRS_ENV = 'SALIDIUM_EXTRA_CLAUDE_DIRS';
+
+export function extraClaudeDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  return expandSourceList(env[CLAUDE_EXTRA_DIRS_ENV], 'directory');
 }
 
 export const claudeCodeAdapter: ProviderAdapter = {
@@ -41,7 +46,7 @@ export const claudeCodeAdapter: ProviderAdapter = {
   sessionRoots(home: string): string[] {
     const configDir = process.env.CLAUDE_CONFIG_DIR ?? join(home, '.claude');
     const roots = new Set<string>([join(configDir, 'projects')]);
-    for (const extraDir of parseExtraClaudeDirs()) {
+    for (const extraDir of extraClaudeDirs()) {
       const trimmed = extraDir.replace(/[/\\]+$/, '');
       if (!trimmed) continue;
       if (!/(?:^|[/\\])projects$/.test(trimmed)) {
@@ -63,7 +68,8 @@ export const claudeCodeAdapter: ProviderAdapter = {
         providerSessionId: sub[1],
         agentId: sub[2],
       };
-    for (const extraDir of parseExtraClaudeDirs()) {
+    if (!SESSION_FILE_NAME.test(normalizedPath)) return undefined;
+    for (const extraDir of extraClaudeDirs()) {
       const prefix = extraDir.replaceAll('\\', '/').replace(/\/+$/, '');
       if (!prefix || !normalizedPath.startsWith(`${prefix}/`)) continue;
       const rel = normalizedPath.slice(prefix.length + 1);

@@ -27,6 +27,8 @@ import {
   readOperationsOverview,
   retentionLabel,
   salidiumHome,
+  storeDamageAdvice,
+  storeProblemNow,
   userHome,
   VERSION,
 } from './shared.ts';
@@ -159,6 +161,8 @@ export async function doctorCommand(options: {
   lines.push(
     `store ${collection.store.bytes === null ? 'unavailable' : formatBytes(collection.store.bytes)}, retention ${retentionLabel(collection.store.retention).toLowerCase()}, last ingest ${collection.store.lastIngestAt ?? 'unavailable'}`,
   );
+  const storeProblem = storeProblemNow();
+  if (storeProblem) lines.push(`${storeProblem}. ${storeDamageAdvice()}`);
   if (collection.gaps.active.length > 0)
     lines.push(
       `collection has ${collection.gaps.active.length} active loss marker${collection.gaps.active.length === 1 ? '' : 's'}; exact dropped event counts are unavailable`,
@@ -171,7 +175,7 @@ export async function doctorCommand(options: {
   if (collection.state === 'paused' && !collection.pause)
     lines.push('collection pause marker is unreadable; any later ordinary command will clear it');
   const exit =
-    collection.health === 'runaway'
+    collection.health === 'runaway' || storeProblem
       ? 4
       : problems
         ? 1

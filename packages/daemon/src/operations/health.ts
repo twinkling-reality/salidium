@@ -246,6 +246,8 @@ export interface HealthSnapshotInput {
   history: HealthHistorySample[];
   schemaVersion: number | null;
   layoutVersion: number | null;
+  /** What SQLite said when the store could not be read. */
+  storeProblem?: string;
   now?: Date;
 }
 
@@ -288,7 +290,10 @@ export function createHealthSnapshot(input: HealthSnapshotInput): OperationsHeal
     (hook) =>
       hook.configuration === 'invalid' || hook.trust === 'untrusted' || hook.trust === 'modified',
   );
-  const critical = input.daemon.state === 'unresponsive' || input.collection.health === 'runaway';
+  const critical =
+    input.daemon.state === 'unresponsive' ||
+    input.collection.health === 'runaway' ||
+    input.storeProblem !== undefined;
   const attention =
     activeGaps > 0 ||
     maintenanceNeedsRecovery ||
@@ -324,7 +329,12 @@ export function createHealthSnapshot(input: HealthSnapshotInput): OperationsHeal
       totalBytes: current.storeBytes,
       schemaVersion: input.schemaVersion,
       layoutVersion: input.layoutVersion,
-      integrity: databaseBytes === null ? 'unavailable' : 'not-checked',
+      integrity:
+        databaseBytes === null
+          ? 'unavailable'
+          : input.storeProblem === undefined
+            ? 'not-checked'
+            : 'failed',
       retention: input.collection.store.retention,
       lastIngestAt: input.collection.store.lastIngestAt,
     },
