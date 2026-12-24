@@ -24,7 +24,7 @@ const MAX_NAME = 1000;
 
 type Part = { text: string } | { hole: string };
 type Token =
-  | { kind: 'string'; parts: Part[] }
+  | { kind: 'string'; parts: Part[]; from: number; to: number; closed: boolean }
   | { kind: 'name'; text: string }
   | { kind: 'mark'; text: string };
 
@@ -40,7 +40,9 @@ function tokenize(source: string, language: ScriptLanguage): Token[] {
       at += 1;
       continue;
     }
-    if ((!js && char === '#') || (js && char === '/' && source[at + 1] === '/')) {
+    // In Perl `$#names` and `s#a#b#` are no comments.
+    const remark = char === '#' && (language === 'python' || /^\s?$/.test(source[at - 1] ?? ''));
+    if ((!js && remark) || (js && char === '/' && source[at + 1] === '/')) {
       const end = source.indexOf('\n', at);
       at = end < 0 ? source.length : end;
       continue;
@@ -71,9 +73,9 @@ function tokenize(source: string, language: ScriptLanguage): Token[] {
       const format = js ? char === '`' : prefixed && /f/i.test(prefix.text);
       const raw = prefixed && /r/i.test(prefix.text);
       if (prefixed) out.pop();
-      const read = readString(source, at, { js, format, raw });
-      out.push({ kind: 'string', parts: read.parts });
-      at = read.end;
+      const { end, ...read } = readString(source, at, { js, format, raw });
+      out.push({ kind: 'string', ...read });
+      at = end;
       continue;
     }
     IDENTIFIER.lastIndex = at;
@@ -107,7 +109,7 @@ function readString(
   source: string,
   start: number,
   { js, format, raw }: { js: boolean; format: boolean; raw: boolean },
-): { parts: Part[]; end: number } {
+): { parts: Part[]; from: number; to: number; closed: boolean; end: number } {
   const quote = source[start] ?? '';
   const close = !js && source.startsWith(quote.repeat(3), start) ? quote.repeat(3) : quote;
   const lines = close.length === 3 || quote === '`';
@@ -142,10 +144,10 @@ function readString(
     at += 1;
   }
   parts.push({ text });
-  return {
-    parts,
-    end: Math.min(source.length, at + (source.startsWith(close, at) ? close.length : 0)),
-  };
+  const to = Math.min(source.length, at);
+  const closed = source.startsWith(close, to);
+  const end = to + (closed ? close.length : 0);
+  return { parts, from: start + close.length, to, closed, end };
 }
 
 /** What an expression can stand for. `gaps`: a part of it cannot be read, and is a `*` here. */
@@ -351,6 +353,18 @@ export function looksLikeFile(text: string): boolean {
   return EXTENSION.test(text) || PLAIN_NAMES.test(text);
 }
 
+const LETTERS = '(?:[-_.@\\d]{0,2}[A-Z]?[a-z])+\\d{0,3}|[A-Z]{1,4}|\\.{1,2}';
+const FOLDER = new RegExp(`^(?:~|\\$\\w+)?/?(?:(?:${LETTERS})/)+(?:${LETTERS})?$`);
+
+/** Whether a text is the name of a file or a folder, or a list of files. */
+export function namesFiles(text: string): boolean {
+  const plain = text.trim().replace(/\$?\{[^{}]*\}|\*/g, 'x');
+  if (plain.split(/[\s,]+/).every(looksLikeFile) || FOLDER.test(plain)) return true;
+  return (
+    /^[\w .@/+~-]+$/.test(plain) && plain.includes('/') && looksLikeFile(plain.replace(/ /g, ''))
+  );
+}
+
 const READING =
   /^(?:open|readFile|readFileSync|require|import|exists|existsSync|isfile|stat|statSync|getsize|load|parse|loads|print|log|run|Popen|execSync|execFileSync|spawnSync|check_output|check_call|call|system|createReadStream|createRequire|Error|ok|equal|assert)$/;
 
@@ -487,4 +501,86 @@ function namesOnlyRead(source: string): Set<string> {
   for (const m of calls.matchAll(/[(,]\s*([A-Za-z_$][\w$]*)(?=\s*[,)])/g)) written.add(m[1] ?? '');
   for (const name of written) read.delete(name);
   return read;
+}
+
+/** A call in a script, or a list, which has no name. */
+export interface ScriptCall {
+  /** As `path.join`, or `.write` for `open('a').write`. */
+  name: string;
+  /** What it is given: a text where a value is one, and nothing where it is not. */
+  given: Array<string | undefined>;
+  count: number;
+}
+
+/** A text that a script holds, by the place between its quotes, and what is done with it. */
+export interface ScriptText {
+  text: string;
+  from: number;
+  to: number;
+  closed: boolean;
+  /** What it is given to, and as which value. */
+  call: ScriptCall;
+  nth: number;
+  /** It is only looked at, as in `'a' in text` and `Path('a').exists()`. */
+  looked: boolean;
+  /** It is a part of what is written, into this file where the script names it right there. */
+  written?: { into?: string };
+}
+
+const WRITES_SECOND = /(?:^|\.)(?:write|append|output)File(?:Sync)?$|^(?:Bun|File)\.write$/;
+const WRITES_ALL = /\.(?:write|writelines|write_text|write_bytes)$/;
+
+/** Every text of a script, in order. */
+export function scriptTexts(script: string, language: ScriptLanguage): ScriptText[] {
+  const tokens = tokenize(script, language);
+  const reader = new Reader(tokens);
+  const out: ScriptText[] = [];
+  const none: Pick<ScriptText, 'call' | 'written'> = { call: { name: '', given: [], count: 0 } };
+  const open = [none];
+  let last: ScriptCall = none.call;
+  for (const [i, token] of tokens.entries()) {
+    const { call, written } = open.at(-1) ?? none;
+    const second = WRITES_SECOND.test(call.name) && call.count === 1;
+    const goes = second ? { into: call.given[0] } : written;
+    if (token.kind === 'string') {
+      const text = script.slice(token.from, token.to);
+      if (/^[(,]$/.test(reader.mark(i - 1) ?? '') && /^[),]$/.test(reader.mark(i + 1) ?? ''))
+        call.given[call.count] = text;
+      const next = reader.name(i + 1);
+      out.push({
+        text,
+        from: token.from,
+        to: token.to,
+        closed: token.closed,
+        call,
+        nth: call.count,
+        looked:
+          onlyReads(reader, i + 1) ||
+          next === 'in' ||
+          (next === 'not' && reader.name(i + 2) === 'in'),
+        written: goes,
+      });
+    } else if (token.kind === 'mark' && /^[([{]$/.test(token.text)) {
+      let name = '';
+      let at = i - 1;
+      if (token.text === '(')
+        while (reader.name(at) !== undefined) {
+          name = `${reader.name(at)}${name}`;
+          if (reader.mark(at - 1) !== '.') break;
+          name = `.${name}`;
+          at -= 2;
+        }
+      const inner: ScriptCall = { name, given: [], count: 0 };
+      // `open('a', 'w').write('b')` writes what the call before it opened.
+      const all =
+        !WRITES_SECOND.test(name) && WRITES_ALL.test(name)
+          ? { into: reader.mark(at) === ')' ? last.given[0] : undefined }
+          : undefined;
+      open.push({ call: inner, written: all ?? goes });
+    } else if (token.kind === 'mark' && /^[)\]}]$/.test(token.text)) {
+      last = call;
+      if (open.length > 1) open.pop();
+    } else if (token.kind === 'mark' && token.text === ',') call.count += 1;
+  }
+  return out;
 }
