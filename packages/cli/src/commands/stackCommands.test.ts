@@ -214,6 +214,8 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
   it('salidium setup opens nothing to the network, and with --companion or --stack only after a yes', async () => {
     const bareHome = makeTempDir('salidium-setup-bare-');
     const userHome = makeTempDir('salidium-setup-user-');
+    // No agent is found through the PATH of the machine this runs on.
+    const env = { PATH: '' };
 
     mkdirSync(join(userHome, '.seorak'), { recursive: true });
     mkdirSync(join(userHome, '.palate'), { recursive: true });
@@ -235,6 +237,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
       {
         home: bareHome,
         userHome,
+        env,
         skipDaemon: true,
         json: true,
       },
@@ -265,6 +268,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
         {
           home: companionHome,
           userHome,
+          env,
           json: false,
           yes,
           ensureDaemon: async () => {
@@ -308,6 +312,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
       {
         home: stackHome,
         userHome,
+        env,
         skipDaemon: true,
         json: false,
         yes: true,
@@ -334,6 +339,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
       {
         home: companionHome,
         userHome,
+        env,
         skipDaemon: true,
         json: true,
       },

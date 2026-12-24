@@ -185,6 +185,9 @@ describe('macOS always-on service', () => {
         SALIDIUM_PORT: '49111',
         SALIDIUM_EXTRA_CODEX_HOMES: '/data/codex-home:/data/codex-confined/*',
         SALIDIUM_EXTRA_OPENCODE_STORES: '/data/opencode-sandbox-*/data/opencode/opencode.db',
+        CLAUDE_CONFIG_DIR: '/data/claude',
+        CODEX_HOME: '/data/codex',
+        XDG_DATA_HOME: '/data/share',
       },
       version: '1.2.3',
       now: () => 1_700_000_000_000,
@@ -224,6 +227,13 @@ describe('macOS always-on service', () => {
     expect(daemonPlist).toContain(
       '<key>SALIDIUM_EXTRA_OPENCODE_STORES</key>\n      <string>/data/opencode-sandbox-*/data/opencode/opencode.db</string>',
     );
+    // Without these the service would read other agent folders than the shell it was set up from.
+    for (const [name, folder] of [
+      ['CLAUDE_CONFIG_DIR', '/data/claude'],
+      ['CODEX_HOME', '/data/codex'],
+      ['XDG_DATA_HOME', '/data/share'],
+    ])
+      expect(daemonPlist).toContain(`<key>${name}</key>\n      <string>${folder}</string>`);
     expect(daemonPlist).toContain('<string>/usr/bin:/bin:/usr/sbin:/sbin</string>');
     expect(daemonPlist).not.toContain('node_modules/.bin');
     expect(`${daemonPlist}${menuPlist}`).not.toContain('token');

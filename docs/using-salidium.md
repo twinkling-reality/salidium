@@ -678,6 +678,9 @@ and a file Salidium cannot read or change safely is left alone with the reason. 
 installed as a command, as with `npx salidium`, it registers `npx -y salidium@VERSION mcp` with the
 version you ran, so run it again after an update. `salidium mcp uninstall` removes the entry.
 
+`all` covers the agents found on this machine; name one to add it anyway. `CLAUDE_CONFIG_DIR` and
+`CODEX_HOME` are followed, by the background service too, and `--config-dir=PATH` overrides them.
+
 ## Classifier behavior
 
 The claim classifier is deliberately conservative. A statement it cannot place remains available in

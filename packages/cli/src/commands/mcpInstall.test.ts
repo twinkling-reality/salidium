@@ -41,13 +41,13 @@ function codex(text: string) {
   return { home, ok, entry: entries[0], after: readFileSync(join(home, TOML), 'utf8') };
 }
 
-function run(...argv: string[]) {
+function run(argv: string[], options: { home?: string; env?: NodeJS.ProcessEnv } = {}) {
   let out = '';
   const write = (text: string) => {
     out += text;
   };
   const io = { out: write, err: write };
-  const code = runMcpInstallCommand(['mcp', ...argv], { io });
+  const code = runMcpInstallCommand(['mcp', ...argv], { io, ...options });
   return { code, out };
 }
 
@@ -229,6 +229,47 @@ describe('the command mcp install registers', () => {
   });
 });
 
+describe('where mcp install writes', () => {
+  it('follows CLAUDE_CONFIG_DIR and CODEX_HOME, unless a folder is named', () => {
+    const home = makeHome();
+    const env = {
+      CLAUDE_CONFIG_DIR: join(home, 'work/claude'),
+      CODEX_HOME: join(home, 'work/codex'),
+    };
+    const paths = (options: { baseDir?: string }) =>
+      installMcpClientConfigs({
+        home,
+        env,
+        targets: ['claude-code', 'codex'],
+        dryRun: true,
+        ...options,
+      }).entries.map((entry) => entry.configPath);
+    expect(paths({})).toEqual([
+      join(home, 'work/claude/.claude.json'),
+      join(home, 'work/codex/config.toml'),
+    ]);
+    expect(paths({ baseDir: join(home, 'other') })).toEqual([
+      join(home, 'other/.claude.json'),
+      join(home, 'other/.codex/config.toml'),
+    ]);
+  });
+
+  it('leaves out agents that are not there, unless one is named', () => {
+    const home = makeHome({ [TOML]: '' });
+    const options = { home, env: { PATH: '' } };
+    // The preview comes first, so an installer that ignored `home` would fail here without writing.
+    const preview = run(['install', 'all', '--dry-run'], options);
+    expect(preview.out).toContain(`codex: would-update [${join(home, TOML)}]`);
+    for (const target of ['claude-code', 'cursor', 'antigravity'])
+      expect(preview.out).toContain(`${target}: not-found`);
+
+    expect(run(['install', 'all'], options).code).toBe(0);
+    expect(readdirSync(home)).toEqual(['.codex']);
+    expect(run(['install', 'cursor'], options).out).toContain('cursor: created');
+    expect(existsSync(join(home, '.cursor/mcp.json'))).toBe(true);
+  });
+});
+
 describe('mcp uninstall', () => {
   it('takes out what install put in and nothing else', () => {
     const files = {
@@ -236,7 +277,7 @@ describe('mcp uninstall', () => {
       [TOML]: 'model = "m"\n\n# mine\n[mcp_servers.other]\ncommand = "x"\n',
     };
     const home = makeHome(files);
-    expect(run('install', 'all', `--config-dir=${home}`).code).toBe(0);
+    expect(run(['install', 'all', `--config-dir=${home}`]).code).toBe(0);
     for (const name of Object.keys(files))
       expect(readFileSync(join(home, name), 'utf8')).toContain('salidium');
     writeFileSync(
@@ -244,29 +285,29 @@ describe('mcp uninstall', () => {
       `${readFileSync(join(home, TOML), 'utf8')}\n[mcp_servers.salidium.env]\nA = "1"\n\n# last\n[features]\n`,
     );
 
-    expect(run('uninstall', 'all', `--config-dir=${home}`, '--dry-run').out).toContain(
+    expect(run(['uninstall', 'all', `--config-dir=${home}`, '--dry-run']).out).toContain(
       'codex: would-remove',
     );
     expect(readFileSync(join(home, TOML), 'utf8')).toContain('salidium');
 
-    const { code, out } = run('uninstall', `--config-dir=${home}`);
+    const { code, out } = run(['uninstall', `--config-dir=${home}`]);
     expect(code).toBe(0);
     expect(out).toContain('codex: removed');
     expect(readFileSync(join(home, '.claude.json'), 'utf8')).toBe(files['.claude.json']);
     expect(readFileSync(join(home, TOML), 'utf8')).toBe(`${files[TOML]}\n# last\n[features]\n`);
-    expect(run('uninstall', `--config-dir=${home}`).out).toContain('codex: not-present');
+    expect(run(['uninstall', `--config-dir=${home}`]).out).toContain('codex: not-present');
   });
 
   it('creates nothing, and says when it could not remove an entry', () => {
     const home = makeHome({ [TOML]: 'mcp_servers.salidium.command = "x"\n' });
-    const { code, out } = run('uninstall', 'all', `--config-dir=${home}`);
+    const { code, out } = run(['uninstall', 'all', `--config-dir=${home}`]);
     expect(code).toBe(1);
     expect(out).toContain('codex: refused');
     expect(readdirSync(home)).toEqual(['.codex']);
   });
 
   it('refuses a word it does not know instead of starting the server', () => {
-    const { code, out } = run('remove');
+    const { code, out } = run(['remove']);
     expect(code).toBe(2);
     expect(out).toContain('salidium mcp uninstall');
   });

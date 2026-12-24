@@ -1,15 +1,13 @@
 import { homedir } from 'node:os';
 import {
-  connectBuiltInHooks,
   DEFAULT_PORT,
-  daemonPaths,
   disableCompanionMode,
   loadCompanionConfig,
   readDaemonJson,
   TriadBridge,
   type TriadStatus,
-  writeRelayScript,
 } from '@salidium/daemon';
+import { type ProviderIntegration, providerIntegrations } from '../integrations.ts';
 import {
   type CompanionCliIo,
   type CompanionDaemon,
@@ -26,7 +24,8 @@ export const SETUP_HELP = `Usage:
                  [--json]
 
 Local-first setup for Salidium and sibling stack integrations:
-  1. Configures provider hooks (Claude Code & Codex) idempotently
+  1. Connects the coding agents it finds (Claude Code & Codex) by adding hooks to their settings.
+     It asks first, unless --yes is given
   2. Starts or verifies the local Salidium background daemon on 127.0.0.1
   3. Auto-discovers sibling stack services (Seorak :4317, Palate MCP, Noru Flow perception)
   4. When --companion or --stack is passed, pairs an iPad or other device and prints its QR code.
@@ -37,6 +36,7 @@ Local-first setup for Salidium and sibling stack integrations:
 export interface SetupCommandOptions {
   home?: string;
   userHome?: string;
+  env?: NodeJS.ProcessEnv;
   companion?: boolean;
   stack?: boolean;
   json?: boolean;
@@ -50,6 +50,56 @@ export interface SetupCommandOptions {
 }
 
 export type SetupCommandIo = CompanionCliIo;
+
+interface HookSetup {
+  configured: string[];
+  refused: { provider: string; reason: string }[];
+  /** Found, but nobody said yes. */
+  skipped: { providers: string[]; reason: 'declined' | 'not-asked' } | null;
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Adds hooks to the agents that are on this machine, once somebody agreed to it. */
+async function connectAgents(
+  context: { userHome: string; salidiumHome: string; env: NodeJS.ProcessEnv },
+  { yes, json }: { yes: boolean; json: boolean },
+  io: SetupCommandIo,
+): Promise<HookSetup> {
+  const result: HookSetup = { configured: [], refused: [], skipped: null };
+  const pending: ProviderIntegration[] = [];
+  for (const agent of providerIntegrations) {
+    if (!agent.detect(context).detected || !agent.liveHooksSupported(context)) continue;
+    if (agent.inspect(context).status === 'configured') result.configured.push(agent.id);
+    else pending.push(agent);
+  }
+  if (pending.length === 0) return result;
+
+  if (!yes) {
+    const names = pending.map((agent) => agent.name).join(' and ');
+    if (io.ask && !json) {
+      io.out('Salidium will add its hooks here. Other settings stay as they are.\n');
+      for (const agent of pending) io.out(`  ${agent.inspect(context).settingsPath}\n`);
+    }
+    const answer = io.ask && !json ? await io.ask(`Connect ${names}?`) : undefined;
+    if (!answer) {
+      const providers = pending.map((agent) => agent.id);
+      result.skipped = { providers, reason: answer === undefined ? 'not-asked' : 'declined' };
+      return result;
+    }
+  }
+  for (const agent of pending) {
+    try {
+      agent.install(context);
+      result.configured.push(agent.id);
+    } catch (error) {
+      result.refused.push({ provider: agent.id, reason: message(error) });
+    }
+  }
+  return result;
+}
 
 export async function runSetupCommand(
   argv: readonly string[],
@@ -77,22 +127,12 @@ export async function runSetupCommand(
           argv.includes('--stack'),
       );
 
-  const paths = daemonPaths(home);
-  writeRelayScript(paths.hooksDir, home);
-
-  const hooksConfigured: string[] = [];
-  const hooksRefused: { provider: string; reason: string }[] = [];
-  for (const provider of ['claude-code', 'codex'] as const) {
-    try {
-      connectBuiltInHooks(provider, userHome, home);
-      hooksConfigured.push(provider);
-    } catch (error) {
-      hooksRefused.push({
-        provider,
-        reason: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
+  const yes = options.yes ?? argv.includes('--yes');
+  const hooks = await connectAgents(
+    { userHome, salidiumHome: home, env: options.env ?? process.env },
+    { yes, json: jsonOutput },
+    io,
+  );
 
   const nameFlag = argv.find((a) => a.startsWith('--name='))?.slice('--name='.length);
   const urlFlag = argv.find((a) => a.startsWith('--url='))?.slice('--url='.length);
@@ -101,6 +141,7 @@ export async function runSetupCommand(
 
   let port = readDaemonJson(home)?.port ?? DEFAULT_PORT;
   let pid: number | null = readDaemonJson(home)?.pid ?? null;
+  let daemonError: string | null = null;
 
   if (!options.skipDaemon && !argv.includes('--no-daemon')) {
     try {
@@ -108,8 +149,9 @@ export async function runSetupCommand(
       const running = await startDaemonFn();
       port = running.port;
       pid = running.pid;
-    } catch {
-      // Continue setup even if daemon start was skipped in a restricted sandbox.
+    } catch (error) {
+      // The rest of the setup does not need it, and says what it found.
+      daemonError = message(error);
     }
   }
 
@@ -131,7 +173,7 @@ export async function runSetupCommand(
       url ? { pairingBaseUrl: url } : {},
       {
         json: jsonOutput,
-        yes: options.yes ?? argv.includes('--yes'),
+        yes,
         ...(options.companionDaemon ? { daemon: options.companionDaemon } : {}),
       },
       io,
@@ -139,15 +181,21 @@ export async function runSetupCommand(
     if (paired.ok) pairing = paired.value;
     else companionRefused = paired.refusal;
   }
-  const exitCode = companionRefused ? 1 : 0;
+  const complete =
+    !companionRefused &&
+    !daemonError &&
+    hooks.refused.length === 0 &&
+    hooks.skipped?.reason !== 'not-asked';
+  const exitCode = complete ? 0 : 1;
 
   if (jsonOutput) {
     io.out(
       `${JSON.stringify(
         {
-          daemon: { port, pid, home },
-          hooksConfigured,
-          hooksRefused,
+          daemon: { port, pid, home, ...(daemonError ? { error: daemonError } : {}) },
+          hooksConfigured: hooks.configured,
+          hooksRefused: hooks.refused,
+          hooksSkipped: hooks.skipped,
           triad,
           companion: pairing,
           companionRefused,
@@ -160,9 +208,17 @@ export async function runSetupCommand(
   }
 
   const lines: string[] = [
-    `Salidium stack setup complete (port ${port}${pid ? `, pid ${pid}` : ''}).`,
-    `Hooks configured: ${hooksConfigured.length > 0 ? hooksConfigured.join(', ') : 'none'}`,
-    ...hooksRefused.map(({ provider, reason }) => `  ${provider} was not configured: ${reason}`),
+    complete
+      ? `Salidium stack setup complete (port ${port}${pid ? `, pid ${pid}` : ''}).`
+      : 'Salidium setup did not finish.',
+    ...(daemonError ? [`Salidium is not running: ${daemonError}`] : []),
+    `Hooks configured: ${hooks.configured.length > 0 ? hooks.configured.join(', ') : 'none'}`,
+    ...hooks.refused.map(({ provider, reason }) => `  ${provider} was not configured: ${reason}`),
+    ...(hooks.skipped
+      ? [
+          `  ${hooks.skipped.providers.join(', ')} not connected. To connect: salidium setup --yes, or salidium install-hooks`,
+        ]
+      : []),
     '',
     'Stack Discovery:',
     `  Seorak (:4317) : ${

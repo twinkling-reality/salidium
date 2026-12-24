@@ -1,8 +1,8 @@
 /**
  * Adds the local Salidium MCP server (`salidium mcp`) to coding agents, and takes it out again:
- * - `claude-code` (`~/.claude.json`)
+ * - `claude-code` (`~/.claude.json`, or `.claude.json` in `CLAUDE_CONFIG_DIR`)
  * - `cursor` (`~/.cursor/mcp.json`)
- * - `codex` (`~/.codex/config.toml`)
+ * - `codex` (`~/.codex/config.toml`, or `config.toml` in `CODEX_HOME`)
  * - `antigravity` (`~/.gemini/antigravity/mcp_config.json`)
  *
  * These files are the person's own. Only Salidium's command and arguments change, a file that
@@ -11,9 +11,10 @@
  */
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parseSettings, readSettingsText, settingsJson, writeSettingsText } from '@salidium/daemon';
+import { integrationById } from '../integrations.ts';
 import {
   readCodexServer,
   removeCodexServer,
@@ -50,6 +51,7 @@ export interface McpInstallEntryResult {
     | 'removed'
     | 'would-remove'
     | 'not-present'
+    | 'not-found'
     | 'refused';
   readonly reason?: string;
   /** Where the file as it was before is kept. */
@@ -67,8 +69,12 @@ export interface McpInstallReport {
 export interface McpInstallOptions {
   readonly targets?: readonly McpClientTarget[];
   readonly dryRun?: boolean;
-  /** Override base home directory (used for `--config-dir` and isolated tests). */
+  readonly home?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  /** `--config-dir`: write below this folder, wherever the agents' own variables point. */
   readonly baseDir?: string;
+  /** Leave out agents that are not on this machine, so that none is given a folder of its own. */
+  readonly onlyFound?: boolean;
   /** A command the person chose. It is registered as it is, with `mcp` as its argument. */
   readonly command?: string;
   /** What to register otherwise. */
@@ -95,16 +101,19 @@ function hasForbiddenKeys(val: unknown, depth = 0): boolean {
 
 function targetSpec(
   target: McpClientTarget,
-  baseDir: string,
+  root: string,
+  env: NodeJS.ProcessEnv,
 ): { readonly configPath: string; readonly format: 'json' | 'toml' } {
-  const root = resolve(baseDir);
   switch (target) {
     case 'claude-code':
-      return { configPath: join(root, '.claude.json'), format: 'json' };
+      return { configPath: join(env.CLAUDE_CONFIG_DIR ?? root, '.claude.json'), format: 'json' };
     case 'cursor':
       return { configPath: join(root, '.cursor', 'mcp.json'), format: 'json' };
     case 'codex':
-      return { configPath: join(root, '.codex', 'config.toml'), format: 'toml' };
+      return {
+        configPath: join(env.CODEX_HOME ?? join(root, '.codex'), 'config.toml'),
+        format: 'toml',
+      };
     case 'antigravity':
       return {
         configPath: join(root, '.gemini', 'antigravity', 'mcp_config.json'),
@@ -186,14 +195,30 @@ function isChosenPath(entry: { command?: unknown; args?: unknown }): boolean {
   );
 }
 
+function isFound(
+  target: McpClientTarget,
+  configPath: string,
+  userHome: string,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  if (existsSync(configPath)) return true;
+  const agent = integrationById(target);
+  return agent
+    ? agent.detect({ userHome, salidiumHome: '', env }).detected
+    : existsSync(dirname(configPath));
+}
+
 function changeClient(
   target: McpClientTarget,
-  baseDir: string,
+  root: string,
+  env: NodeJS.ProcessEnv,
   server: ServerCommand,
   options: McpInstallOptions,
 ): McpInstallEntryResult {
-  const { configPath, format } = targetSpec(target, baseDir);
+  const { configPath, format } = targetSpec(target, root, env);
   const entry = { target, configPath, format };
+  if (options.onlyFound && !isFound(target, configPath, root, env))
+    return { ...entry, status: 'not-found', reason: 'name it to add it anyway' };
   try {
     const previous = readSettingsText(configPath);
     const file =
@@ -255,9 +280,10 @@ export function installMcpClientConfigs(options: McpInstallOptions = {}): McpIns
     };
   }
 
-  const baseDir = resolve(options.baseDir ?? homedir());
+  const baseDir = resolve(options.baseDir ?? options.home ?? homedir());
+  const env = options.baseDir === undefined ? (options.env ?? process.env) : {};
   const targets = options.targets && options.targets.length > 0 ? options.targets : ALL_MCP_TARGETS;
-  const entries = targets.map((target) => changeClient(target, baseDir, server, options));
+  const entries = targets.map((target) => changeClient(target, baseDir, env, server, options));
   let ok = entries.every((entry) => entry.status !== 'refused');
 
   let guardrails: AgentGuardrailInstallReport | undefined;
@@ -292,7 +318,13 @@ function parseFlag(argv: readonly string[], name: string): string | undefined {
 
 export function runMcpInstallCommand(
   argv: readonly string[],
-  options: { readonly json?: boolean; readonly io?: EngineCliIo; readonly baseDir?: string } = {},
+  options: {
+    readonly json?: boolean;
+    readonly io?: EngineCliIo;
+    readonly baseDir?: string;
+    readonly home?: string;
+    readonly env?: NodeJS.ProcessEnv;
+  } = {},
 ): number {
   const io: EngineCliIo = options.io ?? {
     out: (s) => process.stdout.write(s),
@@ -358,8 +390,11 @@ export function runMcpInstallCommand(
     targets,
     dryRun,
     uninstall,
+    onlyFound: targetArg === 'all' && !uninstall && !configDir,
+    ...(options.home === undefined ? {} : { home: options.home }),
+    ...(options.env === undefined ? {} : { env: options.env }),
     ...(configDir ? { baseDir: configDir } : {}),
-    ...(command === undefined ? { launcher: salidiumLauncher() } : { command }),
+    ...(command === undefined ? { launcher: salidiumLauncher(options.env) } : { command }),
     installGuardrails: installGuardrails && !uninstall,
     failOnRisk,
   });

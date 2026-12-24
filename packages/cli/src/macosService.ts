@@ -483,6 +483,10 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
       'SALIDIUM_LOG',
       'SALIDIUM_EXTRA_CODEX_HOMES',
       'SALIDIUM_EXTRA_OPENCODE_STORES',
+      // Where the agents themselves keep their settings and sessions.
+      'CLAUDE_CONFIG_DIR',
+      'CODEX_HOME',
+      'XDG_DATA_HOME',
     ]) {
       const value = resolved.environment[key];
       if (value !== undefined) commonEnvironment[key] = value;

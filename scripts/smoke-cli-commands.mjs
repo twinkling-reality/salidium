@@ -105,7 +105,7 @@ try {
   // The three installers, previewed only. A preview that writes is the fault worth catching here.
   check(['hook', 'install', 'all', '.', '--dry-run'], /pre-commit: would-create/);
   check(['hook', 'install', 'claude-code', '.', '--dry-run'], /would-create/);
-  check(['mcp', 'install', 'all', '--dry-run'], /claude-code: would-create/);
+  check(['mcp', 'install', 'claude-code', '--dry-run'], /claude-code: would-create/);
   assert.deepEqual(readdirSync(home), [], 'a dry run wrote to the home folder');
   assert.equal(git('status', '--porcelain'), '', 'a dry run wrote to the repository');
   assert.deepEqual(
