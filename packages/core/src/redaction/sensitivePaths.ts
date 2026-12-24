@@ -48,6 +48,8 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   /(^|\/)service-account[\w.-]*\.json$/i,
   /(^|\/)\.claude\/settings(\.local)?\.json$/,
   /(^|\/)\.codex\/(auth\.json|config\.toml)$/,
+  // The variables a process was started with.
+  /^\/proc\/[^/]+\/environ$/,
 ];
 
 /** A secret file by name: `app-secrets.yaml`, `secret.json`, `prod.secret.env`. */
@@ -718,7 +720,8 @@ const inContainer: Record<string, Runner> = {
 };
 const COMPOSE: Runner = { short: 'fp', flags: CONTAINER_FLAGS, verbs: inContainer };
 const DOCKER: Runner = {
-  short: 'acHln',
+  // `f` and `p` belong to `compose`.
+  short: 'acfHlnp',
   flags: CONTAINER_FLAGS,
   verbs: { ...inContainer, container: { verbs: inContainer }, compose: COMPOSE },
 };
@@ -794,6 +797,7 @@ const RUNNERS: Record<string, Runner> = {
   ssh: REMOTE_SHELL,
   autossh: { ...REMOTE_SHELL, short: `${REMOTE_SHELL.short}M` },
   sshpass: { short: 'dfPp' },
+  mosh: { short: 'p', operands: 1, dashes: true },
   tailscale: { verbs: { ssh: { operands: 1, joined: true } } },
   docker: DOCKER,
   podman: DOCKER,
@@ -802,6 +806,7 @@ const RUNNERS: Record<string, Runner> = {
   'podman-compose': COMPOSE,
   kubectl: KUBECTL,
   oc: KUBECTL,
+  k: KUBECTL,
   k3s: { verbs: { kubectl: KUBECTL } },
   microk8s: { verbs: { kubectl: KUBECTL } },
   gcloud: {
@@ -816,6 +821,7 @@ const RUNNERS: Record<string, Runner> = {
   multipass: { verbs: { exec: { short: 'd', operands: 1, dashes: true } } },
   limactl: { verbs: { shell: { operands: 1 } } },
   lima: {},
+  wsl: { short: 'du', flags: ['--exec'] },
   colima: { short: 'p', verbs: { ssh: { short: 'p' } } },
   lxc: { verbs: { exec: { operands: 1, dashes: true } } },
   incus: { verbs: { exec: { operands: 1, dashes: true } } },
@@ -824,6 +830,7 @@ const RUNNERS: Record<string, Runner> = {
   doppler: { verbs: { run: behindDashes } },
   infisical: { verbs: { run: behindDashes } },
   dotenvx: { verbs: { run: behindDashes } },
+  'env-cmd': { short: 'efr', flags: ['--no-override', '--silent', '--use-shell', '--verbose'] },
   dotenv: { short: 'efqv', verbs: { run: {}, '': {} } },
   'aws-vault': { verbs: { exec: { operands: 1, dashes: true } } },
   chamber: { verbs: { exec: behindDashes } },
@@ -841,6 +848,15 @@ const RUNNERS: Record<string, Runner> = {
   su: { short: 'gGsw', operands: Infinity, scripts: ['-c', '--command'] },
   runuser: { short: 'gGsuw', scripts: ['-c', '--command'] },
   gosu: { operands: 1 },
+  nsenter: {
+    short: 'GSt',
+    flags: ['--all', '--cgroup', '--ipc', '--mount', '--net', '--pid', '--time', '--user', '--uts'],
+  },
+  'systemd-run': {
+    short: 'EHMpu',
+    flags: ['--collect', '--pipe', '--pty', '--quiet', '--scope', '--system', '--user', '--wait'],
+  },
+  machinectl: { verbs: { shell: { operands: 1 } } },
   'su-exec': { operands: 1 },
   chroot: { operands: 1 },
   flock: { short: 'Ew', operands: 1, scripts: ['-c', '--command'] },
@@ -1328,6 +1344,7 @@ const SENSITIVE_GLOBS: Array<{ segments: string[]; stem: RegExp }> = [
   { segments: ['.claude', 'settings.local.json'], stem: stem('claude') },
   { segments: ['.codex', 'auth.json'], stem: stem('codex') },
   { segments: ['.codex', 'config.toml'], stem: stem('codex') },
+  { segments: ['proc', '*', 'environ'], stem: stem('environ') },
   ...['yaml', 'yml', 'json', 'toml', 'env'].map((ext) => ({
     segments: [`*secret*.${ext}`],
     stem: stem('secret'),
@@ -1690,6 +1707,9 @@ function forwardedNames(segments: ShellSegment[]): string[] {
 const CREDENTIAL_NAME =
   /secret|token|passw|passphrase|credential|api[_-]?key|access[_-]?key|private[_-]?key/i;
 
+const KUBERNETES_SECRET = /^(?:get|create) (?:\S*,)?secrets?\b|^get .*\bsecrets?\/|^config view\b/;
+const CONTAINER_VARIABLES = /^(?:container )?inspect\b|^compose config\b/;
+
 /**
  * Commands of cloud and secret tools that print a bare credential, which no text rule can tell
  * from any other word. Each entry is the words that follow the program, options left out, as one
@@ -1707,7 +1727,17 @@ const CREDENTIAL_PRINTERS: Record<string, RegExp> = {
   security: /^find-(?:generic|internet)-password/,
   heroku: /^config\b/,
   doppler: /^secrets\b/,
-  kubectl: /^get (?:\S*,)?secrets?\b|^get .*\bsecrets?\//,
+  kubectl: KUBERNETES_SECRET,
+  oc: KUBERNETES_SECRET,
+  k: KUBERNETES_SECRET,
+  // The variables of a container, with the values that `compose` takes from `.env`.
+  docker: CONTAINER_VARIABLES,
+  podman: CONTAINER_VARIABLES,
+  nerdctl: CONTAINER_VARIABLES,
+  'docker-compose': /^config\b/,
+  'podman-compose': /^config\b/,
+  npm: /^run(?:-script)? env$/,
+  yarn: /^run env$/,
   terraform: /^output .*(?:secret|token|passw|credential|key)/i,
   tofu: /^output .*(?:secret|token|passw|credential|key)/i,
 };
@@ -1745,6 +1775,14 @@ function subcommands(args: string[], runner: Runner | undefined): string[] {
   return runner ? [...read, withoutOptions(args, runner)] : read;
 }
 
+/** Whether `docker inspect` prints the variables of a container: with no format, or one with them. */
+function showsVariables(args: string[]): boolean {
+  const at = args.findIndex((arg) => /^(?:-f|--format)/.test(arg));
+  if (at < 0) return true;
+  const format = args[at]?.replace(/^(?:-f|--format)=?/, '') || args[at + 1] || '';
+  return /\.Env\b|\.Config\s*\}|json\s+\.\s*\}|^json$/.test(format);
+}
+
 function printsCredential(executable: string, args: string[], taken: boolean): boolean {
   if (taken) return false;
   if (executable === 'echo' || executable === 'printf')
@@ -1757,10 +1795,20 @@ function printsCredential(executable: string, args: string[], taken: boolean): b
   if (!printer) return false;
   const runner = Object.hasOwn(RUNNERS, executable) ? RUNNERS[executable] : undefined;
   if (!subcommands(args, runner).some((words) => printer.test(words))) return false;
-  // These print where a value is, unless the option that prints the value is there too.
+  // Some print where a value is, unless the option that prints the value is there too, and some
+  // print less than all when told so.
   if (executable === 'security') return args.some((arg) => /^-[a-z]*[wg]/.test(arg));
-  if (executable === 'kubectl')
-    return args.some((arg) => /^(?:-[Aw]*o|--output|--template)/.test(arg));
+  if (printer === KUBERNETES_SECRET)
+    return args.includes('config')
+      ? args.includes('--raw')
+      : args.some((arg) => /^(?:-[Aw]*o|--output|--template)/.test(arg));
+  if (args.includes('inspect')) return showsVariables(args);
+  if (args.includes('config'))
+    return !args.some((arg) =>
+      /^(?:-q|--(?:quiet|no-interpolate|services|images|volumes|networks|profiles|hash))\b/.test(
+        arg,
+      ),
+    );
   return true;
 }
 
