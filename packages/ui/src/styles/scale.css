@@ -612,4 +612,40 @@
     padding-left: 12px;
     padding-right: 12px;
   }
+
+  .hist-act-btn,
+  .hist-pill,
+  .studio-sheet-tab,
+  .ev-brief-inline-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+  }
+
+  .studio-sheet-icon-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .agent-copy-split {
+    min-height: 38px;
+  }
+
+  /* Reaches over the empty end of its neighbour: a wider box would break the toolbar's row. */
+  .agent-copy-more {
+    position: relative;
+  }
+
+  .agent-copy-more::after {
+    position: absolute;
+    inset: 0 0 0 -12px;
+    content: "";
+  }
+
+  /* The mark keeps its size inside a box a finger can hit. */
+  .ev-check-tick {
+    box-sizing: content-box;
+    padding: 10px 14px;
+    background-clip: content-box;
+  }
 }
