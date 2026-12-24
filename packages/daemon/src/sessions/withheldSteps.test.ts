@@ -76,6 +76,17 @@ const SESSIONS: [string, Step[], withheld: string[], more?: string[]][] = [
     ['exec-secret', 'around'],
   ],
   [
+    'a command in a code cell that a hook names before the record names the cell',
+    [
+      { call: item('secret', 'cat .env') },
+      { call: cell('around') },
+      { ends: item('secret', 'cat .env') },
+      { ends: cell('around') },
+      ...whole(cell('after')),
+    ],
+    ['exec-secret', 'around'],
+  ],
+  [
     'a command that ended in the cell after its own',
     [
       ...whole(cell('before')),
