@@ -456,6 +456,27 @@ describe('the scope of a change and its filters', () => {
   );
 });
 
+describe('the words of a filter', () => {
+  const filter = (words: string) => {
+    const { view } = session([A, edit('src/cart.ts'), edit('src/cart.test.ts')]);
+    const { summaryText, matchedFilePaths } = evaluateCanvasViewQuery(
+      view,
+      parseCanvasViewQuery(words, view),
+    );
+    return [summaryText, matchedFilePaths.length];
+  };
+  it.each<[string, string, number]>([
+    ['zebra', 'No edited file matches zebra.', 0],
+    ['zebra stripes', 'No edited file matches zebra, stripes.', 0],
+    ['pay.ts', '1 edited file matches pay.ts.', 1],
+    ['cart', '2 edited files match cart.', 2],
+    ['unverified files cart', '2 edited files match unverified files matching "cart".', 2],
+    ['unverified files', '3 edited files match unverified files.', 3],
+    ['verified files', 'No edited file matches verified files.', 0],
+    ['why', 'No filter in "why", so all 3 edited files are shown.', 3],
+  ])('%s', (words, says, files) => expect(filter(words)).toEqual([says, files]));
+});
+
 describe('the question box says what the page says', () => {
   const ask = (question: string, ...work: Work[]) => {
     const { view } = session(work);
