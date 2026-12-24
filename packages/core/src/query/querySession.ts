@@ -3,13 +3,15 @@ import type { CanvasLinksInput } from '../canvas/composeCanvasSpec.ts';
 import { computeSessionDelta, type SessionDeltaSummary } from '../canvas/computeSessionDelta.ts';
 import { type SaidAndRecorded, saidAndRecorded } from '../claims/saidAndRecorded.ts';
 import {
+  besideChecks,
   byLines,
   type CommandRow,
-  countedFiles,
+  checkableFiles,
   countOfFiles,
   type FileRow,
   isUnchecked,
   lineDelta,
+  ONLY_DOCUMENTS,
   type ReviewGroup,
   type SessionView,
   sourceOf,
@@ -21,7 +23,7 @@ import { isCredentialDumpCommand, isSensitivePath } from '../redaction/sensitive
 import { basename, clip } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { RunState } from '../state/runState.ts';
-import { openFailures } from '../verification/judgeRuns.ts';
+import { isFullCodePass, openFailures } from '../verification/judgeRuns.ts';
 import { mayLookAt } from '../verification/runArguments.ts';
 import {
   buildExplorerDeepLink,
@@ -788,7 +790,7 @@ export function querySession(
       ? openFailing.filter((run) => askedMethods.includes(run.method))
       : openFailing;
   const unverifiedFiles = files.filter(isUnchecked);
-  const countedCount = countedFiles(files).length;
+  const countedCount = checkableFiles(files).length;
   const allCallers = collectUneditedCallers(options.links);
   const groundingClaims = view.grounding?.claims ?? [];
   const safeCommands = view.changes.commands.filter(isSafeCommand);
@@ -1372,9 +1374,9 @@ export function querySession(
   if (asksVerification) {
     const passingRuns = view.verified.runs.filter((r) => r.outcome === 'pass');
     const staticOnly =
-      files.length > 0 &&
+      countedCount > 0 &&
       unverifiedFiles.length === 0 &&
-      countedFiles(files).every((f) => f.verificationLevel === 'static-check');
+      checkableFiles(files).every((f) => f.verificationLevel === 'static-check');
 
     let summary: string;
     let tone: SessionQueryResult['tone'] = 'neutral';
@@ -1394,13 +1396,17 @@ export function querySession(
     } else if (unverifiedFiles.length > 0) {
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
       tone = 'warn';
+    } else if (countedCount === 0) {
+      const passed = passingRuns.some(isFullCodePass);
+      const beside = besideChecks(files) ?? '';
+      summary =
+        !passed && !files.some(sourceOf)
+          ? ONLY_DOCUMENTS
+          : `${passed ? 'A check passed earlier.' : 'No check was observed that covers the edited files.'} ${beside}`;
     } else {
-      const counted = countedFiles(files);
+      const counted = checkableFiles(files);
       const known = view.changes.atLeast ? ' known' : '';
       const ofStatic = counted.filter((f) => f.verificationLevel === 'static-check').length;
-      const notCovered = files.filter((f) => f.aside && !f.verifiedAfter);
-      const aside = notCovered.find((f) => f.inferred);
-      const note = notCovered.find((f) => !f.inferred);
       const which = (verb: string) =>
         counted.length === 1
           ? `The edited file${verb && ' was'}`
@@ -1412,12 +1418,10 @@ export function querySession(
               ? ` ${ofStatic} of them only by a type check or a build, not by a test.`
               : ''
           }`;
-      const later =
-        view.verified.mayHaveChanged ??
-        (aside && `${basename(aside.path)}: ${sourceOf(aside)}, and no check covers it.`);
+      const later = view.verified.mayHaveChanged ?? besideChecks(files);
       if (later) summary += ` ${later}`;
-      else if (note) summary += ` ${basename(note.path)} changed later.`;
-      tone = staticOnly || later ? 'neutral' : 'good';
+      const open = view.verified.mayHaveChanged || files.some((f) => f.aside && sourceOf(f));
+      tone = staticOnly || open ? 'neutral' : 'good';
     }
 
     const structVerifyEvidence = structural
@@ -1860,7 +1864,7 @@ export function querySession(
       coverage: asksSynthesis ? 'partial' : 'direct',
       epistemic: 'observed',
       tone: failingRuns.length > 0 ? 'bad' : unverifiedFiles.length > 0 ? 'warn' : 'good',
-      summary: `Edited ${countOfFiles(files.length, view.changes.atLeast)}${linesInBrackets(totalLines(files))}; ${countedCount - unverifiedFiles.length} of ${countedCount} verified after edit.`,
+      summary: `Edited ${countOfFiles(files.length, view.changes.atLeast)}${linesInBrackets(totalLines(files))}${countedCount > 0 ? `; ${countedCount - unverifiedFiles.length} of ${countedCount} verified after edit` : ''}.`,
       evidence: dedupeEvidence(files.slice(0, 8).map((f) => fileToEvidence(f, options.cwd))),
       matchedFiles: files.slice(0, 6),
       matchedRuns: view.verified.runs.slice(0, 4),

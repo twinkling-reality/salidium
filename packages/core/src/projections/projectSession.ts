@@ -896,7 +896,7 @@ function verdict(
       because: named
         ? `No checks were observed in this session. ${named}`
         : judged.documents.length > 0
-          ? 'Only documents changed, and no check has to cover them.'
+          ? ONLY_DOCUMENTS
           : 'No checks were observed in this session.',
       refs: [],
     };
@@ -1067,6 +1067,25 @@ export function isUnchecked(file: Pick<FileRow, 'verifiedAfter' | 'aside'>): boo
 export function countedFiles<T extends Pick<FileRow, 'aside'>>(files: ReadonlyArray<T>): T[] {
   const counted = files.filter((file) => !file.aside);
   return counted.length > 0 ? counted : [...files];
+}
+
+/** The files that a check has covered or should have. A document changed later is none of them. */
+export function checkableFiles<T extends Pick<FileRow, 'aside' | 'verifiedAfter'>>(
+  files: ReadonlyArray<T>,
+): T[] {
+  return files.filter((file) => file.verifiedAfter || !file.aside);
+}
+
+export const ONLY_DOCUMENTS = 'Only documents changed, and no check has to cover them.';
+
+/** What is to say about a file that no check covers and none has to. */
+export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined {
+  const left = files.filter((file) => file.aside && !file.verifiedAfter);
+  const file = left.find((one) => sourceOf(one)) ?? left[0];
+  if (!file) return undefined;
+  const name = file.path.slice(file.path.lastIndexOf('/') + 1);
+  const source = sourceOf(file);
+  return source ? `${name}: ${source}, and no check covers it.` : `${name} changed later.`;
 }
 
 function claimLine(c: Claim): Line {

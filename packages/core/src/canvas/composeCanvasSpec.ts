@@ -17,11 +17,14 @@ import type {
   SessionFreshness,
 } from '@salidium/protocol';
 import {
-  countedFiles,
+  besideChecks,
+  checkableFiles,
   type FileRow,
   isUnchecked,
   lineDelta,
+  ONLY_DOCUMENTS,
   type SessionView,
+  sourceOf,
   totalLines,
 } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
@@ -209,13 +212,13 @@ export function composeCanvasSpec(
   // 3. System & Component Topology
   const topFileRefs = files.slice(0, 12).map((f) => `file:${f.path}`);
   const unverifiedCount = files.filter(isUnchecked).length;
-  const countedCount = countedFiles(files).length;
+  const countedCount = checkableFiles(files).length;
   deterministicBlocks.push({
     kind: 'topology',
     priority: 'primary',
     reason:
       files.length > 0
-        ? `${view.changes.atLeast ? 'At least ' : ''}${files.length} modified ${files.length === 1 ? 'file' : 'files'} · ${countedCount - unverifiedCount}/${countedCount} verified`
+        ? `${view.changes.atLeast ? 'At least ' : ''}${files.length} modified ${files.length === 1 ? 'file' : 'files'} · ${countedCount > 0 ? `${countedCount - unverifiedCount}/${countedCount} verified` : 'no check has to cover them'}`
         : `${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'} · ${view.changes.commands.length} ${view.changes.commands.length === 1 ? 'command' : 'commands'}`,
     refs: topFileRefs,
     density: recommendedDensity,
@@ -1161,7 +1164,7 @@ export function composeCanvasBrief(
   // MOVE 3: Satellite (Epistemic Verification — Strictly Deterministic)
   // ============================================================================
   const unverifiedFiles = files.filter(isUnchecked);
-  const countedCount = countedFiles(files).length;
+  const countedCount = checkableFiles(files).length;
   const claimConflictGroup = view.review.groups.find((g) => g.rule === 'claim-without-evidence');
   const verSegs: CanvasBriefSegment[] = [];
   let verRelation: CanvasBriefRhetoricalRelation = 'evidence';
@@ -1211,6 +1214,13 @@ export function composeCanvasBrief(
         verSegs.push({ kind: 'text', text: '.' });
       }
     }
+  } else if (files.length > 0 && countedCount === 0 && !view.verified.runs.some(isFullCodePass)) {
+    verSegs.push({
+      kind: 'text',
+      text: files.some(sourceOf)
+        ? `No check was observed that covers the edited files. ${besideChecks(files) ?? ''}`.trim()
+        : ONLY_DOCUMENTS,
+    });
   } else if (files.length > 0 && view.verified.runs.length === 0) {
     verRelation = 'concession';
     const topUnver = unverifiedFiles[0] ?? rankedFiles[0];
@@ -1279,7 +1289,9 @@ export function composeCanvasBrief(
     if (passRun) {
       verEpistemic = passRun.epistemic;
       verSegs.push(
-        { kind: 'text', text: 'Verified after the final edit by ' },
+        ...(countedCount > 0
+          ? [{ kind: 'text' as const, text: 'Verified after the final edit by ' }]
+          : []),
         {
           kind: 'token',
           tokenKind: 'check',
@@ -1292,7 +1304,10 @@ export function composeCanvasBrief(
         },
         {
           kind: 'text',
-          text: `, covering all ${files.length}${view.changes.atLeast ? ' known' : ''} modified ${files.length === 1 ? 'file' : 'files'}`,
+          text:
+            countedCount === 0
+              ? ' earlier'
+              : `, covering ${countedCount === files.length ? 'all ' : `${countedCount} of `}${files.length}${view.changes.atLeast ? ' known' : ''} modified ${files.length === 1 ? 'file' : 'files'}`,
         },
       );
       if (passRun.epistemic === 'inferred') {
@@ -1303,6 +1318,8 @@ export function composeCanvasBrief(
       } else {
         verSegs.push({ kind: 'text', text: '.' });
       }
+      const beside = besideChecks(files);
+      if (beside) verSegs.push({ kind: 'text', text: ` ${beside}` });
     }
   } else if (view.verified.runs.length > 0) {
     const [latestRun] = view.verified.runs;

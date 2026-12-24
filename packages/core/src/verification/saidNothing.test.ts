@@ -1,7 +1,9 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { composeCanvasSpec } from '../canvas/composeCanvasSpec.ts';
 import { projectSession } from '../projections/projectSession.ts';
 import { summarizeSession } from '../projections/summarizeSession.ts';
+import { querySession } from '../query/querySession.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
@@ -383,5 +385,40 @@ describe('a number of files', () => {
   it('is a floor in the list of sessions too', () => {
     expect(session(PAY, { run: 'python3 gen.py' }).summary.counts.filesAtLeast).toBe(true);
     expect(session(PAY).summary.counts.filesAtLeast).toBeUndefined();
+  });
+});
+
+describe('what the page says of a document that no check has to cover', () => {
+  const words = (...steps: Step[]) => {
+    const { view } = session(...steps);
+    const brief = (composeCanvasSpec(view).brief?.moves ?? [])
+      .flatMap((move) => move.segments)
+      .map((segment) => ('text' in segment ? segment.text : segment.label))
+      .join('');
+    return { brief, answer: querySession('what is not verified?', view).summary };
+  };
+
+  it('does not count it as covered when it changed after the tests', () => {
+    const { brief, answer } = words(PAY, TESTS, 'README.md');
+    expect(brief).toContain('covering 1 of 2 modified files');
+    expect(brief).toContain('README.md changed later.');
+    expect(answer).toBe(
+      'The edited file was verified by passing checks after the last edit. README.md changed later.',
+    );
+  });
+
+  it('claims no check for a session that changed nothing else', () => {
+    const only = words('README.md');
+    expect(only.brief).toContain('Only documents changed, and no check has to cover them.');
+    expect(only.brief).not.toContain('so no check covers');
+    expect(only.answer).toBe('Only documents changed, and no check has to cover them.');
+    const later = words(TESTS, 'README.md');
+    expect(later.brief).not.toMatch(/covering|Verified after/);
+    expect(later.brief).toContain('README.md changed later.');
+    expect(later.answer).toBe('A check passed earlier. README.md changed later.');
+  });
+
+  it('counts it when it changed before the tests', () => {
+    expect(words(PAY, 'README.md', TESTS).brief).toContain('covering all 2 modified files');
   });
 });
