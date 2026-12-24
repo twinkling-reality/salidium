@@ -325,9 +325,10 @@ Two of the parts are worth knowing about. Replay checkpoints are derived state t
 open quickly, one for each session that is not in use, and `salidium storage optimize` rebuilds them
 more compactly. Reusable space is pages
 that deleted history has already freed inside the file but that have not gone back to the disk;
-**Compact storage** in the panel or `salidium storage compact` coordinates a brief pause and returns
-them to the operating system. Meanwhile it needs free disk for about twice what the store still
-holds, and says so before it starts when that is not there.
+**Compact storage** in the panel or `salidium storage compact` returns them to the operating system.
+Salidium does not answer until that is done, and then reads what your agents did meanwhile. It needs
+free disk for about twice what the store still holds, and says so before it starts when that is not
+there.
 
 From the same storage panel (or from the CLI), you can preview and confirm what a deletion will
 remove before anything is deleted: the exact session count, event count, byte size, and date range.
@@ -690,7 +691,7 @@ only by the whole id, because that cannot be undone.
 | `salidium storage composition` | Measure what is using the space, by part and by project. |
 | `salidium storage forget --project <path> [--yes]` | Preview or delete every stored session for one project. |
 | `salidium storage forget --all [--yes]` | Preview or delete all stored sessions while keeping settings and hooks. |
-| `salidium storage compact` | Coordinate a brief pause and return reusable SQLite pages to disk. |
+| `salidium storage compact` | Return reusable SQLite pages to disk. |
 | `salidium config show` / `set` / `reset` | Inspect or change versioned policy with effective-value sources. |
 | `salidium maintenance queue` / `drain` | Inspect bounded queue metadata or drain durable work safely. |
 | `salidium maintenance optimize [--dry-run]` | Preflight or run the coordinated verified storage workflow. |
