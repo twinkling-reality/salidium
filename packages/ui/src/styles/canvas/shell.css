@@ -542,6 +542,13 @@
   color: var(--canvas-accent);
 }
 
+.canvas-freshness-title {
+  overflow: hidden;
+  max-width: 32ch;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .canvas-freshness-branch {
   color: var(--canvas-muted);
 }

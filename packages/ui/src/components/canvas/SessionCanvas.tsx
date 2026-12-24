@@ -29,6 +29,7 @@ import type { PaletteCommand } from '../../lib/paletteSearch.ts';
 import {
   attentionCount,
   partitionFiles,
+  peerSessionLabel,
   summarizeVerificationTruth,
 } from '../../lib/sessionHygiene.ts';
 import { modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
@@ -192,6 +193,9 @@ function FreshnessBanner({
   freshness?: SessionFreshness;
   overlaps?: ReadonlyArray<CrossLaneOverlap>;
 }) {
+  const sessions = useAppStore((s) => s.sessions);
+  const label = (peer: { sessionId: string; sessionTitle?: string }) =>
+    peerSessionLabel(peer, sessions[peer.sessionId]);
   const collisionPeers = useMemo(
     () => collectCollisionPeers(freshness, overlaps),
     [freshness, overlaps],
@@ -246,9 +250,9 @@ function FreshnessBanner({
                 className="canvas-freshness-link mono"
                 href={`#/s/${encodeURIComponent(peer.sessionId)}`}
                 onClick={() => useAppStore.getState().select(peer.sessionId)}
-                title={peer.sessionTitle || peer.sessionId}
+                title={label(peer)}
               >
-                <span>{peer.sessionTitle || peer.sessionId.slice(0, 12)}</span>
+                <span className="canvas-freshness-title">{label(peer)}</span>
                 {(peer.branch || peer.worktreeName) && (
                   <span className="canvas-freshness-branch">
                     ({peer.branch ?? peer.worktreeName})
@@ -298,9 +302,9 @@ function FreshnessBanner({
                 className="canvas-freshness-link mono"
                 href={`#/s/${encodeURIComponent(peer.sessionId)}`}
                 onClick={() => useAppStore.getState().select(peer.sessionId)}
-                title={peer.sessionTitle || peer.sessionId}
+                title={label(peer)}
               >
-                <span>{peer.sessionTitle || peer.sessionId.slice(0, 12)}</span>
+                <span className="canvas-freshness-title">{label(peer)}</span>
                 {peer.verifiedAfter !== undefined && (
                   <span aria-hidden="true">{peer.verifiedAfter ? ' ✓' : ' ?'}</span>
                 )}

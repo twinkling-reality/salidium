@@ -5,6 +5,13 @@ export function timeOfDay(iso: string | undefined): string {
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
+/** `Dec 21, 08:03 PM`: for a moment whose day is not on the page already. */
+export function dayAndTime(iso: string | undefined): string {
+  const d = new Date(iso ?? '');
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${timeOfDay(iso)}`;
+}
+
 export function relativeTime(iso: string | undefined, now = Date.now()): string {
   if (!iso) return '';
   const t = Date.parse(iso);

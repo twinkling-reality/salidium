@@ -10,6 +10,7 @@ import {
   isEphemeralProjectName,
   isNoisePath,
   partitionFiles,
+  peerSessionLabel,
   resolveSessionProject,
   resolveSessionTrust,
   resolveSidebarTitle,
@@ -300,6 +301,19 @@ describe('sessionHygiene', () => {
       'scratch-2026-01-02',
     ])
       expect(isEphemeralProjectName(name), name).toBe(true);
+  });
+
+  it('names a session the report points at by its request, else by when it began', () => {
+    const peer = { sessionId: 'claude-code:4f2a91c07de8' };
+    const startedAt = '2026-12-21T12:03:00.000Z';
+    expect(peerSessionLabel({ ...peer, sessionTitle: 'Fix tax' }, { title: 'Other' })).toBe(
+      'Fix tax',
+    );
+    expect(peerSessionLabel(peer, { title: 'Add the tax to the total', startedAt })).toBe(
+      'Add the tax to the total',
+    );
+    expect(peerSessionLabel(peer, { startedAt })).toMatch(/^Started .*21/);
+    expect(peerSessionLabel(peer)).toBe('Session 4f2a91c0');
   });
 
   it('groups sessions by project with active sessions pinned first, or by recency', () => {

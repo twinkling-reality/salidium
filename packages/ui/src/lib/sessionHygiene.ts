@@ -5,7 +5,15 @@ import {
   type VerificationRow,
 } from '@salidium/core';
 import type { SessionStatus, SessionSummary } from '@salidium/protocol';
-import { basename, cleanSessionTitle, commonDir, dirname, shortHome, shortPath } from './format.ts';
+import {
+  basename,
+  cleanSessionTitle,
+  commonDir,
+  dayAndTime,
+  dirname,
+  shortHome,
+  shortPath,
+} from './format.ts';
 import { fileVerificationBadge } from './outcome.ts';
 
 const SYNTHETIC_OR_PLACEHOLDER_MODEL = /^(?:<[^>]+>|synthetic|unknown|none|null|undefined|n\/a)$/i;
@@ -366,6 +374,24 @@ const RAW_IMAGE_TITLE = /^\[image(?:\s*#?\d+)?\]$/i;
 
 function formatFilesCount(n: number): string {
   return `${n} ${n === 1 ? 'file' : 'files'}`;
+}
+
+/**
+ * What to call another session the report points at. Its title comes along only when the provider
+ * gave it one, so the list knows more: there the first request stands in for a title. A session that
+ * recorded no request is told apart by when it began.
+ */
+export function peerSessionLabel(
+  peer: { sessionId: string; sessionTitle?: string },
+  listed?: Pick<SessionSummary, 'title' | 'startedAt'>,
+): string {
+  const title = [peer.sessionTitle, listed?.title].find(
+    (raw) => cleanSessionTitle(raw) !== 'Untitled session',
+  );
+  if (title) return cleanSessionTitle(title);
+  const began = dayAndTime(listed?.startedAt);
+  if (began) return `Started ${began}`;
+  return `Session ${peer.sessionId.slice(peer.sessionId.indexOf(':') + 1).slice(0, 8)}`;
 }
 
 /**
