@@ -241,6 +241,29 @@ describe('a script that runs some of the tests', () => {
   );
 });
 
+describe('a run without a single test', () => {
+  const quiet = (run: string, prints: string) => session(PAY, { run, prints }).trust;
+  it.each([
+    ['npx jest --passWithNoTests', 'No tests found, exiting with code 0\n'],
+    ['npx playwright test', '\n  12 skipped\n'],
+    ['mvn test', '[INFO] Tests are skipped.\n[INFO] BUILD SUCCESS\n'],
+    ['mvn test', '[INFO] No tests to run.\n[INFO] BUILD SUCCESS\n'],
+    ['./gradlew test', '> Task :test NO-SOURCE\n\nBUILD SUCCESSFUL in 1s\n'],
+    ['dotnet test', 'No test is available in shop.dll.\n'],
+  ])('is no pass: %s', (run, prints) => {
+    expect(quiet(run, prints)).toBe('unchecked');
+  });
+
+  it.each([
+    ['./gradlew test', '> Task :api:test NO-SOURCE\n> Task :web:test\n\nBUILD SUCCESSFUL in 1s\n'],
+    ['./gradlew test', '> Task :test UP-TO-DATE\n\nBUILD SUCCESSFUL in 1s\n'],
+    ['./gradlew build', '> Task :test NO-SOURCE\n\nBUILD SUCCESSFUL in 1s\n'],
+    ['mvn test', '[INFO] No tests to run.\n[INFO] Tests run: 4, Failures: 0, Errors: 0\n'],
+  ])('is a pass where another task tested, or where it built: %s', (run, prints) => {
+    expect(quiet(run, prints)).toBe('verified');
+  });
+});
+
 describe('a check of Go in one folder', () => {
   it('says nothing about the folders below', () => {
     const run = { run: 'go test .', prints: 'ok  \tshop\t0.1s\n' };

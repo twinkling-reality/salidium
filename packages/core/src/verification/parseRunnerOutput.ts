@@ -95,6 +95,8 @@ const parsers: Record<string, Parser> = {
   },
   jest: (t) => {
     const m = lastMatch(/^Tests:\s+(.+?),\s*(\d+)\s+total\s*$/m, t);
+    if (!m && /^No tests found\b(?!.*exiting with code [1-9])/m.test(t))
+      return { runner: 'jest', outcome: 'unknown', rule: 'jest.none' };
     if (!m) return undefined;
     const counts = tokenCounts(m[1] ?? '');
     counts.total = num(m[2]);
@@ -255,7 +257,7 @@ const parsers: Record<string, Parser> = {
     const failed = lastMatch(/^\s*(\d+) failed\s*$/m, t);
     const skipped = lastMatch(/^\s*(\d+) skipped\s*$/m, t);
     const flaky = lastMatch(/^\s*(\d+) flaky\s*$/m, t);
-    if (!passed && !failed) return undefined;
+    if (!passed && !failed && !skipped && !flaky) return undefined;
     const counts: VerificationCounts = {
       passed: num(passed?.[1]) ?? 0,
       failed: num(failed?.[1]) ?? 0,
@@ -330,6 +332,8 @@ const parsers: Record<string, Parser> = {
       /(Passed|Failed)!\s+-\s+Failed:\s+(\d+),\s+Passed:\s+(\d+),\s+Skipped:\s+(\d+),\s+Total:\s+(\d+)/,
       t,
     );
+    if (!m && /^\s*No test (?:is available in|matches the given testcase filter)/m.test(t))
+      return { runner: 'dotnet', outcome: 'unknown', rule: 'dotnet.none' };
     if (!m) return undefined;
     const counts: VerificationCounts = {
       failed: num(m[2]),
@@ -391,7 +395,10 @@ const parsers: Record<string, Parser> = {
         /^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+)(?:, Skipped: (\d+))?\s*$/gm,
       ),
     ];
-    if (all.length === 0) return undefined;
+    if (all.length === 0)
+      return /^(?:\[\w+\]\s+)?(?:Tests are skipped\.|No tests to run\.)\s*$/m.test(t)
+        ? { runner: 'maven', outcome: 'unknown', rule: 'maven.none' }
+        : undefined;
     const sum = (part: number) => all.reduce((n, m) => n + (num(m[part]) ?? 0), 0);
     const [total, failed, skipped] = [sum(1), sum(2) + sum(3), sum(4)];
     return {
@@ -400,6 +407,13 @@ const parsers: Record<string, Parser> = {
       counts: { total, failed, skipped, passed: total - failed - skipped },
       rule: 'maven.summary',
     };
+  },
+  // Gradle gives no counts, and says of each task when it had nothing to do.
+  gradle: (t) => {
+    const tasks = [...t.matchAll(/^> Task \S*:test\w*(?: ([A-Z-]+))?[ \t]*$/gm)];
+    const none =
+      tasks.length > 0 && tasks.every(([, state]) => /^(?:NO-SOURCE|SKIPPED)$/.test(state ?? ''));
+    return none ? { runner: 'gradle', outcome: 'unknown', rule: 'gradle.none' } : undefined;
   },
   tsc: (t) => {
     const found = lastMatch(/Found (\d+) errors?/, t);
@@ -474,7 +488,6 @@ const ALIASES: Record<string, string[]> = {
     'vitest jest pytest unittest cargo node-test mocha playwright rspec mix phpunit dotnet go'.split(
       ' ',
     ),
-  gradle: [],
   'golangci-lint': [],
 };
 
@@ -487,6 +500,7 @@ const ALIASES: Record<string, string[]> = {
 export const RUNNER_METHOD: Record<string, string> = {
   vitest: 'test',
   maven: 'test',
+  gradle: 'test',
   jest: 'test',
   playwright: 'test',
   mocha: 'test',
@@ -519,7 +533,8 @@ export function parseRunnerOutput(
 ): RunnerSummary | undefined {
   const text = stripAnsi(rawOutput);
   const direct = parsers[runner];
-  if (direct) {
+  // `gradle build` builds also where there is no test.
+  if (direct && !(runner === 'gradle' && method !== 'test')) {
     const r = direct(text);
     if (r) return r;
   }
