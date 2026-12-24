@@ -718,6 +718,13 @@ leave an entry of that name that Salidium did not add as it is. If you chose a c
 
 ## Classifier behavior
 
+Files that an agent changes with commands count like files it edits. Claude Code records them itself
+when it runs in auto or bypass mode, and in every mode when `bashEditDiffEnabled` is `true` in its
+settings. Salidium never changes that setting. Where there is no such record, the files are read from
+the words of the command (redirections, `sed -i`, `mv`, scripts that name what they write). Their
+lines are then not known, and a program that writes files without naming them is told as a command
+that may have changed more files.
+
 The claim classifier is deliberately conservative. A statement it cannot place remains available in
 the original record but appears under no unsupported heading. `salidium audit-claims` reports the
 distribution by rule, messages that produced no claim, and deterministic samples for human review.

@@ -628,12 +628,14 @@ describe('CodexRolloutParser: item-based rollouts', () => {
     expect(events.find((e) => e.kind === 'tool.completed')).toMatchObject({ isError: true });
   });
 
-  it('does not invent a change for a file written through the shell (0.157 app server)', () => {
+  it('leaves a file written through the shell to the words of the command (0.157 app server)', () => {
     const events = parseAll(fixture('codex-0.157-app-server-shell-write.jsonl'), sessionId, THREAD);
     expect(changesOf(events)).toEqual([]);
     const command = events.find((e) => e.kind === 'tool.called');
     expect(command).toMatchObject({ toolName: 'exec_command', input: { kind: 'command' } });
-    expect(reduce(events).counters.filesChanged).toBe(0);
+    expect(Object.values(reduce(events).files)).toMatchObject([
+      { inferred: true, linesUnknown: true, linesAdded: 0 },
+    ]);
   });
 });
 

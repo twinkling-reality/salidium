@@ -331,6 +331,20 @@ function shellOptions(segments: readonly CommandSegment[]): { stops: boolean; pi
 }
 
 /** Every check a command runs, in order. `from` is the folder the shell starts in. */
+const ONLY_LOOKS =
+  /^(?:\(|\{|\w+=\S*\s*$|(?:ls|cat|head|tail|e?grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|sort|uniq|cut|diff|jq|sleep|cd|pushd|popd|true|false|set|export|date|exit|test|\[|if|fi|then|else|for|do|done|while)(?=\s|$)|sed\s+-n|git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|blame|branch|remote|rev-parse|ls-files|add|commit|push|fetch)\b|$)/;
+
+/**
+ * Where the last step stands that is neither a check nor known to only look. A file that changed
+ * while the command ran, and that its words do not name, can have been changed as late as there.
+ */
+export function lastWorkingStep(command: string, from?: string): number | undefined {
+  const checks = new Set(plannedChecks(command, from).map(({ place }) => place));
+  return splitSegments(command)
+    .map(({ masked, place }) => ({ masked, place: place + masked.search(/\S|$/) }))
+    .findLast(({ masked, place }) => !checks.has(place) && !ONLY_LOOKS.test(masked.trim()))?.place;
+}
+
 export function plannedChecks(command: string, from?: string): PlannedCheck[] {
   // Without the name of a program that checks something there is no check, whatever the rest says.
   if (!NAMES_A_RUNNER.test(command)) return [];

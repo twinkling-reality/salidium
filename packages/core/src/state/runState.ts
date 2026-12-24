@@ -151,6 +151,8 @@ export interface Activity {
   checks?: PlannedCheck[];
   /** The files a command changes, read before it was cut. Absent: none that its words tell. */
   writes?: CommandWrites;
+  /** `lastWorkingStep` of a command too long to keep whole. */
+  lastStep?: number;
   status: ActivityStatus;
   /** Conflicting terminal records were observed for this call; no later duplicate may pick one. */
   sourceConflict?: boolean;
@@ -193,7 +195,7 @@ export interface FileState {
   linesRemovedUnknown?: true;
   /** A command changed it, which no record gives lines for, so both counts are floors. */
   linesUnknown?: true;
-  /** Only the words of commands say that it changed. */
+  /** Only the words of commands say that it changed, or it changed while others worked too. */
   inferred?: true;
   /** Where in the command of `lastCallId` the last change stands. */
   lastChangePlace?: number;

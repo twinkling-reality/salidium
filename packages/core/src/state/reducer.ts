@@ -10,9 +10,10 @@ import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { plainText } from '../claims/markdown.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
-import { plannedChecks } from '../verification/classifyCommand.ts';
+import { lastWorkingStep, plannedChecks } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
+import { applyCommandWrites } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
 import {
   absorbed,
@@ -597,14 +598,19 @@ function onAgentUsage(state: RunState, e: StoredEventOf<'agent.usage'>) {
 }
 
 /** The input as the state keeps it. A long command is cut, so what it checks and writes is read first. */
-function keptInput(input: ToolInput, cwd: string): Pick<Activity, 'input' | 'checks' | 'writes'> {
+function keptInput(
+  input: ToolInput,
+  cwd: string,
+): Pick<Activity, 'input' | 'checks' | 'writes' | 'lastStep'> {
   if (input.kind !== 'command') return { input };
   const found = commandWrites(input.command, input.cwd ?? (cwd || undefined));
   const writes = found.files.length + found.unread.length > 0 ? { writes: found } : {};
   if (input.command.length <= 1200) return { input, ...writes };
   const checks = plannedChecks(input.command, input.cwd ?? (cwd || undefined));
+  const lastStep = lastWorkingStep(input.command, input.cwd ?? (cwd || undefined));
   return {
     input: { ...input, command: `${input.command.slice(0, 1200)}…` },
+    ...(lastStep === undefined ? {} : { lastStep }),
     ...(checks.length > 0 ? { checks } : {}),
     ...writes,
   };
@@ -958,6 +964,9 @@ function upgradeCompletedActivity(
       const changed = before === undefined || before.outcome !== verification.outcome;
       recordVerification(state, a, verification, e, log, turn, changed);
     }
+    // The better record can be the first with a list of the changed files.
+    if (e.result.changed && !a.result.changed)
+      applyCommandWrites(state, { ...a, writes: undefined }, e, log, turn);
     a.result = trimResultForState(e.result);
     return;
   }

@@ -1,8 +1,10 @@
-import type { StoredEvent } from '@salidium/protocol';
+import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
+import type { CommandWrite, UnreadWrite } from '../shell/commandWrites.ts';
+import { lastWorkingStep } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { beganAfter } from '../verification/judgeRuns.ts';
-import { basename, type ChangeLog } from './changeLog.ts';
-import { changeVerb, markRemovedUnknown, renameFile } from './fileChanges.ts';
+import { basename, ChangeLog } from './changeLog.ts';
+import { applyFileChange, changeVerb, markRemovedUnknown, renameFile } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn, UnreadChange } from './runState.ts';
 
@@ -18,9 +20,13 @@ export function knownName(state: RunState, path: string): string {
   return others.find((other) => ownEntry(state.files, other)) ?? path;
 }
 
+const withoutPrivate = (path: string) => path.replace(/^\/private(?=\/)/, '');
+
 /**
- * Takes over the files a finished command changed, as its words say. A command that failed or was
- * stopped counts too, because it may have written before; one that was refused never comes here.
+ * Takes over the files a finished command changed. What the agent's own tool recorded comes first,
+ * then what the words of the command say, which also reach files that Git does not see. A command
+ * that failed or was stopped counts too, because it may have written before; one that was refused
+ * never comes here.
  */
 export function applyCommandWrites(
   state: RunState,
@@ -29,7 +35,9 @@ export function applyCommandWrites(
   log: ChangeLog,
   turn: Turn | undefined,
 ): void {
-  if (!a.writes) return;
+  const changed =
+    e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
+  if (!a.writes && !changed) return;
   // What waits for a check that failed did not run.
   const failed = state.verifications
     .filter((run) => run.callId === a.callId && run.outcome === 'fail' && !run.others)
@@ -37,10 +45,27 @@ export function applyCommandWrites(
     .flatMap((run) => (run.place === undefined ? [] : [run.place]));
   const ran = ({ place, needs }: { place: number; needs?: number }) =>
     needs === undefined || !failed.some((at) => at >= needs && at < place);
+  let named = (a.writes?.files ?? []).filter(ran);
+  let open = (a.writes?.unread ?? []).filter(ran);
+  if (changed) {
+    applyRecorded(state, a, e, log, turn, changed, named, open);
+    const recorded = new Set(changed.files.map(({ path }) => withoutPrivate(path)));
+    const root = (a.input.kind === 'command' && a.input.cwd) || state.cwd;
+    named = named.filter(({ path }) => {
+      if (recorded.has(withoutPrivate(path))) return false;
+      // The record holds every change here: this one wrote nothing new, or was put back.
+      return !(changed.complete && root && isWithinFolder(root, path));
+    });
+    if (changed.complete) open = open.filter(({ what }) => BY_GIT.test(what));
+    if (changed.more)
+      open.push({
+        what: `a command that changed ${changed.more} more file${changed.more === 1 ? '' : 's'}`,
+        place: a.lastStep ?? 0,
+      });
+  }
 
   const touched: Array<{ file: FileState; verb: string }> = [];
-  for (const write of a.writes.files) {
-    if (!ran(write)) continue;
+  for (const write of named) {
     const from = write.movedFrom && knownName(state, write.movedFrom);
     const path = knownName(state, write.path);
     if (from && from !== path) renameFile(state, from, path);
@@ -91,7 +116,7 @@ export function applyCommandWrites(
         agentId: e.agentId,
       });
 
-  const unread = a.writes.unread.filter(ran).map(
+  const unread = open.map(
     ({ what, place }): UnreadChange => ({
       what,
       at: e.ts,
@@ -104,4 +129,54 @@ export function applyCommandWrites(
     state.unreadChanges = [...(state.unreadChanges ?? []), ...unread].slice(-MAX_UNREAD);
     state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
   }
+}
+
+/** Before any step: only the checks of the command can have written it, and their result holds for it. */
+const BY_THE_CHECK = -1;
+
+/** Work whose files are Git's and not the agent's. */
+const BY_GIT = /^git (?!rm|restore)/;
+
+function applyRecorded(
+  state: RunState,
+  a: Activity,
+  e: StoredEvent,
+  log: ChangeLog,
+  turn: Turn | undefined,
+  changed: CommandChanges,
+  named: readonly CommandWrite[],
+  open: readonly UnreadWrite[],
+): void {
+  const words = new Map(named.map((write) => [withoutPrivate(write.path), write]));
+  const moved = new Set(named.flatMap(({ movedFrom }) => movedFrom ?? []).map(withoutPrivate));
+  const byGit = open.some(({ what }) => BY_GIT.test(what));
+  const command = a.input.kind === 'command' ? a.input : undefined;
+  const lastStep =
+    a.lastStep ?? (command && lastWorkingStep(command.command, command.cwd || state.cwd));
+  const alone = changed.files.length <= TOLD_ALONE;
+  const quiet = new ChangeLog(state.sessionId, e);
+  const paths: string[] = [];
+  for (const record of changed.files) {
+    const write = words.get(withoutPrivate(record.path));
+    if (!write && (byGit || moved.has(withoutPrivate(record.path)))) continue;
+    const path = knownName(state, record.path);
+    const known = ownEntry(state.files, path);
+    let change: FileChange = { ...record, path };
+    if (write?.movedFrom) change.movedFrom = knownName(state, write.movedFrom);
+    const others = changed.shared && !write;
+    if (others) {
+      // Another command or an edit may have made it, and then its own record counts the lines.
+      if (known && known.lastChangedAt >= a.startedAt) continue;
+      change = { ...change, linesAdded: 0, linesRemoved: 0, linesUnknown: true };
+    }
+    const place = write?.place ?? (others ? undefined : (lastStep ?? BY_THE_CHECK));
+    applyFileChange(state, a, change, e, alone ? log : quiet, turn, place);
+    if (others && !known) {
+      const file = ownEntry(state.files, path);
+      if (file) file.inferred = true;
+    }
+    paths.push(path);
+  }
+  if (!alone && paths.length > 0)
+    log.add('what', `Changed ${paths.length} files with a command`, 'observed', { paths });
 }

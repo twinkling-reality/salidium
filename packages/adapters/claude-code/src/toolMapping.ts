@@ -9,6 +9,7 @@ import {
   textId,
 } from '@salidium/adapter-kit';
 import type {
+  CommandChanges,
   ExitStatus,
   FileChange,
   GitOperation,
@@ -197,6 +198,7 @@ export function mapToolResult(
           interrupted,
           timedOut,
           gitOperation,
+          changed: mapCommandChanges(s?.bashEditDiff),
         },
         isError: false,
       };
@@ -309,6 +311,60 @@ function toHunks(v: unknown): Hunk[] {
     });
   }
   return out;
+}
+
+/** The folder a command started in, which is not the session's once the shell moved. */
+export function ranIn(input: ToolInput, cwd: string | undefined): ToolInput {
+  return input.kind === 'command' && cwd && !input.cwd ? { ...input, cwd } : input;
+}
+
+const MAX_CHANGED = 200;
+
+/** `bashEditDiff`: what Claude Code found changed in the repository after a command. */
+function mapCommandChanges(v: unknown): CommandChanges | undefined {
+  const o = asObject(v);
+  // `skipped` stands for a checkout or a stash, where the files are Git's work and not listed.
+  if (!o || (o.skipped !== undefined && o.skipped !== false)) return undefined;
+  const strings = (list: unknown) =>
+    Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : [];
+  const withDiff = new Map<string, Hunk[]>();
+  for (const item of Array.isArray(o.files) ? o.files : []) {
+    const file = asObject(item);
+    const path = asString(file?.filePath);
+    if (path) withDiff.set(path, toHunks(file?.hunks));
+  }
+  // Before the list of names there were only the files with a diff.
+  const listed = Array.isArray(o.changedFiles) ? strings(o.changedFiles) : [...withDiff.keys()];
+  const lines = Array.isArray(o.changedLines) ? o.changedLines : [];
+  const created = new Set(strings(o.createdFiles));
+  const deleted = new Set(strings(o.deletedFiles));
+  const count = (n: unknown) =>
+    typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined;
+  const files = listed.slice(0, MAX_CHANGED).map((path, index): FileChange => {
+    const hunks = withDiff.get(path) ?? [];
+    const counted = asObject(lines[index]);
+    const inHunks = hunks.length > 0 ? countHunkLines(hunks) : undefined;
+    const added = count(counted?.added) ?? inHunks?.added;
+    const removed = count(counted?.removed) ?? inHunks?.removed;
+    return {
+      path,
+      change: created.has(path) ? 'add' : deleted.has(path) ? 'delete' : 'update',
+      ...(hunks.length > 0 ? { hunks } : {}),
+      linesAdded: added ?? 0,
+      linesRemoved: removed ?? 0,
+      ...(added === undefined || removed === undefined ? { linesUnknown: true as const } : {}),
+      applied: true,
+    };
+  });
+  const more = Math.max(0, withDiff.size + (count(o.moreFiles) ?? 0) - files.length);
+  const incomplete = o.unavailable !== undefined && o.unavailable !== false;
+  if (incomplete && files.length === 0) return undefined;
+  return {
+    files,
+    ...(more > 0 ? { more } : {}),
+    ...(o.shared === true ? { shared: true as const } : {}),
+    ...(incomplete || more > 0 ? {} : { complete: true as const }),
+  };
 }
 
 function mapGitOperation(v: unknown): GitOperation | undefined {

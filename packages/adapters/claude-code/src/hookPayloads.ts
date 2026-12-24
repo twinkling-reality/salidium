@@ -7,7 +7,7 @@ import {
   makeSessionId,
 } from '@salidium/protocol';
 import { isMachineNotice } from './prompts.ts';
-import { mapPlanUpdate, mapToolInput, mapToolResult, parseFailure } from './toolMapping.ts';
+import { mapPlanUpdate, mapToolInput, mapToolResult, parseFailure, ranIn } from './toolMapping.ts';
 
 /** Hook events Salidium subscribes to (see hookConfig.ts). */
 export const CLAUDE_CODE_HOOK_EVENTS = [
@@ -118,7 +118,7 @@ export function parseClaudeCodeHookPayload(
           kind: 'tool.called',
           callId,
           toolName,
-          input: mapped.input,
+          input: ranIn(mapped.input, asString(p.cwd)),
           title: mapped.title,
         },
       ];

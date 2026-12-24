@@ -242,8 +242,15 @@ function collectFileEditTimeline(state: RunState): FileEditEvent[] {
         const path = knownName(state, write.path);
         if (ownEntry(state.files, path)) timeline.push({ path, seq, at, turnId: act.turnId });
       }
-    if (act.result?.kind !== 'fileChanges') continue;
-    for (const ch of act.result.changes) {
+    const changes =
+      act.result?.kind === 'fileChanges'
+        ? act.result.changes
+        : act.result?.kind === 'command'
+          ? act.result.changed?.files
+              .map((ch) => ({ ...ch, path: knownName(state, ch.path) }))
+              .filter((ch) => ownEntry(state.files, ch.path))
+          : undefined;
+    for (const ch of changes ?? []) {
       if (!ch.applied) continue;
       timeline.push({ path: ch.path, seq, at, turnId: act.turnId });
     }

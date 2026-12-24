@@ -144,6 +144,8 @@ export const FileChangeSchema = z.object({
    * the count is known.
    */
   linesRemovedUnknown: z.literal(true).optional(),
+  /** The provider names the file and did not count its lines. Both counts stay 0 beside it. */
+  linesUnknown: z.literal(true).optional(),
   /** False when the provider reports the patch was not applied (declined/failed). */
   applied: z.boolean(),
   /** The user edited the file between the agent's read and its write (Claude Code `userModified`). */
@@ -166,6 +168,21 @@ export const GitOperationSchema = z.object({
 });
 export type GitOperation = z.infer<typeof GitOperationSchema>;
 
+/**
+ * The files a command changed, as the agent's own tool recorded them by comparing the repository
+ * before and after. No record never means that nothing changed: the tool leaves it out in many cases.
+ */
+export const CommandChangesSchema = z.object({
+  files: z.array(FileChangeSchema),
+  /** Files that changed too and are not named. */
+  more: z.number().int().positive().optional(),
+  /** Another command ran in the repository at the same time, so some may be its work. */
+  shared: z.literal(true).optional(),
+  /** Every file of the repository that changed is in the list. Git's ignored files are not seen. */
+  complete: z.literal(true).optional(),
+});
+export type CommandChanges = z.infer<typeof CommandChangesSchema>;
+
 export const CommandResultSchema = z.object({
   kind: z.literal('command'),
   exit: ExitStatusSchema,
@@ -176,6 +193,7 @@ export const CommandResultSchema = z.object({
   interrupted: z.boolean().optional(),
   timedOut: z.boolean().optional(),
   gitOperation: GitOperationSchema.optional(),
+  changed: CommandChangesSchema.optional(),
 });
 
 export const FileChangesResultSchema = z.object({

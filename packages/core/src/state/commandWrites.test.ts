@@ -1,4 +1,4 @@
-import type { StoredEvent } from '@salidium/protocol';
+import type { CommandChanges, StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
@@ -9,7 +9,17 @@ const ROOT = '/work/shop';
 const PASS = ' Test Files  1 passed (1)\n      Tests  12 passed (12)\n';
 const FAIL = ' Test Files  1 failed (1)\n      Tests  2 failed | 10 passed (12)\n';
 
-type Step = { edit: string } | { run: string; prints?: string; exit?: number; refused?: true };
+type Step =
+  | { edit: string }
+  | {
+      run: string;
+      prints?: string;
+      exit?: number;
+      refused?: true;
+      /** The files the agent's own tool recorded, by their names in the project. */
+      recorded?: string[];
+      changed?: Partial<CommandChanges>;
+    };
 
 function view(...steps: Step[]) {
   const b = new EventBuilder('claude-code:writes');
@@ -40,6 +50,21 @@ function view(...steps: Step[]) {
           outputExcerpt: prints,
           outputChars: prints.length,
           truncated: false,
+          ...(step.recorded
+            ? {
+                changed: {
+                  files: step.recorded.map((name) => ({
+                    path: `${ROOT}/${name}`,
+                    change: 'update' as const,
+                    linesAdded: 4,
+                    linesRemoved: 2,
+                    applied: true,
+                  })),
+                  complete: true as const,
+                  ...step.changed,
+                },
+              }
+            : {}),
         }),
       );
   });
@@ -156,5 +181,55 @@ describe('a command that writes files it does not name', () => {
     expect(seen.changes.unrecorded).toBe(
       'No edits recorded by edit tools. Commands ran that change files without naming them: npm install.',
     );
+  });
+});
+
+describe('files the tool of the agent recorded for a command', () => {
+  it('are observed, with their lines, also when no word of the command names them', () => {
+    const seen = view({ run: 'python3 gen.py', recorded: ['src/a.ts', 'src/b.ts'] });
+    expect(paths(seen)).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(seen.changes.glance).toBe('2 files changed (+8 −4) · 1 command');
+    expect(seen.changes.files[0]?.inferred).toBeUndefined();
+  });
+
+  it('win over the words: a file that is not among them was not changed', () => {
+    expect(paths(view({ run: "sed -i '' s/x/y/ src/a.ts", recorded: [] }))).toEqual([]);
+    expect(paths(view({ run: 'echo a > /home/ada/note.md', recorded: [] }))).toHaveLength(1);
+    expect(
+      paths(view({ run: "sed -i '' s/x/y/ a.ts", recorded: [], changed: { complete: undefined } })),
+    ).toEqual(['a.ts']);
+  });
+
+  it.each<[string, boolean]>([
+    ['python3 gen.py && npx vitest run', true],
+    ['npx vitest run; python3 gen.py', false],
+    ['npx vitest run -u', true],
+    ["sed -i '' s/x/y/ src/a.ts; npx vitest run | tail -5", true],
+    ["npx vitest run; sed -i '' s/x/y/ src/a.ts", false],
+  ])('stand where the command can have changed them: %s', (run, verifiedAfter) => {
+    const seen = view({ run, prints: PASS, recorded: ['src/a.ts'] });
+    expect(seen.changes.files).toMatchObject([{ verifiedAfter }]);
+  });
+
+  it('are told in number when the list is cut, and close the question what else changed', () => {
+    const cut = view({
+      run: 'npx prettier --write .',
+      recorded: ['a.ts'],
+      changed: { complete: undefined, more: 12 },
+    });
+    expect(cut.changes.unread?.text).toContain('a command that changed 12 more files');
+    const whole = view({ run: 'npx prettier --write .', recorded: ['a.ts'] });
+    expect(whole.changes.unread).toBeUndefined();
+  });
+
+  it('are not the work of the agent when Git brought them', () => {
+    const seen = view({ edit: 'a.ts' }, { run: 'git merge main', recorded: ['b.ts', 'c.ts'] });
+    expect(paths(seen)).toEqual(['a.ts']);
+    expect(seen.changes.unread?.text).toContain('git merge');
+  });
+
+  it('are counted without lines when other commands ran at the same time', () => {
+    const seen = view({ run: 'npm run build', recorded: ['a.ts'], changed: { shared: true } });
+    expect(seen.changes.files).toMatchObject([{ inferred: true, linesUnknown: true }]);
   });
 });

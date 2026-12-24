@@ -1,4 +1,4 @@
-import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
+import type { CanonicalEvent, FileChange, ToolInput } from '@salidium/protocol';
 import type { Redactor } from './redactText.ts';
 import {
   isCredentialDumpCommand,
@@ -72,6 +72,16 @@ export function redactEvent(
     findings += out.findings;
     return out.lines.map((line, i) => `${marks[i]}${line}`);
   };
+  const withoutHunks = (list: FileChange[]) => list.map((c) => ({ ...c, hunks: undefined }));
+  // A file moved out of a sensitive path carries that file's contents in its hunks.
+  const changes = (list: FileChange[]): FileChange[] =>
+    list.map((c) =>
+      isSensitivePath(c.path) || (c.movedFrom !== undefined && isSensitivePath(c.movedFrom))
+        ? { ...c, hunks: undefined }
+        : c.hunks
+          ? { ...c, hunks: c.hunks.map((h) => ({ ...h, lines: hunk(h.lines) })) }
+          : c,
+    );
   const opt = (s: string | undefined): string | undefined => (s === undefined ? undefined : r(s));
 
   switch (event.kind) {
@@ -172,7 +182,14 @@ export function redactEvent(
               ? event.source.channel === 'hook'
               : isCredentialDumpCommand(command);
           const outputExcerpt = dump ? SUPPRESSED : r(result.outputExcerpt);
-          return { event: { ...event, result: { ...result, outputExcerpt } }, findings };
+          const { changed } = result;
+          const kept = changed && {
+            changed: {
+              ...changed,
+              files: changes(dump ? withoutHunks(changed.files) : changed.files),
+            },
+          };
+          return { event: { ...event, result: { ...result, outputExcerpt, ...kept } }, findings };
         }
         case 'fileChanges':
           return {
@@ -180,15 +197,7 @@ export function redactEvent(
               ...event,
               result: {
                 ...result,
-                // A file moved out of a sensitive path carries that file's contents in its hunks.
-                changes: result.changes.map((c) =>
-                  isSensitivePath(c.path) ||
-                  (c.movedFrom !== undefined && isSensitivePath(c.movedFrom))
-                    ? { ...c, hunks: undefined }
-                    : c.hunks
-                      ? { ...c, hunks: c.hunks.map((h) => ({ ...h, lines: hunk(h.lines) })) }
-                      : c,
-                ),
+                changes: changes(result.changes),
               },
             },
             findings,

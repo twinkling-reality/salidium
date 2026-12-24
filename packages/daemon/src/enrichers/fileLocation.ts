@@ -280,7 +280,9 @@ export class FileLocationEnricher {
         } else {
           // What a command changed is known only once its words were read into the state.
           const state = this.registry.peek(sessionId)?.state;
-          if (!state || !ownEntry(state.activities, e.callId)?.writes) continue;
+          const act = state && ownEntry(state.activities, e.callId);
+          const recorded = act?.result?.kind === 'command' && act.result.changed;
+          if (!state || !(act?.writes || recorded)) continue;
           for (const file of Object.values(state.files))
             if (file.lastCallId === e.callId) paths.add(file.path);
         }

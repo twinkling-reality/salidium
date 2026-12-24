@@ -21,6 +21,7 @@ import {
   mapToolResult,
   parseFailure,
   parseTaskSnapshotItems,
+  ranIn,
 } from './toolMapping.ts';
 
 /**
@@ -43,6 +44,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private currentPromptId: string | undefined;
   /** The newest usage already emitted, so an unchanged repeat of it can be dropped — see below. */
   private lastUsage: { messageId: string; figures: string } | undefined;
+  /** The folder of the record being read, where its commands start. */
+  private cwd: string | undefined;
   private sessionStarted = false;
   private modelSeen: string | undefined;
   private lastBranch: string | undefined;
@@ -102,6 +105,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const agentId = this.ctx.agentId ?? asString(record.agentId);
     const events: CanonicalEvent[] = [];
 
+    this.cwd = asString(record.cwd);
     if (!this.sessionStarted && asString(record.cwd)) {
       this.sessionStarted = true;
       this.lastBranch = asString(record.gitBranch);
@@ -409,7 +413,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             kind: 'tool.called',
             callId,
             toolName,
-            input: mapped.input,
+            input: ranIn(mapped.input, this.cwd),
             title: mapped.title,
           });
           return;

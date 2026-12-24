@@ -257,6 +257,37 @@ describe('reads that are not shaped as reads', () => {
     );
     expect(JSON.stringify(redacted.event)).not.toContain('zzzsecretzzz');
   });
+
+  it('masks what a command changed like an edit, and keeps nothing of a sensitive file', () => {
+    const file = (path: string, line: string) => ({
+      path,
+      change: 'update' as const,
+      hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: [line] }],
+      linesAdded: 1,
+      linesRemoved: 0,
+      applied: true,
+    });
+    const result = {
+      kind: 'command' as const,
+      exit: { observation: 'inferred-success' as const },
+      outputExcerpt: '',
+      outputChars: 0,
+      truncated: false,
+      changed: {
+        files: [
+          file('/repo/.env', '+zzzsecretzzz'),
+          file('/repo/a.ts', `+const key = '${['ghp', 'A1b2C3d4E5'.repeat(4)].join('_')}';`),
+        ],
+      },
+    };
+    const out = JSON.stringify(redactEvent(event(result), createRedactor()).event);
+    expect(out).toContain('/repo/a.ts');
+    expect(out).not.toMatch(/zzzsecretzzz|A1b2C3d4E5/);
+    const dump = redactEvent(event(result), createRedactor(), {
+      commandForCall: () => 'cat .env > a.ts',
+    });
+    expect(JSON.stringify(dump.event)).not.toContain('const key');
+  });
 });
 
 describe('secrets in a file change', () => {

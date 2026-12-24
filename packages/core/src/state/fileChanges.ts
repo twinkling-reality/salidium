@@ -32,7 +32,18 @@ export function trimResultForState(
 ): StoredEventOf<'tool.completed'>['result'] {
   switch (result.kind) {
     case 'command':
-      return { ...result, outputExcerpt: clip(result.outputExcerpt, 240) };
+      return {
+        ...result,
+        outputExcerpt: clip(result.outputExcerpt, 240),
+        ...(result.changed
+          ? {
+              changed: {
+                ...result.changed,
+                files: result.changed.files.map((c) => ({ ...c, hunks: undefined })),
+              },
+            }
+          : {}),
+      };
     case 'fileChanges':
       return { ...result, changes: result.changes.map((c) => ({ ...c, hunks: undefined })) };
     case 'subagent':
@@ -87,6 +98,8 @@ export function applyFileChange(
   e: StoredEvent,
   log: ChangeLog,
   turn: Turn | undefined,
+  /** Where in its command the change stands, for one that a command made. */
+  place?: number,
 ) {
   if (!change.applied) {
     state.issues.push({
@@ -129,12 +142,17 @@ export function applyFileChange(
     file.lastChangeSeq = e.seq;
     file.lastCallId = a.callId;
     file.lastAgentId = e.agentId;
-    delete file.lastChangePlace;
+    if (place === undefined) delete file.lastChangePlace;
+    else file.lastChangePlace = place;
     if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
   } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
   delete file.inferred;
   if (change.userModifiedBefore) file.userModifiedBefore = true;
-  if (change.linesRemovedUnknown) markRemovedUnknown(state, file);
+  if (change.linesUnknown) {
+    file.linesUnknown = true;
+    state.counters.linesUnknown = true;
+  }
+  if (change.linesRemovedUnknown || change.linesUnknown) markRemovedUnknown(state, file);
   if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
   if (turn && !turn.filesTouched.includes(change.path)) turn.filesTouched.push(change.path);
   state.counters.linesAdded += change.linesAdded;
@@ -143,9 +161,14 @@ export function applyFileChange(
 
   const verb = changeVerb(change.change);
   const delta =
-    change.change === 'delete' ? '' : ` (+${change.linesAdded} −${change.linesRemoved})`;
+    change.change === 'delete' || change.linesUnknown
+      ? ''
+      : ` (+${change.linesAdded} −${change.linesRemoved})`;
   const placeholder =
-    change.change === 'update' && change.linesAdded + change.linesRemoved === 0 && !change.hunks;
+    change.change === 'update' &&
+    change.linesAdded + change.linesRemoved === 0 &&
+    !change.hunks &&
+    !change.linesUnknown;
   if (!placeholder) {
     log.add('what', `${verb} ${basename(change.path)}${delta}`, 'observed', {
       path: change.path,

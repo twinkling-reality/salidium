@@ -1266,8 +1266,10 @@ function toTurnRow(state: RunState, t: Turn, verificationRows: VerificationRow[]
   let linesAdded = 0;
   let linesRemoved = 0;
   for (const a of activities) {
-    if (a.result?.kind === 'fileChanges')
-      for (const c of a.result.changes) {
+    const recorded = a.result?.kind === 'command' ? a.result.changed : undefined;
+    const changes = a.result?.kind === 'fileChanges' ? a.result.changes : recorded?.files;
+    if (changes && !recorded?.shared)
+      for (const c of changes) {
         linesAdded += c.linesAdded;
         linesRemoved += c.linesRemoved;
       }
