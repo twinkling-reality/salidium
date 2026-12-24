@@ -192,7 +192,10 @@ them in again and reads recent work from the agents' own session files.
 - **Why** keeps your ask and the agent's reported discoveries attributed.
 - **How** presents the plan and approach the agent described.
 - **Approach changed** shows an earlier path, its replacement, and the reported reason.
-- **Verified** comes from actual test, build, typecheck, and lint output.
+- **Verified** comes from actual test, build, typecheck, and lint output. A run counts for a file only
+  when it began after the last recorded edit of that file and in a folder that holds it. When only
+  types or a build were checked, the report says that no test run was seen. When a pipe, a
+  background run or an interruption hid the result, it says so instead of counting the run as passed.
 - **Left** contains unfinished, failing, or unknown work.
 - **Review** calls out claims and actions that still need a person.
 

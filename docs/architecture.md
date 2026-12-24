@@ -202,7 +202,8 @@ resurrect deleted sessions. The tombstone of an expired session is a line in tim
 work after its cutoff starts the session again, and everything before stays out. A new title or
 model alone does not count as work. The tombstone of a
 forgotten session admits nothing, and new work in it is recorded as a collection gap. Currently loaded and pinned sessions are excluded; stored status is not
-trusted as the only liveness signal. Aggregate token usage is rolled forward before automatic
+trusted, because an agent that was killed leaves its session "working" for good, so the time of the last
+event decides. Aggregate token usage is rolled forward before automatic
 expiry. `salidium retention compact` performs an integrity-checked offline compaction after a
 free-space preflight; cleanup itself leaves pages available for SQLite to reuse. New checkpoints use
 a versioned binary fast gzip encoding; existing plaintext and base64 checkpoints remain readable,
