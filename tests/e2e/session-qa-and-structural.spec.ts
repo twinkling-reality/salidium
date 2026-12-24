@@ -100,11 +100,22 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
           reviewOpen: 0,
           remaining: 0,
         },
-        latestSeq: 2,
+        latestSeq: 3,
       });
       store.insertEvents([
         {
           seq: 1,
+          id: 'qa-ev-0',
+          sessionId: 'e2e-qa-struct-sess',
+          ts: nowIso,
+          tsSource: 'provider',
+          source: { channel: 'transcript', provider: 'claude-code' },
+          kind: 'session.started',
+          cwd: repoDir,
+          title: 'Wire panel summary view',
+        },
+        {
+          seq: 2,
           id: 'qa-ev-1',
           sessionId: 'e2e-qa-struct-sess',
           ts: nowIso,
@@ -114,7 +125,7 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
           prompt: 'Update src/ui/panel.ts to show row counts',
         },
         {
-          seq: 2,
+          seq: 3,
           id: 'qa-ev-2',
           sessionId: 'e2e-qa-struct-sess',
           ts: nowIso,
