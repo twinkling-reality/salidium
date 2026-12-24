@@ -598,23 +598,91 @@ function unitEnd(segments: readonly CommandSegment[], from: number): number {
   return segments.length - 1;
 }
 
-/** Where the subshell ends that a segment stands in. Nothing: it stands in the main shell. */
-function subshellEnd(segments: readonly CommandSegment[], index: number): number | undefined {
-  const open: string[] = [];
-  let around: number | undefined;
+interface Block {
+  /** The bracket or the word that opened it. */
+  opener: string;
+  /** Its last segment. The end of the command when nothing closes it. */
+  end: number;
+  /** What it is told by a pipe, or tells one, it does in a shell of its own. */
+  ownShell: boolean;
+  /** The segment stands between `if` or `while` and `then` or `do`. */
+  asked: boolean;
+}
+
+const AT_BEGIN =
+  /^\s*(?:([({])|(?:(if|while|until)|(then|do|else|elif|!|time))(?=[\s({]|$)|(for|case|select)(?=\s|$)|(fi|done|esac)(?=[\s)}]|$))/;
+
+/** The brackets, loops and conditions a segment stands in, the innermost first. */
+function blocksAround(segments: readonly CommandSegment[], index: number): Block[] {
+  const open: Block[] = [];
+  let around: Block[] = [];
+  let asked = new Set<Block>();
   for (const [i, { masked }] of segments.entries()) {
-    for (const bracket of masked.match(/[(){}]/g) ?? []) {
-      if (bracket === '(' || bracket === '{') open.push(bracket);
-      else {
-        open.pop();
-        if (around !== undefined && open.length < around) return i;
-      }
+    const close = () => {
+      const block = open.pop();
+      if (block) block.end = i;
+    };
+    let rest = masked;
+    for (let word = AT_BEGIN.exec(rest); word; word = AT_BEGIN.exec(rest)) {
+      const [all, bracket, asks, goesOn, begins, ends] = word;
+      const opener = bracket ?? asks ?? begins;
+      const top = open.at(-1);
+      if (opener) {
+        const ownShell = opener === '(' || segments[i - 1]?.joint === '|';
+        open.push({ opener, end: segments.length - 1, ownShell, asked: asks !== undefined });
+      } else if (ends) close();
+      else if (top && /^(?:then|do|else)$/.test(goesOn ?? '')) top.asked = false;
+      else if (top && goesOn === 'elif') top.asked = true;
+      rest = rest.slice(all.length);
+      if (begins) break;
     }
-    if (i !== index || around !== undefined) continue;
-    // What the segment itself opened and closed again does not count.
-    const last = open.lastIndexOf('(');
-    if (last < 0) return /^[^(]*\)/.test(masked) ? i : undefined;
-    around = last + 1;
+    if (i === index) {
+      around = [...open].reverse();
+      asked = new Set(around.filter((block) => block.asked));
+    }
+    for (const bracket of rest.match(/[(){}]/g) ?? []) {
+      if (bracket === '(' || bracket === '{')
+        open.push({
+          opener: bracket,
+          end: segments.length - 1,
+          ownShell: bracket === '(',
+          asked: false,
+        });
+      // `case x in a) ...`: this one closes nothing.
+      else if (open.at(-1)?.opener !== 'case') close();
+    }
+  }
+  return around.map((block) => ({
+    ...block,
+    ownShell: block.ownShell || segments[block.end]?.joint === '|',
+    asked: asked.has(block),
+  }));
+}
+
+/** What stands behind a step and the pipeline it is part of. */
+function jointAfter(segments: readonly CommandSegment[], end: number): string {
+  let at = end;
+  while (segments[at]?.joint === '|') {
+    const next = segments.findIndex((segment, i) => i > at && !isBlank(segment));
+    if (next < 0) break;
+    at = unitEnd(segments, next);
+  }
+  return segments[at]?.joint ?? '';
+}
+
+/**
+ * Where a failure stops that `set -e` or `|| exit 1` lets end the shell: at the end of a shell of
+ * its own, or, with nothing, never. `set -e` does not hold in what `&&`, `||` or `if` waits for.
+ */
+function shellEnd(
+  segments: readonly CommandSegment[],
+  index: number,
+  byOption: boolean,
+): number | 'goes on' | undefined {
+  for (const { end, ownShell, asked } of blocksAround(segments, index)) {
+    if (byOption && end <= index) continue;
+    if (byOption && (asked || /^(?:&&|\|\|)$/.test(jointAfter(segments, end)))) return 'goes on';
+    if (ownShell) return end;
   }
   return undefined;
 }
@@ -644,14 +712,15 @@ function hiding(
       if (way === undefined) return 'fallback';
       waited = false;
       if (way === 'exit') {
-        const end = subshellEnd(segments, next);
-        if (end === undefined) return undefined;
+        const end = shellEnd(segments, next, false);
+        if (typeof end !== 'number') return undefined;
         i = end;
       } else i = unitEnd(segments, next);
     } else if (/^\s*[)}]*\s*$/.test(segments[next]?.masked ?? '')) i = next;
     else if (stops && !waited) {
-      const end = subshellEnd(segments, i);
-      if (end === undefined || end <= i) return undefined;
+      const end = shellEnd(segments, i, true);
+      if (end === 'goes on') return 'next-command';
+      if (end === undefined) return undefined;
       i = end;
     } else return 'next-command';
   }
@@ -659,6 +728,7 @@ function hiding(
 }
 
 const EXITS = /^(?:exit|return)\s+[1-9]\d*$/;
+const LEAVES_WELL = /^(?:(?:if|then|do|else|!)\s+)*(?:exit|return)(?:\s+0+)?$/;
 /** Steps that do not fail, so what waits for them runs. */
 const NEVER_FAILS = /^(?:echo|printf|true|:)(?=\s|$)/;
 const BEGINS_BLOCK = /^(?:if|for|while|until|case|select)(?=\s|$)/;
@@ -690,6 +760,7 @@ function passesOn(segments: readonly CommandSegment[], from: number): 'exit' | '
     if (ENDS_BLOCK.test(text)) blocks -= 1;
     const nested = blocks > 0 || (i === 0 ? /^\s*[({]\s*[({]/.test(masked) : before > 1);
     if (BEGINS_BLOCK.test(text)) blocks += 1;
+    if (LEAVES_WELL.test(text)) return undefined;
     if (!nested && joint !== '|') {
       if (certain && EXITS.test(text)) return bracket === '(' ? 'fails' : 'exit';
       // At the end behind `&&`, either this fails or what it waits for did.

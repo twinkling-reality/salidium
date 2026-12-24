@@ -104,6 +104,9 @@ describe('what stands behind a check that fails', () => {
     'npm test && { git add -A; git commit -m x; }',
     'set -e; npm test || (exit 1); echo done',
     'set -euo pipefail\nnpm test | tee log\necho done',
+    'set -e; { npm test; echo ok; }',
+    'set -eo pipefail; { npm test; npm run build; } 2>&1 | tail -20',
+    'npm test || (tail log; exit 1)',
   ])('does not hide it: %s', (run) => {
     expect(plannedChecks(run)[0]).toBeDefined();
     expect(plannedChecks(run)[0]?.hiddenBy).toBeUndefined();
@@ -125,6 +128,16 @@ describe('what stands behind a check that fails', () => {
     'set -e; npm test && echo ok; echo done',
     'npm test; set -e; echo done',
     'set -e; set +e; npm test; echo done',
+    'set -e; { npm test > t.log 2>&1; echo OK; } | tail -1',
+    'set -e; { npm test; npm run build; } 2>&1 | tail -20',
+    'set -e; { npm test; echo ok; } || echo failed',
+    'set -e; (npm test; echo ok) && echo done',
+    'set -e\nfor p in a b; do\n  npm test\n  echo $p\ndone | tail -3',
+    'set -e\nif\n  npm test\n  echo ok\nthen echo done; fi',
+    '{ npm test || exit 1; echo ok; } | tail -1',
+    '( (npm test || exit 1) || echo x )',
+    'npm test || { exit 0; exit 2; }',
+    'npm test || { if [ -f x ]; then exit 0; fi; exit 1; }',
   ])('hides it: %s', (run) => {
     expect(plannedChecks(run)[0]?.hiddenBy).toBeDefined();
     expect(session(PAY, { run, prints: 'done\n' }).trust).toBe('unchecked');
