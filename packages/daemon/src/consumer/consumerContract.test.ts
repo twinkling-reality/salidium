@@ -642,7 +642,7 @@ describe('consumer documents', () => {
     expect(report.waiting).toMatchObject({ kind: 'permission', provenance: 'observed' });
     expect(report.verdict).toMatchObject({
       tone: 'attention',
-      headline: 'Waiting for you',
+      headline: 'Asked for your permission',
       provenance: 'observed',
     });
     expect(report.verification.runs[0]).toMatchObject({

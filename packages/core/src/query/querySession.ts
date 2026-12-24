@@ -1387,9 +1387,9 @@ export function querySession(
       .slice(-6)
       .reverse()
       .map((c) => ({
-        id: `commit:${c.sha}`,
+        id: `commit:${c.sha || c.callId}`,
         kind: 'commit',
-        label: `Commit ${c.sha.slice(0, 7)}`,
+        label: c.sha ? `Commit ${c.sha.slice(0, 7)}` : 'Commit, id not shown in the output',
         detail: c.at,
         epistemic: 'observed',
         ref: c.callId,
@@ -1402,7 +1402,7 @@ export function querySession(
       tone: commits.length > 0 ? 'good' : 'neutral',
       summary:
         commits.length > 0
-          ? `${commits.length} ${commits.length === 1 ? 'commit was' : 'commits were'} observed (latest ${commits[commits.length - 1]?.sha.slice(0, 7)}).`
+          ? `${commits.length} ${commits.length === 1 ? 'commit was' : 'commits were'} observed (latest ${commits[commits.length - 1]?.sha.slice(0, 7) || 'id not shown in the output'}).`
           : 'No git commits were observed in this session.',
       evidence: dedupeEvidence(evidence),
       matchedFiles: files.slice(0, 4),

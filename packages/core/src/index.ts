@@ -122,7 +122,7 @@ export * from './state/runState.ts';
 export {
   classifyCommand,
   detectDestructiveCommand,
-  detectGitCommand,
+  detectGitWork,
 } from './verification/classifyCommand.ts';
 export type {
   CoversCodeMethod,

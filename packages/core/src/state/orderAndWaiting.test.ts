@@ -1,0 +1,392 @@
+import type { PlanItem, StoredEvent } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { projectSession } from '../projections/projectSession.ts';
+import { summarizeSession } from '../projections/summarizeSession.ts';
+import { EventBuilder } from '../testing/eventBuilders.ts';
+import { createInitialState } from './createInitialState.ts';
+import { applyEvent } from './reducer.ts';
+
+/** Rules 20 to 24: what happened is told in the order of its times, whatever order it was read in. */
+
+const ID = 'claude-code:order';
+const ROOT = '/work/shop';
+const PASS = '      Tests  12 passed (12)\n';
+const ok = { kind: 'generic' as const, excerpt: 'ok' };
+
+/** Applies the events in the order given, as a daemon does that read them in that order. */
+function read(events: readonly StoredEvent[]) {
+  const state = createInitialState({
+    sessionId: ID,
+    provider: 'claude-code',
+    providerSessionId: 'order',
+    cwd: ROOT,
+  });
+  for (const [seq, event] of events.entries()) applyEvent(state, { ...event, seq });
+  const now = Date.parse(state.lastEventAt ?? '') + 1000;
+  const view = projectSession(state, now);
+  return { state, view, summary: summarizeSession(state, now), now };
+}
+
+const by = (agentId: string, event: StoredEvent) => ({ ...event, agentId }) as StoredEvent;
+/** Moves an event in time, which the builder otherwise counts up. */
+const later = (event: StoredEvent, seconds: number): StoredEvent => ({
+  ...event,
+  ts: new Date(Date.parse(event.ts) + seconds * 1000).toISOString(),
+});
+const command = (text: string) => ({ kind: 'command' as const, command: text });
+
+function begin() {
+  const b = new EventBuilder(ID);
+  return { b, start: [b.sessionStarted(ROOT), b.turnStarted('Work on the shop')] };
+}
+
+describe('rule 20: order is the order of the times', () => {
+  it('judges a check by when it began, whether the edit is read before or after it', () => {
+    const { b, start } = begin();
+    const edit = b.edit('e', `${ROOT}/src/pay.ts`, 1, 0);
+    const test = b.command('t', 'npm test', PASS);
+    const end = b.turnEnded('Done.');
+    const inOrder = read([...start, ...edit, ...test, end]);
+    const late = read([...start, ...test, end, ...edit]);
+    expect(inOrder.summary.trust?.state).toBe('verified');
+    expect(late.summary.trust?.state).toBe('verified');
+    expect(late.view.verified.runs[0]?.stale).toBe(false);
+    expect(late.view.review.items.map((item) => item.rule)).not.toContain('changes-unverified');
+  });
+
+  it('puts a turn that is read late before the ones that followed it', () => {
+    const b = new EventBuilder(ID);
+    const first = [b.sessionStarted(ROOT), b.turnStarted('First'), b.turnEnded('One.')];
+    const second = [b.turnStarted('Second'), b.turnEnded('Two.')];
+    const { state } = read([first[0] as StoredEvent, ...second, ...first.slice(1)]);
+    expect(state.turns.map((turn) => [turn.index, turn.prompt, turn.lastMessage])).toEqual([
+      [0, 'First', 'One.'],
+      [1, 'Second', 'Two.'],
+    ]);
+    expect(state.turns.every((turn) => turn.outcome === 'completed')).toBe(true);
+  });
+
+  it('counts a compaction once that two channels report in either order', () => {
+    const { b, start } = begin();
+    const one = b.raw({ id: 'compact:a', kind: 'compaction', trigger: 'auto' });
+    const same = later(b.raw({ id: 'compact:b', kind: 'compaction', trigger: 'auto' }), -30);
+    const next = later(b.raw({ id: 'compact:c', kind: 'compaction', trigger: 'auto' }), 600);
+    expect(read([...start, one, same]).state.counters.compactions).toBe(1);
+    expect(read([...start, next, one, same]).state.counters.compactions).toBe(2);
+  });
+});
+
+describe('rule 22: waiting for you', () => {
+  it('holds a permission request until its own call has a result', () => {
+    const { b, start } = begin();
+    const call = b.toolCalled('push', 'Bash', command('git push'), 'Run: git push');
+    const asks = b.permission('Bash', 'Run: git push');
+    const other = [
+      by('agent-1', b.toolCalled('look', 'Read', { kind: 'fileRead', path: 'a.ts' })),
+      by('agent-1', b.toolCompleted('look', 'Read', ok)),
+    ];
+    const open = read([...start, call, asks, ...other]);
+    expect(open.summary.status).toBe('waiting');
+    expect(open.view.verdict).toMatchObject({
+      headline: 'Asked for your permission',
+      because: 'No result yet: Run: git push',
+      at: asks.ts,
+    });
+    const done = read([...start, call, asks, ...other, b.toolCompleted('push', 'Bash', ok)]);
+    expect(done.summary.status).toBe('working');
+    expect(done.view.review.items).toEqual([]);
+  });
+
+  it('keeps the request of one agent when another one gets its answer', () => {
+    const { b, start } = begin();
+    const events = [
+      ...start,
+      by('agent-1', b.toolCalled('one', 'Bash', command('rm a'), 'Run: rm a')),
+      by('agent-1', b.permission('Bash', 'Run: rm a')),
+      by('agent-2', b.toolCalled('two', 'Bash', command('rm b'), 'Run: rm b')),
+      by('agent-2', b.permission('Bash', 'Run: rm b')),
+      by('agent-2', b.toolCompleted('two', 'Bash', ok)),
+    ];
+    const { view, state } = read(events);
+    expect(view.verdict.because).toBe('No result yet: Run: rm a');
+    expect(state.waits).toHaveLength(1);
+    expect(view.review.items.filter((item) => item.rule === 'waiting-permission')).toHaveLength(1);
+  });
+
+  it('does not wait on a request that is read after its result', () => {
+    const { b, start } = begin();
+    const call = b.toolCalled('push', 'Bash', command('git push'), 'Run: git push');
+    const asks = b.permission('Bash', 'Run: git push');
+    const result = b.toolCompleted('push', 'Bash', ok);
+    expect(read([...start, call, result, asks]).summary.status).toBe('working');
+  });
+
+  it('keeps the result of a finished turn when the program says that nobody typed', () => {
+    const { b, start } = begin();
+    const idle = (id: string) =>
+      b.raw({
+        id,
+        kind: 'notification',
+        notificationType: 'idle_prompt',
+        message: 'Claude is waiting for your input',
+      });
+    const edits = b.edit('e', `${ROOT}/src/pay.ts`, 1, 0);
+    const test = b.command('t', 'npm test', PASS);
+    const finished = read([...start, ...edits, ...test, b.turnEnded('Done.'), idle('i')]);
+    expect(finished.summary.status).toBe('idle');
+    expect(finished.view.verdict.tone).toBe('pass');
+    // Without an end it is the only sign that the agent stopped.
+    expect(read([...start, idle('j')]).summary.status).toBe('waiting');
+  });
+
+  it('is over once the person writes again or the turn ends', () => {
+    const { b, start } = begin();
+    const asks = b.toolCalled('q', 'AskUserQuestion', {
+      kind: 'question',
+      questions: ['Which color?'],
+    });
+    expect(read([...start, asks]).view.verdict.headline).toBe('Waiting for you');
+    expect(read([...start, asks, b.turnStarted('Blue')]).summary.status).toBe('working');
+    const stopped = later(
+      b.raw({ id: 'end', kind: 'turn.ended', turnId: 'p1', outcome: 'interrupted' }),
+      9,
+    );
+    expect(read([...start, asks, stopped]).summary.status).not.toBe('waiting');
+  });
+});
+
+describe('rule 23: ended, and gone on', () => {
+  it('opens again for work after the end, and not for a line of it that is read late', () => {
+    const { b, start } = begin();
+    const call = b.toolCalled('late', 'Read', { kind: 'fileRead', path: 'a.ts' });
+    const done = b.turnEnded('Done.');
+    const end = b.sessionEnded();
+    expect(read([...start, done, end, call]).summary.status).toBe('ended');
+    const more = b.turnStarted('One more thing');
+    expect(read([...start, call, done, end, more]).summary.status).toBe('working');
+    // The end of the first part, read after the session went on.
+    expect(read([...start, call, done, more, end]).summary.status).toBe('working');
+  });
+
+  it('takes the last account when a stop hook sends the agent back to work', () => {
+    const { b, start } = begin();
+    const first = b.turnEnded('All done.');
+    const again = b.edit('e', `${ROOT}/src/pay.ts`, 1, 0);
+    const second = { ...b.turnEnded('Fixed the lint errors as well.'), id: `${ID}#second` };
+    const { state, view } = read([...start, first, ...again, second as StoredEvent]);
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]).toMatchObject({
+      endedAt: second.ts,
+      lastMessage: 'Fixed the lint errors as well.',
+    });
+    expect(view.report.whatNow?.text).toBe('Fixed the lint errors as well.');
+  });
+
+  it('takes a result that arrives after its turn was over', () => {
+    const { b, start } = begin();
+    const [call, result] = b.command('t', 'npm test', PASS);
+    const end = b.turnEnded('Started the tests.');
+    if (!call || !result) throw new Error('no run');
+    expect(read([...start, call, end]).state.activities.t?.status).toBe('unknown');
+    const { state, view } = read([...start, call, end, later(result, 60)]);
+    expect(state.activities.t?.status).toBe('completed');
+    expect(view.verified.runs[0]?.outcome).toBe('pass');
+  });
+
+  it('keeps a message the person added while the agent worked', () => {
+    const { b, start } = begin();
+    const added = b.raw({
+      id: 'more',
+      kind: 'turn.started',
+      turnId: 'p1',
+      prompt: 'Also the docs',
+    });
+    const twice = b.raw({
+      id: 'copy',
+      kind: 'turn.started',
+      turnId: 'p1',
+      prompt: 'Also the docs',
+    });
+    const { state } = read([...start, added, twice]);
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]).toMatchObject({
+      prompt: 'Work on the shop',
+      added: [{ text: 'Also the docs' }],
+    });
+  });
+
+  it('counts how long the agent worked without the time between its turns', () => {
+    const b = new EventBuilder(ID);
+    const day = 86_400;
+    const events = [
+      b.sessionStarted(ROOT),
+      b.turnStarted('One'),
+      b.turnEnded('a'),
+      later(b.turnStarted('Two'), day),
+      later(b.turnEnded('b'), day),
+    ];
+    expect(read(events).view.report.runtimeMs).toBe(10_000);
+  });
+});
+
+describe('subagents', () => {
+  it('lets one that runs in the background go on after the turn', () => {
+    const { b, start } = begin();
+    const call = b.toolCalled('d', 'Agent', {
+      kind: 'subagent',
+      agentType: 'review',
+      description: 'Look at it',
+      background: true,
+    });
+    const launched = b.toolCompleted('d', 'Agent', {
+      kind: 'subagent',
+      agentId: 'a1',
+      status: 'launched',
+    });
+    const work = by('a1', b.toolCalled('r', 'Read', { kind: 'fileRead', path: 'a.ts' }));
+    const { state } = read([...start, call, launched, work, b.turnEnded('Started a review.')]);
+    expect(state.subagents.a1?.endedAt).toBeUndefined();
+    expect(state.activities.r?.status).toBe('running');
+    const ended = read([
+      ...start,
+      call,
+      launched,
+      work,
+      b.turnEnded('Started a review.'),
+      b.subagentEnded('a1', 'No problems.'),
+    ]);
+    expect(ended.state.subagents.a1).toMatchObject({ lastMessage: 'No problems.' });
+    expect(ended.state.subagents.a1?.endedAt).toBeDefined();
+  });
+
+  it('knows one by its work when its start was not recorded', () => {
+    const { b, start } = begin();
+    const work = by('a1', b.toolCalled('r', 'Read', { kind: 'fileRead', path: 'a.ts' }));
+    const { view } = read([...start, work, b.subagentEnded('a1', 'Read it.')]);
+    expect(view.subagents).toMatchObject([{ id: 'a1', toolCalls: 1, lastMessage: 'Read it.' }]);
+  });
+});
+
+describe('the plan', () => {
+  const step = (id: string, status: PlanItem['status'], text = `Step ${id}`): PlanItem => ({
+    id,
+    status,
+    text,
+  });
+
+  it('never calls a cancelled step done', () => {
+    const { b, start } = begin();
+    const steps = [step('1', 'completed'), step('2', 'cancelled')];
+    const { view } = read([...start, b.plan(steps)]);
+    expect(view.left.glance).toBe('1 plan step done, 1 cancelled');
+  });
+
+  it('keeps the status of a step whose text alone was changed', () => {
+    const { b, start } = begin();
+    const { state } = read([
+      ...start,
+      b.plan([step('1', 'completed')], 'merge'),
+      b.plan([{ ...step('1', 'pending', 'New words'), statusKnown: false }], 'merge'),
+    ]);
+    expect(state.plan.items).toEqual([step('1', 'completed', 'New words')]);
+  });
+});
+
+describe('rule 24: changes no edit tool reported', () => {
+  const snapshot = (
+    b: EventBuilder,
+    trigger: 'session.started' | 'turn.ended',
+    dirty: string[],
+    repoRoot = ROOT,
+    head = 'a'.repeat(40),
+  ) =>
+    b.raw({
+      id: `git:${trigger}:${repoRoot}`,
+      kind: 'git.snapshot',
+      trigger,
+      repoRoot,
+      head,
+      branch: 'main',
+      dirty: dirty.map((path) => ({ path, status: 'M' })),
+    });
+
+  it.each([
+    ['what Git shows', 'python3 fix.py', ['old.ts', 'a.ts', 'b.ts'], 'Git shows 2 changed files.'],
+    [
+      'a command that may write',
+      'python3 fix.py',
+      ['old.ts'],
+      'Commands ran that may have changed files.',
+    ],
+    ['only commands that read', 'git status', ['old.ts'], undefined],
+  ])('says %s', (_what, text, dirty, says) => {
+    const { b, start } = begin();
+    const { view } = read([
+      ...start,
+      snapshot(b, 'session.started', ['old.ts']),
+      ...b.command('c', text, ''),
+      b.turnEnded('Done.'),
+      snapshot(b, 'turn.ended', dirty),
+    ]);
+    expect(view.verdict).toMatchObject({
+      headline: says ? 'No edits recorded' : 'No files changed',
+    });
+    expect(view.verdict.because).toBe(
+      says ? `No edits recorded by edit tools. ${says}` : undefined,
+    );
+    expect(view.changes.glance).toContain(says ? 'No edits recorded' : 'No files changed');
+  });
+
+  it('does not take the branch or the changes of another repository for its own', () => {
+    const { b, start } = begin();
+    const { state } = read([
+      ...start,
+      snapshot(b, 'session.started', []),
+      {
+        ...snapshot(b, 'turn.ended', ['x.ts'], '/work/other', 'b'.repeat(40)),
+        branch: 'dev',
+      } as StoredEvent,
+    ]);
+    expect(state.gitBranch).toBe('main');
+    expect(state.git.head).toBe('a'.repeat(40));
+    expect(state.git.newlyDirty ?? 0).toBe(0);
+    expect(state.git.headMoves).toEqual([]);
+  });
+
+  it('finds the commits of a command that also adds, and says when no id was printed', () => {
+    const { b, start } = begin();
+    const both = b.command(
+      'c1',
+      'git add -A && git commit -m "Fix" | tail -1',
+      '[main 1234567] Fix\n 1 file changed',
+    );
+    const quiet = b.command('c2', 'git commit -qm "More"', '');
+    const nothing = b.command('c3', 'git commit -m "x"', 'nothing to commit, working tree clean');
+    const { state, view } = read([...start, ...both, ...quiet, ...nothing]);
+    expect(state.git.commits.map((commit) => commit.sha)).toEqual(['1234567', '']);
+    expect(JSON.stringify(view)).not.toContain('???');
+  });
+});
+
+describe('a file that is moved', () => {
+  it('keeps its history under the new name', () => {
+    const { b, start } = begin();
+    const move = b.toolCompleted('m', 'apply_patch', {
+      kind: 'fileChanges',
+      changes: [
+        {
+          path: `${ROOT}/new.ts`,
+          movedFrom: `${ROOT}/old.ts`,
+          change: 'move',
+          linesAdded: 0,
+          linesRemoved: 0,
+          applied: true,
+        },
+      ],
+    });
+    const { view } = read([...start, ...b.edit('e', `${ROOT}/old.ts`, 4, 1), move]);
+    expect(view.changes.files).toMatchObject([
+      { path: `${ROOT}/new.ts`, changeCount: 2, linesAdded: 4, linesRemoved: 1 },
+    ]);
+  });
+});

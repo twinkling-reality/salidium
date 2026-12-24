@@ -446,14 +446,15 @@ export function mapPlanUpdate(
       const text = asString(input.subject) ?? asString(task?.subject) ?? '';
       const activeForm = asString(input.activeForm) ?? asString(task?.activeForm);
       if (!rawStatus && !text && !activeForm) return undefined;
-      const status = rawStatus ? normalizeStatus(rawStatus) : (knownTaskStatus?.(id) ?? 'pending');
+      const known = rawStatus ? normalizeStatus(rawStatus) : knownTaskStatus?.(id);
       return {
         mode: 'merge',
         items: [
           {
             id,
             text,
-            status,
+            status: known ?? 'pending',
+            ...(known ? {} : { statusKnown: false as const }),
             ...(activeForm ? { activeForm } : {}),
           },
         ],

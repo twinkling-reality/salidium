@@ -11,7 +11,7 @@ import { headlineOf } from '../claims/classifyAgentMessage.ts';
 import { groundSessionClaimsAndPlan } from '../claims/groundSessionClaims.ts';
 import { basename, clip, shortSha } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
-import { describeVerification } from '../state/reducer.ts';
+import { describeVerification, planState } from '../state/reducer.ts';
 import type {
   Activity,
   Claim,
@@ -25,6 +25,7 @@ import type {
 } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { whyUnknown } from '../state/verificationReducer.ts';
+import { mayWriteFiles } from '../verification/classifyCommand.ts';
 import { beganAfter, compareRuns, newestRun, openFailures } from '../verification/judgeRuns.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
 import { effectiveStatus } from './summarizeSession.ts';
@@ -482,12 +483,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
         : undefined,
       plan: state.plan.items.map((i) => ({ text: i.text, status: i.status })),
       files: files.map((f) => ({ path: f.path, mark: markOf(f) })),
-      runtimeMs: state.startedAt
-        ? Math.max(
-            0,
-            (state.lastEventAt ? Date.parse(state.lastEventAt) : now) - Date.parse(state.startedAt),
-          )
-        : undefined,
+      runtimeMs: runtime(state, now),
     },
     review: {
       glance:
@@ -535,8 +531,12 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
             ),
         )
         .map((f) => f.path);
+      // Without a record of its end, it cannot have outlived the session.
+      const over =
+        !s.endedAt && status !== 'working' && status !== 'waiting' && s.background !== true;
       return {
         ...s,
+        ...(over ? { endedAt: state.endedAt ?? state.lastEventAt } : {}),
         ...(filesChanged.length > 0 ? { filesChanged } : {}),
       };
     }),
@@ -587,6 +587,20 @@ export function whyUncovered(judged: SessionJudgment): string {
     : `The last passing check ran in another folder (${describeVerification(lastPass)}).`;
 }
 
+/** How long the agent worked: the turns, without the hours between them. */
+function runtime(state: RunState, now: number): number | undefined {
+  if (!state.startedAt) return undefined;
+  const last = state.lastEventAt ? Date.parse(state.lastEventAt) : now;
+  if (state.turns.length === 0) return Math.max(0, last - Date.parse(state.startedAt));
+  let total = 0;
+  for (const turn of state.turns)
+    total += Math.max(
+      0,
+      (turn.endedAt ? Date.parse(turn.endedAt) : last) - Date.parse(turn.startedAt),
+    );
+  return total;
+}
+
 function countAfter(files: FileState[], at: string | undefined): number {
   return at === undefined ? files.length : files.filter((f) => f.lastChangedAt > at).length;
 }
@@ -610,11 +624,16 @@ function verdict(
 
   if (status === 'waiting' && state.waiting)
     return {
-      headline: 'Waiting for you',
+      // An answer leaves no record, so an approved command that still runs looks the same.
+      headline:
+        state.waiting.kind === 'permission' ? 'Asked for your permission' : 'Waiting for you',
       tone: 'attention',
       // A question the classifier read in the agent's message is the agent's word, not an event.
       epistemic: waitingEpistemic(state.waiting),
-      because: state.waiting.summary,
+      because:
+        state.waiting.kind === 'permission'
+          ? `No result yet: ${state.waiting.summary}`
+          : state.waiting.summary,
       at: state.waiting.since,
       refs: [],
     };
@@ -707,12 +726,33 @@ function verdict(
       refs: [],
     };
 
+  if (state.turns.length === 0)
+    return { headline: 'Nothing recorded yet', tone: 'neutral', epistemic: 'observed', refs: [] };
+  const unrecorded = unrecordedChanges(state);
   return {
-    headline: state.turns.length === 0 ? 'Nothing recorded yet' : 'No files changed',
+    headline: unrecorded ? 'No edits recorded' : 'No files changed',
     tone: 'neutral',
     epistemic: 'observed',
+    because: unrecorded,
     refs: [],
   };
+}
+
+/** Why a session without an edit may still have changed files, or undefined when nothing says so. */
+export function unrecordedChanges(state: RunState): string | undefined {
+  if (state.counters.filesChanged > 0) return undefined;
+  const dirty = state.git.newlyDirty ?? 0;
+  if (dirty > 0)
+    return `No edits recorded by edit tools. Git shows ${dirty} changed file${dirty === 1 ? '' : 's'}.`;
+  const commits = state.git.commits.length;
+  if (commits > 0)
+    return `No edits recorded by edit tools. The session made ${commits} commit${commits === 1 ? '' : 's'}.`;
+  const wrote = Object.values(state.activities).some(
+    (a) => a.input.kind === 'command' && a.status !== 'running' && mayWriteFiles(a.input.command),
+  );
+  return wrote
+    ? 'No edits recorded by edit tools. Commands ran that may have changed files.'
+    : undefined;
 }
 
 function claimLine(c: Claim): Line {
@@ -790,12 +830,12 @@ function whatLines(
       at: turn.endedAt,
       author: 'agent',
     });
-  } else if (turn?.headline) {
+  } else if (turn?.latest ?? turn?.headline) {
     lines.push({
-      text: turn.headline,
+      text: turn?.latest ?? turn?.headline ?? '',
       epistemic: 'reported',
       refs: [],
-      at: turn.startedAt,
+      at: turn?.startedAt,
       author: 'agent',
     });
   }
@@ -809,7 +849,7 @@ function whatLines(
   const commits = state.git.commits;
   if (commits.length > 0)
     lines.push({
-      text: `${commits.length} commit${commits.length === 1 ? '' : 's'}: ${commits.map((c) => shortSha(c.sha || '???????')).join(', ')}`,
+      text: `${commits.length} commit${commits.length === 1 ? '' : 's'}: ${commits.map((c) => (c.sha ? shortSha(c.sha) : 'id not shown in the output')).join(', ')}`,
       epistemic: 'observed',
       refs: commits.map((c) => c.callId ?? '').filter(Boolean),
     });
@@ -821,7 +861,9 @@ function changesGlance(state: RunState): string {
   const parts: string[] = [];
   parts.push(
     c.filesChanged === 0
-      ? 'No files changed'
+      ? unrecordedChanges(state)
+        ? 'No edits recorded'
+        : 'No files changed'
       : `${c.filesChanged} file${c.filesChanged === 1 ? '' : 's'} changed (+${c.linesAdded} −${c.linesRemoved})`,
   );
   if (c.commands > 0) parts.push(`${c.commands} command${c.commands === 1 ? '' : 's'}`);
@@ -1117,16 +1159,8 @@ function leftSection(state: RunState): SessionView['left'] {
       source: 'agent',
       refs: [c.id],
     });
-  const pending = state.plan.items.filter(
-    (i) => i.status === 'pending' || i.status === 'in_progress',
-  ).length;
   const parts: string[] = [];
-  if (state.plan.items.length > 0)
-    parts.push(
-      pending === 0
-        ? 'All plan steps done'
-        : `${pending} of ${state.plan.items.length} steps remaining`,
-    );
+  if (state.plan.items.length > 0) parts.push(planState(state.plan.items));
   if (failing.length > 0)
     parts.push(`${failing.length} failing check${failing.length === 1 ? '' : 's'}`);
   if (remainingClaims.length > 0)

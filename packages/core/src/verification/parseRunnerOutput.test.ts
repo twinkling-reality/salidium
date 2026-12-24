@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyCommand, detectDestructiveCommand, detectGitCommand } from './classifyCommand.ts';
+import { classifyCommand, detectDestructiveCommand, detectGitWork } from './classifyCommand.ts';
 import { parseRunnerOutput, RUNNER_METHOD } from './parseRunnerOutput.ts';
 
 describe('classifyCommand', () => {
@@ -55,9 +55,9 @@ describe('classifyCommand', () => {
     expect(detectDestructiveCommand('git push --force origin main')?.id).toBe('git-force-push');
     expect(detectDestructiveCommand('git commit -m x --no-verify')?.id).toBe('no-verify');
     expect(detectDestructiveCommand('ls')).toBeUndefined();
-    expect(detectGitCommand('git commit -m "x"')).toBe('commit');
-    expect(detectGitCommand('git -C /repo push origin HEAD')).toBe('push');
-    expect(detectGitCommand('git status')).toBeUndefined();
+    expect(detectGitWork('git commit -m "x"')).toEqual({ commit: { amend: false } });
+    expect(detectGitWork('git -C /repo push origin HEAD')).toEqual({ push: true });
+    expect(detectGitWork('git status')).toEqual({});
   });
 });
 

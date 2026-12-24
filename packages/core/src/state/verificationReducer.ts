@@ -1,7 +1,7 @@
 import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
-import { detectGitCommand } from '../verification/classifyCommand.ts';
+import { detectGitWork } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { openFailures } from '../verification/judgeRuns.ts';
+import { beganAfter, openFailures } from '../verification/judgeRuns.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { msBetween } from './fidelity.ts';
 import type { Activity, RunState, Turn, Verification } from './runState.ts';
@@ -22,40 +22,17 @@ export function onCommandCompleted(
 
   if (result.gitOperation) {
     state.git.operations.push({ op: result.gitOperation, at: e.ts, callId: a.callId });
-    if (result.gitOperation.commit) {
-      state.git.commits.push({
-        sha: result.gitOperation.commit.sha,
-        at: e.ts,
-        callId: a.callId,
-        kind: result.gitOperation.commit.kind,
-      });
-      state.git.head = result.gitOperation.commit.sha;
-      log.add('what', `Committed ${shortSha(result.gitOperation.commit.sha)}`, 'observed', {
-        sha: result.gitOperation.commit.sha,
-      });
+    const { commit, push } = result.gitOperation;
+    if (commit) recordCommit(state, a, e, log, commit.sha, commit.kind);
+    if (push) state.git.pushes.push({ branch: push.branch, at: e.ts, callId: a.callId });
+  } else if (!e.isError) {
+    const git = detectGitWork(command);
+    const output = result.outputExcerpt;
+    if (git.commit && !NOTHING_COMMITTED.test(output)) {
+      const sha = /\[[^\]]*\s([0-9a-f]{7,40})\]/.exec(output)?.[1] ?? '';
+      recordCommit(state, a, e, log, sha, git.commit.amend ? 'amend' : undefined);
     }
-    if (result.gitOperation.push) {
-      state.git.pushes.push({
-        branch: result.gitOperation.push.branch,
-        at: e.ts,
-        callId: a.callId,
-      });
-    }
-  } else {
-    const git = detectGitCommand(command);
-    if (git === 'commit' && !e.isError) {
-      const sha = /\[[^\]]*\s([0-9a-f]{7,40})\]/.exec(result.outputExcerpt)?.[1];
-      state.git.commits.push({ sha: sha ?? '', at: e.ts, callId: a.callId });
-      if (sha) state.git.head = sha;
-      log.add(
-        'what',
-        sha ? `Committed ${shortSha(sha)}` : 'Committed',
-        sha ? 'observed' : 'inferred',
-        { sha },
-      );
-    } else if (git === 'push' && !e.isError) {
-      state.git.pushes.push({ at: e.ts, callId: a.callId });
-    }
+    if (git.push) state.git.pushes.push({ at: e.ts, callId: a.callId });
   }
 
   const verifications = deriveVerifications(a, e.seq, state.cwd || undefined);
@@ -84,6 +61,25 @@ export function onCommandCompleted(
   }
 }
 
+const NOTHING_COMMITTED = /nothing (?:added )?to commit|no changes added to commit/i;
+
+function recordCommit(
+  state: RunState,
+  a: Activity,
+  e: StoredEvent,
+  log: ChangeLog,
+  sha: string,
+  kind: string | undefined,
+): void {
+  // An amended commit takes the place of the one before it.
+  if (/^amend/.test(kind ?? '')) state.git.commits.pop();
+  state.git.commits.push({ sha, at: e.ts, callId: a.callId, ...(kind ? { kind } : {}) });
+  if (sha) state.git.head = sha;
+  log.add('what', sha ? `Committed ${shortSha(sha)}` : 'Committed', sha ? 'observed' : 'inferred', {
+    sha: sha || undefined,
+  });
+}
+
 /** Records a derived verification: state, turn linkage, issue tracking, and one history line. */
 export function recordVerification(
   state: RunState,
@@ -94,6 +90,9 @@ export function recordVerification(
   turn: Turn | undefined,
   logChange = true,
 ) {
+  // The run may be read after the edit it did not see.
+  if (Object.values(state.files).some((file) => !beganAfter(verification, file)))
+    verification.stale = true;
   state.verifications.push(verification);
   turn?.verificationIds.push(verification.id);
   if (logChange) {

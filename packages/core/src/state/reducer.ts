@@ -4,6 +4,7 @@ import type {
   StoredEvent,
   StoredEventOf,
   ToolInput,
+  ToolResult,
 } from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { plainText } from '../claims/markdown.ts';
@@ -33,15 +34,29 @@ import {
 } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
-import type { Activity, Claim, RunState, Turn } from './runState.ts';
+import type { Activity, Claim, RunState, SubagentState, Turn } from './runState.ts';
 import {
   markSourceConflict,
   onCommandCompleted,
   recordToolFailure,
   recordVerification,
 } from './verificationReducer.ts';
+import {
+  agentMovedOn,
+  onNotification,
+  onPermissionRequested,
+  startWaiting,
+  stopWaiting,
+} from './waiting.ts';
 
 export { describeVerification } from './verificationReducer.ts';
+
+const OWN_RECORDS: ReadonlySet<StoredEvent['kind']> = new Set([
+  'ingest.warning',
+  'salidium.explanation',
+  'file.located',
+  'git.snapshot',
+]);
 
 /**
  * Folds one stored event into the run state, mutating it in place, and returns the semantic
@@ -53,7 +68,17 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
   const log = new ChangeLog(state.sessionId, event);
   state.latestSeq = event.seq;
   state.revision += 1;
-  state.lastEventAt = maxTs(state.lastEventAt, event.ts);
+  // Salidium's own records carry the time it wrote them, which says nothing about the agent.
+  if (!OWN_RECORDS.has(event.kind)) state.lastEventAt = maxTs(state.lastEventAt, event.ts);
+  if (
+    event.kind === 'session.started' ||
+    event.kind === 'turn.started' ||
+    event.kind === 'tool.called'
+  ) {
+    state.lastWorkAt = maxTs(state.lastWorkAt, event.ts);
+    // Work after the end is a resumed session. A line of the ended one that is read late is not.
+    if (state.endedAt && event.ts > state.endedAt) state.endedAt = undefined;
+  }
   if (event.redactions) state.counters.redactions += event.redactions;
   if (absorbed(state, event)) return log.changes;
 
@@ -71,7 +96,10 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
       if (event.cwd) state.cwd = event.cwd;
       break;
     case 'session.ended':
+      if (state.lastWorkAt && event.ts < state.lastWorkAt) break;
       state.endedAt = event.ts;
+      stopWaiting(state, () => true);
+      endRunningCalls(state, event.ts, () => true);
       log.add('status', 'Session ended', 'observed');
       break;
     case 'turn.started':
@@ -98,64 +126,39 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
       onToolFailed(state, event, log);
       break;
     case 'subagent.started':
-      setEntry(state.subagents, event.subagentId, {
-        id: event.subagentId,
-        agentType: event.agentType,
-        description: event.description,
-        startedAt: event.ts,
-        toolCalls: 0,
-        eventId: event.id,
-      });
-      log.add(
-        'how',
-        `Delegated to ${event.agentType ?? 'subagent'}: ${event.description ?? event.subagentId}`,
-        'observed',
-      );
+      onSubagentStarted(state, event, log);
       break;
     case 'subagent.ended': {
-      const s = ownEntry(state.subagents, event.subagentId);
-      if (s) {
+      const s = subagentFor(state, event.subagentId, event);
+      if (s.endedAt === undefined || event.ts >= s.endedAt) {
         s.endedAt = event.ts;
-        s.lastMessage = event.lastMessage ? clip(plainText(event.lastMessage), 600) : undefined;
-        if (s.lastMessage) s.eventId = event.id;
+        if (event.lastMessage) {
+          s.lastMessage = clip(plainText(event.lastMessage), 600);
+          s.eventId = event.id;
+        }
       }
-      log.add('how', `Subagent finished: ${s?.description ?? event.subagentId}`, 'observed');
+      stopWaiting(state, (wait) => wait.agentId === event.subagentId);
+      log.add('how', `Subagent finished: ${s.description ?? event.subagentId}`, 'observed');
       break;
     }
     case 'plan.updated':
       onPlanUpdated(state, event, log);
       break;
     case 'compaction': {
-      const last = state.lastCompactionAt ? Date.parse(state.lastCompactionAt) : Number.NaN;
-      const now = Date.parse(event.ts);
-      if (!Number.isNaN(last) && !Number.isNaN(now) && Math.abs(now - last) < 60_000) break;
-      state.lastCompactionAt = event.ts;
+      // The hook and the transcript both report it, up to a minute apart and in either order.
+      const at = Date.parse(event.ts);
+      const known = (state.compactedAt ?? []).some((t) => Math.abs(at - Date.parse(t)) < 60_000);
+      if (known) break;
+      state.compactedAt = [...(state.compactedAt ?? []), event.ts];
       state.counters.compactions += 1;
       log.add('status', 'Context compacted', 'observed');
       break;
     }
     case 'permission.requested':
-      state.waiting = {
-        kind: 'permission',
-        since: event.ts,
-        summary: event.summary,
-        seq: event.seq,
-        epistemic: 'observed',
-      };
+      onPermissionRequested(state, event);
       break;
     case 'notification':
-      if (
-        event.notificationType === 'idle_prompt' ||
-        event.notificationType === 'agent_needs_input'
-      ) {
-        state.waiting = {
-          kind: 'input',
-          since: event.ts,
-          summary: event.message,
-          seq: event.seq,
-          epistemic: 'observed',
-        };
-      }
+      onNotification(state, event);
       break;
     case 'git.snapshot':
       onGitSnapshot(state, event, log);
@@ -278,7 +281,8 @@ function openTurn(state: RunState, id: string, prompt: string, ts: string, seq: 
     open.prompt = prompt;
     return open;
   }
-  if (open && open.id !== id) closeTurn(open, ts, seq, 'interrupted', true);
+  // A turn that is read late belongs before the ones that began after it, and ends none of them.
+  if (open && open.id !== id && ts >= open.startedAt) closeTurn(open, ts, seq, 'interrupted', true);
   const turn: Turn = {
     id,
     index: state.turns.length,
@@ -290,8 +294,31 @@ function openTurn(state: RunState, id: string, prompt: string, ts: string, seq: 
     startSeq: seq,
   };
   state.turns.push(turn);
+  orderTurns(state);
+  const next = state.turns[turn.index + 1];
+  if (next) closeTurn(turn, next.startedAt, seq, 'interrupted', true);
   state.counters.turns = state.turns.length;
   return turn;
+}
+
+/** Turns in the order they began. Nearly always they are already. */
+function orderTurns(state: RunState): void {
+  const { turns } = state;
+  if (turns.every((turn, i) => i === 0 || (turns[i - 1]?.startedAt ?? '') <= turn.startedAt))
+    return;
+  turns.sort((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0));
+  for (const [index, turn] of turns.entries()) turn.index = index;
+}
+
+/** Calls whose result nobody will report any more. */
+function endRunningCalls(state: RunState, ts: string, ends: (a: Activity) => boolean): void {
+  state.running = state.running.filter((id) => {
+    const a = ownEntry(state.activities, id);
+    if (!a || !ends(a)) return Boolean(a);
+    a.status = 'unknown';
+    a.endedAt = ts;
+    return false;
+  });
 }
 
 function closeTurn(
@@ -313,11 +340,15 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;
   const existing = state.turns.find((t) => t.id === id);
   if (existing) {
-    if (existing.prompt) return;
+    if (existing.prompt) {
+      addPrompt(state, existing, e, log);
+      return;
+    }
     existing.prompt = e.prompt;
     existing.startedAt = e.ts;
     existing.startSeq = e.seq;
-    state.waiting = undefined;
+    orderTurns(state);
+    personAnswered(state, e.ts);
     const head = headlineOf(e.prompt, 140);
     log.add('why', head ? `Asked: ${head}` : 'New request', 'reported', {
       author: 'user',
@@ -326,12 +357,41 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
     return;
   }
   const turn = openTurn(state, id, e.prompt, e.ts, e.seq);
-  state.waiting = undefined;
+  personAnswered(state, e.ts);
   const head = headlineOf(e.prompt, 140);
   log.add('why', head ? `Asked: ${head}` : 'New request', 'reported', {
     author: 'user',
     turn: turn.index,
   });
+}
+
+/** A new prompt answers whatever the main agent asked before it. */
+function personAnswered(state: RunState, ts: string): void {
+  stopWaiting(state, (wait) => wait.agentId === undefined && wait.since <= ts);
+}
+
+/** A message the person sent while the agent was already working on this turn. */
+function addPrompt(
+  state: RunState,
+  turn: Turn,
+  e: StoredEventOf<'turn.started'>,
+  log: ChangeLog,
+): void {
+  const text = e.prompt.trim();
+  const same = (known: string) => known.trim() === text;
+  if (!text || same(turn.prompt) || turn.added?.some((a) => same(a.text))) return;
+  turn.added = [...(turn.added ?? []), { text: clip(text, 4000), at: e.ts, seq: e.seq }];
+  personAnswered(state, e.ts);
+  log.add('why', `Added: ${headlineOf(text, 140)}`, 'reported', {
+    author: 'user',
+    turn: turn.index,
+  });
+}
+
+/** The same account through two channels, or one that goes on where the other stopped. */
+function sameAccount(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((text) => text.replace(/\s+/g, ' ').trim().slice(0, 1000));
+  return x !== undefined && y !== undefined && (x.startsWith(y) || y.startsWith(x));
 }
 
 function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: ChangeLog) {
@@ -341,27 +401,37 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   }
   if (!turn) return;
   if (turn.endedAt && !turn.endInferred) {
-    if (e.lastMessage && !turn.lastMessage) {
-      turn.lastMessage = e.lastMessage;
-      recordClaim(state, e, e.lastMessage, 'final', log, turn);
+    const before = turn.lastMessage;
+    const same = !e.lastMessage || !before || sameAccount(e.lastMessage, before);
+    // A stop hook can send the agent back to work: the last account counts, not the first.
+    if (same || e.ts <= turn.endedAt) {
+      if (same && (e.lastMessage?.length ?? 0) > (before?.length ?? 0) && e.lastMessage) {
+        turn.lastMessage = e.lastMessage;
+        recordClaim(state, e, e.lastMessage, 'final', log, turn);
+      }
+      const { endedAt } = turn;
+      stopWaiting(
+        state,
+        (wait) => !wait.agentId && wait.kind !== 'question' && wait.since <= endedAt,
+      );
+      return;
     }
-    return;
   }
   turn.endInferred = false;
   turn.endedAt = e.ts;
   turn.endSeq = e.seq;
   turn.outcome = e.outcome;
-  turn.lastMessage = e.lastMessage;
+  turn.lastMessage = e.lastMessage ?? turn.lastMessage;
   turn.error = e.error;
-  state.waiting = undefined;
-  for (const id of state.running) {
-    const a = ownEntry(state.activities, id);
-    if (a && a.turnId === turn.id) {
-      a.status = 'unknown';
-      a.endedAt = e.ts;
-    }
+  if (state.turns.at(-1) === turn) stopWaiting(state, (wait) => !wait.agentId);
+  // A background agent works on after the main one stopped.
+  const goesOn = (agentId: string | undefined) =>
+    e.outcome === 'completed' && agentId !== undefined && isBackground(state, agentId);
+  endRunningCalls(state, e.ts, (a) => a.turnId === turn.id && !goesOn(a.agentId));
+  for (const lane of Object.values(state.subagents)) {
+    if (lane.endedAt || goesOn(lane.id)) continue;
+    if (lane.startedAt >= turn.startedAt && lane.startedAt <= e.ts) lane.endedAt = e.ts;
   }
-  state.running = state.running.filter((id) => ownEntry(state.activities, id)?.turnId !== turn.id);
 
   if (e.outcome === 'failed') {
     state.issues.push({
@@ -400,7 +470,10 @@ function onAgentMessage(state: RunState, e: StoredEventOf<'agent.message'>, log:
   if (!text) return;
   const turn = turnFor(state, e);
   const phase = e.phase ?? 'commentary';
-  if (turn && !turn.headline && !e.agentId) turn.headline = headlineOf(text, 140);
+  if (turn && !e.agentId) {
+    turn.headline ??= headlineOf(text, 140);
+    turn.latest = headlineOf(text, 300);
+  }
   recordClaim(state, e, text, phase, log, turn);
 }
 
@@ -431,8 +504,15 @@ function recordClaim(
       phase,
       epistemic: 'reported',
     };
-    if (state.claims.some((c) => c.text === claim.text && c.turnId === claim.turnId)) continue;
-    state.claims.push(claim);
+    const known = state.claims.find((c) => c.text === claim.text && c.turnId === claim.turnId);
+    // The transcript has the last message twice: as it was said, and as the end of the turn.
+    if (known && (phase !== 'final' || known.phase === 'final')) continue;
+    if (known) {
+      const wasSaid = known.kind === claim.kind;
+      Object.assign(known, { phase, kind: claim.kind, rule: claim.rule });
+      known.confidence = claim.confidence;
+      if (wasSaid && claim.kind !== 'question' && claim.kind !== 'summary') continue;
+    } else state.claims.push(claim);
     if (e.agentId) continue;
 
     switch (claim.kind) {
@@ -453,13 +533,14 @@ function recordClaim(
         break;
       case 'question':
         if (phase === 'final') {
-          state.waiting = {
-            kind: 'question',
-            since: e.ts,
-            summary: claim.text,
-            seq: e.seq,
-            epistemic: 'reported',
-          };
+          if (turn === undefined || state.turns.at(-1) === turn)
+            startWaiting(state, {
+              kind: 'question',
+              since: e.ts,
+              summary: claim.text,
+              seq: e.seq,
+              epistemic: 'reported',
+            });
           log.add('review', `Agent asks: ${claim.text}`, 'reported', {
             claim: claim.kind,
             rule: claim.rule,
@@ -540,17 +621,29 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
   if (e.input.kind === 'command') state.counters.commands += 1;
   turn?.activityIds.push(e.callId);
   const lane = e.agentId ? ownEntry(state.subagents, e.agentId) : undefined;
-  if (lane) lane.toolCalls += 1;
+  if (lane) {
+    lane.toolCalls += 1;
+    if (lane.endedAt && e.ts > lane.endedAt) lane.endedAt = undefined;
+  } else if (turn && !e.agentId && turn.endedAt && !turn.endInferred && e.ts > turn.endedAt) {
+    // The agent went back to work on the same request, so the turn is not over.
+    if (state.turns.at(-1) === turn) {
+      turn.endedAt = undefined;
+      turn.outcome = undefined;
+    }
+  }
+  agentMovedOn(state, e.agentId, e.callId, e.ts);
 
   if (e.input.kind === 'question') {
     const q = e.input.questions[0] ?? 'question';
-    state.waiting = {
+    startWaiting(state, {
       kind: 'question',
       since: e.ts,
       summary: q,
       seq: e.seq,
       epistemic: 'observed',
-    };
+      callId: e.callId,
+      ...(e.agentId ? { agentId: e.agentId } : {}),
+    });
   }
 }
 
@@ -635,6 +728,88 @@ function upgradeLateToolCall(
   }
 }
 
+type SubagentResult = Extract<ToolResult, { kind: 'subagent' }>;
+
+/** The record of a subagent, whichever file names it first. */
+function subagentFor(state: RunState, id: string, e: StoredEvent): SubagentState {
+  const known = ownEntry(state.subagents, id);
+  if (known) return known;
+  const lane: SubagentState = { id, startedAt: e.ts, toolCalls: 0, eventId: e.id };
+  for (const a of Object.values(state.activities)) if (a.agentId === id) lane.toolCalls += 1;
+  setEntry(state.subagents, id, lane);
+  return lane;
+}
+
+function isBackground(state: RunState, agentId: string): boolean {
+  const lane = ownEntry(state.subagents, agentId);
+  return lane !== undefined && lane.background !== false && !lane.endedAt;
+}
+
+function onSubagentStarted(
+  state: RunState,
+  e: StoredEventOf<'subagent.started'>,
+  log: ChangeLog,
+): void {
+  const known = ownEntry(state.subagents, e.subagentId);
+  const lane = subagentFor(state, e.subagentId, e);
+  if (e.ts < lane.startedAt) lane.startedAt = e.ts;
+  lane.agentType = e.agentType ?? lane.agentType;
+  lane.description = e.description ?? lane.description;
+  // The result of its call was read first. The start adds to it and does not reopen it.
+  if (known?.returned) return;
+  if (known?.endedAt && e.ts > known.endedAt) lane.endedAt = undefined;
+  // Its call failed or was stopped, which was read first.
+  const stopped = Object.values(state.activities).find(
+    (a) => a.kind === 'subagent' && startedDuring(lane, a) && isStopped(a),
+  );
+  if (stopped) lane.endedAt = stopped.endedAt;
+  log.add(
+    'how',
+    `Delegated to ${lane.agentType ?? 'subagent'}: ${lane.description ?? e.subagentId}`,
+    'observed',
+  );
+}
+
+const isStopped = (a: Activity) => a.isError || a.failureCause !== undefined;
+
+function startedDuring(lane: SubagentState, call: Activity): boolean {
+  return (
+    lane.startedAt >= call.startedAt && call.endedAt !== undefined && lane.startedAt <= call.endedAt
+  );
+}
+
+/** A subagent call that failed or was stopped names no subagent. One that began during it is it. */
+function onSubagentStopped(state: RunState, a: Activity): void {
+  const during = Object.values(state.subagents).filter(
+    (lane) => !lane.endedAt && !lane.returned && startedDuring(lane, a),
+  );
+  if (during.length === 1 && during[0]) during[0].endedAt = a.endedAt;
+}
+
+/** The call that started a subagent came back: with its report, or only with "started". */
+function onSubagentResult(
+  state: RunState,
+  a: Activity,
+  result: SubagentResult,
+  e: StoredEvent,
+): void {
+  if (!result.agentId) return;
+  const lane = subagentFor(state, result.agentId, e);
+  if (a.startedAt < lane.startedAt) lane.startedAt = a.startedAt;
+  lane.returned = true;
+  if (a.input.kind === 'subagent') {
+    lane.description ??= a.input.description;
+    lane.agentType ??= a.input.agentType;
+  }
+  if (result.status === 'launched') {
+    lane.background = true;
+    return;
+  }
+  lane.background = false;
+  lane.endedAt = lane.endedAt ?? e.ts;
+  lane.lastMessage = lane.lastMessage ?? result.summaryExcerpt;
+}
+
 function completeActivity(state: RunState, callId: string, e: StoredEvent): Activity | undefined {
   const a = ownEntry(state.activities, callId);
   if (!a) return undefined;
@@ -643,9 +818,16 @@ function completeActivity(state: RunState, callId: string, e: StoredEvent): Acti
   a.seqCompleted = e.seq;
   rememberEventId(a, e.id);
   state.running = state.running.filter((id) => id !== callId);
-  if (state.waiting && (state.waiting.kind === 'permission' || state.waiting.kind === 'input'))
-    state.waiting = undefined;
+  agentMovedOn(state, a.agentId, a.callId, e.ts);
   return a;
+}
+
+/** A call its turn left unfinished, whose result arrives after all: take it like any other. */
+function awaitResult(state: RunState, a: Activity): void {
+  if (a.status !== 'unknown' || a.seqCompleted !== undefined || a.sourceConflict) return;
+  a.status = 'running';
+  a.endedAt = undefined;
+  state.running.push(a.callId);
 }
 
 function onToolCompleted(state: RunState, e: StoredEventOf<'tool.completed'>, log: ChangeLog) {
@@ -673,6 +855,7 @@ function onToolCompleted(state: RunState, e: StoredEventOf<'tool.completed'>, lo
     turn?.activityIds.push(e.callId);
     state.running.push(e.callId);
   }
+  awaitResult(state, a);
   if (a.status !== 'running') {
     upgradeCompletedActivity(state, a, e, log);
     return;
@@ -686,7 +869,6 @@ function onToolCompleted(state: RunState, e: StoredEventOf<'tool.completed'>, lo
   a.durationMs = e.durationMs ?? a.durationMs ?? msBetween(a.startedAt, e.ts);
   if (e.result.kind === 'command') a.exit = e.result.exit;
   if (e.isError) state.counters.toolFailures += 1;
-  if (a.kind === 'question' && state.waiting?.kind === 'question') state.waiting = undefined;
 
   const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
 
@@ -698,13 +880,7 @@ function onToolCompleted(state: RunState, e: StoredEventOf<'tool.completed'>, lo
       onCommandCompleted(state, a, e, log, turn);
       break;
     case 'subagent':
-      {
-        const s = e.result.agentId ? ownEntry(state.subagents, e.result.agentId) : undefined;
-        if (s) {
-          s.endedAt = s.endedAt ?? e.ts;
-          s.lastMessage = s.lastMessage ?? e.result.summaryExcerpt;
-        }
-      }
+      onSubagentResult(state, a, e.result, e);
       break;
     default:
       if (a.kind === 'mcp' || a.input.kind === 'mcp') {
@@ -877,6 +1053,7 @@ function onToolFailedInner(state: RunState, e: StoredEventOf<'tool.failed'>, log
     rememberEventId(a, e.id);
     return;
   }
+  awaitResult(state, a);
   if (a.status !== 'running') {
     if (
       a.result?.kind === 'command' &&
@@ -895,9 +1072,9 @@ function onToolFailedInner(state: RunState, e: StoredEventOf<'tool.failed'>, log
   a.resultDurationExplicit = e.durationMs !== undefined;
   a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
   if (e.exit) a.exit = e.exit;
+  if (a.kind === 'subagent') onSubagentStopped(state, a);
   if (e.cause === 'rejected' || e.cause === 'denied') {
     a.status = 'unknown';
-    if (state.waiting?.kind === 'question' && a.kind === 'question') state.waiting = undefined;
     log.add(
       'review',
       `${e.cause === 'rejected' ? 'You rejected' : 'Denied'}: ${a.title}`,
@@ -945,21 +1122,36 @@ function upgradeFailedActivity(
   recordToolFailure(state, a, e, log);
 }
 
+/** How far a plan is. Dropped steps are not done ones. */
+export function planState(items: readonly PlanItem[]): string {
+  const open = items.filter((i) => i.status === 'pending' || i.status === 'in_progress').length;
+  const dropped = items.filter((i) => i.status === 'cancelled').length;
+  if (open > 0) return `${open} of ${items.length} steps remaining`;
+  if (dropped === 0) return 'All plan steps done';
+  const done = items.length - dropped;
+  return done === 0
+    ? 'All plan steps were cancelled'
+    : `${done} plan step${done === 1 ? '' : 's'} done, ${dropped} cancelled`;
+}
+
 function onPlanUpdated(state: RunState, e: StoredEventOf<'plan.updated'>, log: ChangeLog) {
   const before = state.plan.items;
   let items: PlanItem[];
   if (e.mode === 'replace') {
-    items = e.items.map((i) => ({ ...i }));
+    items = e.items.map(({ statusKnown: _known, ...i }) => i);
   } else {
     const byId = new Map(before.map((i) => [i.id, { ...i }]));
-    for (const i of e.items) {
+    // The steps of an approved plan are only its text. Once the agent tracks tasks, those count.
+    if (e.items.some((i) => !i.id.startsWith('plan:')))
+      for (const id of byId.keys()) if (id.startsWith('plan:')) byId.delete(id);
+    for (const { statusKnown, ...i } of e.items) {
       const prev = byId.get(i.id);
       byId.set(
         i.id,
         prev
           ? {
               ...prev,
-              status: i.status,
+              status: statusKnown === false ? prev.status : i.status,
               text: i.text || prev.text,
               activeForm: i.activeForm ?? prev.activeForm,
             }
@@ -1007,16 +1199,30 @@ function onPlanUpdated(state: RunState, e: StoredEventOf<'plan.updated'>, log: C
   if (e.explanation) log.add('why', `Plan changed: ${e.explanation}`, 'reported');
   const changed = JSON.stringify(before) !== JSON.stringify(items);
   if (!isNewPlan && newlyDone.length === 0 && !inProgress && changed) {
-    log.add(
-      'left',
-      pending > 0 ? `${pending} of ${items.length} steps remaining` : 'All plan steps completed',
-      'planned',
-      { pending, total: items.length },
-    );
+    log.add('left', planState(items), 'planned', { pending, total: items.length });
   }
 }
 
+function commitOf(state: RunState, head: string) {
+  return state.git.commits.find((c) => c.sha && (head.startsWith(c.sha) || c.sha.startsWith(head)));
+}
+
 function onGitSnapshot(state: RunState, e: StoredEventOf<'git.snapshot'>, log: ChangeLog) {
+  const anchor = { root: e.repoRoot, head: e.head, branch: e.branch, at: e.ts };
+  if (e.trigger === 'turn.ended' || e.trigger === 'commit') state.git.atTurnEnd = anchor;
+  // A look at another repository says nothing about this session's branch and HEAD.
+  if (state.repoRoot && e.repoRoot !== state.repoRoot && e.repoRoot !== state.worktree?.root) {
+    const heads = state.git.otherHeads ?? {};
+    state.git.otherHeads = heads;
+    const before = ownEntry(heads, e.repoRoot);
+    if (e.head) setEntry(heads, e.repoRoot, e.head);
+    if (before && e.head && before !== e.head && !commitOf(state, e.head))
+      log.add('what', `HEAD of ${basename(e.repoRoot)} moved to ${shortSha(e.head)}`, 'observed', {
+        sha: e.head,
+        branch: e.branch,
+      });
+    return;
+  }
   const prevHead = state.git.head;
   state.git.head = e.head ?? state.git.head;
   state.git.branch = e.branch ?? state.git.branch;
@@ -1025,15 +1231,17 @@ function onGitSnapshot(state: RunState, e: StoredEventOf<'git.snapshot'>, log: C
     if (state.worktree) state.worktree.branch = e.branch;
   }
   state.git.dirtyCount = e.dirty ? e.dirty.length + (e.dirtyTruncated ? 1 : 0) : undefined;
+  if (e.dirty) {
+    const paths = e.dirty.map((d) => d.path);
+    if (e.trigger === 'session.started') state.git.dirtyAtStart ??= paths;
+    const atStart = state.git.dirtyAtStart;
+    if (atStart) state.git.newlyDirty = paths.filter((path) => !atStart.includes(path)).length;
+  }
   state.git.snapshotAt = e.ts;
   if (!state.repoRoot) state.repoRoot = e.repoRoot;
-  const anchor = { root: e.repoRoot, head: e.head, branch: e.branch, at: e.ts };
   if (e.trigger === 'session.started' && !state.git.atStart) state.git.atStart = anchor;
-  if (e.trigger === 'turn.ended' || e.trigger === 'commit') state.git.atTurnEnd = anchor;
   if (e.head && prevHead && e.head !== prevHead) {
-    const known = state.git.commits.find(
-      (c) => c.sha && (e.head?.startsWith(c.sha) || c.sha.startsWith(e.head ?? '')),
-    );
+    const known = commitOf(state, e.head);
     if (known) {
       if (known.sha.length < e.head.length) known.sha = e.head;
     } else {

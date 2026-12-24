@@ -226,7 +226,8 @@ export function parseClaudeCodeHookPayload(
     case 'TaskCreated': {
       const id = asString(p.task_id);
       const text = asString(p.task_subject) ?? '';
-      if (!id || !text) return [];
+      // A subagent keeps its own tasks. They are no steps of the main plan.
+      if (!id || !text || agentId) return [];
       return [
         {
           ...base(makeEventId(sessionId, 'plan', 'hook', 'created', id)),
@@ -238,7 +239,7 @@ export function parseClaudeCodeHookPayload(
     }
     case 'TaskCompleted': {
       const id = asString(p.task_id);
-      if (!id) return [];
+      if (!id || agentId) return [];
       return [
         {
           ...base(makeEventId(sessionId, 'plan', 'hook', 'completed', id)),

@@ -224,6 +224,8 @@ export const PlanItemSchema = z.object({
   text: z.string(),
   status: PlanItemStatusSchema,
   activeForm: z.string().optional(),
+  /** False when the provider changed a step without saying its status: the known one stays. */
+  statusKnown: z.literal(false).optional(),
 });
 export type PlanItem = z.infer<typeof PlanItemSchema>;
 

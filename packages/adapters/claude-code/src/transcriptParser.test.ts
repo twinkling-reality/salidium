@@ -400,8 +400,8 @@ describe('ClaudeCodeTranscriptParser', () => {
     ])
       if (e) applyEvent(state, { ...e, seq: seq++ } as StoredEvent);
     expect(state.turns).toHaveLength(1);
-    // The hook's last_assistant_message arrived first and wins; the transcript's later end record does not overwrite it.
-    expect(state.turns[0]?.lastMessage).toBe('done');
+    // A stop hook can send the agent back to work, so an account that is later and different counts.
+    expect(state.turns[0]?.lastMessage).toMatch(/^## Summary/);
     const post = hookEvents.find((e) => e.kind === 'tool.completed');
     expect(post?.kind === 'tool.completed' && post.durationMs).toBe(12);
     expect(

@@ -2,7 +2,7 @@ import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { redactEvent } from './redaction/redactEvent.ts';
 import { createRedactor } from './redaction/redactText.ts';
-import { detectGitCommand } from './verification/classifyCommand.ts';
+import { detectGitWork } from './verification/classifyCommand.ts';
 
 const secret = 'tr0ub4dor-Kx81';
 
@@ -47,7 +47,7 @@ describe('a git command with many options', () => {
   it.each(['-c', '-C'])('reads a git command with %s repeated in linear time', (flag) => {
     const time = (count: number) => {
       const started = performance.now();
-      detectGitCommand(`git ${`${flag} `.repeat(count)}x`);
+      detectGitWork(`git ${`${flag} `.repeat(count)}x`);
       return performance.now() - started;
     };
     time(20);

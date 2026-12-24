@@ -519,14 +519,47 @@ export function detectDestructiveCommand(
   return undefined;
 }
 
-// `-c` and `-C` always take a value. Read as a bare flag too, a row of them had a number of readings
-// that grew with every one, and a command of 119 characters took six seconds.
-const GIT_OPTS = String.raw`(?:(?:-[cC]\s+\S+|--[\w-]+(?:=\S+)?|-(?![cC]\s)\w)\s+){0,50}`;
-const GIT_COMMIT = new RegExp(String.raw`(^|\s)git\s+${GIT_OPTS}commit\b`);
-const GIT_PUSH = new RegExp(String.raw`(^|\s)git\s+${GIT_OPTS}push\b`);
+export interface GitWork {
+  commit?: { amend: boolean };
+  push?: true;
+}
 
-export function detectGitCommand(command: string): 'commit' | 'push' | undefined {
-  if (GIT_PUSH.test(command)) return 'push';
-  if (GIT_COMMIT.test(command)) return 'commit';
-  return undefined;
+/** Options of `git` itself that take the next word as their value. */
+const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace']);
+
+/**
+ * Whether a command commits or pushes. Read word by word from the start of each step, so a search for
+ * "git push", a message that mentions it, a dry run and a request for help are none.
+ */
+export function detectGitWork(command: string): GitWork {
+  const work: GitWork = {};
+  for (const segment of splitSegments(command)) {
+    const firstLine = segment.real.trimStart().split('\n', 1)[0] ?? '';
+    const words =
+      normalize(firstLine.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'x'))?.text.split(' ') ?? [];
+    if (words[0] !== 'git') continue;
+    let at = 1;
+    while (words[at]?.startsWith('-')) at += GIT_VALUED.has(words[at] ?? '') ? 2 : 1;
+    const sub = words[at];
+    if (sub !== 'commit' && sub !== 'push') continue;
+    if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(segment.masked)) continue;
+    if (sub === 'commit') work.commit = { amend: /\s--amend(?=\s|$)/.test(segment.masked) };
+    else if (!/\s-n(?=\s|$)/.test(segment.masked)) work.push = true;
+  }
+  return work;
+}
+
+const READS_ONLY =
+  /^(ls|cat|head|tail|grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|du|df|env|printenv|sort|uniq|cut|diff|jq|less|more|type|curl|cd|export|set|true|sleep|date|whoami|git (status|log|diff|show|blame|branch|remote|rev-parse|ls-files|fetch))(\s|$)/;
+
+/** Whether a command may have written files that no edit tool reports. Checks count as reading. */
+export function mayWriteFiles(command: string): boolean {
+  if (/(?:^|[^&\d>])>>?\s*(?!\/dev\/null|&)[^\s&]/.test(maskLiterals(command))) return true;
+  return splitSegments(command).some((segment) => {
+    const text = normalize(segment.masked)?.text;
+    if (!text) return false;
+    if (/^sed\s+(?!.*\s-i)|^awk\s/.test(`${text} `) && !/\s-i/.test(text)) return false;
+    if (READS_ONLY.test(text)) return /^find\s.*-(delete|exec)/.test(text);
+    return !RULES.some((rule) => rule.pattern.test(text));
+  });
 }

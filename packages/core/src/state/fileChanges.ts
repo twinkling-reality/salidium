@@ -1,4 +1,5 @@
 import type { FileChange, StoredEvent, StoredEventOf } from '@salidium/protocol';
+import { beganAfter } from '../verification/judgeRuns.ts';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from './runState.ts';
@@ -81,6 +82,18 @@ export function applyFileChange(
     log.add('review', `Patch not applied: ${basename(change.path)}`, 'observed');
     return;
   }
+  const from =
+    change.movedFrom && change.movedFrom !== change.path
+      ? ownEntry(state.files, change.movedFrom)
+      : undefined;
+  if (from && !ownEntry(state.files, change.path)) {
+    // The same file under a new name: its history goes along, and the old name is gone.
+    delete state.files[from.path];
+    for (const t of state.turns)
+      t.filesTouched = t.filesTouched.map((path) => (path === from.path ? change.path : path));
+    from.path = change.path;
+    setEntry(state.files, change.path, from);
+  }
   const existing = ownEntry(state.files, change.path);
   const file: FileState = existing ?? {
     path: change.path,
@@ -102,18 +115,21 @@ export function applyFileChange(
   file.linesAdded += change.linesAdded;
   file.linesRemoved += change.linesRemoved;
   if (!file.kinds.includes(change.change)) file.kinds.push(change.change);
-  file.lastChangedAt = e.ts > file.lastChangedAt ? e.ts : file.lastChangedAt;
-  file.lastChangeSeq = e.seq;
-  file.lastCallId = a.callId;
-  file.lastAgentId = e.agentId;
-  if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
+  // An older edit that is read late adds its lines, but the newest edit stays the last one.
+  if (e.ts >= file.lastChangedAt) {
+    file.lastChangedAt = e.ts;
+    file.lastChangeSeq = e.seq;
+    file.lastCallId = a.callId;
+    file.lastAgentId = e.agentId;
+    if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
+  } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
   if (change.userModifiedBefore) file.userModifiedBefore = true;
   if (change.linesRemovedUnknown) markRemovedUnknown(state, file);
   if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
   if (turn && !turn.filesTouched.includes(change.path)) turn.filesTouched.push(change.path);
   state.counters.linesAdded += change.linesAdded;
   state.counters.linesRemoved += change.linesRemoved;
-  for (const v of state.verifications) if (v.at <= e.ts) v.stale = true;
+  for (const v of state.verifications) if (!beganAfter(v, file)) v.stale = true;
 
   const verb = changeVerb(change.change);
   const delta =

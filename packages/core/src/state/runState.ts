@@ -94,9 +94,15 @@ export interface RunState {
   usage: UsageState;
   /** Ids of tool calls started but not completed (per agent lane). */
   running: string[];
+  /** The newest of `waits`. */
   waiting?: WaitingState;
+  /** What each agent waits for. */
+  waits?: WaitingState[];
   startLogged?: boolean;
-  lastCompactionAt?: string;
+  /** Newest start of work: a session, a turn or a call. An older end is not the end. */
+  lastWorkAt?: string;
+  /** When each counted compaction happened. */
+  compactedAt?: string[];
 }
 
 export interface Turn {
@@ -107,8 +113,12 @@ export interface Turn {
   endedAt?: string;
   outcome?: 'completed' | 'interrupted' | 'failed';
   lastMessage?: string;
+  /** What the person added while the agent was working on this turn. */
+  added?: Array<{ text: string; at: string; seq: number }>;
   /** First non-empty line of the first agent message in this turn (agent-reported). */
   headline?: string;
+  /** The same of the newest message: what the agent said last when no end was recorded. */
+  latest?: string;
   activityIds: string[];
   filesTouched: string[];
   verificationIds: string[];
@@ -310,6 +320,10 @@ export interface SubagentState {
   endedAt?: string;
   lastMessage?: string;
   toolCalls: number;
+  /** The call that started it came back, with a report or only with the news that it started. */
+  returned?: boolean;
+  /** Whether it runs beside the main agent. Absent: not known. */
+  background?: boolean;
   /**
    * The record this lane's row is reading from: the report it wrote back, or the record that
    * started it when it never wrote one. Every other statement on the page can be opened; this
@@ -346,6 +360,11 @@ export interface GitState {
   head?: string;
   branch?: string;
   dirtyCount?: number;
+  /** Changed paths at the start, and how many more there are now. */
+  dirtyAtStart?: string[];
+  newlyDirty?: number;
+  /** The last known HEAD of other repositories the session worked in. */
+  otherHeads?: Record<string, string>;
   snapshotAt?: string;
   commits: Array<{ sha: string; at: string; callId?: string; kind?: string }>;
   /** HEAD changes observed without a corresponding commit (checkout, reset, pull). */
@@ -412,6 +431,10 @@ export interface WaitingState {
   since: string;
   summary: string;
   seq: number;
+  /** The subagent that waits. Absent: the main agent. */
+  agentId?: string;
+  /** The call that waits for the answer. */
+  callId?: string;
   /**
    * How Salidium knows the session is waiting. A permission request, a provider notification, or a
    * question tool call is observed; a question the claim classifier read in the agent's final
