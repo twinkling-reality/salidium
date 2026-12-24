@@ -30,17 +30,39 @@ function isLineEnd(text: string, at: number): boolean {
   return /^(?:$|[\n\r\\%"'`,])/.test(text.slice(at, at + 1));
 }
 
+/** What stands before a mark on its line: a line number, or the name of a file, as `grep -rn` does. */
+const LINE_START = /(?:^|\n|(?<!\\)\\+[nr]|%0[AD])((?:(?!\\+[nr]|%0[AD])[^\n]){1,300})$/i;
+
+/** The same before the other lines of the key, with other numbers. */
+function linePrefix(text: string, mark: number): RegExp | undefined {
+  const prefix = LINE_START.exec(text.slice(Math.max(0, mark - 302), mark))?.[1];
+  if (!prefix || !/[A-Za-z0-9]/.test(prefix)) return undefined;
+  const [, before = '', number = '', after = ''] = /^(.*?)(\d{0,7})(\D*)$/s.exec(prefix) ?? [];
+  const literal = (part: string) => part.replace(/[^A-Za-z0-9\s]/g, '\\$&');
+  const name = literal(before.trimStart());
+  return new RegExp(`[ \\t]*${name}${number && '[ \\t]*\\d{1,7}'}${literal(after)}`, 'y');
+}
+
 /**
  * Where the lines of a key that begins at `from` stop, or `from` when none follow, and whether
  * there is nothing but such lines up to `limit`.
  */
-function keyLinesEnd(text: string, from: number, limit: number): { end: number; reached: boolean } {
+function keyLinesEnd(
+  text: string,
+  from: number,
+  limit: number,
+  prefix?: RegExp,
+): { end: number; reached: boolean } {
   let at = from;
   let end = from;
   let full = false;
   while (at < limit) {
     PEM_BREAK.lastIndex = at;
     at = Math.min(limit, at + (PEM_BREAK.exec(text)?.[0].length ?? 0));
+    if (prefix && at > from) {
+      prefix.lastIndex = at;
+      at += prefix.exec(text)?.[0].length ?? 0;
+    }
     if (at >= limit) break;
     PEM_HEADER.lastIndex = at;
     const header = PEM_HEADER.exec(text)?.[0];
@@ -71,7 +93,7 @@ function endWithout(line: string, from: number): number {
 }
 
 /** Where the lines of a key that ends at `to` start, looking back no farther than `from`. */
-function keyLinesStart(text: string, from: number, to: number): number {
+function keyLinesStart(text: string, from: number, to: number, prefix?: RegExp): number {
   // Cut out first, so that a search for a break never runs on past `to`.
   const region = text.slice(from, to);
   const lines: Array<{ at: number; line: string }> = [];
@@ -85,7 +107,11 @@ function keyLinesStart(text: string, from: number, to: number): number {
   let start = to;
   for (let i = lines.length - 1; i >= 0; i--) {
     const { at, line } = lines[i] as { at: number; line: string };
-    const mark = /^[\s"'`,|>#*+-]*/.exec(line)?.[0].length ?? 0;
+    let mark = /^[\s"'`,|>#*+-]*/.exec(line)?.[0].length ?? 0;
+    if (prefix) {
+      prefix.lastIndex = mark;
+      mark += prefix.exec(line)?.[0].length ?? 0;
+    }
     const body = line.slice(mark, endWithout(line, mark));
     if (/^(?:[A-Za-z0-9+/=]|%2[BF]|%3D)*$/i.test(body)) {
       // The first line may be the rest of one that was cut.
@@ -112,6 +138,7 @@ export function privateKeys(text: string): KeySpan[] {
     const after = mark.index + mark[0].length;
     let start = mark.index;
     let end = after;
+    const prefix = linePrefix(text, mark.index);
     if (mark[1] === 'BEGIN') {
       const next = marks[i + 1];
       const limit = next?.index ?? text.length;
@@ -121,7 +148,7 @@ export function privateKeys(text: string): KeySpan[] {
       const near = () => (marks[close]?.index ?? Number.POSITIVE_INFINITY) - after <= PEM_ANY_BODY;
       while (near() && marks[close]?.[1] === 'BEGIN') close++;
       const last = near() ? marks[close] : undefined;
-      const lines = last ? undefined : keyLinesEnd(text, after, limit);
+      const lines = last ? undefined : keyLinesEnd(text, after, limit, prefix);
       if (last) {
         end = last.index + last[0].length;
         i = close;
@@ -129,7 +156,7 @@ export function privateKeys(text: string): KeySpan[] {
         end = limit + pair[0].length;
         i++;
       } else if (lines) end = lines.end;
-    } else start = keyLinesStart(text, from, mark.index);
+    } else start = keyLinesStart(text, from, mark.index, prefix);
     from = Math.max(after, end);
     if (end > after || start < mark.index) out.push({ start, end, secret: text.slice(start, end) });
   }
