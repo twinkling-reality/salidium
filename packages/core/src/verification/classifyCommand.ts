@@ -63,17 +63,49 @@ const RULES: RunnerRule[] = [
   { runner: 'rspec', method: 'test', pattern: /^rspec(\s|$)/ },
   { runner: 'phpunit', method: 'test', pattern: /^phpunit(\s|$)/ },
   { runner: 'mix', method: 'test', pattern: /^mix\s+test(\s|$)/ },
-  { runner: 'gradle', method: 'test', pattern: /^gradlew?\s+(:[\w-]+:)?test(\s|$)/ },
-  { runner: 'maven', method: 'test', pattern: /^mvn\s+(-[^\s]+\s+)*(test|verify)(\s|$)/ },
+  {
+    runner: 'gradle',
+    method: 'test',
+    pattern:
+      /^gradlew?\s+(?:\S+\s+)*?(?<!\s-x\s+)(?::[\w:-]+:)?(?:test(?:[A-Z]\w*)?|check)(?=\s|$)/,
+  },
+  {
+    runner: 'maven',
+    method: 'test',
+    pattern:
+      /^mvnw?\s+(?!.*-D(?:skipTests|maven\.test\.skip)(?:=true)?(?=\s|$))(?:\S+\s+)*?(?:test|verify|package|install)(?=\s|$)/,
+  },
+  { runner: 'deno', method: 'test', pattern: /^deno\s+test(\s|$)/ },
+  { runner: 'turbo', method: 'test', pattern: task('test'), scopeUnknown: true },
   { runner: 'node-test', method: 'test', pattern: /^node\s+(--[^\s]+\s+)*--test(\s|$)/ },
   { runner: 'tsc', method: 'typecheck', pattern: /^tsc(\s|$)/ },
   { runner: 'mypy', method: 'typecheck', pattern: /^mypy(\s|$)/ },
   { runner: 'pyright', method: 'typecheck', pattern: /^pyright(\s|$)/ },
+  { runner: 'deno', method: 'typecheck', pattern: /^deno\s+check(\s|$)/ },
+  {
+    runner: 'turbo',
+    method: 'typecheck',
+    pattern: task('typecheck|type-check|tsc'),
+    scopeUnknown: true,
+  },
   { runner: 'eslint', method: 'lint', pattern: /^eslint(\s|$)/ },
   { runner: 'biome', method: 'lint', pattern: /^biome\s+(check|lint|ci)(\s|$)/ },
   { runner: 'ruff', method: 'lint', pattern: /^ruff\s+(check|format\s+--check)(\s|$)/ },
   { runner: 'clippy', method: 'lint', pattern: /^cargo\s+clippy(\s|$)/ },
   { runner: 'golangci-lint', method: 'lint', pattern: /^golangci-lint\s+run(\s|$)/ },
+  { runner: 'deno', method: 'lint', pattern: /^deno\s+lint(\s|$)/ },
+  { runner: 'turbo', method: 'lint', pattern: task('lint'), scopeUnknown: true },
+  { runner: 'turbo', method: 'build', pattern: task('build'), scopeUnknown: true },
+  {
+    runner: 'gradle',
+    method: 'build',
+    pattern: /^gradlew?\s+(?:\S+\s+)*?(?::[\w:-]+:)?(?:build|assemble\w*)(?=\s|$)/,
+  },
+  {
+    runner: 'maven',
+    method: 'build',
+    pattern: /^mvnw?\s+(?:\S+\s+)*?(?:compile|package|install|verify)(?=\s|$)/,
+  },
   { runner: 'cargo-build', method: 'build', pattern: /^cargo\s+(build|check)(\s|$)/ },
   { runner: 'go-build', method: 'build', pattern: /^go\s+(build|vet)(\s|$)/ },
   { runner: 'xcodebuild', method: 'build', pattern: /^xcodebuild(\s|$)/ },
@@ -108,13 +140,26 @@ const RULES: RunnerRule[] = [
     pattern: /^(npm|pnpm|yarn|bun)\s+(run\s+)?build(\s|$)/,
     scopeUnknown: true,
   },
+  // What it checks is the project's secret, so a pass vouches for nothing. A failure still counts.
+  {
+    runner: 'npm-script',
+    method: 'other',
+    pattern:
+      /^(npm|pnpm|yarn|bun)\s+(?:run\s+(?:checks?|ci)|(?:run\s+)?(?:check|verify|validate))(?::[\w:-]+)?(\s|$)/,
+    scopeUnknown: true,
+  },
 ];
+
+/** A task that turbo runs in every package, alone or among others. */
+function task(names: string): RegExp {
+  return new RegExp(`^turbo\\s+(?:run\\s+)?(?:\\S+\\s+)*?(?:${names})(?=\\s|$)`);
+}
 
 /** The first words of all the rules above. */
 const NAMES_A_RUNNER = new RegExp(
   `\\b(?:${[
     'vitest|jest|playwright|mocha|pytest|py\\.test|unittest|cargo|go|xcodebuild|swift|dotnet|rspec',
-    'phpunit|mix|gradlew?|mvn|node|tsc|mypy|pyright|eslint|biome|ruff|golangci-lint|vite|g?make',
+    'phpunit|mix|gradlew?|mvnw?|deno|turbo|node|tsc|mypy|pyright|eslint|biome|ruff|golangci-lint|vite|g?make',
     'npm|pnpm|yarn|bun',
   ].join('|')})\\b`,
 );
@@ -158,6 +203,11 @@ const PM_SCRIPTS = new Set([
   'setup',
   'env',
   'patch',
+  't',
+  'tst',
+  'check',
+  'verify',
+  'validate',
 ]);
 
 /** Programs that run the command given to them, with the number of plain words they take first. */
@@ -232,10 +282,14 @@ function readManagerOptions(tokens: string[], words: Words): string[] {
       choose('workspaces');
     } else if (/^(?:-r|--recursive|--workspaces|-ws)$/.test(name) && manager !== 'yarn') {
       choose('-r');
-    } else if (token.startsWith('-') && !out.some((t) => !t.startsWith('-') && t !== manager)) {
-      // An option of the manager itself, such as `-r` or `--silent`.
+    } else if (
+      token.startsWith('-') &&
+      !out.some((t) => !t.startsWith('-') && t !== manager && t !== 'run')
+    ) {
+      // An option of the manager itself, such as `-r`, or `-s` in `npm run -s test`.
     } else out.push(token);
   }
+  if (/^(?:t|tst)$/.test(out[1] ?? '') && /^(?:npm|pnpm)$/.test(manager)) out[1] = 'test';
   return out;
 }
 
@@ -250,7 +304,8 @@ function normalize(segment: string): Words | undefined {
     const word = tokens.shift() ?? '';
     if (!HARMLESS_VARIABLE.test(word)) words.settings.push(word);
   };
-  let tokens = shellFree(segment).split(/\s+/).filter(Boolean);
+  // A value in quotes may hold spaces: `NODE_OPTIONS="--a --b" npx jest`.
+  let tokens: string[] = shellFree(segment).match(/(?:"[^"]*"|'[^']*'|\S)+/g) ?? [];
   for (let guard = 0; guard < 8; guard += 1) {
     while (ASSIGNMENT.test(tokens[0] ?? '')) assign();
     const t0 = tokens[0] ?? '';
@@ -340,8 +395,39 @@ function shellOptions(segments: readonly CommandSegment[]): { stops: boolean; pi
   return { stops, pipefail };
 }
 
+/** What opens a block or a bracket before the program of a step. */
+const OPENS_BLOCK = /^(?:[\s({!]+|(?:if|then|elif|else|do|while|until|time)(?=\s))+/;
 const ONLY_LOOKS =
-  /^(?:\(|\{|\w+=\S*\s*$|(?:ls|cat|head|tail|e?grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|sort|uniq|cut|diff|jq|sleep|cd|pushd|popd|true|false|set|export|date|exit|test|\[|if|fi|then|else|for|do|done|while)(?=\s|$)|sed\s+-n|git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|blame|branch|remote|rev-parse|ls-files|add|commit|push|fetch)\b|$)/;
+  /^(?:(?:ls|cat|head|tail|e?grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|sort|uniq|cut|diff|jq|sleep|cd|pushd|popd|true|false|set|export|date|exit|test|\[|\[\[|fi|for|done|case|esac)(?=\s|$)|\w+=\S*\s*$|[)}]|sed\s+-n|git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|blame|branch|remote|rev-parse|ls-files|add|commit|push|fetch|checkout\s+-b|switch\s+-c)\b|$)/;
+/** Options that let a program which looks write after all, and an output into a file. */
+const WRITES_AFTER_ALL =
+  /^(?:find|fd)\s.*\s-(?:exec(?:dir)?|ok(?:dir)?|delete|x|X)\b|(?:^|[^&\d>=-])>>?(?!\s*(?:&|\/dev\/))/;
+/** A check that was told to repair what it finds, or to take over what the program does now. */
+const CHECK_THAT_WRITES = /\s(?:-u|--update\S*|--fix\S*|--write|--apply)(?=\s|$)/;
+
+function works({ real, masked }: Pick<CommandSegment, 'real' | 'masked'>): boolean {
+  const step = masked.replace(OPENS_BLOCK, '').trim();
+  if (!ONLY_LOOKS.test(step) || WRITES_AFTER_ALL.test(step)) return true;
+  // `echo "$(python3 fix.py)"` runs the script.
+  return [...real.matchAll(/\$\(([^()]+)\)|`([^`]+)`/g)].some(([, a, b]) =>
+    splitSegments(a ?? b ?? '').some(works),
+  );
+}
+
+/** The steps that may have written files, in order, with the place a change of theirs has. */
+function writingSteps(
+  command: string,
+  planned: readonly PlannedCheck[],
+): Array<{ text: string; place: number }> {
+  const checks = new Set(planned.map(({ place }) => place));
+  return splitSegments(command).flatMap((segment) => {
+    const place = segment.place + segment.masked.search(/\S|$/);
+    const text = segment.masked.replace(OPENS_BLOCK, '').trim();
+    if (!checks.has(place)) return works(segment) ? [{ text, place }] : [];
+    // What a check writes is there when it ends, so its own result holds for it, and no earlier one.
+    return CHECK_THAT_WRITES.test(` ${text}`) ? [{ text, place: place - 1 }] : [];
+  });
+}
 
 /**
  * Where the last step stands that is neither a check nor known to only look. A file that changed
@@ -351,10 +437,17 @@ export function lastWorkingStep(
   command: string,
   planned: readonly PlannedCheck[],
 ): number | undefined {
-  const checks = new Set(planned.map(({ place }) => place));
-  return splitSegments(command)
-    .map(({ masked, place }) => ({ masked, place: place + masked.search(/\S|$/) }))
-    .findLast(({ masked, place }) => !checks.has(place) && !ONLY_LOOKS.test(masked.trim()))?.place;
+  return writingSteps(command, planned).at(-1)?.place;
+}
+
+const BY_GIT = /^git\s+(?:-\S+\s+(?:\S+\s+)?)?(?!apply\b)/;
+const INSTALLS = /^(?:npm|pnpm|yarn|bun)\s+(?:ci|i|install)\b|^(?:pip3?|uv|poetry|bundle)\s/;
+
+/** Whether the agent's own work can have written files in a command that also moves files with Git. */
+export function worksBesideGit(command: string, planned: readonly PlannedCheck[]): boolean {
+  return writingSteps(command, planned).some(
+    ({ text }) => !BY_GIT.test(text) && !INSTALLS.test(text),
+  );
 }
 
 const count = (text: string, mark: RegExp) => text.match(mark)?.length ?? 0;
@@ -444,12 +537,25 @@ function hiding(
     if (joint === '|') {
       if (!pipefail) return 'pipe';
     } else if (joint === '||') {
-      if (/^\s*\{?\s*(?:exit|return)\s+[1-9]\d*\s*$|^\s*false\s*$/.test(next.masked))
-        return undefined;
-      return 'fallback';
+      return endsInFailure(segments, segments.indexOf(next)) ? undefined : 'fallback';
     } else if (!stops && !/^\s*[)}]*\s*$/.test(next.masked)) return 'next-command';
   }
   return undefined;
+}
+
+/** Whether what stands after `||` passes the failure on: `|| exit 1`, `|| { cat log; exit 1; }`. */
+function endsInFailure(segments: readonly CommandSegment[], from: number): boolean {
+  const fails = /^\s*[({]*\s*(?:(?:exit|return)\s+[1-9]\d*|false)\s*\)?\s*$/;
+  const first = segments[from]?.masked ?? '';
+  if (fails.test(first)) return true;
+  if (!/^\s*[({]/.test(first)) return false;
+  let depth = 0;
+  for (const { masked } of segments.slice(from)) {
+    depth += count(masked, /[({]/g) - count(masked, /[)}]/g);
+    if (fails.test(masked)) return true;
+    if (depth <= 0) return false;
+  }
+  return false;
 }
 
 /** The first check of a command, for places that only need to know what kind of command it is. */

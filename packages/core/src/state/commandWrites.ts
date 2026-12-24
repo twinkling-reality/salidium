@@ -1,6 +1,6 @@
 import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
 import type { CommandWrite, UnreadWrite } from '../shell/commandWrites.ts';
-import { lastWorkingStep, plannedChecks } from '../verification/classifyCommand.ts';
+import { lastWorkingStep, plannedChecks, worksBesideGit } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
 import { forgetEdits, hasRecordedFile, noteEdit, outdateRuns } from './editOrder.ts';
@@ -50,7 +50,7 @@ export function applyCommandWrites(
   let named = (a.writes?.files ?? []).filter(ran);
   let open = (a.writes?.unread ?? []).filter(ran);
   if (changed) {
-    applyRecorded(state, a, e, log, turn, changed, named, open);
+    const left = applyRecorded(state, a, e, log, turn, changed, named, open);
     const recorded = new Set(changed.files.map(({ path }) => withoutPrivate(path)));
     const root = (a.input.kind === 'command' && a.input.cwd) || state.cwd;
     named = named.filter(({ path }) => {
@@ -59,9 +59,10 @@ export function applyCommandWrites(
       return !(changed.complete && root && isWithinFolder(root, path));
     });
     if (changed.complete) open = open.filter(({ what }) => BY_GIT.test(what));
-    if (changed.more)
+    const more = (changed.more ?? 0) + left;
+    if (more > 0)
       open.push({
-        what: `a command that changed ${changed.more} more file${changed.more === 1 ? '' : 's'}`,
+        what: `a command that changed ${more} more file${more === 1 ? '' : 's'}`,
         place: a.lastStep ?? 0,
       });
   }
@@ -71,7 +72,13 @@ export function applyCommandWrites(
   for (const write of named) {
     const from = write.movedFrom && knownName(state, write.movedFrom);
     const path = knownName(state, write.path);
-    if (from && from !== path) renameFile(state, from, path);
+    // A branch not taken, `mv -n` or a command that failed may have moved nothing.
+    const moved = !write.maybe && e.kind === 'tool.completed';
+    if (from && from !== path) {
+      if (moved) renameFile(state, from, path);
+      else if (ownEntry(state.files, from))
+        maybe.push({ what: 'a command', path: from, place: write.place });
+    }
     const existing = ownEntry(state.files, path);
     if (existing && !existing.inferred) {
       // Words may be wrong: a branch not taken, a pattern that matched nothing. The record stands.
@@ -142,13 +149,10 @@ export function applyCommandWrites(
   }
 }
 
-/** Before any step: only the checks of the command can have written it, and their result holds for it. */
-const BY_THE_CHECK = -1;
-const CHECK_THAT_WRITES = /\s(?:-u|--update\S*|--fix\S*|--write|--apply)(?=\s|$)/;
+/** Work whose files are Git's and not the agent's. A patch is the agent's. */
+const BY_GIT = /^git (?!rm|restore|apply)/;
 
-/** Work whose files are Git's and not the agent's. */
-const BY_GIT = /^git (?!rm|restore)/;
-
+/** Gives the number of files that Git or the agent may have changed, and that nobody can tell. */
 function applyRecorded(
   state: RunState,
   a: Activity,
@@ -158,25 +162,32 @@ function applyRecorded(
   changed: CommandChanges,
   named: readonly CommandWrite[],
   open: readonly UnreadWrite[],
-): void {
+): number {
   const words = new Map(named.map((write) => [withoutPrivate(write.path), write]));
   const moved = new Set(named.flatMap(({ movedFrom }) => movedFrom ?? []).map(withoutPrivate));
-  const byGit = open.some(({ what }) => BY_GIT.test(what));
   const command = a.input.kind === 'command' ? a.input : undefined;
-  const lastStep =
-    a.lastStep ??
-    (command &&
-      lastWorkingStep(command.command, plannedChecks(command.command, command.cwd || state.cwd)));
-  // A person can edit while the tests run. Only a check that is told to write has written it.
-  const writes = CHECK_THAT_WRITES.test(command?.command ?? '');
+  const checks = command
+    ? (a.checks ?? plannedChecks(command.command, command.cwd || state.cwd))
+    : [];
+  const lastStep = a.lastStep ?? (command && lastWorkingStep(command.command, checks));
+  const byGit = open.some(({ what }) => BY_GIT.test(what));
+  const besideGit = byGit && command !== undefined && worksBesideGit(command.command, checks);
+  let left = 0;
   const alone = changed.files.length <= TOLD_ALONE;
   const quiet = new ChangeLog(state.sessionId, e);
   const paths: string[] = [];
   for (const record of changed.files) {
     const write = words.get(withoutPrivate(record.path));
-    if (!write && (byGit || moved.has(withoutPrivate(record.path)))) continue;
+    if (!write && moved.has(withoutPrivate(record.path))) continue;
     const path = knownName(state, record.path);
     const known = ownEntry(state.files, path);
+    if (!write && byGit) {
+      if (!besideGit) continue;
+      if (!known) {
+        left += 1;
+        continue;
+      }
+    }
     let change: FileChange = { ...record, path };
     if (write?.movedFrom) change.movedFrom = knownName(state, write.movedFrom);
     const others = changed.shared && !write;
@@ -185,8 +196,8 @@ function applyRecorded(
       if (known && known.lastChangedAt >= a.startedAt) continue;
       change = { ...change, linesAdded: 0, linesRemoved: 0, linesUnknown: true };
     }
-    const place =
-      write?.place ?? (others ? undefined : (lastStep ?? (writes ? BY_THE_CHECK : undefined)));
+    // Without a step that writes, a person may have made it while the checks ran.
+    const place = write?.place ?? (others ? undefined : lastStep);
     applyFileChange(state, a, change, e, alone ? log : quiet, turn, place);
     if (others && !known) {
       const file = ownEntry(state.files, path);
@@ -197,4 +208,5 @@ function applyRecorded(
   }
   if (!alone && paths.length > 0)
     log.add('what', `Changed ${paths.length} files with a command`, 'observed', { paths });
+  return left;
 }

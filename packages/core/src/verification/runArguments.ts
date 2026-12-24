@@ -55,6 +55,8 @@ const OWN_WORDS: Readonly<Record<string, RegExp>> = {
   dotnet: /^test$/,
   mix: /^test$/,
   gradle: /^:?(?:test|clean|build|check|assemble)$/,
+  deno: /^(?:test|check|lint)$/,
+  turbo: /./,
   maven: /^(?:clean|test|verify|install|package|compile)$/,
   xcodebuild: /./,
   biome: /^(?:check|lint|ci)$/,

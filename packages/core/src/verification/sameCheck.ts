@@ -29,7 +29,7 @@ interface Target {
 
 /** Runners whose second word says what they do. */
 const WITH_SUBCOMMAND =
-  /^(?:go|cargo|ruff|biome|swift|mix|dotnet|vite|playwright|golangci-lint|gradle|mvn)$/;
+  /^(?:go|cargo|ruff|biome|swift|mix|dotnet|vite|playwright|golangci-lint|gradle|mvn|deno|turbo)$/;
 /** The scripts that run everything of their kind, by custom. */
 const GENERAL = /^(?:test|check|lint|typecheck|type-check|tsc|build|all)$/;
 /** What a package script of that kind runs, when its output does not say. */
@@ -39,11 +39,18 @@ const USUAL_IN_SCRIPT: Readonly<Record<string, RegExp>> = {
   lint: /^(?:eslint|biome)$/,
   build: /^vite-build$/,
 };
+const GOALS: Readonly<Record<string, RegExp>> = {
+  mvn: /^(?:test|package|verify|install)$/,
+  gradle: /(?:^|:)(?:test\w*|check|build)$/,
+};
 const NAMELESS = /^(?:npm-script|make)$/;
 /** A command that does all of what the other one does, and more. */
 const DOES_ALL_OF: Readonly<Record<string, readonly string[]>> = {
   'cargo build': ['cargo check'],
-  'mvn verify': ['mvn test'],
+  'mvn package': ['mvn test'],
+  'mvn verify': ['mvn test', 'mvn package'],
+  'mvn install': ['mvn test', 'mvn package', 'mvn verify'],
+  'gradle check': ['gradle test'],
   'biome check': ['biome lint'],
   'biome ci': ['biome check', 'biome lint'],
 };
@@ -114,7 +121,7 @@ function readTarget(check: string): Target {
     }
     words = words.slice(at + 1);
   }
-  const program = (words[0] ?? '').replace(/^gradlew$/, 'gradle').replace(/^py\.test$/, 'pytest');
+  const program = (words[0] ?? '').replace(/^(gradle|mvn)w$/, '$1').replace(/^py\.test$/, 'pytest');
   const plain = words.slice(1).filter((word) => !word.startsWith('-'));
   if (/^g?make$/.test(program))
     return {
@@ -125,7 +132,10 @@ function readTarget(check: string): Target {
       wide,
       settings: [...variables, ...plain.filter((word) => word.includes('='))],
     };
-  const sub = program === 'mvn' ? plain.find((word) => /^(?:test|verify)$/.test(word)) : plain[0];
+  // `mvn clean test` cleans first, and what it checks is the test.
+  const sub =
+    plain.findLast((word) => GOALS[program]?.test(word)) ??
+    plain.find((word) => word !== 'clean' && word !== 'run');
   const options = [...check.matchAll(OTHER_PROJECT)]
     // The usual file of a folder is the folder, which is compared by itself.
     .filter(([, option, value]) => option && !/(?:^|\/)tsconfig\.json$/.test(value ?? ''))

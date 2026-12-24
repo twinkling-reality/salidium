@@ -17,6 +17,8 @@ export interface CommandWrite {
   place: number;
   /** It runs only when all steps since this place passed (`npm test && cp a b`). */
   needs?: number;
+  /** A move that may not have happened: in a branch, behind `||`, with `-n`. */
+  maybe?: true;
 }
 
 export interface UnreadWrite {
@@ -496,6 +498,7 @@ class Reading {
   #here: string | null | undefined;
   #place = 0;
   #needs: number | undefined;
+  #maybe = false;
 
   constructor(from: string | undefined) {
     this.#from = from;
@@ -524,19 +527,23 @@ class Reading {
     const folders: Array<string | null | undefined> = [];
     let body = 0;
     let chain: number | undefined;
+    let otherwise = false;
     for (const [index, step] of all.entries()) {
       for (let i = 0; i < step.closed; i += 1) if (folders.length > 0) this.#here = folders.pop();
       for (let i = 0; i < step.opened; i += 1) folders.push(this.#here);
       const place = offset + step.place;
       if (step.joint !== '&&' && step.joint !== '|') chain = undefined;
       else if (step.joint === '&&') chain ??= offset + (all[index - 1]?.place ?? step.place);
-      if (depth === 0) {
-        this.#place = place;
-        this.#needs = chain;
-      }
+      if (step.joint === '||') otherwise = true;
+      else if (step.joint !== '&&' && step.joint !== '|') otherwise = false;
       const first = step.words[0]?.text ?? '';
       if (BLOCK_BEGINS.has(first)) blocks += 1;
       else if (BLOCK_ENDS.has(first)) blocks -= 1;
+      if (depth === 0) {
+        this.#place = place;
+        this.#needs = chain;
+        this.#maybe = otherwise || blocks > 0;
+      }
       // Nothing behind a plain `exit` runs.
       const always = blocks === 0 && folders.length === 0 && !/^[&|]+$/.test(step.joint);
       if (first === 'exit' && always) return;
@@ -591,7 +598,13 @@ class Reading {
     });
   }
 
-  #write(value: string, change: FileChangeKind, what: string, movedFrom?: string): void {
+  #write(
+    value: string,
+    change: FileChangeKind,
+    what: string,
+    movedFrom?: string,
+    maybe = false,
+  ): void {
     const text = plain(value);
     if (text === '' || text === '-' || text.startsWith('/dev/')) return;
     // A name that was cut or masked, or that is no name at all.
@@ -606,6 +619,7 @@ class Reading {
       change,
       place: this.#place,
       ...(movedFrom ? { movedFrom } : {}),
+      ...(maybe ? { maybe: true as const } : {}),
       ...(this.#needs === undefined ? {} : { needs: this.#needs }),
     });
   }
@@ -897,7 +911,16 @@ class Reading {
           const path = folder ? `${to.replace(/\/+$/, '')}/${name}` : to;
           const old = move && from !== undefined ? this.#resolve(from) : undefined;
           const gone = old !== undefined && !this.#isAside(old);
-          this.#write(path, gone ? 'move' : 'update', program, gone ? old : undefined);
+          const kept = options.some((option) =>
+            /^-[a-zA-Z]*[inu]|^--(?:no-clobber|update)/.test(option),
+          );
+          this.#write(
+            path,
+            gone ? 'move' : 'update',
+            program,
+            gone ? old : undefined,
+            gone && (this.#maybe || kept),
+          );
           if (gone && old !== undefined && this.files.get(old)?.change !== 'delete')
             this.files.delete(old);
         }

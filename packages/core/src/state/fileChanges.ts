@@ -76,7 +76,8 @@ export function inferKindFromResult(e: StoredEventOf<'tool.completed'>): Activit
 
 /**
  * The same file under a new name: its history goes along, and the old name is gone. A file that was
- * there under the new name keeps its own history.
+ * there under the new name keeps its own history, and what it holds now is as new as the file that
+ * took its place.
  */
 export function renameFile(state: RunState, old: string, path: string): void {
   const from = ownEntry(state.files, old);
@@ -86,14 +87,27 @@ export function renameFile(state: RunState, old: string, path: string): void {
   for (const t of state.turns)
     if (t.filesTouched.includes(old))
       t.filesTouched = [...new Set(t.filesTouched.map((name) => (name === old ? path : name)))];
-  if (ownEntry(state.files, path)) {
+  const there = ownEntry(state.files, path);
+  if (there) {
     state.counters.filesChanged -= 1;
     forgetEdits(state);
+    if (isEarlier(there, from)) {
+      const { lastChangedAt, lastChangeSeq, lastCallId, lastChangePlace, lastAgentId } = from;
+      Object.assign(there, { lastChangedAt, lastChangeSeq, lastCallId, lastAgentId });
+      if (lastChangePlace === undefined) delete there.lastChangePlace;
+      else there.lastChangePlace = lastChangePlace;
+      outdateRuns(state, there);
+    }
   } else {
     from.path = path;
     setEntry(state.files, path, from);
   }
 }
+
+const isEarlier = (a: FileState, b: FileState) =>
+  a.lastChangedAt === b.lastChangedAt
+    ? a.lastChangeSeq < b.lastChangeSeq
+    : a.lastChangedAt < b.lastChangedAt;
 
 export function applyFileChange(
   state: RunState,
