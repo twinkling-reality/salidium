@@ -323,4 +323,37 @@ describe('groundSessionClaimsAndPlan', () => {
       ),
     ).toEqual(['packages/core/src/index.ts']);
   });
+
+  it('does not hold an open item that names no file against every edit of the session', () => {
+    const readsFor = (edits: number) => {
+      const b = new EventBuilder('claude-code:open-items', '2026-11-20T10:00:00.000Z');
+      const state = buildState(
+        [
+          b.sessionStarted('/repo/salidium'),
+          b.turnStarted('Rebuild the shop'),
+          ...Array.from({ length: edits }, (_, n) =>
+            b.edit(`e${n}`, `/repo/salidium/${n}.ts`, 1, 0),
+          ),
+          b.turnEnded(
+            'The cart works.\n\n## Remaining work\n\n- Ask for a design of the empty page',
+          ),
+        ].flat(),
+      );
+      let reads = 0;
+      state.claims = state.claims.map((claim) =>
+        claim.kind === 'remaining'
+          ? new Proxy(claim, {
+              get: (target, key) => {
+                reads += 1;
+                return Reflect.get(target, key);
+              },
+            })
+          : claim,
+      );
+      projectSession(state, Date.parse('2026-11-20T15:10:00.000Z'));
+      return reads;
+    };
+    expect(readsFor(1)).toBeGreaterThan(0);
+    expect(readsFor(200)).toBe(readsFor(1));
+  });
 });

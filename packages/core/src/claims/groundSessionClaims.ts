@@ -667,7 +667,11 @@ export function groundSessionClaimsAndPlan(
         return reported(`${NO_EDIT}of ${citedFiles.map(basename).join(', ')} was recorded`);
       }
       case 'remaining': {
-        const edit = editTimeline.find((e) => isAfterClaim(e, c) && names(e));
+        // Most open items name no file, and a long session has a thousand of them.
+        const edit =
+          citedFiles.length > 0
+            ? editTimeline.find((e) => isAfterClaim(e, c) && names(e))
+            : undefined;
         if (edit)
           return superseded(edit.seq, 'Addressed by later modification to the named file', [
             `file:${edit.path}`,
