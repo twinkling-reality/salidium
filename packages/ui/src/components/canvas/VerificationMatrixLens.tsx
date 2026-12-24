@@ -12,6 +12,7 @@ import { basename } from '../../lib/format.ts';
 import { fileVerificationBadge } from '../../lib/outcome.ts';
 import { partitionFiles, splitDisplayPath, uncoveredReason } from '../../lib/sessionHygiene.ts';
 import { CheckNote } from '../CheckNote.tsx';
+import { FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon } from '../Icon.tsx';
 import {
@@ -257,6 +258,7 @@ export function VerificationMatrixLens({
                             </span>
                           </span>
                           {split.dir && <span className="ver-file-dir mono">{split.dir}</span>}
+                          <FileSource file={file} />
                         </span>
                       </button>
                     </li>
@@ -349,6 +351,7 @@ export function VerificationMatrixLens({
                             <span className="ver-file-meta">unchecked</span>
                           </span>
                           {split.dir && <span className="ver-file-dir mono">{split.dir}</span>}
+                          <FileSource file={file} />
                         </span>
                       </button>
                     </li>

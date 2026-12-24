@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, UiExecutionLinks } from '../api/client.ts';
+import { buildFixIssuesPrompt, buildSessionHandoffPrompt } from '../lib/agentPrompts.ts';
 import {
   buildConnectorPath,
   canvasStyleToInlineVars,
@@ -583,6 +584,64 @@ describe('SessionCanvas', () => {
     view.left.items = [];
     expect(page('verification')).toContain('Commands ran that may write files.');
     expect(page('verification')).not.toContain('Every edited file');
+  });
+
+  it('prints no lines for a file only a command names, and says where its name comes from', () => {
+    const view = makeSessionView();
+    const [first, second] = view.changes.files;
+    if (!first || !second) throw new Error('the view has two files');
+    const named = {
+      ...first,
+      linesAdded: 0,
+      linesRemoved: 0,
+      linesUnknown: true as const,
+      inferred: true as const,
+      verifiedAfter: false,
+    };
+    const floor = { ...second, linesAdded: 7, linesRemoved: 0, linesUnknown: true as const };
+    const unread = 'A command may have changed more files: make.';
+    view.changes = {
+      ...view.changes,
+      files: [named, floor],
+      unread: { text: unread, epistemic: 'inferred', refs: [] },
+    };
+    const page = (lens: 'brief' | 'system' | 'verification') =>
+      renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens={lens}
+          onRef={() => {}}
+        />,
+      );
+    const inspector = renderToStaticMarkup(
+      <InlineEvidencePopover
+        target={{ kind: 'node', nodeKind: 'modified', path: named.path }}
+        view={view}
+        onClose={() => {}}
+        onRef={() => {}}
+      />,
+    );
+    const sheet = renderToStaticMarkup(<EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />);
+    for (const html of [page('brief'), page('system'), page('verification'), inspector, sheet]) {
+      expect(html.match(/.{0,80}\+0/)?.[0]).toBeUndefined();
+      expect(html).toContain('named by a command');
+    }
+    expect(sheet).toContain('at least <span class="add">+7</span>');
+    expect(sheet.indexOf(named.path)).toBeLessThan(sheet.indexOf(floor.path));
+    expect(page('brief').split(unread)).toHaveLength(2);
+    for (const build of [buildFixIssuesPrompt, buildSessionHandoffPrompt])
+      expect(build({ view, cwd: '/repo', sessionId: 'sess-1' })).not.toContain('+0');
   });
 
   it('says in the evidence sheet what limits the result of the latest run of a check', async () => {

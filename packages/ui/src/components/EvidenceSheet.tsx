@@ -1,4 +1,11 @@
-import { type FileRow, openFailures, type SessionView, type VerificationRow } from '@salidium/core';
+import {
+  byLines,
+  type FileRow,
+  lineDelta,
+  openFailures,
+  type SessionView,
+  type VerificationRow,
+} from '@salidium/core';
 import { useMemo, useState } from 'react';
 import { basename, dirname, shortPath, timeOfDay } from '../lib/format.ts';
 import { fileVerificationBadge } from '../lib/outcome.ts';
@@ -6,6 +13,7 @@ import { partitionFiles } from '../lib/sessionHygiene.ts';
 import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
 import { CheckNote } from './CheckNote.tsx';
+import { FileLines, FileSource } from './FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon } from './Icon.tsx';
 import { SessionFlow } from './SessionFlow.tsx';
@@ -103,9 +111,7 @@ export function EvidenceSheet({
     const list = q
       ? activeFiles.filter((f) => shortPath(f.path, cwd).toLowerCase().includes(q))
       : activeFiles;
-    return [...list].sort(
-      (a, b) => b.linesAdded + b.linesRemoved - (a.linesAdded + a.linesRemoved),
-    );
+    return [...list].sort(byLines);
   }, [activeFiles, cwd, query]);
 
   const peakLines = useMemo(
@@ -241,13 +247,14 @@ export function EvidenceSheet({
                 const dir = dirname(rel);
                 const addPct = (f.linesAdded / peakLines) * 100;
                 const delPct = (f.linesRemoved / peakLines) * 100;
+                const lines = lineDelta(f);
                 return (
                   <li key={f.path} className="ev-file-item">
                     <button
                       type="button"
                       className="ev-file-btn"
                       onClick={() => onRef(f.lastCallId)}
-                      title={`${f.path} (+${f.linesAdded} -${f.linesRemoved})`}
+                      title={lines ? `${f.path} (${lines})` : f.path}
                     >
                       <div className="ev-file-top">
                         <FileTrustGlyph row={f} />
@@ -256,16 +263,18 @@ export function EvidenceSheet({
                           <FileNameLabel name={basename(f.path)} path={f.path} />
                         </span>
                         <span className="ev-file-nums mono num">
-                          <span className="add">+{f.linesAdded}</span>
-                          {f.linesRemoved > 0 && <span className="del">-{f.linesRemoved}</span>}
+                          <FileLines counts={f} />
                         </span>
                       </div>
                       <div className="ev-file-meta">
                         <span className="ev-file-dir mono">{dir || '.'}</span>
-                        <span className="ev-file-bar" aria-hidden="true">
-                          <span className="ev-file-bar-add" style={{ width: `${addPct}%` }} />
-                          <span className="ev-file-bar-del" style={{ width: `${delPct}%` }} />
-                        </span>
+                        <FileSource file={f} />
+                        {lines && (
+                          <span className="ev-file-bar" aria-hidden="true">
+                            <span className="ev-file-bar-add" style={{ width: `${addPct}%` }} />
+                            <span className="ev-file-bar-del" style={{ width: `${delPct}%` }} />
+                          </span>
+                        )}
                       </div>
                     </button>
                   </li>

@@ -1,6 +1,7 @@
 import {
   type CommitRow,
   type CompiledSteeringBrief,
+  lineDelta,
   openFailures,
   type SessionDeltaSummary,
   type SessionView,
@@ -14,6 +15,7 @@ import { basename, cleanSessionTitle, timeOfDay } from '../../lib/format.ts';
 import { fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
 import { isNoisePath, partitionFiles } from '../../lib/sessionHygiene.ts';
 import { CheckNote } from '../CheckNote.tsx';
+import { FileLines } from '../FileFacts.tsx';
 import { InlineEvidencePopover, type InlineInspectionTarget } from './InlineEvidencePopover.tsx';
 
 const DRIFT_SHORT_LABELS: Record<
@@ -463,10 +465,9 @@ export function ExecutionSequenceLens({
                 </button>
               ))}
 
-              {turn.linesAdded + turn.linesRemoved > 0 && (
+              {lineDelta(turn) && (
                 <span className="ms-delta mono num">
-                  <span className="add">+{turn.linesAdded}</span>{' '}
-                  <span className="del">-{turn.linesRemoved}</span>
+                  <FileLines counts={turn} />
                 </span>
               )}
 

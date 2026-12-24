@@ -1,4 +1,4 @@
-import type { SessionDeltaSummary, SessionView } from '@salidium/core';
+import { byLines, type SessionDeltaSummary, type SessionView, totalLines } from '@salidium/core';
 import type { ExecutionLinks } from '@salidium/project-map';
 import type {
   CanvasBriefMove,
@@ -19,6 +19,7 @@ import {
 } from '../../lib/sessionHygiene.ts';
 import { sessionRequests } from '../../lib/sessionRequests.ts';
 import { CheckNote } from '../CheckNote.tsx';
+import { FileLines, FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
@@ -527,12 +528,10 @@ export function TypographicBrief({
     const aUnver = a.verifiedAfter ? 0 : 1;
     const bUnver = b.verifiedAfter ? 0 : 1;
     if (bUnver !== aUnver) return bUnver - aUnver;
-    return b.linesAdded + b.linesRemoved - (a.linesAdded + a.linesRemoved);
+    return byLines(a, b);
   });
 
   const unverifiedRepoFiles = repoFiles.filter((f) => !f.verifiedAfter);
-  const totalAdded = repoFiles.reduce((s, f) => s + f.linesAdded, 0);
-  const totalRemoved = repoFiles.reduce((s, f) => s + f.linesRemoved, 0);
   const coveragePct =
     verificationTruth.repoTotal > 0
       ? Math.round((verificationTruth.repoVerified / verificationTruth.repoTotal) * 100)
@@ -898,6 +897,7 @@ export function TypographicBrief({
                                 <FileNameLabel name={split.name} path={file.path} />
                               </span>
                               {split.dir && <span className="ev-ledger-dir mono">{split.dir}</span>}
+                              <FileSource file={file} />
                             </span>
                           </button>
                         </li>
@@ -916,8 +916,7 @@ export function TypographicBrief({
                   Changed files <span className="mono num ev-ledger-count">{repoFiles.length}</span>
                 </h2>
                 <span className="ev-ledger-delta mono num">
-                  <span className="add">+{totalAdded}</span>{' '}
-                  <span className="del">-{totalRemoved}</span>
+                  <FileLines counts={totalLines(repoFiles)} />
                 </span>
               </div>
               <ul className="ev-ledger-list">
@@ -956,6 +955,7 @@ export function TypographicBrief({
                             <FileNameLabel name={split.name} path={file.path} />
                           </span>
                           {split.dir && <span className="ev-ledger-dir mono">{split.dir}</span>}
+                          <FileSource file={file} />
                         </span>
                         {driftMeta && (
                           <span className="ev-word-drift" data-tone={driftMeta.tone}>
@@ -963,13 +963,7 @@ export function TypographicBrief({
                           </span>
                         )}
                         <span className="ev-ledger-meta mono num">
-                          <span className="add">+{file.linesAdded}</span>
-                          {file.linesRemoved > 0 && (
-                            <>
-                              {' '}
-                              <span className="del">-{file.linesRemoved}</span>
-                            </>
-                          )}
+                          <FileLines counts={file} />
                         </span>
                       </button>
                     </li>
@@ -985,6 +979,7 @@ export function TypographicBrief({
                   +{extraFilesCount} more in Overview
                 </button>
               )}
+              <CheckNote note={view.changes.unread?.text} />
               {noiseFiles.length > 0 && (
                 <div className="ev-noise-disclosure">
                   <button

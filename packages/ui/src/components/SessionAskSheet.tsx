@@ -1,4 +1,9 @@
-import type { FileRow, SessionStructuralSummary, SessionView } from '@salidium/core';
+import {
+  type FileRow,
+  lineDelta,
+  type SessionStructuralSummary,
+  type SessionView,
+} from '@salidium/core';
 import type {
   ProviderId,
   SessionAskCitation,
@@ -576,11 +581,8 @@ export function SessionAskSheet({
                             {EPISTEMIC_LABEL[item.epistemic] ?? item.epistemic}
                           </span>
                           {item.meta && <span className="ask-ev-meta mono num">{item.meta}</span>}
-                          {!item.meta && fileRow && (
-                            <span className="ask-ev-meta mono num">
-                              +{fileRow.linesAdded}
-                              {fileRow.linesRemoved > 0 ? ` -${fileRow.linesRemoved}` : ''}
-                            </span>
+                          {!item.meta && fileRow && lineDelta(fileRow) && (
+                            <span className="ask-ev-meta mono num">{lineDelta(fileRow)}</span>
                           )}
                         </span>
                       </>

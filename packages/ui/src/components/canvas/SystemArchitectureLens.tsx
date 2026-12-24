@@ -1,11 +1,14 @@
 import {
+  byLines,
   composeCanvasSpec,
   type FileRow,
+  lineDelta,
   openFailures,
   type SessionDeltaSummary,
   type SessionView,
   type SteeringActionKind,
   type SteeringIntent,
+  totalLines,
 } from '@salidium/core';
 import type { FileLink } from '@salidium/project-map';
 import { useCallback, useMemo, useState } from 'react';
@@ -22,6 +25,7 @@ import { cleanModelLabel, partitionFiles } from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
 import type { CanvasDensity } from '../../store/appStore.ts';
 import { CheckNote } from '../CheckNote.tsx';
+import { FileLines, FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
@@ -34,6 +38,7 @@ export interface ModuleCluster {
   files: FileRow[];
   linesAdded: number;
   linesRemoved: number;
+  linesUnknown?: true;
   verifiedCount: number;
 }
 
@@ -52,14 +57,11 @@ export function groupFilesIntoClusters(files: FileRow[], cwd: string): ModuleClu
   return [...map.entries()]
     .map(([name, group]) => ({
       name,
-      files: [...group].sort(
-        (a, b) => b.linesAdded + b.linesRemoved - (a.linesAdded + a.linesRemoved),
-      ),
-      linesAdded: group.reduce((sum, f) => sum + f.linesAdded, 0),
-      linesRemoved: group.reduce((sum, f) => sum + f.linesRemoved, 0),
+      files: [...group].sort(byLines),
+      ...totalLines(group),
       verifiedCount: group.filter((f) => f.verifiedAfter).length,
     }))
-    .sort((a, b) => b.linesAdded + b.linesRemoved - (a.linesAdded + a.linesRemoved));
+    .sort((a, b) => byLines({ ...a, path: a.name }, { ...b, path: b.name }));
 }
 
 interface ToolMixItem {
@@ -199,7 +201,7 @@ function FailureCausalChainSection({
                 </span>
                 <span className="sys-node-name mono">{basename(file.path)}</span>
                 <span className="sys-node-meta mono num">
-                  +{file.linesAdded}/-{file.linesRemoved}
+                  <FileLines counts={file} />
                 </span>
               </button>
             ))}
@@ -596,8 +598,7 @@ export function SystemArchitectureLens({
                               )}
                             </span>
                             <span className="sys-cluster-delta num">
-                              <span className="add">+{cluster.linesAdded}</span>{' '}
-                              <span className="del">-{cluster.linesRemoved}</span>
+                              <FileLines counts={cluster} />
                             </span>
                           </div>
                           {density === 'modules' ? (
@@ -651,7 +652,9 @@ export function SystemArchitectureLens({
                                         handlePinFile(file.path);
                                         onRef(file.lastCallId);
                                       }}
-                                      title={`${file.path} (+${file.linesAdded}/-${file.linesRemoved})`}
+                                      title={[file.path, lineDelta(file)]
+                                        .filter(Boolean)
+                                        .join(', ')}
                                     >
                                       <FileLangMark path={file.path} />
                                       <span className="sys-file-name mono">
@@ -660,6 +663,7 @@ export function SystemArchitectureLens({
                                           path={file.path}
                                         />
                                       </span>
+                                      <FileSource file={file} />
                                       {fl?.role && (
                                         <span
                                           className="sys-file-role"

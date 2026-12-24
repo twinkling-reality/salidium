@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { basename, dirname, shortPath } from '../../lib/format.ts';
 import { fileVerificationBadge, STATIC_CHECK_TITLE } from '../../lib/outcome.ts';
 import { CheckNote } from '../CheckNote.tsx';
+import { FileLines, FileSource } from '../FileFacts.tsx';
 import { Icon } from '../Icon.tsx';
 import { SheetSurface } from '../SheetSurface.tsx';
 import { EDGE_KIND_WORDS } from '../WhereItSits.tsx';
@@ -277,8 +278,7 @@ export function InlineEvidencePopover({
                       const rowBadge = fileVerificationBadge(row);
                       return (
                         <span className="ev-popover-rollup-meta mono num">
-                          <span className="add">+{row.linesAdded}</span>{' '}
-                          <span className="del">-{row.linesRemoved}</span>{' '}
+                          <FileLines counts={row} />{' '}
                           <span className={rowBadge.statusClass} title={rowBadge.title}>
                             {rowBadge.glyph}
                           </span>
@@ -327,13 +327,7 @@ export function InlineEvidencePopover({
             <h4 className="ev-popover-title mono">
               <span>{basename(matchedFile.path)}</span>
               <span className="ev-popover-delta mono num">
-                <span className="add">+{matchedFile.linesAdded}</span>
-                {matchedFile.linesRemoved > 0 && (
-                  <>
-                    {' '}
-                    <span className="del">-{matchedFile.linesRemoved}</span>
-                  </>
-                )}
+                <FileLines counts={matchedFile} />
               </span>
             </h4>
             <span className="ev-popover-sub">
@@ -341,6 +335,8 @@ export function InlineEvidencePopover({
               {matchedFile.changeCount} {matchedFile.changeCount === 1 ? 'edit' : 'edits'}
               {matchedFile.turnIndexes.length > 0 &&
                 ` · Turn ${matchedFile.turnIndexes.map((i) => i + 1).join(', ')}`}
+              {matchedFile.inferred && ' · '}
+              <FileSource file={matchedFile} />
             </span>
           </div>
           <div className="ev-popover-head-right">

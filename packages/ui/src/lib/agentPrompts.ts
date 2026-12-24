@@ -2,6 +2,8 @@ import {
   type FileRow,
   hasBlockingStructuralFindings,
   hasStructuralFindings,
+  lineDelta,
+  NAMED_BY_A_COMMAND,
   type ReviewGroup,
   type SessionStructuralSummary,
   type SessionView,
@@ -38,9 +40,12 @@ const MAX_PROMPT_WARNINGS = 10;
 
 function formatFileLine(file: FileRow, cwd?: string): string {
   const rel = shortHome(shortPath(file.path, cwd));
-  const delta = `+${file.linesAdded} -${file.linesRemoved}`;
-  const status = file.verifiedAfter ? 'verified' : 'unverified';
-  return `- \`${rel}\` (${delta}, ${status})`;
+  const facts = [
+    lineDelta(file),
+    file.inferred && NAMED_BY_A_COMMAND,
+    file.verifiedAfter ? 'verified' : 'unverified',
+  ];
+  return `- \`${rel}\` (${facts.filter(Boolean).join(', ')})`;
 }
 
 function formatRunLine(run: VerificationRow): string {
@@ -251,7 +256,8 @@ export function buildFixIssuesPrompt(input: SessionPromptInput): string {
     lines.push(`## Unverified edited files (${unverifiedFiles.length})`);
     for (const file of unverifiedFiles.slice(0, MAX_PROMPT_FILES)) {
       const rel = shortHome(shortPath(file.path, cwd));
-      lines.push(`- \`${rel}\` (+${file.linesAdded} -${file.linesRemoved})`);
+      const facts = [lineDelta(file), file.inferred && NAMED_BY_A_COMMAND].filter(Boolean);
+      lines.push(`- \`${rel}\`${facts.length > 0 ? ` (${facts.join(', ')})` : ''}`);
     }
     if (unverifiedFiles.length > MAX_PROMPT_FILES) {
       lines.push(`- ...and ${unverifiedFiles.length - MAX_PROMPT_FILES} more unverified files`);

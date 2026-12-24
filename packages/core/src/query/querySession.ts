@@ -10,6 +10,12 @@ import type {
   TurnRow,
   VerificationRow,
 } from '../projections/projectSession.ts';
+import {
+  byLines,
+  lineDelta,
+  NAMED_BY_A_COMMAND,
+  totalLines,
+} from '../projections/projectSession.ts';
 import { isCredentialDumpCommand, isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { basename, clip } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
@@ -289,15 +295,22 @@ function fileVerificationText(file: FileRow): string {
   return 'no full check after the last edit';
 }
 
+/** The lines of a change in brackets, or nothing when no record says them. */
+function linesInBrackets(counts: Parameters<typeof lineDelta>[0]): string {
+  const lines = lineDelta(counts);
+  return lines ? ` (${lines})` : '';
+}
+
 function fileToEvidence(file: FileRow, cwd?: string): SessionQueryEvidenceItem {
   const rel = relativeDisplayPath(file.path, cwd);
-  const delta = `+${file.linesAdded}${file.linesRemoved > 0 ? ` -${file.linesRemoved}` : ''}`;
+  const delta = lineDelta(file);
   const turnsNote =
     file.turnIndexes.length > 0
       ? `Turn ${file.turnIndexes.map((idx) => idx + 1).join(', ')}`
       : undefined;
   const detailParts = [
     fileVerificationText(file),
+    file.inferred ? NAMED_BY_A_COMMAND : undefined,
     turnsNote,
     file.reason?.text ? cleanProse(clip(file.reason.text, 140)) : undefined,
   ].filter(Boolean);
@@ -306,9 +319,9 @@ function fileToEvidence(file: FileRow, cwd?: string): SessionQueryEvidenceItem {
     kind: 'file',
     label: basename(file.path),
     detail: detailParts.join(' · '),
-    meta: `${delta} · ${rel}`,
+    meta: delta ? `${delta} · ${rel}` : rel,
     tone: file.verifiedAfter ? 'good' : 'warn',
-    epistemic: file.verifiedAfter ? 'inferred' : 'observed',
+    epistemic: file.verifiedAfter || file.inferred ? 'inferred' : 'observed',
     ref: file.lastCallId,
     path: file.path,
   };
@@ -416,7 +429,7 @@ function turnToEvidence(turn: TurnRow): SessionQueryEvidenceItem {
   const label = cleanProse(clip(turn.headline || turn.prompt || `Turn ${turn.index + 1}`, 110));
   const detailParts = [
     turn.files.length > 0
-      ? `${turn.files.length} ${turn.files.length === 1 ? 'file' : 'files'} (+${turn.linesAdded} -${turn.linesRemoved})`
+      ? `${turn.files.length} ${turn.files.length === 1 ? 'file' : 'files'}${linesInBrackets(turn)}`
       : 'No file edits',
     turn.verifications.length > 0
       ? `${turn.verifications.length} ${turn.verifications.length === 1 ? 'check' : 'checks'}`
@@ -1254,7 +1267,7 @@ export function querySession(
 
     const summary =
       namedFiles.length === 1 && primary
-        ? `${basename(primary.path)} changed (+${primary.linesAdded} -${primary.linesRemoved}, ${fileVerificationText(primary)})${fileCallers.length > 0 ? ` with ${fileCallers.length} unedited ${fileCallers.length === 1 ? 'caller' : 'callers'}` : ''}.`
+        ? `${basename(primary.path)} changed (${[lineDelta(primary), fileVerificationText(primary)].filter(Boolean).join(', ')})${fileCallers.length > 0 ? ` with ${fileCallers.length} unedited ${fileCallers.length === 1 ? 'caller' : 'callers'}` : ''}.`
         : `Matched ${namedFiles.length} edited files (${namedFiles
             .slice(0, 3)
             .map((f) => basename(f.path))
@@ -1654,7 +1667,7 @@ export function querySession(
           coverage: asksSynthesis ? 'partial' : 'direct',
           epistemic: 'observed',
           tone: turn.outcome === 'failed' ? 'bad' : 'neutral',
-          summary: `Turn ${turn.index + 1} touched ${turn.files.length} ${turn.files.length === 1 ? 'file' : 'files'} (+${turn.linesAdded} -${turn.linesRemoved}) and ran ${turn.verifications.length} ${turn.verifications.length === 1 ? 'check' : 'checks'}.`,
+          summary: `Turn ${turn.index + 1} touched ${turn.files.length} ${turn.files.length === 1 ? 'file' : 'files'}${linesInBrackets(turn)} and ran ${turn.verifications.length} ${turn.verifications.length === 1 ? 'check' : 'checks'}.`,
           detail: turn.prompt ? `Prompt: ${cleanProse(clip(turn.prompt, 180))}` : undefined,
           evidence: dedupeEvidence([
             turnToEvidence(turn),
@@ -1803,15 +1816,13 @@ export function querySession(
 
   // 13b. General changes summary
   if (asksChanges && files.length > 0) {
-    const added = files.reduce((s, f) => s + f.linesAdded, 0);
-    const removed = files.reduce((s, f) => s + f.linesRemoved, 0);
     return {
       query,
       intent: 'changes',
       coverage: asksSynthesis ? 'partial' : 'direct',
       epistemic: 'observed',
       tone: failingRuns.length > 0 ? 'bad' : unverifiedFiles.length > 0 ? 'warn' : 'good',
-      summary: `Edited ${files.length} ${files.length === 1 ? 'file' : 'files'} (+${added} -${removed}); ${files.length - unverifiedFiles.length} of ${files.length} verified after edit.`,
+      summary: `Edited ${files.length} ${files.length === 1 ? 'file' : 'files'}${linesInBrackets(totalLines(files))}; ${files.length - unverifiedFiles.length} of ${files.length} verified after edit.`,
       evidence: dedupeEvidence(files.slice(0, 8).map((f) => fileToEvidence(f, options.cwd))),
       matchedFiles: files.slice(0, 6),
       matchedRuns: view.verified.runs.slice(0, 4),
@@ -2056,7 +2067,7 @@ export function buildSessionEvidenceCatalog(
     const hunkPreview = addedPreview ? clip(addedPreview, 160) : '';
     return cleanProse(
       [
-        `File ${relativeDisplayPath(f.path, state.cwd)} (+${f.linesAdded} -${f.linesRemoved}, ${fileVerificationText(f)})`,
+        `File ${relativeDisplayPath(f.path, state.cwd)} (${[lineDelta(f), f.inferred ? NAMED_BY_A_COMMAND : '', fileVerificationText(f)].filter(Boolean).join(', ')})`,
         f.turnIndexes.length > 0 ? `turns: ${f.turnIndexes.map((i) => i + 1).join(',')}` : '',
         f.reason?.text ? `agent rationale: ${clip(f.reason.text, 180)}` : '',
         hunkPreview && !hunkPreview.includes('[contents suppressed')
@@ -2077,7 +2088,7 @@ export function buildSessionEvidenceCatalog(
       push(`file:${focusFile.path}`, {
         kind: 'file',
         label: basename(focusFile.path),
-        detail: `${relativeDisplayPath(focusFile.path, state.cwd)} (+${focusFile.linesAdded} -${focusFile.linesRemoved})`,
+        detail: `${relativeDisplayPath(focusFile.path, state.cwd)}${linesInBrackets(focusFile)}`,
         ref: focusFile.lastCallId,
         path: focusFile.path,
         epistemic: focusFile.verifiedAfter ? 'inferred' : 'observed',
@@ -2093,7 +2104,7 @@ export function buildSessionEvidenceCatalog(
         push(`file:${f.path}`, {
           kind: 'file',
           label: basename(f.path),
-          detail: `${relativeDisplayPath(f.path, state.cwd)} (+${f.linesAdded} -${f.linesRemoved})`,
+          detail: `${relativeDisplayPath(f.path, state.cwd)}${linesInBrackets(f)}`,
           ref: f.lastCallId,
           path: f.path,
           epistemic: f.verifiedAfter ? 'inferred' : 'observed',
@@ -2141,15 +2152,13 @@ export function buildSessionEvidenceCatalog(
   const rankedFiles = [
     ...local.matchedFiles,
     ...view.changes.files.filter((f) => !f.verifiedAfter),
-    ...[...view.changes.files].sort(
-      (a, b) => b.linesAdded + b.linesRemoved - (a.linesAdded + a.linesRemoved),
-    ),
+    ...[...view.changes.files].sort(byLines),
   ];
   for (const f of rankedFiles) {
     push(`file:${f.path}`, {
       kind: 'file',
       label: basename(f.path),
-      detail: `${relativeDisplayPath(f.path, state.cwd)} (+${f.linesAdded} -${f.linesRemoved})`,
+      detail: `${relativeDisplayPath(f.path, state.cwd)}${linesInBrackets(f)}`,
       ref: f.lastCallId,
       path: f.path,
       epistemic: f.verifiedAfter ? 'inferred' : 'observed',

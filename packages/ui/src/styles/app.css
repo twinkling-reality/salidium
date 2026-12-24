@@ -2490,6 +2490,12 @@
   overflow-wrap: anywhere;
 }
 
+.file-source {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 /* --- a review rule that fired more than once --- */
 
 /* The row is a column, so the occurrences open underneath the heading rather than beside it. */

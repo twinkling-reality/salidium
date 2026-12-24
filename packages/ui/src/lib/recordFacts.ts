@@ -1,3 +1,4 @@
+import { lineDelta, totalLines } from '@salidium/core';
 import type {
   ExitStatus,
   PlanItemStatus,
@@ -461,13 +462,15 @@ function resultFacts(e: Extract<StoredEvent, { kind: 'tool.completed' }>): Fact[
       ];
     }
     case 'fileChanges': {
-      const add = r.changes.reduce((n, c) => n + c.linesAdded, 0);
-      const del = r.changes.reduce((n, c) => n + c.linesRemoved, 0);
+      const lines = lineDelta(totalLines(r.changes), '−');
       return [
-        { label: 'Changed', value: `${plural(r.changes.length, 'file')} · +${add} −${del}` },
+        {
+          label: 'Changed',
+          value: [plural(r.changes.length, 'file'), lines].filter(Boolean).join(' · '),
+        },
         ...r.changes.map((c) => ({
           label: c.change,
-          value: `${c.path}  +${c.linesAdded} −${c.linesRemoved}`,
+          value: [c.path, lineDelta(c, '−')].filter(Boolean).join('  '),
           mono: true,
           note: c.applied ? undefined : 'not applied',
         })),

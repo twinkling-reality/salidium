@@ -16,7 +16,12 @@ import type {
   SessionArchetype,
   SessionFreshness,
 } from '@salidium/protocol';
-import { type FileRow, lineDelta, type SessionView } from '../projections/projectSession.ts';
+import {
+  type FileRow,
+  lineDelta,
+  type SessionView,
+  totalLines,
+} from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
 import type { Explanation } from '../state/runState.ts';
 import { isFullCodePass, openFailures } from '../verification/judgeRuns.ts';
@@ -690,7 +695,7 @@ export function composeCanvasBrief(
       refs,
       ...(file.lastCallId ? { actionRef: file.lastCallId } : {}),
       focusPath: file.path,
-      ...(includeDelta && !file.linesUnknown
+      ...(includeDelta && lines && !file.linesUnknown
         ? { additions: file.linesAdded, deletions: file.linesRemoved }
         : {}),
       ...(deltaStatus ? { deltaStatus } : {}),
@@ -698,8 +703,8 @@ export function composeCanvasBrief(
   };
 
   const makeFileRollupToken = (tailFiles: ReadonlyArray<FileRow>): CanvasBriefTokenSegment => {
-    const tailAdded = tailFiles.reduce((s, f) => s + f.linesAdded, 0);
-    const tailRemoved = tailFiles.reduce((s, f) => s + f.linesRemoved, 0);
+    const tail = totalLines(tailFiles);
+    const tailLines = lineDelta(tail);
     const cluster = inferPrimaryClusterLabel(tailFiles.map((f) => f.path));
     const count = tailFiles.length;
     const label = cluster
@@ -716,15 +721,16 @@ export function composeCanvasBrief(
       kind: 'token',
       tokenKind: 'file-rollup',
       label,
-      detail: `+${tailAdded} -${tailRemoved}`,
+      ...(tailLines ? { detail: tailLines } : {}),
       epistemic: 'observed',
       tone: 'neutral',
       refs,
       ...(firstCall ? { actionRef: firstCall } : {}),
       ...(tailFiles[0] ? { focusPath: tailFiles[0].path } : {}),
       ...(focusPaths.length > 0 ? { focusPaths } : {}),
-      additions: tailAdded,
-      deletions: tailRemoved,
+      ...(tailLines && !tail.linesUnknown
+        ? { additions: tail.linesAdded, deletions: tail.linesRemoved }
+        : {}),
     };
   };
 
@@ -902,8 +908,7 @@ export function composeCanvasBrief(
   } else {
     // Mutating session (files.length > 0)
     const segs: CanvasBriefSegment[] = [];
-    const totalAdded = files.reduce((s, f) => s + f.linesAdded, 0);
-    const totalRemoved = files.reduce((s, f) => s + f.linesRemoved, 0);
+    const allLines = lineDelta(totalLines(files));
     const primaryCluster = inferPrimaryClusterLabel(files.map((f) => f.path));
 
     if (explanation?.what.summary) {
@@ -929,7 +934,7 @@ export function composeCanvasBrief(
     if (files.length > 1) {
       segs.push({
         kind: 'text',
-        text: ` across ${files.length} files (+${totalAdded} -${totalRemoved}).`,
+        text: ` across ${files.length} files${allLines ? ` (${allLines})` : ''}.`,
       });
     } else {
       segs.push({ kind: 'text', text: '.' });

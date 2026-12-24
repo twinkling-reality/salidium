@@ -237,6 +237,7 @@ export interface TurnRow {
   files: string[];
   linesAdded: number;
   linesRemoved: number;
+  linesUnknown?: true;
   verifications: VerificationRow[];
   activities: ActivityRow[];
   claims: Line[];
@@ -793,6 +794,34 @@ export function lineDelta(
   return `${counts.linesUnknown ? 'at least ' : ''}+${counts.linesAdded} ${minus}${counts.linesRemoved}`;
 }
 
+/** Said of a file whose name comes only from the words of a command. */
+export const NAMED_BY_A_COMMAND = 'named by a command';
+
+type LineCounts = { linesAdded: number; linesRemoved: number; linesUnknown?: true };
+
+/** The lines of several changes together. A floor as soon as one of them is not known. */
+export function totalLines(counts: ReadonlyArray<LineCounts>): LineCounts {
+  return {
+    linesAdded: counts.reduce((sum, c) => sum + c.linesAdded, 0),
+    linesRemoved: counts.reduce((sum, c) => sum + c.linesRemoved, 0),
+    ...(counts.some((c) => c.linesUnknown) ? { linesUnknown: true as const } : {}),
+  };
+}
+
+/**
+ * Orders changes by their lines, the most first. A change of which no line is known may be the
+ * largest, so those stand before the rest, by name, and never at the end as if they were empty.
+ */
+export function byLines(
+  a: LineCounts & { path: string },
+  b: LineCounts & { path: string },
+): number {
+  const size = (c: LineCounts) => c.linesAdded + c.linesRemoved;
+  const open = (c: LineCounts) => c.linesUnknown === true && size(c) === 0;
+  if (open(a) && open(b)) return a.path.localeCompare(b.path);
+  return Number(open(b)) - Number(open(a)) || size(b) - size(a);
+}
+
 /** The programs that changed files without naming them, each once, the newest first. */
 function unreadPrograms(state: RunState): string | undefined {
   const programs = [...new Set((state.unreadChanges ?? []).map(({ what }) => what).reverse())];
@@ -1291,6 +1320,9 @@ function toTurnRow(state: RunState, t: Turn, verificationRows: VerificationRow[]
     files: t.filesTouched,
     linesAdded,
     linesRemoved,
+    ...(t.filesTouched.some((path) => ownEntry(state.files, path)?.linesUnknown)
+      ? { linesUnknown: true as const }
+      : {}),
     verifications: verificationRows.filter((v) => t.verificationIds.includes(v.id)),
     activities: activities.map((a) => ({
       callId: a.callId,

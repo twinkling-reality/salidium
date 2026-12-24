@@ -2,6 +2,7 @@ import {
   buildSessionStarterQuestions,
   type CanvasLinksInput,
   type FileRow,
+  lineDelta,
   querySession,
   type ReviewGroup,
   type SessionCallerMatch,
@@ -42,8 +43,8 @@ export interface SessionQueryAnswer {
     dir: string;
     verifiedAfter: boolean;
     verificationLevel?: FileRow['verificationLevel'];
-    linesAdded: number;
-    linesRemoved: number;
+    lines?: string;
+    inferred?: true;
     callId: string;
   }>;
   matchedReviews: ReviewGroup[];
@@ -98,8 +99,8 @@ export function answerSessionQuery(
       dir,
       verifiedAfter: f.verifiedAfter,
       verificationLevel: f.verificationLevel,
-      linesAdded: f.linesAdded,
-      linesRemoved: f.linesRemoved,
+      lines: lineDelta(f),
+      inferred: f.inferred,
       callId: f.lastCallId,
     };
   });

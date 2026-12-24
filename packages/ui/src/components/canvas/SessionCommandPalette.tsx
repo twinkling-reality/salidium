@@ -1,5 +1,7 @@
 import {
   type FileRow,
+  lineDelta,
+  NAMED_BY_A_COMMAND,
   parseSteeringCommand,
   type SessionDeltaSummary,
   type SessionStructuralSummary,
@@ -486,8 +488,8 @@ export function SessionCommandPalette({
                 name: split.name,
                 dir: split.dir,
                 verifiedAfter: f.verifiedAfter,
-                linesAdded: f.linesAdded,
-                linesRemoved: f.linesRemoved,
+                lines: lineDelta(f),
+                inferred: f.inferred,
                 callId: f.lastCallId,
               };
             })
@@ -498,8 +500,8 @@ export function SessionCommandPalette({
             name: split.name,
             dir: split.dir,
             verifiedAfter: f.verifiedAfter,
-            linesAdded: f.linesAdded,
-            linesRemoved: f.linesRemoved,
+            lines: lineDelta(f),
+            inferred: f.inferred,
             callId: f.lastCallId,
           };
         });
@@ -511,8 +513,8 @@ export function SessionCommandPalette({
         label: f.name,
         filePath: f.path,
         fileName: f.name,
-        sub: f.dir || undefined,
-        meta: `+${f.linesAdded}${f.linesRemoved > 0 ? ` -${f.linesRemoved}` : ''}`,
+        sub: [f.dir, f.inferred && NAMED_BY_A_COMMAND].filter(Boolean).join(' · ') || undefined,
+        meta: f.lines,
         metaTone: f.verifiedAfter ? 'good' : 'warn',
         onSelect: () => {
           onRef(f.callId);

@@ -1,10 +1,16 @@
-import type { FileRow, SessionDeltaSummary, SteeringIntent } from '@salidium/core';
+import {
+  type FileRow,
+  lineDelta,
+  type SessionDeltaSummary,
+  type SteeringIntent,
+} from '@salidium/core';
 import type { ExecutionLinks, FileLink, ModuleLink, Neighbour } from '@salidium/project-map';
 import { useMemo, useState } from 'react';
 import { basename, dirname, shortHome, shortPath } from '../../lib/format.ts';
 import { fileVerificationBadge } from '../../lib/outcome.ts';
 import { isNoisePath } from '../../lib/sessionHygiene.ts';
 import { buildConnectorPath, type CanvasStyleConfig } from '../../lib/visualPresets.ts';
+import { FileLines } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { RepoAccessCard } from '../RepoAccessCard.tsx';
 import {
@@ -305,8 +311,7 @@ export function ProjectMapTopologySection({
         verBadge,
         surfaceChanged: linkedFile?.surfaceChanged,
         overlay: linkedFile?.overlay,
-        linesAdded: fileRow?.linesAdded ?? 0,
-        linesRemoved: fileRow?.linesRemoved ?? 0,
+        lines: fileRow && lineDelta(fileRow) ? fileRow : undefined,
         modName: mod?.name ?? mod?.manifest,
         usesEditedPeers,
         usedByEditedPeers,
@@ -959,10 +964,9 @@ export function ProjectMapTopologySection({
                             </span>{' '}
                           </>
                         )}
-                        {(node.linesAdded > 0 || node.linesRemoved > 0) && (
+                        {node.lines && (
                           <>
-                            <span className="add">+{node.linesAdded}</span>{' '}
-                            <span className="del">-{node.linesRemoved}</span>{' '}
+                            <FileLines counts={node.lines} />{' '}
                           </>
                         )}
                         {node.verBadge.title ? (
