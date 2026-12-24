@@ -7,6 +7,7 @@ import {
   daemonPaths,
   eraseOutsideStore,
   historyIsClaimed,
+  inDatabaseUsedSince,
   inspectStoreLayout,
   readDaemonJson,
   reconcileRetention,
@@ -308,7 +309,20 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
       }
       // As a daemon start does, so that a limit 0.9.0 wrote in one place alone deletes nothing.
       reconcileRetention(createFileOperationalConfigBackend(salidiumHome), store);
-      const applied = store.applyRetention(store.retentionPolicy());
+      const eligible = store.retentionPreview();
+      const { cutoff } = eligible;
+      const unknown = new Set(
+        store
+          .allSources()
+          .filter((source) => cutoff !== undefined && inDatabaseUsedSince(source, cutoff))
+          .map((source) => source.sessionId),
+      );
+      const applied = store.applyRetention(undefined, undefined, undefined, [...unknown]);
+      const left = eligible.sessions.filter((session) => unknown.has(session.id)).length;
+      if (left > 0)
+        process.stdout.write(
+          `Left ${left} session${left === 1 ? '' : 's'} whose agent used its database since. Salidium reads it at the next start and then applies the limit.\n`,
+        );
       sayLeftBehind(
         eraseTraces(
           store,

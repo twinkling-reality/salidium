@@ -211,9 +211,11 @@ bounded hourly batches while preserving source cursors and tombstones so old pro
 resurrect deleted sessions. The tombstone of an expired session is a line in time rather than a ban:
 work after its cutoff starts the session again, and everything before stays out. A new title or
 model alone does not count as work. The tombstone of a
-forgotten session admits nothing, and new work in it is recorded as a collection gap. Currently loaded and pinned sessions are excluded; stored status is not
-trusted, because an agent that was killed leaves its session "working" for good, so the time of the last
-event decides. Aggregate token usage is rolled forward before automatic
+forgotten session admits nothing, and new work in it is recorded as a collection gap. Currently
+loaded and pinned sessions are excluded; stored status is not trusted, because an agent that was
+killed leaves its session "working" for good, so the time of the last event decides. That time is
+not trusted alone either: a session whose file was written within the limit and not read since stays.
+Aggregate token usage is rolled forward before automatic
 expiry. `salidium retention compact` performs an integrity-checked offline compaction after a
 free-space preflight; cleanup itself leaves pages available for SQLite to reuse. New checkpoints use
 a versioned binary fast gzip encoding; existing plaintext and base64 checkpoints remain readable,

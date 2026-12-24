@@ -1,7 +1,16 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { buildSyntheticTranscript } from '@salidium/adapter-claude-code/testing';
 import {
   readOperationalConfig,
   resetOperationalConfig,
@@ -373,5 +382,124 @@ describe('a retention choice and the ways it could be lost', () => {
     }
     expect(await startOnce()).toBe('forever');
     expect(readOperationalConfig(home).stored.settings.retention?.days).toBe('forever');
+  });
+});
+
+describe('a session that was used after Salidium last read it', () => {
+  const DAY = 24 * 60 * 60_000;
+  const { sessionId: providerSessionId, lines } = buildSyntheticTranscript({ cwd: '/repo/app' });
+  const id = `claude-code:${providerSessionId}`;
+  const project = join(userHome, '.claude', 'projects', '-repo-app');
+  const file = join(project, `${providerSessionId}.jsonl`);
+  const on = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY);
+  const day = (daysAgo: number) => `${on(daysAgo).toISOString().slice(0, 10)}T`;
+  const work = (daysAgo: number, name: string) =>
+    `${lines.join('\n')}\n`
+      .replaceAll('2026-08-16T', day(daysAgo))
+      .replaceAll('toolu_01', `toolu_${name}`)
+      .replaceAll('"uuid":"', `"uuid":"${name}-`)
+      .replaceAll('"parentUuid":"', `"parentUuid":"${name}-`)
+      .replaceAll('"msg_', `"msg_${name}_`);
+  const run = async (historyDays: number) => {
+    const daemon = await start({ providers: ['claude-code'], historyDays });
+    try {
+      await new Promise((done) => setTimeout(done, 400));
+    } finally {
+      await daemon.stop();
+    }
+  };
+  const eventDays = () => {
+    let days = new Set<string>();
+    withStore((store) => {
+      const events = store.eventsAfter(id, -1).filter((event) => event.tsSource === 'provider');
+      days = new Set(events.map((event) => event.ts.slice(0, 11)));
+    });
+    return [...days].sort();
+  };
+
+  /** Reads the session once and leaves it as it is when it ended that many days ago. */
+  async function readOnce(daysAgo: number, status: 'ended' | 'working' = 'ended'): Promise<void> {
+    mkdirSync(project, { recursive: true });
+    writeFileSync(file, work(daysAgo, 'first'));
+    await run(1000);
+    withStore((store) => {
+      const summary = store.getSession(id);
+      if (!summary) throw new Error('the session was not read');
+      const lastEventAt = on(daysAgo).toISOString();
+      store.upsertSession({ ...summary, status, lastEventAt });
+    });
+    utimesSync(file, on(daysAgo), on(daysAgo));
+    await runRetentionCommand('90');
+  }
+  function goOn(daysAgo: number): void {
+    appendFileSync(file, work(daysAgo, 'later'));
+    utimesSync(file, on(daysAgo), on(daysAgo));
+  }
+
+  afterEach(() => rmSync(project, { recursive: true, force: true }));
+
+  it('stays at a start that does not read files as old as the last use', async () => {
+    await readOnce(120);
+    goOn(40);
+    await run(7);
+    expect(eventDays()).toEqual([day(120)]);
+    // Beyond the limit by its last use, it goes.
+    await runRetentionCommand('30');
+    await run(7);
+    expect(eventDays()).toEqual([]);
+  });
+
+  // An agent that was killed leaves its session "working", and the limit applies to that one too.
+  it.each(['ended', 'working'] as const)(
+    'stays when cleanup is applied by command, and is whole after the next start (%s)',
+    async (status) => {
+      await readOnce(400, status);
+      goOn(0);
+      vi.mocked(process.stdout.write).mockClear();
+      expect(await runRetentionCommand(undefined)).toBe(0);
+      expect(vi.mocked(process.stdout.write).mock.calls.join('')).toContain('0 complete sessions');
+      expect(await runRetentionCommand('apply')).toBe(0);
+      withStore((store) => {
+        const scope = { kind: 'retention', days: 90 } as const;
+        expect(store.previewStorageDeletion(scope).sessions).toBe(0);
+        expect(store.applyStorageDeletion(scope).status).toBe('deleted');
+      });
+      await run(7);
+      expect(eventDays()).toEqual([day(400), day(0)]);
+    },
+  );
+
+  it('goes when its file was not written since, or is gone', async () => {
+    await readOnce(120);
+    await runRetentionCommand('apply');
+    expect(eventDays()).toEqual([]);
+    rmSync(home, { recursive: true, force: true });
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    await readOnce(120);
+    rmSync(file);
+    await runRetentionCommand('apply');
+    expect(eventDays()).toEqual([]);
+  });
+
+  it('waits for the next start when it lies in a database that was used since', async () => {
+    addOldSession();
+    const database = join(home, 'agent.db');
+    withStore((store) =>
+      store.upsertSource({
+        path: `${database}#old`,
+        sessionId: 'codex:old',
+        provider: 'codex',
+        byteOffset: 3,
+        lineNo: 3,
+      }),
+    );
+    writeFileSync(database, 'x');
+    await runRetentionCommand('90');
+    expect(await runRetentionCommand('apply')).toBe(0);
+    expect(vi.mocked(process.stdout.write).mock.calls.join('')).toContain('Left 1 session whose');
+    expect(hasOldSession()).toBe(true);
+    utimesSync(database, on(100), on(100));
+    expect(await runRetentionCommand('apply')).toBe(0);
+    expect(hasOldSession()).toBe(false);
   });
 });

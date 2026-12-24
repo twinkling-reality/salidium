@@ -66,6 +66,7 @@ import {
   SCHEMA_7_DDL,
   SCHEMA_VERSION,
 } from './sqliteSchema.ts';
+import { hasUnreadWork } from './unreadWork.ts';
 
 export {
   decodeCheckpointValue,
@@ -588,6 +589,11 @@ export class SqliteStore implements SalidiumStore {
             AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE x.value = s.id)
           ORDER BY COALESCE(s.last_event_at, s.started_at), s.id
           LIMIT ?`,
+      ),
+      retentionSources: this.db.prepare(
+        `SELECT s.id, src.path, src.inode, src.byte_offset
+           FROM sessions s JOIN sources src ON src.session_id = s.id
+          WHERE COALESCE(s.last_event_at, s.started_at) < ?`,
       ),
       deleteEventsRetained: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
       deleteChangesRetained: this.db.prepare('DELETE FROM changes WHERE session_id = ?'),
@@ -1413,6 +1419,24 @@ export class SqliteStore implements SalidiumStore {
     };
   }
 
+  /**
+   * Sessions older than the limit by what was read of them, but used since in a file that was not
+   * read again: Salidium was stopped, or the file is older than the history days. They stay.
+   */
+  private usedSinceRead(cutoff: string): string[] {
+    const rows = this.stmts.retentionSources.all(cutoff) as Array<{
+      id: string;
+      path: string;
+      inode: number | null;
+      byte_offset: number;
+    }>;
+    return rows
+      .filter(({ path, inode, byte_offset: byteOffset }) =>
+        hasUnreadWork({ path, inode: inode ?? undefined, byteOffset }, cutoff),
+      )
+      .map((row) => row.id);
+  }
+
   retentionPreview(
     policy: RetentionDays = this.retentionPolicy(),
     now = new Date(),
@@ -1423,7 +1447,7 @@ export class SqliteStore implements SalidiumStore {
     const cutoff = new Date(now.getTime() - policy * 24 * 60 * 60_000).toISOString();
     const rows = this.stmts.retentionCandidates.all(
       cutoff,
-      JSON.stringify(excludeSessionIds),
+      JSON.stringify([...excludeSessionIds, ...this.usedSinceRead(cutoff)]),
       limit,
     ) as Array<{
       id: string;
@@ -1565,7 +1589,7 @@ export class SqliteStore implements SalidiumStore {
     const cutoff = new Date(now.getTime() - scope.days * 24 * 60 * 60_000).toISOString();
     return this.stmts.retentionCandidates.all(
       cutoff,
-      JSON.stringify(excludeSessionIds),
+      JSON.stringify([...excludeSessionIds, ...this.usedSinceRead(cutoff)]),
       Number.MAX_SAFE_INTEGER,
     ) as Array<{
       id: string;

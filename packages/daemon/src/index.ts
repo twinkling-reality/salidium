@@ -274,3 +274,4 @@ export {
   SqliteStore,
   STORAGE_LAYOUT_VERSION,
 } from './storage/sqliteStore.ts';
+export { inDatabaseUsedSince } from './storage/unreadWork.ts';
