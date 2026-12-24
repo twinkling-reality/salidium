@@ -204,6 +204,49 @@ describe('a terminal color after a value', () => {
   });
 });
 
+describe('a terminal color beside what is no secret', () => {
+  // biome-ignore-start lint/suspicious/noTemplateCurlyInString: the text of a template is the subject.
+  it.each([
+    ['DB_PASSWORD=', 'changeme', ''],
+    ['DB_PASSWORD=', 'undefined', ''],
+    ['DB_PASSWORD=', 'process.env.X', ''],
+    ['GOOGLE_APPLICATION_CREDENTIALS=', 'key.json', ''],
+    ['DB_PASSWORD="', 'null', '"'],
+    ['DB_PASSWORD="', '${SECRET}', '"'],
+    ['https://username:', 'password', '@proxy.test'],
+    ['https://a.test/?API_TOKEN=', 'required', '&x'],
+    ['DB_PASSWORD=', '[SECRET#7]', ''],
+    ['password: "', '[SECRET#7]', '"'],
+    ['Authorization: Bearer "', '[BEARER_TOKEN#7]', '"'],
+  ])('leaves it as it is: %s%s%s', (before, word, after) => {
+    for (const color of [`${ESC}[0m`, `${ESC}[m`, `${ESC}[K`])
+      for (const first of ['', `${ESC}[31m`]) {
+        const text = `${before}${first}${word}${color}${after}`;
+        expect(redact(text)).toBe(text);
+      }
+  });
+  // biome-ignore-end lint/suspicious/noTemplateCurlyInString: the text of a template is the subject.
+
+  it('keeps every number when a text is redacted again', () => {
+    const first = createRedactor();
+    const once = [`DB_PASSWORD=${VALUE}${ESC}[0m`, `password: "${VALUE}"`].map(
+      (text) => first.redact(text).text,
+    );
+    expect(once).toEqual([`DB_PASSWORD=[SECRET#1]${ESC}[0m`, 'password: "[SECRET#1]"']);
+    const second = createRedactor();
+    for (const text of once) second.reserve(text);
+    expect(once.map((text) => second.redact(text).text)).toEqual(once);
+    expect(second.findingsCount).toBe(0);
+  });
+
+  it('still hides letters alone where they are a password', () => {
+    for (const after of ['', ' x', ',', ';'])
+      expect(redact(`DB_PASSWORD=hunterx${ESC}[0m${after}`)).toBe(
+        `DB_PASSWORD=[SECRET#1]${ESC}[0m${after}`,
+      );
+  });
+});
+
 describe('a line of a file change', () => {
   it('hides a value whose quote closes on a later line', () => {
     expect(redactHunk(['+  password: `hunter2x', '+second line`'])).not.toContain('hunter2x');

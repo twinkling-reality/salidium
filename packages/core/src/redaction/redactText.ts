@@ -840,14 +840,10 @@ export function createRedactor(): Redactor {
     });
     const spans = searchPlain(plain.text).map(colored);
     const apart = text.replace(COLOR, (color) => ' '.repeat(color.length));
-    for (const span of [...searchPlain(apart), ...searchPlain(text)]) {
+    for (const span of [...searchPlain(apart, plain), ...searchPlain(text, plain)]) {
       const start = plain.plain(span.start);
       const end = plain.plain(span.end);
-      if (end <= start) continue;
-      // Without a color in it, the secret is the one the rule read, which may have been unescaped.
-      const secret =
-        end - start === span.end - span.start ? span.secret : plain.text.slice(start, end);
-      spans.push(colored({ ...span, start, end, secret }));
+      if (end > start) spans.push(colored({ ...span, start, end }));
     }
     return spans;
   };
@@ -856,19 +852,35 @@ export function createRedactor(): Redactor {
    * key, which may be the next key (`credentials:` at the end of a line), and inside a match that was
    * refused. Only so many characters are read again, since keys that each open a value to the end of
    * a long run would take quadratic time.
+   *
+   * With colors in the text, `plain` is the same text without them. A color inside a value or at its
+   * end says nothing about the value: a word, a template or one of our own placeholders stays one.
    */
-  const searchPlain = (text: string): Span[] => {
+  const searchPlain = (text: string, plain?: PlainText): Span[] => {
     if (!text) return [];
     const lower = text.toLowerCase();
     const spans: Span[] = [];
     for (const [secret, label] of KNOWN_SECRETS)
       for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
         spans.push({ start: at, end: at + secret.length, ruleId: 'known-secret', label, secret });
+    // Without a color in it, the secret is the one the rule read, which may have been unescaped.
+    const uncolored = ({ start, end, secret }: Candidate): string => {
+      if (!plain) return secret;
+      const from = plain.plain(start);
+      const to = plain.plain(end);
+      return to - from === end - start ? secret : plain.text.slice(from, to);
+    };
     for (const rule of RULES) {
       if (!rule.keywords.some((k) => lower.includes(k))) continue;
       if (rule.scan) {
-        for (const { start, end, secret } of rule.scan(text))
-          spans.push({ start, end, ruleId: rule.id, label: rule.label, secret });
+        for (const found of rule.scan(text))
+          spans.push({
+            start: found.start,
+            end: found.end,
+            ruleId: rule.id,
+            label: rule.label,
+            secret: uncolored(found),
+          });
         continue;
       }
       rule.pattern.lastIndex = 0;
@@ -895,7 +907,8 @@ export function createRedactor(): Redactor {
           if (value && whole) found = { start, end, secret: value };
         }
         if (!found) continue;
-        const { start, end, secret } = found;
+        const { start, end } = found;
+        const secret = uncolored(found);
         if (found.certain) {
           // Proven by its content; the bars below are for values that are only probably secrets.
         } else if (
@@ -927,7 +940,7 @@ export function createRedactor(): Redactor {
           }
         }
         const entropy = found.certain ? undefined : (found.entropy ?? rule.entropy);
-        if (entropy !== undefined && shannonEntropy(secret) < entropy) continue;
+        if (entropy !== undefined && shannonEntropy(found.secret) < entropy) continue;
         spans.push({ start, end, ruleId: rule.id, label: rule.label, secret });
         if (!rule.keyed) rule.pattern.lastIndex = after;
       }
