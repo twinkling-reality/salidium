@@ -600,7 +600,11 @@ export async function runUpCommand(options: {
   const state = await currentExplanationState(running, 'reachable');
   if (onboarding.presented) {
     process.stdout.write(
-      ui.open(url, !options.noOpen && Boolean(process.stdout.isTTY), Boolean(firstRun)),
+      ui.open(
+        printedUrl(running),
+        !options.noOpen && Boolean(process.stdout.isTTY),
+        Boolean(firstRun),
+      ),
     );
   } else if (process.stdout.isTTY) {
     const mode = explanationMode(state.effective);
