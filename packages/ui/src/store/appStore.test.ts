@@ -9,6 +9,7 @@ import type {
 } from '@salidium/protocol';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../api/client.ts';
+import { gateText } from '../lib/gateText.ts';
 
 let useAppStore: typeof import('./appStore.ts').useAppStore;
 
@@ -179,7 +180,16 @@ describe('a link with a key the daemon refuses', () => {
 
     await Promise.allSettled([useAppStore.getState().api?.info()]);
     expect(useAppStore.getState().api).toBeUndefined();
-    expect(useAppStore.getState().authRejected).toBe(true);
+    expect(useAppStore.getState().authRejected).toBe('owner');
+  });
+
+  it('says a paired device lost its access, which a restart does not take from it', () => {
+    useAppStore.getState().setToken('salv_9a8b7c6d5e4f3a2b');
+    useAppStore.getState().unauthorized();
+    expect(useAppStore.getState().authRejected).toBe('companion-readonly');
+    expect(gateText('companion-readonly').command).toBe('npx salidium companion pair');
+    expect(gateText('companion-readonly').copy).toContain('computer');
+    expect(gateText('owner').command).toBe('npx salidium open');
   });
 });
 

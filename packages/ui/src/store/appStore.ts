@@ -159,7 +159,8 @@ interface AppState {
   personalizationLoadError: string | undefined;
   personalized: Record<string, PersonalizedExplanation | undefined>;
   daemonError: { message: string; unreachable: boolean } | undefined;
-  authRejected: boolean;
+  /** Whose key the daemon refused: the owner's, or that of a paired device. */
+  authRejected: false | AuthRealm;
   authRealm: AuthRealm;
 
   setToken(token: string, realm?: AuthRealm): void;
@@ -329,6 +330,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   unauthorized: () => {
     const refused = get().api;
     if (!refused) return;
+    const rejectedRealm = get().authRealm;
     const saved = tokenRefused(refused.authToken);
     if (saved) {
       get().setToken(saved, getAuthRealm());
@@ -339,7 +341,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       api: undefined,
       authRealm: 'owner',
-      authRejected: true,
+      authRejected: rejectedRealm,
       live: {},
       liveErrors: {},
       rawOpen: undefined,

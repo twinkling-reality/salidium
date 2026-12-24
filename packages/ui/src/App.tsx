@@ -38,6 +38,7 @@ import { CLI } from './lib/cli.ts';
 import { connectedTools } from './lib/connectedTools.ts';
 import { copyText } from './lib/copy.ts';
 import { activeExplanationMode } from './lib/explanationMode.ts';
+import { gateText } from './lib/gateText.ts';
 import { modalIsOpen, singleKeyMayAct, useKeyHint } from './lib/shortcuts.ts';
 import { useModalFocus } from './lib/useModalFocus.ts';
 import { usePublishedHeight } from './lib/usePublishedHeight.ts';
@@ -94,9 +95,6 @@ export function TopbarStatusPills() {
     </>
   );
 }
-
-/** The one command that ends up back here with a token attached, named once because it is quoted twice. */
-const COMMAND = `${CLI} open`;
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform ?? '');
 /** Named for the platform, because "press the copy key" is not something anyone has ever pressed. */
@@ -629,7 +627,7 @@ function Gate({
   authRejected,
   onToken,
 }: {
-  authRejected: boolean;
+  authRejected: false | AuthRealm;
   onToken: (token: string, realm?: AuthRealm) => void;
 }) {
   /** `idle` → `copied` when the clipboard took it, → `selected` when it would not. */
@@ -637,6 +635,7 @@ function Gate({
   const [promptCopied, setPromptCopied] = useState(false);
   const [pasted, setPasted] = useState('');
   const [bad, setBad] = useState(false);
+  const { title, copy: explanation, command } = gateText(authRejected);
   const cmdRef = useRef<HTMLElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -670,7 +669,7 @@ function Gate({
       setCopyState('selected');
     };
     if (!navigator.clipboard) return select();
-    navigator.clipboard.writeText(COMMAND).then(() => setCopyState('copied'), select);
+    navigator.clipboard.writeText(command).then(() => setCopyState('copied'), select);
   };
 
   const submit = (e: React.FormEvent) => {
@@ -699,20 +698,16 @@ function Gate({
           <BrandLockup markSize={22} />
         </div>
         <h1 className="gate-title" role={authRejected ? 'alert' : undefined}>
-          {authRejected ? 'Reconnect to Salidium' : 'Connect to Salidium'}
+          {title}
         </h1>
-        <p className="gate-copy">
-          {authRejected
-            ? 'Salidium refreshed its local key after restarting. Run this in your terminal to reconnect.'
-            : 'Run this in your terminal to open your local workspace.'}
-        </p>
+        <p className="gate-copy">{explanation}</p>
 
         <div className="gate-controls">
           <div className="gate-control gate-cmd">
             <span className="gate-cmd-prompt mono" aria-hidden="true">
               $
             </span>
-            <code ref={cmdRef}>{COMMAND}</code>
+            <code ref={cmdRef}>{command}</code>
             <button
               type="button"
               className={`gate-icon-btn ${copyState === 'copied' ? 'is-copied' : ''}`}
@@ -733,11 +728,9 @@ function Gate({
               type="button"
               className={`agent-prompt-link ${promptCopied ? 'is-copied' : ''}`}
               onClick={() => {
-                void copyText(buildSetupAgentPrompt('connect-gate', { command: COMMAND })).then(
-                  (res) => {
-                    if (res === 'copied') setPromptCopied(true);
-                  },
-                );
+                void copyText(buildSetupAgentPrompt('connect-gate', { command })).then((res) => {
+                  if (res === 'copied') setPromptCopied(true);
+                });
               }}
             >
               <Icon name={promptCopied ? 'check' : 'copy'} />
@@ -773,7 +766,7 @@ function Gate({
             {bad && (
               <p className="gate-bad" role="alert">
                 That does not look like a Salidium link or key. Paste the URL printed by{' '}
-                <code>{COMMAND}</code> and try again.
+                <code>{command}</code> and try again.
               </p>
             )}
           </form>
