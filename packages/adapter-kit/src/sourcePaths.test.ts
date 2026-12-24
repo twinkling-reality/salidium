@@ -109,6 +109,11 @@ describe.skipIf(process.platform === 'win32')('extra source settings', () => {
     expect(removedFromPattern(away, join(root, 'away', 'task-2', 'sessions'))).toBe(false);
   });
 
+  it.runIf(process.platform === 'darwin')('takes a missing disk for one that comes back', () => {
+    const disk = '/Volumes/salidium-test-no-such-disk';
+    expect(removedFromPattern('/Volumes/*/codex', `${disk}/codex/sessions`)).toBe(false);
+  });
+
   it(`keeps the ${MAX_PATTERN_MATCHES} most recently modified matches`, () => {
     const homes = join(root, 'many');
     const old = new Date('2026-01-01T00:00:00Z');

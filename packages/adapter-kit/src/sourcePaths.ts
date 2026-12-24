@@ -121,6 +121,7 @@ function patternOf(entry: SourceEntry & { patternAt: number }) {
 /**
  * Whether `path` lies in a folder that a pattern of the setting stands for and that was removed,
  * while the folder that holds all of them is there: a tool that makes one per task clears them away.
+ * What is missing right under `/Volumes` or `/mnt` is a disk that is not connected.
  */
 export function removedFromPattern(raw: string | undefined, path: string): boolean {
   const components = path.split(/[\\/]/);
@@ -130,6 +131,7 @@ export function removedFromPattern(raw: string | undefined, path: string): boole
     const name = components[patternAt] ?? '';
     if ((components.slice(0, patternAt).join(sep) || sep) !== parent || !matches(name))
       return false;
+    if (/^\/(?:Volumes|mnt|(?:run\/)?media(?:\/[^/]+)?)$/.test(parent)) return false;
     return lstatOf(parent)?.kind === 'directory' && !lstatOf(join(parent, name));
   });
 }
