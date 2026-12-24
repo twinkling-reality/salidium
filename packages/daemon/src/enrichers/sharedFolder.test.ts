@@ -129,7 +129,7 @@ describe('two sessions in one folder', () => {
     expect(changes.files.find((file) => file.shared)?.aside).toBe(true);
   });
 
-  it('marks it also when the other command is read later, or only names the file', async () => {
+  it('marks it also when the other command is read later, and not what only stands in both lists', async () => {
     begin(ONE);
     begin(TWO);
     call(ONE, 'a', 1, 'python3 gen.py');
@@ -137,8 +137,8 @@ describe('two sessions in one folder', () => {
     expect(await shared(ONE)).toEqual([]);
     call(TWO, 'x', 3, "sed -i '' s/a/b/ src/cart.ts");
     done(TWO, 'x', 5, ['src/cart.ts', 'src/pay.ts']);
-    expect(await shared(ONE)).toEqual(['src/cart.ts', 'src/pay.ts']);
-    expect(await shared(TWO)).toEqual(['src/pay.ts']);
+    expect(await shared(ONE)).toEqual(['src/cart.ts']);
+    expect(await shared(TWO)).toEqual([]);
   });
 
   it('marks nothing that the session changed by name or at another time', async () => {
@@ -148,9 +148,10 @@ describe('two sessions in one folder', () => {
     call(ONE, 'a', 2, 'python3 gen.py');
     call(TWO, 'x', 3, 'python3 other.py');
     done(TWO, 'x', 5, ['src/pay.ts', 'src/cart.ts']);
+    edit(ONE, 'f', 4, 'src/cart.ts');
     done(ONE, 'a', 6, ['src/pay.ts']);
     expect(await shared(ONE)).toEqual([]);
-    expect(await shared(TWO)).toEqual(['src/pay.ts']);
+    expect(await shared(TWO)).toEqual(['src/cart.ts']);
   });
 
   it('forgets the mark when the session edits the file itself', async () => {
@@ -194,6 +195,71 @@ describe('two sessions in one folder', () => {
     registry = new SessionRegistry(store);
     const state = registry.readSession(ONE)?.state;
     expect(state && projectSession(state, NOW)).toEqual(before);
+  });
+});
+
+describe('code that a session changed after its tests, beside another session', () => {
+  /** The first session has 'src/cart.ts' tested, and then `prisma generate` changes a file. */
+  async function verdictBeside(between: () => void, after: () => void = () => {}) {
+    begin(ONE);
+    begin(TWO);
+    between();
+    edit(ONE, 'e', 11, 'src/cart.ts');
+    call(ONE, 't', 12, 'npx vitest run');
+    done(ONE, 't', 14, [], PASS);
+    call(ONE, 'g', 16, 'npx prisma generate');
+    done(ONE, 'g', 18, ['src/pay.ts']);
+    after();
+    return (await view(ONE)).verdict.tone;
+  }
+  const byName = "sed -i '' s/a/b/ src/pay.ts";
+
+  it.each(['npx vitest run', 'npm run dev'])(
+    'needs a check when the other one only ran %s, whatever its list says',
+    async (command) => {
+      const starts = () => call(TWO, 'x', 1, command);
+      expect(await verdictBeside(starts, () => done(TWO, 'x', 20, ['src/pay.ts']))).toBe(
+        'attention',
+      );
+    },
+  );
+
+  it('needs one when the command of the other one was refused', async () => {
+    const refused = () => {
+      call(TWO, 'x', 1, byName);
+      const result = { kind: 'text', text: 'The user refused', chars: 16, truncated: false };
+      const end = { kind: 'tool.completed', callId: 'x', toolName: 'Bash', isError: true };
+      put(TWO, 17, { ...end, denied: true, result });
+    };
+    expect(await verdictBeside(refused)).toBe('attention');
+  });
+
+  it('needs one when the command of the other one has no end', async () => {
+    const killed = () => {
+      call(TWO, 'x', 1, byName);
+      put(TWO, 3, { kind: 'turn.started', prompt: 'Something else', turnId: 't2' });
+    };
+    expect(await verdictBeside(killed)).toBe('attention');
+  });
+
+  it('needs none for what a command of the other one changed by name, also without a list', async () => {
+    const ends = () =>
+      put(TWO, 19, {
+        kind: 'tool.completed',
+        callId: 'x',
+        toolName: 'Bash',
+        isError: false,
+        result: {
+          kind: 'command',
+          exit: { code: 0, observation: 'explicit' },
+          outputExcerpt: '',
+          outputChars: 0,
+          truncated: false,
+        },
+      });
+    expect(await verdictBeside(() => call(TWO, 'x', 1, `npm test && ${byName}`), ends)).toBe(
+      'pass',
+    );
   });
 });
 
