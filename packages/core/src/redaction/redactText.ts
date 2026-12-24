@@ -168,6 +168,8 @@ const MAX_PLACEHOLDER_NUMBER = 1e9;
  * text, where the `n` of `\\n` would join the token that opens the next line.
  */
 const TOKEN_START = String.raw`(?:\b|(?<=\\[nrt]))`;
+/** What stands for a port in the text of a program or in an example, where digits come later. */
+const PORT_NAME = String.raw`(?:[$#%]?\{{1,2}[^{}\s/]{1,60}\}{1,2}|\$\w{1,60}|%\w{1,60}%|(?:\w{0,30}[_-])?port|\*)`;
 const startsToken = (rule: Rule): Rule =>
   rule.pattern.source.startsWith(String.raw`\b(`)
     ? {
@@ -432,9 +434,12 @@ const RULES: Rule[] = (
       label: 'URL_PASSWORD',
       // Anchored on the separator. Reading the scheme from its first letter would start again at each
       // word in a long dotted or hyphenated run. A name may be missing (`redis://:password@`). The
-      // password goes to its last `@`, and may hold a `/`, unless it begins like a port.
-      pattern:
-        /(?<=[a-z0-9+.-]):\/\/[^/\s:@]*:((?!\d{1,5}\/)(?:[^@\s/]+|[^@\s"'`<>\\,;)]{3,256}(?=@[\w[-]))(?:@[^@\s/"'`\\,;?&]+)*)@/gi,
+      // password goes to its last `@`, and may hold a `/`, unless it begins like a port or is the
+      // rest of an IPv6 address: `http://localhost:${port}/@vite/client`, `http://[::1]:3000/@fs/a`.
+      pattern: new RegExp(
+        String.raw`(?<=[a-z0-9+.-]):\/\/[^/\s:@]*:((?!\d{1,5}\/)(?:[^@\s/]+|(?!\/|${PORT_NAME}\/|[\da-f:.]*\])[^@\s"'${'`'}<>\\,;)]{3,256}(?=@[\w[-]))(?:@[^@\s/"'${'`'}\\,;?&]+)*)@`,
+        'gi',
+      ),
       group: 1,
       wholeRun: (run) => run.length >= 3,
       keywords: ['://'],

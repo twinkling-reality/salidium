@@ -154,3 +154,32 @@ describe('a private key after another first line', () => {
     expect(redact(text)).toBe('a\n[PRIVATE_KEY#1]\nb');
   });
 });
+
+describe('an address with a port', () => {
+  it.each([
+    // biome-ignore-start lint/suspicious/noTemplateCurlyInString: the text of a template is the subject.
+    'http://localhost:${port}/@vite/client',
+    'http://localhost:${config.port}/@vite/client',
+    // biome-ignore-end lint/suspicious/noTemplateCurlyInString: the text of a template is the subject.
+    'http://localhost:$PORT/@vite/client',
+    'http://localhost:{port}/@vite/client',
+    'http://localhost:%PORT%/@vite/client',
+    'http://[::1]:3000/@fs/src/main.ts',
+    'http://[2001:db8::1]:3000/@fs/src/main.ts',
+    'http://localhost:5173/@fs/src/main.ts',
+    'https://host:PORT/path@v1',
+    'https://host:SERVER_PORT/path@v1',
+  ])('is kept: %s', (text) => {
+    expect(redact(text)).toBe(text);
+  });
+
+  it.each([
+    `https://user:${VALUE}@host`,
+    `https://user:${VALUE}@host:3000/@vite/client`,
+    `postgres://app:p/${VALUE}@db.test/x`,
+    `postgres://app:port${VALUE}/a@db.test/x`,
+    `redis://[::1]:${VALUE}@db.test`,
+  ])('still hides a password: %s', (text) => {
+    expect(redact(text)).not.toContain(VALUE);
+  });
+});
