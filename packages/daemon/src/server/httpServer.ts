@@ -219,6 +219,9 @@ const MAX_SESSION_LIMIT = 2000;
 /** Beyond this replay window the only safe recovery is a fresh reducer snapshot. */
 export const MAX_STREAM_REPLAY_EVENTS = 50_000;
 
+/** The whole numbers that the session routes read from a query, each with its least value. */
+const SESSION_NUMBERS = { changes: 0, limit: 0, at: -1, after: -1, until: -1 };
+
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -1024,6 +1027,11 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       }
       if (req.method !== 'GET' && req.method !== 'HEAD')
         return json(res, 405, { error: 'method not allowed' });
+      for (const [name, least] of Object.entries(SESSION_NUMBERS)) {
+        const value = Number(url.searchParams.get(name) ?? least);
+        if (!Number.isInteger(value) || value < least)
+          return json(res, 400, { error: `${name} must be a whole number, at least ${least}` });
+      }
       switch (true) {
         case rest === '':
         case rest === 'snapshot': {
@@ -1134,10 +1142,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
           return json(res, 200, registry.changesRange(sessionId, after, until));
         }
         case rest === 'stream': {
-          const after = Number(url.searchParams.get('after') ?? -1);
-          if (!Number.isInteger(after) || after < -1)
-            return json(res, 400, { error: 'after must be an integer at least -1' });
-          return streamSession(res, sessionId, after);
+          return streamSession(res, sessionId, Number(url.searchParams.get('after') ?? -1));
         }
         case rest === 'links' && deps.sessionLinks !== undefined: {
           const result = await deps.sessionLinks({ sessionId, query: url.searchParams });

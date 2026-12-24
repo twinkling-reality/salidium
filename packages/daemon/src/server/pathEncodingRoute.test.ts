@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DaemonInfo } from '@salidium/protocol';
+import type { DaemonInfo, SessionSummary } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
@@ -39,6 +39,18 @@ beforeAll(async () => {
   mkdirSync(ui);
   writeFileSync(join(ui, 'index.html'), '<!doctype html>');
   store = new SqliteStore(join(dir, 'test.db'));
+  store.upsertSession({
+    id: 'claude-code:known',
+    provider: 'claude-code',
+    providerSessionId: 'known',
+    cwd: '/repo',
+    title: 'known',
+    status: 'ended',
+    startedAt: '2026-08-01T00:00:00.000Z',
+    lastEventAt: '2026-08-01T00:00:00.000Z',
+    latestSeq: 0,
+    counts: {},
+  } as unknown as SessionSummary);
   registry = new SessionRegistry(store);
   server = createHttpServer({
     registry,
@@ -133,4 +145,43 @@ describe('an unusual but well-encoded session id', () => {
       }
       expect(warn).not.toHaveBeenCalled();
     });
+});
+
+/* The interface only sends whole numbers here, so anything else is a mistake to name. */
+describe('a number in the query of a session that is not one', () => {
+  const session = '/api/sessions/claude-code%3Aknown';
+
+  it.each([
+    ['snapshot?changes', 0],
+    ['view?at', -1],
+    ['brief?at', -1],
+    ['state?at', -1],
+    ['events?after', -1],
+    ['events?until', -1],
+    ['events?limit', 0],
+    ['changes?after', -1],
+    ['changes?until', -1],
+    ['stream?after', -1],
+  ])('answers 400 for %s, and names it', async (query, least) => {
+    warn.mockClear();
+    const name = query.slice(query.indexOf('?') + 1);
+    for (const value of ['abc', '1.5', '1e999', '0x', String(least - 1)]) {
+      const { status, body } = await send('GET', `${session}/${query}=${value}`);
+      expect(status, value).toBe(400);
+      expect(body).toEqual({ error: `${name} must be a whole number, at least ${least}` });
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('still answers whole numbers, and none', async () => {
+    for (const query of [
+      'snapshot',
+      'snapshot?changes=0',
+      'view?at=0',
+      'state?at=0',
+      'events?after=-1&until=4&limit=2',
+      'changes?after=-1&until=4',
+    ])
+      expect((await send('GET', `${session}/${query}`)).status, query).toBe(200);
+  });
 });
