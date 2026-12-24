@@ -1440,7 +1440,8 @@ function dumps(command: string, depth: number): boolean {
   if (depth > MAX_NESTED_SCRIPTS) return true;
   const { outer, inner } = substitutions(command);
   if (inner.some((script) => dumps(script, depth + 1))) return true;
-  const segments = shellSegments(outer);
+  // A backquote in quotes begins no script, so what looks like one is read where it stands as well.
+  const segments = [outer, ...(inner.length > 0 ? [command] : [])].flatMap(shellSegments);
   // What an `xargs` reader may be fed, worked out once per command rather than per segment.
   let xargsFed: boolean | undefined;
   for (const segment of segments) {
@@ -1484,7 +1485,14 @@ function dumps(command: string, depth: number): boolean {
  * name to missing it.
  */
 export function isCredentialDumpCommand(command: string): boolean {
-  return dumps(command, 0);
+  if (dumps(command, 0)) return true;
+  // A quote in a text that is only written, or in a comment, would hide all that comes after it. So
+  // each line is read alone as well, and what stands behind its first quote, which may be a last one.
+  if (!/['"]/.test(command)) return false;
+  return command.split(/[\n\r]+/).some((line) => {
+    const quote = line.search(/['"]/);
+    return dumps(line, 0) || (quote >= 0 && dumps(line.slice(quote + 1), 0));
+  });
 }
 
 /** Where a command writes to: the target of a redirection, or of `tee`. */

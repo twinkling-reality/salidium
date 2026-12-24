@@ -645,3 +645,28 @@ describe('a comment in a command', () => {
     expect(isCredentialDumpCommand('ls # cat .env comes later')).toBe(false);
   });
 });
+
+describe('a quote in a text hides nothing after it', () => {
+  it.each([
+    "cat > notes.md <<'EOF'\nIt's a note\nEOF\ncat .env",
+    "cat > notes.md <<'EOF'\nsay \"hello\nEOF\ncat .env",
+    "git commit -F - <<'EOF'\nDon't show it\nEOF\nprintenv",
+    'git commit -m "$(cat <<\'EOF\'\nsay "hello (it is late)\nEOF\n)" && cat .env',
+    "python3 - <<'EOF'\nprint('a')  # don't\nEOF\nhead -3 .env",
+    "# don't worry\ncat .env",
+    "grep -c '`' README.md; cat .env; echo '`'",
+    "grep -n '```' README.md; cat .env; grep -n '```' NOTES.md",
+  ])('%j', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it.each([
+    "cat > notes.md <<'EOF'\nIt's a note\nEOF\nnpx vitest run",
+    'git commit -m "Fix the user\'s page\n\nIt doesn\'t set the environment"',
+    "grep -nE 'cat|env' README.md; echo '`'",
+    "python3 - <<'EOF'\nenv = {'a': 1}\nEOF",
+    'node -e "\nconst env = process.env.CI;\nexport default env;\n"',
+  ])('keeps the output of %j', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+});
