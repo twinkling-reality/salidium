@@ -247,6 +247,20 @@ export function extractCodeCellCommands(script: string): string[] {
   return out;
 }
 
+/** Every text written out in a script. An escaped character outside one is stepped over. */
+const TEXT_LITERAL = /\\[\s\S]|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`/g;
+
+/**
+ * The commands of a code cell and the texts its script writes out, since a script can also build a
+ * command from parts: `const file = ".env"`. For the rules about sensitive files only.
+ */
+export function codeCellTexts(script: string): string[] {
+  const texts = new Set(extractCodeCellCommands(script));
+  for (const m of script.matchAll(TEXT_LITERAL))
+    if (!m[0].startsWith('\\')) texts.add(decodeLiteral(m[0]));
+  return [...texts];
+}
+
 function decodeLiteral(lit: string): string {
   const q = lit[0];
   const inner = lit.slice(1, -1);

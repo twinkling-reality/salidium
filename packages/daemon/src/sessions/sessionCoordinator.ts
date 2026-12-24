@@ -5,6 +5,7 @@ import {
   applyEvent,
   createInitialState,
   createRedactor,
+  isCredentialDumpCommand,
   isOwnText,
   ownEntry,
   REDUCER_VERSION,
@@ -181,6 +182,8 @@ export class SessionCoordinator {
   private readonly redactor = createRedactor();
   private readonly seen: Set<string>;
   private readonly commands = new Map<string, string>();
+  /** Calls that ran a command of their own which prints a sensitive file. */
+  private readonly sensitiveParents = new Set<string>();
   private nextSeq: number;
   private pendingEvents: StoredEvent[] = [];
   private pendingChanges: SemanticChange[] = [];
@@ -467,8 +470,11 @@ export class SessionCoordinator {
       }
       this.seen.add(stored.id);
       this.nextSeq += 1;
-      if (stored.kind === 'tool.called' && stored.input.kind === 'command')
+      if (stored.kind === 'tool.called' && stored.input.kind === 'command') {
         this.commands.set(stored.callId, stored.input.command);
+        if (stored.parentCallId && isCredentialDumpCommand(stored.input.command))
+          this.sensitiveParents.add(stored.parentCallId);
+      }
       accepted.push(stored);
       if (c.length) changes.push(...c);
       if (stored.kind === 'turn.ended' || stored.kind === 'session.ended') {
@@ -550,6 +556,8 @@ export class SessionCoordinator {
   }
 
   private inputForCall(callId: string): ToolInput | undefined {
+    // The step around a command prints what the command printed.
+    if (this.sensitiveParents.has(callId)) return { kind: 'other', sensitive: true };
     return ownEntry(this.state.activities, callId)?.input;
   }
 

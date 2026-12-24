@@ -14,6 +14,7 @@ import { parseCodexHookPayload } from './hookPayloads.ts';
 import { writesCommandItems } from './rolloutParser.ts';
 import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
 import {
+  codeCellTexts,
   extractCodeCellPlanUpdates,
   normalizeCodexPlanStatus,
   parseExecOutput,
@@ -1337,5 +1338,21 @@ describe('plan calls with a bracket out of place', () => {
           within(5000, () => extractCodeCellPlanUpdates(script));
         }
     expect(extractCodeCellPlanUpdates(call)[0]?.items).toHaveLength(2);
+  });
+});
+
+describe('what a code cell names, for the rules about sensitive files', () => {
+  it('is its commands and every text its script writes out', () => {
+    expect(
+      codeCellTexts(
+        "const f = \".env\"; const r = await tools.exec_command({cmd: `cat $f`}); text('it\\'s')",
+      ),
+    ).toEqual(['cat $f', '.env', "it's"]);
+  });
+
+  it('takes time in proportion to a text that never ends', () => {
+    const from = performance.now();
+    codeCellTexts(`${'\\`'.repeat(100_000)}\``);
+    expect(performance.now() - from).toBeLessThan(1000);
   });
 });

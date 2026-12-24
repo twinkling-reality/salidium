@@ -20,6 +20,7 @@ import {
 } from '@salidium/protocol';
 import {
   codeCellPoll,
+  codeCellTexts,
   codexPlanItemsFromRaw,
   extractCodeCellCommands,
   extractCodeCellPlanUpdates,
@@ -544,7 +545,11 @@ export class CodexRolloutParser implements RecordParser {
             return planEvents;
           }
           const cmds = extractCodeCellCommands(input);
-          if (this.itemBased) return [...this.codeCellCalled(callId, cmds, base), ...planEvents];
+          if (this.itemBased)
+            return [
+              ...this.codeCellCalled(callId, cmds, codeCellTexts(input), base),
+              ...planEvents,
+            ];
           if (
             cmds.length === 0 &&
             planEvents.length > 0 &&
@@ -771,7 +776,12 @@ export class CodexRolloutParser implements RecordParser {
    * and its commands are the activities (`nestedCommand`). It still opens when it is called, so a
    * session without hooks shows work in progress, in Salidium's words rather than the script's.
    */
-  private codeCellCalled(callId: string, commands: string[], base: BaseFn): CanonicalEvent[] {
+  private codeCellCalled(
+    callId: string,
+    commands: string[],
+    scriptTexts: string[],
+    base: BaseFn,
+  ): CanonicalEvent[] {
     const input: ToolInput = { kind: 'other', summary: 'code cell' };
     this.calls.set(callId, { toolName: 'exec', input, turnId: this.currentTurnId, codeCell: true });
     if (commands.length) this.openCells.set(callId, { commands, exits: new Map() });
@@ -781,7 +791,7 @@ export class CodexRolloutParser implements RecordParser {
         kind: 'tool.called',
         callId,
         toolName: 'exec',
-        input,
+        input: { ...input, scriptTexts },
         title: 'Code cell',
       },
     ];

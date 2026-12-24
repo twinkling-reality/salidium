@@ -91,6 +91,13 @@ export const McpInputSchema = z.object({
 export const OtherInputSchema = z.object({
   kind: z.literal('other'),
   summary: z.string().optional(),
+  /**
+   * The commands and texts a script names. Read once, to decide whether what it prints may be kept,
+   * and never stored.
+   */
+  scriptTexts: z.array(z.string()).optional(),
+  /** Its script or one of its commands reads a sensitive file, so its output is withheld. */
+  sensitive: z.literal(true).optional(),
 });
 
 export const ToolInputSchema = z.discriminatedUnion('kind', [

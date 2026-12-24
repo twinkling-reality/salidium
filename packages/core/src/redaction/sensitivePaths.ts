@@ -798,6 +798,11 @@ function shellSegments(command: string): ShellSegment[] {
       quote = char;
       continue;
     }
+    // A comment runs to the end of its line, and a quote in it opens nothing.
+    if (char === '#' && word === '' && /^[\s;&|()]?$/.test(chars[i - 1] ?? '')) {
+      while (i + 1 < chars.length && chars[i + 1] !== '\n' && chars[i + 1] !== '\r') i++;
+      continue;
+    }
     if (/\s/.test(char)) {
       if (char === '\n' || char === '\r') flushSegment();
       else flushWord();

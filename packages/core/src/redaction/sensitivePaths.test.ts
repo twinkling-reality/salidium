@@ -628,3 +628,19 @@ describe('commands that print a bare credential', () => {
     expect(isCredentialDumpCommand(command)).toBe(false);
   });
 });
+
+describe('a comment in a command', () => {
+  it.each([
+    ["# don't change anything yet\ncat .env"],
+    ['ls # the 6" one\ncat .env'],
+    ["(# it's here\ncat .env)"],
+    ["echo a#'b' && cat .env"],
+    ['echo $# && cat .env'],
+  ])('does not hide what follows it: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it('is not read as a command', () => {
+    expect(isCredentialDumpCommand('ls # cat .env comes later')).toBe(false);
+  });
+});

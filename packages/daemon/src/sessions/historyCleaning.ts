@@ -1,5 +1,6 @@
 import {
   createRedactor,
+  isCredentialDumpCommand,
   OWN_SESSION_TITLE,
   REDACTION_VERSION,
   type Redactor,
@@ -288,7 +289,13 @@ export class HistoryCleaning {
       if (page.length === 0) return inputs;
       for (const event of page) {
         after = event.seq;
-        if (event.kind === 'tool.called') inputs.set(event.callId, event.input);
+        if (event.kind !== 'tool.called') continue;
+        const { callId, input, parentCallId } = event;
+        const known = inputs.get(callId);
+        if (known?.kind !== 'other' || !known.sensitive) inputs.set(callId, input);
+        // The step around a command prints what the command printed.
+        if (parentCallId && input.kind === 'command' && isCredentialDumpCommand(input.command))
+          inputs.set(parentCallId, { kind: 'other', sensitive: true });
       }
     }
   }

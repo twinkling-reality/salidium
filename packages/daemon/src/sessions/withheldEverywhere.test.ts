@@ -112,6 +112,64 @@ describe('the output of a command that prints a sensitive file', () => {
   });
 });
 
+describe('the output of a step around a command that prints a sensitive file', () => {
+  const session = 'codex:step-around-a-command';
+  const base = (id: string) => ({
+    id: `${session}#${id}`,
+    sessionId: session,
+    ts: '2026-08-18T00:00:00.000Z',
+    tsSource: 'provider',
+    source: { provider: 'codex', channel: 'rollout' },
+  });
+  const step = (callId: string, scriptTexts?: string[]) => ({
+    ...base(`${callId}:call`),
+    kind: 'tool.called',
+    callId,
+    toolName: 'exec',
+    input: { kind: 'other', summary: 'code cell', scriptTexts },
+    title: 'Code cell',
+  });
+  const printed = (callId: string) => ({
+    ...base(`${callId}:result`),
+    kind: 'tool.completed',
+    callId,
+    toolName: 'exec',
+    result: { kind: 'generic', excerpt: WORDS },
+    isError: false,
+  });
+  const inner = {
+    ...base('inner'),
+    kind: 'tool.called',
+    callId: 'exec-1',
+    parentCallId: 'by-its-command',
+    toolName: 'exec_command',
+    input: { kind: 'command', command: 'cat .env' },
+    title: 'Run: cat .env',
+  };
+
+  it('is withheld by the script, by a text in it and by the command it ran', () => {
+    daemon.registry.ingest(
+      session,
+      [
+        { ...base('start'), kind: 'session.started', cwd: '/repo' },
+        step('by-its-script', ['cat .env']),
+        printed('by-its-script'),
+        step('by-a-text', ['cat ', '.env']),
+        printed('by-a-text'),
+        step('by-its-command'),
+        inner,
+        printed('by-its-command'),
+        step('harmless', ['cat routes.txt']),
+        printed('harmless'),
+      ] as unknown as CanonicalEvent[],
+      { cwd: '/repo' },
+    );
+    const kept = events(session).filter((e) => JSON.stringify(e).includes('mango-tango'));
+    expect(kept.map((e) => e.id)).toEqual([`${session}#harmless:result`]);
+    expect(JSON.stringify(events(session))).not.toContain('routes.txt');
+  });
+});
+
 describe('the raw view of a record that holds a sensitive file', () => {
   it('is withheld for every event of the record, whichever is opened', async () => {
     const id = '61111111-2222-4333-8444-555555555555';
