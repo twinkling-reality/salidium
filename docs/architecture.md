@@ -353,8 +353,11 @@ indirection (`f=.env; cat "$f"`, `cat $(echo .env)`, a `for` list, a here-string
 PowerShell, `cmd` and interpreter readers (`python -c`, `node -e`) are not recognized; `yq` given
 only a file (`yq secrets.yaml`, `yq .env`, its expression left out) is read as given an expression;
 Claude Code's Grep `glob` argument and `git show :0:.env` are not checked; a password made only of
-letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code. Recognizing printing commands from a list of readers is the
-weaker design; an allowlist of commands known not to print files would be stronger.
+letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code; a Codex
+code cell that version 0.9.0 or an older one stored keeps its output when none of its commands was
+recorded, because nothing in the store says what ran in it. Recognizing printing commands from a
+list of readers is the weaker design; an allowlist of commands known not to print files would be
+stronger.
 
 Stored history follows the rules of the running version. `REDACTION_VERSION` names them, and after it
 changes the daemon applies them once to every stored event, in slices between other work and from
