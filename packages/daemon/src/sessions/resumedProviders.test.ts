@@ -54,9 +54,15 @@ async function read(file: string, sessionId: string) {
   return registry.eventsAfter(sessionId, -1);
 }
 /** What the hourly sweep does to a session that is no longer in memory. */
-function expire(sessionId: string, now: Date, adapter: ProviderAdapter): void {
+function expire(
+  sessionId: string,
+  now: Date,
+  adapter: ProviderAdapter,
+  stores?: StoreTailer,
+): void {
   close();
   open(adapter);
+  if (stores) registry.hasReadDatabase = (path) => stores.hasRead(path);
   const row = store.getSession(sessionId);
   if (!row) throw new Error('nothing to expire');
   const last = registry
@@ -201,7 +207,7 @@ describe('OpenCode', () => {
   });
   const expireStores = () => {
     stores.stop();
-    expire(sessionId, new Date(T0 + 60 * DAY), claudeCodeAdapter);
+    expire(sessionId, new Date(T0 + 60 * DAY), claudeCodeAdapter, stores);
     closeStores();
     openStores();
   };

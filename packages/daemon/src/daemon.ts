@@ -495,6 +495,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     store,
     log,
   });
+  registry.hasReadDatabase = (path) => storeTailer.hasRead(path);
   let collectionPaused = existsSync(paths.pauseFile);
   registry.pausedIntervals = readPausedIntervals(config.home);
   if (collectionPaused) {

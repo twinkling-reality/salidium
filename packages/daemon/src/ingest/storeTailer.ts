@@ -100,6 +100,13 @@ export class StoreTailer {
     this.paused = true;
   }
 
+  /** Whether nothing was written to this store since it was read to its end. */
+  hasRead(path: string): boolean {
+    return [...this.tracked.values()].some(
+      (t) => t.path === path && t.signature === this.signature(t.provider, path),
+    );
+  }
+
   resume(): void {
     if (this.stopped) return;
     this.paused = false;

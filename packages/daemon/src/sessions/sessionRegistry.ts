@@ -27,12 +27,15 @@ import {
 import type { ExplanationAttempt } from '../enrich/explainer.ts';
 import { hostedExplanationRefused } from '../enrich/explainerBackends.ts';
 import type { PausedInterval } from '../ingest/collectionState.ts';
+import { storePathOf } from '../ingest/storeCursors.ts';
 import type {
   AppliedStorageDeletion,
+  RetentionDays,
   RetentionPreview,
   SalidiumStore,
   SessionTombstone,
 } from '../storage/salidiumStore.ts';
+import { inDatabaseUsedSince } from '../storage/unreadWork.ts';
 import {
   type CoordinatorListener,
   explanationIsCurrent,
@@ -91,6 +94,8 @@ export class SessionRegistry {
    * could not be removed there.
    */
   onRemoved: ((removed: readonly string[] | 'all') => readonly string[]) | undefined;
+  /** Whether all work in a provider's database is read. Nobody reads one until this is set. */
+  hasReadDatabase: (path: string) => boolean = () => false;
   private readonly reportedForgotten = new Set<string>();
   /** The opening record of a session that retention removed, held until new work arrives. */
   private readonly earlierStarts = new Map<string, CanonicalEvent>();
@@ -668,7 +673,7 @@ export class SessionRegistry {
     if (!this.store.previewStorageDeletion) {
       throw new Error('storage deletion preview is not supported by this store');
     }
-    const exclude = scope.kind === 'retention' ? [...this.live.keys()] : [];
+    const exclude = scope.kind === 'retention' ? this.keptFromLimit(scope.days, now) : [];
     return this.store.previewStorageDeletion(scope, now, exclude);
   }
 
@@ -681,7 +686,7 @@ export class SessionRegistry {
     if (!this.store.applyStorageDeletion) {
       throw new Error('storage deletion is not supported by this store');
     }
-    const exclude = scope.kind === 'retention' ? [...this.live.keys()] : [];
+    const exclude = scope.kind === 'retention' ? this.keptFromLimit(scope.days, now) : [];
     const applied = this.store.applyStorageDeletion(scope, now, exclude, expectedSessions);
     if (applied.status === 'deleted') {
       const userIds = new Set(applied.removedUserSessionIds ?? applied.removedSessionIds);
@@ -702,12 +707,26 @@ export class SessionRegistry {
     return applied;
   }
 
-  /** Applies the configured policy while treating every loaded coordinator as active. */
+  /**
+   * Sessions that a limit in days leaves alone: every loaded one, and those in a database the agent
+   * used since, as long as that was not read. Collection may be paused or the provider switched off.
+   */
+  private keptFromLimit(policy: RetentionDays, now: Date): string[] {
+    const kept = [...this.live.keys()];
+    if (policy === 'forever') return kept;
+    const since = new Date(now.getTime() - policy * 24 * 60 * 60_000).toISOString();
+    for (const source of this.store.allSources())
+      if (inDatabaseUsedSince(source, since) && !this.hasReadDatabase(storePathOf(source.path)))
+        kept.push(source.sessionId);
+    return kept;
+  }
+
+  /** Applies the configured policy to what `keptFromLimit` does not leave alone. */
   applyRetention(now = new Date(), batchSize = 50): RetentionPreview {
     this.flushAll();
-    const removed = this.store.applyRetention(this.store.retentionPolicy(), now, batchSize, [
-      ...this.live.keys(),
-    ]);
+    const policy = this.store.retentionPolicy();
+    const exclude = this.keptFromLimit(policy, now);
+    const removed = this.store.applyRetention(policy, now, batchSize, exclude);
     for (const row of removed.sessions) this.notifyRemoved(row.id);
     if (removed.sessions.length > 0) this.onRemoved?.(removed.sessions.map((row) => row.id));
     return removed;
