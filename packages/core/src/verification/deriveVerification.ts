@@ -2,6 +2,7 @@ import type { ExitStatus } from '@salidium/protocol';
 import type { Activity, Verification, VerificationOutcome } from '../state/runState.ts';
 import { type PlannedCheck, plannedChecks } from './classifyCommand.ts';
 import {
+  absentProgram,
   addSummaries,
   parseRunnerSummaries,
   printedFailure,
@@ -82,6 +83,8 @@ export function deriveVerifications(
       ? blame(runs, saidBefore, printed.coverage)
       : undefined;
 
+  const absent = failsCommand ? absentProgram(output, exit.code) : undefined;
+
   const out: Verification[] = [];
   for (const [index, run] of runs.entries()) {
     const { check, summary } = run;
@@ -97,6 +100,10 @@ export function deriveVerifications(
     else if (stopped) caveats.push(stopped);
     else if (summary && summary.outcome === 'unknown') {
       caveats.push('no-tests-ran');
+    } else if (absent && (run === suspect || run === blamed)) {
+      // Nothing was checked, so nothing failed: a script or a program is not there.
+      const itself = absent.name !== undefined && namesProgram(check.check, absent.name);
+      caveats.push(itself ? 'not-started' : 'program-absent');
     } else if (run === blamed && check.hiddenBy) {
       derived = { outcome: summary ? 'partial' : 'fail', outcomeEpistemic: 'observed', caveats };
       caveats.push(summary ? 'exit-summary-mismatch' : 'failure-printed');
@@ -173,6 +180,13 @@ export function deriveVerifications(
     });
   }
   return out;
+}
+
+/** Whether a check is run by this program, or is this script. */
+function namesProgram(check: string, name: string): boolean {
+  const words = check.split(/\s+/);
+  const base = (word: string | undefined) => word?.replace(/^.*\//, '');
+  return words.some((word) => base(word) === base(name));
 }
 
 interface CheckedRun {

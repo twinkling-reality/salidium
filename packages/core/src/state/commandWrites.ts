@@ -53,7 +53,8 @@ export function applyCommandWrites(
   judgeTurnsAgain(state);
   // What waits for a check that failed did not run.
   const failed = state.verifications
-    .filter((run) => run.callId === a.callId && run.outcome === 'fail' && !run.others)
+    .filter((run) => run.callId === a.callId && !run.others)
+    .filter((run) => run.outcome === 'fail' || run.caveats.includes('not-started'))
     .filter((run) => !run.caveats.includes('exit-masked'))
     .flatMap((run) => (run.place === undefined ? [] : [run.place]));
   const ran = ({ place, needs }: { place: number; needs?: number }) =>

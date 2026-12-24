@@ -147,3 +147,80 @@ describe('gradle told to leave the tests out', () => {
     expect(plannedChecks('./gradlew build -x test')).toMatchObject([{ method: 'build' }]);
   });
 });
+
+describe('a check that is not there', () => {
+  /** What npm, pnpm, make, deno, cargo, uv, Python and the shells print; yarn, bun and gradle by their sources. */
+  it.each<[string, string, number]>([
+    ['npm run check', 'npm error Missing script: "check"\nnpm error\nnpm error   npm run\n', 1],
+    [
+      'pnpm run check',
+      ' ERR_PNPM_NO_SCRIPT  Missing script: check\n\nCommand "check" not found.\n',
+      1,
+    ],
+    [
+      'pnpm check',
+      'undefined\n ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Command "check" not found\n',
+      254,
+    ],
+    ['yarn check', 'error Command "check" not found.\n', 1],
+    ['bun run check', 'error: Script not found "check"\n', 1],
+    ['npm run typecheck', 'npm ERR! Missing script: "typecheck"\n', 1],
+    ['make test', "make: *** No rule to make target `test'.  Stop.\n", 2],
+    ['./gradlew check', "FAILURE: Build failed\nTask 'check' not found in root project 'x'.\n", 1],
+    ['python3 -m pytest', '/opt/homebrew/bin/python3.15: No module named pytest\n', 1],
+    [
+      'uv run pytest',
+      'error: Failed to spawn: `pytest`\n  Caused by: No such file (os error 2)\n',
+      2,
+    ],
+    ['mvn clean test', '(eval):1: command not found: mvn\n', 127],
+    ['./gradlew clean test', 'bash: line 1: ./gradlew: No such file or directory\n', 127],
+    ['./gradlew clean test', 'zsh: permission denied: ./gradlew\n', 126],
+  ])('did not fail, and leaves the session as it was: %s', (run, prints, exit) => {
+    const { trust, view } = session(PAY, TESTS, { run, prints, exit });
+    expect(trust).toBe('verified');
+    expect(view.changes.files).toMatchObject([{ verifiedAfter: true }]);
+    expect(session(PAY, { run, prints, exit }).trust).toBe('unchecked');
+  });
+
+  it('says that nothing ran, or that a program was missing on the way', () => {
+    const missing = session(PAY, {
+      run: 'npm run typecheck',
+      prints: 'npm error Missing script: "typecheck"',
+      exit: 1,
+    });
+    expect(JSON.stringify(missing.view.verified.runs)).toContain(
+      'there is no such script or program',
+    );
+    const inside = session(PAY, {
+      run: 'pnpm test',
+      prints:
+        ' ELIFECYCLE  Test failed.\n WARN   node_modules missing\nsh: vitest: command not found\n',
+      exit: 1,
+    });
+    expect(inside.trust).toBe('unchecked');
+    expect(JSON.stringify(inside.view.verified.runs)).toContain(
+      'A program of the command was not found',
+    );
+  });
+
+  it.each<[string, string, number]>([
+    ['npm test', 'sh: gsed: command not found\n1 failing\n  AssertionError: 1 is not 2\n', 1],
+    ['npm test', 'cat: notes.txt: No such file or directory\n', 1],
+    ['npx vitest run', 'sh: x: command not found\n Tests  2 failed | 10 passed (12)\n', 127],
+  ])('failed where the words are about something else: %s', (run, prints, exit) => {
+    expect(session(PAY, TESTS, { run, prints, exit }).trust).toBe('failed');
+  });
+});
+
+describe('maven', () => {
+  const lines = (failures: number) =>
+    `[ERROR] Tests run: 3, Failures: ${failures}, Errors: 0, Skipped: 0, Time elapsed: 0.1 s\n` +
+    `[INFO] Results:\n[ERROR] Tests run: 5, Failures: ${failures}, Errors: 0, Skipped: 1\n[INFO] BUILD SUCCESS\n`;
+  it('is read by what it prints, also when it was told to go on after a failure', () => {
+    const run = 'mvn verify -Dmaven.test.failure.ignore=true';
+    expect(session(PAY, { run, prints: lines(2) }).trust).toBe('failed');
+    const passed = session(PAY, { run: 'mvn verify', prints: lines(0) });
+    expect(passed.view.verdict.headline).toBe('4/5 tests passed, 1 skipped (maven)');
+  });
+});

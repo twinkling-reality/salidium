@@ -384,6 +384,23 @@ const parsers: Record<string, Parser> = {
       rule: 'phpunit.summary',
     };
   },
+  // Without the lines of single classes, which end with the time they took.
+  maven: (t) => {
+    const all = [
+      ...t.matchAll(
+        /^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+)(?:, Skipped: (\d+))?\s*$/gm,
+      ),
+    ];
+    if (all.length === 0) return undefined;
+    const sum = (part: number) => all.reduce((n, m) => n + (num(m[part]) ?? 0), 0);
+    const [total, failed, skipped] = [sum(1), sum(2) + sum(3), sum(4)];
+    return {
+      runner: 'maven',
+      outcome: failed > 0 ? 'fail' : total > 0 ? 'pass' : 'unknown',
+      counts: { total, failed, skipped, passed: total - failed - skipped },
+      rule: 'maven.summary',
+    };
+  },
   tsc: (t) => {
     const found = lastMatch(/Found (\d+) errors?/, t);
     if (found)
@@ -453,7 +470,6 @@ const ALIASES: Record<string, string[]> = {
   'vite-build': [],
   make: ['vitest', 'jest', 'pytest', 'cargo', 'go', 'unittest', 'mocha', 'node-test', 'playwright'],
   gradle: [],
-  maven: [],
   'golangci-lint': [],
 };
 
@@ -465,6 +481,7 @@ const ALIASES: Record<string, string[]> = {
  */
 export const RUNNER_METHOD: Record<string, string> = {
   vitest: 'test',
+  maven: 'test',
   jest: 'test',
   playwright: 'test',
   mocha: 'test',
@@ -598,6 +615,56 @@ const SCRIPT_FAILED =
 /** What vitest and jest print when the tests passed and too little of the code was run. */
 const COVERAGE_MISSED =
   /^\s*(?:FAIL Required test coverage of |ERROR: Coverage for \w+ \([\d.]+%\) does not meet|Jest: .*coverage threshold for .* not met)/m;
+
+const either = (...forms: RegExp[]) =>
+  new RegExp(forms.map(({ source }) => source).join('|'), 'im');
+/** How package managers and tools say that they have no script, target or command of that name. */
+const NO_SCRIPT = either(
+  /^npm (?:ERR!|error) missing script: "?([\w:./-]+)/,
+  /^\s*\[?ERR_PNPM_NO_SCRIPT\w*\]?\s+missing script: "?([\w:./-]+)/,
+  /^\s*(?:\[?ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL\]?|error)\s+Command "([\w:./-]+)" not found/,
+  /^Usage Error: Couldn't find a script named "([\w:./-]+)"/,
+  /^error: Script not found "([\w:./-]+)"/,
+  /^g?make: \*\*\* No rule to make target [`']([\w:./-]+)'\./,
+  /^g?make: \*\*\* No targets specified and no makefile found/,
+  /^Task (?:'([\w:./-]+)' not found in |not found: ([\w:./-]+))/,
+  /^error: no such command: `([\w-]+)`/,
+  /^error: Failed to spawn: `([^`]+)`/,
+  /^\S*python[\d.]*: No module named '?([\w.]+)/,
+  /^\S*python[\d.]*: Error while finding module specification for '([\w.]+)'/,
+  /^npm (?:ERR!|error) (?:could not determine executable to run|code (?:E404|ENOTCACHED|ENOTFOUND))/,
+);
+/** How a shell, or make, says that it found no such program. */
+const NO_PROGRAM = either(
+  /^\S+?:(?:\d+:)? (?:command not found|no such file or directory|permission denied): (\S+)$/,
+  /^\S+?: (?:line \d+: |\d+: )?([^\s:]+): (?:command not found|not found|no such file or directory|permission denied)$/,
+);
+const BY_A_SHELL = /^(?:\S*\/)?(?:zsh|bash|sh|dash|\(eval\)|g?make)(?::|\[)/;
+/** What stands below the words of a script that failed. */
+const BY_A_MANAGER =
+  /^\s*(?:npm (?:ERR!|error)|g?make(?:\[\d+\])?: \*\*\*|\[?ELIFECYCLE|\[?WARN|error Command failed|info Visit|$)/;
+/** Lines at the end of an output that are looked at, because tests may print such words too. */
+const LAST_LINES = 15;
+
+/**
+ * The script or program that is not there, when that is why a command failed. Shells say so with
+ * 127, or 126 for a file that cannot be run; package managers only with words.
+ */
+export function absentProgram(
+  rawOutput: string,
+  code: number | undefined,
+): { name?: string } | undefined {
+  const lines = stripAnsi(rawOutput).trimEnd().split(/\r?\n/).slice(-LAST_LINES);
+  const nameIn = (found: RegExpExecArray | null) => {
+    const name = found?.slice(1).find((part) => part !== undefined);
+    return name === undefined ? {} : { name };
+  };
+  const script = NO_SCRIPT.exec(lines.join('\n'));
+  if (script) return nameIn(script);
+  if (code === 127 || code === 126) return nameIn(NO_PROGRAM.exec(lines.join('\n')));
+  const last = lines.findLast((line) => !BY_A_MANAGER.test(line)) ?? '';
+  return BY_A_SHELL.test(last) && NO_PROGRAM.test(last) ? nameIn(NO_PROGRAM.exec(last)) : undefined;
+}
 
 /** Where the output says that a step failed, for a command whose exit code nobody saw. */
 export function printedFailure(rawOutput: string): { at: number; coverage: boolean } | undefined {

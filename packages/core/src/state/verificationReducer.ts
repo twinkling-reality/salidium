@@ -150,6 +150,9 @@ function whyUnknown({ runner, caveats = [] }: RunWords): string {
   const has = (caveat: string) => caveats.includes(caveat);
   const who = runner && runner !== 'npm-script' ? runner : 'The check';
   if (has('no-tests-ran')) return `${who} found no tests to run.`;
+  if (has('not-started')) return `${who} did not start: there is no such script or program.`;
+  if (has('program-absent'))
+    return 'A program of the command was not found, so the records do not show how the check ended.';
   if (has('still-running')) return `${who} is still running.`;
   if (has('background')) return 'The result of the background run was not observed.';
   if (has('source-conflict')) return 'The provider records disagree about the result.';
