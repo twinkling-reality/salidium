@@ -311,14 +311,16 @@ valid escape is literal.
 
 Shell arguments are not percent-decoded, since a shell passes them through as written. A command
 counts as printing a sensitive file when a reader is given it as a file: directly, through a
-prefix such as `sudo`, `env`, `xargs` or `bash -c`, by input redirection, by a glob that can
-match a sensitive name and carries enough of it (its stem, a leading dot for a dotfile, or the
-first three or more characters of the name: `.env*`, `.e*`, `*.pem`, `cred*`, `~/.kube/*`, but not
-`*.json`), or as `git show <rev>:<path>`. A pattern or program operand (`grep 'process\.env'`,
-`awk '/\.env/'`, `git log -S .env`) and a filter (`--exclude=.env`, `rg -g '!.env'`) are never
-read as paths, and `set` and `export` count as dumps only when bare. So does a command of a cloud or
-secret tool that prints a bare credential (`gh auth token`, `gcloud auth print-access-token`,
-`op read`, `echo $API_TOKEN`), unless its output goes to a pipe or a file.
+prefix such as `sudo`, `env`, `xargs` or `bash -c`, behind a program that runs it elsewhere or with
+other variables (`ssh host`, `docker exec`, `docker compose run`, `kubectl exec --`, `op run --`), by
+input redirection, by a glob that can match a sensitive name and carries enough of it (its stem, a
+leading dot for a dotfile, or the first three or more characters of the name: `.env*`, `.e*`,
+`*.pem`, `cred*`, `~/.kube/*`, but not `*.json`), or as `git show <rev>:<path>`. A pattern or
+program operand (`grep 'process\.env'`, `awk '/\.env/'`, `git log -S .env`) and a filter
+(`--exclude=.env`, `rg -g '!.env'`) are never read as paths, and `set` and `export` count as dumps
+only when bare. So does a command of a cloud or secret tool that prints a bare credential (`gh auth
+token`, `gcloud auth print-access-token`, `op read`, `echo $API_TOKEN`), unless its output goes to a
+pipe or a file.
 
 What is written to a sensitive file is withheld as well: the arguments of an MCP write, the error of
 a failed edit, which quotes the lines it looked for, and the here-document or `echo` text a command
