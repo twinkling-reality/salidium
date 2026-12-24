@@ -27,6 +27,9 @@
  * `setFixedTime` pins what the page reads as now and leaves timers running, so the interface still
  * ticks; the alternative, installing a fake clock, stops the intervals the app schedules and would
  * photograph a product that had quietly stopped working.
+ *
+ * Which other tools are installed is left out of what the daemon answers. It looks for them on the
+ * machine itself, so the toolbar would count those of whoever took the picture.
  */
 export async function captureContext(browser, demo, options) {
   const context = await browser.newContext({
@@ -36,6 +39,16 @@ export async function captureContext(browser, demo, options) {
     ...options,
   });
   await context.clock.setFixedTime(demo.now);
+  await context.route('**/api/operations', async (route) => {
+    try {
+      const response = await route.fetch();
+      const { triad: _machine, ...overview } = await response.json();
+      await route.fulfill({ response, json: overview });
+    } catch {
+      /* The picture was taken and its window closed while the daemon was still answering. */
+      await route.abort().catch(() => {});
+    }
+  });
   return context;
 }
 
