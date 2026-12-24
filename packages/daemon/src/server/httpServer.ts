@@ -67,7 +67,7 @@ import { type CompanionConfig, companionBindHost } from '../companion/config.ts'
 import type { CompanionCredentialVerifier } from '../companion/credentials.ts';
 import type { CompanionStatus, CompanionTlsMaterial } from '../companion/listener.ts';
 import { EMPTY_PERSONALIZATION } from '../config/personalization.ts';
-import type { createConsumerRoutes } from '../consumer/routes.ts';
+import { type createConsumerRoutes, MAX_FEED_BUFFER_BYTES } from '../consumer/routes.ts';
 import { type createExplorerRoutes, isExplorerPath } from '../explorer/routes.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { MAX_INGEST_PAYLOAD_BYTES } from '../ingest/limits.ts';
@@ -239,6 +239,8 @@ const MIME: Record<string, string> = {
 
 /** How soon an idle stream ends once its device lost access. A stream with news ends at once. */
 const VIEWER_CHECK_MS = 1_000;
+/** A reader that is far behind for this long is gone. One that reads takes even a long replay sooner. */
+export const STALLED_READER_MS = 10_000;
 
 /**
  * The HTTP server: hook ingress, JSON API, server-sent event streams, static UI. The daemon opens
@@ -487,10 +489,29 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     server.on('close', () => clearInterval(check));
   }
 
-  /** Writes one message, unless the device it is for has lost access since the stream opened. */
+  /** Since when the reader of a stream has not taken all that was written to it. */
+  const behindSince = new WeakMap<ServerResponse, number>();
+  function stoppedReading(res: ServerResponse): boolean {
+    const since = behindSince.get(res);
+    return (
+      since !== undefined &&
+      res.writableLength > MAX_FEED_BUFFER_BYTES &&
+      Date.now() - since > STALLED_READER_MS
+    );
+  }
+
+  /**
+   * Writes one message, unless the device it is for has lost access since the stream opened, or has
+   * stopped reading, as a tablet does that went to sleep. The page connects again and catches up.
+   */
   function sendMessage(res: ServerResponse, message: StreamMessage): void {
-    if (stillPermitted(res)) res.write(`data: ${JSON.stringify(message)}\n\n`);
-    else res.destroy();
+    if (!stillPermitted(res) || stoppedReading(res)) {
+      res.destroy();
+      return;
+    }
+    if (res.write(`data: ${JSON.stringify(message)}\n\n`) || behindSince.has(res)) return;
+    behindSince.set(res, Date.now());
+    res.once('drain', () => behindSince.delete(res));
   }
 
   function authenticateRealm(req: IncomingMessage, res: ServerResponse): AuthRealm | null {
