@@ -678,6 +678,39 @@ describe('commands that print a bare credential', () => {
   });
 });
 
+describe('a credential behind a pipe', () => {
+  it.each([
+    "kubectl get secret db -o jsonpath='{.data.password}' | base64 -d",
+    'kubectl get secret db -o json | jq -r .data.password | base64 --decode && echo',
+    'gcloud auth print-access-token | cut -c1-200',
+    'gh auth token 2>/dev/null | head -1',
+    'echo $DB_PASSWORD | tr a b',
+    'gh auth token | tee token.txt',
+    'gh auth token |& cat',
+    'gh auth token | sudo cat',
+    "ssh web 'vault kv get -field=password secret/db | rev'",
+  ])('is withheld when the next command only passes it on: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'gh auth token | docker login --password-stdin',
+    "gh auth token | tr -d '\\n' | docker login --password-stdin",
+    'gh auth token | base64 > token.b64',
+    'gh auth token | tee token.txt > /dev/null',
+    'gh auth token | wc -c',
+    'echo "$OPENAI_API_KEY" | grep -q sk- && echo set',
+    'gh auth token | grep -Ec gho_',
+    'gh auth token | pbcopy; cat README.md',
+    'echo $GITHUB_TOKEN | sha256sum | cut -c1-8',
+    'kubectl get secret db -o yaml | kubectl apply -f -',
+    'gh auth token | while read token; do curl example.com; done',
+    'gh auth token |',
+  ])('keeps the output when it ends elsewhere: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+});
+
 describe('a comment in a command', () => {
   it.each([
     ["# don't change anything yet\ncat .env"],

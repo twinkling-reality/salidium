@@ -944,7 +944,7 @@ interface ShellSegment {
   /** Files read on standard input (`< .env`). */
   inputs: string[];
   /** Its output goes to another command or to a file, so a reader never sees it. */
-  taken: boolean;
+  taken: 'file' | 'pipe' | undefined;
 }
 
 /**
@@ -957,7 +957,7 @@ function shellSegments(command: string): ShellSegment[] {
   const segments: ShellSegment[] = [];
   let words: string[] = [];
   let inputs: string[] = [];
-  let taken = false;
+  let taken: ShellSegment['taken'];
   let word = '';
   let quote: "'" | '"' | "$'" | undefined;
   let escaped = false;
@@ -975,7 +975,7 @@ function shellSegments(command: string): ShellSegment[] {
     if (words.length || inputs.length) segments.push({ words, inputs, taken });
     words = [];
     inputs = [];
-    taken = false;
+    taken = undefined;
     redirect = undefined;
   };
   const chars = [...command];
@@ -1028,7 +1028,7 @@ function shellSegments(command: string): ShellSegment[] {
       continue;
     }
     if (char === '|' || char === ';' || char === '&' || char === '(' || char === ')') {
-      if (char === '|' && chars[i + 1] !== '|' && chars[i - 1] !== '|') taken = true;
+      if (char === '|' && chars[i + 1] !== '|' && chars[i - 1] !== '|') taken ??= 'pipe';
       flushSegment();
       continue;
     }
@@ -1049,7 +1049,7 @@ function shellSegments(command: string): ShellSegment[] {
       continue;
     }
     if (char === '>') {
-      if (descriptor === undefined || descriptor < '2') taken = true;
+      if (descriptor === undefined || descriptor < '2') taken = 'file';
       flushWord();
       while (chars[i + 1] === '>' || chars[i + 1] === '|' || chars[i + 1] === '&') i++;
       redirect = 'drop';
@@ -1783,8 +1783,7 @@ function showsVariables(args: string[]): boolean {
   return /\.Env\b|\.Config\s*\}|json\s+\.\s*\}|^json$/.test(format);
 }
 
-function printsCredential(executable: string, args: string[], taken: boolean): boolean {
-  if (taken) return false;
+function printsCredential(executable: string, args: string[]): boolean {
   if (executable === 'echo' || executable === 'printf')
     return args.some((arg) => {
       for (const [, name] of arg.matchAll(/\$\{?([A-Za-z_]\w{0,200})/g))
@@ -1812,6 +1811,25 @@ function printsCredential(executable: string, args: string[], taken: boolean): b
   return true;
 }
 
+/** Whether what a command writes is shown, also when the next ones in the pipe only pass it on. */
+function isShown(segments: ShellSegment[], index: number): boolean {
+  for (let i = index; ; i++) {
+    const taken = segments[i]?.taken;
+    if (taken !== 'pipe') return taken === undefined;
+    const next = invocation(segments[i + 1]?.words ?? []);
+    if (!next || next.viaXargs) return false;
+    const { executable, args } = next;
+    if (!FILE_OUTPUT_COMMANDS.has(executable) && executable !== 'tee' && executable !== 'tr')
+      return false;
+    // A search that only says whether, or how often.
+    if (
+      /grep$|^rg$/.test(executable) &&
+      args.some((a) => /^-[a-zA-Z]*[cq]|^--(?:count|quiet)/.test(a))
+    )
+      return false;
+  }
+}
+
 function dumps(command: string, depth: number): boolean {
   if (depth > MAX_NESTED_SCRIPTS) return true;
   const { outer, inner } = substitutions(command);
@@ -1820,7 +1838,7 @@ function dumps(command: string, depth: number): boolean {
   const segments = [outer, ...(inner.length > 0 ? [command] : [])].flatMap(shellSegments);
   // What an `xargs` reader may be fed, worked out once per command rather than per segment.
   let xargsFed: boolean | undefined;
-  for (const segment of segments) {
+  for (const [index, segment] of segments.entries()) {
     // Whatever reads a sensitive file on standard input can print it: `< .env cat`, `done < .env`.
     if (segment.inputs.some(isSensitiveShellWord)) return true;
     const call = invocation(segment.words);
@@ -1828,7 +1846,7 @@ function dumps(command: string, depth: number): boolean {
     const { executable, args } = call;
     if (call.script !== undefined && dumps(call.script, depth + 1)) return true;
     if (ENV_OUTPUT_COMMANDS.has(executable)) return true;
-    if (printsCredential(executable, args, segment.taken)) return true;
+    if (printsCredential(executable, args) && isShown(segments, index)) return true;
     if (BARE_ENV_OUTPUT_COMMANDS.has(executable) && printsVariables(args)) return true;
     if (executable === 'env' && envCommandIsDump(args)) return true;
     if (SHELLS.has(executable)) {
