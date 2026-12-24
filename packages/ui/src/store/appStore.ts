@@ -21,9 +21,10 @@ import { create } from 'zustand';
 import {
   ApiClient,
   type AuthRealm,
-  clearToken,
   getAuthRealm,
   setAuthRealm as persistAuthRealm,
+  tokenAccepted,
+  tokenRefused,
 } from '../api/client.ts';
 import {
   type CanvasStyleConfig,
@@ -302,8 +303,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const resolvedRealm: AuthRealm =
       realm ?? (token.startsWith('salv_') ? 'companion-readonly' : getAuthRealm());
     persistAuthRealm(resolvedRealm);
+    // Several requests can be refused at once, so a late refusal must not hit the client after it.
+    const api: ApiClient = new ApiClient(token, {
+      onUnauthorized: () => {
+        if (get().api === api) get().unauthorized();
+      },
+    });
     set({
-      api: new ApiClient(token, { onUnauthorized: () => get().unauthorized() }),
+      api,
       authRealm: resolvedRealm,
       authRejected: false,
       daemonError: undefined,
@@ -320,10 +327,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
   unauthorized: () => {
-    if (!get().api) return;
+    const refused = get().api;
+    if (!refused) return;
+    const saved = tokenRefused(refused.authToken);
+    if (saved) {
+      get().setToken(saved, getAuthRealm());
+      return;
+    }
     personalizationLoadGeneration++;
     operationsLoadGeneration++;
-    clearToken();
     set({
       api: undefined,
       authRealm: 'owner',
@@ -359,6 +371,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!get().operations) set({ collectionLoading: true, collectionError: undefined });
     const infoPromise = api.info().then((collectionInfo) => {
       if (api === get().api) {
+        tokenAccepted(api.authToken);
         const infoRealm = (collectionInfo as { authRealm?: AuthRealm } | undefined)?.authRealm;
         if (infoRealm === 'owner' || infoRealm === 'companion-readonly') {
           persistAuthRealm(infoRealm);

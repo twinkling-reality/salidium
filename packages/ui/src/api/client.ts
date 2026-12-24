@@ -693,12 +693,23 @@ const TOKEN_KEY = 'salidium.token';
 const ALT_TOKEN_KEY = 'salidium_token';
 const AUTH_REALM_KEY = 'salidium_auth_realm';
 
+/**
+ * A token from the address bar that the daemon has not accepted yet, while another one is saved. It
+ * stays in this tab until then: a link with a wrong key would otherwise sign out every tab.
+ */
+let unproven: { token: string; realm: AuthRealm } | undefined;
+
 export function setAuthRealm(realm: AuthRealm): void {
+  if (unproven) {
+    unproven.realm = realm;
+    return;
+  }
   if (typeof localStorage === 'undefined') return;
   localStorage.setItem(AUTH_REALM_KEY, realm);
 }
 
 export function getAuthRealm(): AuthRealm {
+  if (unproven) return unproven.realm;
   if (typeof localStorage === 'undefined') return 'owner';
   if (localStorage.getItem(AUTH_REALM_KEY) === 'companion-readonly') {
     return 'companion-readonly';
@@ -737,7 +748,35 @@ function scrubHashToken(hash: string, key: 'companion' | 'token'): void {
   hist?.replaceState(null, '', nextUrl);
 }
 
-/** Reads `#companion=<token>` or `#token=<token>` from the URL hash, persists token + realm, and scrubs the hash. */
+function savedToken(): string | undefined {
+  if (typeof localStorage === 'undefined') return undefined;
+  return localStorage.getItem(ALT_TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY) ?? undefined;
+}
+
+function takeFromLink(token: string, realm: AuthRealm): void {
+  const saved = savedToken();
+  if (saved && saved !== token) unproven = { token, realm };
+  else rememberToken(token, realm);
+}
+
+/** The daemon answered this token, so it is the one to keep for every tab. */
+export function tokenAccepted(token: string): void {
+  if (unproven && unproven.token === token) rememberToken(token, unproven.realm);
+}
+
+/**
+ * Drops a token the daemon refused and returns the one to go back to: the saved token, when it was
+ * another one that was refused. Otherwise the refused token is forgotten in every tab.
+ */
+export function tokenRefused(token: string): string | undefined {
+  unproven = undefined;
+  const saved = savedToken();
+  if (saved && saved !== token) return saved;
+  clearToken();
+  return undefined;
+}
+
+/** Reads `#companion=<token>` or `#token=<token>` from the URL hash, takes token + realm, and scrubs the hash. */
 export function readTokenFromHash(): string | undefined {
   if (typeof window === 'undefined' || !window.location?.hash) return undefined;
   const hash = window.location.hash;
@@ -747,9 +786,7 @@ export function readTokenFromHash(): string | undefined {
   const companionParam =
     params.get('companion') ?? /(?:^|[#?&])companion=([A-Za-z0-9_-]+)/.exec(hash)?.[1];
   if (companionParam) {
-    localStorage.setItem(ALT_TOKEN_KEY, companionParam);
-    localStorage.setItem(TOKEN_KEY, companionParam);
-    setAuthRealm('companion-readonly');
+    takeFromLink(companionParam, 'companion-readonly');
     scrubHashToken(hash, 'companion');
     return companionParam;
   }
@@ -757,9 +794,7 @@ export function readTokenFromHash(): string | undefined {
   const tokenParam =
     params.get('token') ?? /(?:^|[#?&])token=(salv_[A-Za-z0-9_-]+|[0-9a-f]+)/.exec(hash)?.[1];
   if (tokenParam) {
-    localStorage.setItem(ALT_TOKEN_KEY, tokenParam);
-    localStorage.setItem(TOKEN_KEY, tokenParam);
-    setAuthRealm(tokenParam.startsWith('salv_') ? 'companion-readonly' : 'owner');
+    takeFromLink(tokenParam, tokenParam.startsWith('salv_') ? 'companion-readonly' : 'owner');
     scrubHashToken(hash, 'token');
     return tokenParam;
   }
@@ -770,9 +805,7 @@ export function readTokenFromHash(): string | undefined {
 /** Reads the token from the URL fragment (once) or localStorage; strips it from the URL. */
 export function resolveToken(): string | undefined {
   const fromHash = readTokenFromHash();
-  if (fromHash) return fromHash;
-  if (typeof localStorage === 'undefined') return undefined;
-  return localStorage.getItem(ALT_TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY) ?? undefined;
+  return fromHash ?? unproven?.token ?? savedToken();
 }
 
 /**
@@ -781,6 +814,7 @@ export function resolveToken(): string | undefined {
  * the other door.
  */
 export function rememberToken(token: string, realm?: AuthRealm): void {
+  unproven = undefined;
   localStorage.setItem(ALT_TOKEN_KEY, token);
   localStorage.setItem(TOKEN_KEY, token);
   setAuthRealm(realm ?? (token.startsWith('salv_') ? 'companion-readonly' : 'owner'));
@@ -803,6 +837,7 @@ export function readToken(input: string): string | undefined {
 
 /** Forgets a token the daemon rejected, in every tab, so the gate asks for a fresh `salidium open`. */
 export function clearToken(): void {
+  unproven = undefined;
   localStorage.removeItem(ALT_TOKEN_KEY);
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(AUTH_REALM_KEY);

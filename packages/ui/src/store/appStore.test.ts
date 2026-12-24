@@ -156,6 +156,33 @@ describe('personalization store lifecycle', () => {
   });
 });
 
+describe('a link with a key the daemon refuses', () => {
+  const GOOD = 'aaaabbbbccccdddd';
+
+  it('goes back to the key that works, and only asks for one when none does', async () => {
+    const { rememberToken, resolveToken } = await import('../api/client.ts');
+    rememberToken(GOOD);
+    vi.stubGlobal('history', { replaceState: () => {} });
+    vi.stubGlobal('window', { location: { hash: '#token=0123456789abcdef', pathname: '/' } });
+    const refuse = async () => new Response('{}', { status: 401 });
+    vi.stubGlobal('fetch', refuse);
+
+    const link = resolveToken();
+    expect(link).toBe('0123456789abcdef');
+    useAppStore.getState().setToken(link ?? '');
+    const tried = useAppStore.getState().api;
+    // Two requests are refused, as on a page load. The second must not sign the good key out.
+    await Promise.allSettled([tried?.info(), tried?.info()]);
+    expect(useAppStore.getState().api?.authToken).toBe(GOOD);
+    expect(useAppStore.getState().authRealm).toBe('owner');
+    expect(useAppStore.getState().authRejected).toBe(false);
+
+    await Promise.allSettled([useAppStore.getState().api?.info()]);
+    expect(useAppStore.getState().api).toBeUndefined();
+    expect(useAppStore.getState().authRejected).toBe(true);
+  });
+});
+
 describe('daemon connection lifecycle', () => {
   it('reports a stream lost after the initial list loaded and clears it when the stream recovers', () => {
     useAppStore.setState({

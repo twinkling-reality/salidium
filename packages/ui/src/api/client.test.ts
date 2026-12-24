@@ -7,6 +7,8 @@ import {
   readToken,
   rememberToken,
   resolveToken,
+  tokenAccepted,
+  tokenRefused,
 } from './client.ts';
 
 afterEach(() => {
@@ -243,6 +245,31 @@ describe('owner token storage', () => {
     clearToken();
     openTab(origin, '');
     expect(resolveToken()).toBeUndefined();
+  });
+
+  it('keeps the saved token until the daemon accepts the one from a link', () => {
+    const origin = memoryStorage();
+    openTab(origin, `#token=${TOKEN}`);
+    expect(resolveToken()).toBe(TOKEN);
+
+    const WRONG = 'salv_wrong_or_old_key';
+    openTab(origin, `#token=${WRONG}`);
+    expect(resolveToken()).toBe(WRONG);
+    expect(getAuthRealm()).toBe('companion-readonly');
+    // Another tab reads the storage, and a later look at the address keeps trying the link's token.
+    expect(origin.getItem('salidium_token')).toBe(TOKEN);
+    expect(resolveToken()).toBe(WRONG);
+    expect(tokenRefused(WRONG)).toBe(TOKEN);
+    expect(resolveToken()).toBe(TOKEN);
+    expect(getAuthRealm()).toBe('owner');
+
+    const NEXT = 'ffffeeeeddddcccc';
+    openTab(origin, `#token=${NEXT}`);
+    resolveToken();
+    tokenAccepted(NEXT);
+    expect(origin.getItem('salidium_token')).toBe(NEXT);
+    expect(tokenRefused(NEXT)).toBeUndefined();
+    expect(origin.getItem('salidium_token')).toBeNull();
   });
 
   it('bootstraps #companion=<token> and salv_ tokens into companion-readonly realm and scrubs the hash', () => {
