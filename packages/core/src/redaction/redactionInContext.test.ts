@@ -215,3 +215,43 @@ describe('a Vault token', () => {
     expect(redact(`Use ${'hvs'}.${RUN.repeat(12)} please`)).not.toContain(RUN);
   });
 });
+
+describe('known forms in many surroundings', () => {
+  const forms = [
+    [`DB_PASSWORD=${VALUE}`, VALUE],
+    [`"api_key": "${VALUE}"`, VALUE],
+    [`client_secret: ${VALUE}`, VALUE],
+    [`Authorization: Bearer ${VALUE}`, VALUE],
+    [`token = "${HEX}"`, HEX],
+    [`https://bob:${VALUE}@a.test/x`, VALUE],
+    [NPM, RUN],
+    [AWS, AWS],
+    [JWT, RUN],
+  ] as const;
+  const before = [
+    'password:',
+    'credentials:',
+    'DB_PASS=',
+    'x-api-key:',
+    'commit digest',
+    '-----BEGIN PRIVATE KEY-----',
+    'const text = `',
+    "it's",
+    'https://a.test/?token=',
+    `${ESC}[32m`,
+  ];
+  const after = ['', '.', ` ${ESC}[0m`, '`', '"', '-----END PRIVATE KEY-----', 'secret:'];
+
+  it('are hidden on the line after and before anything, as text and as a file change', () => {
+    for (const [form, secret] of forms)
+      for (const first of before)
+        for (const last of after) {
+          const lines = [first, form, last];
+          expect(redact(lines.join('\n')), lines.join('\n')).not.toContain(secret);
+          const change = lines.map((line) => `+${line}`);
+          expect(redactHunk(change), change.join('\n')).not.toContain(secret);
+          const raw = JSON.stringify({ out: lines.join('\n') });
+          expect(redact(raw), raw).not.toContain(secret);
+        }
+  });
+});
