@@ -28,6 +28,29 @@ if (!existsSync(join(uiDist, 'index.html')))
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
+/*
+ * Node links the imports of a file before it runs a line of it, and an older Node has no
+ * `node:sqlite`. So the bundle asks for Node's own modules by a call, and its first line can say
+ * which Node it needs.
+ */
+const { engines } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'));
+const major = Number(/^>=(\d+)\./.exec(engines.node)?.[1]);
+if (!major) throw new Error(`no lowest version of Node in ${engines.node}`);
+const versionCheck = `if (Number(process.versions.node.split('.')[0]) < ${major}) {
+  process.stderr.write(\`Salidium needs Node ${major} or newer. This is Node \${process.versions.node}.\\n\`);
+  process.exit(1);
+}
+`;
+const builtinsByCall = {
+  name: 'builtins-by-call',
+  setup({ onResolve, onLoad }) {
+    onResolve({ filter: /^node:/ }, ({ path }) => ({ path, namespace: 'builtin' }));
+    onLoad({ filter: /.*/, namespace: 'builtin' }, ({ path }) => ({
+      contents: `module.exports = process.getBuiltinModule(${JSON.stringify(path)});`,
+    }));
+  },
+};
+
 const result = await build({
   entryPoints: [join(here, 'src', 'main.ts')],
   outfile: join(out, 'salidium.mjs'),
@@ -35,8 +58,9 @@ const result = await build({
   platform: 'node',
   format: 'esm',
   target: 'node24',
-  // Node built-ins and optional lazy TypeScript compiler runtime stay external.
-  external: ['node:*', 'typescript', 'typescript/*'],
+  plugins: [builtinsByCall],
+  // The optional lazy TypeScript compiler runtime stays external.
+  external: ['typescript', 'typescript/*'],
   legalComments: 'inline',
   metafile: true,
   // Type stripping is a development convenience; the published artifact is plain JS.
@@ -51,7 +75,7 @@ const result = await build({
  */
 const bundlePath = join(out, 'salidium.mjs');
 const js = readFileSync(bundlePath, 'utf8').replace(/^#!.*\n/gm, '');
-writeFileSync(bundlePath, `#!/usr/bin/env node\n${js}`, { mode: 0o755 });
+writeFileSync(bundlePath, `#!/usr/bin/env node\n${versionCheck}${js}`, { mode: 0o755 });
 
 cpSync(uiDist, join(out, 'ui'), { recursive: true });
 cpSync(nativeSource, join(out, 'native'), { recursive: true });

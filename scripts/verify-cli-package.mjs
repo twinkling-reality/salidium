@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -32,6 +33,21 @@ assert.ok(
   runtime.startsWith('#!/usr/bin/env node\n'),
   'CLI bundle needs a valid first-line shebang',
 );
+// An older Node stops at an import it does not know, before the bundle can say what is wrong.
+assert.doesNotMatch(runtime, /^import\b(?!\()/m, 'the CLI bundle must import nothing at its start');
+const older = spawnSync(
+  process.execPath,
+  [
+    '--import',
+    `data:text/javascript,Object.defineProperty(process.versions,'node',{value:'20.11.0'})`,
+    resolve(root, 'bundle/salidium.mjs'),
+    'help',
+  ],
+  { encoding: 'utf8' },
+);
+assert.equal(older.status, 1);
+assert.equal(older.stdout, '');
+assert.equal(older.stderr, 'Salidium needs Node 24 or newer. This is Node 20.11.0.\n');
 assert.ok(readFileSync(resolve(root, 'bundle/ui/index.html'), 'utf8').includes('<!doctype html>'));
 
 const notices = readFileSync(resolve(root, 'THIRD_PARTY_NOTICES'), 'utf8');
