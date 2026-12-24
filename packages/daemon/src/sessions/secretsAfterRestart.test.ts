@@ -42,6 +42,21 @@ function readAfterAStart(...events: object[]): void {
   session.close();
 }
 
+it('withholds what a long command prints that names a sensitive file only at its end', () => {
+  const call = { callId: 'c1', toolName: 'Bash' };
+  const command = `${'echo a-step-of-many; '.repeat(1500)}cat .env`;
+  readAfterAStart({
+    kind: 'tool.called',
+    ...call,
+    title: 'Run',
+    input: { kind: 'command', command },
+  });
+  const printed = { outputExcerpt: 'ROUTE=mango-tango', outputChars: 17, truncated: false };
+  const result = { kind: 'command', exit: { observation: 'unknown' }, ...printed };
+  readAfterAStart({ kind: 'tool.completed', ...call, isError: false, result });
+  expect(JSON.stringify(store.eventsAfter(ID, -1))).not.toContain('mango-tango');
+});
+
 it('gives a secret after a restart a number that no other one has', () => {
   const secret = (letter: string) => `ghp_${`${letter}7Kd2`.repeat(8)}`;
   for (const text of [secret('a'), secret('b'), `${secret('c')} ${secret('d')}`, secret('e')])
