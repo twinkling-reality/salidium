@@ -156,6 +156,46 @@ describe('local alert policy transitions', () => {
     expect(sink.alerts.filter((alert) => alert.state === 'active')).toHaveLength(1);
   });
 
+  it('does not warn about a pause a person asked for, or again about a gap judged before', async () => {
+    const dir = home();
+    const config = resolveOperationalConfig(dir, { environment: {} });
+    const episode = (reason: string, recoveredAt: string) => ({
+      reason,
+      provider: null,
+      event: null,
+      pressure: null,
+      firstDroppedAt: '2026-09-04T10:00:00.000Z',
+      recoveredAt,
+      exactCount: null,
+    });
+    const gaps = (
+      fingerprint: string | null,
+      ...recoveredEpisodes: ReturnType<typeof episode>[]
+    ) => ({
+      active: 0,
+      recovered: recoveredEpisodes.length,
+      omitted: 0,
+      latestFingerprint: fingerprint,
+      activeEpisodes: [],
+      recoveredEpisodes,
+    });
+    const at = async (observedAt: string, value: ReturnType<typeof gaps>) => {
+      const current = snapshot(observedAt);
+      current.gaps = value;
+      const state = await evaluateLocalAlerts(dir, current, config, { now: new Date(observedAt) });
+      return state.active.map((alert) => alert.kind);
+    };
+    const paused = episode('collection-paused', '2026-09-04T11:00:00.000Z');
+    expect(await at('2026-09-04T12:00:00.000Z', gaps(null, paused))).toEqual([]);
+    // An older real gap that only now is the latest one that counts.
+    const older = episode('pressure', '2026-09-04T11:30:00.000Z');
+    expect(await at('2026-09-04T12:01:00.000Z', gaps('older', older, paused))).toEqual([]);
+    const fresh = episode('pressure', '2026-09-04T12:01:30.000Z');
+    expect(await at('2026-09-04T12:02:00.000Z', gaps('fresh', older, fresh, paused))).toEqual([
+      'collection-gap',
+    ]);
+  });
+
   it('alerts once for a gap fingerprint and keeps unsafe hook trust active until it changes', async () => {
     const dir = home();
     const config = resolveOperationalConfig(dir, { environment: {} });

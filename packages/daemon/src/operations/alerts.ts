@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatBytes } from '@salidium/core';
 import type {
@@ -9,6 +9,7 @@ import type {
   OperationsHealthSnapshot,
 } from '@salidium/protocol';
 import { LocalAlertSchema, LocalAlertStateSchema } from '@salidium/protocol';
+import { REQUESTED_PAUSE } from '../ingest/collectionGaps.ts';
 import { readJsonFile, writePrivateJsonAtomic } from './files.ts';
 
 const MAX_RETAINED_ALERTS = 100;
@@ -20,6 +21,8 @@ interface StoredAlertLedger {
   notifications: Record<string, string>;
   hookTrust: Record<string, string>;
   gapFingerprint?: string;
+  /** When this was last evaluated. A gap that ended before has been judged, whatever it was called. */
+  evaluatedAt?: string;
 }
 
 const EMPTY_LEDGER: StoredAlertLedger = {
@@ -65,6 +68,8 @@ function readLedger(home: string): StoredAlertLedger {
       notifications: strings(raw.notifications, MAX_RETAINED_NOTIFICATION_KEYS),
       hookTrust: strings(raw.hookTrust, 32),
       ...(typeof raw.gapFingerprint === 'string' ? { gapFingerprint: raw.gapFingerprint } : {}),
+      evaluatedAt:
+        typeof raw.evaluatedAt === 'string' ? raw.evaluatedAt : statSync(path).mtime.toISOString(),
     };
   } catch {
     return structuredClone(EMPTY_LEDGER);
@@ -98,11 +103,17 @@ function conditions(
   snapshot: OperationsHealthSnapshot,
   config: EffectiveOperationalConfig,
   priorHookTrust: Record<string, string>,
-  priorGapFingerprint: string | undefined,
+  ledger: Pick<StoredAlertLedger, 'gapFingerprint' | 'evaluatedAt'>,
   now: Date,
 ): Condition[] {
   const values = config.values;
   const out: Condition[] = [];
+  const lastGap = snapshot.gaps.recoveredEpisodes
+    .filter((episode) => episode.reason !== REQUESTED_PAUSE)
+    .at(-1);
+  const newGap =
+    snapshot.gaps.latestFingerprint !== ledger.gapFingerprint &&
+    !(lastGap?.recoveredAt && ledger.evaluatedAt && lastGap.recoveredAt < ledger.evaluatedAt);
   if (
     snapshot.queue.oldestAt &&
     now.getTime() - Date.parse(snapshot.queue.oldestAt) >=
@@ -151,10 +162,7 @@ function conditions(
        */
       recoveryDetail: `Salidium is back below ${formatBytes(values.alerts.databaseSizeBytes.value)}. Open Salidium to see the current size.`,
     });
-  if (
-    snapshot.gaps.latestFingerprint &&
-    (snapshot.gaps.active > 0 || snapshot.gaps.latestFingerprint !== priorGapFingerprint)
-  )
+  if (snapshot.gaps.latestFingerprint && (snapshot.gaps.active > 0 || newGap))
     out.push({
       key: `collection-gap:${snapshot.gaps.latestFingerprint}`,
       kind: 'collection-gap',
@@ -182,8 +190,8 @@ function conditions(
           : 'Salidium has stopped',
       detail:
         snapshot.daemon.state === 'unresponsive'
-          ? 'Salidium is running but not answering. Agent activity is not being recorded while this lasts.'
-          : 'Salidium is not running. Agent activity is not being recorded until it starts again.',
+          ? 'Salidium is running but not answering. What your agents do meanwhile is recorded once it answers again.'
+          : 'Salidium is not running. What your agents do meanwhile is read from their files when it starts again.',
       recoveryTitle: 'Salidium is running again',
       recoveryDetail: 'Recording has resumed. No action is needed.',
     });
@@ -250,7 +258,7 @@ export async function evaluateLocalAlerts(
       .filter((alert) => alert.state !== 'recovered')
       .map((alert) => [alert.deduplicationKey, alert] as const),
   );
-  const current = conditions(snapshot, config, ledger.hookTrust, ledger.gapFingerprint, now);
+  const current = conditions(snapshot, config, ledger.hookTrust, ledger, now);
   const currentKeys = new Set(current.map((condition) => condition.key));
   const transitions: LocalAlert[] = [];
   const cooldownMs = values(config).cooldownMinutes * 60_000;
@@ -308,6 +316,7 @@ export async function evaluateLocalAlerts(
   for (const hook of snapshot.hooks) {
     if (hook.trust !== 'unknown') ledger.hookTrust[hook.id] = hook.trust;
   }
+  ledger.evaluatedAt = at;
   if (snapshot.gaps.latestFingerprint) ledger.gapFingerprint = snapshot.gaps.latestFingerprint;
   ledger.alerts.sort((left, right) => right.lastTransitionAt.localeCompare(left.lastTransitionAt));
   ledger.alerts = ledger.alerts.slice(0, MAX_RETAINED_ALERTS);

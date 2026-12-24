@@ -82,6 +82,7 @@ export {
   MAX_CODEX_HOOK_TRUST_OUTPUT_BYTES,
   summarizeCodexHookTrustResponse,
 } from './ingest/codexHookTrust.ts';
+export { REQUESTED_PAUSE } from './ingest/collectionGaps.ts';
 export type { CollectionPause } from './ingest/collectionState.ts';
 export {
   expireCollectionPause,

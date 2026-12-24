@@ -9,6 +9,7 @@ import {
   observeCollectionStatus,
   pauseCollection,
   readCollectionPause,
+  resumeCollection,
 } from './collectionState.ts';
 import { HOOK_PAUSE_FILE, HOOK_SHED_FIRST_FILE } from './limits.ts';
 
@@ -50,6 +51,45 @@ describe('collection state', () => {
         firstDroppedAt: '2026-09-04T12:00:00.000Z',
         recoveredAt: '2026-09-05T12:00:00.000Z',
         exactCount: null,
+      },
+    ]);
+  });
+
+  it('records no gap for a stop the import reaches back over, and one for a longer stop', () => {
+    const dir = home();
+    const ledger = join(dir, COLLECTION_GAP_LEDGER_FILE);
+    writeFileSync(
+      ledger,
+      JSON.stringify({
+        version: 1,
+        omittedEpisodes: 0,
+        episodes: [
+          {
+            reason: 'collection-stopped',
+            provider: null,
+            event: null,
+            pressure: null,
+            firstDroppedAt: '2026-08-01T18:00:00.000Z',
+            recoveredAt: '2026-08-02T08:00:00.000Z',
+            exactCount: null,
+          },
+        ],
+      }),
+    );
+    pauseCollection(dir, 'stop', new Date('2026-09-04T18:00:00.000Z'));
+    resumeCollection(dir, new Date('2026-09-05T08:00:00.000Z'));
+    pauseCollection(dir, 'maintenance', new Date('2026-09-05T09:00:00.000Z'));
+    resumeCollection(dir, new Date('2026-09-05T09:01:00.000Z'));
+    // Neither those two nor the stop that version 0.9.0 wrote down.
+    expect(readCollectionGapLedger(ledger).episodes).toEqual([]);
+
+    pauseCollection(dir, 'stop', new Date('2026-09-06T00:00:00.000Z'));
+    resumeCollection(dir, new Date('2027-01-06T00:00:00.000Z'));
+    expect(readCollectionGapLedger(ledger).episodes).toMatchObject([
+      {
+        reason: 'collection-stopped-past-history',
+        firstDroppedAt: '2026-09-06T00:00:00.000Z',
+        recoveredAt: '2027-01-06T00:00:00.000Z',
       },
     ]);
   });

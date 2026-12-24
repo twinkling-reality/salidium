@@ -11,9 +11,14 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CollectionGapEpisode, CollectionStatus } from '@salidium/protocol';
+import {
+  DEFAULT_OPERATIONAL_CONFIG,
+  resolveOperationalConfig,
+} from '../operations/configuration.ts';
 import type { RetentionDays } from '../storage/salidiumStore.ts';
 import {
   COLLECTION_GAP_LEDGER_FILE,
+  REQUESTED_PAUSE,
   readCollectionGapLedger,
   recordCollectionGap,
 } from './collectionGaps.ts';
@@ -105,6 +110,11 @@ export function readCollectionPause(home: string): CollectionPause | undefined {
   }
 }
 
+/**
+ * Ends a pause. After a stop or maintenance nothing is missing: what the agents did meanwhile is in
+ * their own files and is read now, so that is no gap. One is recorded for a pause a person asked
+ * for, and for a stop so long that the import no longer reaches back to its start.
+ */
 export function resumeCollection(home: string, now = new Date()): boolean {
   const path = join(home, HOOK_PAUSE_FILE);
   if (!existsSync(path)) return false;
@@ -119,14 +129,21 @@ export function resumeCollection(home: string, now = new Date()): boolean {
       to: new Date(Math.min(now.getTime(), lease)).toISOString(),
     });
   }
+  const reason = !pause
+    ? 'collection-pause-marker-invalid'
+    : pause.manualFrom !== null
+      ? REQUESTED_PAUSE
+      : outlastsImport(home, pause, now)
+        ? 'collection-stopped-past-history'
+        : undefined;
+  if (reason === undefined) {
+    unlinkSync(path);
+    return true;
+  }
   recordCollectionGap(
     join(home, COLLECTION_GAP_LEDGER_FILE),
     {
-      reason: pause
-        ? pause.reason === 'stop'
-          ? 'collection-stopped'
-          : 'collection-paused'
-        : 'collection-pause-marker-invalid',
+      reason,
       provider: null,
       event: null,
       pressure: null,
@@ -137,6 +154,17 @@ export function resumeCollection(home: string, now = new Date()): boolean {
   );
   unlinkSync(path);
   return true;
+}
+
+function outlastsImport(home: string, pause: CollectionPause, now: Date): boolean {
+  let days: number;
+  try {
+    days = resolveOperationalConfig(home, { now }).values.history.days.value;
+  } catch {
+    // A setting nobody can read must not keep collection paused.
+    days = DEFAULT_OPERATIONAL_CONFIG.history.days;
+  }
+  return now.getTime() - Date.parse(pause.pausedAt) > days * 24 * 60 * 60_000;
 }
 
 /** Every span a person paused, oldest first. */

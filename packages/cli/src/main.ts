@@ -356,7 +356,7 @@ async function main(argv: string[]): Promise<number> {
         );
       }
       process.stdout.write(
-        `Collection is paused until Salidium starts again or you run \`salidium resume\`. Observed queue at pause: ${queueLabel(collection)}. Agents' transcripts from that time are read when it starts again; what only a hook reports is not. To leave a time out for good, use \`salidium pause\`.\n`,
+        `What your agents do until Salidium starts again is read from their own files at that start. Observed queue at pause: ${queueLabel(collection)}. To leave a time out for good, use \`salidium pause\`.\n`,
       );
       return stopped === undefined || (stopped.signaled && stopped.exited) ? 0 : 1;
     }

@@ -276,6 +276,7 @@ export function retentionLabel(retention: CollectionStatus['store']['retention']
 
 export function collectionStatusLabel(status: CollectionStatus): string {
   if (!status.pause) return status.state === 'paused' ? 'Paused; lease unreadable' : 'Active';
+  if (status.pause.reason === 'stop') return 'On hold until Salidium starts';
   return `Paused until ${status.pause.expiresAt}`;
 }
 

@@ -127,8 +127,11 @@ already running, and opens the page with its current token. When its output is n
 an agent or a script runs it, the address is printed without that token. `salidium status` reports both the service
 and the active explanation mode.
 
-`salidium stop` pauses new collection before it stops the background service. Work already in the
-queue stays there and the command prints its exact observed file count and bytes. The pause is a
+`salidium stop` holds collection up before it stops the background service. What your agents do until
+the next start is read from their own files at that start; only what a hook alone reports, such as an
+open permission question, is not kept. A stop longer
+than `history.days` leaves a gap, and that is reported. Work already in the
+queue stays there and the command prints its exact observed file count and bytes. The hold is a
 24-hour lease. Starting or opening Salidium (`salidium`, `salidium start`, `salidium open`,
 `salidium restart`, `salidium daemon`) or running an ordinary command after an ordinary pause
 resumes collection, and `salidium resume` does so explicitly. A pause set by `salidium stop` stays
@@ -150,8 +153,8 @@ collection up, and the transcripts from that time are read when Salidium runs ag
 Use **Ingest & Storage** in the interface for the same control and its **Local operations** view:
 queue and store readings that are exact or explicitly unavailable, clearly labelled rate estimates,
 maintenance and alert state, safe local policy, hook connection state, and the collection-gap
-ledger. Completed pause and stop intervals remain in that ledger because hook-only evidence from the
-interval may be absent. Disconnect removes only Salidium-owned hook entries and preserves other
+ledger. A pause you asked for stays on that list and never raises an alert, and an ordinary stop is
+not a gap. Disconnect removes only Salidium-owned hook entries and preserves other
 tools in the provider settings.
 
 To prevent model calls without stopping local reports, run `salidium explanations off`. The change

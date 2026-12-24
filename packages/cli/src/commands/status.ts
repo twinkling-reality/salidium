@@ -6,6 +6,7 @@ import {
   collectionStatusFromHealth,
   daemonPaths,
   inspectQueue,
+  REQUESTED_PAUSE,
   readDaemonJson,
   readMaintenanceState,
   runRetentionCompactionMaintenance,
@@ -279,9 +280,12 @@ export async function statusCommand(options: {
               : '';
           process.stdout.write(`${provider.name}: ${label}${trust}\n`);
         }
-        if (health.gaps.active || health.gaps.recovered)
+        const ended = health.gaps.recoveredEpisodes.filter(
+          ({ reason }) => reason !== REQUESTED_PAUSE,
+        ).length;
+        if (health.gaps.active || ended)
           process.stdout.write(
-            `Collection gaps: ${health.gaps.active} active, ${health.gaps.recovered} recovered, ${health.gaps.omitted} older episodes omitted; exact dropped event counts unavailable\n`,
+            `Collection gaps: ${health.gaps.active} active, ${ended} ended, ${health.gaps.omitted} older episodes omitted; exact dropped event counts unavailable\n`,
           );
         if (operations.config.restartRequired.length)
           process.stdout.write(

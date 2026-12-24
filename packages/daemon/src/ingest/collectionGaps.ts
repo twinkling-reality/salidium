@@ -11,6 +11,11 @@ import { dirname, join } from 'node:path';
 export const COLLECTION_GAP_LEDGER_FILE = 'collection-gaps.json';
 const MAX_RETAINED_EPISODES = 100;
 
+/** The reason of an interval a person asked for. It is kept on the list and is never a warning. */
+export const REQUESTED_PAUSE = 'collection-paused';
+/** Version 0.9.0 wrote every ordinary stop down as a gap, although the next start read the work. */
+const ORDINARY_STOP = 'collection-stopped';
+
 export interface CollectionGapEpisode {
   reason: string;
   provider: string | null;
@@ -36,7 +41,9 @@ export function readCollectionGapLedger(path: string): CollectionGapLedger {
     const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<CollectionGapLedger>;
     if (value.version !== 1 || !Array.isArray(value.episodes))
       return { ...EMPTY_LEDGER, episodes: [] };
-    const normalized = value.episodes.flatMap((episode) => normalizeEpisode(episode) ?? []);
+    const normalized = value.episodes
+      .flatMap((episode) => normalizeEpisode(episode) ?? [])
+      .filter((episode) => episode.reason !== ORDINARY_STOP);
     const episodes = normalized.slice(-MAX_RETAINED_EPISODES);
     const omitted =
       Number.isInteger(value.omittedEpisodes) && Number(value.omittedEpisodes) >= 0

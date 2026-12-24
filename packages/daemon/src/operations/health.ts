@@ -10,6 +10,7 @@ import type {
   QueueInspection,
 } from '@salidium/protocol';
 import { OperationsHealthSnapshotSchema, QueueInspectionSchema } from '@salidium/protocol';
+import { REQUESTED_PAUSE } from '../ingest/collectionGaps.ts';
 import { MAX_HOOK_ABSOLUTE_PENDING_FILES, UNATTRIBUTED_SUFFIX } from '../ingest/limits.ts';
 import type { HealthHistorySample, SalidiumStore } from '../storage/salidiumStore.ts';
 
@@ -223,7 +224,9 @@ export function calculateHealthEstimates(
 }
 
 function latestGapFingerprint(collection: CollectionStatus): string | null {
-  const gap = collection.gaps.active.at(-1) ?? collection.gaps.recovered.at(-1);
+  const gap =
+    collection.gaps.active.at(-1) ??
+    collection.gaps.recovered.filter((episode) => episode.reason !== REQUESTED_PAUSE).at(-1);
   if (!gap) return null;
   return createHash('sha256')
     .update(JSON.stringify([gap.reason, gap.provider, gap.event, gap.pressure, gap.firstDroppedAt]))

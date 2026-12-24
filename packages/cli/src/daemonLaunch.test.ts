@@ -351,7 +351,9 @@ describe('detached daemon launch failures', () => {
     expect(start(home, '0').status).toBe(0);
     const stopped = run(home, ['stop'], '0');
     expect(stopped.status).toBe(0);
-    expect(stopped.stdout).toMatch(/Collection is paused until Salidium starts again/);
+    expect(stopped.stdout).toMatch(
+      /What your agents do until Salidium starts again is read from their own files/,
+    );
     expect(stopped.stdout).toMatch(/Observed queue at pause: 0 files, 0 B/);
     expect(existsSync(join(home, 'hooks-paused'))).toBe(true);
   }, 30_000);
@@ -370,11 +372,10 @@ describe('detached daemon launch failures', () => {
       run(home, args, '0');
       expect(existsSync(join(home, 'hooks-paused'))).toBe(true);
     }
-    expect(start(home, '0').status).toBe(0);
+    // The import reads the work of an ordinary stop, so it is no gap.
+    expect(run(home, ['start'], '0', '30').status).toBe(0);
     expect(existsSync(join(home, 'hooks-paused'))).toBe(false);
-    expect(JSON.parse(readFileSync(join(home, 'collection-gaps.json'), 'utf8'))).toMatchObject({
-      episodes: [{ reason: 'collection-stopped', exactCount: null }],
-    });
+    expect(existsSync(join(home, 'collection-gaps.json'))).toBe(false);
     run(home, ['stop'], '0');
   }, 30_000);
 
