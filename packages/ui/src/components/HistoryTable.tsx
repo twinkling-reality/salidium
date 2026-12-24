@@ -2,6 +2,7 @@ import type { SemanticChange } from '@salidium/protocol';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type RefCallback, useCallback, useMemo, useRef, useState } from 'react';
 import { shortHome, timeOfDay } from '../lib/format.ts';
+import { useTakeFocus } from '../lib/useReturnFocus.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { SESSION_VIEW_ID } from './canvas/SessionDock.tsx';
@@ -40,6 +41,9 @@ export function HistoryTable({
   const setKinds = useAppStore((s) => s.setHistoryKinds);
   const setHistoryMode = useAppStore((s) => s.setHistoryMode);
   const parentRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // The sheet it was expanded from has gone, and its Expand button with it.
+  useTakeFocus(true, titleRef);
   const fadeRef = useScrollState<HTMLDivElement>();
   const scrollRef = useCallback<RefCallback<HTMLDivElement>>(
     (el) => {
@@ -90,7 +94,7 @@ export function HistoryTable({
     <div className="htab" id={SESSION_VIEW_ID}>
       <header className="htab-head">
         <div className="htab-head-left">
-          <h1 className="htab-title">
+          <h1 className="htab-title" ref={titleRef} tabIndex={-1}>
             Session activity{' '}
             <span className="num">
               {rows.length === changes.length

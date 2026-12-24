@@ -12,6 +12,7 @@ import { ApiError, resolveToken } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { copyText } from '../lib/copy.ts';
 import { durationMs, relativeTime } from '../lib/format.ts';
+import { useReturnFocus, useTakeFocus } from '../lib/useReturnFocus.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
@@ -206,6 +207,31 @@ function Projects({
   );
 }
 
+/**
+ * A question under the control that raised it. It takes the keyboard, since its answer is not next
+ * in the page, and gives it back when the reader decides against it.
+ */
+function ConfirmCard({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useReturnFocus(true, ref);
+  useTakeFocus(true, ref);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="ops-confirm-card"
+      role="alertdialog"
+      aria-label="Confirm"
+      aria-describedby="storage-confirm-text"
+      tabIndex={-1}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function StorageCompositionView({
   now,
   storageSizeText,
@@ -345,6 +371,10 @@ export function StorageCompositionView({
         `Deleted ${result.removedSessions.toLocaleString()} ${result.removedSessions === 1 ? 'session' : 'sessions'} (${formatBytes(result.removedBytes)}).`,
       );
       void start();
+      // The button that asked may have gone with what it deleted.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) sectionRef.current?.focus();
+      });
     } catch (error) {
       if (error instanceof ApiError && error.status === 409 && error.preview) {
         setPreview(error.preview);
@@ -397,6 +427,7 @@ export function StorageCompositionView({
     <section
       className="is-section is-composition"
       aria-labelledby="is-composition-title"
+      tabIndex={-1}
       ref={sectionRef}
     >
       <div className="ops-section-head">
@@ -449,8 +480,8 @@ export function StorageCompositionView({
         </div>
       )}
       {pendingScope && preview && (
-        <div className="ops-confirm-card" role="alert">
-          <p>
+        <ConfirmCard>
+          <p id="storage-confirm-text">
             {pendingScope.kind === 'project' ? (
               <>
                 Deleting <code className="mono">{pendingScope.project}</code> permanently removes{' '}
@@ -496,11 +527,11 @@ export function StorageCompositionView({
               Keep sessions
             </button>
           </div>
-        </div>
+        </ConfirmCard>
       )}
       {confirmCompact && (
-        <div className="ops-confirm-card" role="alert">
-          <p>
+        <ConfirmCard>
+          <p id="storage-confirm-text">
             Compacting briefly pauses capture while SQLite reclaims deleted pages and returns space
             to disk.
           </p>
@@ -522,7 +553,7 @@ export function StorageCompositionView({
               Cancel
             </button>
           </div>
-        </div>
+        </ConfirmCard>
       )}
       {statusNotice && (
         <p className="ops-helper-text" role="status">

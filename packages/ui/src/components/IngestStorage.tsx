@@ -7,12 +7,13 @@ import type {
   OperationsOverview,
   StorageDeletionPreview,
 } from '@salidium/protocol';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { copyText } from '../lib/copy.ts';
 import { relativeTime, shortHome } from '../lib/format.ts';
 import { providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
+import { useReturnFocus } from '../lib/useReturnFocus.ts';
 import { type OperationsAction, useAppStore } from '../store/appStore.ts';
 import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
@@ -589,6 +590,9 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
     };
   }, [api, proposedRetention]);
 
+  const confirmRef = useRef<HTMLDivElement>(null);
+  useReturnFocus(typeof proposedRetention === 'number', confirmRef);
+
   const toggle = () => {
     const next = !open;
     setOpen(next);
@@ -647,7 +651,7 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
             </select>
           </label>
           {proposedRetention !== undefined && proposedRetention !== 'forever' && (
-            <div className="ops-confirm-card" role="alert">
+            <div className="ops-confirm-card" role="alert" ref={confirmRef}>
               <p>
                 {retentionPreviewLoading ? (
                   `Counting sessions older than ${proposedRetention} days…`

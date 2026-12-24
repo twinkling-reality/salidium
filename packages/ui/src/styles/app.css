@@ -530,7 +530,9 @@
 }
 
 /* Only a script puts focus here, when what had it is gone. */
-.main:focus {
+.main:focus,
+.htab-title:focus,
+.is-composition:focus {
   outline: none;
 }
 
