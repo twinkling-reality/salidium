@@ -107,7 +107,7 @@ function sentenceCount(t: string): number {
 /**
  * A segment that ends in a colon announces something; the thing it announces is the next segment.
  * Treating it as the assertion itself is what made a list header ("Key decisions and changes:",
- * "Verification:", "Case counts:") into a statement of approach 4,551 times over.
+ * "Verification:", "Case counts:") into a statement of approach.
  */
 function announcesList(t: string): boolean {
   return /:\s*$/.test(t);
@@ -129,7 +129,7 @@ function hedgedAt(text: string, index: number): boolean {
 /**
  * A named thing in the codebase: a backticked identifier, a path with an extension, or one of the
  * `[label](path:line)` references agents write. This is the corroboration a weak signal needs —
- * "the row never creates the marker" is a sentence, "`agent_access.rs:28` never creates the
+ * "the row never creates the marker" is a sentence, "`queue_store.rs:12` never creates the
  * durable marker" is a finding, and the difference is that the second one can be checked.
  */
 const CODE_REFERENT =
@@ -141,8 +141,8 @@ function hasCodeReferent(t: string): boolean {
 
 /**
  * Typographic punctuation, normalised for matching only — the text shown to a reader keeps what
- * the agent wrote. Every rule in this file spells the contraction `i'?ll`, and 9.6% of real agent
- * messages use the curly apostrophe, so "I'll rewrite the pipeline" was a statement of approach
+ * the agent wrote. Every rule in this file spells the contraction `i'?ll`, and some agents
+ * write the curly apostrophe, so "I'll rewrite the pipeline" was a statement of approach
  * and "I’ll rewrite the pipeline" was unclassifiable prose. That is a rule failing on a font.
  */
 function forMatching(t: string): string {
@@ -155,8 +155,8 @@ function forMatching(t: string): string {
 
 /**
  * Generalised from `looksLikeTask`, which lived in the projection and gated exactly one facet
- * while the change log took the same claims ungated: 381 `left` entries asserted from prose that
- * Left itself would have refused. The gate belongs where the classification is made.
+ * while the change log took the same claims ungated, so `left` entries were asserted from
+ * prose that Left itself would have refused. The gate belongs where the classification is made.
  *
  * The marker has to open the sentence. That one change is what separates "Still need to wire the
  * Codex adapter" from "Two things I did not do, so you can decide: Records is still 2,730px — over
@@ -264,8 +264,8 @@ function scoreApproach(t: string): Classification | undefined {
    * A leading gerund is ambiguous in English between an announcement and a noun phrase, and the
    * two are indistinguishable without parsing: "Now wiring it into the section" announces a step,
    * "Building that preflight surfaced a latent bug" is a finding whose subject is a gerund, and
-   * "Making the least-data capture mode paid deserves reconsideration" is an opinion. Sampled,
-   * the bare form was right about two times in three. Temporal sequencing is the corroboration —
+   * "Making the dark theme the default deserves reconsideration" is an opinion. The bare form is
+   * wrong too often. Temporal sequencing is the corroboration —
    * an announcement is marked either by first-person modality or by its place in a sequence — and
    * with it required the rule stops guessing at the other two.
    */

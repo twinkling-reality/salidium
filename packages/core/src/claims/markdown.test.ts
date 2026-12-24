@@ -15,8 +15,8 @@ describe('plainText', () => {
   });
 
   it('keeps a link’s words and drops its address, which the record still has', () => {
-    expect(plainText('See [agent_access.rs:28](/Users/g/x/agent_access.rs) for the check.')).toBe(
-      'See agent_access.rs:28 for the check.',
+    expect(plainText('See [queue_store.rs:12](/work/x/queue_store.rs) for the check.')).toBe(
+      'See queue_store.rs:12 for the check.',
     );
   });
 
@@ -51,7 +51,7 @@ describe('markdownShape', () => {
    * It is not a statement to a reader. The reason is structural, not a per-provider exception.
    */
   it('recognises a line that is entirely bold as a header', () => {
-    expect(markdownShape('**Evaluating guest draft persistence gaps**').wholeBold).toBe(true);
+    expect(markdownShape('**Evaluating invoice rounding gaps**').wholeBold).toBe(true);
     expect(isRenderedFurniture(markdownShape('**Hardening socket placement**'))).toBe(true);
   });
 
@@ -64,8 +64,7 @@ describe('markdownShape', () => {
 
   it('recognises a tool record that reached a text field', () => {
     expect(
-      markdownShape('visualize{"path":"/Users/g/.codex/visualizations/2026/08/15/x.html"}')
-        .artifact,
+      markdownShape('visualize{"path":"/work/.codex/visualizations/2026/01/01/x.html"}').artifact,
     ).toBe(true);
     expect(markdownShape('packages/core/src/state/reducer.ts').artifact).toBe(true);
   });

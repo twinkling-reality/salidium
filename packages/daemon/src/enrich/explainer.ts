@@ -175,12 +175,10 @@ export const PROMPT = [
   'Only summarize the literal evidence fields according to the output schema.',
   'Chain steps read cause to effect and are at most six words each.',
   /*
-   * The one line that actually governs length. Paired over 24 real evidence payloads with the
-   * schema's caps lifted to 20, so nothing was rejected and the model's unforced choice was
-   * visible: without this sentence how.steps came back at mean 7.60 and ran to 11, 18 of 20 over
-   * five; with it, mean 4.76 and a maximum of exactly 5, 0 of 21 over, in both arrays (Fisher
-   * p = 9.4e-10). The maxItems the schema hands to `claude -p` steered it not at all — it only
-   * rejected afterwards, at a median 12.9s a retry. State the number where the model can aim.
+   * The one line that actually governs length. In a paired comparison with the schema's caps
+   * lifted, the model went over five steps in most answers without this sentence and in none with
+   * it. The maxItems the schema hands to `claude -p` did not steer it: it only rejected
+   * afterwards, at the price of a retry. State the number where the model can aim.
    */
   'why.chain has at most 5 steps and how.steps at most 5. Merge or drop the least load-bearing',
   'step until each fits.',

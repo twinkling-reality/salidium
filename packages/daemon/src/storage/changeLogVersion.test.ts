@@ -108,8 +108,8 @@ describe('the stored change log carries the reducer that wrote it', () => {
 
 /**
  * Salidium's own explainer calls are sessions too, and there are more of them than there are of
- * yours: one per turn end. Excluding them after the row limit rather than inside the query is why
- * a store with 458 readable sessions listed 124 of them.
+ * yours: one per turn end. Excluding them after the row limit rather than inside the query made
+ * the list far shorter than the number of sessions a person could read.
  */
 describe('the session list counts sessions a person might read', () => {
   it('applies the limit to user sessions, not to Salidium’s own', () => {

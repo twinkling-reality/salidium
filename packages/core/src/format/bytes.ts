@@ -3,12 +3,12 @@
  *
  * There were three: `packages/cli/src/main.ts` and `packages/ui/src/components/IngestStorage.tsx`
  * held identical binary copies, and `SalidiumMenuBar.swift` used `ByteCountFormatter` with `.file`,
- * which is decimal. The same store read at the same instant was "2.53 GiB" in the app and "2.71 GB"
+ * which is decimal. The same store read at the same instant was "1.00 GiB" in the app and "1.07 GB"
  * in the menu bar, so a reader who checked both saw two sizes for one number and had no way to tell
  * which was wrong.
  *
  * Decimal, and spelled GB, because the question this answers is "how much space is Salidium using"
- * and the reader checks that in Finder. Get Info reports the store at 2.72 GB. Resolving the two
+ * and the reader checks that in Finder. Get Info reports decimal sizes. Resolving the two
  * Salidium surfaces to a binary number they agree on would have left all three disagreeing with the
  * operating system, which is the same fault one level out. Precision is fixed here rather than
  * delegated to `ByteCountFormatter`, whose adaptive mode renders one byte as "0 KB" and 999999 as

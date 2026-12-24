@@ -367,8 +367,8 @@ describe('macOS always-on service', () => {
  * The menu bar renders bytes the same way the app and the CLI do.
  *
  * It used `ByteCountFormatter` with `.file`, which is decimal, while `formatBytes` in
- * `@salidium/core` is binary. One store read at one instant was "2.71 GB" in the menu and
- * "2.53 GiB" in the window that menu opens, and nothing on either surface said which convention
+ * `@salidium/core` is binary. One store read at one instant was "1.07 GB" in the menu and
+ * "1.00 GiB" in the window that menu opens, and nothing on either surface said which convention
  * produced it.
  *
  * Swift cannot import the module, so this reads the source and checks that every unit and

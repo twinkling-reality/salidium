@@ -188,17 +188,17 @@ describe('CodexRolloutParser: multi-agent traffic', () => {
   const rec = (o: unknown) => JSON.stringify(o);
 
   const FINAL_ANSWER = rec({
-    timestamp: '2026-08-16T23:04:29.585Z',
+    timestamp: '2026-01-05T10:01:00.000Z',
     type: 'response_item',
     payload: {
       type: 'agent_message',
       id: 'amsg_1',
-      author: '/root/practice_topics',
+      author: '/root/invoice_rounding',
       recipient: '/root',
       content: [
         {
           type: 'input_text',
-          text: 'Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/practice_topics\nPayload:\nImplemented the Practice Bank with schema v1 to v2 migration.',
+          text: 'Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/invoice_rounding\nPayload:\nRounded every invoice line to two decimals.',
         },
       ],
     },
@@ -206,41 +206,41 @@ describe('CodexRolloutParser: multi-agent traffic', () => {
 
   // The body is encrypted and there is no key here, so the header alone must produce nothing.
   const ENCRYPTED = rec({
-    timestamp: '2026-08-16T23:04:29.585Z',
+    timestamp: '2026-01-05T10:01:00.000Z',
     type: 'response_item',
     payload: {
       type: 'agent_message',
       id: 'amsg_2',
-      author: '/root/language_help',
+      author: '/root/invoice_export',
       recipient: '/root',
       content: [
         {
           type: 'input_text',
-          text: 'Message Type: MESSAGE\nTask name: /root\nSender: /root/language_help\nPayload:\n',
+          text: 'Message Type: MESSAGE\nTask name: /root\nSender: /root/invoice_export\nPayload:\n',
         },
-        { type: 'encrypted_content', encrypted_content: 'gAAAAABqgkH9STKn4PU_isJ' },
+        { type: 'encrypted_content', encrypted_content: 'invented-ciphertext' },
       ],
     },
   });
 
   const STARTED = rec({
-    timestamp: '2026-08-16T23:03:49.600Z',
+    timestamp: '2026-01-05T10:00:00.000Z',
     type: 'event_msg',
     payload: {
       type: 'sub_agent_activity',
-      agent_thread_id: '01a00cd1-29f1-7e11',
-      agent_path: '/root/practice_topics',
+      agent_thread_id: '00000000-0000-7000',
+      agent_path: '/root/invoice_rounding',
       kind: 'started',
     },
   });
 
   const INTERACTED = rec({
-    timestamp: '2026-08-16T23:03:50.600Z',
+    timestamp: '2026-01-05T10:00:01.000Z',
     type: 'event_msg',
     payload: {
       type: 'sub_agent_activity',
-      agent_thread_id: '01a00cd1-29f1-7e11',
-      agent_path: '/root/language_help',
+      agent_thread_id: '00000000-0000-7000',
+      agent_path: '/root/invoice_export',
       kind: 'interacted',
     },
   });
@@ -250,8 +250,8 @@ describe('CodexRolloutParser: multi-agent traffic', () => {
     type: 'event_msg',
     payload: {
       type: 'sub_agent_activity',
-      agent_thread_id: '01a00cd1-29f1-7e11',
-      agent_path: '/root/language_help',
+      agent_thread_id: '00000000-0000-7000',
+      agent_path: '/root/invoice_export',
       kind: 'interrupted',
     },
   });
@@ -268,12 +268,10 @@ describe('CodexRolloutParser: multi-agent traffic', () => {
     // Resolved to the thread id `sub_agent_activity` opened the lane with, not the path the
     // message names itself by: keyed on the path, the report opens a second empty lane beside the
     // one that did the work, and that lane never stops reading as "running".
-    expect(msg?.agentId).toBe('01a00cd1-29f1-7e11');
+    expect(msg?.agentId).toBe('00000000-0000-7000');
     expect((msg as { phase?: string }).phase).toBe('final');
     // The routing header is not the message; the payload beneath it is.
-    expect((msg as { text: string }).text).toBe(
-      'Implemented the Practice Bank with schema v1 to v2 migration.',
-    );
+    expect((msg as { text: string }).text).toBe('Rounded every invoice line to two decimals.');
   });
 
   it('says nothing at all when the payload is encrypted', () => {
@@ -283,27 +281,27 @@ describe('CodexRolloutParser: multi-agent traffic', () => {
     expect(
       events
         .filter((e) => e.kind === 'agent.message')
-        .some((e) => e.agentId === '/root/language_help'),
+        .some((e) => e.agentId === '/root/invoice_export'),
     ).toBe(false);
   });
 
   it('treats a final answer as the completion signal, because Codex sends no other', () => {
     const ended = events.filter((e) => e.kind === 'subagent.ended');
     expect(ended.map((e) => (e as { subagentId: string }).subagentId)).toContain(
-      '01a00cd1-29f1-7e11',
+      '00000000-0000-7000',
     );
     // The result lands on the lane, so the section can say what the subagent actually produced
     // rather than only that one existed.
-    expect((ended[0] as { lastMessage?: string }).lastMessage).toContain('Practice Bank');
+    expect((ended[0] as { lastMessage?: string }).lastMessage).toContain('every invoice line');
   });
 
   it('falls back to the path when a report arrives with no matching start', () => {
     const orphan = parseAll([FINAL_ANSWER], sessionId, 'thread-1');
-    expect(orphan.find((e) => e.kind === 'agent.message')?.agentId).toBe('/root/practice_topics');
+    expect(orphan.find((e) => e.kind === 'agent.message')?.agentId).toBe('/root/invoice_rounding');
   });
 
   it('does not turn every interaction into a lifecycle event', () => {
-    // `interacted` fires 457 times across the store against 134 `started`; it means traffic, not
+    // `interacted` fires far more often than `started`; it means traffic, not
     // a state change, and emitting it would make a working lane look like it restarted constantly.
     expect(events.filter((e) => e.kind === 'subagent.started')).toHaveLength(1);
   });

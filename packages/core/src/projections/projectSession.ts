@@ -29,8 +29,8 @@ import { effectiveStatus } from './summarizeSession.ts';
 
 /**
  * `looksLikeTask` lived in this file and gated exactly one facet, while the change log took the
- * same claims ungated: 381 `left` entries across the store asserted from prose that Left itself
- * would have refused. It is the classifier's `remaining` rule now, so the gate applies wherever
+ * same claims ungated, so `left` entries were asserted from prose that Left itself would have
+ * refused. It is the classifier's `remaining` rule now, so the gate applies wherever
  * the claim goes. Re-exported because its regression suite names this module.
  */
 export { looksLikeTask } from '../claims/classifyAgentMessage.ts';

@@ -68,9 +68,8 @@ interface Candidate {
  * A token ends where token characters stop.
  *
  * This was a list of the characters a secret was expected to be followed by — a quote, a bracket,
- * whitespace, an escaped newline, end of input. A URL query string is none of those: measured over
- * the author's store, all 13 JWTs that reached the database sat in one, every single one of them
- * followed by `&`, and the rule that exists to catch exactly that never fired. Enumerating the
+ * whitespace, an escaped newline, end of input. A URL query string is none of those: a JWT in one
+ * is followed by `&`, and the rule that exists to catch exactly that never fired. Enumerating the
  * terminators means every delimiter nobody thought of is a hole.
  *
  * Stated the other way round it is closed by construction, and still does the job the enumeration

@@ -14,8 +14,7 @@ function within<T>(ms: number, work: () => T): T {
 }
 
 /**
- * These synthetic strings preserve the linguistic shapes that exposed false classifications in
- * corpus audits, without retaining user prompts, project names, or local paths.
+ * These invented strings have the linguistic shapes that exposed false classifications.
  *
  * The assertion that matters throughout is `isAsserted`. A classification below the threshold is
  * not a weaker claim; the page states nothing at all.
@@ -128,9 +127,7 @@ describe('approach is decided by modality, not by looking like work', () => {
 
   /* A leading gerund can be an announcement or a noun phrase; sequencing corroborates intent. */
   it('does not read a gerund subject as an announcement', () => {
-    expect(asserted('Making the least-data capture mode paid deserves reconsideration.')).toBe(
-      false,
-    );
+    expect(asserted('Making the dark theme the default deserves reconsideration.')).toBe(false);
     expect(asserted('Building that preflight surfaced a latent bug in the existing script.')).toBe(
       false,
     );
@@ -213,7 +210,7 @@ describe('a number is not a check', () => {
 describe('text that is not narration produces nothing at all', () => {
   /* Codex reasoning headers are wrapped whole in `**`; they are not statements to a reader. */
   it('drops a reasoning header', () => {
-    expect(extractClaims('**Evaluating guest draft persistence gaps**', 'commentary')).toEqual([]);
+    expect(extractClaims('**Evaluating invoice rounding gaps**', 'commentary')).toEqual([]);
     expect(extractClaims('**Assessing cache invalidation paths**', 'commentary')).toEqual([]);
   });
 
@@ -273,7 +270,7 @@ describe('waiting is a fact about the message, not about a sentence in it', () =
 describe('the evidence for a classification has to be on the page', () => {
   /* Classification runs on the same clipped text the reader can see. */
   it('does not classify on a phrase past the clip', () => {
-    const tail = `Your docs call this out by name at RELEASE_CHECKLIST.md:92, and the whole of that paragraph is about the legacy project staying as the local development backend, which is a long way of saying the same thing twice over, ${'and again '.repeat(6)}and the flag is never set.`;
+    const tail = `Your docs call this out by name at CONTRIBUTING.md:10, and the whole of that paragraph is about the invoice service being the only one that rounds its totals up, which is a long way of saying the same thing twice over, ${'and again '.repeat(6)}and the flag is never set.`;
     expect(asserted(tail)).toBe(false);
   });
 });
