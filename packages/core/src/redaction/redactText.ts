@@ -909,6 +909,12 @@ export function createRedactor(): Redactor {
         if (!found) continue;
         const { start, end } = found;
         const secret = uncolored(found);
+        if (isOwnPlaceholder(secret)) continue;
+        // A color beside or inside a value is no reason to show letters or an identifier there. Only
+        // a parameter in a web address was always read without it.
+        const parameter = m[2] === undefined && /[?&]/.test(text[m.index - 1] ?? '');
+        const colored = secret !== found.secret && !parameter;
+        const parted = colored && !text.slice(start, end).includes(secret);
         if (found.certain) {
           // Proven by its content; the bars below are for values that are only probably secrets.
         } else if (
@@ -919,10 +925,11 @@ export function createRedactor(): Redactor {
         ) {
           if (ALLOW_VALUE.some((a) => a.test(secret))) continue;
           if (WORDS_ONLY.test(secret)) {
-            const words = found.wordsCount || rule.id === 'url-credentials';
-            if (!words || EXAMPLE_WORD.test(secret) || /^[A-Z_]+$|\./.test(secret)) continue;
+            const words = found.wordsCount || colored || rule.id === 'url-credentials';
+            if (!words || EXAMPLE_WORD.test(secret)) continue;
+            if (/^[A-Z_]+$|\./.test(secret) && !parted) continue;
           }
-          if (UUID.test(secret) && !found.named) continue;
+          if (UUID.test(secret) && !found.named && !colored) continue;
           // A hex hash is allowed only for the generic rule when its line talks about hashes;
           // "token=<64 hex>" or "Authorization: Bearer <64 hex>" is a credential.
           if (HEX_HASH.test(secret)) {
@@ -1056,6 +1063,18 @@ const LITERAL_PREFIX: Record<string, RegExp> = {
   'digitalocean-token': /^do[opr]_v1_/,
   'vault-token': /^hvs\./,
 };
+
+/**
+ * Whether a value is one of our own placeholders, with the prefix it kept and the sign that ended a
+ * sentence. Any other text in front of it may be the rest of a secret.
+ */
+function isOwnPlaceholder(value: string): boolean {
+  const prefix = /^([\w.:/-]*)\[[A-Z_]+#\d+\][^\w[]{0,3}$/.exec(value)?.[1];
+  if (prefix === undefined) return false;
+  return (
+    prefix === '' || Object.values(LITERAL_PREFIX).some((form) => form.exec(prefix)?.[0] === prefix)
+  );
+}
 
 /**
  * Only the type-identifying literal prefix of a vendor token survives; generic secrets, bearer

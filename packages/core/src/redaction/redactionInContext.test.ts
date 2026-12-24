@@ -239,11 +239,32 @@ describe('a terminal color beside what is no secret', () => {
     expect(second.findingsCount).toBe(0);
   });
 
+  it.each([
+    'curl -u bob:[PASSWORD#7] x',
+    'mysql -u root -p[PASSWORD#7] app',
+    '//r.test/:_authToken=[NPM_TOKEN#7]',
+    '//r.test/:_authToken=npm_[NPM_TOKEN#7]',
+    `DB_PASSWORD=[SECRET#7]${ESC}[0m.`,
+  ])('takes no placeholder of ours for a secret: %s', (text) => {
+    expect(redact(text)).toBe(text);
+  });
+
+  it('does not take the rest of a secret for the prefix of a placeholder', () => {
+    expect(redact(`//r.test/:_authToken=${VALUE}[SECRET#7]`)).not.toContain(VALUE);
+  });
+
   it('still hides letters alone where they are a password', () => {
     for (const after of ['', ' x', ',', ';'])
       expect(redact(`DB_PASSWORD=hunterx${ESC}[0m${after}`)).toBe(
         `DB_PASSWORD=[SECRET#1]${ESC}[0m${after}`,
       );
+    for (const word of [`hunt${ESC}[1mer`, `hunter${ESC}[0m`, `blue${ESC}[1m.horse`])
+      for (const [before, quote] of [
+        ['password: "', '"'],
+        ['"x-api-key": "', '"'],
+        ["Authorization: 'Basic ", "'"],
+      ])
+        expect(redact(`${before}${word}${quote}`)).toContain('#1]');
   });
 });
 
