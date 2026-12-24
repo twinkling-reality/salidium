@@ -426,7 +426,22 @@ export class CodexRolloutParser implements RecordParser {
         const code = typeof p.exit_code === 'number' ? p.exit_code : undefined;
         const out = `${asString(p.stdout) ?? asString(p.aggregated_output) ?? ''}${asString(p.stderr) ? `\n${asString(p.stderr)}` : ''}`;
         const ex = excerpt(out);
+        // It may name a command that no record before it did, and that says what was printed.
+        const command = this.calls.has(callId) ? '' : parseShellFunctionArgs(p);
+        const called: CanonicalEvent[] = command
+          ? [
+              {
+                ...base(makeEventId(sid, 'tool', callId, 'call')),
+                kind: 'tool.called',
+                callId,
+                toolName: 'exec_command',
+                input: { kind: 'command', command, cwd: asString(p.cwd) },
+                title: `Run: ${excerpt(command.split('\n')[0] ?? '', 120, 0).text}`,
+              },
+            ]
+          : [];
         return [
+          ...called,
           {
             ...base(makeEventId(sid, 'tool', callId, 'result')),
             kind: 'tool.completed',
