@@ -1,0 +1,84 @@
+import { isCredentialDumpCommand, type RunState, SUPPRESSED } from '@salidium/core';
+import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
+
+/** Claude Code's tools that return what a command printed while it ran in the background. */
+const FETCHES_OUTPUT = new Set(['BashOutput', 'TaskOutput']);
+/** The file in which Claude Code keeps that output: `<temporary folder>/tasks/<id>.output`. */
+const OUTPUT_FILE = /[\\/]tasks[\\/][^\\/\s'"]+\.output\b/;
+
+/** A command that prints a sensitive file, for a step that prints what such a command printed. */
+export const PRINTS_A_SECRET = 'cat .env';
+
+/**
+ * The steps that print what a command printed, where that read a sensitive file: the code cell
+ * around the command, and a later step that fetches the output of one in the background. The record
+ * does not always say which command a step belongs to, and then the order of the events decides.
+ */
+export class WithheldSteps {
+  private readonly openCells = new Set<string>();
+  private readonly around = new Set<string>();
+  private inBackground = false;
+
+  /** `state` is what was read before, for a session that is loaded again. */
+  constructor(state?: RunState) {
+    const calls = Object.values(state?.activities ?? {});
+    const open = calls.filter((a) => isCell(a.toolName, a.input) && a.seqCompleted === undefined);
+    for (const cell of open) this.openCells.add(cell.callId);
+    for (const { callId, input, result, seqCalled } of calls) {
+      if (input.kind !== 'command' || result?.kind !== 'command') continue;
+      if (result.outputExcerpt !== SUPPRESSED) continue;
+      if (input.background || result.exit.observation === 'unknown') this.inBackground = true;
+      if (ranInACell(callId))
+        for (const cell of open) if (cell.seqCalled < seqCalled) this.around.add(cell.callId);
+    }
+  }
+
+  /** Whether the calls of a session leave anything to withhold, so that its events must be read. */
+  static concern(inputs: readonly ToolInput[]): boolean {
+    return (
+      inputs.some((input) => input.kind === 'other' || readsOutputFile(input)) &&
+      inputs.some((input) => input.kind === 'command' && isCredentialDumpCommand(input.command))
+    );
+  }
+
+  /** Reads the next event of the session, as it is stored. */
+  read(event: CanonicalEvent): void {
+    if (event.kind === 'tool.called') {
+      const { callId, input, parentCallId } = event;
+      if (isCell(event.toolName, input)) this.openCells.add(callId);
+      if (input.kind !== 'command') return;
+      const inACell = ranInACell(callId) && this.openCells.size > 0;
+      if (!parentCallId && !inACell && !input.background) return;
+      if (!isCredentialDumpCommand(input.command)) return;
+      if (input.background) this.inBackground = true;
+      if (parentCallId) this.around.add(parentCallId);
+      else if (inACell) for (const cell of this.openCells) this.around.add(cell);
+    } else if (event.kind === 'tool.completed' || event.kind === 'tool.failed') {
+      this.openCells.delete(event.callId);
+      // A command can also go to the background while it runs.
+      const result = event.kind === 'tool.completed' ? event.result : undefined;
+      if (result?.kind !== 'command' || result.interrupted) return;
+      if (result.exit.observation === 'unknown' && result.outputExcerpt === SUPPRESSED)
+        this.inBackground = true;
+    }
+  }
+
+  /** Whether the result of a call is such a text. */
+  has(callId: string, toolName: string, input: ToolInput | undefined): boolean {
+    if (this.around.has(callId)) return true;
+    return this.inBackground && (FETCHES_OUTPUT.has(toolName) || readsOutputFile(input));
+  }
+}
+
+function readsOutputFile(input: ToolInput | undefined): boolean {
+  if (input?.kind === 'command') return OUTPUT_FILE.test(input.command);
+  return input?.kind === 'search' && OUTPUT_FILE.test(input.path ?? '');
+}
+
+/** The script of a Codex step, which runs commands of its own and prints what they printed. */
+function isCell(toolName: string, input: ToolInput): boolean {
+  return toolName === 'exec' && input.kind === 'other';
+}
+
+/** Codex names a command that a code cell started so, also where it does not say which cell. */
+const ranInACell = (callId: string) => callId.startsWith('exec-');

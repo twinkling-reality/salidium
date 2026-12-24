@@ -63,6 +63,29 @@ describe('the output of a command that prints a sensitive file', () => {
     expect(JSON.stringify(stored[1])).toContain('mango-tango');
   });
 
+  it('is withheld when another tool fetches it from the background', async () => {
+    const session_id = '71111111-2222-4333-8444-555555555555';
+    const result = (id: string, tool: string, input: object, response: object) =>
+      hook('claude-code', {
+        session_id,
+        cwd: '/repo',
+        hook_event_name: 'PostToolUse',
+        tool_use_id: id,
+        tool_name: tool,
+        tool_input: input,
+        tool_response: response,
+      });
+    const fetched = { task: { task_id: 'b1', output: WORDS } };
+    await result('c1', 'TaskOutput', { task_id: 'b0' }, fetched);
+    const command = { command: 'cat .env', run_in_background: true };
+    await result('c2', 'Bash', command, { stdout: '', stderr: '', backgroundTaskId: 'b1' });
+    await result('c3', 'TaskOutput', { task_id: 'b1' }, fetched);
+    const kept = events(`claude-code:${session_id}`).filter((e) =>
+      JSON.stringify(e).includes('mango-tango'),
+    );
+    expect(kept.map((e) => (e.kind === 'tool.completed' ? e.callId : e.kind))).toEqual(['c1']);
+  });
+
   it('is withheld from every result of a long command, also after a restart', () => {
     const session = 'claude-code:long-command';
     const base = {

@@ -5,7 +5,6 @@ import {
   applyEvent,
   createInitialState,
   createRedactor,
-  isCredentialDumpCommand,
   isOwnText,
   ownEntry,
   REDUCER_VERSION,
@@ -26,7 +25,6 @@ import {
   type SemanticChange,
   type SessionSummary,
   type StoredEvent,
-  type ToolInput,
 } from '@salidium/protocol';
 import { type ExplanationAttempt, explainWithStatus } from '../enrich/explainer.ts';
 import {
@@ -36,6 +34,7 @@ import {
 } from '../enrich/explainerBackends.ts';
 import { isExplainerFolder } from '../enrich/explainerFolder.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
+import { PRINTS_A_SECRET, WithheldSteps } from './withheldSteps.ts';
 
 export interface CoordinatorListener {
   onEvents(sessionId: string, events: StoredEvent[], changes: SemanticChange[]): void;
@@ -184,8 +183,7 @@ export class SessionCoordinator {
   private readonly redactor = createRedactor();
   private readonly seen: Set<string>;
   private readonly commands = new Map<string, string>();
-  /** Calls that ran a command of their own which prints a sensitive file. */
-  private readonly sensitiveParents = new Set<string>();
+  private readonly withheld: WithheldSteps;
   private nextSeq: number;
   private pendingEvents: StoredEvent[] = [];
   private pendingChanges: SemanticChange[] = [];
@@ -229,6 +227,7 @@ export class SessionCoordinator {
     this.seen = seen;
     this.opts = opts;
     this.explainerChoice = explainerChoice;
+    this.withheld = new WithheldSteps(state);
     this.nextSeq = state.latestSeq + 1;
     this.lastCheckpointSeq = state.latestSeq;
     this.eventsSinceCheckpoint = 0;
@@ -421,14 +420,23 @@ export class SessionCoordinator {
         prepared.filter(({ eventId }) => !this.seen.has(eventId)).map(({ eventId }) => eventId),
       ),
     );
+    const inputForCall = (id: string) =>
+      call?.callId === id ? call.input : ownEntry(this.state.activities, id)?.input;
     for (const { envelope, parsed, eventId } of prepared) {
+      const isWithheld = (id: string) =>
+        parsed.success &&
+        'toolName' in parsed.data &&
+        this.withheld.has(id, parsed.data.toolName, inputForCall(id));
       const red = parsed.success
         ? redactEvent(parsed.data, this.redactor, {
             commandForCall: (id) =>
-              call?.callId === id && call.input.kind === 'command'
-                ? call.input.command
-                : this.commandForCall(id, accepted),
-            inputForCall: (id) => (call?.callId === id ? call.input : this.inputForCall(id)),
+              isWithheld(id)
+                ? PRINTS_A_SECRET
+                : call?.callId === id && call.input.kind === 'command'
+                  ? call.input.command
+                  : this.commandForCall(id, accepted),
+            inputForCall: (id) =>
+              isWithheld(id) ? { kind: 'other', sensitive: true } : inputForCall(id),
           })
         : undefined;
       // Re-ingestion must be able to strengthen old provenance even when the canonical event id
@@ -475,11 +483,9 @@ export class SessionCoordinator {
       }
       this.seen.add(stored.id);
       this.nextSeq += 1;
-      if (stored.kind === 'tool.called' && stored.input.kind === 'command') {
+      this.withheld.read(stored);
+      if (stored.kind === 'tool.called' && stored.input.kind === 'command')
         this.commands.set(stored.callId, stored.input.command);
-        if (stored.parentCallId && isCredentialDumpCommand(stored.input.command))
-          this.sensitiveParents.add(stored.parentCallId);
-      }
       accepted.push(stored);
       if (c.length) changes.push(...c);
       if (stored.kind === 'turn.ended' || stored.kind === 'session.ended') {
@@ -564,12 +570,6 @@ export class SessionCoordinator {
         return event.input.command;
     }
     return activity.input.command;
-  }
-
-  private inputForCall(callId: string): ToolInput | undefined {
-    // The step around a command prints what the command printed.
-    if (this.sensitiveParents.has(callId)) return { kind: 'other', sensitive: true };
-    return ownEntry(this.state.activities, callId)?.input;
   }
 
   /**

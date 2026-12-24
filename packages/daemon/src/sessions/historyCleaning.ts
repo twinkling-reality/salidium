@@ -14,6 +14,7 @@ import type {
   SalidiumStore,
   SessionToClean,
 } from '../storage/salidiumStore.ts';
+import { PRINTS_A_SECRET, WithheldSteps } from './withheldSteps.ts';
 
 export interface HistoryCleaningOptions {
   store: SalidiumStore;
@@ -263,7 +264,9 @@ export class HistoryCleaning {
       sessionChanged: resumed ? before.sessionChanged : false,
     };
     const calls = await this.toolInputs(store, session);
-    if (!calls) return undefined;
+    const withheld =
+      calls && (await this.stepsBefore(store, session, record.afterSeq ?? -1, calls));
+    if (!withheld) return undefined;
     for (;;) {
       if (!(await this.breathe())) {
         // Also what needed no change counts as done, or a long session might never be finished.
@@ -279,7 +282,8 @@ export class HistoryCleaning {
       if (page.length === 0) break;
       const rows: { seq: number; event: StoredEvent | null }[] = [];
       for (const event of page) {
-        const cleaned = this.cleaned(event, session.own, calls);
+        const cleaned = this.cleaned(event, session.own, calls, withheld);
+        withheld.read(cleaned ?? event);
         if (cleaned !== undefined) rows.push({ seq: event.seq, event: cleaned });
         record.afterSeq = event.seq;
         if (this.opts.now() - this.sliceStart > this.opts.sliceMs) break;
@@ -341,17 +345,40 @@ export class HistoryCleaning {
     }
   }
 
+  /** What the part that is cleaned already says about the steps after it. */
+  private async stepsBefore(
+    store: CleaningStore,
+    session: SessionToClean,
+    until: number,
+    calls: Map<string, ToolInput>,
+  ): Promise<WithheldSteps | undefined> {
+    const steps = new WithheldSteps();
+    if (until < 0 || !WithheldSteps.concern([...calls.values()])) return steps;
+    for (let after = -1; after < until; ) {
+      if (!(await this.breathe())) return undefined;
+      const page = store.eventsAfter(session.sessionId, after, until, this.opts.pageEvents);
+      if (page.length === 0) break;
+      for (const event of page) steps.read(event);
+      after = page.at(-1)?.seq ?? until;
+    }
+    return steps;
+  }
+
   /** The event as the current rules store it, null when they do not, undefined when it is the same. */
   private cleaned(
     stored: StoredEvent,
     own: boolean,
     calls: Map<string, ToolInput>,
+    withheld: WithheldSteps,
   ): StoredEvent | null | undefined {
     const kept = own ? withoutOwnText(stored) : stored;
     if (!kept) return null;
+    const isWithheld = (id: string) =>
+      'toolName' in kept && withheld.has(id, kept.toolName, calls.get(id));
     const { event, findings } = redactEvent(kept as CanonicalEvent, this.redactor, {
-      inputForCall: (id) => calls.get(id),
+      inputForCall: (id) => (isWithheld(id) ? { kind: 'other', sensitive: true } : calls.get(id)),
       commandForCall: (id) => {
+        if (isWithheld(id)) return PRINTS_A_SECRET;
         const input = calls.get(id);
         return input?.kind === 'command' ? input.command : undefined;
       },

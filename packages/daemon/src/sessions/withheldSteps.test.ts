@@ -1,0 +1,188 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { CanonicalEvent, StoredEvent, ToolInput } from '@salidium/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createLogger } from '../logging/logger.ts';
+import { SqliteStore } from '../storage/sqliteStore.ts';
+import { HistoryCleaning } from './historyCleaning.ts';
+import { SessionCoordinator } from './sessionCoordinator.ts';
+
+/** One call: its id, its tool, its input. What it prints names it, so a text tells whose it is. */
+type Call = [id: string, tool: string, input: ToolInput];
+type Step = { call: Call } | { ends: Call; unknown?: true; failed?: true };
+
+const run = (
+  id: string,
+  command: string,
+  more: { background?: true; tool?: string } = {},
+): Call => [id, more.tool ?? 'Bash', { kind: 'command', command, background: more.background }];
+const other = (id: string, tool: string): Call => [id, tool, { kind: 'other', summary: tool }];
+const whole = (call: Call): Step[] => [{ call }, { ends: call }];
+const started = (call: Call): Step[] => [{ call }, { ends: call, unknown: true }];
+
+const OUTPUT = '/private/tmp/claude-501/-repo/s1/tasks/b1.output';
+const DEV = started(run('dev', 'pnpm dev', { background: true }));
+const FETCHES = [
+  ...whole(other('bash-output', 'BashOutput')),
+  ...whole(other('task-output', 'TaskOutput')),
+  ...whole(run('tail', `tail -5 ${OUTPUT}`)),
+  ...whole(['grep', 'Grep', { kind: 'search', query: 'KEY', path: OUTPUT }]),
+  { call: other('failed-output', 'TaskOutput') },
+  { ends: other('failed-output', 'TaskOutput'), failed: true as const },
+];
+const FETCHED = ['bash-output', 'task-output', 'tail', 'grep', 'failed-output'];
+
+const cell = (id: string) => other(id, 'exec');
+const item = (id: string, command: string) => run(`exec-${id}`, command, { tool: 'exec_command' });
+
+const SESSIONS: [string, Step[], withheld: string[]][] = [
+  [
+    'a command in the background',
+    [
+      ...DEV,
+      ...whole(other('before', 'BashOutput')),
+      ...started(run('secret', 'ssh web cat .env', { background: true })),
+      ...FETCHES,
+      ...whole(run('ls', 'ls')),
+    ],
+    ['secret', ...FETCHED],
+  ],
+  [
+    'a command that went to the background while it ran',
+    [...started(run('secret', 'ssh web cat .env')), ...FETCHES],
+    ['secret', ...FETCHED],
+  ],
+  [
+    'no such command in the background',
+    [...whole(run('secret', 'cat .env')), ...DEV, ...FETCHES],
+    ['secret'],
+  ],
+  [
+    'a command in a code cell that the record does not name',
+    [
+      ...whole(cell('before')),
+      { call: cell('around') },
+      ...whole(item('ls', 'ls')),
+      ...whole(item('secret', 'cat .env')),
+      { ends: cell('around') },
+      { call: cell('after') },
+      ...whole(item('ls2', 'ls')),
+      { ends: cell('after') },
+    ],
+    ['exec-secret', 'around'],
+  ],
+];
+
+const ID = 'claude-code:steps';
+function eventsOf(steps: Step[]): CanonicalEvent[] {
+  let n = 0;
+  const base = (callId: string, toolName: string) => ({
+    id: `${ID}#${n}`,
+    sessionId: ID,
+    ts: new Date(Date.UTC(2026, 7, 18, 0, 0, n++)).toISOString(),
+    tsSource: 'provider',
+    source: { provider: 'claude-code', channel: 'transcript' },
+    callId,
+    toolName,
+  });
+  return steps.map((step) => {
+    const [id, tool, input] = 'call' in step ? step.call : step.ends;
+    if ('call' in step) return { ...base(id, tool), kind: 'tool.called', input, title: tool };
+    const text = `printed by ${id}.`;
+    if (step.failed)
+      return { ...base(id, tool), kind: 'tool.failed', errorExcerpt: text, cause: 'error' };
+    const exit = { observation: step.unknown ? 'unknown' : 'inferred-success' };
+    const result =
+      input.kind === 'command'
+        ? { kind: 'command', exit, outputExcerpt: text, outputChars: 9, truncated: false }
+        : { kind: 'generic', excerpt: text };
+    return { ...base(id, tool), kind: 'tool.completed', result, isError: false };
+  }) as CanonicalEvent[];
+}
+
+const homes: string[] = [];
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+function newStore(): SqliteStore {
+  const home = mkdtempSync(join(tmpdir(), 'salidium-steps-'));
+  homes.push(home);
+  return new SqliteStore(join(home, 'salidium.db'));
+}
+
+/** Which calls left their text in the store, and which did not. */
+function withheldIn(store: SqliteStore, steps: Step[]): string[] {
+  const text = JSON.stringify(store.eventsAfter(ID, -1));
+  store.close();
+  return steps
+    .flatMap((step) => ('ends' in step ? [step.ends[0]] : []))
+    .filter((id) => !text.includes(`printed by ${id}.`));
+}
+
+function read(steps: Step[], loadedAgain: boolean): string[] {
+  const store = newStore();
+  const load = () =>
+    SessionCoordinator.load({
+      sessionId: ID,
+      provider: 'claude-code',
+      providerSessionId: 'steps',
+      cwd: '/repo',
+      store,
+      listener: { onEvents: () => {}, onSummary: () => {} },
+    });
+  let session = load();
+  for (const event of eventsOf(steps)) {
+    session.ingest([event]);
+    if (!loadedAgain) continue;
+    session.close();
+    session = load();
+  }
+  session.close();
+  return withheldIn(store, steps);
+}
+
+async function clean(steps: Step[], stopped: boolean): Promise<string[]> {
+  const store = newStore();
+  store.insertEvents(eventsOf(steps).map((event, seq) => ({ ...event, seq }) as StoredEvent));
+  store.upsertSession({
+    id: ID,
+    provider: 'claude-code',
+    providerSessionId: 'steps',
+    cwd: '/repo',
+    status: 'ended',
+    latestSeq: steps.length - 1,
+    counts: {},
+  } as never);
+  for (let runs = 0; store.historyCleaning()?.phase !== 'done' && runs < 200; runs++) {
+    let slices = 0;
+    const cleaning = new HistoryCleaning({
+      store,
+      log: createLogger({ level: 'silent' } as never),
+      isPaused: () => false,
+      isQuiet: () => true,
+      release: () => true,
+      ...(stopped ? { sliceMs: -1 } : {}),
+      yieldToLoop: async () => {
+        slices += 1;
+        if (stopped && slices === 6) void cleaning.stop();
+      },
+    });
+    cleaning.start();
+    await cleaning.settled();
+  }
+  expect(store.historyCleaning()?.phase).toBe('done');
+  return withheldIn(store, steps);
+}
+
+describe('a step that prints what a command printed that reads a sensitive file', () => {
+  it.each(SESSIONS)('is withheld, and no other: %s', (_, steps, withheld) => {
+    expect(read(steps, false)).toEqual(withheld);
+    expect(read(steps, true)).toEqual(withheld);
+  });
+
+  it.each(SESSIONS)('is withheld by the cleaning, and no other: %s', async (_, steps, withheld) => {
+    expect(await clean(steps, false)).toEqual(withheld);
+    expect(await clean(steps, true)).toEqual(withheld);
+  });
+});
