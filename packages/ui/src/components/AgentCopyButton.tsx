@@ -36,14 +36,18 @@ export function AgentCopyButton({
 }: AgentCopyButtonProps) {
   const [open, setOpen] = useState(false);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const wrapRef = useDismiss(open, close);
 
   useEffect(() => {
-    if (!copiedLabel) return;
-    const t = setTimeout(() => setCopiedLabel(null), 1900);
+    if (!copiedLabel && !refused) return;
+    const t = setTimeout(() => {
+      setCopiedLabel(null);
+      setRefused(false);
+    }, 1900);
     return () => clearTimeout(t);
-  }, [copiedLabel]);
+  }, [copiedLabel, refused]);
 
   const promptInput = { sessionId, title, cwd, gitBranch, provider, view, structural };
   const openIssues = hasSessionOpenIssues(view, structural);
@@ -51,7 +55,8 @@ export function AgentCopyButton({
   const runCopy = (text: string, feedback: string) => {
     setOpen(false);
     void copyText(text).then((res) => {
-      if (res === 'copied') setCopiedLabel(feedback);
+      setCopiedLabel(res === 'copied' ? feedback : null);
+      setRefused(res === 'refused');
     });
   };
 
@@ -65,7 +70,7 @@ export function AgentCopyButton({
         onClick={() => runCopy(buildSessionHandoffPrompt(promptInput), 'Copied')}
       >
         <Icon name={copiedLabel ? 'check' : 'copy'} />
-        <span>{copiedLabel ?? 'Copy for agent'}</span>
+        <span>{copiedLabel ?? (refused ? 'Copy failed' : 'Copy for agent')}</span>
       </button>
       <button
         type="button"
@@ -126,6 +131,7 @@ export function AgentCopyButton({
 
       <span className="sr-only" aria-live="polite">
         {copiedLabel ? `${copiedLabel} to clipboard` : ''}
+        {refused ? 'Copy failed. The browser refused the clipboard.' : ''}
       </span>
     </div>
   );
