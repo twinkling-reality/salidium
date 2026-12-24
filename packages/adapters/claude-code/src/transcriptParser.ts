@@ -21,6 +21,7 @@ import {
   mapToolResult,
   parseFailure,
   parseTaskSnapshotItems,
+  printedSoFar,
   ranIn,
   wentOn,
 } from './toolMapping.ts';
@@ -59,7 +60,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   /** Calls that came back before their work was done, by call id. */
   private readonly inBackground = new Map<
     string,
-    { toolName: string; agentId?: string; turnId?: string }
+    { toolName: string; agentId?: string; turnId?: string; printed: string }
   >();
 
   constructor(ctx: RecordParserContext) {
@@ -281,7 +282,13 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         } else {
           const mapped = mapToolResult(toolName, call?.input, structured, text);
           if (runsOn(mapped.result, structured, text))
-            this.inBackground.set(callId, { toolName, agentId, turnId: call?.turnId ?? turnId });
+            this.inBackground.set(callId, {
+              toolName,
+              agentId,
+              turnId: call?.turnId ?? turnId,
+              printed:
+                mapped.result.kind === 'command' ? printedSoFar(mapped.result.outputExcerpt) : '',
+            });
           events.push({
             ...this.base(makeEventId(this.ctx.sessionId, 'tool', callId, 'result'), ts, source),
             agentId,
@@ -658,6 +665,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     }
     if (notice.exitCode === undefined) return [];
     this.inBackground.delete(callId);
+    // The notice shows nothing of the output, and its own words can repeat the whole command.
+    const { printed } = call;
     if (notice.exitCode)
       return [
         {
@@ -666,7 +675,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           kind: 'tool.failed',
           callId,
           toolName: call.toolName,
-          errorExcerpt: excerpt(notice.summary, 300, 0).text,
+          errorExcerpt: [printed, `Command failed with exit code ${notice.exitCode}`]
+            .filter(Boolean)
+            .join('\n'),
           cause: 'error',
           exit: { code: notice.exitCode, observation: 'explicit' },
         },
@@ -681,10 +692,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         result: {
           kind: 'command',
           exit: { code: 0, observation: 'explicit' },
-          // The notice names the file with the output and shows none of it.
-          outputExcerpt: '',
-          outputChars: 0,
-          truncated: false,
+          outputExcerpt: printed,
+          outputChars: printed.length,
+          // What it printed after it went on is not known.
+          truncated: true,
         },
         isError: false,
       },

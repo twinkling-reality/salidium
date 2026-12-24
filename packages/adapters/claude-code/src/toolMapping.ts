@@ -156,10 +156,13 @@ export interface MappedResult {
   isError: boolean;
 }
 
-/**
- * Maps a structured tool result. `structured` is the toolUseResult (transcript) or tool_response
- * (hook); `contentText` is the tool_result text the model saw (transcript only).
- */
+/** What Claude Code says itself, after the output so far, when a command goes on in the background. */
+const GOES_ON =
+  /^Command [^\n]{0,80}\bbackground(?:ed)?\b[^\n]{0,40}\bID: \w+\)?\. Output is being written to: [^\n]*/m;
+
+/** What a command that goes on in the background had printed. */
+export const printedSoFar = (output: string) => output.replace(GOES_ON, '').trimEnd();
+
 /**
  * Whether a command came back while it still ran: started that way, or moved there at its time limit,
  * which stands after the output so far. A helper agent's record has only the text to tell it by.
@@ -167,14 +170,13 @@ export interface MappedResult {
 export function wentOn(structured: Record<string, unknown> | undefined, text: string): boolean {
   if (typeof structured?.backgroundTaskId === 'string') return true;
   if (/^Command running in background/i.test(text)) return true;
-  return (
-    structured === undefined &&
-    /^Command [^\n]{0,80}\bbackground(?:ed)?\b[^\n]{0,40}\bID: \w+\)?\. Output is being written to: /m.test(
-      text,
-    )
-  );
+  return structured === undefined && GOES_ON.test(text);
 }
 
+/**
+ * Maps a structured tool result. `structured` is the toolUseResult (transcript) or tool_response
+ * (hook); `contentText` is the tool_result text the model saw (transcript only).
+ */
 export function mapToolResult(
   toolName: string,
   rawInput: unknown,
