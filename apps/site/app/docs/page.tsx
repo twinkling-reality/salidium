@@ -45,7 +45,7 @@ export default function DocsIndex() {
         <div className="doc-start-card">
           <div className="doc-start-card-head">
             <h2>Sessions</h2>
-            <span className="doc-badge">Version 0.9.0</span>
+            <span className="doc-badge">Version 0.9.1</span>
           </div>
           <p>
             Open any Claude Code or Codex session as a report: what changed, why, what was tested,

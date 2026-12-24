@@ -169,7 +169,7 @@ test("server-renders every documentation page, and none of them is a stub", asyn
 });
 
 /** The commands `salidium help` prints in the version these pages describe. */
-const COMMANDS_0_9_0 = new Set(
+const COMMANDS_0_9_1 = new Set(
   ("start daemon stop pause resume restart status service config maintenance explanations open show " +
     "install-hooks uninstall-hooks doctor reingest retention storage pin unpin forget consumer map " +
     "audit-claims help").split(" "),
@@ -188,13 +188,13 @@ test("released pages name only what the released package has", async () => {
       if (before === undefined || before.endsWith("/") || before.endsWith(".")) continue;
       if (line === "salidium" || /install -g/.test(line)) continue;
       assert.match(before, /npx $/, `${slug}: "${line}" does not start with npx`);
-      if (command) assert.ok(COMMANDS_0_9_0.has(command), `${slug}: 0.9.0 has no "${command}"`);
+      if (command) assert.ok(COMMANDS_0_9_1.has(command), `${slug}: 0.9.1 has no "${command}"`);
     }
 
     assert.doesNotMatch(
       page,
       /Apache|TrustZone|trust zone|ndaLock|\bMCP\b|SARIF|Explorer|invariants\.json|Noru|sub-30/i,
-      `${slug}: describes something 0.9.0 does not have`,
+      `${slug}: describes something 0.9.1 does not have`,
     );
   }
 });
@@ -203,7 +203,7 @@ test("pages about unreleased things say so first and offer nothing to copy", asy
   for (const slug of COMING) {
     const page = await (await fetchSite(`https://salidium.com/docs/${slug}.md`)).text();
     const [first] = page.split(/^Source: .*$/m)[1].trim().split("\n");
-    assert.match(first, /^> Not in 0\.9\.0\./, `${slug}: does not open by saying it is not released`);
+    assert.match(first, /^> Not in 0\.9\.1\./, `${slug}: does not open by saying it is not released`);
     assert.doesNotMatch(page, /```/, `${slug}: has a command or code to copy`);
   }
 });

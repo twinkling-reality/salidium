@@ -26,7 +26,7 @@ export const REFERENCE_PAGES: RawPage[] = [
       ),
       h("The local server"),
       p(
-        "The page is served from your own computer. Salidium listens only on `127.0.0.1`, normally on port `47822`, so other computers cannot connect. Version 0.9.0 cannot pair with a phone or a second computer.",
+        "The page is served from your own computer. Salidium listens only on `127.0.0.1`, normally on port `47822`, so other computers cannot connect. Version 0.9.1 cannot pair with a phone or a second computer.",
       ),
       p(
         "Reading your data needs a token, and the token changes at each start. It is stored in `~/.salidium` and in your browser. Another program that runs under your user account can read it.",
@@ -74,10 +74,10 @@ export const REFERENCE_PAGES: RawPage[] = [
     group: "reference",
     slug: "cli",
     title: "Commands",
-    summary: "Every command of version 0.9.0, and the environment variables.",
+    summary: "Every command of version 0.9.1, and the environment variables.",
     blocks: [
       p("Run `npx salidium help` to see the commands in your terminal."),
-      note("Do not add `--help` after a command. In 0.9.0 the command then runs."),
+      note("Do not add `--help` after a command. In 0.9.1 the command then runs."),
       h("Start and stop"),
       table(
         ["Command", "What it does"],
