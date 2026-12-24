@@ -65,7 +65,12 @@ interface Kept {
 }
 
 interface KeptFile {
+  /** The object itself: two files that change places can agree in everything else. */
+  file: FileState;
   path: string;
+  /** What decides whether it counts, beside its name. */
+  made: true | undefined;
+  meant: true | undefined;
   gone: true | undefined;
   printed: true | undefined;
   shared: true | undefined;
@@ -191,7 +196,10 @@ export function judgeSession(state: RunState): SessionJudgment {
       for (const run of known.added) if (coversBetter(run, entry.run, file, base)) entry.run = run;
     } else
       entry = {
+        file,
         path: file.path,
+        made: file.made,
+        meant: file.meant,
         inferred: Boolean(file.inferred),
         at: file.lastChangedAt,
         seq: file.lastChangeSeq,
@@ -252,6 +260,9 @@ function areSame(before: ReadonlyMap<string, KeptFile>, files: readonly FileStat
 
 function isSameChange(entry: KeptFile, file: FileState): boolean {
   return (
+    entry.file === file &&
+    entry.made === file.made &&
+    entry.meant === file.meant &&
     entry.inferred === Boolean(file.inferred) &&
     entry.seq === file.lastChangeSeq &&
     entry.at === file.lastChangedAt &&
