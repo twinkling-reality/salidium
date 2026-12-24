@@ -40,12 +40,16 @@ it('keeps the judgment of a session until a file or a run changes', () => {
   expect(judgeSession(state)).toMatchObject({ failures: [], uncovered: [] });
 });
 
-it('keeps the check of a file that a command renamed', () => {
+it('asks for a new check of a file that a command renamed', () => {
   const { b, state, add } = start();
   add(b.edit('e1', '/repo/app/src/cart.ts', 2, 1));
   add(b.command('c1', 'npx vitest run', 'output', { exitCode: 0 }));
   expect(judgeSession(state).covered.has('/repo/app/src/cart.ts')).toBe(true);
   add(b.command('c2', 'mv src/cart.ts src/basket.ts', '', { exitCode: 0 }));
+  expect(judgeSession(state).uncovered.map((file) => file.path)).toEqual([
+    '/repo/app/src/basket.ts',
+  ]);
+  add(b.command('c3', 'npx vitest run', 'output', { exitCode: 0 }));
   expect(judgeSession(state).covered.has('/repo/app/src/basket.ts')).toBe(true);
 });
 

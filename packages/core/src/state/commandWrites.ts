@@ -1,5 +1,6 @@
 import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
 import type { CommandWrite, UnreadWrite } from '../shell/commandWrites.ts';
+import { looksLikeFile } from '../shell/scriptWrites.ts';
 import {
   checkOutputs,
   lastWorkingStep,
@@ -81,6 +82,13 @@ export function applyCommandWrites(
     needs === undefined || !failed.some((at) => at >= needs && at < place);
   let named = (a.writes?.files ?? []).filter(ran);
   let open = (a.writes?.unread ?? []).filter(ran);
+  named = named.flatMap((write) => {
+    const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
+    if (inside.length > 0 || !mayBeFolder(write)) return inside.length > 0 ? inside : write;
+    // Neither its files nor whether it is a folder is known.
+    open.push({ what: 'a command that moved a folder', place: write.place });
+    return [];
+  });
   if (e.agentId === undefined && e.kind === 'tool.completed') {
     if (changed) {
       if (!state.listsChanges) takeBackGuesses(state, a);
@@ -121,6 +129,8 @@ export function applyCommandWrites(
     const path = knownName(state, write.path);
     // A branch not taken, `mv -n` or a command that failed may have moved nothing.
     const moved = !write.maybe && e.kind === 'tool.completed';
+    const wasRecorded = from && ownEntry(state.files, from)?.inferred === undefined;
+    const recorded = moved && from !== path && wasRecorded && ownEntry(state.files, from);
     if (from && from !== path) {
       if (moved) renameFile(state, from, path);
       else if (ownEntry(state.files, from))
@@ -131,6 +141,25 @@ export function applyCommandWrites(
     if (existing?.made && removed) {
       existing.gone = true;
       forgetEdits(state);
+      continue;
+    }
+    if (existing && !existing.inferred && (removed || recorded) && e.ts >= existing.lastChangedAt) {
+      // A file of the session that was moved or removed for certain is not the one that was checked.
+      const change = removed ? 'delete' : 'move';
+      existing.changeCount += 1;
+      if (!existing.kinds.includes(change)) existing.kinds.push(change);
+      Object.assign(existing, {
+        lastChangedAt: e.ts,
+        lastChangeSeq: e.seq,
+        lastCallId: a.callId,
+        lastChangePlace: write.place,
+        lastAgentId: e.agentId,
+      });
+      noteFate(existing, change);
+      if (removed) markRemovedUnknown(state, existing);
+      noteEdit(state, existing);
+      outdateRuns(state, existing);
+      touched.push({ file: existing, verb: changeVerb(change) });
       continue;
     }
     if (existing && !existing.inferred) {
@@ -212,6 +241,36 @@ export function applyCommandWrites(
   }
 }
 
+const NO_ENDING = /(?:^|\/)[^/.]+$/;
+
+/** Whether a move is of a name that a folder has more often than a file: `src/pay`. */
+const mayBeFolder = ({ path, movedFrom }: CommandWrite) =>
+  movedFrom !== undefined &&
+  [path, movedFrom].every((name) => NO_ENDING.test(name) && !looksLikeFile(name));
+
+/** The moves of single files that the move of a folder stands for, as far as the files are known. */
+function insideOfFolder(
+  state: RunState,
+  write: CommandWrite,
+  changed: CommandChanges | undefined,
+): CommandWrite[] {
+  const from = write.movedFrom ?? '';
+  if (ownEntry(state.files, knownName(state, from))) return [];
+  const known = Object.keys(state.files)
+    .map((name) => (state.cwd && !name.startsWith('/') ? `${state.cwd}/${name}` : name))
+    .filter((name) => name !== from && isWithinFolder(from, name))
+    .map((name) => pathBelow(from, name));
+  const listed = (changed?.files ?? [])
+    .filter(({ path, change }) => change === 'add' && isWithinFolder(write.path, path))
+    .map(({ path }) => pathBelow(write.path, path))
+    .filter((name) => name !== '');
+  return [...new Set([...known, ...listed])].map((name) => ({
+    ...write,
+    path: `${write.path}/${name}`,
+    movedFrom: `${from}/${name}`,
+  }));
+}
+
 /**
  * With the first list it is known that this tool gives one. The commands of the same turn before it
  * had none, so what was guessed of them did not happen, as it is for those that come later.
@@ -257,6 +316,23 @@ const checksOf = (state: RunState, a: Activity) =>
 export function lastStepOf(state: RunState, a: Activity): number | undefined {
   if (a.lastStep !== undefined || a.input.kind !== 'command') return a.lastStep;
   return lastWorkingStep(a.input.command, checksOf(state, a), a.writes);
+}
+
+/** A list has a moved file twice, once with all its lines removed and once with all of them added. */
+function asMove(write: CommandWrite, added: FileChange, { files }: CommandChanges): FileChange {
+  const old = withoutPrivate(write.movedFrom ?? '');
+  const removed = files.find((one) => one.change === 'delete' && withoutPrivate(one.path) === old);
+  if (!removed || added.change !== 'add') return added;
+  const more = added.linesAdded - removed.linesRemoved;
+  const { linesUnknown, hunks, ...rest } = added;
+  const same = write.change === 'move' && more === 0 && !linesUnknown && !removed.linesUnknown;
+  return {
+    ...rest,
+    change: 'move',
+    linesAdded: Math.max(0, more),
+    linesRemoved: Math.max(0, -more),
+    ...(same ? {} : { linesUnknown: true as const }),
+  };
 }
 
 const SNAPSHOT = /\.snap$|(?:^|\/)(?:__(?:image_)?snapshots__|[^/]+-snapshots)\//;
@@ -323,7 +399,12 @@ function applyRecorded(
       }
     }
     let change: FileChange = { ...record, path };
-    if (write?.movedFrom) change.movedFrom = knownName(state, write.movedFrom);
+    if (write?.movedFrom)
+      change = {
+        ...asMove(write, record, changed),
+        path,
+        movedFrom: knownName(state, write.movedFrom),
+      };
     const others = changed.shared && !write;
     if (others) {
       // Another command or an edit may have made it, and then its own record counts the lines.

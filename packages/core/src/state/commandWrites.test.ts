@@ -148,6 +148,74 @@ describe('files changed by a command', () => {
   });
 });
 
+describe('a file of the session that a command moves or removes', () => {
+  const TESTS = { run: 'npx vitest run', prints: PASS };
+  const PAY = { edit: 'src/pay/total.ts' };
+  const files = (...steps: Step[]) =>
+    view(...steps).changes.files.map(
+      (file) =>
+        `${file.path.slice(ROOT.length + 1)} +${file.linesAdded} -${file.linesRemoved} ${file.verifiedAfter ? 'checked' : 'open'}`,
+    );
+
+  it('is not the file that was checked', () => {
+    const moved = { run: 'mv src/pay/total.ts src/sum.ts' };
+    expect(files(PAY, TESTS, moved)).toEqual(['src/sum.ts +3 -1 open']);
+    expect(files(PAY, moved, TESTS)).toEqual(['src/sum.ts +3 -1 checked']);
+    expect(files(PAY, TESTS, { run: 'rm src/pay/total.ts' })).toEqual([
+      'src/pay/total.ts +3 -1 open',
+    ]);
+    // It may not have happened, so the page only says that it may.
+    const maybe = view(PAY, TESTS, { run: 'mv -n src/pay/total.ts src/sum.ts' });
+    expect(maybe.changes.files.find(({ aside }) => !aside)?.verifiedAfter).toBe(true);
+    expect(maybe.verdict.because).toMatch(/may have changed/);
+  });
+
+  it('goes along with its folder', () => {
+    const moved = { run: 'mv src/pay src/bill' };
+    expect(files(PAY, moved, TESTS)).toEqual(['src/bill/total.ts +3 -1 checked']);
+    const { changes, verdict } = view({ edit: 'src/cart.ts' }, TESTS, moved);
+    expect(changes.files.map((file) => file.path)).toEqual([`${ROOT}/src/cart.ts`]);
+    expect(verdict.because).toMatch(/^A command that moved a folder ran after this check/);
+  });
+
+  it('is one file in a list that has it as one removed and one added', () => {
+    const one = (
+      path: string,
+      change: 'add' | 'delete' | 'update',
+      added: number,
+      removed: number,
+    ) => ({
+      path: `${ROOT}/${path}`,
+      change,
+      linesAdded: added,
+      linesRemoved: removed,
+      applied: true,
+    });
+    const recorded: string[] = [];
+    const changed = {
+      files: [
+        one('src/pay/total.ts', 'delete', 0, 40),
+        one('src/bill/total.ts', 'add', 40, 0),
+        one('src/pay/tax.ts', 'delete', 0, 9),
+        one('src/bill/tax.ts', 'add', 9, 0),
+      ],
+    };
+    const folder = { run: 'git mv src/pay src/bill', recorded, changed };
+    expect(files(PAY, folder, TESTS).sort()).toEqual([
+      'src/bill/tax.ts +0 -0 checked',
+      'src/bill/total.ts +3 -1 checked',
+    ]);
+    const longer = {
+      files: [one('a.ts', 'delete', 0, 40), one('b.ts', 'add', 42, 0)],
+    };
+    const run = "mv a.ts b.ts; sed -i '' '1i\\\nx' b.ts";
+    const { files: rows } = view({ run, recorded, changed: longer }).changes;
+    expect(rows.map((row) => [row.path, row.linesAdded, row.linesUnknown])).toEqual([
+      [`${ROOT}/b.ts`, 2, true],
+    ]);
+  });
+});
+
 describe('a check and a change in one command', () => {
   const covered = (run: string, prints = PASS) =>
     view({ edit: 'src/a.ts' }, { run, prints }).changes.files.map(({ path, verifiedAfter }) => [
