@@ -1,6 +1,7 @@
 import {
   type CommitRow,
   type CompiledSteeringBrief,
+  isUnchecked,
   lineDelta,
   openFailures,
   type SessionDeltaSummary,
@@ -165,7 +166,7 @@ export function classifyTimelineTurns(
   });
 
   const { repoFiles } = partitionFiles(view.changes.files, cwd);
-  const unverifiedRepoCount = repoFiles.filter((f) => !f.verifiedAfter).length;
+  const unverifiedRepoCount = repoFiles.filter(isUnchecked).length;
 
   let lastPassIdx = -1;
   let lastEditIdx = -1;

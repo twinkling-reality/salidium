@@ -1,5 +1,6 @@
 import {
   type FileRow,
+  isUnchecked,
   lineDelta,
   NAMED_BY_A_COMMAND,
   parseSteeringCommand,
@@ -490,6 +491,7 @@ export function SessionCommandPalette({
                 verifiedAfter: f.verifiedAfter,
                 lines: lineDelta(f),
                 inferred: f.inferred,
+                aside: f.aside,
                 callId: f.lastCallId,
               };
             })
@@ -502,6 +504,7 @@ export function SessionCommandPalette({
             verifiedAfter: f.verifiedAfter,
             lines: lineDelta(f),
             inferred: f.inferred,
+            aside: f.aside,
             callId: f.lastCallId,
           };
         });
@@ -515,7 +518,7 @@ export function SessionCommandPalette({
         fileName: f.name,
         sub: [f.dir, f.inferred && NAMED_BY_A_COMMAND].filter(Boolean).join(' · ') || undefined,
         meta: f.lines,
-        metaTone: f.verifiedAfter ? 'good' : 'warn',
+        metaTone: f.verifiedAfter ? 'good' : isUnchecked(f) ? 'warn' : undefined,
         onSelect: () => {
           onRef(f.callId);
           onClose();

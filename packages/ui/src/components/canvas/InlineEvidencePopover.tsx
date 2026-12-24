@@ -1,4 +1,10 @@
-import type { FileRow, SessionDeltaSummary, SessionView, SteeringActionKind } from '@salidium/core';
+import {
+  type FileRow,
+  isUnchecked,
+  type SessionDeltaSummary,
+  type SessionView,
+  type SteeringActionKind,
+} from '@salidium/core';
 import type { ExecutionLinks, FileLink, Neighbour } from '@salidium/project-map';
 import type { CanvasBriefTokenSegment, EpistemicDriftKind } from '@salidium/protocol';
 import { type ReactElement, useEffect } from 'react';
@@ -406,6 +412,10 @@ export function InlineEvidencePopover({
                     Static check only ({matchedFile.verifiedBy ?? 'typecheck/build'}), no test run
                     after edit
                   </span>
+                ) : matchedFile.aside ? (
+                  <span className="ev-popover-ver">
+                    A command may have changed it. No check covers that.
+                  </span>
                 ) : (
                   <span className="ev-popover-ver is-warn">Unverified since latest edit</span>
                 )}
@@ -482,7 +492,7 @@ export function InlineEvidencePopover({
                 >
                   + Steer: Reroute Boundary
                 </button>
-                {!matchedFile.verifiedAfter && (
+                {isUnchecked(matchedFile) && (
                   <button
                     type="button"
                     className="ev-popover-action-btn is-planned"
@@ -576,7 +586,7 @@ export function InlineEvidencePopover({
                         <span className="ev-popover-rollup-meta mono">
                           {kindWord}
                           {t.line ? ` · L${t.line}` : ''}
-                          {targetBadge && (
+                          {targetBadge?.glyph && (
                             <span
                               className={` ${targetBadge.statusClass}`}
                               title={targetBadge.title}

@@ -1,7 +1,9 @@
 import {
   byLines,
   composeCanvasSpec,
+  countedFiles,
   type FileRow,
+  isUnchecked,
   lineDelta,
   openFailures,
   type SessionDeltaSummary,
@@ -40,6 +42,8 @@ export interface ModuleCluster {
   linesRemoved: number;
   linesUnknown?: true;
   verifiedCount: number;
+  /** Files the count is out of: not the ones that only a command names. */
+  countedCount: number;
 }
 
 export function groupFilesIntoClusters(files: FileRow[], cwd: string): ModuleCluster[] {
@@ -59,7 +63,8 @@ export function groupFilesIntoClusters(files: FileRow[], cwd: string): ModuleClu
       name,
       files: [...group].sort(byLines),
       ...totalLines(group),
-      verifiedCount: group.filter((f) => f.verifiedAfter).length,
+      verifiedCount: group.filter((f) => f.verifiedAfter && !f.aside).length,
+      countedCount: group.filter((f) => !f.aside).length,
     }))
     .sort((a, b) => byLines({ ...a, path: a.name }, { ...b, path: b.name }));
 }
@@ -170,7 +175,7 @@ function FailureCausalChainSection({
   const [latestFail] = failingRuns;
   if (!latestFail) return null;
 
-  const unverifiedFiles = view.changes.files.filter((f) => !f.verifiedAfter).slice(0, 4);
+  const unverifiedFiles = view.changes.files.filter(isUnchecked).slice(0, 4);
 
   return (
     <section
@@ -383,10 +388,10 @@ export function SystemArchitectureLens({
   const toolMix = useMemo(() => deriveToolMix(view), [view]);
   const ep = entrypointMeta(entrypoint);
   const verifiedFilesCount = useMemo(
-    () => displayedFiles.filter((f) => f.verifiedAfter).length,
+    () => countedFiles(displayedFiles).filter((f) => f.verifiedAfter).length,
     [displayedFiles],
   );
-  const totalFilesCount = displayedFiles.length;
+  const totalFilesCount = countedFiles(displayedFiles).length;
   const verifiedPct =
     totalFilesCount > 0 ? Math.round((verifiedFilesCount / totalFilesCount) * 100) : 100;
   const specView = useMemo<SessionView>(() => {
@@ -607,16 +612,20 @@ export function SystemArchitectureLens({
                                 {cluster.files.length}{' '}
                                 {cluster.files.length === 1 ? 'file' : 'files'}
                               </span>
-                              <span>·</span>
-                              <span
-                                className={
-                                  cluster.verifiedCount === cluster.files.length
-                                    ? 'sys-ver-ok'
-                                    : 'sys-ver-warn'
-                                }
-                              >
-                                {cluster.verifiedCount}/{cluster.files.length} verified
-                              </span>
+                              {cluster.countedCount > 0 && (
+                                <>
+                                  <span>·</span>
+                                  <span
+                                    className={
+                                      cluster.verifiedCount === cluster.countedCount
+                                        ? 'sys-ver-ok'
+                                        : 'sys-ver-warn'
+                                    }
+                                  >
+                                    {cluster.verifiedCount}/{cluster.countedCount} verified
+                                  </span>
+                                </>
+                              )}
                             </div>
                           ) : (
                             <ul className="sys-cluster-files">
@@ -639,7 +648,9 @@ export function SystemArchitectureLens({
                                     ? 'is-verified'
                                     : verBadge.kind === 'static-check'
                                       ? 'is-static-checked'
-                                      : 'is-unverified';
+                                      : isUnchecked(file)
+                                        ? 'is-unverified'
+                                        : '';
                                 return (
                                   <li key={file.path}>
                                     <button

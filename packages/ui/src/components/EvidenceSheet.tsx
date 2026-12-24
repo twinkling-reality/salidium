@@ -1,5 +1,6 @@
 import {
   byLines,
+  countedFiles,
   type FileRow,
   lineDelta,
   openFailures,
@@ -29,6 +30,7 @@ const OUTCOME_LABEL: Record<VerificationRow['outcome'], string> = {
 
 function FileTrustGlyph({ row }: { row: FileRow }) {
   const badge = fileVerificationBadge(row);
+  if (!badge.glyph) return <span className="ev-sheet-glyph" aria-hidden="true" />;
   if (badge.kind === 'test') {
     return (
       <span className="ev-sheet-glyph is-ok" title={badge.title} aria-hidden="true">
@@ -97,12 +99,9 @@ export function EvidenceSheet({
     : repoFiles.length > 0
       ? repoFiles
       : view.changes.files;
-  const coveredCount = useMemo(
-    () => activeFiles.filter((f) => f.verifiedAfter).length,
-    [activeFiles],
-  );
-  const coveragePct =
-    activeFiles.length > 0 ? Math.round((coveredCount / activeFiles.length) * 100) : 0;
+  const counted = useMemo(() => countedFiles(activeFiles), [activeFiles]);
+  const coveredCount = counted.filter((f) => f.verifiedAfter).length;
+  const coveragePct = counted.length > 0 ? Math.round((coveredCount / counted.length) * 100) : 0;
 
   const failingMethods = useMemo(() => stillFailingMethods(view), [view]);
 
@@ -139,9 +138,9 @@ export function EvidenceSheet({
         <div className="ev-sheet-cov-head">
           <span className="ev-sheet-cov-text">
             <strong className="num">
-              {coveredCount} of {activeFiles.length}
+              {coveredCount} of {counted.length}
             </strong>{' '}
-            {activeFiles.length === 1 ? 'file' : 'files'} verified since last edit
+            {counted.length === 1 ? 'file' : 'files'} verified since last edit
           </span>
           <span className="ev-sheet-cov-pct mono num">{coveragePct}%</span>
         </div>

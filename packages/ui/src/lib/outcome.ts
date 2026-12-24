@@ -33,10 +33,11 @@ export const STATIC_CHECK_TITLE =
 export function fileVerificationBadge(file: {
   verifiedAfter: boolean;
   verificationLevel?: 'test' | 'static-check' | 'none';
+  aside?: true;
 }): {
-  glyph: '✓' | '◇' | '?';
+  glyph: '✓' | '◇' | '?' | '';
   kind: 'test' | 'static-check' | 'none';
-  statusClass: 'is-ok' | 'is-static' | 'is-warn';
+  statusClass: 'is-ok' | 'is-static' | 'is-warn' | 'is-aside';
   title?: string;
 } {
   if (file.verificationLevel === 'static-check') {
@@ -54,6 +55,8 @@ export function fileVerificationBadge(file: {
       statusClass: 'is-ok',
     };
   }
+  // Only a command names it, beside files with a record: no check has to cover it.
+  if (file.aside) return { glyph: '', kind: 'none', statusClass: 'is-aside' };
   return {
     glyph: '?',
     kind: 'none',

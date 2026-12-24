@@ -2,6 +2,7 @@ import {
   type FileRow,
   hasBlockingStructuralFindings,
   hasStructuralFindings,
+  isUnchecked,
   lineDelta,
   NAMED_BY_A_COMMAND,
   type ReviewGroup,
@@ -43,7 +44,7 @@ function formatFileLine(file: FileRow, cwd?: string): string {
   const facts = [
     lineDelta(file),
     file.inferred && NAMED_BY_A_COMMAND,
-    file.verifiedAfter ? 'verified' : 'unverified',
+    file.verifiedAfter ? 'verified' : isUnchecked(file) && 'unverified',
   ];
   return `- \`${rel}\` (${facts.filter(Boolean).join(', ')})`;
 }
@@ -233,7 +234,7 @@ export function buildFixIssuesPrompt(input: SessionPromptInput): string {
   const workspace = resolveWorkspaceDisplay(cwd, repoFiles);
   const title = cleanSessionTitle(input.title, workspace.fullPath, sessionId);
   const truth = summarizeVerificationTruth(view, repoFiles);
-  const unverifiedFiles = repoFiles.filter((file) => !file.verifiedAfter);
+  const unverifiedFiles = repoFiles.filter(isUnchecked);
   const warnings = actionableReviewGroups(view);
 
   const lines: string[] = [];

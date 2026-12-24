@@ -1,4 +1,5 @@
 import {
+  countedFiles,
   openFailures,
   type SessionDeltaSummary,
   type SessionView,
@@ -87,9 +88,11 @@ export function VerificationMatrixLens({
   const effectiveFiles = repoFiles.length > 0 ? repoFiles : view.changes.files;
   const excludedNoiseFiles = repoFiles.length > 0 ? noiseFiles : [];
 
-  const verifiedFiles = effectiveFiles.filter((f) => f.verifiedAfter);
-  const unverifiedFiles = effectiveFiles.filter((f) => !f.verifiedAfter);
-  const totalFiles = effectiveFiles.length;
+  const counted = countedFiles(effectiveFiles);
+  const verifiedFiles = counted.filter((f) => f.verifiedAfter);
+  const unverifiedFiles = counted.filter((f) => !f.verifiedAfter);
+  const totalFiles = counted.length;
+  const hasAside = totalFiles < effectiveFiles.length;
   const pct = totalFiles > 0 ? Math.round((verifiedFiles.length / totalFiles) * 100) : 100;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
   const failures = openFailures(view.verified.runs);
@@ -97,10 +100,12 @@ export function VerificationMatrixLens({
   const coverageNote =
     unverifiedFiles.length > 0
       ? uncoveredReason(view, unverifiedFiles.length)
-      : view.verified.runs.find(
-          (run) =>
-            run.outcome === 'pass' && verifiedFiles.some((file) => file.verifiedBy === run.label),
-        )?.note;
+      : hasAside && view.verdict.tone === 'pass'
+        ? view.verdict.because
+        : view.verified.runs.find(
+            (run) =>
+              run.outcome === 'pass' && verifiedFiles.some((file) => file.verifiedBy === run.label),
+          )?.note;
 
   const visibleVerified = showAllVerified
     ? verifiedFiles
@@ -296,7 +301,7 @@ export function VerificationMatrixLens({
           view.left.items.length === 0 ? (
             <p className="muted">
               {totalFiles > 0
-                ? 'Every edited file was followed by a passing check and no review items are open.'
+                ? `Every ${hasAside ? 'recorded edit' : 'edited file'} was followed by a passing check and no review items are open.`
                 : (view.changes.unrecorded ?? 'No files changed and no review items are open.')}
             </p>
           ) : (

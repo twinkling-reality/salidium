@@ -1,4 +1,10 @@
-import { byLines, type SessionDeltaSummary, type SessionView, totalLines } from '@salidium/core';
+import {
+  byLines,
+  isUnchecked,
+  type SessionDeltaSummary,
+  type SessionView,
+  totalLines,
+} from '@salidium/core';
 import type { ExecutionLinks } from '@salidium/project-map';
 import type {
   CanvasBriefMove,
@@ -525,13 +531,13 @@ export function TypographicBrief({
   );
 
   const rankedRepoFiles = [...repoFiles].sort((a, b) => {
-    const aUnver = a.verifiedAfter ? 0 : 1;
-    const bUnver = b.verifiedAfter ? 0 : 1;
+    const aUnver = isUnchecked(a) ? 1 : 0;
+    const bUnver = isUnchecked(b) ? 1 : 0;
     if (bUnver !== aUnver) return bUnver - aUnver;
     return byLines(a, b);
   });
 
-  const unverifiedRepoFiles = repoFiles.filter((f) => !f.verifiedAfter);
+  const unverifiedRepoFiles = repoFiles.filter(isUnchecked);
   const coveragePct =
     verificationTruth.repoTotal > 0
       ? Math.round((verificationTruth.repoVerified / verificationTruth.repoTotal) * 100)

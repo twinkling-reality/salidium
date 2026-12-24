@@ -1,5 +1,6 @@
 import {
   buildExplorerDeepLink,
+  isUnchecked,
   openFailures,
   ownEntry,
   projectSession,
@@ -535,7 +536,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
     },
   ];
   const canPersonalizeSession = authRealm !== 'companion-readonly' && scrubSeq === undefined;
-  const repoUnverifiedCount = repoFiles.filter((f) => !f.verifiedAfter).length;
+  const repoUnverifiedCount = repoFiles.filter(isUnchecked).length;
   const failingRunsCount = openFailures(view.verified.runs).length;
   const fallbackAttentionCount = attentionCount(view, failingRunsCount, repoUnverifiedCount);
   const fallbackAttentionTone: 'bad' | 'warn' | undefined =

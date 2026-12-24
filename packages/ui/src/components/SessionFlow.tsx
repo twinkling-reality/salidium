@@ -1,4 +1,11 @@
-import type { ActivityRow, CommitRow, FileRow, TurnRow, VerificationRow } from '@salidium/core';
+import {
+  type ActivityRow,
+  type CommitRow,
+  type FileRow,
+  isUnchecked,
+  type TurnRow,
+  type VerificationRow,
+} from '@salidium/core';
 import { useMemo, useState } from 'react';
 import { basename, timeOfDay } from '../lib/format.ts';
 import { outcomeGlyph } from '../lib/outcome.ts';
@@ -206,7 +213,7 @@ export function SessionFlow({
 }) {
   const [shown, setShown] = useState(TURN_PAGE);
   const uncheckedPaths = useMemo(
-    () => new Set(files.filter((file) => !file.verifiedAfter).map((file) => file.path)),
+    () => new Set(files.filter(isUnchecked).map((file) => file.path)),
     [files],
   );
   if (turns.length === 0) return null;

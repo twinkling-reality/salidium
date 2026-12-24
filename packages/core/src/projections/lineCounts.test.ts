@@ -85,4 +85,21 @@ describe('lines that nobody counted', () => {
       '2 files (at least +12 -3)',
     );
   });
+
+  it('counts a file that only a command names neither as checked nor as unchecked', () => {
+    const view = session((b) => [
+      ...b.edit('e1', '/repo/src/pay.ts', 12, 3),
+      ...b.command('t', 'npx vitest run', 'Tests  5 passed (5)', { exitCode: 0 }),
+      ...b.command('c1', 'echo a > src/tax.ts', '', { exitCode: 0 }),
+    ]);
+    const changed = querySession('What changed?', view, { cwd: '/repo' });
+    expect(changed.summary).toContain('Edited 2 files');
+    expect(changed.summary).toContain('1 of 1 verified');
+    const tax = querySession('What happened in tax.ts?', view, { cwd: '/repo' });
+    expect([tax.tone, tax.evidence[0]?.tone]).toEqual(['neutral', 'neutral']);
+    expect(composeCanvasBrief(view).move3Verification).toMatchObject({
+      verifiedCount: 1,
+      unverifiedCount: 0,
+    });
+  });
 });

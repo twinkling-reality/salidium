@@ -45,6 +45,7 @@ export interface SessionQueryAnswer {
     verificationLevel?: FileRow['verificationLevel'];
     lines?: string;
     inferred?: true;
+    aside?: true;
     callId: string;
   }>;
   matchedReviews: ReviewGroup[];
@@ -101,6 +102,7 @@ export function answerSessionQuery(
       verificationLevel: f.verificationLevel,
       lines: lineDelta(f),
       inferred: f.inferred,
+      aside: f.aside,
       callId: f.lastCallId,
     };
   });

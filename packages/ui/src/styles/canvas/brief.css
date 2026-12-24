@@ -408,6 +408,11 @@
   border-color: var(--border);
 }
 
+.ev-ledger-glyph {
+  flex-shrink: 0;
+  min-width: 1ch;
+}
+
 .ev-ledger-row.is-warn .ev-ledger-glyph {
   color: var(--warn);
 }

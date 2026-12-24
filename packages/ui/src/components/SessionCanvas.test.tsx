@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, UiExecutionLinks } from '../api/client.ts';
 import { buildFixIssuesPrompt, buildSessionHandoffPrompt } from '../lib/agentPrompts.ts';
+import { summarizeVerificationTruth } from '../lib/sessionHygiene.ts';
 import {
   buildConnectorPath,
   canvasStyleToInlineVars,
@@ -642,6 +643,72 @@ describe('SessionCanvas', () => {
     expect(page('brief').split(unread)).toHaveLength(2);
     for (const build of [buildFixIssuesPrompt, buildSessionHandoffPrompt])
       expect(build({ view, cwd: '/repo', sessionId: 'sess-1' })).not.toContain('+0');
+  });
+
+  it('stays green when only a command names a file that changed after the check, and says so', () => {
+    const view = makeSessionView();
+    const [first, second] = view.changes.files;
+    if (!first || !second) throw new Error('the view has two files');
+    const because = 'A command may have changed App.tsx after this check.';
+    view.changes.files = [
+      { ...first, verifiedAfter: true, verificationLevel: 'test' },
+      {
+        ...second,
+        linesAdded: 0,
+        linesRemoved: 0,
+        linesUnknown: true,
+        inferred: true,
+        aside: true,
+        verifiedAfter: false,
+        verificationLevel: 'none',
+      },
+    ];
+    view.verified.unverifiedFiles = [];
+    view.verified.runs = view.verified.runs.filter((run) => run.outcome === 'pass');
+    view.review = { ...view.review, items: [], groups: [] };
+    view.left = { ...view.left, items: [] };
+    view.verdict = { ...view.verdict, tone: 'pass', because };
+    const page = (lens: 'brief' | 'system' | 'verification' | 'sequence') =>
+      renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens={lens}
+          onRef={() => {}}
+        />,
+      );
+    const [brief, system, checks, steps] = [
+      page('brief'),
+      page('system'),
+      page('verification'),
+      page('sequence'),
+    ];
+    const sheet = renderToStaticMarkup(<EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />);
+    expect(brief).not.toContain('Needs check');
+    expect(brief).toContain('1/1 · 100%');
+    expect(brief).toContain('named by a command');
+    expect(system).toContain('1/1 · 100%');
+    expect(checks).toContain('1 of 1 edited file');
+    expect(checks).toContain('Needs attention (0)');
+    expect(checks).toContain(because);
+    expect(checks).toContain('Every recorded edit was followed by a passing check');
+    expect(sheet).toContain('1 of 1');
+    for (const html of [brief, system, checks, steps, sheet])
+      expect(html).not.toMatch(/>\?<|unchecked|Unverified/);
+    expect(summarizeVerificationTruth(view).kind).toBe('verified');
+    expect(buildSessionHandoffPrompt({ view, cwd: '/repo', sessionId: 'sess-1' })).not.toContain(
+      'unverified',
+    );
   });
 
   it('says in the evidence sheet what limits the result of the latest run of a check', async () => {

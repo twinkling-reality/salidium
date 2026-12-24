@@ -1,4 +1,5 @@
 import {
+  countedFiles,
   type FileRow,
   isCodeCoveringMethod,
   openFailures,
@@ -209,7 +210,7 @@ export function summarizeVerificationTruth(
   view: SessionView,
   repoFiles?: ReadonlyArray<FileRow>,
 ): VerificationTruth {
-  const files = repoFiles ?? partitionFiles(view.changes.files).repoFiles;
+  const files = countedFiles(repoFiles ?? partitionFiles(view.changes.files).repoFiles);
   const verifiedFiles = files.filter((f) => f.verifiedAfter);
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const failingRuns = openFailures(view.verified.runs);

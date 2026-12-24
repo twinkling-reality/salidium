@@ -883,6 +883,15 @@ export function isUnchecked(file: Pick<FileRow, 'verifiedAfter' | 'aside'>): boo
   return !file.verifiedAfter && !file.aside;
 }
 
+/**
+ * The files that "3 of 5 checked" counts. One that only a command names is left out, unless there is
+ * nothing else to count.
+ */
+export function countedFiles<T extends Pick<FileRow, 'aside'>>(files: ReadonlyArray<T>): T[] {
+  const counted = files.filter((file) => !file.aside);
+  return counted.length > 0 ? counted : [...files];
+}
+
 function claimLine(c: Claim): Line {
   return {
     text: c.text,

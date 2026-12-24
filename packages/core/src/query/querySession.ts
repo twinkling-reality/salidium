@@ -5,6 +5,7 @@ import { type SaidAndRecorded, saidAndRecorded } from '../claims/saidAndRecorded
 import {
   byLines,
   type CommandRow,
+  countedFiles,
   type FileRow,
   isUnchecked,
   lineDelta,
@@ -319,7 +320,7 @@ function fileToEvidence(file: FileRow, cwd?: string): SessionQueryEvidenceItem {
     label: basename(file.path),
     detail: detailParts.join(' · '),
     meta: delta ? `${delta} · ${rel}` : rel,
-    tone: file.verifiedAfter ? 'good' : 'warn',
+    tone: file.verifiedAfter ? 'good' : isUnchecked(file) ? 'warn' : 'neutral',
     epistemic: file.verifiedAfter || file.inferred ? 'inferred' : 'observed',
     ref: file.lastCallId,
     path: file.path,
@@ -781,6 +782,7 @@ export function querySession(
       ? openFailing.filter((run) => askedMethods.includes(run.method))
       : openFailing;
   const unverifiedFiles = files.filter(isUnchecked);
+  const countedCount = countedFiles(files).length;
   const allCallers = collectUneditedCallers(options.links);
   const groundingClaims = view.grounding?.claims ?? [];
   const safeCommands = view.changes.commands.filter(isSafeCommand);
@@ -1285,7 +1287,12 @@ export function querySession(
       intent: 'file',
       coverage: asksSynthesis ? (primary?.reason?.text ? 'partial' : 'needs-synthesis') : 'direct',
       epistemic: primary?.verifiedAfter ? 'inferred' : 'observed',
-      tone: namedFiles.some((f) => !f.verifiedAfter) || fileCallers.length > 0 ? 'warn' : 'good',
+      tone:
+        namedFiles.some(isUnchecked) || fileCallers.length > 0
+          ? 'warn'
+          : namedFiles.every((f) => f.verifiedAfter)
+            ? 'good'
+            : 'neutral',
       summary,
       detail,
       evidence: dedupeEvidence(evidence),
@@ -1355,7 +1362,7 @@ export function querySession(
     let tone: SessionQueryResult['tone'] = 'neutral';
     if (failingRuns.length > 0) {
       const latestFail = failingRuns[0];
-      summary = `${failingRuns.length} ${failingRuns.length === 1 ? 'check' : 'checks'} failed (latest: ${latestFail?.label || latestFail?.method || 'check'}).${unverifiedFiles.length > 0 ? ` ${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.` : ''}`;
+      summary = `${failingRuns.length} ${failingRuns.length === 1 ? 'check' : 'checks'} failed (latest: ${latestFail?.label || latestFail?.method || 'check'}).${unverifiedFiles.length > 0 ? ` ${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.` : ''}`;
       tone = 'bad';
     } else if (files.length === 0) {
       summary =
@@ -1364,7 +1371,7 @@ export function querySession(
           : 'No edits were recorded and no verification checks ran.';
       tone = passingRuns.length > 0 ? 'good' : 'neutral';
     } else if (unverifiedFiles.length > 0 && passingRuns.length > 0) {
-      summary = `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
+      summary = `${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
       tone = 'warn';
     } else if (unverifiedFiles.length > 0) {
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
@@ -1822,7 +1829,7 @@ export function querySession(
       coverage: asksSynthesis ? 'partial' : 'direct',
       epistemic: 'observed',
       tone: failingRuns.length > 0 ? 'bad' : unverifiedFiles.length > 0 ? 'warn' : 'good',
-      summary: `Edited ${files.length} ${files.length === 1 ? 'file' : 'files'}${linesInBrackets(totalLines(files))}; ${files.length - unverifiedFiles.length} of ${files.length} verified after edit.`,
+      summary: `Edited ${files.length} ${files.length === 1 ? 'file' : 'files'}${linesInBrackets(totalLines(files))}; ${countedCount - unverifiedFiles.length} of ${countedCount} verified after edit.`,
       evidence: dedupeEvidence(files.slice(0, 8).map((f) => fileToEvidence(f, options.cwd))),
       matchedFiles: files.slice(0, 6),
       matchedRuns: view.verified.runs.slice(0, 4),

@@ -17,6 +17,7 @@ import type {
   SessionFreshness,
 } from '@salidium/protocol';
 import {
+  countedFiles,
   type FileRow,
   isUnchecked,
   lineDelta,
@@ -208,12 +209,13 @@ export function composeCanvasSpec(
   // 3. System & Component Topology
   const topFileRefs = files.slice(0, 12).map((f) => `file:${f.path}`);
   const unverifiedCount = files.filter(isUnchecked).length;
+  const countedCount = countedFiles(files).length;
   deterministicBlocks.push({
     kind: 'topology',
     priority: 'primary',
     reason:
       files.length > 0
-        ? `${files.length} modified ${files.length === 1 ? 'file' : 'files'} · ${files.length - unverifiedCount}/${files.length} verified`
+        ? `${files.length} modified ${files.length === 1 ? 'file' : 'files'} · ${countedCount - unverifiedCount}/${countedCount} verified`
         : `${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'} · ${view.changes.commands.length} ${view.changes.commands.length === 1 ? 'command' : 'commands'}`,
     refs: topFileRefs,
     density: recommendedDensity,
@@ -1149,6 +1151,7 @@ export function composeCanvasBrief(
   // MOVE 3: Satellite (Epistemic Verification — Strictly Deterministic)
   // ============================================================================
   const unverifiedFiles = files.filter(isUnchecked);
+  const countedCount = countedFiles(files).length;
   const claimConflictGroup = view.review.groups.find((g) => g.rule === 'claim-without-evidence');
   const verSegs: CanvasBriefSegment[] = [];
   let verRelation: CanvasBriefRhetoricalRelation = 'evidence';
@@ -1192,7 +1195,7 @@ export function composeCanvasBrief(
       } else if (unverifiedFiles.length > 0) {
         verSegs.push({
           kind: 'text',
-          text: `. ${files.length === 1 ? 'The edited file' : `${unverifiedFiles.length} of ${files.length} edited files`} ${unverifiedFiles.length === 1 ? 'has no passing check that covers its' : 'have no passing check that covers their'} last edit.`,
+          text: `. ${countedCount === 1 ? 'The edited file' : `${unverifiedFiles.length} of ${countedCount} edited files`} ${unverifiedFiles.length === 1 ? 'has no passing check that covers its' : 'have no passing check that covers their'} last edit.`,
         });
       } else {
         verSegs.push({ kind: 'text', text: '.' });
@@ -1248,7 +1251,7 @@ export function composeCanvasBrief(
       if (unverifiedFiles.length > 1) {
         verSegs.push({
           kind: 'text',
-          text: ` and +${unverifiedFiles.length - 1} more (${files.length - unverifiedFiles.length}/${files.length} files verified) lack a full-scope passing check after their latest edit.`,
+          text: ` and +${unverifiedFiles.length - 1} more (${countedCount - unverifiedFiles.length}/${countedCount} files verified) lack a full-scope passing check after their latest edit.`,
         });
       } else {
         verSegs.push({
@@ -1512,7 +1515,7 @@ export function composeCanvasBrief(
     modulesMap.set(modId, list);
     const drift = delta?.driftByPath[f.path];
     const status: CanvasFootprintFile['status'] =
-      !f.verifiedAfter && failingRuns.length > 0
+      isUnchecked(f) && failingRuns.length > 0
         ? 'failed'
         : f.verifiedAfter
           ? 'verified'
@@ -1635,7 +1638,7 @@ export function composeCanvasBrief(
       methods: methodEntries,
       invalidatedCount,
       unverifiedCount: unverifiedFiles.length,
-      verifiedCount: files.length - unverifiedFiles.length,
+      verifiedCount: countedCount - unverifiedFiles.length,
       failedCount: failingRuns.length,
     },
     claims: briefClaims,
