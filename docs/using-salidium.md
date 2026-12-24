@@ -336,7 +336,8 @@ holds, and says so before it starts when that is not there.
 
 From the same storage panel (or from the CLI), you can preview and confirm what a deletion will
 remove before anything is deleted: the exact session count, event count, byte size, and date range.
-You can forget a single session from its toolbar (**Forget**) or with `salidium forget <id> --yes`,
+You can forget a single session from its toolbar (**Forget**) or with `salidium forget <id> --yes`
+(without `--yes` it names the session and removes nothing),
 keep only the last 30, 90, or 365 days in **Local policy**, forget one project's history from its
 row in **Projects** or with `salidium storage forget --project <path> [--yes]`, or forget every
 session while keeping your settings, consumer credentials, and hook configuration with **Forget

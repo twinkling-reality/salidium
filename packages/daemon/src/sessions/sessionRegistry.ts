@@ -756,7 +756,8 @@ export class SessionRegistry {
     }
   }
 
-  forget(sessionId: string): void {
+  /** Returns what outside the store could not be removed. */
+  forget(sessionId: string): readonly string[] {
     const c = this.live.get(sessionId);
     const stored = c?.summary ?? this.store.getSession(sessionId);
     const userSession = stored ? isUserSession(stored) : true;
@@ -766,10 +767,9 @@ export class SessionRegistry {
     }
     this.lastTouched.delete(sessionId);
     this.readCache.delete(sessionId);
-    if (this.store.forgetSession(sessionId)) {
-      if (userSession) this.notifyRemoved(sessionId);
-      this.onRemoved?.([sessionId]);
-    }
+    if (!this.store.forgetSession(sessionId)) return [];
+    if (userSession) this.notifyRemoved(sessionId);
+    return this.onRemoved?.([sessionId]) ?? [];
   }
 
   /**
