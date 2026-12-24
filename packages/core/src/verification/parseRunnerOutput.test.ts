@@ -275,4 +275,14 @@ describe('an output with an endless run of blanks', () => {
     expect(stripAnsi(`a${' '.repeat(64)}\n\nb`)).toBe('a\nb');
     expect(stripAnsi('a \n\n  b')).toBe('a \n\n  b');
   });
+
+  it('keeps the line that follows a progress line wiped with blanks', () => {
+    const wiped = `Building 3/9\r${' '.repeat(80)}\r`;
+    const failed = 'test result: FAILED. 1 passed; 1 failed; 0 ignored\n\n';
+    const passed = 'test result: ok. 3 passed; 0 failed; 0 ignored\n';
+    expect(parseRunnerOutput('cargo', `${wiped}${failed}${passed}`)?.outcome).toBe('fail');
+    expect(parseRunnerOutput('vitest', `${wiped}      Tests  2 passed (2)\n`)?.outcome).toBe(
+      'pass',
+    );
+  });
 });
