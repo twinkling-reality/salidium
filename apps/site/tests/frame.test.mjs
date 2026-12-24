@@ -11,7 +11,8 @@ import test, { after, before } from "node:test";
  * reading of the markup proves where they land.
  *
  * The browser is the repository's own Playwright, so nothing is added to this package. Where the
- * root dependencies or the browser are not installed the test says so and skips.
+ * root dependencies are not installed the test says so and skips. In CI it fails instead, because
+ * a skipped test there would look like a passed one.
  */
 const WIDTHS = [390, 820, 1280, 1440, 1728, 1920];
 const PAGES = ["/", "/docs", "/docs/quickstart", "/no-such-page", "/docs/no-such-guide"];
@@ -30,8 +31,9 @@ const client = new URL("../dist/client/", import.meta.url);
 let chromium;
 try {
   ({ chromium } = createRequire(new URL("../../../package.json", import.meta.url))("@playwright/test"));
-} catch {
-  // Reported as the skip reason below.
+} catch (error) {
+  // On a laptop this is reported as the skip reason below.
+  if (process.env.CI) throw error;
 }
 const skip = chromium ? false : "the repository's Playwright is not installed";
 

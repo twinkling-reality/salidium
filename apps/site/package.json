@@ -11,6 +11,7 @@
     "deploy": "npm run build && wrangler deploy",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "test": "npm run build && node --test \"tests/*.test.mjs\"",
+    "test:frame": "node --test tests/frame.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next"
   },
   "dependencies": {

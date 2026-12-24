@@ -303,4 +303,16 @@ jobs:
 
       - run: npm test
 
+      # The frame test measures the built site in the repository's own Playwright, so it needs the
+      # root dependencies, but none of the packages.
+      - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8
+
+      - name: Install the repository's Playwright
+        working-directory: .
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts --filter salidium-monorepo
+          node_modules/.bin/playwright install chromium
+
+      - run: npm run test:frame
+
       - run: npx wrangler deploy --dry-run
