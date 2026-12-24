@@ -449,7 +449,7 @@ const GENERATED =
 
 /** A word that can write, or a redirection to a file. Most commands of an agent only look. */
 const MAY_WRITE =
-  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(]\s*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
+  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(][ \t]*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
 
 export function commandWrites(command: string, from?: string): CommandWrites {
   if (!MAY_WRITE.test(command)) return { files: [], unread: [] };

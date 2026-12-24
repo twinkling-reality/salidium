@@ -189,6 +189,7 @@ it('takes no longer for a command that is made to be hard to read', () => {
     `python3 -c "open('a','w'); ${'x = [x, '.repeat(20_000)}"`,
     "cat <<'A'\n".repeat(15_000),
     'echo a > b.js; '.repeat(20_000),
+    '\n'.repeat(120_000),
   ];
   // Time on the processor, because the clock also counts what other programs do.
   const started = process.cpuUsage().user;
