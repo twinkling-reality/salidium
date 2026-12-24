@@ -62,14 +62,14 @@ describe('first-run onboarding', () => {
     expect(result.changed.map((change) => change.provider)).toEqual(['claude-code', 'codex']);
     /*
      * Nothing needs attention. Not "every validation is ok": Codex also carries a standing `info`
-     * caveat explaining that configured-on-disk and trusted-by-Codex are separate facts.
+     * caveat explaining that a hook in the file is not yet one Codex runs.
      */
     expect(result.validations.some((validation) => validation.level === 'attention')).toBe(false);
     expect(
       result.validations.some(
         (validation) =>
           validation.level === 'info' &&
-          /Status and doctor ask Codex for the current trust state/.test(validation.message),
+          /Salidium cannot see whether you did/.test(validation.message),
       ),
     ).toBe(true);
     expect(first.output()).toMatch(/SALIDIUM\s+FIRST-RUN SETUP/);

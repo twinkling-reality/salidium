@@ -11,10 +11,6 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CollectionGapEpisode, CollectionStatus } from '@salidium/protocol';
-import {
-  DEFAULT_OPERATIONAL_CONFIG,
-  resolveOperationalConfig,
-} from '../operations/configuration.ts';
 import type { RetentionDays } from '../storage/salidiumStore.ts';
 import {
   COLLECTION_GAP_LEDGER_FILE,
@@ -133,8 +129,8 @@ export function readCollectionPause(home: string): CollectionPause | undefined {
 
 /**
  * Ends a pause. After a stop or maintenance nothing is missing: what the agents did meanwhile is in
- * their own files and is read now, so that is no gap. One is recorded for a pause a person asked
- * for, and for a stop so long that the import no longer reaches back to its start.
+ * their own files and is read at the next start, so that is no gap, and `checkImportReach` finds a
+ * stop that was too long for it. One is recorded for a pause a person asked for.
  */
 export function resumeCollection(home: string, now = new Date()): boolean {
   const path = join(home, HOOK_PAUSE_FILE);
@@ -150,8 +146,7 @@ export function resumeCollection(home: string, now = new Date()): boolean {
     });
     recordPauseGap(home, 'collection-pause-marker-invalid', null, now);
   }
-  if (pause?.reason === 'stop' && outlastsImport(home, pause, now))
-    recordPauseGap(home, 'collection-stopped-past-history', pause.pausedAt, now);
+  if (pause) oweSince(home, pause);
   unlinkSync(path);
   return true;
 }
@@ -168,8 +163,7 @@ export function endStop(home: string, now = new Date()): void {
     return;
   }
   if (pause.reason === 'manual') return;
-  if (outlastsImport(home, pause, now))
-    recordPauseGap(home, 'collection-stopped-past-history', pause.pausedAt, now);
+  oweSince(home, pause);
   writePrivateJson(join(home, HOOK_PAUSE_FILE), {
     ...pause,
     pausedAt: pause.manualFrom ?? pause.pausedAt,
@@ -201,15 +195,47 @@ function recordPauseGap(
   );
 }
 
-function outlastsImport(home: string, pause: CollectionPause, now: Date): boolean {
-  let days: number;
+/**
+ * Until when the agents' own files were read to the end. A stop, a crash and a start that ended too
+ * soon all leave this where it was, so the next start sees how far back it has to reach.
+ */
+export const READ_UNTIL_FILE = 'collection-read-until.json';
+
+export function readUntil(home: string): string | undefined {
   try {
-    days = resolveOperationalConfig(home, { now }).values.history.days.value;
+    const { at } = JSON.parse(readFileSync(join(home, READ_UNTIL_FILE), 'utf8')) as {
+      at?: unknown;
+    };
+    return typeof at === 'string' && Number.isFinite(Date.parse(at)) ? at : undefined;
   } catch {
-    // A setting nobody can read must not keep collection paused.
-    days = DEFAULT_OPERATIONAL_CONFIG.history.days;
+    return undefined;
   }
-  return now.getTime() - Date.parse(pause.pausedAt) > days * 24 * 60 * 60_000;
+}
+
+export function noteReadUntil(home: string, now = new Date()): void {
+  writePrivateJson(join(home, READ_UNTIL_FILE), { version: 1, at: now.toISOString() });
+}
+
+/** Keeps the time of a stop whose marker goes, for a home where nothing was noted yet. */
+function oweSince(home: string, pause: CollectionPause): void {
+  if (pause.reason === 'stop' && !readUntil(home)) noteReadUntil(home, new Date(pause.pausedAt));
+}
+
+/**
+ * Writes down a gap when reading starts and what is missing is older than the import reaches. With
+ * nothing noted this is a first start, or the first of this version, and nothing is known.
+ */
+export function checkImportReach(home: string, historyDays: number, now = new Date()): void {
+  const pause = readCollectionPause(home);
+  if (pause) oweSince(home, pause);
+  const last = readUntil(home);
+  const day = 24 * 60 * 60_000;
+  const reach = now.getTime() - historyDays * day;
+  if (last === undefined || Date.parse(last) >= reach) return;
+  recordPauseGap(home, 'collection-stopped-past-history', last, now);
+  // What is newer is still to be read. A day of room keeps starts that end too soon from writing the
+  // same gap down again and again.
+  noteReadUntil(home, new Date(Math.min(now.getTime(), reach + day)));
 }
 
 /** Every span a person paused, oldest first. */

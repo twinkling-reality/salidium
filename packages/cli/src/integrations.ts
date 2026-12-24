@@ -164,8 +164,7 @@ const codex = createIntegration({
   id: 'codex',
   name: 'Codex',
   command: 'codex',
-  standingNote:
-    'Codex honours a hook only after approval. Status and doctor ask Codex for the current trust state',
+  standingNote: 'Codex runs a hook only after you approve it. Salidium cannot see whether you did',
   stateDirectory(context) {
     return environment(context).CODEX_HOME ?? join(context.userHome, '.codex');
   },

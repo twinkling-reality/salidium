@@ -50,7 +50,11 @@ function readLedger(home: string): StoredAlertLedger {
     if (raw.version !== 1 || !Array.isArray(raw.alerts)) return structuredClone(EMPTY_LEDGER);
     const alerts = raw.alerts.flatMap((alert) => {
       const parsed = LocalAlertSchema.safeParse(alert);
-      return parsed.success ? [parsed.data] : [];
+      if (!parsed.success) return [];
+      // Version 0.9.0 watched whether Codex had approved the hooks. Nothing does so now, so an alert
+      // that is still open can neither be confirmed nor called over.
+      const { kind, state } = parsed.data;
+      return kind === 'hook-trust-change' && state !== 'recovered' ? [] : [parsed.data];
     });
     const strings = (value: unknown, limit: number): Record<string, string> => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -187,7 +191,7 @@ function conditions(
       detail:
         snapshot.daemon.state === 'unresponsive'
           ? 'Salidium is running but not answering. What your agents do meanwhile is recorded once it answers again.'
-          : 'Salidium is not running. What your agents do meanwhile is read from their files when it starts again.',
+          : `Salidium is not running. ${laterReading(values.history.days.value)}`,
       recoveryTitle: 'Salidium is running again',
       recoveryDetail: 'Recording has resumed. No action is needed.',
     });
@@ -202,6 +206,14 @@ function conditions(
       recoveryDetail: 'The operation that needed attention completed. No action is needed.',
     });
   return out;
+}
+
+/** What becomes of work done while Salidium is not running, given how far back a start reads. */
+export function laterReading(historyDays: number): string {
+  if (historyDays <= 0)
+    return 'What your agents do meanwhile is not recorded, because reading earlier work is off (history.days is 0).';
+  const days = historyDays === 1 ? 'a day' : `${historyDays} days`;
+  return `What your agents do meanwhile is read from their files when it starts again, if that is within ${days}.`;
 }
 
 function output(ledger: StoredAlertLedger, observedAt: string): LocalAlertState {

@@ -4,10 +4,12 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
 import {
+  DEFAULT_OPERATIONAL_CONFIG,
   DEFAULT_PORT,
   endStop,
   readCollectionPause,
   readSettings,
+  resolveOperationalConfig,
   SqliteStore,
   startDaemon,
 } from '@salidium/daemon';
@@ -249,6 +251,15 @@ function terminalIo(): CompanionCliIo {
   };
 }
 
+/** How far back the next start reads. A setting nobody can read must not make `stop` fail. */
+function readHistoryDays(): number {
+  try {
+    return resolveOperationalConfig(salidiumHome).values.history.days.value;
+  } catch {
+    return DEFAULT_OPERATIONAL_CONFIG.history.days;
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   // Before the pause is cleared or anything runs: asking what a command does must not do it.
   const help = requestedHelp(argv, HELP);
@@ -384,8 +395,17 @@ async function main(argv: string[]): Promise<number> {
           `Explanations remain set to ${explanationMode(storedMode).label} for the next start. Disable them with: salidium explanations off\n`,
         );
       }
+      const days = readHistoryDays();
+      const pausedUntil = readCollectionPause(salidiumHome)?.manualUntil;
+      const paused = pausedUntil != null && Date.parse(pausedUntil) > Date.now();
+      const later =
+        days <= 0
+          ? 'What your agents do until Salidium starts again is not recorded, because reading earlier work is off (history.days is 0).'
+          : paused
+            ? `Your pause goes on: work done until ${pausedUntil}, or until \`salidium resume\`, is not recorded, also not later. What your agents do after it is read from their own files at the next start.`
+            : 'What your agents do until Salidium starts again is read from their own files at that start.';
       process.stdout.write(
-        `What your agents do until Salidium starts again is read from their own files at that start. Observed queue at pause: ${queueLabel(collection)}. To leave a time out for good, use \`salidium pause\`.\n`,
+        `${later} Observed queue at pause: ${queueLabel(collection)}.${paused ? '' : ' To leave a time out for good, use `salidium pause`.'}\n`,
       );
       return stopped === undefined || (stopped.signaled && stopped.exited) ? 0 : 1;
     }

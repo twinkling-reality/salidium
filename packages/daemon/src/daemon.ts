@@ -66,7 +66,9 @@ import { GitSnapshotEnricher } from './enrichers/gitSnapshot.ts';
 import { createExplorerRoutes } from './explorer/routes.ts';
 import { COLLECTION_GAP_LEDGER_FILE, recordCollectionGap } from './ingest/collectionGaps.ts';
 import {
+  checkImportReach,
   expireCollectionPause,
+  noteReadUntil,
   observeCollectionStatus,
   type PauseReason,
   pauseCollection,
@@ -1226,8 +1228,22 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   let usageBackfillRetryTimer: NodeJS.Timeout | undefined;
   let healthTimer: NodeJS.Timeout | undefined;
   let collectionControlTimer: NodeJS.Timeout | undefined;
+  let readUntilTimer: NodeJS.Timeout | undefined;
+  let initialBackfillComplete = false;
+  /** Everything up to now was read, except what a person's own pause leaves out for good. */
+  const noteRead = () => {
+    if (stopped || !initialBackfillComplete) return;
+    if (existsSync(join(config.home, HOOK_PAUSE_FILE)))
+      if (readCollectionPause(config.home)?.reason !== 'manual') return;
+    try {
+      noteReadUntil(config.home);
+    } catch (err) {
+      log.warn('the time of the last read could not be saved', { err: String(err) });
+    }
+  };
   const stop = async () => {
     if (stopped) return;
+    noteRead();
     stopped = true;
     abortPersonalization();
     abortAskCalls();
@@ -1237,6 +1253,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     if (compositionWorker) void compositionWorker.terminate();
     if (healthTimer) clearTimeout(healthTimer);
     if (collectionControlTimer) clearInterval(collectionControlTimer);
+    if (readUntilTimer) clearInterval(readUntilTimer);
     tailer.stop();
     storeTailer.stop();
     hooks.stop();
@@ -1301,6 +1318,12 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     writePrivateJsonAtomic(paths.daemonJson, daemonJson);
     writeConsumerDiscovery(config.home, discovery());
     await companion.apply();
+    // Before anything is read: what is too old for this start to reach is a gap.
+    try {
+      checkImportReach(config.home, config.historyDays);
+    } catch (err) {
+      log.warn('the last read could not be compared with this start', { err: String(err) });
+    }
     const initialBackfill = Promise.all([
       tailer.start(config.userHome, config.historyDays),
       storeTailer.start(config.userHome, config.historyDays),
@@ -1316,7 +1339,6 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     // store directly, excludes all loaded coordinators and broadcasts removals to connected clients.
     const retentionSweepIntervalMs =
       overrides.retentionSweepIntervalMs ?? DEFAULT_RETENTION_SWEEP_INTERVAL_MS;
-    let initialBackfillComplete = false;
     const applyRetention = () => {
       if (
         stopped ||
@@ -1342,6 +1364,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     void initialBackfill
       .then(() => {
         initialBackfillComplete = true;
+        noteRead();
         applyRetention();
       })
       .catch((err) => {
@@ -1462,6 +1485,8 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       reconcileCollectionPause();
     }, 1000);
     collectionControlTimer.unref();
+    readUntilTimer = setInterval(noteRead, 60_000);
+    readUntilTimer.unref();
     return {
       config,
       port,

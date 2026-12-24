@@ -130,8 +130,8 @@ and the active explanation mode.
 
 `salidium stop` holds collection up before it stops the background service. What your agents do until
 the next start is read from their own files at that start; only what a hook alone reports, such as an
-open permission question, is not kept. A stop longer
-than `history.days` leaves a gap, and that is reported. Work already in the
+open permission question, is not kept. When Salidium did not read for longer
+than `history.days`, after a stop or a crash, that leaves a gap, and the gap is reported. Work already in the
 queue stays there and the command prints its exact observed file count and bytes. The hold is a
 24-hour lease. Starting or opening Salidium (`salidium`, `salidium start`, `salidium open`,
 `salidium restart`) or running an ordinary command after an ordinary pause

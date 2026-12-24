@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LocalAlert, OperationsHealthSnapshot } from '@salidium/protocol';
@@ -313,5 +313,52 @@ describe('local alert policy transitions', () => {
     };
     expect(ledger.alerts).toHaveLength(100);
     expect(Object.keys(ledger.notifications)).toHaveLength(200);
+  });
+
+  it('drops an open alert about approval, which nothing can confirm or call over any more', async () => {
+    const dir = home();
+    const at = '2026-09-01T12:00:00.000Z';
+    const old = {
+      id: 'a1',
+      deduplicationKey: 'hook-trust-change:codex',
+      kind: 'hook-trust-change',
+      severity: 'critical',
+      state: 'active',
+      title: 'The Codex hook is no longer approved',
+      detail: 'The hook file changed since you approved it.',
+      recoveryTitle: 'The Codex hook is approved again',
+      recoveryDetail: 'The hook file matches an approved version. No action is needed.',
+      firstSeenAt: at,
+      lastSeenAt: at,
+      lastTransitionAt: at,
+      acknowledgedAt: null,
+      recoveredAt: null,
+      notificationEligible: true,
+    } satisfies LocalAlert;
+    writeFileSync(
+      join(dir, 'operations-alerts.json'),
+      JSON.stringify({ version: 1, alerts: [old], notifications: {} }),
+    );
+    const told: string[] = [];
+    const state = await evaluateLocalAlerts(
+      dir,
+      snapshot(),
+      resolveOperationalConfig(dir, { environment: {} }),
+      { sink: { publish: (alert) => void told.push(alert.title) } },
+    );
+    expect(told).toEqual([]);
+    expect([state.active, state.recent]).toEqual([[], []]);
+  });
+
+  it.each([
+    ['0', /is not recorded, because reading earlier work is off/],
+    ['7', /is read from their files when it starts again, if that is within 7 days/],
+  ])('says what becomes of later work with a history of %s days', async (days, says) => {
+    const dir = home();
+    const config = resolveOperationalConfig(dir, { environment: { SALIDIUM_HISTORY_DAYS: days } });
+    const stopped = snapshot();
+    stopped.daemon = { state: 'stopped', pid: null, startedAt: null, version: null };
+    const { active } = await evaluateLocalAlerts(dir, stopped, config);
+    expect(active[0]?.detail).toMatch(says);
   });
 });

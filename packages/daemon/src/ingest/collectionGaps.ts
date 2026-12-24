@@ -7,14 +7,22 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { DEFAULT_OPERATIONAL_CONFIG } from '../operations/configuration.ts';
 
 export const COLLECTION_GAP_LEDGER_FILE = 'collection-gaps.json';
 const MAX_RETAINED_EPISODES = 100;
 
 /** The reason of an interval a person asked for. It is kept on the list and is never a warning. */
 export const REQUESTED_PAUSE = 'collection-paused';
-/** Version 0.9.0 wrote every ordinary stop down as a gap, although the next start read the work. */
-const ORDINARY_STOP = 'collection-stopped';
+/**
+ * Version 0.9.0 wrote every ordinary stop down as a gap, although the next start read the work. Only
+ * one longer than the history it read back was a gap.
+ */
+const isOrdinaryStop = ({ reason, firstDroppedAt, recoveredAt }: CollectionGapEpisode): boolean =>
+  reason === 'collection-stopped' &&
+  firstDroppedAt !== null &&
+  Date.parse(recoveredAt) - Date.parse(firstDroppedAt) <=
+    DEFAULT_OPERATIONAL_CONFIG.history.days * 24 * 60 * 60_000;
 
 export interface CollectionGapEpisode {
   reason: string;
@@ -43,7 +51,7 @@ export function readCollectionGapLedger(path: string): CollectionGapLedger {
       return { ...EMPTY_LEDGER, episodes: [] };
     const normalized = value.episodes
       .flatMap((episode) => normalizeEpisode(episode) ?? [])
-      .filter((episode) => episode.reason !== ORDINARY_STOP);
+      .filter((episode) => !isOrdinaryStop(episode));
     const episodes = normalized.slice(-MAX_RETAINED_EPISODES);
     const omitted =
       Number.isInteger(value.omittedEpisodes) && Number(value.omittedEpisodes) >= 0

@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { COLLECTION_GAP_LEDGER_FILE, readCollectionGapLedger } from './collectionGaps.ts';
 import {
+  checkImportReach,
+  endStop,
   expireCollectionPause,
+  noteReadUntil,
   observeCollectionStatus,
   pauseCollection,
   readCollectionPause,
@@ -56,7 +59,7 @@ describe('collection state', () => {
     ]);
   });
 
-  it('records no gap for a stop the import reaches back over, and one for a longer stop', () => {
+  it('records no gap for a stop the import reaches back over', () => {
     const dir = home();
     const ledger = join(dir, COLLECTION_GAP_LEDGER_FILE);
     writeFileSync(
@@ -83,16 +86,76 @@ describe('collection state', () => {
     resumeCollection(dir, new Date('2026-09-05T09:01:00.000Z'));
     // Neither those two nor the stop that version 0.9.0 wrote down.
     expect(readCollectionGapLedger(ledger).episodes).toEqual([]);
+    checkImportReach(dir, 7, new Date('2026-09-06T09:01:00.000Z'));
+    expect(readCollectionGapLedger(ledger).episodes).toEqual([]);
+  });
 
-    pauseCollection(dir, 'stop', new Date('2026-09-06T00:00:00.000Z'));
-    resumeCollection(dir, new Date('2027-01-06T00:00:00.000Z'));
-    expect(readCollectionGapLedger(ledger).episodes).toMatchObject([
-      {
-        reason: 'collection-stopped-past-history',
-        firstDroppedAt: '2026-09-06T00:00:00.000Z',
-        recoveredAt: '2027-01-06T00:00:00.000Z',
-      },
-    ]);
+  it('keeps a stop of version 0.9.0 that was longer than the history it read back', () => {
+    const ledger = join(home(), COLLECTION_GAP_LEDGER_FILE);
+    const stopped = {
+      reason: 'collection-stopped',
+      provider: null,
+      event: null,
+      pressure: null,
+      firstDroppedAt: '2026-08-01T00:00:00.000Z',
+      recoveredAt: '2026-09-30T00:00:00.000Z',
+      exactCount: null,
+    };
+    writeFileSync(ledger, JSON.stringify({ version: 1, omittedEpisodes: 0, episodes: [stopped] }));
+    expect(readCollectionGapLedger(ledger).episodes).toEqual([stopped]);
+  });
+
+  describe('work a start can no longer read', () => {
+    const day = (n: number, ms = 0) => new Date(Date.UTC(2026, 8, n) + ms);
+    const gaps = (dir: string) =>
+      readCollectionGapLedger(join(dir, COLLECTION_GAP_LEDGER_FILE)).episodes.map(
+        ({ reason, firstDroppedAt }) => [reason, firstDroppedAt],
+      );
+    const lost = [['collection-stopped-past-history', day(1).toISOString()]];
+
+    it.each<[string, (dir: string) => void]>([
+      ['a long stop', (dir) => pauseCollection(dir, 'stop', day(1))],
+      [
+        'a long stop that a start ends',
+        (dir) => {
+          pauseCollection(dir, 'stop', day(1));
+          endStop(dir, day(21));
+        },
+      ],
+      [
+        'a resume typed while nothing ran',
+        (dir) => {
+          pauseCollection(dir, 'stop', day(1));
+          resumeCollection(dir, day(2));
+        },
+      ],
+      [
+        'a start in between that ended before it had read',
+        (dir) => {
+          pauseCollection(dir, 'stop', day(1));
+          endStop(dir, day(6));
+          checkImportReach(dir, 7, day(6));
+          pauseCollection(dir, 'stop', day(6, 500));
+          endStop(dir, day(21));
+        },
+      ],
+      ['a crash', (dir) => noteReadUntil(dir, day(1))],
+    ])('is a gap after %s, and is written down once', (_, before) => {
+      const dir = home();
+      before(dir);
+      checkImportReach(dir, 7, day(21));
+      expect(gaps(dir)).toEqual(lost);
+      checkImportReach(dir, 7, day(21, 1000));
+      expect(gaps(dir)).toEqual(lost);
+    });
+
+    it('is none on the first start, and none while the import reaches back', () => {
+      const dir = home();
+      checkImportReach(dir, 7, day(1));
+      noteReadUntil(dir, day(1));
+      checkImportReach(dir, 7, day(8));
+      expect(gaps(dir)).toEqual([]);
+    });
   });
 
   it('reports exact current file cost and a runaway condition without guessing drop counts', () => {

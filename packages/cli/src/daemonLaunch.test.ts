@@ -349,13 +349,27 @@ describe('detached daemon launch failures', () => {
   it('stops collection as well as the daemon and accounts for the saved queue', () => {
     const home = temporaryHome();
     expect(start(home, '0').status).toBe(0);
-    const stopped = run(home, ['stop'], '0');
+    const stopped = run(home, ['stop'], '0', '7');
     expect(stopped.status).toBe(0);
     expect(stopped.stdout).toMatch(
       /What your agents do until Salidium starts again is read from their own files/,
     );
     expect(stopped.stdout).toMatch(/Observed queue at pause: 0 files, 0 B/);
     expect(existsSync(join(home, 'hooks-paused'))).toBe(true);
+  }, 30_000);
+
+  it('does not promise at a stop what a pause or a history of 0 days leaves out', () => {
+    const home = temporaryHome();
+    run(home, ['pause'], '0');
+    const paused = run(home, ['stop'], '0', '7').stdout;
+    expect(paused).toMatch(
+      /Your pause goes on: work done until .* is not recorded, also not later/,
+    );
+    expect(paused).not.toMatch(/until Salidium starts again is read/);
+    run(home, ['resume'], '0');
+    expect(run(home, ['stop'], '0').stdout).toMatch(
+      /until Salidium starts again is not recorded, because reading earlier work is off/,
+    );
   }, 30_000);
 
   /*
