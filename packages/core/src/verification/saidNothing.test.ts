@@ -642,6 +642,58 @@ describe('what the page says of a document that no check has to cover', () => {
     expect(later.answer).toBe('A check passed earlier. README.md changed later.');
   });
 
+  /** Of a session whose commands may have changed code, nothing may say that no check is needed. */
+  it.each([
+    ['npm run codegen', 'npm run codegen'],
+    ['npx prettier --write .', 'prettier --write'],
+  ])('is not sure that only documents changed after %s', (run, named) => {
+    const known = `Only documents are known to have changed. A command may have changed more files: ${named}.`;
+    const { view, summary } = session('README.md', { run });
+    expect(view.verdict).toMatchObject({
+      headline: 'At least 1 file changed',
+      tone: 'neutral',
+      because: known,
+    });
+    expect(view.review.items).toEqual([]);
+    expect(summary).toMatchObject({
+      trust: { state: 'read-only' },
+      counts: { filesAtLeast: true },
+    });
+    expect(words('README.md', { run })).toMatchObject({
+      brief: expect.stringContaining(known),
+      answer: known,
+    });
+  });
+
+  it('names such a command also beside a pass, before it or after it', () => {
+    const codegen = { run: 'npm run codegen' };
+    const more = 'A command may have changed more files: npm run codegen.';
+    for (const steps of [
+      [codegen, TESTS, 'README.md'],
+      [TESTS, 'README.md', codegen],
+    ] satisfies Step[][]) {
+      const { brief, answer } = words(...steps);
+      expect(brief).toContain(`README.md changed later. ${more}`);
+      expect(answer).toBe(`A check passed earlier. README.md changed later. ${more}`);
+    }
+    const because = (...steps: Step[]) => session(...steps).view.verdict.because;
+    expect(because(codegen, TESTS, 'README.md')).toBe(
+      'No code change is known. README.md changed later.',
+    );
+    expect(because(TESTS, 'README.md', codegen)).toContain('npm run codegen ran after this check');
+    expect(because('README.md', codegen, TESTS)).toContain(
+      'Ran after the last change that is known.',
+    );
+  });
+
+  it('names a document that only the words of a command say was changed', () => {
+    const { brief, answer } = words('README.md', { run: "sed -i '' s/a/b/ docs/start.md" });
+    const known =
+      'Only documents are known to have changed. start.md: named by a command, and no check covers it.';
+    expect(brief).toContain(known);
+    expect(answer).toBe(known);
+  });
+
   it('calls no session read-only whose commands may have changed files', () => {
     const { brief } = words({ run: 'npm run build' });
     expect(brief).toContain('Worked across 1 turn without a recorded edit');

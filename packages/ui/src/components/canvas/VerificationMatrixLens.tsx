@@ -1,5 +1,6 @@
 import {
   checkableFiles,
+  nothingToCheck,
   openFailures,
   type SessionDeltaSummary,
   type SessionView,
@@ -11,12 +12,7 @@ import { buildFixIssuesPrompt, hasSessionOpenIssues } from '../../lib/agentPromp
 import { copyText } from '../../lib/copy.ts';
 import { basename } from '../../lib/format.ts';
 import { fileVerificationBadge } from '../../lib/outcome.ts';
-import {
-  noCheckNeeded,
-  partitionFiles,
-  splitDisplayPath,
-  uncoveredReason,
-} from '../../lib/sessionHygiene.ts';
+import { partitionFiles, splitDisplayPath, uncoveredReason } from '../../lib/sessionHygiene.ts';
 import { CheckNote, OfAnotherSession, StillFailing } from '../CheckNote.tsx';
 import { FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
@@ -99,7 +95,7 @@ export function VerificationMatrixLens({
   const totalFiles = counted.length;
   const known = view.changes.atLeast ? ' known' : '';
   const hasAside = totalFiles < effectiveFiles.length;
-  const unneeded = noCheckNeeded(effectiveFiles);
+  const unneeded = nothingToCheck(effectiveFiles, view.changes)?.because;
   const everyEdit = effectiveFiles.some((file) => file.aside && (!file.inferred || file.shared))
     ? `${known ? 'known ' : ''}change that a check has to cover`
     : hasAside

@@ -1,6 +1,7 @@
 import {
   byLines,
   isUnchecked,
+  nothingToCheck,
   type SessionDeltaSummary,
   type SessionView,
   totalLines,
@@ -19,9 +20,8 @@ import { checkResult, fileVerificationBadge, outcomeGlyph } from '../../lib/outc
 import {
   cleanModelLabel,
   isNoisePath,
-  NO_CHECK_NEEDED,
   NO_EDITS_RECORDED,
-  noCheckNeeded,
+  NOTHING_TO_CHECK,
   partitionFiles,
   splitDisplayPath,
   summarizeVerificationTruth,
@@ -45,7 +45,8 @@ const ARCHETYPE_LABELS: Record<CanvasBriefSpec['archetype'], string> = {
 
 /** Core sorts a session by its files alone, so what no check covered would stand as verified here. */
 function briefLabel(archetype: CanvasBriefSpec['archetype'], { changes }: SessionView): string {
-  if (archetype === 'verified-edit' && noCheckNeeded(changes.files)) return NO_CHECK_NEEDED;
+  const unneeded = nothingToCheck(changes.files, changes);
+  if (archetype === 'verified-edit' && unneeded) return NOTHING_TO_CHECK[unneeded.known];
   if (archetype === 'read-only-exploration' && changes.unrecorded) return NO_EDITS_RECORDED;
   return ARCHETYPE_LABELS[archetype];
 }

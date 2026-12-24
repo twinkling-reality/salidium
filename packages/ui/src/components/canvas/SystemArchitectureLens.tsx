@@ -7,6 +7,7 @@ import {
   type FileRow,
   isUnchecked,
   lineDelta,
+  nothingToCheck,
   openFailures,
   type SessionDeltaSummary,
   type SessionView,
@@ -25,12 +26,7 @@ import {
   providerKey,
   providerLabel,
 } from '../../lib/providerLabel.ts';
-import {
-  cleanModelLabel,
-  NO_EDITS_RECORDED,
-  noCheckNeeded,
-  partitionFiles,
-} from '../../lib/sessionHygiene.ts';
+import { cleanModelLabel, NO_EDITS_RECORDED, partitionFiles } from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
 import type { CanvasDensity } from '../../store/appStore.ts';
 import { CheckNote, OfAnotherSession, StillFailing } from '../CheckNote.tsx';
@@ -428,7 +424,7 @@ export function SystemArchitectureLens({
     () => checkableFiles(displayedFiles).filter((f) => f.verifiedAfter).length,
     [displayedFiles],
   );
-  const unneeded = noCheckNeeded(displayedFiles);
+  const unneeded = nothingToCheck(displayedFiles, view.changes)?.because;
   const totalFilesCount = checkableFiles(displayedFiles).length;
   const verifiedPct =
     totalFilesCount > 0 ? Math.round((verifiedFilesCount / totalFilesCount) * 100) : 100;

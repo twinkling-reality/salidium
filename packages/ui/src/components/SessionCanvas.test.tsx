@@ -812,6 +812,67 @@ describe('SessionCanvas', () => {
     }
   });
 
+  it('gives no all-clear where a command may have changed more than the documents', () => {
+    const view = makeSessionView();
+    const [first] = view.changes.files;
+    if (!first) throw new Error('the view has a file');
+    const readme = {
+      ...first,
+      path: '/repo/README.md',
+      aside: true as const,
+      verifiedAfter: false,
+      verifiedBy: undefined,
+    };
+    const more = 'A command may have changed more files: npm run codegen.';
+    const known = `Only documents are known to have changed. ${more}`;
+    const passing = view.verified.runs.filter((run) => run.outcome === 'pass');
+    for (const runs of [[], passing]) {
+      const shown: SessionView = {
+        ...view,
+        changes: {
+          ...view.changes,
+          files: [readme],
+          atLeast: true,
+          unread: { text: more, epistemic: 'inferred', refs: [] },
+        },
+        verified: { ...view.verified, runs, unverifiedFiles: [], uncoveredBecause: undefined },
+        review: { ...view.review, items: [], groups: [] },
+        left: { ...view.left, items: [] },
+      };
+      const page = (lens: 'brief' | 'system' | 'verification') =>
+        renderToStaticMarkup(
+          <SessionCanvas
+            view={shown}
+            sessionId="sess-1"
+            provider="claude-code"
+            cwd="/repo"
+            displayedExplanation={undefined}
+            showingPersonalized={false}
+            hasAlternate={false}
+            personalizerOpen={false}
+            onClosePersonalizer={() => {}}
+            hasCurrentPresentation={false}
+            explanationStatus="disabled"
+            explanationCadence="off"
+            lens={lens}
+            onRef={() => {}}
+          />,
+        );
+      const [overview, checks] = [page('system'), page('verification')];
+      const prompts = [buildSessionHandoffPrompt, buildSessionMarkdownSummary].map((build) =>
+        build({ view: shown, cwd: '/repo', sessionId: 'sess-1' }),
+      );
+      const sheet = renderToStaticMarkup(
+        <EvidenceSheet view={shown} cwd="/repo" onRef={() => {}} />,
+      );
+      for (const text of [page('brief'), overview, checks, sheet, ...prompts])
+        expect(text).not.toMatch(/No check needed|Only documents changed|Unverified|unchecked/);
+      for (const text of [checks, sheet, ...prompts]) expect(text).toContain(known);
+      expect(overview).toContain('ev-brief-archetype">Documents changed<');
+      expect(hasSessionOpenIssues(shown, null, '/repo')).toBe(false);
+    }
+  });
+
   it('names the files that are not counted, also when no other file changed', () => {
     const view = makeSessionView();
     const text = '4 scratch files not counted: d.py, run.log and 2 more.';

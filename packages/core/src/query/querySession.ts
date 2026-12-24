@@ -11,7 +11,7 @@ import {
   type FileRow,
   isUnchecked,
   lineDelta,
-  ONLY_DOCUMENTS,
+  nothingToCheck,
   type ReviewGroup,
   type SessionView,
   sourceOf,
@@ -1410,12 +1410,11 @@ export function querySession(
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
       tone = 'warn';
     } else if (countedCount === 0) {
-      const passed = passingRuns.some(isFullCodePass);
-      const beside = besideChecks(files) ?? '';
-      summary =
-        !passed && !files.some(sourceOf)
-          ? ONLY_DOCUMENTS
-          : `${passed ? 'A check passed earlier.' : 'No check was observed that covers the edited files.'} ${beside}`;
+      summary = passingRuns.some(isFullCodePass)
+        ? ['A check passed earlier.', besideChecks(files), view.changes.unread?.text]
+            .filter(Boolean)
+            .join(' ')
+        : (nothingToCheck(files, view.changes)?.because ?? '');
     } else {
       const counted = checkableFiles(files);
       const known = view.changes.atLeast ? ' known' : '';

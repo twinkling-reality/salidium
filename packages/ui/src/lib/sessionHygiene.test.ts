@@ -467,16 +467,17 @@ describe('sessionHygiene', () => {
     expect(legacyReadOnly.kind).toBe('readonly');
 
     // Both states come without anything to check, and neither says that nothing was changed.
-    const nothingToCheck = (filesChanged: number) =>
+    const nothingToCheck = (filesChanged: number, filesAtLeast?: true) =>
       resolveSessionTrust(
         {
           ...base,
-          counts: { ...base.counts, filesChanged, reviewOpen: 0 },
+          counts: { ...base.counts, filesChanged, filesAtLeast, reviewOpen: 0 },
           trust: { state: 'read-only', warningGroups: 0 },
         },
         now,
       ).label;
     expect(nothingToCheck(2)).toBe('Only documents changed');
+    expect(nothingToCheck(2, true)).toBe('Documents changed');
     expect(nothingToCheck(0)).toBe('No edits recorded');
     expect(legacyReadOnly.label).toBe('No edits recorded');
   });

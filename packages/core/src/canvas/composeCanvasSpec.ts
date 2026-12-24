@@ -22,9 +22,8 @@ import {
   type FileRow,
   isUnchecked,
   lineDelta,
-  ONLY_DOCUMENTS,
+  nothingToCheck,
   type SessionView,
-  sourceOf,
   totalLines,
 } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
@@ -1169,6 +1168,7 @@ export function composeCanvasBrief(
   // ============================================================================
   const unverifiedFiles = files.filter(isUnchecked);
   const countedCount = checkableFiles(files).length;
+  const unneeded = nothingToCheck(files, view.changes);
   const claimConflictGroup = view.review.groups.find((g) => g.rule === 'claim-without-evidence');
   const verSegs: CanvasBriefSegment[] = [];
   let verRelation: CanvasBriefRhetoricalRelation = 'evidence';
@@ -1218,13 +1218,8 @@ export function composeCanvasBrief(
         verSegs.push({ kind: 'text', text: '.' });
       }
     }
-  } else if (files.length > 0 && countedCount === 0 && !view.verified.runs.some(isFullCodePass)) {
-    verSegs.push({
-      kind: 'text',
-      text: files.some(sourceOf)
-        ? `No check was observed that covers the edited files. ${besideChecks(files) ?? ''}`.trim()
-        : ONLY_DOCUMENTS,
-    });
+  } else if (unneeded && !view.verified.runs.some(isFullCodePass)) {
+    verSegs.push({ kind: 'text', text: unneeded.because });
   } else if (files.length > 0 && view.verified.runs.length === 0) {
     verRelation = 'concession';
     const topUnver = unverifiedFiles[0] ?? rankedFiles[0];
@@ -1327,6 +1322,8 @@ export function composeCanvasBrief(
         verSegs.push({ kind: 'text', text: ` Other checks cover ${countedCount - byIt} more.` });
       const beside = besideChecks(files);
       if (beside) verSegs.push({ kind: 'text', text: ` ${beside}` });
+      const more = unneeded && view.changes.unread?.text;
+      if (more) verSegs.push({ kind: 'text', text: ` ${more}` });
     }
   } else if (view.verified.runs.length > 0) {
     const [latestRun] = view.verified.runs;

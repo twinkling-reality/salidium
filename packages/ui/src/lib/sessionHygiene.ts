@@ -4,7 +4,8 @@ import {
   countOfFiles,
   type FileRow,
   isCodeCoveringMethod,
-  ONLY_DOCUMENTS,
+  type NothingToCheck,
+  nothingToCheck,
   openFailures,
   type SessionView,
   type VerificationRow,
@@ -168,7 +169,7 @@ export type VerificationTruthKind =
   | 'unchecked-edits'
   | 'static-only'
   | 'verified'
-  | 'no-check-needed'
+  | 'nothing-to-check'
   | 'read-only';
 
 export interface VerificationTruth {
@@ -205,14 +206,15 @@ export function uncoveredReason(view: SessionView, shown: number): string | unde
   return counts && view.verified.unverifiedFiles.length !== shown ? undefined : reason;
 }
 
-export const NO_CHECK_NEEDED = 'No check needed';
 export const NO_EDITS_RECORDED = 'No edits recorded';
+const DOCUMENTS_CHANGED = 'Documents changed';
 
-/** Why no check has to cover any of the changed files, in the words of core. */
-export function noCheckNeeded(files: ReadonlyArray<FileRow>): string | undefined {
-  if (files.length === 0 || checkableFiles(files).length > 0) return undefined;
-  return files.some((file) => file.inferred) ? besideChecks(files) : ONLY_DOCUMENTS;
-}
+/** What a session is called where no check has to cover any of the changed files. */
+export const NOTHING_TO_CHECK: Record<NothingToCheck['known'], string> = {
+  only: 'No check needed',
+  documents: DOCUMENTS_CHANGED,
+  none: NO_EDITS_RECORDED,
+};
 
 /**
  * Single truthful verification assessment shared across Brief prose, Checks, and Dock
@@ -257,13 +259,13 @@ export function summarizeVerificationTruth(
     };
   }
 
-  const unneeded = noCheckNeeded(changed);
+  const unneeded = nothingToCheck(changed, view.changes);
   if (unneeded)
     return {
-      kind: 'no-check-needed',
+      kind: 'nothing-to-check',
       tone: 'neutral',
-      headline: NO_CHECK_NEEDED,
-      sentence: unneeded,
+      headline: NOTHING_TO_CHECK[unneeded.known],
+      sentence: unneeded.because,
       repoTotal: 0,
       repoVerified: 0,
       repoUnverified: 0,
@@ -680,7 +682,12 @@ export function resolveSessionTrust(s: SessionSummary, now: number): ResolvedSid
       case 'read-only':
         return {
           kind: 'readonly',
-          label: s.counts.filesChanged > 0 ? 'Only documents changed' : NO_EDITS_RECORDED,
+          label:
+            s.counts.filesChanged === 0
+              ? NO_EDITS_RECORDED
+              : s.counts.filesAtLeast
+                ? DOCUMENTS_CHANGED
+                : 'Only documents changed',
           ...rest,
         };
       default:

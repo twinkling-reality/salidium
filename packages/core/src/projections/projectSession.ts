@@ -527,13 +527,21 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
 
   const unrecorded = unrecordedChanges(state);
   const unread = unreadChanges(state);
+  const fileRows = files.map((f) =>
+    toFileRow(state, known, f, judged.covered.get(f.path), judged.aside.has(f.path)),
+  );
+  const more = {
+    ...(unread ? { unread } : {}),
+    ...(filesAreAFloor(state) ? { atLeast: true as const } : {}),
+  };
+  const unneeded = nothingToCheck(fileRows, more);
   // The end of a background task can start a turn nobody asked for: the last request still stands.
   const asked = state.turns.findLast((turn) => turn.prompt);
 
   const baseView: Omit<SessionView, 'grounding'> = {
     strip,
     explained: state.explained,
-    verdict: verdict(state, status, verdictActive, judged, attention.length),
+    verdict: verdict(state, status, verdictActive, judged, attention.length, unneeded),
     report: {
       whatNow,
       editing:
@@ -567,9 +575,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     },
     changes: {
       glance: changesGlance(state),
-      files: files.map((f) =>
-        toFileRow(state, known, f, judged.covered.get(f.path), judged.aside.has(f.path)),
-      ),
+      files: fileRows,
       commands: state.activityOrder
         .map((id) => ownEntry(state.activities, id))
         .filter((a): a is Activity =>
@@ -578,8 +584,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
         .map((a) => toCommandRow(known, a)),
       commits: state.git.commits.map((c) => ({ sha: c.sha, at: c.at, callId: c.callId })),
       ...(unrecorded ? { unrecorded } : {}),
-      ...(unread ? { unread } : {}),
-      ...(filesAreAFloor(state) ? { atLeast: true as const } : {}),
+      ...more,
       ...(scratch ? { scratch } : {}),
     },
     verified: {
@@ -804,6 +809,7 @@ function verdict(
   active: { title: string; startedAt: string; refs: string[] } | undefined,
   judged: SessionJudgment,
   attention: number,
+  unneeded: NothingToCheck | undefined,
 ): VerdictView {
   const files = Object.values(state.files).filter((file) => !judged.scratch.has(file.path));
   const changed = countChanges(state).files;
@@ -908,7 +914,7 @@ function verdict(
               : notes.length > 0
                 ? `${
                     counted === 0
-                      ? 'No code changed.'
+                      ? `No code ${atLeast ? 'change is known' : 'changed'}.`
                       : `Ran after the last code change${atLeast ? ' that is known' : ''}.`
                   } ${someNames(notes)} changed later.`
                 : changed > 0
@@ -935,9 +941,7 @@ function verdict(
       epistemic: 'observed',
       because: named
         ? `No checks were observed in this session. ${named}`
-        : judged.documents.length > 0
-          ? ONLY_DOCUMENTS
-          : 'No checks were observed in this session.',
+        : (unneeded?.because ?? 'No checks were observed in this session.'),
       refs: [],
     };
 
@@ -1116,8 +1120,6 @@ export function checkableFiles<T extends Pick<FileRow, 'aside' | 'verifiedAfter'
   return files.filter((file) => file.verifiedAfter || !file.aside);
 }
 
-export const ONLY_DOCUMENTS = 'Only documents changed, and no check has to cover them.';
-
 /** What is to say about a file that no check covers and none has to. */
 export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined {
   const left = files.filter((file) => file.aside && !file.verifiedAfter);
@@ -1126,6 +1128,44 @@ export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined 
   const name = file.path.slice(file.path.lastIndexOf('/') + 1);
   const source = sourceOf(file);
   return source ? `${name}: ${source}, and no check covers it.` : `${name} changed later.`;
+}
+
+export interface NothingToCheck {
+  /**
+   * What is known: that `only` documents changed, that `documents` changed and commands may have
+   * changed more, or, where only their words name the files, no change at all.
+   */
+  known: 'only' | 'documents' | 'none';
+  because: string;
+}
+
+/**
+ * What to say where no check has to cover any of the changed files. The one place that decides
+ * whether this is an all-clear: it is none as soon as a command may have changed more.
+ */
+export function nothingToCheck(
+  files: ReadonlyArray<FileRow>,
+  { atLeast, unread }: Pick<SessionView['changes'], 'atLeast' | 'unread'>,
+): NothingToCheck | undefined {
+  if (files.length === 0 || checkableFiles(files).length > 0) return undefined;
+  const named = files.filter(sourceOf);
+  if (!atLeast && named.length === 0)
+    return {
+      known: 'only',
+      because: 'Only documents changed, and no check has to cover them.',
+    };
+  const recorded = named.length < files.length;
+  const because = [
+    recorded
+      ? 'Only documents are known to have changed.'
+      : 'No check was observed that covers the changed files.',
+    besideChecks(named),
+    unread?.text,
+  ];
+  return {
+    known: recorded ? 'documents' : 'none',
+    because: because.filter(Boolean).join(' '),
+  };
 }
 
 function claimLine(c: Claim): Line {

@@ -3,13 +3,14 @@ import {
   checkableFiles,
   type FileRow,
   lineDelta,
+  nothingToCheck,
   type SessionView,
   type VerificationRow,
 } from '@salidium/core';
 import { useMemo, useState } from 'react';
 import { basename, dirname, shortPath, timeOfDay } from '../lib/format.ts';
 import { checkResult, fileVerificationBadge, noteUnderResult } from '../lib/outcome.ts';
-import { noCheckNeeded, partitionFiles } from '../lib/sessionHygiene.ts';
+import { partitionFiles } from '../lib/sessionHygiene.ts';
 import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
 import { CheckNote, OfAnotherSession, StillFailing } from './CheckNote.tsx';
@@ -94,7 +95,7 @@ export function EvidenceSheet({
       ? repoFiles
       : view.changes.files;
   const counted = useMemo(() => checkableFiles(activeFiles), [activeFiles]);
-  const unneeded = noCheckNeeded(activeFiles);
+  const unneeded = nothingToCheck(activeFiles, view.changes)?.because;
   const coveredCount = counted.filter((f) => f.verifiedAfter).length;
   const coveragePct = counted.length > 0 ? Math.round((coveredCount / counted.length) * 100) : 0;
 
