@@ -1477,7 +1477,7 @@ function leftSection(state: RunState): SessionView['left'] {
   const remainingClaims = state.claims.filter(
     (c) => c.kind === 'remaining' && !c.agentId && (!lastTurn || c.turnId === lastTurn.id),
   );
-  for (const c of remainingClaims.slice(-5))
+  for (const c of remainingClaims.slice(-8))
     items.push({
       id: `claim:${c.id}`,
       text: c.text,

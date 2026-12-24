@@ -184,8 +184,73 @@ export function looksLikeTask(text: string): boolean {
   return true;
 }
 
+/**
+ * A task inside a paragraph, behind another sentence: "The page works. Remaining: update the docs."
+ * Stricter than a line of its own, because here "Remaining budget is fine." is prose.
+ */
+const TASK_BEHIND_PROSE =
+  /^(?:(?:todo|remaining|next steps?|left to do|still (?:to do|open|left)|follow-?ups?|out of scope|not (?:yet )?done)\s*:\s*\S|(?:you|we|i) (?:will )?still (?:need|have) to\b|still needs? to\b|(?:i|we) (?:have not|haven't|did not|didn't)\b.*\byet\b|(?:i|we) did(?: not|n't) get to\b)/i;
+
+function isTaskBehindProse(sentence: string): boolean {
+  const t = forMatching(plainText(sentence).trim());
+  return t.length <= TASK_MAX && TASK_BEHIND_PROSE.test(t) && !announcesList(t);
+}
+
+/** A heading, alone in its line, that says that what stands below it is still to be done. */
+const LEFT_HEADING =
+  /^(?:(?:the |my )?(?:next steps?|remaining(?: (?:work|tasks?|items?|steps?|todos?))?|to[- ]?dos?|follow-?ups?|(?:open|outstanding) (?:items?|points?|tasks?|work))|what(?:'s| is) (?:still )?(?:left(?: to do)?|open|missing|outstanding)|still (?:to do|to be done|open|left|missing|needed|needs?|remaining)|left to do|not (?:yet )?(?:done|finished|implemented|handled)(?: yet)?)$/i;
+const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}[.)])\s+(?:\[([ xX])\]\s+)?(\S.*)$/;
+/** Advice and offers are no work that the agent left. */
+const OFFER =
+  /^(?:consider|optional(?:ly)?|maybe|perhaps|if you|you (?:could|can|may|might)|feel free|let me know|want me)\b/i;
+const LEFT_ITEMS = 8;
+
+/**
+ * The items of the lists that a message puts under such a heading, and the message without them.
+ * Read alone, an item such as "Update the docs" is no more than a sentence: the heading says what
+ * it is. A box that is ticked is done.
+ */
+function readLeftLists(text: string): { items: string[]; rest: string } {
+  const items: string[] = [];
+  const rest: string[] = [];
+  /** The lines since such a heading, how far its items stand in, and whether one is a task. */
+  let list: { lines: string[]; indent?: number; found?: true } | undefined;
+  let fenced = false;
+  const close = () => {
+    // A list of offers stays what it was.
+    if (list && !list.found) rest.push(...list.lines);
+    list = undefined;
+  };
+  for (const line of text.split('\n')) {
+    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
+    const item = fenced ? null : LIST_ITEM.exec(line);
+    if (list && (item || line.trim() === '')) {
+      list.lines.push(line);
+      const indent = line.search(/\S/);
+      if (item) list.indent ??= indent;
+      // What stands further in belongs to the item above it.
+      if (!item || indent > (list.indent ?? 0) + 1) continue;
+      const said = plainText(item[2] ?? '').trim();
+      if (item[1]?.toLowerCase() === 'x' || OFFER.test(said) || isQuestion(said)) continue;
+      items.push(said);
+      list.found = true;
+      continue;
+    }
+    close();
+    // Without a colon or a mark of its own, such a line is a sentence.
+    if (!fenced && line.length <= 80 && /:\W*$|^\s*(?:#{1,6}\s|\*\*|__)/.test(line)) {
+      const words = forMatching(plainText(line).trim()).replace(/^\d{1,2}[.)]\s+|[\s:]+$/g, '');
+      if (LEFT_HEADING.test(words)) list = { lines: [line] };
+    }
+    if (!list) rest.push(line);
+  }
+  close();
+  return { items: items.slice(0, LEFT_ITEMS), rest: rest.join('\n') };
+}
+
 function scoreRemaining(t: string): Classification | undefined {
-  if (looksLikeTask(t)) return { kind: 'remaining', confidence: LEAD_ANCHORED, rule: 'task-lead' };
+  if (looksLikeTask(t) || (sentenceCount(t) <= 1 && isTaskBehindProse(t)))
+    return { kind: 'remaining', confidence: LEAD_ANCHORED, rule: 'task-lead' };
   // The words appear constantly in prose *about* what is left. Recorded, never asserted.
   if (/\b(remaining|still need|not yet|left to do|follow-?up|todo)\b/i.test(t))
     return { kind: 'remaining', confidence: BODY_ONLY, rule: 'task-word-in-body' };
@@ -416,7 +481,16 @@ function segments(text: string): string[] {
     const t = para.trim();
     if (!t) continue;
     if (t.length <= 240) {
-      out.push(t);
+      let prose = '';
+      for (const sentence of t.split(/(?<=[.!?])\s+(?=[A-Z])/)) {
+        if (prose === '' || !isTaskBehindProse(sentence))
+          prose += prose === '' ? sentence : ` ${sentence}`;
+        else {
+          out.push(prose, sentence);
+          prose = '';
+        }
+      }
+      if (prose !== '') out.push(prose);
       continue;
     }
     for (const sentence of t.split(/(?<=[.!?:])\s+(?=[A-Z\d])/)) {
@@ -490,7 +564,8 @@ export function extractClaims(text: string, phase: Phase, max = 5): ExtractedCla
     if (q) out.push({ kind: 'question', text: q, confidence: LEAD_ANCHORED, rule: 'question' });
   }
 
-  for (const segment of segments(text)) {
+  const left = readLeftLists(text);
+  for (const segment of segments(left.rest)) {
     const c = classifySegment(segment, phase);
     const flat = clipSegment(plainText(segment));
     if (!flat) continue;
@@ -508,6 +583,13 @@ export function extractClaims(text: string, phase: Phase, max = 5): ExtractedCla
     seen.add(key);
     out.push({ kind: c.kind, text: flat, confidence: c.confidence, rule: c.rule });
     if (out.length >= max) break;
+  }
+
+  for (const item of left.items) {
+    const flat = clipSegment(item);
+    if (flat.length < 3 || seen.has(`remaining:${flat}`)) continue;
+    seen.add(`remaining:${flat}`);
+    out.push({ kind: 'remaining', text: flat, confidence: LEAD_ANCHORED, rule: 'task-list' });
   }
 
   if (out.length > 0) return out;

@@ -292,3 +292,49 @@ describe('messages made of marker runs', () => {
     );
   });
 });
+
+describe('what the agent says is left', () => {
+  const left = (text: string) =>
+    extractClaims(text, 'final').flatMap(({ kind, text: said }) =>
+      kind === 'remaining' ? [said] : [],
+    );
+
+  it.each([
+    'Done.\n\nNext steps:\n- Update the docs\n- Publish the package',
+    '**Still to do:**\n1. Update the docs\n2. Publish the package',
+    '## Remaining\n\n- [ ] Update the docs\n- [x] Fix the sum\n- [ ] Publish the package',
+    'What’s left:\n\n* Update the docs\n  * the price list\n* Publish the package\n\nAll tests pass.',
+    '### 3. Remaining work\n- **Update the docs**\n- Publish the package\n- Consider a cache',
+  ])('is every item of a list under such a heading: %j', (text) => {
+    expect(left(text)).toEqual(['Update the docs', 'Publish the package']);
+  });
+
+  it.each([
+    ['The page works. Remaining: update the docs.', 'Remaining: update the docs.'],
+    ['The page works. You still need to update the docs.', 'You still need to update the docs.'],
+    ['The page works. I have not updated the docs yet.', 'I have not updated the docs yet.'],
+    ['Two tests fail. We didn’t get to the docs.', 'We didn’t get to the docs.'],
+  ])('is found behind another sentence: %s', (text, said) => {
+    expect(left(text)).toEqual([said]);
+  });
+
+  it.each([
+    'Next steps you could consider:\n- Add a cache\n- Use a CDN',
+    'Next steps:\n- Consider a cache\n- If you want, I can add a CDN',
+    'I kept the open list:\n- a.ts\n- b.ts',
+    'Open:\n- the file menu',
+    'The page works. Remaining budget is 3.',
+    'The page works. I did not touch the docs.',
+    '```\nNext steps:\n- Update the docs\n```',
+  ])('is not an offer, nor prose, nor code: %j', (text) => {
+    expect(left(text)).toEqual([]);
+  });
+
+  it('comes on top of what the message says before it, and ends after eight', () => {
+    const before = Array.from({ length: 6 }, (_, i) => `I found the bug in \`a${i}.ts\`.`);
+    const items = Array.from({ length: 12 }, (_, i) => `- Update page ${i}`);
+    const text = `${before.join('\n\n')}\n\nNext steps:\n${items.join('\n')}`;
+    expect(left(text)).toHaveLength(8);
+    expect(extractClaims(text, 'final')).toHaveLength(13);
+  });
+});
