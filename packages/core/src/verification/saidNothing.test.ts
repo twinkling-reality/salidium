@@ -533,8 +533,7 @@ describe('what is said of a file that no check covered', () => {
     if (kind === 'document') events.push(...b.edit('k', whole('README.md'), 3, 1));
     if (kind === 'words') run('k', "sed -i '' s/a/b/ src/named.ts");
     if (kind === 'scratch') {
-      run('k', "cat > try.ts <<'EOF'\nx\nEOF\nnode try.ts");
-      run('k2', 'rm try.ts');
+      run('k', "cat > try.ts <<'EOF'\nx\nEOF\nnode try.ts; rm try.ts");
     }
     if (kind === 'shared') {
       run('k', 'make deploy', '', ['src/other.ts']);

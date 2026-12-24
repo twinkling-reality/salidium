@@ -934,7 +934,8 @@ function onToolCompleted(state: RunState, e: StoredEventOf<'tool.completed'>, lo
 
   switch (e.result.kind) {
     case 'fileChanges':
-      for (const change of e.result.changes) applyFileChange(state, a, change, e, log, turn);
+      for (const change of e.result.changes)
+        applyFileChange(state, a, change, e, log, turn, { byTool: true });
       break;
     case 'command':
       onCommandCompleted(state, a, e, log, turn);
@@ -1024,7 +1025,7 @@ function upgradeCompletedActivity(
           state.issues = state.issues.filter(
             (issue) => issue.callId !== a.callId || issue.kind !== 'patchFailed',
           );
-        applyFileChange(state, a, change, e, log, turn);
+        applyFileChange(state, a, change, e, log, turn, { byTool: true });
         continue;
       }
       const oldLines = old.linesAdded + old.linesRemoved;

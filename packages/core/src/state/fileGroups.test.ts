@@ -4,8 +4,10 @@ import { composeCanvasBrief, querySession } from '../index.ts';
 import { projectSession } from '../projections/projectSession.ts';
 import { summarizeSession } from '../projections/summarizeSession.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
+import { markShared } from './commandWrites.ts';
 import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
+import type { RunState } from './runState.ts';
 
 /** Which changed files a check has to cover, which are only named, and which are not counted. */
 const ROOT = '/work/shop';
@@ -116,7 +118,6 @@ describe('what a check printed or reported', () => {
 describe('a file that is there no more', () => {
   const script = "cat > tools/days.py <<'EOF'\nprint(1)\nEOF\npython3 tools/days.py";
   it.each<[string, Step[]]>([
-    ['made and removed by commands', [{ run: script }, { run: 'rm -rf tools/days.py' }]],
     ['made and removed in one command', [{ run: `${script}\nrm tools/days.py` }]],
     [
       'recorded both times',
@@ -136,11 +137,39 @@ describe('a file that is there no more', () => {
 
   it.each<[string, Step[]]>([
     ['it was there before', [{ run: 'x', records: [['tools/days.py', 'delete']] }]],
+    // `cat >` also writes over a file that was there.
+    ['only words say that it was made', [{ run: script }, { run: 'rm -rf tools/days.py' }]],
     ['it was only changed here', ['tools/days.py', { run: 'rm tools/days.py' }]],
     ['it may still be there', [{ run: script }, { run: 'test -f x || rm tools/days.py' }]],
     ['it was made again', [{ run: script }, { run: 'rm tools/days.py' }, { run: script }]],
   ])('stays in the count when %s', (_what, steps) => {
     expect(session(PAY, ...steps).files).toContain('tools/days.py');
+  });
+});
+
+describe('a file whose place or owner changes later', () => {
+  /** What is kept from one event to the next has to be what a read from the start gives. */
+  const again = (state: RunState) => {
+    const copy = structuredClone(state);
+    const now = Date.parse(state.lastEventAt ?? '') + 1000;
+    expect(projectSession(state, now)).toEqual(projectSession(copy, now));
+  };
+
+  it('has to be checked again when a document became code', () => {
+    const { state, trust, view } = session(PAY, 'notes.md', TESTS, {
+      run: 'mv notes.md src/notes.ts',
+    });
+    expect(trust).toBe('unchecked');
+    expect(view.verified.runs[0]?.stale).toBe(true);
+    again(state);
+  });
+
+  it('makes no floor of the count once another session may have changed it', () => {
+    const { state, view } = session(PAY, { run: "sed -i '' s/a/b/ src/tax.ts" });
+    expect(view.changes.atLeast).toBe(true);
+    markShared(state, 'c1', [`${ROOT}/src/tax.ts`]);
+    again(state);
+    expect(projectSession(state, 0).changes.atLeast).toBeUndefined();
   });
 });
 
@@ -150,12 +179,12 @@ describe('what the work leaves behind', () => {
     '/tmp/fix.py',
     '/var/folders/ab/T/x.json',
     '/Users/sam/.claude/projects/shop/memory/MEMORY.md',
-    'node_modules/.vite/results.json',
-    'pkg/__pycache__/pay.cpython-312.pyc',
-    'packages/a/coverage/lcov-report/index.html',
-    '.DS_Store',
-  ])('is not counted: %s', (path) => {
-    const { files, view, trust } = session(PAY, TESTS, path);
+    { run: 'npm i', records: ['node_modules/.vite/results.json'] },
+    { run: 'python3 a.py', records: ['pkg/__pycache__/pay.cpython-312.pyc'] },
+    { run: 'make cov', records: ['packages/a/coverage/lcov-report/index.html'] },
+    { run: 'open .', records: ['.DS_Store'] },
+  ])('is not counted: %j', (step) => {
+    const { files, view, trust } = session(PAY, TESTS, step);
     expect([files, trust]).toEqual([[PAY], 'verified']);
     expect(view.turns[0]).toMatchObject({ files: [`${ROOT}/${PAY}`], linesAdded: 3 });
     expect(view.verdict.because).toBe('Ran after the last of 1 file changed.');
@@ -165,6 +194,10 @@ describe('what the work leaves behind', () => {
     'dist/index.js',
     'build/main.css',
     'src/coverage/index.ts',
+    // An edit tool changed them, and that is no report and no cache.
+    'src/coverage/styles.css',
+    'src/coverage/plans.json',
+    'packages/a/test-results/table.ts',
     '/Users/sam/.claude/settings.json',
     '/work/other/src/a.ts',
   ])('is not this: %s', (path) => {

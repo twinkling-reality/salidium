@@ -181,7 +181,6 @@ export function applyCommandWrites(
       inferred: true,
     };
     if (!existing) {
-      if (write.whole) file.made = true;
       setEntry(state.files, path, file);
       state.counters.filesChanged += 1;
     }

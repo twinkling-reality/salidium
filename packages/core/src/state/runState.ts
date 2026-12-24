@@ -209,6 +209,8 @@ export interface FileState {
   gone?: true;
   /** The last change is what a check printed or reported into it. */
   printed?: true;
+  /** An edit tool changed it, so it is no leftover, wherever it lies in the project. */
+  meant?: true;
 }
 
 /** A command that writes, but whose words do not say which files. */

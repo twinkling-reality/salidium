@@ -1,6 +1,7 @@
 import type { FileChange, FileChangeKind, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
 import { forgetEdits, noteEdit, outdateRuns } from './editOrder.ts';
+import { groupOf } from './fileGroups.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
@@ -100,8 +101,14 @@ export function renameFile(state: RunState, old: string, path: string): void {
       outdateRuns(state, there);
     }
   } else {
+    const group = groupOf(state, from);
     from.path = path;
     setEntry(state.files, path, from);
+    // A document that becomes code has to be checked, and the runs before did not.
+    if (groupOf(state, from) !== group) {
+      forgetEdits(state);
+      outdateRuns(state, from);
+    }
   }
 }
 
@@ -127,7 +134,11 @@ export function applyFileChange(
   log: ChangeLog,
   turn: Turn | undefined,
   /** For a change that a command made: where in it the change stands, and whether a check wrote it. */
-  { place, printed }: { place?: number | undefined; printed?: boolean } = {},
+  {
+    place,
+    printed,
+    byTool,
+  }: { place?: number | undefined; printed?: boolean; byTool?: boolean } = {},
 ) {
   if (!change.applied) {
     state.issues.push({
@@ -179,6 +190,7 @@ export function applyFileChange(
     if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
   } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
   delete file.inferred;
+  if (byTool) file.meant = true;
   if (change.userModifiedBefore) file.userModifiedBefore = true;
   if (change.linesUnknown) {
     file.linesUnknown = true;

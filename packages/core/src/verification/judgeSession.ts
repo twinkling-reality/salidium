@@ -68,6 +68,7 @@ interface KeptFile {
   path: string;
   gone: true | undefined;
   printed: true | undefined;
+  shared: true | undefined;
   inferred: boolean;
   at: string;
   seq: number | undefined;
@@ -198,6 +199,7 @@ export function judgeSession(state: RunState): SessionJudgment {
         place: file.lastChangePlace,
         gone: file.gone,
         printed: file.printed,
+        shared: file.shared,
         run: coveringRun(known.passes, file, base),
         refuted: undefined,
       };
@@ -256,6 +258,7 @@ function isSameChange(entry: KeptFile, file: FileState): boolean {
     entry.callId === file.lastCallId &&
     entry.gone === file.gone &&
     entry.printed === file.printed &&
+    entry.shared === file.shared &&
     entry.place === file.lastChangePlace
   );
 }

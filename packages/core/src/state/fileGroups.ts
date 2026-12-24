@@ -12,7 +12,8 @@ import type { FileState, RunState } from './runState.ts';
 export type FileGroup = 'judged' | 'document' | 'scratch';
 
 /**
- * What installs, runners and caches leave behind. Not `dist` or `build`: some projects keep these.
+ * What installs, runners and caches leave behind. Not `dist` or `build`: some projects keep these,
+ * and not what an edit tool changed there.
  * A folder called `coverage` can hold code, so there only a report counts.
  */
 const LEFT_BEHIND =
@@ -25,24 +26,25 @@ const DOCUMENT = /\.(?:md|markdown|rst|adoc|log)$|(?:^|\/)docs?\/(?:.*\/)?[^/]*\
 
 const known = new WeakMap<RunState, { cwd: string; groups: Map<string, FileGroup> }>();
 
-function groupOfPath(state: RunState, path: string): FileGroup {
+function groupOfPath(state: RunState, path: string, meant: boolean): FileGroup {
   let memory = known.get(state);
   if (memory?.cwd !== state.cwd) {
     memory = { cwd: state.cwd, groups: new Map() };
     known.set(state, memory);
   }
-  let group = memory.groups.get(path);
+  const key = meant ? `${path}\0` : path;
+  let group = memory.groups.get(key);
   if (group === undefined) {
-    group = readPath(path, state.cwd);
-    memory.groups.set(path, group);
+    group = readPath(path, state.cwd, meant);
+    memory.groups.set(key, group);
   }
   return group;
 }
 
-function readPath(path: string, cwd: string): FileGroup {
+function readPath(path: string, cwd: string, meant: boolean): FileGroup {
   const whole = resolveFolder(cwd || undefined, path) ?? path;
   const inside = cwd !== '' && isWithinFolder(cwd, whole);
-  if (LEFT_BEHIND.test(inside ? pathBelow(cwd, whole) : whole)) return 'scratch';
+  if (!meant && LEFT_BEHIND.test(inside ? pathBelow(cwd, whole) : whole)) return 'scratch';
   if (!inside && (MEMORY.test(whole) || (cwd !== '' && TEMPORARY.test(whole)))) return 'scratch';
   return DOCUMENT.test(whole) ? 'document' : 'judged';
 }
@@ -51,7 +53,7 @@ function readPath(path: string, cwd: string): FileGroup {
 const isPassing = (file: FileState) => file.printed === true || (file.made && file.gone) === true;
 
 export function groupOf(state: RunState, file: FileState): FileGroup {
-  return isPassing(file) ? 'scratch' : groupOfPath(state, file.path);
+  return isPassing(file) ? 'scratch' : groupOfPath(state, file.path, file.meant === true);
 }
 
 /**
