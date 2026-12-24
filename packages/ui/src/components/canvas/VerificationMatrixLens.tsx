@@ -12,7 +12,12 @@ import { buildFixIssuesPrompt, hasSessionOpenIssues } from '../../lib/agentPromp
 import { copyText } from '../../lib/copy.ts';
 import { basename } from '../../lib/format.ts';
 import { fileVerificationBadge } from '../../lib/outcome.ts';
-import { partitionFiles, splitDisplayPath, uncoveredReason } from '../../lib/sessionHygiene.ts';
+import {
+  coveragePercent,
+  partitionFiles,
+  splitDisplayPath,
+  uncoveredReason,
+} from '../../lib/sessionHygiene.ts';
 import { CheckNote, OfAnotherSession, StillFailing } from '../CheckNote.tsx';
 import { FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
@@ -101,7 +106,7 @@ export function VerificationMatrixLens({
     : hasAside
       ? 'recorded edit'
       : `${known ? 'known ' : ''}edited file`;
-  const pct = totalFiles > 0 ? Math.round((verifiedFiles.length / totalFiles) * 100) : 100;
+  const pct = coveragePercent(view, verifiedFiles.length, totalFiles);
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
   const failures = openFailures(view.verified.runs);
   // Why files count as unchecked, or how the check that covers them was read.
@@ -186,11 +191,13 @@ export function VerificationMatrixLens({
             <strong>
               {`${verifiedFiles.length} of ${totalFiles}${known} edited ${totalFiles === 1 ? 'file' : 'files'} verified after last edit`}
             </strong>
-            <span className="mono num">{pct}% covered</span>
+            {pct !== undefined && <span className="mono num">{pct}% covered</span>}
           </div>
-          <div className="ver-meter-bar" aria-hidden="true">
-            <span className="ver-meter-fill" style={{ width: `${pct}%` }} />
-          </div>
+          {pct !== undefined && (
+            <div className="ver-meter-bar" aria-hidden="true">
+              <span className="ver-meter-fill" style={{ width: `${pct}%` }} />
+            </div>
+          )}
           <StillFailing view={view} />
           <OfAnotherSession files={effectiveFiles} />
           <CheckNote note={coverageNote} />

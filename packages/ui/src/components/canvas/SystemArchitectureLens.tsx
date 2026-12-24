@@ -26,7 +26,12 @@ import {
   providerKey,
   providerLabel,
 } from '../../lib/providerLabel.ts';
-import { cleanModelLabel, NO_EDITS_RECORDED, partitionFiles } from '../../lib/sessionHygiene.ts';
+import {
+  cleanModelLabel,
+  coveragePercent,
+  NO_EDITS_RECORDED,
+  partitionFiles,
+} from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
 import type { CanvasDensity } from '../../store/appStore.ts';
 import { CheckNote, OfAnotherSession, StillFailing } from '../CheckNote.tsx';
@@ -426,8 +431,7 @@ export function SystemArchitectureLens({
   );
   const unneeded = nothingToCheck(displayedFiles, view.changes)?.because;
   const totalFilesCount = checkableFiles(displayedFiles).length;
-  const verifiedPct =
-    totalFilesCount > 0 ? Math.round((verifiedFilesCount / totalFilesCount) * 100) : 100;
+  const verifiedPct = coveragePercent(view, verifiedFilesCount, totalFilesCount);
   const specView = useMemo<SessionView>(() => {
     if (repoFiles.length === 0 || repoFiles.length >= view.changes.files.length) return view;
     const repoPaths = new Set(repoFiles.map((f) => f.path));
@@ -769,12 +773,14 @@ export function SystemArchitectureLens({
                     <div className="sys-cov-head">
                       <span className="sys-stack-label">Coverage</span>
                       <span className="mono num sys-cov-pct">
-                        {`${verifiedFilesCount}/${totalFilesCount}${view.changes.atLeast ? ' known' : ''} · ${verifiedPct}%`}
+                        {`${verifiedFilesCount}/${totalFilesCount}${view.changes.atLeast ? ' known' : ''}${verifiedPct === undefined ? '' : ` · ${verifiedPct}%`}`}
                       </span>
                     </div>
-                    <div className="ver-meter-bar" aria-hidden="true">
-                      <span className="ver-meter-fill" style={{ width: `${verifiedPct}%` }} />
-                    </div>
+                    {verifiedPct !== undefined && (
+                      <div className="ver-meter-bar" aria-hidden="true">
+                        <span className="ver-meter-fill" style={{ width: `${verifiedPct}%` }} />
+                      </div>
+                    )}
                     <StillFailing view={view} />
                     <OfAnotherSession files={displayedFiles} />
                   </div>

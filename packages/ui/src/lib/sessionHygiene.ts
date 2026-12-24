@@ -217,6 +217,19 @@ export const NOTHING_TO_CHECK: Record<NothingToCheck['known'], string> = {
 };
 
 /**
+ * How many percent of the files a passing check covers. Nothing while a check fails: "100%" and a
+ * full bar would read as all being well. Rounded down, so that 100 means every file.
+ */
+export function coveragePercent(
+  view: Pick<SessionView, 'verified'>,
+  covered: number,
+  total: number,
+): number | undefined {
+  if (total === 0 || openFailures(view.verified.runs).length > 0) return undefined;
+  return Math.floor((covered / total) * 100);
+}
+
+/**
  * Single truthful verification assessment shared across Brief prose, Checks, and Dock
  * guidance. Prevents contradictory text such as claiming checks passed after edits when
  * modified repository files remain unverified.

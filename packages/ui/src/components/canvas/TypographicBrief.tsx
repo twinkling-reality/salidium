@@ -19,6 +19,7 @@ import { isAutomaticModel } from '../../lib/modelName.ts';
 import { checkResult, fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
 import {
   cleanModelLabel,
+  coveragePercent,
   isNoisePath,
   NO_EDITS_RECORDED,
   NOTHING_TO_CHECK,
@@ -549,10 +550,11 @@ export function TypographicBrief({
   });
 
   const unverifiedRepoFiles = repoFiles.filter(isUnchecked);
-  const coveragePct =
-    verificationTruth.repoTotal > 0
-      ? Math.round((verificationTruth.repoVerified / verificationTruth.repoTotal) * 100)
-      : 100;
+  const coveragePct = coveragePercent(
+    view,
+    verificationTruth.repoVerified,
+    verificationTruth.repoTotal,
+  );
 
   const ex = displayedExplanation;
   const converging = Boolean(ex && ex.why.lanes.length > 1);
@@ -845,12 +847,14 @@ export function TypographicBrief({
                   <div className="ev-ledger-cov-row">
                     <span className="ev-ledger-cov-label">{verificationTruth.headline}</span>
                     <span className="mono num ev-ledger-cov-pct">
-                      {`${verificationTruth.repoVerified}/${verificationTruth.repoTotal}${view.changes.atLeast ? ' known' : ''} · ${coveragePct}%`}
+                      {`${verificationTruth.repoVerified}/${verificationTruth.repoTotal}${view.changes.atLeast ? ' known' : ''} ${coveragePct === undefined ? 'covered' : `· ${coveragePct}%`}`}
                     </span>
                   </div>
-                  <div className="ver-meter-bar ev-ledger-bar" aria-hidden="true">
-                    <span className="ver-meter-fill" style={{ width: `${coveragePct}%` }} />
-                  </div>
+                  {coveragePct !== undefined && (
+                    <div className="ver-meter-bar ev-ledger-bar" aria-hidden="true">
+                      <span className="ver-meter-fill" style={{ width: `${coveragePct}%` }} />
+                    </div>
+                  )}
                   <OfAnotherSession files={repoFiles} />
                 </div>
               )}

@@ -1292,7 +1292,7 @@ describe('SessionCanvas', () => {
     expect(script[3]).not.toContain(note);
   });
 
-  it('names the check that still fails beside a coverage of 100%', () => {
+  it('shows how full the coverage is only while no check fails', () => {
     const view = makeSessionView();
     const [run] = view.verified.runs;
     if (!run) throw new Error('no run');
@@ -1318,8 +1318,8 @@ describe('SessionCanvas', () => {
       );
     const sheet = () =>
       renderToStaticMarkup(<EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />);
-    for (const html of [page('system'), page('verification'), sheet()]) {
-      expect(html).toContain('100%');
+    for (const html of [page('brief'), page('system'), page('verification'), sheet()]) {
+      expect(html).toMatch(/100%.*(?:ver-meter|ev-sheet)-(?:bar-)?fill/);
       expect(html).not.toContain('still failing');
     }
 
@@ -1330,7 +1330,9 @@ describe('SessionCanvas', () => {
       run,
     ];
     for (const html of [page('system'), page('verification'), sheet()]) {
-      expect(html).toContain('100%');
+    expect(page('brief')).toContain('2 checks failing');
+    expect(page('brief')).not.toMatch(/· \d+%|ver-meter-fill/);
+      expect(html).not.toMatch(/\d% covered|· \d+%|num">\d+%|(?:ver-meter|ev-sheet)-(?:bar-)?fill/);
       expect(html).toContain('The typecheck and lint are still failing.');
     }
   });
@@ -1458,6 +1460,45 @@ describe('SessionCanvas', () => {
   });
 
   it('renders scannable milestone timeline and collapses consecutive exploration chatter in Steps lens', async () => {
+  it('offers nothing that changes something to a device that can only read', async () => {
+    const page = async () => {
+      const mounted = await mountWithMiniDom(
+        <>
+          <SessionCanvas
+            view={makeSessionView()}
+            sessionId="sess-1"
+            provider="claude-code"
+            cwd="/repo"
+            displayedExplanation={undefined}
+            showingPersonalized={false}
+            hasAlternate={false}
+            personalizerOpen={false}
+            onClosePersonalizer={() => {}}
+            hasCurrentPresentation={false}
+            explanationStatus="disabled"
+            explanationCadence="off"
+            lens="brief"
+            onRef={() => {}}
+          />
+          <RepoAccessCard root="/repo" onAllowRepository={() => {}} />
+        </>,
+      );
+      const html = mounted.html();
+      await mounted.unmount();
+      return html;
+    };
+    const offers = /Turn on written summaries|Allow this repository|map allow|prompt/;
+    expect(await page()).toMatch(offers);
+    useAppStore.setState({ authRealm: 'companion-readonly' });
+    try {
+      const html = await page();
+      expect(html).not.toMatch(offers);
+      expect(html).toContain('on the computer that runs Salidium');
+    } finally {
+      useAppStore.setState({ authRealm: 'owner' });
+    }
+  });
+
     const view = makeSessionView();
     const [firstTurn, secondTurn] = view.turns;
     if (!firstTurn || !secondTurn) throw new Error('expected baseline turns');

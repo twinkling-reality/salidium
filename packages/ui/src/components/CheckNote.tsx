@@ -13,7 +13,7 @@ export function CheckNote({ note }: { note?: string }) {
 
 /**
  * Stands under a coverage. Files count as covered when a check passed after their last edit, so
- * the bar can be full while another check fails, and alone it would read as all being well.
+ * every file can be covered while another check fails, and the count alone would read as all well.
  */
 export function StillFailing({ view }: { view: Pick<SessionView, 'verified'> }) {
   const sentence = stillFailing(view);
