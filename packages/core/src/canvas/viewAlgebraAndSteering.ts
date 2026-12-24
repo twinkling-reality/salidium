@@ -962,7 +962,7 @@ export function compileSteeringBrief(
   lines.push(`### 1. Observed Session State (\`observed\`)`);
   lines.push(`- **Verdict**: ${view.verdict.headline}`);
   lines.push(
-    `- **Scope**: ${view.changes.files.length} modified ${view.changes.files.length === 1 ? 'file' : 'files'} ${lineCounts ? `(${lineCounts}) ` : ''}across ${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'}.`,
+    `- **Scope**: ${view.changes.atLeast ? 'at least ' : ''}${view.changes.files.length} modified ${view.changes.files.length === 1 ? 'file' : 'files'} ${lineCounts ? `(${lineCounts}) ` : ''}across ${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'}.`,
   );
   if (delta) {
     lines.push(

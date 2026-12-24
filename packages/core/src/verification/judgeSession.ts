@@ -1,3 +1,4 @@
+import { groupOf, scratchFiles } from '../state/fileGroups.ts';
 import type { FileState, RunState, Verification } from '../state/runState.ts';
 import {
   canChangeOpenFailures,
@@ -19,8 +20,15 @@ export interface SessionJudgment {
   refuted: ReadonlyMap<string, Verification>;
   /** Changed files no full check vouches for. */
   uncovered: FileState[];
-  /** Files that only words name, beside recorded ones: shown, and no check has to cover them. */
+  /**
+   * Shown, and no check has to cover them: files that only words name beside recorded ones, and
+   * documents that changed after the checks.
+   */
   aside: ReadonlySet<string>;
+  /** Those of them that are documents, the newest change first. */
+  documents: readonly FileState[];
+  /** What the work leaves behind. In no other list here, and not counted. */
+  scratch: ReadonlySet<string>;
   /** The newest full pass of a kind that covers code, whether or not it still covers anything. */
   lastPass?: Verification;
   /** The newest pass of a part, when it is newer than any full pass. */
@@ -58,6 +66,8 @@ interface Kept {
 
 interface KeptFile {
   path: string;
+  gone: true | undefined;
+  printed: true | undefined;
   inferred: boolean;
   at: string;
   seq: number | undefined;
@@ -162,12 +172,17 @@ export function judgeSession(state: RunState): SessionJudgment {
     return known.judgment;
   const before = known.cwd === state.cwd ? known.files : new Map<string, KeptFile>();
   const now = new Map<string, KeptFile>();
-  const recorded = files.some((file) => !file.inferred);
+  const scratch = scratchFiles(state);
+  const isDocument = (file: FileState) => groupOf(state, file) === 'document';
+  const recorded = files.some(
+    (file) => !file.inferred && !scratch.has(file.path) && !isDocument(file),
+  );
   const covered = new Map<string, Verification>();
   const uncovered: FileState[] = [];
   const refuted = new Map<string, Verification>();
   const sameFailures = known.against === failures;
   const aside = new Set<string>();
+  const documents: FileState[] = [];
   for (const file of files) {
     let entry = before.get(file.path);
     const lastRun = entry?.run;
@@ -181,13 +196,21 @@ export function judgeSession(state: RunState): SessionJudgment {
         seq: file.lastChangeSeq,
         callId: file.lastCallId,
         place: file.lastChangePlace,
+        gone: file.gone,
+        printed: file.printed,
         run: coveringRun(known.passes, file, base),
         refuted: undefined,
       };
     if (!sameFailures || entry !== before.get(file.path) || entry.run !== lastRun)
       entry.refuted = entry.run && contradictingRun(failures, entry.run, file, base);
     now.set(file.path, entry);
+    if (scratch.has(file.path)) continue;
     if (recorded && file.inferred) aside.add(file.path);
+    if (!(entry.run && !entry.refuted) && isDocument(file)) {
+      aside.add(file.path);
+      documents.push(file);
+      continue;
+    }
     if (entry.run && entry.refuted) refuted.set(file.path, entry.refuted);
     if (entry.run && !entry.refuted) covered.set(file.path, entry.run);
     else if (!aside.has(file.path)) uncovered.push(file);
@@ -205,6 +228,8 @@ export function judgeSession(state: RunState): SessionJudgment {
     refuted,
     uncovered,
     aside,
+    documents: documents.sort((a, b) => b.lastChangeSeq - a.lastChangeSeq),
+    scratch,
     ...(lastPass ? { lastPass } : {}),
     ...(subset && (!lastPass || subset.at > lastPass.at) ? { subsetPass: subset } : {}),
     ...(newest?.outcome === 'unknown' ? { unseen: newest } : {}),
@@ -229,6 +254,8 @@ function isSameChange(entry: KeptFile, file: FileState): boolean {
     entry.seq === file.lastChangeSeq &&
     entry.at === file.lastChangedAt &&
     entry.callId === file.lastCallId &&
+    entry.gone === file.gone &&
+    entry.printed === file.printed &&
     entry.place === file.lastChangePlace
   );
 }

@@ -1394,7 +1394,9 @@ export function querySession(
       const counted = countedFiles(files);
       const known = view.changes.atLeast ? ' known' : '';
       const ofStatic = counted.filter((f) => f.verificationLevel === 'static-check').length;
-      const [aside] = files.filter((f) => f.aside && !f.verifiedAfter);
+      const notCovered = files.filter((f) => f.aside && !f.verifiedAfter);
+      const aside = notCovered.find((f) => f.inferred);
+      const note = notCovered.find((f) => !f.inferred);
       const which = (verb: string) =>
         counted.length === 1
           ? `The edited file${verb && ' was'}`
@@ -1410,6 +1412,7 @@ export function querySession(
         view.verified.mayHaveChanged ??
         (aside && `${basename(aside.path)} is ${NAMED_BY_A_COMMAND}, and no check covers it.`);
       if (later) summary += ` ${later}`;
+      else if (note) summary += ` ${basename(note.path)} changed later.`;
       tone = staticOnly || later ? 'neutral' : 'good';
     }
 

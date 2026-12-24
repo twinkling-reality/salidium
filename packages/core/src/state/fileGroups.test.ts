@@ -1,0 +1,256 @@
+import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { composeCanvasBrief, querySession } from '../index.ts';
+import { projectSession } from '../projections/projectSession.ts';
+import { summarizeSession } from '../projections/summarizeSession.ts';
+import { EventBuilder } from '../testing/eventBuilders.ts';
+import { createInitialState } from './createInitialState.ts';
+import { applyEvent } from './reducer.ts';
+
+/** Which changed files a check has to cover, which are only named, and which are not counted. */
+const ROOT = '/work/shop';
+const PASS = ' Test Files  1 passed (1)\n      Tests  12 passed (12)\n';
+const FAIL = ' Test Files  1 failed (1)\n      Tests  2 failed | 10 passed (12)\n';
+const PAY = 'src/pay.ts';
+
+type Records = Array<string | [name: string, change: FileChange['change']]>;
+type Step = string | { run: string; prints?: string; exit?: number; records?: Records };
+const TESTS: Step = { run: 'npx vitest run', prints: PASS };
+
+const whole = (name: string) => (/^[/~]/.test(name) ? name : `${ROOT}/${name}`);
+const listed = (records: Records): CommandChanges => ({
+  files: records.map((record) => {
+    const [name, change] = typeof record === 'string' ? [record, 'update' as const] : record;
+    return { path: whole(name), change, linesAdded: 4, linesRemoved: 2, applied: true };
+  }),
+  complete: true,
+});
+
+function read(steps: Step[], { cwd = ROOT, says = 'Done.' } = {}) {
+  const b = new EventBuilder('claude-code:groups');
+  const state = createInitialState({
+    sessionId: 'claude-code:groups',
+    provider: 'claude-code',
+    providerSessionId: 'groups',
+    cwd,
+  });
+  const events: StoredEvent[] = [b.sessionStarted(cwd), b.turnStarted('Work on the shop')];
+  steps.forEach((step, index) => {
+    const id = `c${index}`;
+    if (typeof step === 'string') {
+      events.push(...b.edit(id, whole(step), 3, 1));
+      return;
+    }
+    const prints = step.prints ?? '';
+    events.push(b.toolCalled(id, 'Bash', { kind: 'command', command: step.run }));
+    events.push(
+      step.exit
+        ? b.toolFailed(id, 'Bash', prints, step.exit)
+        : b.toolCompleted(id, 'Bash', {
+            kind: 'command',
+            exit: { observation: 'inferred-success' },
+            outputExcerpt: prints,
+            outputChars: prints.length,
+            truncated: false,
+            ...(step.records ? { changed: listed(step.records) } : {}),
+          }),
+    );
+  });
+  events.push(b.turnEnded(says));
+  events.forEach((event, seq) => {
+    applyEvent(state, { ...event, seq });
+  });
+  const now = Date.parse(state.lastEventAt ?? '') + 1000;
+  const view = projectSession(state, now);
+  const summary = summarizeSession(state, now);
+  const files = view.changes.files.map((file) => file.path.replace(`${ROOT}/`, '')).sort();
+  // The list of sessions, the page and its parts count the same files.
+  expect([summary.counts.filesChanged, view.strip.filesChanged]).toEqual([
+    files.length,
+    files.length,
+  ]);
+  return { state, view, summary, files, trust: summary.trust?.state };
+}
+const session = (...steps: Step[]) => read(steps);
+
+describe('what a check printed or reported', () => {
+  it.each<[string, string]>([
+    ['npx vitest run > test.log 2>&1; cat test.log', 'test.log'],
+    ['npx vitest run 2>&1 | tee test.log | tail -5', 'test.log'],
+    ['cd /work/shop && (npx vitest run | tee out/run.txt)', 'out/run.txt'],
+    ['npx vitest run --reporter=json --outputFile=out/report.json', 'out/report.json'],
+    ['npx vitest run --coverage', 'coverage/lcov.info'],
+  ])('is not counted, and does not make the check old: %s', (run, output) => {
+    const { view, files, trust } = session(PAY, { run, prints: PASS, records: [output] });
+    expect([files, trust]).toEqual([[PAY], 'verified']);
+    expect(view.verified.runs[0]?.stale).toBe(false);
+    const name = output.replace(/^.*\//, '');
+    expect(view.changes.scratch?.text).toBe(`1 scratch file not counted: ${name}.`);
+    expect(view.changes.glance).toBe('1 file changed (+3 \u22121) · 1 command');
+  });
+
+  it('is a change of its own again once something else writes the file', () => {
+    const run = { run: 'npx vitest run > notes.json', prints: PASS, records: ['notes.json'] };
+    expect(session(PAY, run).files).toEqual([PAY]);
+    const later = session(PAY, run, 'notes.json');
+    expect([later.files, later.trust]).toEqual([['notes.json', PAY], 'unchecked']);
+  });
+
+  it.each([
+    'npx vitest run && echo done > src/state.json',
+    'npx vitest run > src/tax.ts',
+    'npx vitest run; python3 gen.py',
+  ])('is not what another step writes, and no code: %s', (run) => {
+    const name = /src\/[\w.]+/.exec(run)?.[0] ?? 'src/made.ts';
+    const { files, trust } = session(PAY, { run, prints: PASS, records: [name] });
+    expect([files, trust]).toEqual([[name, PAY].sort(), 'unchecked']);
+  });
+
+  it('may be a new snapshot, which the run itself vouches for', () => {
+    const records: Records = [['src/__snapshots__/pay.test.ts.snap', 'add']];
+    const { files, trust } = session(PAY, { run: 'npx vitest run', prints: PASS, records });
+    expect([files.length, trust]).toEqual([2, 'verified']);
+  });
+});
+
+describe('a file that is there no more', () => {
+  const script = "cat > tools/days.py <<'EOF'\nprint(1)\nEOF\npython3 tools/days.py";
+  it.each<[string, Step[]]>([
+    ['made and removed by commands', [{ run: script }, { run: 'rm -rf tools/days.py' }]],
+    ['made and removed in one command', [{ run: `${script}\nrm tools/days.py` }]],
+    [
+      'recorded both times',
+      [
+        { run: 'python3 a.py', records: [['tools/days.py', 'add']] },
+        { run: 'python3 b.py', records: [['tools/days.py', 'delete']] },
+      ],
+    ],
+    [
+      'recorded when it was made',
+      [{ run: 'python3 a.py', records: [['tools/days.py', 'add']] }, { run: 'rm tools/days.py' }],
+    ],
+  ])('leaves the count when it was made here: %s', (_what, steps) => {
+    const { files, trust } = session(PAY, TESTS, ...steps);
+    expect([files, trust]).toEqual([[PAY], 'verified']);
+  });
+
+  it.each<[string, Step[]]>([
+    ['it was there before', [{ run: 'x', records: [['tools/days.py', 'delete']] }]],
+    ['it was only changed here', ['tools/days.py', { run: 'rm tools/days.py' }]],
+    ['it may still be there', [{ run: script }, { run: 'test -f x || rm tools/days.py' }]],
+    ['it was made again', [{ run: script }, { run: 'rm tools/days.py' }, { run: script }]],
+  ])('stays in the count when %s', (_what, steps) => {
+    expect(session(PAY, ...steps).files).toContain('tools/days.py');
+  });
+});
+
+describe('what the work leaves behind', () => {
+  it.each([
+    '/private/tmp/claude-501/x/scratchpad/plan.md',
+    '/tmp/fix.py',
+    '/var/folders/ab/T/x.json',
+    '/Users/sam/.claude/projects/shop/memory/MEMORY.md',
+    'node_modules/.vite/results.json',
+    'pkg/__pycache__/pay.cpython-312.pyc',
+    'packages/a/coverage/lcov-report/index.html',
+    '.DS_Store',
+  ])('is not counted: %s', (path) => {
+    const { files, view, trust } = session(PAY, TESTS, path);
+    expect([files, trust]).toEqual([[PAY], 'verified']);
+    expect(view.turns[0]).toMatchObject({ files: [`${ROOT}/${PAY}`], linesAdded: 3 });
+    expect(view.verdict.because).toBe('Ran after the last of 1 file changed.');
+  });
+
+  it.each([
+    'dist/index.js',
+    'build/main.css',
+    'src/coverage/index.ts',
+    '/Users/sam/.claude/settings.json',
+    '/work/other/src/a.ts',
+  ])('is not this: %s', (path) => {
+    expect(session(PAY, TESTS, path)).toMatchObject({ trust: 'unchecked', files: { length: 2 } });
+  });
+
+  it('names two and counts the rest', () => {
+    const { view } = session(PAY, '/tmp/a.py', '/tmp/b.py', '/tmp/c.py', '/tmp/d.py');
+    expect(view.changes.scratch?.text).toBe('4 scratch files not counted: d.py, c.py and 2 more.');
+  });
+
+  it('is the work itself when all of it was done in a temporary folder', () => {
+    const { files, trust } = read(['/tmp/demo/a.ts', TESTS, '/tmp/demo/b.ts']);
+    expect([files.length, trust]).toEqual([2, 'unchecked']);
+    const inside = read(['/tmp/demo/a.ts', '/tmp/demo/b.ts'], { cwd: '/tmp/demo' });
+    expect(inside.files).toHaveLength(2);
+  });
+});
+
+describe('a document', () => {
+  it.each(['README.md', 'docs/guide.rst', 'docs/notes/plan.txt', 'debug.log'])(
+    'that changes after the tests does not make them old, and is named: %s',
+    (path) => {
+      const { view, files, trust, state } = session(PAY, TESTS, path);
+      const name = path.replace(/^.*\//, '');
+      expect([files.length, trust]).toEqual([2, 'verified']);
+      expect(view.verdict).toMatchObject({
+        headline: '12/12 tests passed (vitest)',
+        because: `Ran after the last code change. ${name} changed later.`,
+      });
+      expect(view.verified.runs[0]?.stale).toBe(false);
+      expect(state.review.filter((item) => item.rule === 'changes-unverified')).toEqual([]);
+      expect(view.changes.files.find((file) => file.path.endsWith(name))).toMatchObject({
+        aside: true,
+        verifiedAfter: false,
+      });
+      const answer = querySession('Is everything verified?', view, {});
+      expect([answer.tone, answer.summary]).toEqual([
+        'good',
+        `The edited file was verified by passing checks after the last edit. ${name} changed later.`,
+      ]);
+      expect(JSON.stringify(composeCanvasBrief(view).moves)).not.toContain('lack a');
+    },
+  );
+
+  it.each(['src/page.mdx', 'requirements.txt', 'package.json', 'src/docs.ts'])(
+    'is not every text: %s',
+    (path) => expect(session(PAY, TESTS, path).trust).toBe('unchecked'),
+  );
+
+  it('counts as checked like any other file when the tests came after it', () => {
+    const { view } = session(PAY, 'README.md', TESTS);
+    expect(view.verdict.because).toBe('Ran after the last of 2 files changed.');
+  });
+
+  it('does not hide that code changed after the tests', () => {
+    const { view, trust } = session(PAY, TESTS, 'src/tax.ts', 'README.md');
+    expect(trust).toBe('unchecked');
+    expect(view.verdict).toMatchObject({
+      headline: '1 of 3 files changed, unverified',
+      because: '1 file changed after the last passing check began (12/12 tests passed (vitest)).',
+    });
+  });
+
+  it('does not make a failure old', () => {
+    const failing: Step = { run: 'npx vitest run', prints: FAIL, exit: 1 };
+    expect(session(PAY, failing, 'README.md').view.verdict.because ?? '').not.toContain('changed');
+    expect(session(PAY, failing, PAY).view.verdict.because).toContain('1 file changed after');
+  });
+
+  it('is no reason to doubt what the agent said of the tests', () => {
+    const { view, state } = read([PAY, TESTS, 'README.md'], { says: 'All tests pass.' });
+    expect(state.review).toEqual([]);
+    expect(view.grounding.claims.map((claim) => claim.grounding)).toEqual(['corroborated']);
+  });
+
+  it('may be all that changed', () => {
+    const { view, trust } = session('README.md', 'docs/a.md');
+    expect(view.verdict).toMatchObject({
+      headline: '2 files changed',
+      tone: 'neutral',
+      because: 'Only documents changed, and no check has to cover them.',
+    });
+    expect(trust).not.toBe('unchecked');
+    expect(session(TESTS, 'README.md').view.verdict.because).toBe(
+      'No code changed. README.md changed later.',
+    );
+  });
+});

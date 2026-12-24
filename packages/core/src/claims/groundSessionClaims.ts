@@ -8,6 +8,7 @@ import type {
 import { type FileRow, isUnchecked, type SessionView } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
 import { knownName } from '../state/commandWrites.ts';
+import { groupOf } from '../state/fileGroups.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Claim, RunState, Verification } from '../state/runState.ts';
 import { mayWriteFiles } from '../verification/classifyCommand.ts';
@@ -491,6 +492,11 @@ export function groundSessionClaimsAndPlan(
 ): SessionGroundingSummary {
   const fileRows = view.changes.files;
   const editTimeline = collectFileEditTimeline(state);
+  // A note or a log that is written later says nothing against a check.
+  const checkedEdits = editTimeline.filter(({ path }) => {
+    const file = ownEntry(state.files, path);
+    return !file || groupOf(state, file) === 'judged';
+  });
   const changedByCommand = commandChanges(state);
   const match = (citedFiles: readonly string[]): FileRow[] => {
     const rows = new Map<string, FileRow>();
@@ -565,7 +571,7 @@ export function groundSessionClaimsAndPlan(
     const matchedRows = match(citedFiles);
     const res =
       c.kind === 'verification'
-        ? groundVerificationClaim(c, state, editTimeline)
+        ? groundVerificationClaim(c, state, checkedEdits)
         : groundStatement(c, citedFiles, matchedRows);
     const refs = res.refs ?? [];
     return {

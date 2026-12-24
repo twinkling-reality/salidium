@@ -1,10 +1,21 @@
 import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
 import type { CommandWrite, UnreadWrite } from '../shell/commandWrites.ts';
-import { lastWorkingStep, plannedChecks, worksBesideGit } from '../verification/classifyCommand.ts';
+import {
+  checkOutputs,
+  lastWorkingStep,
+  plannedChecks,
+  worksBesideGit,
+} from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
 import { forgetEdits, hasRecordedFile, noteEdit, outdateRuns } from './editOrder.ts';
-import { applyFileChange, changeVerb, markRemovedUnknown, renameFile } from './fileChanges.ts';
+import {
+  applyFileChange,
+  changeVerb,
+  markRemovedUnknown,
+  noteFate,
+  renameFile,
+} from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn, UnreadChange } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
@@ -74,6 +85,7 @@ export function applyCommandWrites(
       });
   }
 
+  const isOutput = outputsOf(state, a);
   const maybe: Array<{ what: string; path: string; place: number }> = [];
   const touched: Array<{ file: FileState; verb: string }> = [];
   for (const write of named) {
@@ -87,6 +99,12 @@ export function applyCommandWrites(
         maybe.push({ what: 'a command', path: from, place: write.place });
     }
     const existing = ownEntry(state.files, path);
+    const removed = write.change === 'delete' && !write.maybe && e.kind === 'tool.completed';
+    if (existing?.made && removed) {
+      existing.gone = true;
+      forgetEdits(state);
+      continue;
+    }
     if (existing && !existing.inferred) {
       // Words may be wrong: a branch not taken, a pattern that matched nothing. The record stands.
       maybe.push({ what: 'a command', path, place: write.place });
@@ -106,6 +124,7 @@ export function applyCommandWrites(
       inferred: true,
     };
     if (!existing) {
+      if (write.whole) file.made = true;
       setEntry(state.files, path, file);
       state.counters.filesChanged += 1;
     }
@@ -120,6 +139,7 @@ export function applyCommandWrites(
       file.lastCallId = a.callId;
       file.lastChangePlace = write.place;
       file.lastAgentId = e.agentId;
+      noteFate(file, removed ? 'delete' : 'update', isOutput(write.path));
       file.lastHunks = undefined;
     } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
     if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
@@ -168,6 +188,16 @@ export function lastStepOf(state: RunState, a: Activity): number | undefined {
   return lastWorkingStep(a.input.command, checksOf(state, a), a.writes);
 }
 
+const SNAPSHOT = /\.snap$|(?:^|\/)(?:__(?:image_)?snapshots__|[^/]+-snapshots)\//;
+
+/** Tells the files into which a check of this command printed or reported. */
+function outputsOf(state: RunState, a: Activity): (path: string) => boolean {
+  if (a.input.kind !== 'command' || !MAY_PRINT.test(a.input.command)) return () => false;
+  const outputs = checkOutputs(a.input.command, checksOf(state, a));
+  return (path) => outputs.some((file) => path === file || path.endsWith(`/${file}`));
+}
+const MAY_PRINT = />|\btee\b|\s-/;
+
 /** A file of the same name that the words place elsewhere, as behind a link, may be this one. */
 function asLateAs(
   lastStep: number | undefined,
@@ -197,9 +227,14 @@ function applyRecorded(
   const moved = new Set(named.flatMap(({ movedFrom }) => movedFrom ?? []).map(withoutPrivate));
   const command = a.input.kind === 'command' ? a.input : undefined;
   const lastStep = lastStepOf(state, a);
+  // A new snapshot holds what the check saw, so its own result is about it.
+  const lastCheck = checksOf(state, a).at(-1)?.place;
+  const ofCheck = (path: string) =>
+    lastCheck !== undefined && SNAPSHOT.test(path) ? lastCheck - 1 : undefined;
   const byGit = open.some(({ what }) => BY_GIT.test(what));
   const besideGit =
     byGit && command !== undefined && worksBesideGit(command.command, checksOf(state, a));
+  const isOutput = outputsOf(state, a);
   let left = 0;
   const alone = changed.files.length <= TOLD_ALONE;
   const quiet = new ChangeLog(state.sessionId, e);
@@ -225,8 +260,10 @@ function applyRecorded(
       change = { ...change, linesAdded: 0, linesRemoved: 0, linesUnknown: true };
     }
     // Without a step that writes, a person may have made it while the checks ran.
-    const place = write?.place ?? (others ? undefined : asLateAs(lastStep, named, path));
-    applyFileChange(state, a, change, e, alone ? log : quiet, turn, place);
+    const place =
+      write?.place ?? (others ? undefined : (asLateAs(lastStep, named, path) ?? ofCheck(path)));
+    const printed = isOutput(path);
+    applyFileChange(state, a, change, e, alone ? log : quiet, turn, { place, printed });
     if (others && !known) {
       const file = ownEntry(state.files, path);
       if (file) file.inferred = true;

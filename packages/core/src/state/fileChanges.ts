@@ -1,4 +1,4 @@
-import type { FileChange, StoredEvent, StoredEventOf } from '@salidium/protocol';
+import type { FileChange, FileChangeKind, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
 import { forgetEdits, noteEdit, outdateRuns } from './editOrder.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
@@ -94,6 +94,7 @@ export function renameFile(state: RunState, old: string, path: string): void {
     if (isEarlier(there, from)) {
       const { lastChangedAt, lastChangeSeq, lastCallId, lastChangePlace, lastAgentId } = from;
       Object.assign(there, { lastChangedAt, lastChangeSeq, lastCallId, lastAgentId });
+      noteFate(there, 'update');
       if (lastChangePlace === undefined) delete there.lastChangePlace;
       else there.lastChangePlace = lastChangePlace;
       outdateRuns(state, there);
@@ -102,6 +103,14 @@ export function renameFile(state: RunState, old: string, path: string): void {
     from.path = path;
     setEntry(state.files, path, from);
   }
+}
+
+/** What the newest change left: nothing, the output of a check, or a file. */
+export function noteFate(file: FileState, change: FileChangeKind, printed = false): void {
+  if (change === 'delete') file.gone = true;
+  else delete file.gone;
+  if (printed) file.printed = true;
+  else delete file.printed;
 }
 
 const isEarlier = (a: FileState, b: FileState) =>
@@ -116,8 +125,8 @@ export function applyFileChange(
   e: StoredEvent,
   log: ChangeLog,
   turn: Turn | undefined,
-  /** Where in its command the change stands, for one that a command made. */
-  place?: number,
+  /** For a change that a command made: where in it the change stands, and whether a check wrote it. */
+  { place, printed }: { place?: number | undefined; printed?: boolean } = {},
 ) {
   if (!change.applied) {
     state.issues.push({
@@ -148,6 +157,7 @@ export function applyFileChange(
     turnIds: [],
   };
   if (!existing) {
+    if (change.change === 'add' && !change.movedFrom) file.made = true;
     setEntry(state.files, change.path, file);
     state.counters.filesChanged += 1;
   }
@@ -164,6 +174,7 @@ export function applyFileChange(
     file.lastAgentId = e.agentId;
     if (place === undefined) delete file.lastChangePlace;
     else file.lastChangePlace = place;
+    noteFate(file, change.change, printed);
     if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
   } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
   delete file.inferred;

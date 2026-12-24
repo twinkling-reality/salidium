@@ -1,0 +1,66 @@
+import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
+import type { FileState, RunState } from './runState.ts';
+
+/**
+ * What a changed file is to the checks of a session.
+ * - `judged`: a check has to come after its last change.
+ * - `document`: named and counted, and no check has to cover it. A note that is written after the
+ *   tests says nothing against them.
+ * - `scratch`: not counted. The work leaves it behind: a temporary file, a cache, the log of a test
+ *   run, a file that was made here and removed again.
+ */
+export type FileGroup = 'judged' | 'document' | 'scratch';
+
+/**
+ * What installs, runners and caches leave behind. Not `dist` or `build`: some projects keep these.
+ * A folder called `coverage` can hold code, so there only a report counts.
+ */
+const LEFT_BEHIND =
+  /(?:^|\/)(?:node_modules|\.git|\.next|\.nuxt|\.svelte-kit|\.cache|\.parcel-cache|\.turbo|\.nx|\.gradle|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox|\.venv|\.nyc_output|htmlcov|lcov-report|test-results|playwright-report)\/|(?:^|\/)coverage\/[^/]*\.(?:json|info|xml|html|css|lcov)$|\.(?:pyc|tsbuildinfo)$|(?:^|\/)(?:\.DS_Store|\.coverage|\.eslintcache)$/;
+const TEMPORARY = /^(?:\/private)?\/(?:tmp|var\/folders|var\/tmp)\//;
+/** What an agent writes down for itself. Its settings and skills are another matter. */
+const MEMORY = /\/\.(?:claude\/(?:projects|plans|todos)|codex\/(?:memories|sessions))\//;
+/** `.mdx` can be imported by code, and nobody looked whether it is. */
+const DOCUMENT = /\.(?:md|markdown|rst|adoc|log)$|(?:^|\/)docs?\/(?:.*\/)?[^/]*\.txt$/i;
+
+const known = new WeakMap<RunState, { cwd: string; groups: Map<string, FileGroup> }>();
+
+function groupOfPath(state: RunState, path: string): FileGroup {
+  let memory = known.get(state);
+  if (memory?.cwd !== state.cwd) {
+    memory = { cwd: state.cwd, groups: new Map() };
+    known.set(state, memory);
+  }
+  let group = memory.groups.get(path);
+  if (group === undefined) {
+    group = readPath(path, state.cwd);
+    memory.groups.set(path, group);
+  }
+  return group;
+}
+
+function readPath(path: string, cwd: string): FileGroup {
+  const whole = resolveFolder(cwd || undefined, path) ?? path;
+  const inside = cwd !== '' && isWithinFolder(cwd, whole);
+  if (LEFT_BEHIND.test(inside ? pathBelow(cwd, whole) : whole)) return 'scratch';
+  if (!inside && (MEMORY.test(whole) || (cwd !== '' && TEMPORARY.test(whole)))) return 'scratch';
+  return DOCUMENT.test(whole) ? 'document' : 'judged';
+}
+
+/** Made in this session and removed again, or written by a check: nobody's change to the project. */
+const isPassing = (file: FileState) => file.printed === true || (file.made && file.gone) === true;
+
+export function groupOf(state: RunState, file: FileState): FileGroup {
+  return isPassing(file) ? 'scratch' : groupOfPath(state, file.path);
+}
+
+/**
+ * The files of a session that are not counted. Work that was all done in a temporary folder is the
+ * work, so there every file counts.
+ */
+export function scratchFiles(state: RunState): ReadonlySet<string> {
+  const files = Object.values(state.files);
+  const scratch = files.filter((file) => groupOf(state, file) === 'scratch');
+  const none = scratch.length === files.length;
+  return new Set(scratch.filter((file) => !none || isPassing(file)).map(({ path }) => path));
+}

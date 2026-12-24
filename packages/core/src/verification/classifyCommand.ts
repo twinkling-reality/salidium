@@ -466,6 +466,27 @@ export function lastWorkingStep(
   return writingSteps(command, planned, writes).at(-1)?.place;
 }
 
+/** A redirection or `tee`, and the options of runners that name a file for the report. */
+const PRINTS_INTO =
+  /(?:(?:^|[^&<>=-])>>?|\stee(?:\s+-\w+)*\s|\s--?(?:outputFile(?:\.\w+)?|output-file|junit-?xml|coverprofile|cpuprofile|memprofile|report-file|o)[=\s])\s*([^\s;|&<>()=]*\.\w+)/gi;
+const CODE =
+  /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|vue|svelte|css|scss)$/;
+
+/** The files, as the command names them, into which its checks print or report. Never code. */
+export function checkOutputs(command: string, planned: readonly PlannedCheck[]): string[] {
+  if (planned.length === 0) return [];
+  const segments = splitSegments(command);
+  return planned.flatMap(({ place }) => {
+    const first = segments.findLastIndex((segment) => segment.place <= place);
+    let last = first;
+    while (segments[last]?.joint === '|') last += 1;
+    const text = segments.slice(first, last + 1).map(({ masked }) => masked);
+    return [...text.join(' | ').matchAll(PRINTS_INTO)]
+      .map(([, file = '']) => file.replace(/^(?:\.{1,2}\/)+|^.*\$[^/]*\//, ''))
+      .filter((file) => !CODE.test(file));
+  });
+}
+
 const BY_GIT = /^git\s+(?:-\S+\s+(?:\S+\s+)?)?(?!apply\b)/;
 const INSTALLS = /^(?:npm|pnpm|yarn|bun)\s+(?:ci|i|install)\b|^(?:pip3?|uv|poetry|bundle)\s/;
 

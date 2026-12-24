@@ -9,8 +9,9 @@ import {
 } from '../verification/judgeSession.ts';
 import type { ChangeLog } from './changeLog.ts';
 import { clip } from './changeLog.ts';
+import { groupOf } from './fileGroups.ts';
 import { ownEntry } from './keyedRecord.ts';
-import type { ReviewItem, ReviewSeverity, RunState, Turn } from './runState.ts';
+import type { FileState, ReviewItem, ReviewSeverity, RunState, Turn } from './runState.ts';
 import { isSettled, judgeTurnsAgain, markSettled } from './settledTurns.ts';
 
 /**
@@ -299,14 +300,15 @@ function unprovenClaim(state: RunState, turn: Turn, text: string): string | unde
     return `${says} no passing ${claim.tests ? 'test run' : 'check'} was observed this turn`;
   if (newest && newest.outcome !== 'pass' && newest.outcome !== 'unknown')
     return `${says} the last observed ${claim.tests ? 'test run' : 'check'} failed`;
-  const severalFiles = Object.values(state.files).filter((file) => !file.inferred).length > 1;
+  const isJudged = (file: FileState) => !file.inferred && groupOf(state, file) === 'judged';
+  const severalFiles = Object.values(state.files).filter(isJudged).length > 1;
   if (full.length === 0 && (severalFiles || (claim.tests && claim.all)))
     return `${says} only a partial ${claim.tests ? 'test' : 'check'} subset was observed this turn`;
   const editedAfter = turn.filesTouched.some((path) => {
     const file = ownEntry(state.files, path);
     return (
       file &&
-      !file.inferred &&
+      isJudged(file) &&
       !beganAfter(pass, file) &&
       file.lastChangedAt <= (turn.endedAt ?? '~')
     );

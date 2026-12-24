@@ -201,6 +201,12 @@ export interface FileState {
   inferred?: true;
   /** Where in the command of `lastCallId` the last change stands. */
   lastChangePlace?: number;
+  /** It was not there before this session. */
+  made?: true;
+  /** The last change removed it. */
+  gone?: true;
+  /** The last change is what a check printed or reported into it. */
+  printed?: true;
 }
 
 /** A command that writes, but whose words do not say which files. */

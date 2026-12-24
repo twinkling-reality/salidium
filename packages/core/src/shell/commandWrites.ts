@@ -18,8 +18,10 @@ export interface CommandWrite {
   place: number;
   /** It runs only when all steps since this place passed (`npm test && cp a b`). */
   needs?: number;
-  /** A move that may not have happened: in a branch, behind `||`, with `-n`. */
+  /** A move or a removal that may not have happened: in a branch, behind `||`, with `-n`. */
   maybe?: true;
+  /** The command holds all of its text, so the agent made it. */
+  whole?: true;
 }
 
 export interface UnreadWrite {
@@ -618,6 +620,7 @@ class Reading {
     if (this.#isAside(path)) return;
     const known = this.files.get(path);
     if (!known && this.files.size >= MAX_FILES) return void this.#lost(what);
+    if (change === 'delete' && known?.whole && !maybe) return void this.files.delete(path);
     this.files.set(path, {
       path,
       change,
@@ -626,6 +629,16 @@ class Reading {
       ...(maybe ? { maybe: true as const } : {}),
       ...(this.#needs === undefined ? {} : { needs: this.#needs }),
     });
+  }
+
+  /** These files have their whole text from the command. */
+  #wrote(words: readonly Word[]): void {
+    for (const word of words)
+      for (const value of this.#values(word) ?? []) {
+        const path = this.#resolve(plain(value));
+        const write = path === undefined ? undefined : this.files.get(path);
+        if (write) write.whole = true;
+      }
   }
 
   /** Temporary files and what a build makes are nobody's change to the project. */
@@ -682,6 +695,7 @@ class Reading {
           if (path) this.#scripts.set(path, body);
         }
     for (const output of step.outputs) this.#targets([output], 'update', 'a redirection');
+    if (body) this.#wrote(step.outputs);
     const program = plain(words[0]?.text ?? '').replace(/^.*\//, '');
     if (!program) return;
     this.#program(program, words.slice(1), body, depth);
@@ -880,7 +894,7 @@ class Reading {
         const path = this.#resolve(text);
         if (path !== undefined && this.#isAside(path)) continue;
         if (whole && !looksLikeFile(text.replaceAll('*', 'x'))) this.#lost(`${what} -r`);
-        else this.#write(value, 'delete', what);
+        else this.#write(value, 'delete', what, undefined, this.#maybe);
       }
     }
   }

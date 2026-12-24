@@ -77,5 +77,7 @@ function recordedAboutFiles(
     files.length === 1
       ? `${basename(first.path)} was changed`
       : `${files.length} files it names were changed`;
-  return `${missing}${changed}. ${checked}`;
+  // No check has to come after a document.
+  const isNote = files.every((file) => file.aside && !file.inferred);
+  return isNote ? `${missing}${changed}` : `${missing}${changed}. ${checked}`;
 }

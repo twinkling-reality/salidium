@@ -1,4 +1,5 @@
 import { beganAfter } from '../verification/judgeRuns.ts';
+import { groupOf } from './fileGroups.ts';
 import type { FileState, RunState, Verification } from './runState.ts';
 
 /**
@@ -26,7 +27,8 @@ function orderOf(state: RunState): EditOrder {
   if (!order) {
     order = { latest: '', calls: new Set(), recorded: false, list: [], read: 0, current: [] };
     known.set(state, order);
-    for (const file of Object.values(state.files)) takeInEdit(order, file);
+    for (const file of Object.values(state.files))
+      if (groupOf(state, file) === 'judged') takeInEdit(order, file);
   }
   return order;
 }
@@ -40,7 +42,7 @@ function takeInEdit(order: EditOrder, file: FileState): void {
 /** Has to be told of every new last edit of a file. */
 export function noteEdit(state: RunState, file: FileState): void {
   const order = known.get(state);
-  if (order) takeInEdit(order, file);
+  if (order && groupOf(state, file) === 'judged') takeInEdit(order, file);
 }
 
 /** For a file that went, or that turned out to have no record of its own. */
@@ -48,13 +50,14 @@ export function forgetEdits(state: RunState): void {
   known.delete(state);
 }
 
-/** Whether the session has a record of any changed file. */
+/** Whether the session has a record of any changed file that a check has to cover. */
 export function hasRecordedFile(state: RunState): boolean {
   return orderOf(state).recorded;
 }
 
 /** Marks the runs that did not see this edit. */
 export function outdateRuns(state: RunState, file: FileState): void {
+  if (groupOf(state, file) !== 'judged') return;
   const order = orderOf(state);
   const { verifications } = state;
   if (order.list !== verifications || order.read > verifications.length) {
@@ -81,6 +84,7 @@ export function missedAnEdit(state: RunState, run: Verification): boolean {
   const sameCall = run.callId !== undefined && calls.has(run.callId);
   if (!sameCall && (run.startedAt ?? run.at) > latest) return false;
   return Object.values(state.files).some(
-    (file) => !(recorded && file.inferred) && !beganAfter(run, file),
+    (file) =>
+      !(recorded && file.inferred) && !beganAfter(run, file) && groupOf(state, file) === 'judged',
   );
 }

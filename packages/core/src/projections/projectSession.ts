@@ -10,6 +10,8 @@ import type {
 import { headlineOf } from '../claims/classifyAgentMessage.ts';
 import { groundSessionClaimsAndPlan, namesAFile } from '../claims/groundSessionClaims.ts';
 import { basename, clip, shortSha } from '../state/changeLog.ts';
+import { knownName } from '../state/commandWrites.ts';
+import { groupOf } from '../state/fileGroups.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import { describeVerification, planState } from '../state/reducer.ts';
 import type {
@@ -28,6 +30,7 @@ import { explainRun } from '../state/verificationReducer.ts';
 import { mayWriteFiles } from '../verification/classifyCommand.ts';
 import { beganAfter, compareRuns, newestRun, openFailures } from '../verification/judgeRuns.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
+import { countChanges } from './countChanges.ts';
 import { effectiveStatus } from './summarizeSession.ts';
 
 /**
@@ -110,7 +113,10 @@ export interface FileRow {
   linesUnknown?: true;
   /** Only the words of commands say that it changed. */
   inferred?: true;
-  /** Named only by words beside recorded files: shown, and not counted as unchecked. */
+  /**
+   * Shown, and not counted as unchecked: named only by words beside recorded files (`inferred`), or
+   * a document that changed after the checks.
+   */
   aside?: true;
   /** A full-scope passing check ran after the last change (derived; see verifiedBy). */
   verifiedAfter: boolean;
@@ -314,6 +320,8 @@ export interface SessionView {
     unread?: Line;
     /** Commands may have changed more files than the list names, so its length is a floor. */
     atLeast?: true;
+    /** Temporary files, caches and logs that the work left behind. Neither listed nor counted. */
+    scratch?: Line;
   };
   verified: {
     glance: string;
@@ -378,9 +386,16 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     .sort(compareRuns)
     .map((v) => toVerificationRow(state, known, v));
   const latestVerification = verificationRows[verificationRows.length - 1];
-  const files = Object.values(state.files).sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
-  const lastEditSeq = files.reduce((max, f) => Math.max(max, f.lastChangeSeq ?? 0), 0);
   const judged = judgeSession(state);
+  const files = Object.values(state.files)
+    .filter((file) => !judged.scratch.has(file.path))
+    .sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
+  const lastEditSeq = files.reduce(
+    (max, f) => (groupOf(state, f) === 'document' ? max : Math.max(max, f.lastChangeSeq ?? 0)),
+    0,
+  );
+  const changes = countChanges(state);
+  const scratch = scratchLine(state, judged.scratch);
   const uncovered = new Set(judged.uncovered);
   const pass = files.length > 0 && passToName(judged);
   const mayHaveChanged = pass ? unreadAfter(state, pass) : undefined;
@@ -474,9 +489,9 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     activeSince,
     model: state.model,
     turns: state.turns.length,
-    filesChanged: state.counters.filesChanged,
-    linesAdded: state.counters.linesAdded,
-    linesRemoved: state.counters.linesRemoved,
+    filesChanged: changes.files,
+    linesAdded: changes.linesAdded,
+    linesRemoved: changes.linesRemoved,
     commits: state.git.commits.length,
     latestVerification,
     reviewOpen: attention.length,
@@ -553,6 +568,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
       ...(unrecorded ? { unrecorded } : {}),
       ...(unread ? { unread } : {}),
       ...(filesAreAFloor(state) ? { atLeast: true as const } : {}),
+      ...(scratch ? { scratch } : {}),
     },
     verified: {
       glance: verifiedGlance(state, latestVerification),
@@ -616,6 +632,8 @@ interface LookedUp {
   reasonsOfAgent: Map<string, Claim[]>;
   latestEdit: string;
   callsThatEdited: Set<string>;
+  /** The files that a check has to cover. */
+  judgedFiles: FileState[];
 }
 
 /** What the rows of a report look up, gathered in one walk: a session can have thousands of each. */
@@ -648,7 +666,11 @@ function lookUp(state: RunState): LookedUp {
     claims.sort((a, b) => a.ts.localeCompare(b.ts));
   let latestEdit = '';
   const callsThatEdited = new Set<string>();
-  for (const file of Object.values(state.files)) {
+  const { scratch } = judgeSession(state);
+  const judgedFiles = Object.values(state.files).filter(
+    (file) => !scratch.has(file.path) && groupOf(state, file) !== 'document',
+  );
+  for (const file of judgedFiles) {
     if (file.lastChangedAt > latestEdit) latestEdit = file.lastChangedAt;
     callsThatEdited.add(file.lastCallId);
   }
@@ -661,6 +683,7 @@ function lookUp(state: RunState): LookedUp {
     reasonsOfAgent,
     latestEdit,
     callsThatEdited,
+    judgedFiles,
   };
 }
 
@@ -734,8 +757,8 @@ function verdict(
   judged: SessionJudgment,
   attention: number,
 ): VerdictView {
-  const files = Object.values(state.files);
-  const changed = state.counters.filesChanged;
+  const files = Object.values(state.files).filter((file) => !judged.scratch.has(file.path));
+  const changed = countChanges(state).files;
   const noun = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
   const atLeast = filesAreAFloor(state);
   const all = (n: number) => countOfFiles(n, atLeast);
@@ -759,7 +782,10 @@ function verdict(
 
   const [failure] = judged.failures;
   if (failure) {
-    const since = countAfter(files, failure.at);
+    const since = countAfter(
+      files.filter((file) => !judged.documents.includes(file)),
+      failure.at,
+    );
     return {
       headline: describeVerification(failure),
       tone: 'fail',
@@ -807,6 +833,7 @@ function verdict(
     };
 
   const pass = passToName(judged);
+  const notes = pass ? judged.documents.filter((file) => !beganAfter(pass, file)) : [];
   const later = pass && unreadAfter(state, pass);
   if (pass)
     return {
@@ -819,11 +846,17 @@ function verdict(
           ? `${pass.method === 'typecheck' ? 'Types checked' : 'Built'} after the last edit, no test run was seen.`
           : pass.caveats.includes('exit-inferred')
             ? explainRun(pass)
-            : changed > 0
-              ? atLeast
-                ? `Ran after the last change that is known. ${begins(all(counted))} changed.`
-                : `Ran after the last of ${noun(counted)} changed.`
-              : undefined,
+            : notes.length > 0
+              ? `${
+                  counted === 0
+                    ? 'No code changed.'
+                    : `Ran after the last code change${atLeast ? ' that is known' : ''}.`
+                } ${someNames(notes)} changed later.`
+              : changed > 0
+                ? atLeast
+                  ? `Ran after the last change that is known. ${begins(all(counted))} changed.`
+                  : `Ran after the last of ${noun(counted)} changed.`
+                : undefined,
       at: pass.at,
       refs: [pass.callId],
     };
@@ -843,7 +876,9 @@ function verdict(
       epistemic: 'observed',
       because: named
         ? `No checks were observed in this session. ${named}`
-        : 'No checks were observed in this session.',
+        : judged.documents.length > 0
+          ? 'Only documents changed, and no check has to cover them.'
+          : 'No checks were observed in this session.',
       refs: [],
     };
 
@@ -861,7 +896,7 @@ function verdict(
 
 /** Why a session without an edit may still have changed files, or undefined when nothing says so. */
 export function unrecordedChanges(state: RunState): string | undefined {
-  if (state.counters.filesChanged > 0) return undefined;
+  if (countChanges(state).files > 0) return undefined;
   const dirty = state.git.newlyDirty ?? 0;
   if (dirty > 0)
     return `No edits recorded by edit tools. Git shows ${dirty} changed file${dirty === 1 ? '' : 's'}.`;
@@ -920,15 +955,39 @@ export function byLines(
   return Number(open(b)) - Number(open(a)) || size(b) - size(a);
 }
 
+const nameOf = (file: FileState) => file.path.slice(file.path.lastIndexOf('/') + 1);
+
+/** Names two files and counts the rest. */
+function someNames(files: readonly FileState[]): string {
+  const more = files.length - 2;
+  const names = files.slice(0, 2).map(nameOf);
+  if (more > 0) return `${names.join(', ')} and ${more} more`;
+  return names.join(' and ');
+}
+
+/** The one line for files that are not counted. */
+function scratchLine(state: RunState, scratch: ReadonlySet<string>): Line | undefined {
+  const files = [...scratch].flatMap((path) => ownEntry(state.files, path) ?? []);
+  if (files.length === 0) return undefined;
+  const newest = files.sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
+  return {
+    text: `${files.length} scratch file${files.length === 1 ? '' : 's'} not counted: ${someNames(newest)}.`,
+    epistemic: 'inferred',
+    refs: newest.slice(0, 8).map((file) => file.lastCallId),
+  };
+}
+
 /**
  * Whether more files may have changed than are known. What the words of a command name is never the
  * whole: measured on made-up sessions they named about a third of what the commands changed.
  */
 export function filesAreAFloor(state: RunState): boolean {
-  if (state.counters.filesChanged === 0) return false;
+  if (countChanges(state).files === 0) return false;
   return (
     (state.counters.unreadChanges ?? 0) > 0 ||
-    Object.values(state.files).some((file) => file.inferred === true)
+    Object.values(state.files).some(
+      (file) => file.inferred === true && groupOf(state, file) !== 'scratch',
+    )
   );
 }
 
@@ -949,7 +1008,7 @@ function unreadPrograms(state: RunState): string | undefined {
 function unreadChanges(state: RunState): Line | undefined {
   const programs = unreadPrograms(state);
   const count = state.counters.unreadChanges ?? 0;
-  if (!programs || state.counters.filesChanged === 0) return undefined;
+  if (!programs || countChanges(state).files === 0) return undefined;
   return {
     text: `${count === 1 ? 'A command' : `${count} commands`} may have changed more files: ${programs}.`,
     epistemic: 'inferred',
@@ -1101,14 +1160,15 @@ function whatLines(
 
 function changesGlance(state: RunState): string {
   const c = state.counters;
-  const lines = lineDelta(c, '−');
+  const { files, ...counts } = countChanges(state);
+  const lines = lineDelta({ ...c, ...counts }, '−');
   const parts: string[] = [];
   parts.push(
-    c.filesChanged === 0
+    files === 0
       ? unrecordedChanges(state)
         ? 'No edits recorded'
         : 'No files changed'
-      : `${countOfFiles(c.filesChanged, filesAreAFloor(state)).replace(/^a/, 'A')} changed${lines ? ` (${lines})` : ''}`,
+      : `${countOfFiles(files, filesAreAFloor(state)).replace(/^a/, 'A')} changed${lines ? ` (${lines})` : ''}`,
   );
   if (c.commands > 0) parts.push(`${c.commands} command${c.commands === 1 ? '' : 's'}`);
   if (state.git.commits.length > 0)
@@ -1117,7 +1177,7 @@ function changesGlance(state: RunState): string {
 }
 
 function verifiedGlance(state: RunState, latest: VerificationRow | undefined): string {
-  if (!latest) return state.counters.filesChanged > 0 ? 'No checks observed' : 'No checks yet';
+  if (!latest) return countChanges(state).files > 0 ? 'No checks observed' : 'No checks yet';
   return `${latest.label}${latest.stale ? ' (before latest changes)' : ''}`;
 }
 
@@ -1224,7 +1284,7 @@ function toVerificationRow(state: RunState, known: LookedUp, v: Verification): V
     epistemic: v.outcomeEpistemic,
     caveats: v.caveats,
     // Judged from the files, so a run that is recorded after the edit it missed is stale as well.
-    stale: v.stale || (!sawAll && Object.values(state.files).some((file) => !beganAfter(v, file))),
+    stale: v.stale || (!sawAll && known.judgedFiles.some((file) => !beganAfter(v, file))),
     command: v.command,
     ...(v.check ? { check: v.check } : {}),
     ...(v.folder === undefined ? {} : { folder: v.folder }),
@@ -1451,6 +1511,7 @@ function toTurnRow(
   t: Turn,
   verificationRows: VerificationRow[],
 ): TurnRow {
+  const { scratch } = judgeSession(state);
   const checks = new Set(t.verificationIds);
   const activities = t.activityIds
     .map((id) => ownEntry(state.activities, id))
@@ -1462,6 +1523,7 @@ function toTurnRow(
     const changes = a.result?.kind === 'fileChanges' ? a.result.changes : recorded?.files;
     if (changes && !recorded?.shared)
       for (const c of changes) {
+        if (scratch.has(knownName(state, c.path))) continue;
         linesAdded += c.linesAdded;
         linesRemoved += c.linesRemoved;
       }
@@ -1480,7 +1542,7 @@ function toTurnRow(
     outcome: t.outcome,
     lastMessage: t.lastMessage,
     activityCount: activities.length,
-    files: t.filesTouched,
+    files: scratch.size > 0 ? t.filesTouched.filter((path) => !scratch.has(path)) : t.filesTouched,
     linesAdded,
     linesRemoved,
     ...(t.filesTouched.some((path) => ownEntry(state.files, path)?.linesUnknown)
