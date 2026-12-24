@@ -294,8 +294,12 @@ const parsers: Record<string, Parser> = {
     const spec = sumLabelled(/^ℹ (pass|fail) (\d+)$/gm, t);
     const hit = spec ?? tap;
     if (!hit) return undefined;
-    const counts: VerificationCounts = { passed: hit.pass, failed: hit.fail };
-    counts.total = hit.pass + hit.fail;
+    // A test that was cancelled did not pass, and node ends with an error for it.
+    let failed = hit.fail;
+    for (const [, n] of t.matchAll(spec ? /^ℹ cancelled (\d+)$/gm : /^# cancelled (\d+)$/gm))
+      failed += Number(n);
+    const counts: VerificationCounts = { passed: hit.pass, failed };
+    counts.total = hit.pass + failed;
     return {
       runner: 'node-test',
       outcome: outcomeFromCounts(counts),
@@ -336,7 +340,10 @@ const parsers: Record<string, Parser> = {
     return { runner: 'dotnet', outcome: outcomeFromCounts(counts), counts, rule: 'dotnet.summary' };
   },
   rspec: (t) => {
-    const m = lastMatch(/^(\d+) examples?, (\d+) failures?(?:, (\d+) pending)?/m, t);
+    const m = lastMatch(
+      /^(\d+) examples?, (\d+) failures?(?:, (\d+) pending)?(, [1-9]\d* errors?)?/m,
+      t,
+    );
     if (!m) return undefined;
     const counts: VerificationCounts = {
       total: num(m[1]),
@@ -344,7 +351,9 @@ const parsers: Record<string, Parser> = {
       skipped: num(m[3]) ?? 0,
     };
     counts.passed = (counts.total ?? 0) - (counts.failed ?? 0) - (counts.skipped ?? 0);
-    return { runner: 'rspec', outcome: outcomeFromCounts(counts), counts, rule: 'rspec.summary' };
+    // An error outside of the examples fails the run, and none of the counts shows it.
+    const outcome = m[4] ? 'fail' : outcomeFromCounts(counts);
+    return { runner: 'rspec', outcome, counts, rule: 'rspec.summary' };
   },
   mix: (t) => {
     const m = lastMatch(/^(\d+) tests?, (\d+) failures?/m, t);
@@ -585,10 +594,10 @@ export function addSummaries(summaries: readonly RunnerSummary[]): RunnerSummary
 
 /** What package managers print under a script that failed. */
 const SCRIPT_FAILED =
-  /^\s*(?:\[?ELIFECYCLE\]?\s|ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL|npm (?:ERR!|error) (?:Lifecycle script|Test failed|code ELIFECYCLE)|error Command failed with exit code|error: script ".*" exited with code)/m;
+  /^\s*(?:\[?ELIFECYCLE\]?\s|ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL|npm (?:ERR!|error) (?:Lifecycle script|Test failed|code ELIFECYCLE)|error Command failed with exit code|error: (?:test|\d+ targets?) failed\b|error: script ".*" exited with code)/m;
 /** What vitest and jest print when the tests passed and too little of the code was run. */
 const COVERAGE_MISSED =
-  /^\s*(?:ERROR: Coverage for \w+ \([\d.]+%\) does not meet|Jest: .*coverage threshold for .* not met)/m;
+  /^\s*(?:FAIL Required test coverage of |ERROR: Coverage for \w+ \([\d.]+%\) does not meet|Jest: .*coverage threshold for .* not met)/m;
 
 /** Where the output says that a step failed, for a command whose exit code nobody saw. */
 export function printedFailure(rawOutput: string): { at: number; coverage: boolean } | undefined {

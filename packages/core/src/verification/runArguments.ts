@@ -18,6 +18,8 @@ export function reportsNothing(runner: string, text: string): boolean {
 const NARROWING =
   /(?:^|\s)(?:-k|-t|-m|--grep|-g|--grep-invert|-G|--filter|--skip|-run|-skip|-?-only-testing(?::\S+)?|-?-skip-testing(?::\S+)?|--testNamePattern|--testPathPatterns?|--testPathIgnorePatterns|--tests|-Dtest|-pl|--shard|--changed|--onlyChanged|--onlyFailures|--only-changed|--last-failed|--lf|--related|--findRelatedTests|--package|--exclude|--lib|--bins?|--doc|--example|--deselect|--ignore|--testsuite|--group)(?=\s|=|$)/;
 
+export const choosesPart = (option: string) => NARROWING.test(option);
+
 /** Options whose next word is a value and never a file or a name to run. */
 const VALUED = new Set(
   (

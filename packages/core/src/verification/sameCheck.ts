@@ -4,6 +4,8 @@
  * where its command is known to run what the other one ran.
  */
 
+import { choosesPart } from './runArguments.ts';
+
 export interface NamedCheck {
   method: string;
   runner?: string;
@@ -19,6 +21,10 @@ interface Target {
   options: string;
   /** It runs in every package of a workspace. */
   wide: boolean;
+  /** Make and a package manager each have a `test` of their own. */
+  make?: true;
+  /** Variables and options that may change what is checked. */
+  settings: readonly string[];
 }
 
 /** Runners whose second word says what they do. */
@@ -44,8 +50,55 @@ const DOES_ALL_OF: Readonly<Record<string, readonly string[]>> = {
 const OTHER_PROJECT =
   /(?:^|\s)(-c|--config|-p|--project|-scheme|-testPlan)(?:=|\s+)["']?([^\s"']+)/g;
 
+/** Options that change how a run goes or what it prints, and nothing about what it checks. */
+const HARMLESS =
+  /^(?:--?(?:reporters?|test-reporter|silent|verbose|quiet|nologo|no-?colou?rs?|colou?rs?|ci|bail|fail-?fast|maxfail|exitfirst|maxWorkers|minWorkers|workers|jobs|runInBand|pool|no-file-parallelism|parallel|numprocesses|tb|outputFile|output-file|noEmit|pretty|format|formatter|cache|no-cache|cache-location|run|no-watch|watch=false|watchAll=false|fix|write|apply|update|updateSnapshot|update-snapshots|progress|stacktrace|info|console|batch-mode|locked|frozen|offline|message-format|nocapture|show-output|no-fail-fast|keep-going|no-coverage|coverage=false|coverageReporters|coverageDirectory|cov-report|count|timeout|testTimeout|test-timeout|hookTimeout|if-present|no-build|no-restore|logger|derivedDataPath|resultBundlePath|test|ntp|showLocals|durations)(?:=.*)?|-[qvxs]+|-[jnTwloBfiuU]\d*|-r[A-Za-z]?)$/;
+/** The same, with a value in the next word. */
+const HARMLESS_VALUED =
+  /^(?:--?(?:reporters?|test-reporter|maxfail|maxWorkers|minWorkers|workers|jobs|pool|numprocesses|tb|outputFile|output-file|format|formatter|cache-location|message-format|coverageReporters|coverageDirectory|cov-report|count|timeout|testTimeout|test-timeout|hookTimeout|logger|derivedDataPath|resultBundlePath|console|durations)|-[jnTlof])$/;
+/** What a pass may have on top of the failure it answers: it checks more. */
+const CHECKS_MORE =
+  /^(?:--coverage|--cov(?:=.*)?|-cover|-race|--max-warnings=0|--workspace|--all|--all-targets|--include-ignored|--strict|--build)$/;
+
+/** The options that may change what is checked. A file, a name or a filter only says which part. */
+function readSettings(words: readonly string[], program: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    let word = (words[i] ?? '').replace(/["']/g, '');
+    if (!word.startsWith('-') || word === '--') continue;
+    const next = words[i + 1];
+    if (/^(?:-c|--config|-p|--project|-scheme|-testPlan)$/.test(word)) i += 1;
+    else if (program === 'tsc' && /^(?:-b|--build)$/.test(word)) out.push('--build');
+    else if (HARMLESS_VALUED.test(word)) {
+      if (next && !next.startsWith('-')) i += 1;
+    } else if (
+      !HARMLESS.test(word) &&
+      !/^(?:-c|--config|-p|--project)=/.test(word) &&
+      !choosesPart(word)
+    ) {
+      // `--max-warnings 0` and `--max-warnings=0`. A file behind a switch is no value of it.
+      if (!word.includes('=') && next && /^(?:\d+|\w+)$/.test(next.replace(/["']/g, ''))) {
+        word += `=${next.replace(/["']/g, '')}`;
+        i += 1;
+      }
+      out.push(word);
+    }
+  }
+  return out;
+}
+
+/** Whether a pass with these settings checked at least what a failure with those did. */
+function asMuch(pass: Target, failure: Target): boolean {
+  return (
+    failure.settings.every((one) => pass.settings.includes(one)) &&
+    pass.settings.every((one) => failure.settings.includes(one) || CHECKS_MORE.test(one))
+  );
+}
+
 function readTarget(check: string): Target {
   let words = check.split(/\s+/).filter(Boolean);
+  const from = words.findIndex((word) => !/^\w+=/.test(word));
+  const variables = words.splice(0, Math.max(from, 0));
   let wide = false;
   if (/^(?:npm|pnpm|yarn|bun)$/.test(words[0] ?? '')) {
     let at = 1;
@@ -55,13 +108,23 @@ function readTarget(check: string): Target {
       else if (/^(?:-r|workspaces)$/.test(word)) wide = true;
       else if (!/^(?:run|foreach)$/.test(word)) break;
     }
-    if (words[at] !== 'exec') return { kind: 'script', name: words[at] ?? '', options: '', wide };
+    if (words[at] !== 'exec') {
+      const settings = [...variables, ...readSettings(words.slice(at + 1), '')];
+      return { kind: 'script', name: words[at] ?? '', options: '', wide, settings };
+    }
     words = words.slice(at + 1);
   }
   const program = (words[0] ?? '').replace(/^gradlew$/, 'gradle').replace(/^py\.test$/, 'pytest');
   const plain = words.slice(1).filter((word) => !word.startsWith('-'));
   if (/^g?make$/.test(program))
-    return { kind: 'script', name: plain.join(' ') || 'all', options: '', wide };
+    return {
+      kind: 'script',
+      make: true,
+      name: plain.filter((word) => !word.includes('=')).join(' ') || 'all',
+      options: '',
+      wide,
+      settings: [...variables, ...plain.filter((word) => word.includes('='))],
+    };
   const sub = program === 'mvn' ? plain.find((word) => /^(?:test|verify)$/.test(word)) : plain[0];
   const options = [...check.matchAll(OTHER_PROJECT)]
     // The usual file of a folder is the folder, which is compared by itself.
@@ -72,6 +135,7 @@ function readTarget(check: string): Target {
     name: WITH_SUBCOMMAND.test(program) && sub ? `${program} ${sub}` : program,
     options: options.sort().join(' '),
     wide,
+    settings: [...variables, ...readSettings(words.slice(1), program)],
   };
 }
 
@@ -108,7 +172,9 @@ export function runsAllOf(whole: NamedCheck, part: NamedCheck): boolean {
   const a = targetOf(whole);
   const b = targetOf(part);
   if (b.wide && !a.wide) return false;
+  if (!asMuch(a, b)) return false;
   if (a.kind === b.kind) {
+    if (a.make !== b.make) return false;
     if (a.name !== b.name)
       return (
         (DOES_ALL_OF[a.name]?.includes(b.name) ?? false) ||

@@ -186,6 +186,8 @@ interface Words {
   narrowed: boolean;
   /** The manager and the packages it was told to run in, as `pnpm --filter api`. */
   packages?: string;
+  /** Variables set for it that may change what it checks, as `E2E=1`. */
+  settings: string[];
 }
 
 /** Removes redirections, brackets and a trailing `&`, which are the shell's and not the check's. */
@@ -237,12 +239,20 @@ function readManagerOptions(tokens: string[], words: Words): string[] {
   return out;
 }
 
+/** Variables that change what a run prints or where it finds its programs, not what it checks. */
+const HARMLESS_VARIABLE =
+  /^(?:CI|NO_COLOR|FORCE_COLOR|CLICOLOR\w*|TERM|COLUMNS|LINES|LANG|LC_\w+|PATH|HOME|TMPDIR|NODE_ENV=test$|npm_config_\w+|PYTHONUNBUFFERED|PYTHONDONTWRITEBYTECODE|RUST_BACKTRACE|DEBUG|NODE_NO_WARNINGS|PAGER|GIT_PAGER)(?:=|$)/;
+
 /** One segment as "<command word> <args>", without assignments, wrappers and launchers. */
 function normalize(segment: string): Words | undefined {
-  const words: Words = { text: '', folders: [], narrowed: false };
+  const words: Words = { text: '', folders: [], narrowed: false, settings: [] };
+  const assign = () => {
+    const word = tokens.shift() ?? '';
+    if (!HARMLESS_VARIABLE.test(word)) words.settings.push(word);
+  };
   let tokens = shellFree(segment).split(/\s+/).filter(Boolean);
   for (let guard = 0; guard < 8; guard += 1) {
-    while (ASSIGNMENT.test(tokens[0] ?? '')) tokens.shift();
+    while (ASSIGNMENT.test(tokens[0] ?? '')) assign();
     const t0 = tokens[0] ?? '';
     const t1 = tokens[1] ?? '';
     const wrapper = Object.hasOwn(WRAPPERS, t0) ? WRAPPERS[t0] : undefined;
@@ -257,7 +267,7 @@ function normalize(segment: string): Words | undefined {
             const value = tokens.shift() ?? '';
             if (t === '-C' || t === '--chdir') words.folders.push(value);
           }
-        } else if (ASSIGNMENT.test(t)) tokens.shift();
+        } else if (ASSIGNMENT.test(t)) assign();
         else if (plain > 0) {
           plain -= 1;
           tokens.shift();
@@ -330,7 +340,6 @@ function shellOptions(segments: readonly CommandSegment[]): { stops: boolean; pi
   return { stops, pipefail };
 }
 
-/** Every check a command runs, in order. `from` is the folder the shell starts in. */
 const ONLY_LOOKS =
   /^(?:\(|\{|\w+=\S*\s*$|(?:ls|cat|head|tail|e?grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|sort|uniq|cut|diff|jq|sleep|cd|pushd|popd|true|false|set|export|date|exit|test|\[|if|fi|then|else|for|do|done|while)(?=\s|$)|sed\s+-n|git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|blame|branch|remote|rev-parse|ls-files|add|commit|push|fetch)\b|$)/;
 
@@ -345,6 +354,9 @@ export function lastWorkingStep(command: string, from?: string): number | undefi
     .findLast(({ masked, place }) => !checks.has(place) && !ONLY_LOOKS.test(masked.trim()))?.place;
 }
 
+const count = (text: string, mark: RegExp) => text.match(mark)?.length ?? 0;
+
+/** Every check a command runs, in order. `from` is the folder the shell starts in. */
 export function plannedChecks(command: string, from?: string): PlannedCheck[] {
   // Without the name of a program that checks something there is no check, whatever the rest says.
   if (!NAMES_A_RUNNER.test(command)) return [];
@@ -354,13 +366,17 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
   let here: string | null | undefined = from || undefined;
   let afterOtherWork = false;
   let maybe = false;
-  let group = false;
+  /** How many brackets are open since a `||` before the first of them. */
+  let group = 0;
   segments.forEach((segment, index) => {
     // What stands after `||` runs only when what is before it failed, and so does a group there.
-    const other = segments[index - 1]?.joint === '||';
-    if (other || !group) maybe = other;
-    if (other) group = /^\s*[({]/.test(segment.masked);
-    if (group && /[)}]\s*$/.test(segment.masked)) group = false;
+    let before = index - 1;
+    while (before > 0 && segments[before]?.joint !== '||' && !segments[before]?.masked.trim())
+      before -= 1;
+    const other = segments[before]?.joint === '||' && segment.masked.trim() !== '';
+    if (other || group === 0) maybe = other;
+    if (group > 0 || (other && /^\s*[({]/.test(segment.masked)))
+      group += count(segment.masked, /[({]/g) - count(segment.masked, /[)}]/g);
     const words = normalize(segment.real);
     if (!words) return;
     const moved = /^(?:cd|pushd)(?:\s+(?:--\s+)?(.*))?$/.exec(words.text);
@@ -384,11 +400,12 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
     const hiddenBy = /^[\s({]*!\s/.test(segment.masked)
       ? 'negation'
       : hiding(segments, index, stops, pipefail);
-    const check = !words.packages
+    const name = !words.packages
       ? words.text
       : /^(?:npm|pnpm|yarn|bun)\s/.test(words.text)
         ? words.text.replace(/^\S+/, words.packages)
         : `${words.packages} exec ${words.text}`;
+    const check = [...words.settings.sort(), name].join(' ');
     out.push({
       method: rule.method,
       runner: rule.runner,

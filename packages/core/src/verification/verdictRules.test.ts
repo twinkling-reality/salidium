@@ -457,6 +457,18 @@ describe('which pass closes which failure', () => {
     ['npx tsc -p tsconfig.app.json', 'npx tsc --noEmit'],
     ['xcodebuild test -scheme Shop', 'xcodebuild test -scheme Admin'],
     ['npx vitest run a.test.ts && npx jest b', 'npx vitest run'],
+    ['make test', 'npm test'],
+    ['go test -race ./...', 'go test ./...'],
+    ['go test -tags=integration ./...', 'go test ./...'],
+    ['cargo test --all-features', 'cargo test'],
+    ['cargo test -- --ignored', 'cargo test'],
+    ['npm test -- --coverage', 'npm test'],
+    ['npx vitest run --coverage', 'npm test'],
+    ['npx eslint . --max-warnings 0', 'npx eslint .'],
+    ['npx tsc --build', 'npx tsc --noEmit'],
+    ['E2E=1 npm test', 'npm test'],
+    ['npm test', 'SUITE=unit npm test'],
+    ['npm test', 'npm test -- --some-option'],
   ])('%s is not answered by %s', (failed, passed) => {
     expect(session([A, failing(failed), { run: passed }]).trust?.state).toBe('failed');
   });
@@ -475,6 +487,13 @@ describe('which pass closes which failure', () => {
     ['pnpm --filter api test', 'pnpm --filter api test'],
     ['pnpm -F api test', 'pnpm -r test'],
     ['npx eslint .', 'npm run lint && npm test'],
+    ['npx eslint .', 'npx eslint . --max-warnings 0 --fix'],
+    ['npm test', 'CI=1 npm test -- --coverage --reporter dot'],
+    ['go test ./...', 'go test -race -count=1 -v ./...'],
+    ['go test -race -run TestPay ./...', 'go test ./... -race'],
+    ['npx jest -i pay', 'npx jest --maxWorkers 2 --silent'],
+    ['pytest -x -k pay', 'pytest -q --cov=shop'],
+    ['make test', 'make -j4 test'],
   ])('%s is answered by %s', (failed, passed) => {
     expect(session([A, failing(failed), { run: passed }]).trust?.state).not.toBe('failed');
   });
@@ -513,6 +532,33 @@ describe('which pass closes which failure', () => {
       'npm run test:unit',
       'npm run test:e2e',
     ]);
+  });
+});
+
+describe('a result that hides beside other words', () => {
+  it.each([
+    ['npm run lint ||\n  npm test', ''],
+    ['npm run lint || ((npm run fix) && npm test)', ''],
+    ['node --test | tail -9', '# pass 9\n# fail 0\n# cancelled 1\n'],
+    [
+      'bundle exec rspec | tail -3',
+      '10 examples, 0 failures, 1 error occurred outside of examples\n',
+    ],
+    [
+      'cargo test 2>&1 | tail -4',
+      'test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--test api`\n',
+    ],
+    [
+      'pytest --cov 2>&1 | tail -3',
+      'FAIL Required test coverage of 80% not reached. Total coverage: 61.00%\n===== 10 passed in 1.20s =====\n',
+    ],
+  ])('is not taken for a pass: %s', (run, prints) => {
+    expect(session([A, { run, prints }]).trust?.state).not.toBe('verified');
+  });
+
+  it('is one when the group after "||" has ended', () => {
+    const run = 'npm run lint || (npm run fix); npm test';
+    expect(session([A, { run, prints: PASS }]).trust?.state).toBe('verified');
   });
 });
 
