@@ -7,6 +7,7 @@ import {
   formatCompactAge,
   formatCompactCount,
   groupSidebarSessions,
+  isEphemeralProjectName,
   isNoisePath,
   partitionFiles,
   resolveSessionProject,
@@ -269,6 +270,21 @@ describe('sessionHygiene', () => {
     expect(
       formatCompactAge('2026-05-01T11:55:00.000Z', Date.parse('2026-05-01T12:00:00.000Z')),
     ).toBe('5m');
+  });
+
+  it('keeps a real project whose name only starts like a temporary one', () => {
+    for (const name of ['templates', 'temporal-worker', 'tempo', 'tmpfs-tools', 'toml'])
+      expect(isEphemeralProjectName(name), name).toBe(false);
+    for (const name of [
+      'tmp',
+      'temp',
+      'tmp-1',
+      'temp_build',
+      'tmp.Xa81',
+      'a',
+      'scratch-2026-01-02',
+    ])
+      expect(isEphemeralProjectName(name), name).toBe(true);
   });
 
   it('groups sessions by project with active sessions pinned first, or by recency', () => {

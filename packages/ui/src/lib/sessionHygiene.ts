@@ -302,12 +302,11 @@ export function isSessionLive(s: SessionSummary, now: number): boolean {
   return eff === 'working' || eff === 'waiting';
 }
 
-const EPHEMERAL_PROJECT_NAME =
-  /^(?:scratch-\d{4}-\d{2}-\d{2}.*|[a-z]|tmp[-_]?.*|temp[-_]?.*|toml(?:-\d+)?)$/i;
+const EPHEMERAL_PROJECT_NAME = /^(?:scratch-\d{4}-\d{2}-\d{2}.*|[a-z]|(?:tmp|temp)(?:[-_.].*)?)$/i;
 
 /**
  * Identifies throwaway/sandbox folders (`scratch-2026-...`, single-letter fixture dirs `a`..`f`,
- * `toml-2`, etc.) so they group quietly under `Scratch & temp` instead of cluttering real projects.
+ * `tmp-1`, etc.) so they group quietly under `Scratch & temp` instead of cluttering real projects.
  */
 export function isEphemeralProjectName(name: string): boolean {
   return EPHEMERAL_PROJECT_NAME.test(name.trim());
