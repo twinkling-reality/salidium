@@ -350,9 +350,10 @@ valid escape is literal.
 
 Shell arguments are not percent-decoded, since a shell passes them through as written. A command
 counts as printing a sensitive file when a reader is given it as a file: directly, through a prefix
-such as `sudo`, `env`, `xargs` or `bash -c`, behind a program that runs it elsewhere or with other
-variables (`ssh host`, `docker exec`, `docker compose run`, `kubectl exec --`, `op run --`), by
-input redirection, by a glob that can match a sensitive name and carries enough of it (its stem, a
+such as `sudo`, `env`, `xargs` or `bash -c`, from the folder an earlier `cd` of the command went to
+(`cd ~/.aws && cat credentials`), behind a program that runs it elsewhere or with other variables
+(`ssh host`, `docker exec`, `docker compose run`, `kubectl exec --`, `op run --`), by input
+redirection, by a glob that can match a sensitive name and carries enough of it (its stem, a
 leading dot for a dotfile, or the first three or more characters of the name: `.env*`, `.e*`,
 `*.pem`, `cred*`, `~/.kube/*`, but not `*.json`), or as `git show <rev>:<path>`. A pattern or
 program operand (`grep 'process\.env'`, `awk '/\.env/'`, `git log -S .env`) and a filter
@@ -365,11 +366,15 @@ an apostrophe in a text that is only written, such as a here-document, a commit 
 would hide the rest of the command, so each line is also read alone.
 
 What is written to a sensitive file is withheld as well: the arguments of an MCP write, the error of
-a failed edit, which quotes the lines it looked for, and the here-document or `echo` text a command
-sends into the file. The decision uses the whole command and, for a hook, the call the payload itself
-repeats, so it does not depend on which hook came first. A command result from a hook that names no
-command is withheld. The raw view asks about the whole provider record: when any event of a record is
-withheld, the record is.
+a failed edit, which quotes the lines it looked for, and the text a command sends into the file. That
+is the text of an `echo`, a `printf`, a here-document or a here-string, also through `tee`, a group or
+a loop, an edit by `sed -i` or `perl -pi`, a patch, and a script of Python or Node that names the
+file. It is read inside `bash -c` and `ssh` too, and a name given to a variable in the same command
+is followed. The command itself stays readable, and its title and a permission request that quotes it
+are made from what is left. The decision uses the whole command and, for a hook, the call the payload
+itself repeats, so it does not depend on which hook came first. A command result from a hook that
+names no command is withheld. The raw view asks about the whole provider record: when any event of a record is
+withheld, or a patch in it names a sensitive file, the record is.
 
 What is withheld never changes what a session says was done. Which files a command changed, which
 checks it ran and how they ended are read before and after, and where they differ, less is hidden: a
@@ -381,9 +386,9 @@ keeps the output, without the value of each `NAME=value` line.
 Known limits: Windows 8.3 short names are not recognized; a recursive read of a directory that
 merely contains a sensitive file (`grep -r KEY .`) is not caught; output is suppressed per command,
 not filtered line by line where a prefix such as `path:` names a sensitive file; a name reached by
-indirection (`f=.env; cat "$f"`, `cat $(echo .env)`, a `for` list, a here-string) is not followed;
-PowerShell, `cmd` and interpreter readers (`python -c`, `node -e`) are not recognized; `yq` given
-only a file (`yq secrets.yaml`, `yq .env`, its expression left out) is read as given an expression;
+indirection (`f=.env; cat "$f"`, `cat $(echo .env)`, a `for` list, a here-string) is not followed
+when a command reads it; PowerShell, `cmd` and interpreter readers (`python -c`, `node -e`) are not
+recognized; `yq` given only a file (`yq secrets.yaml`, `yq .env`, its expression left out) is read as given an expression;
 Claude Code's Grep `glob` argument and `git show :0:.env` are not checked; a password made only of
 letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code; a Codex
 code cell that version 0.9.0 or an older one stored keeps its output when none of its commands was
