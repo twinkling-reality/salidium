@@ -169,13 +169,15 @@ same-directory atomic replacement retains `operations-config.previous.json` as a
 Effective resolution applies shipped defaults, stored choices, and then compatible environment
 overrides, and reports the source of every value. Existing `settings.json` explainer preferences and
 SQLite retention metadata migrate into this single authority. Version 0.9.0 could write a retention
-limit to the store alone, or take it out of the file alone; when the first start finds two different
-limits, the longer one is kept and the log says so. The file is read again before each cleanup, so a
-limit edited there while Salidium runs holds from then on. The store remembers the revision and
-the time of writing of the file it last agreed with, and a file with another one, such as an older
-copy that was put back, cannot shorten the limit. A damaged file never brings back the limit of the previous copy: the limit
-the store holds stays in force until the file is repaired. Invalid current and previous files fall
-back to safe defaults, including explanations off, so corruption cannot silently resume model calls.
+limit to the store alone, or take it out of the file alone. At every start, before each cleanup, and
+before a setting is changed, the two are compared: when one was written alone, the longer limit is
+kept, and the log of the daemon says so. A limit that a person edits in the file holds from then on,
+also a shorter one and also while Salidium runs. The store remembers the revision and the time of
+writing of the file it last agreed with, and a file with another one, such as an older copy that was
+put back, cannot shorten the limit. A damaged file never brings back the limit of the previous copy:
+the limit the store holds stays in force until the file is repaired. Invalid current and previous
+files fall back to safe defaults, including explanations off, so corruption cannot silently resume
+model calls.
 Provider settings use the same atomic replacement discipline but are not Salidium policy.
 
 The store rejects a schema created by a newer Salidium version. Older logical schemas are migrated
@@ -330,10 +332,12 @@ leading dot for a dotfile, or the first three or more characters of the name: `.
 `*.pem`, `cred*`, `~/.kube/*`, but not `*.json`), or as `git show <rev>:<path>`. A pattern or
 program operand (`grep 'process\.env'`, `awk '/\.env/'`, `git log -S .env`) and a filter
 (`--exclude=.env`, `rg -g '!.env'`) are never read as paths, and `set` and `export` count as dumps
-only when bare. So does a command of a cloud or secret tool that prints a bare credential (`gh auth
-token`, `gcloud auth print-access-token`, `op read`, `echo $API_TOKEN`), unless its output goes to a
-file, or through a pipe to a command that does more than pass it on: `gh auth token | docker login
---password-stdin` keeps its output, `kubectl get secret db -o yaml | cat` does not.
+only when bare. A command of a cloud or secret tool that prints a bare credential counts as well (`gh
+auth token`, `gcloud auth print-access-token`, `op read`, `echo $API_TOKEN`), unless its output goes
+to a file, or through a pipe to a command that does more than pass it on: `gh auth token | docker
+login --password-stdin` keeps its output, `kubectl get secret db -o yaml | cat` does not. A quote or
+an apostrophe in a text that is only written, such as a here-document, a commit message or a comment,
+would hide the rest of the command, so each line is also read alone.
 
 What is written to a sensitive file is withheld as well: the arguments of an MCP write, the error of
 a failed edit, which quotes the lines it looked for, and the here-document or `echo` text a command
