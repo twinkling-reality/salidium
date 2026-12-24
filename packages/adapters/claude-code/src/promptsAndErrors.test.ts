@@ -2,6 +2,7 @@ import { applyEvent, createInitialState } from '@salidium/core';
 import type { StoredEvent } from '@salidium/protocol';
 import { expect, it } from 'vitest';
 import { claudeCodeAdapter } from './index.ts';
+import { parseFailure } from './toolMapping.ts';
 
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const ID = `claude-code:${SESSION}`;
@@ -126,4 +127,15 @@ it('says that a turn failed when an error came after the answer that followed an
 it('takes a request behind the output of a typed command for a request', () => {
   const text = '<bash-stdout>a</bash-stdout>\nRead the output file and fix the bug';
   expect(read([user(text)]).filter((event) => event.kind === 'turn.started')).toHaveLength(1);
+});
+
+it.each([
+  ['Error: Exit code 1\nrm: src/ro/a.ts: Permission denied', 'error'],
+  ["Exit code 1\nnotes.md:3: the user doesn't want to proceed", 'error'],
+  ['Exit code 137\n[Request interrupted by user for tool use]', 'interrupted'],
+  ['Error: Permission for this action was denied by the Claude Code auto mode', 'denied'],
+  ['Error: Permission to use Bash with command rm a has been denied.', 'denied'],
+  ["The user doesn't want to proceed with this tool use.", 'rejected'],
+])('takes no word that a command printed for a refusal of the command: %s', (text, cause) => {
+  expect(parseFailure(text).cause).toBe(cause);
 });

@@ -405,8 +405,11 @@ export function parseFailure(text: string): {
   const m = /^Exit code (\d+)/.exec(body);
   const timeout = /Command timed out/i.test(body);
   const interrupted = /interrupted by user|\[Request interrupted/i.test(body);
-  const rejected = /^User rejected|user doesn't want to proceed|The user doesn't want/i.test(body);
+  // A command with an exit code ran. Whatever stands below it is what the command printed.
+  const rejected =
+    !m && /^User rejected|user doesn't want to proceed|The user doesn't want/i.test(body);
   const denied =
+    !m &&
     /Permission (for this action was |to use .* )?denied|denied by the Claude Code|Blocked by classifier|hook blocked|blocked by hook/i.test(
       body,
     );
