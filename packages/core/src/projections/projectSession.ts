@@ -310,6 +310,8 @@ export interface SessionView {
     unrecorded?: string;
     /** With recorded edits: commands that may have changed more files than the list names. */
     unread?: Line;
+    /** Commands may have changed more files than the list names, so its length is a floor. */
+    atLeast?: true;
   };
   verified: {
     glance: string;
@@ -544,6 +546,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
       commits: state.git.commits.map((c) => ({ sha: c.sha, at: c.at, callId: c.callId })),
       ...(unrecorded ? { unrecorded } : {}),
       ...(unread ? { unread } : {}),
+      ...(filesAreAFloor(state) ? { atLeast: true as const } : {}),
     },
     verified: {
       glance: verifiedGlance(state, latestVerification),
@@ -715,6 +718,9 @@ function verdict(
   const files = Object.values(state.files);
   const changed = state.counters.filesChanged;
   const noun = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  const atLeast = filesAreAFloor(state);
+  const all = (n: number) => countOfFiles(n, atLeast);
+  const begins = (text: string) => text.replace(/^a/, 'A');
 
   if (status === 'waiting' && state.waiting)
     return {
@@ -772,8 +778,8 @@ function verdict(
     return {
       headline:
         open < files.length
-          ? `${open} of ${noun(files.length)} changed, unverified`
-          : `${noun(changed)} changed, unverified`,
+          ? `${open} of ${all(files.length)} changed, unverified`
+          : `${begins(all(changed))} changed, unverified`,
       tone: 'attention',
       epistemic: named ? 'inferred' : 'observed',
       because: named ? `${whyUncovered(judged)} ${named}` : whyUncovered(judged),
@@ -800,7 +806,9 @@ function verdict(
           : pass.caveats.includes('exit-inferred')
             ? explainRun(pass)
             : changed > 0
-              ? `Ran after the last of ${noun(counted)} changed.`
+              ? atLeast
+                ? `Ran after the last change that is known. ${begins(all(counted))} changed.`
+                : `Ran after the last of ${noun(counted)} changed.`
               : undefined,
       at: pass.at,
       refs: [pass.callId],
@@ -816,7 +824,7 @@ function verdict(
 
   if (changed > 0)
     return {
-      headline: `${noun(changed)} changed`,
+      headline: `${begins(all(changed))} changed`,
       tone: 'neutral',
       epistemic: 'observed',
       because: named
@@ -847,8 +855,12 @@ export function unrecordedChanges(state: RunState): string | undefined {
   if (commits > 0)
     return `No edits recorded by edit tools. The session made ${commits} commit${commits === 1 ? '' : 's'}.`;
   const unread = unreadPrograms(state);
-  if (unread)
-    return `No edits recorded by edit tools. Commands ran that change files without naming them: ${unread}.`;
+  if (unread) {
+    const sure = state.unreadChanges?.some(({ path, guess }) => path === undefined && !guess);
+    return `No edits recorded by edit tools. Commands ran that ${
+      sure ? 'change files without naming them' : 'may have changed files'
+    }: ${unread}.`;
+  }
   const wrote = Object.values(state.activities).some(
     (a) => a.input.kind === 'command' && a.status !== 'running' && mayWriteFiles(a.input.command),
   );
@@ -892,6 +904,23 @@ export function byLines(
   const open = (c: LineCounts) => c.linesUnknown === true && size(c) === 0;
   if (open(a) && open(b)) return a.path.localeCompare(b.path);
   return Number(open(b)) - Number(open(a)) || size(b) - size(a);
+}
+
+/**
+ * Whether more files may have changed than are known. What the words of a command name is never the
+ * whole: measured on made-up sessions they named about a third of what the commands changed.
+ */
+export function filesAreAFloor(state: RunState): boolean {
+  if (state.counters.filesChanged === 0) return false;
+  return (
+    (state.counters.unreadChanges ?? 0) > 0 ||
+    Object.values(state.files).some((file) => file.inferred === true)
+  );
+}
+
+/** How many files changed: `3 files`, or `at least 3 files` where commands may have changed more. */
+export function countOfFiles(count: number, atLeast: boolean | undefined): string {
+  return `${atLeast ? 'at least ' : ''}${count} file${count === 1 ? '' : 's'}`;
 }
 
 /** The programs that changed files without naming them, each once, the newest first. */
@@ -1063,7 +1092,7 @@ function changesGlance(state: RunState): string {
       ? unrecordedChanges(state)
         ? 'No edits recorded'
         : 'No files changed'
-      : `${c.filesChanged} file${c.filesChanged === 1 ? '' : 's'} changed${lines ? ` (${lines})` : ''}`,
+      : `${countOfFiles(c.filesChanged, filesAreAFloor(state)).replace(/^a/, 'A')} changed${lines ? ` (${lines})` : ''}`,
   );
   if (c.commands > 0) parts.push(`${c.commands} command${c.commands === 1 ? '' : 's'}`);
   if (state.git.commits.length > 0)

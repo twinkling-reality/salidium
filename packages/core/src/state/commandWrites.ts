@@ -49,6 +49,13 @@ export function applyCommandWrites(
     needs === undefined || !failed.some((at) => at >= needs && at < place);
   let named = (a.writes?.files ?? []).filter(ran);
   let open = (a.writes?.unread ?? []).filter(ran);
+  if (e.agentId === undefined && e.kind === 'tool.completed') {
+    if (changed) state.listsChanges = true;
+    // A tool that lists what a command changed, and lists nothing here, saw no change. It leaves the
+    // list out after an error, in a helper, and where Git moved the files.
+    else if (state.listsChanges && !open.some(({ what }) => BY_GIT.test(what)))
+      open = open.filter(({ guess }) => !guess);
+  }
   if (changed) {
     const left = applyRecorded(state, a, e, log, turn, changed, named, open);
     const recorded = new Set(changed.files.map(({ path }) => withoutPrivate(path)));
@@ -137,6 +144,7 @@ export function applyCommandWrites(
     (one): UnreadChange => ({
       what: one.what,
       ...('path' in one ? { path: one.path } : {}),
+      ...('guess' in one ? { guess: true as const } : {}),
       at: e.ts,
       seq: e.seq,
       callId: a.callId,

@@ -215,7 +215,7 @@ export function composeCanvasSpec(
     priority: 'primary',
     reason:
       files.length > 0
-        ? `${files.length} modified ${files.length === 1 ? 'file' : 'files'} · ${countedCount - unverifiedCount}/${countedCount} verified`
+        ? `${view.changes.atLeast ? 'At least ' : ''}${files.length} modified ${files.length === 1 ? 'file' : 'files'} · ${countedCount - unverifiedCount}/${countedCount} verified`
         : `${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'} · ${view.changes.commands.length} ${view.changes.commands.length === 1 ? 'command' : 'commands'}`,
     refs: topFileRefs,
     density: recommendedDensity,
@@ -347,7 +347,9 @@ export function composeCanvasSpec(
       `${failingRuns.length} Failing ${failingRuns.length === 1 ? 'Check' : 'Checks'}`,
     );
   } else if (files.length > 0) {
-    headlineParts.push(`${files.length} Modified ${files.length === 1 ? 'File' : 'Files'}`);
+    headlineParts.push(
+      `${view.changes.atLeast ? 'At Least ' : ''}${files.length} Modified ${files.length === 1 ? 'File' : 'Files'}`,
+    );
   } else {
     headlineParts.push(`${view.turns.length} ${view.turns.length === 1 ? 'Turn' : 'Turns'}`);
   }
@@ -945,7 +947,7 @@ export function composeCanvasBrief(
     if (files.length > 1) {
       segs.push({
         kind: 'text',
-        text: ` across ${files.length} files${allLines ? ` (${allLines})` : ''}.`,
+        text: ` across ${view.changes.atLeast ? 'at least ' : ''}${files.length} files${allLines ? ` (${allLines})` : ''}.`,
       });
     } else {
       segs.push({ kind: 'text', text: '.' });
@@ -1290,7 +1292,7 @@ export function composeCanvasBrief(
         },
         {
           kind: 'text',
-          text: `, covering all ${files.length} modified ${files.length === 1 ? 'file' : 'files'}`,
+          text: `, covering all ${files.length}${view.changes.atLeast ? ' known' : ''} modified ${files.length === 1 ? 'file' : 'files'}`,
         },
       );
       if (passRun.epistemic === 'inferred') {

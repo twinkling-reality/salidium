@@ -82,6 +82,8 @@ export interface RunState {
   absorbedCalls: Record<string, string>;
   /** The newest commands that write files their words do not name. */
   unreadChanges?: UnreadChange[];
+  /** The agent's tool has listed the files of a command here, so one without a list changed none. */
+  listsChanges?: true;
   files: Record<string, FileState>;
   /**
    * The repository Salidium found holding each changed path, by absolute path, from `file.located`.
@@ -211,6 +213,8 @@ export interface UnreadChange {
   place: number;
   /** The file its words name, when the record of that file does not show this change. */
   path?: string;
+  /** Nothing in its words says that it writes: a build, a script of the project. */
+  guess?: true;
 }
 
 export type VerificationMethod = 'test' | 'typecheck' | 'lint' | 'build' | 'design' | 'other';

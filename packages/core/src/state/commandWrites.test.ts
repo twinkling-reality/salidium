@@ -81,8 +81,8 @@ describe('files changed by a command', () => {
     expect(seen.changes.files).toMatchObject([
       { path: `${ROOT}/src/pay.ts`, inferred: true, linesUnknown: true, verifiedAfter: false },
     ]);
-    expect(seen.changes.glance).toBe('1 file changed · 1 command');
-    expect(seen.verdict.headline).toBe('1 file changed, unverified');
+    expect(seen.changes.glance).toBe('At least 1 file changed · 1 command');
+    expect(seen.verdict.headline).toBe('At least 1 file changed, unverified');
   });
 
   it('change nothing about a file the record holds, and are told as what may have happened', () => {
@@ -119,7 +119,7 @@ describe('files changed by a command', () => {
   it('count when the session has nothing else, and the verdict says where they come from', () => {
     const seen = view({ run: 'npx vitest run', prints: PASS }, { run: 'echo a > src/b.ts' });
     expect(seen.verdict).toMatchObject({
-      headline: '1 file changed, unverified',
+      headline: 'At least 1 file changed, unverified',
       tone: 'attention',
     });
     expect(seen.verdict.because).toContain('The file is named by commands');
@@ -209,7 +209,68 @@ describe('a command that writes files it does not name', () => {
       { edit: 'src/a.ts' },
       { run: 'npx prettier --write . && npx vitest run', prints: PASS },
     );
-    expect(seen.verdict.because).toBe('Ran after the last of 1 file changed.');
+    expect(seen.verdict.because).toBe(
+      'Ran after the last change that is known. At least 1 file changed.',
+    );
+  });
+
+  it.each([
+    ['make build', 'make build'],
+    ['make', 'make'],
+    ['npm run gen', 'npm run gen'],
+    ['pnpm build', 'pnpm build'],
+    ['npm run lint:fix', 'npm run lint:fix'],
+    ['python3 scripts/colors.py', 'scripts/colors.py'],
+    ['sh scripts/release.sh', 'scripts/release.sh'],
+    ['./scripts/icons.sh', 'icons.sh'],
+    ['node /private/tmp/x/patch.mjs', 'patch.mjs'],
+    ['go generate ./...', 'go generate'],
+    ['go test ./internal/render -update', 'go test -update'],
+    ['npx prisma generate', 'prisma generate'],
+    ['find conf.d -name "*.conf" | xargs sed -i s/a/b/', 'xargs sed -i'],
+    ['for f in conf.d/*.conf; do sed -i s/a/b/ "$f"; done', 'a command on conf.d/*.conf'],
+  ])('makes the number of files a floor: %s', (run, what) => {
+    const seen = view({ edit: 'src/a.ts' }, { run });
+    expect(seen.changes.unread?.text).toBe(`A command may have changed more files: ${what}.`);
+    expect(seen.changes).toMatchObject({
+      atLeast: true,
+      glance: 'At least 1 file changed (+3 −1) · 1 command',
+    });
+    // Without any known file there is no number, and the page names the command.
+    expect(view({ run }).changes.unrecorded).toContain(`: ${what}.`);
+    // The list of the agent's own tool has every file.
+    const listed = view({ run, recorded: ['src/a.ts', 'src/b.ts'] });
+    expect(listed.changes.atLeast).toBeUndefined();
+    expect(listed.verdict.headline).toBe('2 files changed, unverified');
+  });
+
+  it.each([
+    'npm test',
+    'npm run lint',
+    'npm run format:check',
+    'npm run dev',
+    'make test',
+    'make clean lint',
+    'sh scripts/check.sh',
+    'node --test tests/pay.test.mjs',
+    'python3 -m pytest tests/test_pay.py',
+    'python3 manage.py test',
+    'node server.js',
+    'npx tsc --noEmit',
+    'cat scripts/colors.py',
+    'grep -rn build Makefile',
+  ])('is not one that only checks, runs or looks: %s', (run) => {
+    const { changes } = view({ edit: 'src/a.ts' }, { run });
+    expect(changes.unread?.text).toBeUndefined();
+    expect(changes.atLeast).toBeUndefined();
+  });
+
+  it('wrote nothing when the tool that lists the changes of a command lists none', () => {
+    const first = { run: 'python3 gen.py', recorded: ['src/a.ts'] };
+    expect(view(first, { run: 'npm run build' }).changes.atLeast).toBeUndefined();
+    // After an error there is no list, and one that only Git moved files in has none either.
+    expect(view(first, { run: 'npm run build', exit: 1 }).changes.atLeast).toBe(true);
+    expect(view(first, { run: 'git pull && npm run build' }).changes.atLeast).toBe(true);
   });
 
   it('is why a session without a named file does not say that nothing changed', () => {

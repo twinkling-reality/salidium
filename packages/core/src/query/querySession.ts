@@ -6,6 +6,7 @@ import {
   byLines,
   type CommandRow,
   countedFiles,
+  countOfFiles,
   type FileRow,
   isUnchecked,
   lineDelta,
@@ -1377,11 +1378,11 @@ export function querySession(
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
       tone = 'warn';
     } else if (staticOnly) {
-      summary = `${files.length === 1 ? 'The edited file' : `All ${files.length} edited files`} passed static checks only; no behavioral test suite ran after the last edit.`;
+      summary = `${files.length === 1 ? 'The edited file' : `All ${files.length}${view.changes.atLeast ? ' known' : ''} edited files`} passed static checks only; no behavioral test suite ran after the last edit.`;
       tone = 'neutral';
     } else {
       const staticFiles = files.filter((f) => f.verificationLevel === 'static-check').length;
-      summary = `${files.length === 1 ? 'The edited file was' : `All ${files.length} edited files were`} verified by passing checks after the last edit.${
+      summary = `${files.length === 1 ? 'The edited file was' : `All ${files.length}${view.changes.atLeast ? ' known' : ''} edited files were`} verified by passing checks after the last edit.${
         staticFiles > 0
           ? ` ${staticFiles} of them only by a type check or a build, not by a test.`
           : ''
@@ -1829,7 +1830,7 @@ export function querySession(
       coverage: asksSynthesis ? 'partial' : 'direct',
       epistemic: 'observed',
       tone: failingRuns.length > 0 ? 'bad' : unverifiedFiles.length > 0 ? 'warn' : 'good',
-      summary: `Edited ${files.length} ${files.length === 1 ? 'file' : 'files'}${linesInBrackets(totalLines(files))}; ${countedCount - unverifiedFiles.length} of ${countedCount} verified after edit.`,
+      summary: `Edited ${countOfFiles(files.length, view.changes.atLeast)}${linesInBrackets(totalLines(files))}; ${countedCount - unverifiedFiles.length} of ${countedCount} verified after edit.`,
       evidence: dedupeEvidence(files.slice(0, 8).map((f) => fileToEvidence(f, options.cwd))),
       matchedFiles: files.slice(0, 6),
       matchedRuns: view.verified.runs.slice(0, 4),

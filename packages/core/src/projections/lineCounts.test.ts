@@ -110,7 +110,7 @@ describe('lines that nobody counted', () => {
       ...b.command('c1', 'echo a > src/tax.ts', '', { exitCode: 0 }),
     ]);
     const changed = querySession('What changed?', view, { cwd: '/repo' });
-    expect(changed.summary).toContain('Edited 2 files');
+    expect(changed.summary).toContain('Edited at least 2 files');
     expect(changed.summary).toContain('1 of 1 verified');
     const tax = querySession('What happened in tax.ts?', view, { cwd: '/repo' });
     expect([tax.tone, tax.evidence[0]?.tone]).toEqual(['neutral', 'neutral']);

@@ -316,6 +316,12 @@ describe('rule 24: changes no edit tool reported', () => {
       'a command that may write',
       'python3 fix.py',
       ['old.ts'],
+      'Commands ran that may have changed files: fix.py.',
+    ],
+    [
+      'a program nobody knows',
+      'frobnicate all',
+      ['old.ts'],
       'Commands ran that may have changed files.',
     ],
     ['only commands that read', 'git status', ['old.ts'], undefined],

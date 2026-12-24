@@ -1,6 +1,7 @@
 import type { FileChangeKind } from '@salidium/protocol';
 import { maskHeredocs } from '../heredocs.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
+import { runsUnread, scriptName } from './programsOfTheProject.ts';
 import { looksLikeFile, type ScriptLanguage, scriptWrites } from './scriptWrites.ts';
 
 /**
@@ -26,6 +27,8 @@ export interface UnreadWrite {
   what: string;
   place: number;
   needs?: number;
+  /** A generator, a build or a script of the project: what it does is not in the words at all. */
+  guess?: true;
 }
 
 export interface CommandWrites {
@@ -424,7 +427,7 @@ const GENERATED =
 
 /** A word that can write, or a redirection to a file. Most commands of an agent only look. */
 const MAY_WRITE =
-  />(?!\s*(?:&\d|\/dev\/null))|\b(?:sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
+  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(]\s*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
 
 export function commandWrites(command: string, from?: string): CommandWrites {
   if (!MAY_WRITE.test(command)) return { files: [], unread: [] };
@@ -588,13 +591,14 @@ class Reading {
     return this.#resolve(target)?.replace(/(?<=.)\/+$/, '') ?? null;
   }
 
-  #lost(what: string): void {
+  #lost(what: string, guess = false): void {
     if (this.unread.length >= MAX_UNREAD) return;
     if (this.unread.some((known) => known.what === what && known.place === this.#place)) return;
     this.unread.push({
       what,
       place: this.#place,
       ...(this.#needs === undefined ? {} : { needs: this.#needs }),
+      ...(guess ? { guess: true as const } : {}),
     });
   }
 
@@ -823,6 +827,9 @@ class Reading {
       const at = args.findIndex((arg) => /^-[a-z]*c$/.test(arg.text));
       const named = this.#written(plainArgs[0]);
       const inner = at >= 0 ? plain(args[at + 1]?.text ?? '') : (named ?? body);
+      const script =
+        !inner && at < 0 ? scriptName(plainArgs.map((arg) => plain(arg.text))) : undefined;
+      if (script) return void this.#lost(script, true);
       if (!inner || depth >= MAX_DEPTH) return;
       const here = this.#here;
       this.read(inner, 0, here, depth + 1);
@@ -833,8 +840,8 @@ class Reading {
     const own = this.#written({ text: program, place: 0 });
     if (own) return;
     const all = args.map((arg) => plain(arg.text));
+    if (all.some((arg) => ONLY_LOOKS.test(arg))) return;
     const formatter = FORMATTERS.find(([name]) => name.test(program));
-    if (!formatter || all.some((arg) => ONLY_LOOKS.test(arg))) return;
     // Work in a temporary folder, or put there, is not in the project.
     const place = args.findIndex((arg) =>
       /^(?:-[a-zA-Z]*C|-d|--directory|--dir|--prefix)$/.test(arg.text),
@@ -842,8 +849,12 @@ class Reading {
     const [into] = place < 0 ? [] : (this.#values(args[place + 1]) ?? []);
     const folder = into === undefined ? this.#here : this.#folder(plain(into));
     if (folder && this.#isAside(folder)) return;
-    const flag = all.find((arg) => formatter[1].test(arg));
-    if (flag === undefined) return;
+    const flag = all.find((arg) => formatter?.[1].test(arg));
+    if (!formatter || flag === undefined) {
+      const what = runsUnread(program, all);
+      if (what) this.#lost(what, true);
+      return;
+    }
     this.#lost(
       formatter[1].source === '(?:)' || formatter[1].source === '^'
         ? program
@@ -1012,6 +1023,12 @@ class Reading {
     );
     const file = args.find((arg) => !arg.text.startsWith('-'));
     const text = at >= 0 ? plain(args[at + 1]?.text ?? '') : (file && this.#written(file)) || body;
+    const tests = args.some((arg) => /^(?:-m|--test)$/.test(arg.text));
+    const own =
+      text || tests || at >= 0 || !file
+        ? undefined
+        : scriptName(args.filter((arg) => !arg.text.startsWith('-')).map((arg) => plain(arg.text)));
+    if (own) return void this.#lost(own, true);
     if (!text) return;
     const writes = scriptWrites(text, language);
     const what = `a ${program} script`;

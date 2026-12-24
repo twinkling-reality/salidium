@@ -403,7 +403,7 @@ const ONLY_LOOKS =
 const WRITES_AFTER_ALL =
   /^(?:find|fd)\s.*\s-(?:exec(?:dir)?|ok(?:dir)?|delete|x|X)\b|(?:^|[^&\d>=-])>>?(?!\s*(?:&|\/dev\/))/;
 /** A check that was told to repair what it finds, or to take over what the program does now. */
-const CHECK_THAT_WRITES = /\s(?:-u|--update\S*|--fix\S*|--write|--apply)(?=\s|$)/;
+const CHECK_THAT_WRITES = /\s(?:-u|--?update\S*|--fix\S*|--write|--apply)(?=\s|$)/;
 
 function works({ real, masked }: Pick<CommandSegment, 'real' | 'masked'>): boolean {
   const step = masked.replace(OPENS_BLOCK, '').trim();
