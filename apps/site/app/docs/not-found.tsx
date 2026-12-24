@@ -12,7 +12,7 @@ export default function DocsNotFound() {
         </p>
         <div className="state-actions">
           <Link className="doc-action-btn doc-action-btn--primary" href="/docs">
-            <span>All Documentation</span>
+            <span>All pages</span>
           </Link>
           <Link className="doc-action-btn" href="/docs/quickstart">
             <span>Quickstart</span>
@@ -20,13 +20,13 @@ export default function DocsNotFound() {
         </div>
         <ul className="state-links">
           <li>
-            <Link href="/docs/overview">Platform Overview</Link>
+            <Link href="/docs/overview">Overview</Link>
           </li>
           <li>
-            <Link href="/docs/mcp">MCP Server &amp; Guardrails</Link>
+            <Link href="/docs/session-reports">Session reports</Link>
           </li>
           <li>
-            <Link href="/docs/cli">CLI &amp; Environment</Link>
+            <Link href="/docs/cli">Commands</Link>
           </li>
         </ul>
       </div>

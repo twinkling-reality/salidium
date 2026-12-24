@@ -1,439 +1,252 @@
-import { code, codeTabs, command, h, list, note, p, shot, table, terms, type RawPage } from "../types";
+import { command, h, list, note, p, shot, table, terms, type RawPage } from "../types";
 
 export const CORE_PAGES: RawPage[] = [
   {
     group: "core",
     slug: "session-reports",
-    title: "Live Session Reports",
-    summary: "Monitor Claude Code and Codex runs with live verdicts, check coverage, and Rewind.",
+    title: "Session reports",
+    summary: "Find the session that needs you, and read what happened in it.",
     blocks: [
-      p(
-        "Every Claude Code or Codex run becomes a live visual report that updates while the agent is still working. Reports answer one operational question first: can you leave this run alone, or does it need human review?",
-      ),
+      p("Every run of your agent becomes a session, and every session has a report. The report updates while the agent works."),
+      h("The session list"),
       shot(
         "sessions",
-        "The Salidium session list grouped into Review, Working, and Recent beside an open visual report.",
+        "The Salidium session list, grouped into Review, Working and Recent, with the Find a session field above it.",
         true,
       ),
-      h("The Verdict and Priority Order"),
-      p(
-        "At the top of every session, Salidium derives a single-line verdict in a fixed order of priority and states how it was reached:",
-      ),
-      shot(
-        "masthead",
-        "The top of a Salidium report showing the session title, metadata tags, and the verdict reading 4 files changed, unverified.",
-      ),
+      terms([
+        ["Review", "The agent waits for you, or something is flagged in a session that was active in the last 30 minutes."],
+        ["Working", "Still running, with nothing flagged."],
+        ["Recent", "Other sessions, newest first."],
+      ]),
+      p("Find a session searches all stored sessions by name, repository, path or id. It does not search the text inside a session."),
+      h("The verdict"),
+      p("The colored line under the title is the verdict. Salidium takes the first of these that is true:"),
       list(
-        "The run is waiting on you for permission, input, or an answer.",
-        "A check failed and no later passing check cleared it.",
-        "The agent is actively working, along with its current task.",
-        "Files changed with no passing verification run behind them.",
-        "The latest check passed, naming the runner that passed.",
-        "The count of flagged review items or changed files when nothing higher applies.",
+        "The agent is waiting for you.",
+        "A check failed, and no full run of the same kind has passed since.",
+        "The agent is running a command or a tool right now.",
+        "Files changed and no passing check came after the last edit. The verdict then says unverified.",
+        "The last passing check, by name.",
+        "Something else is flagged, no files changed, or nothing is recorded yet.",
       ),
-      h("Verified Outcomes vs. Partial Scope"),
-      p(
-        "Salidium recognizes test, build, typecheck, and lint runners by the executed command, then parses both the command output and exit status. A command name alone never counts as proof: observed output outranks command naming.",
-      ),
+      p("Click the verdict to open Verified. Review and Remaining beside it show a count and open their own lists."),
+      h("Verified"),
+      p("Verified lists the test, build, typecheck and lint commands that Salidium knows. It reads the output and the exit code of each run."),
       terms([
-        ["Passed", "Command output, exit code, or both confirmed a pass. When only one signal was observed, the row says which."],
-        ["Failed", "The runner reported failures or exited non-zero."],
-        [
-          "Partial",
-          "The runner output claimed a pass while the exit code disagreed. This marks output/exit disagreement, not a narrowed test filter.",
-        ],
-        ["Unknown", "No recognizable verification signal returned, or the command has not finished."],
+        ["Passed or failed", "The output or the exit code said so."],
+        ["Partial", "The output says passed and the exit code says failed."],
+        ["Unknown", "Salidium found no result it can read."],
       ]),
       p(
-        "A test run narrowed to one file or filter is tracked separately as **partial scope**. A partial-scope pass never clears an unverified verdict, and neither does a lint-only pass.",
+        "The word subset means that the command named only some files or tests. Neither a subset nor lint alone clears unverified. A narrowed run through a package script, such as `pnpm test`, can still look like a full one.",
       ),
-      h("Left and Needs You"),
-      terms([
-        [
-          "Left",
-          "Pending plan steps (marked `planned`), failed checks with no later pass (observed by Salidium), and up to five outstanding items the agent stated in its last turn (marked `reported`).",
-        ],
-        [
-          "Needs You",
-          "Rule-backed alerts naming the exact rule and firing count: waiting prompts, failed checks, failed turns, destructive commands (`rm -rf`, force push, hard reset, discarding checkout, `--no-verify`), git pushes, unverified edits, and claims without evidence where the agent claimed tests passed when none ran.",
-        ],
-      ]),
-      h("Evidence, Rewind, and Raw Records"),
+      h("Remaining"),
       p(
-        "Open **Evidence** to inspect the working behind the verdict across four focused panels: **Coverage** (changed files mapped against passing checks since last edit), **Checks** (chronological runs), **Changed** (edited files ranked by lines moved), and **What Happened** (turn-by-turn timeline including subagents).",
+        "Remaining lists open steps of the agent's plan, failed checks without a later pass, and up to five things the agent said are still to do. The report in the terminal calls this list LEFT.",
+      ),
+      h("Review"),
+      list(
+        "The agent asked for permission, for input, or a question.",
+        "A check or a reply failed.",
+        "A risky command ran, such as `rm -rf`, a force push, a hard reset or `--no-verify`.",
+        "Work was pushed.",
+        "Files changed and no passing check followed.",
+        "The agent said checks pass, and Salidium saw no passing check in that turn.",
+      ),
+      h("The views"),
+      terms([
+        ["Overview", "The agent and its tools, the edited files, and the checks. A failing check comes first, with the edits before it and its output."],
+        ["Steps", "One card for each prompt: what was read, edited and checked."],
+        ["Why & How", "The [explanation](/docs/explanations) if there is one, or a summary made without a model."],
+      ]),
+      p(
+        "On Overview, Detail sets how much is shown: Summary, Standard or Full. Customize changes the look.",
+      ),
+      p(
+        "Project Map in the toolbar shows where the changed files sit in the repository. It is experimental and stays empty until you allow that repository.",
+      ),
+      h("Rewind and History"),
+      p(
+        "Rewind shows the report as it was at an earlier moment. Drag the handle, use the arrow keys, or click a badge. Choose Now to return, or Whole session when the session has ended.",
+      ),
+      shot("rewind", "The Rewind track below a Salidium report, with bands for turns and badges for edits and checks."),
+      p(
+        "History lists every change, oldest first, with a filter by kind. If a session moved on while you were away, Show new in the toolbar marks what you have not seen.",
+      ),
+      p("Choose record beside an entry to see where it comes from. See [How we know](/docs/provenance)."),
+      h("Models & Usage"),
+      p("This panel shows the coding model and the tokens it used, without prices. The settings for explanations are here too."),
+      h("Export"),
+      p(
+        "Export saves the report as a JSON file on your computer and uploads nothing. The file holds folder paths and text from your prompts, so read it before you share it.",
+      ),
+    ],
+  },
+  {
+    group: "core",
+    slug: "evidence",
+    title: "Evidence",
+    summary: "The working behind the verdict, in four views.",
+    blocks: [
+      p(
+        "The verdict is one line. Choose Evidence above a report to see what is behind it. The button is there once the session has something to show.",
       ),
       shot(
         "evidence",
-        "The Evidence panel in Salidium showing file coverage squares mapped against passing checks.",
+        "The Evidence panel in Salidium on Coverage, with one square for each changed file, beside Checks, Changed and What happened.",
+      ),
+      table(
+        ["View", "Question it answers"],
+        [
+          ["Coverage", "Which changed files had a passing check after their last edit?"],
+          ["Checks", "Which checks ran, and how did each run end?"],
+          ["Changed", "Which files changed the most?"],
+          ["What happened", "What did the agent do, turn by turn?"],
+        ],
+      ),
+      p("A view with nothing in it is left out. A session that changed no files has no Coverage and no Changed."),
+      h("Coverage"),
+      p(
+        "Each square is one changed file. A filled square means that a passing check ran after the last edit of that file. An empty square means that none did.",
       ),
       p(
-        "**Rewind** reveals a timeline tray beneath the report so you can scrub to any earlier turn or event badge and inspect the exact verdict at that moment. **History** displays a filterable table of derived state transitions with a **How we know** provenance column. Every statement and coverage square opens its **Record** drawer displaying both the stored Salidium event and the exact original line in the agent's transcript file.",
+        "A filled square does not prove that the check tested that file. It only says what ran after what. A full grid does not mean that the whole project passes.",
       ),
-      shot(
-        "rewind",
-        "The Rewind tray beneath a report showing pastel turn bands and event badges along a horizontal timeline.",
-      ),
-      shot(
-        "record",
-        "The Record drawer showing the stored Salidium event beside the original provider record line and provenance metadata.",
-      ),
-      h("Optional Explanations and Local Models"),
+      p("The grid draws the first 120 files. Click a square to open the record of that file."),
+      h("Checks"),
       p(
-        "Every observed and derived part of a report works with zero model calls. The optional **Why & How** narrative is the only model-written section and is always labelled `explained` wherever it appears.",
+        "Runs are grouped by kind: test, build, typecheck and lint. In each row the oldest run is first. A hollow mark is a result Salidium worked out, for example because the agent reported no exit code.",
       ),
+      h("Changed"),
+      p(
+        "The files with the most changed lines come first, with lines added and removed. The view draws the 20 largest and counts the rest. A question mark means that no passing check ran after the last edit.",
+      ),
+      h("What happened"),
+      p(
+        "Each turn starts with your prompt. Open it to see what was read, edited, run and committed. If the agent gave work to subagents, they are listed here too.",
+      ),
+      p("A turn that edited files and ran no check afterwards is marked unchecked. This is often the first thing to look for."),
+      note(
+        "Most rows open a record, which shows the event behind them. Read [How we know](/docs/provenance) for what a record can and cannot prove.",
+      ),
+    ],
+  },
+  {
+    group: "core",
+    slug: "explanations",
+    title: "Explanations",
+    summary: "The optional Why and How: who writes it, what is sent, and how to turn it off.",
+    blocks: [
+      p(
+        "Everything else in a report is made without a model. A written Why & How is the exception, so Salidium keeps it apart. It never changes Verified, Remaining or Review.",
+      ),
+      h("When it runs"),
+      table(
+        ["Setting", "What happens"],
+        [
+          ["Local only", "No model calls. This is the default."],
+          ["When done", "A call after the session ends, or after 30 quiet minutes."],
+          ["Each reply", "A call after each reply of the agent."],
+        ],
+      ),
+      p("Choose it under Written Why + How in Models & Usage, or in the terminal:"),
+      command("npx salidium explanations when-done"),
+      p("The other two values are `each-reply` and `off`. Without a value the command prints the current setting."),
       shot(
         "models-usage",
-        "The Models & Usage rail showing explanation trigger controls, active work and explanation models, and separate token ledgers.",
+        "The Models & Usage panel in Salidium, with the coding model, the choices Local only, When done and Each reply, and the token counts.",
       ),
+      h("Who writes it"),
       terms([
-        ["Local Only", "Full deterministic report and diagrams with zero model calls. Default on first run."],
-        ["When Done", "One bounded, redacted model call after the session completes or goes quiet."],
-        ["Each Reply", "One bounded, redacted model call after each agent reply."],
-        [
-          "Local Model (Ollama)",
-          "Sends the redacted summary strictly to loopback Ollama (`127.0.0.1:11434` or loopback `OLLAMA_HOST`). Refuses cloud-tagged names, HTTP redirects, and non-loopback hosts, and never falls back to Claude or Codex.",
-        ],
+        ["Same as coding", "The agent that did the work. If its command is not installed, Salidium uses the other one of Claude and Codex."],
+        ["Claude", "Your own Claude Code command. If you choose no model, it uses a Haiku model."],
+        ["Codex", "Your own Codex command. If you choose no model, Codex picks one."],
+        ["Local model", "A model in Ollama on the same computer."],
       ]),
       p(
-        "Run `salidium explanations off` at any time as a persistent no-model-call switch without stopping live local reports. Optional **Personalize** terms restate an existing Why & How in your preferred terminology inside the browser tab without ever changing Verified, Left, or Needs You.",
+        "Claude and Codex use the account you already have, so the calls count there. Salidium starts them with their tools turned off, in a folder of its own.",
       ),
-      note(
-        "Export writes the projected report and its provenance references as versioned JSON on disk. It excludes raw provider transcripts and never uploads files.",
+      h("What is sent"),
+      list(
+        "Your last prompt, up to 600 characters.",
+        "Up to 40 statements the agent made.",
+        "Up to 15 names of changed files, each with only its last folder.",
+        "The results of the last six checks.",
       ),
-    ],
-  },
-  {
-    group: "core",
-    slug: "explorer",
-    title: "Interactive Explorer",
-    summary: "Navigate any repository from high-level architecture down to surgical code slices.",
-    blocks: [
       p(
-        "Traditional code visualizers fail along two opposite modes: unbounded 200-node force-directed hairballs that drift across commits, or static Markdown wikis disconnected from the compiler and instantly stale after one edit. Salidium's Interactive Explorer (`salidium explore .`, served locally at `#/explore`) renders deterministic, density-capped structure projected straight from the local comprehension engine.",
+        "Your repository is not sent. Known kinds of secrets are removed first, but [this has limits](/docs/privacy). With Claude or Codex, the text goes to the company behind that agent.",
       ),
-      command("salidium explore ."),
-      h("Four Synchronized Zoom Depths"),
+      h("A local model"),
       p(
-        "Moving deeper narrows scope while keeping parent orientation pinned in the breadcrumb and depth rail. Every node and edge stays anchored 1:1 to exact `{ path, startLine, endLine }` locations and explicit compiler soundness truth.",
-      ),
-      table(
-        ["Depth", "Primary Unit", "Engine Guarantee", "Typical Local Speed"],
-        [
-          [
-            "**Depth 0: Concept Roles**",
-            "Architectural role groups (`entry`, `orchestration`, `domain`, `storage`, `boundary`, `test`, `config`)",
-            "Every concept group binds to verified `Loc[]` anchors and subsystem IDs; clicking zooms deterministically with zero LLM regeneration.",
-            "Under 50 ms initial load",
-          ],
-          [
-            "**Depth 1: Subsystems & Contracts**",
-            "Layered subsystem DAG plus verified HTTP, Tauri IPC, gRPC, SSE/WS, package, and env-key boundaries",
-            "Bounded layered layout (never a physics hairball); click any subsystem to inspect exports, coupling counts, and upstream/downstream chips.",
-            "Under 15 ms p95 expand",
-          ],
-          [
-            "**Depth 2: Execution Traces & Impact**",
-            "Step-by-step call ladders, polyglot trait/protocol/interface implementations, and shortest transitive impact paths",
-            "Each hop carries an explicit per-hop soundness badge (`Compiler Complete`, `Partial`, or `Syntax-Only`).",
-            "Under 15 ms p95 trace",
-          ],
-          [
-            "**Depth 3: Surgical Code Slices**",
-            "Deduplicated, line-numbered `context.pack` slices with token budget telemetry",
-            "Multi-turn `alreadyShown` range subtraction guarantees zero repeated lines across follow-up reads.",
-            "Under 20 ms p95 fetch",
-          ],
-        ],
-      ),
-      h("CLI Graph Queries and Deduplicated Packing"),
-      p(
-        "Every Explorer interaction maps 1:1 to deterministic CLI commands and JSON outputs you can run in scripts or coding-agent shells:",
-      ),
-      code(
-        "sh",
-        `# Depth 0 concept overview as JSON
-salidium graph overview . --depth=0 --json
-
-# Trace execution and transitive reverse impact for a symbol
-salidium graph trace . --symbol=createCharge --precise
-salidium graph impact . --symbol=createCharge --direction=reverse
-
-# Pack surgical code slices within a strict token budget
-salidium pack . --query="idempotencyKey stripe retry" --budget-tokens=1800`,
-        "Deterministic Graph & Context Packing CLI",
-      ),
-      h("Dual-Label Lenses and Keyboard Navigation"),
-      p(
-        "Optional stateless **Comprehension Lenses** project the same verified graph for a chosen audience (`engineer`, `architect`, `onboarding`, `reviewer`, `executive`) or against a reference technology (`react`, `django`, `rails`, `spring`) or cataloged repository. Lenses obey a strict **1:1 dual-label rule**: simplified framing always displays its canonical monospace `engineeringIdentity` and clickable `Loc`, and pressing `l` strips all framing instantly without re-indexing.",
+        "Choose Local model, then pick a model you have already installed in Ollama. Salidium never downloads one. It sends the text to Ollama at `127.0.0.1:11434`.",
       ),
       list(
-        "Press `Cmd+K` or `/` to open the instant Jump Palette across files, symbols, subsystems, and contracts (sub-15 ms p95 even on 10,000-file monorepos).",
-        "Press `0`, `1`, `2`, or `3` to switch depths directly inside the Understand tab.",
-        "Switch across **Understand**, **Change Review**, **Diagnostics**, **Compare**, **Tour**, and **Drift** tabs using `ArrowLeft` and `ArrowRight`.",
-        "Live file-watch events over authenticated loopback SSE refresh working-tree overlays and structural deltas automatically as edits land.",
+        "Ollama models that run in the cloud are refused.",
+        "You can change the port with `OLLAMA_HOST`, but only to an address on the same computer.",
+        "If Ollama does not answer, there is no explanation. Salidium does not try Claude or Codex instead.",
+      ),
+      h("Use your own words"),
+      p(
+        "When a report has an explanation, Personalize appears above it. Write terms or examples you know and choose Apply. This makes one more model call, which sends your note and the existing Why and How.",
+      ),
+      p(
+        "Your note is saved on your computer until you choose Delete saved terms. The new version lives only in that browser tab, so it is gone after a reload.",
+      ),
+      h("Turn it off"),
+      command("npx salidium explanations off"),
+      p(
+        "This also cancels an explanation that is being written. Text that was already written stays in its report. Stopping Salidium does not change this setting.",
       ),
       note(
-        "Every repository identifier, file path, symbol name, README heading, commit subject, and diagnostic string is treated as untrusted input and rendered strictly via safe text nodes with zero raw HTML injection.",
-      ),
-    ],
-  },
-  {
-    group: "core",
-    slug: "change-review",
-    title: "Change Review & Verification",
-    summary: "Review architectural risk, invariants, and affected tests before raw git diffs.",
-    blocks: [
-      p(
-        "Alphabetical unified git diffs bury architectural regressions inside hundreds of mechanical lines. Salidium's structural **Change Review** flips the review order: invariant violations, compiler soundness regressions, contract boundary diffs, boundary dataflow findings, and transitive blast radius surface first, while raw file hunks sit collapsed beneath.",
-      ),
-      command("salidium review . --base=HEAD~1"),
-      command("salidium verify . --base=HEAD~1 --fail-on-invariant --fail-on-dataflow"),
-      h("Structural Risk Before Raw Diffs"),
-      terms([
-        [
-          "1. Risk Verdict & Invariant Violations",
-          "Deterministic risk rating (`low`, `medium`, `high`) plus rule checks from `.salidium/invariants.json` (`layer-boundary`, `zero-cycles`, `contract-parity`, `soundness-ceiling`, `coupling-threshold`, `boundary-test-required`).",
-        ],
-        [
-          "2. Compiler Soundness Regressions",
-          "Flags changed declarations where static resolution degraded from `complete: true` to `complete: false` or introduced new unresolved dynamic call sites.",
-        ],
-        [
-          "3. Contract Boundary Diffs",
-          "Lists added, removed, or signature-changed exported APIs, HTTP/RPC/IPC endpoints, CLI commands, and interface/trait/protocol signatures.",
-        ],
-        [
-          "4. Transitive Blast Radius & Shortest Impact Paths",
-          "Computes bounded multi-hop reverse and forward impact to affected subsystems and entrypoints, displaying shortest paths (`changed symbol -> caller -> entrypoint`) with per-hop soundness badges.",
-        ],
-        [
-          "5. Boundary Dataflow & Minimal Affected Tests",
-          "Surfaces source-to-sink taint paths introduced by the change and selects minimal **proved affected tests**, **heuristic affected tests**, and **uncovered entrypoints**.",
-        ],
-      ]),
-      h("Sample Verification Output and Constraint Export"),
-      p(
-        "Use `salidium verify --json` for machine-readable CI/agent reports, or `salidium review --export-constraints` to generate concise, anchor-backed structural constraints to hand straight back to a coding agent:",
-      ),
-      code(
-        "json",
-        `{
-  "ok": false,
-  "mode": "commit-range",
-  "riskLevel": "high",
-  "blastRadiusScore": 74,
-  "gates": {
-    "failOnInvariant": true,
-    "failOnDataflow": true,
-    "invariantGatePassed": false,
-    "dataflowGatePassed": true,
-    "riskGatePassed": true,
-    "testsGatePassed": true
-  },
-  "summary": {
-    "changedFiles": 4,
-    "invariantViolations": 1,
-    "dataflowFindings": 0,
-    "highDataflowFindings": 0,
-    "provedTestsCount": 2,
-    "heuristicTestsCount": 1,
-    "uncoveredEntrypointsCount": 0,
-    "verificationStatus": "invariant-failed"
-  }
-}`,
-        "salidium verify . --base=HEAD~1 --fail-on-invariant --json",
-      ),
-      h("Minimal Test Selection and Safe Execution"),
-      p(
-        "Run `salidium tests . --base=HEAD~1` for strictly read-only minimal test selection. When you opt into `--run-tests` on `salidium verify`, Salidium executes **only `provedTests`** via a strictly allowlisted binary table (`vitest`, `node --test`, `cargo test`, `pytest`, `go test`) using `execFile` (`shell: false`, zero arbitrary `package.json` script execution, capped at 12 tests, 30 s per test, 120 s total).",
-      ),
-      command("salidium tests . --base=HEAD~1 --precise"),
-      command("salidium verify . --base=HEAD~1 --run-tests"),
-      h("Invariant Rules, Drift Studio, and CI Gates"),
-      p(
-        "Bootstrap `.salidium/invariants.json` with `salidium invariants init`, verify rules locally with `salidium invariants check`, and record commit-level metrics into the local TrustZone-partitioned Drift Store with `salidium invariants drift --record`. In the Explorer's **Drift** tab, longitudinal coupling and soundness trends cross-link directly with recorded coding-agent sessions.",
-      ),
-      p(
-        "For complete `.salidium/invariants.json` schemas, GitHub Actions SARIF 2.1.0 workflows, and pre-commit guardrail hooks, see [CI & Automation](/docs/ci-and-automation).",
-      ),
-    ],
-  },
-  {
-    group: "core",
-    slug: "diagnostics",
-    title: "Diagnostics & Compiler Soundness",
-    summary: "Run deterministic codebase checks with explicit compiler soundness guarantees.",
-    blocks: [
-      p(
-        "`salidium diagnostics` analyzes any local repository deterministically without calling an LLM, emitting citation-backed findings across seven engineering families. Every finding includes exact `Loc[]` anchors, blast-radius metadata, and a direct `context.pack` entry for human or agent follow-up.",
-      ),
-      command("salidium diagnostics ."),
-      h("Seven Verified Diagnostic Families"),
-      table(
-        ["Family", "Engine Source", "What It Surfaces"],
-        [
-          [
-            "`extension-point`",
-            "Symbol and compiler index (`implements`, Rust `Trait`, Python `Protocol`/ABC, Go interfaces)",
-            "Clean adapter seams with bounded blast radius and exact implementation counts.",
-          ],
-          [
-            "`unmatched-contract`",
-            "Cross-service link extractor (HTTP, Tauri IPC, gRPC, SSE/WS, package exports, env-key names)",
-            "One-sided routes, orphan events, undocumented env keys, or broken cross-service edges.",
-          ],
-          [
-            "`soundness-hotspot`",
-            "Compiler precision index (`open > 0` dynamic sites)",
-            "Exact call sites preventing compiler-proved call-graph completeness.",
-          ],
-          [
-            "`complexity-churn-hub`",
-            "Fan-in graph metrics + git history churn",
-            "High-leverage bottlenecks with elevated change velocity and downstream fan-in.",
-          ],
-          [
-            "`boundary-test-gap`",
-            "High-fan-in modules and protocol handlers cross-referenced against test references",
-            "Public entrypoints and protocol handlers lacking direct boundary regression tests.",
-          ],
-          [
-            "`unreferenced-export`",
-            "Soundness-honest dead-code analyzer",
-            "Exports proved unreferenced across a complete compiler graph, visibly separated from unproved candidates.",
-          ],
-          [
-            "`boundary-dataflow`",
-            "Linear-time AST and intra-procedural CFG dominance analyzer",
-            "Field-sensitive taint traces from HTTP, IPC, or CLI ingress into `sql`, `shell`, `fs-path`, `raw-html`, `ssrf`, and `dynamic-exec` sinks, honoring sanitizers and early-return guards.",
-          ],
-        ],
-      ),
-      h("Soundness Honesty and Dead Code"),
-      p(
-        "Salidium never presents a syntax heuristic as a compiler proof. Every trace hop, caller list, and dead-code diagnostic distinguishes three explicit tiers in both color and text:",
-      ),
-      terms([
-        [
-          "Compiler Complete",
-          "Backed by a complete compiler index (`backend: 'compiler'`, `complete: true`, `open: 0`). Only exports at this tier with zero references, zero cross-service link consumers, and non-public package status are ever marked **Proved Unused**.",
-        ],
-        [
-          "Partial (`open: N`)",
-          "Compiler-backed, but dynamic dispatch, reflection, or partial project coverage left `N` unresolved sites (`complete: false`). Dead-code claims are withheld and listed under **Unproved** with the exact reason.",
-        ],
-        [
-          "Syntax-Only",
-          "Fast default lexical/structural indexing (`--precise` off and no SCIP index loaded). Keeps cold cached CLI runs under 50 ms while clearly stating that cross-file dynamic dispatch is unproved.",
-        ],
-      ]),
-      code(
-        "text",
-        `unreferenced-export (2 findings):
-  [Proved Unused]  src/billing/legacyTax.ts:18-42  calculateLegacyVat
-    reason: compiler-complete (open=0), 0 callers, 0 link consumers, non-entrypoint
-  [Unproved]       src/plugins/loader.ts:11-29     registerCustomHook
-    withheld: dynamic dispatch present (open=2); not flagged dead
-
-boundary-dataflow (1 finding):
-  [High | sql]     src/api/orders.ts:24 -> src/db/query.ts:51
-    source: http req.query.status -> sink: sql template (no guard)`,
-        "Example Soundness-Honest Diagnostic Output",
-      ),
-      h("Polyglot Precision With TypeScript & SCIP"),
-      p(
-        "Structural indexing covers **TypeScript/JavaScript**, **Rust**, **Python**, and **Go** immediately. For full compiler-backed resolution, enable `--precise` for TypeScript (lazy incremental TS7 worker pool plus commit-pinned zstd `salidium checkpoint` artifacts) or build/import a local **SCIP** binary index for Rust, Python, Go, or TypeScript:",
-      ),
-      codeTabs("Compiler Precision by Language", [
-        {
-          label: "TypeScript",
-          lang: "sh",
-          title: "Lazy TS7 Precise Pool & Shared Checkpoints",
-          code: `# Run compiler-backed review without loading typescript on non-precise runs
-salidium review . --precise
-salidium diagnostics . --category=unreferenced-export --precise
-
-# Pre-build and inspect a commit-pinned zstd checkpoint for sub-30 ms warm loads
-salidium checkpoint build .
-salidium checkpoint inspect .`,
-        },
-        {
-          label: "Rust",
-          lang: "sh",
-          title: "Local SCIP Index via rust-analyzer",
-          code: `# Invokes local rust-analyzer via execFile (zero shell, zero network)
-salidium scip build . --lang=rust
-salidium scip inspect .
-salidium diagnostics . --precise`,
-        },
-        {
-          label: "Python",
-          lang: "sh",
-          title: "Local SCIP Index via scip-python",
-          code: `# Builds and validates .salidium/index.scip atomically
-salidium scip build . --lang=python
-salidium review . --base=HEAD~1 --precise`,
-        },
-        {
-          label: "Go",
-          lang: "sh",
-          title: "Local SCIP Index via scip-go",
-          code: `# Builds and validates .salidium/index.scip atomically
-salidium scip build . --lang=go
-salidium tests . --base=HEAD~1 --precise`,
-        },
-      ]),
-      note(
-        "`salidium scip build` invokes installed local indexers via `execFile` only (zero shell interpolation, strict timeout/output/env caps, zero network) and validates every protobuf index for byte, depth, entity, and path-confinement limits before installing `.salidium/index.scip` atomically.",
+        "The token count for explanations comes from what the agent's command leaves on disk, so it can be too low.",
       ),
     ],
   },
   {
     group: "core",
     slug: "provenance",
-    title: "Provenance & Evidence",
-    summary: "How Salidium separates observed runtime facts from model-written summaries.",
+    title: "How we know",
+    summary: "Whether Salidium saw a thing happen, or repeats what the agent said.",
     blocks: [
       p(
-        "When an agent writes that tests passed or that an interface refactor is safe, you need to know whether Salidium directly observed the check, derived it deterministically from code, or merely echoed a sentence the model wrote. Every line in a session report carries one of five explicit provenance classes.",
+        "Your agent says the tests passed. Did Salidium see them pass, or does it repeat a sentence the agent wrote? These are different facts, and Salidium keeps them apart.",
       ),
-      h("Five Trust Classes"),
-      terms([
+      table(
+        ["Kind", "Meaning", "What you see"],
         [
-          "Observed",
-          "Directly recorded from a runtime, filesystem diff, exit code, or git commit. Never written by a model. Observed is the quiet default and prints no redundant badge.",
+          ["Observed", "Recorded by the agent's program or by Salidium, such as an edit, an exit code or a commit.", "No label. This is the normal case."],
+          ["Reported", "Words the agent or you wrote.", "`reported`"],
+          ["Derived", "Worked out by Salidium with a fixed rule, never by a model.", "`derived` on a check, `inferred` in History"],
+          ["Planned", "A step on the agent's own task list.", "`planned`"],
+          ["Explained", "Written by a model.", "`explained` in History, and Generated by with the model's name under Why & How"],
         ],
-        [
-          "Reported",
-          "Text written by the coding agent or by you. Relayed and attributed honestly, never promoted to observed by parsing the agent's prose.",
-        ],
-        [
-          "Derived",
-          "Computed deterministically by Salidium from observed events or repository indexes. When a named rule raised an alert or verdict, that rule ID travels with the finding.",
-        ],
-        [
-          "Planned",
-          "Items taken from the agent's task list, representing stated intent rather than observed completion.",
-        ],
-        [
-          "Explained",
-          "Optional model-written Why and How prose. Always labelled explicitly with an `explained` badge and never allowed to alter Verified, Left, or Needs You.",
-        ],
-      ]),
-      h("Structural Evidence Anchors"),
-      p(
-        "Across the Interactive Explorer, Change Review, Diagnostics, Cross-Repo Comparisons, Guided Tours, and Salidium Live, every diagram node and claim binds to concrete `Loc` evidence (`path`, `startLine`, `endLine`, optional `sourceId` and pinned `commit`). Clicking any anchor opens the exact line-numbered source slice or original provider record line rather than an ungrounded summary.",
       ),
-      h("When Salidium Cannot Tell"),
-      p(
-        "Whenever evidence is incomplete, unavailable, or unproved, Salidium surfaces the gap explicitly instead of fabricating defaults:",
+      p("You see most of these labels in History. Open it as a table, and it has a column named How we know."),
+      shot("history", "The Salidium history table, with the columns When, Kind, Change and How we know."),
+      note(
+        "Remaining shows no labels. A plan step and something the agent only said look the same there. Look in History to tell them apart.",
       ),
+      h("What the labels do not tell you"),
       list(
-        "An exit code that was never observed stays `unknown`; it never defaults to `0`.",
-        "A duration that cannot be computed prints `unknown`.",
-        "Unobserved token counts are omitted rather than rendered as zero, and usage panels never fabricate currency estimates.",
-        "Sessions with no recorded turns fold under **Nothing recorded** rather than being summarized.",
-        "Under syntax-only indexing or partial compiler builds, Salidium withholds completeness proofs and marks dead-code candidates **Unproved**.",
+        "Claude Code reports no exit code when a command works. Salidium then takes it as a success and marks the check as derived.",
+        "A check is recognized by the command that ran. The label does not say whether the check tested the right thing.",
+        "If one of the token counts is missing, the page can show 0 for it.",
+      ),
+      h("Records"),
+      p(
+        "The word record beside an entry opens the source. Salidium event is what Salidium stored. Provider record is the line from the agent's own file, with its path and line number.",
+      ),
+      shot(
+        "record",
+        "The record drawer in Salidium with the choices Salidium event and Provider record, and the facts of one event.",
+      ),
+      p("Known kinds of secrets are removed from both. Use the arrow keys for the record before or after."),
+      p("Sometimes there is no provider record. Salidium then says why. The usual reasons are:"),
+      list(
+        "The event came from a hook, or Salidium worked it out. No file has a line for it.",
+        "The agent's file is gone, or the line changed since Salidium read it.",
+        "The line holds the contents of a file with credentials.",
       ),
     ],
   },

@@ -45,8 +45,8 @@ export function TableOfContents({
   if (headings.length < 2) return null;
 
   return (
-    <aside className="doc-toc" aria-label="On This Page">
-      <div className="doc-toc-title">On This Page</div>
+    <aside className="doc-toc" aria-label="On this page">
+      <div className="doc-toc-title">On this page</div>
       <ul>
         {headings.map((item) => (
           <li key={item.id}>

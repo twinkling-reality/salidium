@@ -98,7 +98,7 @@ function DocsSearch() {
         type="button"
         className="doc-search-trigger"
         onClick={() => setOpen(true)}
-        aria-label="Search Documentation"
+        aria-label="Search the documentation"
       >
         <svg
           viewBox="0 0 16 16"
@@ -114,7 +114,7 @@ function DocsSearch() {
           <circle cx="7.2" cy="7.2" r="4.8" />
           <path d="m11 11 3 3" />
         </svg>
-        <span className="doc-search-trigger-label">Search Docs</span>
+        <span className="doc-search-trigger-label">Search docs</span>
         <span className="doc-search-kbd" aria-hidden="true">
           ⌘K
         </span>
@@ -132,7 +132,7 @@ function DocsSearch() {
             className="doc-search-dialog"
             role="dialog"
             aria-modal="true"
-            aria-label="Search Documentation"
+            aria-label="Search the documentation"
           >
             <div className="doc-search-input-row">
               <svg
@@ -173,14 +173,14 @@ function DocsSearch() {
                   }
                 }}
                 placeholder="Search pages, CLI commands, MCP tools, or TrustZones..."
-                aria-label="Search Documentation Query"
+                aria-label="Search the documentation"
               />
               <button type="button" className="doc-search-esc" onClick={close}>
                 Esc
               </button>
             </div>
 
-            <div className="doc-search-results" role="listbox" aria-label="Search Results">
+            <div className="doc-search-results" role="listbox" aria-label="Search results">
               {results.length === 0 ? (
                 <div className="doc-search-empty">No matching pages or sections found.</div>
               ) : (
@@ -255,7 +255,7 @@ function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
         data-state={state === "idle" ? undefined : state}
       >
         <span className="doc-swap">
-          <span className="doc-swap-said">Copy Page</span>
+          <span className="doc-swap-said">Copy page</span>
           <span className="doc-swap-ack" aria-hidden="true">
             {answered === "copied" ? "Copied" : "Press ⌘C"}
           </span>
@@ -269,7 +269,7 @@ function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
         ref={trigger}
         aria-expanded={open}
         aria-controls="doc-agent-menu"
-        aria-label="More Markdown and AI Options"
+        aria-label="More ways to read this page"
         onClick={() => setOpen((was: boolean) => !was)}
       >
         <svg

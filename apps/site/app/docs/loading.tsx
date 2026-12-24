@@ -1,6 +1,6 @@
 export default function DocsLoading() {
   return (
-    <div className="doc-content-layout" aria-busy="true" aria-label="Loading Documentation">
+    <div className="doc-content-layout" aria-busy="true" aria-label="Loading the page">
       <main className="doc-main" id="main" tabIndex={-1}>
         <header className="doc-lede">
           <div className="skel skel--doc-h1" />

@@ -5,9 +5,8 @@
  */
 
 import SHOTS from "./shots.json";
-import { AGENT_PAGES } from "./pages/agents";
+import { COMING_PAGES } from "./pages/coming";
 import { CORE_PAGES } from "./pages/core";
-import { LIVE_PAGES } from "./pages/live";
 import { REFERENCE_PAGES } from "./pages/reference";
 import { START_PAGES } from "./pages/start";
 import {
@@ -27,28 +26,23 @@ type Shot = { width: number; height: number; light: string; dark: string };
 export const GROUPS: readonly DocGroup[] = [
   {
     id: "start",
-    title: "Get Started",
-    description: "How Salidium works and how to install it in under a minute.",
+    title: "Get started",
+    description: "What Salidium is, and the one command that starts it.",
   },
   {
     id: "core",
-    title: "Salidium Core",
-    description: "Visual session reports, interactive architecture maps, diff review, and diagnostics.",
-  },
-  {
-    id: "live",
-    title: "Salidium Live",
-    description: "Floating macOS overlay for live calls, portfolio recall, and guided tours.",
-  },
-  {
-    id: "agents",
-    title: "Agents & CI",
-    description: "Local MCP server for coding agents, architectural invariants, and GitHub Actions.",
+    title: "Sessions",
+    description: "What the agent did, what was checked, and how Salidium knows.",
   },
   {
     id: "reference",
     title: "Reference",
-    description: "Privacy boundaries, CLI commands, environment variables, and shortcuts.",
+    description: "Privacy, commands, settings, shortcuts and limits.",
+  },
+  {
+    id: "coming",
+    title: "Coming",
+    description: "Not released yet. None of this is in version 0.9.0.",
   },
 ];
 
@@ -57,22 +51,17 @@ export const LEGACY_REDIRECTS: Record<string, string> = {
   "the-page": "quickstart",
   sessions: "session-reports",
   report: "session-reports",
-  evidence: "session-reports",
   rewind: "session-reports",
   records: "session-reports",
-  explanations: "session-reports",
-  local: "privacy-and-trust-zones",
+  local: "privacy",
+  "privacy-and-trust-zones": "privacy",
   keyboard: "limits",
   environment: "cli",
+  diagnostics: "change-review",
+  "portfolio-and-tours": "live-overlay",
 };
 
-const RAW = [
-  ...START_PAGES,
-  ...CORE_PAGES,
-  ...LIVE_PAGES,
-  ...AGENT_PAGES,
-  ...REFERENCE_PAGES,
-];
+const RAW = [...START_PAGES, ...CORE_PAGES, ...REFERENCE_PAGES, ...COMING_PAGES];
 
 export const PAGES: Page[] = RAW.map((page, i) => ({ ...page, n: i + 1 }));
 
@@ -98,8 +87,8 @@ export function pageHeadings(page: Page): Array<{ id: string; text: string }> {
 }
 
 export const OVERVIEW = {
-  title: "Salidium Documentation",
-  lede: "Understand any codebase and verify coding-agent changes locally. Use Salidium Core from your terminal, or Salidium Live on macOS.",
+  title: "Documentation",
+  lede: "Salidium turns your Claude Code and Codex sessions into reports you can check: what changed, why, and what was tested.",
 };
 
 /** Every word a reader can see in a block, so the search finds what the page says. */
@@ -230,11 +219,11 @@ export function llmsTxt(origin = "https://salidium.com"): string {
     "",
     `> ${OVERVIEW.lede}`,
     "",
-    "## Agent Notes",
+    "## Notes for agents",
     "",
     "- Every documentation page is available as clean Markdown by appending `.md` (for example, `/docs/overview.md`).",
-    "- Deterministic local operations (indexing, graphs, structural change review, diagnostics, verification, MCP tools, and sub-30 ms Salidium Live previews) run locally with zero external API calls.",
-    "- Optional Why and How explanations and Salidium Live full answers use configured model providers or local loopback Ollama; Salidium never claims zero-cloud across optional model turns.",
+    "- These pages describe the released npm package `salidium` version 0.9.0. Pages under Coming describe things that are not released.",
+    "- Reports are made on the reader's own machine. The optional Why and How explanations call the model provider the reader chooses, or a local Ollama model.",
     "",
   ];
 
@@ -247,9 +236,9 @@ export function llmsTxt(origin = "https://salidium.com"): string {
   }
 
   lines.push(
-    "## Full Documentation",
+    "## Everything in one file",
     "",
-    `- [Complete Salidium Documentation as One Markdown File](${origin}/docs.md)`,
+    `- [The whole documentation as one Markdown file](${origin}/docs.md)`,
     "",
   );
 

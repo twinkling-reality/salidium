@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -85,13 +85,19 @@ describe('public setup instructions', () => {
     expect(fences).toEqual(['bash', 'bash']);
   });
 
-  it('links every documentation page instead of restating it', () => {
+  it('links every documentation page about the released version instead of restating it', () => {
     const copy = read('README.md');
     /*
      * Read out of the documentation tree rather than listed here, so a page added to the site
-     * without a link from the README is a failure rather than a thing nobody notices.
+     * without a link from the README is a failure rather than a thing nobody notices. The pages in
+     * `coming.ts` describe what is not released, and the README of a release does not list them.
      */
-    const slugs = [...read('apps/site/app/docs/content.ts').matchAll(/^ {4}slug: "([a-z-]+)",$/gm)]
+    const pages = join(root, 'apps/site/app/docs/pages');
+    const slugs = readdirSync(pages)
+      .filter((file) => file !== 'coming.ts')
+      .flatMap((file) => [
+        ...readFileSync(join(pages, file), 'utf8').matchAll(/^ {4}slug: "([a-z-]+)",$/gm),
+      ])
       .map((m) => m[1])
       .toSorted();
     expect(slugs.length).toBeGreaterThan(0);

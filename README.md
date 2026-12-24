@@ -89,20 +89,15 @@ paths are scrubbed from HTTP, MCP, and SARIF outputs, and portfolio comparisons 
 
 The documentation is at [salidium.com/docs](https://salidium.com/docs).
 
-1. [Install](https://salidium.com/docs/install)
-2. [Opening the page](https://salidium.com/docs/the-page)
-3. [Sessions](https://salidium.com/docs/sessions)
-4. [Reading a report](https://salidium.com/docs/report)
-5. [Evidence](https://salidium.com/docs/evidence)
-6. [Rewind, History and Models & Usage](https://salidium.com/docs/rewind)
-7. [Records](https://salidium.com/docs/records)
-8. [How we know](https://salidium.com/docs/provenance)
-9. [Explanations](https://salidium.com/docs/explanations)
-10. [What stays on your machine](https://salidium.com/docs/local)
-11. [Keyboard](https://salidium.com/docs/keyboard)
-12. [CLI](https://salidium.com/docs/cli)
-13. [Environment](https://salidium.com/docs/environment)
-14. [Limits](https://salidium.com/docs/limits)
+1. [What Salidium is](https://salidium.com/docs/overview)
+2. [Quickstart](https://salidium.com/docs/quickstart)
+3. [Session reports](https://salidium.com/docs/session-reports)
+4. [Evidence](https://salidium.com/docs/evidence)
+5. [Explanations](https://salidium.com/docs/explanations)
+6. [How we know](https://salidium.com/docs/provenance)
+7. [Privacy](https://salidium.com/docs/privacy)
+8. [Commands](https://salidium.com/docs/cli)
+9. [Keyboard and limits](https://salidium.com/docs/limits)
 
 In this repository: [Using Salidium](docs/using-salidium.md),
 [architecture](docs/architecture.md), the

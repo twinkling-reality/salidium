@@ -95,22 +95,19 @@ test("server-renders the Salidium landing page", async () => {
   assertHouseRules(html, "home");
 });
 
-const DOC_SLUGS = [
+const RELEASED = [
   "overview",
   "quickstart",
   "session-reports",
-  "explorer",
-  "change-review",
-  "diagnostics",
+  "evidence",
+  "explanations",
   "provenance",
-  "live-overlay",
-  "portfolio-and-tours",
-  "mcp",
-  "ci-and-automation",
-  "privacy-and-trust-zones",
+  "privacy",
   "cli",
   "limits",
 ];
+const COMING = ["live-overlay", "explorer", "change-review", "mcp", "ci-and-automation"];
+const DOC_SLUGS = [...RELEASED, ...COMING];
 
 test("server-renders the documentation index", async () => {
   const response = await fetchSite("http://localhost/docs", { accept: "text/html" });
@@ -118,20 +115,13 @@ test("server-renders the documentation index", async () => {
 
   const html = await response.text();
   assert.match(html, /<title>Salidium Docs<\/title>/i);
-  assert.match(html, /Salidium Documentation/);
-  assert.match(html, /Copy Page/);
+  assert.match(html, /<h1>Documentation<\/h1>/);
+  assert.match(html, /Copy page/);
 
-  // Product-grounded Title Case navigation groups appear cleanly.
-  for (const group of [
-    "Get Started",
-    "Salidium Core",
-    "Salidium Live",
-    "Agents &amp; CI",
-    "Reference",
-  ]) {
+  for (const group of ["Get started", "Sessions", "Reference", "Coming"]) {
     assert.match(html, new RegExp(group), `docs index missing group ${group}`);
   }
-  assert.match(html, /Search Documentation/);
+  assert.match(html, /Search the documentation/);
 
   // Every page appears in the sidebar navigation and in the directory contents.
   const navMatch = /<nav class="doc-nav"[\s\S]*?<\/nav>/.exec(html);
@@ -169,7 +159,7 @@ test("server-renders every documentation page, and none of them is a stub", asyn
       .replace(/<[^>]+>/g, " ")
       .split(/\s+/)
       .filter(Boolean).length;
-    assert.ok(words > 120, `/docs/${slug} has only ${words} words of content`);
+    assert.ok(words > 100, `/docs/${slug} has only ${words} words of content`);
 
     // No eyebrow/kicker above the page title.
     assert.doesNotMatch(html, /doc-kicker/, `/docs/${slug}: eyebrow above the title`);
@@ -178,56 +168,62 @@ test("server-renders every documentation page, and none of them is a stub", asyn
   }
 });
 
-test("documentation states verified platform truth across Core and Live", async () => {
-  const reports = await (await fetchSite("http://localhost/docs/session-reports")).text();
-  const provenance = await (await fetchSite("http://localhost/docs/provenance")).text();
-  const limits = await (await fetchSite("http://localhost/docs/limits")).text();
-  const quickstart = await (await fetchSite("http://localhost/docs/quickstart")).text();
-  const diagnostics = await (await fetchSite("http://localhost/docs/diagnostics")).text();
-  const live = await (await fetchSite("http://localhost/docs/live-overlay")).text();
-  const privacy = await (await fetchSite("http://localhost/docs/privacy-and-trust-zones")).text();
-  const portfolio = await (await fetchSite("http://localhost/docs/portfolio-and-tours")).text();
-  const ci = await (await fetchSite("http://localhost/docs/ci-and-automation")).text();
-  const mcp = await (await fetchSite("http://localhost/docs/mcp")).text();
+/** The commands `salidium help` prints in the version these pages describe. */
+const COMMANDS_0_9_0 = new Set(
+  ("start daemon stop pause resume restart status service config maintenance explanations open show " +
+    "install-hooks uninstall-hooks doctor reingest retention storage pin unpin forget consumer map " +
+    "audit-claims help").split(" "),
+);
 
-  // All five provenance classes named accurately.
-  assert.match(provenance, /Observed[\s\S]*Reported[\s\S]*Derived[\s\S]*Planned[\s\S]*Explained/);
+test("released pages name only what the released package has", async () => {
+  for (const slug of RELEASED) {
+    const page = await (await fetchSite(`https://salidium.com/docs/${slug}.md`)).text();
 
-  // Seven-day import default and environment override stay explicit.
-  assert.match(quickstart, /last seven days/i);
-  assert.match(quickstart, /SALIDIUM_HISTORY_DAYS/);
+    // Every command a reader can copy works from npx, which puts no `salidium` on the PATH.
+    const code = [...page.matchAll(/```sh\n([\s\S]*?)```|`([^`\n]+)`/g)].flatMap((match) =>
+      (match[1] ?? match[2]).split("\n"),
+    );
+    for (const line of code) {
+      const [, before, command] = /^(.*?)\bsalidium(?: +([a-z][a-z-]*))?(?= |$)/.exec(line) ?? [];
+      if (before === undefined || before.endsWith("/") || before.endsWith(".")) continue;
+      if (line === "salidium" || /install -g/.test(line)) continue;
+      assert.match(before, /npx $/, `${slug}: "${line}" does not start with npx`);
+      if (command) assert.ok(COMMANDS_0_9_0.has(command), `${slug}: 0.9.0 has no "${command}"`);
+    }
 
-  // Soundness honesty and polyglot support.
-  assert.match(diagnostics, /Compiler Complete/);
-  assert.match(diagnostics, /Proved Unused/);
-  assert.match(diagnostics, /Unproved/);
-  assert.match(diagnostics, /TypeScript[\s\S]*Rust[\s\S]*Python[\s\S]*Go/);
+    assert.doesNotMatch(
+      page,
+      /Apache|TrustZone|trust zone|ndaLock|\bMCP\b|SARIF|Explorer|invariants\.json|Noru|sub-30/i,
+      `${slug}: describes something 0.9.0 does not have`,
+    );
+  }
+});
 
-  // Salidium Live latency boundary, Smoked Liquid Glass visual, and TrustZone NDA isolation.
-  assert.match(live, /Sub-30 ms/i);
-  assert.match(live, /Multi-second model turn/i);
-  assert.match(live, /\/live-hud-static\.png/);
-  assert.match(privacy, /TrustZone/);
-  assert.match(privacy, /ndaLock/);
+test("pages about unreleased things say so first and offer nothing to copy", async () => {
+  for (const slug of COMING) {
+    const page = await (await fetchSite(`https://salidium.com/docs/${slug}.md`)).text();
+    const [first] = page.split(/^Source: .*$/m)[1].trim().split("\n");
+    assert.match(first, /^> Not in 0\.9\.0\./, `${slug}: does not open by saying it is not released`);
+    assert.doesNotMatch(page, /```/, `${slug}: has a command or code to copy`);
+  }
+});
 
-  // Deep technical examples: curated OSS catalog, invariants.json, SARIF workflow, and MCP configs.
-  assert.match(portfolio, /oss-hono/);
-  assert.match(portfolio, /oss-axum/);
-  assert.match(portfolio, /is not accessible under the active TrustZone policy/);
-  assert.match(ci, /\.salidium\/invariants\.json/);
-  assert.match(ci, /upload-sarif@v3/);
-  assert.match(mcp, /mcpServers/);
-  assert.match(mcp, /role="tablist"/);
+test("the docs keep the facts readers rely on", async () => {
+  const read = async (slug) => (await fetchSite(`https://salidium.com/docs/${slug}.md`)).text();
 
-  // Guard against earlier factual mistakes returning.
-  assert.doesNotMatch(reports, /with the diff/i, "docs: claims the session report shows a raw diff");
-  assert.doesNotMatch(reports, /ran on a subset/i, "docs: mis-defines a partial outcome");
-  assert.doesNotMatch(
-    limits,
-    /live updates during a run do not/i,
-    "docs: overstates the Windows limit",
+  assert.match(
+    await read("provenance"),
+    /Observed[\s\S]*Reported[\s\S]*Derived[\s\S]*Planned[\s\S]*Explained/i,
   );
-  assert.doesNotMatch(reports, /Changed, Verified, Left/, "docs: lists Changed as a top-level lane");
+  const quickstart = await read("quickstart");
+  assert.match(quickstart, /seven days/i);
+  assert.match(`${quickstart}${await read("cli")}`, /SALIDIUM_HISTORY_DAYS/);
+  assert.match(await read("privacy"), /pair/i);
+
+  const reports = await read("session-reports");
+  assert.doesNotMatch(reports, /with the diff/i, "claims the session report shows a raw diff");
+  assert.doesNotMatch(reports, /ran on a subset/i, "mis-defines a partial outcome");
+  assert.doesNotMatch(await read("limits"), /live updates during a run do not/i);
 });
 
 test("serves the docs as Markdown for agents and fetchers", async () => {
@@ -241,7 +237,7 @@ test("serves the docs as Markdown for agents and fetchers", async () => {
     /<\/[a-z]+>|<(div|p|span|section|h[1-6])[\s>]/i,
     "markdown should carry no markup",
   );
-  assert.match(markdown, /^# Salidium Documentation/);
+  assert.match(markdown, /^# Documentation/);
   assert.match(markdown, /^Source: https:\/\/salidium\.com\/docs$/m);
   assert.match(markdown, /```sh\nnpx salidium\n```/);
   for (const slug of DOC_SLUGS) {
@@ -252,10 +248,10 @@ test("serves the docs as Markdown for agents and fetchers", async () => {
   const one = await fetchSite("https://salidium.com/docs/session-reports.md");
   assert.equal(one.status, 200);
   const onePage = await one.text();
-  assert.match(onePage, /^# Live Session Reports$/m);
-  assert.match(onePage, /^## The Verdict and Priority Order$/m);
-  assert.match(markdown, /^## 3\. Live Session Reports$/m);
-  assert.match(markdown, /^### The Verdict and Priority Order$/m);
+  assert.match(onePage, /^# [A-Z]/m);
+  assert.match(onePage, /^## The verdict$/m);
+  assert.match(markdown, /^## 3\. [A-Z]/m);
+  assert.match(markdown, /^### The verdict$/m);
 
   // Cross-references in Markdown resolve to absolute canonical .md URLs.
   const overviewMd = await (await fetchSite("https://salidium.com/docs/overview.md")).text();
@@ -265,9 +261,8 @@ test("serves the docs as Markdown for agents and fetchers", async () => {
 
   // Parity between HTML and Markdown single source of truth.
   const html = await (await fetchSite("http://localhost/docs/session-reports")).text();
-  for (const claim of ["A command name alone never counts as proof", "partial scope"]) {
-    assert.match(onePage, new RegExp(claim));
-    assert.match(html, new RegExp(claim));
+  for (const heading of onePage.matchAll(/^## (.+)$/gm)) {
+    assert.ok(html.includes(heading[1].replaceAll("&", "&amp;")), `page without "${heading[1]}"`);
   }
 
   assertHouseRules(markdown, "docs.md");

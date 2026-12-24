@@ -41,15 +41,15 @@ export default function DocsIndex() {
         <p>{OVERVIEW.lede}</p>
       </header>
 
-      <section className="doc-start-grid" aria-label="Choose a Surface">
+      <section className="doc-start-grid" aria-label="Where to start">
         <div className="doc-start-card">
           <div className="doc-start-card-head">
-            <h2>Salidium Core</h2>
-            <span className="doc-badge">CLI &amp; MCP</span>
+            <h2>Sessions</h2>
+            <span className="doc-badge">Version 0.9.0</span>
           </div>
           <p>
-            Audit coding-agent sessions, explore architecture across four depths, verify diffs
-            before merging, and connect local MCP tools.
+            Open any Claude Code or Codex session as a report: what changed, why, what was tested,
+            and what still needs you.
           </p>
           <CopyCommand command="npx salidium" />
           <div className="doc-start-links">
@@ -57,8 +57,8 @@ export default function DocsIndex() {
               <span>Quickstart</span>
               <ArrowRightIcon />
             </Link>
-            <Link className="doc-action-btn" href="/docs/mcp">
-              <span>MCP Server</span>
+            <Link className="doc-action-btn" href="/docs/session-reports">
+              <span>Session reports</span>
             </Link>
           </div>
         </div>
@@ -66,33 +66,18 @@ export default function DocsIndex() {
         <div className="doc-start-card">
           <div className="doc-start-card-head">
             <h2>Salidium Live</h2>
-            <span className="doc-badge">macOS</span>
+            <span className="doc-badge">Early access</span>
           </div>
-          <p>
-            Answer codebase questions during live calls with sub-30 ms local previews, screen-share
-            protection, and strict workspace isolation.
-          </p>
-          <div className="doc-start-meta">
-            <span>Global Hotkey</span>
-            <span className="doc-start-keys">
-              <kbd>⌥</kbd>
-              <kbd>⇧</kbd>
-              <kbd>Space</kbd>
-            </span>
-          </div>
+          <p>A floating window for macOS. It is not released, so there is nothing to install yet.</p>
           <div className="doc-start-links">
-            <Link className="doc-action-btn doc-action-btn--primary" href="/docs/live-overlay">
-              <span>macOS Overlay</span>
-              <ArrowRightIcon />
-            </Link>
-            <Link className="doc-action-btn" href="/docs/privacy-and-trust-zones">
-              <span>Trust Zones</span>
+            <Link className="doc-action-btn" href="/docs/live-overlay">
+              <span>What it is</span>
             </Link>
           </div>
         </div>
       </section>
 
-      <section className="doc-directory" aria-label="All Documentation Guides">
+      <section className="doc-directory" aria-label="All pages">
         {GROUPS.map((group) => (
           <div className="doc-directory-group" key={group.id} id={`group-${group.id}`}>
             <div className="doc-directory-head">

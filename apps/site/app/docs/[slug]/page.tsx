@@ -59,10 +59,10 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
         </article>
 
         {(prev || next) && (
-          <nav className="doc-pager" aria-label="Page Navigation">
+          <nav className="doc-pager" aria-label="More pages">
             {prev ? (
               <Link className="doc-pager-link doc-pager-link--prev" href={`/docs/${prev.slug}`}>
-                <span className="doc-pager-label">Previous Page</span>
+                <span className="doc-pager-label">Previous page</span>
                 <span className="doc-pager-title">{prev.title}</span>
               </Link>
             ) : (
@@ -70,7 +70,7 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
             )}
             {next && (
               <Link className="doc-pager-link doc-pager-link--next" href={`/docs/${next.slug}`}>
-                <span className="doc-pager-label">Next Page</span>
+                <span className="doc-pager-label">Next page</span>
                 <span className="doc-pager-title">{next.title}</span>
               </Link>
             )}
