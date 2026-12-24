@@ -83,8 +83,37 @@ describe('text on its way into a sensitive file', () => {
   });
 
   it.each([
+    ['ssh box', 'cd /srv/app\necho [-] >> .env'],
+    ['sudo -u app bash', 'echo [-] > .env\necho "it is ok" > src/a.ts'],
+    ['cat > setup.sh', "#!/bin/sh\n# don't stop\necho [-] > .env\nnpm ci"],
+    ['cat > setup.sh', '#!/bin/sh\ncat > .env <<IN\n[-]\nIN\nnpm ci'],
+    ['cat > Dockerfile', 'FROM node\nRUN echo [-] > .env\nRUN npm ci'],
+    ['cat > Makefile', 'env:\n\t@echo [-] > .env\n'],
+    ['cat > .github/workflows/a.yml', '  - run: echo [-] >> .env\n  - run: npm test'],
+    ['crontab -', '0 */4 * * * echo [-] > .env\n5 1 * * 1-5 npm test'],
+    ['cat > README.md', "It's easy:\n\n```sh\necho [-] > .env\n```"],
+    ['python3 -', `import subprocess\nsubprocess.run("echo [-] >> .env", shell=True)`],
+  ])('is left out of the here-document that %s gets', (program, body) => {
+    for (const [open, line] of [
+      ["<<'EOF'", LINE],
+      ['<<-EOF', `"${LINE} x"`],
+    ]) {
+      if (program.startsWith('python') && line !== LINE) continue;
+      const text = (value: string) => `${program} ${open}\n${body.replace('[-]', value)}\nEOF\nls`;
+      expect(shown(text(line ?? ''))).toBe(text('[-]'));
+    }
+  });
+
+  it('is left out of a script in a here-string', () => {
+    expect(shown(`bash -s <<< 'echo "${LINE}" > .env; ls "a b"'`)).toBe(
+      `bash -s <<< 'echo [-] > .env; ls "a b"'`,
+    );
+  });
+
+  it.each([
     'echo "A=1" > notes.txt && cat .env.example > .env && echo "all is done"',
     'cat > notes.md <<EOF\nWrite A=1 into .env\nEOF\nnpm test > .env.log.txt',
+    'ssh box <<EOF\necho "A=1" > notes.txt\ncat .env.example > .env\nEOF',
     "sed -i '' 's/a.*/b c/' notes.txt",
     "sed -i '/^OLD/d' .env && npm test",
     'cp .env.example .env && npm run dev -- --name "a b"',
