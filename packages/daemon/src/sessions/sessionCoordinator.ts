@@ -771,7 +771,14 @@ export class SessionCoordinator {
     // retry owns persistence and a later scheduled/close checkpoint can capture the state.
     if (!this.flush()) return;
     if (this.state.latestSeq <= this.lastCheckpointSeq) return;
-    this.store.saveCheckpoint(this.sessionId, this.state.latestSeq, REDUCER_VERSION, this.state);
+    try {
+      this.store.saveCheckpoint(this.sessionId, this.state.latestSeq, REDUCER_VERSION, this.state);
+    } catch (err) {
+      // The events are stored already, so the next checkpoint makes up for this one. This runs from a
+      // timer, where an error nobody catches would end the daemon.
+      this.onError?.(err);
+      return;
+    }
     this.lastCheckpointSeq = this.state.latestSeq;
     this.eventsSinceCheckpoint = 0;
   }

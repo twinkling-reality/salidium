@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { REDUCER_VERSION } from '@salidium/core';
 import type { StoredEvent } from '@salidium/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
 
@@ -99,5 +100,44 @@ describe('SessionRegistry clock', () => {
 
   it('falls back to the wall clock, under which a turn started in the past is stale', () => {
     expect(statusWith(undefined)).toBe('idle');
+  });
+});
+
+describe('SessionRegistry on a full disk', () => {
+  it('keeps running when a checkpoint cannot be written, and writes it the next time', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'salidium-registry-full-'));
+    const store = new SqliteStore(join(dir, 'db.sqlite'));
+    const registry = new SessionRegistry(store);
+    const reported: unknown[] = [];
+    registry.onPersistError = (_sessionId, error) => reported.push(error);
+    const sessionId = 'claude-code:full-disk';
+    registry.ingest(sessionId, [
+      {
+        id: 'full-disk#start',
+        sessionId,
+        seq: 0,
+        ts: '2026-08-20T16:00:00.000Z',
+        tsSource: 'provider',
+        source: { provider: 'claude-code', channel: 'transcript' },
+        kind: 'session.started',
+        cwd: '/repo/app',
+        reason: 'startup',
+      } as StoredEvent,
+    ]);
+    const full = new Error('database or disk is full');
+    vi.spyOn(store, 'saveCheckpoint').mockImplementationOnce(() => {
+      throw full;
+    });
+
+    expect(() => registry.peek(sessionId)?.checkpoint()).not.toThrow();
+    expect(reported).toEqual([full]);
+    expect(store.latestCheckpoint(sessionId, REDUCER_VERSION)).toBeUndefined();
+
+    registry.peek(sessionId)?.checkpoint();
+    expect(store.latestCheckpoint(sessionId, REDUCER_VERSION)?.seq).toBe(0);
+
+    registry.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
   });
 });
