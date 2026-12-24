@@ -1012,6 +1012,9 @@ function shellSegments(command: string): ShellSegment[] {
       flushSegment();
       continue;
     }
+    // The number of a descriptor belongs to the redirection: `env 2>&1` has no argument.
+    const descriptor = (char === '<' || char === '>') && /^[0-9]$/.test(word) ? word : undefined;
+    if (descriptor !== undefined) word = '';
     if (char === '<') {
       flushWord();
       const next = chars[i + 1];
@@ -1026,7 +1029,7 @@ function shellSegments(command: string): ShellSegment[] {
       continue;
     }
     if (char === '>') {
-      if (!/^[2-9]$/.test(word)) taken = true;
+      if (descriptor === undefined || descriptor < '2') taken = true;
       flushWord();
       while (chars[i + 1] === '>' || chars[i + 1] === '|' || chars[i + 1] === '&') i++;
       redirect = 'drop';
