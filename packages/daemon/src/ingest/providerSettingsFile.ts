@@ -95,12 +95,28 @@ function assertWritable(path: string): void {
   }
 }
 
-export function writeProviderSettings(
+class ChangedMeanwhile extends Error {}
+
+/**
+ * Changes a JSON settings file, and says whether it did. `change` gets what is there and returns
+ * what should be, or nothing to leave it. It is asked again when another program, such as the agent
+ * itself, saved the file in the meantime.
+ */
+export function updateProviderSettings(
   path: string,
-  value: unknown,
-  replaceFile: ReplaceFile = renameSync,
-): void {
-  writeSettingsText(path, settingsJson(value), { replaceFile });
+  change: (settings: Record<string, unknown>) => Record<string, unknown> | undefined,
+): boolean {
+  for (let attempt = 1; ; attempt++) {
+    const previous = readSettingsText(path);
+    const next = change(parseSettings(previous ?? '', path));
+    if (!next) return false;
+    try {
+      writeSettingsText(path, settingsJson(next), { previous });
+      return true;
+    } catch (error) {
+      if (!(error instanceof ChangedMeanwhile) || attempt === 3) throw error;
+    }
+  }
 }
 
 /**
@@ -112,8 +128,11 @@ export function writeSettingsText(
   path: string,
   text: string,
   options: {
-    /** What the new text was made from. An agent that saved in the meantime keeps its version. */
-    previous?: string;
+    /**
+     * What the new text was made from, `undefined` for no file. An agent that saved in the meantime
+     * keeps its version. Leave it out to write whatever is there.
+     */
+    previous?: string | undefined;
     /** Readable by its owner only, whatever it was. */
     private?: boolean;
     replaceFile?: ReplaceFile;
@@ -144,8 +163,8 @@ export function writeSettingsText(
       closeSync(descriptor);
     }
     chmodSync(temporary, mode);
-    if (options.previous !== undefined && readFileSync(target, 'utf8') !== options.previous)
-      throw new Error(`${path} was changed by another program just now. Run this again`);
+    if ('previous' in options && readSettingsText(path) !== options.previous)
+      throw new ChangedMeanwhile(`${path} was changed by another program just now. Try again`);
     (options.replaceFile ?? renameSync)(temporary, target);
   } catch (error) {
     try {

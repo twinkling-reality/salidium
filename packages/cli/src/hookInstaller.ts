@@ -6,7 +6,7 @@ import {
   isSalidiumHook as isClaudeSalidiumHook,
 } from '@salidium/adapter-claude-code';
 import { buildCodexHooks, isSalidiumHook as isCodexSalidiumHook } from '@salidium/adapter-codex';
-import { readProviderSettings, writeProviderSettings, writeRelayScript } from '@salidium/daemon';
+import { readProviderSettings, updateProviderSettings, writeRelayScript } from '@salidium/daemon';
 
 export type HookProviderId = 'claude-code' | 'codex';
 export type HookConfigurationStatus = 'configured' | 'not-configured' | 'partial' | 'invalid';
@@ -199,24 +199,22 @@ function mutateHooks(
     );
   }
   const path = settingsPath(provider, userHome, env);
-  const file = readProviderSettings(path);
-  const existing = readHookMap(file, path);
   const ours = remove ? {} : desiredHooks(provider, salidiumHome);
-  const merged = mergeHookGroups(existing, ours, salidiumPredicate(provider));
-  let relayChanged = false;
-  if (!remove) {
-    const before = relaySnapshot(salidiumHome);
-    writeRelayScript(join(salidiumHome, 'hooks'), salidiumHome, env);
-    relayChanged = !isDeepStrictEqual(before, relaySnapshot(salidiumHome));
-  }
-  if (merged.changed) writeProviderSettings(path, { ...file, hooks: merged.hooks });
+  const relayBefore = relaySnapshot(salidiumHome);
+  const settingsChanged = updateProviderSettings(path, (file) => {
+    const merged = mergeHookGroups(readHookMap(file, path), ours, salidiumPredicate(provider));
+    // Before the settings point to it, and only once they turned out to be readable.
+    if (!remove) writeRelayScript(join(salidiumHome, 'hooks'), salidiumHome, env);
+    return merged.changed ? { ...file, hooks: merged.hooks } : undefined;
+  });
+  const relayChanged = !remove && !isDeepStrictEqual(relayBefore, relaySnapshot(salidiumHome));
   return {
     provider,
     settingsPath: path,
-    changed: merged.changed || relayChanged,
+    changed: settingsChanged || relayChanged,
     events: Object.keys(ours),
     note:
-      provider === 'codex' && !remove && merged.changed
+      provider === 'codex' && !remove && settingsChanged
         ? 'Open /hooks in Codex and trust the new Salidium hooks once.'
         : undefined,
   };

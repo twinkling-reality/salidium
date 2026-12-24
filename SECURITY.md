@@ -31,9 +31,10 @@ Nothing else is open to the network until you pair a device with `salidium compa
 asks first. That opens a second listener, for paired devices only:
 
 - It is a separate port on one address you agreed to. The owner token does not work there, so
-  neither does anything that changes state. A paired device can read every session, raw records
-  included, and nothing more. Without a paired device's key, the port gives out the interface's
-  empty page and no session data.
+  neither does anything that changes state. A paired device can read everything the interface shows:
+  every session, raw records included, your settings and guidance for explanations, the path of your
+  home folder, and the state of hooks and storage. Without a paired device's key, the port gives out
+  the interface's empty page and no session data.
 - It is plain HTTP unless you give a certificate. Anyone who can watch the network can then read
   what the paired device shows, and can copy its key and use it. Use a certificate, or a private
   network that encrypts, on any network you do not trust.

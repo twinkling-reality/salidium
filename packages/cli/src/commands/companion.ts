@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { createSecureContext } from 'node:tls';
+import { isDeepStrictEqual } from 'node:util';
 import {
   type CompanionConfig,
   type CompanionStatus,
@@ -186,7 +187,8 @@ function parseOptions(
   const { last, all, words } = read.value;
 
   const host = last('--host')?.replace(/^\[(.*)\]$/, '$1');
-  if (host !== undefined && host !== 'localhost' && (isIP(host) === 0 || host.includes('%')))
+  const bindHost = host === 'localhost' ? DEFAULT_COMPANION_BIND_HOST : host && plainAddress(host);
+  if (host !== undefined && !bindHost)
     return refuse('invalid', '--host must be an IP address of this computer');
   const portText = last('--port');
   const port = portText === undefined ? undefined : Number(portText);
@@ -207,7 +209,7 @@ function parseOptions(
       // The words before the options' values are `companion` and the subcommand.
       name: last('--name') || words.slice(2).join(' ').trim() || undefined,
       request: {
-        ...(host ? { bindHost: host === 'localhost' ? '127.0.0.1' : host } : {}),
+        ...(bindHost ? { bindHost } : {}),
         ...(port !== undefined ? { port } : {}),
         ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
         ...(url !== undefined ? { pairingBaseUrl: url } : {}),
@@ -215,6 +217,15 @@ function parseOptions(
       },
     },
   };
+}
+
+/** An address in its one short form, so that ::0 is known for what it is, or nothing. */
+function plainAddress(host: string): string | undefined {
+  if (isIP(host) !== 6) return isIP(host) === 4 ? host : undefined;
+  if (host.includes('%')) return undefined;
+  const short = new URL(`http://[${host}]`).hostname.slice(1, -1);
+  // An IPv4 address in IPv6 form would be shown as numbers nobody recognizes.
+  return short.startsWith('::ffff:') ? undefined : short;
 }
 
 function originOf(url: string): string | null {
@@ -254,7 +265,7 @@ function openingNotice(host: string, port: number, encrypted: boolean): string {
     encrypted
       ? '  Encrypted with the certificate you gave.'
       : '  Not encrypted: anyone who can watch this network can read what is shown on the paired device,\n  your prompts and replies included, and can copy its key and use it.',
-    '  A paired device can read every session. It can change nothing.',
+    '  A paired device can read every session, raw records included. It can change nothing.',
     '  It stays open until you run: salidium companion disable',
     '',
   ].join('\n');
@@ -324,7 +335,8 @@ async function openCompanion(
   const forwarded = Boolean(link?.startsWith('https:') && !tls);
   const bindHost =
     request.bindHost ??
-    before.bindHost ??
+    // What forwards https now is the way in, so the plain one that was open before is closed.
+    (forwarded && request.pairingBaseUrl !== undefined ? undefined : before.bindHost) ??
     (forwarded ? DEFAULT_COMPANION_BIND_HOST : localNetworkAddresses()[0]);
   if (!bindHost)
     return refuse(
@@ -355,13 +367,16 @@ async function openCompanion(
     if (!(await io.ask('Open it?'))) return refuse('declined', 'Nothing was opened.');
   }
 
+  // Read again: someone may have disabled it while the question waited.
+  const stored = loadCompanionConfig(home);
   const config = enableCompanionMode(home, {
     ...request,
     bindHost,
     ...(request.pairingBaseUrl !== undefined ? { pairingBaseUrl: link ?? '' } : {}),
   });
   const undo = async () => {
-    saveCompanionConfig(home, before);
+    // What someone else changed since is newer than what this would put back.
+    if (isDeepStrictEqual(loadCompanionConfig(home), config)) saveCompanionConfig(home, stored);
     await daemon.apply();
   };
   if (!running) return { ok: true, value: { config, status: undefined, undo } };

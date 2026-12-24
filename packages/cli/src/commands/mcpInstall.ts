@@ -238,10 +238,7 @@ function changeClient(
     const next = options.uninstall ? file.remove() : file.set(server);
     const verb = options.uninstall ? 'remove' : previous === undefined ? 'create' : 'update';
     if (options.dryRun) return { ...entry, status: `would-${verb}` };
-    writeSettingsText(configPath, next, {
-      private: true,
-      ...(previous === undefined ? {} : { previous }),
-    });
+    writeSettingsText(configPath, next, { private: true, previous });
     return {
       ...entry,
       status: `${verb}d`,

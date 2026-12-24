@@ -5,7 +5,7 @@ import {
   isSalidiumHook as isClaudeSalidiumHook,
 } from '@salidium/adapter-claude-code';
 import { buildCodexHooks, isSalidiumHook as isCodexSalidiumHook } from '@salidium/adapter-codex';
-import { readProviderSettings, writeProviderSettings } from './providerSettingsFile.ts';
+import { readProviderSettings, updateProviderSettings } from './providerSettingsFile.ts';
 
 export type BuiltInHookProvider = 'claude-code' | 'codex';
 export type HookConfigurationStatus = 'configured' | 'not-configured' | 'partial' | 'invalid';
@@ -79,22 +79,8 @@ export function connectBuiltInHooks(
     );
   }
   const path = hookSettingsPath(provider, userHome, env);
-  const file = readProviderSettings(path);
-  const existing = readHookMap(file, path);
   const ours = desiredHooks(provider, salidiumHome);
-  const isOurs = hookPredicate(provider);
-  const hooks: Record<string, HookGroup[]> = {};
-  const events = new Set([...Object.keys(existing), ...Object.keys(ours)]);
-  for (const event of events) {
-    const kept = (existing[event] ?? [])
-      .map((group) => ({ ...group, hooks: group.hooks.filter((hook) => !isOurs(hook)) }))
-      .filter((group) => group.hooks.length > 0);
-    const merged = [...kept, ...(ours[event] ?? [])];
-    if (merged.length > 0) hooks[event] = merged;
-  }
-  if (isDeepStrictEqual(existing, hooks)) return { changed: false, settingsPath: path };
-  writeProviderSettings(path, { ...file, hooks });
-  return { changed: true, settingsPath: path };
+  return { changed: replaceHooks(provider, path, ours), settingsPath: path };
 }
 
 /** Removes only Salidium-owned hook specs and preserves every unrelated group and setting. */
@@ -104,19 +90,28 @@ export function disconnectBuiltInHooks(
   env: NodeJS.ProcessEnv = process.env,
 ): { changed: boolean; settingsPath: string } {
   const path = hookSettingsPath(provider, userHome, env);
-  const file = readProviderSettings(path);
-  const existing = readHookMap(file, path);
+  return { changed: replaceHooks(provider, path, {}), settingsPath: path };
+}
+
+/** Puts `ours` in place of every Salidium hook in the file, and says whether that changed it. */
+function replaceHooks(
+  provider: BuiltInHookProvider,
+  path: string,
+  ours: Record<string, HookGroup[]>,
+): boolean {
   const isOurs = hookPredicate(provider);
-  const hooks: Record<string, HookGroup[]> = {};
-  for (const [event, groups] of Object.entries(existing)) {
-    const kept = groups
-      .map((group) => ({ ...group, hooks: group.hooks.filter((hook) => !isOurs(hook)) }))
-      .filter((group) => group.hooks.length > 0);
-    if (kept.length > 0) hooks[event] = kept;
-  }
-  if (isDeepStrictEqual(existing, hooks)) return { changed: false, settingsPath: path };
-  writeProviderSettings(path, { ...file, hooks });
-  return { changed: true, settingsPath: path };
+  return updateProviderSettings(path, (file) => {
+    const existing = readHookMap(file, path);
+    const hooks: Record<string, HookGroup[]> = {};
+    for (const event of new Set([...Object.keys(existing), ...Object.keys(ours)])) {
+      const kept = (existing[event] ?? [])
+        .map((group) => ({ ...group, hooks: group.hooks.filter((hook) => !isOurs(hook)) }))
+        .filter((group) => group.hooks.length > 0);
+      const merged = [...kept, ...(ours[event] ?? [])];
+      if (merged.length > 0) hooks[event] = merged;
+    }
+    return isDeepStrictEqual(existing, hooks) ? undefined : { ...file, hooks };
+  });
 }
 
 function desiredHooks(

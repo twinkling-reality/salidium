@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { generateKeyPairSync, sign, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
@@ -7,6 +7,7 @@ import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { connect as connectTls } from 'node:tls';
 import { parseExecutionBrief } from '@salidium/consumer-contract';
 import { applyEvent, createInitialState, type RunState, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
@@ -545,6 +546,50 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
         });
       } finally {
         silent.destroy();
+        await listener.close();
+      }
+    });
+
+    it('takes up a renewed certificate without closing a connection, and none that is broken', async () => {
+      const dataDir = makeTempDir();
+      const tls = { certPath: join(dataDir, 'cert.pem'), keyPath: join(dataDir, 'key.pem') };
+      const first = generateSelfSignedTestCert();
+      const renewed = generateSelfSignedTestCert();
+      writeFileSync(tls.certPath, first.certPem);
+      writeFileSync(tls.keyPath, first.keyPem);
+      const listener = createCompanionListener({
+        config: () => ({ ...defaultCompanionConfig(), enabled: true, tls }),
+        defaultPort: () => 0,
+        createServer: (surface) =>
+          createHttpsServer(surface.tls ?? {}, (_, res) => res.end()) as unknown as Server,
+        log: createLogger('silent'),
+      });
+      const opened = await listener.apply();
+      if (opened.state !== 'listening') throw new Error(JSON.stringify(opened));
+      const dial = async () => {
+        const at = { host: '127.0.0.1', port: opened.port, rejectUnauthorized: false };
+        const socket = connectTls(at);
+        await once(socket, 'secureConnect');
+        return { socket, serial: socket.getPeerX509Certificate()?.toString() };
+      };
+      const pem = (text: string) => new X509Certificate(text).toString();
+      const open = await dial();
+      try {
+        expect(open.serial).toBe(pem(first.certPem));
+        // A renewal writes one file after the other, so for a moment they do not belong together.
+        writeFileSync(tls.certPath, renewed.certPem);
+        expect(await listener.apply()).toEqual(opened);
+        const between = await dial();
+        between.socket.destroy();
+        expect(between.serial).toBe(pem(first.certPem));
+        writeFileSync(tls.keyPath, renewed.keyPem);
+        expect(await listener.apply()).toEqual(opened);
+        const after = await dial();
+        after.socket.destroy();
+        expect(after.serial).toBe(pem(renewed.certPem));
+        expect(open.socket.destroyed).toBe(false);
+      } finally {
+        open.socket.destroy();
         await listener.close();
       }
     });

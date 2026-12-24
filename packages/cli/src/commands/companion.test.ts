@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type CompanionStatus,
+  companionBindHost,
   companionConfigPath,
   type DaemonHandle,
+  disableCompanionMode,
   enableCompanionMode,
   listCompanionCredentials,
   loadCompanionConfig,
@@ -169,6 +171,69 @@ describe('salidium companion pair', () => {
     expect(other.out).toContain('every network this computer joins');
     expect(loadCompanionConfig(home).bindHost).toBe('192.168.1.50');
   });
+
+  it.each(['0.0.0.0', '::', '::0', '0:0:0:0:0:0:0:0'])(
+    'calls %s every network this computer joins',
+    async (host) => {
+      const { out } = await run(makeHome(), ['pair', `--host=${host}`], { answer: false });
+      expect(out).toContain('Address: every network this computer joins, port');
+    },
+  );
+
+  it('does not take an IPv4 address written as IPv6, which hides what it opens', async () => {
+    const { code, err } = await run(makeHome(), ['pair', '--host=::ffff:0.0.0.0'], { yes: true });
+    expect(code).toBe(2);
+    expect(err).toContain('--host must be an IP address of this computer');
+  });
+
+  it('closes the network address when something that forwards https takes over', async () => {
+    const home = makeHome();
+    await run(home, ['pair', LAN], { yes: true });
+    const args = ['pair', '--url=https://mac.example.com'];
+    expect((await run(home, args, { answer: false })).code).toBe(0);
+    expect(companionBindHost(loadCompanionConfig(home))).toBe('127.0.0.1');
+  });
+
+  it.each(['while it asks', 'while it tries the address'])(
+    'leaves the mode off when it was disabled %s and the address cannot be opened',
+    async (moment) => {
+      const home = makeHome();
+      await run(home, ['pair', LAN], { yes: true });
+      const failing = standIn(home, 'listen EADDRNOTAVAIL');
+      let waiting = true;
+      const disable = () => {
+        if (waiting) disableCompanionMode(home);
+        waiting = false;
+      };
+      const code = await runCompanionCommand(
+        home,
+        'pair',
+        [],
+        ['companion', 'pair', '--host=192.168.1.60'],
+        {
+          json: false,
+          daemon: {
+            status: failing.status,
+            apply: async () => {
+              const status = await failing.apply();
+              if (moment === 'while it tries the address') disable();
+              return status;
+            },
+          },
+        },
+        {
+          out: () => {},
+          err: () => {},
+          ask: async () => {
+            if (moment === 'while it asks') disable();
+            return true;
+          },
+        },
+      );
+      expect(code).toBe(1);
+      expect(loadCompanionConfig(home).enabled).toBe(false);
+    },
+  );
 
   it('asks again after the mode was disabled', async () => {
     const home = makeHome();

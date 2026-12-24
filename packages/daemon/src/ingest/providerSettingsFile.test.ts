@@ -23,7 +23,7 @@ import {
 } from './hookConfiguration.ts';
 import {
   readSettingsText,
-  writeProviderSettings,
+  updateProviderSettings,
   writeSettingsText,
 } from './providerSettingsFile.ts';
 
@@ -174,8 +174,10 @@ describe('writing provider settings', () => {
     const { link, target } = linkedHome('.claude/settings.json');
     const original = readFileSync(target, 'utf8');
     expect(() =>
-      writeProviderSettings(link, { model: 'replacement' }, () => {
-        throw new Error('injected replace failure');
+      writeSettingsText(link, '{}', {
+        replaceFile: () => {
+          throw new Error('injected replace failure');
+        },
       }),
     ).toThrow(/injected replace failure/);
     expect(readFileSync(target, 'utf8')).toBe(original);
@@ -194,10 +196,42 @@ describe('writing provider settings', () => {
     expect(readFileSync(target, 'utf8')).toBe('{}');
   });
 
+  it('starts over from what another program saved, also when there was no file before', () => {
+    const { link, target, userHome } = linkedHome('.claude/settings.json');
+    for (const [path, file] of [
+      [link, target],
+      [join(userHome, '.claude', 'new.json'), join(userHome, '.claude', 'new.json')],
+    ] as const) {
+      let asked = 0;
+      const changed = updateProviderSettings(path, (settings) => {
+        asked += 1;
+        if (asked === 1) writeFileSync(file, '{"saved": "just now"}');
+        return { ...settings, ours: true };
+      });
+      expect(changed).toBe(true);
+      expect(asked).toBe(2);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ saved: 'just now', ours: true });
+    }
+  });
+
+  it('gives up without a change when another program does not stop saving', () => {
+    const { link, target } = linkedHome('.claude/settings.json');
+    let saves = 0;
+    expect(() =>
+      updateProviderSettings(link, (settings) => {
+        saves += 1;
+        writeFileSync(target, `{"saves": ${saves}}`);
+        return { ...settings, ours: true };
+      }),
+    ).toThrow(/changed by another program/);
+    expect(readFileSync(target, 'utf8')).toBe(`{"saves": ${saves}}`);
+    expect(readdirSync(dirname(target))).toEqual(['agent.json']);
+  });
+
   it('creates a new file only its owner can read', () => {
     const { userHome } = linkedHome('.claude/settings.json');
     const path = join(userHome, '.codex', 'hooks.json');
-    writeProviderSettings(path, { hooks: {} });
+    updateProviderSettings(path, () => ({ hooks: {} }));
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ hooks: {} });
     if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
   });

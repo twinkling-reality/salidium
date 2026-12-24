@@ -99,7 +99,7 @@ export {
   readProviderSettings,
   readSettingsText,
   settingsJson,
-  writeProviderSettings,
+  updateProviderSettings,
   writeSettingsText,
 } from './ingest/providerSettingsFile.ts';
 export type {

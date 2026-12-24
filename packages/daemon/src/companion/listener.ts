@@ -1,8 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
+import type { Server as TlsServer } from 'node:tls';
 import type { Logger } from '../logging/logger.ts';
-import { type CompanionConfig, companionBindHost, companionScheme } from './config.ts';
+import {
+  type CompanionConfig,
+  type CompanionTlsConfig,
+  companionBindHost,
+  companionScheme,
+} from './config.ts';
 
 export interface CompanionTlsMaterial {
   cert: Buffer;
@@ -36,6 +42,22 @@ const RETRY_MS = 10_000;
 /** A stranger holding connections open must not use up the daemon's file descriptors. */
 const MAX_CONNECTIONS = 64;
 
+function readCertificate(tls: CompanionTlsConfig): CompanionTlsMaterial {
+  return { cert: readFileSync(tls.certPath), key: readFileSync(tls.keyPath) };
+}
+
+/** Changes with either file. `undefined` while one of them is not there. */
+function certificateSignature(tls: CompanionTlsConfig): string | undefined {
+  try {
+    return [tls.certPath, tls.keyPath]
+      .map((path) => statSync(path, { bigint: true }))
+      .map((stat) => `${stat.ino}:${stat.size}:${stat.mtimeNs}`)
+      .join(' ');
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The second listener, for paired devices. It exists only while companion mode is enabled, follows
  * the stored configuration without a restart, and never touches the loopback listener: one that
@@ -46,7 +68,7 @@ export function createCompanionListener(options: CompanionListenerOptions) {
   let status: CompanionStatus = { state: 'off' };
   let applied: string | undefined;
   let retryAt = 0;
-  let open: { server: Server; sockets: Set<Socket> } | undefined;
+  let open: { server: Server; sockets: Set<Socket>; certificate: string | undefined } | undefined;
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
@@ -62,9 +84,8 @@ export function createCompanionListener(options: CompanionListenerOptions) {
   }
 
   async function listen(endpoint: CompanionEndpoint, wanted: CompanionConfig): Promise<number> {
-    const tls = wanted.tls
-      ? { cert: readFileSync(wanted.tls.certPath), key: readFileSync(wanted.tls.keyPath) }
-      : undefined;
+    const certificate = wanted.tls && certificateSignature(wanted.tls);
+    const tls = wanted.tls && readCertificate(wanted.tls);
     let port = endpoint.port;
     const server = options.createServer({ ...(tls ? { tls } : {}), port: () => port });
     server.maxConnections = MAX_CONNECTIONS;
@@ -85,8 +106,24 @@ export function createCompanionListener(options: CompanionListenerOptions) {
       });
     });
     port = (server.address() as AddressInfo).port;
-    open = { server, sockets };
+    open = { server, sockets, certificate };
     return port;
+  }
+
+  /**
+   * Certificates are renewed in place, one file after the other. A pair that does not work leaves
+   * the one in use, and is tried again when a file changes.
+   */
+  function renewCertificate(tls: CompanionTlsConfig | undefined): void {
+    const signature = tls && certificateSignature(tls);
+    if (!tls || !open || signature === undefined || signature === open.certificate) return;
+    open.certificate = signature;
+    try {
+      (open.server as Server & TlsServer).setSecureContext(readCertificate(tls));
+      log.info('companion certificate renewed');
+    } catch (error) {
+      log.warn('companion certificate changed and cannot be used yet', { err: String(error) });
+    }
   }
 
   async function follow(retry: boolean): Promise<void> {
@@ -104,7 +141,10 @@ export function createCompanionListener(options: CompanionListenerOptions) {
     };
     const key = JSON.stringify([endpoint, wanted.tls]);
     if (key === applied) {
-      if (status.state === 'listening') return;
+      if (status.state === 'listening') {
+        renewCertificate(wanted.tls);
+        return;
+      }
       if (!retry && Date.now() < retryAt) return;
     }
     const firstTry = key !== applied;

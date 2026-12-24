@@ -532,7 +532,8 @@ script runs the command.
 can read what the device shows, your prompts and replies included, and can copy its key and use it.
 On a network you do not trust, use one of these:
 
-- `--tls-cert=PATH --tls-key=PATH` encrypts it with your own certificate.
+- `--tls-cert=PATH --tls-key=PATH` encrypts it with your own certificate. A renewed certificate at the
+  same place is taken up without a restart.
 - `--url=https://NAME` with no certificate is for something that already forwards https to this
   computer, such as `tailscale serve`. Salidium then listens on `127.0.0.1` only and opens nothing to
   the network. Forward to the companion port it prints, never to Salidium's own port.
@@ -540,7 +541,7 @@ On a network you do not trust, use one of these:
 What stays open, and how to close it:
 
 - Salidium listens for paired devices on one address and on the port after its own, `47823` by
-  default. `--host=IP` and `--port=N` choose others, and only those options change what is stored.
+  default. `--host=IP` and `--port=N` choose others, and what you chose is kept until you name another.
   If this computer's address changes, as it can on another network, pair again with `--host`.
 - `salidium companion status` says whether anything is open, and where.
 - `salidium companion revoke ID` unpairs one device. `salidium companion disable` closes the listener
