@@ -126,13 +126,15 @@ export function applyCommandWrites(
   }
 
   const isOutput = outputsOf(state, a);
+  // Codex reports a command that ended with an error as completed, Claude Code as failed.
+  const worked = e.kind === 'tool.completed' && !e.isError;
   const maybe: Array<{ what: string; path: string; place: number }> = [];
   const touched: Array<{ file: FileState; verb: string }> = [];
   for (const write of named) {
     const from = write.movedFrom && knownName(state, write.movedFrom);
     const path = knownName(state, write.path);
     // A branch not taken, `mv -n` or a command that failed may have moved nothing.
-    const moved = !write.maybe && e.kind === 'tool.completed';
+    const moved = !write.maybe && worked;
     const wasRecorded = from && ownEntry(state.files, from)?.inferred === undefined;
     const recorded = moved && from !== path && wasRecorded && ownEntry(state.files, from);
     if (from && from !== path) {
@@ -141,7 +143,7 @@ export function applyCommandWrites(
         maybe.push({ what: 'a command', path: from, place: write.place });
     }
     const existing = ownEntry(state.files, path);
-    const removed = write.change === 'delete' && !write.maybe && e.kind === 'tool.completed';
+    const removed = write.change === 'delete' && !write.maybe && worked;
     if (existing?.made && removed) {
       existing.gone = true;
       forgetEdits(state);

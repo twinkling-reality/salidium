@@ -1,4 +1,4 @@
-import type { CommandChanges, StoredEvent } from '@salidium/protocol';
+import type { CommandChanges, StoredEvent, ToolResult } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { isUnchecked, projectSession } from '../projections/projectSession.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
@@ -15,6 +15,8 @@ type Step =
       run: string;
       prints?: string;
       exit?: number;
+      /** The same, as Codex reports it: the call completed. */
+      completedWith?: number;
       refused?: true;
       /** The files the agent's own tool recorded, by their names in the project. */
       recorded?: string[];
@@ -42,31 +44,35 @@ function view(...steps: Step[]) {
       const failed = b.toolFailed(id, 'Bash', 'Refused');
       events.push({ ...failed, cause: 'rejected' } as StoredEvent);
     } else if (step.exit) events.push(b.toolFailed(id, 'Bash', prints, step.exit));
-    else
-      events.push(
-        b.toolCompleted(id, 'Bash', {
-          kind: 'command',
-          exit: { observation: 'inferred-success' },
-          outputExcerpt: prints,
-          outputChars: prints.length,
-          truncated: false,
-          ...(step.recorded
-            ? {
-                changed: {
-                  files: step.recorded.map((name) => ({
-                    path: `${ROOT}/${name}`,
-                    change: 'update' as const,
-                    linesAdded: 4,
-                    linesRemoved: 2,
-                    applied: true,
-                  })),
-                  complete: true as const,
-                  ...step.changed,
-                },
-              }
-            : {}),
-        }),
-      );
+    else {
+      const code = step.completedWith;
+      const result: ToolResult = {
+        kind: 'command',
+        exit:
+          code === undefined
+            ? { observation: 'inferred-success' }
+            : { code, observation: 'explicit' },
+        outputExcerpt: prints,
+        outputChars: prints.length,
+        truncated: false,
+        ...(step.recorded
+          ? {
+              changed: {
+                files: step.recorded.map((name) => ({
+                  path: `${ROOT}/${name}`,
+                  change: 'update' as const,
+                  linesAdded: 4,
+                  linesRemoved: 2,
+                  applied: true,
+                })),
+                complete: true as const,
+                ...step.changed,
+              },
+            }
+          : {}),
+      };
+      events.push(b.toolCompleted(id, 'Bash', result, code !== undefined));
+    }
   });
   events.push(b.turnEnded('Done.'));
   for (const event of events) applyEvent(state, event);
@@ -165,6 +171,9 @@ describe('a file of the session that a command moves or removes', () => {
       'src/pay/total.ts +3 -1 open',
     ]);
     // It may not have happened, so the page only says that it may.
+    for (const run of ['rm src/pay/total.ts src/no.ts', 'mv src/pay/total.ts src/no/sum.ts'])
+      for (const ended of [{ exit: 1 }, { completedWith: 1 }])
+        expect(files(PAY, TESTS, { run, ...ended })).toContain('src/pay/total.ts +3 -1 checked');
     const maybe = view(PAY, TESTS, { run: 'mv -n src/pay/total.ts src/sum.ts' });
     expect(maybe.changes.files.find(({ aside }) => !aside)?.verifiedAfter).toBe(true);
     expect(maybe.verdict.because).toMatch(/may have changed/);
