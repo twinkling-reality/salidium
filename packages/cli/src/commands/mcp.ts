@@ -1190,21 +1190,27 @@ export async function runMcpCommand(
     terminal: false,
   });
   // Requests are answered one after another. This hears about a cancellation while one is at work.
-  const cancelled = new Set<unknown>();
+  const cancelled: unknown[] = [];
   rl.on('line', (line) => {
     const id = cancelledRequest(line);
-    if (id !== undefined) cancelled.add(id);
+    if (id !== undefined) cancelled.push(id);
   });
 
   for await (const line of rl) {
     const trimmed = line.trim();
     if (!trimmed) continue;
+    const done = cancelledRequest(trimmed);
+    if (done !== undefined) {
+      // What it was about came before it, so the next request with this number is a new one.
+      cancelled.splice(cancelled.indexOf(done), 1);
+      continue;
+    }
     try {
       const req = JSON.parse(trimmed) as JsonRpcRequest;
-      if (cancelled.has(req.id)) continue;
+      if (cancelled.includes(req.id)) continue;
       await warmUncachedMapIfOptedIn(req, home, defaultCwd);
       const response = await handleMcpRequestAsync(req, home, { cwd: defaultCwd });
-      if (response && !cancelled.has(req.id)) {
+      if (response && !cancelled.includes(req.id)) {
         process.stdout.write(`${JSON.stringify(response)}\n`);
       }
     } catch (error) {

@@ -125,6 +125,8 @@ describe('MCP 2026-07-28, which has no handshake', () => {
           list(4, { _meta: CURRENT }),
           { method: 'notifications/cancelled', params: { requestId: 4 } },
           list(5, { _meta: CURRENT }),
+          // The number is free again.
+          list(4, { _meta: CURRENT }),
         ]
           .map((message) => `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
           .join(''),
@@ -136,11 +138,12 @@ describe('MCP 2026-07-28, which has no handshake', () => {
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line));
-    expect(answers.map(({ id }) => id)).toEqual([1, 2, 3, 5]);
+    expect(answers.map(({ id }) => id)).toEqual([1, 2, 3, 5, 4]);
     expect(answers.map(({ result }) => result.resultType)).toEqual([
       'complete',
       undefined,
       undefined,
+      'complete',
       'complete',
     ]);
   }, 30_000);
