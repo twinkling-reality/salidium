@@ -40,8 +40,11 @@ export function moduleName(name: string): string | undefined {
 /** Whether a script or a target of the project only looks, runs or serves, by its name. */
 export function looksByName([program = '', ...rest]: readonly string[]): boolean {
   const names = rest.filter((word) => !word.startsWith('-') && !word.includes('='));
-  if (/^(?:npm|pnpm|yarn|bun)$/.test(program))
-    return names[0] === 'run' && names[1] !== undefined && reads(names[1]);
+  if (/^(?:npm|pnpm|yarn|bun)$/.test(program)) {
+    const [first, second] = names;
+    const script = first === 'run' ? second : first;
+    return script !== undefined && reads(script);
+  }
   if (/^(?:g?make|just|task|rake)$/.test(program)) return names.length > 0 && names.every(reads);
   const script = /^(?:(?:ba|z)?sh|python[\d.]*|node|ruby)$/.test(program) ? names[0] : program;
   return script !== undefined && SCRIPT_FILE.test(script) && reads(script.replace(/^.*\//, ''));

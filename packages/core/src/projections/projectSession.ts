@@ -27,7 +27,6 @@ import type {
 } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { explainRun } from '../state/verificationReducer.ts';
-import { mayWriteFiles } from '../verification/classifyCommand.ts';
 import {
   beganAfter,
   compareRuns,
@@ -37,8 +36,9 @@ import {
 } from '../verification/judgeRuns.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
 import { scriptOfRun } from '../verification/runArguments.ts';
-import { countChanges, filesAreAFloor } from './countChanges.ts';
+import { countChanges, filesAreAFloor, onlyDocuments } from './countChanges.ts';
 import { effectiveStatus } from './summarizeSession.ts';
+import { signsOfMore, type UnseenChange, unseenChanges } from './unseenChanges.ts';
 
 /**
  * `looksLikeTask` lived in this file and gated exactly one facet, while the change log took the
@@ -973,12 +973,12 @@ export function unrecordedChanges(state: RunState): string | undefined {
       sure ? 'change files without naming them' : 'may have changed files'
     }: ${unread}.`;
   }
-  const wrote = Object.values(state.activities).some(
-    (a) => a.input.kind === 'command' && a.status !== 'running' && mayWriteFiles(a.input.command),
-  );
-  return wrote
-    ? 'No edits recorded by edit tools. Commands ran that may have changed files.'
-    : undefined;
+  const unseen = unseenChanges(state);
+  const signs = signsOfMore(state).join(' ');
+  if (unseen.length === 0) return signs ? `No edits recorded by edit tools. ${signs}` : undefined;
+  return `No edits recorded by edit tools. ${
+    unseen.some(({ tool }) => tool) ? 'Tools' : 'Commands'
+  } ran that may have changed files: ${someOf(unseen)}.`;
 }
 
 /** The lines of a change as `+3 -1`. Undefined when nothing says them, which is not `+0 -0`. */
@@ -1052,23 +1052,41 @@ export function countOfFiles(count: number, atLeast: boolean | undefined): strin
   return `${atLeast ? 'at least ' : ''}${count} file${count === 1 ? '' : 's'}`;
 }
 
-/** The programs that changed files without naming them, each once, the newest first. */
-function unreadPrograms(state: RunState): string | undefined {
-  const open = (state.unreadChanges ?? []).filter(({ path }) => path === undefined);
+/** Some of these programs, each once, the newest first. */
+function someOf(open: ReadonlyArray<{ what: string }>): string {
   const programs = [...new Set(open.map(({ what }) => what).reverse())];
-  if (programs.length === 0) return undefined;
   const more = programs.length - 3;
   return `${programs.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
+/** The programs that changed files without naming them. */
+function unreadPrograms(state: RunState): string | undefined {
+  const open = (state.unreadChanges ?? []).filter(({ path }) => path === undefined);
+  return open.length > 0 ? someOf(open) : undefined;
+}
+
+/** What says that more files may have changed than the session knows. */
 function unreadChanges(state: RunState): Line | undefined {
-  const programs = unreadPrograms(state);
-  const count = state.counters.unreadChanges ?? 0;
-  if (!programs || countChanges(state).files === 0) return undefined;
+  if (countChanges(state).files === 0) return undefined;
+  const open: UnseenChange[] = (state.unreadChanges ?? []).filter(({ path }) => path === undefined);
+  const known = new Set(open.map(({ callId }) => callId));
+  const unseen = onlyDocuments(state)
+    ? unseenChanges(state).filter(({ callId }) => !known.has(callId))
+    : [];
+  const all = [...open, ...unseen];
+  const count =
+    (state.counters.unreadChanges ?? 0) + new Set(unseen.map(({ callId }) => callId)).size;
+  const kind = unseen.some(({ tool }) => tool) ? 'tool' : 'command';
+  const text = [
+    all.length > 0 &&
+      `${count === 1 ? `A ${kind}` : `${count} ${kind}s`} may have changed more files: ${someOf(all)}.`,
+    ...(onlyDocuments(state) ? signsOfMore(state) : []),
+  ];
+  if (!text.some(Boolean)) return undefined;
   return {
-    text: `${count === 1 ? 'A command' : `${count} commands`} may have changed more files: ${programs}.`,
+    text: text.filter(Boolean).join(' '),
     epistemic: 'inferred',
-    refs: [...new Set((state.unreadChanges ?? []).map(({ callId }) => callId))].slice(-16),
+    refs: [...new Set(all.map(({ callId }) => callId))].slice(-16),
   };
 }
 

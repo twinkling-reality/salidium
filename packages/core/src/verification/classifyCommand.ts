@@ -1,6 +1,7 @@
 import { maskHeredocs } from '../heredocs.ts';
 import type { CommandWrites } from '../shell/commandWrites.ts';
-import { looksByName } from '../shell/programsOfTheProject.ts';
+import { looksByName, runsUnread } from '../shell/programsOfTheProject.ts';
+import { onlyLooks, scriptOnlyReads } from '../shell/programsThatLook.ts';
 import type { VerificationMethod } from '../state/runState.ts';
 import { resolveFolder } from './folders.ts';
 import { checkingScript, isNarrowed, MAY_NAME_A_SCRIPT, reportsNothing } from './runArguments.ts';
@@ -400,37 +401,98 @@ function projectFolder(runner: string, text: string): string | undefined {
 }
 
 /** What opens a block or a bracket before the program of a step. */
-const OPENS_BLOCK = /^(?:[\s({!]+|(?:if|then|elif|else|do|while|until|time)(?=\s))+/;
-const ONLY_LOOKS =
-  /^(?:(?:ls|cat|head|tail|e?grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|sort|uniq|cut|diff|jq|sleep|cd|pushd|popd|mktemp|mkdir|chmod|true|false|set|export|date|exit|test|\[|\[\[|fi|for|done|case|esac)(?=\s|$)|\w+=(?:\S*|\$\(.*\))\s*$|[)}]|sed\s+-n|git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|blame|branch|remote|rev-parse|ls-files|add|commit|push|fetch|checkout\s+-b|switch\s+-c)\b|$)/;
-/** Options that let a program which looks write after all, and an output into a file. */
-const WRITES_AFTER_ALL =
-  /^(?:find|fd)\s.*\s-(?:exec(?:dir)?|ok(?:dir)?|delete|x|X)\b|(?:^|[^&\d>=-])>>?(?!\s*(?:&|\/dev\/))/;
+const OPENS_BLOCK =
+  /^(?:[\s({!]+|(?:if|then|elif|else|do|while|until|time)(?=\s|$)|[\w-]+\s*\(\)\s*\{)+/;
+const SETS_OR_ENDS = /^(?:\w+=(?:\S*|\$\(.*\))\s*$|[)}]|$)/;
+/** What finds files, and gives them to the program that stands here. A quoted option is blank. */
+const GIVES_FILES_TO =
+  /^(?:(?:find|fd)\s.*?\s-(?:exec(?:dir)?|ok(?:dir)?|x|X)|xargs(?:\s+-(?:[0rtp]+|[nPILsd](?:\s{2,}|\s*\S+)))*)\s+(\S.*)$/;
+const PRINTS_INTO_A_FILE = /(?:^|[^&\d>=-])>>?(?!\s*(?:&|\/dev\/))/;
 /** A check that was told to repair what it finds, or to take over what the program does now. */
-const CHECK_THAT_WRITES = /\s(?:-u|--?update\S*|--fix\S*|--write|--apply)(?=\s|$)/;
+const CHECK_THAT_WRITES = /\s(?:-u|--?(?:[a-z]+-)?update\S*|--fix\S*|--write|--apply)(?=\s|$)/;
 
-/** Programs that change the files in their words and no other one. */
-const NAMES_ITS_FILES = /^(?:cp|mv|rm|sed|touch|tee|cat|echo|printf)\s/;
+/** Programs that change the files in their words and no other one, and Git, whose commands are known. */
+const NAMES_ITS_FILES =
+  /^(?:(?:cp|mv|rm|sed|touch|tee|cat|echo|printf)\s|git\s+(?:-C\s+\S+\s+)?(?:rm|mv|clean|restore|checkout|switch|reset|stash|apply|am|pull|merge|rebase|cherry-pick|revert)(?=\s|$))/;
 const SETTINGS = /^(?:\w+=(?!\$\()\S*\s+)+(?=\S)/;
 
+/** What the shell runs inside a text. In single quotes and quoted here-documents it runs nothing. */
+function runInside(whole: string): string[] {
+  if (!/[$<>]\(|`/.test(whole)) return [];
+  const blank = (text: string) => text.replace(/[^\n]/g, ' ');
+  const text = maskHeredocs(whole, (body) =>
+    /^<<-?\s*['"]/.test(body) ? blank(body) : body,
+  ).replace(/\\[\s\S]|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^']*'/g, (quoted) =>
+    quoted.startsWith("'") ? blank(quoted) : quoted,
+  );
+  const inside = /[$<>]\((?!\()((?:[^()]|\([^()]*\)){1,4000})\)|(?<!\\)`([^`]+)(?<!\\)`/g;
+  return [...text.matchAll(inside)].map(([, a, b]) => a ?? b ?? '');
+}
+
+/** A check that repairs nothing. A build writes its output. */
+function onlyChecks(text: string): boolean {
+  const [program = '', ...args] = text.split(/\s+/);
+  return (
+    RULES.some((rule) => rule.method !== 'build' && rule.pattern.test(text)) &&
+    !CHECK_THAT_WRITES.test(` ${text}`) &&
+    runsUnread(program, args) === undefined
+  );
+}
+
+/** Whether a program is the project's own: it stands in a folder where none are installed. */
+function isOwn(words: Words | undefined): boolean {
+  const program = words?.program ?? '';
+  return (
+    program.includes('/') &&
+    !/^(?:\/(?:usr|bin|sbin|opt)\/|(?:\S*\/)?(?:node_modules\/\.bin|\.?venv\/bin)\/)/.test(program)
+  );
+}
+
+type Step = Pick<CommandSegment, 'whole' | 'masked'>;
+
+/** A step and those that start while it goes on: `npm start & npx jscodeshift src`. */
+function sideBySide({ whole, masked }: Step): Step[] {
+  const parts: Step[] = [];
+  let from = 0;
+  for (const { index } of masked.matchAll(/(?<![&<>|])&(?![&>\d])/g)) {
+    parts.push({ whole: whole.slice(from, index), masked: masked.slice(from, index) });
+    from = index + 1;
+  }
+  return [...parts, { whole: whole.slice(from), masked: masked.slice(from) }];
+}
+
 /** `isRead`: every file that this step writes is known from its words. */
-function works(
-  { whole, masked }: Pick<CommandSegment, 'whole' | 'masked'>,
-  isRead: boolean,
-): boolean {
+function works({ whole, masked }: Step, isRead: boolean): boolean {
+  const parts = sideBySide({ whole, masked });
+  if (parts.length > 1) return parts.some((part) => works(part, isRead));
   const step = masked.replace(OPENS_BLOCK, '').trim().replace(SETTINGS, '');
   const inner =
     /^(?:ba|z)?sh\s+-\w*c(?=\s|$)/.test(step) && /\s-\w*c\s+(["'])([\s\S]*)\1/.exec(whole)?.[2];
   if (inner) return splitSegments(inner).some((part) => works(part, false));
-  const looks = isRead
-    ? ONLY_LOOKS.test(step) || NAMES_ITS_FILES.test(step)
-    : ONLY_LOOKS.test(step);
-  if (!looks && !looksByName(step.split(/\s+/))) return true;
-  if (!isRead && WRITES_AFTER_ALL.test(step)) return true;
+  const given = GIVES_FILES_TO.exec(step)?.[1];
+  if (given) return works({ whole: given, masked: given }, false);
+  // Without `npx`, `timeout` and their like, and without redirections.
+  const words = normalize(step);
+  const plain = words?.text ?? step;
+  const looks =
+    SETS_OR_ENDS.test(step) ||
+    onlyLooks(step, whole) ||
+    (!isOwn(words) && onlyLooks(plain, whole)) ||
+    looksByName(plain.split(/\s+/)) ||
+    onlyChecks(plain) ||
+    (isRead && NAMES_ITS_FILES.test(step));
+  if (!looks || (!isRead && PRINTS_INTO_A_FILE.test(step))) return true;
   // `echo "$(python3 fix.py)"` runs the script.
-  return [...whole.matchAll(/\$\(([^()]+)\)|`([^`]+)`/g)].some(([, a, b]) =>
-    splitSegments(a ?? b ?? '').some((part) => works(part, false)),
-  );
+  return runInside(whole).some((text) => splitSegments(text).some((part) => works(part, false)));
+}
+
+interface WritingStep {
+  text: string;
+  place: number;
+  /** The step with its quoted texts. Absent for a build, which writes only its own output. */
+  whole?: string;
+  /** `commandWrites` tells what it runs. */
+  isOpen?: true;
 }
 
 /** The steps that may have written files, in order, with the place a change of theirs has. */
@@ -438,21 +500,64 @@ function writingSteps(
   command: string,
   planned: readonly PlannedCheck[],
   writes?: CommandWrites,
-): Array<{ text: string; place: number }> {
+): WritingStep[] {
   const checks = new Map(planned.map((check) => [check.place, check.method]));
   return splitSegments(command).flatMap((segment, index, all) => {
     const place = segment.place + segment.masked.search(/\S|$/);
-    const text = segment.masked.replace(OPENS_BLOCK, '').trim();
+    const textOf = ({ masked }: Step) => masked.replace(OPENS_BLOCK, '').trim();
+    const text = textOf(segment);
     const method = checks.get(place);
     if (method === undefined) {
       const end = all[index + 1]?.place ?? command.length;
       const isOpen = writes?.unread.some((one) => one.place >= segment.place && one.place < end);
-      return works(segment, writes !== undefined && !isOpen) ? [{ text, place }] : [];
+      const isRead = writes !== undefined && !isOpen;
+      const part = sideBySide(segment).find((one) => works(one, isRead));
+      if (!part) return [];
+      return [{ text: textOf(part), place, whole: part.whole, ...(isOpen ? { isOpen } : {}) }];
     }
     // What a check writes is there when it ends, so its own result holds for it, and no earlier one.
-    const alsoWrites = method === 'build' || CHECK_THAT_WRITES.test(` ${text}`);
-    return alsoWrites ? [{ text, place: place - 1 }] : [];
+    if (CHECK_THAT_WRITES.test(` ${text}`))
+      return [{ text, place: place - 1, whole: segment.whole }];
+    return method === 'build' ? [{ text, place: place - 1 }] : [];
   });
+}
+
+/** Programs whose next word says what they do. */
+const HAS_COMMANDS =
+  /^(?:git|gh|npm|pnpm|yarn|bun|docker|podman|kubectl|cargo|go|dart|dotnet|flutter|mix|rails|php|composer|bundle|terraform|poetry|uv|pip3?|brew|ng|ast-grep|sg)$/;
+
+/** What a step runs, for a person: `jscodeshift`, `dart fix`, `bin/export`. */
+function programOf(text: string, whole = text): string {
+  // `"/Applications/My Tool" --all`
+  const quoted = /^[\s({!]*(["'])([^"'\n]{1,200})\1/.exec(whole)?.[2];
+  if (quoted) return quoted.slice(quoted.lastIndexOf('/') + 1);
+  const given = GIVES_FILES_TO.exec(text)?.[1];
+  if (given) return programOf(given);
+  const words = normalize(
+    text.replace(/^(?:\w+=(?:\$\([^()]*\)|\S*)\s+)+/, '').replace(/^git\s+-C\s+\S+/, 'git'),
+  );
+  const [program = '', word = ''] = words?.text.split(/\s+/) ?? [];
+  const name = isOwn(words) ? (words?.program ?? '') : program;
+  if (!/^[\w@.~/][\w@.+/-]{0,80}$/.test(name)) return 'a command';
+  return HAS_COMMANDS.test(name) && /^[\w:.-]+$/.test(word) ? `${name} ${word}` : name;
+}
+
+/**
+ * What in a command may have changed files that its words do not name, as `jscodeshift` or
+ * `npm run codegen`. Nothing for a command that only looks, checks, or changes what it names.
+ */
+export function unnamedWriters(
+  command: string,
+  from?: string,
+  writes: CommandWrites = { files: [], unread: [] },
+): string[] {
+  const names = writes.unread.map(({ what }) => what);
+  for (const step of writingSteps(command, plannedChecks(command, from), writes)) {
+    if (step.whole === undefined || step.isOpen) continue;
+    if (!scriptOnlyReads(step.whole.replace(OPENS_BLOCK, '')))
+      names.push(programOf(step.text, step.whole));
+  }
+  return [...new Set(names)];
 }
 
 /**
@@ -508,6 +613,8 @@ export interface CommandReading {
   git: GitWork;
   worksBesideGit: boolean;
   lastWorkingStep?: number;
+  /** What `unnamedWriters` tells, when there is any. */
+  writers?: string[];
 }
 
 export function readCommand(
@@ -518,12 +625,14 @@ export function readCommand(
   const checks = plannedChecks(command, from);
   const all = plannedChecks(command, from, true);
   const lastStep = lastWorkingStep(command, checks, writes);
+  const writers = unnamedWriters(command, from, writes);
   return {
     checks: all.some((check) => check.script) ? all : checks,
     outputs: checkOutputs(command, checks),
     git: detectGitWork(command),
     worksBesideGit: worksBesideGit(command, checks),
     ...(lastStep === undefined ? {} : { lastWorkingStep: lastStep }),
+    ...(writers.length > 0 ? { writers } : {}),
   };
 }
 

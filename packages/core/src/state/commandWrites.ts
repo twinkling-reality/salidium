@@ -295,6 +295,16 @@ function takeBackGuesses(state: RunState, a: Activity): void {
   if (kept !== all) state.unreadChanges = kept;
 }
 
+/**
+ * Whether the agent's own tool tells every file that this command changed, so that no list of files
+ * means that it changed none. `isListing`: at that time the tool was known to give one.
+ */
+export function tellsItsChanges(state: RunState, a: Activity, isListing: boolean): boolean {
+  const changed = a.result?.kind === 'command' ? a.result.changed : undefined;
+  if (changed) return changed.complete === true;
+  return isListing && a.status === 'completed' && !a.agentId && !goesOnElsewhere(state, a);
+}
+
 /** Whether the list would miss what a command did: it goes on behind, or works in another folder. */
 function goesOnElsewhere(state: RunState, a: Activity): boolean {
   if (a.input.kind !== 'command') return false;

@@ -322,7 +322,7 @@ describe('rule 24: changes no edit tool reported', () => {
       'a program nobody knows',
       'frobnicate all',
       ['old.ts'],
-      'Commands ran that may have changed files.',
+      'Commands ran that may have changed files: frobnicate.',
     ],
     ['only commands that read', 'git status', ['old.ts'], undefined],
   ])('says %s', (_what, text, dirty, says) => {

@@ -1,0 +1,91 @@
+import { tellsItsChanges } from '../state/commandWrites.ts';
+import type { Activity, RunState } from '../state/runState.ts';
+import { unnamedWriters } from '../verification/classifyCommand.ts';
+
+/** A call that may have changed files, and neither a record nor its words tell which. */
+export interface UnseenChange {
+  /** The program or the tool, as `jscodeshift` or `write_file`. */
+  what: string;
+  callId: string;
+  /** It is no command. */
+  tool?: true;
+}
+
+/** Per input, which is a new object when a better record of the call comes. */
+const writersIn = new WeakMap<Activity['input'], readonly string[]>();
+
+function writersOf(state: RunState, a: Activity): readonly string[] {
+  if (a.input.kind === 'mcp') return changesFiles(a.input.tool) ? [a.input.tool] : [];
+  if (a.input.kind === 'other') return changesFiles(a.toolName) ? [a.toolName] : [];
+  if (a.input.kind !== 'command') return [];
+  let writers = writersIn.get(a.input);
+  if (writers === undefined) {
+    writers = a.reading
+      ? (a.reading.writers ?? [])
+      : unnamedWriters(a.input.command, a.input.cwd || state.cwd || undefined, a.writes);
+    writersIn.set(a.input, writers);
+  }
+  return writers;
+}
+
+/** Whether a tool that is no command changes files, by its name: `write_file`, `replaceSymbolBody`. */
+function changesFiles(tool: string): boolean {
+  const words = tool.replace(/(?<=[a-z\d])(?=[A-Z])/g, '_').toLowerCase();
+  return (
+    /(?:^|[^a-z])(?:write|edit|create|replace|insert|delete|remove|rename|move|patch|apply|refactor|format|append|update|exec|execute|run|shell|terminal)(?![a-z])/.test(
+      words,
+    ) &&
+    // A service keeps these, and they are no files of the project.
+    !/(?:^|[^a-z])(?:issues?|pull|pr|comments?|messages?|pages?|events?|tickets?|branch|repository|releases?|labels?|reviews?|threads?|emails?|drafts?|records?|rows?|tables?|query|sql|database|cards?|tests?|todos?|tasks?)(?![a-z])/.test(
+      words,
+    )
+  );
+}
+
+/** The calls that may have changed files of which nothing tells, in the order they were made. */
+export function unseenChanges(state: RunState): UnseenChange[] {
+  const calls = Object.values(state.activities);
+  const first = calls.findIndex((a) => a.result?.kind === 'command' && a.result.changed);
+  const unseen: UnseenChange[] = [];
+  for (const [index, a] of calls.entries()) {
+    // A call that was refused never ran.
+    if (a.failureCause === 'rejected' || a.failureCause === 'denied') continue;
+    const writers = writersOf(state, a);
+    if (writers.length === 0) continue;
+    // With the first list of a turn it is known that the tool gives one, as in `takeBackGuesses`.
+    const isListing = first >= 0 && (index >= first || a.turnId === calls[first]?.turnId);
+    if (tellsItsChanges(state, a, isListing)) continue;
+    const tool = a.input.kind === 'command' ? {} : { tool: true as const };
+    unseen.push(...writers.map((what) => ({ what, callId: a.callId, ...tool })));
+  }
+  return unseen;
+}
+
+/**
+ * What else says that more files changed than the session knows: a subagent that left no record, and
+ * Git, which counts them in a commit or in the folder.
+ */
+export function signsOfMore(state: RunState): string[] {
+  const out: string[] = [];
+  const silent = Object.values(state.subagents).filter(
+    ({ id, toolCalls, endedAt }) =>
+      toolCalls === 0 &&
+      !Object.hasOwn(state.usage.lastByLane, id) &&
+      (endedAt !== undefined || state.status !== 'working'),
+  ).length;
+  if (silent > 0)
+    out.push(`Nothing was recorded of ${silent === 1 ? 'a subagent' : `${silent} subagents`}.`);
+  const known = Object.keys(state.files).length;
+  const dirty = state.git.newlyDirty ?? 0;
+  if (dirty > known) out.push(`Git shows ${dirty} changed files.`);
+  const held = Math.max(0, ...state.git.commits.map((commit) => filesOf(state, commit.callId)));
+  if (held > known) out.push(`A commit holds ${held} files.`);
+  return out;
+}
+
+/** How many files a commit says it holds. */
+function filesOf(state: RunState, callId: string | undefined): number {
+  const result = callId === undefined ? undefined : state.activities[callId]?.result;
+  const printed = result?.kind === 'command' ? result.outputExcerpt : '';
+  return Number(/(?:^|\s)(\d+) files? changed(?=,|\s|$)/.exec(printed)?.[1] ?? 0);
+}

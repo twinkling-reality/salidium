@@ -1,6 +1,7 @@
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { RunState } from '../state/runState.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
+import { signsOfMore, unseenChanges } from './unseenChanges.ts';
 
 /** What a session changed, without what the work left behind. */
 export function countChanges(
@@ -15,6 +16,12 @@ export function countChanges(
     linesRemoved -= file?.linesRemoved ?? 0;
   }
   return { files, linesAdded, linesRemoved };
+}
+
+/** Whether documents changed and, as far as is known, nothing else. */
+export function onlyDocuments(state: RunState): boolean {
+  const { files } = countChanges(state);
+  return files > 0 && judgeSession(state).documents.length === files;
 }
 
 /** Per judgment, which is a new one whenever a file changes: this is asked after every event. */
@@ -35,5 +42,7 @@ export function filesAreAFloor(state: RunState): boolean {
     );
     namedByWords.set(judged, named);
   }
-  return named;
+  if (named || !onlyDocuments(state)) return named;
+  // That no code changed is said of all that ran, so here each call that may have changed some counts.
+  return signsOfMore(state).length > 0 || unseenChanges(state).length > 0;
 }
