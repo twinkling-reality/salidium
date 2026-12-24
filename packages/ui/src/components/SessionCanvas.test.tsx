@@ -16,6 +16,7 @@ import {
 } from '../lib/visualPresets.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { InlineEvidencePopover } from './canvas/InlineEvidencePopover.tsx';
+import { EvidenceSheet } from './EvidenceSheet.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
 import { SessionRow } from './SessionList.tsx';
 
@@ -582,6 +583,29 @@ describe('SessionCanvas', () => {
     view.left.items = [];
     expect(page('verification')).toContain('Commands ran that may write files.');
     expect(page('verification')).not.toContain('Every edited file');
+  });
+
+  it('says in the evidence sheet what limits the result of the latest run of a check', async () => {
+    const view = makeSessionView();
+    const [run] = view.verified.runs;
+    if (!run) throw new Error('the view has no run');
+    const checks = async (older?: string, latest?: string) => {
+      view.verified.runs = [
+        { ...run, id: 'c1', callId: 'c1', at: '2026-04-01T12:00:00.000Z', note: older },
+        { ...run, id: 'c2', callId: 'c2', at: '2026-04-01T12:05:00.000Z', note: latest },
+      ];
+      const mounted = await mountWithMiniDom(
+        <EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />,
+      );
+      await act(async () => mounted.findButtonByText('Checks2')?.dispatchClick());
+      const html = mounted.html();
+      await mounted.unmount();
+      expect(html).toContain('2 runs');
+      return html;
+    };
+    const note = 'Only the end of its output was kept';
+    expect(await checks(undefined, note)).toContain(note);
+    expect(await checks(note, undefined)).not.toContain(note);
   });
 
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {
