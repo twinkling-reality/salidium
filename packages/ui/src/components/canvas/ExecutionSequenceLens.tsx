@@ -39,6 +39,7 @@ export type MilestoneKind =
   | 'fail'
   | 'commit'
   | 'check'
+  | 'part'
   | 'unread'
   | 'edit'
   | 'pivot'
@@ -72,14 +73,15 @@ type TimelineEntry =
     };
 
 /**
- * How the checks of one turn stood when it ended. A check whose result could not be read proves
- * nothing.
+ * How the checks of one turn stood when it ended. A part that passed says nothing about the rest,
+ * and a check whose result could not be read proves nothing.
  */
 export function turnCheckResult(
   runs: TurnRow['verifications'],
-): 'fail' | 'pass' | 'unread' | 'none' {
+): 'fail' | 'pass' | 'part' | 'unread' | 'none' {
   if (openFailures(runs).length > 0) return 'fail';
-  if (runs.some((run) => run.outcome === 'pass')) return 'pass';
+  const passed = runs.filter((run) => run.outcome === 'pass');
+  if (passed.length > 0) return passed.every((run) => run.scope === 'partial') ? 'part' : 'pass';
   return runs.length > 0 ? 'unread' : 'none';
 }
 
@@ -142,6 +144,8 @@ export function classifyTimelineTurns(
       kind = 'commit';
     } else if (result === 'pass') {
       kind = 'check';
+    } else if (result === 'part') {
+      kind = 'part';
     } else if (repoFiles.length > 0 || (turn.files.length === 0 && editsCount > 0)) {
       kind = 'edit';
     } else if (result === 'unread') {
@@ -198,6 +202,7 @@ const KIND_LABELS: Record<MilestoneKind, string> = {
   fail: 'Failed',
   commit: 'Committed',
   check: 'Checked',
+  part: 'Check, part only',
   unread: 'Check, no result',
   edit: 'Edited',
   pivot: 'Pivot',
@@ -210,6 +215,7 @@ const KIND_GLYPHS: Record<MilestoneKind, string> = {
   fail: '✗',
   commit: '●',
   check: '✓',
+  part: '✓',
   unread: '?',
   edit: '±',
   pivot: '↳',

@@ -89,6 +89,14 @@ describe('the headline of a turn on the timeline', () => {
     expect(kindOf({ verifications: unread })).toBe('unread');
     expect(kindOf({ verifications: unread, files: ['/repo/a.ts'] })).toBe('edit');
   });
+
+  it('is not simply checked when only a part ran', () => {
+    const part = { ...run('1', 'test', 'pass'), scope: 'partial' };
+    expect(kindOf({ verifications: [part] })).toBe('part');
+    expect(kindOf({ verifications: [part], files: ['/repo/a.ts'] })).toBe('part');
+    expect(kindOf({ verifications: [part, run('2', 'typecheck', 'pass')] })).toBe('check');
+    expect(kindOf({ verifications: [part, run('2', 'typecheck', 'fail')] })).toBe('fail');
+  });
 });
 
 describe('edits nothing checked in their own turn', () => {
