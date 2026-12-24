@@ -301,7 +301,10 @@ export function StorageCompositionView({
 
   useEffect(() => {
     if (ingestFocus !== 'storage' || !composition || !sessionsLoaded) return;
-    sectionRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    sectionRef.current?.scrollIntoView?.({
+      block: 'start',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
     if (composition.state === 'absent' && !starting) {
       void start();
     }
