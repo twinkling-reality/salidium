@@ -47,14 +47,23 @@ export interface ModuleCluster {
   countedCount: number;
 }
 
+/** The first two folders of a path, as the name of a group. */
+const topFolders = (path: string) => dirname(path).split('/').filter(Boolean).slice(0, 2).join('/');
+
+/** The folder of a file that stands directly in the folder shared by all of them. */
+function sharedFolder(path: string, cwd: string): string {
+  const inside = shortPath(path, cwd);
+  // Outside the working folder there is no root to count from.
+  const outside = /^(\/|[A-Za-z]:)/.test(inside);
+  return (outside ? basename(dirname(inside)) : topFolders(inside)) || 'root';
+}
+
 export function groupFilesIntoClusters(files: FileRow[], cwd: string): ModuleCluster[] {
   const root = commonDir(files.map((f) => f.path));
   const map = new Map<string, FileRow[]>();
   for (const file of files) {
-    const rel = root ? file.path.slice(root.length) : shortPath(file.path, cwd);
-    const dir = dirname(rel).replace(/^\/+|\/+$/g, '');
-    const parts = dir.split('/').filter(Boolean);
-    const bucket = parts.length >= 2 ? `${parts[0]}/${parts[1]}` : parts[0] || 'root';
+    const below = root ? topFolders(file.path.slice(root.length)) : '';
+    const bucket = below || sharedFolder(file.path, cwd);
     const list = map.get(bucket) ?? [];
     list.push(file);
     map.set(bucket, list);

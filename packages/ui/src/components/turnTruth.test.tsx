@@ -1,8 +1,9 @@
-import type { SessionView } from '@salidium/core';
+import type { FileRow, SessionView } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
 import { stillFailing } from '../lib/outcome.ts';
 import { summarizeVerificationTruth } from '../lib/sessionHygiene.ts';
 import { classifyTimelineTurns } from './canvas/ExecutionSequenceLens.tsx';
+import { groupFilesIntoClusters } from './canvas/SystemArchitectureLens.tsx';
 import { toSteps } from './SessionFlow.tsx';
 
 const run = (callId: string, method: string, outcome: string, at = callId) => ({
@@ -96,6 +97,30 @@ describe('the headline of a turn on the timeline', () => {
     expect(kindOf({ verifications: [part], files: ['/repo/a.ts'] })).toBe('part');
     expect(kindOf({ verifications: [part, run('2', 'typecheck', 'pass')] })).toBe('check');
     expect(kindOf({ verifications: [part, run('2', 'typecheck', 'fail')] })).toBe('fail');
+  });
+});
+
+describe('the folders of the changed files on the Overview', () => {
+  const named = (...paths: string[]) =>
+    groupFilesIntoClusters(
+      paths.map((path) => ({ path, linesAdded: 1, linesRemoved: 0 }) as FileRow),
+      '/repo',
+    ).map((cluster) => cluster.name);
+
+  it('have their own name also when every file is in one folder', () => {
+    expect(named('/repo/src/a.ts')).toEqual(['src']);
+    expect(named('/repo/src/a.ts', '/repo/src/b.ts')).toEqual(['src']);
+    expect(named('/repo/packages/ui/src/a.ts', '/repo/packages/ui/src/b.ts')).toEqual([
+      'packages/ui',
+    ]);
+    expect(named('/repo/src/a.ts', '/repo/src/lib/b.ts').sort()).toEqual(['lib', 'src']);
+    expect(named('/elsewhere/notes/a.md', '/elsewhere/notes/b.md')).toEqual(['notes']);
+  });
+
+  it('are the root only for files that stand there', () => {
+    expect(named('/repo/a.ts')).toEqual(['root']);
+    expect(named('/repo/a.ts', '/repo/b.ts')).toEqual(['root']);
+    expect(named('/repo/a.ts', '/repo/src/b.ts').sort()).toEqual(['root', 'src']);
   });
 });
 
