@@ -1,5 +1,5 @@
 import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
-import type { CommandWrite, UnreadWrite } from '../shell/commandWrites.ts';
+import { type CommandWrite, commandWrites, type UnreadWrite } from '../shell/commandWrites.ts';
 import { looksLikeFile } from '../shell/scriptWrites.ts';
 import {
   checkOutputs,
@@ -9,7 +9,7 @@ import {
 } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
-import { type DidWrite, judgeWrites } from './didWrite.ts';
+import { type DidWrite, judgeWrites, missingFolders } from './didWrite.ts';
 import { forgetEdits, hasRecordedFile, missesAnEdit, noteEdit, outdateRuns } from './editOrder.ts';
 import {
   applyFileChange,
@@ -74,6 +74,7 @@ export function applyCommandWrites(
   const changed =
     e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
   const { openWrites } = a;
+  if (a.writes && !openWrites) readAgain(state, a, missingFolders(e));
   const writes = openWrites ? { files: openWrites, unread: [] } : a.writes;
   if (!changed && (!writes || openWrites?.length === 0)) return;
   if (writes) a.openWrites = [];
@@ -271,6 +272,13 @@ export function applyCommandWrites(
 }
 
 type Judged = CommandWrite & { did: DidWrite };
+
+/** A folder that was not there leads the rest of the command to other files than its words say. */
+function readAgain(state: RunState, a: Activity, missing: readonly string[]): void {
+  // The end of a long command is not kept.
+  if (missing.length === 0 || a.input.kind !== 'command' || a.reading) return;
+  a.writes = commandWrites(a.input.command, a.input.cwd ?? (state.cwd || undefined), missing);
+}
 
 const NO_ENDING = /(?:^|\/)[^/.]+$/;
 

@@ -280,6 +280,18 @@ describe('a file of the session that a command moves or removes', () => {
     [`cd app; cd ${ROOT} && ${REMOVE}; ls`, '(eval):cd:1: no such file or directory: app', 0, GONE],
     [`cd app && ls; cd ${ROOT} && ${REMOVE}; ls`, `sh: line 0: cd: app: ${NO_FILE}`, 0, GONE],
     [`cd ${ROOT}/no && rm ../${TOTAL}; ls`, `zsh:cd:1: not a directory: ${ROOT}/no`, 0, KEPT],
+    [
+      'cd app; cd src/pay && rm total.ts; ls',
+      '(eval):cd:1: no such file or directory: app',
+      0,
+      GONE,
+    ],
+    [`cd app; ${MOVE}; ls`, '(eval):cd:1: no such file or directory: app', 0, MOVED],
+    ['cd src && cd src; rm pay/total.ts', 'zsh:cd:1: no such file or directory: src', 0, GONE],
+    [`cd app 2>&1 | cat; ${REMOVE}`, `bash: line 0: cd: app: ${NO_FILE}`, 0, GONE],
+    [`cd app && ${REMOVE}; ls`, '(eval):cd:1: no such file or directory: app', 0, KEPT],
+    ['cd app; cd src/pay; rm total.ts', '(eval):cd:1: no such file or directory: src/pay', 0, KEPT],
+    [`cd app && npm start; ls && ${REMOVE}`, 'sh: line 0: cd: web: Not a directory', 0, KEPT],
     // The same last name is no name of the file.
     ['rm total.ts; rm src/pay/total.ts', `rm: total.ts: ${NO_FILE}`, 0, GONE],
     [`rm total.ts ${TOTAL}; echo ok`, `rm: cannot remove 'total.ts': ${NO_FILE}`, 0, GONE],

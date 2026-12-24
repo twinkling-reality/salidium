@@ -504,13 +504,25 @@ const GENERATED =
 const MAY_WRITE =
   />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(][ \t]*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
 
-export function commandWrites(command: string, from?: string): CommandWrites {
+/**
+ * `missing`: the folders that a `cd` of this command did not find, as the shell named them. The
+ * steps behind it ran where the command stood before.
+ */
+export function commandWrites(
+  command: string,
+  from?: string,
+  missing: readonly string[] = [],
+): CommandWrites {
   if (!MAY_WRITE.test(command)) return { files: [], unread: [] };
-  const reader = new Reading(from || undefined);
+  let reader = new Reading(from || undefined);
   if (command.length > MAX_COMMAND) {
     return { files: [], unread: [{ what: 'a very long command', place: 0 }] };
   }
   reader.read(command, 0, from || undefined, 0);
+  if (missing.length > 0 && reader.folders.length > 0) {
+    reader = new Reading(from || undefined, placesOf(missing, reader.folders));
+    reader.read(command, 0, from || undefined, 0);
+  }
   const files: CommandWrite[] = [];
   // `src/*.js` is not a file, and how many it stood for is not known.
   for (const write of reader.files.values()) {
@@ -529,6 +541,23 @@ export function commandWrites(command: string, from?: string): CommandWrites {
   if (files.length + reader.unread.length === 0) return { files, unread: [] };
   const { unread, last } = reader;
   return { files, unread, ...(last === undefined ? {} : { last }) };
+}
+
+/** Where a `cd` failed. After `cd a; cd a` it is the second that found nothing. */
+function placesOf(missing: readonly string[], folders: readonly Folder[]): Set<number> {
+  const places = new Set<number>();
+  for (const name of new Set(missing)) {
+    const times = missing.filter((one) => one === name).length;
+    const named = folders.filter(({ names }) => names.includes(name));
+    for (const { place } of named.slice(-times)) places.add(place);
+  }
+  return places;
+}
+
+/** Where a command goes with `cd`, by its words and by its path. */
+interface Folder {
+  place: number;
+  names: string[];
 }
 
 const BLOCK_BEGINS = new Set(['if', 'for', 'while', 'until', 'case', 'select', OPEN]);
@@ -571,6 +600,7 @@ function withoutUncalled(text: string): string {
 class Reading {
   readonly files = new Map<string, CommandWrite>();
   readonly unread: UnreadWrite[] = [];
+  readonly folders: Folder[] = [];
   last: number | undefined;
   readonly #from: string | undefined;
   /** Scripts the command wrote itself, by the path it gave them. */
@@ -581,9 +611,12 @@ class Reading {
   #needs: number | undefined;
   #maybe = false;
   #byGit = false;
+  /** Where a `cd` failed. */
+  readonly #failed: ReadonlySet<number>;
 
-  constructor(from: string | undefined) {
+  constructor(from: string | undefined, failed: ReadonlySet<number> = new Set()) {
     this.#from = from;
+    this.#failed = failed;
     for (const name of ['TMPDIR', 'TMP', 'TEMP']) this.#variables.set(name, [TEMPORARY]);
     this.#variables.set('HOME', ['~']);
     if (from) this.#variables.set('TOP', [from]);
@@ -599,6 +632,7 @@ class Reading {
     let body = 0;
     let chain: number | undefined;
     let otherwise = false;
+    let stopped = false;
     for (const [index, step] of all.entries()) {
       for (let i = 0; i < step.closed; i += 1) if (folders.length > 0) this.#here = folders.pop();
       for (let i = 0; i < step.opened; i += 1) folders.push(this.#here);
@@ -625,7 +659,10 @@ class Reading {
         documents.push(bodies[body]?.text ?? '');
         body += 1;
       }
-      this.#step(step, documents.join('\n'), depth);
+      // What waits for a `cd` that failed does not run.
+      if (step.joint !== '&&' && step.joint !== '|') stopped = false;
+      if (!stopped) this.#step(step, documents.join('\n'), depth);
+      if (all[index + 1]?.joint === '&&' && depth === 0) stopped ||= this.#failed.has(place);
     }
   }
 
@@ -794,7 +831,12 @@ class Reading {
       case 'cd':
       case 'pushd': {
         const [target = '~'] = this.#values(plainArgs[0] ?? { text: '~', place: 0 }) ?? [LOST];
-        this.#here = target === LOST ? null : this.#folder(plain(target));
+        const folder = target === LOST ? null : this.#folder(plain(target));
+        if (depth === 0 && program === 'cd' && folder !== null) {
+          this.folders.push({ place: this.#place, names: [plain(target), folder] });
+          if (this.#failed.has(this.#place)) return;
+        }
+        this.#here = folder;
         return;
       }
       case 'for': {

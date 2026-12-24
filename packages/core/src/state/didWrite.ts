@@ -19,8 +19,7 @@ export function judgeWrites(
   writes: CommandWrites,
   e: StoredEvent,
 ): (write: CommandWrite) => DidWrite {
-  const result = e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result : undefined;
-  const failed = e.kind === 'tool.failed' ? e : undefined;
+  const { result, failed, lines } = endOf(e);
   const stopped =
     result?.interrupted ||
     result?.timedOut ||
@@ -31,8 +30,7 @@ export function judgeWrites(
     ? failed.exit?.observation !== 'explicit'
     : e.source?.channel === 'hook' && result?.exit.observation === 'unknown';
   const wrong = failed !== undefined || (e.kind === 'tool.completed' && e.isError);
-  const printed = result?.outputExcerpt ?? failed?.errorExcerpt ?? '';
-  const refusals = countRefusals(command, writes.files, printed.split('\n'), wrong);
+  const refusals = countRefusals(command, writes.files, lines, wrong);
   const start = ONLY_FOLDERS.exec(command)?.[0].length ?? 0;
   const { last = Number.POSITIVE_INFINITY } = writes;
   const alone = new Map<number, boolean>();
@@ -47,6 +45,19 @@ export function judgeWrites(
     // The code is of this step when it is the last one, and of this file when it is the only one.
     return tries === 1 && wrong && write.place >= last && alone.get(write.place) ? 'no' : 'yes';
   };
+}
+
+function endOf(e: StoredEvent) {
+  const result = e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result : undefined;
+  const failed = e.kind === 'tool.failed' ? e : undefined;
+  const printed = result?.outputExcerpt ?? failed?.errorExcerpt ?? '';
+  return { result, failed, lines: printed.split('\n') };
+}
+
+/** The folders that a `cd` of this command did not find, each as often as the shell says so. */
+export function missingFolders(e: StoredEvent): string[] {
+  const complaints = endOf(e).lines.flatMap((line) => readComplaint(line, () => []) ?? []);
+  return complaints.flatMap(({ about, names }) => (about === 'cd' ? names : []));
 }
 
 /** What may stand before the first step that does something. */
