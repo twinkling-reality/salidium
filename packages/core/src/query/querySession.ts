@@ -762,26 +762,21 @@ function answerForMethods(
   };
 }
 
-/** Whether a check was run on a file, or named it in what it printed about a failure. */
-function mentionsFile(run: VerificationRow, file: string): boolean {
-  const said = `${run.command ?? ''} ${run.label} ${run.failureExcerpt ?? ''}`.toLowerCase();
-  const name = basename(file).toLowerCase();
-  return said.split(/[^\w@.-]+/).some((word) => word === name);
-}
-
-/** What the runs that mention one file show. A run of that file alone is all that was asked for. */
-function answerForFile(
-  runs: readonly VerificationRow[],
-  openFailing: readonly VerificationRow[],
-): Pick<SessionQueryResult, 'summary' | 'tone' | 'detail'> {
-  const answer = answerForMethods(
-    [...new Set(runs.map((run) => run.method))],
-    runs.map((run) => ({ ...run, scope: 'full' as const })),
-    openFailing.filter((run) => runs.includes(run)),
-  );
-  // Which tests of the file ran is in the command.
-  const command = runs[0]?.command;
-  return { ...answer, detail: answer.detail ?? (command && `Command: ${clip(command, 160)}`) };
+/** Whether a text names a file. Where both name a folder, it has to be the same one. */
+function namesFileIn(text: string | undefined, file: string): boolean {
+  const plain = (path: string) =>
+    normalizePath(path)
+      .toLowerCase()
+      .replace(/^(?:\.\/)+/, '');
+  const asked = plain(file);
+  return (text ?? '').split(/[\s"'`=(),:]+/).some((word) => {
+    const said = plain(word);
+    return (
+      said === asked ||
+      said.endsWith(`/${asked}`) ||
+      (said.includes('/') && asked.endsWith(`/${said}`))
+    );
+  });
 }
 
 export function querySession(
@@ -1004,32 +999,24 @@ export function querySession(
     const rest = q.replace(otherFile.toLowerCase(), ' ');
     const asksWhatFailed = ASKS_FAILURE.test(rest) || asksIfItBroke;
     const asksForAResult = !asksForItsEdit && (asksWhatFailed || ASKS_VERIFICATION.test(rest));
-    const itsRuns = asksForAResult
-      ? view.verified.runs.filter((run) => mentionsFile(run, otherFile))
-      : [];
-    if (itsRuns.length > 0)
-      return {
-        query,
-        intent: asksWhatFailed ? 'failure' : 'verification',
-        coverage: asksSynthesis ? 'partial' : 'direct',
-        epistemic: itsRuns[0]?.epistemic ?? 'observed',
-        ...answerForFile(itsRuns, openFailing),
-        evidence: dedupeEvidence(itsRuns.slice(0, 6).map(runToEvidence)),
-        matchedFiles: [],
-        matchedRuns: itsRuns.slice(0, 6),
-        matchedReviews: [],
-        matchedTurns,
-        matchedCommands,
-        matchedClaims,
-        matchedCallers: [],
-        suggestedActions: [{ label: 'Open Checks', kind: 'checks' }],
-        looksLikeQuestion,
-      };
+    const ofItsCheck = (run: VerificationRow) => namesFileIn(run.check ?? run.command, otherFile);
+    const itsRuns = asksForAResult ? view.verified.runs.filter(ofItsCheck) : [];
+    const itFails = failingRuns.some(
+      (run) => ofItsCheck(run) || namesFileIn(run.failureExcerpt, otherFile),
+    );
     // An open failure is no secret, whatever file the question names.
-    const isAboutTheChecks =
+    const answersWithFailures =
       asksForAResult &&
-      ((asksWhatFailed && failingRuns.length > 0) || methodsAskedAbout(rest).length > 0);
-    if (!isAboutTheChecks)
+      failingRuns.length > 0 &&
+      (itFails || methodsAskedAbout(rest).length > 0 || (asksWhatFailed && itsRuns.length === 0));
+    if (!answersWithFailures) {
+      // A pass is no answer by the name alone: the run may have left the file out, or a later one
+      // failed. So the runs that name it are shown, and the reader sees what each was.
+      const found = [
+        itsRuns.length > 0 &&
+          (itsRuns.length === 1 ? 'One check names it.' : `${itsRuns.length} checks name it.`),
+        asksForAResult && failingRuns[0] && `Another check is failing: ${failingRuns[0].label}.`,
+      ].filter(Boolean);
       return {
         query,
         intent: 'file',
@@ -1037,17 +1024,19 @@ export function querySession(
         epistemic: 'observed',
         tone: 'neutral',
         summary: `No edit of ${otherFile} was recorded in this session.`,
-        evidence: [],
+        ...(found.length > 0 ? { detail: found.join(' ') } : {}),
+        evidence: dedupeEvidence(itsRuns.slice(0, 6).map(runToEvidence)),
         matchedFiles: [],
-        matchedRuns: matchedRuns.slice(0, 6),
+        matchedRuns: (itsRuns.length > 0 ? itsRuns : matchedRuns).slice(0, 6),
         matchedReviews: [],
         matchedTurns,
         matchedCommands,
         matchedClaims,
         matchedCallers: [],
-        suggestedActions: [],
+        suggestedActions: itsRuns.length > 0 ? [{ label: 'Open Checks', kind: 'checks' }] : [],
         looksLikeQuestion,
       };
+    }
   }
 
   // 1. Named kinds of check, answered from the runs of those kinds alone

@@ -162,16 +162,8 @@ describe('a question about what broke and who uses a file', () => {
       ['Did cart.test.ts fail?', [A, run(ITS_TEST, FAIL, 1)], '2 of 12 tests failed', 'bad'],
       ['Did cart.test.ts pass?', [A, run(ITS_TEST, FAIL, 1)], '2 of 12 tests failed', 'bad'],
       ['Why does cart.test.ts fail?', [A, run(ITS_TEST, FAIL, 1)], '2 of 12', 'bad'],
-      ['Did cart.test.ts pass?', [A, run(ITS_TEST, PASS)], 'The last test run passed', 'good'],
-      // Another failure is not the failure of this file.
-      [
-        'Did cart.test.ts pass?',
-        [A, run(ITS_TEST, PASS), run('npx vitest run src/tax.test.ts', FAIL, 1)],
-        'The last test run passed',
-        'good',
-      ],
-      ['Is cart.ts broken?', [A, run('npx tsc', TYPES, 2)], 'type check', 'bad'],
-      ['Did cart.ts break?', [A, run('npx tsc', TYPES, 2)], 'type check', 'bad'],
+      ['Is cart.ts broken?', [A, run('npx tsc', TYPES, 2)], 'Typecheck failed', 'bad'],
+      ['Did cart.ts break?', [A, run('npx tsc', TYPES, 2)], 'Typecheck failed', 'bad'],
       // Nothing names the file, but something fails.
       ['Is cart.ts broken?', [A, run('npm run build', '', 1)], 'failed', 'bad'],
       // The question is about the build. "Vue.js" only looks like a file.
@@ -184,6 +176,40 @@ describe('a question about what broke and who uses a file', () => {
       const answer = ask(question, work);
       expect(answer.summary).toContain(says);
       expect(answer.tone).toBe(tone);
+    });
+
+    // A run can name a file and leave it out, and two files can have one name.
+    const API = 'npx vitest run src/api/index.test.ts';
+    const WEB = 'npx vitest run src/web/index.test.ts';
+    it.each<[string, Work[], number, string | undefined]>([
+      ['Did cart.test.ts pass?', [A, run(ITS_TEST, PASS)], 1, 'One check names it.'],
+      [
+        'Did cart.test.ts pass?',
+        [A, run(ITS_TEST, PASS), run('npx vitest run src/tax.test.ts', FAIL, 1)],
+        1,
+        'One check names it. Another check is failing: ',
+      ],
+      ['Did src/web/index.test.ts pass?', [A, run(API, PASS)], 0, undefined],
+      [
+        'Did src/api/index.test.ts pass?',
+        [A, run(WEB, FAIL, 1), run(API, PASS)],
+        1,
+        'One check names it. Another check is failing: ',
+      ],
+      [
+        'Did cart.test.ts pass?',
+        [A, run(`git add src/cart.test.ts && ${API}`, PASS)],
+        0,
+        undefined,
+      ],
+      ['Did cart.test.ts pass?', [A, run(ITS_TEST, FAIL, 1), TESTS], 1, 'One check names it.'],
+    ])('shows the runs that name it and lets no pass speak for it: %s', (q, work, runs, says) => {
+      const answer = ask(q, work);
+      expect(answer).toMatchObject({ intent: 'file', tone: 'neutral' });
+      expect(answer.summary).toMatch(/^No edit of .* was recorded in this session\.$/);
+      expect(answer.evidence).toHaveLength(runs);
+      expect(answer.detail ?? '').toContain(says ?? '');
+      if (!says) expect(answer.detail).toBeUndefined();
     });
   });
 
