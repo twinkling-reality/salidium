@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { formatBytes } from '@salidium/core';
 import { claimHistory, readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -64,6 +65,32 @@ async function startOnce(reset?: 'retention.days' | 'all') {
     store.close();
   }
 }
+
+describe('the size of the store', () => {
+  it('is the same in every command while the write log holds recent work', async () => {
+    const store = new SqliteStore(db);
+    try {
+      const onDisk = formatBytes(statSync(db).size + statSync(`${db}-wal`).size);
+      await runRetentionCommand(undefined);
+      expect(output).toContain(`Store: ${onDisk}\n`);
+
+      output = '';
+      const show = { assumeYes: false, json: false, quiet: false };
+      await runStorageCommand(undefined, [], show);
+      expect(output).toContain(`Total on disk: ${onDisk} · `);
+
+      output = '';
+      await runStorageCommand('composition', [], show);
+      expect(output).toMatch(
+        new RegExp(
+          `The store takes ${onDisk} on disk: its write log, .+ now, repeats recent changes`,
+        ),
+      );
+    } finally {
+      store.close();
+    }
+  });
+});
 
 describe('storage forget --all', () => {
   it.each(['running', 'stopped'])('names what it could not remove, %s', async (state) => {

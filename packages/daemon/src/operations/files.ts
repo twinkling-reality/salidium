@@ -97,6 +97,20 @@ export function writePrivateJsonAtomic(
   writePrivateTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`, options);
 }
 
+/**
+ * What the store takes on disk, or undefined without one. While Salidium runs, its write log is
+ * often the larger part, so a size without it is not the size of the store.
+ */
+export function storeFileSizes(
+  home: string,
+): { databaseBytes: number; walBytes: number; totalBytes: number } | undefined {
+  const size = (name: string) => statSync(join(home, name), { throwIfNoEntry: false })?.size;
+  const databaseBytes = size('salidium.db');
+  if (databaseBytes === undefined) return undefined;
+  const walBytes = size('salidium.db-wal') ?? 0;
+  return { databaseBytes, walBytes, totalBytes: databaseBytes + walBytes };
+}
+
 export function readJsonFile(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf8')) as unknown;
 }

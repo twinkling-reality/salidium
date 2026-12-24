@@ -182,6 +182,7 @@ export {
   MAX_DIAGNOSTIC_LOG_BYTES,
   redactDiagnosticValue,
 } from './operations/diagnostics.ts';
+export { storeFileSizes } from './operations/files.ts';
 export {
   calculateHealthEstimates,
   collectionStatusFromHealth,

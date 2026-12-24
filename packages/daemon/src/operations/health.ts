@@ -13,6 +13,7 @@ import { OperationsHealthSnapshotSchema, QueueInspectionSchema } from '@salidium
 import { REQUESTED_PAUSE } from '../ingest/collectionGaps.ts';
 import { MAX_HOOK_ABSOLUTE_PENDING_FILES, UNATTRIBUTED_SUFFIX } from '../ingest/limits.ts';
 import type { HealthHistorySample, SalidiumStore } from '../storage/salidiumStore.ts';
+import { storeFileSizes } from './files.ts';
 
 type DerivedEstimate = NonNullable<OperationsHealthSnapshot['estimates']['queueVelocity']>;
 type HookHealth = OperationsHealthSnapshot['hooks'][number];
@@ -254,15 +255,12 @@ export interface HealthSnapshotInput {
 export function createHealthSnapshot(input: HealthSnapshotInput): OperationsHealthSnapshot {
   const now = input.now ?? new Date();
   const queue = input.queue ?? inspectQueue(input.home, { entryLimit: 1, now });
-  const databasePath = join(input.home, 'salidium.db');
-  let databaseBytes: number | null = null;
-  let walBytes: number | null = null;
-  try {
-    databaseBytes = statSync(databasePath).size;
-    walBytes = existsSync(`${databasePath}-wal`) ? statSync(`${databasePath}-wal`).size : 0;
-  } catch {
-    /* The store is explicitly unavailable rather than zero. */
-  }
+  // Without a store its sizes are unavailable rather than zero.
+  const {
+    databaseBytes = null,
+    walBytes = null,
+    totalBytes = null,
+  } = storeFileSizes(input.home) ?? {};
   const activeGaps = input.collection.gaps.active.length;
   const totalGaps =
     activeGaps + input.collection.gaps.recovered.length + input.collection.gaps.omittedEpisodes;
@@ -270,7 +268,7 @@ export function createHealthSnapshot(input: HealthSnapshotInput): OperationsHeal
     observedAt: now.toISOString(),
     queueFiles: queue.totalFiles,
     queueBytes: queue.totalBytes,
-    storeBytes: databaseBytes === null || walBytes === null ? null : databaseBytes + walBytes,
+    storeBytes: totalBytes,
     activeGaps,
     totalGaps,
     daemonState: input.daemon.state,
@@ -299,8 +297,7 @@ export function createHealthSnapshot(input: HealthSnapshotInput): OperationsHeal
     maintenanceNeedsRecovery ||
     hookProblem ||
     queueAgeMs >= input.config.values.alerts.queueAgeMinutes.value * 60_000 ||
-    (databaseBytes !== null &&
-      databaseBytes + (walBytes ?? 0) >= input.config.values.alerts.databaseSizeBytes.value);
+    (totalBytes !== null && totalBytes >= input.config.values.alerts.databaseSizeBytes.value);
 
   return OperationsHealthSnapshotSchema.parse({
     contractVersion: 1,
@@ -326,7 +323,7 @@ export function createHealthSnapshot(input: HealthSnapshotInput): OperationsHeal
       availability: databaseBytes === null ? 'unavailable' : 'exact',
       databaseBytes,
       walBytes,
-      totalBytes: current.storeBytes,
+      totalBytes,
       schemaVersion: input.schemaVersion,
       layoutVersion: input.layoutVersion,
       integrity:

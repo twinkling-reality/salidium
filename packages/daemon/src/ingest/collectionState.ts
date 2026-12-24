@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CollectionGapEpisode, CollectionStatus } from '@salidium/protocol';
+import { storeFileSizes } from '../operations/files.ts';
 import type { RetentionDays } from '../storage/salidiumStore.ts';
 import {
   COLLECTION_GAP_LEDGER_FILE,
@@ -296,13 +297,6 @@ export function observeCollectionStatus(args: {
     HOOK_BREAKER_FILE,
   ].flatMap((file) => readActiveGap(join(args.home, file)) ?? []);
   const ledger = readCollectionGapLedger(join(args.home, COLLECTION_GAP_LEDGER_FILE));
-  const db = join(args.home, 'salidium.db');
-  let storeBytes: number | null = null;
-  try {
-    storeBytes = statSync(db).size;
-  } catch {
-    /* Absence is reported as unavailable, not zero. */
-  }
   const runaway = !args.daemonReachable && args.anyHooksConfigured && queue.files > 0;
   return {
     observedAt: now.toISOString(),
@@ -312,7 +306,8 @@ export function observeCollectionStatus(args: {
       : null,
     queue,
     store: {
-      bytes: storeBytes,
+      // Absence is reported as unavailable, not zero.
+      bytes: storeFileSizes(args.home)?.totalBytes ?? null,
       retention: args.retention,
       lastIngestAt: args.lastIngestAt ?? null,
     },

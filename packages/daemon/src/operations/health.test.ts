@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CollectionStatus } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
+import { observeCollectionStatus } from '../ingest/collectionState.ts';
 import { MAX_HOOK_ABSOLUTE_PENDING_FILES, MAX_QUARANTINED_FILES } from '../ingest/limits.ts';
 import type { HealthHistorySample } from '../storage/salidiumStore.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
@@ -59,6 +60,35 @@ function collection(observedAt: string): CollectionStatus {
 }
 
 describe('bounded operational health', () => {
+  it('gives one size for the store, whoever asks', () => {
+    const dir = home();
+    const observed = () =>
+      observeCollectionStatus({
+        home: dir,
+        retention: 'forever',
+        daemonReachable: true,
+        anyHooksConfigured: false,
+      });
+    expect(observed().store.bytes).toBeNull();
+    writeFileSync(join(dir, 'salidium.db'), 'x'.repeat(16));
+    expect(observed().store.bytes).toBe(16);
+    writeFileSync(join(dir, 'salidium.db-wal'), 'x'.repeat(100));
+
+    const snapshot = createHealthSnapshot({
+      home: dir,
+      collection: observed(),
+      daemon: { state: 'running', pid: 42, startedAt: null, version: '1.0.0' },
+      hooks: [],
+      maintenance: null,
+      config: resolveOperationalConfig(dir, { environment: {} }),
+      history: [],
+      schemaVersion: 8,
+      layoutVersion: 1,
+    });
+    expect(snapshot.store).toMatchObject({ databaseBytes: 16, walBytes: 100, totalBytes: 116 });
+    expect(observed().store.bytes).toBe(116);
+  });
+
   it('calculates signed net velocity, net drain, storage growth, and time to empty', () => {
     const estimates = calculateHealthEstimates([
       sample('2026-09-04T10:00:00.000Z', 120, 1_000),

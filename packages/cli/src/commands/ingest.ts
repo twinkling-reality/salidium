@@ -12,6 +12,7 @@ import {
   resolveOperationalConfig,
   runRetentionCompactionMaintenance,
   SqliteStore,
+  storeFileSizes,
 } from '@salidium/daemon';
 import {
   type DaemonInfo,
@@ -357,10 +358,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
     }
     const policy = effectivePolicy();
     const preview = store.retentionPreview(policy);
-    const storeBytes = [db, `${db}-wal`].reduce(
-      (bytes, path) => bytes + (existsSync(path) ? statSync(path).size : 0),
-      0,
-    );
+    const storeBytes = storeFileSizes(salidiumHome)?.totalBytes ?? 0;
     process.stdout.write(`Policy: ${policy === 'forever' ? 'forever' : `${policy} days`}\n`);
     process.stdout.write(`Store: ${formatBytes(storeBytes)}\n`);
     if (storeBytes >= 1000 * 1000 * 1000)
@@ -583,6 +581,11 @@ export async function runStorageCommand(
         reusable: 'Reusable space',
       };
       process.stdout.write(`On this Mac: ${formatBytes(measured.fileBytes ?? 0)}\n`);
+      const files = storeFileSizes(salidiumHome);
+      if (files && files.totalBytes > (measured.fileBytes ?? 0))
+        process.stdout.write(
+          `The store takes ${formatBytes(files.totalBytes)} on disk: its write log, ${formatBytes(files.walBytes)} now, repeats recent changes.\n`,
+        );
       for (const part of measured.parts)
         process.stdout.write(
           `  ${(label[part.key] ?? part.key).padEnd(30)} ${formatBytes(part.bytes)}\n`,
@@ -618,7 +621,7 @@ export async function runStorageCommand(
       }
       const reusable = measured?.parts.find((part) => part.key === 'reusable')?.bytes ?? 0;
       process.stdout.write(
-        `Total on disk: ${formatBytes(measured?.fileBytes ?? 0)} · Reusable space: ${formatBytes(reusable)}\n`,
+        `Total on disk: ${formatBytes(storeFileSizes(salidiumHome)?.totalBytes ?? 0)} · Reusable space: ${formatBytes(reusable)}\n`,
       );
       process.stdout.write(`Layout: ${layout.optimized ? 'Optimized' : 'Legacy'}\n`);
       process.stdout.write(`Page size: ${formatBytes(layout.pageSize)}\n`);
