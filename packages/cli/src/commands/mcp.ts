@@ -788,6 +788,18 @@ export function computeRepoCoordinationSync(
   };
 }
 
+/**
+ * The MCP versions this server speaks, oldest first. 2025-03-26 is left out, because it asks a
+ * server to take several messages at once.
+ */
+const PROTOCOL_VERSIONS = ['2024-11-05', '2025-06-18', '2025-11-25'] as const;
+
+/** The version asked for, or the newest one before it, which such an agent is likely to know. */
+function agreedProtocolVersion(asked: unknown): string {
+  const known = PROTOCOL_VERSIONS.filter((version) => version <= String(asked ?? ''));
+  return known.at(-1) ?? PROTOCOL_VERSIONS[0];
+}
+
 export function handleMcpRequest(
   req: JsonRpcRequest,
   home: string = salidiumHome,
@@ -802,7 +814,7 @@ export function handleMcpRequest(
       jsonrpc: '2.0',
       id: req.id,
       result: {
-        protocolVersion: '2024-11-05',
+        protocolVersion: agreedProtocolVersion(req.params?.protocolVersion),
         capabilities: {
           tools: {},
         },
@@ -813,6 +825,8 @@ export function handleMcpRequest(
       },
     };
   }
+
+  if (req.method === 'ping') return { jsonrpc: '2.0', id: req.id, result: {} };
 
   if (req.method === 'tools/list') {
     return {
