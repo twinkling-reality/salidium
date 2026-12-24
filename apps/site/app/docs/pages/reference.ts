@@ -42,6 +42,9 @@ export const REFERENCE_PAGES: RawPage[] = [
       note(
         "This does not catch everything. A password in a normal sentence, for example, is stored as it is. The agent's own session files are not changed.",
       ),
+      p(
+        "Version 0.9.1 finds more kinds of keys than 0.9.0, also in the lines of a changed file. Sessions that 0.9.0 stored keep the text they have. If one of them shows a key, delete that session.",
+      ),
       h("Your repository"),
       p(
         "For a live session in a git repository, Salidium asks git for the folder, the commit and the branch. It uses only `git rev-parse`, which changes nothing. `SALIDIUM_NO_GIT=1` turns this off.",
