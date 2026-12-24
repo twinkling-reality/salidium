@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { MaintenanceState } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HOOK_PAUSE_FILE } from '../ingest/limits.ts';
+import { claimHistory, historyIsClaimed } from '../storage/historyClaim.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import {
   acquireMaintenanceLock,
@@ -71,6 +73,37 @@ describe('maintenance state and coordination', () => {
     recovered.release();
     expect(existsSync(maintenancePaths(dir).lock)).toBe(false);
     void first;
+  });
+
+  it('does not call work running that ended with its process', () => {
+    const dir = home();
+    const running = acquireMaintenanceLock(dir);
+    writeFileSync(maintenancePaths(dir).state, `${JSON.stringify(state('optimize'))}\n`);
+    expect(readMaintenanceState(dir)).toMatchObject({ phase: 'optimize' });
+
+    // What a process that was killed leaves behind.
+    const gone = spawnSync(process.execPath, ['--eval', '']).pid;
+    writeFileSync(maintenancePaths(dir).owner, JSON.stringify({ ...running.owner, pid: gone }));
+    expect(readMaintenanceState(dir)).toMatchObject({
+      phase: 'idle',
+      progress: null,
+      message: expect.stringContaining('was interrupted'),
+    });
+    rmSync(maintenancePaths(dir).lock, { recursive: true });
+    expect(readMaintenanceState(dir)?.phase).toBe('idle');
+
+    writeFileSync(maintenancePaths(dir).state, `${JSON.stringify(state('failure'))}\n`);
+    expect(readMaintenanceState(dir)?.phase).toBe('failure');
+  });
+
+  it('refuses to optimize a history that another process writes', () => {
+    const dir = home();
+    new SqliteStore(join(dir, 'salidium.db')).close();
+    const release = claimHistory(dir);
+    expect(() => runStorageOptimizationMaintenance(dir)).toThrow(/another Salidium process/);
+    release?.();
+    expect(runStorageOptimizationMaintenance(dir).alreadyOptimized).toBe(true);
+    expect(historyIsClaimed(dir)).toBe(false);
   });
 
   it('runs one bounded queue drain and reports before and after without reading payloads', () => {

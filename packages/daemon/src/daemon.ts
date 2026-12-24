@@ -113,6 +113,7 @@ import {
   retainHealthSample,
 } from './operations/health.ts';
 import {
+  maintenanceRuns,
   readMaintenanceState,
   runQueueDrainMaintenance,
   runRetentionCompactionMaintenance,
@@ -505,11 +506,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     log,
   });
   const git = new GitSnapshotEnricher(registry, log);
-  const backgroundWorkIsPaused = () => {
-    if (collectionPaused) return true;
-    const phase = readMaintenanceState(config.home)?.phase;
-    return phase !== undefined && phase !== 'idle' && phase !== 'completed';
-  };
+  const backgroundWorkIsPaused = () => collectionPaused || maintenanceRuns(config.home);
   // After a reducer upgrade, stored sessions are re-derived in the background rather than on
   // first open. Maintenance and a collection pause both hold it.
   const historyWarmup = new HistoryWarmup({

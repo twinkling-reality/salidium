@@ -9,6 +9,7 @@ import {
   readCollectionPause,
   resumeCollection,
 } from '../ingest/collectionState.ts';
+import { claimHistory, HistoryInUseError } from '../storage/historyClaim.ts';
 import {
   inspectStoreLayout,
   optimizeStoreLayout,
@@ -77,7 +78,47 @@ export function transitionMaintenance(
   });
 }
 
+/** The phases in which the work is under way, by a process that holds the lock. */
+const UNDER_WAY: readonly MaintenancePhase[] = [
+  'pause',
+  'drain',
+  'checkpoint',
+  'optimize',
+  'verify',
+  'resume',
+];
+
+/** Whether maintenance is at work, and everything else in the background has to wait for it. */
+export function maintenanceRuns(home: string): boolean {
+  const state = readMaintenanceState(home);
+  return state !== null && UNDER_WAY.includes(state.phase);
+}
+
+/** The state on record, or that the work was interrupted when its process is gone. */
 export function readMaintenanceState(home: string, now = new Date()): MaintenanceState | null {
+  const state = storedMaintenanceState(home, now);
+  if (!state || !UNDER_WAY.includes(state.phase)) return state;
+  const owner = lockOwner(home);
+  if (typeof owner?.pid === 'number' && processAlive(owner.pid)) return state;
+  return {
+    ...state,
+    phase: 'idle',
+    progress: null,
+    message:
+      'The last maintenance was interrupted before it ended. The history is complete, and the work can be started again.',
+  };
+}
+
+function lockOwner(home: string): Partial<LockOwner> | undefined {
+  try {
+    return JSON.parse(readFileSync(maintenancePaths(home).owner, 'utf8')) as Partial<LockOwner>;
+  } catch {
+    /* An ownerless lock is stale: mkdir completed but its metadata did not. */
+    return undefined;
+  }
+}
+
+function storedMaintenanceState(home: string, now: Date): MaintenanceState | null {
   const path = maintenancePaths(home).state;
   if (!existsSync(path)) return null;
   try {
@@ -139,16 +180,11 @@ export function acquireMaintenanceLock(
     mkdirSync(paths.lock, { mode: 0o700 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    let owner: Partial<LockOwner> | undefined;
-    try {
-      owner = JSON.parse(readFileSync(paths.owner, 'utf8')) as Partial<LockOwner>;
-    } catch {
-      /* An ownerless lock is stale: mkdir completed but its metadata did not. */
-    }
+    const owner = lockOwner(home);
     if (typeof owner?.pid === 'number' && isAlive(owner.pid))
       throw new Error(`maintenance is already running in process ${owner.pid}`);
 
-    const prior = readMaintenanceState(home, now);
+    const prior = storedMaintenanceState(home, now);
     if (prior && prior.phase !== 'completed') {
       recovered = MaintenanceStateSchema.parse({
         ...prior,
@@ -399,6 +435,24 @@ export function runStorageOptimizationMaintenance(
   const preflight = storageOptimizationPreflight(home);
   if (!preflight.canRun)
     throw new Error(`maintenance preflight blocked: ${preflight.blockers.join('; ')}`);
+  const release = claimHistory(home);
+  if (!release) throw new HistoryInUseError(home);
+  try {
+    return optimizeClaimedHistory(home, preflight, clock, options);
+  } finally {
+    release();
+  }
+}
+
+function optimizeClaimedHistory(
+  home: string,
+  preflight: StorageOptimizationPreflight,
+  clock: () => Date,
+  options: {
+    onState?: (state: MaintenanceState) => void;
+    onProgress?: (message: string) => void;
+  },
+): StoreOptimizationResult {
   const lock = acquireMaintenanceLock(home, { now: clock() });
   if (preflight.layout.optimized) {
     try {
