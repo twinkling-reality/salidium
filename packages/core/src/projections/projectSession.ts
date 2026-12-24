@@ -787,12 +787,23 @@ function runtime(state: RunState, now: number): number | undefined {
   const last = state.lastEventAt ? Date.parse(state.lastEventAt) : now;
   if (state.turns.length === 0) return Math.max(0, last - Date.parse(state.startedAt));
   let total = 0;
-  for (const turn of state.turns)
-    total += Math.max(
-      0,
-      (turn.endedAt ? Date.parse(turn.endedAt) : last) - Date.parse(turn.startedAt),
-    );
+  for (const turn of state.turns) {
+    const end = turn.endInferred ? lastSeenIn(state, turn) : turn.endedAt;
+    total += Math.max(0, (end ? Date.parse(end) : last) - Date.parse(turn.startedAt));
+  }
   return total;
+}
+
+/** A turn that was cut off ends on record when the next one starts, which can be weeks later. */
+function lastSeenIn(state: RunState, turn: Turn): string {
+  let last = turn.startedAt;
+  for (const id of turn.activityIds) {
+    const a = ownEntry(state.activities, id);
+    // A call without a result was given its end by the next turn too.
+    const at = a?.status === 'unknown' ? a.startedAt : (a?.endedAt ?? a?.startedAt);
+    if (at !== undefined && at > last) last = at;
+  }
+  return last;
 }
 
 function countAfter(files: FileState[], at: string | undefined): number {

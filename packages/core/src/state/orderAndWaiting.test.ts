@@ -700,6 +700,23 @@ describe('rule 23: ended, and gone on', () => {
     ];
     expect(read(events).view.report.runtimeMs).toBe(10_000);
   });
+
+  it('counts a turn that was cut off up to the last work seen in it', () => {
+    const b = new EventBuilder(ID);
+    const month = 30 * 86_400;
+    const events = [
+      b.sessionStarted(ROOT),
+      b.turnStarted('One'),
+      ...b.edit('e1', `${ROOT}/a.ts`, 1, 0),
+      b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run dev' }),
+      later(b.turnStarted('Two'), month),
+      later(b.turnEnded('b'), month),
+    ];
+    const { state, view } = read(events);
+    expect(state.turns[0]?.endInferred).toBe(true);
+    const seen = Date.parse(events[4]?.ts ?? '') - Date.parse(events[1]?.ts ?? '');
+    expect(view.report.runtimeMs).toBe(seen + 5_000);
+  });
 });
 
 describe('subagents', () => {
