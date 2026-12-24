@@ -1,4 +1,4 @@
-import type { RunState } from '@salidium/core';
+import { isOwnSummary, type RunState } from '@salidium/core';
 import type { Facet, SemanticChange, SessionSummary } from '@salidium/protocol';
 
 /** Every kind of change the log records, in the order the rail and the table list them. */
@@ -65,7 +65,7 @@ export function merged(
 ): Record<string, SessionSummary> {
   const sessions = { ...current };
   for (const item of list) {
-    if (item.internal || item.title?.includes('[salidium-explainer]')) {
+    if (isOwnSummary(item)) {
       delete sessions[item.id];
       continue;
     }
