@@ -930,12 +930,16 @@ export function createRedactor(): Redactor {
   const search = (text: string): Span[] => {
     const plain = withoutColors(text);
     if (!plain) return searchPlain(text);
-    const colored = (span: Span): Span => ({
-      ...span,
-      start: plain.original(span.start),
+    const colored = (span: Span): Span => {
+      const start = plain.original(span.start);
       // The end is after the last character of the secret, not after the color that follows it.
-      end: plain.original(span.end - 1) + 1,
-    });
+      let end = plain.original(span.end - 1) + 1;
+      if (!/^\\(?:u001b|x1b)\[/i.test(text.slice(end, end + 7))) return { ...span, start, end };
+      // A command in a record writes a color with two backslashes or more. All of them are the
+      // color's: with one of them gone, the record would no longer be JSON.
+      while (end > start + 1 && text[end - 1] === '\\') end--;
+      return { ...span, start, end, secret: span.secret.replace(/\\+$/, '') };
+    };
     const spans = searchPlain(plain.text).map(colored);
     const apart = text.replace(COLOR, (color) => ' '.repeat(color.length));
     for (const span of [...searchPlain(apart, plain), ...searchPlain(text, plain)]) {

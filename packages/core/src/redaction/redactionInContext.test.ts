@@ -336,6 +336,34 @@ describe('a terminal color after a value', () => {
   });
 });
 
+describe('a color that a command in a record writes', () => {
+  it.each(['\\x1b', '\\u001b', '\\\\x1b'])(
+    'stays whole, so that the record is still JSON: %s',
+    (start) => {
+      for (const [before, after] of [
+        ['token: "', '"'],
+        ["DB_PASSWORD='", "'"],
+        ['Authorization: "', '"'],
+        ['DB_PASSWORD=', ''],
+      ]) {
+        const command = `printf ${before}${VALUE}${start}[0m${after}`;
+        const record = redact(JSON.stringify({ command }));
+        const label = before?.startsWith('Auth') ? 'BEARER_TOKEN' : 'SECRET';
+        expect(JSON.parse(record).command).toBe(command.replace(VALUE, `[${label}#1]`));
+        const inner = JSON.stringify({ command });
+        const outer = JSON.parse(redact(JSON.stringify({ out: inner })));
+        expect(outer.out).not.toContain(VALUE);
+        expect(() => JSON.parse(outer.out)).not.toThrow();
+      }
+    },
+  );
+
+  it('does not change the number of the secret', () => {
+    const colored = JSON.stringify({ command: `printf 'token: "${VALUE}\\x1b[0m"'` });
+    expect(redact(`${colored}\ntoken: "${VALUE}"`)).not.toContain('SECRET#2');
+  });
+});
+
 describe('a terminal color beside what is no secret', () => {
   // biome-ignore-start lint/suspicious/noTemplateCurlyInString: the text of a template is the subject.
   it.each([
