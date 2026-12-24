@@ -182,6 +182,19 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
       await expect(page.locator('.masthead-impact-findings')).toContainText('src/ui/panel.ts');
       await structBtn.click();
 
+      // At an earlier moment nothing is said of the files as they are now
+      await page.keyboard.press('r');
+      const moment = page.getByRole('slider', { name: /as it stood/ });
+      await moment.focus();
+      await moment.press('Home');
+      await expect(page.locator('.scrub-note')).toBeVisible();
+      await expect(structBtn).toHaveCount(0);
+      await page.keyboard.press('l');
+      await expect(page.locator('.scrub-note')).toHaveCount(0);
+      await expect(structBtn).toBeVisible();
+      await page.keyboard.press('r');
+      await expect(page.locator('.session-docked-panel')).toHaveCount(0);
+
       // 2. Open History sheet at rest (Ask tab hidden), then click More -> Ask about session without occlusion
       await page.getByRole('button', { name: 'History', exact: true }).click();
       await expect(page.getByTestId('studio-sheet-history')).toBeVisible();

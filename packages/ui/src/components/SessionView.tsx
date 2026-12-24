@@ -422,6 +422,8 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
   const cleanedModel = cleanModelLabel(state.model);
   const ep = entrypointMeta(state.entrypoint ?? summary?.entrypoint);
   const showSurface = Boolean(ep && ep.label !== 'CLI');
+  // Found in the files as they are now, so they say nothing about an earlier moment.
+  const structuralAtMoment = scrubSeq === undefined ? structuralSummary : null;
   const hasStructuralImpact = Boolean(
     structuralAttribution &&
       (structuralAttribution.couplingDelta !== 0 ||
@@ -615,7 +617,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                 gitBranch={state.gitBranch}
                 provider={state.provider}
                 view={view}
-                structural={structuralSummary}
+                structural={structuralAtMoment}
               />
               <TopbarStatusPills />
               <div className="pop" ref={moreRef}>
@@ -918,7 +920,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                         </span>
                       )}
                     </span>
-                    {structuralAttribution && hasStructuralImpact && (
+                    {scrubSeq === undefined && structuralAttribution && hasStructuralImpact && (
                       <div className="pop masthead-impact-wrap" ref={impactRef}>
                         <button
                           type="button"
@@ -1135,7 +1137,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                   hasCurrentPresentation={personalized}
                   explanationStatus={summary?.explanationStatus}
                   explanationCadence={explanationCadence}
-                  structural={structuralSummary}
+                  structural={structuralAtMoment}
                   linksChangedKey={whereKey(liveState)}
                   deltaFromSeq={markedFrom}
                   topbarTabsHost={topbarTabsHostEl}
@@ -1279,7 +1281,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                   view={view}
                   liveLatestSeq={liveState.latestSeq}
                   links={canvasLinks}
-                  structural={structuralSummary}
+                  structural={structuralAtMoment}
                   initialQuery={askInitialQuery}
                   initialQueryNonce={askNonce}
                   onRef={onRef}
