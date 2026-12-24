@@ -1232,7 +1232,8 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   let initialBackfillComplete = false;
   /** Everything up to now was read, except what a person's own pause leaves out for good. */
   const noteRead = () => {
-    if (stopped || !initialBackfillComplete) return;
+    // A folder that was deleted while the daemon ran stays deleted.
+    if (stopped || !initialBackfillComplete || !existsSync(config.home)) return;
     if (existsSync(join(config.home, HOOK_PAUSE_FILE)))
       if (readCollectionPause(config.home)?.reason !== 'manual') return;
     try {
