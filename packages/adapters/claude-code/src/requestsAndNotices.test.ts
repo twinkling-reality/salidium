@@ -281,6 +281,47 @@ describe('work that ends after its call came back', () => {
     expect(state.turns[0]?.added).toBeUndefined();
   });
 
+  it.each([
+    ['nothing', ''],
+    ['a part of its output', '✓ a.test.ts (3 tests)\n'],
+  ])(
+    'a test run of a helper that went on after its time limit with %s waits for its end',
+    (_, shown) => {
+      // The record of a helper agent holds the text only.
+      const moved = `${shown}Command did not complete within its 120s timeout and was moved to the background (ID: task1). Output is being written to: /tmp/task1.output. If it exits while you are still working you will be notified.`;
+      const lines = [
+        user('test it', P1),
+        call('t1', 'Bash', { command: 'pnpm vitest run' }),
+        user([{ type: 'tool_result', tool_use_id: 't1', content: moved }]),
+      ];
+      const open = reduce(parse(lines, 'abc'));
+      expect(open.verifications[0]).toMatchObject({ outcome: 'unknown' });
+      const over = rec({
+        type: 'attachment',
+        attachment: {
+          type: 'queued_command',
+          commandMode: 'task-notification',
+          prompt: NOTICE('t1', 'failed', 'Background command "x" failed with exit code 1'),
+        },
+      });
+      const ended = reduce(parse([...lines, over], 'abc'));
+      expect(ended.verifications[0]).toMatchObject({ outcome: 'fail', exit: { code: 1 } });
+    },
+  );
+
+  it('a test run that only prints the words about a time limit has its result', () => {
+    const stdout =
+      'Command did not complete within its 120s timeout and was moved to the background (ID: x). Output is being written to: /tmp/x.output.\n✓ a.test.ts (3 tests)';
+    const state = reduce(
+      parse([
+        user('test it', P1),
+        call('t1', 'Bash', { command: 'pnpm vitest run' }),
+        result('t1', stdout, { stdout, stderr: '', interrupted: false }),
+      ]),
+    );
+    expect(state.verifications[0]).toMatchObject({ outcome: 'pass' });
+  });
+
   it('a background agent ends with its report', () => {
     const events = parse([
       user('look around', P1),

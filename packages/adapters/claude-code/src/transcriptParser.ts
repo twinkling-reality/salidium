@@ -22,6 +22,7 @@ import {
   parseFailure,
   parseTaskSnapshotItems,
   ranIn,
+  wentOn,
 } from './toolMapping.ts';
 
 /**
@@ -56,7 +57,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   /** What the message that ended the turn last has said so far. */
   private finalMessage: { id: string; texts: string[] } | undefined;
   /** Calls that came back before their work was done, by call id. */
-  private readonly inBackground = new Map<string, { toolName: string; turnId?: string }>();
+  private readonly inBackground = new Map<
+    string,
+    { toolName: string; agentId?: string; turnId?: string }
+  >();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -276,8 +280,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           });
         } else {
           const mapped = mapToolResult(toolName, call?.input, structured, text);
-          if (runsOn(mapped.result, structured))
-            this.inBackground.set(callId, { toolName, turnId: call?.turnId ?? turnId });
+          if (runsOn(mapped.result, structured, text))
+            this.inBackground.set(callId, { toolName, agentId, turnId: call?.turnId ?? turnId });
           events.push({
             ...this.base(makeEventId(this.ctx.sessionId, 'tool', callId, 'result'), ts, source),
             agentId,
@@ -321,9 +325,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const text =
       typeof content === 'string' ? content : Array.isArray(content) ? contentText(content) : '';
     if (!text.trim()) return events;
+    if (isMachineNotice(text, record.origin)) return this.noticeEvents(text, ts, source);
     // The "prompts" of a subagent are the parent's delegation, not user turns.
     if (agentId || record.isSidechain === true) return events;
-    if (isMachineNotice(text, record.origin)) return this.noticeEvents(text, ts, source);
     if (/^\[Request interrupted by user/.test(text.trim())) {
       if (turnId) {
         events.push({
@@ -564,11 +568,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     agentId: string | undefined,
     lineNo: number,
   ): CanonicalEvent[] {
-    if (agentId) return [];
     const attachment = asObject(record.attachment) ?? record;
     if (asString(attachment.type) === 'queued_command')
-      return this.queuedMessage(attachment, record, ts, source, lineNo);
-    if (asString(attachment.type) !== 'task_reminder') return [];
+      return this.queuedMessage(attachment, record, ts, source, agentId, lineNo);
+    if (agentId || asString(attachment.type) !== 'task_reminder') return [];
     const rawTasks = Array.isArray(attachment.content)
       ? attachment.content
       : Array.isArray(attachment.tasks)
@@ -601,6 +604,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     record: Record<string, unknown>,
     ts: string,
     source: EventSource,
+    agentId: string | undefined,
     lineNo: number,
   ): CanonicalEvent[] {
     if (attachment.isMeta === true || record.isMeta === true) return [];
@@ -608,6 +612,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const mode = asString(attachment.commandMode);
     if (mode === 'task-notification' || isMachineNotice(text, attachment.origin ?? record.origin))
       return this.noticeEvents(text, ts, source);
+    if (agentId) return [];
     const prompt = mode === undefined || mode === 'prompt' ? promptIn(text) : '';
     if (!prompt) return [];
     const turnId = this.currentPromptId ?? `line${lineNo}`;
@@ -657,6 +662,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       return [
         {
           ...base('tool', callId, 'failed', 'final'),
+          agentId: call.agentId,
           kind: 'tool.failed',
           callId,
           toolName: call.toolName,
@@ -668,6 +674,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     return [
       {
         ...base('tool', callId, 'result', 'final'),
+        agentId: call.agentId,
         kind: 'tool.completed',
         callId,
         toolName: call.toolName,
@@ -726,11 +733,7 @@ function contentText(content: unknown): string {
 }
 
 /** Whether a call came back while its work went on. */
-function runsOn(result: ToolResult, structured: unknown): boolean {
+function runsOn(result: ToolResult, structured: unknown, text: string): boolean {
   if (result.kind === 'subagent') return result.status === 'launched';
-  if (result.kind !== 'command') return false;
-  return (
-    asString(asObject(structured)?.backgroundTaskId) !== undefined ||
-    /^Command running in background/i.test(result.outputExcerpt)
-  );
+  return result.kind === 'command' && wentOn(asObject(structured), text);
 }
