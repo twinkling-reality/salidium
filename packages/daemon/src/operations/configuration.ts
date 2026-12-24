@@ -422,7 +422,7 @@ interface RetentionDecision {
   days: OperationsRetentionDays;
   /** The limit in the file, when it has one that can be read. */
   file: OperationsRetentionDays | undefined;
-  /** Version 0.9.0 wrote one of the two alone, and they name different limits. */
+  /** One of the two was written alone, and they name different limits. */
   differs: boolean;
   revision: number | undefined;
 }
@@ -436,13 +436,21 @@ function decideRetention(
   const revision = read.warning ? agreed : read.stored.revision;
   const file = read.stored.settings.retention?.days;
   const kept = store.retentionPolicy();
-  if (file === undefined) return { days: kept, file, differs: false, revision };
-  // A store that was never given a limit holds only the default, which nobody chose over the file.
   const agreement = store.retentionAgreement();
-  const differs =
-    file !== kept &&
-    agreement !== 'unset' &&
-    (agreement === 'changed' || (revision ?? 0) > (agreed ?? -1));
+  // Any other revision than the one agreed on, an older one too: an older copy of the file that a
+  // person put back holds what was chosen before the last choice.
+  const alone = agreement === 'changed' || (agreement === 'agreed' && revision !== agreed);
+  if (file === undefined) {
+    // Version 0.9.0 took a limit that was put back to its default out of the file alone. A file that
+    // was only just made from an older one, or is not there, never had a limit to take out.
+    const { revision: written, migratedFrom } = read.stored;
+    const changed = !read.warning && written > (migratedFrom === undefined ? 0 : 1);
+    const reset = DEFAULT_OPERATIONAL_CONFIG.retention.days;
+    const differs = alone && changed && kept !== reset;
+    return { days: differs ? longerRetention(reset, kept) : kept, file, differs, revision };
+  }
+  // A store that was never given a limit holds only the default, which nobody chose over the file.
+  const differs = file !== kept && alone;
   return { days: differs ? longerRetention(file, kept) : file, file, differs, revision };
 }
 
@@ -455,11 +463,12 @@ export function retentionInForce(
 }
 
 /**
- * Brings the file and the store to one limit. The file decides, except when version 0.9.0 wrote one
- * of the two alone: there the longer one is kept, because what a shorter one deletes does not come
- * back. It wrote the store when the limit there is not the one agreed on, and the file when that has
- * a later revision, which a person who edits the file by hand does not give it. A new store has no
- * limit of its own. Returns the two limits when they differed in that way.
+ * Brings the file and the store to one limit. The file decides, except when one of the two was
+ * written alone: there the longer one is kept, because what a shorter one deletes does not come back.
+ * Version 0.9.0 did that. It wrote the store when the limit there is not the one agreed on. The file
+ * is another one when its revision is not the one agreed on, which a person who edits it by hand does
+ * not change. A new store has no limit of its own. Returns the two limits when they differed in that
+ * way.
  *
  * Whatever deletes by age calls this first, each time, since the file can be edited while Salidium
  * runs. Whatever only names the limit asks `retentionInForce`.
@@ -473,10 +482,12 @@ export function reconcileRetention(
   const { days, file, differs, revision } = decideRetention(read, store);
   if (file === undefined) {
     // A damaged file is left as it is for the person to repair, and the store's limit holds.
-    if (!read.warning && kept !== DEFAULT_OPERATIONAL_CONFIG.retention.days)
-      backend.migrateRetention(kept);
-    store.agreeRetentionPolicy(kept, revision);
-    return undefined;
+    const written =
+      !read.warning && days !== DEFAULT_OPERATIONAL_CONFIG.retention.days
+        ? backend.migrateRetention(days)
+        : undefined;
+    store.agreeRetentionPolicy(days, written?.revision ?? revision);
+    return differs ? { file: DEFAULT_OPERATIONAL_CONFIG.retention.days, store: kept } : undefined;
   }
   const written = days === file ? undefined : backend.update({ retention: { days } });
   store.agreeRetentionPolicy(days, written?.revision ?? revision);

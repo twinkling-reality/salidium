@@ -939,6 +939,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     operations: {
       overview: operationsOverview,
       setConfig: (patch: OperationalConfigPatch, expectedRevision: number | undefined) => {
+        // First, or the change would confirm a limit that somebody else put into the file.
+        settleRetention();
         configBackend.update(patch, { expectedRevision });
         return applyOperationalConfig();
       },
@@ -951,6 +953,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
               : (() => {
                   throw new Error(`unknown configuration key: ${key}`);
                 })();
+        settleRetention();
         configBackend.reset(validatedKey, { expectedRevision });
         resetRetentionCopy(store, validatedKey);
         return applyOperationalConfig();

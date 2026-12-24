@@ -29,6 +29,7 @@ import {
   resetRetentionCopy,
   resolveOperationalConfig,
   resolveSalidiumHome,
+  retentionInForce,
   rotateLogFile,
   SCHEMA_VERSION,
   SqliteStore,
@@ -114,7 +115,7 @@ export function localRetention(): CollectionStatus['store']['retention'] {
   try {
     const store = new SqliteStore(db, { readOnly: true });
     try {
-      return store.retentionPolicy();
+      return retentionInForce(createFileOperationalConfigBackend(salidiumHome), store);
     } finally {
       store.close();
     }
@@ -140,31 +141,34 @@ export async function readEffectiveOperationalConfig(
   });
 }
 
-/** Before an offline reset: see `resetRetentionCopy`. First, so a store that is busy changes nothing. */
-export function resetOfflineRetention(key: OperationalConfigKey | undefined): void {
+function withOfflineStore(run: (store: SqliteStore) => void): void {
   const db = daemonPaths(salidiumHome).db;
   if (!existsSync(db)) return;
   const store = new SqliteStore(db);
   try {
-    resetRetentionCopy(store, key);
+    run(store);
   } finally {
     store.close();
   }
 }
 
-/** After an offline change. `chosen` is true when that change set the retention limit itself. */
-export function synchronizeOfflineRetention(chosen = false): void {
-  const db = daemonPaths(salidiumHome).db;
-  if (!existsSync(db)) return;
-  const store = new SqliteStore(db);
-  try {
+/**
+ * Before an offline change, so that whatever differs afterwards is that change. First, so a store
+ * that is busy changes nothing. A reset names the key it resets: see `resetRetentionCopy`.
+ */
+export function settleOfflineRetention(reset?: { key: OperationalConfigKey | undefined }): void {
+  withOfflineStore((store) => {
+    reconcileRetention(createFileOperationalConfigBackend(salidiumHome), store);
+    if (reset) resetRetentionCopy(store, reset.key);
+  });
+}
+
+/** After an offline change: the limit in the file, or the one that was in force without one there. */
+export function agreeOfflineRetention(): void {
+  withOfflineStore((store) => {
     const { revision, settings } = readOperationalConfig(salidiumHome).stored;
-    const limit = settings.retention?.days;
-    if (chosen && limit !== undefined) store.agreeRetentionPolicy(limit, revision);
-    else reconcileRetention(createFileOperationalConfigBackend(salidiumHome), store);
-  } finally {
-    store.close();
-  }
+    store.agreeRetentionPolicy(settings.retention?.days ?? store.retentionPolicy(), revision);
+  });
 }
 
 export async function readOperationsOverview(
@@ -404,7 +408,7 @@ export async function collectionStatus(
     try {
       const store = new SqliteStore(db, { readOnly: true });
       try {
-        retention = store.retentionPolicy();
+        retention = retentionInForce(createFileOperationalConfigBackend(salidiumHome), store);
         const latest = store.listSessions(1)[0];
         lastIngestAt = latest?.lastEventAt ?? latest?.startedAt;
       } finally {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   readOperationalConfig,
+  resetOperationalConfig,
   SqliteStore,
   startDaemon,
   updateOperationalConfig,
@@ -159,6 +160,87 @@ describe('a retention choice and the ways it could be lost', () => {
     },
   );
 
+  it.each(['apply', 'start'])(
+    'deletes nothing when 0.9.0 put the limit back to its default, at the next %s',
+    async (next) => {
+      addOldSession();
+      // Both lines of 0.9.0: it writes the limit in two places and takes it out of the file alone.
+      updateOperationalConfig(home, { retention: { days: 90 } });
+      withStore((store) => store.setRetentionPolicy(90));
+      resetOperationalConfig(home, 'retention.days');
+
+      expect(await runRetentionCommand(undefined)).toBe(0);
+      expect(vi.mocked(process.stdout.write).mock.calls.join('')).toContain('Policy: forever');
+      if (next === 'apply') expect(await runRetentionCommand('apply')).toBe(0);
+      expect(await startOnce()).toBe('forever');
+      expect(hasOldSession()).toBe(true);
+      expect(readOperationalConfig(home).stored.settings.retention).toBeUndefined();
+
+      // The same reset in a store that a later version had already agreed with.
+      await runRetentionCommand('90');
+      resetOperationalConfig(home, 'retention.days');
+      expect(await startOnce()).toBe('forever');
+      expect(hasOldSession()).toBe(true);
+    },
+  );
+
+  it('keeps a limit from before the configuration file when only older settings exist', async () => {
+    withStore((store) => store.setRetentionPolicy(90));
+    writeFileSync(
+      join(home, 'settings.json'),
+      JSON.stringify({ explainerCadence: 'off', explainerBackend: 'auto', explainerModel: null }),
+    );
+    expect(await startOnce()).toBe(90);
+    expect(readOperationalConfig(home).stored.settings.retention?.days).toBe(90);
+  });
+
+  it('does not take an older limit from a previous copy that a person put back', async () => {
+    await startOnce();
+    await runConfigCommand('set', ['retention.days', '90'], quiet);
+    await runConfigCommand('set', ['retention.days', 'forever'], quiet);
+    const inFile = () => readOperationalConfig(home).stored.settings.retention?.days;
+    const older = readFileSync(join(home, 'operations-config.previous.json'), 'utf8');
+    const putBack = () => {
+      writeFileSync(config, older);
+      expect(inFile()).toBe(90);
+    };
+    addOldSession();
+    putBack();
+    const daemon = await start({ retentionSweepIntervalMs: 20 });
+    try {
+      expect(inFile()).toBe('forever');
+      await new Promise((done) => setTimeout(done, 100));
+      putBack();
+      await vi.waitFor(() => expect(inFile()).toBe('forever'), { timeout: 5_000 });
+    } finally {
+      await daemon.stop();
+    }
+    expect(hasOldSession()).toBe(true);
+
+    // Nor does another setting that is changed before the next cleanup confirm that limit.
+    const slow = await start();
+    try {
+      for (const request of [
+        { method: 'PUT', query: '', body: JSON.stringify({ history: { days: 5 } }) },
+        { method: 'DELETE', query: '?key=history.days' },
+      ]) {
+        putBack();
+        const url = `http://127.0.0.1:${slow.port}/api/operations/config${request.query}`;
+        const headers = {
+          Authorization: `Bearer ${slow.token}`,
+          'Content-Type': 'application/json',
+        };
+        expect((await fetch(url, { ...request, headers })).status).toBe(200);
+        expect(inFile()).toBe('forever');
+      }
+    } finally {
+      await slow.stop();
+    }
+    putBack();
+    expect(await runConfigCommand('set', ['history.days', '5'], quiet)).toBe(0);
+    expect(inFile()).toBe('forever');
+  });
+
   it('deletes by command what is older than the limit both places name', async () => {
     addOldSession();
     await runRetentionCommand('90');
@@ -263,6 +345,10 @@ describe('a retention choice and the ways it could be lost', () => {
     rmSync(join(home, 'operations-config.previous.json'), { force: true });
     writeFileSync(config, '{');
     expect(await startOnce()).toBe(90);
+    // Another setting written over the damaged file does not take the limit away either.
+    expect(await runConfigCommand('set', ['history.days', '5'], quiet)).toBe(0);
+    expect(await startOnce()).toBe(90);
+    expect(readOperationalConfig(home).stored.settings.retention?.days).toBe(90);
   });
 
   // A second daemon does not start, but one of 0.9.0 or earlier does not know that.

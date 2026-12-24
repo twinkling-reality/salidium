@@ -31,6 +31,7 @@ import {
   TerminalUi,
 } from '../terminalUi.ts';
 import {
+  agreeOfflineRetention,
   currentExplanationState,
   type ExplanationState,
   ensureDaemon,
@@ -43,11 +44,10 @@ import {
   presenceOf,
   printedUrl,
   readEffectiveOperationalConfig,
-  resetOfflineRetention,
   salidiumHome,
   setCollectionState,
+  settleOfflineRetention,
   stopDaemon,
-  synchronizeOfflineRetention,
   uiUrl,
   userHome,
   VERSION,
@@ -186,8 +186,9 @@ export async function runConfigCommand(
         if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
         effective = (await response.json()) as EffectiveOperationalConfig;
       } else {
+        settleOfflineRetention();
         setOperationalConfigValue(salidiumHome, configKey, parsedValue);
-        synchronizeOfflineRetention(configKey === 'retention.days');
+        agreeOfflineRetention();
         effective = await readEffectiveOperationalConfig(d, presence);
       }
     } else if (d && presence === 'reachable' && current) {
@@ -203,9 +204,9 @@ export async function runConfigCommand(
       if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
       effective = (await response.json()) as EffectiveOperationalConfig;
     } else {
-      resetOfflineRetention(configKey);
+      settleOfflineRetention({ key: configKey });
       resetOperationalConfig(salidiumHome, configKey);
-      synchronizeOfflineRetention();
+      agreeOfflineRetention();
       effective = await readEffectiveOperationalConfig(d, presence);
     }
   } catch (error) {

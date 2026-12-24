@@ -169,13 +169,14 @@ same-directory atomic replacement retains `operations-config.previous.json` as a
 Effective resolution applies shipped defaults, stored choices, and then compatible environment
 overrides, and reports the source of every value. Existing `settings.json` explainer preferences and
 SQLite retention metadata migrate into this single authority. Version 0.9.0 could write a retention
-limit to the store alone; when the first start finds two different limits, the longer one is kept
-and the log says so. The file is read again before each cleanup, so a limit edited there while
-Salidium runs holds from then on. A damaged file never brings back the limit of the previous copy:
-the limit the store holds stays in force until the file is repaired. Invalid current and previous
-files fall back to safe defaults, including explanations off, so corruption cannot silently resume
-model calls. Provider settings use the same atomic replacement discipline but are not Salidium
-policy.
+limit to the store alone, or take it out of the file alone; when the first start finds two different
+limits, the longer one is kept and the log says so. The file is read again before each cleanup, so a
+limit edited there while Salidium runs holds from then on. The store remembers the revision of the
+file it last agreed with, and a file with another revision, such as an older copy that was put back,
+cannot shorten the limit. A damaged file never brings back the limit of the previous copy: the limit
+the store holds stays in force until the file is repaired. Invalid current and previous files fall
+back to safe defaults, including explanations off, so corruption cannot silently resume model calls.
+Provider settings use the same atomic replacement discipline but are not Salidium policy.
 
 The store rejects a schema created by a newer Salidium version. Older logical schemas are migrated
 in one offline transaction before hooks or the HTTP listener start; derived checkpoints and change
