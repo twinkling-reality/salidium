@@ -3,7 +3,7 @@ import type { CommandWrites } from '../shell/commandWrites.ts';
 import { looksByName } from '../shell/programsOfTheProject.ts';
 import type { VerificationMethod } from '../state/runState.ts';
 import { resolveFolder } from './folders.ts';
-import { isNarrowed, reportsNothing } from './runArguments.ts';
+import { checkingScript, isNarrowed, MAY_NAME_A_SCRIPT, reportsNothing } from './runArguments.ts';
 
 export interface CommandClassification {
   method: VerificationMethod;
@@ -26,6 +26,8 @@ export interface PlannedCheck extends CommandClassification {
   hiddenBy?: 'pipe' | 'fallback' | 'next-command' | 'background' | 'negation';
   /** It stands after `||`, so a command that succeeds may have left it out. */
   maybeSkipped?: true;
+  /** A script of the project, whose name says that it checks something. What it runs is not known. */
+  script?: true;
   /** Whether a step before it, other than setting up, can have made the command fail. */
   afterOtherWork: boolean;
 }
@@ -240,6 +242,8 @@ const SETUP =
 
 interface Words {
   text: string;
+  /** The program as it was written, with its folder. */
+  program?: string;
   /** Folder options read on the way, in order. */
   folders: string[];
   narrowed: boolean;
@@ -375,6 +379,7 @@ function normalize(segment: string): Words | undefined {
   }
   const head = tokens[0];
   if (!head) return undefined;
+  words.program = head;
   words.text = [head.slice(head.lastIndexOf('/') + 1), ...tokens.slice(1)].join(' ');
   return words;
 }
@@ -494,10 +499,15 @@ export function worksBesideGit(command: string, planned: readonly PlannedCheck[]
 
 const count = (text: string, mark: RegExp) => text.match(mark)?.length ?? 0;
 
-/** Every check a command runs, in order. `from` is the folder the shell starts in. */
-export function plannedChecks(command: string, from?: string): PlannedCheck[] {
+const A_SCRIPT: RunnerRule = { runner: 'script', method: 'test', pattern: /./ };
+
+/**
+ * Every check a command runs, in order. `from` is the folder the shell starts in. With `scripts`,
+ * also the scripts of the project that may be checks, which only their output can show.
+ */
+export function plannedChecks(command: string, from?: string, scripts = false): PlannedCheck[] {
   // Without the name of a program that checks something there is no check, whatever the rest says.
-  if (!NAMES_A_RUNNER.test(command)) return [];
+  if (!NAMES_A_RUNNER.test(command) && !(scripts && MAY_NAME_A_SCRIPT.test(command))) return [];
   const segments = splitSegments(command);
   let stops = false;
   let pipefail = false;
@@ -532,7 +542,13 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
       else here = resolveFolder(here, target);
       return;
     }
-    const rule = RULES.find((candidate) => candidate.pattern.test(words.text));
+    let rule = RULES.find((candidate) => candidate.pattern.test(words.text));
+    const asWritten = words.text.replace(/^\S+/, () => words.program ?? '');
+    const script = scripts && !rule && checkingScript(asWritten) !== undefined;
+    if (script) {
+      rule = A_SCRIPT;
+      words.text = asWritten;
+    }
     if (!rule || reportsNothing(rule.runner, words.text)) {
       if (!SETUP.test(words.text)) afterOtherWork = true;
       return;
@@ -541,7 +557,7 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
     const project = projectFolder(rule.runner, words.text);
     for (const step of project ? [...words.folders, project] : words.folders)
       folder = resolveFolder(folder, step.replace(/^["']|["']$/g, ''));
-    const narrowed = words.narrowed || isNarrowed(rule.runner, rule.method, words.text);
+    const narrowed = script || words.narrowed || isNarrowed(rule.runner, rule.method, words.text);
     const hiddenBy = /^[\s({]*!\s/.test(segment.masked)
       ? 'negation'
       : hiding(segments, index, stops, pipefail);
@@ -561,6 +577,7 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
       ...(folder === undefined ? {} : { folder }),
       ...(hiddenBy ? { hiddenBy } : {}),
       ...(maybe ? { maybeSkipped: true as const } : {}),
+      ...(script ? { script: true as const } : {}),
       afterOtherWork,
     });
     afterOtherWork = true;

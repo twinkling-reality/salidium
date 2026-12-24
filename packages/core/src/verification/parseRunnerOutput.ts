@@ -469,6 +469,11 @@ const ALIASES: Record<string, string[]> = {
   'swift-build': ['swift'],
   'vite-build': [],
   make: ['vitest', 'jest', 'pytest', 'cargo', 'go', 'unittest', 'mocha', 'node-test', 'playwright'],
+  // Go last: its lines begin with a word that others print too.
+  script:
+    'vitest jest pytest unittest cargo node-test mocha playwright rspec mix phpunit dotnet go'.split(
+      ' ',
+    ),
   gradle: [],
   'golangci-lint': [],
 };

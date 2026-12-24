@@ -10,6 +10,7 @@ import {
   type RunnerSummary,
   stripAnsi,
 } from './parseRunnerOutput.ts';
+import { MAY_NAME_A_SCRIPT } from './runArguments.ts';
 
 /**
  * Verification methods capable of vouching that modified source code builds, typechecks, or passes
@@ -47,11 +48,16 @@ export function deriveVerifications(
   if (activity.kind !== 'command' || activity.input.kind !== 'command') return [];
   const checks =
     activity.checks ?? plannedChecks(activity.input.command, activity.input.cwd ?? from);
-  const planned = checks.filter((check) => !check.watch);
-  if (planned.length === 0) return [];
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
   const exit: ExitStatus = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = result?.outputExcerpt ?? activity.errorExcerpt ?? '';
+  const planned = withScripts(
+    checks.filter((check) => !check.watch),
+    activity.input.command,
+    activity.input.cwd ?? from,
+    output,
+  );
+  if (planned.length === 0) return [];
   const stopped = result?.interrupted ? 'interrupted' : result?.timedOut ? 'timed-out' : undefined;
   // An exit code of its own means the command came to its end, wherever it ran.
   const inBackground =
@@ -90,7 +96,8 @@ export function deriveVerifications(
     const { check, summary } = run;
     const caveats: string[] = [];
     if (result?.truncated) caveats.push('output-truncated');
-    if (check.scope === 'partial') caveats.push('scope-partial');
+    if (check.script) caveats.push('scope-unknown');
+    else if (check.scope === 'partial') caveats.push('scope-partial');
     if (!summary) caveats.push('no-summary-parsed');
     let derived: DerivedOutcome = { outcome: 'unknown', outcomeEpistemic: 'inferred', caveats };
     const unseenEnd = result?.truncated === true && check.hiddenBy !== undefined;
@@ -182,6 +189,32 @@ export function deriveVerifications(
   return out;
 }
 
+/**
+ * The checks of a command with the scripts of the project that printed the results of tests. Without
+ * printed results nothing says that a script checked something. Beside a run of all tests a script
+ * adds nothing, and a failure beside a named check is the failure of that one, as far as is known.
+ */
+function withScripts(
+  checks: PlannedCheck[],
+  command: string,
+  from: string | undefined,
+  output: string,
+): PlannedCheck[] {
+  const tests = checks.filter((check) => check.method === 'test');
+  if (output === '' || tests.some((check) => check.scope !== 'partial')) return checks;
+  if (!MAY_NAME_A_SCRIPT.test(command)) return checks;
+  const all = plannedChecks(command, from, true);
+  if (!all.some((check) => check.script)) return checks;
+  const printed = addSummaries(
+    parseRunnerSummaries('script', output, 'test').filter(
+      ({ runner }) => RUNNER_METHOD[runner] === 'test',
+    ),
+  );
+  if (!printed || printed.outcome === 'unknown') return checks;
+  if (tests.length > 0 && printed.outcome !== 'pass') return checks;
+  return all.filter((check) => !check.watch);
+}
+
 /** Whether a check is run by this program, or is this script. */
 function namesProgram(check: string, name: string): boolean {
   const words = check.split(/\s+/);
@@ -250,6 +283,7 @@ function withSummaries(checks: readonly PlannedCheck[], output: string): Checked
             : { folder: null }),
           check: alike.map((c) => c.check).join(' + '),
           scope: alike.some((c) => c.scope === 'partial') ? 'partial' : last.scope,
+          ...(alike.some((c) => c.script) ? { script: true as const } : {}),
         },
         ...(summary ? { summary } : {}),
       });

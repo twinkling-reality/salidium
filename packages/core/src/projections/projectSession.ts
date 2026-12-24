@@ -30,6 +30,7 @@ import { explainRun } from '../state/verificationReducer.ts';
 import { mayWriteFiles } from '../verification/classifyCommand.ts';
 import { beganAfter, compareRuns, newestRun, openFailures } from '../verification/judgeRuns.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
+import { scriptOfRun } from '../verification/runArguments.ts';
 import { countChanges, filesAreAFloor } from './countChanges.ts';
 import { effectiveStatus } from './summarizeSession.ts';
 
@@ -699,12 +700,22 @@ function severityRank(s: ReviewItem['severity']): number {
   return s === 'high' ? 3 : s === 'medium' ? 2 : s === 'low' ? 1 : 0;
 }
 
+/** The script of the project that ran these tests, when one did. */
+const scriptThatPassed = (run: Verification) =>
+  run.caveats.includes('scope-unknown') ? scriptOfRun(run.check ?? run.command) : undefined;
+
 /** Why changed files count as unverified, from the run that says the most about them. */
 export function whyUncovered(judged: SessionJudgment): string {
   const { lastPass, subsetPass, unseen, uncovered, refuted } = judged;
   const [failed] = refuted.values();
   if (failed && refuted.size === uncovered.length)
     return `A check passed and a later one failed: ${describeVerification(failed)}.`;
+  const script = subsetPass && scriptThatPassed(subsetPass);
+  if (script) {
+    const caveats = subsetPass.caveats.filter((caveat) => caveat !== 'scope-unknown');
+    const passed = describeVerification({ ...subsetPass, scope: 'unknown', caveats });
+    return `${passed}. ${script} ran them, and what it covers is not known.`;
+  }
   if (subsetPass)
     return `${describeVerification(subsetPass)} in a run of only a part. No full run was observed${
       lastPass ? ' after it' : ''
@@ -800,7 +811,9 @@ function verdict(
         judged.subsetPass &&
         judged.subsetPass.method === failure.method &&
         compareRuns(judged.subsetPass, failure) > 0
-          ? 'A subset passed since. No full run was observed.'
+          ? scriptThatPassed(judged.subsetPass)
+            ? 'A script of the project passed since, and what it covers is not known.'
+            : 'A subset passed since. No full run was observed.'
           : since > 0
             ? `${noun(since)} changed after this check, so it may be out of date.`
             : explainRun(failure),

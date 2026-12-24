@@ -71,6 +71,10 @@ const EVERYTHING = /^(?:\.|\.\/|\.\/\.\.\.|\.\.\.|\*\*?|all)$/;
 /** The folders that hold all tests of a project, by custom. */
 const ALL_TESTS = /^(?:\.\/)?(?:tests?|spec|specs|__tests__)\/?$/;
 
+// Every file of the tests, as a pattern: `tests/*.test.mjs`, `src/**/*.spec.ts`, `test_*.py`.
+const ALL_BY_PATTERN =
+  /^(?:\.\/)?(?:(?:tests?|specs?|__tests__)\/(?:\*\*\/)?(?:\*|test_\*|\*[._-](?:test|spec))|(?:src\/)?\*\*\/(?:test_\*|\*[._-](?:test|spec))|test_\*|\*[._-](?:test|spec))\.(?:\w+|\{[\w,]+\}|\*)$/;
+
 /** `test:ci` runs all tests, by custom, and `test:unit` those of its name only. */
 const runsAll = (script: string) =>
   script
@@ -115,10 +119,42 @@ export function isNarrowed(runner: string, method: string, text: string): boolea
       if (/\/\.\.\.$/.test(word) && word !== './...') return true;
       continue;
     }
-    if (method === 'test' && ALL_TESTS.test(word)) continue;
+    if (method === 'test' && (ALL_TESTS.test(word) || ALL_BY_PATTERN.test(word))) continue;
     return true;
   }
   return false;
+}
+
+/** A file of the project that checks something, by its name: `scripts/check.sh`, `run-tests.py`. */
+const CHECKS_BY_NAME =
+  /(?:^|[._-])(?:run)?(?:tests?|checks?|verify|validate|ci|specs?|suite|e2e|qa)(?=[._-]|$)/i;
+const PROGRAM_FILE = /\.(?:sh|bash|zsh|py|rb|pl|php|[cm]?[jt]s)$/;
+const INTERPRETER = /^(?:(?:ba|z|da|k)?sh|python[\d.]*|node|ruby|perl|php|tsx|ts-node)$/;
+/** A quick look for such a name anywhere in a command. */
+export const MAY_NAME_A_SCRIPT = /(?:tests?|checks?|verify|validate|ci|specs?|suite|e2e|qa)\b/i;
+
+/** The script of the project that a step starts, when its name says that it checks something. */
+export function checkingScript(step: string): string | undefined {
+  const all = step.split(/\s+/).map((word) => word.replace(/["']/g, ''));
+  const words = all.slice(all.findIndex((word) => !/^\w+=/.test(word)));
+  const [program = ''] = words;
+  const path = INTERPRETER.test(program.replace(/^.*\//, ''))
+    ? words.slice(1).find((word) => !word.startsWith('-'))
+    : program;
+  if (!path || !(PROGRAM_FILE.test(path) || (path === program && path.includes('/'))))
+    return undefined;
+  return CHECKS_BY_NAME.test(path.replace(/^.*\//, ''))
+    ? path.replace(/^(?:\.\/)+/, '')
+    : undefined;
+}
+
+/** The script among the steps of a run, which may be put together from several. */
+export function scriptOfRun(check: string): string | undefined {
+  for (const step of check.split(' + ')) {
+    const script = checkingScript(step);
+    if (script) return script;
+  }
+  return undefined;
 }
 
 /**
@@ -126,6 +162,8 @@ export function isNarrowed(runner: string, method: string, text: string): boolea
  * custom. Where the run names no file and no folder, nobody can tell which part it was.
  */
 export function mayLookAt(check: string, path: string): boolean {
+  // What a script looks at is written in the script.
+  if (scriptOfRun(check)) return true;
   const named = check
     .split(/\s+/)
     .slice(1)

@@ -335,7 +335,7 @@ function runToEvidence(run: VerificationRow): SessionQueryEvidenceItem {
   const detailParts = [
     `${run.method} ${run.outcome}${counts}`,
     run.stale ? 'stale after later edit' : undefined,
-    run.scope === 'partial' ? 'partial scope' : undefined,
+    run.scope === 'partial' && !run.caveats.includes('scope-unknown') ? 'partial scope' : undefined,
     run.failureExcerpt ? cleanProse(clip(run.failureExcerpt, 160)) : undefined,
     run.failureExcerpt ? undefined : run.note,
   ].filter(Boolean);
@@ -718,7 +718,11 @@ function answerForMethod(
       detail: newest.note,
     };
   const open = [
-    newest.scope === 'partial' ? 'It ran only a part.' : '',
+    newest.caveats.includes('scope-unknown')
+      ? 'A script of the project ran it, and what it covers is not known.'
+      : newest.scope === 'partial'
+        ? 'It ran only a part.'
+        : '',
     newest.stale ? 'Files changed after it began.' : '',
   ].filter(Boolean);
   return {

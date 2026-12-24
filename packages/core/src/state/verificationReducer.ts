@@ -193,6 +193,8 @@ export function explainRun(run: RunWords): string | undefined {
   if (has('exit-inferred')) return 'Read from the output; the command reported no exit code.';
   if (has('no-summary-parsed'))
     return 'Read from the exit code; the output showed no result that Salidium can read.';
+  if (has('scope-unknown'))
+    return 'A script of the project ran it, and what it covers is not known.';
   if (has('scope-partial')) return 'It ran a part only.';
   if (has('output-truncated')) return 'Only a part of its output was recorded.';
   return undefined;
@@ -213,7 +215,11 @@ export function describeVerification(v: {
 }): string {
   const runner = v.runner ? ` (${v.runner})` : '';
   const c = v.counts;
-  const partial = v.scope === 'partial' ? ' [subset]' : '';
+  const partial = v.caveats?.includes('scope-unknown')
+    ? ' [coverage not known]'
+    : v.scope === 'partial'
+      ? ' [subset]'
+      : '';
   if (v.method === 'design' && v.visualObservation) {
     const obsParts = [
       v.visualObservation.captureId,

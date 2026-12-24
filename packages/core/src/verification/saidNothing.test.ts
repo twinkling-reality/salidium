@@ -14,6 +14,7 @@ type Step =
 
 const ROOT = '/work/shop';
 const PASS = ' Test Files  1 passed (1)\n      Tests  12 passed (12)\n';
+const FAIL = ' Test Files  1 failed (1)\n      Tests  2 failed | 10 passed (12)\n';
 const PAY = 'src/pay.ts';
 const TESTS: Step = { run: 'npx vitest run', prints: PASS };
 
@@ -146,6 +147,67 @@ describe('gradle told to leave the tests out', () => {
     expect(plannedChecks('./gradlew test -x lint')).toMatchObject([{ method: 'test' }]);
     expect(plannedChecks('./gradlew build -x test')).toMatchObject([{ method: 'build' }]);
   });
+});
+
+describe('a script of the project that prints results of tests', () => {
+  const said = 'scripts/check.sh ran them, and what it covers is not known.';
+
+  it.each([
+    'sh scripts/check.sh',
+    'bash -e ./scripts/check.sh 2>&1 | tail -30',
+    'CI=1 LEVEL=2 sh scripts/check.sh',
+    './scripts/check.sh; echo "exit $?"',
+    'npx vitest run src/other.test.ts; sh scripts/check.sh',
+  ])('has run them, and what it covers is not known: %s', (run) => {
+    const { trust, view } = session(PAY, { run, prints: PASS });
+    expect(trust).toBe('unchecked');
+    expect(view.verdict.because).toContain(said);
+    expect(view.verdict.because).not.toContain('part');
+    expect(view.verified.runs.at(-1)?.note).not.toContain('part');
+  });
+
+  it('is read whatever ran in it', () => {
+    const go = '?   \tshop/cmd\t[no test files]\nok  \tshop/pay\t0.4s\n';
+    const { view } = session(PAY, { run: 'sh scripts/check.sh', prints: go });
+    expect(view.verdict.because).toBe(`Tests passed (go). ${said}`);
+    const both = 'go test ./pay -update; sh scripts/check.sh; echo "check $?"';
+    expect(session(PAY, { run: both, prints: go }).view.verdict.because).toContain(said);
+    // Which of the two failed is not known, so the named one answers for it.
+    const bad = 'FAIL\tshop/pay\t0.4s\n';
+    const failed = session(PAY, { run: both, prints: bad }, { run: 'go test ./...', prints: go });
+    expect(failed.trust).toBe('verified');
+  });
+
+  it('shows a failure, which only the same script answers', () => {
+    const run = './scripts/check.sh || true';
+    expect(session(PAY, TESTS, { run, prints: FAIL }).trust).toBe('failed');
+    expect(session(PAY, { run, prints: FAIL }, { run, prints: PASS }).trust).toBe('unchecked');
+  });
+
+  it('adds nothing beside a run of all tests, and none that printed no result', () => {
+    const all = session(PAY, { run: 'npm test && sh scripts/check.sh', prints: PASS });
+    expect(all.trust).toBe('verified');
+    expect(all.view.verified.runs).toHaveLength(1);
+    expect(session(PAY, { run: 'sh scripts/check.sh' }).view.verified.runs).toEqual([]);
+    expect(session(PAY, { run: 'cat scripts/check.sh', prints: PASS }).view.verified.runs).toEqual(
+      [],
+    );
+    expect(
+      session(PAY, { run: 'python3 scripts/report.py', prints: PASS }).view.verified.runs,
+    ).toEqual([]);
+  });
+});
+
+describe('a pattern that takes every test', () => {
+  it.each(['node --test tests/*.test.mjs', 'node --test "src/**/*.spec.ts"', 'mocha test/**/*.js'])(
+    'is no part: %s',
+    (run) => expect(session(PAY, { run, prints: PASS }).trust).toBe('verified'),
+  );
+  it.each([
+    'node --test tests/unit/*.test.mjs',
+    'node --test tests/pay*.test.mjs',
+    'mocha lib/*.js',
+  ])('is a part: %s', (run) => expect(session(PAY, { run, prints: PASS }).trust).toBe('unchecked'));
 });
 
 describe('a script that runs some of the tests', () => {

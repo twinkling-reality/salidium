@@ -414,9 +414,11 @@ function groundVerificationClaim(
   if (!full && (new Set(before.map((e) => e.path)).size > 1 || (said.tests && said.all)))
     return inferred(
       'unverifiable',
-      pass.method === 'test'
-        ? 'Only some of the tests ran before this, and they passed'
-        : `The last ${runName(pass.method)} before this covered only a part, and it passed`,
+      pass.caveats.includes('scope-unknown')
+        ? 'A script of the project ran the tests before this, and what it covers is not known'
+        : pass.method === 'test'
+          ? 'Only some of the tests ran before this, and they passed'
+          : `The last ${runName(pass.method)} before this covered only a part, and it passed`,
       pass,
     );
   const changed = new Set(before.filter((e) => compareRuns(e, pass) > 0).map((e) => e.path)).size;

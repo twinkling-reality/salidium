@@ -229,7 +229,9 @@ function judgeEndedTurn(state: RunState, turn: Turn, event: StoredEvent, log: Ch
     const severity: ReviewSeverity = lastPass ? 'low' : 'medium';
     const count = `${uncovered.length} file${uncovered.length === 1 ? '' : 's'}`;
     const label = subsetPass
-      ? `${count} changed, and only a part of the checks passed since`
+      ? subsetPass.caveats.includes('scope-unknown')
+        ? `${count} changed, and a script passed since whose coverage is not known`
+        : `${count} changed, and only a part of the checks passed since`
       : !lastPass
         ? `${count} changed with no passing check observed`
         : uncovered.some((file) => !beganAfter(lastPass, file))
@@ -303,7 +305,9 @@ function unprovenClaim(state: RunState, turn: Turn, text: string): string | unde
   const isJudged = (file: FileState) => !file.inferred && groupOf(state, file) === 'judged';
   const severalFiles = Object.values(state.files).filter(isJudged).length > 1;
   if (full.length === 0 && (severalFiles || (claim.tests && claim.all)))
-    return `${says} only a partial ${claim.tests ? 'test' : 'check'} subset was observed this turn`;
+    return pass.caveats.includes('scope-unknown')
+      ? `${says} only a script whose coverage is not known was observed this turn`
+      : `${says} only a partial ${claim.tests ? 'test' : 'check'} subset was observed this turn`;
   const editedAfter = turn.filesTouched.some((path) => {
     const file = ownEntry(state.files, path);
     return (
