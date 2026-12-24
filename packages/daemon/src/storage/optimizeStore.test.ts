@@ -215,6 +215,25 @@ describe('offline storage layout optimization', () => {
     },
   );
 
+  // Version 0.9.0 does not know the claim on the history, so its commands can write meanwhile.
+  it('does not lose a retention limit that is chosen after its table was copied', () => {
+    seedLegacyStore();
+    expect(() =>
+      optimizeStoreLayout(path, {
+        availableBytes: Number.MAX_SAFE_INTEGER,
+        onProgress: (stage) => {
+          if (stage !== 'verifying logical digest') return;
+          const other = new SqliteStore(path);
+          other.setRetentionPolicy(90);
+          other.close();
+        },
+      }),
+    ).toThrow(/changed while it was copied/);
+    const store = new SqliteStore(path);
+    expect(store.retentionPolicy()).toBe(90);
+    store.close();
+  });
+
   it('does not change the source when free space is below the explicit preflight', () => {
     seedLegacyStore();
     const before = createHash('sha256').update(readFileSync(path)).digest('hex');

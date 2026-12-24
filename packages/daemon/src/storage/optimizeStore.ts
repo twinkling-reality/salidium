@@ -518,6 +518,9 @@ export function optimizeStoreLayout(
       target.exec('PRAGMA source.cache_size = -32768; PRAGMA source.mmap_size = 0;');
       if (integrity(target, 'source') !== 'ok')
         throw new Error('refusing to optimize a store that failed integrity_check');
+      // Open from before the copy until the swap, so that a change made in between shows.
+      source = new DatabaseSync(path);
+      sourceVersion = scalarNumber(source, 'PRAGMA data_version');
       progress('copying losslessly');
       const tables = assertSameTables(target);
       copyStore(target, path, (options.now ?? new Date()).toISOString());
@@ -526,9 +529,6 @@ export function optimizeStoreLayout(
       eventRows = scalarNumber(target, 'SELECT COUNT(*) FROM main.events');
       checkpointRows = scalarNumber(target, 'SELECT COUNT(*) FROM main.checkpoints');
       progress('verifying logical digest');
-      // Open from before the comparison until the swap, so that a change made in between shows.
-      source = new DatabaseSync(path);
-      sourceVersion = scalarNumber(source, 'PRAGMA data_version');
       sourceDigest = logicalDigest(target, 'source');
       targetDigest = logicalDigest(target, 'main');
       if (sourceDigest !== targetDigest)
