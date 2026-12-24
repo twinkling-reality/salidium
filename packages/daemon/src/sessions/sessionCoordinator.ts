@@ -238,8 +238,10 @@ export class SessionCoordinator {
     // `explain: false` predates the three stops and still means never, so it wins over `cadence`.
     this.cadence = opts.explain === false ? 'off' : opts.cadence;
     if (this.cadence === 'off') this.explanationStatus = 'disabled';
+    // One that was cut is read from its event, since what it prints may be named at its end.
     for (const a of Object.values(state.activities))
-      if (a.input.kind === 'command') this.commands.set(a.callId, a.input.command);
+      if (a.input.kind === 'command' && !a.input.command.endsWith('…'))
+        this.commands.set(a.callId, a.input.command);
   }
 
   /** Loads a session from the store (checkpoint + tail replay) or creates a fresh one. */
