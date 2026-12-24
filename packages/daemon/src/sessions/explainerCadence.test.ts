@@ -63,7 +63,7 @@ function sessionEnded(sessionId: string): CanonicalEvent {
 /** A coordinator that records every explainer call instead of making one. */
 function coordinatorAt(
   cadence: ExplainerCadence,
-  opts: { idleEndMs?: number; explainSince?: string } = {},
+  opts: { idleEndMs?: number; explainSince?: string; now?: () => number } = {},
 ) {
   const path = mkdtempSync(join(tmpdir(), 'salidium-cadence-'));
   temporaryDirectories.push(path);
@@ -81,6 +81,7 @@ function coordinatorAt(
       flushDelayMs: 10_000,
       idleEndMs: opts.idleEndMs ?? 30 * 60_000,
       ...(opts.explainSince ? { explainSince: opts.explainSince } : {}),
+      ...(opts.now ? { now: opts.now } : {}),
       // Resolves to a failure, so nothing is ingested and the guards see exactly the sequence the
       // events produced. What is under test is how often it is asked, not what comes back.
       explainSession: async (state) => {
@@ -119,6 +120,28 @@ describe('when the explainer runs', () => {
       ]);
       await new Promise((resolve) => setTimeout(resolve, 25));
       expect(calls).toHaveLength(2);
+    },
+  );
+
+  // A folder of sessions from another computer, which Salidium reads while it runs.
+  it.each(['turn', 'session'] as const)(
+    'never calls by itself for a turn that is read long after it ended, at the %s stop',
+    async (cadence) => {
+      let now = Date.parse(at(3)) + 3 * 86_400_000;
+      const { coordinator, calls, sessionId } = coordinatorAt(cadence, {
+        idleEndMs: 5,
+        explainSince: at(0),
+        now: () => now,
+      });
+      coordinator.ingest([turnStarted(sessionId, 1), turnEnded(sessionId, 1)]);
+      coordinator.ingest([sessionEnded(sessionId)]);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(calls).toEqual([]);
+
+      now = Date.parse(at(5)) + 60_000;
+      coordinator.ingest([turnStarted(sessionId, 2), turnEnded(sessionId, 2)]);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(calls).toHaveLength(1);
     },
   );
 

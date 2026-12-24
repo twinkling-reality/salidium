@@ -241,6 +241,7 @@ describe('explanation runtime status', () => {
         cadence: 'turn',
         flushDelayMs: 10_000,
         explainSince: '2026-01-01T00:00:00.000Z',
+        now: () => Date.parse('2026-08-18T00:05:00.000Z'),
         explainSession: (state) => {
           turns.push(state.turns.length);
           const { latestSeq } = state;

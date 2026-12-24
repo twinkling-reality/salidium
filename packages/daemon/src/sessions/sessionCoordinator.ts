@@ -86,7 +86,9 @@ export interface CoordinatorOptions {
   cadence?: ExplainerCadence;
   /**
    * Turns that ended before this instant are history that is being read in, and never start a call
-   * by themselves. The explicit request still explains them.
+   * by themselves. Nor do later ones that are read longer than `IDLE_END_MS` after they ended, as
+   * in sessions copied from another computer. The explicit request still explains them. Without it
+   * there is no limit.
    */
   explainSince?: string;
   /** How long a `session`-stop session must be silent before it counts as over. */
@@ -101,11 +103,11 @@ export interface CoordinatorOptions {
   /** Injected only by tests; the default uses `explainerChoice`. */
   explainSession?: (state: RunState, signal?: AbortSignal) => Promise<ExplanationAttempt>;
   /**
-   * What time it is, for the one derivation that asks: `effectiveStatus` calls a session that has
-   * been silent for fifteen minutes idle however open its last turn is. `summarizeSession` already
-   * takes `now` as an argument for exactly this reason and every other caller passes one in; this
-   * was the last place reading the wall clock directly, which left a seeded fixture unable to say
-   * when it is. The screenshot fixture in `scripts/demo-daemon.mjs` pins it so the same seed
+   * What time it is, for how long ago a turn ended and for `effectiveStatus`, which calls a session
+   * that has been silent for fifteen minutes idle however open its last turn is. `summarizeSession`
+   * already takes `now` as an argument for exactly this reason and every other caller passes one
+   * in; this was the last place reading the wall clock directly, which left a seeded fixture unable
+   * to say when it is. The screenshot fixture in `scripts/demo-daemon.mjs` pins it so the same seed
    * produces the same pictures; nothing in production passes it.
    */
   now?: () => number;
@@ -482,7 +484,7 @@ export class SessionCoordinator {
       if (c.length) changes.push(...c);
       if (stored.kind === 'turn.ended' || stored.kind === 'session.ended') {
         turnEnded = true;
-        if (stored.ts >= this.opts.explainSince) {
+        if (stored.ts >= this.historyEnds()) {
           endedNow = true;
           if (stored.kind === 'session.ended') sessionEnded = true;
         }
@@ -502,6 +504,12 @@ export class SessionCoordinator {
     this.scheduleSummary();
     if (endedNow) this.explainAtBoundary(sessionEnded);
     return accepted.length;
+  }
+
+  private historyEnds(): string {
+    const { explainSince, now } = this.opts;
+    const late = new Date(now() - IDLE_END_MS).toISOString();
+    return explainSince !== '' && explainSince < late ? late : explainSince;
   }
 
   /**
