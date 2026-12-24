@@ -118,6 +118,8 @@ export interface FileRow {
   verificationLevel?: 'test' | 'static-check' | 'none';
   /** Label of that check, e.g. "45/45 tests passed (vitest)". */
   verifiedBy?: string;
+  /** What may have changed it after that check, as a sentence. No record says that it did. */
+  mayHaveChanged?: string;
   turnIndexes: number[];
   /** Nearest agent-reported rationale from the same turn (reported), if any. */
   reason?: Line;
@@ -333,6 +335,8 @@ export interface SessionView {
     unverifiedFiles: string[];
     /** Why changed files count as unverified, when some do. */
     uncoveredBecause?: string;
+    /** Commands that may have changed files after the check that covers them, as a sentence. */
+    mayHaveChanged?: string;
     claims: Line[];
   };
   left: { glance: string; items: LeftRow[]; planExplanation?: string };
@@ -378,6 +382,8 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const lastEditSeq = files.reduce((max, f) => Math.max(max, f.lastChangeSeq ?? 0), 0);
   const judged = judgeSession(state);
   const uncovered = new Set(judged.uncovered);
+  const pass = files.length > 0 && passToName(judged);
+  const mayHaveChanged = pass ? unreadAfter(state, pass) : undefined;
   const openReview = state.review.filter((r) => r.resolvedSeq === undefined);
   const attention = openReview.filter((r) => r.severity !== 'info');
   const reviewRows = openReview
@@ -556,6 +562,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
         .byMethod,
       unverifiedFiles: files.filter((f) => uncovered.has(f)).map((f) => f.path),
       ...(judged.uncovered.length > 0 ? { uncoveredBecause: whyUncovered(judged) } : {}),
+      ...(mayHaveChanged ? { mayHaveChanged } : {}),
       claims: state.claims.filter((c) => c.kind === 'verification').map((c) => claimLine(c)),
     },
     left,
@@ -702,6 +709,14 @@ function countAfter(files: FileState[], at: string | undefined): number {
   return at === undefined ? files.length : files.filter((f) => f.lastChangedAt > at).length;
 }
 
+/** A test run says the most, so it is named before a typecheck that ran after it. */
+function passToName({ covered, lastPass }: SessionJudgment): Verification | undefined {
+  const covering = [...new Set(covered.values())];
+  return (
+    newestRun(covering.filter((run) => run.method === 'test')) ?? newestRun(covering) ?? lastPass
+  );
+}
+
 /**
  * The single derived answer, by rules in priority order: a blocked agent outranks a failing
  * check, which outranks work in progress, which outranks unverified edits, which outranks a
@@ -787,12 +802,7 @@ function verdict(
       refs: judged.lastPass ? [judged.lastPass.callId] : [],
     };
 
-  // A test run says the most, so it is named before a typecheck that ran after it.
-  const covering = [...new Set(judged.covered.values())];
-  const pass =
-    newestRun(covering.filter((run) => run.method === 'test')) ??
-    newestRun(covering) ??
-    judged.lastPass;
+  const pass = passToName(judged);
   const later = pass && unreadAfter(state, pass);
   if (pass)
     return {
@@ -943,10 +953,11 @@ function unreadChanges(state: RunState): Line | undefined {
   };
 }
 
-/** What commands may have changed after a run began, by their words alone. */
-function unreadAfter(state: RunState, run: Verification): string | undefined {
+/** What commands may have changed after a run began, by their words alone: any file, or this one. */
+function unreadAfter(state: RunState, run: Verification, only?: string): string | undefined {
   const after = (state.unreadChanges ?? []).filter(
-    ({ at, seq, callId, place }) =>
+    ({ at, seq, callId, place, path }) =>
+      (only === undefined || path === undefined || path === only) &&
       !beganAfter(run, {
         lastChangedAt: at,
         lastChangeSeq: seq,
@@ -958,8 +969,9 @@ function unreadAfter(state: RunState, run: Verification): string | undefined {
   if (program)
     return `${program.replace(/^a /, 'A ')} ran after this check and may have changed files.`;
   const paths = new Set(after.flatMap(({ path }) => path ?? []));
-  for (const file of Object.values(state.files))
-    if (file.inferred && !beganAfter(run, file)) paths.add(file.path);
+  if (only === undefined)
+    for (const file of Object.values(state.files))
+      if (file.inferred && !beganAfter(run, file)) paths.add(file.path);
   const [path] = paths;
   if (path === undefined) return undefined;
   const more = paths.size - 1;
@@ -1285,6 +1297,7 @@ function toFileRow(
   const reason = lastTurnId ? nearestReason(state, known, lastTurnId, f) : undefined;
   const verificationLevel: 'test' | 'static-check' | 'none' =
     coveredBy === undefined ? 'none' : coveredBy.method === 'test' ? 'test' : 'static-check';
+  const mayHaveChanged = coveredBy && unreadAfter(state, coveredBy, f.path);
   return {
     path: f.path,
     changeCount: f.changeCount,
@@ -1303,6 +1316,7 @@ function toFileRow(
     verifiedAfter: coveredBy !== undefined,
     verifiedBy: coveredBy ? describeVerification(coveredBy) : undefined,
     verificationLevel,
+    ...(mayHaveChanged ? { mayHaveChanged } : {}),
     turnIndexes,
     reason,
   };

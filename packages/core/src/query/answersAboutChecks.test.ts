@@ -361,6 +361,53 @@ describe('the scope of a change and its filters', () => {
   });
 });
 
+describe('the question box says what the page says', () => {
+  const ask = (question: string, ...work: Work[]) => {
+    const { view } = session(work);
+    const { summary, detail, tone, evidence } = querySession(question, view, {});
+    return { view, tone, text: [summary, detail].join(' '), evidence };
+  };
+
+  it.each(['Is pay.ts tested?', 'Did pay.ts pass?', 'Is pay.ts ok?'])(
+    'of a file whose types are right while its tests fail: %s',
+    (question) => {
+      const failing = run('npx vitest run', FAIL, 1);
+      const answer = ask(question, A, failing, run('npx tsc --noEmit'));
+      expect(answer.view.verdict.tone).toBe('fail');
+      expect(answer.tone).toBe('bad');
+      expect(answer.text).toContain('A check is failing: 2 of 12 tests failed (vitest).');
+    },
+  );
+
+  it('not of a failure in a part that looks at another file', () => {
+    const answer = ask('Is pay.ts ok?', A, TESTS, run('npx vitest run src/tax.test.ts', FAIL, 1));
+    expect(answer.view.verdict.tone).toBe('fail');
+    expect([answer.tone, answer.text]).toEqual(['good', expect.not.stringContaining('failing')]);
+  });
+
+  it.each([
+    ["sed -i '' s/a/b/ src/pay.ts", 'A command may have changed pay.ts after this check.'],
+    ['npm run build', 'npm run build ran after this check and may have changed files.'],
+  ])('that a command came after the check: %s', (command, says) => {
+    for (const question of ['Is pay.ts tested?', 'Is everything verified?']) {
+      const answer = ask(question, A, TESTS, run(command));
+      expect(answer.view.verdict.because).toBe(says);
+      expect(answer.text).toContain(says);
+      expect(answer.tone).toBe('neutral');
+    }
+    // A command on another file says nothing about this one.
+    const other = ask('Is pay.ts tested?', A, TESTS, run("sed -i '' s/a/b/ src/tax.ts"));
+    expect([other.tone, other.text]).toEqual(['good', expect.not.stringContaining('may have')]);
+  });
+
+  it('that a file has no check when only a command names it', () => {
+    const answer = ask('Is everything verified?', A, edit('src/tax.ts'), TESTS, run('echo > a.ts'));
+    expect(answer.text).toContain('All 2 known edited files were verified');
+    expect(answer.text).toContain('A command may have changed a.ts after this check.');
+    expect(answer.tone).toBe('neutral');
+  });
+});
+
 it('does not list the word of the agent among the checks', () => {
   const { changes } = session([A], 'All tests pass.');
   expect(changes.filter((change) => change.facet === 'verified')).toEqual([]);

@@ -22,6 +22,7 @@ import { basename, clip } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { RunState } from '../state/runState.ts';
 import { openFailures } from '../verification/judgeRuns.ts';
+import { mayLookAt } from '../verification/runArguments.ts';
 import {
   buildExplorerDeepLink,
   hasStructuralFindings,
@@ -1276,12 +1277,22 @@ export function querySession(
             .map((f) => basename(f.path))
             .join(', ')}).`;
 
+    // The page says that a check fails, so a green answer about a file it looks at would deny it.
+    const against = openFailing.filter(
+      (run) =>
+        run.scope !== 'partial' ||
+        namedFiles.some((file) => mayLookAt(run.check ?? run.command, file.path)),
+    );
+    const later = namedFiles.find((file) => file.mayHaveChanged)?.mayHaveChanged;
     const latestFileTurn = fileTurns[fileTurns.length - 1];
-    const detail = primary?.reason?.text
+    const said = primary?.reason?.text
       ? `Agent note: ${cleanProse(clip(primary.reason.text, 200))}`
       : latestFileTurn?.prompt
         ? `Turn ${latestFileTurn.index + 1} prompt: ${cleanProse(clip(latestFileTurn.prompt, 160))}`
         : undefined;
+    const detail = [against[0] && `A check is failing: ${against[0].label}.`, later, said]
+      .filter(Boolean)
+      .join(' ');
 
     return {
       query,
@@ -1289,13 +1300,15 @@ export function querySession(
       coverage: asksSynthesis ? (primary?.reason?.text ? 'partial' : 'needs-synthesis') : 'direct',
       epistemic: primary?.verifiedAfter ? 'inferred' : 'observed',
       tone:
-        namedFiles.some(isUnchecked) || fileCallers.length > 0
-          ? 'warn'
-          : namedFiles.every((f) => f.verifiedAfter)
-            ? 'good'
-            : 'neutral',
+        against.length > 0
+          ? 'bad'
+          : namedFiles.some(isUnchecked) || fileCallers.length > 0
+            ? 'warn'
+            : !later && namedFiles.every((f) => f.verifiedAfter)
+              ? 'good'
+              : 'neutral',
       summary,
-      detail,
+      ...(detail ? { detail } : {}),
       evidence: dedupeEvidence(evidence),
       matchedFiles: namedFiles.slice(0, 6),
       matchedRuns,
@@ -1357,7 +1370,7 @@ export function querySession(
     const staticOnly =
       files.length > 0 &&
       unverifiedFiles.length === 0 &&
-      files.every((f) => f.verificationLevel === 'static-check');
+      countedFiles(files).every((f) => f.verificationLevel === 'static-check');
 
     let summary: string;
     let tone: SessionQueryResult['tone'] = 'neutral';
@@ -1377,17 +1390,27 @@ export function querySession(
     } else if (unverifiedFiles.length > 0) {
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
       tone = 'warn';
-    } else if (staticOnly) {
-      summary = `${files.length === 1 ? 'The edited file' : `All ${files.length}${view.changes.atLeast ? ' known' : ''} edited files`} passed static checks only; no behavioral test suite ran after the last edit.`;
-      tone = 'neutral';
     } else {
-      const staticFiles = files.filter((f) => f.verificationLevel === 'static-check').length;
-      summary = `${files.length === 1 ? 'The edited file was' : `All ${files.length}${view.changes.atLeast ? ' known' : ''} edited files were`} verified by passing checks after the last edit.${
-        staticFiles > 0
-          ? ` ${staticFiles} of them only by a type check or a build, not by a test.`
-          : ''
-      }`;
-      tone = 'good';
+      const counted = countedFiles(files);
+      const known = view.changes.atLeast ? ' known' : '';
+      const ofStatic = counted.filter((f) => f.verificationLevel === 'static-check').length;
+      const [aside] = files.filter((f) => f.aside && !f.verifiedAfter);
+      const which = (verb: string) =>
+        counted.length === 1
+          ? `The edited file${verb && ' was'}`
+          : `All ${counted.length}${known} edited files${verb && ' were'}`;
+      summary = staticOnly
+        ? `${which('')} passed static checks only; no behavioral test suite ran after the last edit.`
+        : `${which('was')} verified by passing checks after the last edit.${
+            ofStatic > 0
+              ? ` ${ofStatic} of them only by a type check or a build, not by a test.`
+              : ''
+          }`;
+      const later =
+        view.verified.mayHaveChanged ??
+        (aside && `${basename(aside.path)} is ${NAMED_BY_A_COMMAND}, and no check covers it.`);
+      if (later) summary += ` ${later}`;
+      tone = staticOnly || later ? 'neutral' : 'good';
     }
 
     const structVerifyEvidence = structural
