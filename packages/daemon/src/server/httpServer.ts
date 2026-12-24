@@ -76,6 +76,7 @@ import { TriadBridge } from '../integrations/triadBridge.ts';
 import type { Logger } from '../logging/logger.ts';
 import { type createProjectMapRoutes, isProjectMapPath } from '../projectMap/routes.ts';
 import { isUserSession, type SessionRegistry } from '../sessions/sessionRegistry.ts';
+import { REST_IS_ERASED_LATER } from '../storage/eraseOutside.ts';
 import type { AppliedStorageDeletion } from '../storage/salidiumStore.ts';
 import { startSse } from './sse.ts';
 
@@ -1040,9 +1041,11 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       const rest = m[2] ?? '';
       if (req.method === 'DELETE' && rest === '') {
         registry.forget(sessionId);
-        // The daemon erases what an error left here as soon as it can.
-        await registry.eraseForgotten().catch(() => false);
-        return json(res, 200, { ok: true });
+        const erased = await registry.eraseForgotten().catch(() => false);
+        return json(res, 200, {
+          ok: true,
+          ...(erased ? {} : { leftBehind: [REST_IS_ERASED_LATER] }),
+        });
       }
       if (req.method === 'POST' && rest === 'personalized-presentation' && deps.settings) {
         const result = await deps.settings.personalize(sessionId);

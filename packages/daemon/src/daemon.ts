@@ -130,7 +130,11 @@ import { HistoryWarmup } from './sessions/historyWarmup.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
 import { compactionShortage } from './storage/compactionRoom.ts';
-import { eraseExplorerRecord, eraseOutsideStore } from './storage/eraseOutside.ts';
+import {
+  eraseExplorerRecord,
+  eraseOutsideStore,
+  REST_IS_ERASED_LATER,
+} from './storage/eraseOutside.ts';
 import { waitForHistory } from './storage/historyClaim.ts';
 import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeStore.ts';
 import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
@@ -1033,10 +1037,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         if (measureAgain) analyzeStorage();
         refreshHealthSampling?.();
         if (erased) return outcome;
-        const leftBehind = [
-          ...(outcome.result.leftBehind ?? []),
-          'the rest of what was recorded, which Salidium erases once it can write to its store again',
-        ];
+        const leftBehind = [...(outcome.result.leftBehind ?? []), REST_IS_ERASED_LATER];
         return { ...outcome, result: { ...outcome.result, leftBehind } };
       },
       compactStorage: async () => {

@@ -5,6 +5,10 @@ import { parseSessionId } from '@salidium/protocol';
 import { UNATTRIBUTED_SUFFIX } from '../ingest/limits.ts';
 import { removeStaleStoreCopies } from './optimizeStore.ts';
 
+/** Said by every deletion that an error stopped, as on a full disk. The daemon goes on with it later. */
+export const REST_IS_ERASED_LATER =
+  'the rest of what was recorded, which Salidium erases once it can write to its store again';
+
 export interface ErasedOutside {
   /** Hook payloads that had been set aside and were never recorded. */
   payloads: number;

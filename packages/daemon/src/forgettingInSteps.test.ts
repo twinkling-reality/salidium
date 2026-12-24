@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { EventBuilder } from '@salidium/core/testing';
 import type { CanonicalEvent } from '@salidium/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startDaemon } from './daemon.ts';
 import { createLogger } from './logging/logger.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
@@ -247,5 +247,38 @@ describe('forgetting in steps', () => {
       await daemon.stop();
     }
     expect(rows(KEPT)).toBeGreaterThan(1_500);
+  });
+
+  it('says when a part of one deleted session is left', async () => {
+    record(20);
+    const daemon = await startDaemon({
+      home: dir,
+      userHome: join(dir, 'home'),
+      port: 0,
+      providers: ['claude-code'],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    const forget = async (id: string) => {
+      const response = await fetch(
+        `http://127.0.0.1:${daemon.port}/api/sessions/${encodeURIComponent(id)}`,
+        { method: 'DELETE', headers: { Authorization: `Bearer ${daemon.token}` } },
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const erase = vi.spyOn(daemon.registry, 'eraseForgotten');
+    try {
+      expect(await forget('claude-code:one')).toEqual({ ok: true });
+      erase.mockRejectedValue(new Error('database or disk is full'));
+      expect(await forget('claude-code:two')).toEqual({
+        ok: true,
+        leftBehind: [expect.stringContaining('the rest of what was recorded')],
+      });
+    } finally {
+      erase.mockRestore();
+      await daemon.stop();
+    }
   });
 });
