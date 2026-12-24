@@ -928,6 +928,7 @@ describe('SessionCanvas', () => {
     expect(list).toContain('1. Edited Before Failure (6)');
     const names = [...list.matchAll(/sys-node-name mono">([^<]+)</g)].map((match) => match[1]);
     expect(names).toEqual(['built.ts', 'twice.ts', 'three.ts', 'four.ts']);
+    expect(list).toContain('+2 more');
   });
 
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {

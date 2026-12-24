@@ -167,6 +167,11 @@ function FlowConnectorSvg() {
   );
 }
 
+/** The entries of a list that it does not show. */
+function More({ count }: { count: number }) {
+  return count > 0 && <span className="sys-cluster-more">+{count} more</span>;
+}
+
 function FailureCausalChainSection({
   view,
   cwd,
@@ -218,6 +223,7 @@ function FailureCausalChainSection({
                 </span>
               </button>
             ))}
+            <More count={editedBefore.length - 4} />
           </div>
         </div>
 
@@ -243,6 +249,7 @@ function FailureCausalChainSection({
                 </span>
               </button>
             ))}
+            <More count={failingRuns.length - 3} />
           </div>
         </div>
 
