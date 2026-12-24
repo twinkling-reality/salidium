@@ -837,6 +837,46 @@ describe('SessionCanvas', () => {
     }
   });
 
+  it('counts a file that a command changed as no use of the edit tool', () => {
+    const view = makeSessionView();
+    const chip = () => {
+      const html = renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens="system"
+          onRef={() => {}}
+        />,
+      );
+      return html.match(/<span>Edit<\/span><span class="sys-tool-count num">(\d+)/)?.[1];
+    };
+    const [file] = view.changes.files;
+    const [turn] = view.turns;
+    const [call] = turn?.activities ?? [];
+    if (!file || !turn || !call) throw new Error('no file, turn or call');
+    const edit = { ...call, callId: 'edit', kind: 'fileEdit' as const };
+    const command = { ...call, callId: 'format', kind: 'command' as const };
+    view.turns = [{ ...turn, activities: [edit, command] }];
+    view.changes.files = [
+      { ...file, path: '/repo/a.ts', changeCount: 1, lastCallId: 'edit' },
+      { ...file, path: '/repo/b.ts', changeCount: 1, lastCallId: 'format', linesUnknown: true },
+      { ...file, path: '/repo/c.ts', changeCount: 1, lastCallId: 'format', linesUnknown: true },
+    ];
+    expect(chip()).toBe('1');
+    view.turns = [{ ...turn, activities: [command] }];
+    expect(chip()).toBeUndefined();
+  });
+
   it('lists before a failure the files that were changed before it, checked or not', () => {
     const view = makeSessionView();
     const [file] = view.changes.files;

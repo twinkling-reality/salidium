@@ -122,8 +122,12 @@ function deriveToolMix(view: SessionView): ToolMixItem[] {
   }
 
   commands = Math.max(commands, view.changes.commands.length);
-  const fileEditsTotal = view.changes.files.reduce((sum, f) => sum + f.changeCount, 0);
-  edits = Math.max(edits, fileEditsTotal);
+  // Without a turn no call is in the view, and only the files say that something was edited.
+  if (view.turns.length === 0) {
+    const calls = new Set(view.changes.commands.map((command) => command.callId));
+    for (const file of view.changes.files)
+      if (!calls.has(file.lastCallId)) edits += file.changeCount;
+  }
   subagents = Math.max(subagents, view.subagents.length);
 
   const items: ToolMixItem[] = [
