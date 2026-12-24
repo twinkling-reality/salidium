@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { readDaemonJson } from '@salidium/daemon';
+import { readDaemonJson, readSettingsText } from '@salidium/daemon';
 import { type ProviderIntegration, providerIntegrations } from '../integrations.ts';
 import { inspectMacOSService } from '../macosService.ts';
 import type { CompanionCliIo } from './companion.ts';
@@ -30,6 +30,15 @@ export interface UninstallOptions {
   salidiumHome?: string;
   env?: NodeJS.ProcessEnv;
   background?: BackgroundParts;
+}
+
+/** Whether settings that cannot be parsed name Salidium. `undefined` when they cannot be read. */
+function namesSalidium(path: string): boolean | undefined {
+  try {
+    return /salidium/i.test(readSettingsText(path) ?? '');
+  } catch {
+    return undefined;
+  }
 }
 
 /** Why the daemon was not ended, or nothing when it is gone. */
@@ -84,22 +93,32 @@ export async function runUninstallCommand(
   const parts = options.background ?? background;
   const context = { userHome, salidiumHome: home, env };
 
+  const stays: string[] = [];
   const hooks = providerIntegrations
     .map((agent) => ({ agent, state: agent.inspect(context) }))
-    .filter(({ state }) => state.status !== 'not-configured');
+    .filter(({ state }) => state.status !== 'not-configured')
+    .filter(({ agent, state }) => {
+      const there = state.status !== 'invalid' || namesSalidium(state.settingsPath);
+      if (there === undefined)
+        stays.push(`Hooks of ${agent.name}, if there are any: ${state.issue}`);
+      return there;
+    });
   const { entries } = installMcpClientConfigs({
     home: userHome,
     env,
     uninstall: true,
     dryRun: true,
   });
-  const servers = entries.filter(({ status }) => status !== 'not-present' && status !== 'kept');
-  const kept = entries
-    .filter(({ status }) => status === 'kept')
-    .map(
-      ({ target, configPath }) =>
+  const servers = entries.filter(({ target, configPath, status, reason }) => {
+    if (status === 'kept')
+      stays.push(
         `The server named salidium in ${target}, which Salidium did not add: ${configPath}`,
-    );
+      );
+    if (status !== 'refused') return status !== 'not-present' && status !== 'kept';
+    const there = namesSalidium(configPath);
+    if (there === undefined) stays.push(`MCP server in ${target}, if there is one: ${reason}`);
+    return there;
+  });
   const service = parts.serviceInstalled();
   const daemon = await parts.daemon();
 
@@ -114,7 +133,7 @@ export async function runUninstallCommand(
   ];
   if (found.length === 0) {
     io.out('Salidium is not connected to any agent, and nothing of it is running.\n');
-    io.out(whatStays(home, kept));
+    io.out(whatStays(home, stays));
     return 0;
   }
   io.out(`This will be removed:\n${found.map((line) => `  ${line}\n`).join('')}`);
@@ -152,7 +171,7 @@ export async function runUninstallCommand(
     return 1;
   }
   io.out('Removed.\n');
-  io.out(whatStays(home, kept));
+  io.out(whatStays(home, stays));
   return 0;
 }
 
@@ -173,7 +192,7 @@ function removeServer(target: McpClientTarget, home: string, env: NodeJS.Process
   if (entry?.status === 'refused') throw new Error(entry.reason);
 }
 
-function whatStays(home: string, kept: readonly string[]): string {
+function whatStays(home: string, found: readonly string[]): string {
   const lines = [
     ...(existsSync(home)
       ? [
@@ -181,7 +200,7 @@ function whatStays(home: string, kept: readonly string[]): string {
           '  Restart agent sessions that are still open before you delete it.',
         ]
       : []),
-    ...kept,
+    ...found,
     'Copies of settings as they were before a change: *.salidium-backup, beside each file',
     'Hooks you added with salidium hook install or --with-guardrails: salidium hook uninstall',
     'The command, if you installed it: npm uninstall -g salidium',

@@ -1,6 +1,14 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,18 +30,29 @@ const SETTINGS = '.claude/settings.json';
 const HOOKS = '.codex/hooks.json';
 const mine = '{\n  "theme": "dark"\n}\n';
 
-/** Someone who connected everything, with a setting of their own in each file. */
-function connected() {
+/** Someone with both agents who never connected Salidium. */
+function agents() {
   const userHome = mkdtempSync(join(tmpdir(), 'salidium-uninstall-'));
   roots.push(userHome);
-  const context = { userHome, salidiumHome: join(userHome, '.salidium'), env: { PATH: '' } };
   mkdirSync(join(userHome, '.claude'));
   mkdirSync(join(userHome, '.codex'));
   writeFileSync(join(userHome, SETTINGS), mine);
   writeFileSync(join(userHome, '.codex/config.toml'), 'model = "m"\n');
+  return {
+    userHome,
+    salidiumHome: join(userHome, '.salidium'),
+    env: { PATH: '' },
+    read: (name: string) => readFileSync(join(userHome, name), 'utf8'),
+  };
+}
+
+/** Someone who connected everything, with a setting of their own in each file. */
+function connected() {
+  const context = agents();
+  const { userHome } = context;
   for (const agent of providerIntegrations) agent.install(context);
   installMcpClientConfigs({ home: userHome, env: context.env, targets: ['claude-code', 'codex'] });
-  return { ...context, read: (name: string) => readFileSync(join(userHome, name), 'utf8') };
+  return context;
 }
 
 async function uninstall(
@@ -154,6 +173,35 @@ describe('salidium uninstall', () => {
       `The server named salidium in claude-code, which Salidium did not add: ${join(context.userHome, '.claude.json')}`,
     );
     expect(context.read('.claude.json')).toBe(other);
+  });
+
+  it('finds nothing in settings it cannot parse when they do not name Salidium', async () => {
+    const context = agents();
+    writeFileSync(join(context.userHome, SETTINGS), '{ "theme": "dark", // mine\n}');
+    writeFileSync(join(context.userHome, '.codex/config.toml'), 'model = "m\n');
+    const { code, out } = await uninstall(context, { yes: true });
+    expect(out).toContain('not connected to any agent');
+    expect(code).toBe(0);
+  });
+
+  it('still says that hooks are there when settings it cannot parse name them', async () => {
+    const context = connected();
+    const broken = `${context.read(SETTINGS)}// mine\n`;
+    writeFileSync(join(context.userHome, SETTINGS), broken);
+    const { code, out } = await uninstall(context, { yes: true });
+    expect(code).toBe(1);
+    expect(out).toMatch(/Not removed:\n {2}Hooks of Claude Code: .*not valid JSON/);
+    expect(context.read(SETTINGS)).toBe(broken);
+  });
+
+  it('says which settings it could not look into, without failing', async () => {
+    const context = agents();
+    rmSync(join(context.userHome, SETTINGS));
+    symlinkSync(join(context.userHome, 'gone.json'), join(context.userHome, SETTINGS));
+    const { code, out } = await uninstall(context, { yes: true });
+    expect(code).toBe(0);
+    expect(out).not.toContain('This will be removed');
+    expect(out).toMatch(/Hooks of Claude Code, if there are any: .*there is no file there/);
   });
 
   it('does not call a process Salidium that does not answer as it', async () => {
