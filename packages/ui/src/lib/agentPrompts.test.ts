@@ -172,6 +172,20 @@ describe('agentPrompts', () => {
     expect(hasSessionOpenIssues(quiet, null, '/repo')).toBe(false);
   });
 
+  it('gives commands that work after npx salidium', () => {
+    for (const kind of [
+      'repo-map-allow',
+      'connect-gate',
+      'setup-first-run',
+      'service-install',
+      'storage-cleanup',
+    ] as const) {
+      const commands = /```bash\n([\s\S]*?)```/.exec(buildSetupAgentPrompt(kind))?.[1]?.trim();
+      for (const line of commands?.split('\n') ?? ['none'])
+        expect(line, kind).toMatch(/^npx salidium [a-z]/);
+    }
+  });
+
   it('builds paste-ready setup and maintenance prompts', () => {
     const restart = buildSetupAgentPrompt('explorer-restart');
     expect(restart).toContain('pnpm salidium restart --no-open');

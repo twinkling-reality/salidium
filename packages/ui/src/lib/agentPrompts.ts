@@ -7,6 +7,7 @@ import {
   type SessionView,
   type VerificationRow,
 } from '@salidium/core';
+import { CLI } from './cli.ts';
 import { cleanSessionTitle, shortHome, shortPath } from './format.ts';
 import {
   partitionFiles,
@@ -474,7 +475,7 @@ export function buildSetupAgentPrompt(
       ].join('\n');
     }
     case 'repo-map-allow': {
-      const cmd = context?.command ?? `salidium map allow ${context?.repoPath ?? '.'}`;
+      const cmd = context?.command ?? `${CLI} map allow ${context?.repoPath ?? '.'}`;
       return [
         'Allow Salidium to map committed Git history (read-only) for this repository:',
         '',
@@ -486,7 +487,7 @@ export function buildSetupAgentPrompt(
       ].join('\n');
     }
     case 'connect-gate': {
-      const cmd = context?.command ?? 'salidium open';
+      const cmd = context?.command ?? `${CLI} open`;
       return [
         'Open or reconnect my local Salidium workspace by running:',
         '',
@@ -502,8 +503,8 @@ export function buildSetupAgentPrompt(
         'Check my local Salidium setup and connect hooks for installed coding agents:',
         '',
         '```bash',
-        'salidium doctor',
-        'salidium install-hooks',
+        `${CLI} doctor`,
+        `${CLI} install-hooks`,
         '```',
         '',
         'Report which agents are connected and confirm local collection is active.',
@@ -514,7 +515,7 @@ export function buildSetupAgentPrompt(
         'Install Salidium as a background login service on this Mac:',
         '',
         '```bash',
-        'salidium service install',
+        `${CLI} service install`,
         '```',
         '',
         'Confirm the login service and menu-bar control are active.',
@@ -526,8 +527,8 @@ export function buildSetupAgentPrompt(
         `Inspect and compact Salidium's local storage${sizeNote}:`,
         '',
         '```bash',
-        'salidium storage composition',
-        'salidium storage compact',
+        `${CLI} storage composition`,
+        `${CLI} storage compact`,
         '```',
         '',
         'Summarize what is using the most space and how much disk space was reclaimed.',
