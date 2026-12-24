@@ -871,8 +871,18 @@ export function createRedactor(): Redactor {
     const merged: typeof spans = [];
     for (const s of spans) {
       const last = merged[merged.length - 1];
-      if (last && s.start < last.end) continue; // overlapping: keep the earlier/longer
-      merged.push(s);
+      if (!last || s.start >= last.end) merged.push(s);
+      else if (s.end > last.end) {
+        // Two that overlap are one secret, so that neither leaves the rest of the other.
+        const longer = s.end - s.start > last.end - last.start ? s : last;
+        const { start } = last;
+        merged[merged.length - 1] = {
+          ...longer,
+          start,
+          end: s.end,
+          secret: text.slice(start, s.end),
+        };
+      }
     }
     return merged;
   };

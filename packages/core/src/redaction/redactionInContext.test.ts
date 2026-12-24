@@ -6,7 +6,9 @@ import { createRedactor } from './redactText.ts';
 // What stands before, after or around a secret must not bring it out. Every value is made up, and
 // the known shapes are put together from parts.
 const VALUE = 'q7Rk2mXv9Lp4Wz8T';
+const RUN = 'aB3dE6gH9kM2nP5qR8sT1uV4wX7yZ0cF3hJ6';
 const HEX = '3f9a1c7e5b2d8064'.repeat(4);
+const JWT = `eyJhbGciOiJIUzI1NiJ9.eyJ${RUN.repeat(8)}.${RUN}`;
 
 const redact = (text: string): string => createRedactor().redact(text).text;
 
@@ -101,5 +103,15 @@ describe('a word about hashes', () => {
   it('excuses a hash on its own line', () => {
     const text = `commit token: ${HEX}`;
     expect(redact(text)).toBe(text);
+  });
+});
+
+describe('two finds that overlap', () => {
+  it.each([
+    ['curl -u with a web address', `curl -u https://bob:${JWT}@a.test`],
+    ['npmrc', `//r.test/:_auth=password=pypi-AgEIcHlwaS5vcmc${RUN.repeat(20)}`],
+    ['line after a mention of a private key', `-----BEGIN PRIVATE KEY-----\n${JWT}`],
+  ])('hide all that either of them found: %s', (_, text) => {
+    expect(redact(text)).not.toContain(RUN);
   });
 });
