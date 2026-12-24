@@ -1,5 +1,5 @@
 import type { CanvasBriefSpec, CanvasBriefTokenSegment } from '@salidium/protocol';
-import type { SessionView } from '../projections/projectSession.ts';
+import { lineDelta, type SessionView } from '../projections/projectSession.ts';
 import {
   hasStructuralFindings,
   type SessionStructuralSummary,
@@ -949,6 +949,10 @@ export function compileSteeringBrief(
     .map((f) => f.path);
 
   const failingRuns = openFailures(view.verified.runs);
+  const lineCounts = lineDelta({
+    ...view.strip,
+    ...(view.changes.files.some((file) => file.linesUnknown) ? { linesUnknown: true } : {}),
+  });
   const preferredVerifyCommand =
     failingRuns[0]?.command ??
     view.verified.runs.find((r) => r.method === 'test')?.command ??
@@ -960,7 +964,7 @@ export function compileSteeringBrief(
   lines.push(`### 1. Observed Session State (\`observed\`)`);
   lines.push(`- **Verdict**: ${view.verdict.headline}`);
   lines.push(
-    `- **Scope**: ${view.changes.files.length} modified ${view.changes.files.length === 1 ? 'file' : 'files'} (+${view.strip.linesAdded} -${view.strip.linesRemoved}) across ${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'}.`,
+    `- **Scope**: ${view.changes.files.length} modified ${view.changes.files.length === 1 ? 'file' : 'files'} ${lineCounts ? `(${lineCounts}) ` : ''}across ${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'}.`,
   );
   if (delta) {
     lines.push(

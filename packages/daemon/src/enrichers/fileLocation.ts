@@ -2,6 +2,7 @@ import { constants, realpathSync } from 'node:fs';
 import { lstat, open, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { ownEntry } from '@salidium/core';
 import {
   type CanonicalEvent,
   type CanonicalEventOf,
@@ -262,8 +263,10 @@ export class FileLocationEnricher {
   start(): void {
     this.unsubscribe = this.registry.subscribeAll((sessionId, events) => {
       const changed = events.filter(
-        (e): e is StoredEvent & { kind: 'tool.completed' } =>
-          e.kind === 'tool.completed' && e.result.kind === 'fileChanges',
+        (e): e is StoredEvent & { kind: 'tool.completed' | 'tool.failed' } =>
+          e.kind === 'tool.failed' ||
+          (e.kind === 'tool.completed' &&
+            (e.result.kind === 'fileChanges' || e.result.kind === 'command')),
       );
       const last = changed.at(-1);
       if (!last) return;
@@ -272,8 +275,16 @@ export class FileLocationEnricher {
       if (!(age >= 0 && age <= 120_000)) return;
       const paths = new Set<string>();
       for (const e of changed)
-        if (e.result.kind === 'fileChanges')
+        if (e.kind === 'tool.completed' && e.result.kind === 'fileChanges') {
           for (const change of e.result.changes) if (change.applied) paths.add(change.path);
+        } else {
+          // What a command changed is known only once its words were read into the state.
+          const state = this.registry.peek(sessionId)?.state;
+          if (!state || !ownEntry(state.activities, e.callId)?.writes) continue;
+          for (const file of Object.values(state.files))
+            if (file.lastCallId === e.callId) paths.add(file.path);
+        }
+      if (paths.size === 0) return;
       // One lookup at a time, in arrival order: a slow mount then delays only this, rather than
       // occupying every filesystem worker, and a newer answer is never overtaken by an older one.
       this.idle = this.idle.then(() => this.locate(sessionId, last, [...paths]));

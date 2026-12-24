@@ -74,7 +74,8 @@ const SESSIONS: [name: string, work: Work[], says: Says, words: string][] = [
   ['tests pass, the command fails', [A, run('npx vitest run', PASS, 1)], 'fail', 'command failed'],
   ['a check of help', [A, run('npx vitest --help', 'usage')], 'open', 'unverified'],
   ['reading only', [run('cat web/a.ts', 'x')], 'nothing', 'No files changed'],
-  ['a shell that may write', [run("sed -i '' s/a/b/ web/a.ts")], 'nothing', 'No edits recorded'],
+  ['an edit in a shell', [run("sed -i '' s/a/b/ web/a.ts")], 'open', '1 file changed, unverified'],
+  ['a shell that may write', [run('node tools/build.mjs')], 'nothing', 'No edits recorded'],
   ['a pass without an edit', [TESTS], 'pass', '12/12 tests passed'],
   ['an untrue account', [TESTS, A, FAILED, say('All tests pass.')], 'fail', '2 of 12 tests failed'],
 ];
@@ -119,7 +120,7 @@ async function checkSession(id: string, ...flags: string[]) {
 }
 
 describe('one verdict for every reader', () => {
-  it('has twenty sessions', () => expect(SESSIONS).toHaveLength(20));
+  it('has twenty-one sessions', () => expect(SESSIONS).toHaveLength(21));
 
   it.each(SESSIONS.map(([name, , says, words], i) => [name, says, words, i] as const))(
     '%s: %s',

@@ -20,6 +20,7 @@ export interface FileDeltaEntry {
   drift: EpistemicDriftKind;
   linesAdded: number;
   linesRemoved: number;
+  linesUnknown?: true;
   verifiedAfter: boolean;
   verificationLevel: 'test' | 'static-check' | 'none';
   untouchedCallerCount: number;
@@ -245,6 +246,7 @@ export function computeSessionDelta(
         drift,
         linesAdded: file.linesAdded,
         linesRemoved: file.linesRemoved,
+        ...(file.linesUnknown ? { linesUnknown: true as const } : {}),
         verifiedAfter: file.verifiedAfter,
         verificationLevel,
         untouchedCallerCount,

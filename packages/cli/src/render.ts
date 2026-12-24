@@ -1,6 +1,7 @@
 import {
   type CanvasViewAlgebraResult,
   type CompiledSteeringBrief,
+  lineDelta,
   openFailures,
   pathBelow,
   type ReportView,
@@ -319,9 +320,8 @@ export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): s
       `Counts: ${d.counts.invalidated} invalidated (✓->?), ${d.counts.regressed} regressed, ${d.counts.newlyProven} newly proven (?->✓), ${d.counts.newlyTouched} newly touched`,
     ];
     for (const entry of d.activeFiles.slice(0, 8)) {
-      deltaLines.push(
-        `· [${entry.drift}] ${entry.path} (+${entry.linesAdded} -${entry.linesRemoved})`,
-      );
+      const lines = lineDelta(entry);
+      deltaLines.push(`· [${entry.drift}] ${entry.path}${lines ? ` (${lines})` : ''}`);
     }
     out.push(...box('EPISTEMIC DELTA', deltaLines, width), '');
   }

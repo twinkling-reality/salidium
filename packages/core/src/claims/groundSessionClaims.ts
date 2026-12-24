@@ -7,6 +7,7 @@ import type {
 } from '@salidium/protocol';
 import type { FileRow, SessionView } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
+import { knownName } from '../state/commandWrites.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Claim, RunState, Verification } from '../state/runState.ts';
 import { mayWriteFiles } from '../verification/classifyCommand.ts';
@@ -228,9 +229,20 @@ function collectFileEditTimeline(state: RunState): FileEditEvent[] {
   const timeline: FileEditEvent[] = [];
   for (const id of state.activityOrder) {
     const act = ownEntry(state.activities, id);
-    if (act?.result?.kind !== 'fileChanges') continue;
+    if (!act) continue;
     const seq = act.seqCompleted ?? act.seqCalled;
     const at = act.endedAt ?? act.startedAt;
+    if (
+      act.writes &&
+      act.endedAt &&
+      act.failureCause !== 'rejected' &&
+      act.failureCause !== 'denied'
+    )
+      for (const write of act.writes.files) {
+        const path = knownName(state, write.path);
+        if (ownEntry(state.files, path)) timeline.push({ path, seq, at, turnId: act.turnId });
+      }
+    if (act.result?.kind !== 'fileChanges') continue;
     for (const ch of act.result.changes) {
       if (!ch.applied) continue;
       timeline.push({ path: ch.path, seq, at, turnId: act.turnId });

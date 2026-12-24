@@ -1,7 +1,7 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { bearsOut, readCheckClaim } from '../claims/checkClaims.ts';
 import { detectDestructiveCommand, detectGitWork } from '../verification/classifyCommand.ts';
-import { beganAfter, compareRuns } from '../verification/judgeRuns.ts';
+import { beganAfter, compareRuns, openFailures } from '../verification/judgeRuns.ts';
 import { judgeSession } from '../verification/judgeSession.ts';
 import type { ChangeLog } from './changeLog.ts';
 import { clip } from './changeLog.ts';
@@ -54,9 +54,8 @@ function resolve(state: RunState, event: StoredEvent, predicate: (r: ReviewItem)
  */
 function applyVerificationReview(state: RunState, event: StoredEvent, log: ChangeLog): void {
   if (!state.verifications.some((v) => v.seq === event.seq)) return;
-  const judged = judgeSession(state);
   const stillFailing = new Set<string>();
-  for (const v of judged.failures) {
+  for (const v of openFailures(state.verifications)) {
     const id = `verification-failed:${v.method}`;
     // The newest failure of a kind speaks for the kind.
     if (stillFailing.has(id)) continue;
@@ -85,7 +84,8 @@ function applyVerificationReview(state: RunState, event: StoredEvent, log: Chang
     event,
     (r) =>
       (r.rule === 'verification-failed' && !stillFailing.has(r.id)) ||
-      (r.rule === 'changes-unverified' && judged.uncovered.length === 0),
+      // Looked up only for an item that is open: a long session has many files and many results.
+      (r.rule === 'changes-unverified' && judgeSession(state).uncovered.length === 0),
   );
 }
 

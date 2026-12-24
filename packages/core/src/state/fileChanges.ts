@@ -62,6 +62,24 @@ export function inferKindFromResult(e: StoredEventOf<'tool.completed'>): Activit
   }
 }
 
+/**
+ * The same file under a new name: its history goes along, and the old name is gone. A file that was
+ * there under the new name keeps its own history.
+ */
+export function renameFile(state: RunState, old: string, path: string): void {
+  const from = ownEntry(state.files, old);
+  if (!from) return;
+  delete state.files[old];
+  for (const t of state.turns)
+    if (t.filesTouched.includes(old))
+      t.filesTouched = [...new Set(t.filesTouched.map((name) => (name === old ? path : name)))];
+  if (ownEntry(state.files, path)) state.counters.filesChanged -= 1;
+  else {
+    from.path = path;
+    setEntry(state.files, path, from);
+  }
+}
+
 export function applyFileChange(
   state: RunState,
   a: Activity,
@@ -82,18 +100,8 @@ export function applyFileChange(
     log.add('review', `Patch not applied: ${basename(change.path)}`, 'observed');
     return;
   }
-  const from =
-    change.movedFrom && change.movedFrom !== change.path
-      ? ownEntry(state.files, change.movedFrom)
-      : undefined;
-  if (from && !ownEntry(state.files, change.path)) {
-    // The same file under a new name: its history goes along, and the old name is gone.
-    delete state.files[from.path];
-    for (const t of state.turns)
-      t.filesTouched = t.filesTouched.map((path) => (path === from.path ? change.path : path));
-    from.path = change.path;
-    setEntry(state.files, change.path, from);
-  }
+  if (change.movedFrom && change.movedFrom !== change.path)
+    renameFile(state, change.movedFrom, change.path);
   const existing = ownEntry(state.files, change.path);
   const file: FileState = existing ?? {
     path: change.path,
@@ -121,15 +129,17 @@ export function applyFileChange(
     file.lastChangeSeq = e.seq;
     file.lastCallId = a.callId;
     file.lastAgentId = e.agentId;
+    delete file.lastChangePlace;
     if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
   } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
+  delete file.inferred;
   if (change.userModifiedBefore) file.userModifiedBefore = true;
   if (change.linesRemovedUnknown) markRemovedUnknown(state, file);
   if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
   if (turn && !turn.filesTouched.includes(change.path)) turn.filesTouched.push(change.path);
   state.counters.linesAdded += change.linesAdded;
   state.counters.linesRemoved += change.linesRemoved;
-  for (const v of state.verifications) if (!beganAfter(v, file)) v.stale = true;
+  for (const v of state.verifications) if (!v.stale && !beganAfter(v, file)) v.stale = true;
 
   const verb = changeVerb(change.change);
   const delta =

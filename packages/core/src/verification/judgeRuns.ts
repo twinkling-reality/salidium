@@ -22,6 +22,9 @@ export interface JudgedRun {
   check?: string;
   /** Where it ran. Absent: not recorded. Null: the command names a place that cannot be read. */
   folder?: string | null;
+  callId?: string;
+  /** Where in its command it stands. */
+  place?: number;
   /** Checks of the same command that may have failed instead of this one. */
   others?: ReadonlyArray<Pick<JudgedRun, 'method' | 'runner' | 'scope' | 'check' | 'folder'>>;
 }
@@ -30,6 +33,8 @@ export interface JudgedFile {
   path: string;
   lastChangedAt: string;
   lastChangeSeq?: number;
+  lastCallId?: string;
+  lastChangePlace?: number;
 }
 
 /** Earlier first. The time of the event decides, and its number only between equal times. */
@@ -55,7 +60,11 @@ export function isFullCodePass(run: Pick<JudgedRun, 'outcome' | 'scope' | 'metho
 }
 
 /** A run that began before an edit did not see it, even when it ended after. */
-export function beganAfter(run: JudgedRun, file: JudgedFile): boolean {
+export function beganAfter(run: JudgedRun, file: Omit<JudgedFile, 'path'>): boolean {
+  // One command can change a file and then check it, or the other way round.
+  if (run.callId !== undefined && run.callId === file.lastCallId)
+    if (run.place !== undefined && file.lastChangePlace !== undefined)
+      return run.place > file.lastChangePlace;
   const start = run.startedAt ?? run.at;
   if (start !== file.lastChangedAt) return start > file.lastChangedAt;
   const startSeq = run.startSeq ?? run.seq;

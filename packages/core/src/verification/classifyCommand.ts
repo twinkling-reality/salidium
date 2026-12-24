@@ -18,6 +18,8 @@ export interface PlannedCheck extends CommandClassification {
   check: string;
   /** Where it runs. Null: the command names a place that cannot be read. Absent: not known. */
   folder?: string | null;
+  /** Where in the command it stands. */
+  place: number;
   /** What after the check can hide its result from the exit code of the whole command. */
   hiddenBy?: 'pipe' | 'fallback' | 'next-command' | 'background' | 'negation';
   /** It stands after `||`, so a command that succeeds may have left it out. */
@@ -107,6 +109,15 @@ const RULES: RunnerRule[] = [
     scopeUnknown: true,
   },
 ];
+
+/** The first words of all the rules above. */
+const NAMES_A_RUNNER = new RegExp(
+  `\\b(?:${[
+    'vitest|jest|playwright|mocha|pytest|py\\.test|unittest|cargo|go|xcodebuild|swift|dotnet|rspec',
+    'phpunit|mix|gradlew?|mvn|node|tsc|mypy|pyright|eslint|biome|ruff|golangci-lint|vite|g?make',
+    'npm|pnpm|yarn|bun',
+  ].join('|')})\\b`,
+);
 
 const WATCH = /(^|\s)(--watch(?!=false)(=\S+)?|--watchAll(?!=false)|-w)(\s|$)/;
 
@@ -321,6 +332,8 @@ function shellOptions(segments: readonly CommandSegment[]): { stops: boolean; pi
 
 /** Every check a command runs, in order. `from` is the folder the shell starts in. */
 export function plannedChecks(command: string, from?: string): PlannedCheck[] {
+  // Without the name of a program that checks something there is no check, whatever the rest says.
+  if (!NAMES_A_RUNNER.test(command)) return [];
   const segments = splitSegments(command);
   const { stops, pipefail } = shellOptions(segments);
   const out: PlannedCheck[] = [];
@@ -368,6 +381,7 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
       scope: narrowed ? 'partial' : rule.scopeUnknown ? 'unknown' : 'full',
       watch: WATCH.test(words.text),
       check,
+      place: segment.place + segment.masked.search(/\S|$/),
       ...(folder === undefined ? {} : { folder }),
       ...(hiddenBy ? { hiddenBy } : {}),
       ...(maybe ? { maybeSkipped: true as const } : {}),
@@ -501,6 +515,8 @@ interface CommandSegment {
   masked: string;
   /** What stands between this segment and the next one. */
   joint: string;
+  /** Where it begins in the command. */
+  place: number;
 }
 
 /**
@@ -514,7 +530,17 @@ interface CommandSegment {
  * but not separator count: `rg 'a|b'` is two parts split raw and one split masked, so matching
  * them up by index shows the reader a different segment than the one that matched.
  */
-function splitSegments(command: string): CommandSegment[] {
+function splitSegments(command: string): readonly CommandSegment[] {
+  // Checks, commits and dangerous steps of one command are looked for one after the other.
+  if (command !== lastSplit.command) lastSplit = { command, segments: split(command) };
+  return lastSplit.segments;
+}
+let lastSplit: { command: string; segments: readonly CommandSegment[] } = {
+  command: '',
+  segments: [],
+};
+
+function split(command: string): CommandSegment[] {
   // A line that ends in a backslash goes on in the next one.
   const joined = command.replace(/\\\r?\n/g, (m) => ' '.repeat(m.length));
   const masked = maskLiterals(joined);
@@ -526,10 +552,11 @@ function splitSegments(command: string): CommandSegment[] {
       real: joined.slice(start, m.index),
       masked: masked.slice(start, m.index),
       joint: m[0],
+      place: start,
     });
     start = m.index + m[0].length;
   }
-  out.push({ real: joined.slice(start), masked: masked.slice(start), joint: '' });
+  out.push({ real: joined.slice(start), masked: masked.slice(start), joint: '', place: start });
   return out;
 }
 

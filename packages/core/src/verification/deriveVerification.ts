@@ -157,6 +157,7 @@ export function deriveVerifications(
       seq,
       command: activity.input.command,
       check: check.check,
+      place: check.place,
       ...(check.folder === undefined ? {} : { folder: check.folder }),
       runner: summary?.runner ?? check.runner,
       method,

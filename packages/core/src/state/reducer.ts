@@ -9,6 +9,7 @@ import type {
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { plainText } from '../claims/markdown.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
+import { commandWrites } from '../shell/commandWrites.ts';
 import { plannedChecks } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
@@ -595,13 +596,17 @@ function onAgentUsage(state: RunState, e: StoredEventOf<'agent.usage'>) {
   });
 }
 
-/** The input as the state keeps it. A long command is cut, so its checks are read first. */
-function keptInput(input: ToolInput, cwd: string): Pick<Activity, 'input' | 'checks'> {
-  if (input.kind !== 'command' || input.command.length <= 1200) return { input };
+/** The input as the state keeps it. A long command is cut, so what it checks and writes is read first. */
+function keptInput(input: ToolInput, cwd: string): Pick<Activity, 'input' | 'checks' | 'writes'> {
+  if (input.kind !== 'command') return { input };
+  const found = commandWrites(input.command, input.cwd ?? (cwd || undefined));
+  const writes = found.files.length + found.unread.length > 0 ? { writes: found } : {};
+  if (input.command.length <= 1200) return { input, ...writes };
   const checks = plannedChecks(input.command, input.cwd ?? (cwd || undefined));
   return {
     input: { ...input, command: `${input.command.slice(0, 1200)}…` },
     ...(checks.length > 0 ? { checks } : {}),
+    ...writes,
   };
 }
 

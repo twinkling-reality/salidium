@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import { commandWrites } from './commandWrites.ts';
+
+const HOME = '/Users/ada/app';
+const files = (command: string, from = HOME) =>
+  commandWrites(command, from).files.map(({ path }) => path.replace(`${HOME}/`, ''));
+const unread = (command: string) => commandWrites(command, HOME).unread.map(({ what }) => what);
+
+describe('files a command changes, read from its words', () => {
+  it.each<[string, string[]]>([
+    ['echo a > a.js', ['a.js']],
+    ['cat a.js >> b.js 2> err.log', ['b.js', 'err.log']],
+    ['npm test 2>&1 >/dev/null', []],
+    ['echo a | tee -a b.js c.js', ['b.js', 'c.js']],
+    ["sed -i '' 's/a/b/' src/a.js", ['src/a.js']],
+    ["sed -i.bak -E -e 's/a/b/' -e 's/c/d/' src/a.js src/b.js", ['src/a.js', 'src/b.js']],
+    ["sed -n '1,3p' src/a.js", []],
+    ["perl -0pi -e 's/a/b/' a.pl b.pl", ['a.pl', 'b.pl']],
+    ['mv a.js src/', ['src/a.js']],
+    ['cp a.js b.js', ['b.js']],
+    ['cp a.js b.js src', ['src/a.js', 'src/b.js']],
+    ['rm -f a.js && touch b.js', ['a.js', 'b.js']],
+    [
+      'git mv a.js b.js; git rm c.js; git checkout -- d.js; git restore e.js',
+      ['b.js', 'c.js', 'd.js', 'e.js'],
+    ],
+    ['git restore --staged a.js; git checkout -b topic', []],
+    ['cd packages/api && echo a > b.js', ['packages/api/b.js']],
+    ['(cd web && echo a > a.js); echo b > b.js', ['web/a.js', 'b.js']],
+    ['echo a > "$HOME/notes.md"', ['/Users/ada/notes.md']],
+    ['F=src/a.js; sed -i s/a/b/ "$F"', ['src/a.js']],
+    ['for f in a b; do echo x > "src/$f.js"; done', ['src/a.js', 'src/b.js']],
+    ['touch src/{a,b}.js', ['src/a.js', 'src/b.js']],
+    ["cat > a.md <<'EOF'\nit's > b.md\nEOF\necho x > c.md", ['a.md', 'c.md']],
+    ["apply_patch <<'EOF'\n*** Update File: a.js\n*** Add File: b.js\nEOF", ['a.js', 'b.js']],
+    ["git apply <<'EOF'\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\nEOF", ['a.js']],
+    ['bash -c "echo a > a.js"', ['a.js']],
+    ['curl -sSo a.json https://example.com', ['a.json']],
+  ])('%s', (command, expected) => {
+    expect(files(command)).toEqual(expected);
+  });
+
+  it.each([
+    'git commit -m "it\'s > a.js; rm b.js"',
+    "echo 'a > b.js'",
+    'ssh host "rm a.js"',
+    'grep -rn "sed -i" src # > a.js',
+    'echo a > /tmp/a.js; D=$(mktemp -d); echo a > $D/b.js; echo a > "$TMPDIR/c.js"',
+    'echo a > node_modules/x/a.js; rm -rf dist coverage',
+    'node -e "console.log(1)"',
+    'prettier --check .; ruff check .; npm ci',
+    'diff <(ls a) <(ls b)',
+  ])('names nothing for %s', (command) => {
+    expect(commandWrites(command, HOME)).toEqual({ files: [], unread: [] });
+  });
+
+  it.each<[string, string[]]>([
+    ['npx prettier --write .', ['prettier --write']],
+    ['pnpm exec biome check --write src', ['biome --write']],
+    ['npm install left-pad', ['npm install']],
+    ['git stash pop && git pull', ['git stash', 'git pull']],
+    ["grep -rl a src | xargs sed -i 's/a/b/'", ['xargs sed -i']],
+    ['echo a > "$1/a.js"', ['a redirection']],
+    ['cd "$X" && echo a > a.js', ['a redirection']],
+    ["python3 - <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF", ['a python script']],
+  ])('says that %s writes files it does not name', (command, expected) => {
+    expect(files(command)).toEqual([]);
+    expect(unread(command)).toEqual(expected);
+  });
+
+  it('counts a folder in a temporary place as the project when the session works there', () => {
+    expect(files('echo a > a.js; echo b > /tmp/b.js', '/private/tmp/try')).toEqual([
+      '/private/tmp/try/a.js',
+    ]);
+  });
+
+  it('tells where in the command a change stands, and what it waits for', () => {
+    const command = 'echo a > a.js; npm test && cp b.js c.js';
+    expect(commandWrites(command, HOME).files).toEqual([
+      { path: `${HOME}/a.js`, change: 'update', place: 0 },
+      { path: `${HOME}/c.js`, change: 'update', place: 27, needs: 15 },
+    ]);
+  });
+});
+
+describe('files a script in a command changes', () => {
+  const python = (body: string) => files(`python3 - <<'EOF'\n${body}\nEOF`);
+  const node = (body: string) => files(`node --input-type=module - <<'EOF'\n${body}\nEOF`);
+
+  it.each<[string, string, string[]]>([
+    ['a name it opens to write', "open('a.py', 'w').write('x')", ['a.py']],
+    [
+      'a name it reads and writes',
+      "p = 'a.py'\ns = open(p).read()\nopen(p, 'w').write(s)",
+      ['a.py'],
+    ],
+    ['not one it only reads', "s = open('a.py').read()\nopen('b.py', 'w').write(s)", ['b.py']],
+    [
+      'a path object',
+      "from pathlib import Path\nPath('src') / 'a.py'\nPath('src/b.py').write_text('x')",
+      ['src/a.py', 'src/b.py'],
+    ],
+    [
+      'a loop',
+      "for n in ['de', 'fr']:\n  with open(f'locales/{n}.json', 'w') as f: f.write('x')",
+      ['locales/de.json', 'locales/fr.json'],
+    ],
+    [
+      'the keys of a table',
+      "edits = {'a.py': 1, 'b.py': 2}\nfor name, x in edits.items():\n  open('src/' + name, 'w')",
+      ['src/a.py', 'src/b.py'],
+    ],
+    ['no name inside a text', `open('a.py', 'w').write("import x from './b.js'")`, ['a.py']],
+    ['its own function', "def sub(p, a): open(p, 'w').write(a)\nsub('a.py', 'see b.py')", ['a.py']],
+  ])('reads %s in Python', (_, body, expected) => {
+    expect(python(body)).toEqual(expected);
+  });
+
+  it.each<[string, string, string[]]>([
+    ['a name', "import fs from 'node:fs';\nfs.writeFileSync('a.js', `it's ${1}`);", ['a.js']],
+    [
+      'a loop',
+      "for (const n of ['a', 'b']) writeFileSync(`src/${n}.js`, '')",
+      ['src/a.js', 'src/b.js'],
+    ],
+    [
+      'pairs',
+      "for (const [f, t] of Object.entries({ 'a.js': [1], 'b.js': [2] })) writeFileSync(join('src', f), t)",
+      ['src/a.js', 'src/b.js'],
+    ],
+    ['a renamed import', "import { writeFileSync as w } from 'fs';\nw('a.js', '')", ['a.js']],
+    [
+      'past a quote in a regex',
+      "const s = x.replace(/['\"]/g, '');\nwriteFileSync('a.js', s)",
+      ['a.js'],
+    ],
+  ])('reads %s in JavaScript', (_, body, expected) => {
+    expect(node(body)).toEqual(expected);
+  });
+
+  it('reads a script the command wrote before it ran it', () => {
+    expect(files("cat > /tmp/x.py <<'EOF'\nopen('a.py', 'w')\nEOF\npython3 /tmp/x.py")).toEqual([
+      'a.py',
+    ]);
+  });
+});
+
+it('takes no longer for a command that is made to be hard to read', () => {
+  const hard = [
+    '$(('.repeat(60_000),
+    '${'.repeat(90_000),
+    '{a,b}'.repeat(40_000),
+    `${'A=$A$A; '.repeat(3_000)}echo > $A`,
+    `node -e '${'(/[ '.repeat(40_000)} writeFileSync("a.js")'`,
+    `python3 -c "open('a','w'); ${"f'{ ".repeat(40_000)}"`,
+    `python3 -c "open('a','w'); ${'['.repeat(150_000)}"`,
+    `python3 -c "open('a','w'); ${'x = [x, '.repeat(20_000)}"`,
+    "cat <<'A'\n".repeat(15_000),
+    'echo a > b.js; '.repeat(20_000),
+  ];
+  // Time on the processor, because the clock also counts what other programs do.
+  const started = process.cpuUsage().user;
+  for (const command of hard) commandWrites(command, HOME);
+  expect((process.cpuUsage().user - started) / 1000).toBeLessThan(5_000);
+});

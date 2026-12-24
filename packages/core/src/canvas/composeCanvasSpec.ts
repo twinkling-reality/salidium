@@ -16,7 +16,7 @@ import type {
   SessionArchetype,
   SessionFreshness,
 } from '@salidium/protocol';
-import type { FileRow, SessionView } from '../projections/projectSession.ts';
+import { type FileRow, lineDelta, type SessionView } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
 import type { Explanation } from '../state/runState.ts';
 import { isFullCodePass, openFailures } from '../verification/judgeRuns.ts';
@@ -671,6 +671,7 @@ export function composeCanvasBrief(
     if (file.lastCallId) refs.push(`call:${file.lastCallId}`);
     const drift = delta?.driftByPath[file.path];
     const deltaStatus = drift && drift !== 'unchanged' ? drift : undefined;
+    const lines = lineDelta(file);
     const defaultTone: CanvasBriefTokenSegment['tone'] =
       deltaStatus === 'regressed'
         ? 'bad'
@@ -683,13 +684,15 @@ export function composeCanvasBrief(
       kind: 'token',
       tokenKind: 'file',
       label: disambiguateFileLabel(file.path, allKnownPaths),
-      ...(includeDelta ? { detail: `+${file.linesAdded} -${file.linesRemoved}` } : {}),
-      epistemic: 'observed',
+      ...(includeDelta && lines ? { detail: lines } : {}),
+      epistemic: file.inferred ? 'inferred' : 'observed',
       tone: opts?.tone ?? defaultTone,
       refs,
       ...(file.lastCallId ? { actionRef: file.lastCallId } : {}),
       focusPath: file.path,
-      ...(includeDelta ? { additions: file.linesAdded, deletions: file.linesRemoved } : {}),
+      ...(includeDelta && !file.linesUnknown
+        ? { additions: file.linesAdded, deletions: file.linesRemoved }
+        : {}),
       ...(deltaStatus ? { deltaStatus } : {}),
     };
   };

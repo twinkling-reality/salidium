@@ -102,8 +102,13 @@ export interface FileRow {
   kinds: FileState['kinds'];
   lastChangedAt: string;
   lastChangeSeq?: number;
+  lastChangePlace?: number;
   lastCallId: string;
   lastAgentId?: string;
+  /** A command changed it, so its lines are not known and the counts are floors. */
+  linesUnknown?: true;
+  /** Only the words of commands say that it changed. */
+  inferred?: true;
   /** A full-scope passing check ran after the last change (derived; see verifiedBy). */
   verifiedAfter: boolean;
   /** Whether post-edit verification came from behavioral test execution or static type/build check. */
@@ -154,6 +159,8 @@ export interface VerificationRow {
   check?: string;
   folder?: string | null;
   others?: Verification['others'];
+  /** Where in its command it stands, to tell it from a change in the same command. */
+  place?: number;
   /** What limits the result, in one sentence: why it is not known, or how it was read. */
   note?: string;
   exit: ExitStatus;
@@ -294,6 +301,8 @@ export interface SessionView {
     commits: CommitRow[];
     /** Without a recorded edit: why files may have changed all the same. */
     unrecorded?: string;
+    /** With recorded edits: commands that may have changed more files than the list names. */
+    unread?: Line;
   };
   verified: {
     glance: string;
@@ -473,6 +482,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const whatNow = whatLines(state, effectiveActiveCall, currentTurn, files, status)[0];
 
   const unrecorded = unrecordedChanges(state);
+  const unread = unreadChanges(state);
   // The end of a background task can start a turn nobody asked for: the last request still stands.
   const asked = state.turns.findLast((turn) => turn.prompt);
 
@@ -522,6 +532,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
         .map((a) => toCommandRow(state, a)),
       commits: state.git.commits.map((c) => ({ sha: c.sha, at: c.at, callId: c.callId })),
       ...(unrecorded ? { unrecorded } : {}),
+      ...(unread ? { unread } : {}),
     },
     verified: {
       glance: verifiedGlance(state, latestVerification),
@@ -705,13 +716,15 @@ function verdict(
     newestRun(covering.filter((run) => run.method === 'test')) ??
     newestRun(covering) ??
     judged.lastPass;
+  const later = pass && unreadAfter(state, pass);
   if (pass)
     return {
       headline: describeVerification(pass),
       tone: 'pass',
       epistemic: pass.outcomeEpistemic,
-      because:
-        changed > 0 && pass.method !== 'test'
+      because: later
+        ? `${later.replace(/^a /, 'A ')} ran after this check and may have changed files.`
+        : changed > 0 && pass.method !== 'test'
           ? `${pass.method === 'typecheck' ? 'Types checked' : 'Built'} after the last edit, no test run was seen.`
           : pass.caveats.includes('exit-inferred')
             ? explainRun(pass)
@@ -760,12 +773,56 @@ export function unrecordedChanges(state: RunState): string | undefined {
   const commits = state.git.commits.length;
   if (commits > 0)
     return `No edits recorded by edit tools. The session made ${commits} commit${commits === 1 ? '' : 's'}.`;
+  const unread = unreadPrograms(state);
+  if (unread)
+    return `No edits recorded by edit tools. Commands ran that change files without naming them: ${unread}.`;
   const wrote = Object.values(state.activities).some(
     (a) => a.input.kind === 'command' && a.status !== 'running' && mayWriteFiles(a.input.command),
   );
   return wrote
     ? 'No edits recorded by edit tools. Commands ran that may have changed files.'
     : undefined;
+}
+
+/** The lines of a change as `+3 -1`. Undefined when nothing says them, which is not `+0 -0`. */
+export function lineDelta(
+  counts: { linesAdded: number; linesRemoved: number; linesUnknown?: true },
+  minus = '-',
+): string | undefined {
+  if (counts.linesAdded + counts.linesRemoved === 0) return undefined;
+  return `${counts.linesUnknown ? 'at least ' : ''}+${counts.linesAdded} ${minus}${counts.linesRemoved}`;
+}
+
+/** The programs that changed files without naming them, each once, the newest first. */
+function unreadPrograms(state: RunState): string | undefined {
+  const programs = [...new Set((state.unreadChanges ?? []).map(({ what }) => what).reverse())];
+  if (programs.length === 0) return undefined;
+  const more = programs.length - 3;
+  return `${programs.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+function unreadChanges(state: RunState): Line | undefined {
+  const programs = unreadPrograms(state);
+  const count = state.counters.unreadChanges ?? 0;
+  if (!programs || state.counters.filesChanged === 0) return undefined;
+  return {
+    text: `${count === 1 ? 'A command' : `${count} commands`} may have changed more files: ${programs}.`,
+    epistemic: 'inferred',
+    refs: [...new Set((state.unreadChanges ?? []).map(({ callId }) => callId))].slice(-16),
+  };
+}
+
+/** The newest program that changed files without naming them after a run began. */
+function unreadAfter(state: RunState, run: Verification): string | undefined {
+  return state.unreadChanges?.findLast(
+    ({ at, seq, callId, place }) =>
+      !beganAfter(run, {
+        lastChangedAt: at,
+        lastChangeSeq: seq,
+        lastCallId: callId,
+        lastChangePlace: place,
+      }),
+  )?.what;
 }
 
 function claimLine(c: Claim): Line {
@@ -871,13 +928,14 @@ function whatLines(
 
 function changesGlance(state: RunState): string {
   const c = state.counters;
+  const lines = lineDelta(c, '−');
   const parts: string[] = [];
   parts.push(
     c.filesChanged === 0
       ? unrecordedChanges(state)
         ? 'No edits recorded'
         : 'No files changed'
-      : `${c.filesChanged} file${c.filesChanged === 1 ? '' : 's'} changed (+${c.linesAdded} −${c.linesRemoved})`,
+      : `${c.filesChanged} file${c.filesChanged === 1 ? '' : 's'} changed${lines ? ` (${lines})` : ''}`,
   );
   if (c.commands > 0) parts.push(`${c.commands} command${c.commands === 1 ? '' : 's'}`);
   if (state.git.commits.length > 0)
@@ -994,6 +1052,7 @@ function toVerificationRow(state: RunState, v: Verification): VerificationRow {
     ...(v.check ? { check: v.check } : {}),
     ...(v.folder === undefined ? {} : { folder: v.folder }),
     ...(v.others ? { others: v.others } : {}),
+    ...(v.place === undefined ? {} : { place: v.place }),
     ...(note ? { note } : {}),
     ...(v.summary ? { summary: v.summary } : {}),
     ...(v.visualObservation ? { visualObservation: v.visualObservation } : {}),
@@ -1067,6 +1126,9 @@ function toFileRow(state: RunState, f: FileState, coveredBy: Verification | unde
     kinds: f.kinds,
     lastChangedAt: f.lastChangedAt,
     lastChangeSeq: f.lastChangeSeq,
+    ...(f.lastChangePlace === undefined ? {} : { lastChangePlace: f.lastChangePlace }),
+    ...(f.linesUnknown ? { linesUnknown: true as const } : {}),
+    ...(f.inferred ? { inferred: true as const } : {}),
     lastCallId: f.lastCallId,
     lastAgentId: f.lastAgentId,
     verifiedAfter: coveredBy !== undefined,

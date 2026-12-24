@@ -13,6 +13,7 @@ import type {
   ToolKind,
   ToolResult,
 } from '@salidium/protocol';
+import type { CommandWrites } from '../shell/commandWrites.ts';
 import type { PlannedCheck } from '../verification/classifyCommand.ts';
 
 /**
@@ -79,6 +80,8 @@ export interface RunState {
    * reading its processes as commands of their own.
    */
   absorbedCalls: Record<string, string>;
+  /** The newest commands that write files their words do not name. */
+  unreadChanges?: UnreadChange[];
   files: Record<string, FileState>;
   /**
    * The repository Salidium found holding each changed path, by absolute path, from `file.located`.
@@ -146,6 +149,8 @@ export interface Activity {
   durationMs?: number;
   /** The checks of a command too long to keep whole, read before it was cut. */
   checks?: PlannedCheck[];
+  /** The files a command changes, read before it was cut. Absent: none that its words tell. */
+  writes?: CommandWrites;
   status: ActivityStatus;
   /** Conflicting terminal records were observed for this call; no later duplicate may pick one. */
   sourceConflict?: boolean;
@@ -186,6 +191,22 @@ export interface FileState {
   userModifiedBefore?: boolean;
   /** Some change replaced the file without its prior content, so `linesRemoved` is a floor. */
   linesRemovedUnknown?: true;
+  /** A command changed it, which no record gives lines for, so both counts are floors. */
+  linesUnknown?: true;
+  /** Only the words of commands say that it changed. */
+  inferred?: true;
+  /** Where in the command of `lastCallId` the last change stands. */
+  lastChangePlace?: number;
+}
+
+/** A command that writes, but whose words do not say which files. */
+export interface UnreadChange {
+  /** The program, as `prettier --write`. */
+  what: string;
+  at: string;
+  seq: number;
+  callId: string;
+  place: number;
 }
 
 export type VerificationMethod = 'test' | 'typecheck' | 'lint' | 'build' | 'design' | 'other';
@@ -235,6 +256,8 @@ export interface Verification {
   check?: string;
   /** Where it ran. Null: the command names a place that cannot be read. */
   folder?: string | null;
+  /** Where in the command it stands. */
+  place?: number;
   /** The later checks of a failed command that may be the one that failed instead of this one. */
   others?: OtherCheck[];
   /** How the outcome was established: exit code observed, summary parsed, or both. */
@@ -382,6 +405,10 @@ export interface GitState {
 export interface Counters {
   /** Some file's removed line count is unknown, so `linesRemoved` is a floor. */
   linesRemovedUnknown?: true;
+  /** Some file was changed by a command, so both line counts are floors. */
+  linesUnknown?: true;
+  /** Commands that write files nobody can name. */
+  unreadChanges?: number;
   turns: number;
   toolCalls: number;
   toolFailures: number;

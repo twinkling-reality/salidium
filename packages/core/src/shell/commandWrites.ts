@@ -1,0 +1,963 @@
+import type { FileChangeKind } from '@salidium/protocol';
+import { maskHeredocs } from '../heredocs.ts';
+import { isWithinFolder, pathBelow } from '../verification/folders.ts';
+import { looksLikeFile, type ScriptLanguage, scriptWrites } from './scriptWrites.ts';
+
+/**
+ * Which files a command changes, read from its words. Agents edit with `sed`, here-documents and
+ * short scripts as often as with an edit tool, and no record says what those wrote.
+ */
+
+export interface CommandWrite {
+  /** Absolute where the folder is known. A glob stands as it was written. */
+  path: string;
+  change: FileChangeKind;
+  movedFrom?: string;
+  /** Where in the command it stands, to tell a check before it from one after it. */
+  place: number;
+  /** It runs only when all steps since this place passed (`npm test && cp a b`). */
+  needs?: number;
+}
+
+export interface UnreadWrite {
+  /** The program, as `prettier --write`. Never the text of a script. */
+  what: string;
+  place: number;
+  needs?: number;
+}
+
+export interface CommandWrites {
+  files: CommandWrite[];
+  /** Steps that write, but whose files the words do not name. */
+  unread: UnreadWrite[];
+}
+
+const MAX_COMMAND = 400_000;
+const MAX_FILES = 200;
+const MAX_UNREAD = 20;
+const MAX_DEPTH = 3;
+const MAX_WORD = 100_000;
+
+/*
+ * A word keeps what the shell would still replace as a mark, so a `*` in quotes stays a letter.
+ * These code points are for private use and stand in no command.
+ */
+const mark = (n: number) => String.fromCharCode(0xe010 + n);
+const STAR = mark(0);
+const OPEN = mark(1);
+const COMMA = mark(2);
+const CLOSE = mark(3);
+const VAR = mark(4);
+const END = mark(5);
+const LOST = mark(6);
+const SET = mark(7);
+
+const TO_EXPAND = new RegExp(`[${LOST}${VAR}${OPEN}]`);
+const MARKS = new RegExp(`[${STAR}${SET}${OPEN}${CLOSE}${COMMA}]`);
+
+interface Word {
+  text: string;
+  place: number;
+}
+
+interface Step {
+  words: Word[];
+  /** Targets of `>` and its like. */
+  outputs: Word[];
+  place: number;
+  /** What stands before it. */
+  joint: string;
+  /** Brackets opened and closed just before it. */
+  opened: number;
+  closed: number;
+}
+
+const TEMPORARY = '/tmp/_';
+
+/** What `$(...)` gives where that is plain, as a word. */
+function substituted(script: string): string {
+  const text = script.trim();
+  if (/^mktemp\b/.test(text)) return TEMPORARY;
+  if (/^git rev-parse --show-toplevel$/.test(text)) return `${VAR}TOP${END}`;
+  if (text === 'pwd') return `${VAR}PWD${END}`;
+  return LOST;
+}
+
+const SPECIAL: Readonly<Record<string, string | undefined>> = {
+  '*': STAR,
+  '?': STAR,
+  '[': SET,
+  '{': OPEN,
+  '}': CLOSE,
+  ',': COMMA,
+};
+const LETTERS = /[\w./:=@%+~^!-]+/y;
+const BLANK = /[^\S\n]+/y;
+const QUOTED = /[^"\\$]+/y;
+
+/** Splits a command whose here-documents are blanked into steps. Lengths and places stay. */
+function steps(command: string): Step[] {
+  const out: Step[] = [];
+  let words: Word[] = [];
+  let outputs: Word[] = [];
+  let text = '';
+  let begun = -1;
+  let start = -1;
+  let redirect: 'out' | 'drop' | undefined;
+  let joint = '';
+  let opened = 0;
+  let closed = 0;
+  const begin = (at: number) => {
+    if (begun < 0) begun = at;
+    if (start < 0) start = at;
+  };
+  const endWord = () => {
+    if (begun >= 0) {
+      if (redirect === 'out') outputs.push({ text, place: begun });
+      else if (redirect === undefined) words.push({ text, place: begun });
+      redirect = undefined;
+    }
+    text = '';
+    begun = -1;
+  };
+  const endStep = (next: string) => {
+    endWord();
+    redirect = undefined;
+    if (words.length > 0 || outputs.length > 0) {
+      out.push({ words, outputs, place: start, joint, opened, closed });
+      joint = next;
+      opened = 0;
+      closed = 0;
+    } else if (next && next !== '\n') joint = next;
+    words = [];
+    outputs = [];
+    start = -1;
+  };
+  let at = 0;
+  /** `$name`, `${name}`, `$(...)` and what the shell puts there, or nothing when it is a plain `$`. */
+  const variable = (): boolean => {
+    const rest = /\$(?:([A-Za-z_]\w*|[0-9@*#?])|\{([A-Za-z_]\w*)\}|(\{))/y;
+    rest.lastIndex = at;
+    const m = rest.exec(command);
+    if (m) {
+      if (m[3]) {
+        const end = command.indexOf('}', at);
+        text += LOST;
+        at = end < 0 ? command.length : end + 1;
+      } else {
+        text += `${VAR}${m[1] ?? m[2]}${END}`;
+        at += m[0].length;
+      }
+      return true;
+    }
+    if (command[at + 1] === '(') {
+      const end = closing(command, at + 1);
+      text += substituted(command.slice(at + 2, end));
+      at = end + 1;
+      return true;
+    }
+    return false;
+  };
+  while (at < command.length) {
+    const char = command[at] ?? '';
+    const next = command[at + 1] ?? '';
+    if (char === ' ' || char === '\t' || char === '\r') {
+      endWord();
+      BLANK.lastIndex = at;
+      at += BLANK.exec(command)?.[0].length ?? 1;
+    } else if (char === '\\') {
+      if (next === '\n') at += 2;
+      else {
+        begin(at);
+        text += next;
+        at += 2;
+      }
+    } else if (char === "'") {
+      begin(at);
+      const end = command.indexOf("'", at + 1);
+      text += command.slice(at + 1, end < 0 ? command.length : end);
+      at = end < 0 ? command.length : end + 1;
+    } else if (char === '"') {
+      begin(at);
+      at += 1;
+      while (at < command.length && command[at] !== '"') {
+        if (command[at] === '\\') {
+          const escaped = command[at + 1] ?? '';
+          text += /[$`"\\\n]/.test(escaped) ? escaped : `\\${escaped}`;
+          at += 2;
+        } else if (command[at] === '$' && variable()) continue;
+        else {
+          QUOTED.lastIndex = at;
+          const run = QUOTED.exec(command)?.[0] ?? command[at] ?? '';
+          text += run;
+          at += run.length;
+        }
+      }
+      at += 1;
+    } else if (char === '$') {
+      begin(at);
+      if (!variable()) {
+        text += char;
+        at += 1;
+      }
+    } else if (char === '`') {
+      begin(at);
+      const end = command.indexOf('`', at + 1);
+      text += substituted(command.slice(at + 1, end < 0 ? command.length : end));
+      at = end < 0 ? command.length : end + 1;
+    } else if (char === '#' && begun < 0) {
+      const end = command.indexOf('\n', at);
+      at = end < 0 ? command.length : end;
+    } else if (char === '\n' || char === ';') {
+      endStep(char);
+      at += 1;
+    } else if (char === '&' && next === '>') {
+      endWord();
+      begin(at);
+      begun = -1;
+      redirect = 'out';
+      at += command[at + 2] === '>' ? 3 : 2;
+    } else if (char === '&' || char === '|') {
+      const joined = next === char ? char + char : char;
+      endStep(joined);
+      at += joined.length;
+    } else if (char === '(') {
+      // `name() {` is a function; anything else is a shell of its own.
+      endStep('');
+      opened += 1;
+      at += 1;
+    } else if (char === ')') {
+      endStep('');
+      closed += 1;
+      at += 1;
+    } else if (char === '<') {
+      endWord();
+      redirect = 'drop';
+      at += command.startsWith('<<<', at) ? 3 : next === '(' ? 1 : 1;
+      if (next === '(') {
+        at = closing(command, at) + 1;
+        redirect = undefined;
+      }
+    } else if (char === '>') {
+      // `2>` belongs to the redirection, and `>&2` names no file.
+      if (/^\d$/.test(text)) {
+        text = '';
+        begun = -1;
+      }
+      endWord();
+      if (start < 0) start = at;
+      at += 1;
+      if (command[at] === '(') {
+        at = closing(command, at) + 1;
+        continue;
+      }
+      while (command[at] === '>' || command[at] === '|') at += 1;
+      if (command[at] === '&') {
+        at += 1;
+        redirect = /[\d-]/.test(command[at] ?? '') ? 'drop' : 'out';
+      } else redirect = 'out';
+    } else {
+      begin(at);
+      const special = SPECIAL[char];
+      if (special) {
+        text += special;
+        at += 1;
+      } else {
+        // Letters come in runs, and most of a command is letters.
+        LETTERS.lastIndex = at;
+        const run = LETTERS.exec(command)?.[0] ?? char;
+        text += run;
+        at += run.length;
+      }
+    }
+  }
+  endStep('');
+  return out;
+}
+
+/** The place of the bracket that closes the one at `open`, past quotes. */
+function closing(text: string, open: number): number {
+  let depth = 0;
+  for (let at = open; at < text.length; at += 1) {
+    const char = text[at];
+    if (char === '\\') at += 1;
+    else if (char === "'") {
+      const end = text.indexOf("'", at + 1);
+      if (end < 0) return text.length;
+      at = end;
+    } else if (char === '(') depth += 1;
+    else if (char === ')') {
+      depth -= 1;
+      if (depth === 0) return at;
+    }
+  }
+  return text.length;
+}
+
+type Variables = Map<string, string[] | undefined>;
+
+/** The words a word can stand for, or nothing when it holds a value the command does not say. */
+function expand(word: string, variables: Variables): string[] | undefined {
+  // A long word is a script or a text, and no list of names to spell out.
+  if (word.length > 4000 && (word.includes(VAR) || word.includes(OPEN))) return undefined;
+  if (!TO_EXPAND.test(word)) return [word];
+  let out = [''];
+  let at = 0;
+  const put = (values: string[]) => {
+    const next: string[] = [];
+    for (const a of out)
+      for (const b of values)
+        if (next.length < MAX_FILES && a.length + b.length < MAX_WORD) next.push(a + b);
+    out = next;
+  };
+  while (at < word.length) {
+    const char = word[at] ?? '';
+    if (char === LOST) return undefined;
+    if (char === VAR) {
+      const end = word.indexOf(END, at);
+      const values = variables.get(word.slice(at + 1, end));
+      if (!values) return undefined;
+      put(values);
+      at = end + 1;
+      continue;
+    }
+    if (char === OPEN) {
+      const end = word.indexOf(CLOSE, at);
+      const inner = end < 0 ? '' : word.slice(at + 1, end);
+      if (inner.includes(COMMA) && !inner.includes(OPEN)) {
+        const values = inner.split(COMMA).map((part) => expand(part, variables));
+        if (values.some((value) => value === undefined)) return undefined;
+        put(values.flatMap((value) => value ?? []));
+        at = end + 1;
+        continue;
+      }
+    }
+    let end = at + 1;
+    while (end < word.length && ![LOST, VAR, OPEN].includes(word[end] ?? '')) end += 1;
+    put([word.slice(at, end)]);
+    at = end;
+  }
+  return out;
+}
+
+/** Puts the shell's own marks back as they were written. */
+function plain(text: string): string {
+  if (!MARKS.test(text)) return text;
+  return text
+    .replaceAll(STAR, '*')
+    .replaceAll(SET, '[')
+    .replaceAll(OPEN, '{')
+    .replaceAll(CLOSE, '}')
+    .replaceAll(COMMA, ',');
+}
+
+const KEYWORDS = new Set([
+  'do',
+  'then',
+  'else',
+  'elif',
+  'if',
+  'while',
+  'until',
+  '!',
+  '{',
+  '}',
+  'time',
+]);
+/** Programs that run the one after them, with the options of theirs that take a value. */
+const PREFIXES: Readonly<Record<string, string>> = {
+  sudo: '-u -g',
+  env: '-u -C',
+  command: '',
+  exec: '-a',
+  nohup: '',
+  nice: '-n',
+  time: '',
+  timeout: '-k -s',
+  gtimeout: '-k -s',
+  npx: '-p --package',
+  bunx: '',
+  caffeinate: '-t -w',
+};
+const ASSIGNMENT = /^([A-Za-z_]\w*)\+?=/;
+const SHELL = /^(?:ba|z|da|k)?sh$/;
+
+const FORMATTERS: ReadonlyArray<[program: RegExp, writes: RegExp]> = [
+  [/^prettier$/, /^(?:--write|-w)$/],
+  [
+    /^(?:eslint|stylelint|oxlint|markdownlint|rubocop|tslint)$/,
+    /^(?:--fix|--fix-type|-a|-A|--autocorrect)$/,
+  ],
+  [/^biome$/, /^(?:--write|--fix|--apply|--apply-unsafe)$/],
+  [/^(?:gofmt|goimports|shfmt)$/, /^-w$/],
+  [/^ruff$/, /^(?:--fix|format)$/],
+  [/^(?:black|isort|autopep8|rustfmt|swiftformat)$/, /^/],
+  [/^(?:vitest|jest|playwright)$/, /^(?:-u|--update|--updateSnapshot|--update-snapshots)$/],
+  [/^cargo$/, /^(?:fmt|fix|add|remove)$/],
+  [/^go$/, /^(?:fmt|get)$/],
+  [
+    /^(?:npm|pnpm|yarn|bun)$/,
+    /^(?:install|i|add|remove|rm|uninstall|update|up|upgrade|version|dedupe)$/,
+  ],
+  [/^(?:tar|bsdtar)$/, /^-?[a-zA-Z]*x[a-zA-Z]*$/],
+  [/^unzip$/, /^/],
+  [/^rsync$/, /^/],
+];
+const ONLY_LOOKS =
+  /^(?:--check|--diff|--dry-run|-l|--list-different|--help|-h|--version|--frozen-lockfile)$/;
+const GIT_MOVES = new Set([
+  'pull',
+  'merge',
+  'rebase',
+  'cherry-pick',
+  'revert',
+  'stash',
+  'reset',
+  'switch',
+  'am',
+]);
+/** Folders a build or an install makes. Their files are nobody's work. */
+const GENERATED =
+  /(?:^|\/)(?:node_modules|\.git|dist|build|out|target|coverage|\.next|\.nuxt|\.cache|\.turbo|__pycache__|\.pytest_cache|\.venv|venv|test-results|playwright-report)(?:\/|$)|\.pyc$|\.DS_Store$/;
+
+/** A word that can write, or a redirection to a file. Most commands of an agent only look. */
+const MAY_WRITE =
+  />(?!\s*(?:&\d|\/dev\/null))|\b(?:sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
+
+export function commandWrites(command: string, from?: string): CommandWrites {
+  if (!MAY_WRITE.test(command)) return { files: [], unread: [] };
+  const reader = new Reading(from || undefined);
+  if (command.length > MAX_COMMAND) {
+    return { files: [], unread: [{ what: 'a very long command', place: 0 }] };
+  }
+  reader.read(command, 0, from || undefined, 0);
+  const files: CommandWrite[] = [];
+  // `src/*.js` is not a file, and how many it stood for is not known.
+  for (const write of reader.files.values()) {
+    if (!write.path.includes('*')) files.push(write);
+    else if (reader.unread.length < MAX_UNREAD) {
+      const { place, needs } = write;
+      const name =
+        from && isWithinFolder(from, write.path) ? pathBelow(from, write.path) : write.path;
+      reader.unread.push({
+        what: `a command on ${name}`,
+        place,
+        ...(needs === undefined ? {} : { needs }),
+      });
+    }
+  }
+  return { files, unread: reader.unread };
+}
+
+class Reading {
+  readonly files = new Map<string, CommandWrite>();
+  readonly unread: UnreadWrite[] = [];
+  readonly #from: string | undefined;
+  /** Scripts the command wrote itself, by the path it gave them. */
+  readonly #scripts = new Map<string, string>();
+  readonly #variables: Variables = new Map();
+  #here: string | null | undefined;
+  #place = 0;
+  #needs: number | undefined;
+
+  constructor(from: string | undefined) {
+    this.#from = from;
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) this.#variables.set(name, [TEMPORARY]);
+    this.#variables.set('HOME', ['~']);
+    if (from) this.#variables.set('TOP', [from]);
+  }
+
+  read(command: string, offset: number, here: string | null | undefined, depth: number): void {
+    this.#here = here;
+    const bodies: Array<{ place: number; text: string }> = [];
+    const text = maskHeredocs(command, (whole, at) => {
+      const opener = /^<<-?\s*(['"]?)\w+\1/.exec(whole)?.[0] ?? '';
+      const first = whole.indexOf('\n');
+      if (first < 0) return whole;
+      const last = whole.lastIndexOf('\n');
+      bodies.push({ place: at, text: whole.slice(first + 1, Math.max(first + 1, last)) });
+      return (
+        ' '.repeat(opener.length) +
+        whole.slice(opener.length, first + 1) +
+        ' '.repeat(whole.length - first - 1)
+      );
+    });
+    const all = steps(text);
+    const folders: Array<string | null | undefined> = [];
+    let body = 0;
+    let chain: number | undefined;
+    for (const [index, step] of all.entries()) {
+      for (let i = 0; i < step.closed; i += 1) if (folders.length > 0) this.#here = folders.pop();
+      for (let i = 0; i < step.opened; i += 1) folders.push(this.#here);
+      const place = offset + step.place;
+      if (step.joint !== '&&' && step.joint !== '|') chain = undefined;
+      else if (step.joint === '&&') chain ??= offset + (all[index - 1]?.place ?? step.place);
+      if (depth === 0) {
+        this.#place = place;
+        this.#needs = chain;
+      }
+      const end = all[index + 1]?.place ?? text.length;
+      const documents: string[] = [];
+      while (body < bodies.length && (bodies[body]?.place ?? 0) < end) {
+        documents.push(bodies[body]?.text ?? '');
+        body += 1;
+      }
+      this.#step(step, documents.join('\n'), depth);
+    }
+  }
+
+  #values(word: Word | undefined): string[] | undefined {
+    if (!word) return undefined;
+    this.#variables.set('PWD', this.#here ? [this.#here] : undefined);
+    return expand(word.text, this.#variables);
+  }
+
+  /** A path seen from where the command stands, or nothing when that is not known. */
+  #resolve(path: string): string | undefined {
+    if (/^(?:\/|~)/.test(path)) {
+      const home = /^\/(?:Users|home)\/[^/]+/.exec(this.#from ?? '')?.[0];
+      return this.#climb('', home ? path.replace(/^~(?=\/|$)/, home) : path);
+    }
+    if (this.#here === null) return undefined;
+    if (this.#here === undefined) return path.replace(/^\.\//, '');
+    return this.#climb(this.#here, path);
+  }
+
+  #climb(base: string, path: string): string {
+    if (path.startsWith('~')) return path;
+    const parts = base.split('/');
+    for (const part of path.split('/'))
+      if (part === '..') parts.pop();
+      else if (part !== '.' && part !== '') parts.push(part);
+    return parts.join('/');
+  }
+
+  #folder(target: string): string | null {
+    if (/[*?]/.test(target)) return null;
+    return this.#resolve(target)?.replace(/(?<=.)\/+$/, '') ?? null;
+  }
+
+  #lost(what: string): void {
+    if (this.unread.length >= MAX_UNREAD) return;
+    if (this.unread.some((known) => known.what === what && known.place === this.#place)) return;
+    this.unread.push({
+      what,
+      place: this.#place,
+      ...(this.#needs === undefined ? {} : { needs: this.#needs }),
+    });
+  }
+
+  #write(value: string, change: FileChangeKind, what: string, movedFrom?: string): void {
+    const text = plain(value);
+    if (text === '' || text === '-' || text.startsWith('/dev/')) return;
+    // A name that was cut or masked, or that is no name at all.
+    if (/[\n\r]|\[redacted|…/i.test(text) || text.length > 500) return void this.#lost(what);
+    const path = this.#resolve(text);
+    if (path === undefined) return void this.#lost(what);
+    if (this.#isAside(path)) return;
+    const known = this.files.get(path);
+    if (!known && this.files.size >= MAX_FILES) return void this.#lost(what);
+    this.files.set(path, {
+      path,
+      change,
+      place: this.#place,
+      ...(movedFrom ? { movedFrom } : {}),
+      ...(this.#needs === undefined ? {} : { needs: this.#needs }),
+    });
+  }
+
+  /** Temporary files and what a build makes are nobody's change to the project. */
+  #isAside(path: string): boolean {
+    const from = this.#from;
+    const inside = from !== undefined && isWithinFolder(from, path);
+    if (GENERATED.test(inside && from ? path.slice(from.length) : path)) return true;
+    return !inside && /^(?:\/private)?\/(?:tmp|var\/folders|var\/tmp)(?:\/|$)/.test(path);
+  }
+
+  #targets(words: readonly Word[], change: FileChangeKind, what: string): void {
+    for (const word of words) {
+      const values = this.#values(word);
+      if (values) for (const value of values) this.#write(value, change, what);
+      else this.#lost(what);
+    }
+  }
+
+  #step(step: Step, body: string, depth: number): void {
+    let words = step.words;
+    let guard = 0;
+    for (;;) {
+      const word = words[0];
+      if (!word || guard++ > 20) break;
+      const bare = plain(word.text);
+      const set = ASSIGNMENT.exec(bare);
+      if (set?.[1]) {
+        const value = expand(word.text.slice(set[0].length), this.#variables);
+        this.#variables.set(set[1], value);
+        words = words.slice(1);
+      } else if (KEYWORDS.has(bare)) words = words.slice(1);
+      else if (/^(?:export|local|declare|readonly)$/.test(bare)) words = words.slice(1);
+      else if (Object.hasOwn(PREFIXES, bare) && words.length > 1) {
+        const valued = (PREFIXES[bare] ?? '').split(' ');
+        let i = 1;
+        while (words[i]?.text.startsWith('-')) i += valued.includes(words[i]?.text ?? '') ? 2 : 1;
+        if (/^g?timeout$/.test(bare)) i += 1;
+        words = words.slice(i);
+      } else if (
+        /^(?:pnpm|npm|yarn|bun|uv|poetry|pipenv)$/.test(bare) &&
+        /^(?:exec|dlx|x|run)$/.test(words[1]?.text ?? '') &&
+        /^(?:prettier|eslint|biome|vitest|jest|playwright|python[\d.]*|node|tsx|ruff|black|isort)$/.test(
+          words[2]?.text ?? '',
+        )
+      )
+        words = words.slice(2);
+      else break;
+    }
+    // A script the command writes to a file, for a later step that runs it.
+    if (body)
+      for (const output of step.outputs)
+        for (const value of this.#values(output) ?? []) {
+          const path = this.#resolve(plain(value));
+          if (path) this.#scripts.set(path, body);
+        }
+    for (const output of step.outputs) this.#targets([output], 'update', 'a redirection');
+    const program = plain(words[0]?.text ?? '').replace(/^.*\//, '');
+    if (!program) return;
+    this.#program(program, words.slice(1), body, depth);
+  }
+
+  #program(program: string, args: Word[], body: string, depth: number): void {
+    const options = args.filter((arg) => /^-./.test(arg.text)).map((arg) => plain(arg.text));
+    const plainArgs = args.filter((arg) => !/^-./.test(arg.text));
+    switch (program) {
+      case 'cd':
+      case 'pushd': {
+        const [target = '~'] = this.#values(plainArgs[0] ?? { text: '~', place: 0 }) ?? [LOST];
+        this.#here = target === LOST ? null : this.#folder(plain(target));
+        return;
+      }
+      case 'for': {
+        const name = plain(args[0]?.text ?? '');
+        if (args[1]?.text !== 'in') return;
+        const values = args.slice(2).map((word) => this.#values(word));
+        this.#variables.set(
+          name,
+          values.some((value) => value === undefined)
+            ? undefined
+            : values.flatMap((value) => value ?? []).slice(0, MAX_FILES),
+        );
+        return;
+      }
+      case 'read':
+        for (const arg of plainArgs) this.#variables.set(plain(arg.text), undefined);
+        return;
+      case 'tee':
+        return void this.#targets(plainArgs, 'update', 'tee');
+      case 'touch':
+      case 'truncate':
+        return void this.#targets(withoutValues(args, '-s -t -d -r'), 'update', program);
+      case 'rm':
+      case 'unlink': {
+        // The names in a folder that goes are not known.
+        const whole = options.some((option) => /^-[a-zA-Z]*[rR]|^--recursive$/.test(option));
+        return void this.#removes(plainArgs, whole, program);
+      }
+      case 'sed':
+      case 'gsed': {
+        if (!options.some((option) => /^-[a-zA-Z]*i|^--in-place/.test(option))) return;
+        const bare = withoutValues(args, '-e -f -l --expression --file').filter(
+          (arg) => arg.text !== '',
+        );
+        const given = options.some((option) =>
+          /^-[a-zA-Z]*[ef]$|^--(?:expression|file)/.test(option),
+        );
+        return void this.#targets(given ? bare : bare.slice(1), 'update', 'sed -i');
+      }
+      case 'perl':
+      case 'ruby': {
+        if (options.some((option) => /^-[a-zA-Z0-9]*i/.test(option))) {
+          const given = options.some((option) => /^-[a-zA-Z0-9.]*e$/.test(option));
+          const bare: Word[] = [];
+          for (let i = 0; i < args.length; i += 1) {
+            const text = args[i]?.text ?? '';
+            if (/^-[a-zA-Z0-9.]*e$/.test(text)) i += 1;
+            else if (!text.startsWith('-')) bare.push(args[i] as Word);
+          }
+          return void this.#targets(given ? bare : bare.slice(1), 'update', `${program} -i`);
+        }
+        return void this.#script(program, 'other', args, body);
+      }
+      case 'awk':
+      case 'gawk':
+        if (/\binplace\b/.test(args.map((arg) => arg.text).join(' ')))
+          this.#targets(withoutValues(args, '-i -v -F -f').slice(1), 'update', 'awk -i inplace');
+        return;
+      case 'mv':
+      case 'cp':
+      case 'install':
+        return void this.#copies(withoutValues(args, '-m -o -g -S'), options, program);
+      case 'dd':
+        for (const arg of args)
+          if (arg.text.startsWith('of='))
+            this.#targets([{ ...arg, text: arg.text.slice(3) }], 'update', 'dd');
+        return;
+      case 'curl':
+      case 'wget': {
+        const at = args.findIndex((arg) =>
+          (program === 'curl' ? /^(?:-[a-zA-Z]*o|--output)$/ : /^(?:-O|--output-document)$/).test(
+            arg.text,
+          ),
+        );
+        if (at >= 0) this.#targets(args.slice(at + 1, at + 2), 'update', program);
+        return;
+      }
+      case 'xargs': {
+        const rest = withoutValues(args, '-n -P -I -L -s -d').map((arg) => plain(arg.text));
+        if (
+          /^(?:g?sed|perl)$/.test(rest[0] ?? '') &&
+          args.some((arg) => /^-\w*i|^--in-place/.test(arg.text))
+        )
+          this.#lost(`xargs ${rest[0]} -i`);
+        else if (/^(?:rm|mv|cp|touch)$/.test(rest[0] ?? '')) this.#lost(`xargs ${rest[0]}`);
+        return;
+      }
+      case 'find': {
+        if (options.includes('-delete')) return void this.#lost('find -delete');
+        const at = args.findIndex((arg) => /^-exec(?:dir)?$/.test(arg.text));
+        const run = plain(args[at + 1]?.text ?? '').replace(/^.*\//, '');
+        if (
+          at >= 0 &&
+          (/^(?:rm|mv|cp|touch)$/.test(run) ||
+            (/^(?:g?sed|perl)$/.test(run) &&
+              options.some(
+                (option) => /^-\w*i/.test(option) && !/^-(?:iname|ipath|inum|iregex)$/.test(option),
+              )))
+        )
+          this.#lost(`find -exec ${run}`);
+        return;
+      }
+      case 'apply_patch':
+      case 'applypatch':
+        return void this.#patch(body || plain(args[0]?.text ?? ''), 'apply_patch');
+      case 'patch':
+        if (options.includes('--dry-run')) return;
+        if (body) this.#patch(body, 'patch');
+        else this.#lost('patch');
+        return;
+      case 'git':
+        return void this.#git(args, body);
+      case 'eval':
+        return;
+      case 'python':
+      case 'node':
+      case 'bun':
+      case 'deno':
+      case 'tsx':
+      case 'ts-node':
+        return void this.#script(
+          program,
+          program === 'python' ? 'python' : 'javascript',
+          args,
+          body,
+        );
+    }
+    if (/^python[\d.]+$/.test(program)) return void this.#script('python', 'python', args, body);
+    if (SHELL.test(program)) {
+      const at = args.findIndex((arg) => /^-[a-z]*c$/.test(arg.text));
+      const named = this.#written(plainArgs[0]);
+      const inner = at >= 0 ? plain(args[at + 1]?.text ?? '') : (named ?? body);
+      if (!inner || depth >= MAX_DEPTH) return;
+      const here = this.#here;
+      this.read(inner, 0, here, depth + 1);
+      this.#here = here;
+      return;
+    }
+    // A script of its own, run by its path.
+    const own = this.#written({ text: program, place: 0 });
+    if (own) return;
+    const all = args.map((arg) => plain(arg.text));
+    const formatter = FORMATTERS.find(([name]) => name.test(program));
+    if (!formatter || all.some((arg) => ONLY_LOOKS.test(arg))) return;
+    // Work in a temporary folder, or put there, is not in the project.
+    const place = args.findIndex((arg) =>
+      /^(?:-[a-zA-Z]*C|-d|--directory|--dir|--prefix)$/.test(arg.text),
+    );
+    const [into] = place < 0 ? [] : (this.#values(args[place + 1]) ?? []);
+    const folder = into === undefined ? this.#here : this.#folder(plain(into));
+    if (folder && this.#isAside(folder)) return;
+    const flag = all.find((arg) => formatter[1].test(arg));
+    if (flag === undefined) return;
+    this.#lost(
+      formatter[1].source === '(?:)' || formatter[1].source === '^'
+        ? program
+        : `${program} ${flag}`,
+    );
+  }
+
+  #written(word: Word | undefined): string | undefined {
+    const [path] = this.#values(word) ?? [];
+    const resolved = path === undefined ? undefined : this.#resolve(plain(path));
+    return resolved === undefined ? undefined : this.#scripts.get(resolved);
+  }
+
+  #removes(words: readonly Word[], whole: boolean, what: string): void {
+    for (const word of words) {
+      const values = this.#values(word);
+      if (!values) {
+        this.#lost(what);
+        continue;
+      }
+      for (const value of values) {
+        const text = plain(value);
+        const path = this.#resolve(text);
+        if (path !== undefined && this.#isAside(path)) continue;
+        if (whole && !looksLikeFile(text.replaceAll('*', 'x'))) this.#lost(`${what} -r`);
+        else this.#write(value, 'delete', what);
+      }
+    }
+  }
+
+  #copies(words: readonly Word[], options: readonly string[], program: string): void {
+    const last = words.at(-1);
+    if (!last || words.length < 2) return;
+    const move = program === 'mv';
+    const targets = this.#values(last);
+    const whole = options.some((option) => /^-[a-zA-Z]*[rRa]/.test(option));
+    for (const word of words.slice(0, -1)) {
+      const sources = this.#values(word);
+      if (!targets) {
+        // The place it went to is not known, and what it left is.
+        if (move && sources) for (const source of sources) this.#write(source, 'delete', program);
+        this.#lost(program);
+        continue;
+      }
+      for (const [index, target] of targets.entries()) {
+        const place = this.#folder(plain(target));
+        if (!move && place !== null && this.#isAside(place)) continue;
+        const names = sources ?? [undefined];
+        for (const source of targets.length === names.length ? [names[index]] : names) {
+          const to = plain(target);
+          const from = source === undefined ? undefined : plain(source);
+          const folder =
+            to.endsWith('/') ||
+            to === '.' ||
+            to === '..' ||
+            words.length > 2 ||
+            (!looksLikeFile(to.replaceAll('*', 'x')) &&
+              from !== undefined &&
+              looksLikeFile(from.replaceAll('*', 'x')));
+          if (from === undefined ? folder : whole && !looksLikeFile(from)) {
+            this.#lost(program);
+            continue;
+          }
+          const name = from?.replace(/\/+$/, '').replace(/^.*\//, '') ?? '';
+          const path = folder ? `${to.replace(/\/+$/, '')}/${name}` : to;
+          const old = move && from !== undefined ? this.#resolve(from) : undefined;
+          const gone = old !== undefined && !this.#isAside(old);
+          this.#write(path, gone ? 'move' : 'update', program, gone ? old : undefined);
+          if (gone && old !== undefined && this.files.get(old)?.change !== 'delete')
+            this.files.delete(old);
+        }
+      }
+    }
+  }
+
+  #git(args: Word[], body: string): void {
+    let i = 0;
+    let folder: string | null | undefined = this.#here;
+    while (args[i]?.text.startsWith('-')) {
+      if (args[i]?.text === '-C') {
+        const [value] = this.#values(args[i + 1]) ?? [];
+        folder = value === undefined ? null : this.#folder(plain(value));
+      }
+      i += /^(?:-C|-c|--git-dir|--work-tree)$/.test(args[i]?.text ?? '') ? 2 : 1;
+    }
+    const sub = args[i]?.text ?? '';
+    const rest = args.slice(i + 1);
+    const names = rest.filter((arg) => !/^-./.test(arg.text));
+    const has = (pattern: RegExp) => rest.some((arg) => pattern.test(arg.text));
+    const here = this.#here;
+    this.#here = folder;
+    if (sub === 'rm' && !has(/^--cached$/)) this.#removes(names, has(/^-[a-z]*r/), 'git rm');
+    else if (sub === 'mv') this.#copies(names, [], 'mv');
+    else if (sub === 'restore' && (!has(/^(?:--staged|-S)$/) || has(/^(?:--worktree|-W)$/)))
+      this.#restores(withoutValues(rest, '-s --source'), 'git restore');
+    else if (sub === 'checkout') {
+      const at = rest.findIndex((arg) => arg.text === '--');
+      if (at >= 0) this.#restores(rest.slice(at + 1), 'git checkout');
+      else if (!has(/^-[bB]$|^--orphan$/) && names.length > 0) {
+        const files = names.filter((arg) => looksLikeFile(plain(arg.text)));
+        if (files.length > 0) this.#restores(files, 'git checkout');
+        else this.#lost('git checkout');
+      }
+    } else if (sub === 'apply' && !has(/^(?:--check|--stat|--numstat|--cached)$/)) {
+      if (body) this.#patch(body, 'git apply');
+      else this.#lost('git apply');
+    } else if (
+      GIT_MOVES.has(sub) &&
+      !(sub === 'reset' && !has(/^--(?:hard|merge|keep)$/)) &&
+      !(sub === 'stash' && /^(?:list|show|drop|clear)$/.test(names[0]?.text ?? '')) &&
+      !(sub === 'switch' && has(/^(?:-c|-C|--create)$/)) &&
+      !has(/^--(?:abort|quit)$/)
+    )
+      this.#lost(`git ${sub}`);
+    else if (sub === 'clean' && has(/^-[a-zA-Z]*f/)) this.#lost('git clean');
+    this.#here = here;
+  }
+
+  #restores(words: readonly Word[], what: string): void {
+    for (const word of words) {
+      const values = this.#values(word);
+      if (!values) this.#lost(what);
+      for (const value of values ?? [])
+        if (looksLikeFile(plain(value).replaceAll('*', 'x'))) this.#write(value, 'update', what);
+        else this.#lost(what);
+    }
+  }
+
+  #patch(text: string, what: string): void {
+    let found = false;
+    let old = '';
+    for (const m of text.matchAll(
+      /^(?:\*\*\* (Update|Add|Delete) File: (.+)|\*\*\* Move to: (.+)|--- (\S+)[^\n]*|\+\+\+ (\S+)[^\n]*)$/gm,
+    )) {
+      found = true;
+      const bare = (path: string) => path.trim().replace(/^[ab]\//, '');
+      if (m[2]) {
+        old = m[2].trim();
+        this.#write(old, m[1] === 'Add' ? 'add' : m[1] === 'Delete' ? 'delete' : 'update', what);
+      } else if (m[3]) this.#write(m[3].trim(), 'move', what, this.#resolve(old));
+      else if (m[4]) old = m[4];
+      else if (m[5] === '/dev/null') this.#write(bare(old), 'delete', what);
+      else if (m[5]) this.#write(bare(m[5]), old === '/dev/null' ? 'add' : 'update', what);
+    }
+    if (!found) this.#lost(what);
+  }
+
+  #script(program: string, language: ScriptLanguage, args: readonly Word[], body: string): void {
+    const at = args.findIndex((arg) =>
+      (language === 'python' ? /^-[a-zA-Z]*c$/ : /^(?:-e|-p|-pe|--eval|--print|eval)$/).test(
+        arg.text,
+      ),
+    );
+    const file = args.find((arg) => !arg.text.startsWith('-'));
+    const text = at >= 0 ? plain(args[at + 1]?.text ?? '') : (file && this.#written(file)) || body;
+    if (!text) return;
+    const writes = scriptWrites(text, language);
+    const what = `a ${program} script`;
+    for (const path of writes.paths) this.#write(path, 'update', what);
+    if (writes.unknown) this.#lost(what);
+  }
+}
+
+/** The words that are neither options nor their values. */
+function withoutValues(args: readonly Word[], valued: string): Word[] {
+  const names = valued.split(' ');
+  const out: Word[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const text = args[i]?.text ?? '';
+    if (names.includes(text) || (/^-[a-zA-Z]{2,}$/.test(text) && names.includes(`-${text.at(-1)}`)))
+      i += 1;
+    else if (!/^-./.test(text)) out.push(args[i] as Word);
+  }
+  return out;
+}
