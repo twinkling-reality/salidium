@@ -126,6 +126,16 @@ describe('polyglot lexical import & export scanner', () => {
     expect(scanGoImports(goSource)).toEqual(scanned);
   });
 
+  it('reads a Go file that imports and uses one package many times in linear time', () => {
+    const many = 25_000;
+    const source = `package a\nimport (\n${'"a"\n'.repeat(many)})\nvar x = ${'a.B,'.repeat(many)}`;
+    const from = performance.now();
+    const imports = scanGoImports(source);
+    expect(performance.now() - from).toBeLessThan(2_000);
+    expect(imports).toHaveLength(many);
+    expect(imports.at(-1)?.symbols).toEqual(['B']);
+  });
+
   it('scans Rust use (including workspace crates) and external mod declarations with symbols', () => {
     const rsSource = [
       '// use crate::commented::out;',

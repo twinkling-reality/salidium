@@ -598,12 +598,16 @@ export function scanGoImports(source: string): ScannedImport[] {
     return last && /^[A-Za-z_][A-Za-z0-9_]*$/.test(last) ? last : undefined;
   };
 
+  // Each name once: a file may import the same package any number of times.
+  const goSymbols = new Map<string, string[]>();
   const goSymbolsFor = (alias: string | undefined, spec: string): string[] => {
     if (alias === '.' || alias === '_') return ['*'];
     const ident = alias ?? defaultGoIdent(spec);
     const used = ident ? goSelectorUsages.get(ident) : undefined;
-    if (used && used.length > 0) return normalizeSymbolList(used, MAX_IMPORT_SYMBOLS);
-    return ['*'];
+    if (!ident || !used) return ['*'];
+    const symbols = goSymbols.get(ident) ?? normalizeSymbolList(used, MAX_IMPORT_SYMBOLS);
+    goSymbols.set(ident, symbols);
+    return symbols;
   };
 
   const results: ScannedImport[] = [];
