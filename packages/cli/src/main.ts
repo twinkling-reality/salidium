@@ -111,6 +111,8 @@ Usage:
   salidium open                 Open the UI in your browser (--no-open prints the address)
   salidium show [session]       Print the report for a session as text (default: most recent)
                                 --detail=summary|detail|source, --width=N
+                                --brief prints the short report, and with it what changed in one part:
+                                --delta=since-last-pass|latest-turn|turn:N|subagent:ID|since-seq:N
   salidium install-hooks [claude-code|codex|all]    Register Salidium hooks (default: all present)
   salidium uninstall-hooks [claude-code|codex|all]
   salidium uninstall [--yes]    Remove Salidium from every agent, the login items and the
