@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
+import { CLI } from '../lib/cli.ts';
 import { copyText } from '../lib/copy.ts';
 import { basename, shortHome } from '../lib/format.ts';
 import { Icon } from './Icon.tsx';
@@ -30,8 +31,8 @@ export function RepoAccessCard({
 }) {
   const [copied, setCopied] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
-  const allowCmd = `salidium map allow ${shellWord(root)}`;
-  const revokeCmd = `salidium map revoke ${shellWord(root)}`;
+  const allowCmd = `${CLI} map allow ${shellWord(root)}`;
+  const revokeCmd = `${CLI} map revoke ${shellWord(root)}`;
   const repoName = basename(root) || shortHome(root);
 
   useEffect(() => {

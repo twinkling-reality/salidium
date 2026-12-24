@@ -10,6 +10,7 @@ import { StorageCompositionSchema } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, resolveToken } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
+import { CLI } from '../lib/cli.ts';
 import { copyText } from '../lib/copy.ts';
 import { durationMs, relativeTime } from '../lib/format.ts';
 import { useReturnFocus, useTakeFocus } from '../lib/useReturnFocus.ts';
@@ -38,7 +39,7 @@ function partNote(key: PartKey): ReactNode {
     return (
       <>
         Freed space waiting inside the database file. Run Compact or{' '}
-        <code className="mono">salidium storage compact</code> to return it to disk.
+        <code className="mono">{CLI} storage compact</code> to return it to disk.
       </>
     );
   return undefined;

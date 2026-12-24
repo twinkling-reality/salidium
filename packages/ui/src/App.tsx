@@ -34,6 +34,7 @@ import { SessionView } from './components/SessionView.tsx';
 import { SettingsSheet } from './components/SettingsSheet.tsx';
 import { useSessionList } from './hooks/useLiveSession.ts';
 import { buildSetupAgentPrompt } from './lib/agentPrompts.ts';
+import { CLI } from './lib/cli.ts';
 import { connectedTools } from './lib/connectedTools.ts';
 import { copyText } from './lib/copy.ts';
 import { activeExplanationMode } from './lib/explanationMode.ts';
@@ -95,7 +96,7 @@ export function TopbarStatusPills() {
 }
 
 /** The one command that ends up back here with a token attached, named once because it is quoted twice. */
-const COMMAND = 'salidium open';
+const COMMAND = `${CLI} open`;
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform ?? '');
 /** Named for the platform, because "press the copy key" is not something anyone has ever pressed. */
@@ -448,7 +449,7 @@ export function App() {
               {daemonError.message}.{' '}
               {daemonError.unreachable ? (
                 <>
-                  Start the daemon again with <code>salidium</code> in a terminal.
+                  Start the daemon again with <code>{CLI}</code> in a terminal.
                 </>
               ) : (
                 'It is reachable, so this is worth reporting rather than restarting.'

@@ -12,6 +12,7 @@ import type { UiExecutionLinks } from '../api/client.ts';
 import { ExplorerClient, type SessionAttributionDto } from '../api/explorerClient.ts';
 import { useLiveSession } from '../hooks/useLiveSession.ts';
 import { buildFixIssuesPrompt } from '../lib/agentPrompts.ts';
+import { CLI } from '../lib/cli.ts';
 import { copyText } from '../lib/copy.ts';
 import { activeExplanationCadence } from '../lib/explanationMode.ts';
 import { cleanSessionTitle, relativeTime, timeOfDay } from '../lib/format.ts';
@@ -1335,7 +1336,7 @@ function SessionError({ error, onRetry }: { error: LiveError; onRetry: () => voi
           <>
             <p className="session-error-title">Cannot reach the Salidium daemon</p>
             <p className="muted">
-              {error.message}. Start it again with <code>salidium</code> in a terminal.
+              {error.message}. Start it again with <code>{CLI}</code> in a terminal.
             </p>
           </>
         )}

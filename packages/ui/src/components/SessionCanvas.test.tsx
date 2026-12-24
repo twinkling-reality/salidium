@@ -927,7 +927,7 @@ describe('SessionCanvas', () => {
 
     expect(html).toContain('Allow local read-only mapping');
     expect(html).toContain('Allow repository');
-    expect(html).toContain('salidium map allow /repo');
+    expect(html).toContain('npx salidium map allow /repo');
   });
 
   it('promotes 0. Failure Causal Chain via salidium.canvas-spec/v1 when a verification check fails', () => {

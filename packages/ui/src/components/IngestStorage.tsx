@@ -10,6 +10,7 @@ import type {
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
+import { CLI } from '../lib/cli.ts';
 import { copyText } from '../lib/copy.ts';
 import { relativeTime, shortHome } from '../lib/format.ts';
 import { providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
@@ -282,7 +283,7 @@ function RuntimeSection({
   const [cmdCopied, setCmdCopied] = useState(false);
   const [promptCopied, setPromptCopied] = useState(false);
   const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
-  const serviceCmd = 'salidium service install';
+  const serviceCmd = `${CLI} service install`;
 
   useEffect(() => {
     if (!cmdCopied) return;
@@ -365,8 +366,8 @@ function RuntimeSection({
           </div>
           <div className="ops-cli-foot">
             <span className="ops-helper-text is-tight">
-              Reopen anytime with <code className="mono">salidium open</code> or watch via{' '}
-              <code className="mono">salidium status --watch</code>.
+              Reopen anytime with <code className="mono">{CLI} open</code> or watch via{' '}
+              <code className="mono">{CLI} status --watch</code>.
             </span>
             <button
               type="button"
