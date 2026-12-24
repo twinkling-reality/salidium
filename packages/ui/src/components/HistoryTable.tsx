@@ -1,7 +1,8 @@
 import type { SemanticChange } from '@salidium/protocol';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { type RefCallback, useCallback, useMemo, useRef, useState } from 'react';
+import { type RefCallback, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { shortHome, timeOfDay } from '../lib/format.ts';
+import { modalIsOpen } from '../lib/shortcuts.ts';
 import { useTakeFocus } from '../lib/useReturnFocus.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { useAppStore } from '../store/appStore.ts';
@@ -30,12 +31,15 @@ export function HistoryTable({
   onScrub,
   onLive,
   onRef,
+  onClose,
 }: {
   changes: SemanticChange[];
   scrubTs?: string;
   onScrub: (ts: string, seq: number) => void;
   onLive: () => void;
   onRef: (eventId: string) => void;
+  /** Back to the report. */
+  onClose: () => void;
 }) {
   const kinds = useAppStore((s) => s.historyKinds);
   const setKinds = useAppStore((s) => s.setHistoryKinds);
@@ -52,6 +56,20 @@ export function HistoryTable({
     },
     [fadeRef],
   );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // A sheet above this page closes first, and a search is emptied first.
+      const { settingsOpen, rawOpen, panel } = useAppStore.getState();
+      if (settingsOpen || rawOpen || panel || modalIsOpen()) return;
+      if (e.target instanceof HTMLInputElement && e.target.value) return;
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const [query, setQuery] = useState('');
   const on = useMemo(() => new Set(kinds), [kinds]);

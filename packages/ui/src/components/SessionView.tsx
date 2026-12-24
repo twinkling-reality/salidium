@@ -347,15 +347,22 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
     }
   }, [closePanel, setHistoryMode, closeSettings]);
 
+  const historyButtonRef = useRef<HTMLButtonElement>(null);
+  /** A key that closes the full history takes its focus with it, so the toolbar button gets it. */
+  const toggleHistoryByKey = useCallback(() => {
+    if (useAppStore.getState().historyMode === 'table') historyButtonRef.current?.focus();
+    toggleHistory();
+  }, [toggleHistory]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!singleKeyMayAct(e)) return;
-      if (e.key === 'h') toggleHistory();
+      if (e.key === 'h') toggleHistoryByKey();
       else if (e.key === 'l' && scrubSeq !== undefined) onLive();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [scrubSeq, onLive, toggleHistory]);
+  }, [scrubSeq, onLive, toggleHistoryByKey]);
 
   if (!live || !liveState || !liveView) {
     if (liveError)
@@ -595,6 +602,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
               <ToolButton
                 icon="history"
                 label="History"
+                buttonRef={historyButtonRef}
                 on={historyMode !== 'off'}
                 title={keyHint('Toggle history', 'h')}
                 onClick={toggleHistory}
@@ -817,6 +825,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
               onScrub={onScrub}
               onLive={onLive}
               onRef={onRef}
+              onClose={toggleHistoryByKey}
             />
           ) : (
             <div className="session-content scroll-fade" ref={contentRef}>

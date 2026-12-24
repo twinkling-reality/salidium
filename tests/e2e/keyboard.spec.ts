@@ -320,6 +320,43 @@ test('l leaves a rewound moment after the arrow keys moved the handle', async ({
   await expect(page.locator('.session-docked-panel')).toHaveCount(0);
 });
 
+test('Escape closes one surface at a time', async ({ page, daemon }) => {
+  await openSalidium(page, daemon);
+  const history = page.getByRole('button', { name: 'History', exact: true });
+  const full = page.getByRole('heading', { name: /Session activity/ });
+  const openFull = async () => {
+    await history.click();
+    await page.getByRole('button', { name: /Expand/ }).click();
+    await expect(full).toBeFocused();
+  };
+
+  await step('Escape and h leave the full history and keep the keyboard', async () => {
+    for (const key of ['Escape', 'h']) {
+      await openFull();
+      await page.keyboard.press(key);
+      await expect(full).toHaveCount(0);
+      await expect(page.locator('h1.masthead-title')).toBeVisible();
+      await expect(history).toBeFocused();
+    }
+  });
+
+  await step('Escape empties a search and closes what is on top first', async () => {
+    await openFull();
+    const search = page.getByRole('searchbox', { name: 'Search session activity' });
+    await search.fill('edit');
+    await page.keyboard.press('Escape');
+    await expect(full).toBeVisible();
+    await search.fill('');
+    await page.keyboard.press('ControlOrMeta+,');
+    await expect(page.locator('.studio-sheet')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.studio-sheet')).toHaveCount(0);
+    await expect(full).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(full).toHaveCount(0);
+  });
+});
+
 test('single-key shortcuts can be turned off', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
   await page.keyboard.press('ControlOrMeta+,');
