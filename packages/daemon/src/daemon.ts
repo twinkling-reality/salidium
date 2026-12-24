@@ -104,6 +104,7 @@ import {
   readOperationalConfig,
   reconcileRetention,
   resetRetentionCopy,
+  retentionInForce,
   updateOperationalConfig,
 } from './operations/configuration.ts';
 import { writePrivateJsonAtomic } from './operations/files.ts';
@@ -359,13 +360,16 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       err: String(err),
     });
   }
-  const twoLimits = reconcileRetention(configBackend, store);
-  if (twoLimits)
-    log.warn('two retention limits were stored, the longer one is kept', {
-      ...twoLimits,
-      kept: store.retentionPolicy(),
-      next: 'salidium retention',
-    });
+  const settleRetention = (): void => {
+    const twoLimits = reconcileRetention(configBackend, store);
+    if (twoLimits)
+      log.warn('two retention limits were stored, the longer one is kept', {
+        ...twoLimits,
+        kept: store.retentionPolicy(),
+        next: 'salidium retention',
+      });
+  };
+  settleRetention();
   const operationalConfig = (): EffectiveOperationalConfig => {
     const effective = configBackend.resolve({
       migrate: true,
@@ -576,7 +580,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     const inspections = hookInspections();
     return observeCollectionStatus({
       home: config.home,
-      retention: store.retentionPolicy(),
+      retention: retentionInForce(configBackend, store),
       lastIngestAt: latest?.lastEventAt ?? latest?.startedAt,
       daemonReachable: true,
       anyHooksConfigured: inspections.some((inspection) => inspection.status !== 'not-configured'),
@@ -621,7 +625,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     const latest = registry.listSessions()[0];
     const collection = observeCollectionStatus({
       home: config.home,
-      retention: store.retentionPolicy(),
+      retention: retentionInForce(configBackend, store),
       lastIngestAt: latest?.lastEventAt ?? latest?.startedAt,
       daemonReachable: true,
       anyHooksConfigured: daemonInfo.providers.some(
@@ -1371,14 +1375,11 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     const retentionSweepIntervalMs =
       overrides.retentionSweepIntervalMs ?? DEFAULT_RETENTION_SWEEP_INTERVAL_MS;
     const applyRetention = () => {
-      if (
-        stopped ||
-        !initialBackfillComplete ||
-        store.usageBackfillProgress?.().complete === false ||
-        store.retentionPolicy() === 'forever'
-      )
+      if (stopped || !initialBackfillComplete || store.usageBackfillProgress?.().complete === false)
         return;
       try {
+        settleRetention();
+        if (store.retentionPolicy() === 'forever') return;
         const removed = registry.applyRetention();
         if (removed.sessions.length > 0) {
           log.info('retention sweep removed inactive sessions', {

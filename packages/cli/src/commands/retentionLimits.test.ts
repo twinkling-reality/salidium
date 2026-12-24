@@ -37,7 +37,7 @@ afterAll(() => {
   rmSync(userHome, { recursive: true, force: true });
 });
 
-const start = () =>
+const start = (overrides: Parameters<typeof startDaemon>[0] = {}) =>
   startDaemon({
     home,
     userHome,
@@ -46,6 +46,7 @@ const start = () =>
     gitEnrichment: false,
     historyDays: 0,
     logLevel: 'silent',
+    ...overrides,
   });
 const policy = () => {
   const store = new SqliteStore(db, { readOnly: true });
@@ -182,6 +183,39 @@ describe('a retention choice and the ways it could be lost', () => {
     for (const end of ['', '-wal', '-shm']) rmSync(`${db}${end}`, { force: true });
     expect(await startOnce()).toBe(90);
     expect(readOperationalConfig(home).stored.settings.retention?.days).toBe(90);
+  });
+
+  it('deletes by the limit in the file when that was edited while Salidium runs', async () => {
+    await startOnce();
+    await runRetentionCommand('90');
+    const daemon = await start({ retentionSweepIntervalMs: 20 });
+    try {
+      const status = async () => {
+        const response = await fetch(`http://127.0.0.1:${daemon.port}/api/collection`, {
+          headers: { Authorization: `Bearer ${daemon.token}` },
+        });
+        return ((await response.json()) as { store: { retention: unknown } }).store.retention;
+      };
+      expect(await status()).toBe(90);
+      const text = readFileSync(config, 'utf8');
+      writeFileSync(config, text.replace('"days": 90', '"days": "forever"'));
+      expect(await status()).toBe('forever');
+      addOldSession();
+      await new Promise((done) => setTimeout(done, 200));
+      expect(hasOldSession()).toBe(true);
+      expect(policy()).toBe('forever');
+
+      // A file that is half written names no limit, and the one in force stays.
+      writeFileSync(config, text.slice(0, 40));
+      await new Promise((done) => setTimeout(done, 100));
+      expect(policy()).toBe('forever');
+      expect(hasOldSession()).toBe(true);
+
+      writeFileSync(config, text);
+      await vi.waitFor(() => expect(hasOldSession()).toBe(false), { timeout: 5_000 });
+    } finally {
+      await daemon.stop();
+    }
   });
 
   it('takes a shorter limit from a file that a person edited', async () => {

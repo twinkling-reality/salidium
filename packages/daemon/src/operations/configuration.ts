@@ -448,10 +448,10 @@ function decideRetention(
 
 /** The limit that `reconcileRetention` would settle on, read without writing anything. */
 export function retentionInForce(
-  home: string,
+  backend: Pick<OperationalConfigBackend, 'read'>,
   store: Omit<RetentionCopy, 'agreeRetentionPolicy'>,
 ): OperationsRetentionDays {
-  return decideRetention(readOperationalConfig(home), store).days;
+  return decideRetention(backend.read(), store).days;
 }
 
 /**
@@ -461,7 +461,8 @@ export function retentionInForce(
  * a later revision, which a person who edits the file by hand does not give it. A new store has no
  * limit of its own. Returns the two limits when they differed in that way.
  *
- * Whatever deletes by age asks this or `retentionInForce` first, never the file or the store alone.
+ * Whatever deletes by age calls this first, each time, since the file can be edited while Salidium
+ * runs. Whatever only names the limit asks `retentionInForce`.
  */
 export function reconcileRetention(
   backend: Pick<OperationalConfigBackend, 'read' | 'update' | 'migrateRetention'>,

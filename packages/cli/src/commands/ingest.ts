@@ -356,7 +356,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
           : `Sessions older than ${policy} days will expire automatically in bounded batches. Working, waiting, and pinned sessions are never eligible.\n`,
       );
     }
-    const policy = retentionInForce(salidiumHome, store);
+    const policy = retentionInForce(createFileOperationalConfigBackend(salidiumHome), store);
     const preview = store.retentionPreview(policy);
     const storeBytes = storeFileSizes(salidiumHome)?.totalBytes ?? 0;
     process.stdout.write(`Policy: ${policy === 'forever' ? 'forever' : `${policy} days`}\n`);
