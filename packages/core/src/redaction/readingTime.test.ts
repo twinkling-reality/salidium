@@ -53,6 +53,10 @@ describe('the time a rule takes grows with the text and not with its square', ()
       (n) => withoutSensitiveWrites(`${'A=$A$A;'.repeat(n / 7)}echo a > $A`),
     ],
     ['a patch of backslashes', (n) => patchesSensitiveFile(`*** Add File: ${'\\'.repeat(n)}`)],
+    [
+      'folders in brackets',
+      (n) => isCredentialDumpCommand('pushd ab;(cd c;(ls;'.repeat(n / 19) + ')'.repeat(n / 9)),
+    ],
     ['folder after folder', (n) => isCredentialDumpCommand('cd ab;cat c;'.repeat(n / 12))],
     ['many writers', (n: number) => withoutSensitiveWrites(`${'echo a '.repeat(n / 7)}> .env`)],
   ])('for %s', (_name, read) => {

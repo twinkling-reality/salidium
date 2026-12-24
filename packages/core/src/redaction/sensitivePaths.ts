@@ -948,6 +948,9 @@ interface ShellSegment {
   inputs: string[];
   /** Its output goes to another command or to a file, so a reader never sees it. */
   taken: 'file' | 'pipe' | undefined;
+  /** Brackets closed, and then opened, since the segment before it. */
+  closed: number;
+  opened: number;
 }
 
 /**
@@ -961,6 +964,8 @@ function shellSegments(command: string): ShellSegment[] {
   let words: string[] = [];
   let inputs: string[] = [];
   let taken: ShellSegment['taken'];
+  let closed = 0;
+  let opened = 0;
   let word = '';
   let quote: "'" | '"' | "$'" | undefined;
   let escaped = false;
@@ -975,7 +980,11 @@ function shellSegments(command: string): ShellSegment[] {
   };
   const flushSegment = () => {
     flushWord();
-    if (words.length || inputs.length) segments.push({ words, inputs, taken });
+    if (words.length || inputs.length) {
+      segments.push({ words, inputs, taken, closed, opened });
+      closed = 0;
+      opened = 0;
+    }
     words = [];
     inputs = [];
     taken = undefined;
@@ -1033,6 +1042,9 @@ function shellSegments(command: string): ShellSegment[] {
     if (char === '|' || char === ';' || char === '&' || char === '(' || char === ')') {
       if (char === '|' && chars[i + 1] !== '|' && chars[i - 1] !== '|') taken ??= 'pipe';
       flushSegment();
+      if (char === '(') opened++;
+      else if (char === ')' && opened > 0) opened--;
+      else if (char === ')') closed++;
       continue;
     }
     // The number of a descriptor belongs to the redirection: `env 2>&1` has no argument.
@@ -1833,23 +1845,62 @@ function isShown(segments: ShellSegment[], index: number): boolean {
   }
 }
 
+/** Where a shell is, as far as the command says, with where it was before. */
+interface Place {
+  folder: string;
+  /** What `cd -` goes back to. */
+  last?: string;
+  /** What `popd` goes back to. */
+  pushed?: { folder: string; before: Place['pushed'] };
+}
+
+interface Before {
+  place: Place;
+  before: Before | undefined;
+}
+
+function goTo({ folder, last, pushed }: Place, executable: string, args: string[]): Place {
+  if (executable === 'popd')
+    return { folder: pushed?.folder ?? '', last: folder, pushed: pushed?.before };
+  const to = args.find((arg) => !arg.startsWith('-')) ?? '';
+  const next = /^[/~$]/.test(to) || !folder ? to : `${folder}/${to}`;
+  return {
+    folder: args.includes('-') ? (last ?? '') : next.slice(-300),
+    last: folder,
+    pushed: executable === 'pushd' ? { folder, before: pushed } : pushed,
+  };
+}
+
 function dumps(command: string, depth: number): boolean {
   if (depth > MAX_NESTED_SCRIPTS) return true;
   const { outer, inner } = substitutions(command);
   if (inner.some((script) => dumps(script, depth + 1))) return true;
   // A backquote in quotes begins no script, so what looks like one is read where it stands as well.
-  const segments = [outer, ...(inner.length > 0 ? [command] : [])].flatMap(shellSegments);
+  const segments = shellSegments(outer);
+  const again = segments.length;
+  if (inner.length > 0) segments.push(...shellSegments(command));
   // `cd ~/.aws && cat config`: a name is read as it stands and from where the command went.
-  let folder = '';
+  let place: Place = { folder: '' };
+  let shells: Before | undefined;
   const fromFolder = (names: string[]) =>
-    folder
-      ? [...names, ...names.flatMap((name) => (/^[/~$]/.test(name) ? [] : `${folder}/${name}`))]
-      : names;
+    place.folder
+      ? names.flatMap((name) => (/^[/~$]/.test(name) ? [] : `${place.folder}/${name}`))
+      : [];
   // What an `xargs` reader may be fed, worked out once per command rather than per segment.
   let xargsFed: boolean | undefined;
   for (const [index, segment] of segments.entries()) {
+    if (index === again) {
+      place = { folder: '' };
+      shells = undefined;
+    }
+    // A shell in brackets goes where it likes, and the one around it stays where it was.
+    for (let i = 0; i < segment.closed && shells; i++) {
+      place = shells.place;
+      shells = shells.before;
+    }
+    for (let i = 0; i < segment.opened; i++) shells = { place, before: shells };
     // Whatever reads a sensitive file on standard input can print it: `< .env cat`, `done < .env`.
-    if (fromFolder(segment.inputs).some(isSensitiveShellWord)) return true;
+    if ([...segment.inputs, ...fromFolder(segment.inputs)].some(isSensitiveShellWord)) return true;
     const call = invocation(segment.words);
     if (!call) continue;
     const { executable, args } = call;
@@ -1870,15 +1921,12 @@ function dumps(command: string, depth: number): boolean {
       if (run && FILE_OUTPUT_COMMANDS.has(run.executable) && anyNamesSensitive(args.slice(0, exec)))
         return true;
     }
-    if (executable === 'cd' || executable === 'pushd') {
-      const to = args.find((arg) => !arg.startsWith('-')) ?? '';
-      folder = (/^[/~$]/.test(to) || !folder ? to : `${folder}/${to}`).slice(-300);
-    }
+    if (/^(?:cd|pushd|popd)$/.test(executable)) place = goTo(place, executable, args);
     if (!FILE_OUTPUT_COMMANDS.has(executable)) continue;
     const files = readerFiles(executable, args);
     // A search with no file reads all of the folder.
-    const all = folder && files.length === 0 && executable === 'rg';
-    if (anyNamesSensitive(fromFolder(all ? ['.'] : files))) return true;
+    const names = place.folder && files.length === 0 && executable === 'rg' ? ['.'] : files;
+    if (anyNamesSensitive(names) || anyNamesSensitive(fromFolder(names))) return true;
     // `xargs` takes file names from its input, so a name earlier in the pipeline may be one.
     if (call.viaXargs) {
       xargsFed ??= anyNamesSensitive(forwardedNames(segments));
