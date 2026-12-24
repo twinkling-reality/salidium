@@ -17,6 +17,7 @@ import { activeExplanationCadence } from '../lib/explanationMode.ts';
 import { cleanSessionTitle, relativeTime, timeOfDay } from '../lib/format.ts';
 import type { PaletteCommand } from '../lib/paletteSearch.ts';
 import { entrypointMeta, providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
+import { projectReplay } from '../lib/replay.ts';
 import { downloadSessionExport } from '../lib/sessionExport.ts';
 import {
   attentionCount,
@@ -239,7 +240,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: a replay arrives as a fresh object, but `scrubSeq` is what names which replay it is.
   const scrubView = useMemo(
-    () => (scrubState ? projectSession(scrubState, now) : undefined),
+    () => (scrubState ? projectReplay(scrubState, now) : undefined),
     [scrubState, scrubSeq, now],
   );
 
