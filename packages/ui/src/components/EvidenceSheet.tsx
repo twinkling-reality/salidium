@@ -55,6 +55,14 @@ function FileTrustGlyph({ row }: { row: FileRow }) {
   );
 }
 
+/** The checks still open as failing, by name. The text of such an item starts with its counts. */
+export function stillFailingMethods(view: Pick<SessionView, 'left' | 'verified'>): string[] {
+  const methods = view.left.items
+    .filter((item) => item.source === 'verification' && item.status === 'failing')
+    .map((item) => view.verified.runs.find((run) => item.refs.includes(run.callId))?.method);
+  return [...new Set(methods.filter((method) => method !== undefined))];
+}
+
 /**
  * Proof, coverage, file churn, check runs, and execution trail for the current session.
  * Uses `partitionFiles` so every file count matches the Brief and Masthead by default.
@@ -90,16 +98,7 @@ export function EvidenceSheet({
   const coveragePct =
     activeFiles.length > 0 ? Math.round((coveredCount / activeFiles.length) * 100) : 0;
 
-  const failingMethods = useMemo(
-    () => [
-      ...new Set(
-        view.left.items
-          .filter((i) => i.source === 'verification' && i.status === 'failing')
-          .map((i) => i.text.replace(/\s.*$/, '').toLowerCase()),
-      ),
-    ],
-    [view.left.items],
-  );
+  const failingMethods = useMemo(() => stillFailingMethods(view), [view]);
 
   const rankedFiles = useMemo(() => {
     const q = query.trim().toLowerCase();
