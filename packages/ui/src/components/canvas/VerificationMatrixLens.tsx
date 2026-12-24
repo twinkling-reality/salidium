@@ -202,7 +202,7 @@ export function VerificationMatrixLens({
           <h3 className="sys-tier-title">Verified files ({verifiedFiles.length})</h3>
           {verifiedFiles.length === 0 ? (
             <p className="muted">
-              {unneeded ?? 'No edited files have been followed by a passing check yet.'}
+              {unneeded ?? 'No passing check is recorded after the last edit of a file.'}
             </p>
           ) : (
             <>

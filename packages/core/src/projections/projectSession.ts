@@ -1146,7 +1146,7 @@ export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined 
   if (!file) return undefined;
   const name = file.path.slice(file.path.lastIndexOf('/') + 1);
   const source = sourceOf(file);
-  return source ? `${name}: ${source}, and no check covers it.` : `${name} changed later.`;
+  return source ? `${name}: ${source}, and no recorded check covers it.` : `${name} changed later.`;
 }
 
 export interface NothingToCheck {

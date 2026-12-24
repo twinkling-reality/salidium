@@ -224,8 +224,11 @@ function FailureCausalChainSection({
       </div>
       <div className="sys-grid dil-failure-grid">
         <div className="sys-tier">
-          <h4 className="sys-stack-label">1. Edited Before Failure ({editedBefore.length})</h4>
+          <h4 className="sys-stack-label">
+            1. Edited Before Failure{editedBefore.length > 0 && ` (${editedBefore.length})`}
+          </h4>
           <div className="sys-stack">
+            {editedBefore.length === 0 && <p className="muted">No edit is recorded before it.</p>}
             {editedBefore.slice(0, 4).map((file) => (
               <button
                 key={file.path}
@@ -772,7 +775,7 @@ export function SystemArchitectureLens({
                 {checks.length === 0 ? (
                   <div className={`sys-card ${unneeded ? 'is-muted' : 'is-warn'}`}>
                     {!unneeded && <span className="sys-badge">Unverified</span>}
-                    <strong className="sys-card-title">No checks observed</strong>
+                    <strong className="sys-card-title">No check recorded</strong>
                     <span className="sys-card-meta">
                       {totalFilesCount > 0
                         ? `${view.changes.atLeast ? 'At least ' : ''}${totalFilesCount} modified ${totalFilesCount === 1 ? 'file has' : 'files have'} no recorded test or build check.`

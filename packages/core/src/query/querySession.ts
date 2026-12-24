@@ -1221,7 +1221,7 @@ export function querySession(
         outsideMap > 0 ? ` ${outsideMap} of ${scopeFiles.length} files are not in it.` : ''
       }`;
     if (uncovered > 0)
-      summary += ` ${uncovered} of ${scopeFiles.length} ${scopeFiles.length === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.`;
+      summary += ` ${uncovered} of ${scopeFiles.length} ${scopeFiles.length === 1 ? 'file has' : 'files have'} no recorded passing check that covers the last edit.`;
     return {
       query,
       intent: 'blast-radius',
@@ -1395,7 +1395,7 @@ export function querySession(
     let tone: SessionQueryResult['tone'] = 'neutral';
     if (failingRuns.length > 0) {
       const latestFail = failingRuns[0];
-      summary = `${failingRuns.length} ${failingRuns.length === 1 ? 'check' : 'checks'} failed (latest: ${latestFail?.label || latestFail?.method || 'check'}).${unverifiedFiles.length > 0 ? ` ${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.` : ''}`;
+      summary = `${failingRuns.length} ${failingRuns.length === 1 ? 'check' : 'checks'} failed (latest: ${latestFail?.label || latestFail?.method || 'check'}).${unverifiedFiles.length > 0 ? ` ${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no recorded passing check that covers the last edit.` : ''}`;
       tone = 'bad';
     } else if (files.length === 0) {
       summary =
@@ -1404,7 +1404,7 @@ export function querySession(
           : 'No edits were recorded and no verification checks ran.';
       tone = passingRuns.length > 0 ? 'good' : 'neutral';
     } else if (unverifiedFiles.length > 0 && passingRuns.length > 0) {
-      summary = `${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
+      summary = `${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no recorded passing check that covers the last edit.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
       tone = 'warn';
     } else if (unverifiedFiles.length > 0) {
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;

@@ -92,7 +92,7 @@ export function stillFailing(view: Pick<SessionView, 'verified'>): string | unde
 }
 
 export const STATIC_CHECK_TITLE =
-  'Static check passed (typecheck/build) · no test suite ran after edit';
+  'Static check passed (typecheck/build) · no test run is recorded after the edit';
 
 export function fileVerificationBadge(file: {
   verifiedAfter: boolean;

@@ -125,7 +125,13 @@ describe('a question about what broke and who uses a file', () => {
 
   it.each<[string, Work[], string[], string, string]>([
     ['a failing check', [A, run('npx vitest run', FAIL, 1)], [], '2 of 12 tests failed', 'bad'],
-    ['no check', [A], [], '1 of 1 file has no passing check that covers the last edit.', 'warn'],
+    [
+      'no check',
+      [A],
+      [],
+      '1 of 1 file has no recorded passing check that covers the last edit.',
+      'warn',
+    ],
     ['a passing check', [A, TESTS], [], 'No unedited downstream callers were found', 'good'],
     ['no map', [A, TESTS], ['src/pay.ts'], 'use the edited file is not known, because', 'neutral'],
     ['half a map', [A, B, TESTS], ['src/pay.ts'], '1 of 2 files are not in it.', 'neutral'],

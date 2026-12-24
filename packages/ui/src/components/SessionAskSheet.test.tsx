@@ -432,7 +432,7 @@ describe('SessionAskSheet', () => {
     );
     const html = mounted.html();
     expect(html).toContain('data-testid="ask-local-answer"');
-    expect(html).toContain('No test or build check ran after editing 1 file.');
+    expect(html).toContain('No test or build run is recorded after editing 1 file.');
     expect(html).toContain('data-testid="ask-model-blocked"');
     expect(html).toContain('Model synthesis is off in Local only mode.');
     expect(html).not.toContain('data-testid="ask-synthesize-btn"');

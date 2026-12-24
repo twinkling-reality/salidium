@@ -707,8 +707,9 @@ describe('SessionCanvas', () => {
 
     expect(pages(false, true, true).brief).toContain('1 of at least 2 edited files unchecked');
     const unchecked = pages(false, false, true);
-    expect(unchecked.prompts[1]).toContain('ran after editing at least 2 files.');
+    expect(unchecked.prompts[1]).toContain('recorded after editing at least 2 files.');
     expect(unchecked.system).toContain('At least 2 modified files have no recorded test');
+    expect(unchecked.system).toContain('No check recorded<');
   });
 
   it('asks for no check of a document that changed after the checks', () => {
@@ -784,7 +785,7 @@ describe('SessionCanvas', () => {
       expect(open).toBe(false);
       for (const text of [rest.brief, rest.system, rest.checks, rest.sheet, ...rest.prompts])
         expect(text).not.toMatch(
-          /unchecked|Unverified|0\/1|0 of 1|No checks after|followed by a passing check yet/,
+          /unchecked|Unverified|0\/1|0 of 1|No check recorded after|No passing check is recorded/,
         );
       expect(rest.checks).toContain(only);
       for (const prompt of rest.prompts) expect(prompt).toContain(only);
@@ -1045,15 +1046,15 @@ describe('SessionCanvas', () => {
     });
     const typed = { ...code, verificationLevel: 'static-check' as const };
     expect(truth([later, typed]).sentence).toBe(
-      'Static checks passed across 1 of 2 edited files; no test suite ran after the last edit. README.md changed later.',
+      'Static checks passed across 1 of 2 edited files; no test run is recorded after the last edit. README.md changed later.',
     );
     const shared = { ...later, path: '/repo/src/cart.ts', inferred: true, shared: true } as const;
     expect(truth([shared, code]).sentence).toBe(
-      'Passing checks covered 1 of 2 edited files. cart.ts: changed while another session worked here, and no check covers it.',
+      'Passing checks covered 1 of 2 edited files. cart.ts: changed while another session worked here, and no recorded check covers it.',
     );
   });
 
-  it('counts beside the result the files of another session that no check covers', () => {
+  it('counts beside the result the files of another session that no recorded check covers', () => {
     const base = makeSessionView();
     const [first, second] = base.changes.files;
     if (!first || !second) throw new Error('the view has two files');
@@ -1105,7 +1106,7 @@ describe('SessionCanvas', () => {
       ];
     };
 
-    const words = 'changed while another session worked here, and no check covers';
+    const words = 'changed while another session worked here, and no recorded check covers';
     for (const html of pages([other('cart.ts'), other('tax.ts'), other('sum.ts', true), code]))
       expect(html.split(`2 files ${words} them.`)).toHaveLength(2);
     for (const html of pages([other('cart.ts'), code]))
@@ -1162,7 +1163,7 @@ describe('SessionCanvas', () => {
       page('sequence'),
     ];
     const sheet = renderToStaticMarkup(<EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />);
-    expect(brief).not.toContain('Needs check');
+    expect(brief).not.toContain('No passing check recorded');
     expect(brief).toContain('1/1 · 100%');
     expect(brief).toContain('named by a command');
     expect(system).toContain('1/1 · 100%');
@@ -1386,30 +1387,37 @@ describe('SessionCanvas', () => {
     ];
     const failed = { id: 'v2', callId: 'v2', startedAt: at('04'), at: at('06'), place: 1 };
     view.verified.runs = [{ ...run, ...failed, outcome: 'fail' }];
-    const html = renderToStaticMarkup(
-      <SessionCanvas
-        view={view}
-        sessionId="sess-1"
-        provider="claude-code"
-        cwd="/repo"
-        displayedExplanation={undefined}
-        showingPersonalized={false}
-        hasAlternate={false}
-        personalizerOpen={false}
-        onClosePersonalizer={() => {}}
-        hasCurrentPresentation={false}
-        explanationStatus="disabled"
-        explanationCadence="off"
-        lens="system"
-        onRef={() => {}}
-      />,
-    );
-    const [, chain = ''] = html.split('data-dil-block="failure-chain"');
-    const [list = ''] = chain.split('2. Failing Command');
+    const before = () => {
+      const html = renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens="system"
+          onRef={() => {}}
+        />,
+      );
+      return html.split('data-dil-block="failure-chain"')[1]?.split('2. Failing Command')[0] ?? '';
+    };
+    const list = before();
     expect(list).toContain('1. Edited Before Failure (7)');
     const names = [...list.matchAll(/sys-node-name mono">([^<]+)</g)].map((match) => match[1]);
     expect(names).toEqual(['built.ts', 'twice.ts', 'three.ts', 'four.ts']);
     expect(list).toContain('+3 more');
+
+    // A count of none would deny an edit that nothing recorded.
+    view.changes.files = [changed('after', '07')];
+    expect(before()).toContain('No edit is recorded before it.');
+    expect(before()).not.toContain('(0)');
   });
 
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {
@@ -2976,7 +2984,7 @@ describe('SessionCanvas', () => {
     expect(said).toContain('mod-2.ts was changed. ');
     expect(initialHtml).not.toMatch(/contradict|announced|grounding|proven/i);
     expect(initialHtml).toContain(
-      'Static check passed (typecheck/build) · no test suite ran after edit',
+      'Static check passed (typecheck/build) · no test run is recorded after the edit',
     );
     expect(initialHtml).toContain('◇');
     expect(initialHtml).toContain('Show all 14 files (+2 more)');

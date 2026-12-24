@@ -425,7 +425,7 @@ export function TypographicBrief({
               {unverifiedRepoFiles.length > 0 && (
                 <div className="ev-ledger-subblock">
                   <span className="ev-ledger-sublabel">
-                    Needs check ({unverifiedRepoFiles.length})
+                    No passing check recorded ({unverifiedRepoFiles.length})
                   </span>
                   <ul className="ev-ledger-list">
                     {unverifiedRepoFiles.slice(0, 3).map((file) => {

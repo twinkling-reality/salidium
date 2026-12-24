@@ -615,7 +615,7 @@ export function ExecutionSequenceLens({
                   <span className="ms-gap-text">
                     {classified.unverifiedRepoCount}{' '}
                     {classified.unverifiedRepoCount === 1 ? 'edited file has' : 'edited files have'}{' '}
-                    no passing check after this point
+                    no recorded passing check after this point
                   </span>
                   {onSelectChecks && (
                     <button type="button" className="ev-brief-inline-link" onClick={onSelectChecks}>

@@ -414,7 +414,7 @@ describe('sessionHygiene', () => {
     const truth = summarizeVerificationTruth(view, files);
 
     const whyAns = answerSessionQuery('why unverified', view, files, truth, '/repo');
-    expect(whyAns.summary).toContain('No test or build check ran');
+    expect(whyAns.summary).toContain('No test or build run is recorded');
     expect(whyAns.matchedFiles.map((f) => f.name)).toEqual(['App.tsx']);
 
     const fileAns = answerSessionQuery('App.tsx', view, files, truth, '/repo');

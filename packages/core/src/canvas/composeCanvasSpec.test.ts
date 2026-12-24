@@ -367,10 +367,10 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
       b.command(id, 'npx vitest run', 'Tests  7 passed (7)', { exitCode });
 
     expect(verification((b) => [...one(b), ...passed(b, 'c1', 1)])).toBe(
-      'Tests passed but command failed (vitest). The edited file has no passing check that covers its last edit.',
+      'Tests passed but command failed (vitest). The edited file has no recorded passing check that covers its last edit.',
     );
     expect(verification((b) => [...two(b), ...passed(b, 'c1', 1)])).toBe(
-      'Tests passed but command failed (vitest). 2 of 2 edited files have no passing check that covers their last edit.',
+      'Tests passed but command failed (vitest). 2 of 2 edited files have no recorded passing check that covers their last edit.',
     );
     expect(
       verification((b) => [
@@ -380,18 +380,29 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
         ...b.command('c2', 'npx tsc --noEmit', 'src/b.ts(1,1): error TS2322: No.', { exitCode: 2 }),
       ]),
     ).toMatch(
-      /^Typecheck failed \(tsc\).*\. 1 of 2 edited files has no passing check that covers its last edit\.$/,
+      /^Typecheck failed \(tsc\).*\. 1 of 2 edited files has no recorded passing check that covers its last edit\.$/,
     );
 
+    // The words name what the record holds, and call nobody's claim baseless.
+    expect(
+      verification((b) => [
+        ...one(b),
+        ...b.command('c1', 'npx vitest run', 'Tests  1 failed (1)', { exitCode: 1 }),
+        b.turnEnded('Done. All tests pass.'),
+      ]),
+    ).toMatch(/^1 of 1 tests failed.*; agent reports tests passing, but [^()]+\.$/);
+
     expect(verification(one)).toBe(
-      'No test, build or typecheck run was observed in this session, so no check covers a.ts.',
+      'No test, build or typecheck run was observed in this session, so no recorded check covers a.ts.',
     );
     expect(verification((b) => [...one(b), b.turnEnded('Done. All tests pass.')])).toMatch(
-      /, so no check covers a\.ts, although the agent reported checks passing\.$/,
+      /, so no recorded check covers a\.ts, although the agent reported checks passing\.$/,
     );
-    expect(verification(two)).toMatch(/, so no check covers [ab]\.ts and 1 other edited file\.$/);
+    expect(verification(two)).toMatch(
+      /, so no recorded check covers [ab]\.ts and 1 other edited file\.$/,
+    );
     expect(verification(three)).toMatch(
-      /, so no check covers [abc]\.ts and 2 other edited files\.$/,
+      /, so no recorded check covers [abc]\.ts and 2 other edited files\.$/,
     );
   });
 

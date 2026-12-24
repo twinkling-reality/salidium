@@ -654,7 +654,7 @@ describe('what the page says of a document that no check has to cover', () => {
   it('claims no check for a session that changed nothing else', () => {
     const only = words('README.md');
     expect(only.brief).toContain('Only documents changed, and no check has to cover them.');
-    expect(only.brief).not.toContain('so no check covers');
+    expect(only.brief).not.toContain('so no recorded check covers');
     expect(only.answer).toBe('Only documents changed, and no check has to cover them.');
     const later = words(TESTS, 'README.md');
     expect(later.brief).not.toMatch(/covering|Verified after/);
@@ -709,7 +709,7 @@ describe('what the page says of a document that no check has to cover', () => {
   it('names a document that only the words of a command say was changed', () => {
     const { brief, answer } = words('README.md', { run: "sed -i '' s/a/b/ docs/start.md" });
     const known =
-      'Only documents are known to have changed. start.md: named by a command, and no check covers it.';
+      'Only documents are known to have changed. start.md: named by a command, and no recorded check covers it.';
     expect(brief).toContain(known);
     expect(answer).toBe(known);
   });

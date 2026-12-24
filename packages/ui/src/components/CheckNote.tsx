@@ -30,7 +30,7 @@ export function OfAnotherSession({ files }: { files: ReadonlyArray<FileRow> }) {
   const them = open === 1 ? 'it' : 'them';
   return (
     <CheckNote
-      note={`${countOfFiles(open, false)} ${CHANGED_BESIDE_ANOTHER}, and no check covers ${them}.`}
+      note={`${countOfFiles(open, false)} ${CHANGED_BESIDE_ANOTHER}, and no recorded check covers ${them}.`}
     />
   );
 }

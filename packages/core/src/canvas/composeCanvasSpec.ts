@@ -1191,28 +1191,15 @@ export function composeCanvasBrief(
         checkOutcomes,
       });
       if (claimConflictGroup) {
-        const conflictRef = claimConflictGroup.items[0]?.refs[0] ?? failRun.callId;
-        verSegs.push(
-          {
-            kind: 'text',
-            // The item says which it was: no run, a failed one, a part, or edits after it.
-            text: `; ${lowerFirst(claimConflictGroup.items[0]?.label ?? claimConflictGroup.label)} (`,
-          },
-          {
-            kind: 'token',
-            tokenKind: 'review',
-            label: 'claim without evidence',
-            epistemic: 'observed',
-            tone: 'bad',
-            refs: [`call:${failRun.callId}`],
-            actionRef: conflictRef,
-          },
-          { kind: 'text', text: ').' },
-        );
+        verSegs.push({
+          kind: 'text',
+          // The item says which it was: no run, a failed one, a part, or edits after it.
+          text: `; ${lowerFirst(claimConflictGroup.items[0]?.label ?? claimConflictGroup.label)}.`,
+        });
       } else if (unverifiedFiles.length > 0) {
         verSegs.push({
           kind: 'text',
-          text: `. ${countedCount === 1 ? 'The edited file' : `${unverifiedFiles.length} of ${countedCount} edited files`} ${unverifiedFiles.length === 1 ? 'has no passing check that covers its' : 'have no passing check that covers their'} last edit.`,
+          text: `. ${countedCount === 1 ? 'The edited file' : `${unverifiedFiles.length} of ${countedCount} edited files`} ${unverifiedFiles.length === 1 ? 'has no recorded passing check that covers its' : 'have no recorded passing check that covers their'} last edit.`,
         });
       } else {
         verSegs.push({ kind: 'text', text: '.' });
@@ -1229,7 +1216,7 @@ export function composeCanvasBrief(
     });
     if (topUnver) {
       verSegs.push(
-        { kind: 'text', text: ', so no check covers ' },
+        { kind: 'text', text: ', so no recorded check covers ' },
         makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }),
       );
       if (unverifiedFiles.length > 1) {
@@ -1270,12 +1257,12 @@ export function composeCanvasBrief(
       if (unverifiedFiles.length > 1) {
         verSegs.push({
           kind: 'text',
-          text: ` and +${unverifiedFiles.length - 1} more (${countedCount - unverifiedFiles.length}/${countedCount} files verified) lack a full-scope passing check after their latest edit.`,
+          text: ` and +${unverifiedFiles.length - 1} more (${countedCount - unverifiedFiles.length}/${countedCount} files verified) lack a recorded full-scope passing check after their latest edit.`,
         });
       } else {
         verSegs.push({
           kind: 'text',
-          text: ` has no full-scope check after its last edit that covers it (${files.length - 1}/${files.length} files verified).`,
+          text: ` has no recorded full-scope check after its last edit that covers it (${files.length - 1}/${files.length} files verified).`,
         });
       }
     }
