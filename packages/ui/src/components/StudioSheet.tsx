@@ -27,7 +27,6 @@ export function StudioSheet({
   closeAriaLabel,
   closeButtonRef,
   wide = false,
-  elevated = false,
   className = '',
   testId,
   escapeEnabled = true,
@@ -44,7 +43,6 @@ export function StudioSheet({
   closeAriaLabel?: string;
   closeButtonRef?: React.Ref<HTMLButtonElement>;
   wide?: boolean;
-  elevated?: boolean;
   className?: string;
   testId?: string;
   escapeEnabled?: boolean;
@@ -68,7 +66,7 @@ export function StudioSheet({
     <SheetSurface
       id={id}
       view={ariaLabel}
-      className={`${wide ? 'is-wide' : ''} ${elevated ? 'is-elevated' : ''} ${className}`.trim()}
+      className={`${wide ? 'is-wide' : ''} ${className}`.trim()}
       aria-label={ariaLabel}
       data-testid={testId}
     >

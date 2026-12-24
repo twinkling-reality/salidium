@@ -7,7 +7,7 @@ import {
   type SteeringIntent,
 } from '@salidium/core';
 import type { FileLink } from '@salidium/project-map';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { UiExecutionLinks } from '../../api/client.ts';
 import { basename, commonDir, dirname, shortHome, shortPath, timeOfDay } from '../../lib/format.ts';
 import { fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
@@ -19,11 +19,10 @@ import {
 } from '../../lib/providerLabel.ts';
 import { cleanModelLabel, partitionFiles } from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
-import { type CanvasDensity, useAppStore } from '../../store/appStore.ts';
+import type { CanvasDensity } from '../../store/appStore.ts';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
-import { refetchDelay } from '../WhereItSits.tsx';
 import { InlineEvidencePopover, type InlineInspectionTarget } from './InlineEvidencePopover.tsx';
 import { ProjectMapTopologySection } from './ProjectMapTopologySection.tsx';
 import { TypographicBrief } from './TypographicBrief.tsx';
@@ -250,7 +249,6 @@ function FailureCausalChainSection({
 
 export function SystemArchitectureLens({
   view,
-  sessionId,
   provider,
   entrypoint,
   cwd,
@@ -268,11 +266,9 @@ export function SystemArchitectureLens({
   onPinFile,
   onAddSteeringIntent,
   styleConfig,
-  executionLinks,
-  linksChangedKey,
-  linksManagedByParent = false,
-  loadingLinks: parentLoadingLinks,
-  linksError: parentLinksError,
+  executionLinks: links,
+  loadingLinks,
+  linksError,
   onRetryLinks,
   onAllowRepository,
   allowingRepository,
@@ -281,7 +277,6 @@ export function SystemArchitectureLens({
   onRef,
 }: {
   view: SessionView;
-  sessionId: string;
   provider: string;
   entrypoint?: string;
   cwd: string;
@@ -304,25 +299,15 @@ export function SystemArchitectureLens({
   }) => void;
   styleConfig: CanvasStyleConfig;
   executionLinks?: UiExecutionLinks;
-  linksChangedKey?: string;
-  linksManagedByParent?: boolean;
-  loadingLinks?: boolean;
-  linksError?: boolean;
-  onRetryLinks?: () => void;
+  loadingLinks: boolean;
+  linksError: boolean;
+  onRetryLinks: () => void;
   onAllowRepository?: (root: string) => void;
   allowingRepository?: string;
   allowError?: string;
   onOpenStandaloneBrief?: () => void;
   onRef: (ref: string) => void;
 }) {
-  const api = useAppStore((s) => s.api);
-  const [fetchedLinks, setFetchedLinks] = useState<UiExecutionLinks | undefined>(undefined);
-  const [localLoadingLinks, setLocalLoadingLinks] = useState(false);
-  const [localLinksError, setLocalLinksError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [refetches, setRefetches] = useState(0);
-  const [localAllowingRepo, setLocalAllowingRepo] = useState<string | undefined>(undefined);
-  const [localAllowError, setLocalAllowError] = useState<string | undefined>(undefined);
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const [localPinnedPath, setLocalPinnedPath] = useState<string | null>(null);
   const [hoveredPaths, setHoveredPaths] = useState<ReadonlySet<string> | null>(null);
@@ -360,87 +345,6 @@ export function SystemArchitectureLens({
     },
     [onHoverFile],
   );
-
-  const lastFetch = useRef(0);
-  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const seenKey = useRef(linksChangedKey);
-
-  const hasFiles = view.changes.files.length > 0;
-  const shouldFetchLinks =
-    !linksManagedByParent && executionLinks === undefined && Boolean(api) && hasFiles;
-
-  useEffect(() => {
-    if (!shouldFetchLinks || linksChangedKey === seenKey.current) return;
-    seenKey.current = linksChangedKey;
-    if (pending.current !== undefined) return;
-    pending.current = setTimeout(
-      () => {
-        pending.current = undefined;
-        setRefetches((n) => n + 1);
-      },
-      refetchDelay(lastFetch.current, Date.now()),
-    );
-  }, [linksChangedKey, shouldFetchLinks]);
-
-  useEffect(
-    () => () => {
-      if (pending.current !== undefined) clearTimeout(pending.current);
-      pending.current = undefined;
-    },
-    [],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` and `refetches` trigger refetches of project-map execution links.
-  useEffect(() => {
-    if (!shouldFetchLinks || !api) return;
-    const controller = new AbortController();
-    lastFetch.current = Date.now();
-    setLocalLoadingLinks((prev) => (fetchedLinks ? prev : true));
-    setLocalLinksError(false);
-    api
-      .sessionLinks(sessionId, controller.signal)
-      .then((nextLinks) => {
-        setFetchedLinks(nextLinks);
-        setLocalLoadingLinks(false);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setLocalLoadingLinks(false);
-          setLocalLinksError(true);
-        }
-      });
-    return () => controller.abort();
-  }, [shouldFetchLinks, api, sessionId, attempt, refetches]);
-
-  const handleAllowRepository = useCallback(
-    (root: string) => {
-      if (onAllowRepository) {
-        onAllowRepository(root);
-        return;
-      }
-      if (!api) return;
-      setLocalAllowingRepo(root);
-      setLocalAllowError(undefined);
-      api
-        .allowProjectMapRepository(root)
-        .then(() => {
-          setLocalAllowingRepo(undefined);
-          setAttempt((a) => a + 1);
-        })
-        .catch((err) => {
-          setLocalAllowError(err instanceof Error ? err.message : String(err));
-        });
-    },
-    [onAllowRepository, api],
-  );
-
-  const localRetryLinks = useCallback(() => setAttempt((a) => a + 1), []);
-  const retryLinks = onRetryLinks ?? localRetryLinks;
-  const links = executionLinks ?? fetchedLinks;
-  const loadingLinks = parentLoadingLinks ?? localLoadingLinks;
-  const linksError = parentLinksError ?? localLinksError;
-  const effectiveAllowingRepo = allowingRepository ?? localAllowingRepo;
-  const effectiveAllowError = allowError ?? localAllowError;
 
   const fileLinkByPath = useMemo(() => {
     const map = new Map<string, FileLink>();
@@ -903,7 +807,7 @@ export function SystemArchitectureLens({
           <p className="muted">
             Salidium could not read the project map for this session just now.
           </p>
-          <button type="button" className="btn" onClick={retryLinks}>
+          <button type="button" className="btn" onClick={onRetryLinks}>
             Try again
           </button>
         </section>
@@ -938,10 +842,10 @@ export function SystemArchitectureLens({
               })
             }
             onRef={onRef}
-            onRetry={retryLinks}
-            onAllowRepository={handleAllowRepository}
-            allowingRepository={effectiveAllowingRepo}
-            allowError={effectiveAllowError}
+            onRetry={onRetryLinks}
+            onAllowRepository={onAllowRepository}
+            allowingRepository={allowingRepository}
+            allowError={allowError}
           />
         )}
 

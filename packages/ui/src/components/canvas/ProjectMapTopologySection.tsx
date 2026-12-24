@@ -16,9 +16,7 @@ import {
 import { DRIFT_BADGE_META } from './InlineEvidencePopover.tsx';
 
 interface OutboundDependencyEdge {
-  edge: string;
   fromPath: string;
-  fromCallId?: string;
   toPath: string;
   toCallId?: string;
   changed: boolean;
@@ -43,9 +41,6 @@ interface BlastRadiusImporter {
     kind: Neighbour['kind'];
     rule: string;
     line?: number | null;
-    impactKind?: Neighbour['impactKind'];
-    importedSymbols?: string[];
-    overlay?: Neighbour['overlay'];
   }>;
 }
 
@@ -175,9 +170,7 @@ export function ProjectMapTopologySection({
             seenOutbound.add(n.edge);
             const toPath = n.path ?? n.name ?? n.node;
             outboundEdges.push({
-              edge: n.edge,
               fromPath: sourcePath,
-              fromCallId: sourceCallId,
               toPath,
               toCallId: callIdByPath.get(toPath),
               changed: n.changed,
@@ -197,9 +190,6 @@ export function ProjectMapTopologySection({
             kind: n.kind,
             rule: n.rule,
             line: n.evidence[0]?.line,
-            impactKind: n.impactKind,
-            importedSymbols: n.importedSymbols,
-            overlay: n.overlay,
           };
           if (existing) {
             existing.impactKind = mergeImpactKind(existing.impactKind, n.impactKind);

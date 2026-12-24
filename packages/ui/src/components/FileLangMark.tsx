@@ -4,17 +4,11 @@ import { resolveFileLanguage, splitFilenameExt } from '../lib/fileLanguage.ts';
  * 6x6px rounded-square file language cue. Geometrically distinct from circular verification
  * indicators, with a hollow framed square when the file is a test or spec file.
  */
-export function FileLangMark({
-  path,
-  className = '',
-}: {
-  path: string | undefined;
-  className?: string;
-}) {
+export function FileLangMark({ path }: { path: string | undefined }) {
   const meta = resolveFileLanguage(path);
   return (
     <span
-      className={`file-lang-mark ${className}`.trim()}
+      className="file-lang-mark"
       data-lang={meta.family}
       data-test-file={meta.isTest ? 'true' : undefined}
       title={meta.isTest ? `${meta.label} test` : meta.label}

@@ -123,18 +123,6 @@
   margin: 0;
 }
 
-.ex-pending-main {
-  margin-bottom: var(--space-2) !important;
-  font-size: var(--text-md);
-  color: var(--text-secondary);
-}
-
-/* Only drawn while a call is genuinely in flight; the daemon says so on the summary stream. */
-.ex-pending.is-running {
-  border-style: solid;
-  border-color: var(--border);
-}
-
 .shimmer {
   background:
     linear-gradient(
@@ -165,10 +153,6 @@
   .shimmer {
     background: none;
     color: var(--text-secondary);
-  }
-
-  .ex-pending.is-running {
-    border-color: var(--border-strong);
   }
 }
 

@@ -44,7 +44,6 @@ export interface ClassifiedTurn {
   commandsCount: number;
   delegatesCount: number;
   commits: CommitRow[];
-  hasFailCheck: boolean;
   hasPassCheck: boolean;
   isMilestone: boolean;
 }
@@ -144,7 +143,6 @@ export function classifyTimelineTurns(view: SessionView): {
       commandsCount,
       delegatesCount,
       commits,
-      hasFailCheck,
       hasPassCheck,
       isMilestone: kind !== 'chatter',
     };

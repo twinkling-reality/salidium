@@ -1,5 +1,3 @@
-import { Loading } from '../Loading.tsx';
-
 /** Which shapes a diagram used, so the page can explain only the marks actually on it. */
 export interface Marks {
   junction?: boolean;
@@ -172,72 +170,12 @@ export function Legend({ marks }: { marks: Marks }) {
 }
 
 /**
- * Status note when a session has zero turns yet or is explicitly rendered standalone.
+ * Status note when a session has zero turns yet.
  */
-export function ExplanationPending({
-  turns,
-  status,
-  cadence,
-}: {
-  turns: number;
-  status: 'generating' | 'generated' | 'disabled' | 'unavailable' | 'failed' | undefined;
-  cadence: 'off' | 'session' | 'turn' | undefined;
-}) {
-  if (turns === 0)
-    return (
-      <section className="ex-pending" role="status">
-        <p>Nothing has happened in this session yet.</p>
-      </section>
-    );
-  if (status === 'generating')
-    return (
-      <section className="ex-pending is-running" role="status">
-        <p className="ex-pending-main">
-          <Loading label="Reading the session" size="md" />
-        </p>
-        <p>
-          Writing a plain-English Why and How summary from a bounded, redacted record of this
-          session.
-        </p>
-      </section>
-    );
-  if (status === 'disabled')
-    return (
-      <section className="ex-pending" role="status">
-        <p className="ex-pending-main">Written summaries are off.</p>
-        <p>Local-only mode makes no model calls. Change this any time in Models &amp; Usage.</p>
-      </section>
-    );
-  if (status === 'unavailable')
-    return (
-      <section className="ex-pending" role="status">
-        <p className="ex-pending-main">No written summary for this session.</p>
-        <p>
-          No compatible Claude Code or Codex command is available. Observed facts are still
-          available in Evidence.
-        </p>
-      </section>
-    );
-  if (status === 'failed')
-    return (
-      <section className="ex-pending" role="status">
-        <p className="ex-pending-main">No written summary for this session.</p>
-        <p>
-          The model returned no usable summary. Observed facts are still available in Evidence, and
-          the next turn will try again.
-        </p>
-      </section>
-    );
+export function ExplanationPending() {
   return (
     <section className="ex-pending" role="status">
-      <p className="ex-pending-main">No written summary yet.</p>
-      <p>
-        {cadence === 'session'
-          ? 'One is written after this session ends or goes quiet.'
-          : cadence === 'turn'
-            ? 'One is written after the agent finishes its next reply.'
-            : 'Choose when to write one in Models & Usage.'}
-      </p>
+      <p>Nothing has happened in this session yet.</p>
     </section>
   );
 }

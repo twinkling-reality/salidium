@@ -101,7 +101,6 @@ export function VerificationMatrixLens({
   delta,
   activeBrushFile,
   onHoverFile,
-  onInspectTarget,
   onAddSteeringIntent,
   onRef,
 }: {
@@ -114,7 +113,6 @@ export function VerificationMatrixLens({
   delta?: SessionDeltaSummary | null;
   activeBrushFile?: string | null;
   onHoverFile?: (path: string | null) => void;
-  onInspectTarget?: (target: InlineInspectionTarget | null) => void;
   onAddSteeringIntent?: (intent: {
     action: SteeringActionKind;
     targetPath: string;
@@ -123,7 +121,7 @@ export function VerificationMatrixLens({
   }) => void;
   onRef: (ref: string) => void;
 }) {
-  const [inspectedTarget, setInspectedTarget] = useState<InlineInspectionTarget | null>(null);
+  const [inspectedTarget, openInspection] = useState<InlineInspectionTarget | null>(null);
   const [showAllVerified, setShowAllVerified] = useState(false);
   const [showAllUnverified, setShowAllUnverified] = useState(false);
   const [showAllLeft, setShowAllLeft] = useState(false);
@@ -136,11 +134,6 @@ export function VerificationMatrixLens({
     const t = setTimeout(() => setCopiedFix(false), 1800);
     return () => clearTimeout(t);
   }, [copiedFix]);
-
-  const openInspection = (target: InlineInspectionTarget | null) => {
-    setInspectedTarget(target);
-    onInspectTarget?.(target);
-  };
 
   const { repoFiles, noiseFiles } = useMemo(
     () => partitionFiles(view.changes.files),

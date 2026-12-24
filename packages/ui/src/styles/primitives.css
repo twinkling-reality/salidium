@@ -354,50 +354,24 @@
 
 /* ----------------------------------------------------------------------- chips */
 
-/* A filter or tag: shorter than a button, and toggled rather than pressed. */
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-  transition: background var(--motion-fast) var(--ease);
-}
-
-.chip.is-on {
-  background: var(--bg-muted);
-  color: var(--text-secondary);
-}
-
 /* ------------------------------------------------------------------------ tags */
 
 /* Shared provider semantic variables and landmark primitives */
 [data-provider="claude-code"] {
   --provider-fg: var(--brand-claude);
-  --provider-soft: var(--brand-claude-soft);
-  --provider-border: var(--brand-claude-border);
 }
 
 [data-provider="codex"] {
   --provider-fg: var(--brand-codex);
-  --provider-soft: var(--brand-codex-soft);
-  --provider-border: var(--brand-codex-border);
 }
 
 [data-provider="opencode"] {
   --provider-fg: var(--brand-opencode);
-  --provider-soft: var(--brand-opencode-soft);
-  --provider-border: var(--brand-opencode-border);
 }
 
 [data-provider="ollama"],
 [data-provider="other"] {
   --provider-fg: var(--brand-other);
-  --provider-soft: var(--brand-other-soft);
-  --provider-border: var(--brand-other-border);
 }
 
 .provider-chip {
@@ -650,28 +624,6 @@
   outline-offset: -2px;
 }
 
-.opt-mark {
-  width: 12px;
-  height: 12px;
-  margin-top: 2px;
-  flex-shrink: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  transition:
-    border-color var(--motion-fast) var(--ease),
-    box-shadow var(--motion-fast) var(--ease);
-}
-
-.opt.is-on .opt-mark {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 3px var(--accent);
-}
-
-.opt-text {
-  display: block;
-  min-width: 0;
-}
-
 .opt-name {
   display: block;
   font-size: var(--text-sm);
@@ -681,14 +633,6 @@
 .opt.is-on .opt-name {
   font-weight: 500;
   color: var(--text);
-}
-
-.opt-adds {
-  display: block;
-  margin-top: 1px;
-  font-size: var(--text-xs);
-  line-height: 1.4;
-  color: var(--text-tertiary);
 }
 
 /* ------------------------------------------------------------------ toolbars */

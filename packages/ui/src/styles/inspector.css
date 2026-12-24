@@ -1468,8 +1468,7 @@
   color: var(--provider-fg, var(--text-tertiary));
 }
 
-.mu-choice[data-choice="Session summaries"] button[data-value="off"].is-on,
-.mu-choice[data-choice="Written Why + How"] button[data-value="off"].is-on {
+.mu-choice[data-choice="Session summaries"] button[data-value="off"].is-on {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 48%, transparent);
   color: var(--ok);
 }

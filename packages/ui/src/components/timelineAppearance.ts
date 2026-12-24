@@ -23,7 +23,7 @@ export interface TimelineBadge {
   tone: 'fail' | 'pass' | 'commit' | 'work';
 }
 
-type Candidate = TimelineBadge & { at: string; priority: number; key: string };
+type Candidate = TimelineBadge & { priority: number; key: string };
 
 /** Same recorded tool-kind vocabulary as SessionFlow; no phase or outcome inferred from prose. */
 const WORK: Record<ActivityRow['kind'], { icon: IconName; label: string; priority: number }> = {
@@ -85,7 +85,6 @@ export function timelineBadges(
       icon,
       tone,
       palette: turnPalette(turn?.id ?? 'unassigned'),
-      at,
       key,
       priority,
     });

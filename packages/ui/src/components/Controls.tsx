@@ -16,7 +16,6 @@ export function ToolButton({
   controls,
   expanded,
   buttonRef,
-  disabled,
   title,
   testId,
   onClick,
@@ -44,7 +43,6 @@ export function ToolButton({
   expanded?: boolean;
   /** Gives a revealed surface a stable place to return keyboard focus when it closes. */
   buttonRef?: React.Ref<HTMLButtonElement>;
-  disabled?: boolean;
   title: string;
   testId?: string;
   onClick: () => void;
@@ -59,7 +57,6 @@ export function ToolButton({
       aria-pressed={controls ? undefined : on}
       aria-expanded={controls ? (expanded ?? on) : undefined}
       aria-controls={controls}
-      disabled={disabled}
       title={title}
     >
       <Icon name={icon} />

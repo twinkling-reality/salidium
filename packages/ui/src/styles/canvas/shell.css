@@ -126,11 +126,6 @@
   text-align: left;
 }
 
-.canvas-shell .ex-pending-main {
-  margin-bottom: 0 !important;
-  font-size: var(--text-sm);
-}
-
 /* Direct Canvas Property Bindings (--custom-*) */
 .canvas-shell[data-default-palette="true"] {
   --custom-canvas-bg: transparent !important;

@@ -73,15 +73,10 @@
     "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono",
     monospace;
 
-  --brand-charcoal: #111418;
-  --brand-slate: #344047;
-  --brand-warm-white: #f5f6f8;
-
   /* Preset A (default): Cool Studio Mist (light, H 256-266 deg) */
   --gray-1: #ffffff;
   --gray-2: #f5f6f8;
   --gray-3: #eceff3;
-  --gray-4: #dfe3ea;
   --gray-5: #c6cdd7;
   --gray-6: #9ea7b4;
   --gray-7: #77808d;
@@ -101,24 +96,12 @@
   --surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.72);
 
   /* Synchronized floating glass, studio sheets, and segmented controls */
-  --glass-bg-top: rgba(255, 255, 255, 0.82);
-  --glass-bg-bottom: rgba(244, 247, 252, 0.72);
-  --glass-border: rgba(17, 20, 24, 0.1);
-  --glass-rim-start: rgba(255, 255, 255, 0.95);
-  --glass-rim-mid: rgba(255, 255, 255, 0.25);
-  --glass-rim-low: rgba(17, 20, 24, 0.05);
-  --glass-rim-end: rgba(255, 255, 255, 0.65);
-  --glass-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 18px 44px -10px rgba(17, 20, 24, 0.16),
-    0 3px 10px rgba(17, 20, 24, 0.06);
-  --glass-blur: blur(36px) saturate(195%);
   --sheet-bg: rgba(255, 255, 255, 0.96);
   --sheet-shadow:
     0 0 0 1px rgba(17, 20, 24, 0.08), 0 20px 44px -16px rgba(17, 20, 24, 0.2),
     0 4px 12px -2px rgba(17, 20, 24, 0.06);
   --float-bg: rgba(255, 255, 255, 0.84);
   --seg-active-bg: var(--bg-elevated);
-  --seg-active-shadow: 0 0 0 1px rgba(17, 20, 24, 0.07), 0 1px 2px rgba(17, 20, 24, 0.06);
   --hover-row-bg: color-mix(in oklch, var(--text) 4%, transparent);
   --selected-row-bg: color-mix(in oklch, var(--text) 7.5%, transparent);
 
@@ -130,7 +113,6 @@
   --gray-1: #faf8f5;
   --gray-2: #f3efe9;
   --gray-3: #eae4dc;
-  --gray-4: #ddd5ca;
   --gray-5: #c5bbb0;
   --gray-6: #9e9488;
   --gray-7: #776e64;
@@ -143,23 +125,11 @@
   --border-strong: rgba(26, 23, 20, 0.2);
   --text-tertiary: #625950;
   --surface-rim: inset 0 1px 0 rgba(255, 253, 249, 0.8);
-
-  --glass-bg-top: rgba(255, 253, 249, 0.86);
-  --glass-bg-bottom: rgba(244, 239, 231, 0.78);
-  --glass-border: rgba(26, 23, 20, 0.11);
-  --glass-rim-start: rgba(255, 254, 251, 0.94);
-  --glass-rim-mid: rgba(255, 252, 246, 0.28);
-  --glass-rim-low: rgba(26, 23, 20, 0.05);
-  --glass-rim-end: rgba(255, 252, 245, 0.6);
-  --glass-shadow:
-    inset 0 1px 0 rgba(255, 254, 251, 0.92), 0 18px 44px -10px rgba(26, 20, 14, 0.16),
-    0 3px 10px rgba(26, 20, 14, 0.06);
   --sheet-bg: rgba(252, 250, 246, 0.96);
   --sheet-shadow:
     0 0 0 1px rgba(26, 23, 20, 0.09), 0 20px 44px -16px rgba(26, 20, 14, 0.18),
     0 4px 12px -2px rgba(26, 20, 14, 0.06);
   --float-bg: rgba(250, 248, 245, 0.86);
-  --seg-active-shadow: 0 0 0 1px rgba(26, 23, 20, 0.08), 0 1px 2px rgba(26, 20, 14, 0.06);
 }
 
 /* Preset C (light): Alpine mist (cool slate, H 249-258 deg) */
@@ -167,7 +137,6 @@
   --gray-1: #f4f7fa;
   --gray-2: #eaeff5;
   --gray-3: #dfe7f0;
-  --gray-4: #d3dce6;
   --gray-5: #bac6d3;
   --gray-6: #96a3b1;
   --gray-7: #717d8b;
@@ -180,23 +149,11 @@
   --border-strong: rgba(16, 23, 32, 0.2);
   --text-tertiary: #55606e;
   --surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.82);
-
-  --glass-bg-top: rgba(250, 253, 255, 0.85);
-  --glass-bg-bottom: rgba(235, 242, 249, 0.76);
-  --glass-border: rgba(16, 23, 32, 0.11);
-  --glass-rim-start: rgba(255, 255, 255, 0.96);
-  --glass-rim-mid: rgba(240, 247, 255, 0.28);
-  --glass-rim-low: rgba(16, 23, 32, 0.05);
-  --glass-rim-end: rgba(238, 246, 255, 0.68);
-  --glass-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 18px 44px -10px rgba(14, 24, 38, 0.17),
-    0 3px 10px rgba(14, 24, 38, 0.07);
   --sheet-bg: rgba(247, 250, 253, 0.96);
   --sheet-shadow:
     0 0 0 1px rgba(16, 23, 32, 0.09), 0 20px 44px -16px rgba(14, 24, 38, 0.2),
     0 4px 12px -2px rgba(14, 24, 38, 0.07);
   --float-bg: rgba(244, 247, 250, 0.86);
-  --seg-active-shadow: 0 0 0 1px rgba(16, 23, 32, 0.08), 0 1px 2px rgba(14, 24, 38, 0.06);
 }
 
 /* Higher contrast modifier (light): applies cleanly across Studio, Warm paper, and Alpine mist */
@@ -208,9 +165,6 @@
     --text-tertiary: #494d53;
     --border: rgba(6, 7, 8, 0.19);
     --border-strong: rgba(6, 7, 8, 0.35);
-    --glass-bg-top: rgba(255, 255, 255, 0.94);
-    --glass-bg-bottom: rgba(248, 249, 250, 0.9);
-    --glass-border: rgba(6, 7, 8, 0.22);
     --sheet-bg: rgba(255, 255, 255, 0.98);
     --sheet-shadow:
       0 0 0 1px rgba(6, 7, 8, 0.2), 0 20px 44px -16px rgba(6, 7, 8, 0.24),
@@ -224,9 +178,6 @@
     --text-tertiary: #4d453d;
     --border: rgba(17, 14, 11, 0.2);
     --border-strong: rgba(17, 14, 11, 0.36);
-    --glass-bg-top: rgba(255, 253, 249, 0.95);
-    --glass-bg-bottom: rgba(244, 239, 231, 0.91);
-    --glass-border: rgba(17, 14, 11, 0.22);
     --sheet-bg: rgba(252, 250, 246, 0.98);
     --float-bg: rgba(250, 248, 245, 0.95);
   }
@@ -237,9 +188,6 @@
     --text-tertiary: #3e4a58;
     --border: rgba(8, 14, 22, 0.2);
     --border-strong: rgba(8, 14, 22, 0.36);
-    --glass-bg-top: rgba(250, 253, 255, 0.95);
-    --glass-bg-bottom: rgba(235, 242, 249, 0.91);
-    --glass-border: rgba(8, 14, 22, 0.22);
     --sheet-bg: rgba(247, 250, 253, 0.98);
     --float-bg: rgba(244, 247, 250, 0.95);
   }
@@ -252,9 +200,6 @@
   --text-tertiary: #494d53;
   --border: rgba(6, 7, 8, 0.19);
   --border-strong: rgba(6, 7, 8, 0.35);
-  --glass-bg-top: rgba(255, 255, 255, 0.94);
-  --glass-bg-bottom: rgba(248, 249, 250, 0.9);
-  --glass-border: rgba(6, 7, 8, 0.22);
   --sheet-bg: rgba(255, 255, 255, 0.98);
   --sheet-shadow:
     0 0 0 1px rgba(6, 7, 8, 0.2), 0 20px 44px -16px rgba(6, 7, 8, 0.24),
@@ -268,9 +213,6 @@
   --text-tertiary: #4d453d;
   --border: rgba(17, 14, 11, 0.2);
   --border-strong: rgba(17, 14, 11, 0.36);
-  --glass-bg-top: rgba(255, 253, 249, 0.95);
-  --glass-bg-bottom: rgba(244, 239, 231, 0.91);
-  --glass-border: rgba(17, 14, 11, 0.22);
   --sheet-bg: rgba(252, 250, 246, 0.98);
   --float-bg: rgba(250, 248, 245, 0.95);
 }
@@ -281,9 +223,6 @@
   --text-tertiary: #3e4a58;
   --border: rgba(8, 14, 22, 0.2);
   --border-strong: rgba(8, 14, 22, 0.36);
-  --glass-bg-top: rgba(250, 253, 255, 0.95);
-  --glass-bg-bottom: rgba(235, 242, 249, 0.91);
-  --glass-border: rgba(8, 14, 22, 0.22);
   --sheet-bg: rgba(247, 250, 253, 0.98);
   --float-bg: rgba(244, 247, 250, 0.95);
 }
@@ -295,7 +234,6 @@
     --gray-1: #090b0f;
     --gray-2: #0f1218;
     --gray-3: #161b24;
-    --gray-4: #222834;
     --gray-5: #313948;
     --gray-6: #485264;
     --gray-7: #6d7788;
@@ -308,25 +246,12 @@
     --border-strong: rgba(255, 255, 255, 0.18);
     --text-tertiary: #919ba9;
     --surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-
-    --glass-bg-top: rgba(24, 26, 33, 0.82);
-    --glass-bg-bottom: rgba(13, 15, 21, 0.76);
-    --glass-border: rgba(255, 255, 255, 0.1);
-    --glass-rim-start: rgba(255, 255, 255, 0.34);
-    --glass-rim-mid: rgba(255, 255, 255, 0.08);
-    --glass-rim-low: rgba(255, 255, 255, 0.02);
-    --glass-rim-end: rgba(255, 255, 255, 0.15);
-    --glass-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 22px 54px rgba(0, 0, 0, 0.46),
-      0 4px 14px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.42);
-    --glass-blur: blur(44px) saturate(190%);
     --sheet-bg: rgba(18, 21, 27, 0.95);
     --sheet-shadow:
       0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.07),
       0 24px 56px -14px rgba(0, 0, 0, 0.72), 0 4px 14px rgba(0, 0, 0, 0.45);
     --float-bg: rgba(15, 18, 24, 0.86);
     --seg-active-bg: color-mix(in oklch, var(--text) 9%, var(--bg-elevated));
-    --seg-active-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09);
     --hover-row-bg: color-mix(in oklch, var(--text) 4.5%, transparent);
     --selected-row-bg: color-mix(in oklch, var(--text) 8.5%, transparent);
   }
@@ -336,7 +261,6 @@
     --gray-1: #0e0c0a;
     --gray-2: #15120f;
     --gray-3: #1d1915;
-    --gray-4: #2b2620;
     --gray-5: #3d362f;
     --gray-6: #574f46;
     --gray-7: #7b7267;
@@ -349,20 +273,11 @@
     --border-strong: rgba(244, 239, 232, 0.2);
     --text-tertiary: #a3998d;
     --surface-rim: inset 0 1px 0 rgba(255, 248, 238, 0.06);
-
-    --glass-bg-top: rgba(34, 29, 24, 0.84);
-    --glass-bg-bottom: rgba(18, 15, 12, 0.78);
-    --glass-border: rgba(244, 239, 232, 0.11);
-    --glass-rim-start: rgba(255, 247, 236, 0.3);
-    --glass-rim-mid: rgba(255, 247, 236, 0.08);
-    --glass-rim-low: rgba(255, 247, 236, 0.02);
-    --glass-rim-end: rgba(255, 247, 236, 0.12);
     --sheet-bg: rgba(24, 20, 17, 0.95);
     --sheet-shadow:
       0 0 0 1px rgba(244, 239, 232, 0.11), inset 0 1px 0 rgba(255, 247, 236, 0.07),
       0 24px 56px -14px rgba(0, 0, 0, 0.74), 0 4px 14px rgba(0, 0, 0, 0.46);
     --float-bg: rgba(21, 18, 15, 0.88);
-    --seg-active-shadow: 0 0 0 1px rgba(244, 239, 232, 0.1);
   }
 
   /* Preset C (dark): Midnight slate (H 252-259 deg) */
@@ -370,7 +285,6 @@
     --gray-1: #0b111a;
     --gray-2: #121a26;
     --gray-3: #1a2331;
-    --gray-4: #283445;
     --gray-5: #394557;
     --gray-6: #536072;
     --gray-7: #798697;
@@ -383,20 +297,11 @@
     --border-strong: rgba(218, 232, 248, 0.21);
     --text-tertiary: #97a4b5;
     --surface-rim: inset 0 1px 0 rgba(224, 238, 255, 0.07);
-
-    --glass-bg-top: rgba(26, 36, 52, 0.84);
-    --glass-bg-bottom: rgba(14, 21, 33, 0.78);
-    --glass-border: rgba(218, 232, 248, 0.12);
-    --glass-rim-start: rgba(224, 238, 255, 0.34);
-    --glass-rim-mid: rgba(224, 238, 255, 0.09);
-    --glass-rim-low: rgba(224, 238, 255, 0.02);
-    --glass-rim-end: rgba(196, 218, 248, 0.15);
     --sheet-bg: rgba(20, 29, 43, 0.95);
     --sheet-shadow:
       0 0 0 1px rgba(218, 232, 248, 0.12), inset 0 1px 0 rgba(224, 238, 255, 0.08),
       0 24px 56px -14px rgba(2, 6, 14, 0.76), 0 4px 14px rgba(2, 6, 14, 0.48);
     --float-bg: rgba(18, 26, 38, 0.88);
-    --seg-active-shadow: 0 0 0 1px rgba(218, 232, 248, 0.12);
   }
 
   /* Higher contrast (system dark) */
@@ -412,9 +317,6 @@
     --border: rgba(255, 255, 255, 0.2);
     --border-strong: rgba(255, 255, 255, 0.36);
     --surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    --glass-bg-top: rgba(18, 21, 28, 0.93);
-    --glass-bg-bottom: rgba(8, 10, 14, 0.89);
-    --glass-border: rgba(255, 255, 255, 0.24);
     --sheet-bg: rgba(12, 14, 19, 0.97);
     --sheet-shadow:
       0 0 0 1px rgba(255, 255, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -432,9 +334,6 @@
     --text-tertiary: #b0a69a;
     --border: rgba(252, 248, 242, 0.21);
     --border-strong: rgba(252, 248, 242, 0.36);
-    --glass-bg-top: rgba(28, 23, 19, 0.94);
-    --glass-bg-bottom: rgba(14, 11, 9, 0.9);
-    --glass-border: rgba(252, 248, 242, 0.24);
     --sheet-bg: rgba(18, 15, 12, 0.97);
     --float-bg: rgba(16, 13, 10, 0.95);
   }
@@ -449,9 +348,6 @@
     --text-tertiary: #a4b3c7;
     --border: rgba(232, 242, 255, 0.22);
     --border-strong: rgba(232, 242, 255, 0.38);
-    --glass-bg-top: rgba(20, 30, 44, 0.94);
-    --glass-bg-bottom: rgba(10, 16, 26, 0.9);
-    --glass-border: rgba(232, 242, 255, 0.24);
     --sheet-bg: rgba(14, 22, 34, 0.97);
     --float-bg: rgba(12, 19, 30, 0.95);
   }
@@ -469,9 +365,6 @@
     --text-tertiary: #a3aab6;
     --border: rgba(255, 255, 255, 0.2);
     --border-strong: rgba(255, 255, 255, 0.36);
-    --glass-bg-top: rgba(18, 21, 28, 0.93);
-    --glass-bg-bottom: rgba(8, 10, 14, 0.89);
-    --glass-border: rgba(255, 255, 255, 0.24);
     --sheet-bg: rgba(12, 14, 19, 0.97);
     --float-bg: rgba(10, 12, 16, 0.94);
   }
@@ -500,7 +393,6 @@
   --gray-1: #090b0f;
   --gray-2: #0f1218;
   --gray-3: #161b24;
-  --gray-4: #222834;
   --gray-5: #313948;
   --gray-6: #485264;
   --gray-7: #6d7788;
@@ -513,25 +405,12 @@
   --border-strong: rgba(255, 255, 255, 0.18);
   --text-tertiary: #919ba9;
   --surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-
-  --glass-bg-top: rgba(24, 26, 33, 0.82);
-  --glass-bg-bottom: rgba(13, 15, 21, 0.76);
-  --glass-border: rgba(255, 255, 255, 0.1);
-  --glass-rim-start: rgba(255, 255, 255, 0.34);
-  --glass-rim-mid: rgba(255, 255, 255, 0.08);
-  --glass-rim-low: rgba(255, 255, 255, 0.02);
-  --glass-rim-end: rgba(255, 255, 255, 0.15);
-  --glass-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 22px 54px rgba(0, 0, 0, 0.46),
-    0 4px 14px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.42);
-  --glass-blur: blur(44px) saturate(190%);
   --sheet-bg: rgba(18, 21, 27, 0.95);
   --sheet-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.07),
     0 24px 56px -14px rgba(0, 0, 0, 0.72), 0 4px 14px rgba(0, 0, 0, 0.45);
   --float-bg: rgba(15, 18, 24, 0.86);
   --seg-active-bg: color-mix(in oklch, var(--text) 9%, var(--bg-elevated));
-  --seg-active-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09);
   --hover-row-bg: color-mix(in oklch, var(--text) 4.5%, transparent);
   --selected-row-bg: color-mix(in oklch, var(--text) 8.5%, transparent);
 }
@@ -540,7 +419,6 @@
   --gray-1: #0e0c0a;
   --gray-2: #15120f;
   --gray-3: #1d1915;
-  --gray-4: #2b2620;
   --gray-5: #3d362f;
   --gray-6: #574f46;
   --gray-7: #7b7267;
@@ -553,27 +431,17 @@
   --border-strong: rgba(244, 239, 232, 0.2);
   --text-tertiary: #a3998d;
   --surface-rim: inset 0 1px 0 rgba(255, 248, 238, 0.06);
-
-  --glass-bg-top: rgba(34, 29, 24, 0.84);
-  --glass-bg-bottom: rgba(18, 15, 12, 0.78);
-  --glass-border: rgba(244, 239, 232, 0.11);
-  --glass-rim-start: rgba(255, 247, 236, 0.3);
-  --glass-rim-mid: rgba(255, 247, 236, 0.08);
-  --glass-rim-low: rgba(255, 247, 236, 0.02);
-  --glass-rim-end: rgba(255, 247, 236, 0.12);
   --sheet-bg: rgba(24, 20, 17, 0.95);
   --sheet-shadow:
     0 0 0 1px rgba(244, 239, 232, 0.11), inset 0 1px 0 rgba(255, 247, 236, 0.07),
     0 24px 56px -14px rgba(0, 0, 0, 0.74), 0 4px 14px rgba(0, 0, 0, 0.46);
   --float-bg: rgba(21, 18, 15, 0.88);
-  --seg-active-shadow: 0 0 0 1px rgba(244, 239, 232, 0.1);
 }
 
 :root[data-theme="dark"][data-surface="slate"] {
   --gray-1: #0b111a;
   --gray-2: #121a26;
   --gray-3: #1a2331;
-  --gray-4: #283445;
   --gray-5: #394557;
   --gray-6: #536072;
   --gray-7: #798697;
@@ -586,20 +454,11 @@
   --border-strong: rgba(218, 232, 248, 0.21);
   --text-tertiary: #97a4b5;
   --surface-rim: inset 0 1px 0 rgba(224, 238, 255, 0.07);
-
-  --glass-bg-top: rgba(26, 36, 52, 0.84);
-  --glass-bg-bottom: rgba(14, 21, 33, 0.78);
-  --glass-border: rgba(218, 232, 248, 0.12);
-  --glass-rim-start: rgba(224, 238, 255, 0.34);
-  --glass-rim-mid: rgba(224, 238, 255, 0.09);
-  --glass-rim-low: rgba(224, 238, 255, 0.02);
-  --glass-rim-end: rgba(196, 218, 248, 0.15);
   --sheet-bg: rgba(20, 29, 43, 0.95);
   --sheet-shadow:
     0 0 0 1px rgba(218, 232, 248, 0.12), inset 0 1px 0 rgba(224, 238, 255, 0.08),
     0 24px 56px -14px rgba(2, 6, 14, 0.76), 0 4px 14px rgba(2, 6, 14, 0.48);
   --float-bg: rgba(18, 26, 38, 0.88);
-  --seg-active-shadow: 0 0 0 1px rgba(218, 232, 248, 0.12);
 }
 
 @media (prefers-contrast: more) {
@@ -614,9 +473,6 @@
     --text-tertiary: #a3aab6;
     --border: rgba(255, 255, 255, 0.2);
     --border-strong: rgba(255, 255, 255, 0.36);
-    --glass-bg-top: rgba(18, 21, 28, 0.93);
-    --glass-bg-bottom: rgba(8, 10, 14, 0.89);
-    --glass-border: rgba(255, 255, 255, 0.24);
     --sheet-bg: rgba(12, 14, 19, 0.97);
     --float-bg: rgba(10, 12, 16, 0.94);
   }
@@ -652,9 +508,6 @@
   --border: rgba(255, 255, 255, 0.2);
   --border-strong: rgba(255, 255, 255, 0.36);
   --surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --glass-bg-top: rgba(18, 21, 28, 0.93);
-  --glass-bg-bottom: rgba(8, 10, 14, 0.89);
-  --glass-border: rgba(255, 255, 255, 0.24);
   --sheet-bg: rgba(12, 14, 19, 0.97);
   --sheet-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -672,9 +525,6 @@
   --text-tertiary: #b0a69a;
   --border: rgba(252, 248, 242, 0.21);
   --border-strong: rgba(252, 248, 242, 0.36);
-  --glass-bg-top: rgba(28, 23, 19, 0.94);
-  --glass-bg-bottom: rgba(14, 11, 9, 0.9);
-  --glass-border: rgba(252, 248, 242, 0.24);
   --sheet-bg: rgba(18, 15, 12, 0.97);
   --float-bg: rgba(16, 13, 10, 0.95);
 }
@@ -689,9 +539,6 @@
   --text-tertiary: #a4b3c7;
   --border: rgba(232, 242, 255, 0.22);
   --border-strong: rgba(232, 242, 255, 0.38);
-  --glass-bg-top: rgba(20, 30, 44, 0.94);
-  --glass-bg-bottom: rgba(10, 16, 26, 0.9);
-  --glass-border: rgba(232, 242, 255, 0.24);
   --sheet-bg: rgba(14, 22, 34, 0.97);
   --float-bg: rgba(12, 19, 30, 0.95);
 }

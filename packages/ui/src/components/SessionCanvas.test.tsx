@@ -358,7 +358,6 @@ describe('SessionCanvas', () => {
       api: undefined,
       sessions: {},
       canvasLens: 'auto',
-      canvasStyle: 'blueprint',
       canvasStyleConfig: DEFAULT_CANVAS_STYLE_CONFIG,
     });
   });
@@ -419,7 +418,6 @@ describe('SessionCanvas', () => {
     );
 
     expect(html).toContain('data-canvas-lens="system"');
-    expect(html).toContain('data-canvas-style="blueprint"');
     expect(html).toContain('Overview');
     expect(html).toContain('Agent and tools');
     expect(html).toContain('Antigravity');
@@ -480,13 +478,11 @@ describe('SessionCanvas', () => {
         explanationStatus="disabled"
         explanationCadence="off"
         lens="narrative"
-        style="studio"
         onRef={() => {}}
       />,
     );
 
     expect(html).toContain('data-canvas-lens="brief"');
-    expect(html).toContain('data-canvas-style="studio"');
     expect(html).toContain('Turn on written summaries');
     expect(html).toContain('Observed directly from this session');
     expect(html).not.toContain('fd-chain');
@@ -925,7 +921,6 @@ describe('SessionCanvas', () => {
         explanationCadence="off"
         lens="system"
         executionLinks={links}
-        onAllowRepository={() => {}}
         onRef={() => {}}
       />,
     );

@@ -32,7 +32,7 @@ import {
   summarizeVerificationTruth,
 } from '../../lib/sessionHygiene.ts';
 import { canvasStyleToOverrideVars, hasCustomCanvasPalette } from '../../lib/visualPresets.ts';
-import { type CanvasLens, type CanvasStyle, useAppStore } from '../../store/appStore.ts';
+import { type CanvasLens, useAppStore } from '../../store/appStore.ts';
 import { PersonalizationSettings } from '../Personalization.tsx';
 import { SheetPresence } from '../SheetSurface.tsx';
 import { refetchDelay } from '../WhereItSits.tsx';
@@ -84,7 +84,6 @@ export interface SessionCanvasProps {
   explanationStatus: 'generating' | 'generated' | 'disabled' | 'unavailable' | 'failed' | undefined;
   explanationCadence: 'off' | 'session' | 'turn' | undefined;
   lens?: CanvasLens;
-  style?: CanvasStyle;
   executionLinks?: UiExecutionLinks;
   structural?: SessionStructuralSummary | null;
   linksChangedKey?: string;
@@ -96,15 +95,11 @@ export interface SessionCanvasProps {
   topbarActionsHost?: HTMLElement | null;
   dockHost?: HTMLElement | null;
   actionHandleRef?: RefObject<SessionCanvasActionHandle | null>;
-  onBeforeSelectTab?: () => void;
   rewindOpen?: boolean;
   onToggleRewind?: () => void;
   scrubTs?: string;
   onLive?: () => void;
   rewindContent?: ReactNode;
-  onAllowRepository?: (root: string) => void;
-  allowingRepository?: string;
-  allowError?: string;
   onOpenAsk?: (query?: string) => void;
   onLinksResolved?: (links: UiExecutionLinks | undefined) => void;
   onRef: (ref: string) => void;
@@ -360,7 +355,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
     topbarActionsHost,
     dockHost,
     actionHandleRef,
-    onBeforeSelectTab,
     rewindOpen = false,
     onToggleRewind,
     scrubTs,
@@ -373,7 +367,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
   const summaryFreshness = useAppStore((s) => s.sessions[sessionId]?.freshness);
   const storeCanvasLens = useAppStore((s) => s.canvasLens);
   const setCanvasLens = useAppStore((s) => s.setCanvasLens);
-  const storeCanvasStyle = useAppStore((s) => s.canvasStyle);
   const canvasDensity = useAppStore((s) => s.canvasDensity);
   const setCanvasDensity = useAppStore((s) => s.setCanvasDensity);
   const canvasBlastRadius = useAppStore((s) => s.canvasBlastRadius);
@@ -471,10 +464,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
 
   const handleAllowRepository = useCallback(
     (root: string) => {
-      if (props.onAllowRepository) {
-        props.onAllowRepository(root);
-        return;
-      }
       if (!api) return;
       setLocalAllowingRepo(root);
       setLocalAllowError(undefined);
@@ -488,12 +477,10 @@ export function SessionCanvas(props: SessionCanvasProps) {
           setLocalAllowError(err instanceof Error ? err.message : String(err));
         });
     },
-    [props.onAllowRepository, api],
+    [api],
   );
 
   const retryLinks = useCallback(() => setAttempt((a) => a + 1), []);
-  const effectiveAllowingRepo = props.allowingRepository ?? localAllowingRepo;
-  const effectiveAllowError = props.allowError ?? localAllowError;
 
   const inspectorOpen = useAppStore((s) => s.canvasInspectorOpen);
   const setInspectorOpen = useAppStore((s) => s.setCanvasInspectorOpen);
@@ -601,14 +588,13 @@ export function SessionCanvas(props: SessionCanvasProps) {
         handleOpenSheet('filter');
       },
       selectTab: (tab) => {
-        onBeforeSelectTab?.();
         setCanvasLens(tab);
       },
     };
     return () => {
       if (actionHandleRef.current) actionHandleRef.current = null;
     };
-  }, [actionHandleRef, handleOpenSheet, activeSheet, onBeforeSelectTab, setCanvasLens]);
+  }, [actionHandleRef, handleOpenSheet, activeSheet, setCanvasLens]);
 
   // Superhuman / Linear keyboard shortcuts: Cmd+K or / opens command menu; 1-4 switch views;
   // f, s, r, p toggle Filter, Steer, Rewind, and Personalize.
@@ -639,16 +625,12 @@ export function SessionCanvas(props: SessionCanvasProps) {
         e.preventDefault();
         onOpenAsk();
       } else if (e.key === '1') {
-        onBeforeSelectTab?.();
         setCanvasLens('brief');
       } else if (e.key === '2') {
-        onBeforeSelectTab?.();
         setCanvasLens('system');
       } else if (e.key === '3') {
-        onBeforeSelectTab?.();
         setCanvasLens('sequence');
       } else if (e.key === '4') {
-        onBeforeSelectTab?.();
         setCanvasLens('verification');
       } else if (key === 'f') {
         e.preventDefault();
@@ -666,16 +648,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    cmdkOpen,
-    onBeforeSelectTab,
-    setCanvasLens,
-    handleOpenSheet,
-    activeSheet,
-    hasRewind,
-    canPersonalize,
-    onOpenAsk,
-  ]);
+  }, [cmdkOpen, setCanvasLens, handleOpenSheet, activeSheet, hasRewind, canPersonalize, onOpenAsk]);
 
   useEffect(() => {
     if (props.deltaFromSeq !== undefined) {
@@ -877,7 +850,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
   }, [compiledSteering]);
 
   const canvasLens = props.lens ?? storeCanvasLens;
-  const canvasStyle = props.style ?? storeCanvasStyle;
 
   // Consolidate `narrative` and `auto` onto the adaptive `brief` view.
   const activePrimaryTab: PrimarySessionTab =
@@ -1398,10 +1370,9 @@ export function SessionCanvas(props: SessionCanvasProps) {
 
   const handleSelectViewTab = useCallback(
     (tab: PrimarySessionTab) => {
-      onBeforeSelectTab?.();
       setCanvasLens(tab);
     },
-    [onBeforeSelectTab, setCanvasLens],
+    [setCanvasLens],
   );
 
   const viewTabsElement = (
@@ -1486,7 +1457,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
   return (
     <div
       className="canvas-shell"
-      data-canvas-style={canvasStyle}
       data-canvas-lens={activePrimaryTab}
       data-canvas-density={canvasDensity}
       data-section-marker={styleConfig.sectionMarker}
@@ -1565,7 +1535,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
 
       {activePrimaryTab === 'brief' &&
         (view.turns.length === 0 && !displayedExplanation ? (
-          <ExplanationPending turns={0} status={explanationStatus} cadence={explanationCadence} />
+          <ExplanationPending />
         ) : (
           <>
             <TypographicBrief
@@ -1631,7 +1601,6 @@ export function SessionCanvas(props: SessionCanvasProps) {
       {activePrimaryTab === 'system' && (
         <SystemArchitectureLens
           view={view}
-          sessionId={sessionId}
           provider={provider}
           entrypoint={props.entrypoint}
           cwd={cwd}
@@ -1650,14 +1619,12 @@ export function SessionCanvas(props: SessionCanvasProps) {
           onAddSteeringIntent={handleAddSteeringIntent}
           styleConfig={styleConfig}
           executionLinks={resolvedLinks}
-          linksChangedKey={props.linksChangedKey}
-          linksManagedByParent={true}
           loadingLinks={loadingLinks}
           linksError={linksError}
           onRetryLinks={retryLinks}
           onAllowRepository={handleAllowRepository}
-          allowingRepository={effectiveAllowingRepo}
-          allowError={effectiveAllowError}
+          allowingRepository={localAllowingRepo}
+          allowError={localAllowError}
           onOpenStandaloneBrief={() => setCanvasLens('brief')}
           onRef={onRef}
         />

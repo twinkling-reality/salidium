@@ -2154,10 +2154,6 @@
 
 /* --------------------------------------------------------- disclosure */
 
-.disclosure {
-  margin-top: var(--space-3);
-}
-
 /* -------------------------------------------------------------- utility */
 
 .muted {
@@ -2455,16 +2451,6 @@
   color: var(--warn);
 }
 
-.rp-status-label {
-  text-align: left;
-  color: inherit;
-}
-
-.rp-counts {
-  margin-left: var(--space-2);
-  color: var(--text-tertiary);
-}
-
 .rp-derived {
   font-size: var(--text-xs);
   color: var(--text-tertiary);
@@ -2476,22 +2462,9 @@
  * contradicting it, so they sit quiet beside it rather than taking the warning colour `not the
  * latest run` has: that one says the reading is out of date, these say what it covered.
  */
-.rp-subset,
 .rp-caveat {
   font-size: var(--text-xs);
   color: var(--text-tertiary);
-}
-
-/*
- * "not the latest run" is a caveat that changes what the outcome means, so it does not get the
- * quiet tertiary treatment `derived` has. Derived says how we know; this says the reading is not
- * current, and a reader who skims past it is worse off than one shown nothing at all.
- */
-.rp-stale {
-  margin-left: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--warn);
-  white-space: nowrap;
 }
 
 /* --- a review rule that fired more than once --- */

@@ -1,7 +1,6 @@
 import {
   buildSessionStarterQuestions,
   type CanvasLinksInput,
-  type CommandRow,
   type FileRow,
   querySession,
   type ReviewGroup,
@@ -14,9 +13,8 @@ import {
   type SessionStarterQuestion,
   type SessionStructuralSummary,
   type SessionView,
-  type VerificationRow,
 } from '@salidium/core';
-import type { Epistemic, GroundedClaimItem } from '@salidium/protocol';
+import type { Epistemic } from '@salidium/protocol';
 import { cleanSessionTitle } from './format.ts';
 import { splitDisplayPath, type VerificationTruth } from './sessionHygiene.ts';
 
@@ -30,7 +28,6 @@ export type {
 };
 
 export interface SessionQueryAnswer {
-  query: string;
   intent: SessionQueryIntent;
   coverage: SessionQueryCoverage;
   epistemic: Epistemic;
@@ -49,15 +46,12 @@ export interface SessionQueryAnswer {
     linesRemoved: number;
     callId: string;
   }>;
-  matchedRuns: VerificationRow[];
   matchedReviews: ReviewGroup[];
   matchedTurns: Array<{
     index: number;
     title: string;
     callId?: string;
   }>;
-  matchedCommands: CommandRow[];
-  matchedClaims: GroundedClaimItem[];
   matchedCallers: SessionCallerMatch[];
   suggestedActions: SessionQuerySuggestedAction[];
   suggestedAction?: {
@@ -138,7 +132,6 @@ export function answerSessionQuery(
     : undefined;
 
   return {
-    query: result.query,
     intent: result.intent,
     coverage: result.coverage,
     epistemic: result.epistemic,
@@ -148,11 +141,8 @@ export function answerSessionQuery(
     looksLikeQuestion: result.looksLikeQuestion,
     evidence: result.evidence,
     matchedFiles,
-    matchedRuns: result.matchedRuns,
     matchedReviews: result.matchedReviews,
     matchedTurns,
-    matchedCommands: result.matchedCommands,
-    matchedClaims: result.matchedClaims,
     matchedCallers: result.matchedCallers,
     suggestedActions: result.suggestedActions,
     suggestedAction,

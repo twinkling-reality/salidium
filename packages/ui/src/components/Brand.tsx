@@ -46,15 +46,12 @@ export function BrandMark({
 
 export interface BrandLockupProps {
   markSize?: number;
-  className?: string;
 }
 
 /** The production lockup: vector mark plus live, accessible product-name text. */
-export function BrandLockup({ markSize = 24, className }: BrandLockupProps) {
-  const classes = ['brand-lockup', className].filter(Boolean).join(' ');
-
+export function BrandLockup({ markSize = 24 }: BrandLockupProps) {
   return (
-    <span className={classes}>
+    <span className="brand-lockup">
       <BrandMark size={markSize} className="brand-lockup-mark" decorative />
       <span className="brand-lockup-name">Salidium</span>
     </span>

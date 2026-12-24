@@ -37,11 +37,9 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
-  --row-h: 28px;
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-exit: cubic-bezier(0.32, 0, 0.2, 1);
   --motion-fast: 120ms;
   --motion-base: 180ms;
 
@@ -51,18 +49,15 @@
   --control-radius: var(--radius-sm);
   --control-gap: 6px;
   --icon: 14px;
-  --foot-h: 42px;
   --topbar-h: 44px;
   --side-row-py: 7px;
   --side-row-px: 10px;
   --side-row-gap: 2px;
-  --side-section-gap: 14px;
   --page-pad-y: 16px;
   --brief-gap: 32px;
   --brief-card-pad: 16px;
   --brief-card-gap: 10px;
   --sheet-section-gap: 18px;
-  --dock-bottom-pad: 16px;
 
   --page-w: 1060px;
   --float-blur: blur(12px) saturate(1.6);
@@ -83,7 +78,6 @@
   --warn: #7a4909;
   --raw-warn-fill: #b57616;
   --danger: #a32220;
-  --info: #0a5c8f;
 
   /* Raw calibrated provider identity hues (light) */
   --raw-brand-claude: #94371d;
@@ -125,19 +119,11 @@
   --warn-border: color-mix(in oklch, var(--raw-warn-fill) var(--expr-tint-border), transparent);
   --danger-soft: color-mix(in oklch, var(--danger) var(--expr-status-tint-bg), transparent);
   --danger-border: color-mix(in oklch, var(--danger) var(--expr-tint-border), transparent);
-  --info-soft: color-mix(in oklch, var(--info) var(--expr-status-tint-bg), transparent);
-  --info-border: color-mix(in oklch, var(--info) var(--expr-tint-border), transparent);
 
   --brand-claude: color-mix(
     in oklch,
     var(--raw-brand-claude) var(--expr-provider-mix),
     var(--text-secondary)
-  );
-  --brand-claude-soft: color-mix(in oklch, var(--brand-claude) var(--expr-tint-bg), transparent);
-  --brand-claude-border: color-mix(
-    in oklch,
-    var(--brand-claude) var(--expr-tint-border),
-    transparent
   );
 
   --brand-codex: color-mix(
@@ -145,27 +131,11 @@
     var(--raw-brand-codex) var(--expr-provider-mix),
     var(--text-secondary)
   );
-  --brand-codex-soft: color-mix(in oklch, var(--brand-codex) var(--expr-tint-bg), transparent);
-  --brand-codex-border: color-mix(
-    in oklch,
-    var(--brand-codex) var(--expr-tint-border),
-    transparent
-  );
 
   --brand-opencode: color-mix(
     in oklch,
     var(--raw-brand-opencode) var(--expr-provider-mix),
     var(--text-secondary)
-  );
-  --brand-opencode-soft: color-mix(
-    in oklch,
-    var(--brand-opencode) var(--expr-tint-bg),
-    transparent
-  );
-  --brand-opencode-border: color-mix(
-    in oklch,
-    var(--brand-opencode) var(--expr-tint-border),
-    transparent
   );
 
   --brand-other: color-mix(
@@ -173,35 +143,17 @@
     var(--raw-brand-other) var(--expr-provider-mix),
     var(--text-secondary)
   );
-  --brand-other-soft: color-mix(in oklch, var(--brand-other) var(--expr-tint-bg), transparent);
-  --brand-other-border: color-mix(
-    in oklch,
-    var(--brand-other) var(--expr-tint-border),
-    transparent
-  );
 
   --tone-branch: color-mix(
     in oklch,
     var(--raw-tone-branch) var(--expr-landmark-mix),
     var(--text-secondary)
   );
-  --tone-branch-soft: color-mix(in oklch, var(--tone-branch) var(--expr-tint-bg), transparent);
-  --tone-branch-border: color-mix(
-    in oklch,
-    var(--tone-branch) var(--expr-tint-border),
-    transparent
-  );
 
   --tone-surface: color-mix(
     in oklch,
     var(--raw-tone-surface) var(--expr-landmark-mix),
     var(--text-secondary)
-  );
-  --tone-surface-soft: color-mix(in oklch, var(--tone-surface) var(--expr-tint-bg), transparent);
-  --tone-surface-border: color-mix(
-    in oklch,
-    var(--tone-surface) var(--expr-tint-border),
-    transparent
   );
 
   --tone-folder: color-mix(
@@ -249,8 +201,6 @@
 
   --facet-why: var(--tone-branch);
   --facet-how: var(--lang-markup);
-  --diff-add-bg: color-mix(in oklch, var(--ok) 12%, transparent);
-  --diff-del-bg: color-mix(in oklch, var(--danger) 12%, transparent);
 
   --shadow: 0 1px 2px rgba(17, 20, 24, 0.06);
   --shadow-float: 0 14px 36px -14px rgba(17, 20, 24, 0.16), 0 2px 6px -2px rgba(17, 20, 24, 0.06);
@@ -331,7 +281,6 @@
     --warn: #f0b95e;
     --raw-warn-fill: #f0b95e;
     --danger: #f88d86;
-    --info: #6bc4f0;
 
     --raw-brand-claude: #e89c7e;
     --raw-brand-codex: #4fd1c5;
@@ -355,9 +304,6 @@
     --expr-tint-border: 28%;
     --expr-active-bg: 12%;
     --expr-active-border: 28%;
-
-    --diff-add-bg: color-mix(in oklch, var(--ok) 14%, transparent);
-    --diff-del-bg: color-mix(in oklch, var(--danger) 14%, transparent);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
     --shadow-float:
       inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px -10px rgba(0, 0, 0, 0.72),
@@ -427,7 +373,6 @@
   --warn: #f0b95e;
   --raw-warn-fill: #f0b95e;
   --danger: #f88d86;
-  --info: #6bc4f0;
 
   --raw-brand-claude: #e89c7e;
   --raw-brand-codex: #4fd1c5;
@@ -451,9 +396,6 @@
   --expr-tint-border: 28%;
   --expr-active-bg: 12%;
   --expr-active-border: 28%;
-
-  --diff-add-bg: color-mix(in oklch, var(--ok) 14%, transparent);
-  --diff-del-bg: color-mix(in oklch, var(--danger) 14%, transparent);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
   --shadow-float:
     inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px -10px rgba(0, 0, 0, 0.72),
@@ -529,37 +471,31 @@
 
 /* Interface density presets (placed before pointer: coarse so touch hit targets stay >= 36px) */
 :root[data-density="compact"] {
-  --row-h: 24px;
   --control-h: 26px;
   --control-px: 7px;
   --topbar-h: 40px;
   --side-row-py: 4px;
   --side-row-px: 8px;
   --side-row-gap: 1px;
-  --side-section-gap: 10px;
   --page-pad-y: 12px;
   --brief-gap: 20px;
   --brief-card-pad: 12px;
   --brief-card-gap: 6px;
   --sheet-section-gap: 14px;
-  --dock-bottom-pad: 12px;
 }
 
 :root[data-density="spacious"] {
-  --row-h: 34px;
   --control-h: 32px;
   --control-px: 11px;
   --topbar-h: 48px;
   --side-row-py: 10px;
   --side-row-px: 12px;
   --side-row-gap: 3px;
-  --side-section-gap: 18px;
   --page-pad-y: 22px;
   --brief-gap: 40px;
   --brief-card-pad: 20px;
   --brief-card-gap: 14px;
   --sheet-section-gap: 22px;
-  --dock-bottom-pad: 20px;
 }
 
 *,
@@ -584,7 +520,6 @@
   [class*="mark"],
   [class*="pulse"],
   .theme-toggle,
-  .opt-mark,
   .pop-help,
   .appearance-swatch,
   .file-lang-mark {
@@ -662,7 +597,6 @@
   :root {
     --control-h: 36px;
     --control-px: 12px;
-    --row-h: 36px;
   }
 
   .canvas-delta-pill,

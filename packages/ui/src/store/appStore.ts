@@ -1,6 +1,5 @@
 import { applyEvent, type RunState, reviveState } from '@salidium/core';
 import type {
-  CollectionStatus,
   DaemonInfo,
   ExplainerSettings,
   ExplainerSettingsRequest,
@@ -37,7 +36,6 @@ import {
   ALL_FACETS,
   byTime,
   type ConnectionStatus,
-  collectionFromOperations,
   errorMessage,
   type LiveError,
   type LiveSession,
@@ -53,14 +51,10 @@ import {
   CANVAS_BLAST_KEY,
   CANVAS_DENSITY_KEY,
   CANVAS_LENS_KEY,
-  CANVAS_STYLE_KEY,
   CANVAS_VERIF_KEY,
   type CanvasDensity,
   type CanvasLens,
-  type CanvasStyle,
   DEFAULT_APPEARANCE,
-  DETAIL_KEY,
-  type Detail,
   type HistoryMode,
   INGEST_KEY,
   type PanelId,
@@ -74,8 +68,6 @@ import {
   storedAppearance,
   storedCanvasDensity,
   storedCanvasLens,
-  storedCanvasStyle,
-  storedDetail,
   storedFolds,
   storedTheme,
   THEME_KEY,
@@ -100,11 +92,9 @@ export {
   type AppearancePreferences,
   type CanvasDensity,
   type CanvasLens,
-  type CanvasStyle,
   type ColorExpression,
   type ContrastMode,
   DEFAULT_APPEARANCE,
-  type Detail,
   type HistoryMode,
   type InterfaceDensity,
   NOTHING_RECORDED,
@@ -118,7 +108,6 @@ applyAppearance(storedAppearance());
 
 interface AppState {
   api: ApiClient | undefined;
-  detail: Detail;
   panel: PanelId | undefined;
   openPanel(panel: PanelId): void;
   closePanel(): void;
@@ -142,7 +131,6 @@ interface AppState {
   theme: Theme;
   appearance: AppearancePreferences;
   canvasLens: CanvasLens;
-  canvasStyle: CanvasStyle;
   canvasDensity: CanvasDensity;
   canvasBlastRadius: boolean;
   canvasVerification: boolean;
@@ -157,7 +145,6 @@ interface AppState {
   rawOpen: { sessionId: string; eventId: string } | undefined;
   explainer: ExplainerSettings | undefined;
   operations: OperationsOverview | undefined;
-  collection: CollectionStatus | undefined;
   collectionInfo: DaemonInfo | undefined;
   collectionLoading: boolean;
   collectionError: string | undefined;
@@ -172,9 +159,7 @@ interface AppState {
   authRealm: AuthRealm;
 
   setToken(token: string, realm?: AuthRealm): void;
-  setAuthRealm(realm: AuthRealm): void;
   unauthorized(): void;
-  setDetail(detail: Detail): void;
   loadExplainer(): void;
   loadCollection(): void;
   setOperationalConfig(settings: OperationalConfigPatch): Promise<void>;
@@ -214,7 +199,6 @@ interface AppState {
   resetAppearance(): void;
   syncStoredAppearance(): void;
   setCanvasLens(lens: CanvasLens): void;
-  setCanvasStyle(style: CanvasStyle): void;
   setCanvasDensity(density: CanvasDensity): void;
   toggleCanvasBlastRadius(): void;
   toggleCanvasVerification(): void;
@@ -229,7 +213,7 @@ interface AppState {
   setLiveError(id: string, e: LiveError | undefined): void;
   initLive(id: string, state: RunState, changes: SemanticChange[]): void;
   applyEvents(id: string, events: StoredEvent[], changes: SemanticChange[]): void;
-  setLiveConnection(id: string, s: ConnectionStatus, error?: string): void;
+  setLiveConnection(id: string, s: ConnectionStatus): void;
   setScrub(id: string, scrub: LiveSession['scrub']): void;
   markSeen(id: string): void;
   openRaw(sessionId: string, eventId: string): void;
@@ -243,7 +227,6 @@ let operationsLoadGeneration = 0;
 
 export const useAppStore = create<AppState>((set, get) => ({
   api: undefined,
-  detail: storedDetail(),
   panel: undefined,
   askInitialQuery: undefined,
   askNonce: 0,
@@ -268,7 +251,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   theme: storedTheme(),
   appearance: storedAppearance(),
   canvasLens: storedCanvasLens(),
-  canvasStyle: storedCanvasStyle(),
   canvasDensity: storedCanvasDensity(),
   canvasBlastRadius: storageGet(CANVAS_BLAST_KEY) !== '0',
   canvasVerification: storageGet(CANVAS_VERIF_KEY) !== '0',
@@ -283,7 +265,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   rawOpen: undefined,
   explainer: undefined,
   operations: undefined,
-  collection: undefined,
   collectionInfo: undefined,
   collectionLoading: false,
   collectionError: undefined,
@@ -310,11 +291,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
     })),
 
-  setAuthRealm: (realm) => {
-    persistAuthRealm(realm);
-    set({ authRealm: realm });
-  },
-
   setToken: (token, realm) => {
     personalizationLoadGeneration++;
     operationsLoadGeneration++;
@@ -328,7 +304,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       daemonError: undefined,
       personalization: undefined,
       operations: undefined,
-      collection: undefined,
       collectionInfo: undefined,
       collectionLoading: false,
       collectionError: undefined,
@@ -353,7 +328,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       rawOpen: undefined,
       explainer: undefined,
       operations: undefined,
-      collection: undefined,
       collectionInfo: undefined,
       collectionLoading: false,
       collectionError: undefined,
@@ -364,10 +338,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       personalizationLoadError: undefined,
       personalized: {},
     });
-  },
-  setDetail: (detail) => {
-    storageSet(DETAIL_KEY, String(detail));
-    set({ detail });
   },
   loadExplainer: () => {
     const api = get().api;
@@ -401,7 +371,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         set({
           operations,
-          collection: collectionFromOperations(operations),
           collectionInfo,
           ...(infoRealm === 'owner' || infoRealm === 'companion-readonly'
             ? { authRealm: infoRealm }
@@ -429,10 +398,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const request = ++operationsLoadGeneration;
     set({ operationsPending: 'collection', operationsActionError: undefined });
     try {
-      const collection = await api.setCollection(action);
+      await api.setCollection(action);
       const operations = await api.operations();
       if (request === operationsLoadGeneration && api === get().api)
-        set({ collection, operations, operationsPending: undefined });
+        set({ operations, operationsPending: undefined });
     } catch (error) {
       if (request === operationsLoadGeneration && api === get().api)
         set({
@@ -496,7 +465,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (request === operationsLoadGeneration && api === get().api)
         set({
           operations,
-          collection: collectionFromOperations(operations),
           operationsPending: undefined,
         });
     } catch (error) {
@@ -537,11 +505,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const request = ++operationsLoadGeneration;
     set({ operationsPending: 'disconnect', operationsActionError: undefined });
     try {
-      const collection = await api.disconnectHooks(provider);
+      await api.disconnectHooks(provider);
       const collectionInfo = await api.info();
       const operations = await api.operations();
       if (request === operationsLoadGeneration && api === get().api)
-        set({ collection, operations, collectionInfo, operationsPending: undefined });
+        set({ operations, collectionInfo, operationsPending: undefined });
     } catch (error) {
       if (request === operationsLoadGeneration && api === get().api)
         set({
@@ -560,11 +528,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const request = ++operationsLoadGeneration;
     set({ operationsPending: 'connect', operationsActionError: undefined });
     try {
-      const collection = await api.connectHooks(provider);
+      await api.connectHooks(provider);
       const collectionInfo = await api.info();
       const operations = await api.operations();
       if (request === operationsLoadGeneration && api === get().api)
-        set({ collection, operations, collectionInfo, operationsPending: undefined });
+        set({ operations, collectionInfo, operationsPending: undefined });
     } catch (error) {
       if (request === operationsLoadGeneration && api === get().api)
         set({
@@ -601,7 +569,6 @@ export const useAppStore = create<AppState>((set, get) => ({
             selectedId: undefined,
             rawOpen: undefined,
             operations,
-            collection: collectionFromOperations(operations),
             operationsPending: undefined,
           });
         } else {
@@ -638,7 +605,6 @@ export const useAppStore = create<AppState>((set, get) => ({
             rawOpen,
             selectedId,
             operations,
-            collection: collectionFromOperations(operations),
             operationsPending: undefined,
           });
         }
@@ -665,7 +631,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (request === operationsLoadGeneration && api === get().api)
         set({
           operations,
-          collection: collectionFromOperations(operations),
           operationsPending: undefined,
         });
       return result;
@@ -817,10 +782,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCanvasLens: (canvasLens) => {
     storageSet(CANVAS_LENS_KEY, canvasLens);
     set({ canvasLens });
-  },
-  setCanvasStyle: (canvasStyle) => {
-    storageSet(CANVAS_STYLE_KEY, canvasStyle);
-    set({ canvasStyle });
   },
   setCanvasDensity: (canvasDensity) => {
     storageSet(CANVAS_DENSITY_KEY, canvasDensity);
@@ -1092,11 +1053,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       live: { ...s.live, [id]: { ...cur, changes: next, revision: cur.revision + 1 } },
     }));
   },
-  setLiveConnection: (id, connection, error) =>
+  setLiveConnection: (id, connection) =>
     set((s) => {
       const cur = s.live[id];
       if (!cur) return {};
-      return { live: { ...s.live, [id]: { ...cur, connection, error } } };
+      return { live: { ...s.live, [id]: { ...cur, connection } } };
     }),
   setScrub: (id, scrub) =>
     set((s) => {

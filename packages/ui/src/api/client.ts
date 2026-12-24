@@ -103,10 +103,6 @@ export class ApiClient {
     return this.get('/api/info');
   }
 
-  collectionStatus(): Promise<CollectionStatus> {
-    return this.get('/api/collection').then((value) => CollectionStatusSchema.parse(value));
-  }
-
   operations(): Promise<OperationsOverview> {
     return this.get('/api/operations').then((value) => OperationsOverviewSchema.parse(value));
   }
@@ -466,10 +462,6 @@ export class ApiClient {
     return this.get(`/api/sessions/${encodeURIComponent(sessionId)}/snapshot?changes=400`);
   }
 
-  stateAt(sessionId: string, seq: number): Promise<{ state: unknown; seq: number }> {
-    return this.get(`/api/sessions/${encodeURIComponent(sessionId)}/state?at=${seq}`);
-  }
-
   stateAtTime(sessionId: string, ts: string): Promise<{ state: unknown; seq: number }> {
     return this.get(
       `/api/sessions/${encodeURIComponent(sessionId)}/state?atTime=${encodeURIComponent(ts)}`,
@@ -502,19 +494,6 @@ export class ApiClient {
     return this.get(
       `/api/sessions/${encodeURIComponent(sessionId)}/raw/${encodeURIComponent(eventId)}`,
     );
-  }
-
-  async forget(sessionId: string): Promise<void> {
-    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
-      method: 'DELETE',
-      headers: this.headers(),
-    });
-    if (res.status === 401) {
-      this.onUnauthorized?.();
-      throw new ApiError('unauthorized', 401);
-    }
-    if (!res.ok && res.status !== 404)
-      throw new ApiError(`request failed: ${res.status}`, res.status);
   }
 
   /**

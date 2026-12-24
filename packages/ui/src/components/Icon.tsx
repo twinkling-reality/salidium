@@ -55,7 +55,6 @@ export type IconName =
   | 'map'
   | 'more'
   | 'chevron-down'
-  | 'arrow-up'
   | 'sparkles'
   | 'expand'
   | 'settings';
@@ -350,7 +349,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   'chevron-down': <path d="m4.5 6.2 3.5 3.6 3.5-3.6" />,
-  'arrow-up': <path d="M8 12.5V3.5M4.2 7.3 8 3.5l3.8 3.8" />,
   sparkles: (
     <>
       <path d="M8 2.2 9.3 6.7 13.8 8 9.3 9.3 8 13.8 6.7 9.3 2.2 8 6.7 6.7Z" />

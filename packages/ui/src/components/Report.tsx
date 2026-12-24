@@ -1,8 +1,7 @@
 import type { ReviewGroup, SessionView, StripView, VerdictView } from '@salidium/core';
 import { useEffect, useState } from 'react';
 import { shortHome } from '../lib/format.ts';
-import { outcomeGlyph } from '../lib/outcome.ts';
-import type { Detail, PanelId } from '../store/appStore.ts';
+import type { PanelId } from '../store/appStore.ts';
 import { useDismiss } from './Controls.tsx';
 import { Icon } from './Icon.tsx';
 
@@ -15,114 +14,33 @@ export function StatusColumn({
   view,
   onRef,
 }: {
-  which: 'checks' | 'left' | 'review';
+  which: 'left' | 'review';
   view: SessionView;
   onRef: (ref: string) => void;
 }) {
-  return <StatusBlock view={view} detail={2} onRef={onRef} only={which} />;
+  return <StatusBlock view={view} onRef={onRef} only={which} />;
 }
-
-const OUTCOME_WORD: Record<string, string> = {
-  pass: 'passed',
-  fail: 'failed',
-  partial: 'partial',
-  unknown: 'unknown',
-};
-
-const CAVEAT_TEXT: Record<string, string> = {
-  'exit-inferred': 'exit code not reported, read from the output',
-  'exit-masked': 'exit code hidden by a pipe',
-  'output-truncated': 'output was truncated',
-  'no-summary-parsed': 'no summary line found in the output',
-  'exit-summary-mismatch': 'the output says passed and the exit code says failed',
-};
-
-function caveatText(caveats: string[]): string {
-  return caveats
-    .filter((c) => c !== 'scope-partial')
-    .map((c) => CAVEAT_TEXT[c] ?? c)
-    .join(' · ');
-}
-
-const AT_A_GLANCE = 6;
 
 function StatusBlock({
   view,
-  detail,
   onRef,
   only,
 }: {
   view: SessionView;
-  detail: Detail;
   onRef: (ref: string) => void;
-  only?: 'checks' | 'left' | 'review';
+  only: 'left' | 'review';
 }) {
-  const summary = view.verified.summary;
   const attention = view.review.groups.filter((g) => g.severity !== 'info');
-  const clip = <T,>(items: T[]) => (detail > 1 ? items : items.slice(0, AT_A_GLANCE));
-  const more = (n: number) =>
-    detail > 1 || n <= AT_A_GLANCE ? null : (
-      <li className="rp-none">…{n - AT_A_GLANCE} more, under Records</li>
-    );
-  const show = (col: 'checks' | 'left' | 'review') => only === undefined || only === col;
   return (
-    <div className={`rp-cols${only ? ' is-single' : ''}`}>
-      {show('checks') && (
-        <div className="rp-block" id="sec-verified">
-          <h3 className="rp-title">Verified</h3>
-          {summary.length === 0 ? (
-            <p className="rp-none">No checks observed.</p>
-          ) : (
-            <ul className="rp-status">
-              {summary.map((v) => {
-                const caveat = caveatText(v.caveats);
-                return (
-                  <li key={v.id} className={`v-${v.outcome}`}>
-                    <span className="rp-mark" aria-hidden="true">
-                      {outcomeGlyph(v.outcome)}
-                    </span>
-                    <button
-                      type="button"
-                      className="rp-status-label"
-                      onClick={() => onRef(v.callId)}
-                    >
-                      {v.method}
-                      <span className="sr-only">{OUTCOME_WORD[v.outcome] ?? v.outcome}</span>
-                      {v.counts?.total !== undefined && (
-                        <span className="mono rp-counts">
-                          {v.counts.passed ?? 0}/{v.counts.total}
-                        </span>
-                      )}
-                    </button>
-                    {v.scope === 'partial' && <span className="rp-subset">subset</span>}
-                    {v.laterUnreadable > 0 && (
-                      <span
-                        className="rp-stale"
-                        title={`${v.laterUnreadable} later ${v.laterUnreadable === 1 ? 'run' : 'runs'} of ${v.method} produced no readable outcome`}
-                      >
-                        not the latest run
-                      </span>
-                    )}
-                    {caveat && <span className="rp-caveat">{caveat}</span>}
-                    {detail > 1 && v.epistemic === 'inferred' && (
-                      <span className="rp-derived">derived</span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {show('left') && (
+    <div className="rp-cols is-single">
+      {only === 'left' && (
         <div className="rp-block" id="sec-left">
           <h3 className="rp-title">Remaining</h3>
           {view.left.items.length === 0 ? (
             <p className="rp-none">Nothing recorded.</p>
           ) : (
             <ul className="rp-status">
-              {clip(view.left.items).map((i) => (
+              {view.left.items.map((i) => (
                 <li key={i.id}>
                   <span className="rp-mark" aria-hidden="true">
                     {i.status === 'failing' ? '✕' : i.status === 'in_progress' ? '▸' : '○'}
@@ -130,23 +48,21 @@ function StatusBlock({
                   <span>{i.text}</span>
                 </li>
               ))}
-              {more(view.left.items.length)}
             </ul>
           )}
         </div>
       )}
 
-      {show('review') && (
+      {only === 'review' && (
         <div className="rp-block" id="sec-review">
           <h3 className="rp-title">Review</h3>
           {attention.length === 0 ? (
             <p className="rp-none">Nothing needs you.</p>
           ) : (
             <ul className="rp-status">
-              {clip(attention).map((g) => (
+              {attention.map((g) => (
                 <ReviewGroupRow key={g.rule} group={g} onRef={onRef} />
               ))}
-              {more(attention.length)}
             </ul>
           )}
         </div>
@@ -235,7 +151,7 @@ export function VerdictBadge({
   repoFileCount?: number;
   rawFileCount?: number;
   onOpen: (panel: PanelId) => void;
-  onOpenChecks?: () => void;
+  onOpenChecks: () => void;
   onCopyFixPrompt?: () => Promise<'copied' | 'refused'>;
   onRef?: (ref: string) => void;
 }) {
@@ -266,11 +182,6 @@ export function VerdictBadge({
   ]
     .filter(Boolean)
     .join(' ');
-  const handleVerdictClick = () => {
-    if (onOpenChecks) onOpenChecks();
-    else onOpen('checks');
-  };
-
   const actionableGroups = (reviewGroups ?? []).filter((g) => g.severity !== 'info');
   const warningCount = actionableGroups.length > 0 ? actionableGroups.length : strip.reviewOpen;
 
@@ -280,7 +191,7 @@ export function VerdictBadge({
         type="button"
         className="verdict-pill"
         data-tone={verdict.tone}
-        onClick={handleVerdictClick}
+        onClick={onOpenChecks}
         title={note || 'Open verification checks for this session'}
       >
         <span className="verdict-pill-dot" aria-hidden="true" />
@@ -384,8 +295,7 @@ export function VerdictBadge({
                     className="masthead-warnings-link"
                     onClick={() => {
                       setWarningsOpen(false);
-                      if (onOpenChecks) onOpenChecks();
-                      else onOpen('checks');
+                      onOpenChecks();
                     }}
                   >
                     Open Checks

@@ -1197,59 +1197,6 @@
   color: var(--text-tertiary);
 }
 
-/*
- * The rail and the section it chooses. Four unrelated readings used to be one scroll; the rail
- * shows all four at once with their counts, so picking one is reading rather than hunting, and
- * the section then has the whole card instead of a quarter of a column.
- */
-.panel-split {
-  display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
-  min-height: 0;
-}
-
-.panel-rail {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--space-3);
-  border-right: 1px solid var(--border);
-  overflow: auto;
-}
-
-.panel-rail-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-radius: var(--control-radius);
-  background: none;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.panel-rail-item:hover {
-  background: var(--bg-muted);
-  color: var(--text);
-}
-
-/* The chosen one is a fill and a heavier word, the same way a selected session row reads. */
-.panel-rail-item.is-on {
-  background: var(--bg-muted);
-  color: var(--text);
-  font-weight: 480;
-}
-
-.panel-rail-count {
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-}
-
 /* Inside the panel a section is the whole view, so it drops the heading and the card chrome it
    wore when it was one of four stacked blocks. */
 .panel-body > .viz > .viz-title,
@@ -1264,15 +1211,5 @@
 @media (max-width: 720px) {
   .panel-scrim {
     padding: var(--space-3);
-  }
-
-  .panel-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .panel-rail {
-    flex-direction: row;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
   }
 }

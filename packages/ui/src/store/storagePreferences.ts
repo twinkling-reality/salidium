@@ -1,10 +1,3 @@
-/**
- * One control, concrete ends, and semantic depth rather than verbosity:
- * 0 = Summary (the explanation), 1 = Detail (what the evidence shows), 2 = Source (the evidence).
- */
-export type Detail = 0 | 1 | 2;
-
-export const DETAIL_KEY = 'salidium.detail';
 export const SIDEBAR_KEY = 'salidium.sidebar';
 export const THEME_KEY = 'salidium.theme';
 export const APPEARANCE_KEY = 'salidium.appearance.v1';
@@ -13,13 +6,11 @@ export const INGEST_KEY = 'salidium.ingest';
 export const REWIND_KEY = 'salidium.rewind';
 export const SIDE_FOLDS_KEY = 'salidium.sideFolds';
 export const CANVAS_LENS_KEY = 'salidium.canvasLens';
-export const CANVAS_STYLE_KEY = 'salidium.canvasStyle';
 export const CANVAS_DENSITY_KEY = 'salidium.canvasDensity';
 export const CANVAS_BLAST_KEY = 'salidium.canvasBlastRadius';
 export const CANVAS_VERIF_KEY = 'salidium.canvasVerification';
 
 export type CanvasLens = 'auto' | 'brief' | 'narrative' | 'system' | 'sequence' | 'verification';
-export type CanvasStyle = 'blueprint' | 'studio';
 export type CanvasDensity = 'files' | 'modules';
 
 export type SurfaceTheme = 'studio' | 'paper' | 'slate';
@@ -76,11 +67,6 @@ export function storedCanvasLens(): CanvasLens {
     return raw;
   }
   return 'auto';
-}
-
-export function storedCanvasStyle(): CanvasStyle {
-  const raw = storageGet(CANVAS_STYLE_KEY);
-  return raw === 'studio' ? 'studio' : 'blueprint';
 }
 
 export function storedCanvasDensity(): CanvasDensity {
@@ -235,12 +221,5 @@ export function isDefaultAppearance(appearance: AppearancePreferences): boolean 
   );
 }
 
-export function storedDetail(): Detail {
-  const d = storageGet(DETAIL_KEY);
-  if (d === '1') return 1;
-  if (d === '2') return 2;
-  return 0;
-}
-
 /** The section summoned over the page. Nothing is a section of the document any more. */
-export type PanelId = 'checks' | 'left' | 'review' | 'evidence' | 'where' | 'ask';
+export type PanelId = 'left' | 'review' | 'evidence' | 'where' | 'ask';

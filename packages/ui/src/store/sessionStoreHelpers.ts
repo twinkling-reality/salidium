@@ -1,11 +1,5 @@
 import type { RunState } from '@salidium/core';
-import type {
-  CollectionStatus,
-  Facet,
-  OperationsOverview,
-  SemanticChange,
-  SessionSummary,
-} from '@salidium/protocol';
+import type { Facet, SemanticChange, SessionSummary } from '@salidium/protocol';
 
 /** Every kind of change the log records, in the order the rail and the table list them. */
 export const ALL_FACETS: Facet[] = ['status', 'what', 'why', 'how', 'verified', 'left', 'review'];
@@ -35,7 +29,6 @@ export interface LiveSession {
   revision: number;
   changes: SemanticChange[];
   connection: ConnectionStatus;
-  error?: string;
   /** History scrubbing: state as of a past moment (undefined = live). */
   scrub?: { ts: string; seq: number; state: RunState; loading: boolean };
   /** Sequence number when the user last looked at this session (for "since you looked"). */
@@ -87,44 +80,4 @@ export function sortIds(sessions: Record<string, SessionSummary>): string[] {
       (b.lastEventAt ?? b.startedAt ?? '').localeCompare(a.lastEventAt ?? a.startedAt ?? ''),
     )
     .map((s) => s.id);
-}
-
-/** Compatibility view for the few existing collection controls; health itself is not recomputed. */
-export function collectionFromOperations(operations: OperationsOverview): CollectionStatus {
-  const health = operations.health;
-  return {
-    observedAt: health.observedAt,
-    state: health.collection.state,
-    pause:
-      health.collection.pausedAt &&
-      health.collection.pauseExpiresAt &&
-      health.collection.pauseReason
-        ? {
-            pausedAt: health.collection.pausedAt,
-            expiresAt: health.collection.pauseExpiresAt,
-            reason: health.collection.pauseReason,
-          }
-        : null,
-    queue: {
-      files: health.queue.files ?? 0,
-      bytes: health.queue.bytes ?? 0,
-      oldestAt: health.queue.oldestAt,
-    },
-    store: {
-      bytes: health.store.totalBytes,
-      retention: health.store.retention,
-      lastIngestAt: health.store.lastIngestAt,
-    },
-    health:
-      health.overall === 'critical'
-        ? 'runaway'
-        : health.overall === 'attention'
-          ? 'attention'
-          : 'healthy',
-    gaps: {
-      active: health.gaps.activeEpisodes,
-      recovered: health.gaps.recoveredEpisodes,
-      omittedEpisodes: health.gaps.omitted,
-    },
-  };
 }

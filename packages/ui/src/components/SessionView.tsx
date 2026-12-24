@@ -852,7 +852,6 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                             title: state.title || summary?.title,
                             cwd: state.cwd,
                             gitBranch: state.gitBranch,
-                            provider: state.provider,
                             view,
                           }),
                         )
@@ -1212,9 +1211,6 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
           {/* Conditional flat docked footer: 0px at rest; renders flush below `.session-content` only when Filter, Steer, Rewind, or Personalize is active. */}
           <div className="session-dock-host" ref={dockHostRef} hidden={historyMode === 'table'} />
         </div>
-        <Panel id="checks" title="Verified">
-          <StatusColumn which="checks" view={view} onRef={onRef} />
-        </Panel>
         <Panel id="left" title="Remaining">
           <StatusColumn which="left" view={view} onRef={onRef} />
         </Panel>

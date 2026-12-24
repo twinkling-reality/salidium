@@ -84,21 +84,13 @@ function extractImporterDetails(links: ExecutionLinks | null | undefined, target
   const importedBy: Array<{
     path: string;
     changed: boolean;
-    rule: string;
-    kind: string;
     line?: number | null;
     isTest: boolean;
     impactKind?: Neighbour['impactKind'];
-    importedSymbols?: string[];
-    overlay?: Neighbour['overlay'];
   }> = [];
   const imports: Array<{
     path: string;
-    changed: boolean;
-    rule: string;
-    kind: string;
     line?: number | null;
-    overlay?: Neighbour['overlay'];
   }> = [];
 
   for (const lf of links.files) {
@@ -118,24 +110,16 @@ function extractImporterDetails(links: ExecutionLinks | null | undefined, target
             importedBy.push({
               path: nPath,
               changed: n.changed,
-              rule: n.rule,
-              kind: n.kind,
               line: n.evidence[0]?.line,
               isTest: Boolean(n.role),
               impactKind: n.impactKind,
-              importedSymbols: n.importedSymbols,
-              overlay: n.overlay,
             });
           }
         } else if (n.direction === 'imports') {
           if (!imports.some((i) => i.path === nPath)) {
             imports.push({
               path: nPath,
-              changed: n.changed,
-              rule: n.rule,
-              kind: n.kind,
               line: n.evidence[0]?.line,
-              overlay: n.overlay,
             });
           }
         }
@@ -155,9 +139,7 @@ function extractCallerTargetDetails(links: ExecutionLinks | null | undefined, ca
     line?: number | null;
     direction: 'imports-edited' | 'imported-by-edited';
     impactKind?: Neighbour['impactKind'];
-    importedSymbols?: string[];
     overlay?: Neighbour['overlay'];
-    surfaceChanged?: FileLink['surfaceChanged'];
   }> = [];
 
   for (const lf of links.files) {
@@ -175,9 +157,7 @@ function extractCallerTargetDetails(links: ExecutionLinks | null | undefined, ca
         line: n.evidence[0]?.line,
         direction: n.direction === 'imported-by' ? 'imports-edited' : 'imported-by-edited',
         impactKind: n.impactKind,
-        importedSymbols: n.importedSymbols,
         overlay: n.overlay ?? lf.overlay,
-        surfaceChanged: lf.surfaceChanged,
       });
     }
   }
