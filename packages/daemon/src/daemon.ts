@@ -138,6 +138,7 @@ import { waitForHistory } from './storage/historyClaim.ts';
 import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeStore.ts';
 import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
 import { createSqliteStore, SCHEMA_VERSION } from './storage/sqliteStore.ts';
+import { tellDamage } from './storage/storeDamage.ts';
 
 export interface DaemonHandle {
   config: DaemonConfig;
@@ -350,7 +351,12 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   );
   const adapters = providerRegistry.adaptersFor(config.providers);
 
-  const store = (overrides.storeFactory ?? createSqliteStore)(paths.db);
+  let storeProblem: string | undefined;
+  const store = tellDamage((overrides.storeFactory ?? createSqliteStore)(paths.db), (damage) => {
+    if (storeProblem) return;
+    storeProblem = damage;
+    log.warn('the store is damaged', { path: paths.db, err: damage });
+  });
   let logRetryTimer: NodeJS.Timeout | undefined;
   try {
     const copies = removeStaleStoreCopies(paths.db);
@@ -673,6 +679,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       history: store.healthSamples(cutoff, sampleLimit),
       schemaVersion: storeLayout.schemaVersion,
       layoutVersion: storeLayout.layoutVersion,
+      ...(storeProblem ? { storeProblem } : {}),
       now,
     });
   };

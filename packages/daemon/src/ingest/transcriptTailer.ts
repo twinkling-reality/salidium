@@ -17,6 +17,7 @@ import { explainerFolder } from '../enrich/explainerFolder.ts';
 import type { Logger } from '../logging/logger.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
+import { storeDamage } from '../storage/storeDamage.ts';
 import { MAX_INGEST_PAYLOAD_BYTES } from './limits.ts';
 
 interface TrackedSource {
@@ -35,6 +36,8 @@ interface TrackedSource {
   reading: boolean;
   dirty: boolean;
   lastActivity: number;
+  /** Not read before this time, because the store is damaged where the file has its events. */
+  retryAt?: number;
   /** False when the file was skipped as already-ingested; the first growth triggers a full re-parse. */
   parserSynced: boolean;
 }
@@ -42,6 +45,9 @@ interface TrackedSource {
 const CHUNK = 256 * 1024;
 const NEWLINE = 0x0a;
 export const SOURCE_IDLE_EVICT_MS = 60 * 60_000;
+
+/** How long a file waits after the store turned out to be damaged. It is read from its start again. */
+const DAMAGE_RETRY_MS = 10 * 60_000;
 
 /** A database that is locked, full or unreadable, as opposed to a record that cannot be applied. */
 function isStoreError(err: unknown): boolean {
@@ -330,6 +336,8 @@ export class TranscriptTailer {
       src.dirty = true;
       return false;
     }
+    if (src.retryAt !== undefined && Date.now() < src.retryAt) return false;
+    src.retryAt = undefined;
     src.reading = true;
     let complete = true;
     try {
@@ -346,6 +354,8 @@ export class TranscriptTailer {
       if (isStoreError(err)) {
         src.offset = 0;
         src.parserSynced = false;
+        // Damage does not pass by itself, so the whole file is not read again at every sweep.
+        if (storeDamage(err)) src.retryAt = Date.now() + DAMAGE_RETRY_MS;
       }
     } finally {
       src.reading = false;

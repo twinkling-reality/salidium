@@ -269,7 +269,8 @@ export async function statusCommand(options: {
         process.stdout.write(
           `Health: ${health.overall === 'critical' ? 'Critical' : health.overall === 'attention' ? 'Needs attention' : health.daemon.state === 'stopped' ? 'Not running' : 'Healthy'}\n`,
         );
-        if (health.store.integrity === 'failed') process.stdout.write(`${storeDamageAdvice()}\n`);
+        if (health.store.integrity === 'failed')
+          process.stdout.write(`${storeDamageAdvice(health.daemon.state === 'running')}\n`);
         process.stdout.write(`Explanations: ${explanationStateLabel(explanations)}\n`);
         process.stdout.write(
           `Maintenance: ${health.maintenance ? `${maintenancePhaseLabel(health.maintenance.phase)} · ${health.maintenance.message}` : 'Idle'}\n`,

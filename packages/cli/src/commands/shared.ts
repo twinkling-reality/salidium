@@ -34,6 +34,7 @@ import {
   rotateLogFile,
   SCHEMA_VERSION,
   SqliteStore,
+  storeDamage,
   validateSalidiumHistoryDays,
   pauseCollection as writeCollectionPause,
 } from '@salidium/daemon';
@@ -277,16 +278,6 @@ export async function readOperationsOverview(
   };
 }
 
-const SQLITE_CORRUPT = 11;
-const SQLITE_NOTADB = 26;
-
-/** What SQLite says about a file that is damaged or no store at all, or nothing for other errors. */
-export function storeDamage(error: unknown): string | undefined {
-  if (!(error instanceof Error) || !('errcode' in error)) return undefined;
-  const code = Number(error.errcode) & 0xff;
-  return code === SQLITE_CORRUPT || code === SQLITE_NOTADB ? error.message : undefined;
-}
-
 /** Why the store of this home cannot be read, or nothing. Reads only its first pages. */
 export function storeProblemNow(): string | undefined {
   const { db } = daemonPaths(salidiumHome);
@@ -300,8 +291,12 @@ export function storeProblemNow(): string | undefined {
 }
 
 /** What a person can do about a store that cannot be read. */
-export function storeDamageAdvice(): string {
-  return `The store cannot be read, so Salidium cannot start: ${daemonPaths(salidiumHome).db}. Put a copy of it back, or move the file away: Salidium then starts a new store from the recent session files of your agents.`;
+export function storeDamageAdvice(running = false): string {
+  const { db } = daemonPaths(salidiumHome);
+  const what = running
+    ? `A part of the store cannot be read, and what is in it is missing: ${db}. Stop Salidium first. Then put`
+    : `The store cannot be read, so Salidium cannot start: ${db}. Put`;
+  return `${what} a copy of it back, or move the file away: Salidium then starts a new store from the recent session files of your agents.`;
 }
 
 export function queueLabel(status: CollectionStatus): string {
