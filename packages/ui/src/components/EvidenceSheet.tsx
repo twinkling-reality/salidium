@@ -1,5 +1,6 @@
 import {
   byLines,
+  checkableFiles,
   type FileRow,
   lineDelta,
   type SessionView,
@@ -8,7 +9,7 @@ import {
 import { useMemo, useState } from 'react';
 import { basename, dirname, shortPath, timeOfDay } from '../lib/format.ts';
 import { checkResult, fileVerificationBadge, noteUnderResult } from '../lib/outcome.ts';
-import { filesToCheck, onlyDocuments, partitionFiles } from '../lib/sessionHygiene.ts';
+import { noCheckNeeded, partitionFiles } from '../lib/sessionHygiene.ts';
 import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
 import { CheckNote, StillFailing } from './CheckNote.tsx';
@@ -92,8 +93,8 @@ export function EvidenceSheet({
     : repoFiles.length > 0
       ? repoFiles
       : view.changes.files;
-  const counted = useMemo(() => filesToCheck(activeFiles), [activeFiles]);
-  const documents = onlyDocuments(activeFiles);
+  const counted = useMemo(() => checkableFiles(activeFiles), [activeFiles]);
+  const unneeded = noCheckNeeded(activeFiles);
   const coveredCount = counted.filter((f) => f.verifiedAfter).length;
   const coveragePct = counted.length > 0 ? Math.round((coveredCount / counted.length) * 100) : 0;
 
@@ -129,7 +130,7 @@ export function EvidenceSheet({
       <div className="ev-sheet-cov">
         <div className="ev-sheet-cov-head">
           <span className="ev-sheet-cov-text">
-            {documents ?? (
+            {unneeded ?? (
               <>
                 <strong className="num">
                   {coveredCount} of {counted.length}
@@ -139,9 +140,9 @@ export function EvidenceSheet({
               </>
             )}
           </span>
-          {!documents && <span className="ev-sheet-cov-pct mono num">{coveragePct}%</span>}
+          {!unneeded && <span className="ev-sheet-cov-pct mono num">{coveragePct}%</span>}
         </div>
-        {!documents && (
+        {!unneeded && (
           <div className="ev-sheet-bar" aria-hidden="true">
             <span className="ev-sheet-bar-fill" style={{ width: `${coveragePct}%` }} />
           </div>

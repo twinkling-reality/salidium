@@ -793,7 +793,9 @@ describe('SessionCanvas', () => {
     const both = pages([readme, code], true);
     expect(both.inspector).toContain('No check has to cover it.');
     expect(both.inspector).not.toContain('A command may have changed it');
-    expect(both.checks).toContain('Every code change was followed by a passing check');
+    expect(both.checks).toContain(
+      'Every change that a check has to cover was followed by a passing',
+    );
 
     const only = 'Only documents changed, and no check has to cover them.';
     for (const checked of [false, true]) {
@@ -914,6 +916,100 @@ describe('SessionCanvas', () => {
     expect(sheet).not.toContain('Read from the words of a command');
     expect(inspector).toContain('It may be the work of the other session. No check covers that.');
     expect(inspector).not.toContain('A command may have changed it');
+  });
+
+  it('calls a session neither read-only nor verified when the record does not say so', () => {
+    const base = makeSessionView();
+    const [first] = base.changes.files;
+    if (!first) throw new Error('the view has files');
+    const texts = (changes: Partial<SessionView['changes']>, checked: boolean) => {
+      const runs = checked ? base.verified.runs.filter((run) => run.outcome === 'pass') : [];
+      const view: SessionView = {
+        ...base,
+        changes: { ...base.changes, files: [], ...changes },
+        verified: { ...base.verified, runs, summary: [], unverifiedFiles: [] },
+        review: { ...base.review, items: [], groups: [] },
+        left: { ...base.left, items: [] },
+      };
+      const overview = renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens="system"
+          onRef={() => {}}
+        />,
+      );
+      const prompts = [buildSessionHandoffPrompt, buildSessionMarkdownSummary].map((build) =>
+        build({ view, cwd: '/repo', sessionId: 'sess-1' }),
+      );
+      return { overview, prompts, all: [overview, ...prompts] };
+    };
+
+    const unrecorded =
+      'No edits recorded by edit tools. Commands ran that may have changed files: make generate.';
+    for (const checked of [false, true]) {
+      const { overview, prompts, all } = texts({ unrecorded }, checked);
+      for (const text of all) expect(text).not.toMatch(/Read-only|No repository files were edited/);
+      expect(overview).toContain('ev-brief-archetype">No edits recorded<');
+      expect(overview).toContain(`sys-card-meta">${unrecorded}`);
+      for (const prompt of prompts) expect(prompt).toContain(unrecorded);
+      if (checked) expect(prompts[0]).toContain('1 check ran and passed.');
+    }
+    expect(texts({}, false).overview).toContain('ev-brief-archetype">Read-only session<');
+
+    const readme = {
+      ...first,
+      path: '/repo/README.md',
+      aside: true as const,
+      verifiedAfter: false,
+    };
+    for (const checked of [false, true]) {
+      const { overview } = texts({ files: [readme] }, checked);
+      expect(overview).toContain('ev-brief-archetype">No check needed<');
+      expect(overview).not.toContain('Verified change');
+    }
+  });
+
+  it('says of which changed file a check knows nothing, beside a full coverage', () => {
+    const view = makeSessionView();
+    const [first, second] = view.changes.files;
+    if (!first || !second) throw new Error('the view has two files');
+    const code = { ...first, verifiedAfter: true, verificationLevel: 'test' as const };
+    const later = { ...second, path: '/repo/README.md', aside: true as const };
+    const passing = view.verified.runs.filter((run) => run.outcome === 'pass');
+    const truth = (files: SessionView['changes']['files']) =>
+      summarizeVerificationTruth({
+        ...view,
+        changes: { ...view.changes, files },
+        verified: { ...view.verified, runs: passing, unverifiedFiles: [] },
+      });
+    expect(truth([code])).toMatchObject({
+      headline: 'All 1 edited file verified',
+      sentence: 'Passing checks covered all 1 edited file after the last edit.',
+    });
+    expect(truth([later, code])).toMatchObject({
+      kind: 'verified',
+      headline: 'All files that need a check verified',
+      sentence: 'Passing checks covered 1 of 2 edited files. README.md changed later.',
+    });
+    const typed = { ...code, verificationLevel: 'static-check' as const };
+    expect(truth([later, typed]).sentence).toBe(
+      'Static checks passed across 1 of 2 edited files; no test suite ran after the last edit. README.md changed later.',
+    );
+    const shared = { ...later, path: '/repo/src/cart.ts', inferred: true, shared: true } as const;
+    expect(truth([shared, code]).sentence).toBe(
+      'Passing checks covered 1 of 2 edited files. cart.ts: changed while another session worked here, and no check covers it.',
+    );
   });
 
   it('stays green when only a command names a file that changed after the check, and says so', () => {

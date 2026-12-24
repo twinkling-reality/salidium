@@ -19,6 +19,9 @@ import { checkResult, fileVerificationBadge, outcomeGlyph } from '../../lib/outc
 import {
   cleanModelLabel,
   isNoisePath,
+  NO_CHECK_NEEDED,
+  NO_EDITS_RECORDED,
+  noCheckNeeded,
   partitionFiles,
   splitDisplayPath,
   summarizeVerificationTruth,
@@ -39,6 +42,13 @@ const ARCHETYPE_LABELS: Record<CanvasBriefSpec['archetype'], string> = {
   'read-only-exploration': 'Read-only session',
   'active-mid-flight': 'Active session',
 };
+
+/** Core sorts a session by its files alone, so what no check covered would stand as verified here. */
+function briefLabel(archetype: CanvasBriefSpec['archetype'], { changes }: SessionView): string {
+  if (archetype === 'verified-edit' && noCheckNeeded(changes.files)) return NO_CHECK_NEEDED;
+  if (archetype === 'read-only-exploration' && changes.unrecorded) return NO_EDITS_RECORDED;
+  return ARCHETYPE_LABELS[archetype];
+}
 
 function matchesSinglePath(
   focusPath: string | undefined,
@@ -489,7 +499,7 @@ export function TypographicBrief({
     return (
       <section className="ev-brief ev-brief-lead-card" aria-label="Session summary">
         <div className="ev-brief-lead-top">
-          <span className="ev-brief-archetype">{ARCHETYPE_LABELS[brief.archetype]}</span>
+          <span className="ev-brief-archetype">{briefLabel(brief.archetype, view)}</span>
           {onOpenStandaloneBrief && (
             <button
               type="button"

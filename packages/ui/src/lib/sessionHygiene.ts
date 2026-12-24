@@ -1,8 +1,10 @@
 import {
-  countedFiles,
+  besideChecks,
+  checkableFiles,
   countOfFiles,
   type FileRow,
   isCodeCoveringMethod,
+  ONLY_DOCUMENTS,
   openFailures,
   type SessionView,
   type VerificationRow,
@@ -166,7 +168,7 @@ export type VerificationTruthKind =
   | 'unchecked-edits'
   | 'static-only'
   | 'verified'
-  | 'documents'
+  | 'no-check-needed'
   | 'read-only';
 
 export interface VerificationTruth {
@@ -203,18 +205,13 @@ export function uncoveredReason(view: SessionView, shown: number): string | unde
   return counts && view.verified.unverifiedFiles.length !== shown ? undefined : reason;
 }
 
-const ONLY_DOCUMENTS = 'Only documents changed, and no check has to cover them.';
+export const NO_CHECK_NEEDED = 'No check needed';
+export const NO_EDITS_RECORDED = 'No edits recorded';
 
-/** The sentence of core for changes that no check has to cover, or undefined for all others. */
-export function onlyDocuments(files: ReadonlyArray<FileRow>): string | undefined {
-  return files.length > 0 && files.every((file) => file.aside && !file.inferred)
-    ? ONLY_DOCUMENTS
-    : undefined;
-}
-
-/** The files that a coverage counts. None when only documents changed. */
-export function filesToCheck(files: ReadonlyArray<FileRow>): FileRow[] {
-  return onlyDocuments(files) ? [] : countedFiles(files);
+/** Why no check has to cover any of the changed files, in the words of core. */
+export function noCheckNeeded(files: ReadonlyArray<FileRow>): string | undefined {
+  if (files.length === 0 || checkableFiles(files).length > 0) return undefined;
+  return files.some((file) => file.inferred) ? besideChecks(files) : ONLY_DOCUMENTS;
 }
 
 /**
@@ -227,7 +224,7 @@ export function summarizeVerificationTruth(
   repoFiles?: ReadonlyArray<FileRow>,
 ): VerificationTruth {
   const changed = repoFiles ?? partitionFiles(view.changes.files).repoFiles;
-  const files = filesToCheck(changed);
+  const files = checkableFiles(changed);
   const verifiedFiles = files.filter((f) => f.verifiedAfter);
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const failingRuns = openFailures(view.verified.runs);
@@ -235,7 +232,11 @@ export function summarizeVerificationTruth(
   const { atLeast } = view.changes;
   const noun = files.length === 1 ? 'file' : 'files';
   const inTotal = `${atLeast ? 'at least ' : ''}${files.length} edited ${noun}`;
-  const covered = `${files.length}${atLeast ? ' known' : ''} edited ${noun}`;
+  const beside = besideChecks(changed);
+  const covered = beside
+    ? `${files.length} of ${atLeast ? 'at least ' : ''}${changed.length} edited files`
+    : `${files.length}${atLeast ? ' known' : ''} edited ${noun}`;
+  const andBeside = beside ? ` ${beside}` : '';
   const staticOnly =
     verifiedFiles.length > 0 &&
     verifiedFiles.every((f) => fileVerificationBadge(f).kind === 'static-check');
@@ -256,13 +257,13 @@ export function summarizeVerificationTruth(
     };
   }
 
-  const documents = onlyDocuments(changed);
-  if (documents)
+  const unneeded = noCheckNeeded(changed);
+  if (unneeded)
     return {
-      kind: 'documents',
+      kind: 'no-check-needed',
       tone: 'neutral',
-      headline: 'No check needed',
-      sentence: documents,
+      headline: NO_CHECK_NEEDED,
+      sentence: unneeded,
       repoTotal: 0,
       repoVerified: 0,
       repoUnverified: 0,
@@ -271,12 +272,14 @@ export function summarizeVerificationTruth(
     };
 
   if (files.length === 0) {
+    // Commands may have changed files without a record, so this is no session that only read.
+    const { unrecorded } = view.changes;
     if (passingRuns.length > 0) {
       return {
         kind: 'read-only',
         tone: 'good',
-        headline: 'Read-only, checks passed',
-        sentence: `No repository files were edited; ${passingRuns.length} ${passingRuns.length === 1 ? 'check' : 'checks'} ran and passed.`,
+        headline: `${unrecorded ? NO_EDITS_RECORDED : 'Read-only'}, checks passed`,
+        sentence: `${unrecorded ?? 'No repository files were edited;'} ${passingRuns.length} ${passingRuns.length === 1 ? 'check' : 'checks'} ran and passed.`,
         repoTotal: 0,
         repoVerified: 0,
         repoUnverified: 0,
@@ -287,8 +290,8 @@ export function summarizeVerificationTruth(
     return {
       kind: 'read-only',
       tone: 'neutral',
-      headline: 'Read-only session',
-      sentence: 'No repository files were edited in this session.',
+      headline: unrecorded ? NO_EDITS_RECORDED : 'Read-only session',
+      sentence: unrecorded ?? 'No repository files were edited in this session.',
       repoTotal: 0,
       repoVerified: 0,
       repoUnverified: 0,
@@ -332,7 +335,7 @@ export function summarizeVerificationTruth(
       kind: 'static-only',
       tone: 'neutral',
       headline: 'Static checks passed',
-      sentence: `Static checks passed across ${covered}; no test suite ran after the last edit.`,
+      sentence: `Static checks passed across ${covered}; no test suite ran after the last edit.${andBeside}`,
       repoTotal: files.length,
       repoVerified: verifiedFiles.length,
       repoUnverified: 0,
@@ -344,8 +347,10 @@ export function summarizeVerificationTruth(
   return {
     kind: 'verified',
     tone: 'good',
-    headline: `All ${covered} verified`,
-    sentence: `Passing checks covered all ${covered} after the last edit.`,
+    headline: beside ? 'All files that need a check verified' : `All ${covered} verified`,
+    sentence: beside
+      ? `Passing checks covered ${covered}. ${beside}`
+      : `Passing checks covered all ${covered} after the last edit.`,
     repoTotal: files.length,
     repoVerified: verifiedFiles.length,
     repoUnverified: 0,
@@ -673,7 +678,11 @@ export function resolveSessionTrust(s: SessionSummary, now: number): ResolvedSid
       case 'verified':
         return { kind: 'verified', label: 'Verified', ...rest };
       case 'read-only':
-        return { kind: 'readonly', label: 'Read-only', ...rest };
+        return {
+          kind: 'readonly',
+          label: s.counts.filesChanged > 0 ? 'Only documents changed' : NO_EDITS_RECORDED,
+          ...rest,
+        };
       default:
         return { kind: 'unchecked', label: 'Unchecked', ...rest };
     }
@@ -681,7 +690,7 @@ export function resolveSessionTrust(s: SessionSummary, now: number): ResolvedSid
 
   if (failing) return { kind: 'failed', label: 'Check failed', ...rest };
 
-  if (s.counts.filesChanged === 0) return { kind: 'readonly', label: 'Read-only', ...rest };
+  if (s.counts.filesChanged === 0) return { kind: 'readonly', label: NO_EDITS_RECORDED, ...rest };
 
   const verifiedPass =
     s.counts.reviewOpen === 0 &&

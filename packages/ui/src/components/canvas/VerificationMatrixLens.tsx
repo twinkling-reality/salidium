@@ -1,4 +1,5 @@
 import {
+  checkableFiles,
   openFailures,
   type SessionDeltaSummary,
   type SessionView,
@@ -11,8 +12,7 @@ import { copyText } from '../../lib/copy.ts';
 import { basename } from '../../lib/format.ts';
 import { fileVerificationBadge } from '../../lib/outcome.ts';
 import {
-  filesToCheck,
-  onlyDocuments,
+  noCheckNeeded,
   partitionFiles,
   splitDisplayPath,
   uncoveredReason,
@@ -93,15 +93,15 @@ export function VerificationMatrixLens({
   const effectiveFiles = repoFiles.length > 0 ? repoFiles : view.changes.files;
   const excludedNoiseFiles = repoFiles.length > 0 ? noiseFiles : [];
 
-  const counted = filesToCheck(effectiveFiles);
+  const counted = checkableFiles(effectiveFiles);
   const verifiedFiles = counted.filter((f) => f.verifiedAfter);
   const unverifiedFiles = counted.filter((f) => !f.verifiedAfter);
   const totalFiles = counted.length;
   const known = view.changes.atLeast ? ' known' : '';
   const hasAside = totalFiles < effectiveFiles.length;
-  const documents = onlyDocuments(effectiveFiles);
-  const everyEdit = effectiveFiles.some((file) => file.aside && !file.inferred)
-    ? `${known ? 'known ' : ''}code change`
+  const unneeded = noCheckNeeded(effectiveFiles);
+  const everyEdit = effectiveFiles.some((file) => file.aside && (!file.inferred || file.shared))
+    ? `${known ? 'known ' : ''}change that a check has to cover`
     : hasAside
       ? 'recorded edit'
       : `${known ? 'known ' : ''}edited file`;
@@ -205,7 +205,7 @@ export function VerificationMatrixLens({
           <h3 className="sys-tier-title">Verified files ({verifiedFiles.length})</h3>
           {verifiedFiles.length === 0 ? (
             <p className="muted">
-              {documents ?? 'No edited files have been followed by a passing check yet.'}
+              {unneeded ?? 'No edited files have been followed by a passing check yet.'}
             </p>
           ) : (
             <>
@@ -318,7 +318,7 @@ export function VerificationMatrixLens({
             <p className="muted">
               {totalFiles > 0
                 ? `Every ${everyEdit} was followed by a passing check and no review items are open.`
-                : documents
+                : unneeded
                   ? 'No review items are open.'
                   : (view.changes.unrecorded ?? 'No files changed and no review items are open.')}
             </p>
