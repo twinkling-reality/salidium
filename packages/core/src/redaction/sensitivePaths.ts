@@ -1161,8 +1161,8 @@ function commandBehind(
     if (word.startsWith('-')) {
       const { kind, attached } = runnerOption(runner, word);
       if (kind === 'flag') continue;
-      // A flag that the table does not know must not take the mark before the command with it.
-      const value = attached ?? (words[i + 1] === '--' ? undefined : words[++i]);
+      // An option that the table does not know may be a flag, so it takes no option as its value.
+      const value = attached ?? (words[i + 1]?.startsWith('-') ? undefined : words[++i]);
       if (kind === 'script') return { script: value ?? '' };
       if (kind === 'entry') entry = value;
       continue;

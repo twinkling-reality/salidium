@@ -737,6 +737,7 @@ describe('a command that another program runs', () => {
     'k3s kubectl exec web -- env',
     "gcloud compute ssh web --zone a --command='cat .env'",
     "aws ecs execute-command --cluster a --task b --interactive --command 'cat .env'",
+    'aws ecs execute-command --task b --interactive --command env',
     "fly ssh console -a shop -C 'cat .env'",
     "vagrant ssh web -c 'cat .env'",
     'heroku run -a shop -- env',
