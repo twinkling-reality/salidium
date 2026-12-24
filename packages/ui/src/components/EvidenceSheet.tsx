@@ -407,7 +407,12 @@ export function EvidenceSheet({
             <h3 className="ev-trail-head">
               Turns <span className="num">{view.turns.length}</span>
             </h3>
-            <SessionFlow turns={view.turns} commits={view.changes.commits} onRef={onRef} />
+            <SessionFlow
+              turns={view.turns}
+              commits={view.changes.commits}
+              files={view.changes.files}
+              onRef={onRef}
+            />
           </section>
         </div>
       )}

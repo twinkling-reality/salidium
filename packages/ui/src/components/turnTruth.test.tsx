@@ -2,6 +2,7 @@ import type { SessionView } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
 import { classifyTimelineTurns } from './canvas/ExecutionSequenceLens.tsx';
 import { stillFailingMethods } from './EvidenceSheet.tsx';
+import { toSteps } from './SessionFlow.tsx';
 
 const run = (callId: string, method: string, outcome: string, at = callId) => ({
   id: callId,
@@ -50,5 +51,21 @@ describe('the headline of a turn on the timeline', () => {
     const unread = [run('1', 'test', 'unknown')];
     expect(kindOf({ verifications: unread })).toBe('unread');
     expect(kindOf({ verifications: unread, files: ['/repo/a.ts'] })).toBe('edit');
+  });
+});
+
+describe('edits nothing checked in their own turn', () => {
+  const turn = {
+    files: ['/repo/a.ts'],
+    verifications: [],
+    activities: [{ callId: 'e', kind: 'fileEdit', title: 'Edit /repo/a.ts', startedAt: '1' }],
+  } as unknown as SessionView['turns'][number];
+  const gaps = (...unchecked: string[]) =>
+    toSteps(turn, [], new Set(unchecked)).filter((step) => step.kind === 'gap').length;
+
+  it('are named while the file is unchecked, and not once a later turn checked it', () => {
+    expect(gaps('/repo/a.ts')).toBe(1);
+    expect(gaps()).toBe(0);
+    expect(gaps('/repo/other.ts')).toBe(0);
   });
 });

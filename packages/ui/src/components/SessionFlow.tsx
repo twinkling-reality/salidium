@@ -1,5 +1,5 @@
-import type { ActivityRow, CommitRow, TurnRow, VerificationRow } from '@salidium/core';
-import { useState } from 'react';
+import type { ActivityRow, CommitRow, FileRow, TurnRow, VerificationRow } from '@salidium/core';
+import { useMemo, useState } from 'react';
 import { basename, timeOfDay } from '../lib/format.ts';
 import { outcomeGlyph } from '../lib/outcome.ts';
 
@@ -96,7 +96,11 @@ const MAJOR: ReadonlySet<Bucket> = new Set<Bucket>(['edit']);
  * many kinds they span. Without that merge the flow degenerates into "ran 1 command / read 1 file"
  * repeated forty times, which is the log this view exists to replace.
  */
-function toSteps(turn: TurnRow, commits: CommitRow[]): Step[] {
+export function toSteps(
+  turn: TurnRow,
+  commits: CommitRow[],
+  uncheckedPaths: ReadonlySet<string>,
+): Step[] {
   const checks = new Map(turn.verifications.map((v) => [v.callId, v]));
   const commitBy = new Map(commits.filter((c) => c.callId).map((c) => [c.callId as string, c]));
   const steps: Step[] = [];
@@ -181,7 +185,9 @@ function toSteps(turn: TurnRow, commits: CommitRow[]): Step[] {
   const editsAfter = steps
     .slice(lastCheck + 1)
     .some((s) => s.kind === 'work' && s.bucket === 'edit');
-  if (editsAfter) steps.push({ kind: 'gap', label: 'nothing checked these edits' });
+  // A later turn may have checked them, which is as good as this one doing it.
+  if (editsAfter && turn.files.some((path) => uncheckedPaths.has(path)))
+    steps.push({ kind: 'gap', label: 'nothing checked these edits' });
   return steps;
 }
 
@@ -190,13 +196,19 @@ const TURN_PAGE = 6;
 export function SessionFlow({
   turns,
   commits,
+  files,
   onRef,
 }: {
   turns: TurnRow[];
   commits: CommitRow[];
+  files: FileRow[];
   onRef: (ref: string) => void;
 }) {
   const [shown, setShown] = useState(TURN_PAGE);
+  const uncheckedPaths = useMemo(
+    () => new Set(files.filter((file) => !file.verifiedAfter).map((file) => file.path)),
+    [files],
+  );
   if (turns.length === 0) return null;
   const visible = turns.length > shown ? turns.slice(turns.length - shown) : turns;
   const hidden = turns.length - visible.length;
@@ -216,6 +228,7 @@ export function SessionFlow({
             key={t.id}
             turn={t}
             commits={commits}
+            uncheckedPaths={uncheckedPaths}
             onRef={onRef}
             defaultOpen={i === visible.length - 1}
           />
@@ -241,16 +254,18 @@ export function SessionFlow({
 function FlowTurn({
   turn,
   commits,
+  uncheckedPaths,
   onRef,
   defaultOpen,
 }: {
   turn: TurnRow;
   commits: CommitRow[];
+  uncheckedPaths: ReadonlySet<string>;
   onRef: (ref: string) => void;
   defaultOpen: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const steps = toSteps(turn, commits);
+  const steps = toSteps(turn, commits, uncheckedPaths);
   const checks = steps.filter((s) => s.kind === 'check');
   const failed = checks.filter((s) => s.kind === 'check' && s.row.outcome === 'fail').length;
   const passed = checks.filter((s) => s.kind === 'check' && s.row.outcome === 'pass').length;
