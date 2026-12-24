@@ -1169,6 +1169,17 @@ async function answerOlder(
   return handleMcpRequest(req, home, options);
 }
 
+/** The request an agent no longer waits for, when `line` says so. It must then get no answer. */
+function cancelledRequest(line: string): unknown {
+  if (!line.includes('notifications/cancelled')) return undefined;
+  try {
+    const message = JSON.parse(line) as JsonRpcRequest;
+    return message.method === 'notifications/cancelled' ? message.params?.requestId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function runMcpCommand(
   home: string = salidiumHome,
   options: HandleMcpOptions = {},
@@ -1178,15 +1189,22 @@ export async function runMcpCommand(
     input: process.stdin,
     terminal: false,
   });
+  // Requests are answered one after another. This hears about a cancellation while one is at work.
+  const cancelled = new Set<unknown>();
+  rl.on('line', (line) => {
+    const id = cancelledRequest(line);
+    if (id !== undefined) cancelled.add(id);
+  });
 
   for await (const line of rl) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
       const req = JSON.parse(trimmed) as JsonRpcRequest;
+      if (cancelled.has(req.id)) continue;
       await warmUncachedMapIfOptedIn(req, home, defaultCwd);
       const response = await handleMcpRequestAsync(req, home, { cwd: defaultCwd });
-      if (response) {
+      if (response && !cancelled.has(req.id)) {
         process.stdout.write(`${JSON.stringify(response)}\n`);
       }
     } catch (error) {

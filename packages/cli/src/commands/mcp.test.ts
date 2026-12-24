@@ -101,7 +101,7 @@ describe('MCP 2026-07-28, which has no handshake', () => {
     expect(await send(method)).toMatchObject({ error: { code: -32601 } });
   });
 
-  it('serves both kinds of agent in one process', () => {
+  it('serves both kinds of agent in one process, and sends no answer that was cancelled', () => {
     const home = mkdtempSync(join(tmpdir(), 'salidium-mcp-'));
     const list = (id: number, params = {}) => ({ id, method: 'tools/list', params });
     const { status, stdout } = spawnSync(
@@ -123,6 +123,8 @@ describe('MCP 2026-07-28, which has no handshake', () => {
           { id: 2, method: 'initialize', params: { protocolVersion: '2025-11-25' } },
           list(3),
           list(4, { _meta: CURRENT }),
+          { method: 'notifications/cancelled', params: { requestId: 4 } },
+          list(5, { _meta: CURRENT }),
         ]
           .map((message) => `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
           .join(''),
@@ -134,7 +136,7 @@ describe('MCP 2026-07-28, which has no handshake', () => {
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line));
-    expect(answers.map(({ id }) => id)).toEqual([1, 2, 3, 4]);
+    expect(answers.map(({ id }) => id)).toEqual([1, 2, 3, 5]);
     expect(answers.map(({ result }) => result.resultType)).toEqual([
       'complete',
       undefined,
