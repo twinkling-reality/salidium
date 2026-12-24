@@ -682,7 +682,9 @@ export class CodexRolloutParser implements RecordParser {
       return [];
     }
     const { callId, updates } = plans;
-    return updates.map(({ items, explanation }, i) => ({
+    const completed = /^\s*Script completed\b/i.test(output);
+    const reached = updates.filter(({ behindThrow }) => completed || !behindThrow);
+    return reached.map(({ items, explanation }, i) => ({
       ...base(
         i === 0
           ? makeEventId(this.ctx.sessionId, 'plan', callId)

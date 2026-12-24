@@ -64,6 +64,21 @@ it.each([
   expect(plans(script, OK)).toBe(0);
 });
 
+// A script that threw did not complete, so a finished one came to the plan behind the throw.
+it.each([
+  ['a check that throws', `if (r.exit_code !== 0) throw new Error(r.output);\n${PLAN};`],
+  ['an error that is caught', `try { if (x) throw new Error("x"); } catch {}\n${PLAN};`],
+])('keeps the plan behind %s only when the script says that it completed', (_name, script) => {
+  expect(plans(script, OK)).toBe(1);
+  expect(plans(script, 'Script failed\nWall time 0.1 seconds\nOutput:\n\nError: x')).toBe(0);
+  expect(plans(script, 'Error: x')).toBe(0);
+  expect(plans(script, undefined)).toBe(0);
+});
+
+it('leaves out the plan behind an early return, also when a throw stands there too', () => {
+  expect(plans(`if (x) { return; }\nif (y) throw new Error("y");\n${PLAN};`, OK)).toBe(0);
+});
+
 it('reads a long script without semicolons in linear time', () => {
   const script = `${'const a = b ? 1 : 2\n'.repeat(3_000)}${PLAN}`;
   const from = performance.now();

@@ -329,6 +329,13 @@ export function codexPlanItemsFromRaw(rawPlan: unknown): PlanItem[] {
   return items;
 }
 
+export interface CellPlan {
+  items: PlanItem[];
+  explanation?: string;
+  /** A line before it may have thrown, so it counts only when the script says that it completed. */
+  behindThrow?: true;
+}
+
 /**
  * Deterministically extracts `tools.update_plan({ explanation, plan: [{ step, status }] })`
  * arguments from a Codex code-mode `exec` JS cell without `eval`.
@@ -336,13 +343,11 @@ export function codexPlanItemsFromRaw(rawPlan: unknown): PlanItem[] {
  * Only a call that runs whenever the script does counts: at the top level, with no early exit
  * before it. One inside a branch, a block or a function may never have run.
  */
-export function extractCodeCellPlanUpdates(
-  script: string,
-): Array<{ items: PlanItem[]; explanation?: string }> {
+export function extractCodeCellPlanUpdates(script: string): CellPlan[] {
   if (typeof script !== 'string' || !script.includes('update_plan')) return [];
   const src =
     script.length > MAX_CODE_CELL_SCAN_CHARS ? script.slice(0, MAX_CODE_CELL_SCAN_CHARS) : script;
-  const updates: Array<{ items: PlanItem[]; explanation?: string }> = [];
+  const updates: CellPlan[] = [];
   let prevSigChar = '';
   let i = 0;
   let depth = 0;
@@ -355,6 +360,7 @@ export function extractCodeCellPlanUpdates(
   let inHead = false;
   let afterHead = false;
   let mayHaveLeft = false;
+  let mayHaveThrown = false;
 
   while (i < src.length) {
     const ch = src[i] ?? '';
@@ -430,6 +436,7 @@ export function extractCodeCellPlanUpdates(
                     updates.push({
                       items,
                       ...(rawExp ? { explanation: excerpt(rawExp, 400, 0).text } : {}),
+                      ...(mayHaveThrown ? { behindThrow: true as const } : {}),
                     });
                   }
                 }
@@ -452,7 +459,8 @@ export function extractCodeCellPlanUpdates(
         word === 'exit'
           ? src[skipWsAndComments(src, i + word.length)] === '('
           : /^(?:return|throw)$/.test(word) && prevSigChar !== '.' && open.at(-1) !== true;
-      if (leaves) mayHaveLeft = true;
+      if (leaves && word === 'throw') mayHaveThrown = true;
+      else if (leaves) mayHaveLeft = true;
       statement += word;
       prevSigChar = word.at(-1) ?? ch;
       afterHead = false;
