@@ -7,6 +7,7 @@ import { applyEvent } from '../state/reducer.ts';
 import type { RunState } from '../state/runState.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import { extractFileReferents, groundSessionClaimsAndPlan } from './groundSessionClaims.ts';
+import { saidAndRecorded } from './saidAndRecorded.ts';
 
 function buildState(events: StoredEvent[], sessionId = 'claude-code:grounding'): RunState {
   const state = createInitialState({
@@ -71,6 +72,27 @@ describe('groundSessionClaimsAndPlan', () => {
     const brief = composeCanvasBrief(view);
     expect(brief.grounding?.counts.announcedOnly).toBe(0);
     expect(brief.moves.map((m) => m.plainText).join(' ')).not.toMatch(/announced/i);
+  });
+
+  it.each([
+    ['Review src/ghost.ts', false],
+    ['Read `src/update.ts` and compare it with the notes', false],
+    ['Re-check src/ghost.ts', false],
+    ['Review and fix src/ghost.ts', true],
+    ['Check src/ghost.ts, then update it', true],
+    ['Update src/ghost.ts', true],
+  ])('asks for a recorded edit only of a step that speaks of one: %s', (text, asked) => {
+    const b = new EventBuilder('claude-code:plan-reading', '2026-11-20T10:00:00.000Z');
+    const events = [
+      b.sessionStarted('/repo'),
+      b.turnStarted('Look around'),
+      b.plan([{ id: 'p', text, status: 'completed' }]),
+      ...b.edit('e', '/repo/src/other.ts', 1, 0),
+    ];
+    const state = buildState(events, 'claude-code:plan-reading');
+    const view = projectSession(state, Date.parse('2026-11-20T10:05:00.000Z'));
+    expect(view.grounding.planItems[0]?.reason?.startsWith('No edit ')).toBe(asked);
+    expect(saidAndRecorded(view).rows).toHaveLength(asked ? 1 : 0);
   });
 
   it('distinguishes implemented-unverified, static-checked, and corroborated across plan items and claims', () => {
