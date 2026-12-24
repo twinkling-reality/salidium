@@ -16,12 +16,12 @@ export function claimHistory(home: string): (() => void) | undefined {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   let lock: DatabaseSync | undefined;
   try {
-    lock = lockFile(home);
+    lock = holdFile(join(home, LOCK));
   } catch (error) {
-    if (!/file is not a database/.test(String(error))) throw error;
+    if (!notADatabase(error)) throw error;
     // Nothing is kept in this file, so whatever wrote into it must not keep Salidium from starting.
     truncateSync(join(home, LOCK), 0);
-    lock = lockFile(home);
+    lock = holdFile(join(home, LOCK));
   }
   if (!lock) return undefined;
   const held = lock;
@@ -35,8 +35,14 @@ export function claimHistory(home: string): (() => void) | undefined {
   };
 }
 
-function lockFile(home: string): DatabaseSync | undefined {
-  const lock = new DatabaseSync(join(home, LOCK), { timeout: 0 });
+/** Something wrote into a file that only serves as a lock. So nobody holds it. */
+export function notADatabase(error: unknown): boolean {
+  return /file is not a database/.test(String(error));
+}
+
+/** Holds `path` for this process until it is closed, or returns undefined when another holds it. */
+export function holdFile(path: string): DatabaseSync | undefined {
+  const lock = new DatabaseSync(path, { timeout: 0 });
   try {
     lock.exec('PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE');
     return lock;

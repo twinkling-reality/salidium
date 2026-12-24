@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, uptime } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MaintenanceState } from '@salidium/protocol';
@@ -94,6 +95,54 @@ describe('maintenance state and coordination', () => {
 
     writeFileSync(maintenancePaths(dir).state, `${JSON.stringify(state('failure'))}\n`);
     expect(readMaintenanceState(dir)?.phase).toBe('failure');
+  });
+
+  it('starts again when the number of a killed process belongs to another program', async () => {
+    const dir = home();
+    const worker = spawn(
+      process.execPath,
+      [
+        '--conditions=development',
+        '--input-type=module',
+        '--eval',
+        `import { acquireMaintenanceLock } from ${JSON.stringify(new URL('./maintenance.ts', import.meta.url).href)};
+        globalThis.lock = acquireMaintenanceLock(${JSON.stringify(dir)});
+        console.log(JSON.stringify(globalThis.lock.owner));
+        setInterval(() => {}, 1000);`,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    let owner: object;
+    try {
+      owner = JSON.parse(String((await once(worker.stdout, 'data'))[0]));
+      writeFileSync(maintenancePaths(dir).state, `${JSON.stringify(state('optimize'))}\n`);
+      expect(readMaintenanceState(dir)?.phase).toBe('optimize');
+      expect(() => acquireMaintenanceLock(dir)).toThrow(/already running/);
+    } finally {
+      worker.kill('SIGKILL');
+      if (worker.exitCode === null && worker.signalCode === null) await once(worker, 'exit');
+    }
+    writeFileSync(maintenancePaths(dir).owner, JSON.stringify({ ...owner, pid: process.pid }));
+    expect(readMaintenanceState(dir)?.phase).toBe('idle');
+    const lock = acquireMaintenanceLock(dir);
+    expect(lock.recovered?.resumedFrom).toBe('optimize');
+    lock.release();
+    expect(existsSync(maintenancePaths(dir).lock)).toBe(false);
+  }, 20_000);
+
+  it('does not wait for work of version 0.9.0 from before the computer started', () => {
+    const dir = home();
+    const leftBehind = (at: number) => {
+      mkdirSync(maintenancePaths(dir).lock, { recursive: true });
+      writeFileSync(
+        maintenancePaths(dir).owner,
+        JSON.stringify({ version: 1, pid: process.pid, acquiredAt: new Date(at).toISOString() }),
+      );
+    };
+    leftBehind(Date.now() - 1_000);
+    expect(() => acquireMaintenanceLock(dir)).toThrow(/already running/);
+    leftBehind(Date.now() - (uptime() + 60) * 1_000);
+    acquireMaintenanceLock(dir).release();
   });
 
   it('refuses to optimize a history that another process writes', () => {

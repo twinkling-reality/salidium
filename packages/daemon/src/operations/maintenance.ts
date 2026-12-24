@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, statSync } from 'node:fs';
+import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MaintenancePhase, MaintenanceState, QueueInspection } from '@salidium/protocol';
@@ -9,7 +10,12 @@ import {
   readCollectionPause,
   resumeCollection,
 } from '../ingest/collectionState.ts';
-import { claimHistory, HistoryInUseError } from '../storage/historyClaim.ts';
+import {
+  claimHistory,
+  HistoryInUseError,
+  holdFile,
+  notADatabase,
+} from '../storage/historyClaim.ts';
 import {
   inspectStoreLayout,
   optimizeStoreLayout,
@@ -53,6 +59,7 @@ export function maintenancePaths(home: string) {
     previous: join(home, 'maintenance.previous.json'),
     lock: join(home, 'maintenance.lock'),
     owner: join(home, 'maintenance.lock', 'owner.json'),
+    held: join(home, 'maintenance.lock', 'held'),
   };
 }
 
@@ -98,8 +105,7 @@ export function maintenanceRuns(home: string): boolean {
 export function readMaintenanceState(home: string, now = new Date()): MaintenanceState | null {
   const state = storedMaintenanceState(home, now);
   if (!state || !UNDER_WAY.includes(state.phase)) return state;
-  const owner = lockOwner(home);
-  if (typeof owner?.pid === 'number' && processAlive(owner.pid)) return state;
+  if (stillAtWork(home, lockOwner(home))) return state;
   return {
     ...state,
     phase: 'idle',
@@ -154,6 +160,30 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/**
+ * Whether the work that `owner` names goes on. The number of its process alone does not say so: after
+ * a crash or a power cut it can belong to any other program. So the process also holds a file, which
+ * the system gives back when it ends.
+ */
+function stillAtWork(
+  home: string,
+  owner: Partial<LockOwner> | undefined,
+  isAlive = processAlive,
+): boolean {
+  if (typeof owner?.pid !== 'number' || !isAlive(owner.pid)) return false;
+  const { held } = maintenancePaths(home);
+  // Version 0.9.0 holds none. What it began before this start of the computer has ended.
+  if (!existsSync(held))
+    return !(Date.parse(owner.acquiredAt ?? '') < Date.now() - uptime() * 1_000);
+  try {
+    const free = holdFile(held);
+    free?.close();
+    return free === undefined;
+  } catch (error) {
+    return !notADatabase(error);
+  }
+}
+
 interface LockOwner {
   version: 1;
   operationId: string;
@@ -174,15 +204,14 @@ export function acquireMaintenanceLock(
 ): MaintenanceLock {
   const now = options.now ?? new Date();
   const paths = maintenancePaths(home);
-  const isAlive = options.isProcessAlive ?? processAlive;
   let recovered: MaintenanceState | undefined;
   try {
     mkdirSync(paths.lock, { mode: 0o700 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     const owner = lockOwner(home);
-    if (typeof owner?.pid === 'number' && isAlive(owner.pid))
-      throw new Error(`maintenance is already running in process ${owner.pid}`);
+    if (stillAtWork(home, owner, options.isProcessAlive))
+      throw new Error(`maintenance is already running in process ${owner?.pid}`);
 
     const prior = storedMaintenanceState(home, now);
     if (prior && prior.phase !== 'completed') {
@@ -206,6 +235,7 @@ export function acquireMaintenanceLock(
     pid: process.pid,
     acquiredAt: now.toISOString(),
   };
+  const held = holdFile(paths.held);
   writePrivateJsonAtomic(paths.owner, owner);
   let released = false;
   return {
@@ -214,6 +244,7 @@ export function acquireMaintenanceLock(
     release() {
       if (released) return;
       released = true;
+      held?.close();
       try {
         const current = JSON.parse(readFileSync(paths.owner, 'utf8')) as Partial<LockOwner>;
         if (current.operationId !== owner.operationId)
