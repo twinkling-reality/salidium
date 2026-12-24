@@ -170,6 +170,51 @@ describe('offline storage layout optimization', () => {
     expect(optimizeStoreLayout(path).alreadyOptimized).toBe(true);
   });
 
+  it.each(['verifying logical digest', 'swapping verified store'])(
+    'keeps a session forgotten during "%s" forgotten, and says why it did not finish',
+    (during) => {
+      seedLegacyStore();
+      const listed = new SqliteStore(path);
+      listed.upsertSession({
+        id: 'claude-code:s1',
+        provider: 'claude-code',
+        providerSessionId: 's1',
+        cwd: '/repo',
+        status: 'ended',
+        startedAt: '2020-01-01T00:00:00.000Z',
+        lastEventAt: '2020-01-01T00:00:00.000Z',
+        endedAt: '2020-01-01T00:00:00.000Z',
+        latestSeq: 0,
+        counts: {
+          turns: 0,
+          toolCalls: 0,
+          filesChanged: 0,
+          linesAdded: 0,
+          linesRemoved: 0,
+          reviewOpen: 0,
+          remaining: 0,
+        },
+      });
+      listed.close();
+      expect(() =>
+        optimizeStoreLayout(path, {
+          availableBytes: Number.MAX_SAFE_INTEGER,
+          onProgress: (stage) => {
+            if (stage !== during) return;
+            const other = new SqliteStore(path);
+            expect(other.forgetSession('claude-code:s1')).toBe(true);
+            other.close();
+          },
+        }),
+      ).toThrow(during === 'swapping verified store' ? /changed while it was copied/ : /changed/);
+      const store = new SqliteStore(path);
+      expect(store.eventsAfter('claude-code:s1', -1)).toEqual([]);
+      store.close();
+      expect(readdirSync(directory).filter((file) => file.includes('optimiz'))).toEqual([]);
+      expect(optimizeStoreLayout(path).alreadyOptimized).toBe(false);
+    },
+  );
+
   it('does not change the source when free space is below the explicit preflight', () => {
     seedLegacyStore();
     const before = createHash('sha256').update(readFileSync(path)).digest('hex');

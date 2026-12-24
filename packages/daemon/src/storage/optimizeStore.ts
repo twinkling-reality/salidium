@@ -500,10 +500,12 @@ export function optimizeStoreLayout(
   const rollbackPath = `${path}.pre-optimize-${suffix}`;
   const progress = options.onProgress ?? (() => {});
   let swapped = false;
+  let source: DatabaseSync | undefined;
   try {
     progress('creating optimized store');
     new SqliteStore(targetPath, { pageSize: OPTIMIZED_STORE_PAGE_SIZE }).close();
     const target = new DatabaseSync(targetPath);
+    let sourceVersion = 0;
     let sourceDigest = '';
     let targetDigest = '';
     let eventRows = 0;
@@ -524,6 +526,9 @@ export function optimizeStoreLayout(
       eventRows = scalarNumber(target, 'SELECT COUNT(*) FROM main.events');
       checkpointRows = scalarNumber(target, 'SELECT COUNT(*) FROM main.checkpoints');
       progress('verifying logical digest');
+      // Open from before the comparison until the swap, so that a change made in between shows.
+      source = new DatabaseSync(path);
+      sourceVersion = scalarNumber(source, 'PRAGMA data_version');
       sourceDigest = logicalDigest(target, 'source');
       targetDigest = logicalDigest(target, 'main');
       if (sourceDigest !== targetDigest)
@@ -543,7 +548,6 @@ export function optimizeStoreLayout(
     // leaves a complete single-file source for the hard-link rollback and removes stale WAL state
     // before the new database takes the same pathname.
     progress('swapping verified store');
-    const source = new DatabaseSync(path);
     try {
       source.exec('PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE; ROLLBACK;');
       source.exec('PRAGMA wal_checkpoint(TRUNCATE);');
@@ -558,6 +562,10 @@ export function optimizeStoreLayout(
       if (mode?.journal_mode?.toLowerCase() !== 'delete')
         throw new Error(
           'refusing to replace a store that is still open elsewhere; stop Salidium and retry',
+        );
+      if (scalarNumber(source, 'PRAGMA data_version') !== sourceVersion)
+        throw new Error(
+          'the store changed while it was copied, so the copy is not used; nothing is lost, retry when no other command writes',
         );
     } finally {
       source.close();
@@ -587,6 +595,7 @@ export function optimizeStoreLayout(
       layout,
     };
   } catch (error) {
+    if (source?.isOpen) source.close();
     if (swapped && existsSync(rollbackPath)) {
       try {
         renameSync(rollbackPath, path);
