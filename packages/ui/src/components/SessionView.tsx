@@ -1296,7 +1296,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                     else if (act.kind === 'overview') canvasActionRef.current?.selectTab('system');
                     else if (act.kind === 'steer') canvasActionRef.current?.openSheet('steer');
                     else if (act.kind === 'filter') {
-                      canvasActionRef.current?.applyFilter(act.filterQuery ?? 'status:unverified');
+                      canvasActionRef.current?.applyFilter(act.filterQuery ?? 'unverified files');
                     }
                   }}
                   onOpenModels={() => openSettings('models')}

@@ -31,7 +31,7 @@ const DRIFT_SHORT_LABELS: Record<
 > = {
   regressed: { short: 'regressed', tone: 'bad' },
   invalidated: { short: '✓→?', tone: 'warn' },
-  'blast-expanded': { short: '+blast', tone: 'warn' },
+  'blast-expanded': { short: '+caller', tone: 'warn' },
   'newly-proven': { short: '?→✓', tone: 'good' },
   'newly-touched': { short: 'new', tone: 'accent' },
 };

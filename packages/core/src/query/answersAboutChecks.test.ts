@@ -363,14 +363,17 @@ describe('the scope of a change and its filters', () => {
     expect(delta.regressedChecks).toHaveLength(1);
   });
 
-  it.each(['status:failed', 'drift:regressed'])('matches no file for %s without a failure', (q) => {
-    const matched = (work: Work[]) => {
-      const { view } = session(work);
-      return evaluateCanvasViewQuery(view, parseCanvasViewQuery(q, view)).matchedFilePaths;
-    };
-    expect(matched([A])).toEqual([]);
-    expect(matched([A, run('npx vitest run', FAIL, 1)])).toEqual([`${ROOT}/src/pay.ts`]);
-  });
+  it.each(['status:failed', 'failed checks', 'drift:regressed'])(
+    'matches no file for %s without a failure',
+    (q) => {
+      const matched = (work: Work[]) => {
+        const { view } = session(work);
+        return evaluateCanvasViewQuery(view, parseCanvasViewQuery(q, view)).matchedFilePaths;
+      };
+      expect(matched([A])).toEqual([]);
+      expect(matched([A, run('npx vitest run', FAIL, 1)])).toEqual([`${ROOT}/src/pay.ts`]);
+    },
+  );
 });
 
 describe('the question box says what the page says', () => {

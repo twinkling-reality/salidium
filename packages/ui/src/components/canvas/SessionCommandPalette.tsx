@@ -191,7 +191,7 @@ export function SessionCommandPalette({
     () =>
       Boolean(
         trimmed &&
-          /^(?:drift:|status:|file:|turn:|since\s+last\s+pass|unverified\s+files|unedited\s+callers)/i.test(
+          /^(?:drift:|status:|file:|turn:|since\s+last\s+pass|unverified\s+files|failed\s+checks|unedited\s+callers)/i.test(
             trimmed,
           ),
       ),
@@ -287,7 +287,7 @@ export function SessionCommandPalette({
       });
     }
 
-    if (truth.repoUnverified > 0 && activeFilterQuery !== 'status:unverified') {
+    if (truth.repoUnverified > 0 && activeFilterQuery.toLowerCase() !== 'unverified files') {
       actionItems.push({
         id: 'act-filter-unverified',
         group: 'Actions',
@@ -296,7 +296,7 @@ export function SessionCommandPalette({
         icon: 'filter',
         keywords: 'filter scope unverified unchecked status',
         onSelect: () => {
-          onOpenFilter('status:unverified');
+          onOpenFilter('unverified files');
           onClose();
         },
       });
@@ -739,7 +739,7 @@ export function SessionCommandPalette({
                     else if (kind === 'explorer' && queryAnswer.suggestedAction?.explorerHref) {
                       window.location.hash = queryAnswer.suggestedAction.explorerHref;
                     } else if (kind === 'filter-unverified') {
-                      onOpenFilter(queryAnswer.suggestedAction?.filterQuery ?? 'status:unverified');
+                      onOpenFilter(queryAnswer.suggestedAction?.filterQuery ?? 'unverified files');
                     }
                     onClose();
                   }}

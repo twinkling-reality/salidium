@@ -50,6 +50,7 @@ import {
   SessionDockedFooter,
   SessionTopbarActions,
   SessionViewTabs,
+  viewName,
 } from './SessionDock.tsx';
 import { SystemArchitectureLens } from './SystemArchitectureLens.tsx';
 import { TypographicBrief } from './TypographicBrief.tsx';
@@ -370,8 +371,8 @@ export function SessionCanvas(props: SessionCanvasProps) {
   } = props;
 
   const api = useAppStore((s) => s.api);
-  const summaryFreshness = useAppStore((s) => s.sessions[sessionId]?.freshness);
   const readOnly = useAppStore((s) => s.authRealm === 'companion-readonly');
+  const summaryFreshness = useAppStore((s) => s.sessions[sessionId]?.freshness);
   const storeCanvasLens = useAppStore((s) => s.canvasLens);
   const setCanvasLens = useAppStore((s) => s.setCanvasLens);
   const canvasDensity = useAppStore((s) => s.canvasDensity);
@@ -969,10 +970,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
       return {
         sheetTitle: 'Filter and scope',
         sheetContent: (
-          <section
-            className="canvas-algebra-bar canvas-query-bar"
-            aria-label="Grounded view algebra and steering"
-          >
+          <section className="canvas-algebra-bar canvas-query-bar" aria-label="Filter and scope">
             <div className="canvas-algebra-input-row">
               <input
                 ref={algebraInputRef}
@@ -986,8 +984,8 @@ export function SessionCanvas(props: SessionCanvasProps) {
                     handleApplyParsedCommand();
                   }
                 }}
-                placeholder='Filter ("drift:invalidated", "status:unverified") or steer ("revert X", "reroute X via Y")...'
-                aria-label="Filter canvas with view algebra or enter a steering directive"
+                placeholder='File name, "unverified files", or a next step such as "revert pay.ts"'
+                aria-label="Filter by file name or in words, or enter a next step for the agent"
               />
               {parsedSteeringCmd && (
                 <button
@@ -1001,38 +999,20 @@ export function SessionCanvas(props: SessionCanvasProps) {
                 </button>
               )}
               <div className="canvas-algebra-presets canvas-query-presets">
-                {(
-                  [
-                    'drift:invalidated',
-                    'drift:regressed',
-                    'drift:blast-expanded',
-                    'status:unverified',
-                  ] as const
-                ).map((preset) => (
+                {/* A filter is called what a person can type, so the field reads the same. */}
+                {['Unverified files', 'Failed checks', 'Unedited callers'].map((words) => (
                   <button
-                    key={preset}
+                    key={words}
                     type="button"
                     data-testid="view-algebra-preset"
-                    className={`canvas-algebra-chip canvas-query-chip mono ${viewQueryText === preset ? 'is-active' : ''}`}
-                    onClick={() => setViewQueryText(viewQueryText === preset ? '' : preset)}
-                  >
-                    {preset}
-                  </button>
-                ))}
-                {[
-                  { label: 'Unverified', query: 'unverified files' },
-                  { label: 'Unedited callers', query: 'unedited callers' },
-                  { label: 'Since pass', query: 'since last pass' },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    className={`canvas-algebra-chip canvas-query-chip mono ${viewQueryText === preset.query ? 'is-active' : ''}`}
+                    className={`canvas-algebra-chip canvas-query-chip ${viewQueryText.toLowerCase() === words.toLowerCase() ? 'is-active' : ''}`}
                     onClick={() =>
-                      setViewQueryText((cur) => (cur === preset.query ? '' : preset.query))
+                      setViewQueryText((cur) =>
+                        cur.toLowerCase() === words.toLowerCase() ? '' : words,
+                      )
                     }
                   >
-                    {preset.label}
+                    {words}
                   </button>
                 ))}
               </div>
@@ -1043,7 +1023,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
                 <span className="canvas-delta-kicker">Filter</span>
                 <span className="mono">{algebraResult.summaryText}</span>
                 {algebraResult.query.recommendedLens &&
-                  algebraResult.query.recommendedLens !== activePrimaryTab && (
+                  viewName(algebraResult.query.recommendedLens) !== viewName(activePrimaryTab) && (
                     <button
                       type="button"
                       className="canvas-algebra-chip mono"
@@ -1052,7 +1032,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
                         setCanvasLens(algebraResult.query.recommendedLens)
                       }
                     >
-                      Switch to {algebraResult.query.recommendedLens} →
+                      Switch to {viewName(algebraResult.query.recommendedLens)} →
                     </button>
                   )}
               </div>

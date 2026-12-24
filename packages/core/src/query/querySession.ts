@@ -1108,7 +1108,7 @@ export function querySession(
         matchedCallers,
         suggestedActions: [
           { label: 'Open Checks', kind: 'checks' },
-          { label: 'Filter failed', kind: 'filter', filterQuery: 'status:failed' },
+          { label: 'Filter failed', kind: 'filter', filterQuery: 'failed checks' },
           { label: 'Draft steer', kind: 'steer' },
         ],
         looksLikeQuestion,
@@ -1246,7 +1246,7 @@ export function querySession(
         callers.length > 0
           ? [
               { label: 'Open Overview', kind: 'overview' },
-              { label: 'Filter blast radius', kind: 'filter', filterQuery: 'drift:blast-expanded' },
+              { label: 'Filter unedited callers', kind: 'filter', filterQuery: 'unedited callers' },
               { label: 'Draft steer', kind: 'steer' },
             ]
           : [{ label: 'Open Overview', kind: 'overview' }],
@@ -1477,7 +1477,7 @@ export function querySession(
       suggestedActions:
         unverifiedFiles.length > 0
           ? [
-              { label: 'Filter unverified', kind: 'filter', filterQuery: 'status:unverified' },
+              { label: 'Filter unverified', kind: 'filter', filterQuery: 'unverified files' },
               { label: 'Open Checks', kind: 'checks' },
             ]
           : [{ label: 'Open Checks', kind: 'checks' }],
@@ -1793,7 +1793,7 @@ export function querySession(
       matchedClaims,
       matchedCallers,
       suggestedActions: [
-        { label: 'Filter invalidated', kind: 'filter', filterQuery: 'drift:invalidated' },
+        { label: 'Filter unverified', kind: 'filter', filterQuery: 'unverified files' },
         { label: 'Open Overview', kind: 'overview' },
       ],
       looksLikeQuestion,
@@ -1979,7 +1979,7 @@ export function querySession(
     matchedCallers: [],
     suggestedActions:
       unverifiedFiles.length > 0
-        ? [{ label: 'Filter unverified', kind: 'filter', filterQuery: 'status:unverified' }]
+        ? [{ label: 'Filter unverified', kind: 'filter', filterQuery: 'unverified files' }]
         : [],
     looksLikeQuestion,
   };

@@ -64,11 +64,11 @@ test.describe('iPad Pro Companion Display & Touch Ergonomics', () => {
 
       // Preset filter chips appear and can be tapped
       const presets = page.getByTestId('view-algebra-preset');
-      expect(await presets.count()).toBeGreaterThanOrEqual(4);
+      await expect(presets).toHaveText(['Unverified files', 'Failed checks', 'Unedited callers']);
       await presets.first().click();
 
       const algebraInput = page.locator('.canvas-algebra-field');
-      await expect(algebraInput).toHaveValue(/drift:invalidated/);
+      await expect(algebraInput).toHaveValue('Unverified files');
 
       // 2. Resize to iPad Pro 11" Landscape (1194x834) and verify layout remains intact
       await page.setViewportSize({ width: 1194, height: 834 });

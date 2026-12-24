@@ -1298,7 +1298,7 @@ describe('SessionCanvas', () => {
     const [run] = view.verified.runs;
     if (!run) throw new Error('no run');
     for (const file of view.changes.files) file.verifiedAfter = true;
-    const page = (lens: 'system' | 'verification') =>
+    const page = (lens: 'brief' | 'system' | 'verification') =>
       renderToStaticMarkup(
         <SessionCanvas
           view={view}
@@ -1330,9 +1330,9 @@ describe('SessionCanvas', () => {
       { ...run, ...later, id: 'v2', callId: 'v2', method: 'lint', command: 'npx eslint .' },
       run,
     ];
-    for (const html of [page('system'), page('verification'), sheet()]) {
     expect(page('brief')).toContain('2 checks failing');
     expect(page('brief')).not.toMatch(/· \d+%|ver-meter-fill/);
+    for (const html of [page('system'), page('verification'), sheet()]) {
       expect(html).not.toMatch(/\d% covered|· \d+%|num">\d+%|(?:ver-meter|ev-sheet)-(?:bar-)?fill/);
       expect(html).toContain('The typecheck and lint are still failing.');
     }
@@ -1460,7 +1460,6 @@ describe('SessionCanvas', () => {
     expect(html).not.toContain('fd-chain');
   });
 
-  it('renders scannable milestone timeline and collapses consecutive exploration chatter in Steps lens', async () => {
   it('offers nothing that changes something to a device that can only read', async () => {
     const page = async () => {
       const mounted = await mountWithMiniDom(
@@ -1500,6 +1499,7 @@ describe('SessionCanvas', () => {
     }
   });
 
+  it('renders scannable milestone timeline and collapses consecutive exploration chatter in Steps lens', async () => {
     const view = makeSessionView();
     const [firstTurn, secondTurn] = view.turns;
     if (!firstTurn || !secondTurn) throw new Error('expected baseline turns');
@@ -2453,10 +2453,13 @@ describe('SessionCanvas', () => {
     expect(html).toContain('data-testid="view-algebra-toggle"');
     expect(html).toContain('data-testid="dock-tray-filter"');
     expect(html).toContain('data-testid="view-algebra-preset"');
-    expect(html).toContain('drift:invalidated');
-    expect(html).toContain('drift:regressed');
-    expect(html).toContain('drift:blast-expanded');
-    expect(html).toContain('status:unverified');
+    for (const words of ['Unverified files', 'Failed checks', 'Unedited callers'])
+      expect(html).toContain(`>${words}</button>`);
+    // The one that was typed is shown as it was typed.
+    expect(html.match(/(?:drift|status):[\w-]+/g)).toEqual([
+      'drift:invalidated',
+      'drift:invalidated',
+    ]);
     expect(html).toContain('data-testid="noru-visual-receipt-badge"');
     expect(html).toContain('visual · Noru');
     expect(html).toContain('capture_01J9NORUFLOW');

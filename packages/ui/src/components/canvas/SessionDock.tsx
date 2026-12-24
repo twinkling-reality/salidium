@@ -20,6 +20,10 @@ const VIEW_TABS: ReadonlyArray<{
   { key: 'verification', label: 'Checks', shortcut: '4' },
 ];
 
+/** What a view is called on the page. The Brief also stands for its older name in links. */
+export const viewName = (key: string): string =>
+  VIEW_TABS.find((tab) => tab.key === key)?.label ?? 'Brief';
+
 /**
  * Quiet single-row view switcher placed in the left half of the 44px session topbar
  * (Superhuman Split Inbox / Linear style: plain text, active contrast shift, zero pill clutter).

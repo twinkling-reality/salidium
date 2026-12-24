@@ -147,7 +147,7 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
   const raw = rawInput.trim();
   const lower = raw.toLowerCase();
 
-  const onlyFailed = /\bstatus:failed\b/i.test(lower);
+  const onlyFailed = /\bstatus:failed\b|\bfailed (?:checks?|files)\b/.test(lower);
   const onlyRegressed = /\bdrift:regressed\b/i.test(lower);
   const onlyUnverified =
     /\bstatus:unverified\b/i.test(lower) ||
