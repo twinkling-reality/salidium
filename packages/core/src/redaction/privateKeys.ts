@@ -76,6 +76,7 @@ function keyLinesStart(text: string, from: number, to: number): number {
   const region = text.slice(from, to);
   const lines: Array<{ at: number; line: string }> = [];
   let last = 0;
+  // From the first of its backslashes only: from each of them a long run takes quadratic time.
   for (const m of region.matchAll(/(?<!\\)\\+[nr]|%0[AD]|\n/gi)) {
     lines.push({ at: from + last, line: region.slice(last, m.index) });
     last = m.index + m[0].length;

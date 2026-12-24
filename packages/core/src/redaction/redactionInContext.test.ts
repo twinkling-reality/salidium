@@ -28,9 +28,9 @@ function redactHunk(lines: string[]): string {
  * How many times longer four times the text takes: about 4 in proportion, 16 for the square. Counts
  * the time of this thread alone, so other work on the machine does not decide.
  */
-function growth(unit: string): number {
+function growth(unit: string, before = '', behind = ''): number {
   const time = (size: number): number => {
-    const text = unit.repeat(Math.ceil(size / unit.length));
+    const text = before + unit.repeat(Math.ceil(size / unit.length)) + behind;
     let least = Number.POSITIVE_INFINITY;
     for (let i = 0; i < 4; i++) {
       const start = process.threadCpuUsage();
@@ -152,6 +152,23 @@ describe('a private key after another first line', () => {
     const begin = '-----BEGIN PRIVATE KEY-----';
     const text = `a\n${begin}\nshort: ${VALUE}\n${begin}\n${RUN}\n-----END PRIVATE KEY-----\nb`;
     expect(redact(text)).toBe('a\n[PRIVATE_KEY#1]\nb');
+  });
+});
+
+describe('a long run before the last line of a private key', () => {
+  const end = '-----END PRIVATE KEY-----';
+
+  it.each([' ', ',', '"', '\\', `${ESC}[32m`, `\\${ESC}[0m`, '\\n', '\t"', 'A'])(
+    'is read in linear time: %j',
+    (unit) => {
+      expect(growth(unit, 'x', `x ${end}`)).toBeLessThan(10);
+      expect(growth(unit, 'x', `x\n${end}`)).toBeLessThan(10);
+    },
+  );
+
+  it('does not keep the lines of the key from being found', () => {
+    expect(redact(`x: y\n  "${RUN}",  \n${end}`)).toBe('x: y\n  "[PRIVATE_KEY#1]');
+    expect(redact(`x: y\\\\n${RUN}\\\\n${end}`)).toBe('x: y\\\\n[PRIVATE_KEY#1]');
   });
 });
 
