@@ -149,9 +149,10 @@ describe('a patch', () => {
     expect(state.activities.p1?.status).toBe('completed');
   });
 
-  const hook = (path: string, tool_response: string) =>
+  const hook = (path: string, tool_response: string, cwd?: string) =>
     parseCodexHookPayload(
       {
+        cwd,
         session_id: THREAD,
         hook_event_name: 'PostToolUse',
         turn_id: 'turn1',
@@ -168,6 +169,29 @@ describe('a patch', () => {
       const text = `Success. Updated the following files:\nM ${path}\n`;
       expect(Object.keys(reduce(hook(path, text)).files)).toEqual([path]);
     }
+  });
+
+  it('that a hook names from its folder and the rollout by its whole path is one file', () => {
+    const text = 'Success. Updated the following files:\nM src/a.ts\n';
+    const state = reduce([
+      ...hook('src/a.ts', text, '/repo'),
+      ...parse([
+        [
+          'event_msg',
+          {
+            type: 'patch_apply_end',
+            call_id: 'p1',
+            success: true,
+            changes: {
+              '/repo/src/a.ts': { type: 'update', unified_diff: '@@ -1 +1 @@\n-a\n+b\n' },
+            },
+          },
+        ],
+      ]),
+    ]);
+    expect(Object.keys(state.files)).toEqual(['/repo/src/a.ts']);
+    const whole = reduce(hook('/other/b.ts', text, '/repo'));
+    expect(Object.keys(whole.files)).toEqual(['/other/b.ts']);
   });
 
   it('that a hook saw fail and the rollout saw go in is a change', () => {

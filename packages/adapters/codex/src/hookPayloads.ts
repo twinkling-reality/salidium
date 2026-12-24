@@ -1,3 +1,4 @@
+import { isAbsolute, join } from 'node:path';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
 import { asObject, asString, excerpt, pathArgumentMetadata } from '@salidium/adapter-kit';
 import {
@@ -163,7 +164,10 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
         ];
       }
       if (mapped.input.kind === 'fileEdit') {
-        const paths = patchPaths(asString(asObject(p.tool_input)?.command) ?? '');
+        // The rollout names the same files by their whole paths.
+        const paths = patchPaths(asString(asObject(p.tool_input)?.command) ?? '').map((path) =>
+          isAbsolute(path) ? path : join(asString(p.cwd) ?? '', path),
+        );
         const text = typeof response === 'string' ? response : '';
         // The first line says how it went. The names of the changed files follow it.
         const said = text.trimStart().split('\n')[0] ?? '';
