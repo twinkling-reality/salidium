@@ -11,8 +11,18 @@ export interface RunnerSummary {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escapes are control characters by definition.
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
+/** No tool pads a line that far. The patterns below try every length of a run of blanks. */
+const LONG_BLANK = /\s{65,}/g;
+
+/** The words of an output, without its colours and without endless blanks. */
 export function stripAnsi(text: string): string {
-  return text.replace(ANSI, '');
+  return text
+    .replace(ANSI, '')
+    .replace(LONG_BLANK, (blank) =>
+      blank.includes('\n')
+        ? `\n${blank.slice(blank.lastIndexOf('\n') + 1).slice(-64)}`
+        : ' '.repeat(64),
+    );
 }
 
 function num(s: string | undefined): number | undefined {

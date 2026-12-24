@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyCommand, detectDestructiveCommand, detectGitWork } from './classifyCommand.ts';
-import { parseRunnerOutput, RUNNER_METHOD } from './parseRunnerOutput.ts';
+import { parseRunnerOutput, RUNNER_METHOD, stripAnsi } from './parseRunnerOutput.ts';
 
 describe('classifyCommand', () => {
   it('recognizes runners, scope and watch mode', () => {
@@ -251,5 +251,28 @@ describe('astro', () => {
   });
   it('says nothing about a build still running', () => {
     expect(parseRunnerOutput('astro', '> astro check && astro build\n')).toBeUndefined();
+  });
+});
+
+describe('an output with an endless run of blanks', () => {
+  // One attempt for each way to share the blanks out took minutes, and again at every replay.
+  it.each([' ', '\t', '\n', ' \n'])(
+    'is read at once (%j)',
+    (blank) => {
+      const far = blank.repeat(2_500);
+      const pass = '      Tests  2 passed (2)\n';
+      expect(parseRunnerOutput('vitest', `Tests${far}x\n=${far}x\n${pass}`)?.outcome).toBe('pass');
+      expect(parseRunnerOutput('pytest', `=${far}x\n`)).toBeUndefined();
+      expect(parseRunnerOutput('jest', `Tests:${far}x\n`)).toBeUndefined();
+    },
+    2_000,
+  );
+
+  it('keeps its lines apart', () => {
+    const far = ' '.repeat(200);
+    expect(stripAnsi(`a${far}\n${far}\n  b`)).toBe('a\n  b');
+    expect(stripAnsi(`a${far}b`)).toBe(`a${' '.repeat(64)}b`);
+    expect(stripAnsi(`a${' '.repeat(64)}\n\nb`)).toBe('a\nb');
+    expect(stripAnsi('a \n\n  b')).toBe('a \n\n  b');
   });
 });
