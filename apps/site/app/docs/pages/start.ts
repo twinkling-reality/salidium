@@ -55,6 +55,7 @@ export const START_PAGES: RawPage[] = [
     summary: "Install Salidium, see your first report, and remove it again if you want to.",
     blocks: [
       p("You need Node 24 or newer, and Claude Code or Codex."),
+      h("Your first report"),
       steps([
         {
           title: "Start it",

@@ -55,6 +55,7 @@ export function Inline({ text }: { text: string }): ReactNode {
 
 export function Blocks({ blocks }: { blocks: Block[] }) {
   const seenHeadings = new Map<string, number>();
+  let section = "Table";
 
   return blocks.map((block, i) => {
     switch (block.kind) {
@@ -65,6 +66,7 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
           </p>
         );
       case "h": {
+        section = block.text;
         const base = headingId(block.text) || "section";
         const count = (seenHeadings.get(base) ?? 0) + 1;
         seenHeadings.set(base, count);
@@ -125,7 +127,9 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
         );
       case "table":
         return (
-          <div className="doc-table-wrap" key={i} role="region" aria-label="Table">
+          // A wide table scrolls sideways on a phone, so the keyboard has to be able to reach it.
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+          <div className="doc-table-wrap" key={i} role="region" aria-label={section} tabIndex={0}>
             <table className="doc-table">
               <thead>
                 <tr>
