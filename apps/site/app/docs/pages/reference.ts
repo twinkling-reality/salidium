@@ -57,7 +57,10 @@ export const REFERENCE_PAGES: RawPage[] = [
         ["Old sessions", "Stop Salidium, then run `npx salidium retention 90`. You can also use 30, 365 or `forever`, which is the default. To delete the old ones at once, run `npx salidium retention apply` next."],
       ]),
       p(
-        "The two `storage forget` commands first only show what they would delete. Add `--yes` to delete. Salidium does not import a deleted session again.",
+        "The two `storage forget` commands first only show what they would delete. Add `--yes` to delete.",
+      ),
+      p(
+        "Salidium does not import a deleted session again. If you go on in it with your agent, the new work is not recorded either, and Collection ledger in Ingest & Storage says so. A session that was deleted because it was too old is different: when you go on in it, Salidium records the new work and leaves the old part out.",
       ),
       p(
         "Deleting removes Salidium's copy only. The file your agent wrote stays, and so does anything already sent to a provider. To give the freed space back to the disk, run `npx salidium storage compact`.",
