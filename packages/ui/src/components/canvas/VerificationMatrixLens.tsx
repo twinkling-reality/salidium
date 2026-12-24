@@ -368,7 +368,9 @@ export function VerificationMatrixLens({
           openReviews.length === 0 &&
           view.left.items.length === 0 ? (
             <p className="muted">
-              Every edited file was followed by a passing check and no review items are open.
+              {totalFiles > 0
+                ? 'Every edited file was followed by a passing check and no review items are open.'
+                : (view.changes.unrecorded ?? 'No files changed and no review items are open.')}
             </p>
           ) : (
             <>

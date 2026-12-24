@@ -160,6 +160,7 @@ export function resolveWorkspaceDisplay(
 export type VerificationTruthKind =
   | 'failing'
   | 'unverified-after-check'
+  | 'unread-checks'
   | 'unchecked-edits'
   | 'static-only'
   | 'verified'
@@ -260,12 +261,15 @@ export function summarizeVerificationTruth(
     };
   }
 
-  if (unverifiedFiles.length > 0 && passingRuns.length > 0) {
+  if (unverifiedFiles.length > 0 && view.verified.runs.length > 0) {
+    const reason = uncoveredReason(view, unverifiedFiles.length);
     return {
-      kind: 'unverified-after-check',
+      kind: passingRuns.length > 0 ? 'unverified-after-check' : 'unread-checks',
       tone: 'warn',
       headline: `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file' : 'files'} unchecked`,
-      sentence: `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file' : 'files'} changed after the last passing check.`,
+      sentence:
+        reason ??
+        `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file' : 'files'} changed after the last passing check.`,
       repoTotal: files.length,
       repoVerified: verifiedFiles.length,
       repoUnverified: unverifiedFiles.length,

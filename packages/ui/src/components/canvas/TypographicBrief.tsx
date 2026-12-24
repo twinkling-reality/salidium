@@ -688,7 +688,8 @@ export function TypographicBrief({
                 <p className="ev-brief-paragraph is-verification">{verificationTruth.sentence}</p>
               )}
 
-              {verificationTruth.kind === 'unverified-after-check' && (
+              {(verificationTruth.kind === 'unverified-after-check' ||
+                verificationTruth.kind === 'unread-checks') && (
                 <p className="ev-brief-truth-note" data-tone="warn">
                   <span className="ev-brief-truth-dot" aria-hidden="true" />
                   <span>{verificationTruth.sentence}</span>

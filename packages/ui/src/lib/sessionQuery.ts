@@ -118,7 +118,7 @@ export function answerSessionQuery(
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
   const summary =
     result.intent === 'verification' && truth.repoUnverified > 0 && truth.failingRuns.length === 0
-      ? `${truth.sentence}${openReviews.length > 0 ? ` Review also flagged ${openReviews.length} ${openReviews.length === 1 ? 'item' : 'items'}.` : ''}`
+      ? `${truth.kind === 'unchecked-edits' ? '' : `${truth.headline}. `}${truth.sentence}${openReviews.length > 0 ? ` Review also flagged ${openReviews.length} ${openReviews.length === 1 ? 'item' : 'items'}.` : ''}`
       : result.summary;
 
   const firstAction = result.suggestedActions[0];

@@ -576,6 +576,12 @@ describe('SessionCanvas', () => {
     );
     expect(inspector).toContain(line(failed));
     expect(inspector).toContain('exit 0');
+
+    Object.assign(view.changes, { files: [], unrecorded: 'Commands ran that may write files.' });
+    view.review.groups = [];
+    view.left.items = [];
+    expect(page('verification')).toContain('Commands ran that may write files.');
+    expect(page('verification')).not.toContain('Every edited file');
   });
 
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {

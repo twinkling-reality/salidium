@@ -179,6 +179,38 @@ describe('sessionHygiene', () => {
     expect(truth.sentence).not.toContain('Checks ran and passed after the edits');
   });
 
+  it('gives the reason of core for unchecked files, not a guess of its own', () => {
+    const files = [fileRow('/repo/src/a.ts', false), fileRow('/repo/src/b.ts', false)];
+    const typecheck = {
+      id: 'v1',
+      callId: 'c1',
+      at: '2026-04-01T12:01:00.000Z',
+      label: 'Typecheck result not known (tsc)',
+      method: 'typecheck',
+      outcome: 'unknown',
+      scope: 'full',
+    } as SessionView['verified']['runs'][number];
+    const truthOf = (outcome: 'pass' | 'unknown', because: string, shown = files) => {
+      const view = baseView(files, [{ ...typecheck, outcome }]);
+      view.verified.uncoveredBecause = because;
+      return summarizeVerificationTruth(view, shown);
+    };
+
+    const pipe = 'tsc printed no errors, and the pipe hid its exit code.';
+    expect(truthOf('unknown', pipe)).toMatchObject({
+      headline: '2 of 2 edited files unchecked',
+      sentence: pipe,
+    });
+    const elsewhere = 'The last passing check ran in another folder (Typecheck passed (tsc)).';
+    expect(truthOf('pass', elsewhere).sentence).toBe(elsewhere);
+    // The page leaves scratch files out, so a sentence that counts them does not fit.
+    const later = '2 files changed after the last passing check began (Typecheck passed (tsc)).';
+    expect(truthOf('pass', later).sentence).toBe(later);
+    expect(truthOf('pass', later, files.slice(1)).sentence).toBe(
+      '1 of 1 edited file changed after the last passing check.',
+    );
+  });
+
   it('demotes stale working sessions older than 30 minutes to idle', () => {
     const now = Date.parse('2026-05-01T12:00:00.000Z');
     const makeSummary = (overrides: Partial<SessionSummary>): SessionSummary => ({
