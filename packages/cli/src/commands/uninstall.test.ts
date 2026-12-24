@@ -175,6 +175,21 @@ describe('salidium uninstall', () => {
     expect(context.read('.claude.json')).toBe(other);
   });
 
+  it('says that prompts still wait to be read, and which folders it did not look in', async () => {
+    const context = connected();
+    expect((await uninstall(agents(), { yes: true })).out).not.toContain('did not read');
+    const spool = join(context.salidiumHome, 'spool', 'pending');
+    mkdirSync(spool, { recursive: true });
+    for (const name of ['1', '2']) writeFileSync(join(spool, `${name}.ready.json`), '{}');
+    const { out } = await uninstall(context, { yes: true });
+    expect(out).toContain(
+      `Prompts and other records that Salidium did not read yet: 2 files in ${join(context.salidiumHome, 'spool')}`,
+    );
+    expect(out).toContain('salidium mcp uninstall --config-dir=PATH');
+    expect(out).toContain('CLAUDE_CONFIG_DIR');
+    expect(out).toContain('CODEX_HOME');
+  });
+
   it('finds nothing in settings it cannot parse when they do not name Salidium', async () => {
     const context = agents();
     writeFileSync(join(context.userHome, SETTINGS), '{ "theme": "dark", // mine\n}');

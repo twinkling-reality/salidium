@@ -169,7 +169,9 @@ It also cancels an explanation already generating. `salidium explanations when-d
 
 `salidium uninstall` takes Salidium out of your agents, the login items and the background. It lists
 what it found and asks before it changes anything. Your reports and settings are kept, and it prints
-what stays and how to remove it. To remove everything:
+what stays and how to remove it, such as prompts it did not read yet. It looks in the settings
+folders your agents use now. If you connected Salidium with another `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME`, run it again with that variable set. To remove everything:
 
 1. `salidium uninstall`, or `npx salidium uninstall`.
 2. Restart agent sessions that are still open. A session can keep the hooks it started with. Those

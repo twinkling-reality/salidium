@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { readDaemonJson, readSettingsText } from '@salidium/daemon';
+import { inspectQueue, readDaemonJson, readSettingsText } from '@salidium/daemon';
 import { type ProviderIntegration, providerIntegrations } from '../integrations.ts';
 import { inspectMacOSService } from '../macosService.ts';
 import type { CompanionCliIo } from './companion.ts';
@@ -193,6 +193,7 @@ function removeServer(target: McpClientTarget, home: string, env: NodeJS.Process
 }
 
 function whatStays(home: string, found: readonly string[]): string {
+  const waiting = existsSync(home) ? inspectQueue(home, { entryLimit: 0 }).totalFiles : 0;
   const lines = [
     ...(existsSync(home)
       ? [
@@ -200,7 +201,15 @@ function whatStays(home: string, found: readonly string[]): string {
           '  Restart agent sessions that are still open before you delete it.',
         ]
       : []),
+    ...(waiting === 0
+      ? []
+      : [
+          `Prompts and other records that Salidium did not read yet: ${waiting ?? 'many'} files in ${join(home, 'spool')}`,
+        ]),
     ...found,
+    'Hooks and servers in other settings folders:',
+    '  With --config-dir: salidium mcp uninstall --config-dir=PATH',
+    '  With CLAUDE_CONFIG_DIR or CODEX_HOME: set it again and run salidium uninstall',
     'Copies of settings as they were before a change: *.salidium-backup, beside each file',
     'Hooks you added with salidium hook install or --with-guardrails: salidium hook uninstall',
     'The command, if you installed it: npm uninstall -g salidium',
