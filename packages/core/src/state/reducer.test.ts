@@ -406,6 +406,10 @@ describe('reducer: records arriving out of order', () => {
       expect(state.issues.filter((issue) => issue.callId === 'c1')).toHaveLength(0);
       expect(state.counters.toolFailures).toBe(1);
     }
+    // The item keeps its evidence while the call gets more, as it does after a restart.
+    const conflict = passThenFail.review.find((item) => item.rule === 'source-conflict');
+    expect(conflict?.refs).toEqual(passThenFail.activities.c1?.eventIds);
+    expect(conflict?.refs).not.toBe(passThenFail.activities.c1?.eventIds);
     expect(passThenFail.activities.c1?.eventIds).toEqual(failThenPass.activities.c1?.eventIds);
     expect(passThenFail.verifications[0]?.outcome).toBe(failThenPass.verifications[0]?.outcome);
   });

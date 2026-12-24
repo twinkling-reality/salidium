@@ -345,7 +345,7 @@ export function markSourceConflict(
       instance,
       summary: `${label}: ${instance}`,
       detail: 'The provider records disagree about whether this call succeeded.',
-      refs: evidenceIds,
+      refs: [...evidenceIds],
       createdSeq: e.seq,
       createdAt: endedAt,
       epistemic: 'observed',
