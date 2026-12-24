@@ -630,10 +630,13 @@ html {
   max-width: none;
 }
 
+/* Running text keeps to about 75 characters a line. Tables, code and pictures may be wider. */
 .doc-main p,
 .doc-main ul,
-.doc-main h1,
-.doc-main h2,
+.doc-main h2 {
+  max-width: 37.5rem;
+}
+
 .doc-terms,
 .doc-command,
 .doc-code,
@@ -662,7 +665,7 @@ html {
   color: var(--text-secondary);
   font-size: var(--text-lg);
   line-height: 1.52;
-  max-width: 44rem;
+  max-width: 37.5rem;
 }
 
 .doc-main h2 {
@@ -690,6 +693,18 @@ html {
   background: var(--bg-subtle);
   border: 1px solid var(--border);
   font-size: 0.87em;
+}
+
+.doc-word {
+  white-space: nowrap;
+}
+
+/* A command inside a step is already in its own box. */
+.doc-main li .doc-command code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--text-base);
 }
 
 .doc-main ul {
@@ -1098,6 +1113,7 @@ html {
 }
 
 .doc-terms dd {
+  max-width: 37.5rem;
   margin: var(--space-1) 0 0;
   color: var(--text-secondary);
   font-size: var(--doc-body);
@@ -1316,6 +1332,8 @@ html {
 /* ---- captured surfaces ---- */
 
 .doc-shot {
+  width: fit-content;
+  max-width: 100%;
   margin: var(--space-6) 0 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

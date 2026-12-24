@@ -9,9 +9,27 @@ type Shot = { width: number; height: number; light: string; dark: string };
 const TOKEN = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
 const LINK = /^\[([^\]]+)\]\(([^)]+)\)$/;
 
+/** A command keeps its options whole: a line may break at a space, not after a hyphen. */
+function InlineCode({ text }: { text: string }): ReactNode {
+  return (
+    <code>
+      {text.split(/(\S*-\S*)/).map((part, i) =>
+        part.includes("-") ? (
+          <span className="doc-word" key={i}>
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </code>
+  );
+}
+
 export function Inline({ text }: { text: string }): ReactNode {
   return text.split(TOKEN).map((part, i) => {
-    if (part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
+    if (part.startsWith("`") && part.endsWith("`"))
+      return <InlineCode key={i} text={part.slice(1, -1)} />;
     if (part.startsWith("**") && part.endsWith("**"))
       return (
         <strong key={i}>
@@ -107,7 +125,7 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
         );
       case "table":
         return (
-          <div className="doc-table-wrap" key={i} role="region" aria-label="Comparison Table">
+          <div className="doc-table-wrap" key={i} role="region" aria-label="Table">
             <table className="doc-table">
               <thead>
                 <tr>
