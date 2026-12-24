@@ -24,10 +24,12 @@ export class WithheldSteps {
     const calls = Object.values(state?.activities ?? {});
     const open = calls.filter((a) => isCell(a.toolName, a.input) && a.seqCompleted === undefined);
     for (const cell of open) this.openCells.add(cell.callId);
-    for (const { callId, input, result, seqCalled } of calls) {
+    for (const { callId, input, result, seqCalled, status } of calls) {
       if (input.kind !== 'command' || result?.kind !== 'command') continue;
       if (result.outputExcerpt !== SUPPRESSED) continue;
-      if (input.background || result.exit.observation === 'unknown') this.inBackground = true;
+      const wentOn =
+        status === 'completed' && !result.interrupted && result.exit.observation === 'unknown';
+      if (input.background || wentOn) this.inBackground = true;
       if (ranInACell(callId))
         for (const cell of open) if (cell.seqCalled < seqCalled) this.around.add(cell.callId);
     }

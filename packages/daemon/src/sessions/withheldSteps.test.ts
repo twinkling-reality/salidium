@@ -10,7 +10,9 @@ import { SessionCoordinator } from './sessionCoordinator.ts';
 
 /** One call: its id, its tool, its input. What it prints names it, so a text tells whose it is. */
 type Call = [id: string, tool: string, input: ToolInput];
-type Step = { call: Call } | { ends: Call; unknown?: true; failed?: true };
+type Step =
+  | { call: Call; parent?: string }
+  | { ends: Call; unknown?: true; failed?: true; stopped?: true };
 
 const run = (
   id: string,
@@ -36,7 +38,8 @@ const FETCHED = ['bash-output', 'task-output', 'tail', 'grep', 'failed-output'];
 const cell = (id: string) => other(id, 'exec');
 const item = (id: string, command: string) => run(`exec-${id}`, command, { tool: 'exec_command' });
 
-const SESSIONS: [string, Step[], withheld: string[]][] = [
+/** `more` is what only the cleaning withholds, which has read the whole session before it begins. */
+const SESSIONS: [string, Step[], withheld: string[], more?: string[]][] = [
   [
     'a command in the background',
     [
@@ -72,6 +75,16 @@ const SESSIONS: [string, Step[], withheld: string[]][] = [
     ],
     ['exec-secret', 'around'],
   ],
+  [
+    'a command that was stopped, which prints nothing more',
+    [
+      { call: run('secret', 'cat .env') },
+      { ends: run('secret', 'cat .env'), unknown: true, stopped: true },
+      ...DEV,
+      ...FETCHES,
+    ],
+    ['secret'],
+  ],
 ];
 
 const ID = 'claude-code:steps';
@@ -88,14 +101,18 @@ function eventsOf(steps: Step[]): CanonicalEvent[] {
   });
   return steps.map((step) => {
     const [id, tool, input] = 'call' in step ? step.call : step.ends;
-    if ('call' in step) return { ...base(id, tool), kind: 'tool.called', input, title: tool };
+    if ('call' in step) {
+      const parent = step.parent ? { parentCallId: step.parent } : {};
+      return { ...base(id, tool), kind: 'tool.called', input, title: tool, ...parent };
+    }
     const text = `printed by ${id}.`;
     if (step.failed)
       return { ...base(id, tool), kind: 'tool.failed', errorExcerpt: text, cause: 'error' };
     const exit = { observation: step.unknown ? 'unknown' : 'inferred-success' };
+    const printed = { outputExcerpt: text, outputChars: 9, truncated: false };
     const result =
       input.kind === 'command'
-        ? { kind: 'command', exit, outputExcerpt: text, outputChars: 9, truncated: false }
+        ? { kind: 'command', exit, ...printed, interrupted: step.stopped }
         : { kind: 'generic', excerpt: text };
     return { ...base(id, tool), kind: 'tool.completed', result, isError: false };
   }) as CanonicalEvent[];
@@ -181,8 +198,9 @@ describe('a step that prints what a command printed that reads a sensitive file'
     expect(read(steps, true)).toEqual(withheld);
   });
 
-  it.each(SESSIONS)('is withheld by the cleaning, and no other: %s', async (_, steps, withheld) => {
-    expect(await clean(steps, false)).toEqual(withheld);
-    expect(await clean(steps, true)).toEqual(withheld);
+  it.each(SESSIONS)('is withheld by the cleaning, and no other: %s', async (...session) => {
+    const [, steps, withheld, more = []] = session;
+    expect((await clean(steps, false)).sort()).toEqual([...withheld, ...more].sort());
+    expect((await clean(steps, true)).sort()).toEqual([...withheld, ...more].sort());
   });
 });
