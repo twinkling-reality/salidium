@@ -374,6 +374,21 @@ describe('what a model is given', () => {
 });
 
 describe('the brief', () => {
+  it.each<[string, Work, string]>([
+    ['did not start', run('mypy src', 'zsh: command not found: mypy', 127), 'mypy did not start'],
+    [
+      'found no tests',
+      run('npx jest --passWithNoTests', 'No tests found, exiting with code 0\n'),
+      'No tests ran (jest)',
+    ],
+  ])('says of a check that %s no word of having run', (_, check, says) => {
+    expect(brief([A, check])).toContain(`${says}, so no recorded check covers pay.ts.`);
+    expect(brief([A, edit('src/tax.ts'), edit('src/cart.ts'), check])).toMatch(
+      /, so no recorded check covers \w+\.ts and 2 other edited files\./,
+    );
+    expect(brief([A, check])).not.toContain(' ran, but ');
+  });
+
   it('speaks of callers only when somebody looked for them', () => {
     expect(brief([A, TESTS])).toContain('No open review items remain; start diff review at');
   });

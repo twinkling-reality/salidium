@@ -1171,6 +1171,18 @@ export function composeCanvasBrief(
   const unneeded = nothingToCheck(files, view.changes);
   const claimConflictGroup = view.review.groups.find((g) => g.rule === 'claim-without-evidence');
   const verSegs: CanvasBriefSegment[] = [];
+  const coversNo = (file: FileRow) => {
+    const more = unverifiedFiles.length - 1;
+    verSegs.push(
+      { kind: 'text', text: ', so no recorded check covers ' },
+      makeFileToken(file, { includeDelta: false, tone: 'warn' }),
+    );
+    if (more > 0)
+      verSegs.push({
+        kind: 'text',
+        text: ` and ${more} other edited ${more === 1 ? 'file' : 'files'}`,
+      });
+  };
   let verRelation: CanvasBriefRhetoricalRelation = 'evidence';
   let verEpistemic: Epistemic = 'observed';
 
@@ -1214,18 +1226,7 @@ export function composeCanvasBrief(
       kind: 'text',
       text: 'No test, build or typecheck run was observed in this session',
     });
-    if (topUnver) {
-      verSegs.push(
-        { kind: 'text', text: ', so no recorded check covers ' },
-        makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }),
-      );
-      if (unverifiedFiles.length > 1) {
-        verSegs.push({
-          kind: 'text',
-          text: ` and ${unverifiedFiles.length - 1} other edited ${unverifiedFiles.length === 2 ? 'file' : 'files'}`,
-        });
-      }
-    }
+    if (topUnver) coversNo(topUnver);
     if (claimConflictGroup) {
       verSegs.push({
         kind: 'text',
@@ -1240,30 +1241,35 @@ export function composeCanvasBrief(
     const topUnver = unverifiedFiles[0];
     if (latestRun && topUnver) {
       verEpistemic = latestRun.epistemic;
-      verSegs.push(
-        {
-          kind: 'token',
-          tokenKind: 'check',
-          label: latestRun.label,
-          epistemic: latestRun.epistemic,
-          tone: latestRun.outcome === 'pass' ? 'good' : 'warn',
-          refs: [`call:${latestRun.callId}`],
-          actionRef: latestRun.callId,
-          checkOutcomes,
-        },
-        { kind: 'text', text: ' ran, but ' },
-        makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }),
-      );
-      if (unverifiedFiles.length > 1) {
-        verSegs.push({
-          kind: 'text',
-          text: ` and +${unverifiedFiles.length - 1} more (${countedCount - unverifiedFiles.length}/${countedCount} files verified) lack a recorded full-scope passing check after their latest edit.`,
-        });
+      // Nobody saw a result of it, and it may never have begun.
+      const unseen = latestRun.outcome === 'unknown';
+      const notStarted = unseen && latestRun.caveats.includes('not-started');
+      const runner = latestRun.runner === 'npm-script' ? undefined : latestRun.runner;
+      verSegs.push({
+        kind: 'token',
+        tokenKind: 'check',
+        label: notStarted ? `${runner ?? 'The check'} did not start` : latestRun.label,
+        epistemic: latestRun.epistemic,
+        tone: latestRun.outcome === 'pass' ? 'good' : 'warn',
+        refs: [`call:${latestRun.callId}`],
+        actionRef: latestRun.callId,
+        checkOutcomes,
+      });
+      if (unseen) {
+        coversNo(topUnver);
+        verSegs.push({ kind: 'text', text: '.' });
       } else {
-        verSegs.push({
-          kind: 'text',
-          text: ` has no recorded full-scope check after its last edit that covers it (${files.length - 1}/${files.length} files verified).`,
-        });
+        verSegs.push(
+          { kind: 'text', text: ' ran, but ' },
+          makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }),
+          {
+            kind: 'text',
+            text:
+              unverifiedFiles.length > 1
+                ? ` and +${unverifiedFiles.length - 1} more (${countedCount - unverifiedFiles.length}/${countedCount} files verified) lack a recorded full-scope passing check after their latest edit.`
+                : ` has no recorded full-scope check after its last edit that covers it (${files.length - 1}/${files.length} files verified).`,
+          },
+        );
       }
     }
   } else if (files.length > 0) {
