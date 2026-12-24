@@ -19,6 +19,7 @@
 
 import { builtinModules } from 'node:module';
 import { posix } from 'node:path';
+import { PYTHON_STANDARD_LIBRARY } from './pythonStandardLibrary.ts';
 
 const BUILTINS = new Set(builtinModules);
 const RUST_STD_CRATES = new Set(['std', 'core', 'alloc', 'proc_macro', 'test']);
@@ -100,7 +101,19 @@ export interface ResolverOptions {
 }
 
 export type Resolution =
-  | { class: 'file'; target: string; targets?: string[]; rule: string; package?: string }
+  | {
+      class: 'file';
+      target: string;
+      targets?: string[];
+      rule: string;
+      package?: string;
+      /** What the importer names in each target, where that differs from what it wrote. */
+      targetSymbols?: ReadonlyMap<string, readonly string[]>;
+      /** Names of a `from ... import` that no tracked file holds. */
+      missing?: readonly string[];
+      /** Files of the target package beyond the limit for one import, which get no link. */
+      left?: number;
+    }
   | { class: 'external'; package: string }
   | { class: 'builtin'; package: string }
   | { class: 'unresolved'; reason: string; package?: string };
@@ -318,74 +331,112 @@ export function createResolver(
     return swiftFilesCache;
   };
 
-  const resolvePython = (clean: string, importer: string): Resolution => {
-    const importerDir = dirOf(importer);
-    const tryPythonCandidates = (prefixes: string[], rule: string): Resolution | undefined => {
-      for (const prefix of prefixes) {
-        if (!prefix) continue;
-        for (const candidate of [
-          `${prefix}.py`,
-          `${prefix}.pyi`,
-          `${prefix}/__init__.py`,
-          `${prefix}/__init__.pyi`,
-        ]) {
-          if (files.has(candidate)) return { class: 'file', target: candidate, rule };
-        }
-      }
-      return undefined;
+  /** Directories that hold a Python file somewhere below them, for telling a typo from a dependency. */
+  let pythonDirsCache: Set<string> | undefined;
+  const pythonDirs = (): Set<string> => {
+    if (pythonDirsCache) return pythonDirsCache;
+    pythonDirsCache = new Set();
+    for (const file of files) {
+      if (!/\.pyi?$/.test(file)) continue;
+      for (let dir = dirOf(file); dir && !pythonDirsCache.has(dir); dir = dirOf(dir))
+        pythonDirsCache.add(dir);
+    }
+    return pythonDirsCache;
+  };
+
+  const pythonInit = (dir: string): string | undefined =>
+    [`${dir}/__init__.py`, `${dir}/__init__.pyi`].find((file) => files.has(file));
+  const pythonModule = (path: string): string | undefined =>
+    pythonInit(path) ?? [`${path}.py`, `${path}.pyi`].find((file) => files.has(file));
+
+  /**
+   * What `import path` or `from path import names` reads. A name that is a module of its own is a
+   * link to that module: linking it to the package alone would say that nobody uses the module.
+   */
+  const pythonTargets = (
+    path: string,
+    names: readonly string[],
+    rule: string,
+  ): Resolution | undefined => {
+    const init = path ? pythonInit(path) : undefined;
+    const plain = path ? pythonModule(path) : undefined;
+    if (plain && plain !== init) return { class: 'file', target: plain, rule };
+    if (!init && !pythonDirs().has(path) && path !== '') return undefined;
+    const targetSymbols = new Map<string, string[]>();
+    const own = new Set(init ? options.exportsByFile?.get(init) : []);
+    const rest: string[] = [];
+    for (const name of names) {
+      const module = name === '*' ? undefined : pythonModule(path ? `${path}/${name}` : name);
+      if (module) targetSymbols.set(module, ['*']);
+      if (!module || own.has(name)) rest.push(name);
+    }
+    if (init && (rest.length > 0 || targetSymbols.size === 0)) targetSymbols.set(init, rest);
+    const targets = [...targetSymbols.keys()];
+    const target = targets[0];
+    if (!target) return undefined;
+    // A folder without `__init__.py` has no names of its own, so what is left names nothing here.
+    const missing = init ? [] : rest;
+    return {
+      class: 'file',
+      target,
+      targetSymbols,
+      rule,
+      ...(targets.length > 1 ? { targets } : {}),
+      ...(missing.length > 0 ? { missing } : {}),
     };
+  };
+
+  const resolvePython = (
+    clean: string,
+    importer: string,
+    names: readonly string[] = [],
+  ): Resolution => {
+    const importerDir = dirOf(importer);
+    const nothing: Resolution = { class: 'unresolved', reason: 'no-tracked-file' };
 
     if (clean.startsWith('.')) {
-      let dots = 0;
-      while (dots < clean.length && clean[dots] === '.') dots += 1;
+      const dots = /^\.+/.exec(clean)?.[0].length ?? 1;
       let baseDir = importerDir;
       for (let d = 1; d < dots; d += 1) {
         if (baseDir === '') return { class: 'unresolved', reason: 'outside-repository' };
         baseDir = dirOf(baseDir);
       }
       const rest = clean.slice(dots).replaceAll('.', '/');
-      const fullPrefix = baseDir && rest ? `${baseDir}/${rest}` : baseDir || rest;
-      const prefixes = [fullPrefix];
-      if (rest.includes('/')) {
-        const parentRest = rest.slice(0, rest.lastIndexOf('/'));
-        prefixes.push(baseDir && parentRest ? `${baseDir}/${parentRest}` : baseDir || parentRest);
-      }
-      return (
-        tryPythonCandidates(prefixes, 'python-relative') ?? {
-          class: 'unresolved',
-          reason: 'no-tracked-file',
-        }
-      );
+      const path = baseDir && rest ? `${baseDir}/${rest}` : baseDir || rest;
+      return pythonTargets(path, names, 'python-relative') ?? nothing;
+    }
+
+    // Where Python would start to look: the folder a script or test runner puts on the path, which is
+    // the nearest one that is no package itself, the folders above it, and declared projects.
+    const roots: Array<{ dir: string; rule: string }> = [];
+    for (let dir = importerDir; ; dir = dirOf(dir)) {
+      if (dir === '' || !pythonInit(dir)) roots.push({ dir, rule: 'python-module' });
+      if (dir === '') break;
+    }
+    roots.push({ dir: 'src', rule: 'python-module' });
+    for (const pkg of options.pythonPackages ?? []) {
+      if (!pkg.dir) continue;
+      roots.push({ dir: pkg.dir, rule: 'python-workspace' });
+      roots.push({ dir: `${pkg.dir}/src`, rule: 'python-workspace' });
     }
 
     const slash = clean.replaceAll('.', '/');
-    const prefixes = [slash, `src/${slash}`];
-    if (importerDir) prefixes.push(`${importerDir}/${slash}`);
-    if (slash.includes('/')) {
-      const parentSlash = slash.slice(0, slash.lastIndexOf('/'));
-      prefixes.push(parentSlash, `src/${parentSlash}`);
-      if (importerDir) prefixes.push(`${importerDir}/${parentSlash}`);
+    const top = clean.split('.')[0] || clean;
+    const standard = PYTHON_STANDARD_LIBRARY.has(top);
+    let partial: Resolution | undefined;
+    let ours = false;
+    for (const { dir, rule } of roots) {
+      const at = (path: string) => (dir ? `${dir}/${path}` : path);
+      // A folder named like a standard module is taken for it only when it is a real package.
+      if (standard && !pythonInit(at(top))) continue;
+      const found = pythonTargets(at(slash), names, rule);
+      if (found?.class === 'file' && !found.missing) return found;
+      partial ??= found;
+      ours ||= pythonModule(at(top)) !== undefined || pythonDirs().has(at(top));
     }
-    const found = tryPythonCandidates(prefixes, 'python-module');
-    if (found) return found;
-
-    // Check `pyproject.toml` package roots in monorepos
-    if (options.pythonPackages && options.pythonPackages.length > 0) {
-      const wsPrefixes: string[] = [];
-      for (const pkg of options.pythonPackages) {
-        if (!pkg.dir) continue;
-        wsPrefixes.push(`${pkg.dir}/${slash}`, `${pkg.dir}/src/${slash}`);
-        if (slash.includes('/')) {
-          const parentSlash = slash.slice(0, slash.lastIndexOf('/'));
-          wsPrefixes.push(`${pkg.dir}/${parentSlash}`, `${pkg.dir}/src/${parentSlash}`);
-        }
-      }
-      const wsFound = tryPythonCandidates(wsPrefixes, 'python-workspace');
-      if (wsFound) return wsFound;
-    }
-
-    const topPkg = clean.split('.')[0] || clean;
-    return { class: 'external', package: topPkg };
+    if (partial) return partial;
+    if (ours) return nothing;
+    return standard ? { class: 'builtin', package: top } : { class: 'external', package: top };
   };
 
   const makeGoPackageResolution = (
@@ -406,6 +457,7 @@ export function createResolver(
       class: 'file',
       target: first,
       ...(bounded.length > 1 ? { targets: [...bounded] } : {}),
+      ...(candidates.length > bounded.length ? { left: candidates.length - bounded.length } : {}),
       rule: 'go-package',
     };
   };
@@ -432,32 +484,21 @@ export function createResolver(
       }
     }
 
-    // 2. Directory / suffix matching fallback (handles repos without `go.mod` or sub-trees).
-    const directList = goDirs.get(clean);
-    if (directList) {
-      const res = makeGoPackageResolution(directList, importer);
+    // Every import path of another module starts with a host name, so one without a dot is standard.
+    const host = clean.split('/')[0] ?? clean;
+    const direct = goDirs.get(clean) ?? goDirs.get(`src/${clean}`);
+    if (options.goModules && options.goModules.length > 0)
+      return { class: host.includes('.') ? 'external' : 'builtin', package: clean };
+    if (direct && host.includes('.')) {
+      const res = makeGoPackageResolution(direct, importer);
       if (res) return res;
     }
-
-    const parts = clean.split('/').filter(Boolean);
-    for (let i = 1; i < parts.length; i += 1) {
-      const suffix = parts.slice(i).join('/');
-      const list = goDirs.get(suffix);
-      if (list) {
-        const res = makeGoPackageResolution(list, importer);
-        if (res) return res;
-      }
-    }
-    for (let i = 0; i < parts.length; i += 1) {
-      const suffix = parts.slice(i).join('/');
-      if (i === parts.length - 1 && parts.length > 2) continue;
-      for (const [dir, list] of goDirs) {
-        if (dir === suffix || dir.endsWith(`/${suffix}`)) {
-          const res = makeGoPackageResolution(list, importer);
-          if (res) return res;
-        }
-      }
-    }
+    // Without a `go.mod` nothing says which path the folders of this tree have. The end of a path is
+    // no proof: `io/fs` is not the folder `extend/fs`.
+    if (!host.includes('.') && !direct) return { class: 'builtin', package: clean };
+    const parts = clean.split('/');
+    if (direct || parts.some((_, i) => i > 0 && goDirs.has(parts.slice(i).join('/'))))
+      return { class: 'unresolved', reason: 'no-go-module' };
     return { class: 'external', package: clean };
   };
 
@@ -1019,7 +1060,7 @@ export function createResolver(
     const clean = specifier.split('?')[0] ?? specifier;
     const lowerImporter = importer.toLowerCase();
     if (lowerImporter.endsWith('.py') || lowerImporter.endsWith('.pyi'))
-      return resolvePython(clean, importer);
+      return resolvePython(clean, importer, importedSymbols);
     if (lowerImporter.endsWith('.go')) return resolveGo(clean, importer);
     if (lowerImporter.endsWith('.rs')) return resolveRust(clean, importer);
     if (lowerImporter.endsWith('.swift')) return resolveSwift(clean, importer, importedSymbols);
@@ -1107,6 +1148,29 @@ export function createResolver(
 
     return { class: 'external', package: name };
   };
+}
+
+/** What one import leaves open, as a reference that can be resolved again by itself. */
+export function openReferences(
+  specifier: string,
+  names: readonly string[] | undefined,
+  resolved: Resolution,
+): Array<{ reference: string; reason: string }> {
+  const member = (name: string) => `${specifier}${specifier.endsWith('.') ? '' : '.'}${name}`;
+  if (resolved.class === 'unresolved') {
+    const named = /^\.+$/.test(specifier) ? (names ?? []).filter((name) => name !== '*') : [];
+    return named.length > 0
+      ? named.map((name) => ({ reference: member(name), reason: resolved.reason }))
+      : [{ reference: specifier, reason: resolved.reason }];
+  }
+  if (resolved.class !== 'file') return [];
+  return [
+    ...(resolved.missing ?? []).map((name) => ({
+      reference: member(name),
+      reason: 'no-tracked-file',
+    })),
+    ...(resolved.left ? [{ reference: specifier, reason: 'too-many-files' }] : []),
+  ];
 }
 
 export function resolveSpecifier(

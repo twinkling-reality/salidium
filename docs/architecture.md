@@ -522,8 +522,10 @@ or not the daemon is running, and the daemon re-reads it when its metadata chang
 ### Project map (experimental)
 
 `salidium.project-map` version 0 maps one repository at one commit: tracked files, the modules their
-manifests declare, and the import edges between JavaScript and TypeScript files, each with its rule
-and bounded evidence; C# at assembly level only. The record behind it is
+manifests declare, and the import edges between JavaScript, TypeScript, Python and Go files, each with
+its rule and bounded evidence; C# at assembly level only. An import that names no tracked file stays
+unresolved. `salidium_file_impact` answers `incomplete`, with the reasons, whenever files were not
+read or imports stayed unresolved, and gives null rather than an empty list for what it cannot know. The record behind it is
 [project-map-validation.md](project-map-validation.md).
 
 - **Consent.** A repository is mapped only after `salidium map allow`, stored owner-only in

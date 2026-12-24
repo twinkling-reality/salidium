@@ -25,6 +25,7 @@ import {
   type CargoWorkspaceCrate,
   createResolver,
   type GoModuleConfig,
+  openReferences,
   type PackageImportsOwner,
   type PythonPackageConfig,
   type SwiftTargetConfig,
@@ -49,7 +50,7 @@ import {
  * the CLI and the tests. Ported from the prototype that docs/project-map-validation.md measured.
  */
 
-export const INDEXER_VERSION = '0.1.0';
+export const INDEXER_VERSION = '0.2.0';
 
 export interface MapBounds {
   /** Tree entries. Over this the map is refused. */
@@ -105,7 +106,13 @@ export interface BuildInput {
   deadlineMs?: number;
 }
 
-export const SCRIPT_FILE_RE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|go|rs|swift)$/;
+/**
+ * The languages whose imports become links between files. Rust and Swift have a scanner and rules in
+ * this folder but are not here: a language joins when its links were compared with a real parser of
+ * that language and at least 95 of 100 were right. Their files are listed, and their links are not
+ * claimed.
+ */
+export const SCRIPT_FILE_RE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|go)$/;
 const SCRIPT = SCRIPT_FILE_RE;
 const POLYGLOT_SCRIPT = /\.(py|pyi|go|rs|swift)$/;
 export const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/;
@@ -192,7 +199,7 @@ const NOT_ANALYZED: Coverage['notAnalyzed'] = [
   {
     subject: 'Shader includes, CSS imports and Markdown links',
     reason:
-      'JavaScript, TypeScript, Python, Go, Rust and Swift sources are scanned for file-level import edges, and C# is analyzed at assembly and project level.',
+      'JavaScript, TypeScript, Python and Go sources are scanned for file-level import edges, and C# is analyzed at assembly and project level.',
   },
   {
     subject: 'External tsconfig "extends" packages and generated build artifacts',
@@ -1104,9 +1111,20 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
         )
           rule += ', undeclared';
 
+        for (const open of openReferences(found.specifier, found.symbols, resolved))
+          addUnresolved({
+            from,
+            line: found.line,
+            reference: clip(open.reference, MAX_SPECIFIER),
+            reason: open.reason,
+            package: null,
+            edgeTo: 'none',
+          });
         const targetFiles = resolved.targets ?? [resolved.target];
         for (const targetFile of targetFiles) {
-          let edgeSymbols = found.symbols;
+          let edgeSymbols = resolved.targetSymbols?.has(targetFile)
+            ? [...(resolved.targetSymbols.get(targetFile) ?? [])]
+            : found.symbols;
           // In Rust, `use crate::worker;` imports the module `worker.rs` as a namespace (`['*']`).
           if (isRustImporter && edgeSymbols && edgeSymbols.length === 1 && edgeSymbols[0] !== '*') {
             const sym = edgeSymbols[0];
@@ -1176,14 +1194,15 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
             },
             evidence,
           );
-        addUnresolved({
-          from,
-          line: found.line,
-          reference: clip(found.specifier, MAX_SPECIFIER),
-          reason: resolved.reason,
-          package: resolved.package ?? null,
-          edgeTo: pkg ? 'module' : 'none',
-        });
+        for (const open of openReferences(found.specifier, found.symbols, resolved))
+          addUnresolved({
+            from,
+            line: found.line,
+            reference: clip(open.reference, MAX_SPECIFIER),
+            reason: open.reason,
+            package: resolved.package ?? null,
+            edgeTo: pkg ? 'module' : 'none',
+          });
       }
     }
   }
@@ -1213,9 +1232,7 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
           language === 'typescript' ||
           language === 'javascript' ||
           language === 'python' ||
-          language === 'go' ||
-          language === 'rust' ||
-          language === 'swift'
+          language === 'go'
             ? 'file-edges'
             : language === 'csharp'
               ? 'assembly-membership'

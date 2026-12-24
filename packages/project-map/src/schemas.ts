@@ -256,7 +256,7 @@ export const EdgeSchema = MapEdgeSchema;
 export type Edge = MapEdge;
 
 /**
- * What a language's files received. JavaScript and TypeScript get file edges; C# gets assembly and
+ * What a language's files received. JavaScript, TypeScript, Python and Go get file edges; C# gets assembly and
  * project membership only (owner decision D6); everything else is listed and not analyzed.
  */
 export const LanguageAnalysisSchema = z.enum(['file-edges', 'assembly-membership', 'none']);

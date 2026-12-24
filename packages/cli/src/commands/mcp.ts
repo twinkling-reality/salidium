@@ -46,6 +46,21 @@ export interface HandleMcpOptions {
   cwd?: string;
 }
 
+export interface FileDependent {
+  path: string;
+  edgeKind: string;
+  importedSymbols: string[];
+  overlay?: 'working-tree';
+}
+
+export interface RelatedTest {
+  path: string;
+  distance: 1 | 2;
+  via: string | null;
+  importedSymbols: string[];
+  overlay?: 'working-tree';
+}
+
 export interface FileImpactTargetReport {
   file: string;
   relativePath: string | null;
@@ -67,19 +82,12 @@ export interface FileImpactTargetReport {
     importedSymbols: string[];
     overlay?: 'working-tree';
   }>;
-  dependents: Array<{
-    path: string;
-    edgeKind: string;
-    importedSymbols: string[];
-    overlay?: 'working-tree';
-  }>;
-  relatedTests: Array<{
-    path: string;
-    distance: 1 | 2;
-    via: string | null;
-    importedSymbols: string[];
-    overlay?: 'working-tree';
-  }>;
+  /** Whether `dependents` and `relatedTests` name everything there is. If not, `missing` says why. */
+  answer: 'complete' | 'incomplete';
+  missing: string[];
+  /** Null when none was found and the answer is incomplete: that is not known, not none. */
+  dependents: FileDependent[] | null;
+  relatedTests: RelatedTest[] | null;
   activePeerSessions: Array<{
     sessionId: string;
     title?: string;
@@ -209,6 +217,47 @@ function indexProjectMap(map: ProjectMap): {
   return { nodes, outgoing, incoming };
 }
 
+const LINK_FAMILY: Readonly<Record<string, readonly string[]>> = {
+  typescript: ['typescript', 'javascript'],
+  javascript: ['typescript', 'javascript'],
+  python: ['python'],
+  go: ['go'],
+};
+
+/** Why the users of one file may not all be in the map. Empty when nothing is known to be missing. */
+function missingLinks(map: ProjectMap, file: FileNode, headCommit: string | undefined): string[] {
+  const { coverage } = map;
+  const family = LINK_FAMILY[file.language];
+  if (!family) return [`Links between ${file.language} files are not read.`];
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const missing: string[] = [];
+  if (map.repository.commit !== headCommit)
+    missing.push(
+      `The map is of commit ${map.repository.commit.slice(0, 12)}, which is not the one checked out.`,
+    );
+  let unread = 0;
+  for (const row of coverage.languages) {
+    if (!family.includes(row.language)) continue;
+    const { tooLarge, overBudget, symlink, missing: gone } = row.notParsed;
+    unread += tooLarge + overBudget + symlink + gone;
+  }
+  if (unread > 0)
+    missing.push(`${count(unread, 'file was', 'files were')} not read for its links.`);
+  const languages = new Map(
+    map.nodes.flatMap((node) => (node.kind === 'file' ? [[node.id, node.language] as const] : [])),
+  );
+  const unresolved = coverage.unresolved.items.filter((item) =>
+    family.includes(languages.get(item.from) ?? ''),
+  ).length;
+  if (unresolved > 0 || coverage.unresolved.truncated)
+    missing.push(
+      `${count(unresolved, 'import leads', 'imports lead')} to no file of the repository that could be named.`,
+    );
+  if (file.language === 'go')
+    missing.push('Files of one Go package, its tests included, use each other without an import.');
+  return missing;
+}
+
 export function computeFileImpactSync(
   home: string,
   input: { files: readonly string[]; cwd?: string },
@@ -242,10 +291,11 @@ export function computeFileImpactSync(
 
   let repoStatus: FileImpactResult['repository']['status'] = 'not-opted-in';
   let resolvedCommit: string | null = null;
+  let headCommit: string | undefined;
   let overlaidMap: ProjectMap | undefined;
 
   if (optedRepo && worktreeRoot) {
-    const headCommit = readHeadCommitSync(gitRoots?.gitDir) ?? readHeadCommitSync(optedRepo.gitDir);
+    headCommit = readHeadCommitSync(gitRoots?.gitDir) ?? readHeadCommitSync(optedRepo.gitDir);
     const cached = loadCachedProjectMapSync(home, optedRepo, [headCommit]);
     if (!cached) {
       repoStatus = 'no-cached-map';
@@ -336,13 +386,15 @@ export function computeFileImpactSync(
         exports: [],
         modules: [],
         imports: [],
-        dependents: [],
-        relatedTests: [],
+        answer: 'incomplete',
+        missing: ['The file is in no repository that was found.'],
+        dependents: null,
+        relatedTests: null,
         activePeerSessions: [],
       };
     }
 
-    if (repoStatus !== 'mapped' || !index) {
+    if (repoStatus !== 'mapped' || !index || !overlaidMap) {
       return {
         file: rawFile,
         relativePath: relPath,
@@ -351,8 +403,10 @@ export function computeFileImpactSync(
         exports: [],
         modules: [],
         imports: [],
-        dependents: [],
-        relatedTests: [],
+        answer: 'incomplete',
+        missing: ['There is no project map of this repository.'],
+        dependents: null,
+        relatedTests: null,
         activePeerSessions: computePeersForFile(relPath, []),
       };
     }
@@ -367,8 +421,10 @@ export function computeFileImpactSync(
         exports: [],
         modules: [],
         imports: [],
-        dependents: [],
-        relatedTests: [],
+        answer: 'incomplete',
+        missing: ['The map does not hold this file.'],
+        dependents: null,
+        relatedTests: null,
         activePeerSessions: computePeersForFile(relPath, []),
       };
     }
@@ -409,8 +465,8 @@ export function computeFileImpactSync(
     }
     imports.sort((a, b) => (a.path ?? a.name ?? '').localeCompare(b.path ?? b.name ?? ''));
 
-    const dependents: FileImpactTargetReport['dependents'] = [];
-    const relatedTestsMap = new Map<string, FileImpactTargetReport['relatedTests'][number]>();
+    const dependents: FileDependent[] = [];
+    const relatedTestsMap = new Map<string, RelatedTest>();
     const prodCallerNodes: FileNode[] = [];
 
     for (const incEdge of index.incoming.get(fileNode.id) ?? []) {
@@ -468,6 +524,9 @@ export function computeFileImpactSync(
       ...relatedTests.filter((t) => t.distance === 1).map((t) => t.path),
     ];
 
+    const missing = missingLinks(overlaidMap, fileNode, headCommit);
+    const known = <T>(found: T[]): T[] | null =>
+      found.length > 0 || missing.length === 0 ? found : null;
     return {
       file: rawFile,
       relativePath: relPath,
@@ -477,8 +536,10 @@ export function computeFileImpactSync(
       exports: [...(fileNode.exports ?? [])],
       modules,
       imports,
-      dependents,
-      relatedTests,
+      answer: missing.length > 0 ? 'incomplete' : 'complete',
+      missing,
+      dependents: known(dependents),
+      relatedTests: known(relatedTests),
       activePeerSessions: computePeersForFile(relPath, hop1CallerPaths),
     };
   });
@@ -808,7 +869,7 @@ export function handleMcpRequest(
           {
             name: 'salidium_file_impact',
             description:
-              'Query pre-edit and mid-edit architectural blast radius for candidate files using cached project maps + live working-tree overlay: exported symbols, upstream imports, 1-hop production dependents, 1-hop/2-hop related test files to run, and active peer sessions touching those files.',
+              'Query pre-edit and mid-edit architectural blast radius for candidate files using cached project maps + live working-tree overlay: exported symbols, upstream imports, 1-hop production dependents, 1-hop/2-hop related test files to run, and active peer sessions touching those files. `answer` says whether every user and test is named; when it is `incomplete`, `missing` says why, and null means not known, never none.',
             inputSchema: {
               type: 'object',
               required: ['files'],

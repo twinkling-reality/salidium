@@ -41,6 +41,7 @@ import {
   type CargoWorkspaceCrate,
   createResolver,
   type GoModuleConfig,
+  openReferences,
   type PackageImportsOwner,
   type PythonPackageConfig,
   type SwiftTargetConfig,
@@ -682,6 +683,11 @@ export function applyWorkingTreeOverlay(
     exportsByFile,
   });
 
+  // What the changed files leave open now replaces what they left open at the commit.
+  type Open = ProjectMap['coverage']['unresolved']['items'][number];
+  const stillOpen: Open[] = [];
+  const newlyOpen: Open[] = [];
+
   for (const [relPath, specifiers] of scannedLive) {
     const from = fileNodeId(relPath);
     if (!nodeMap.has(from)) continue;
@@ -697,12 +703,23 @@ export function applyWorkingTreeOverlay(
         kind === 'requires' ? 'require' : 'import',
         found.symbols,
       );
+      for (const open of openReferences(found.specifier, found.symbols, resolved))
+        newlyOpen.push({
+          from,
+          line: found.line,
+          reference: open.reference.slice(0, MAX_SPECIFIER),
+          reason: open.reason,
+          package: null,
+          edgeTo: 'none',
+        });
 
       if (resolved.class === 'file') {
         const targets = resolved.targets ?? [resolved.target];
         for (const targetFile of targets) {
           if (!nodeMap.has(fileNodeId(targetFile))) continue;
-          let edgeSymbols = found.symbols;
+          let edgeSymbols = resolved.targetSymbols?.has(targetFile)
+            ? [...(resolved.targetSymbols.get(targetFile) ?? [])]
+            : found.symbols;
           if (isRustImporter && edgeSymbols && edgeSymbols.length === 1 && edgeSymbols[0] !== '*') {
             const sym = edgeSymbols[0];
             if (
@@ -759,14 +776,17 @@ export function applyWorkingTreeOverlay(
   }
 
   // Also resolve previously unresolved imports in untouched files that now point at brand-new overlay files.
-  if (brandNewPaths.size > 0) {
-    for (const item of baseMap.coverage.unresolved.items) {
-      if (!item.from.startsWith('file:') || overlaidFromIds.has(item.from)) continue;
+  for (const item of baseMap.coverage.unresolved.items) {
+    if (overlaidFromIds.has(item.from)) continue;
+    stillOpen.push(item);
+    if (brandNewPaths.size > 0) {
+      if (!item.from.startsWith('file:')) continue;
       const importerPath = item.from.slice('file:'.length);
       if (!effectiveFiles.has(importerPath)) continue;
       const resolved = resolve(item.reference, importerPath, 'import');
       if (resolved.class !== 'file') continue;
       const targets = (resolved.targets ?? [resolved.target]).filter((t) => brandNewPaths.has(t));
+      if (targets.length > 0) stillOpen.pop();
       for (const targetFile of targets) {
         if (!nodeMap.has(fileNodeId(targetFile))) continue;
         upsertOverlayEdge(
@@ -785,10 +805,26 @@ export function applyWorkingTreeOverlay(
     }
   }
 
+  const unresolvedOf = (items: Open[]): ProjectMap['coverage']['unresolved'] => {
+    const reasons = new Map<string, number>();
+    for (const item of items) reasons.set(item.reason, (reasons.get(item.reason) ?? 0) + 1);
+    const before = baseMap.coverage.unresolved;
+    // Items the commit's list had no room for are still counted, though not by reason.
+    const total = items.length + before.total - before.items.length;
+    const kept = items.slice(0, PROJECT_MAP_LIMITS.unresolvedItems);
+    return {
+      total,
+      byReason: [...reasons].map(([reason, count]) => ({ reason, count })),
+      items: kept,
+      truncated: total > kept.length,
+    };
+  };
+
   return {
     ...baseMap,
     nodes: [...nodeMap.values()],
     edges: [...edgeMap.values()],
+    coverage: { ...baseMap.coverage, unresolved: unresolvedOf([...stillOpen, ...newlyOpen]) },
   };
 }
 

@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import { runInThisContext } from 'node:vm';
 import { linkExecution, ProjectMapSchema } from '@salidium/project-map';
 import { describe, expect, it } from 'vitest';
-import { type BlobEntry, buildProjectMap } from './build.ts';
+import { makeFiles } from './__fixtures__/files.ts';
+import { buildProjectMap } from './build.ts';
 import { createResolver, resolveSpecifier } from './resolve.ts';
 import {
   scanExports,
@@ -12,23 +12,6 @@ import {
   scanRustImports,
   scanSwiftImports,
 } from './scan.ts';
-
-function makeFiles(entries: Record<string, string>): {
-  blobs: BlobEntry[];
-  read: (objects: readonly { oid: string; bytes: number }[]) => Promise<Map<string, Buffer>>;
-} {
-  const byOid = new Map<string, Buffer>();
-  const blobs: BlobEntry[] = Object.entries(entries).map(([path, content]) => {
-    const buf = Buffer.from(content, 'utf8');
-    const oid = createHash('sha1').update(path).update('\0').update(buf).digest('hex');
-    byOid.set(oid, buf);
-    return { path, mode: '100644', oid, bytes: buf.byteLength };
-  });
-  return {
-    blobs,
-    read: async () => byOid,
-  };
-}
 
 /** Runs `work` with a deadline that stops it, so a loop that never ends fails its test. */
 function within<T>(ms: number, work: () => T): T {
@@ -358,11 +341,14 @@ describe('polyglot import resolution, tsconfig paths, #imports, and project map 
     });
 
     // Go
-    expect(resolve('github.com/org/repo/internal/foo', 'cmd/app/main.go')).toMatchObject({
+    const resolveGo = createResolver(knownFiles, new Map(), {
+      goModules: [{ dir: '', modulePath: 'github.com/org/repo' }],
+    });
+    expect(resolveGo('github.com/org/repo/internal/foo', 'cmd/app/main.go')).toMatchObject({
       class: 'file',
       target: 'internal/foo/service.go',
     });
-    expect(resolve('golang.org/x/sync/errgroup', 'cmd/app/main.go')).toEqual({
+    expect(resolveGo('golang.org/x/sync/errgroup', 'cmd/app/main.go')).toEqual({
       class: 'external',
       package: 'golang.org/x/sync/errgroup',
     });
@@ -534,18 +520,21 @@ describe('polyglot import resolution, tsconfig paths, #imports, and project map 
 
     const edgeSet = new Set(map.edges.map((e) => `${e.from} -[${e.kind}]-> ${e.to}`));
 
-    // 1. Rust sibling workspace crate resolves to `crates/my-core/src/lib.rs` (NOT external!)
+    // 1. Rust and Swift files are listed without a link: their links were not measured.
+    const linked = map.edges.filter(
+      (e) => (e.kind === 'imports' || e.kind === 'requires') && /\.(rs|swift)$/.test(e.from),
+    );
+    expect(linked).toEqual([]);
     expect(
-      edgeSet.has('file:crates/my-app/src/main.rs -[imports]-> file:crates/my-core/src/lib.rs'),
-    ).toBe(true);
+      map.coverage.languages
+        .filter((l) => l.language === 'rust' || l.language === 'swift')
+        .map((l) => l.analysis),
+    ).toEqual(['none', 'none']);
     expect(
       edgeSet.has(
         'module:Cargo.toml:crates/my-app -[depends-on]-> module:Cargo.toml:crates/my-core',
       ),
     ).toBe(true);
-    expect(map.nodes.some((n) => n.kind === 'external-package' && n.name === 'my_core')).toBe(
-      false,
-    );
 
     // 2. Go package import resolves to ALL non-test `.go` files in `pkg/auth` (both alpha.go AND token.go!)
     expect(edgeSet.has('file:cmd/api/main.go -[imports]-> file:pkg/auth/alpha.go')).toBe(true);
@@ -584,17 +573,7 @@ describe('polyglot import resolution, tsconfig paths, #imports, and project map 
       importedSymbols: ['VerifyToken'],
     });
 
-    // 3. Swift cross-target `import CoreKit` links to both `Alpha.swift` and `Client.swift` (not just `[0]`)
-    expect(
-      edgeSet.has(
-        'file:Sources/AppFeature/Screen.swift -[imports]-> file:Sources/CoreKit/Alpha.swift',
-      ),
-    ).toBe(true);
-    expect(
-      edgeSet.has(
-        'file:Sources/AppFeature/Screen.swift -[imports]-> file:Sources/CoreKit/Client.swift',
-      ),
-    ).toBe(true);
+    // 3. The manifests still say which module depends on which.
     expect(
       edgeSet.has(
         'module:Package.swift:.:AppFeature -[depends-on]-> module:Package.swift:.:CoreKit',

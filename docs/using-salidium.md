@@ -530,9 +530,10 @@ change firewall settings.
 ## Map a repository (experimental)
 
 Salidium can map a repository at one commit: its tracked files, the modules its `package.json`,
-`.csproj` and Unity `.asmdef` manifests declare, and the imports between its JavaScript and
-TypeScript files, each edge with the rule that resolved it and the line that states it. C# is read at
-assembly level only. The map is read from committed Git objects, never the working tree, and never
+`.csproj` and Unity `.asmdef` manifests declare, and the imports between its JavaScript, TypeScript,
+Python and Go files, each edge with the rule that resolved it and the line that states it. C# is read
+at assembly level only. An import that leads to no tracked file is listed as unresolved, never linked
+to something near it. The map is read from committed Git objects, never the working tree, and never
 with a model. It is built when something asks for it, never in the background, and only for a
 repository you allow:
 

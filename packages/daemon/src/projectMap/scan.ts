@@ -404,44 +404,7 @@ export function scanPythonImports(source: string): ScannedImport[] {
       const moduleSpec = `${dots}${parts.join('.')}`;
       if (moduleSpec.length > 0 && tokens[k]?.type === 'id' && tokens[k]?.value === 'import') {
         k += 1;
-        if (parts.length === 0 && dots.length > 0) {
-          // `from . import foo, bar`: each imported identifier is a relative submodule `.foo`
-          if (tokens[k]?.type === 'punct' && tokens[k]?.value === '(') k += 1;
-          let emittedSub = false;
-          while (k < tokens.length && tokens[k]?.type !== 'newline') {
-            if (tokens[k]?.type === 'punct' && tokens[k]?.value === ')') {
-              k += 1;
-              break;
-            }
-            if (tokens[k]?.type === 'id') {
-              results.push({
-                specifier: `${dots}${(tokens[k] as PolyToken).value}`,
-                kind: 'static',
-                line: fromLine,
-                symbols: ['*'],
-              });
-              emittedSub = true;
-              k += 1;
-              if (tokens[k]?.type === 'id' && tokens[k]?.value === 'as') {
-                k += 1;
-                if (tokens[k]?.type === 'id') k += 1;
-              }
-              if (tokens[k]?.type === 'punct' && tokens[k]?.value === ',') {
-                k += 1;
-                continue;
-              }
-            }
-            break;
-          }
-          if (!emittedSub) {
-            results.push({
-              specifier: moduleSpec,
-              kind: 'static',
-              line: fromLine,
-              symbols: ['*'],
-            });
-          }
-        } else {
+        {
           const importedSymbols: string[] = [];
           if (tokens[k]?.type === 'punct' && tokens[k]?.value === '*') {
             importedSymbols.push('*');
