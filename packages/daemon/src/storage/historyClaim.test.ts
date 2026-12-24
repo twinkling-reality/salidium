@@ -53,6 +53,19 @@ describe('the claim on a history', () => {
     release?.();
   });
 
+  // A backup that was put back can hold it so. SQLite opens it, and then lets everybody in.
+  it.skipIf(process.getuid?.() === 0)(
+    'is given to one also when the lock file is read only',
+    () => {
+      const home = newHome();
+      writeFileSync(join(home, 'history.lock'), '', { mode: 0o444 });
+      const release = claimHistory(home);
+      expect(release).toBeTypeOf('function');
+      expect(claimHistory(home)).toBeUndefined();
+      release?.();
+    },
+  );
+
   it('ends with a process that is killed', async () => {
     const home = newHome();
     const holder = spawn(

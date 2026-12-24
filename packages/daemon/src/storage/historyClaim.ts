@@ -1,4 +1,13 @@
-import { mkdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -42,6 +51,7 @@ export function notADatabase(error: unknown): boolean {
 
 /** Holds `path` for this process until it is closed, or returns undefined when another holds it. */
 export function holdFile(path: string): DatabaseSync | undefined {
+  if (existsSync(path)) makeWritable(path);
   const lock = new DatabaseSync(path, { timeout: 0 });
   try {
     lock.exec('PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE');
@@ -50,6 +60,15 @@ export function holdFile(path: string): DatabaseSync | undefined {
     lock.close();
     if (/database is locked/.test(String(error))) return undefined;
     throw error;
+  }
+}
+
+/** SQLite opens a file it may only read for reading, and such a lock keeps nobody out. */
+function makeWritable(path: string): void {
+  try {
+    accessSync(path, constants.W_OK);
+  } catch {
+    chmodSync(path, 0o600);
   }
 }
 
