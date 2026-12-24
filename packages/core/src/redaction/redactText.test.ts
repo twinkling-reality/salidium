@@ -644,6 +644,21 @@ describe('private keys, whole and cut', () => {
     });
   });
 
+  it.each<[string, (n: number) => string]>([
+    ['cat -n', (n) => `${String(n).padStart(6)}\t`],
+    ['grep -rn', (n) => `deploy/certs/server-2.txt:${n}:`],
+    ['grep -r', () => 'deploy/certs/server.txt:'],
+  ])('hides a long key as %s prints it, whole and cut', (_name, prefix) => {
+    const body = lines(100);
+    const whole = [begin, ...body, end].map((l, i) => `${prefix(i + 7)}${l}`);
+    for (const text of [whole.join('\n'), JSON.stringify(whole.join('\n'))])
+      none(createRedactor().redact(text).text, body);
+    none(createRedactor().redact(whole.slice(0, 30).join('\n')).text, body);
+    none(createRedactor().redact(whole.slice(60).join('\n')).text, body.slice(60));
+    const log = [begin, 'was not found', 'in this file'].map((l, i) => `${prefix(i)}${l}`);
+    expect(createRedactor().redact(log.join('\n')).text).toBe(log.join('\n'));
+  });
+
   it('hides what is left of a key when either end was cut off', () => {
     const body = lines(12);
     const mark = '… [900 chars omitted by Salidium] …';
