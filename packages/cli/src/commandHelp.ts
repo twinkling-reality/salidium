@@ -20,6 +20,7 @@ const INSTALLER_OPTIONS: Record<string, readonly string[]> = {
   'install-hooks': [],
   'uninstall-hooks': [],
   service: [],
+  uninstall: [],
   setup: ['--companion', '--no-companion', '--stack', '--name', '--url', '--no-daemon'],
   mcp: [
     '--dry-run',

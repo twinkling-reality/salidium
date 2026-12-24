@@ -171,6 +171,11 @@ export type StartDaemonOptions = Partial<DaemonConfig> & {
    * for the instance's whole life. Defaults to none.
    */
   experimentalContracts?: (context: { port: number }) => readonly unknown[];
+  /**
+   * Called once when `daemon.json` is gone or names another process, as after somebody deleted the
+   * Salidium folder. No command can find this daemon any more, so the process should end.
+   */
+  onOrphaned?: () => void;
   /** Test seam: false leaves stored sessions to be re-derived on first open only. */
   historyWarmup?: boolean;
   /** Internal persistence seam; SQLite is the production authority and default. */
@@ -1444,7 +1449,18 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
         log.info('collection paused', { expiresAt: readCollectionPause(config.home)?.expiresAt });
       }
     };
-    collectionControlTimer = setInterval(reconcileCollectionPause, 1000);
+    let secondsOrphaned = 0;
+    const checkOwnRecord = () => {
+      // A record that is there but cannot be read right now says nothing about who owns it.
+      const owner = existsSync(paths.daemonJson) ? readDaemonJson(config.home)?.pid : null;
+      secondsOrphaned = owner === undefined || owner === process.pid ? 0 : secondsOrphaned + 1;
+      if (secondsOrphaned === 2) overrides.onOrphaned?.();
+    };
+
+    collectionControlTimer = setInterval(() => {
+      checkOwnRecord();
+      reconcileCollectionPause();
+    }, 1000);
     collectionControlTimer.unref();
     return {
       config,

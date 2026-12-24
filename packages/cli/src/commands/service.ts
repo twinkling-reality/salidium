@@ -414,7 +414,7 @@ export async function serviceCommand(
   }
 
   const before = inspectMacOSService(serviceOptions);
-  if (!before.installed) {
+  if (!before.installed && !(before.leftBehind && command === 'uninstall')) {
     if (!options.quiet)
       process.stdout.write(
         options.json
@@ -423,7 +423,7 @@ export async function serviceCommand(
       );
     return 0;
   }
-  await setCollectionState('pause', 'stop');
+  if (existsSync(salidiumHome)) await setCollectionState('pause', 'stop');
   const stopped = await stopDaemon();
   if (command === 'disable') {
     disableMacOSService(serviceOptions);

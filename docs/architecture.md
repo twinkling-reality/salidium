@@ -133,7 +133,9 @@ old stream generation, loads a fresh snapshot, and reconnects from its new seque
 Hook delivery is asynchronous and must never block the coding agent. If the daemon cannot be
 reached, each hook invocation writes its own spool envelope and atomically renames it ready. The
 daemon atomically claims ready files before ingestion. Legacy shared spool files remain readable for
-upgrade recovery, but new senders never concurrently append to one record. The relay names each
+upgrade recovery, but new senders never concurrently append to one record. When no daemon is alive
+and the oldest envelope has waited seven days, the relay sets its terminal marker instead of saving
+more, so an abandoned installation does not keep a growing copy of prompts. The relay names each
 envelope by its provider without starting a subprocess, so a full process table cannot strip the
 provider from the name. An envelope whose name still carries no valid provider id is never read or
 deleted: the drain sets it aside under an `.unattributed` name, which never replaces an existing

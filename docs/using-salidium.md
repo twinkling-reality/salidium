@@ -165,6 +165,25 @@ applies immediately and survives restarts.
 It also cancels an explanation already generating. `salidium explanations when-done` and
 `salidium explanations each-reply` opt back in.
 
+### Removing Salidium
+
+`salidium uninstall` takes Salidium out of your agents, the login items and the background. It lists
+what it found and asks before it changes anything. Your reports and settings are kept, and it prints
+what stays and how to remove it. To remove everything:
+
+1. `salidium uninstall`, or `npx salidium uninstall`.
+2. Restart agent sessions that are still open. A session can keep the hooks it started with. Those
+   save nothing from now on, but they fail once the folder is gone.
+3. Delete `~/.salidium`, or the folder in `SALIDIUM_HOME`. This deletes every report.
+4. `npm uninstall -g salidium`, if you installed it that way.
+
+Deleting `~/.salidium` first leaves hooks that fail each time an agent calls them, and login items
+with nothing to start. Step 1 still finds and removes both. A Salidium that was running ends by
+itself.
+
+When Salidium has not run for 7 days, its hooks stop saving what agents send. The next start lets
+them in again and reads recent work from the agents' own session files.
+
 ## Read a report
 
 - **What** shows the work in progress and the changes the agent made.
@@ -621,6 +640,7 @@ blast-radius neighbors.
 | `salidium tour [url]` | Generate a sandboxed read-only commit-pinned `GuidedTourView` for a public repository (`oss-reference`). |
 | `salidium mcp` | Run the local stdio MCP server exposing read-only session and path-scrubbed engine tools (supporting opt-in `precise`, `baseRef`/`headRef`, `workspaceRepos`, `affected_tests`, pre-write `check_patch`, and read-only `verify_change`). |
 | `salidium mcp install [claude-code\|cursor\|codex\|antigravity\|all]` | Safely and idempotently register the local Salidium MCP server for coding-agent clients (`--dry-run` previews without writing, `--with-guardrails` installs opt-in Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail hooks). |
+| `salidium uninstall [--yes]` | Remove Salidium from every agent, the login items and the background, and keep your data. See [Removing Salidium](#removing-salidium). |
 | `salidium mcp uninstall [claude-code\|cursor\|codex\|antigravity\|all]` | Take the MCP server out of those agents again (`--dry-run` previews). |
 | `salidium hook [install\|uninstall] [pre-commit\|pre-push\|claude-code\|codex\|all] [path]` | Install or remove opt-in git invariant and structural risk gate hooks (`--dry-run`, `--fail-on-risk=medium\|high`, preserves existing hook commands) and Claude Code / Codex `PreToolUse` / `PostToolUse` guardrail hooks (`--agent-hooks=claude-code\|codex\|all`). |
 | `salidium restart` | Restart Salidium and reopen the interface. |

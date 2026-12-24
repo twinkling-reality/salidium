@@ -371,6 +371,38 @@ describe('macOS always-on service', () => {
     ).toThrow("without Salidium's ownership marker");
     expect(readFileSync(join(paths.root, 'someone-elses-file'), 'utf8')).toBe('keep');
   });
+
+  it('removes its login items after the folder with their files was deleted, and only its own', () => {
+    const value = fixture();
+    const launchctl = launchctlRunner(value.swiftc);
+    const options = {
+      home: value.home,
+      userHome: value.userHome,
+      platform: 'darwin' as const,
+      uid: 501,
+      nodeExecutable: value.node,
+      swiftc: value.swiftc,
+      sources: value.sources,
+      run: launchctl.run,
+    };
+    const paths = prepareMacOSService(options);
+    activateMacOSService(options);
+    expect(inspectMacOSService(options)).toMatchObject({ installed: true, leftBehind: false });
+    // The files are still there, so something other than a deleted folder took the marker away.
+    rmSync(paths.manifest);
+    expect(inspectMacOSService(options).leftBehind).toBe(false);
+    rmSync(value.home, { recursive: true });
+    expect(inspectMacOSService(options)).toMatchObject({ installed: false, leftBehind: true });
+    uninstallMacOSService(options);
+    expect(launchctl.loaded.size).toBe(0);
+    expect(existsSync(paths.daemonPlist) || existsSync(paths.menuPlist)).toBe(false);
+    expect(inspectMacOSService(options).leftBehind).toBe(false);
+
+    writeFileSync(paths.daemonPlist, '<string>/someone/else</string>');
+    expect(inspectMacOSService(options).leftBehind).toBe(false);
+    expect(() => uninstallMacOSService(options)).toThrow("without Salidium's ownership marker");
+    expect(readFileSync(paths.daemonPlist, 'utf8')).toBe('<string>/someone/else</string>');
+  });
 });
 
 /*

@@ -30,6 +30,12 @@ export const MAX_HOOK_ABSOLUTE_PENDING_FILES = MAX_HOOK_PENDING_FILES + MAX_HOOK
 /** Sentinel written once even the protected lifecycle reserve is exhausted. */
 export const HOOK_BREAKER_FILE = 'hooks-off';
 
+/**
+ * How long the relay keeps saving hooks for a daemon that does not come back. It is the history a
+ * start reads from the agents' own files by default, so what is not saved after it is found there.
+ */
+export const HOOK_ABANDONED_AFTER_SECONDS = 7 * 24 * 60 * 60;
+
 /** Marker checked by the relay before it reads stdin or starts a sender. */
 export const HOOK_PAUSE_FILE = 'hooks-paused';
 

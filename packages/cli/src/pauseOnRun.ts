@@ -36,6 +36,7 @@ export const PAUSE_POLICY = {
   resume: 'lifecycle',
   stop: 'lifecycle',
   service: 'lifecycle',
+  uninstall: 'lifecycle',
   '__usage-backfill': 'worker',
   '__storage-composition': 'worker',
   up: 'starts-daemon',

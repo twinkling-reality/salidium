@@ -1,0 +1,186 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import { providerIntegrations } from '../integrations.ts';
+import { installMcpClientConfigs } from './mcpInstall.ts';
+import { type BackgroundParts, runUninstallCommand } from './uninstall.ts';
+
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const SETTINGS = '.claude/settings.json';
+const HOOKS = '.codex/hooks.json';
+const mine = '{\n  "theme": "dark"\n}\n';
+
+/** Someone who connected everything, with a setting of their own in each file. */
+function connected() {
+  const userHome = mkdtempSync(join(tmpdir(), 'salidium-uninstall-'));
+  roots.push(userHome);
+  const context = { userHome, salidiumHome: join(userHome, '.salidium'), env: { PATH: '' } };
+  mkdirSync(join(userHome, '.claude'));
+  mkdirSync(join(userHome, '.codex'));
+  writeFileSync(join(userHome, SETTINGS), mine);
+  writeFileSync(join(userHome, '.codex/config.toml'), 'model = "m"\n');
+  for (const agent of providerIntegrations) agent.install(context);
+  installMcpClientConfigs({ home: userHome, env: context.env, targets: ['claude-code', 'codex'] });
+  return { ...context, read: (name: string) => readFileSync(join(userHome, name), 'utf8') };
+}
+
+async function uninstall(
+  context: ReturnType<typeof connected>,
+  {
+    yes = false,
+    answer,
+    extra,
+    ...parts
+  }: Partial<BackgroundParts> & {
+    yes?: boolean;
+    answer?: boolean;
+    extra?: string;
+  } = {},
+) {
+  let out = '';
+  const calls: string[] = [];
+  const write = (text: string) => {
+    out += text;
+  };
+  const code = await runUninstallCommand(
+    extra,
+    {
+      ...context,
+      yes,
+      background: {
+        serviceInstalled: () => false,
+        daemonRunning: async () => false,
+        remove: async () => {
+          // What agents call goes first, so that nothing calls a Salidium that is gone.
+          calls.push(context.read(SETTINGS).includes('relay.sh') ? 'too early' : 'background');
+        },
+        ...parts,
+      },
+    },
+    {
+      out: write,
+      err: write,
+      ...(answer === undefined ? {} : { ask: async () => answer }),
+    },
+  );
+  return { code, out, calls };
+}
+
+describe('salidium uninstall', () => {
+  it('removes hooks, then servers, then what runs, and keeps everything else', async () => {
+    const context = connected();
+    const { code, out, calls } = await uninstall(context, {
+      yes: true,
+      serviceInstalled: () => true,
+      daemonRunning: async () => true,
+    });
+    expect(code).toBe(0);
+    for (const line of [
+      `Hooks of Claude Code: ${join(context.userHome, SETTINGS)}`,
+      `Hooks of Codex: ${join(context.userHome, HOOKS)}`,
+      `MCP server in claude-code: ${join(context.userHome, '.claude.json')}`,
+      `MCP server in codex: ${join(context.userHome, '.codex/config.toml')}`,
+      'Login service and menu bar',
+      'Salidium running in the background',
+      `Reports and settings: ${context.salidiumHome}`,
+    ])
+      expect(out).toContain(line);
+    expect(calls).toEqual(['background']);
+    expect(JSON.parse(context.read(SETTINGS))).toMatchObject({ theme: 'dark' });
+    expect(context.read(HOOKS)).not.toContain('relay.sh');
+    expect(context.read('.claude.json')).not.toContain('salidium');
+    expect(context.read('.codex/config.toml')).toBe('model = "m"\n');
+    expect(existsSync(context.salidiumHome)).toBe(true);
+
+    const again = await uninstall(context, { yes: true });
+    expect(again.code).toBe(0);
+    expect(again.out).toContain('not connected to any agent');
+  });
+
+  it('changes nothing without a yes', async () => {
+    const context = connected();
+    const files = [SETTINGS, HOOKS, '.claude.json', '.codex/config.toml'];
+    const before = files.map(context.read);
+    const no = await uninstall(context, { answer: false });
+    expect(no.code).toBe(0);
+    const silent = await uninstall(context);
+    expect(silent.code).toBe(1);
+    expect(silent.out).toContain('salidium uninstall --yes');
+    const one = await uninstall(context, { yes: true, extra: 'codex' });
+    expect(one.code).toBe(2);
+    expect([...no.calls, ...silent.calls, ...one.calls]).toEqual([]);
+    expect(files.map(context.read)).toEqual(before);
+  });
+
+  it('removes the rest when one part fails, names it, and exits 1', async () => {
+    const context = connected();
+    const broken = 'model = "m\n[mcp_servers.salidium]\n';
+    writeFileSync(join(context.userHome, '.codex/config.toml'), broken);
+    const { code, out } = await uninstall(context, {
+      yes: true,
+      remove: async () => {
+        throw new Error('process 7 is still running');
+      },
+    });
+    expect(code).toBe(1);
+    expect(out).toContain('MCP server in codex: line 1 is not valid TOML');
+    expect(out).toContain('process 7 is still running');
+    expect(out).not.toContain('Removed.');
+    expect(context.read('.codex/config.toml')).toBe(broken);
+    expect(context.read(SETTINGS)).not.toContain('relay.sh');
+    expect(context.read('.claude.json')).not.toContain('salidium');
+  });
+
+  it('still finds the hooks when the Salidium folder was deleted first', async () => {
+    const context = connected();
+    rmSync(context.salidiumHome, { recursive: true });
+    const { code, out } = await uninstall(context, { yes: true });
+    expect(code).toBe(0);
+    expect(out).not.toContain('Reports and settings:');
+    expect(context.read(SETTINGS)).not.toContain('relay.sh');
+    expect(existsSync(context.salidiumHome)).toBe(false);
+  });
+});
+
+describe('a Salidium folder that is deleted while Salidium runs', () => {
+  it('ends the daemon, which no command could find any more', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-orphan-'));
+    roots.push(root);
+    const home = join(root, 'salidium');
+    const main = join(dirname(fileURLToPath(import.meta.url)), '..', 'main.ts');
+    const daemon = spawn(process.execPath, ['--conditions=development', main, 'daemon'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: {
+        PATH: '/usr/bin:/bin',
+        HOME: root,
+        SALIDIUM_HOME: home,
+        CLAUDE_CONFIG_DIR: join(root, 'claude'),
+        CODEX_HOME: join(root, 'codex'),
+        XDG_DATA_HOME: join(root, 'share'),
+        SALIDIUM_PORT: '0',
+        SALIDIUM_HISTORY_DAYS: '0',
+        SALIDIUM_EXPLAINER: 'off',
+      },
+    });
+    const exit = once(daemon, 'exit');
+    try {
+      // It says so once it is up. Before that it still writes into the folder.
+      await once(daemon.stdout, 'data');
+      expect(existsSync(join(home, 'daemon.json'))).toBe(true);
+      rmSync(home, { recursive: true, maxRetries: 5, retryDelay: 20 });
+      expect(await exit).toEqual([0, null]);
+      expect(existsSync(home)).toBe(false);
+    } finally {
+      daemon.kill('SIGKILL');
+    }
+  }, 30_000);
+});

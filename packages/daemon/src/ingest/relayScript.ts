@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { trustedPathEntries } from '@salidium/adapter-kit';
 import { writePrivateTextAtomic } from '../operations/files.ts';
 import {
+  HOOK_ABANDONED_AFTER_SECONDS,
   HOOK_BREAKER_FILE,
   HOOK_PAUSE_FILE,
   HOOK_QUOTA_LOCK_FILE,
@@ -174,6 +175,23 @@ if [ "$1" = "--send" ]; then
       set +C
     fi
   }
+  # Someone who no longer uses Salidium must not keep a growing copy of their prompts. The file
+  # names carry the time, so the oldest of this provider is the first one the glob finds.
+  NOW="\${FILE##*_}"; NOW="\${NOW%%-*}"
+  set -- "\${FILE%_*}"_*.ready.json
+  OLDEST="\${1##*_}"; OLDEST="\${OLDEST%%-*}"
+  case "$NOW:$OLDEST" in
+    :*|*:|*[!0-9:]*) ;;
+    *)
+      if [ $((NOW - OLDEST)) -gt ${HOOK_ABANDONED_AFTER_SECONDS} ]; then
+        DAEMON_PID=$(sed -n 's/.*"pid": *\\([0-9]*\\).*/\\1/p' "$DAEMON_JSON" 2>/dev/null | head -n1)
+        if [ -z "$DAEMON_PID" ] || ! kill -0 "$DAEMON_PID" 2>/dev/null; then
+          write_pressure_marker "$HOME_DIR/${HOOK_BREAKER_FILE}" "not-running"
+          rm -f "$FILE"
+          exit 0
+        fi
+      fi;;
+  esac
   case "$PRESSURE" in
     shed-first)
       if [ "$PENDING_COUNT" -ge ${MAX_HOOK_SHED_FIRST_PENDING_FILES} ]; then

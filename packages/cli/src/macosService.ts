@@ -73,6 +73,8 @@ export interface MacOSServicePaths {
 export interface MacOSServiceState {
   supported: boolean;
   installed: boolean;
+  /** Login items whose files were deleted with the Salidium folder. macOS still tries to start them. */
+  leftBehind: boolean;
   installedVersion: string | null;
   enabled: boolean;
   daemonLoaded: boolean;
@@ -197,7 +199,23 @@ function assertMacOS(platform: NodeJS.Platform): void {
     throw new Error('the always-on service and menu bar are currently available on macOS only');
 }
 
+/** Our own login items after the folder with their files and ownership marker was deleted. */
+function isLeftBehind(paths: MacOSServicePaths): boolean {
+  if (existsSync(paths.root)) return false;
+  const items = [
+    [paths.daemonPlist, paths.daemonLauncher],
+    [paths.menuPlist, paths.menuLauncher],
+  ].filter(([plist = '']) => existsSync(plist));
+  return (
+    items.length > 0 &&
+    items.every(([plist = '', launcher = '']) =>
+      readFileSync(plist, 'utf8').includes(`<string>${escapePlistText(launcher)}</string>`),
+    )
+  );
+}
+
 function assertOwnedOrAbsent(paths: MacOSServicePaths): void {
+  if (isLeftBehind(paths)) return;
   const hasManagedFiles =
     existsSync(paths.root) || existsSync(paths.daemonPlist) || existsSync(paths.menuPlist);
   if (hasManagedFiles && !existsSync(paths.manifest))
@@ -636,6 +654,7 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
     return {
       supported,
       installed,
+      leftBehind: supported && isLeftBehind(resolved.paths),
       installedVersion: manifest?.salidiumVersion ?? null,
       enabled: false,
       daemonLoaded: false,
@@ -648,6 +667,7 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
   return {
     supported,
     installed,
+    leftBehind: false,
     installedVersion: manifest?.salidiumVersion ?? null,
     enabled: installed && !disabled.has(MACOS_DAEMON_LABEL) && !disabled.has(MACOS_MENU_LABEL),
     daemonLoaded:

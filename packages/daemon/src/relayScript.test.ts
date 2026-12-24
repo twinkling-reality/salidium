@@ -20,6 +20,8 @@ import { describe, expect, it } from 'vitest';
 import { writeRelayScript } from './daemon.ts';
 import { HookIngress } from './ingest/hookIngress.ts';
 import {
+  HOOK_ABANDONED_AFTER_SECONDS,
+  HOOK_BREAKER_FILE,
   HOOK_QUOTA_LOCK_FILE,
   HOOK_QUOTA_REAPING_DIR,
   HOOK_SHED_FIRST_FILE,
@@ -38,6 +40,40 @@ import { createLogger } from './logging/logger.ts';
 import type { SessionRegistry } from './sessions/sessionRegistry.ts';
 
 describe('the installed hook relay', () => {
+  it.each([
+    ['stops saving prompts when nobody collected any for a week', 60, undefined, false],
+    ['still saves them before that', -60, undefined, true],
+    ['still saves them while Salidium is there and only busy', 60, process.pid, true],
+  ])('%s', (_, late, pid, saved) => {
+    const home = mkdtempSync(join(tmpdir(), 'salidium-relay-abandoned-'));
+    try {
+      const relay = writeRelayScript(join(home, 'hooks'), home);
+      const pending = join(home, 'spool', 'pending');
+      mkdirSync(pending, { recursive: true });
+      const now = Math.floor(Date.now() / 1000);
+      const waiting = `codex_${now - HOOK_ABANDONED_AFTER_SECONDS - late}-1-aa.ready.json`;
+      writeFileSync(join(pending, waiting), '{}');
+      writeFileSync(join(pending, `codex_${now - 5}-1-bb.ready.json`), '{}');
+      // Nothing listens on this port, as with a daemon that is too busy to answer.
+      if (pid) writeFileSync(join(home, 'daemon.json'), `{"pid": ${pid}, "port": 1, "token": "a"}`);
+      const file = join(pending, `codex_${now}-2-cc.json`);
+      writeFileSync(file, '{"hook_event_name":"UserPromptSubmit","prompt":"private"}');
+      const send = spawnSync('/bin/sh', [relay, '--send', 'codex', 'Unknown', 'lifecycle', file]);
+      expect(send.status).toBe(0);
+      expect(existsSync(file)).toBe(false);
+      expect(existsSync(file.replace('.json', '.ready.json'))).toBe(saved);
+      expect(existsSync(join(pending, waiting))).toBe(true);
+      expect(existsSync(join(home, HOOK_BREAKER_FILE))).toBe(!saved);
+      if (!saved)
+        expect(JSON.parse(readFileSync(join(home, HOOK_BREAKER_FILE), 'utf8'))).toMatchObject({
+          reason: 'not-running',
+          provider: 'codex',
+        });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('honours pause before reading stdin or starting a sender', () => {
     const root = mkdtempSync(join(tmpdir(), 'salidium-relay-pause-'));
     try {

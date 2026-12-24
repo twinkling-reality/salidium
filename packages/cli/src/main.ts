@@ -66,6 +66,7 @@ import {
   validateDaemonEnvironment,
 } from './commands/shared.ts';
 import { maintenanceCommand, statusCommand } from './commands/status.ts';
+import { runUninstallCommand } from './commands/uninstall.ts';
 import { runVerifyCommand } from './commands/verify.ts';
 import { runConsumerCommand } from './consumerCommand.ts';
 import { explanationMode } from './explanationMode.ts';
@@ -106,6 +107,8 @@ Usage:
                                 --detail=summary|detail|source, --width=N
   salidium install-hooks [claude-code|codex|all]    Register Salidium hooks (default: all present)
   salidium uninstall-hooks [claude-code|codex|all]
+  salidium uninstall [--yes]    Remove Salidium from every agent, the login items and the
+                                background. Lists what it found, asks first, and keeps your data
   salidium doctor               Check the local setup and collection health
   salidium doctor --bundle      Preview and write a redacted local diagnostic bundle
                                 --dry-run previews only; --output=PATH selects the destination
@@ -290,7 +293,11 @@ async function main(argv: string[]): Promise<number> {
     case 'daemon': {
       validateDaemonEnvironment();
       if (!argv.includes('--no-resume')) endStop(salidiumHome);
-      const handle = await startDaemon({ home: salidiumHome, version: VERSION });
+      const handle = await startDaemon({
+        home: salidiumHome,
+        version: VERSION,
+        onOrphaned: () => shutdown(),
+      });
       const shutdown = () => void handle.stop().then(() => process.exit(0));
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
@@ -459,6 +466,8 @@ async function main(argv: string[]): Promise<number> {
     case 'install-hooks':
     case 'uninstall-hooks':
       return runHooksCommand(cmd, arg);
+    case 'uninstall':
+      return runUninstallCommand(arg, { yes: assumeYes }, terminalIo());
     case 'audit-claims':
       return runAuditClaimsCommand(argv);
     case 'reingest':
