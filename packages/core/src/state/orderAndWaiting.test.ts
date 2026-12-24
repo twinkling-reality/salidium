@@ -230,6 +230,56 @@ describe('rule 22: waiting for you', () => {
     },
   );
 
+  it('holds two requests with the same words, each until its own call has a result', () => {
+    const { b, start } = begin();
+    const two = (one: string, other: string) => {
+      const test = (id: string, agent: string) =>
+        by(agent, b.toolCalled(id, 'Bash', command('npm test'), 'Run: npm test'));
+      const asks = () => b.permission('Bash', 'Run: npm test');
+      const ends = (id: string, agent: string) => by(agent, b.toolCompleted(id, 'Bash', ok));
+      const both = [...start, test('a', 'agent-a'), test('b', 'agent-b'), asks(), asks()];
+      const left = [...both, ends(one, `agent-${one}`)];
+      expect(read(left).state.waits).toMatchObject([{ callId: other }]);
+      expect(read([...left, ends(other, `agent-${other}`)]).state.waits).toEqual([]);
+    };
+    two('a', 'b');
+    two('b', 'a');
+  });
+
+  it('holds the request of the first of two calls of one tool when the second one ends', () => {
+    const { b, start } = begin();
+    const tool = 'mcp__shop__add';
+    const adds = (id: string) =>
+      b.toolCalled(id, tool, { kind: 'mcp', server: 'shop', tool: 'add' }, 'shop: add');
+    const asked = [...start, adds('a'), adds('b'), b.permission(tool, 'shop: add')];
+    const second = [...asked, b.toolCompleted('b', tool, ok)];
+    expect(read(second).summary.status).toBe('waiting');
+    expect(read([...second, b.toolCompleted('a', tool, ok)]).summary.status).toBe('working');
+    // The answer to the first one is no answer to the second.
+    const both = [...asked, b.permission(tool, 'shop: add'), b.toolCompleted('a', tool, ok)];
+    expect(read(both).state.waits).toMatchObject([{ callId: 'b' }]);
+  });
+
+  it.each([0, 1, 2])(
+    'finds the call that is read after its request, beside %d others',
+    (others) => {
+      const { b, start } = begin();
+      const beside = Array.from({ length: others }, (_, n) =>
+        b.toolCalled(`dev${n}`, 'Bash', command(`npm run dev${n}`), `Run: npm run dev${n}`),
+      );
+      const asked = [
+        ...start,
+        ...beside,
+        b.permission('Bash', 'Run: git push'),
+        b.toolCalled('push', 'Bash', command('git push'), 'Run: git push'),
+        b.toolCalled('look', 'Read', { kind: 'fileRead', path: 'a.ts' }),
+        b.toolCompleted('look', 'Read', ok),
+      ];
+      expect(read(asked).state.waits).toMatchObject([{ callId: 'push' }]);
+      expect(read([...asked, b.toolCompleted('push', 'Bash', ok)]).summary.status).toBe('working');
+    },
+  );
+
   it('does not wait on a request that is read after its result', () => {
     const { b, start } = begin();
     const call = b.toolCalled('push', 'Bash', command('git push'), 'Run: git push');

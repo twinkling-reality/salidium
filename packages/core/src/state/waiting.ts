@@ -41,9 +41,16 @@ export function agentMovedOn(
   callId: string,
   ts: string,
 ): void {
+  const call = ownEntry(state.activities, callId);
   stopWaiting(state, (wait) => {
     if (wait.agentId !== agentId) return false;
     if (wait.callId !== undefined) return wait.callId === callId;
+    if (wait.kind === 'permission' && call && isAskedBy(call, wait.summary)) {
+      // The request was read just before its own call.
+      wait.callId = callId;
+      wait.among = undefined;
+      return false;
+    }
     if (wait.among) {
       // Calls run beside each other, so another one, and the end of one of these, answers nothing.
       wait.among = wait.among.filter((id) => id !== callId);
@@ -52,6 +59,9 @@ export function agentMovedOn(
     return wait.kind !== 'question' && ts >= wait.since;
   });
 }
+
+const isAskedBy = (a: Activity, words: string) =>
+  a.endedAt === undefined && a.title === clip(words, 200);
 
 /** A hook of Codex calls each command tool Bash, and its record has the name of the tool. */
 const COMMAND_TOOL = /^(?:Bash|shell|shell_command|exec_command)$/;
@@ -67,19 +77,23 @@ export function onPermissionRequested(
   state: RunState,
   e: StoredEventOf<'permission.requested'>,
 ): void {
-  const title = clip(e.summary, 200);
   const calls = [...state.activityOrder]
     .reverse()
     .flatMap((id) => ownEntry(state.activities, id) ?? [])
     .filter((a) => isAskedTool(a, e.toolName) && a.startedAt <= e.ts);
   const asked = calls.filter((a) => a.agentId === e.agentId);
   const running = asked.filter((a) => a.endedAt === undefined);
+  const held = new Set(state.waits?.map(({ callId }) => callId));
+  // Of calls with the same words the oldest asks first, and one that asks already does not again.
+  const next = (some: Activity[]) => {
+    const same = some.filter((a) => isAskedBy(a, e.summary));
+    return same.findLast((a) => !held.has(a.callId)) ?? same[0];
+  };
   const call =
-    running.find((a) => a.title === title) ??
+    next(running) ??
     // The request of a subagent does not always say whose it is. Its words do.
-    (e.agentId ? undefined : calls.find((a) => a.title === title && a.endedAt === undefined)) ??
-    asked.find((a) => a.title === title) ??
-    (running.length === 1 ? running[0] : undefined);
+    (e.agentId ? undefined : next(calls)) ??
+    asked.find((a) => a.title === clip(e.summary, 200));
   if (call?.endedAt !== undefined && call.endedAt >= e.ts) return;
   const agentId = call?.agentId ?? e.agentId;
   if (turnIsOver(state, agentId, e.ts)) return;
@@ -91,7 +105,7 @@ export function onPermissionRequested(
     epistemic: 'observed',
     ...(agentId ? { agentId } : {}),
     ...(call && call.endedAt === undefined ? { callId: call.callId } : {}),
-    ...(!call && running.length > 1 ? { among: running.map((a) => a.callId) } : {}),
+    ...(!call && running.length > 0 ? { among: running.map((a) => a.callId) } : {}),
   });
 }
 
