@@ -45,6 +45,7 @@ import {
   printedUrl,
   readEffectiveOperationalConfig,
   salidiumHome,
+  sayPauseGoesOn,
   setCollectionState,
   settleOfflineRetention,
   stopDaemon,
@@ -386,6 +387,7 @@ export async function serviceCommand(
     await implicitlyResumeCollection();
     const paths = activateMacOSService(serviceOptions);
     const running = await ensureDaemon();
+    if (!options.quiet) sayPauseGoesOn();
     if (!options.quiet) {
       if (options.json)
         process.stdout.write(
@@ -416,6 +418,7 @@ export async function serviceCommand(
     await implicitlyResumeCollection();
     activateMacOSService(serviceOptions);
     const running = await ensureDaemon();
+    if (!options.quiet) sayPauseGoesOn();
     if (!options.quiet)
       process.stdout.write(
         options.json

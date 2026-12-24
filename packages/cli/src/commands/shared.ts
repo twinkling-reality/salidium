@@ -13,6 +13,7 @@ import {
   daemonPaths,
   defaultUiDist,
   effectiveCadence,
+  endStop,
   evaluateLocalAlerts,
   getExplainerStatus,
   historyIsClaimed,
@@ -314,7 +315,7 @@ export function collectionStatusLabel(status: CollectionStatus): string {
     return status.state === 'paused' ? 'Paused; until when cannot be read' : 'Active';
   const until = personalPauseUntil();
   if (status.pause.reason === 'stop')
-    return `On hold until Salidium starts${until ? `; your pause goes on until ${until}` : ''}`;
+    return `On hold until Salidium starts${until ? `. Your pause goes on until ${until}` : ''}`;
   return `Paused until ${status.pause.expiresAt}, or until \`npx salidium resume\``;
 }
 
@@ -322,6 +323,15 @@ export function collectionStatusLabel(status: CollectionStatus): string {
 export function personalPauseUntil(now = new Date()): string | undefined {
   const until = readCollectionPause(salidiumHome)?.manualUntil;
   return until != null && Date.parse(until) > now.getTime() ? until : undefined;
+}
+
+/** For a command that starts Salidium: a person who starts it may expect that it records again. */
+export function sayPauseGoesOn(): void {
+  const until = personalPauseUntil();
+  if (until !== undefined)
+    process.stderr.write(
+      `Your pause goes on until ${until}. End it with \`npx salidium resume\`.\n`,
+    );
 }
 
 export function hookStatusLabel(status: string | null): string {
@@ -369,8 +379,13 @@ export async function setCollectionState(
   return collectionStatus(daemon, presence, configuredHookPresent());
 }
 
+/** Ends a stop, a pause whose time is over or one nobody can read, and leaves a person's own pause. */
 export async function implicitlyResumeCollection(): Promise<void> {
   if (!existsSync(daemonPaths(salidiumHome).pauseFile)) return;
+  if (personalPauseUntil() !== undefined) {
+    endStop(salidiumHome);
+    return;
+  }
   const daemon = readDaemonJson(salidiumHome);
   if (daemon && (await presenceOf(daemon)) === 'reachable') {
     try {

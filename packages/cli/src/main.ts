@@ -62,6 +62,7 @@ import {
   printedUrl,
   queueLabel,
   salidiumHome,
+  sayPauseGoesOn,
   setCollectionState,
   stopDaemon,
   uiUrl,
@@ -73,7 +74,7 @@ import { runUninstallCommand } from './commands/uninstall.ts';
 import { runVerifyCommand } from './commands/verify.ts';
 import { runConsumerCommand } from './consumerCommand.ts';
 import { explanationMode } from './explanationMode.ts';
-import { clearsPauseOnRun } from './pauseOnRun.ts';
+import { clearsPauseOnRun, startsDaemon } from './pauseOnRun.ts';
 
 const HELP = `salidium: turn a Claude Code or Codex run into a visual report, not a transcript to scroll.
 
@@ -225,10 +226,10 @@ Environment:
                          way; read only while salidium/opencode is enabled
 
 Native Windows imports transcript history but does not install the POSIX live-hook relay.
-A pause lasts until the time it names, or until \`npx salidium resume\`. Looking at something, such as
-\`npx salidium status\`, and changing a setting do not end it. Starting Salidium (up, start, open,
-restart, setup) does, unless you add --no-resume. After \`npx salidium stop\` or service disable, new
-work waits until Salidium starts again.
+A pause lasts until the time it names, or until \`npx salidium resume\`. No other command ends it; one
+that starts Salidium says that the pause goes on. After \`npx salidium stop\` or service disable, new
+work waits until Salidium starts again (up, start, open, restart, setup). With --no-resume it goes on
+waiting, for a caller that cannot show that anything changed.
 `;
 
 /** Output, and a question only where a person can see it and answer. */
@@ -293,6 +294,7 @@ async function main(argv: string[]): Promise<number> {
   const [cmd = 'up', arg, ...args] = positional;
   if (clearsPauseOnRun(cmd, arg, argv, readCollectionPause(salidiumHome)))
     await implicitlyResumeCollection();
+  if (startsDaemon(cmd) && !argv.includes('--no-resume') && !quiet) sayPauseGoesOn();
   switch (cmd) {
     case 'help':
     case '--help':

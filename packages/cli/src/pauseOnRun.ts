@@ -22,7 +22,7 @@ import type { CollectionPause } from '@salidium/daemon';
  * - `lifecycle` exists to preserve or change collection state itself, which is the ADR's own list.
  * - `worker` is a private entrypoint the daemon spawns itself. `__storage-composition` runs every
  *   time Analyze is pressed, and if it resumed, that press would silently undo a deliberate pause.
- * - `starts-daemon` brings back the process that drains the queue.
+ * - `starts-daemon` brings back the process that drains the queue, and so ends a stop.
  * - `daemon` is that process. The login service runs it after a crash or a restart of the computer, and
  *   `storage compact` after its work, so it ends a stop and leaves a person's own pause (`endStop`).
  * - `ordinary` is everything else, and is the recovery step ADR 0003 describes: it ends only a pause
@@ -90,20 +90,19 @@ export const PAUSE_POLICY = {
 >;
 
 /**
- * A pause a person set holds until the time they were told, or until `resume`. A command that only
- * looks at something or sets something does not end it: a person who looks whether the pause holds
- * must not end it by looking.
+ * A pause a person set holds until the time they were told, or until `resume`. No other command ends
+ * it: a person who looks whether the pause holds, or opens a report during it, must not end it by that.
  *
  * What ADR 0003 calls recovery is for a marker whose only owner has died: the running daemon ends a
- * pause at its time, so a daemon that crashed leaves one that nothing ends. The next ordinary command
- * clears it when its time is over. It also clears a marker that nobody can read, which may be of any
- * age.
+ * pause at its time, so a daemon that crashed leaves one that nothing ends. The next command clears
+ * it when its time is over. It also clears a marker that nobody can read, which may be of any age.
  *
  * A pause written by `stop` or `service disable` has no such owner. Those commands pause and then
  * remove the daemon on purpose, so the marker is the only thing keeping hooks from spooling into a
  * queue nothing drains, and it is not stale while the daemon is down: it is doing its job. Only a
- * command that starts the daemon again ends it, because that restores what the pause stood in for.
- * Asking for the status of a stopped Salidium leaves it stopped.
+ * command that starts the daemon again ends it, because that restores what the pause stood in for. A
+ * pause a person set before that stop goes on (`implicitlyResumeCollection`). Asking for the status of
+ * a stopped Salidium leaves it stopped.
  *
  * `--no-resume` is for a caller whose surface cannot show that recovery happened.
  */
@@ -118,13 +117,21 @@ export function clearsPauseOnRun(
   const policy = Object.hasOwn(PAUSE_POLICY, command)
     ? PAUSE_POLICY[command as keyof typeof PAUSE_POLICY]
     : undefined;
-  if (policy === 'starts-daemon') return true;
-  if (policy !== 'ordinary') return false;
+  if (policy !== 'ordinary' && policy !== 'starts-daemon') return false;
   if (
     (command === 'storage' || command === 'maintenance') &&
     (argument === 'optimize' || argument === 'compact')
   )
     return false;
   if (!pause) return true;
-  return pause.reason === 'manual' && Date.parse(pause.expiresAt) <= now.getTime();
+  if (pause.reason === 'stop') return policy === 'starts-daemon';
+  return Date.parse(pause.expiresAt) <= now.getTime();
+}
+
+/** Whether a command brings the daemon back, so that a person may expect new work to be recorded. */
+export function startsDaemon(command: string): boolean {
+  return (
+    Object.hasOwn(PAUSE_POLICY, command) &&
+    PAUSE_POLICY[command as keyof typeof PAUSE_POLICY] === 'starts-daemon'
+  );
 }

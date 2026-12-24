@@ -73,6 +73,25 @@ describe('a pause a person set', () => {
     expect(paused()).toBe(true);
   }, 60_000);
 
+  it('stays when Salidium is started again, until `resume`, and the start says so', () => {
+    expect(run('start').status).toBe(0);
+    expect(run('pause').status).toBe(0);
+    const { expiresAt } = JSON.parse(readFileSync(join(home, 'hooks-paused'), 'utf8')) as {
+      expiresAt: string;
+    };
+    const said = `Your pause goes on until ${expiresAt}. End it with \`npx salidium resume\`.\n`;
+    expect(run('start').stderr).toBe(said);
+    expect(paused()).toBe(true);
+    // A stop on top of the pause ends with the next start, and the pause goes on.
+    expect(run('stop').status).toBe(0);
+    expect(run('status').stdout).toContain('Your pause');
+    expect(run('restart', '--no-open').stderr).toBe(said);
+    expect(run('status').stdout).toContain(`Collection: Paused until ${expiresAt}, or until`);
+    expect(run('resume').status).toBe(0);
+    expect(paused()).toBe(false);
+    expect(run('start').stderr).toBe('');
+  }, 90_000);
+
   it.each(['compact', 'optimize'])(
     'stays when storage is made smaller with `storage %s`',
     (command) => {

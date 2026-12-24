@@ -20,16 +20,15 @@ describe('which commands clear a pause', () => {
    * The regression this guards. `salidium pause` said that it holds until its time or until `resume`,
    * and `salidium status`, run to see whether it does, ended it without a word.
    */
-  it('lets no command that looks or sets something end a pause that still runs', () => {
-    for (const [command, policy] of Object.entries(PAUSE_POLICY))
-      if (policy === 'ordinary')
-        expect(clearsPauseOnRun(command, undefined, [], manual), command).toBe(false);
+  it('lets no command but `resume` end a pause that still runs', () => {
+    for (const command of Object.keys(PAUSE_POLICY))
+      expect(clearsPauseOnRun(command, undefined, [], manual), command).toBe(false);
     expect(clearsPauseOnRun('storage', 'composition', [], manual)).toBe(false);
   });
 
   it('lets an ordinary command recover a pause whose daemon died before its end', () => {
     const over = pause('manual', -1000);
-    for (const command of ['status', 'show', 'storage', 'config', 'doctor', 'forget'])
+    for (const command of ['status', 'show', 'storage', 'config', 'doctor', 'forget', 'open'])
       expect(clearsPauseOnRun(command, undefined, [], over), command).toBe(true);
     // A marker that cannot be read stays recoverable.
     expect(clearsPauseOnRun('status', undefined, [], undefined)).toBe(true);
@@ -90,13 +89,13 @@ describe('which commands clear a pause', () => {
   });
 
   it('honours --no-resume for a caller that has already seen the daemon answer', () => {
-    expect(clearsPauseOnRun('open', undefined, ['open', '--no-resume'], manual)).toBe(false);
+    expect(clearsPauseOnRun('open', undefined, ['open', '--no-resume'], stop)).toBe(false);
     expect(
       clearsPauseOnRun('status', undefined, ['status', '--json', '--no-resume'], undefined),
     ).toBe(false);
     expect(clearsPauseOnRun('up', undefined, ['--no-resume'], stop)).toBe(false);
     // Opt-in only: every other caller keeps the documented recovery behaviour.
-    expect(clearsPauseOnRun('open', undefined, ['open'], manual)).toBe(true);
+    expect(clearsPauseOnRun('open', undefined, ['open'], stop)).toBe(true);
   });
 
   /*

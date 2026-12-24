@@ -39,13 +39,14 @@ instead of a claim the implementation cannot keep.
 5. Size-based destructive retention is deferred until lossless waste is reclaimed and the product
    can preview what a byte target would actually delete. Database file size is not treated as an
    exact measure of deletable session content.
-6. An ordinary pause is a 24-hour lease. The running daemon clears it when it expires. A CLI command
-   that inspects or configures something leaves a running lease alone: a person who asks whether the
-   pause holds must not end it by asking. When the daemon died before the lease ran out, the next
-   ordinary command clears it, as it clears a marker that cannot be read. A pause written by
+6. An ordinary pause is a 24-hour lease. The running daemon clears it when it expires. No CLI
+   command but `salidium resume` ends a running lease: a person who asks whether the pause holds, or
+   opens a report during it, must not end it by that. A command that starts Salidium says that the
+   pause goes on. When the daemon died before the lease ran out, the next ordinary command clears it,
+   as it clears a marker that cannot be read. A pause written by
    `salidium stop` stays in place across inspection and configuration commands until Salidium is
-   explicitly started, opened, restarted, or resumed. A daemon that starts by itself, after a crash
-   or at login, ends a stop and leaves a pause a person set until its lease runs out.
+   explicitly started, opened, restarted, or resumed. A start, by a person or by the login service,
+   ends the stop and leaves a pause a person set until its lease runs out.
    State-preserving lifecycle and offline maintenance commands never implicitly resume collection.
    The relay keeps the zero-subprocess marker check. If the daemon crashes while paused and no later
    command is run, automatic wall-clock expiry is not guaranteed; the next command that resumes

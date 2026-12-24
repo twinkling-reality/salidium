@@ -137,11 +137,10 @@ until you start, open, or resume Salidium (`salidium`, `salidium start`, `salidi
 `salidium restart`, `salidium resume`), or until the background service starts again by itself.
 
 Use `salidium pause` to stop new hook and transcript observations without stopping the interface.
-The pause lasts until the time it names, 24 hours later, or until `salidium resume`. Looking at
-something or changing a setting does not end it, and `salidium status` says until when it lasts. A
-background service that starts again by itself, after a crash or a restart of the computer, leaves it
-in place. Starting or opening Salidium yourself ends it, unless you add `--no-resume`. When
-Salidium was not running at the time a pause should have ended, the next command or start ends it.
+The pause lasts until the time it names, 24 hours later, or until `salidium resume`. No other command
+ends it, and neither does a crash or a restart of the computer. `salidium status` says until when it
+lasts, and a command that starts or opens Salidium says that it goes on. When Salidium was not running
+at the time a pause should have ended, the next command or start ends it.
 
 What your agents do during such a pause is never recorded: Salidium keeps the start and end of the
 pause, and leaves out everything the transcripts date between them, with the results of calls that
