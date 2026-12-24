@@ -446,6 +446,20 @@ function otherProcessRuns(pid: number): boolean {
 }
 
 /**
+ * An attempt that was called off before the swap has taken the store out of WAL mode, and so has a
+ * tool that copied it. In any other mode a commit of the copy also has to lock the attached source,
+ * which is being read, and SQLite refuses. The daemon opens every store this way.
+ */
+function useWriteAheadLog(path: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('PRAGMA journal_mode = WAL');
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Rewrites the authoritative store into a verified sibling, then atomically swaps one directory
  * entry. The source is not changed until the copy has passed counts, logical digests, and SQLite's
  * integrity check. A hard-link rollback copy remains until the replacement reopens successfully.
@@ -494,6 +508,7 @@ export function optimizeStoreLayout(
     throw new Error(
       `storage optimization needs ${requiredFreeBytes} free bytes; ${availableBytes} are available`,
     );
+  useWriteAheadLog(path);
 
   const suffix = `${process.pid}-${Date.now()}`;
   const targetPath = `${path}.optimizing-${suffix}`;

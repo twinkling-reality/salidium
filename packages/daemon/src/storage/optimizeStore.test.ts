@@ -40,8 +40,9 @@ function event(seq: number, text: string): StoredEvent {
   };
 }
 
-function seedLegacyStore(): StoredEvent[] {
+function seedLegacyStore(more = 0): StoredEvent[] {
   const events = [event(0, 'small'), event(1, 'large '.repeat(2_000))];
+  for (let seq = 2; seq < 2 + more; seq++) events.push(event(seq, 'more'));
   const store = new SqliteStore(path);
   store.insertEvents(events);
   store.saveCheckpoint(
@@ -216,6 +217,17 @@ describe('offline storage layout optimization', () => {
   );
 
   // Version 0.9.0 does not know the claim on the history, so its commands can write meanwhile.
+  it('optimizes a store that is not in WAL mode, as an attempt that was called off leaves it', () => {
+    // More than one transaction copies.
+    const events = seedLegacyStore(2_500);
+    const db = new DatabaseSync(path);
+    expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('delete');
+    db.close();
+    const result = optimizeStoreLayout(path, { availableBytes: Number.MAX_SAFE_INTEGER });
+    expect(result.eventRows).toBe(events.length);
+    expect(result.layout.optimized).toBe(true);
+  });
+
   it('does not lose a retention limit that is chosen after its table was copied', () => {
     seedLegacyStore();
     expect(() =>
