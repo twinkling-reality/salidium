@@ -16,6 +16,7 @@ const FAIL = ' Test Files  1 failed (1)\n      Tests  2 failed | 10 passed (12)\
 const PAY = 'src/pay.ts';
 
 type Records = Array<string | [name: string, change: FileChange['change']]>;
+/** A string is a file that an edit tool changed, and with a `+` before it one that it made. */
 type Step = string | { run: string; prints?: string; exit?: number; records?: Records };
 const TESTS: Step = { run: 'npx vitest run', prints: PASS };
 
@@ -40,7 +41,12 @@ function read(steps: Step[], { cwd = ROOT, says = 'Done.' } = {}) {
   steps.forEach((step, index) => {
     const id = `c${index}`;
     if (typeof step === 'string') {
-      events.push(...b.edit(id, whole(step), 3, 1));
+      const [called, done] = b.edit(id, whole(step.replace(/^\+/, '')), 3, 1);
+      if (step.startsWith('+') && done?.kind === 'tool.completed') {
+        const result = done.result as { changes: FileChange[] };
+        for (const change of result.changes) change.change = 'add';
+      }
+      events.push(called as StoredEvent, done as StoredEvent);
       return;
     }
     const prints = step.prints ?? '';
@@ -175,9 +181,10 @@ describe('a file whose place or owner changes later', () => {
 
 describe('what the work leaves behind', () => {
   it.each([
-    '/private/tmp/claude-501/x/scratchpad/plan.md',
-    '/tmp/fix.py',
-    '/var/folders/ab/T/x.json',
+    '+/private/tmp/claude-501/x/scratchpad/plan.md',
+    '+/tmp/fix.py',
+    '+/var/folders/ab/T/x.json',
+    { run: 'git clone x /tmp/x', records: ['/tmp/x/a.ts'] },
     '/Users/sam/.claude/projects/shop/memory/MEMORY.md',
     { run: 'npm i', records: ['node_modules/.vite/results.json'] },
     { run: 'python3 a.py', records: ['pkg/__pycache__/pay.cpython-312.pyc'] },
@@ -198,6 +205,7 @@ describe('what the work leaves behind', () => {
     'src/coverage/styles.css',
     'src/coverage/plans.json',
     'packages/a/test-results/table.ts',
+    '/tmp/clone/src/a.ts',
     '/Users/sam/.claude/settings.json',
     '/work/other/src/a.ts',
   ])('is not this: %s', (path) => {
@@ -205,12 +213,12 @@ describe('what the work leaves behind', () => {
   });
 
   it('names two and counts the rest', () => {
-    const { view } = session(PAY, '/tmp/a.py', '/tmp/b.py', '/tmp/c.py', '/tmp/d.py');
+    const { view } = session(PAY, '+/tmp/a.py', '+/tmp/b.py', '+/tmp/c.py', '+/tmp/d.py');
     expect(view.changes.scratch?.text).toBe('4 scratch files not counted: d.py, c.py and 2 more.');
   });
 
   it('is the work itself when all of it was done in a temporary folder', () => {
-    const { files, trust } = read(['/tmp/demo/a.ts', TESTS, '/tmp/demo/b.ts']);
+    const { files, trust } = read(['+/tmp/demo/a.ts', TESTS, '+/tmp/demo/b.ts']);
     expect([files.length, trust]).toEqual([2, 'unchecked']);
     const inside = read(['/tmp/demo/a.ts', '/tmp/demo/b.ts'], { cwd: '/tmp/demo' });
     expect(inside.files).toHaveLength(2);

@@ -26,26 +26,28 @@ const DOCUMENT = /\.(?:md|markdown|rst|adoc|log)$|(?:^|\/)docs?\/(?:.*\/)?[^/]*\
 
 const known = new WeakMap<RunState, { cwd: string; groups: Map<string, FileGroup> }>();
 
-function groupOfPath(state: RunState, path: string, meant: boolean): FileGroup {
+function groupOfPath(state: RunState, file: FileState): FileGroup {
   let memory = known.get(state);
   if (memory?.cwd !== state.cwd) {
     memory = { cwd: state.cwd, groups: new Map() };
     known.set(state, memory);
   }
-  const key = meant ? `${path}\0` : path;
+  const { path } = file;
+  const key = file.meant ? `${path}\0${file.wasThere === true}` : path;
   let group = memory.groups.get(key);
   if (group === undefined) {
-    group = readPath(path, state.cwd, meant);
+    group = readPath(file, state.cwd);
     memory.groups.set(key, group);
   }
   return group;
 }
 
-function readPath(path: string, cwd: string, meant: boolean): FileGroup {
+function readPath({ path, meant, wasThere }: FileState, cwd: string): FileGroup {
   const whole = resolveFolder(cwd || undefined, path) ?? path;
   const inside = cwd !== '' && isWithinFolder(cwd, whole);
   if (!meant && LEFT_BEHIND.test(inside ? pathBelow(cwd, whole) : whole)) return 'scratch';
-  if (!inside && (MEMORY.test(whole) || (cwd !== '' && TEMPORARY.test(whole)))) return 'scratch';
+  if (!inside && MEMORY.test(whole)) return 'scratch';
+  if (!inside && !wasThere && cwd !== '' && TEMPORARY.test(whole)) return 'scratch';
   return DOCUMENT.test(whole) ? 'document' : 'judged';
 }
 
@@ -53,7 +55,7 @@ function readPath(path: string, cwd: string, meant: boolean): FileGroup {
 const isPassing = (file: FileState) => file.printed === true || (file.made && file.gone) === true;
 
 export function groupOf(state: RunState, file: FileState): FileGroup {
-  return isPassing(file) ? 'scratch' : groupOfPath(state, file.path, file.meant === true);
+  return isPassing(file) ? 'scratch' : groupOfPath(state, file);
 }
 
 /**

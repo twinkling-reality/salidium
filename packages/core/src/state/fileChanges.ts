@@ -170,6 +170,7 @@ export function applyFileChange(
   };
   if (!existing) {
     if (change.change === 'add' && !change.movedFrom) file.made = true;
+    else if (byTool) file.wasThere = true;
     setEntry(state.files, change.path, file);
     state.counters.filesChanged += 1;
   }

@@ -209,6 +209,8 @@ export interface FileState {
   printed?: true;
   /** An edit tool changed it, so it is no leftover, wherever it lies in the project. */
   meant?: true;
+  /** And that was its first change here, so it was there before: no temporary file of this work. */
+  wasThere?: true;
 }
 
 /** A command that writes, but whose words do not say which files. */
