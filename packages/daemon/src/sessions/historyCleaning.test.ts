@@ -353,6 +353,38 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
   });
 
+  it('gives each secret of a session a number of its own, also after a stop', async () => {
+    const id = 'claude-code:numbers';
+    const path = join(newHome(), 'salidium.db');
+    const store = new SqliteStore(path);
+    const [first, ...rest] = sessionEvents(id, 12).slice(-12);
+    if (!first) throw new Error('no events');
+    const secret = (letter: string) => `ghp_${`${letter}7Kd2`.repeat(8)}`.slice(0, 40);
+    const texts = [secret('a'), secret('b'), ...rest.map((_, n) => secret('cdefghijklm'[n] ?? ''))];
+    store.insertEvents(
+      texts
+        .slice(0, 12)
+        .map((text, seq) => ({ ...first, id: `${id}#n${seq}`, seq, text }) as never),
+    );
+    store.upsertSession(blank(id));
+    for (let runs = 0; store.historyCleaning()?.phase !== 'done' && runs < 100; runs++) {
+      let slices = 0;
+      const cleaning = clean(store, {
+        sliceMs: -1,
+        yieldToLoop: async () => {
+          slices += 1;
+          if (slices === 6) void cleaning.stop();
+        },
+      });
+      cleaning.start();
+      await cleaning.settled();
+    }
+    const kept = store.eventsAfter(id, -1).map((event) => 'text' in event && event.text);
+    expect(JSON.stringify(kept).match(/#\d+\]/g)).toHaveLength(12);
+    expect(new Set(kept).size).toBe(12);
+    store.close();
+  });
+
   it('lets another writer in between its slices, and waits when one is at work', async () => {
     const home = newHome();
     const path = oldStore(home);
