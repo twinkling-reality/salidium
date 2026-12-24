@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { inspectQueue, readDaemonJson, readSettingsText } from '@salidium/daemon';
+import { inspectQueue, readDaemonJson } from '@salidium/daemon';
 import { type ProviderIntegration, providerIntegrations } from '../integrations.ts';
 import { inspectMacOSService } from '../macosService.ts';
 import type { CompanionCliIo } from './companion.ts';
@@ -35,7 +35,7 @@ export interface UninstallOptions {
 /** Whether settings that cannot be parsed name Salidium. `undefined` when they cannot be read. */
 function namesSalidium(path: string): boolean | undefined {
   try {
-    return /salidium/i.test(readSettingsText(path) ?? '');
+    return /salidium/i.test(readFileSync(path, 'latin1'));
   } catch {
     return undefined;
   }

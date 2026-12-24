@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import {
   accessSync,
@@ -53,7 +54,14 @@ function settingsTarget(path: string): string {
 /** The text of a settings file, or `undefined` when there is none. */
 export function readSettingsText(path: string): string | undefined {
   const target = settingsTarget(path);
-  return existsSync(target) ? readFileSync(target, 'utf8') : undefined;
+  if (!existsSync(target)) return undefined;
+  const bytes = readFileSync(target);
+  // Reading it anyway would turn each such letter into the same mark, and that would be written back.
+  if (!isUtf8(bytes))
+    throw new Error(
+      `${path} is not saved as UTF-8, so it was not changed. Save it as UTF-8 and try again`,
+    );
+  return bytes.toString('utf8');
 }
 
 /**

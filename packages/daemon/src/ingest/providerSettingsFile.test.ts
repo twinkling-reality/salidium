@@ -182,6 +182,19 @@ describe('writing provider settings', () => {
     expect(readFileSync(target, 'utf8')).toBe(text);
   });
 
+  it('refuses a file that is not UTF-8, whose letters it could not write back', () => {
+    const { userHome, home, link, target } = linkedHome('.claude/settings.json');
+    const latin1 = Buffer.from('{ "name": "Jos\u00e9" }', 'latin1');
+    writeFileSync(target, latin1);
+    expect(() => connectBuiltInHooks('claude-code', userHome, home, env)).toThrow(
+      `${link} is not saved as UTF-8, so it was not changed`,
+    );
+    expect(readFileSync(target)).toEqual(latin1);
+    writeFileSync(target, '{ "name": "Jos\u00e9 \ufffd" }');
+    connectBuiltInHooks('claude-code', userHome, home, env);
+    expect(readFileSync(target, 'utf8')).toContain('"Jos\u00e9 \ufffd"');
+  });
+
   it('replaces a link where its copy goes, and leaves the file the link leads to', () => {
     const { root, link, target } = linkedHome('.claude/settings.json');
     const before = readFileSync(target, 'utf8');

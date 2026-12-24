@@ -209,6 +209,16 @@ describe('salidium uninstall', () => {
     expect(context.read(SETTINGS)).toBe(broken);
   });
 
+  it('still says that hooks are there when the settings are not UTF-8', async () => {
+    const context = connected();
+    const latin1 = Buffer.from(context.read(SETTINGS).replace('{', '{"a":"\u00e9",'), 'latin1');
+    writeFileSync(join(context.userHome, SETTINGS), latin1);
+    const { code, out } = await uninstall(context, { yes: true });
+    expect(code).toBe(1);
+    expect(out).toMatch(/Not removed:\n {2}Hooks of Claude Code: .*not saved as UTF-8/);
+    expect(readFileSync(join(context.userHome, SETTINGS))).toEqual(latin1);
+  });
+
   it('says which settings it could not look into, without failing', async () => {
     const context = agents();
     rmSync(join(context.userHome, SETTINGS));
