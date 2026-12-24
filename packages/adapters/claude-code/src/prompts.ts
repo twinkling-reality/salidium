@@ -23,7 +23,7 @@ export function isMachineNotice(text: string, origin: unknown): boolean {
   });
   const end = Math.max(...ends);
   if (end < 0) return CUT_NOTICE.test(text);
-  return /^\s*(?:Read the output file[^\n]*\s*)?$/.test(text.slice(end));
+  return /^\s*(?:Read the output file to retrieve [^\n]*\s*)?$/.test(text.slice(end));
 }
 
 export function readTaskNotice(text: string): {

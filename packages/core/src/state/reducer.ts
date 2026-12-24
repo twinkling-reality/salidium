@@ -406,14 +406,13 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   }
   if (!turn) return;
   const { id } = turn;
-  const recovered =
-    turn.outcome === 'failed' &&
-    e.outcome === 'completed' &&
+  // The agent went on after the first end: after an error, or sent back by a stop hook.
+  const wentOn =
     turn.endedAt !== undefined &&
-    e.ts >= turn.endedAt;
-  // The agent went on after the error and finished.
-  if (recovered) state.issues = state.issues.filter((issue) => issue.id !== `turn-failed:${id}`);
-  if (turn.endedAt && !turn.endInferred && !recovered) {
+    e.outcome !== turn.outcome &&
+    (e.ts > turn.endedAt || (e.ts === turn.endedAt && e.outcome === 'completed'));
+  if (wentOn) state.issues = state.issues.filter((issue) => issue.id !== `turn-failed:${id}`);
+  if (turn.endedAt && !turn.endInferred && !wentOn) {
     const before = turn.lastMessage;
     const same = !e.lastMessage || !before || sameAccount(e.lastMessage, before);
     // A stop hook can send the agent back to work: the last account counts, not the first.

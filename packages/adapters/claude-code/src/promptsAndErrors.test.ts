@@ -111,3 +111,19 @@ it('says that a turn failed when nothing came after the error, once', () => {
   const state = read([user('fix it'), failed, failed]);
   expect(turnAfter(state)).toMatchObject({ outcome: 'failed' });
 });
+
+it('says that a turn failed when an error came after the answer that followed an error', () => {
+  const events = read([
+    user('fix it'),
+    failed,
+    answer('All done', {}, { stop_reason: 'end_turn' }),
+    user('Stop hook feedback: the tests fail', { isMeta: true }),
+    failed,
+  ]);
+  expect(turnAfter(events)).toMatchObject({ outcome: 'failed' });
+});
+
+it('takes a request behind the output of a typed command for a request', () => {
+  const text = '<bash-stdout>a</bash-stdout>\nRead the output file and fix the bug';
+  expect(read([user(text)]).filter((event) => event.kind === 'turn.started')).toHaveLength(1);
+});
