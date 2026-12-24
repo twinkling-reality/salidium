@@ -1383,7 +1383,7 @@ describe('what a code cell names, for the rules about sensitive files', () => {
     const id = '11111111-1111-4111-8111-111111111111';
     const texts = parseAll(lines, makeSessionId('codex', id), id).flatMap((event) =>
       event.kind === 'tool.called' && event.input.kind === 'other'
-        ? { [event.callId]: event.input.scriptTexts }
+        ? [{ [event.callId]: event.input.scriptTexts }]
         : [],
     );
     const own = ['cat .env; pnpm dev'];
