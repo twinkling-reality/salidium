@@ -169,6 +169,22 @@ describe('a session resumed after its history was removed', () => {
     expect(reported).toEqual([sessionId]);
   });
 
+  it('names the time it was forgotten, so that work after each start is one gap', async () => {
+    await read();
+    registry.forget(sessionId);
+    const forgotten = store.sessionTombstone(sessionId)?.deletedAt;
+    const since: string[] = [];
+    for (const year of ['2126', '2127']) {
+      close();
+      open();
+      registry.onForgottenActivity = (_id, at) => since.push(at);
+      appendFileSync(file, after.replaceAll('2026-12-20T', `${year}-12-20T`));
+      store.clearSourceCursors(sessionId);
+      await read();
+    }
+    expect(since).toEqual([forgotten, forgotten]);
+  });
+
   it('puts work in a forgotten session in the ledger of collection gaps', async () => {
     const home = join(tmp, 'salidium');
     let daemon: DaemonHandle | undefined;

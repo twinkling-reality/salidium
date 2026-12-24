@@ -421,7 +421,7 @@ export class SessionRegistry {
     if (!tombstone.expired) {
       if (!this.reportedForgotten.has(sessionId)) {
         this.reportedForgotten.add(sessionId);
-        this.onForgottenActivity?.(sessionId, later[0]?.ts ?? tombstone.deletedAt);
+        this.onForgottenActivity?.(sessionId, tombstone.deletedAt);
       }
       return [];
     }
