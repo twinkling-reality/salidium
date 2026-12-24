@@ -93,13 +93,41 @@ export function outdateRuns(state: RunState, file: FileState): void {
 
 /** Whether a run did not see an edit that was read before it. What only words name counts alone. */
 export function missedAnEdit(state: RunState, run: Verification): boolean {
-  const { latest, calls, recorded } = orderOf(state);
+  const { latest, calls } = orderOf(state);
   const sameCall = run.callId !== undefined && calls.has(run.callId);
   if (!sameCall && (run.startedAt ?? run.at) > latest) return false;
-  return Object.values(state.files).some(
-    (file) =>
-      !(recorded.size > 0 && file.inferred) &&
-      !beganAfter(run, file) &&
-      groupOf(state, file) === 'judged',
-  );
+  return missesAnEdit(state)(run);
+}
+
+const isLater = (a: FileState, b: FileState | undefined) =>
+  !b ||
+  a.lastChangedAt > b.lastChangedAt ||
+  (a.lastChangedAt === b.lastChangedAt && (a.lastChangeSeq ?? -1) > (b.lastChangeSeq ?? -1));
+
+/**
+ * The same question for many runs, with one look at the files. A run that saw the newest edit saw
+ * all of them, but for those of its own call, where the place decides.
+ */
+export function missesAnEdit(state: RunState): (run: Verification) => boolean {
+  const { recorded } = orderOf(state);
+  const byCall = new Map<string | undefined, FileState[]>();
+  let newest: FileState | undefined;
+  /** The newest one of another call than that. */
+  let second: FileState | undefined;
+  for (const file of Object.values(state.files)) {
+    if ((recorded.size > 0 && file.inferred) || groupOf(state, file) !== 'judged') continue;
+    const same = byCall.get(file.lastCallId);
+    if (same) same.push(file);
+    else byCall.set(file.lastCallId, [file]);
+    if (isLater(file, newest)) {
+      if (newest?.lastCallId !== file.lastCallId) second = newest;
+      newest = file;
+    } else if (file.lastCallId !== newest?.lastCallId && isLater(file, second)) second = file;
+  }
+  return (run) => {
+    const own = run.callId === undefined ? undefined : byCall.get(run.callId);
+    if (own?.some((file) => !beganAfter(run, file))) return true;
+    const other = own && newest?.lastCallId === run.callId ? second : newest;
+    return other !== undefined && !beganAfter(run, other);
+  };
 }

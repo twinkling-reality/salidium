@@ -9,7 +9,7 @@ import {
 } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
-import { forgetEdits, hasRecordedFile, missedAnEdit, noteEdit, outdateRuns } from './editOrder.ts';
+import { forgetEdits, hasRecordedFile, missesAnEdit, noteEdit, outdateRuns } from './editOrder.ts';
 import {
   applyFileChange,
   changeVerb,
@@ -49,8 +49,8 @@ export function markShared(state: RunState, callId: string, paths: readonly stri
   judgeTurnsAgain(state);
   forgetEdits(state);
   // A run that only missed the work of the other session is not outdated.
-  for (const run of state.verifications)
-    if (run.stale && !missedAnEdit(state, run)) run.stale = false;
+  const missed = missesAnEdit(state);
+  for (const run of state.verifications) if (run.stale && !missed(run)) run.stale = false;
 }
 
 /** macOS gives `/tmp` and `/var` a second name below `/private`. */

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { StoredEvent } from '@salidium/protocol';
+import type { FileChange, StoredEvent } from '@salidium/protocol';
 import { expect, it, vi } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
@@ -66,6 +66,32 @@ it('needs about twice the work for a session of twice the length', () => {
   };
   const [once, twice] = [workFor(1500), workFor(3000)];
   expect(twice / once).toBeLessThan(2.3);
+});
+
+it('looks at the files once when another session changed one of them, and not once for each run', () => {
+  const workFor = (rounds: number) => {
+    const b = new EventBuilder();
+    const state = newState(b);
+    const events = [b.sessionStarted(), b.turnStarted('rebuild the shop')];
+    for (let n = 0; n < rounds; n++) {
+      events.push(...b.edit(`e${n}`, `/repo/app/src/a${n}.ts`, 1, 1));
+      const [called, ended] = b.command(`t${n}`, 'npx vitest run', 'ok', { exitCode: 0 });
+      const path = `/repo/app/lib/b${n}.ts`;
+      const change = { path, change: 'update', linesAdded: 1, linesRemoved: 0, applied: true };
+      if (ended?.kind === 'tool.completed' && ended.result.kind === 'command')
+        ended.result.changed = { files: [change as FileChange], complete: true };
+      const shared = { callId: `t${n}`, paths: [path] };
+      const mark = b.raw({ id: `s${n}`, kind: 'file.located', files: [], shared } as never);
+      events.push(...([called, ended, mark] as StoredEvent[]));
+    }
+    work.comparisons = 0;
+    for (const event of events) applyEvent(state, event);
+    expect(Object.values(state.files).filter(({ shared }) => shared)).toHaveLength(rounds);
+    return work.comparisons;
+  };
+  const [once, twice] = [workFor(60), workFor(120)];
+  // Every run is asked for every mark. It was about eight times when each asked every file.
+  expect(twice / once).toBeLessThan(5);
 });
 
 it('reads each step of a session a few times for its report, however many helpers it has', () => {
