@@ -191,6 +191,7 @@ export function parseClaudeCodeHookPayload(
           toolName,
           summary: mapped.title,
           inputMark: inputMark(p.tool_input),
+          ...(mapped.input.kind === 'command' ? { command: mapped.input.command } : {}),
         },
       ];
     }

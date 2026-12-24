@@ -424,6 +424,8 @@ export const PermissionRequestedEventSchema = Base.extend({
   summary: z.string(),
   /** The mark of the call that waits for the answer. */
   inputMark: z.string().optional(),
+  /** The whole command, to decide what of the summary may be kept. Never stored. */
+  command: z.string().optional(),
 });
 
 export const NotificationEventSchema = Base.extend({

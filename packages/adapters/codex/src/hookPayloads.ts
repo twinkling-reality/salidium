@@ -229,6 +229,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           toolName,
           summary: mapped.title,
           inputMark: markOf(p.tool_input),
+          ...(mapped.input.kind === 'command' ? { command: mapped.input.command } : {}),
         },
       ];
     }
