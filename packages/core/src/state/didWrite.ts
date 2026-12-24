@@ -30,7 +30,7 @@ export function judgeWrites(
     : e.source?.channel === 'hook' && result?.exit.observation === 'unknown';
   const wrong = failed !== undefined || (e.kind === 'tool.completed' && e.isError);
   const start = ONLY_FOLDERS.exec(command)?.[0].length ?? 0;
-  const lastStep = lastStepOf(command);
+  const { last = Number.POSITIVE_INFINITY } = writes;
   const alone = new Map<number, boolean>();
   for (const { place } of [...writes.files, ...writes.unread]) alone.set(place, !alone.has(place));
   return (write) => {
@@ -38,19 +38,12 @@ export function judgeWrites(
     if (stopped) return write.place <= start ? 'yes' : 'open';
     if (open) return 'open';
     // The code is of this step when it is the last one, and of this file when it is the only one.
-    return wrong && write.place > lastStep && alone.get(write.place) ? 'no' : 'yes';
+    return wrong && write.place >= last && alone.get(write.place) ? 'no' : 'yes';
   };
 }
 
 /** What may stand before the first step that does something. */
 const ONLY_FOLDERS = /^\s*(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|"']+)\s*(?:&&|;|\n)\s*)?/;
-
-/** Where the last step of a command begins, or its end when its text was cut. */
-function lastStepOf(command: string): number {
-  let end = command.length;
-  while (end > 0 && /[\s;)}]/.test(command.charAt(end - 1))) end -= 1;
-  return command.endsWith('…') ? command.length : separatorBefore(command, end);
-}
 
 function separatorBefore(command: string, end: number): number {
   let at = end - 1;

@@ -37,6 +37,8 @@ export interface CommandWrites {
   files: CommandWrite[];
   /** Steps that write, but whose files the words do not name. */
   unread: UnreadWrite[];
+  /** Where the last step begins, whose exit code is that of the command. Unknown in a script. */
+  last?: number;
 }
 
 const MAX_COMMAND = 400_000;
@@ -473,7 +475,9 @@ export function commandWrites(command: string, from?: string): CommandWrites {
       });
     }
   }
-  return { files, unread: reader.unread };
+  if (files.length + reader.unread.length === 0) return { files, unread: [] };
+  const { unread, last } = reader;
+  return { files, unread, ...(last === undefined ? {} : { last }) };
 }
 
 const BLOCK_BEGINS = new Set(['if', 'for', 'while', 'until', 'case', 'select', OPEN]);
@@ -516,6 +520,7 @@ function withoutUncalled(text: string): string {
 class Reading {
   readonly files = new Map<string, CommandWrite>();
   readonly unread: UnreadWrite[] = [];
+  last: number | undefined;
   readonly #from: string | undefined;
   /** Scripts the command wrote itself, by the path it gave them. */
   readonly #scripts = new Map<string, string>();
@@ -568,7 +573,8 @@ class Reading {
         this.#place = place;
         this.#needs = chain;
         this.#maybe = otherwise || blocks > 0;
-      }
+        if (!BLOCK_ENDS.has(first)) this.last = place;
+      } else if (all.length > 1) this.last = undefined;
       // Nothing behind a plain `exit` runs.
       const always = blocks === 0 && folders.length === 0 && !/^[&|]+$/.test(step.joint);
       if (first === 'exit' && always) return;

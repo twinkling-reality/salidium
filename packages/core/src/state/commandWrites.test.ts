@@ -230,6 +230,25 @@ describe('a file of the session that a command moves or removes', () => {
     expect(files(PAY, TESTS, { run, prints, completedWith: 1, hook: true })).toEqual(expected);
   });
 
+  const NOTE = `cat > notes.txt <<'EOF'\n${'a line; of a note\n'.repeat(100)}EOF\n`;
+
+  it.each<[string, string, string[]]>([
+    ['a long one', `${NOTE}${REMOVE}; grep -rn total src`, GONE],
+    ['a long move', `${NOTE}${MOVE} && npx tsc -p .`, MOVED],
+    ['a long one that ends with it', `${NOTE}${REMOVE} 2>/dev/null`, KEPT],
+    ['one without output', `${REMOVE} >/dev/null 2>&1`, KEPT],
+    ['a move without output', `${MOVE} &>/dev/null`, KEPT],
+    ['one with a mark in a name', 'mv src/pay/total.ts "src/sum; new.ts" 2>/dev/null', KEPT],
+    ['one with a mark in a text', `${REMOVE} 2>&1; grep -rn "a; b" src`, GONE],
+    ['one in a script', `bash -c '${REMOVE}; ls no'`, GONE],
+    ['the only one in a script', `bash -c '${REMOVE}'`, KEPT],
+  ])('is judged by the last step of the whole command: %s', (_, run, expected) => {
+    const left = (exit: { exit: number } | { completedWith: number }) =>
+      files(PAY, TESTS, { run, ...exit }).filter((file) => !file.startsWith('notes.txt'));
+    expect(left({ exit: 1 })).toEqual(expected);
+    expect(left({ completedWith: 1 })).toEqual(expected);
+  });
+
   it('is not verified any more by a pass from before', () => {
     const { verdict, changes } = view(PAY, TESTS, { run: `${REMOVE}; grep -rn pay src`, exit: 1 });
     expect(verdict).toMatchObject({ tone: 'attention', headline: '1 file changed, unverified' });
