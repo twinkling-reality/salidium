@@ -398,7 +398,9 @@ private final class AppDelegate: NSObject,
         }
         if let estimates = health["estimates"] as? [String: Any],
            let growth = estimates["storageGrowth"] as? [String: Any],
-           let value = growth["value"] as? NSNumber {
+           let value = growth["value"] as? NSNumber,
+           // The first minutes read what was there before, and that is no day's pace.
+           let window = growth["sampleWindowSeconds"] as? NSNumber, window.doubleValue >= 55 * 60 {
             snapshot.storageBytesPerMinute = value.doubleValue
         }
         if let alerts = overview["alerts"] as? [String: Any],

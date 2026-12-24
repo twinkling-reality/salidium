@@ -82,14 +82,18 @@ export function maintenancePhaseLabel(phase: string): string {
   return phase;
 }
 
-/** Both halves are labelled projections: a rate measured over an hour does not run overnight. */
+/**
+ * Both halves are labelled projections: a rate measured over an hour does not run overnight. Before
+ * about an hour of samples there is no day at all, because Salidium first reads what was there
+ * before. The page and the menu bar wait as long.
+ */
 export function storageProjection(
   total: number | null,
   growth: OperationsHealthSnapshot['estimates']['storageGrowth'],
   warnAt: number,
 ): string {
   const parts: string[] = [];
-  if (growth && growth.value > 0)
+  if (growth && growth.value > 0 && growth.sampleWindowSeconds >= 55 * 60)
     parts.push(`about ${formatBytes(growth.value * 60 * 24)} a day at this rate`);
   if (total !== null) {
     const mark = formatBytes(warnAt);
