@@ -136,7 +136,6 @@ export async function doctorCommand(options: {
   if (codexResult?.detected && codexResult.hookStatus !== 'not-configured') {
     codexResult.hookTrust = 'unknown';
     codexResult.hookTrustIssue = HOOK_TRUST_NOT_ASKED;
-    lines.push('Codex hook approval is not known; run /hooks in Codex to see it');
   }
   // Providers read from their own database have nothing to install; say whether each is found
   // and whether it is observed. A config that cannot be read leaves the shipped defaults.

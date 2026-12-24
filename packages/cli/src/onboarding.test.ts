@@ -69,7 +69,7 @@ describe('first-run onboarding', () => {
       result.validations.some(
         (validation) =>
           validation.level === 'info' &&
-          /Salidium cannot see whether you did/.test(validation.message),
+          /Codex hook approval is not known/.test(validation.message),
       ),
     ).toBe(true);
     expect(first.output()).toMatch(/SALIDIUM\s+FIRST-RUN SETUP/);

@@ -166,7 +166,8 @@ const codex = createIntegration({
   id: 'codex',
   name: 'Codex',
   command: 'codex',
-  standingNote: 'Codex runs a hook only after you approve it. Salidium cannot see whether you did',
+  standingNote:
+    'Codex hook approval is not known. Codex runs a hook only after you approve it: run /hooks in Codex to see it',
   stateDirectory(context) {
     return defaultCodexHome(context.userHome, environment(context));
   },

@@ -34,11 +34,19 @@ it('starts no Codex to find out whether its hooks were approved', () => {
       ['--conditions=development', join(import.meta.dirname, 'main.ts'), ...args],
       { encoding: 'utf8', timeout: 9_000, env: environment },
     );
-  expect(run('install-hooks', 'codex').status).toBe(0);
+  const connected = run('install-hooks', 'codex');
+  expect(connected.status).toBe(0);
+  expect(connected.stdout).toContain('Codex hook approval is not known');
+  expect(connected.stdout).not.toMatch(/ask Codex/i);
   expect(run('start').status).toBe(0);
   try {
     expect(run('status').stdout).toContain('approval: Not known, see /hooks in Codex');
-    expect(run('doctor').stdout).toContain('Codex hook approval is not known');
+    const { stdout } = run('doctor');
+    // Once: it used to say below that it does not know what it had just said that it asks.
+    expect(stdout.split('\n').filter((line) => /approv/i.test(line))).toEqual([
+      expect.stringContaining('Codex hook approval is not known'),
+    ]);
+    expect(stdout).not.toMatch(/ask Codex/i);
     expect(existsSync(started)).toBe(false);
   } finally {
     run('stop');
