@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { type Theme, useAppStore } from '../store/appStore.ts';
 import { Icon, type IconName } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
@@ -89,24 +89,74 @@ function fitToScreen(panel: HTMLElement): void {
   panel.style.maxHeight = `${Math.max(96, floor - top - 8)}px`;
 }
 
-/** Closes on Escape and on a pointer landing anywhere outside, which is what a popover owes you. */
+/** The item an arrow key leads to in a menu, which goes round at both ends. */
+export function itemAfterKey(key: string, current: number, count: number): number | undefined {
+  if (count === 0) return undefined;
+  if (key === 'ArrowDown') return (current + 1) % count;
+  if (key === 'ArrowUp') return current < 0 ? count - 1 : (current - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return undefined;
+}
+
+/**
+ * What a popover owes the reader. It closes on Escape, on a pointer landing anywhere outside and
+ * when the keyboard moves on. Focus goes back to its button when closing would lose it. When the
+ * panel is a `role="menu"`, it opens on its first item and the arrow keys walk through the rest.
+ */
 export function useDismiss(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!open || !root) return;
+    const menu = root.querySelector<HTMLElement>('[role="menu"]');
+    const items = () => Array.from(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    let movedOn = false;
+
     const onDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) close();
+      if (!root.contains(e.target as Node)) closeRef.current();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      // Answered here, so the sheet a popover stands in stays open.
+      e.preventDefault();
+      closeRef.current();
+    };
+    const onMenuKey = (e: KeyboardEvent) => {
+      const all = items();
+      const next = itemAfterKey(e.key, all.indexOf(e.target as HTMLElement), all.length);
+      if (next === undefined) return;
+      e.preventDefault();
+      all[next]?.focus();
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      // Null is the whole window losing focus, or a click on nothing.
+      if (!(e.relatedTarget instanceof Node) || root.contains(e.relatedTarget)) return;
+      movedOn = true;
+      closeRef.current();
     };
     document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
+    root.addEventListener('focusout', onFocusOut);
+    menu?.addEventListener('keydown', onMenuKey);
+    items()[0]?.focus();
     return () => {
       document.removeEventListener('pointerdown', onDown);
       document.removeEventListener('keydown', onKey);
+      root.removeEventListener('focusout', onFocusOut);
+      menu?.removeEventListener('keydown', onMenuKey);
+      // React puts focus back where it was at the end of a commit, so this waits for the commit.
+      queueMicrotask(() => {
+        const at = document.activeElement;
+        if (movedOn || (at && at !== document.body && !root.contains(at))) return;
+        root.querySelector<HTMLElement>('button[aria-expanded]')?.focus();
+      });
     };
-  }, [open, close]);
+  }, [open]);
+
   useLayoutEffect(() => {
     const panel = ref.current?.querySelector<HTMLElement>('.pop-panel');
     if (!open || !panel) return;

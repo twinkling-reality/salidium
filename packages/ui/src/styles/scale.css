@@ -545,7 +545,8 @@
   transition:
     opacity var(--motion-base) var(--ease),
     transform var(--motion-base) var(--ease),
-    visibility var(--motion-base) var(--ease),
+    /* Visible at once on the way in, so focus can go inside, and hidden only after the way out. */
+    visibility 0s var(--leave-delay),
     position 0s var(--leave-delay) allow-discrete;
 }
 
