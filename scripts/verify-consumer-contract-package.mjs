@@ -34,6 +34,8 @@ const collect = (node) => {
     for (const value of Object.values(node)) collect(value);
 };
 collect(manifest.exports);
+if (!readFileSync(new URL('LICENSE', rootUrl), 'utf8').startsWith('MIT License'))
+  throw new Error('the package does not contain its licence');
 if (targets.length === 0) throw new Error('published manifest advertises no exports');
 for (const target of targets.filter((target) => !target.includes('*')))
   if (!existsSync(new URL(target, rootUrl)))

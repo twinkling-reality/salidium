@@ -51,6 +51,12 @@ describe('published package manifest', () => {
     expect(targets.filter(({ target }) => /^\.\/src\//.test(target))).toEqual([]);
   });
 
+  it('holds the licence, which npm takes only from the folder of the package', () => {
+    const licence = (folder: string) =>
+      readFileSync(fileURLToPath(new URL(`${folder}LICENSE`, packageRoot)), 'utf8');
+    expect(licence('./')).toBe(licence('../../'));
+  });
+
   it('ships the retained compatibility fixtures a consumer pins against', () => {
     expect(manifest.files).toContain('fixtures');
     expect(existsSync(fileURLToPath(new URL('fixtures/v1', packageRoot)))).toBe(true);
