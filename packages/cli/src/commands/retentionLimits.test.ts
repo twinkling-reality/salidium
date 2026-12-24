@@ -2,7 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
+import {
+  readOperationalConfig,
+  SqliteStore,
+  startDaemon,
+  updateOperationalConfig,
+} from '@salidium/daemon';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const home = vi.hoisted(() => {
@@ -85,6 +90,24 @@ describe('a retention choice and the ways it could be lost', () => {
     // `salidium retention forever` in 0.9.0 writes only this.
     withStore((store) => store.setRetentionPolicy('forever'));
     expect(await startOnce()).toBe('forever');
+  });
+
+  it('keeps forever that 0.9.0 wrote after it had tried a shorter limit', async () => {
+    expect(await startOnce()).toBe('forever');
+    // `config set retention.days 30` in 0.9.0 writes both, and `retention forever` only the store.
+    updateOperationalConfig(home, { retention: { days: 30 } });
+    withStore((store) => store.setRetentionPolicy('forever'));
+    expect(await startOnce()).toBe('forever');
+    expect(readOperationalConfig(home).stored.settings.retention?.days).toBe('forever');
+  });
+
+  it('takes a shorter limit from a file that a person edited', async () => {
+    await startOnce();
+    await runRetentionCommand('365');
+    await runConfigCommand('set', ['history.days', '5'], quiet);
+    expect(await startOnce()).toBe(365);
+    writeFileSync(config, readFileSync(config, 'utf8').replace('"days": 365', '"days": 30'));
+    expect(await startOnce()).toBe(30);
   });
 
   it('changes nothing when the command fails because the database is busy', async () => {

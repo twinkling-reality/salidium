@@ -406,7 +406,8 @@ export function migrateRetentionPolicy(
 export interface RetentionCopy {
   retentionPolicy(): OperationsRetentionDays;
   retentionAgreement(): 'agreed' | 'changed' | 'unset';
-  agreeRetentionPolicy(policy: OperationsRetentionDays): void;
+  retentionRevision(): number | undefined;
+  agreeRetentionPolicy(policy: OperationsRetentionDays, revision?: number): void;
 }
 
 function longerRetention(
@@ -418,28 +419,34 @@ function longerRetention(
 }
 
 /**
- * Brings the file and the store to one limit. The file decides, except over a limit that version
- * 0.9.0 wrote to the store alone: there the longer one is kept, because what a shorter one deletes
- * does not come back. Returns the two limits when they differed in that way.
+ * Brings the file and the store to one limit. The file decides, except when version 0.9.0 wrote one
+ * of the two alone: there the longer one is kept, because what a shorter one deletes does not come
+ * back. It wrote the store when the limit there is not the one agreed on, and the file when that has
+ * a later revision, which a person who edits the file by hand does not give it. Returns the two
+ * limits when they differed in that way.
  */
 export function reconcileRetention(
   backend: Pick<OperationalConfigBackend, 'read' | 'update' | 'migrateRetention'>,
   store: RetentionCopy,
 ): { file: OperationsRetentionDays; store: OperationsRetentionDays } | undefined {
   const read = backend.read({ migrate: true });
+  const agreed = store.retentionRevision();
+  // A damaged file has no revision to go by.
+  const revision = read.warning ? agreed : read.stored.revision;
   const file = read.stored.settings.retention?.days;
   const kept = store.retentionPolicy();
   if (file === undefined) {
     // A damaged file is left as it is for the person to repair, and the store's limit holds.
     if (!read.warning && kept !== DEFAULT_OPERATIONAL_CONFIG.retention.days)
       backend.migrateRetention(kept);
-    store.agreeRetentionPolicy(kept);
+    store.agreeRetentionPolicy(kept, revision);
     return undefined;
   }
-  const differs = file !== kept && store.retentionAgreement() === 'changed';
+  const differs =
+    file !== kept && (store.retentionAgreement() === 'changed' || (revision ?? 0) > (agreed ?? -1));
   const days = differs ? longerRetention(file, kept) : file;
-  if (days !== file) backend.update({ retention: { days } });
-  store.agreeRetentionPolicy(days);
+  const written = days === file ? undefined : backend.update({ retention: { days } });
+  store.agreeRetentionPolicy(days, written?.revision ?? revision);
   return differs ? { file, store: kept } : undefined;
 }
 
@@ -452,8 +459,8 @@ export function chooseRetentionPolicy(
   store: Pick<RetentionCopy, 'agreeRetentionPolicy'>,
   policy: OperationsRetentionDays,
 ): void {
-  updateOperationalConfig(home, { retention: { days: policy } });
-  store.agreeRetentionPolicy(policy);
+  const { revision } = updateOperationalConfig(home, { retention: { days: policy } });
+  store.agreeRetentionPolicy(policy, revision);
 }
 
 /**

@@ -648,7 +648,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   let refreshHealthSampling: (() => void) | undefined;
   const applyOperationalConfig = (): EffectiveOperationalConfig => {
     const effective = operationalConfig();
-    store.agreeRetentionPolicy(effective.values.retention.days.value);
+    store.agreeRetentionPolicy(effective.values.retention.days.value, effective.revision);
     const nextSettings = readSettings(config.home);
     Object.assign(stored, nextSettings);
     registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));

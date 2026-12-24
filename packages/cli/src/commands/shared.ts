@@ -157,8 +157,9 @@ export function synchronizeOfflineRetention(chosen = false): void {
   if (!existsSync(db)) return;
   const store = new SqliteStore(db);
   try {
-    const limit = readOperationalConfig(salidiumHome).stored.settings.retention?.days;
-    if (chosen && limit !== undefined) store.agreeRetentionPolicy(limit);
+    const { revision, settings } = readOperationalConfig(salidiumHome).stored;
+    const limit = settings.retention?.days;
+    if (chosen && limit !== undefined) store.agreeRetentionPolicy(limit, revision);
     else reconcileRetention(createFileOperationalConfigBackend(salidiumHome), store);
   } finally {
     store.close();
