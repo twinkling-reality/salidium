@@ -293,6 +293,18 @@ describe('sessionHygiene', () => {
       { insideProjectGroup: true },
     );
     expect(dedup.title).toBe('Edited 2 files');
+    const more = { ...base, counts: { ...base.counts, filesAtLeast: true as const } };
+    const inside = { insideProjectGroup: true };
+    expect(
+      resolveSidebarTitle(
+        { ...more, title: undefined, repoRoot: '/Users/alice/dev/acme-gallery' },
+        false,
+        inside,
+      ).title,
+    ).toBe('Edited at least 2 files');
+    expect(resolveSidebarTitle({ ...more, title: '[image]' }, false, inside).title).toBe(
+      'Image prompt · at least 2 files',
+    );
 
     const imgTitle = resolveSidebarTitle({ ...base, title: '[image]' }, false, {
       insideProjectGroup: true,

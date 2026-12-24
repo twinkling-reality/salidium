@@ -1,5 +1,6 @@
 import {
   countedFiles,
+  countOfFiles,
   type FileRow,
   isCodeCoveringMethod,
   openFailures,
@@ -387,8 +388,8 @@ const SCRATCH_STAMP = /^scratch-(\d{4}-\d{2}-\d{2})(?:-(.+))?$/i;
 const RAW_URL_TITLE = /^https?:\/\/(?:www\.)?([^/\s]+)/i;
 const RAW_IMAGE_TITLE = /^\[image(?:\s*#?\d+)?\]$/i;
 
-function formatFilesCount(n: number): string {
-  return `${n} ${n === 1 ? 'file' : 'files'}`;
+function formatFilesCount(counts: SessionSummary['counts']): string {
+  return countOfFiles(counts.filesChanged, counts.filesAtLeast);
 }
 
 /**
@@ -453,7 +454,7 @@ export function resolveSidebarTitle(
     return {
       title: insideProjectGroup
         ? s.counts.filesChanged > 0
-          ? `Background · ${formatFilesCount(s.counts.filesChanged)}`
+          ? `Background · ${formatFilesCount(s.counts)}`
           : 'Background task'
         : worktree || `${project} background`,
       subtitle: insideProjectGroup ? undefined : 'background',
@@ -466,7 +467,7 @@ export function resolveSidebarTitle(
       return {
         title:
           s.counts.filesChanged > 0
-            ? `Image prompt · ${formatFilesCount(s.counts.filesChanged)}`
+            ? `Image prompt · ${formatFilesCount(s.counts)}`
             : 'Image prompt',
         subtitle: isDistinctWorktree ? worktree : undefined,
         rawTitle: cleaned,
@@ -517,7 +518,7 @@ export function resolveSidebarTitle(
           isDistinctWorktree && worktree
             ? worktree
             : s.counts.filesChanged > 0
-              ? `Edited ${formatFilesCount(s.counts.filesChanged)}`
+              ? `Edited ${formatFilesCount(s.counts)}`
               : s.counts.turns > 0
                 ? `${s.counts.turns} ${s.counts.turns === 1 ? 'turn' : 'turns'}`
                 : 'Session',
@@ -539,7 +540,7 @@ export function resolveSidebarTitle(
         isDistinctWorktree && worktree
           ? worktree
           : s.counts.filesChanged > 0
-            ? `Edited ${formatFilesCount(s.counts.filesChanged)}`
+            ? `Edited ${formatFilesCount(s.counts)}`
             : s.counts.turns > 0
               ? `${s.counts.turns} ${s.counts.turns === 1 ? 'turn' : 'turns'}`
               : 'Session',

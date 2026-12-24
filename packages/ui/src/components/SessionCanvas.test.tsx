@@ -2623,14 +2623,14 @@ describe('SessionCanvas', () => {
       reviewOpen: 0,
       remaining: 0,
     };
-    const row = (extra: { linesUnknown?: true }) =>
+    const row = (extra: { linesUnknown?: true; filesAtLeast?: true }, cwd = '/repo') =>
       renderToStaticMarkup(
         <SessionRow
           s={{
             id: 'claude-code:s-row',
             provider: 'claude-code',
             providerSessionId: 's-row',
-            cwd: '/repo',
+            cwd,
             title: 'Format the project',
             status: 'ended',
             lastEventAt: '2026-04-01T12:05:00.000Z',
@@ -2646,6 +2646,9 @@ describe('SessionCanvas', () => {
     const html = row({ linesUnknown: true });
     expect(html).toContain('at least <span class="add">');
     expect(html).toMatch(/title="[^"]*at least \+1240 -5/);
+    // Without a project to name, the row says how many files changed.
+    expect(row({}, '')).toContain('>2 files<');
+    expect(row({ filesAtLeast: true }, '')).toContain('>at least 2 files<');
   });
 
   it('tightens SessionRow ✓ badge to full-scope code-covering methods and renders worktree branch in sub-row', () => {

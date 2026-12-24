@@ -1,4 +1,4 @@
-import { lineDelta } from '@salidium/core';
+import { countOfFiles, lineDelta } from '@salidium/core';
 import type { SessionStatus, SessionSummary } from '@salidium/protocol';
 import { useEffect, useMemo, useState } from 'react';
 import { providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
@@ -461,9 +461,7 @@ export function SessionRow({
       contextParts.push(subtitle);
     }
     if (contextParts.length === 0 && s.counts.filesChanged > 0 && !title.includes('file')) {
-      contextParts.push(
-        `${s.counts.filesChanged} ${s.counts.filesChanged === 1 ? 'file' : 'files'}`,
-      );
+      contextParts.push(countOfFiles(s.counts.filesChanged, s.counts.filesAtLeast));
     }
     if (contextParts.length === 0 && s.counts.turns > 0) {
       contextParts.push(`${s.counts.turns} ${s.counts.turns === 1 ? 'turn' : 'turns'}`);
