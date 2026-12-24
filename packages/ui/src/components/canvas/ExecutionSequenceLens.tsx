@@ -16,6 +16,7 @@ import { basename, cleanSessionTitle, timeOfDay } from '../../lib/format.ts';
 import {
   checkResult,
   fileVerificationBadge,
+  limitOfScope,
   noteUnderResult,
   outcomeGlyph,
 } from '../../lib/outcome.ts';
@@ -198,11 +199,10 @@ export function classifyTimelineTurns(
   };
 }
 
-const KIND_LABELS: Record<MilestoneKind, string> = {
+const KIND_LABELS: Record<Exclude<MilestoneKind, 'part'>, string> = {
   fail: 'Failed',
   commit: 'Committed',
   check: 'Checked',
-  part: 'Check, part only',
   unread: 'Check, no result',
   edit: 'Edited',
   pivot: 'Pivot',
@@ -348,6 +348,10 @@ export function ExecutionSequenceLens({
       rawPrompt.trim() && cleanedPrompt !== 'Untitled session' ? cleanedPrompt : 'Agent step';
     const [openFailure] = openFailures(checks);
     const limited = openFailure ?? (kind === 'unread' ? checks.at(-1) : undefined);
+    const label =
+      kind === 'part'
+        ? `Check, ${limitOfScope(checks.filter((run) => run.outcome === 'pass'))}`
+        : KIND_LABELS[kind];
     const contextBits: string[] = [];
     if (readsCount > 0) contextBits.push(`${readsCount} ${readsCount === 1 ? 'read' : 'reads'}`);
     if (commandsCount > 0) {
@@ -369,7 +373,7 @@ export function ExecutionSequenceLens({
         <div className="ms-body">
           <div className="ms-head">
             <span className="ms-step-num mono num">#{turn.index + 1}</span>
-            <span className={`ms-kind-tag is-kind-${kind}`}>{KIND_LABELS[kind]}</span>
+            <span className={`ms-kind-tag is-kind-${kind}`}>{label}</span>
             {primaryActivityRef ? (
               <button
                 type="button"

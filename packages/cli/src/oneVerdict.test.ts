@@ -205,6 +205,19 @@ describe('salidium show', () => {
     expect(show([TESTS, A])).toContain('? test 12 / 12  (passed before the latest changes)');
   });
 
+  it('says what is known of the coverage of a pass: a part only, or nothing', () => {
+    const passes = (command: string) => (b: EventBuilder) =>
+      b.command('part', command, ' Test Files  1 passed (1)\n      Tests  12 passed (12)\n', {
+        exitCode: 0,
+      });
+    expect(show([A, passes('npx vitest run src/a.test.ts')])).toContain(
+      'test 12 / 12  (a part only)',
+    );
+    const script = show([A, passes('sh scripts/check.sh')]);
+    expect(script).toContain('test 12 / 12  (coverage not known)');
+    expect(script).not.toContain('a part only');
+  });
+
   it('says that an explanation is older than the last edit or the last check', () => {
     expect(show([A], { basedOnSeq: 1000 })).toContain('Now: Two tests fail.');
     for (const [work, says] of [

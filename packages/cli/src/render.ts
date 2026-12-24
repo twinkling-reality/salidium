@@ -238,7 +238,9 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
     const notLatest = v.laterUnreadable > 0 ? '  (not the latest run)' : '';
     // A pass that does not cover the code of now gets no tick.
     const old = v.outcome === 'pass' && v.stale;
-    const part = v.outcome === 'pass' && v.scope === 'partial' ? '  (a part only)' : '';
+    const limited = v.outcome === 'pass' && v.scope === 'partial';
+    const unknown = limited && v.caveats.includes('scope-unknown');
+    const part = limited ? `  (${unknown ? 'coverage not known' : 'a part only'})` : '';
     const before = v.stale ? `  (${old ? 'passed ' : ''}before the latest changes)` : '';
     const unseen = v.outcome === 'unknown' ? '  (result not seen)' : '';
     out.push(

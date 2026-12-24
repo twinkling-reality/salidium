@@ -29,25 +29,35 @@ export function outcomeGlyph(outcome: string): string {
   return OUTCOME_GLYPH[outcome] ?? '?';
 }
 
+/** What the runs together leave open, or undefined when one of them ran everything. */
+export function limitOfScope(
+  runs: ReadonlyArray<Pick<VerificationRow, 'scope' | 'caveats'>>,
+): 'part only' | 'coverage not known' | undefined {
+  if (runs.some((run) => run.scope !== 'partial')) return undefined;
+  return runs.some((run) => run.caveats.includes('scope-unknown'))
+    ? 'coverage not known'
+    : 'part only';
+}
+
 /**
  * What stands beside the name of a check: how many passed, and whether it ran a part only. A part
  * that passed says nothing about the rest, so no row may show it like a full run.
  */
 export function checkResult(
-  run: Pick<VerificationRow, 'counts' | 'scope'>,
+  run: Pick<VerificationRow, 'counts' | 'scope' | 'caveats'>,
   uncounted?: string,
 ): string | undefined {
   const counts = run.counts;
   const result = counts?.total !== undefined ? `${counts.passed ?? 0}/${counts.total}` : uncounted;
-  return [result, run.scope === 'partial' && 'part only'].filter(Boolean).join(' · ') || undefined;
+  return [result, limitOfScope([run])].filter(Boolean).join(' · ') || undefined;
 }
 
 /** The sentence under a `checkResult`, without what that result already says. */
 export function noteUnderResult(
   run: Pick<VerificationRow, 'caveats' | 'note' | 'outcome' | 'runner'>,
 ): string | undefined {
-  if (!run.caveats.includes('scope-partial')) return run.note;
-  return explainRun({ ...run, caveats: run.caveats.filter((one) => one !== 'scope-partial') });
+  const caveats = run.caveats.filter((one) => one !== 'scope-partial' && one !== 'scope-unknown');
+  return caveats.length === run.caveats.length ? run.note : explainRun({ ...run, caveats });
 }
 
 /** Each kind of check, as a person says it. */

@@ -1157,6 +1157,18 @@ describe('SessionCanvas', () => {
     for (const uncounted of [run, row]) Object.assign(uncounted, { counts: undefined });
     const [, overview] = await pages();
     expect(overview).toContain('pass · part only');
+    expect(steps).toContain('Check, part only');
+
+    // A script of the project ran it: that it was a part only is as little known as the rest.
+    const note = 'A script of the project ran it, and what it covers is not known.';
+    for (const one of [run, row]) Object.assign(one, { caveats: ['scope-unknown'], note });
+    const script = await pages();
+    for (const html of script) {
+      expect(html).toContain('coverage not known');
+      expect(html).not.toContain('part only');
+    }
+    expect(script[2]).toContain('Check, coverage not known');
+    expect(script[3]).not.toContain(note);
   });
 
   it('names the check that still fails beside a coverage of 100%', () => {
