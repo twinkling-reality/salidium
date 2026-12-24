@@ -76,6 +76,7 @@ function isWork(event: CanonicalEvent): boolean {
 }
 
 const DAY_MS = 24 * 60 * 60_000;
+const MAX_HELD_RESULTS = 200;
 
 /** The call that an event belongs to. The id of a plan says which call set it. */
 function callOf(event: CanonicalEvent): string | undefined {
@@ -119,6 +120,8 @@ export class SessionRegistry {
   private readonly inPause = new Map<string, boolean>();
   /** Calls left out because they began in a pause; their results come later and are left out too. */
   private readonly callsInPause = new Set<string>();
+  /** Results that came before their calls, which may be of a pause, until the calls say when they began. */
+  private readonly heldResults = new Map<string, CanonicalEvent[]>();
   private readonly readCache = new Map<string, RunState>();
   private lastTimeState:
     | { sessionId: string; ts: string; latestSeq: number; state: RunState }
@@ -339,7 +342,10 @@ export class SessionRegistry {
       const call = callId ? `${sessionId} ${callId}` : undefined;
       if (paused) {
         this.rememberOpening(sessionId, event);
-        if (event.kind === 'tool.called' && call) this.callsInPause.add(call);
+        if (event.kind === 'tool.called' && call) {
+          this.callsInPause.add(call);
+          this.heldResults.delete(call);
+        }
         continue;
       }
       if (callId && call) {
@@ -347,9 +353,16 @@ export class SessionRegistry {
         if (this.callsInPause.has(call)) continue;
         if (channel === 'hook' && isResult(event) && this.mayBeOfPause(sessionId, callId, event.ts))
           unknown.add(call);
-        if (unknown.has(call)) continue;
+        if (unknown.has(call)) {
+          this.holdResult(call, event);
+          continue;
+        }
       }
       outside.push(event);
+      if (event.kind === 'tool.called' && call) {
+        outside.push(...(this.heldResults.get(call) ?? []));
+        this.heldResults.delete(call);
+      }
     }
     if (first) this.inPause.set(sessionId, paused);
     if (!outside.some((event) => event.source?.channel !== 'salidium')) return outside;
@@ -357,9 +370,15 @@ export class SessionRegistry {
     return [...this.takeOpening(sessionId), ...outside];
   }
 
+  private holdResult(call: string, event: CanonicalEvent): void {
+    this.heldResults.set(call, [...(this.heldResults.get(call) ?? []), event]);
+    const [oldest] = this.heldResults.keys();
+    if (oldest && this.heldResults.size > MAX_HELD_RESULTS) this.heldResults.delete(oldest);
+  }
+
   /**
    * Whether a hook speaks of a call that no record names yet, soon after a pause. The call may have
-   * begun in it. The file of the session says so within a moment, and it has the result as well.
+   * begun in it. Its own hook or the file of the session says so, mostly within a moment.
    */
   private mayBeOfPause(sessionId: string, callId: string, ts: string): boolean {
     const end = this.pausedIntervals.findLast(({ to }) => to <= ts)?.to;

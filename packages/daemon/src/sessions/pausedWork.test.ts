@@ -234,6 +234,35 @@ describe('work done during a pause', () => {
   });
 });
 
+describe('a session without a file, soon after a pause', () => {
+  const session = 'ses-without-a-file';
+  const hook = (daemon: DaemonHandle, name: string, id: string, response?: string) =>
+    daemon.hooks.handle('claude-code', {
+      hook_event_name: name,
+      session_id: session,
+      cwd: '/repo',
+      tool_name: 'Bash',
+      tool_use_id: id,
+      tool_input: { command: `echo ${id}` },
+      ...(response ? { tool_response: { stdout: response, stderr: '', interrupted: false } } : {}),
+    });
+
+  it('keeps a result whose hook comes before the hook of its call', async () => {
+    pauseCollection(home, 'manual', at(10));
+    resumeCollection(home, at(20));
+    const daemon = await run();
+    expect(hook(daemon, 'PostToolUse', 'quick', 'its-own-output')).toBe(0);
+    for (let n = 0; n < 250; n++) hook(daemon, 'PostToolUse', `never-called-${n}`, 'lost-output');
+    expect(hook(daemon, 'PostToolUse', 'second', 'the-second-output')).toBe(0);
+    expect(hook(daemon, 'PreToolUse', 'second')).toBe(2);
+    const { activities } = daemon.registry.readSession(`claude-code:${session}`)?.state ?? {};
+    expect(activities?.second).toMatchObject({ status: 'completed' });
+    // Only so many are held, the newest ones.
+    expect(hook(daemon, 'PreToolUse', 'quick')).toBe(1);
+    expect(kept('the-second-output', 'lost-output')).toEqual(['the-second-output']);
+  });
+});
+
 describe('what counts as a pause a person set', () => {
   const ends = () =>
     readPausedIntervals(home).map(({ from, to }) =>
