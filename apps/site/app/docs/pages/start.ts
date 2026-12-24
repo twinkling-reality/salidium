@@ -64,7 +64,7 @@ export const START_PAGES: RawPage[] = [
         },
         {
           title: "Answer two questions",
-          body: "Salidium lists the agents it found and the settings files it wants to change, then asks before it adds its hooks. Next it asks whether a model may write Why and How. Local only, which makes no model calls, is the default.",
+          body: "Salidium lists the agents it found and the settings files it wants to change, then asks if it may connect to them. Press y for yes. Next it asks whether a model may write Why and How. Local only, which makes no model calls, is the default.",
         },
         {
           title: "Trust the hooks in Codex",
@@ -114,7 +114,7 @@ export const START_PAGES: RawPage[] = [
       steps([
         {
           title: "Take the hooks out",
-          body: "This removes only the entries Salidium added.",
+          body: "This removes only the entries Salidium added. The .salidium-backup copies stay, and you can delete them.",
           command: "npx salidium uninstall-hooks",
         },
         {

@@ -15,7 +15,7 @@ export const CORE_PAGES: RawPage[] = [
         true,
       ),
       terms([
-        ["Review", "The agent waits for you, or something is flagged in a session that was active in the last 30 minutes."],
+        ["Review", "The agent waits for you, or something is flagged in a session that was active in the last 30 minutes. A session that has ended moves to Recent, even with a flag."],
         ["Working", "Still running, with nothing flagged."],
         ["Recent", "Other sessions, newest first."],
       ]),
@@ -24,7 +24,7 @@ export const CORE_PAGES: RawPage[] = [
       p("The colored line under the title is the verdict. Salidium takes the first of these that is true:"),
       list(
         "The agent is waiting for you.",
-        "A check failed, and no full run of the same kind has passed since.",
+        "A test, build, typecheck or lint failed, and it has not passed again since.",
         "The agent is running a command or a tool right now.",
         "Files changed and no passing check came after the last edit. The verdict then says unverified.",
         "The last passing check, by name.",
@@ -39,11 +39,14 @@ export const CORE_PAGES: RawPage[] = [
         ["Unknown", "Salidium found no result it can read."],
       ]),
       p(
-        "The word subset means that the command named only some files or tests. Neither a subset nor lint alone clears unverified. A narrowed run through a package script, such as `pnpm test`, can still look like a full one.",
+        "The word subset means that the command named only some files or tests. If the agent ran only a subset, or only lint, the report still says unverified. One test file run through a package script, such as `npm test -- one.test.js`, can look like a run of all tests.",
       ),
       h("Remaining"),
       p(
-        "Remaining lists open steps of the agent's plan, failed checks without a later pass, and up to five things the agent said are still to do. The report in the terminal calls this list LEFT.",
+        "Remaining lists open steps of the agent's plan, failed checks without a later pass, and up to five sentences of the agent that begin with words such as TODO, Next step or Remaining work.",
+      ),
+      p(
+        "An empty Remaining does not mean that nothing is left. A list under a heading such as Next steps is not found. The report in the terminal calls this list LEFT.",
       ),
       h("Review"),
       list(
@@ -57,22 +60,22 @@ export const CORE_PAGES: RawPage[] = [
       h("The views"),
       terms([
         ["Overview", "The agent and its tools, the edited files, and the checks. A failing check comes first, with the edits before it and its output."],
-        ["Steps", "One card for each prompt: what was read, edited and checked."],
+        ["Steps", "One card for each prompt: what was read, edited and checked. Its title is what the agent said last."],
         ["Why & How", "The [explanation](/docs/explanations) if there is one, or a summary made without a model."],
       ]),
       p(
         "On Overview, Detail sets how much is shown: Summary, Standard or Full. Customize changes the look.",
       ),
       p(
-        "Project Map in the toolbar shows where the changed files sit in the repository. It is experimental and stays empty until you allow that repository.",
+        "Project Map in the toolbar shows where the changed files sit in the repository. It is experimental and stays empty until you allow that repository. Sessions from before you installed Salidium have no map.",
       ),
       h("Rewind and History"),
       p(
-        "Rewind shows the report as it was at an earlier moment. Drag the handle, use the arrow keys, or click a badge. Choose Now to return, or Whole session when the session has ended.",
+        "Rewind shows the report as it was at an earlier moment. Drag the handle, click a badge, or click the handle and use the arrow keys. Choose Now to return, or Whole session when the session has ended.",
       ),
       shot("rewind", "The Rewind track below a Salidium report, with bands for turns and badges for edits and checks."),
       p(
-        "History lists every change, oldest first, with a filter by kind. If a session moved on while you were away, Show new in the toolbar marks what you have not seen.",
+        "History lists every change, oldest first, with a filter by kind. If something happened since you last opened a session, a button such as Show 3 new appears in the toolbar.",
       ),
       p("Choose record beside an entry to see where it comes from. See [How we know](/docs/provenance)."),
       h("Models & Usage"),
@@ -116,7 +119,7 @@ export const CORE_PAGES: RawPage[] = [
       p("The grid draws the first 120 files. Click a square to open the record of that file."),
       h("Checks"),
       p(
-        "Runs are grouped by kind: test, build, typecheck and lint. In each row the oldest run is first. A hollow mark is a result Salidium worked out, for example because the agent reported no exit code.",
+        "Runs are grouped by kind: test, build, typecheck and lint. In each row the oldest run is first. A hollow mark means that Salidium worked the result out, because the agent reported no exit code. With Claude Code this is normal.",
       ),
       h("Changed"),
       p(
