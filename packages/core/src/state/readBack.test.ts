@@ -144,6 +144,12 @@ function madeUp(seed: number): StoredEvent[] {
       edit([change('update', here)], {});
       edit([change('move', there, here), ...back], { back: 20 });
     },
+    // A command writes a report, and the record that somebody edited it before is read later.
+    () => {
+      const report = `${ROOT}/coverage/x.json`;
+      run('python3 gen.py', {}, false, [change('update', report)]);
+      edit([change('update', report)], { agentId: 'h1', back: 20 });
+    },
     // A document that becomes something else after the tests.
     () => {
       const notes = `${ROOT}/notes.md`;
