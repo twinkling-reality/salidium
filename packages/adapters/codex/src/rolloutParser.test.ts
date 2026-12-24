@@ -1378,6 +1378,35 @@ describe('plan calls with a bracket out of place', () => {
   });
 });
 
+describe('a process that only the record of its end names', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const line = (type: string, payload: object) =>
+    JSON.stringify({ timestamp: '2026-08-19T10:00:00.000Z', type, payload });
+  const called = line('response_item', {
+    type: 'function_call',
+    call_id: 'p1',
+    name: 'shell',
+    arguments: JSON.stringify({ command: ['bash', '-lc', 'cat routes.txt'] }),
+  });
+  const ended = line('event_msg', {
+    type: 'exec_command_end',
+    call_id: 'p1',
+    command: ['bash', '-lc', 'cat routes.txt'],
+    cwd: '/repo',
+    stdout: 'a',
+    exit_code: 0,
+  });
+  const commands = (...lines: string[]) =>
+    parseAll(lines, makeSessionId('codex', id), id).flatMap((event) =>
+      event.kind === 'tool.called' && event.input.kind === 'command' ? [event.input.command] : [],
+    );
+
+  it('is a command like any other, and one that was named before is told once', () => {
+    expect(commands(ended)).toEqual(['cat routes.txt']);
+    expect(commands(called, ended)).toEqual(['cat routes.txt']);
+  });
+});
+
 describe('the texts of a script, for the rules about sensitive files', () => {
   it('are its commands and everything that it writes out', () => {
     expect(
