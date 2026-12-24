@@ -321,7 +321,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
       const left = eligible.sessions.filter((session) => unknown.has(session.id)).length;
       if (left > 0)
         process.stdout.write(
-          `Left ${left} session${left === 1 ? '' : 's'} whose agent used its database since. Salidium reads it at the next start and then applies the limit.\n`,
+          `Left ${left} session${left === 1 ? '' : 's'} whose agent used its database since, or whose database is not there now. Salidium applies the limit once it has read it.\n`,
         );
       sayLeftBehind(
         eraseTraces(

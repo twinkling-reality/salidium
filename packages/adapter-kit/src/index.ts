@@ -39,6 +39,7 @@ export {
   MAX_SOURCE_ENTRIES,
   type ParsedSourceList,
   parseSourceList,
+  removedFromPattern,
   type SourceEntry,
 } from './sourcePaths.ts';
 export type {

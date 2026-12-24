@@ -3,12 +3,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { buildSyntheticTranscript } from '@salidium/adapter-claude-code/testing';
 import {
@@ -70,12 +71,12 @@ async function startOnce() {
   await (await start()).stop();
   return policy();
 }
-function addOldSession(): void {
+function addOldSession(id = 'codex:old'): void {
   withStore((store) =>
     store.upsertSession({
-      id: 'codex:old',
+      id,
       provider: 'codex',
-      providerSessionId: 'old',
+      providerSessionId: id.slice('codex:'.length),
       cwd: '/repo',
       status: 'ended',
       startedAt: '2020-01-01T00:00:00.000Z',
@@ -94,10 +95,10 @@ function addOldSession(): void {
     }),
   );
 }
-function hasOldSession(): boolean {
+function hasOldSession(id = 'codex:old'): boolean {
   let found = false;
   withStore((store) => {
-    found = store.getSession('codex:old') !== undefined;
+    found = store.getSession(id) !== undefined;
   });
   return found;
 }
@@ -450,9 +451,13 @@ describe('a session that was used after Salidium last read it', () => {
   };
 
   /** Reads the session once and leaves it as it is when it ended that many days ago. */
-  async function readOnce(daysAgo: number, status: 'ended' | 'working' = 'ended'): Promise<void> {
-    mkdirSync(project, { recursive: true });
-    writeFileSync(file, work(daysAgo, 'first'));
+  async function readOnce(
+    daysAgo: number,
+    path = file,
+    status: 'ended' | 'working' = 'ended',
+  ): Promise<void> {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, work(daysAgo, 'first'));
     await run(1000);
     withStore((store) => {
       const summary = store.getSession(id);
@@ -460,15 +465,18 @@ describe('a session that was used after Salidium last read it', () => {
       const lastEventAt = on(daysAgo).toISOString();
       store.upsertSession({ ...summary, status, lastEventAt });
     });
-    utimesSync(file, on(daysAgo), on(daysAgo));
+    utimesSync(path, on(daysAgo), on(daysAgo));
     await runRetentionCommand('90');
   }
-  function goOn(daysAgo: number): void {
-    appendFileSync(file, work(daysAgo, 'later'));
-    utimesSync(file, on(daysAgo), on(daysAgo));
+  function goOn(daysAgo: number, path = file): void {
+    appendFileSync(path, work(daysAgo, 'later'));
+    utimesSync(path, on(daysAgo), on(daysAgo));
   }
 
-  afterEach(() => rmSync(project, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(join(userHome, '.claude'), { recursive: true, force: true });
+  });
 
   it('stays at a start that does not read files as old as the last use', async () => {
     await readOnce(120);
@@ -485,7 +493,7 @@ describe('a session that was used after Salidium last read it', () => {
   it.each(['ended', 'working'] as const)(
     'stays when cleanup is applied by command, and is whole after the next start (%s)',
     async (status) => {
-      await readOnce(400, status);
+      await readOnce(400, file, status);
       goOn(0);
       vi.mocked(process.stdout.write).mockClear();
       expect(await runRetentionCommand(undefined)).toBe(0);
@@ -511,6 +519,107 @@ describe('a session that was used after Salidium last read it', () => {
     rmSync(file);
     await runRetentionCommand('apply');
     expect(eventDays()).toEqual([]);
+  });
+
+  it.each([
+    ['its project folder was renamed', '.claude'],
+    ['the folder of the agent has another name', 'settings/claude'],
+  ])('stays when %s after the last use', async (_, folder) => {
+    const projects = join(userHome, folder, 'projects');
+    if (folder !== '.claude') vi.stubEnv('CLAUDE_CONFIG_DIR', join(userHome, folder));
+    const old = join(projects, '-repo-app', `${providerSessionId}.jsonl`);
+    const renamed = join(projects, '-repo-renamed', `${providerSessionId}.jsonl`);
+    const others = join(projects, '-repo-other');
+    await readOnce(120, old);
+    goOn(20, old);
+    renameSync(dirname(old), dirname(renamed));
+    mkdirSync(others);
+    writeFileSync(join(others, '00000000-0000-4000-8000-000000000000.jsonl'), 'x');
+    // The command is not told about the settings of the daemon.
+    vi.unstubAllEnvs();
+    expect(await runRetentionCommand('apply')).toBe(0);
+    expect(eventDays()).toEqual([day(120)]);
+    if (folder !== '.claude') return;
+    await run(7);
+    expect(eventDays()).toEqual([day(120)]);
+    utimesSync(renamed, on(100), on(100));
+    await run(7);
+    expect(eventDays()).toEqual([]);
+  });
+
+  it('goes when its file was moved and nobody went on with it', async () => {
+    await readOnce(120);
+    const moved = join(dirname(project), '-repo-renamed');
+    renameSync(project, moved);
+    utimesSync(join(moved, `${providerSessionId}.jsonl`), on(1), on(1));
+    await runRetentionCommand('apply');
+    expect(eventDays()).toEqual([]);
+  });
+
+  it('stays while the folder of the agent is not there', async () => {
+    await readOnce(120);
+    goOn(20);
+    const away = join(userHome, 'away');
+    renameSync(join(userHome, '.claude'), away);
+    expect(await runRetentionCommand('apply')).toBe(0);
+    await run(7);
+    expect(eventDays()).toEqual([day(120)]);
+    renameSync(away, join(userHome, '.claude'));
+    await run(1000);
+    expect(eventDays()).toEqual([day(120), day(20)]);
+  });
+
+  describe('in Codex', () => {
+    const native = '00000000-0000-4000-8000-0000000000aa';
+    const name = `rollout-2020-01-01T00-00-00-${native}.jsonl`;
+    /** The old session, read to the third byte of a file that the agent went on writing to. */
+    const inCodex = async (codexHome: string) => {
+      const path = join(codexHome, 'sessions', '2020', '01', '01', name);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'longer than what was read');
+      utimesSync(path, on(20), on(20));
+      addOldSession(`codex:${native}`);
+      withStore((store) =>
+        store.upsertSource({
+          path,
+          sessionId: `codex:${native}`,
+          provider: 'codex',
+          byteOffset: 3,
+          lineNo: 1,
+        }),
+      );
+      await runRetentionCommand('90');
+      return path;
+    };
+
+    it('stays when it was archived after the last use', async () => {
+      const codexHome = join(userHome, '.codex');
+      const path = await inCodex(codexHome);
+      const archived = join(codexHome, 'archived_sessions', name);
+      mkdirSync(dirname(archived));
+      renameSync(path, archived);
+      expect(await runRetentionCommand('apply')).toBe(0);
+      await startOnce();
+      expect(hasOldSession(`codex:${native}`)).toBe(true);
+      utimesSync(archived, on(100), on(100));
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(hasOldSession(`codex:${native}`)).toBe(false);
+    });
+
+    it('goes with the folder that a tool made for one task and cleared away', async () => {
+      const tasks = join(userHome, 'tasks');
+      await inCodex(join(tasks, 'task-1'));
+      rmSync(join(tasks, 'task-1'), { recursive: true });
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(hasOldSession(`codex:${native}`)).toBe(true);
+      vi.stubEnv('SALIDIUM_EXTRA_CODEX_HOMES', join(tasks, 'task-*'));
+      renameSync(tasks, `${tasks}-away`);
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(hasOldSession(`codex:${native}`)).toBe(true);
+      renameSync(`${tasks}-away`, tasks);
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(hasOldSession(`codex:${native}`)).toBe(false);
+    });
   });
 
   it('waits for the next start when it lies in a database that was used since', async () => {

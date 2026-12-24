@@ -101,6 +101,39 @@ function lstatOf(
   }
 }
 
+function patternOf(entry: SourceEntry & { patternAt: number }) {
+  const components = entry.path.split(/[\\/]/);
+  const pattern = components[entry.patternAt] ?? '';
+  const star = pattern.indexOf('*');
+  const prefix = pattern.slice(0, star);
+  const suffix = pattern.slice(star + 1);
+  return {
+    parent: components.slice(0, entry.patternAt).join(sep) || sep,
+    rest: components.slice(entry.patternAt + 1),
+    matches: (name: string) =>
+      !name.startsWith('.') &&
+      name.length >= prefix.length + suffix.length + 1 &&
+      name.startsWith(prefix) &&
+      name.endsWith(suffix),
+  };
+}
+
+/**
+ * Whether `path` lies in a folder that a pattern of the setting stands for and that was removed,
+ * while the folder that holds all of them is there: a tool that makes one per task clears them away.
+ */
+export function removedFromPattern(raw: string | undefined, path: string): boolean {
+  const components = path.split(/[\\/]/);
+  return parseSourceList(raw).entries.some(({ path: written, patternAt }) => {
+    if (patternAt === undefined) return false;
+    const { parent, matches } = patternOf({ path: written, patternAt });
+    const name = components[patternAt] ?? '';
+    if ((components.slice(0, patternAt).join(sep) || sep) !== parent || !matches(name))
+      return false;
+    return lstatOf(parent)?.kind === 'directory' && !lstatOf(join(parent, name));
+  });
+}
+
 /**
  * The sources one entry names now. A plain entry is returned as written, whether or not it exists
  * yet, and the caller checks it exactly as it checks the provider's default source. A pattern is
@@ -109,27 +142,16 @@ function lstatOf(
  * most recently modified when there are more, returned in name order.
  */
 export function expandSourceEntry(entry: SourceEntry, kind: 'directory' | 'file'): string[] {
-  if (entry.patternAt === undefined) return [entry.path];
-  const components = entry.path.split(/[\\/]/);
-  const pattern = components[entry.patternAt] ?? '';
-  const star = pattern.indexOf('*');
-  const prefix = pattern.slice(0, star);
-  const suffix = pattern.slice(star + 1);
-  const parent = components.slice(0, entry.patternAt).join(sep) || sep;
-  const rest = components.slice(entry.patternAt + 1);
+  const { path: written, patternAt } = entry;
+  if (patternAt === undefined) return [written];
+  const { parent, rest, matches } = patternOf({ path: written, patternAt });
   let names: string[];
   try {
     names = readdirSync(parent, { withFileTypes: true })
       // A Dirent for a link is a link, never a directory, so a planted link is not a match.
       .filter((d) => d.isDirectory() || (rest.length === 0 && kind === 'file' && d.isFile()))
       .map((d) => d.name)
-      .filter(
-        (name) =>
-          !name.startsWith('.') &&
-          name.length >= prefix.length + suffix.length + 1 &&
-          name.startsWith(prefix) &&
-          name.endsWith(suffix),
-      )
+      .filter(matches)
       .sort();
   } catch {
     return [];

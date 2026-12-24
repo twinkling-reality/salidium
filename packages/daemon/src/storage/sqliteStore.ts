@@ -66,7 +66,7 @@ import {
   SCHEMA_7_DDL,
   SCHEMA_VERSION,
 } from './sqliteSchema.ts';
-import { hasUnreadWork } from './unreadWork.ts';
+import { sessionsWithUnreadWork } from './unreadWork.ts';
 
 export {
   decodeCheckpointValue,
@@ -1420,7 +1420,7 @@ export class SqliteStore implements SalidiumStore {
 
   /**
    * Sessions older than the limit by what was read of them, but used since in a file that was not
-   * read again: Salidium was stopped, or the file is older than the history days. They stay.
+   * read again: Salidium was stopped or paused, or the file is older than the history days. They stay.
    */
   private usedSinceRead(cutoff: string): string[] {
     const rows = this.stmts.retentionSources.all(cutoff) as Array<{
@@ -1429,11 +1429,13 @@ export class SqliteStore implements SalidiumStore {
       inode: number | null;
       byte_offset: number;
     }>;
-    return rows
-      .filter(({ path, inode, byte_offset: byteOffset }) =>
-        hasUnreadWork({ path, inode: inode ?? undefined, byteOffset }, cutoff),
-      )
-      .map((row) => row.id);
+    const sources = rows.map(({ id, path, inode, byte_offset: byteOffset }) => ({
+      sessionId: id,
+      path,
+      inode: inode ?? undefined,
+      byteOffset,
+    }));
+    return [...sessionsWithUnreadWork(sources, cutoff)];
   }
 
   retentionPreview(

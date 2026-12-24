@@ -16,6 +16,7 @@ import {
   MAX_PATTERN_MATCHES,
   MAX_SOURCE_ENTRIES,
   parseSourceList,
+  removedFromPattern,
 } from './sourcePaths.ts';
 
 let root: string;
@@ -92,6 +93,20 @@ describe.skipIf(process.platform === 'win32')('extra source settings', () => {
     expect(expandSourceList(join(tool, 'box-*', 'data', 'store.db'), 'file')).toEqual([
       join(tool, 'box-a', 'data', 'store.db'),
     ]);
+  });
+
+  it('tells a removed match from one whose whole parent is not there', () => {
+    const homes = join(root, 'tasks');
+    mkdirSync(join(homes, 'task-1'), { recursive: true });
+    const setting = join(homes, 'task-*', 'codex');
+    const inside = (name: string) => join(homes, name, 'codex', 'sessions');
+    expect(removedFromPattern(setting, inside('task-2'))).toBe(true);
+    expect(removedFromPattern(setting, inside('task-1'))).toBe(false);
+    expect(removedFromPattern(setting, inside('other'))).toBe(false);
+    expect(removedFromPattern(join(homes, 'task-2'), inside('task-2'))).toBe(false);
+    expect(removedFromPattern(undefined, inside('task-2'))).toBe(false);
+    const away = join(root, 'away', 'task-*');
+    expect(removedFromPattern(away, join(root, 'away', 'task-2', 'sessions'))).toBe(false);
   });
 
   it(`keeps the ${MAX_PATTERN_MATCHES} most recently modified matches`, () => {

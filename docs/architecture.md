@@ -214,7 +214,12 @@ model alone does not count as work. The tombstone of a
 forgotten session admits nothing, and new work in it is recorded as a collection gap. Currently
 loaded and pinned sessions are excluded; stored status is not trusted, because an agent that was
 killed leaves its session "working" for good, so the time of the last event decides. That time is
-not trusted alone either: a session whose file was written within the limit and not read since stays.
+not trusted alone either: a session whose file was written within the limit and not read since stays,
+also when that file was archived or its project folder renamed. While the whole folder of an agent is
+missing, as on a disk that is not mounted, its sessions stay too; a task folder that matched a `*`
+pattern and was cleared away does not count. A session in a provider's database stays while that
+database was written within the limit and holds something Salidium has not read, for instance while
+collection is paused or the provider is not enabled.
 Aggregate token usage is rolled forward before automatic
 expiry. `salidium retention compact` performs an integrity-checked offline compaction after a
 free-space preflight; cleanup itself leaves pages available for SQLite to reuse. New checkpoints use
