@@ -31,6 +31,7 @@ import {
   partitionFiles,
   summarizeVerificationTruth,
 } from '../../lib/sessionHygiene.ts';
+import { modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
 import { canvasStyleToOverrideVars, hasCustomCanvasPalette } from '../../lib/visualPresets.ts';
 import { type CanvasLens, useAppStore } from '../../store/appStore.ts';
 import { PersonalizationSettings } from '../Personalization.tsx';
@@ -603,21 +604,10 @@ export function SessionCanvas(props: SessionCanvasProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCmdkOpen((open) => !open);
+        if (cmdkOpen || !modalIsOpen()) setCmdkOpen(!cmdkOpen);
         return;
       }
-      if (cmdkOpen || useAppStore.getState().rawOpen !== undefined) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (!singleKeyMayAct(e)) return;
       const key = e.key.toLowerCase();
       if (e.key === '/') {
         e.preventDefault();

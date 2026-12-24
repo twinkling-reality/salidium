@@ -24,6 +24,7 @@ import {
   partitionFiles,
   resolveWorkspaceDisplay,
 } from '../lib/sessionHygiene.ts';
+import { singleKeyMayAct } from '../lib/shortcuts.ts';
 import { usePublishedHeight } from '../lib/usePublishedHeight.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { type LiveError, useAppStore } from '../store/appStore.ts';
@@ -329,8 +330,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!singleKeyMayAct(e)) return;
       if (e.key === 'h') toggleHistory();
       else if (e.key === 'l' && scrubSeq !== undefined) onLive();
     };

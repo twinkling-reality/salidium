@@ -37,6 +37,7 @@ import { buildSetupAgentPrompt } from './lib/agentPrompts.ts';
 import { connectedTools } from './lib/connectedTools.ts';
 import { copyText } from './lib/copy.ts';
 import { activeExplanationMode } from './lib/explanationMode.ts';
+import { modalIsOpen, singleKeyMayAct } from './lib/shortcuts.ts';
 import { useModalFocus } from './lib/useModalFocus.ts';
 import { usePublishedHeight } from './lib/usePublishedHeight.ts';
 import { APPEARANCE_KEY, useAppStore } from './store/appStore.ts';
@@ -275,22 +276,22 @@ export function App() {
   // Global keyboard shortcuts: `[` toggles sidebar, Cmd+, / Ctrl+, toggles Settings.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const { sidebarOpen, toggleSidebar } = useAppStore.getState();
+      const listIsModal = sidebarOpen && window.matchMedia(NARROW).matches;
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ',') {
         e.preventDefault();
-        toggleAppearanceSettings();
+        if (listIsModal || !modalIsOpen()) toggleAppearanceSettings();
         return;
       }
-      if (
-        e.key === 'Escape' &&
-        window.matchMedia(NARROW).matches &&
-        useAppStore.getState().sidebarOpen
-      ) {
-        useAppStore.getState().toggleSidebar();
+      if (e.key === 'Escape' && listIsModal) {
+        toggleSidebar();
         return;
       }
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === '[') useAppStore.getState().toggleSidebar();
+      if (e.key !== '[') return;
+      // The key that opened the narrow list also closes it.
+      const bare = !(e.metaKey || e.ctrlKey || e.altKey);
+      const typing = e.target instanceof HTMLInputElement;
+      if (listIsModal ? bare && !typing : singleKeyMayAct(e)) toggleSidebar();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
