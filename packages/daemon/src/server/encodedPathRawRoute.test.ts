@@ -279,6 +279,31 @@ describe.each(['claude-code', 'codex'] as const)('encoded sensitive paths (%s)',
     await expectSuppressed(ids);
   });
 
+  it('suppresses the raw records of a patch whose second file is a sensitive one', async () => {
+    const patch = (second: string) =>
+      `*** Begin Patch\n*** Update File: src/a.ts\n@@\n+A\n*** Add File: ${second}\n+${SECRET}\n*** End Patch`;
+    const shown = async (second: string) => {
+      const input = { kind: 'fileEdit' as const, path: 'src/a.ts', patch: patch(second) };
+      const ids = ingest(provider, 'apply_patch', input, { kind: 'generic', excerpt: 'Done' });
+      return raw(ids.session, ids.call);
+    };
+    expect(await shown('.env')).toMatchObject({
+      raw: null,
+      reason: expect.stringMatching(/^suppressed/),
+    });
+    expect((await shown('src/b.ts')).raw).not.toBeNull();
+  });
+
+  it('suppresses the raw records of a script that prints a sensitive file', async () => {
+    const cell = { kind: 'other', summary: 'code cell' } as const;
+    const shown = async (input: ToolInput) => {
+      const ids = ingest(provider, 'exec', input, { kind: 'generic', excerpt: SECRET });
+      return [(await raw(ids.session, ids.call)).raw, (await raw(ids.session, ids.done)).raw];
+    };
+    expect(await shown({ ...cell, sensitive: true })).toEqual([null, null]);
+    expect(await shown(cell)).not.toContain(null);
+  });
+
   it('keeps a read of a native path with a literal percent and its raw records', async () => {
     const input = map.mcp({ path: '/repo/docs/100%.md' });
     const ids = ingest(provider, 'mcp__filesystem__read_file', input, {
