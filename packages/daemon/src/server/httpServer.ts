@@ -3,6 +3,7 @@ import { createReadStream, existsSync, readFileSync, realpathSync, statSync } fr
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream';
 import type { StoreRawRecord } from '@salidium/adapter-kit';
 import {
   type CanvasLinksInput,
@@ -1487,7 +1488,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       'Cache-Control',
       isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
     );
-    createReadStream(file).pipe(res);
+    // Closes the file also when the page is gone before it has all of it, or when it cannot be read.
+    pipeline(createReadStream(file), res, () => {});
   }
 
   return server;
