@@ -5,16 +5,21 @@
  * PNGs into apps/site/public. Re-run it whenever the report changes and the site's images follow,
  * which is the only reason to have a script rather than a folder of stills someone took once.
  *
- *   node scripts/capture-demo.mjs
+ *   node scripts/capture-demo.mjs [folder]
+ *
+ * With a folder, the pictures go there and the site keeps the ones it has.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // @playwright/test is the workspace dependency; it re-exports the browser drivers.
 import { chromium } from '@playwright/test';
 import { captureContext, steady } from './capture-context.mjs';
 import { CAPTURE_INSTANT, startDemo } from './demo-daemon.mjs';
 
-const OUT = fileURLToPath(new URL('../apps/site/public/', import.meta.url));
+const OUT = process.argv[2]
+  ? `${resolve(process.argv[2])}/`
+  : fileURLToPath(new URL('../apps/site/public/', import.meta.url));
 
 const shots = [
   { name: 'report-light', colorScheme: 'light' },
@@ -24,6 +29,22 @@ const shots = [
 await mkdir(OUT, { recursive: true });
 const demo = await startDemo({ at: CAPTURE_INSTANT });
 const browser = await chromium.launch();
+
+/*
+ * The token and the route share the hash, so the session is opened after the token has been taken.
+ * Left alone, the page opens the session that was active last, which is not this one.
+ */
+async function openReport(page) {
+  await page.goto(demo.url, { waitUntil: 'domcontentloaded' });
+  await page.locator('.masthead h1').waitFor({ timeout: 15_000 });
+  await page.evaluate((id) => {
+    window.location.hash = `#/s/${id}`;
+  }, demo.session);
+  // Wait for the derived report, not a timer: the verdict only renders once state has folded.
+  await page.locator('.masthead').getByText('4 files changed, unverified').waitFor({
+    timeout: 15_000,
+  });
+}
 
 try {
   for (const shot of shots) {
@@ -45,11 +66,12 @@ try {
     const page = await context.newPage();
     // Not `networkidle`: the event stream holds a connection open for the life of the page, so it
     // never goes idle. The content waits below are the real signal anyway.
-    await page.goto(demo.url, { waitUntil: 'domcontentloaded' });
-
-    // Wait for the derived report, not a timer: the verdict only renders once state has folded.
-    await page.getByText('4 files changed, unverified').waitFor({ timeout: 15_000 });
-    await page.getByText('Some customers were charged twice').waitFor({ timeout: 15_000 });
+    await openReport(page);
+    await page
+      .locator('.session-content')
+      .getByText('Some customers were charged twice')
+      .first()
+      .waitFor({ timeout: 15_000 });
 
     /*
      * Clip to where the report actually ends. The window has to be tall enough that nothing is cut
@@ -83,8 +105,7 @@ try {
     colorScheme: 'light',
   });
   const cardPage = await cardContext.newPage();
-  await cardPage.goto(demo.url, { waitUntil: 'domcontentloaded' });
-  await cardPage.getByText('4 files changed, unverified').waitFor({ timeout: 15_000 });
+  await openReport(cardPage);
   await cardPage.keyboard.press('[');
   await cardPage.locator('.side').waitFor({ state: 'hidden', timeout: 5_000 });
   /*

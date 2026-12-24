@@ -5,19 +5,28 @@
  * picture in the docs is the running product rather than a drawing of it. Re-run it whenever a
  * surface changes and the pages follow.
  *
- *   node scripts/capture-docs.mjs
+ *   node scripts/capture-docs.mjs [folder]
+ *
+ * With a folder, the pictures and their index go there and the site keeps the ones it has.
  *
  * Each shot waits on rendered text before it is taken, so a surface that stopped working fails the
  * capture instead of quietly shipping a picture of the last time it did.
  */
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { captureContext, steady } from './capture-context.mjs';
 import { CAPTURE_INSTANT, startDemo } from './demo-daemon.mjs';
 
-const OUT = fileURLToPath(new URL('../apps/site/public/docs/', import.meta.url));
+const FOLDER = process.argv[2];
+const OUT = FOLDER
+  ? `${resolve(FOLDER)}/`
+  : fileURLToPath(new URL('../apps/site/public/docs/', import.meta.url));
+const INDEX = FOLDER
+  ? `${OUT}shots.json`
+  : fileURLToPath(new URL('../apps/site/app/docs/shots.json', import.meta.url));
 
 /*
  * Every shot names the element it is clipped to. A viewport screenshot of a 1400px window shrunk
@@ -37,13 +46,13 @@ const SHOTS = [
     name: 'gate',
     /* The one surface reached without a token, which is what it is for. */
     gate: true,
-    ready: 'This page needs the token your daemon is listening for.',
+    ready: 'Connect to Salidium',
     clip: '.gate-inner',
     pad: 40,
   },
   {
     name: 'sessions',
-    ready: 'Needs you',
+    ready: '4 files changed, unverified',
     /*
      * The list is a full-height column, and clipped to itself it is a narrow strip that no
      * document can show without either shrinking it to nothing or running it off the page. Taken
@@ -63,26 +72,29 @@ const SHOTS = [
     name: 'evidence',
     ready: '4 files changed, unverified',
     click: 'Evidence',
-    /* The rail names its first section once the panel is open. */
-    waitFor: 'Coverage',
-    clip: "[role='dialog']",
+    waitFor: "[aria-label='Session evidence']",
+    clip: "[aria-label='Session evidence']",
     pad: 0,
+    fitContent: true,
   },
   {
     name: 'rewind',
-    ready: '4 files changed, unverified',
-    click: 'Rewind',
-    /* The scrubber's own legend depends on whether the session is following live, so wait on the
-     * element rather than on a word that is only one of three it might print. */
-    waitFor: ".rewind input[type='range']",
-    /* Include the foreground's lower edge to show how Rewind sits beneath the report. */
-    clip: '.session-foot',
+    ready: 'Move invoice numbering off the sequence',
+    click: 'More session actions',
+    waitFor: "[role='menuitem']:has-text('Rewind')",
+    next: {
+      clickSelector: "[role='menuitem']:has-text('Rewind')",
+      /* The scrubber's own legend depends on whether the session is following live, so wait on the
+       * element rather than on a word that is only one of three it might print. */
+      waitFor: ".rewind input[type='range']",
+    },
+    /* Include the lower edge of the report to show how Rewind sits beneath it. */
+    clip: '.session-docked-panel',
     contextAbove: 32,
     pad: 0,
     viewport: NARROW,
     /* The long run, so the track has a failed-check flag and events close enough to group. */
     session: 'claude-code:demo-timeline',
-    sessionReady: 'Move invoice numbering off the sequence',
     /*
      * Dragged off the end before the shot. Left alone the scrubber says "following live", which is
      * the one state that shows nothing of what it is for.
@@ -93,13 +105,13 @@ const SHOTS = [
     name: 'history',
     ready: '4 files changed, unverified',
     click: 'History',
-    waitFor: "[aria-label='History']",
-    /* The table, not the rail: it is the surface that carries the How we know column. */
+    waitFor: "[aria-label='Session history']",
+    /* The table, not the rail: it is the surface that carries the Source column. */
     next: {
-      clickSelector: "[title='Open the history as a table across the page']",
-      waitFor: 'How we know',
+      clickSelector: "[aria-label='Expand history to full view']",
+      waitFor: '.htab-grid',
     },
-    clip: ".hist-table, [aria-label='History']",
+    clip: '.htab',
     pad: 0,
     fitContent: true,
     maxHeight: 560,
@@ -107,15 +119,21 @@ const SHOTS = [
   {
     name: 'models-usage',
     ready: '4 files changed, unverified',
-    click: 'Models & Usage',
-    waitFor: "[aria-label='Models & Usage']",
+    /* By its test id: a session in the list has the word in its title. */
+    clickSelector: "[data-testid='topbar-settings-btn']",
+    waitFor: "[aria-label='Appearance settings']",
     next: {
-      click: 'When done',
+      click: 'Models',
       exact: true,
-      waitFor: 'Choose a model',
+      waitFor: "[aria-label='Models & Usage']",
       next: {
-        click: 'Choose a model',
-        waitFor: 'Salidium default',
+        click: 'When done',
+        exact: true,
+        waitFor: 'Choose a model',
+        next: {
+          click: 'Choose a model',
+          waitFor: "[aria-label='Explanation model choices']",
+        },
       },
     },
     clip: "[aria-label='Models & Usage']",
@@ -131,11 +149,20 @@ const SHOTS = [
     name: 'record',
     ready: '4 files changed, unverified',
     click: 'History',
-    waitFor: "[aria-label='History']",
-    /* History is where every entry carries a `record` link, which is how a reader reaches one. */
-    next: { clickSelector: "[title='Open the raw record this came from']", waitFor: 'How we know' },
-    clip: "[role='dialog']",
+    waitFor: "[aria-label='Session history']",
+    /*
+     * History is where every entry carries a `Record` button, which is how a reader reaches one.
+     * From the table: the side sheet scrolls while it opens and shines through the record, so two
+     * pictures of it were never the same.
+     */
+    next: {
+      clickSelector: "[aria-label='Expand history to full view']",
+      waitFor: '.htab-grid',
+      next: { clickSelector: "[title='Open source record']", waitFor: 'How we know' },
+    },
+    clip: '.drawer',
     pad: 0,
+    fitContent: true,
   },
 ];
 
@@ -212,20 +239,26 @@ try {
       const page = await context.newPage();
       const url = shot.gate ? demo.url.replace(/#token=.*/, '') : demo.url;
       await page.goto(url, { waitUntil: 'domcontentloaded' });
-      /* Wait on something the page renders before the shot is set up, not on the shot's own text:
-       * waiting for what a click is about to reveal only ever timed out. */
-      await page.getByText(shot.ready).first().waitFor({ timeout: 20_000 });
 
       /*
-       * The token and the route share the hash, so a session is opened after the token has been
-       * taken rather than alongside it. `hashchange` is what the app listens on.
+       * The token and the route share the hash, so the session is opened after the token has been
+       * taken rather than alongside it. `hashchange` is what the app listens on. Every shot names
+       * its session: left alone, the page opens the one that was active last.
        */
-      if (shot.session) {
+      if (!shot.gate) {
+        await page.locator('.masthead h1').waitFor({ timeout: 20_000 });
         await page.evaluate((id) => {
           window.location.hash = `#/s/${id}`;
-        }, shot.session);
-        await page.getByText(shot.sessionReady).first().waitFor({ timeout: 15_000 });
+        }, shot.session ?? demo.session);
       }
+      /* Wait on something the page renders before the shot is set up, not on the shot's own text:
+       * waiting for what a click is about to reveal only ever timed out. In the report, because
+       * the list beside it has the same titles. */
+      await page
+        .locator(shot.gate ? '.gate' : '.session-content')
+        .getByText(shot.ready)
+        .first()
+        .waitFor({ timeout: 20_000 });
 
       const steps = [];
       for (let step = shot; step; step = step.next) {
@@ -272,14 +305,15 @@ try {
 
       /*
        * Where a surface is shorter than the pane holding it, clip to what it actually drew. The
-       * union of its descendants' boxes is where its content ends; the element's own box is where
-       * the window ends.
+       * union of the boxes that hold nothing else is where its content ends; the element's own box,
+       * and that of a scroller inside it, is where the window ends.
        */
       if (shot.fitContent) {
         const content = await target.evaluate((el) => {
           const r = el.getBoundingClientRect();
           let bottom = r.top;
           for (const child of el.querySelectorAll('*')) {
+            if (child.childElementCount > 0 || !child.checkVisibility()) continue;
             const c = child.getBoundingClientRect();
             if (c.width > 0 && c.height > 0) bottom = Math.max(bottom, c.bottom);
           }
@@ -308,7 +342,7 @@ try {
 }
 
 /* Anything left from a previous run has a name nothing references now. */
-for (const name of await readdir(OUT)) {
+for (const name of FOLDER ? [] : await readdir(OUT)) {
   if (
     name.endsWith('.png') &&
     !Object.values(shots).some((s) => s.light === name || s.dark === name)
@@ -319,7 +353,7 @@ for (const name of await readdir(OUT)) {
 }
 
 await writeFile(
-  fileURLToPath(new URL('../apps/site/app/docs/shots.json', import.meta.url)),
+  INDEX,
   `${JSON.stringify(Object.fromEntries(Object.entries(shots).sort()), null, 2)}\n`,
 );
 
