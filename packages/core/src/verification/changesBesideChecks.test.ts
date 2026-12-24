@@ -111,7 +111,12 @@ describe('a change that a record gives, beside the checks of its command', () =>
     'npx vitest run && git add -A && git commit -m x && git push -u origin main',
     "npm ci && npm test && find . -name '*.ts' -exec sed -i '' s/a/b/ {} +",
     `npm ci && npm test && for f in src/*.ts; do sed -i '' s/a/b/ "$f"; done`,
-    'npm ci && npm test && for f in a b; do echo x > "$f.ts"; done',
+    'npm ci && npm test && for f in $(ls src); do echo x > "src/$f"; done',
+    'npm ci && npm test && cd "$(cat place)" && echo x > src/pay.ts',
+    'npm ci && npm test && echo x > /link/shop/src/pay.ts',
+    "npm ci && npm test && sh -c 'python3 fix.py; git status'",
+    'npm ci && npm test; npm run lint:fix',
+    'npm ci && npm test; make gen',
     'npm ci && npm test && if [ -f x ]; then python3 fix.py; fi',
     'npm ci && npm test && (python3 fix.py)',
     'npm ci && npm test && echo "$(python3 fix.py)"',
@@ -126,8 +131,27 @@ describe('a change that a record gives, beside the checks of its command', () =>
     'python3 gen.py && npm test && (git status) && for f in src/*.ts; do wc -l "$f"; done',
     `python3 gen.py && npm test && echo "$(git log -1)" && echo done > /dev/null`,
     'python3 gen.py && npm test && git commit -m "$(cat <<\'EOF\'\nRepair the sum\nEOF\n)"',
+    'make build && make test 2>&1 | tail -15; git status --short',
+    'npm run fmt; npm run build | tail -5; npm test | tail; npm run fmt:check | tail -3',
+    'make build && make test; T=$(mktemp -d); cp .git/index $T/i; GIT_INDEX_FILE=$T/i sh -c "git add -A; git diff"',
+    'python3 gen.py && npm test; echo done > notes.txt; rm -f old.ts; make help',
   ])('came before the tests: %s', (run) => {
     expect(session(PAY, { run, prints: PASS, records: [PAY] }).trust).toBe('verified');
+  });
+});
+
+it('names the build for what the build itself wrote after the tests', () => {
+  const { view } = session(PAY, { run: 'npm test; npm run build', prints: PASS, records: [PAY] });
+  expect(view.verdict.because).toBe('Built after the last edit, no test run was seen.');
+});
+
+it('says so when files changed in the command of the check', () => {
+  const run = 'python3 gen.py; npx vitest run; python3 gen.py';
+  const { view } = session({ run, prints: PASS, records: [PAY, 'src/tax.ts'] });
+  expect(view.verdict).toMatchObject({
+    headline: '2 files changed, unverified',
+    because:
+      '2 files changed in the same command as the last passing check, maybe after it began (12/12 tests passed (vitest)).',
   });
 });
 

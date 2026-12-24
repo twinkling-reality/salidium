@@ -13,7 +13,7 @@ import { commandWrites } from '../shell/commandWrites.ts';
 import { lastWorkingStep, plannedChecks } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
-import { applyCommandWrites } from './commandWrites.ts';
+import { applyCommandWrites, lastStepOf } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
 import { noteEdit } from './editOrder.ts';
 import {
@@ -638,7 +638,7 @@ function keptInput(
   const writes = found.files.length + found.unread.length > 0 ? { writes: found } : {};
   if (input.command.length <= 1200) return { input, ...writes };
   const checks = plannedChecks(input.command, input.cwd ?? (cwd || undefined));
-  const lastStep = lastWorkingStep(input.command, checks);
+  const lastStep = lastWorkingStep(input.command, checks, found);
   return {
     input: { ...input, command: `${input.command.slice(0, 1200)}…` },
     ...(lastStep === undefined ? {} : { lastStep }),
@@ -998,7 +998,13 @@ function upgradeCompletedActivity(
     }
     // The better record can be the first with a list of the changed files.
     if (e.result.changed && !a.result.changed)
-      applyCommandWrites(state, { ...a, writes: undefined }, e, log, turn);
+      applyCommandWrites(
+        state,
+        { ...a, writes: undefined, lastStep: lastStepOf(state, a) },
+        e,
+        log,
+        turn,
+      );
     a.result = trimResultForState(e.result);
     return;
   }

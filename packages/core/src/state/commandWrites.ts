@@ -157,6 +157,28 @@ export function applyCommandWrites(
   }
 }
 
+const checksOf = (state: RunState, a: Activity) =>
+  a.input.kind === 'command'
+    ? (a.checks ?? plannedChecks(a.input.command, a.input.cwd || state.cwd))
+    : [];
+
+/** The place of the last step of a command that may have written a file its words do not name. */
+export function lastStepOf(state: RunState, a: Activity): number | undefined {
+  if (a.lastStep !== undefined || a.input.kind !== 'command') return a.lastStep;
+  return lastWorkingStep(a.input.command, checksOf(state, a), a.writes);
+}
+
+/** A file of the same name that the words place elsewhere, as behind a link, may be this one. */
+function asLateAs(
+  lastStep: number | undefined,
+  named: readonly CommandWrite[],
+  path: string,
+): number | undefined {
+  const alike = named.filter((write) => basename(write.path) === basename(path));
+  const places = [lastStep, ...alike.map(({ place }) => place)].filter((one) => one !== undefined);
+  return places.length > 0 ? Math.max(...places) : undefined;
+}
+
 /** Work whose files are Git's and not the agent's. A patch is the agent's. */
 const BY_GIT = /^git (?!rm|restore|apply)/;
 
@@ -174,12 +196,10 @@ function applyRecorded(
   const words = new Map(named.map((write) => [withoutPrivate(write.path), write]));
   const moved = new Set(named.flatMap(({ movedFrom }) => movedFrom ?? []).map(withoutPrivate));
   const command = a.input.kind === 'command' ? a.input : undefined;
-  const checks = command
-    ? (a.checks ?? plannedChecks(command.command, command.cwd || state.cwd))
-    : [];
-  const lastStep = a.lastStep ?? (command && lastWorkingStep(command.command, checks));
+  const lastStep = lastStepOf(state, a);
   const byGit = open.some(({ what }) => BY_GIT.test(what));
-  const besideGit = byGit && command !== undefined && worksBesideGit(command.command, checks);
+  const besideGit =
+    byGit && command !== undefined && worksBesideGit(command.command, checksOf(state, a));
   let left = 0;
   const alone = changed.files.length <= TOLD_ALONE;
   const quiet = new ChangeLog(state.sessionId, e);
@@ -205,7 +225,7 @@ function applyRecorded(
       change = { ...change, linesAdded: 0, linesRemoved: 0, linesUnknown: true };
     }
     // Without a step that writes, a person may have made it while the checks ran.
-    const place = write?.place ?? (others ? undefined : lastStep);
+    const place = write?.place ?? (others ? undefined : asLateAs(lastStep, named, path));
     applyFileChange(state, a, change, e, alone ? log : quiet, turn, place);
     if (others && !known) {
       const file = ownEntry(state.files, path);

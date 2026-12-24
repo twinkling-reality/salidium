@@ -684,8 +684,12 @@ export function whyUncovered(judged: SessionJudgment): string {
     unseen && (!lastPass || compareRuns(unseen, lastPass) > 0) && explainRun(unseen);
   if (unseenWhy) return unseenWhy;
   if (!lastPass) return 'No passing test, build or typecheck run was observed in this session.';
-  const later = uncovered.filter((file) => !beganAfter(lastPass, file)).length;
+  const after = uncovered.filter((file) => !beganAfter(lastPass, file));
+  const later = after.length;
   const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  // Which step of one command wrote them is not known, so neither is that they came later.
+  if (later > 0 && after.every((file) => file.lastCallId === lastPass.callId))
+    return `${files(later)} changed in the same command as the last passing check, maybe after it began (${describeVerification(lastPass)}).`;
   return later > 0
     ? `${files(later)} changed after the last passing check began (${describeVerification(lastPass)}).`
     : `The last passing check ran in another folder (${describeVerification(lastPass)}).`;

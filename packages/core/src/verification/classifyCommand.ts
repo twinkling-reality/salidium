@@ -1,4 +1,6 @@
 import { maskHeredocs } from '../heredocs.ts';
+import type { CommandWrites } from '../shell/commandWrites.ts';
+import { looksByName } from '../shell/programsOfTheProject.ts';
 import type { VerificationMethod } from '../state/runState.ts';
 import { resolveFolder } from './folders.ts';
 import { isNarrowed, reportsNothing } from './runArguments.ts';
@@ -398,19 +400,34 @@ function shellOptions(segments: readonly CommandSegment[]): { stops: boolean; pi
 /** What opens a block or a bracket before the program of a step. */
 const OPENS_BLOCK = /^(?:[\s({!]+|(?:if|then|elif|else|do|while|until|time)(?=\s))+/;
 const ONLY_LOOKS =
-  /^(?:(?:ls|cat|head|tail|e?grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|sort|uniq|cut|diff|jq|sleep|cd|pushd|popd|true|false|set|export|date|exit|test|\[|\[\[|fi|for|done|case|esac)(?=\s|$)|\w+=\S*\s*$|[)}]|sed\s+-n|git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|blame|branch|remote|rev-parse|ls-files|add|commit|push|fetch|checkout\s+-b|switch\s+-c)\b|$)/;
+  /^(?:(?:ls|cat|head|tail|e?grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|sort|uniq|cut|diff|jq|sleep|cd|pushd|popd|mktemp|mkdir|chmod|true|false|set|export|date|exit|test|\[|\[\[|fi|for|done|case|esac)(?=\s|$)|\w+=(?:\S*|\$\(.*\))\s*$|[)}]|sed\s+-n|git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|blame|branch|remote|rev-parse|ls-files|add|commit|push|fetch|checkout\s+-b|switch\s+-c)\b|$)/;
 /** Options that let a program which looks write after all, and an output into a file. */
 const WRITES_AFTER_ALL =
   /^(?:find|fd)\s.*\s-(?:exec(?:dir)?|ok(?:dir)?|delete|x|X)\b|(?:^|[^&\d>=-])>>?(?!\s*(?:&|\/dev\/))/;
 /** A check that was told to repair what it finds, or to take over what the program does now. */
 const CHECK_THAT_WRITES = /\s(?:-u|--?update\S*|--fix\S*|--write|--apply)(?=\s|$)/;
 
-function works({ real, masked }: Pick<CommandSegment, 'real' | 'masked'>): boolean {
-  const step = masked.replace(OPENS_BLOCK, '').trim();
-  if (!ONLY_LOOKS.test(step) || WRITES_AFTER_ALL.test(step)) return true;
+/** Programs that change the files in their words and no other one. */
+const NAMES_ITS_FILES = /^(?:cp|mv|rm|sed|touch|tee|cat|echo|printf)\s/;
+const SETTINGS = /^(?:\w+=(?!\$\()\S*\s+)+(?=\S)/;
+
+/** `isRead`: every file that this step writes is known from its words. */
+function works(
+  { real, masked }: Pick<CommandSegment, 'real' | 'masked'>,
+  isRead: boolean,
+): boolean {
+  const step = masked.replace(OPENS_BLOCK, '').trim().replace(SETTINGS, '');
+  const inner =
+    /^(?:ba|z)?sh\s+-\w*c(?=\s|$)/.test(step) && /\s-\w*c\s+(["'])([\s\S]*)\1/.exec(real)?.[2];
+  if (inner) return splitSegments(inner).some((part) => works(part, false));
+  const looks = isRead
+    ? ONLY_LOOKS.test(step) || NAMES_ITS_FILES.test(step)
+    : ONLY_LOOKS.test(step);
+  if (!looks && !looksByName(step.split(/\s+/))) return true;
+  if (!isRead && WRITES_AFTER_ALL.test(step)) return true;
   // `echo "$(python3 fix.py)"` runs the script.
   return [...real.matchAll(/\$\(([^()]+)\)|`([^`]+)`/g)].some(([, a, b]) =>
-    splitSegments(a ?? b ?? '').some(works),
+    splitSegments(a ?? b ?? '').some((part) => works(part, false)),
   );
 }
 
@@ -418,26 +435,35 @@ function works({ real, masked }: Pick<CommandSegment, 'real' | 'masked'>): boole
 function writingSteps(
   command: string,
   planned: readonly PlannedCheck[],
+  writes?: CommandWrites,
 ): Array<{ text: string; place: number }> {
-  const checks = new Set(planned.map(({ place }) => place));
-  return splitSegments(command).flatMap((segment) => {
+  const checks = new Map(planned.map((check) => [check.place, check.method]));
+  return splitSegments(command).flatMap((segment, index, all) => {
     const place = segment.place + segment.masked.search(/\S|$/);
     const text = segment.masked.replace(OPENS_BLOCK, '').trim();
-    if (!checks.has(place)) return works(segment) ? [{ text, place }] : [];
+    const method = checks.get(place);
+    if (method === undefined) {
+      const end = all[index + 1]?.place ?? command.length;
+      const isOpen = writes?.unread.some((one) => one.place >= segment.place && one.place < end);
+      return works(segment, writes !== undefined && !isOpen) ? [{ text, place }] : [];
+    }
     // What a check writes is there when it ends, so its own result holds for it, and no earlier one.
-    return CHECK_THAT_WRITES.test(` ${text}`) ? [{ text, place: place - 1 }] : [];
+    const alsoWrites = method === 'build' || CHECK_THAT_WRITES.test(` ${text}`);
+    return alsoWrites ? [{ text, place: place - 1 }] : [];
   });
 }
 
 /**
- * Where the last step stands that is neither a check nor known to only look. A file that changed
- * while the command ran, and that its words do not name, can have been changed as late as there.
+ * Where the last step stands that may have written a file which the words of the command do not
+ * name. A file that changed while the command ran can have been changed as late as there. `writes`
+ * is what the words do name.
  */
 export function lastWorkingStep(
   command: string,
   planned: readonly PlannedCheck[],
+  writes: CommandWrites = { files: [], unread: [] },
 ): number | undefined {
-  return writingSteps(command, planned).at(-1)?.place;
+  return writingSteps(command, planned, writes).at(-1)?.place;
 }
 
 const BY_GIT = /^git\s+(?:-\S+\s+(?:\S+\s+)?)?(?!apply\b)/;

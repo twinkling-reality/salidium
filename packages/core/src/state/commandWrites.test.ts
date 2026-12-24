@@ -241,7 +241,7 @@ describe('a command that writes files it does not name', () => {
     // The list of the agent's own tool has every file.
     const listed = view({ run, recorded: ['src/a.ts', 'src/b.ts'] });
     expect(listed.changes.atLeast).toBeUndefined();
-    expect(listed.verdict.headline).toBe('2 files changed, unverified');
+    expect(listed.changes.glance).toBe('2 files changed (+8 −4) · 1 command');
   });
 
   it.each([
