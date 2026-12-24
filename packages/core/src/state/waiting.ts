@@ -1,6 +1,7 @@
 import type { StoredEventOf } from '@salidium/protocol';
+import { clip } from './changeLog.ts';
 import { ownEntry } from './keyedRecord.ts';
-import type { RunState, WaitingState } from './runState.ts';
+import type { Activity, RunState, WaitingState } from './runState.ts';
 
 /**
  * Who waits for the person. Several agents can wait at once, so each keeps its own request, and
@@ -11,7 +12,10 @@ import type { RunState, WaitingState } from './runState.ts';
 export function startWaiting(state: RunState, wait: WaitingState): void {
   state.waits = [
     ...(state.waits ?? []).filter(
-      (w) => w.agentId !== wait.agentId || (w.callId !== undefined && w.callId !== wait.callId),
+      (w) =>
+        w.agentId !== wait.agentId ||
+        (w.callId !== undefined && w.callId !== wait.callId) ||
+        (w.among !== undefined && w.summary !== wait.summary),
     ),
     wait,
   ];
@@ -40,8 +44,8 @@ export function agentMovedOn(
   stopWaiting(state, (wait) => {
     if (wait.agentId !== agentId) return false;
     if (wait.callId !== undefined) return wait.callId === callId;
-    if (wait.among?.includes(callId)) {
-      // The one that ended may be another one, so the request stays until the last of them did.
+    if (wait.among) {
+      // Calls run beside each other, so another one, and the end of one of these, answers nothing.
       wait.among = wait.among.filter((id) => id !== callId);
       return wait.among.length === 0;
     }
@@ -49,27 +53,33 @@ export function agentMovedOn(
   });
 }
 
+/** A hook of Codex calls each command tool Bash, and its record has the name of the tool. */
+const COMMAND_TOOL = /^(?:Bash|shell|shell_command|exec_command)$/;
+
+const isAskedTool = (a: Activity, toolName: string) =>
+  a.toolName === toolName || (a.input.kind === 'command' && COMMAND_TOOL.test(toolName));
+
 /**
- * A permission request names a tool and not its call, so the call is looked up. A request that is
- * read after its call or its turn ended was answered long ago.
+ * A permission request names a tool and not its call, so the call is looked up by its title, first
+ * among those that run. A request that is read after its call or its turn ended was answered long ago.
  */
 export function onPermissionRequested(
   state: RunState,
   e: StoredEventOf<'permission.requested'>,
 ): void {
+  const title = clip(e.summary, 200);
   const calls = [...state.activityOrder]
     .reverse()
-    .map((id) => ownEntry(state.activities, id))
-    .filter((a) => a !== undefined && a.toolName === e.toolName && a.startedAt <= e.ts);
-  const asked = calls.filter((a) => a?.agentId === e.agentId);
-  const running = asked.filter((a) => a?.endedAt === undefined);
-  const named = asked.find((a) => a?.title === e.summary);
-  // The request of a subagent does not always say whose it is. Its words do.
-  const ofSubagent =
-    named || e.agentId
-      ? undefined
-      : calls.find((a) => a?.title === e.summary && a.endedAt === undefined);
-  const call = named ?? ofSubagent ?? (running.length === 1 ? running[0] : undefined);
+    .flatMap((id) => ownEntry(state.activities, id) ?? [])
+    .filter((a) => isAskedTool(a, e.toolName) && a.startedAt <= e.ts);
+  const asked = calls.filter((a) => a.agentId === e.agentId);
+  const running = asked.filter((a) => a.endedAt === undefined);
+  const call =
+    running.find((a) => a.title === title) ??
+    // The request of a subagent does not always say whose it is. Its words do.
+    (e.agentId ? undefined : calls.find((a) => a.title === title && a.endedAt === undefined)) ??
+    asked.find((a) => a.title === title) ??
+    (running.length === 1 ? running[0] : undefined);
   if (call?.endedAt !== undefined && call.endedAt >= e.ts) return;
   const agentId = call?.agentId ?? e.agentId;
   if (turnIsOver(state, agentId, e.ts)) return;
@@ -81,7 +91,7 @@ export function onPermissionRequested(
     epistemic: 'observed',
     ...(agentId ? { agentId } : {}),
     ...(call && call.endedAt === undefined ? { callId: call.callId } : {}),
-    ...(!call && running.length > 1 ? { among: running.flatMap((a) => a?.callId ?? []) } : {}),
+    ...(!call && running.length > 1 ? { among: running.map((a) => a.callId) } : {}),
   });
 }
 

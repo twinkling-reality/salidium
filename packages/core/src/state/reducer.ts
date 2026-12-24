@@ -252,6 +252,8 @@ function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, 
   if (e.title) state.title = e.title;
   if (e.transcriptPath) state.transcriptPath = e.transcriptPath;
   if (e.reason === 'compact' || e.reason === 'clear') return;
+  // Who asked before the program was closed does not ask any more.
+  if (e.reason) stopWaiting(state, (wait) => wait.since < e.ts);
   const where = basename(state.cwd || '') || state.cwd;
   if (resumed) {
     log.add('status', `Session resumed in ${where}`, 'observed', {
@@ -442,11 +444,16 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   turn.outcome = e.outcome;
   turn.lastMessage = e.lastMessage ?? turn.lastMessage;
   turn.error = e.error;
-  if (state.turns.at(-1) === turn) stopWaiting(state, (wait) => !wait.agentId);
   // A background agent works on after the main one stopped.
   const goesOn = (agentId: string | undefined) =>
     e.outcome === 'completed' && agentId !== undefined && isBackground(state, agentId);
+  if (state.turns.at(-1) === turn) stopWaiting(state, (wait) => !goesOn(wait.agentId));
   endRunningCalls(state, e.ts, (a) => a.turnId === turn.id && !goesOn(a.agentId));
+  stopWaiting(
+    state,
+    (wait) =>
+      wait.callId !== undefined && ownEntry(state.activities, wait.callId)?.endedAt !== undefined,
+  );
   for (const lane of Object.values(state.subagents)) {
     if (lane.endedAt || goesOn(lane.id)) continue;
     if (lane.startedAt >= turn.startedAt && lane.startedAt <= e.ts) lane.endedAt = e.ts;

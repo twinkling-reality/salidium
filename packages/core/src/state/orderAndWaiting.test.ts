@@ -125,9 +125,55 @@ describe('rule 22: waiting for you', () => {
     expect(read(asked).summary.status).toBe('waiting');
     const both = [...asked, b.toolCompleted('push', 'Bash', ok)];
     expect(read(both).summary.status).toBe('working');
-    // Another call of the same agent means that it got its answer.
-    const next = [...asked, b.toolCalled('next', 'Read', { kind: 'fileRead', path: 'a.ts' })];
+    // Calls run beside each other, so a further one and a further request are no answer.
+    const next = [
+      ...asked,
+      b.toolCalled('next', 'Read', { kind: 'fileRead', path: 'a.ts' }),
+      b.toolCompleted('next', 'Read', ok),
+      b.permission('Bash', 'Run: git push'),
+      b.toolCompleted('push', 'Bash', ok),
+    ];
+    expect(read(next.slice(0, -1)).state.waits).toHaveLength(2);
     expect(read(next).summary.status).toBe('working');
+  });
+
+  it.each([
+    ['is long', `git push origin ${'a-long-name '.repeat(30)}`],
+    ['has blanks and a first line without words', '\n  git   push  origin'],
+  ])('finds the call of a request whose command %s', (_, text) => {
+    const { b, start } = begin();
+    const asked = [
+      ...start,
+      b.toolCalled('dev', 'Bash', command('npm run dev'), 'Run: npm run dev'),
+      b.toolCalled('push', 'Bash', command(text), `Run: ${text}`),
+      b.permission('Bash', `Run: ${text}`),
+    ];
+    expect(read(asked).state.waiting?.callId).toBe('push');
+    expect(read([...asked, b.toolCompleted('push', 'Bash', ok)]).summary.status).toBe('working');
+  });
+
+  it('finds the call also when its record gives the tool another name than the hook', () => {
+    const { b, start } = begin();
+    const events = [
+      ...start,
+      b.toolCalled('push', 'exec_command', command('git push'), 'Run: git push'),
+      b.toolCalled('list', 'exec_command', command('ls'), 'Run: ls'),
+      b.permission('Bash', 'Run: git push'),
+      b.toolCompleted('list', 'exec_command', ok),
+    ];
+    expect(read(events).state.waiting).toMatchObject({ callId: 'push' });
+  });
+
+  it('takes a running call for the asked one before one that ended', () => {
+    const { b, start } = begin();
+    const events = [
+      ...start,
+      ...b.command('mine', 'npm test', PASS),
+      by('agent-1', b.toolCalled('its', 'Bash', command('npm test'), 'Run: npm test')),
+      b.permission('Bash', 'Run: npm test'),
+      b.toolCalled('look', 'Read', { kind: 'fileRead', path: 'a.ts' }),
+    ];
+    expect(read(events).state.waiting).toMatchObject({ agentId: 'agent-1', callId: 'its' });
   });
 
   it('holds the request of a subagent that does not say whose it is', () => {
@@ -142,6 +188,25 @@ describe('rule 22: waiting for you', () => {
     expect(read(asked).summary.status).toBe('waiting');
     const done = [...asked, by('agent-1', b.toolCompleted('one', 'Bash', ok))];
     expect(read(done).summary.status).toBe('working');
+  });
+
+  it('ends the request of a subagent with an interrupted turn or a new start of the program', () => {
+    for (const named of [true, false]) {
+      const { b, start } = begin();
+      const asked = [
+        ...start,
+        b.raw({ id: 'lane', kind: 'subagent.started', subagentId: 'agent-1' }),
+        by('agent-1', b.toolCalled('one', 'Bash', command('rm a'), 'Run: rm a')),
+      ];
+      const asks = b.permission('Bash', 'Run: rm a');
+      asked.push(named ? by('agent-1', asks) : asks);
+      const stop = b.raw({ id: 'end', kind: 'turn.ended', turnId: 'p1', outcome: 'interrupted' });
+      expect(read([...asked, later(stop, 9)]).state.waits).toEqual([]);
+      const again = { ...b.sessionStarted(ROOT), reason: 'resume' } as StoredEvent;
+      expect(read([...asked, again, b.turnStarted('Go on')]).state.waits).toEqual([]);
+      // It works in the background, so it still asks when the main agent is done.
+      expect(read([...asked, b.turnEnded('Done.')]).state.waits).toHaveLength(1);
+    }
   });
 
   it('does not wait on a request that is read after its result', () => {
