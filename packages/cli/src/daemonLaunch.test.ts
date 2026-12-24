@@ -487,9 +487,13 @@ describe('detached daemon launch failures', () => {
     expect(readFileSync(join(home, 'hooks-paused'), 'utf8')).toBe(pause);
   }, 30_000);
 
-  it.each(['SIGINT', 'SIGHUP'] as const)(
+  it.each([
+    ['Ctrl-C', 'SIGINT', true],
+    ['SIGHUP', 'SIGHUP', true],
+    ['the terminal window was closed', 'SIGHUP', false],
+  ] as const)(
     'runs again and records after %s during storage work',
-    async (signal) => {
+    async (_, signal, heard) => {
       const home = temporaryHome();
       expect(start(home, '0').status).toBe(0);
       const before = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid;
@@ -511,9 +515,10 @@ describe('detached daemon launch failures', () => {
         await once(work.stdout, 'data');
         // Once it has paused collection, so that a daemon which goes on by itself is no proof.
         while (work.exitCode === null && !existsSync(join(home, 'hooks-paused'))) await sleep(5);
+        if (!heard) for (const output of [work.stdout, work.stderr]) output.destroy();
         work.kill(signal);
         expect(await ended).toEqual([130, null]);
-        expect(said).toBe('Interrupted. Salidium goes on as before.\n');
+        expect(said).toBe(heard ? 'Interrupted. Salidium goes on as before.\n' : '');
         expect(existsSync(join(home, 'hooks-paused'))).toBe(false);
         const after = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid;
         expect(after).not.toBe(before);

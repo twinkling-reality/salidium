@@ -345,6 +345,8 @@ async function whileStopped(
     }
   }
 
+  // A closed terminal window takes no more output. That must not end this before Salidium runs again.
+  for (const output of [process.stdout, process.stderr]) output.on('error', () => {});
   const interruption = new AbortController();
   let worker: ChildProcess | undefined;
   const interrupt = () => {
