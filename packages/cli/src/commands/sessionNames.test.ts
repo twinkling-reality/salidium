@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { applyEvent, createInitialState, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import { SqliteStore, startDaemon } from '@salidium/daemon';
@@ -11,9 +12,8 @@ const home = vi.hoisted(() => {
   process.env.SALIDIUM_HOME = path;
   return path;
 });
-const { runForgetCommand, runPinCommand, runReingestCommand, runShowCommand } = await import(
-  './ingest.ts'
-);
+const { runForgetCommand, runPinCommand, runReingestCommand, runShowCommand, runStorageCommand } =
+  await import('./ingest.ts');
 const { runCheckSessionCommand } = await import('./checkSession.ts');
 const { handleMcpRequest } = await import('./mcp.ts');
 const { runVerifyCommand } = await import('./verify.ts');
@@ -162,6 +162,53 @@ describe('a session in a command', () => {
     expect(ids()).toHaveLength(3);
     expect(await runForgetCommand('bbbb3333', true)).toBe(0);
     expect(ids()).toEqual([LOGIN, NOTES]);
+  });
+
+  describe('whose deletion was stopped in the middle', () => {
+    const recorded = (id: string) => {
+      const raw = new DatabaseSync(db, { readOnly: true });
+      const row = raw.prepare('SELECT COUNT(*) AS n FROM events WHERE session_id = ?').get(id);
+      raw.close();
+      return Number(row?.n);
+    };
+    beforeEach(() => {
+      const store = new SqliteStore(db);
+      store.forgetSession(MENU);
+      store.close();
+      expect(recorded(MENU)).toBeGreaterThan(0);
+    });
+
+    it.each(['bbbb3333', MENU])(
+      'is forgotten to the end by the same command, %s',
+      async (named) => {
+        expect(await runForgetCommand(named, true), output).toBe(0);
+        expect(output).toContain(`Forgot the rest of ${MENU}`);
+        expect(recorded(MENU)).toBe(0);
+        expect(ids()).toEqual([LOGIN, NOTES]);
+        output = '';
+        expect(await runForgetCommand(named, true)).toBe(1);
+        expect(output).toContain('no session matching');
+      },
+    );
+
+    it('is not touched by a name that fits nothing', async () => {
+      expect(await runForgetCommand('menu', true)).toBe(1);
+      expect(recorded(MENU)).toBeGreaterThan(0);
+    });
+
+    it.each([
+      ['its project', ['--project', '/work/menu'], 0],
+      ['another project', ['--project', '/work/login'], 1],
+      ['all', ['--all'], 2],
+    ])('goes with the deletion of %s, which says so', async (_what, args, removed) => {
+      const options = { assumeYes: true, json: false, quiet: false };
+      expect(await runStorageCommand('forget', args, options)).toBe(0);
+      expect(output).toContain(
+        'Also erased the rest of 1 session, whose deletion had been stopped.',
+      );
+      expect(output).toContain(`Forgot ${removed} session`);
+      expect(recorded(MENU)).toBe(0);
+    });
   });
 
   it('is found by `show` the same way, and words take the newest', async () => {

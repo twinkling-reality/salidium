@@ -320,8 +320,8 @@ files too. If something there cannot be removed, the command and the storage pan
 The sessions leave every list at once. What they recorded is then erased in small steps while
 Salidium goes on recording, so a deletion needs only a little free disk, and the command and the
 storage panel say that it is done when nothing is left. If Salidium is stopped in the middle, it goes
-on at its next start. A store
-that was larger than 2 GB when it was upgraded from version 0.9.0 or earlier can keep fragments of
+on at its next start. A command that was stopped in the middle can also be given again, and then says
+that it erased the rest. A store that was larger than 2 GB when it was upgraded from version 0.9.0 or earlier can keep fragments of
 old text inside the file, as SQLite moves rows between pages; `salidium storage compact` writes the
 file anew and is the step that leaves none.
 

@@ -1641,6 +1641,11 @@ export class SqliteStore implements SalidiumStore {
     for (const id of ids) left.add(id);
   }
 
+  /** Forgotten sessions of which records are left, because a deletion was stopped in the middle. */
+  sessionsNotErased(): string[] {
+    return [...this.notErased()];
+  }
+
   private notErased(): Set<string> {
     this.unerased ??= new Set(
       (this.stmts.unerasedSessions.all() as Array<{ id: string }>).map(({ id }) => id),

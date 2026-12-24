@@ -456,15 +456,20 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
 }
 
 /**
- * The rest of a removal while Salidium is stopped: what is kept elsewhere, and the freed pages.
- * Returns what could not be removed.
+ * The rest of a removal while Salidium is stopped: what is kept elsewhere, and the freed pages. Also
+ * the rest of an earlier removal that was stopped. Returns what could not be removed.
  */
-function eraseTraces(store: SqliteStore, removed: readonly string[] | 'all'): string[] {
-  if (removed !== 'all' && removed.length === 0) return [];
-  const erased = eraseOutsideStore(salidiumHome, removed);
+function eraseTraces(store: SqliteStore, removed: readonly string[], all = false): string[] {
+  const stopped = store.sessionsNotErased().filter((id) => !removed.includes(id));
+  if (!all && removed.length + stopped.length === 0) return [];
+  const erased = eraseOutsideStore(salidiumHome, all ? 'all' : [...removed, ...stopped]);
   if (!store.eraseRemoved())
     erased.problems.push(
       'the write-ahead log, which another program is reading (`npx salidium storage compact` removes it)',
+    );
+  if (stopped.length > 0)
+    process.stderr.write(
+      `Also erased the rest of ${stopped.length} session${stopped.length === 1 ? '' : 's'}, whose deletion had been stopped.\n`,
     );
   if (erased.payloads > 0)
     process.stderr.write(
@@ -616,10 +621,7 @@ export async function runStorageCommand(
     try {
       const applied = store.applyStorageDeletion(scope);
       if (applied.status !== 'deleted') return 1;
-      const leftBehind = eraseTraces(
-        store,
-        scope.kind === 'all' ? 'all' : applied.removedSessionIds,
-      );
+      const leftBehind = eraseTraces(store, applied.removedSessionIds, scope.kind === 'all');
       const result = { ...applied.result, ...(leftBehind.length > 0 ? { leftBehind } : {}) };
       sayLeftBehind(leftBehind);
       if (!options.quiet) {
@@ -791,6 +793,17 @@ export async function runForgetCommand(
   let id: string;
   try {
     const pick = findStoredSession(store, arg);
+    const stopped = pickSession(
+      store.sessionsNotErased().map((id) => ({ id })),
+      arg,
+    );
+    if (pick.kind === 'none' && stopped.kind === 'one' && stopped.by === 'id') {
+      sayLeftBehind(eraseTraces(store, [stopped.session.id]));
+      process.stdout.write(
+        `Forgot the rest of ${stopped.session.id}, whose deletion had been stopped.\n`,
+      );
+      return 0;
+    }
     if (pick.kind !== 'one') {
       process.stderr.write(sessionNotPicked(arg, pick));
       return 1;
