@@ -955,7 +955,10 @@ function AlertsSection({ alerts }: { alerts: OperationsOverview['alerts'] }) {
   );
 }
 
-function LedgerSection({ health, now }: { health: OperationsHealthSnapshot; now: number }) {
+/** Salidium was off for longer than it reads back, so what is missing never comes. */
+const TOO_OLD_TO_READ = 'collection-stopped-past-history';
+
+export function LedgerSection({ health, now }: { health: OperationsHealthSnapshot; now: number }) {
   const entries = [
     ...health.gaps.activeEpisodes.map((gap) => ({ ...gap, active: true })),
     ...health.gaps.recoveredEpisodes
@@ -985,18 +988,22 @@ function LedgerSection({ health, now }: { health: OperationsHealthSnapshot; now:
                 <span className="ops-ledger-title">
                   {entry.reason === 'collection-stopped'
                     ? 'Collection stopped'
-                    : entry.reason === 'collection-paused'
-                      ? 'Collection paused'
-                      : entry.reason === 'collection-pause-marker-invalid'
-                        ? 'Pause state recovered'
-                        : entry.active
-                          ? 'Active capture gap'
-                          : 'Capture gap recovered'}
+                    : entry.reason === TOO_OLD_TO_READ
+                      ? 'Salidium was not recording'
+                      : entry.reason === 'collection-paused'
+                        ? 'Collection paused'
+                        : entry.reason === 'collection-pause-marker-invalid'
+                          ? 'Pause state recovered'
+                          : entry.active
+                            ? 'Active capture gap'
+                            : 'Capture gap recovered'}
                 </span>
                 <span className="ops-ledger-sub">
-                  {entry.reason.startsWith('collection-')
-                    ? 'Live hook events were not captured during this window'
-                    : (entry.event ?? 'Some events may be missing')}
+                  {entry.reason === TOO_OLD_TO_READ
+                    ? 'Part of this time is too long ago to be read back, so it is not recorded'
+                    : entry.reason.startsWith('collection-')
+                      ? 'Live hook events were not captured during this window'
+                      : (entry.event ?? 'Some events may be missing')}
                   {entry.firstDroppedAt ? ` · ${relativeTime(entry.firstDroppedAt, now)}` : ''}
                 </span>
               </div>
