@@ -1940,8 +1940,8 @@ describe('SessionCanvas', () => {
         corroborated: 1,
         staticChecked: 1,
         implementedUnverified: 0,
-        announcedOnly: 1,
-        contradicted: 1,
+        announcedOnly: 0,
+        contradicted: 0,
         superseded: 0,
       },
       planItems: [
@@ -1959,7 +1959,8 @@ describe('SessionCanvas', () => {
           id: 'plan-2',
           text: 'Migrate packages/cli/src/neverTouched.ts',
           status: 'completed',
-          grounding: 'announced-only',
+          grounding: 'unverifiable',
+          reason: 'No edit of neverTouched.ts was recorded',
           epistemic: 'reported',
           citedFiles: ['packages/cli/src/neverTouched.ts'],
           matchedFiles: [],
@@ -1985,8 +1986,8 @@ describe('SessionCanvas', () => {
           ts: '2026-04-01T12:04:00.000Z',
           kind: 'verification',
           text: 'All integration suites passed',
-          grounding: 'contradicted',
-          reason: 'No matching passing verification run was observed',
+          grounding: 'unverifiable',
+          reason: 'No test run was recorded before this',
           epistemic: 'reported',
           citedFiles: [],
           matchedFiles: [],
@@ -2015,16 +2016,13 @@ describe('SessionCanvas', () => {
     );
 
     const initialHtml = mounted.html();
-    expect(initialHtml).toContain('Plan and claim grounding');
-    expect(initialHtml).toContain('Plan list has not been updated since earlier turns');
-    expect(initialHtml).toContain('✓ Proven by test');
-    expect(initialHtml).toContain('! Announced · No edit observed');
-    expect(initialHtml).toContain('is-announced-completed');
-    expect(initialHtml).toContain('◇ Static check only');
-    // No run is cited, so no check contradicts it.
-    expect(initialHtml).toContain('? Not supported by a check');
-    expect(initialHtml).not.toContain('Contradicted by check');
-    expect(initialHtml).toContain('No matching passing verification run was observed');
+    const said = initialHtml.slice(initialHtml.indexOf('What the agent said'));
+    expect(said).toContain('All integration suites passed');
+    expect(said).toContain('No test run was recorded before this.');
+    expect(said).toContain('Migrate packages/cli/src/neverTouched.ts');
+    expect(said).toContain('No edit of neverTouched.ts was recorded.');
+    expect(said).toContain('mod-2.ts was changed. ');
+    expect(initialHtml).not.toMatch(/contradict|announced|grounding|proven/i);
     expect(initialHtml).toContain(
       'Static check passed (typecheck/build) · no test suite ran after edit',
     );

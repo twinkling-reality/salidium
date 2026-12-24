@@ -1396,10 +1396,7 @@ button.ms-prompt:hover {
   color: var(--canvas-fg, var(--text));
 }
 
-.ver-grounding {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+.said {
   margin-top: var(--space-4);
   padding: var(--custom-padding, var(--space-4));
   border: var(--custom-border-width, 1px) solid var(--canvas-border, var(--border-strong));
@@ -1408,147 +1405,87 @@ button.ms-prompt:hover {
   color: var(--canvas-fg, var(--text));
 }
 
-.ver-grounding-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.ver-grounding-head .sys-tier-title {
-  margin: 0;
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.ver-grounding-counts {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-}
-
-.ver-grounding-pill,
-.ver-grounding-badge {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  padding: 2px 7px;
-  border: 1px solid var(--canvas-border-inner, var(--border));
-  border-radius: var(--radius-xs);
-  background: var(--canvas-surface-subtle, var(--bg-subtle));
-  color: var(--canvas-fg, var(--text));
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.ver-grounding-pill[data-tone="good"],
-.ver-grounding-badge[data-tone="good"] {
-  border-color: color-mix(in srgb, var(--ok) 50%, var(--canvas-border-inner, var(--border)));
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-
-.ver-grounding-pill[data-tone="static"],
-.ver-grounding-badge[data-tone="static"] {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--facet-how) 55%, var(--canvas-border-inner, var(--border)));
-  background: color-mix(in srgb, var(--facet-how) 10%, var(--canvas-surface, var(--bg)));
-  color: var(--facet-how);
-}
-
-.ver-grounding-pill[data-tone="warn"],
-.ver-grounding-badge[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--warn) 50%, var(--canvas-border-inner, var(--border)));
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.ver-grounding-pill[data-tone="bad"],
-.ver-grounding-badge[data-tone="bad"] {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--canvas-border-inner, var(--border)));
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.ver-grounding-badge[data-tone="muted"] {
-  color: var(--canvas-muted, var(--text-tertiary));
-}
-
-.ver-grounding-stale {
-  margin: 0;
-  padding: var(--space-1) var(--space-2);
-  border: 1px dashed var(--canvas-border-inner, var(--border));
-  border-radius: var(--radius-xs);
-  font-size: var(--text-xs);
-  color: var(--canvas-muted, var(--text-secondary));
-}
-
-.ver-grounding-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.ver-grounding-list {
+.said-head,
+.said-row {
   display: grid;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: var(--space-5);
+}
+
+.said-head {
+  padding-bottom: var(--space-2);
+  color: var(--canvas-heading, var(--text));
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.said-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.ver-grounding-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 6px 10px;
-  border: 1px solid var(--canvas-border-inner, var(--border));
-  border-radius: var(--canvas-radius-inner, var(--radius-xs));
-  background: var(--canvas-surface-subtle, var(--bg-subtle));
+.said-row {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--canvas-border-inner, var(--border));
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.said-quote {
+  overflow-wrap: anywhere;
+  quotes: "\201C" "\201D";
+}
+
+.said-when,
+.said-rest {
+  color: var(--canvas-muted, var(--text-secondary));
   font-size: var(--text-xs);
 }
 
-.ver-grounding-row.is-announced-completed {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--canvas-border-inner, var(--border)));
-  background: color-mix(in srgb, var(--danger) 5%, var(--canvas-surface-subtle, var(--bg-subtle)));
+.said-when {
+  display: block;
+  margin-top: 2px;
 }
 
-.ver-grounding-main {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
+.said-record,
+.said-rest {
+  margin: 0;
 }
 
-.ver-plan-status {
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  background: var(--canvas-surface, var(--bg));
-  color: var(--canvas-muted, var(--text-tertiary));
-  font-size: 10.5px;
-}
-
-.ver-grounding-text,
-.ver-grounding-text-btn {
-  color: var(--canvas-fg, var(--text));
-  text-align: left;
-}
-
-.ver-grounding-text-btn:hover {
-  color: var(--canvas-accent, var(--accent));
-  text-decoration: underline;
-}
-
-.ver-grounding-files {
+.said-open {
+  margin-top: 2px;
   color: var(--canvas-muted, var(--text-secondary));
-  font-size: 11px;
+  font-size: var(--text-xs);
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--canvas-border, var(--border-strong));
+  text-underline-offset: 3px;
+}
+
+.said-open:hover {
+  color: var(--canvas-accent, var(--accent));
+}
+
+.said-rest {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--canvas-border-inner, var(--border));
+}
+
+@container page (max-width: 660px) {
+  .said-head span + span {
+    display: none;
+  }
+
+  .said-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2);
+  }
+
+  .said-row > div + div {
+    padding-left: var(--space-3);
+    border-left: 2px solid var(--canvas-border, var(--border-strong));
+  }
 }
 
 .ev-word-visual-badge,

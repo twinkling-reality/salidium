@@ -177,7 +177,7 @@
 .canvas-shell .sys-topology-col,
 .canvas-shell .ver-meter,
 .canvas-shell .ver-col,
-.canvas-shell .ver-grounding {
+.canvas-shell .said {
   padding: var(--custom-padding, var(--brief-card-pad));
   border-width: var(--custom-border-width, 1px);
   border-color: var(--canvas-border);

@@ -5,12 +5,11 @@ import {
   type SteeringActionKind,
 } from '@salidium/core';
 import type { ExecutionLinks } from '@salidium/project-map';
-import type { ClaimGroundingStatus } from '@salidium/protocol';
 import { useEffect, useMemo, useState } from 'react';
 import { buildFixIssuesPrompt, hasSessionOpenIssues } from '../../lib/agentPrompts.ts';
 import { copyText } from '../../lib/copy.ts';
 import { basename } from '../../lib/format.ts';
-import { fileVerificationBadge, STATIC_CHECK_TITLE } from '../../lib/outcome.ts';
+import { fileVerificationBadge } from '../../lib/outcome.ts';
 import { partitionFiles, splitDisplayPath, uncoveredReason } from '../../lib/sessionHygiene.ts';
 import { CheckNote } from '../CheckNote.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
@@ -20,71 +19,11 @@ import {
   InlineEvidencePopover,
   type InlineInspectionTarget,
 } from './InlineEvidencePopover.tsx';
+import { SaidAndRecorded } from './SaidAndRecorded.tsx';
 
 const VERIFIED_INITIAL_LIMIT = 12;
 const UNVERIFIED_INITIAL_LIMIT = 10;
 const LEFT_INITIAL_LIMIT = 6;
-const CLAIMS_INITIAL_LIMIT = 8;
-
-const GROUNDING_BADGE_META: Record<
-  ClaimGroundingStatus,
-  {
-    label: string;
-    tone: 'good' | 'static' | 'warn' | 'bad' | 'muted';
-    title?: string;
-  }
-> = {
-  corroborated: {
-    label: '✓ Proven by test',
-    tone: 'good',
-    title: 'Observed file edit followed by passing test suite execution',
-  },
-  'static-checked': {
-    label: '◇ Static check only',
-    tone: 'static',
-    title: STATIC_CHECK_TITLE,
-  },
-  'implemented-unverified': {
-    label: '? Edited · Unchecked',
-    tone: 'warn',
-    title: 'Target file was edited in this session, with no passing check observed afterwards',
-  },
-  'announced-only': {
-    label: '! Announced · No edit observed',
-    tone: 'warn',
-    title: 'Stated in plan or claim, with no corresponding file edit observed in telemetry',
-  },
-  contradicted: {
-    label: '✗ Contradicted by check',
-    tone: 'bad',
-    title: 'Contradicted by an observed failing verification check',
-  },
-  superseded: {
-    label: '↺ Superseded in later turn',
-    tone: 'muted',
-    title: 'Superseded by a newer turn update or claim',
-  },
-  unverifiable: {
-    label: '· Unverifiable',
-    tone: 'muted',
-    title: 'No concrete file or check referent to verify deterministically',
-  },
-};
-
-/**
- * The record says `contradicted` for a check that failed and also for a claim no check covers. Only
- * the first is a contradiction, so the second gets its own words, with the reason in the open.
- */
-export function groundingBadge(
-  item: { grounding: ClaimGroundingStatus; refs: readonly string[]; reason?: string },
-  runs: ReadonlyArray<{ callId: string; outcome: string }>,
-): { label: string; tone: string; title?: string; reason?: string } {
-  const badge = GROUNDING_BADGE_META[item.grounding];
-  if (item.grounding !== 'contradicted') return { ...badge, title: item.reason ?? badge.title };
-  const failed = runs.some((r) => r.outcome !== 'pass' && item.refs.includes(`call:${r.callId}`));
-  if (failed) return { ...badge, title: item.reason ?? badge.title };
-  return { label: '? Not supported by a check', tone: 'warn', reason: item.reason };
-}
 
 function matchesBrushedPath(filePath: string, activeBrushFile?: string | null): boolean {
   if (!activeBrushFile) return false;
@@ -131,7 +70,6 @@ export function VerificationMatrixLens({
   const [showAllVerified, setShowAllVerified] = useState(false);
   const [showAllUnverified, setShowAllUnverified] = useState(false);
   const [showAllLeft, setShowAllLeft] = useState(false);
-  const [showAllClaims, setShowAllClaims] = useState(false);
   const [showNoiseFiles, setShowNoiseFiles] = useState(false);
   const [copiedFix, setCopiedFix] = useState(false);
 
@@ -175,19 +113,6 @@ export function VerificationMatrixLens({
 
   const visibleLeft = showAllLeft ? view.left.items : view.left.items.slice(0, LEFT_INITIAL_LIMIT);
   const hiddenLeftCount = Math.max(0, view.left.items.length - visibleLeft.length);
-
-  const grounding = view.grounding;
-  const hasGrounding = Boolean(
-    grounding && (grounding.planItems.length > 0 || grounding.claims.length > 0),
-  );
-  const visibleClaims = grounding
-    ? showAllClaims
-      ? grounding.claims
-      : grounding.claims.slice(0, CLAIMS_INITIAL_LIMIT)
-    : [];
-  const hiddenClaimsCount = grounding
-    ? Math.max(0, grounding.claims.length - visibleClaims.length)
-    : 0;
 
   const canCopyFixPrompt = hasSessionOpenIssues(view, null, cwd);
 
@@ -537,198 +462,19 @@ export function VerificationMatrixLens({
         </div>
       )}
 
-      {hasGrounding && grounding && (
-        <section className="ver-grounding" aria-label="Plan and claim grounding">
-          <div className="ver-grounding-head">
-            <h3 className="sys-tier-title">Plan and claim grounding</h3>
-            <div className="ver-grounding-counts mono">
-              {grounding.counts.corroborated > 0 && (
-                <span className="ver-grounding-pill" data-tone="good">
-                  {grounding.counts.corroborated} proven
-                </span>
-              )}
-              {grounding.counts.staticChecked > 0 && (
-                <span className="ver-grounding-pill" data-tone="static" title={STATIC_CHECK_TITLE}>
-                  {grounding.counts.staticChecked} static-only
-                </span>
-              )}
-              {grounding.counts.implementedUnverified > 0 && (
-                <span className="ver-grounding-pill" data-tone="warn">
-                  {grounding.counts.implementedUnverified} unchecked
-                </span>
-              )}
-              {grounding.counts.announcedOnly > 0 && (
-                <span className="ver-grounding-pill" data-tone="bad">
-                  {grounding.counts.announcedOnly} announced-only
-                </span>
-              )}
-              {grounding.counts.contradicted > 0 && (
-                <span className="ver-grounding-pill" data-tone="bad">
-                  {grounding.counts.contradicted} contradicted
-                </span>
-              )}
-            </div>
-          </div>
-
-          {grounding.stalePlan && (
-            <p className="ver-grounding-stale muted">
-              Plan list has not been updated since earlier turns
-            </p>
-          )}
-
-          {grounding.planItems.length > 0 && (
-            <div className="ver-grounding-group">
-              <span className="sys-stack-label">Plan items ({grounding.planItems.length})</span>
-              <ul className="ver-grounding-list">
-                {grounding.planItems.map((item) => {
-                  const badge = GROUNDING_BADGE_META[item.grounding];
-                  const selfMarkedCompletedUntouched =
-                    item.status === 'completed' && item.grounding === 'announced-only';
-                  const effectiveTone = selfMarkedCompletedUntouched ? 'bad' : badge.tone;
-                  const primaryMatched = item.matchedFiles[0];
-
-                  return (
-                    <li
-                      key={item.id}
-                      className={`ver-grounding-row ${selfMarkedCompletedUntouched ? 'is-announced-completed' : ''}`}
-                      onMouseEnter={() => primaryMatched && onHoverFile?.(primaryMatched)}
-                      onMouseLeave={() => primaryMatched && onHoverFile?.(null)}
-                    >
-                      <div className="ver-grounding-main">
-                        <span className="ver-plan-status mono">{item.status}</span>
-                        {item.refs[0] || primaryMatched ? (
-                          <button
-                            type="button"
-                            className="ver-grounding-text-btn"
-                            onClick={(e) => {
-                              if ((e.metaKey || e.ctrlKey) && item.refs[0]) {
-                                onRef(item.refs[0]);
-                              } else if (primaryMatched) {
-                                openInspection({
-                                  kind: 'node',
-                                  nodeKind: 'modified',
-                                  path: primaryMatched,
-                                  callId: item.refs[0],
-                                });
-                              } else if (item.refs[0]) {
-                                onRef(item.refs[0]);
-                              }
-                            }}
-                          >
-                            {item.text}
-                          </button>
-                        ) : (
-                          <span className="ver-grounding-text">{item.text}</span>
-                        )}
-                        {item.citedFiles.length > 0 && (
-                          <span className="ver-grounding-files mono">
-                            {item.citedFiles
-                              .slice(0, 2)
-                              .map((cf) => basename(cf))
-                              .join(', ')}
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className="ver-grounding-badge mono"
-                        data-tone={effectiveTone}
-                        title={item.reason ?? badge.title}
-                      >
-                        {badge.label}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-
-          {grounding.claims.length > 0 && (
-            <div className="ver-grounding-group">
-              <span className="sys-stack-label">Asserted claims ({grounding.claims.length})</span>
-              <ul className="ver-grounding-list">
-                {visibleClaims.map((claim) => {
-                  const badge = groundingBadge(claim, view.verified.runs);
-                  const primaryMatched = claim.matchedFiles[0];
-
-                  return (
-                    <li
-                      key={claim.id}
-                      className="ver-grounding-row"
-                      onMouseEnter={() => primaryMatched && onHoverFile?.(primaryMatched)}
-                      onMouseLeave={() => primaryMatched && onHoverFile?.(null)}
-                    >
-                      <div className="ver-grounding-main">
-                        <span className="ver-plan-status mono">{claim.kind}</span>
-                        {claim.refs[0] || primaryMatched ? (
-                          <button
-                            type="button"
-                            className="ver-grounding-text-btn"
-                            onClick={(e) => {
-                              if ((e.metaKey || e.ctrlKey) && claim.refs[0]) {
-                                onRef(claim.refs[0]);
-                              } else if (primaryMatched) {
-                                openInspection({
-                                  kind: 'node',
-                                  nodeKind: 'modified',
-                                  path: primaryMatched,
-                                  callId: claim.refs[0],
-                                });
-                              } else if (claim.refs[0]) {
-                                onRef(claim.refs[0]);
-                              }
-                            }}
-                          >
-                            {claim.text}
-                          </button>
-                        ) : (
-                          <span className="ver-grounding-text">{claim.text}</span>
-                        )}
-                        {claim.citedFiles.length > 0 && (
-                          <span className="ver-grounding-files mono">
-                            {claim.citedFiles
-                              .slice(0, 2)
-                              .map((cf) => basename(cf))
-                              .join(', ')}
-                          </span>
-                        )}
-                        {badge.reason && (
-                          <span className="ver-grounding-files">{badge.reason}</span>
-                        )}
-                      </div>
-                      <span
-                        className="ver-grounding-badge mono"
-                        data-tone={badge.tone}
-                        title={badge.title}
-                      >
-                        {badge.label}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-              {hiddenClaimsCount > 0 && (
-                <button
-                  type="button"
-                  className="ver-expand-btn mono"
-                  onClick={() => setShowAllClaims(true)}
-                >
-                  Show all {grounding.claims.length} claims (+{hiddenClaimsCount} more)
-                </button>
-              )}
-              {showAllClaims && grounding.claims.length > CLAIMS_INITIAL_LIMIT && (
-                <button
-                  type="button"
-                  className="ver-expand-btn mono"
-                  onClick={() => setShowAllClaims(false)}
-                >
-                  Show fewer claims
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      )}
+      <SaidAndRecorded
+        view={view}
+        onHoverFile={onHoverFile}
+        onRef={onRef}
+        onOpenFile={(path, ref) =>
+          openInspection({
+            kind: 'node',
+            nodeKind: 'modified',
+            path,
+            ...(ref ? { callId: ref.replace(/^call:/, '') } : {}),
+          })
+        }
+      />
 
       <footer className="ex-foot">
         <div className="ex-attribution">

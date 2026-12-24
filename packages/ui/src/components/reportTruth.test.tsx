@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import { matchCommands, matchSessions } from '../lib/paletteSearch.ts';
 import { attentionCount, needsCheck, resolveSessionTrust } from '../lib/sessionHygiene.ts';
 import { sessionRequests } from '../lib/sessionRequests.ts';
-import { groundingBadge } from './canvas/VerificationMatrixLens.tsx';
 import { facetsForPreset, sourceLabel } from './HistoryFilter.tsx';
 import { perDayLabel } from './IngestStorage.tsx';
 import { writeLogNote } from './StorageComposition.tsx';
@@ -41,33 +40,6 @@ describe('who said it', () => {
 
   it('keeps requests and reasons in the default view', () => {
     expect(facetsForPreset('key')).toContain('why');
-  });
-});
-
-describe('a claim the record calls contradicted', () => {
-  const claim = {
-    grounding: 'contradicted' as const,
-    refs: ['call:run-1'],
-    reason: 'Only a part ran',
-  };
-
-  it('is contradicted only by a run that failed', () => {
-    expect(groundingBadge(claim, [{ callId: 'run-1', outcome: 'fail' }]).label).toContain(
-      'Contradicted by check',
-    );
-  });
-
-  it('is otherwise not supported, with the reason in the open', () => {
-    for (const runs of [
-      [],
-      [{ callId: 'run-1', outcome: 'pass' }],
-      [{ callId: 'x', outcome: 'fail' }],
-    ])
-      expect(groundingBadge(claim, runs)).toEqual({
-        label: '? Not supported by a check',
-        tone: 'warn',
-        reason: 'Only a part ran',
-      });
   });
 });
 
