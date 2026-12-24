@@ -400,7 +400,11 @@ export function SessionCanvas(props: SessionCanvasProps) {
   const onLinksResolved = props.onLinksResolved;
   const fetchedLinks =
     fetchedLinksState?.sessionId === sessionId ? fetchedLinksState.links : undefined;
-  const resolvedLinks: UiExecutionLinks | undefined = props.executionLinks ?? fetchedLinks;
+  // The links are of the whole session, so at an earlier moment they would name later files.
+  const past = props.scrubTs !== undefined;
+  const resolvedLinks: UiExecutionLinks | undefined = past
+    ? undefined
+    : (props.executionLinks ?? fetchedLinks);
   useEffect(() => {
     onLinksResolved?.(resolvedLinks);
   }, [onLinksResolved, resolvedLinks]);
@@ -423,7 +427,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
   }
 
   const hasFiles = view.changes.files.length > 0;
-  const shouldFetchLinks = props.executionLinks === undefined && Boolean(api) && hasFiles;
+  const shouldFetchLinks = !past && props.executionLinks === undefined && Boolean(api) && hasFiles;
 
   useEffect(() => {
     if (!shouldFetchLinks || props.linksChangedKey === seenKey.current) return;
@@ -1622,6 +1626,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
           onPinFile={handleTogglePinFile}
           onAddSteeringIntent={handleAddSteeringIntent}
           styleConfig={styleConfig}
+          past={past}
           executionLinks={resolvedLinks}
           loadingLinks={loadingLinks}
           linksError={linksError}

@@ -1181,11 +1181,11 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
         <Panel id="review" title="Warnings">
           <StatusColumn which="review" view={view} onRef={onRef} />
         </Panel>
-        {/*
-         * Always the live session's files, not a rewound moment's: the map is of a commit, and the
-         * commit is chosen from what the whole session observed.
-         */}
-        <WhereItSitsPanel sessionId={sessionId} changedKey={whereKey(liveState)} />
+        <WhereItSitsPanel
+          sessionId={sessionId}
+          changedKey={whereKey(liveState)}
+          past={scrubSeq !== undefined}
+        />
       </div>
       <SheetPresence>
         {(() => {

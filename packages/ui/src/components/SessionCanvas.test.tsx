@@ -21,6 +21,7 @@ import { InlineEvidencePopover } from './canvas/InlineEvidencePopover.tsx';
 import { EvidenceSheet } from './EvidenceSheet.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
 import { SessionRow } from './SessionList.tsx';
+import { WhereItSitsPanel } from './WhereItSitsPanel.tsx';
 
 function makeSessionView(): SessionView {
   return {
@@ -2036,6 +2037,61 @@ describe('SessionCanvas', () => {
     );
     expect(sessionLinksMock).not.toHaveBeenCalled();
     await explicitMount.unmount();
+
+    // At an earlier moment the links of the whole session would name later files
+    for (const lens of ['system', 'brief', 'sequence', 'verification'] as const) {
+      const at = async (scrubTs: string | undefined) => {
+        const canvas = await mountWithMiniDom(
+          <SessionCanvas
+            view={view}
+            sessionId={`sess-${lens}-${scrubTs}`}
+            provider="claude-code"
+            cwd="/repo"
+            displayedExplanation={undefined}
+            showingPersonalized={false}
+            hasAlternate={false}
+            personalizerOpen={false}
+            onClosePersonalizer={() => {}}
+            hasCurrentPresentation={false}
+            explanationStatus="disabled"
+            explanationCadence="off"
+            lens={lens}
+            scrubTs={scrubTs}
+            onRef={() => {}}
+          />,
+        );
+        const said = canvas.html();
+        await canvas.unmount();
+        return said;
+      };
+      const sentence =
+        'The code map covers the whole session, so it is left out at an earlier moment.';
+      sessionLinksMock.mockClear();
+      const past = await at('2026-04-01T12:01:00.000Z');
+      expect(sessionLinksMock).not.toHaveBeenCalled();
+      expect(past).not.toContain('daemonLaunch.ts');
+      expect(past.includes(sentence)).toBe(lens === 'system');
+      expect(await at(undefined)).not.toContain(sentence);
+      expect(sessionLinksMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('opens the Project Map in the past with a sentence, and with the map again in the present', async () => {
+    const sessionLinks = vi.fn(() => new Promise<never>(() => {}));
+    useAppStore.setState({ api: { sessionLinks } as unknown as ApiClient, panel: 'where' });
+    const said = async (past: boolean) => {
+      const panel = await mountWithMiniDom(
+        <WhereItSitsPanel sessionId="sess-1" changedKey="1" past={past} />,
+      );
+      const html = panel.html();
+      await panel.unmount();
+      return html;
+    };
+    expect(await said(true)).toContain('covers the whole session');
+    expect(sessionLinks).not.toHaveBeenCalled();
+    expect(await said(false)).toContain('Loading project map');
+    expect(sessionLinks).toHaveBeenCalledTimes(1);
+    useAppStore.setState({ panel: undefined });
   });
 
   it('renders causal freshness banners for concurrent-collision, superseded-by-session, and head-drifted while staying silent when current', () => {

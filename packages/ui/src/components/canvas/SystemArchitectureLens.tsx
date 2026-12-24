@@ -290,6 +290,7 @@ export function SystemArchitectureLens({
   onPinFile,
   onAddSteeringIntent,
   styleConfig,
+  past = false,
   executionLinks: links,
   loadingLinks,
   linksError,
@@ -322,6 +323,8 @@ export function SystemArchitectureLens({
     viaPath?: string;
   }) => void;
   styleConfig: CanvasStyleConfig;
+  /** The view is of an earlier moment, for which there are no links. */
+  past?: boolean;
   executionLinks?: UiExecutionLinks;
   loadingLinks: boolean;
   linksError: boolean;
@@ -828,13 +831,21 @@ export function SystemArchitectureLens({
         </div>
       )}
 
-      {showBlastRadius && styleConfig.sections.codeMap && loadingLinks && !links && (
+      {showBlastRadius && styleConfig.sections.codeMap && past && view.changes.files.length > 0 && (
+        <section className="sys-topology" aria-label="Dependency edges and blast radius">
+          <p className="muted">
+            The code map covers the whole session, so it is left out at an earlier moment.
+          </p>
+        </section>
+      )}
+
+      {showBlastRadius && styleConfig.sections.codeMap && !past && loadingLinks && !links && (
         <section className="sys-topology is-loading" aria-label="Dependency edges and blast radius">
           <Loading label="Placing changed files in project map" size="sm" />
         </section>
       )}
 
-      {showBlastRadius && styleConfig.sections.codeMap && linksError && !links && (
+      {showBlastRadius && styleConfig.sections.codeMap && !past && linksError && !links && (
         <section className="sys-topology is-error" aria-label="Dependency edges and blast radius">
           <p className="muted">
             Salidium could not read the project map for this session just now.
