@@ -273,6 +273,39 @@ describe('askSessionWithBackend', () => {
     expect(downgraded.answer.gaps.length).toBeGreaterThan(0);
   });
 
+  it('takes a point without a record out of the evidence and names it as a gap', async () => {
+    const backend: ExplainerBackend = {
+      id: 'claude',
+      isAvailable: () => true,
+      async generate() {
+        return {
+          output: JSON.stringify({
+            answer: 'The check failed.',
+            confidence: 'supported',
+            evidencePoints: [
+              { statement: 'Vitest exited with code 1.', evidenceIds: ['E1'] },
+              { statement: 'The cause is a race.', evidenceIds: ['E999'] },
+            ],
+            gaps: [],
+            suggestedFollowUpForAgent: null,
+          }),
+          model: 'claude-haiku-4-5-20251001',
+        };
+      },
+    };
+    const result = await askSessionWithBackend(
+      makeState(),
+      { question: 'Why did vitest fail?' },
+      { cadence: 'session', mode: 'claude', backend },
+    );
+    if (result.status !== 'generated') throw new Error(result.status);
+    expect(result.answer.confidence).toBe('partial');
+    expect(result.answer.evidencePoints).toEqual([
+      { statement: 'Vitest exited with code 1.', citationIds: ['E1'] },
+    ]);
+    expect(result.answer.gaps).toEqual(['No record cited for: The cause is a race.']);
+  });
+
   it('redacts secrets and excludes sensitive paths from the bounded evidence packet', () => {
     const state = makeState();
     const { evidenceJson, catalog } = buildAskEvidencePacket(state, {

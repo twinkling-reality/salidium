@@ -22,6 +22,8 @@ import type { Explanation } from '../state/runState.ts';
 import { isFullCodePass, openFailures } from '../verification/judgeRuns.ts';
 import type { SessionDeltaSummary } from './computeSessionDelta.ts';
 
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
 export const VERIFICATION_METHODS = ['test', 'typecheck', 'lint', 'build', 'design'] as const;
 
 /**
@@ -924,7 +926,7 @@ export function composeCanvasBrief(
     if (files.length > 1) {
       segs.push({
         kind: 'text',
-        text: ` across ${files.length} files (+${totalAdded} -${totalRemoved} net).`,
+        text: ` across ${files.length} files (+${totalAdded} -${totalRemoved}).`,
       });
     } else {
       segs.push({ kind: 'text', text: '.' });
@@ -1067,7 +1069,11 @@ export function composeCanvasBrief(
         { kind: 'text', text: ' covering the boundary.' },
       );
     } else {
-      segs.push({ kind: 'text', text: ' with 0 unedited production callers.' });
+      const callers = untouchedCallers.length;
+      segs.push({
+        kind: 'text',
+        text: ` with ${callers} unedited production ${callers === 1 ? 'caller' : 'callers'}.`,
+      });
     }
     moves.push(finalizeBriefMove('mechanism-blast', 'elaboration', 'observed', segs, validRefs));
   } else if (explanation?.approachChange) {
@@ -1162,7 +1168,8 @@ export function composeCanvasBrief(
         verSegs.push(
           {
             kind: 'text',
-            text: '; the agent reported checks passing, but no passing run was observed (',
+            // The item says which it was: no run, a failed one, a part, or edits after it.
+            text: `; ${lowerFirst(claimConflictGroup.items[0]?.label ?? claimConflictGroup.label)} (`,
           },
           {
             kind: 'token',
@@ -1292,13 +1299,20 @@ export function composeCanvasBrief(
           actionRef: latestRun.callId,
           checkOutcomes,
         },
-        { kind: 'text', text: ' during the read-only investigation.' },
+        {
+          kind: 'text',
+          text: view.changes.unrecorded
+            ? `. ${view.changes.unrecorded}`
+            : ' during the read-only investigation.',
+        },
       );
     }
   } else {
     verSegs.push({
       kind: 'text',
-      text: 'No verification commands were executed during this read-only session.',
+      text: view.changes.unrecorded
+        ? `No verification commands were executed. ${view.changes.unrecorded}`
+        : 'No verification commands were executed during this read-only session.',
     });
   }
 
@@ -1357,7 +1371,7 @@ export function composeCanvasBrief(
     focusSegs.push({ kind: 'text', text: '.' });
   } else if (failingRuns.length > 0) {
     const [failRun] = failingRuns;
-    const topUnver = unverifiedFiles[0] ?? rankedFiles[0];
+    const topUnver = unverifiedFiles[0];
     if (failRun) {
       focusSegs.push(
         { kind: 'text', text: 'Next focus: inspect ' },
@@ -1472,7 +1486,11 @@ export function composeCanvasBrief(
     focusSegs.push(
       {
         kind: 'text',
-        text: 'No open review items or unedited callers remain; start diff review at ',
+        // Without a map nobody looked for callers.
+        text:
+          linkedFiles.length > 0
+            ? 'No open review items or unedited callers remain; start diff review at '
+            : 'No open review items remain; start diff review at ',
       },
       makeFileToken(rankedFiles[0], { includeDelta: false }),
       { kind: 'text', text: '.' },

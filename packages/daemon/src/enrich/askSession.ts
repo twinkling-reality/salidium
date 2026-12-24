@@ -348,6 +348,7 @@ export async function askSessionWithBackend(
   const citedOrder: string[] = [];
   const citedSet = new Set<string>();
   const evidencePoints: Array<{ statement: string; citationIds: string[] }> = [];
+  const uncited: string[] = [];
 
   if (Array.isArray(payload.evidencePoints)) {
     for (const rawPoint of payload.evidencePoints.slice(0, 6)) {
@@ -368,15 +369,18 @@ export async function askSessionWithBackend(
           if (validIds.length >= 8) break;
         }
       }
-      evidencePoints.push({
-        statement: clip(cleanPlainProse(point.statement), 500),
-        citationIds: validIds,
-      });
+      const statement = clip(cleanPlainProse(point.statement), 500);
+      if (validIds.length > 0) evidencePoints.push({ statement, citationIds: validIds });
+      else uncited.push(statement);
     }
   }
 
-  const gaps: string[] = [];
-  if (Array.isArray(payload.gaps)) {
+  // A point that cites no record of the session is no evidence, whatever stands beside it.
+  const gaps = uncited
+    .slice(0, 4)
+    .map((statement) => clip(`No record cited for: ${statement}`, 300));
+  if (uncited.length > 0 && confidence === 'supported') confidence = 'partial';
+  if (Array.isArray(payload.gaps) && gaps.length < 4) {
     for (const rawGap of payload.gaps) {
       if (typeof rawGap === 'string' && rawGap.trim()) {
         gaps.push(clip(cleanPlainProse(rawGap), 300));
@@ -386,7 +390,7 @@ export async function askSessionWithBackend(
   }
 
   // Deterministic anti-hallucination guardrail: a "supported" claim with zero valid citations is downgraded.
-  if (citedOrder.length === 0 && confidence === 'supported') {
+  if (citedOrder.length === 0 && confidence !== 'insufficient') {
     confidence = catalog.length > 0 ? 'partial' : 'insufficient';
     if (gaps.length < 4) {
       gaps.push('Model response did not cite a verified session record.');

@@ -5,6 +5,7 @@ import {
   type SessionStructuralSummary,
 } from '../query/structuralSummary.ts';
 import { basename } from '../state/changeLog.ts';
+import { isWithinFolder } from '../verification/folders.ts';
 import { openFailures } from '../verification/judgeRuns.ts';
 import type { CanvasLinksInput } from './composeCanvasSpec.ts';
 import type { SessionDeltaScope, SessionDeltaSummary } from './computeSessionDelta.ts';
@@ -151,8 +152,6 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
   const onlyUnverified =
     /\bstatus:unverified\b/i.test(lower) ||
     /\bdrift:invalidated\b/i.test(lower) ||
-    onlyFailed ||
-    onlyRegressed ||
     /\b(unverified|untested|stale|unchecked|without check)\b/.test(lower);
   const onlyVerified =
     !onlyUnverified &&
@@ -220,7 +219,8 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
   }
 
   const parts: string[] = [];
-  if (onlyUnverified) parts.push('unverified files');
+  if (onlyFailed || onlyRegressed) parts.push('files a failed check ran on');
+  else if (onlyUnverified) parts.push('unverified files');
   else if (onlyVerified) parts.push('verified files');
   if (onlyWithUneditedCallers) parts.push('exposing unedited callers');
   if (sinceLastPass) parts.push('since last passing check');
@@ -416,11 +416,17 @@ export function evaluateCanvasViewQuery(
     }
   }
 
+  const failures = openFailures(view.verified.runs);
   const matchedFilePaths: string[] = [];
   const matchedCallerSet = new Set<string>();
 
   for (const file of view.changes.files) {
     if (query.onlyUnverified && file.verifiedAfter) continue;
+    if (
+      (query.onlyFailed || query.onlyRegressed) &&
+      !failures.some((run) => !run.folder || isWithinFolder(run.folder, file.path))
+    )
+      continue;
     if (query.onlyVerified && !file.verifiedAfter) continue;
     if (query.sinceLastPass && file.verifiedAfter) continue;
     if (query.turnIndex !== undefined && !file.turnIndexes.includes(query.turnIndex)) continue;

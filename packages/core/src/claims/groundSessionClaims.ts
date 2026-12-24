@@ -46,6 +46,13 @@ function normalizeRefPath(raw: string): string {
     .replace(/^\/+/, '');
 }
 
+/** Whether a sentence is about some file. */
+export function namesAFile(text: string): boolean {
+  for (const found of text.matchAll(FILE_EXT_PATTERN))
+    if (!PRODUCT_NAME.test(found[1] ?? '')) return true;
+  return false;
+}
+
 /**
  * Deterministically extracts concrete file or relative-path referents from plan or claim prose.
  * Strips URLs first so remote addresses are never mistaken for workspace paths.

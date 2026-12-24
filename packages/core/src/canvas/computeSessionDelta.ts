@@ -135,7 +135,7 @@ export function computeSessionDelta(
       case 'turn':
         return run.turnIndex === scope.turnIndex;
       case 'subagent':
-        return false;
+        return run.agentId === scope.subagentId;
     }
   };
 
@@ -199,10 +199,7 @@ export function computeSessionDelta(
     if (editedInScope || verifiedInScope) {
       if (!file.verifiedAfter && regressedChecks.length > 0) {
         drift = 'regressed';
-      } else if (
-        !file.verifiedAfter &&
-        (hadPriorPassBeforeLatestEdit || scope.kind === 'since-last-pass')
-      ) {
+      } else if (!file.verifiedAfter && hadPriorPassBeforeLatestEdit) {
         drift = 'invalidated';
       } else if (file.verifiedAfter && (editedInScope || verifiedInScope)) {
         drift = 'newly-proven';
@@ -290,15 +287,16 @@ export function computeSessionDelta(
     const latestScoped =
       regressedChecks.findLast((r) => r.method === method) ??
       methodRuns.findLast((r) => isRunInScope(r) && r.outcome !== 'unknown');
-    const priorPass = methodRuns.some((r) => r.outcome === 'pass' && !isRunInScope(r));
+    const passedBefore = (run: VerificationRow) =>
+      methodRuns.some((r) => r.outcome === 'pass' && compareRuns(r, run) < 0);
     const anyPass = methodRuns.some((r) => r.outcome === 'pass');
 
     if (latestScoped && (latestScoped.outcome === 'fail' || latestScoped.outcome === 'partial')) {
       verificationTransitions.push({
         method,
-        before: priorPass || anyPass ? 'passed' : 'unverified',
+        before: passedBefore(latestScoped) ? 'passed' : 'unverified',
         after: 'failed',
-        transition: '✓ -> ✗',
+        transition: passedBefore(latestScoped) ? '✓ -> ✗' : '? -> ✗',
         command: latestScoped.command,
         summary: latestScoped.label,
       });

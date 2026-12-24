@@ -1,0 +1,214 @@
+import type { StoredEvent } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import {
+  composeCanvasBrief,
+  computeSessionDelta,
+  evaluateCanvasViewQuery,
+  parseCanvasViewQuery,
+} from '../index.ts';
+import { projectSession } from '../projections/projectSession.ts';
+import { createInitialState } from '../state/createInitialState.ts';
+import { applyEvent } from '../state/reducer.ts';
+import { EventBuilder } from '../testing/eventBuilders.ts';
+import { buildSessionEvidenceCatalog, querySession } from './querySession.ts';
+
+/** Rule 27 and the sentences of the brief: an answer comes from the runs the question is about. */
+
+const ROOT = '/work/shop';
+const PASS = '      Tests  12 passed (12)\n';
+const FAIL = '      Tests  2 failed | 10 passed (12)\n';
+type Work = (b: EventBuilder) => StoredEvent[];
+let calls = 0;
+
+const edit =
+  (file: string): Work =>
+  (b) =>
+    b.edit(`e${++calls}`, `${ROOT}/${file}`, 9, 1);
+const run =
+  (command: string, prints = '', exitCode = 0): Work =>
+  (b) =>
+    b.command(`c${++calls}`, command, prints, { exitCode });
+const say =
+  (text: string): Work =>
+  (b) => [b.message(text)];
+const next =
+  (prompt: string): Work =>
+  (b) => [b.turnEnded('Done.'), b.turnStarted(prompt)];
+
+function session(work: readonly Work[], says = 'Done.') {
+  const b = new EventBuilder('claude-code:answers');
+  const state = createInitialState({
+    sessionId: 'claude-code:answers',
+    provider: 'claude-code',
+    providerSessionId: 'answers',
+    cwd: ROOT,
+  });
+  const events = [b.sessionStarted(ROOT), b.turnStarted('Add the discount')];
+  for (const step of work) events.push(...step(b));
+  events.push(b.turnEnded(says));
+  const changes = events.flatMap((event) => applyEvent(state, event));
+  return {
+    state,
+    changes,
+    view: projectSession(state, Date.parse(state.lastEventAt ?? '') + 1000),
+  };
+}
+const brief = (work: readonly Work[], says?: string) =>
+  composeCanvasBrief(session(work, says).view)
+    .moves.flatMap((move) => move.segments)
+    .map((segment) => (segment.kind === 'text' ? segment.text : segment.label))
+    .join('');
+
+const A = edit('src/pay.ts');
+const TESTS = run('npx vitest run', PASS);
+
+describe('a question about one kind of check', () => {
+  it.each<[string, Work[], string, string]>([
+    ['Did lint pass?', [A, TESTS], 'No lint run was observed in this session.', 'neutral'],
+    ['Is the build ok?', [A, TESTS], 'No build run was observed in this session.', 'neutral'],
+    ['Did the typecheck fail?', [A, TESTS], 'No type check run was observed', 'neutral'],
+    ['Did lint pass?', [A, run('npx eslint .')], 'The last lint run passed: Lint passed', 'good'],
+    [
+      'Did lint fail?',
+      [A, run('npx vitest run', FAIL, 1), run('npx eslint .')],
+      'The last lint run passed',
+      'good',
+    ],
+    ['Do the tests pass now?', [A, TESTS], 'The last test run passed: 12/12', 'good'],
+    ['Do the tests pass now?', [TESTS, A], 'Files changed after it began.', 'warn'],
+    [
+      'Do the tests pass now?',
+      [A, run('npx vitest run src/pay.test.ts', PASS)],
+      'It ran only a part.',
+      'warn',
+    ],
+    ['Are the tests green?', [A, run('npx vitest run', FAIL, 1)], '2 of 12 tests failed', 'bad'],
+    [
+      'Do the tests pass?',
+      [A, run('npx vitest run | tail -1')],
+      'A test run was observed, but not its result.',
+      'neutral',
+    ],
+  ])('%s', (question, work, says, tone) => {
+    const answer = querySession(question, session(work).view);
+    expect(answer.summary).toContain(says);
+    expect(answer.tone).toBe(tone);
+  });
+});
+
+describe('a question about a turn, a reason or a file', () => {
+  const work = [edit('src/a.ts'), next('Add logout'), edit('src/logout.ts'), TESTS];
+
+  it.each(['What changed in the last turn?', 'What happened in the latest turn?'])('%s', (q) => {
+    const answer = querySession(q, session(work).view);
+    expect(answer.summary).toContain('Turn 2 touched 1 file (+9 -1)');
+    expect(answer.matchedFiles.map((file) => file.path)).toEqual([`${ROOT}/src/logout.ts`]);
+  });
+
+  it('says when there is no such turn', () => {
+    expect(querySession('What changed in turn 7?', session(work).view).summary).toBe(
+      'There is no turn 7. This session has 2 turns.',
+    );
+  });
+
+  it('gives the request and no invented reason when nothing explains a change', () => {
+    const { view } = session([A]);
+    const why = querySession('Why was this changed?', view);
+    expect(why.summary).toBe('No reason was recorded for the changes.');
+    expect(why.detail).toBe('The request was: Add the discount');
+    expect(why.coverage).toBe('needs-synthesis');
+    expect(querySession('What was changed?', view).summary).toContain('Edited 1 file');
+  });
+
+  it('does not take a sentence about another file for the reason', () => {
+    const { view } = session([
+      say("I'll add retry logic to src/http.ts because the gateway drops connections."),
+      edit('src/http.ts'),
+      edit('src/tax.ts'),
+    ]);
+    const reason = (name: string) =>
+      view.changes.files.find((file) => file.path.endsWith(name))?.reason?.text;
+    expect(reason('http.ts')).toContain('retry logic');
+    expect(reason('tax.ts')).toBeUndefined();
+  });
+});
+
+describe('what a model is given', () => {
+  it('starts with the newest run, also after many failures', () => {
+    const failures = Array.from({ length: 12 }, () => [A, run('npx vitest run', FAIL, 1)]).flat();
+    const { state, view } = session([...failures, A, TESTS]);
+    const [first] = buildSessionEvidenceCatalog(state, view, 'Do the tests pass now?');
+    expect(first?.snippet).toContain('outcome=pass');
+  });
+});
+
+describe('the brief', () => {
+  it('speaks of callers only when somebody looked for them', () => {
+    expect(brief([A, TESTS])).toContain('No open review items remain; start diff review at');
+  });
+
+  it('names what is behind a claim, and asks for no review of verified files', () => {
+    const failed = brief(
+      [A, TESTS, edit('src/b.ts'), run('npx vitest run', FAIL, 1)],
+      'All tests pass.',
+    );
+    expect(failed).toContain('agent reports tests passing, but the last observed test run failed');
+    expect(failed).not.toContain('no passing run was observed');
+    // Tests fail, and a later build covers the files.
+    const covered = brief([A, run('npx vitest run', FAIL, 1), run('npm run build', 'built')]);
+    expect(covered).not.toContain('review unverified edits');
+  });
+
+  it('gives added and removed lines without calling them net', () => {
+    expect(brief([A, edit('src/b.ts')])).not.toContain(' net');
+  });
+});
+
+describe('the scope of a change and its filters', () => {
+  it('calls nothing invalidated that never passed', () => {
+    const delta = computeSessionDelta(session([A]).view, { kind: 'since-last-pass' });
+    expect(delta.counts.invalidated).toBe(0);
+    const passed = computeSessionDelta(session([A, TESTS, A]).view, { kind: 'since-last-pass' });
+    expect(passed.counts.invalidated).toBe(1);
+  });
+
+  it('says that tests passed before only when they did', () => {
+    const work = [A, run('npx vitest run', FAIL, 1), next('Repair it'), A, TESTS];
+    const first = computeSessionDelta(session(work.slice(0, 2)).view, {
+      kind: 'turn',
+      turnIndex: 0,
+    });
+    expect(first.verificationTransitions).toMatchObject([
+      { before: 'unverified', after: 'failed', transition: '? -> ✗' },
+    ]);
+  });
+
+  it('shows the failing tests of a subagent in its own scope', () => {
+    const byAgent =
+      (step: Work): Work =>
+      (b) =>
+        step(b).map((event) => ({ ...event, agentId: 'a1' }) as StoredEvent);
+    const { view } = session([
+      (b) => [b.subagentStarted('a1', 'worker', 'Add tax')],
+      byAgent(edit('src/tax.ts')),
+      byAgent(run('npx vitest run', FAIL, 1)),
+    ]);
+    const delta = computeSessionDelta(view, { kind: 'subagent', subagentId: 'a1' });
+    expect(delta.regressedChecks).toHaveLength(1);
+  });
+
+  it.each(['status:failed', 'drift:regressed'])('matches no file for %s without a failure', (q) => {
+    const matched = (work: Work[]) => {
+      const { view } = session(work);
+      return evaluateCanvasViewQuery(view, parseCanvasViewQuery(q, view)).matchedFilePaths;
+    };
+    expect(matched([A])).toEqual([]);
+    expect(matched([A, run('npx vitest run', FAIL, 1)])).toEqual([`${ROOT}/src/pay.ts`]);
+  });
+});
+
+it('does not list the word of the agent among the checks', () => {
+  const { changes } = session([A], 'All tests pass.');
+  expect(changes.filter((change) => change.facet === 'verified')).toEqual([]);
+  expect(changes.map((change) => change.summary)).toContain('Agent says: All tests pass.');
+});

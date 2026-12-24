@@ -8,7 +8,7 @@ import type {
   VerificationProjection,
 } from '@salidium/protocol';
 import { headlineOf } from '../claims/classifyAgentMessage.ts';
-import { groundSessionClaimsAndPlan } from '../claims/groundSessionClaims.ts';
+import { groundSessionClaimsAndPlan, namesAFile } from '../claims/groundSessionClaims.ts';
 import { basename, clip, shortSha } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import { describeVerification, planState } from '../state/reducer.ts';
@@ -164,6 +164,7 @@ export interface VerificationRow {
   visualObservation?: Verification['visualObservation'];
   failureExcerpt?: string;
   turnIndex?: number;
+  agentId?: string;
 }
 
 export interface ReviewRow {
@@ -285,7 +286,14 @@ export interface SessionView {
     groups: ReviewGroup[];
     resolvedCount: number;
   };
-  changes: { glance: string; files: FileRow[]; commands: CommandRow[]; commits: CommitRow[] };
+  changes: {
+    glance: string;
+    files: FileRow[];
+    commands: CommandRow[];
+    commits: CommitRow[];
+    /** Without a recorded edit: why files may have changed all the same. */
+    unrecorded?: string;
+  };
   verified: {
     glance: string;
     runs: VerificationRow[];
@@ -304,6 +312,8 @@ export interface SessionView {
     summary: VerificationSummaryRow[];
     byMethod?: VerificationProjection['byMethod'];
     unverifiedFiles: string[];
+    /** Why changed files count as unverified, when some do. */
+    uncoveredBecause?: string;
     claims: Line[];
   };
   left: { glance: string; items: LeftRow[]; planExplanation?: string };
@@ -461,6 +471,8 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const effectiveActiveCall = activeCall ?? subCall;
   const whatNow = whatLines(state, effectiveActiveCall, currentTurn, files, status)[0];
 
+  const unrecorded = unrecordedChanges(state);
+
   const baseView: Omit<SessionView, 'grounding'> = {
     strip,
     explained: state.explained,
@@ -506,6 +518,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
         )
         .map((a) => toCommandRow(state, a)),
       commits: state.git.commits.map((c) => ({ sha: c.sha, at: c.at, callId: c.callId })),
+      ...(unrecorded ? { unrecorded } : {}),
     },
     verified: {
       glance: verifiedGlance(state, latestVerification),
@@ -514,6 +527,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
       byMethod: projectVerification({ history: state.verifications }, lastEditSeq, files.length > 0)
         .byMethod,
       unverifiedFiles: files.filter((f) => !judged.covered.has(f.path)).map((f) => f.path),
+      ...(judged.uncovered.length > 0 ? { uncoveredBecause: whyUncovered(judged) } : {}),
       claims: state.claims.filter((c) => c.kind === 'verification').map((c) => claimLine(c)),
     },
     left,
@@ -959,6 +973,7 @@ export function projectVerification(
 
 function toVerificationRow(state: RunState, v: Verification): VerificationRow {
   const turn = v.turnId ? state.turns.find((t) => t.id === v.turnId) : undefined;
+  const agentId = ownEntry(state.activities, v.callId)?.agentId;
   return {
     id: v.id,
     callId: v.callId,
@@ -983,6 +998,7 @@ function toVerificationRow(state: RunState, v: Verification): VerificationRow {
     ...(v.visualObservation ? { visualObservation: v.visualObservation } : {}),
     failureExcerpt: v.failureExcerpt,
     turnIndex: turn?.index,
+    ...(agentId ? { agentId } : {}),
   };
 }
 
@@ -1076,7 +1092,9 @@ function nearestReason(state: RunState, turnId: string, f: FileState): Line | un
     .sort((a, b) => a.ts.localeCompare(b.ts));
   const name = basename(f.path).replace(/\.[^.]+$/, '');
   const mention = [...candidates].reverse().find((c) => name.length > 2 && c.text.includes(name));
-  const pick = mention ?? candidates[candidates.length - 1];
+  // The nearest words may be about another file. Then no reason was recorded for this one.
+  const nearest = candidates[candidates.length - 1];
+  const pick = mention ?? (nearest && !namesAFile(nearest.text) ? nearest : undefined);
   if (pick)
     return {
       text: pick.text,

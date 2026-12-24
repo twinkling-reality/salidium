@@ -290,7 +290,7 @@ function fileVerificationText(file: FileRow): string {
   if (file.verifiedAfter) {
     return file.verifiedBy ? `verified (${file.verifiedBy})` : 'verified after edit';
   }
-  return 'unchecked since last edit';
+  return 'no full check after the last edit';
 }
 
 function fileToEvidence(file: FileRow, cwd?: string): SessionQueryEvidenceItem {
@@ -678,6 +678,63 @@ function summarizeStructuralHeadline(structural: SessionStructuralSummary): stri
   return 'Engine analysis found no broken invariants, contract diffs, soundness regressions, or boundary dataflow issues.';
 }
 
+const ASKS_OUTCOME = /\b(clean|ok|okay|succeed(?:s|ed)?|works?|run|ran|result)\b/i;
+const ASKS_WHY = /\b(why|reasons?|what\s+for)\b/i;
+
+const METHOD_WORDS: ReadonlyArray<[VerificationRow['method'], RegExp]> = [
+  ['lint', /\b(?:lint|linter|linting|eslint|biome|ruff|clippy|stylelint)\b/i],
+  ['typecheck', /\b(?:type[\s-]?checks?|type[\s-]?checked|typings|tsc|mypy|pyright)\b/i],
+  ['build', /\b(?:builds?|built|compiles?|compiled|compilation)\b/i],
+  ['test', /\b(?:tests?|test\s+suites?|suites?|vitest|jest|pytest)\b/i],
+];
+const METHOD_NAMES: Partial<Record<VerificationRow['method'], string>> = {
+  lint: 'lint',
+  typecheck: 'type check',
+  build: 'build',
+  test: 'test',
+};
+
+/** The one kind of check a question is about. Two kinds, or a question for files, is a wider one. */
+function methodAskedAbout(q: string): VerificationRow['method'] | undefined {
+  if (/\b(?:files?|which|untested|affected|add(?:ed)?|wrote|written)\b/i.test(q)) return undefined;
+  const asked = METHOD_WORDS.filter(([, words]) => words.test(q));
+  return asked.length === 1 ? asked[0]?.[0] : undefined;
+}
+
+/** What the runs of one kind show. `runs` and `failing` are newest first. */
+function answerForMethod(
+  method: VerificationRow['method'],
+  runs: readonly VerificationRow[],
+  failing: readonly VerificationRow[],
+): Pick<SessionQueryResult, 'summary' | 'tone' | 'detail'> {
+  const name = METHOD_NAMES[method] ?? method;
+  const [failure] = failing;
+  const [newest] = runs;
+  if (failure)
+    return {
+      tone: 'bad',
+      summary: `The last ${name} run that showed a result failed: ${failure.label}.`,
+      detail: failure.failureExcerpt
+        ? cleanProse(clip(failure.failureExcerpt, 180))
+        : failure.caveats[0],
+    };
+  if (!newest) return { tone: 'neutral', summary: `No ${name} run was observed in this session.` };
+  if (newest.outcome === 'unknown')
+    return {
+      tone: 'neutral',
+      summary: `A ${name} run was observed, but not its result.`,
+      detail: newest.unknownBecause,
+    };
+  const open = [
+    newest.scope === 'partial' ? 'It ran only a part.' : '',
+    newest.stale ? 'Files changed after it began.' : '',
+  ].filter(Boolean);
+  return {
+    tone: open.length > 0 ? 'warn' : 'good',
+    summary: [`The last ${name} run passed: ${newest.label}.`, ...open].join(' '),
+  };
+}
+
 export function querySession(
   rawQuery: string,
   view: SessionView,
@@ -689,7 +746,12 @@ export function querySession(
   const files = options.files && options.files.length > 0 ? options.files : view.changes.files;
   const structural = options.structural ?? null;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
-  const failingRuns = openFailures(view.verified.runs);
+  const askedMethod = methodAskedAbout(q);
+  const openFailing = openFailures(view.verified.runs);
+  // "Did lint fail?" is about lint, also while a test fails.
+  const failingRuns = askedMethod
+    ? openFailing.filter((run) => run.method === askedMethod)
+    : openFailing;
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const allCallers = collectUneditedCallers(options.links);
   const groundingClaims = view.grounding?.claims ?? [];
@@ -883,7 +945,36 @@ export function querySession(
     };
   }
 
-  // 1. Failure diagnosis
+  // 1. One kind of check, answered from the runs of that kind alone
+  if (
+    askedMethod &&
+    (askedMethod === 'lint' ||
+      !namedFiles.some((file) => q.includes(basename(file.path).toLowerCase()))) &&
+    (asksVerification || asksFailure || ASKS_OUTCOME.test(q)) &&
+    !(asksFailure && failingRuns.length > 0)
+  ) {
+    const runs = view.verified.runs.filter((run) => run.method === askedMethod);
+    const answer = answerForMethod(askedMethod, runs, failingRuns);
+    return {
+      query,
+      intent: 'verification',
+      coverage: 'direct',
+      epistemic: runs[0]?.epistemic ?? 'observed',
+      ...answer,
+      evidence: dedupeEvidence([...failingRuns, ...runs].slice(0, 6).map(runToEvidence)),
+      matchedFiles: unverifiedFiles.slice(0, 6),
+      matchedRuns: runs.slice(0, 6),
+      matchedReviews: openReviews.slice(0, 4),
+      matchedTurns,
+      matchedCommands,
+      matchedClaims,
+      matchedCallers,
+      suggestedActions: [{ label: 'Open Checks', kind: 'checks' }],
+      looksLikeQuestion,
+    };
+  }
+
+  // 1b. Failure diagnosis
   if (asksFailure) {
     const failedCmds = safeCommands.filter(
       (c) => c.status === 'failed' || (c.exit?.code !== undefined && c.exit.code !== 0),
@@ -945,15 +1036,21 @@ export function querySession(
         looksLikeQuestion,
       };
     }
+    const unseen = view.verified.runs.filter((run) => run.outcome === 'unknown').length;
     return {
       query,
       intent: 'failure',
       coverage: 'direct',
       epistemic: 'observed',
-      tone: unverifiedFiles.length > 0 ? 'warn' : 'good',
+      tone:
+        unverifiedFiles.length > 0
+          ? 'warn'
+          : view.verified.runs.length > unseen
+            ? 'good'
+            : 'neutral',
       summary:
         view.verified.runs.length > 0
-          ? `No failing checks or failed commands were observed across ${view.verified.runs.length} check ${view.verified.runs.length === 1 ? 'run' : 'runs'}.`
+          ? `No failing checks or failed commands were observed across ${view.verified.runs.length} check ${view.verified.runs.length === 1 ? 'run' : 'runs'}.${unseen > 0 ? ` The result of ${unseen} was not seen.` : ''}`
           : 'No failing checks were observed, though no verification checks ran in this session.',
       evidence: dedupeEvidence([
         ...view.verified.runs.slice(0, 3).map(runToEvidence),
@@ -1182,11 +1279,11 @@ export function querySession(
     } else if (files.length === 0) {
       summary =
         passingRuns.length > 0
-          ? `No repository files were edited; ${passingRuns.length} ${passingRuns.length === 1 ? 'check' : 'checks'} ran and passed.`
-          : 'No repository files were edited and no verification checks ran.';
+          ? `No edits were recorded; ${passingRuns.length} ${passingRuns.length === 1 ? 'check' : 'checks'} ran and passed.`
+          : 'No edits were recorded and no verification checks ran.';
       tone = passingRuns.length > 0 ? 'good' : 'neutral';
     } else if (unverifiedFiles.length > 0 && passingRuns.length > 0) {
-      summary = `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.${view.verdict.because ? ` ${view.verdict.because}` : ''}`;
+      summary = `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
       tone = 'warn';
     } else if (unverifiedFiles.length > 0) {
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
@@ -1195,7 +1292,12 @@ export function querySession(
       summary = `All ${files.length} edited ${files.length === 1 ? 'file' : 'files'} passed static checks only; no behavioral test suite ran after the last edit.`;
       tone = 'neutral';
     } else {
-      summary = `All ${files.length} edited ${files.length === 1 ? 'file' : 'files'} were verified by passing checks after the last edit.`;
+      const staticFiles = files.filter((f) => f.verificationLevel === 'static-check').length;
+      summary = `All ${files.length} edited ${files.length === 1 ? 'file' : 'files'} were verified by passing checks after the last edit.${
+        staticFiles > 0
+          ? ` ${staticFiles} of them only by a type check or a build, not by a test.`
+          : ''
+      }`;
       tone = 'good';
     }
 
@@ -1447,10 +1549,36 @@ export function querySession(
 
   // 11. Delta and turn-specific inspection
   if (asksDelta) {
-    if (turnMatch?.[1]) {
-      const idx = Number.parseInt(turnMatch[1], 10) - 1;
+    const latestTurn = view.turns[view.turns.length - 1];
+    const idx = turnMatch?.[1]
+      ? Number.parseInt(turnMatch[1], 10) - 1
+      : /\b(?:last|latest)\s+turn\b/i.test(q)
+        ? (latestTurn?.index ?? 0)
+        : undefined;
+    if (idx !== undefined) {
       const turn = view.turns.find((t) => t.index === idx);
-      if (turn) {
+      if (!turn)
+        return {
+          query,
+          intent: 'delta',
+          coverage: 'direct',
+          epistemic: 'observed',
+          tone: 'neutral',
+          summary: latestTurn
+            ? `There is no turn ${idx + 1}. This session has ${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'}.`
+            : 'No turns were recorded in this session.',
+          evidence: dedupeEvidence(view.turns.slice(-2).map(turnToEvidence)),
+          matchedFiles: [],
+          matchedRuns: [],
+          matchedReviews: [],
+          matchedTurns: view.turns.slice(-2),
+          matchedCommands: [],
+          matchedClaims: [],
+          matchedCallers: [],
+          suggestedActions: [{ label: 'Open Steps', kind: 'steps' }],
+          looksLikeQuestion,
+        };
+      {
         const turnFiles = files.filter((f) => f.turnIndexes.includes(turn.index));
         return {
           query,
@@ -1574,7 +1702,38 @@ export function querySession(
     };
   }
 
-  // 13. General changes summary
+  // 13. Why it was changed: the explanation, else only the request, which is no reason
+  if (asksChanges && ASKS_WHY.test(q)) {
+    const ex = view.explained;
+    const before = ex && files.some((f) => (f.lastChangeSeq ?? 0) > ex.basedOnSeq);
+    const asked = view.turns.filter((t) => t.prompt).at(-1);
+    return {
+      query,
+      intent: 'approach',
+      coverage: ex ? 'partial' : 'needs-synthesis',
+      epistemic: ex ? 'explained' : 'observed',
+      tone: 'neutral',
+      summary: ex
+        ? `${cleanProse(ex.why.summary)}${before ? ' (Written before the last edit.)' : ''}`
+        : 'No reason was recorded for the changes.',
+      detail: asked ? `The request was: ${cleanProse(clip(asked.prompt, 200))}` : undefined,
+      evidence: dedupeEvidence([
+        ...view.turns.slice(-3).reverse().map(turnToEvidence),
+        ...files.slice(0, 4).map((f) => fileToEvidence(f, options.cwd)),
+      ]),
+      matchedFiles: files.slice(0, 6),
+      matchedRuns: view.verified.runs.slice(0, 4),
+      matchedReviews: openReviews.slice(0, 3),
+      matchedTurns: view.turns.slice(-3),
+      matchedCommands,
+      matchedClaims: groundingClaims.slice(0, 4),
+      matchedCallers,
+      suggestedActions: [{ label: 'Open Steps', kind: 'steps' }],
+      looksLikeQuestion,
+    };
+  }
+
+  // 13b. General changes summary
   if (asksChanges && files.length > 0) {
     const added = files.reduce((s, f) => s + f.linesAdded, 0);
     const removed = files.reduce((s, f) => s + f.linesRemoved, 0);
@@ -1891,8 +2050,9 @@ export function buildSessionEvidenceCatalog(
     }
   }
 
-  // 1. Failing checks and matched verification runs
+  // 1. The newest runs, failing checks and matched verification runs
   for (const r of [
+    ...view.verified.runs.slice(0, 2),
     ...local.matchedRuns,
     ...openFailures(view.verified.runs),
     ...view.verified.runs.slice(0, 3),
@@ -2096,13 +2256,14 @@ export function buildSessionEvidenceCatalog(
 
   // 9. Commits
   for (const c of view.changes.commits.slice(-2).reverse()) {
-    push(`commit:${c.sha}`, {
+    const id = c.sha ? c.sha.slice(0, 7) : 'without a printed id';
+    push(`commit:${c.sha || c.callId}`, {
       kind: 'commit',
-      label: `Commit ${c.sha.slice(0, 7)}`,
+      label: `Commit ${id}`,
       detail: c.at,
       ref: c.callId,
       epistemic: 'observed',
-      snippet: `Git commit ${c.sha.slice(0, 7)} recorded at ${c.at}`,
+      snippet: `Git commit ${id} recorded at ${c.at}`,
     });
   }
 

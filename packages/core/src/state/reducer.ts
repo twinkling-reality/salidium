@@ -523,7 +523,8 @@ function recordClaim(
         log.add('how', claim.text, 'reported', { claim: claim.kind, rule: claim.rule });
         break;
       case 'verification':
-        log.add('verified', `Agent says: ${claim.text}`, 'reported', {
+        // Its word is no check, so it does not stand among the checks.
+        log.add('status', `Agent says: ${claim.text}`, 'reported', {
           claim: claim.kind,
           rule: claim.rule,
         });
