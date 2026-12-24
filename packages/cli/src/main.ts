@@ -59,6 +59,7 @@ import {
   explanationStateLabel,
   implicitlyResumeCollection,
   openBrowser,
+  openedAddress,
   printedUrl,
   queueLabel,
   salidiumHome,
@@ -401,8 +402,8 @@ async function main(argv: string[]): Promise<number> {
         : argv.includes('--operations')
           ? 'operations'
           : undefined;
-      if (noOpen) process.stdout.write(`${printedUrl(running)}\n`);
-      else openBrowser(uiUrl(running, target));
+      if (!noOpen) openBrowser(uiUrl(running, target));
+      process.stdout.write(openedAddress(running, target, noOpen));
       return 0;
     }
     case 'show':
