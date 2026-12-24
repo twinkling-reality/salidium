@@ -148,6 +148,10 @@ describe('the last use of a session', () => {
     ['a command typed after an exclamation mark', () => user('<bash-input>ls</bash-input>')],
     ['what a slash command printed', () => user('<local-command-stdout>x</local-command-stdout>')],
     ['a notice', () => user(NOTICE('t9', 'completed', 'Background command "x" completed'))],
+    [
+      'a slash command',
+      () => rec({ type: 'system', subtype: 'local_command', content: '<command-name>/usage' }),
+    ],
     ['a queued message', () => rec({ type: 'queue-operation', operation: 'enqueue' })],
     [
       'a notice that reached the agent at work',

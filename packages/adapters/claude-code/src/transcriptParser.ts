@@ -688,13 +688,14 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
 
 /**
  * Whether a record shows that somebody used the session at its time, also when nothing in it is
- * worth telling: a shell command typed after `!`, a notice, a message put in the queue. The limit
+ * worth telling: a slash command, a shell command typed after `!`, a notice, a queued message. The limit
  * on how long history is kept counts from the last use, so this time must not be lost.
  */
 function isUse(record: Record<string, unknown>, type: string | undefined): boolean {
   if (record.isMeta === true || record.isSidechain === true) return false;
   if (type === 'queue-operation') return asString(record.operation) === 'enqueue';
   if (type === 'user') return true;
+  if (type === 'system') return asString(record.subtype) === 'local_command';
   const attachment = type === 'attachment' ? asObject(record.attachment) : undefined;
   return attachment?.isMeta !== true && asString(attachment?.type) === 'queued_command';
 }
