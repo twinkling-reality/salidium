@@ -270,6 +270,11 @@ describe('deterministic session query engine (querySession)', () => {
     expect(
       buildExplorerDeepLink('not-hex!!', { tab: 'edits', path: '../../etc/passwd', line: -5 }),
     ).toBe('#/explore?tab=edits');
+    expect(buildExplorerDeepLink(undefined, { path: 'app\\..\\..\\secret' })).toBe('#/explore');
+    // Dots inside a name lead nowhere else.
+    expect(buildExplorerDeepLink(undefined, { path: 'app/[...slug]/page.ts' })).toBe(
+      '#/explore?path=app%2F%5B...slug%5D%2Fpage.ts',
+    );
 
     // Starter questions promote structural findings
     const starters = buildSessionStarterQuestions(view, { structural });

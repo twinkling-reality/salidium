@@ -507,7 +507,7 @@ export function collectDirtyWorktreeCandidatesSync(
   priorityRelativePaths: ReadonlyArray<string>,
 ): { paths: string[]; left: string[] } {
   const paths = new Set<string>();
-  const usable = (rel: string) => !!rel && !rel.startsWith('/') && !rel.includes('..');
+  const usable = (rel: string) => !!rel && !rel.startsWith('/') && !rel.split('/').includes('..');
   for (const p of priorityRelativePaths) {
     const rel = p.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
     if (usable(rel) && paths.size < MAX_LOCAL_OVERLAY_CANDIDATES) paths.add(rel);

@@ -245,6 +245,20 @@ describe('file impact', () => {
     expect(impact(PRICES).missing).toContain('8 changed files were not read again.');
   });
 
+  it('reads an unsaved change in a file whose name holds dots', async () => {
+    const route = 'app/docs/[...slug]/page.ts';
+    const { impact, root } = await project({
+      'package.json': '{"name":"shop"}',
+      'lib/prices.ts': 'export const total = 1;\n',
+      'lib/cart.ts': "import { total } from './prices.ts';\nexport const cart = total;\n",
+      [route]: 'export default 1;\n',
+    });
+    write(root, {
+      [route]: "import { total } from '../../../lib/prices.ts';\nexport default total;\n",
+    });
+    expect(impact('lib/prices.ts').dependents?.map((d) => d.path)).toContain(route);
+  });
+
   it('follows a module that became a folder to the files that import it', async () => {
     const { impact, root } = await project({ ...SHOP, 'web/cart.py': 'from shop import prices\n' });
     rmSync(join(root, PRICES));

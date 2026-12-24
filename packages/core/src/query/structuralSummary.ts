@@ -139,7 +139,7 @@ export function buildExplorerDeepLink(
     rawPath.length <= 1024 &&
     !rawPath.startsWith('/') &&
     !rawPath.startsWith('\\') &&
-    !rawPath.includes('..') &&
+    !rawPath.split(/[\\/]/).includes('..') &&
     !/[\r\n\0]/.test(rawPath)
   ) {
     params.set('path', rawPath.replace(/\\/g, '/'));
