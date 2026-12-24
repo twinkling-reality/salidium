@@ -3,6 +3,7 @@ import type { SessionSummary } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import {
   cleanModelLabel,
+  coveragePercent,
   effectiveSessionStatus,
   formatCompactAge,
   formatCompactCount,
@@ -88,6 +89,11 @@ function baseView(files: FileRow[], runs: SessionView['verified']['runs'] = []):
 }
 
 describe('sessionHygiene', () => {
+  it('says 100 percent only when every file is covered', () => {
+    const of = (covered: number) => coveragePercent(baseView([]), covered, 400);
+    expect([of(0), of(399), of(400)]).toEqual([0, 99, 100]);
+  });
+
   it('filters <synthetic> and sentinel model placeholders', () => {
     expect(cleanModelLabel('<synthetic>')).toBeUndefined();
     expect(cleanModelLabel('synthetic')).toBeUndefined();
