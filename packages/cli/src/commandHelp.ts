@@ -58,6 +58,9 @@ export function requestedHelp(argv: readonly string[], everything: string): stri
 
 /** The first option an installer does not have. It would otherwise do its work without a word. */
 export function unknownInstallerOption(argv: readonly string[]): string | undefined {
+  // Every command looks for the bare word, so with a value it would do what was to be previewed.
+  const preview = argv.find((value) => value.startsWith('--dry-run='));
+  if (preview !== undefined) return preview;
   const [command, action] = words(argv);
   if (command === undefined || !Object.hasOwn(INSTALLER_OPTIONS, command)) return undefined;
   // `salidium mcp` alone is the server, which agents start with whatever they were told to.

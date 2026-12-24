@@ -99,6 +99,16 @@ describe('a misspelled option of an installer', () => {
     expect(readdirSync(join(root, 'codex'))).toEqual([]);
   });
 
+  it.each(['--dry-run=true', '--dry-run=1'])('stops %s, which would not be a preview', (option) => {
+    const { root, status, stderr } = salidium(['mcp', 'install', 'codex', option]);
+    expect(status).toBe(2);
+    expect(stderr).toContain(option);
+    expect(readdirSync(join(root, 'codex'))).toEqual([]);
+    // Other commands have a preview too, and one of them rewrites the store without it.
+    for (const command of ['maintenance optimize', 'doctor --bundle', 'mcp uninstall'])
+      expect(unknownInstallerOption([...command.split(' '), option])).toBe(option);
+  });
+
   it('is told from the options each one has', () => {
     for (const line of [
       'mcp install all --dry-run --config-dir=/x --command=salidium --with-guardrails --json',
@@ -113,7 +123,7 @@ describe('a misspelled option of an installer', () => {
       expect(unknownInstallerOption(line.split(' ')), line).toBeUndefined();
     for (const [line, option] of [
       ['mcp install --dryrun', '--dryrun'],
-      ['--json mcp uninstall --dry-run=1 --all', '--all'],
+      ['--json mcp uninstall --dry-run --all', '--all'],
       ['setup --compaion', '--compaion'],
       ['service install --at-login=no', '--at-login=no'],
       ['uninstall-hooks -n', '-n'],
