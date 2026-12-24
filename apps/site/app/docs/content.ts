@@ -549,9 +549,19 @@ const RAW: Array<Omit<Page, "n">> = [
       p("Nothing is written, and `SALIDIUM_NO_GIT=1` switches it off."),
       h("Redaction"),
       p(
-        "Credential-shaped strings are redacted, and files on paths that hold credentials have their contents withheld. Both happen when an event is ingested rather than when it is shown. So what Salidium suppresses is suppressed everywhere: in what it shows you, and in the packet an [explanation](/docs/explanations) is written from.",
+        "Strings that look like a key or a password are replaced by a mark. Of a file that holds secrets, such as `.env` or a private key, Salidium leaves out what a command prints of it and what is written into it. The output of a command that prints a sign-in key is left out too. All of this happens when an event is ingested rather than when it is shown. So what Salidium suppresses is suppressed everywhere: in what it shows you, and in the packet an [explanation](/docs/explanations) is written from.",
+      ),
+      p("Not every secret can be recognized. These stay readable in your history:"),
+      list(
+        "A password in ordinary words, for example in a request you typed.",
+        "A file that is read by a script, or by a name in a variable.",
+        "A line of such a file that a search through a whole folder finds.",
       ),
       note("How much was redacted is counted without exposing the matched value."),
+      h("Deleting"),
+      p(
+        "Delete session in the menu More session actions removes one session, and `salidium forget` does the same in the terminal. The session leaves every list at once, and what it recorded is then erased from the store. The agent's own file of the session stays where the agent keeps it. If a secret got into a session, change the secret first, then delete the session.",
+      ),
     ],
   },
   {
@@ -627,7 +637,7 @@ const RAW: Array<Omit<Page, "n">> = [
         "Name a session by its id, by the start or end of that id, or by words of its name, repository or path, in quotes when there is more than one. When two fit, the command names both and does nothing. `salidium show` takes the newest session that fits the words, and `salidium forget` deletes only by the whole id.",
       ),
       note(
-        "`reingest`, `retention apply`, `retention compact`, `pin`, `unpin` and `forget` will not write while Salidium is running. Stop it first; offline maintenance does not rewrite a store under a running daemon.",
+        "`reingest` and a change with `retention` need Salidium stopped. `pin`, `unpin` and `forget` also work while it runs, and so does `salidium config set retention.days 90`.",
       ),
       note(
         "A pause lasts until the time it names, or until `salidium resume`. No other command ends it. `salidium status` says until when it lasts. After `salidium stop`, collection waits until you start, open, or resume Salidium.",
