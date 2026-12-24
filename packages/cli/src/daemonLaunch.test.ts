@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isolateProviders, type ProviderIsolation } from '@salidium/adapter-kit/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -50,7 +51,7 @@ function temporaryHome(): string {
   return path;
 }
 
-function run(home: string, args: string[], port: string, historyDays = '0') {
+function run(home: string, args: string[], port: string, historyDays = '0', timeout = 9_000) {
   const began = Date.now();
   const result = spawnSync(process.execPath, ['--conditions=development', entry, ...args], {
     encoding: 'utf8',
@@ -61,7 +62,7 @@ function run(home: string, args: string[], port: string, historyDays = '0') {
      * once. It stays under the ready loop's own ceiling of a hundred 100ms ticks, so a launch
      * that genuinely hung is still cut short here rather than waited out.
      */
-    timeout: 9_000,
+    timeout,
     env: providers(home).environment({
       SALIDIUM_HOME: home,
       SALIDIUM_PORT: port,
@@ -430,6 +431,62 @@ describe('detached daemon launch failures', () => {
     expect(optimized.stdout).toMatch(/already optimized/);
     expect(readFileSync(join(home, 'hooks-paused'), 'utf8')).toBe(pause);
   }, 30_000);
+
+  it.each(['SIGINT', 'SIGHUP'] as const)(
+    'runs again and records after %s during storage work',
+    async (signal) => {
+      const home = temporaryHome();
+      expect(start(home, '0').status).toBe(0);
+      const before = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid;
+      const work = spawn(
+        process.execPath,
+        ['--conditions=development', entry, 'storage', 'compact'],
+        {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: providers(home).environment({
+            SALIDIUM_HOME: home,
+            SALIDIUM_PORT: '0',
+            SALIDIUM_HISTORY_DAYS: '0',
+            SALIDIUM_NO_GIT: '1',
+          }),
+        },
+      );
+      let said = '';
+      work.stderr.on('data', (chunk) => {
+        said += String(chunk);
+      });
+      try {
+        const ended = once(work, 'exit');
+        await once(work.stdout, 'data');
+        // Once it has paused collection, so that a daemon which goes on by itself is no proof.
+        while (work.exitCode === null && !existsSync(join(home, 'hooks-paused'))) await sleep(5);
+        work.kill(signal);
+        expect(await ended).toEqual([130, null]);
+        expect(said).toBe('Interrupted. Salidium goes on as before.\n');
+        expect(existsSync(join(home, 'hooks-paused'))).toBe(false);
+        const after = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid;
+        expect(after).not.toBe(before);
+        expect(JSON.parse(run(home, ['status', '--json'], '0').stdout).collection.state).toBe(
+          'active',
+        );
+      } finally {
+        await dispose(work);
+        run(home, ['stop'], '0');
+      }
+    },
+    60_000,
+  );
+
+  it('compacts beside a running daemon, and starts it again', () => {
+    const home = temporaryHome();
+    expect(start(home, '0').status).toBe(0);
+    // Four processes one after another: the command, its work, and two daemons.
+    const result = run(home, ['storage', 'compact', '--json'], '0', '0', 30_000);
+    expect(JSON.parse(result.stdout)).toMatchObject({ contractVersion: 1 });
+    expect(result.status).toBe(0);
+    expect(existsSync(join(home, 'hooks-paused'))).toBe(false);
+    expect(run(home, ['stop'], '0').status).toBe(0);
+  }, 60_000);
 
   it('prints the installed version without starting the daemon', () => {
     const home = temporaryHome();

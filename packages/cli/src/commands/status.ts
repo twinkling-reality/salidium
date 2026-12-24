@@ -1,10 +1,15 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, statfsSync, statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { formatBytes } from '@salidium/core';
 import {
   acknowledgeLocalAlert,
+  claimHistory,
   collectionStatusFromHealth,
+  type DaemonJson,
   daemonPaths,
+  HistoryInUseError,
   inspectQueue,
   REQUESTED_PAUSE,
   readDaemonJson,
@@ -29,6 +34,7 @@ import {
   hookStatusLabel,
   hookTrustLabel,
   observeProviders,
+  type Presence,
   type ProviderObservation,
   presenceOf,
   readOperationsOverview,
@@ -314,6 +320,95 @@ export async function statusCommand(options: {
   return lastExit;
 }
 
+/**
+ * Does storage work with Salidium stopped, and starts it again after that, also after Ctrl-C. The work
+ * keeps its process busy until it ends. So beside a daemon it gets a process of its own, which a
+ * signal can end while this one goes on.
+ */
+async function whileStopped(
+  command: 'optimize' | 'compact',
+  daemon: DaemonJson | undefined,
+  presence: Presence,
+  options: { json: boolean; quiet: boolean },
+  work: () => void,
+): Promise<number> {
+  const failed = (error: unknown) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  };
+  if (!daemon || presence !== 'reachable') {
+    try {
+      work();
+      return 0;
+    } catch (error) {
+      return failed(error);
+    }
+  }
+
+  const interruption = new AbortController();
+  let worker: ChildProcess | undefined;
+  const interrupt = () => {
+    if (!interruption.signal.aborted)
+      process.stderr.write('Interrupted. Salidium goes on as before.\n');
+    interruption.abort();
+    worker?.kill();
+  };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+  for (const signal of signals) process.on(signal, interrupt);
+  const interrupted = once(interruption.signal, 'abort');
+  let resume = false;
+  let exitCode = 0;
+  try {
+    const current = await collectionStatus(daemon, presence, configuredHookPresent());
+    resume = current.state === 'active';
+    if (command === 'compact' && !options.quiet && !options.json)
+      process.stdout.write(
+        'Pausing collection and stopping the background daemon briefly to compact storage…\n',
+      );
+    const drained = await Promise.race([
+      maintenanceCommand('drain', ['--wait=60'], { json: false, quiet: true }),
+      interrupted.then(() => 0),
+    ]);
+    if (drained !== 0) throw new Error('the durable queue did not empty before the deadline');
+    if (!interruption.signal.aborted) {
+      await setCollectionState('pause', 'maintenance');
+      const stopped = await stopDaemon();
+      if (!stopped?.signaled || !stopped.exited) throw new Error('the daemon did not stop cleanly');
+    }
+    if (!interruption.signal.aborted) {
+      worker = spawn(
+        process.execPath,
+        [
+          ...process.execArgv,
+          process.argv[1] ?? '',
+          'maintenance',
+          command,
+          '--no-resume',
+          ...(options.json ? ['--json'] : []),
+          ...(options.quiet ? ['--quiet'] : []),
+        ],
+        { stdio: 'inherit' },
+      );
+      const [code, signal] = (await once(worker, 'exit')) as [number | null, string | null];
+      if (code === null && !interruption.signal.aborted)
+        throw new Error(`the storage work was ended by ${signal}`);
+      exitCode = code ?? 0;
+    }
+  } catch (error) {
+    exitCode = failed(error);
+  } finally {
+    try {
+      await ensureDaemon();
+      if (resume) await setCollectionState('resume');
+    } catch (error) {
+      process.stderr.write(`maintenance finished, but daemon restart failed: ${String(error)}\n`);
+      exitCode = 2;
+    }
+    for (const signal of signals) process.off(signal, interrupt);
+  }
+  return interruption.signal.aborted && exitCode === 0 ? 130 : exitCode;
+}
+
 export async function maintenanceCommand(
   action: string | undefined,
   args: string[],
@@ -438,24 +533,7 @@ export async function maintenanceCommand(
       );
       return 2;
     }
-    let restart = false;
-    let resume = false;
-    let exitCode = 0;
-    try {
-      if (daemon && presence === 'reachable') {
-        restart = true;
-        const current = await collectionStatus(daemon, presence, configuredHookPresent());
-        resume = current.state === 'active';
-        const drained = await maintenanceCommand('drain', ['--wait=60'], {
-          json: false,
-          quiet: true,
-        });
-        if (drained !== 0) throw new Error('the durable queue did not empty before the deadline');
-        await setCollectionState('pause', 'maintenance');
-        const stopped = await stopDaemon();
-        if (!stopped?.signaled || !stopped.exited)
-          throw new Error('the daemon did not stop cleanly');
-      }
+    return whileStopped('optimize', daemon, presence, options, () => {
       const result = runStorageOptimizationMaintenance(salidiumHome, {
         onProgress:
           options.quiet || options.json
@@ -470,23 +548,7 @@ export async function maintenanceCommand(
               ? 'Storage is already optimized.\n'
               : `Optimized ${result.eventRows.toLocaleString()} events from ${formatBytes(result.beforeBytes)} to ${formatBytes(result.afterBytes)}; row counts, logical digests, and integrity matched.\n`,
         );
-    } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-      exitCode = 2;
-    } finally {
-      if (restart) {
-        try {
-          await ensureDaemon();
-          if (resume) await setCollectionState('resume');
-        } catch (error) {
-          process.stderr.write(
-            `maintenance finished, but daemon restart failed: ${String(error)}\n`,
-          );
-          exitCode = 2;
-        }
-      }
-    }
-    return exitCode;
+    });
   }
   if (command === 'compact') {
     const { db } = daemonPaths(salidiumHome);
@@ -512,63 +574,30 @@ export async function maintenanceCommand(
       );
       return 2;
     }
-    let restart = false;
-    let resume = false;
-    let exitCode = 0;
-    try {
-      if (daemon && presence === 'reachable') {
-        restart = true;
-        const current = await collectionStatus(daemon, presence, configuredHookPresent());
-        resume = current.state === 'active';
-        if (!options.quiet && !options.json) {
-          process.stdout.write(
-            'Pausing collection and stopping the background daemon briefly to compact storage…\n',
-          );
-        }
-        const drained = await maintenanceCommand('drain', ['--wait=60'], {
-          json: false,
-          quiet: true,
-        });
-        if (drained !== 0) throw new Error('the durable queue did not empty before the deadline');
-        await setCollectionState('pause', 'maintenance');
-        const stopped = await stopDaemon();
-        if (!stopped?.signaled || !stopped.exited)
-          throw new Error('the daemon did not stop cleanly');
-      }
-      const beforeBytes = statSync(db).size + (existsSync(walPath) ? statSync(walPath).size : 0);
-      const store = new SqliteStore(db);
+    return whileStopped('compact', daemon, presence, options, () => {
+      const release = claimHistory(salidiumHome);
+      if (!release) throw new HistoryInUseError(salidiumHome);
       try {
-        runRetentionCompactionMaintenance(salidiumHome, () => {
-          store.compact();
-        });
-      } finally {
-        store.close();
-      }
-      const afterBytes = statSync(db).size;
-      if (!options.quiet) {
-        process.stdout.write(
-          options.json
-            ? `${JSON.stringify({ contractVersion: 1, beforeBytes, afterBytes })}\n`
-            : `Compacted storage from ${formatBytes(beforeBytes)} to ${formatBytes(afterBytes)}.\n`,
-        );
-      }
-    } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-      exitCode = 2;
-    } finally {
-      if (restart) {
+        const beforeBytes = statSync(db).size + (existsSync(walPath) ? statSync(walPath).size : 0);
+        const store = new SqliteStore(db);
         try {
-          await ensureDaemon();
-          if (resume) await setCollectionState('resume');
-        } catch (error) {
-          process.stderr.write(
-            `maintenance finished, but daemon restart failed: ${String(error)}\n`,
-          );
-          exitCode = 2;
+          runRetentionCompactionMaintenance(salidiumHome, () => {
+            store.compact();
+          });
+        } finally {
+          store.close();
         }
+        const afterBytes = statSync(db).size;
+        if (!options.quiet)
+          process.stdout.write(
+            options.json
+              ? `${JSON.stringify({ contractVersion: 1, beforeBytes, afterBytes })}\n`
+              : `Compacted storage from ${formatBytes(beforeBytes)} to ${formatBytes(afterBytes)}.\n`,
+          );
+      } finally {
+        release();
       }
-    }
-    return exitCode;
+    });
   }
   if (command === 'acknowledge') {
     const id = args[0];
