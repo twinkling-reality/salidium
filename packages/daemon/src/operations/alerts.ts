@@ -9,7 +9,10 @@ import type {
   OperationsHealthSnapshot,
 } from '@salidium/protocol';
 import { LocalAlertSchema, LocalAlertStateSchema } from '@salidium/protocol';
+import { daemonPaths } from '../config/daemonConfig.ts';
 import { REQUESTED_PAUSE } from '../ingest/collectionGaps.ts';
+import { reusableBytes } from '../storage/compactionRoom.ts';
+import { STORAGE_LAYOUT_VERSION } from '../storage/sqliteEncoding.ts';
 import type { WriteFailure } from '../storage/writeFailure.ts';
 import { readJsonFile, writePrivateJsonAtomic } from './files.ts';
 
@@ -118,11 +121,28 @@ interface Condition {
   recoveryDetail: string;
 }
 
+/**
+ * How the store gets smaller, with the one command for it. An older layout leaves more than half of
+ * its event pages empty, which only writing it anew repairs. The newer one gives back what deleted
+ * history left free, and when that is little, only less history makes a difference.
+ */
+function whatCanBeFreed(store: OperationsHealthSnapshot['store'], home: string): string {
+  if (store.schemaVersion !== null && (store.layoutVersion ?? 0) < STORAGE_LAYOUT_VERSION)
+    return 'About half of that can be freed without losing anything, because the store was first made before version 0.4.0: npx salidium storage optimize';
+  const free = reusableBytes(daemonPaths(home).db);
+  if (free >= (store.totalBytes ?? 0) / 10)
+    return `${formatBytes(free)} of that is free space which deleted history left, and this gives it back to the disk: npx salidium storage compact`;
+  return store.retention === 'forever'
+    ? 'All of it is history, which is kept forever. This deletes what is older than 90 days: npx salidium retention 90'
+    : `All of it is history, which is kept for ${store.retention} days. This shows which projects take the most: npx salidium storage composition`;
+}
+
 function conditions(
   snapshot: OperationsHealthSnapshot,
   config: EffectiveOperationalConfig,
   ledger: Pick<StoredAlertLedger, 'gapFingerprint' | 'evaluatedAt'>,
   now: Date,
+  home: string,
   writeFailure: WriteFailure | undefined,
 ): Condition[] {
   const values = config.values;
@@ -191,7 +211,7 @@ function conditions(
       kind: 'database-size',
       severity: 'notice',
       title: 'Local storage crossed its warning size',
-      detail: `Salidium is using ${formatBytes(snapshot.store.totalBytes)} on this Mac, past the ${formatBytes(values.alerts.databaseSizeBytes.value)} mark. Retention is set to ${snapshot.store.retention === 'forever' ? 'keep everything forever' : `${snapshot.store.retention} days`}.`,
+      detail: `Salidium is using ${formatBytes(snapshot.store.totalBytes)} on this Mac, past the ${formatBytes(values.alerts.databaseSizeBytes.value)} mark. ${whatCanBeFreed(snapshot.store, home)}`,
       recoveryTitle: 'Local storage is back under its warning size',
       /*
        * No measurement in here. Recovery wording is composed while the condition is still true and
@@ -286,7 +306,7 @@ export async function evaluateLocalAlerts(
       .filter((alert) => alert.state !== 'recovered')
       .map((alert) => [alert.deduplicationKey, alert] as const),
   );
-  const current = conditions(snapshot, config, ledger, now, options.writeFailure);
+  const current = conditions(snapshot, config, ledger, now, home, options.writeFailure);
   const currentKeys = new Set(current.map((condition) => condition.key));
   const transitions: LocalAlert[] = [];
   const cooldownMs = values(config).cooldownMinutes * 60_000;

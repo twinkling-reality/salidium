@@ -84,10 +84,11 @@ export function maintenancePhaseLabel(phase: string): string {
   return phase;
 }
 
-/** What keeps the daemon from storing anything, as on a full disk, in the words of its alert. */
-export function storeRefusalLine(alerts: LocalAlertState): string | undefined {
-  const alert = alerts.active.find((one) => one.deduplicationKey === STORE_WRITE_ALERT);
-  return alert && `${alert.title}. ${alert.detail}`;
+/** What the alerts say about the store: that nothing can be stored, and how it gets smaller. */
+export function storeAlertLines(alerts: LocalAlertState): string[] {
+  return alerts.active
+    .filter((one) => one.deduplicationKey === STORE_WRITE_ALERT || one.kind === 'database-size')
+    .map((one) => `${one.title}. ${one.detail}`);
 }
 
 /**
@@ -279,8 +280,7 @@ export async function statusCommand(options: {
         );
         if (health.store.integrity === 'failed')
           process.stdout.write(`${storeDamageAdvice(health.daemon.state === 'running')}\n`);
-        const refused = storeRefusalLine(operations.alerts);
-        if (refused) process.stdout.write(`${refused}\n`);
+        for (const line of storeAlertLines(operations.alerts)) process.stdout.write(`${line}\n`);
         process.stdout.write(`Explanations: ${explanationStateLabel(explanations)}\n`);
         process.stdout.write(
           `Maintenance: ${health.maintenance ? `${maintenancePhaseLabel(health.maintenance.phase)} · ${health.maintenance.message}` : 'Idle'}\n`,

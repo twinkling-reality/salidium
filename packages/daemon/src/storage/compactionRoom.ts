@@ -20,21 +20,26 @@ function temporaryFolder(): string {
   return '.';
 }
 
-/** The bytes of the pages in use, which is what a compacted store has at most. */
-function bytesInUse(path: string): number {
+/** The bytes of the pages in use, which is what a compacted store has at most, and of the others. */
+function pageBytes(path: string): { used: number; free: number } | undefined {
   try {
     const db = new DatabaseSync(path, { readOnly: true });
     try {
       const value = (name: string) =>
         Number(Object.values(db.prepare(`PRAGMA ${name}`).get() ?? {})[0]);
-      return (value('page_count') - value('freelist_count')) * value('page_size');
+      const free = value('freelist_count') * value('page_size');
+      return { used: value('page_count') * value('page_size') - free, free };
     } finally {
       db.close();
     }
   } catch {
-    // A store that cannot be read is refused by the compaction itself, with the reason.
-    return statSync(path).size;
+    return undefined;
   }
+}
+
+/** What a compaction would give back to the disk. */
+export function reusableBytes(path: string): number {
+  return pageBytes(path)?.free ?? 0;
 }
 
 /**
@@ -44,7 +49,8 @@ function bytesInUse(path: string): number {
  * is on another one.
  */
 export function compactionShortage(path: string): string | undefined {
-  const inUse = bytesInUse(path);
+  // A store that cannot be read is refused by the compaction itself, with the reason.
+  const inUse = pageBytes(path)?.used ?? statSync(path).size;
   const once = inUse + Math.max(64 * 1024 * 1024, inUse * 0.1);
   const home = dirname(path);
   const temporary = temporaryFolder();

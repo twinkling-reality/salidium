@@ -1,6 +1,6 @@
 import type { LocalAlert } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { storageProjection, storeRefusalLine } from './status.ts';
+import { storageProjection, storeAlertLines } from './status.ts';
 
 const growth = (minutes: number) => ({
   value: 5_000_000,
@@ -17,15 +17,18 @@ describe('the outlook of the store', () => {
   });
 });
 
-describe('a store that takes no writes', () => {
+describe('what the alerts say about the store', () => {
   it('is said in words, not only as a number of alerts', () => {
-    const alert = (deduplicationKey: string) =>
-      ({ deduplicationKey, title: 'The disk is full', detail: 'Free some space.' }) as LocalAlert;
-    const alerts = (active: LocalAlert[]) =>
-      ({ contractVersion: 1, observedAt: '', active, recent: [] }) as const;
-    expect(storeRefusalLine(alerts([alert('store-writes')]))).toBe(
-      'The disk is full. Free some space.',
-    );
-    expect(storeRefusalLine(alerts([alert('database-size')]))).toBeUndefined();
+    const alert = (deduplicationKey: string, kind: LocalAlert['kind'], title: string) =>
+      ({ deduplicationKey, kind, title, detail: 'What to do.' }) as LocalAlert;
+    const active = [
+      alert('store-writes', 'daemon-health', 'The disk is full'),
+      alert('database-size', 'database-size', 'It is large'),
+      alert('daemon-health', 'daemon-health', 'Something else'),
+    ];
+    expect(storeAlertLines({ contractVersion: 1, observedAt: '', active, recent: [] })).toEqual([
+      'The disk is full. What to do.',
+      'It is large. What to do.',
+    ]);
   });
 });

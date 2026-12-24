@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { LocalAlert, OperationsHealthSnapshot } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -88,6 +89,48 @@ describe('local alert policy transitions', () => {
     expect(recovered?.state).toBe('recovered');
     expect(recovered?.recoveryDetail).not.toContain('6.00 GB');
     expect(recovered?.recoveryTitle).toBe('Local storage is back under its warning size');
+  });
+
+  /** The notice of a store of `totalBytes`, of which the file at `dir` has the free pages. */
+  async function sizeNotice(
+    dir: string,
+    totalBytes: number,
+    store: Partial<OperationsHealthSnapshot['store']> = {},
+  ): Promise<string | undefined> {
+    const config = resolveOperationalConfig(dir, { environment: {} });
+    config.values.alerts.databaseSizeBytes.value = totalBytes;
+    const over = snapshot();
+    Object.assign(over.store, { totalBytes, ...store });
+    const [alert] = (await evaluateLocalAlerts(dir, over, config)).active;
+    expect(alert?.kind).toBe('database-size');
+    return alert?.detail;
+  }
+
+  it('says what can be freed at the warning size, and the one command that does it', async () => {
+    const dir = home();
+    const path = join(dir, 'salidium.db');
+    const db = new DatabaseSync(path);
+    db.exec('CREATE TABLE t (b BLOB); INSERT INTO t VALUES (zeroblob(1000000)); DROP TABLE t;');
+    db.close();
+    const total = statSync(path).size;
+
+    const older = await sizeNotice(dir, total, { layoutVersion: null });
+    expect(older).toContain('About half of that can be freed without losing anything');
+    expect(older).toMatch(/npx salidium storage optimize$/);
+
+    const deleted = await sizeNotice(dir, total);
+    expect(deleted).toContain('1.0 MB of that is free space which deleted history left');
+    expect(deleted).toMatch(/npx salidium storage compact$/);
+
+    // A tenth of it is not worth a pause.
+    const full = await sizeNotice(dir, total * 11);
+    expect(full).toMatch(/older than 90 days: npx salidium retention 90$/);
+    const limited = await sizeNotice(dir, total * 11, { retention: 90 });
+    expect(limited).toMatch(/kept for 90 days\. .*npx salidium storage composition$/);
+
+    // Nobody knows the layout of a store that cannot be read.
+    const unread = await sizeNotice(dir, total * 11, { layoutVersion: null, schemaVersion: null });
+    expect(unread).not.toContain('storage optimize');
   });
 
   it('deduplicates, acknowledges, recovers, and applies cooldown on reactivation', async () => {
