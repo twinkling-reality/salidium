@@ -1,4 +1,5 @@
 import {
+  beganAfter,
   byLines,
   composeCanvasSpec,
   countedFiles,
@@ -180,7 +181,8 @@ function FailureCausalChainSection({
   if (!latestFail) return null;
 
   const editedBefore = countedFiles(view.changes.files).filter(
-    (file) => file.firstChangedAt <= latestFail.at,
+    (file) =>
+      file.firstChangedAt < (latestFail.startedAt ?? latestFail.at) || beganAfter(latestFail, file),
   );
 
   return (

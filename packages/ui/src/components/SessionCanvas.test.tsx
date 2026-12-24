@@ -897,10 +897,14 @@ describe('SessionCanvas', () => {
       changed('three', '03'),
       changed('four', '03'),
       changed('five', '03'),
+      changed('meanwhile', '05'),
       changed('after', '07'),
+      { ...changed('written', '06'), lastCallId: 'v2', lastChangePlace: 0 },
+      { ...changed('generated', '06'), lastCallId: 'v2', lastChangePlace: 2 },
       { ...changed('named', '03'), aside: true as const },
     ];
-    view.verified.runs = [{ ...run, id: 'v2', callId: 'v2', at: at('05'), outcome: 'fail' }];
+    const failed = { id: 'v2', callId: 'v2', startedAt: at('04'), at: at('06'), place: 1 };
+    view.verified.runs = [{ ...run, ...failed, outcome: 'fail' }];
     const html = renderToStaticMarkup(
       <SessionCanvas
         view={view}
@@ -921,7 +925,7 @@ describe('SessionCanvas', () => {
     );
     const [, chain = ''] = html.split('data-dil-block="failure-chain"');
     const [list = ''] = chain.split('2. Failing Command');
-    expect(list).toContain('1. Edited Before Failure (5)');
+    expect(list).toContain('1. Edited Before Failure (6)');
     const names = [...list.matchAll(/sys-node-name mono">([^<]+)</g)].map((match) => match[1]);
     expect(names).toEqual(['built.ts', 'twice.ts', 'three.ts', 'four.ts']);
   });
