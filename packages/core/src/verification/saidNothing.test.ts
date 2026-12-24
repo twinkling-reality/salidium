@@ -225,16 +225,36 @@ describe('a script of the project that prints results of tests', () => {
   });
 });
 
-describe('a pattern that takes every test', () => {
-  it.each(['node --test tests/*.test.mjs', 'node --test "src/**/*.spec.ts"', 'mocha test/**/*.js'])(
-    'is no part: %s',
-    (run) => expect(session(PAY, { run, prints: PASS }).trust).toBe('verified'),
-  );
+describe('a pattern for the names of the tests', () => {
+  // `node --test` ran 3 tests in a project where `test/*.test.js` was one of them.
   it.each([
+    'node --test tests/*.test.mjs',
+    'node --test "src/**/*.spec.ts"',
     'node --test tests/unit/*.test.mjs',
     'node --test tests/pay*.test.mjs',
+    'mocha test/**/*.js',
     'mocha lib/*.js',
-  ])('is a part: %s', (run) => expect(session(PAY, { run, prints: PASS }).trust).toBe('unchecked'));
+    'pytest tests/test_*.py',
+    'npx jest *.spec.js',
+    "npx vitest run '**/*.spec.ts'",
+  ])('is a part: %s', (run) => {
+    const { trust, view } = session(PAY, { run, prints: PASS });
+    expect(trust).toBe('unchecked');
+    expect(view.verdict.because).toContain('only a part');
+  });
+  it.each([
+    ['node --test', 'node --test test/*.test.js'],
+    ['npm test', 'npx vitest run "src/**/*.test.ts"'],
+    ['pytest', 'pytest tests/test_*.py'],
+  ])('answers no failure of all tests: %s, then %s', (all, run) => {
+    const { trust, view } = session(
+      PAY,
+      { run: all, prints: FAIL, exit: 1 },
+      { run, prints: PASS },
+    );
+    expect(trust).toBe('failed');
+    expect(view.verdict.because).toContain('No full run was observed');
+  });
 });
 
 describe('a script that runs some of the tests', () => {

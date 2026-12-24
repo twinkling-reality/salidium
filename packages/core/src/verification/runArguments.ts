@@ -76,10 +76,6 @@ const EVERYTHING = /^(?:\.|\.\/|\.\/\.\.\.|\.\.\.|\*\*?|all)$/;
 /** The folders that hold all tests of a project, by custom. */
 const ALL_TESTS = /^(?:\.\/)?(?:tests?|spec|specs|__tests__)\/?$/;
 
-// Every file of the tests, as a pattern: `tests/*.test.mjs`, `src/**/*.spec.ts`, `test_*.py`.
-const ALL_BY_PATTERN =
-  /^(?:\.\/)?(?:(?:tests?|specs?|__tests__)\/(?:\*\*\/)?(?:\*|test_\*|\*[._-](?:test|spec))|(?:src\/)?\*\*\/(?:test_\*|\*[._-](?:test|spec))|test_\*|\*[._-](?:test|spec))\.(?:\w+|\{[\w,]+\}|\*)$/;
-
 /** `test:ci` runs all tests, by custom, and `test:unit` those of its name only. */
 const runsAll = (script: string) =>
   script
@@ -128,7 +124,8 @@ export function isNarrowed(runner: string, method: string, text: string): boolea
       if (/\/\.\.\.$/.test(word) && word !== './...') return true;
       continue;
     }
-    if (method === 'test' && (ALL_TESTS.test(word) || ALL_BY_PATTERN.test(word))) continue;
+    // A pattern may miss tests that stand deeper or have another ending, so it is a part.
+    if (method === 'test' && ALL_TESTS.test(word)) continue;
     return true;
   }
   return false;
