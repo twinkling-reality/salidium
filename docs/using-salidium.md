@@ -493,7 +493,8 @@ salidium consumer list
 salidium consumer revoke <id>
 ```
 
-Revoking takes effect on the tool's next request and closes an open change feed within seconds.
+Revoking takes effect on the tool's next request and closes an open change feed within seconds. One
+credential can have 64 change feeds open. One more ends the oldest.
 
 A report read this way carries Salidium's findings: the verdict, changed files, checks, review items,
 what remains, and the optional generated Why and How, each labelled with how Salidium knows it.

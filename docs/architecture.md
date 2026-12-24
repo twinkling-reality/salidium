@@ -132,8 +132,8 @@ old stream generation, loads a fresh snapshot, and reconnects from its new seque
 
 A stream holds about one megabyte for its reader. What comes after that stays in the store and is
 read from there in small pages as the reader takes more, so a slow reader costs little memory and
-misses nothing. A gap that shows up in a later page ends the stream after the events before it, and
-the next connection gets the resnapshot response. The stream of all sessions keeps only the last
+misses nothing. A gap that shows up in a later page ends the stream before anything of that page,
+and the next connection gets the resnapshot response. The stream of all sessions keeps only the last
 state of each session for a reader that is behind. A reader that takes nothing at all for 30 seconds
 while that much waits for it is disconnected.
 
@@ -252,13 +252,15 @@ search path and local paths, but no bearer token. Install and update compile the
 staging directory and swap it only after compilation succeeds. Disable and uninstall target the two
 fixed labels; uninstall leaves the state database, queue, settings, and reports intact.
 
-Queue drain and store optimization share a durable maintenance state machine and atomic directory
-lock. Optimization preflight requires completed historical usage preparation, exact queue totals, an
-empty queue, and sufficient same-volume free space before the daemon stops. The workflow pauses
-collection, checkpoints WAL, copies and optimizes, verifies counts, logical digests and integrity,
-reopens the replacement, and restores the prior pause state. Stale locks become explicit recovery
-state. Failure leaves queue files and the pre-operation store recoverable rather than erasing
-ambiguous state.
+Queue drain and store optimization share a durable maintenance state machine and one lock, the file
+`maintenance.held`, which the operating system holds for one process and gives back when that
+process ends. The directory `maintenance.lock` beside it says who has the lock, and keeps version
+0.9.0 out. Optimization preflight requires completed historical usage preparation, exact queue
+totals, an empty queue, and sufficient same-volume free space before the daemon stops. The workflow
+pauses collection, checkpoints WAL, copies and optimizes, verifies counts, logical digests and
+integrity, reopens the replacement, and restores the prior pause state. Stale locks become explicit
+recovery state. Failure leaves queue files and the pre-operation store recoverable rather than
+erasing ambiguous state.
 
 `salidium doctor --bundle --dry-run` displays the allowlisted diagnostic manifest without writing or
 checking the database. Bundle generation adds an on-demand quick check, aggregate health and alert

@@ -52,6 +52,10 @@ redaction. None of these requirements justify another resident process or a netw
    space, checkpoints WAL, verifies integrity and logical equality, atomically replaces the store,
    and restores the pre-operation pause state. A failure preserves queued input and the original
    store; it is never reported as completion.
+
+   Since the version after 0.9.0 the lock is the file `maintenance.held`, which the operating system
+   holds for one process and gives back when that process ends. The directory still says who has it,
+   and version 0.9.0 looks at nothing else.
 6. Alert policy is evaluated locally from health transitions. Deduplication keys prevent repeated
    observations from generating repeated notifications; acknowledgement persists until recovery;
    cooldown applies to a new episode; recovery is its own transition. The core depends on an

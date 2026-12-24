@@ -138,7 +138,8 @@ identity, its new `evidenceSeq`, status, and explanation status; the consumer fe
 the sequence is newer than what it holds. `session.removed` follows deletion and retention.
 `heartbeat` arrives every fifteen seconds. `closing` precedes a revocation or shutdown. There is no
 replay: after any disconnect the consumer reconnects and receives `resync`. A reader that falls more
-than 1 MiB behind is disconnected rather than buffered without bound.
+than 1 MiB behind is disconnected rather than buffered without bound. One credential has at most 64
+open feeds; one more ends its oldest.
 
 ### Versioning, compatibility, and deprecation
 
