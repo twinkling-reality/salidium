@@ -221,6 +221,22 @@ describe('sensitive file output from a shell command', () => {
 });
 
 describe('MCP read arguments', () => {
+  it.each(['relative_path', 'filePath', 'file_name', 'targetFile', 'source-file'])(
+    'names a sensitive file under the key %s',
+    (key) => {
+      const read = (value: string, clipped = '') =>
+        isSensitiveMcpFileRead({
+          kind: 'mcp',
+          server: 's',
+          tool: 'read_file',
+          argsExcerpt: `${JSON.stringify({ [key]: value })}${clipped}`,
+        });
+      expect(read('.env')).toBe(true);
+      expect(read('.env', '…')).toBe(true);
+      expect(read('notes.md')).toBe(false);
+    },
+  );
+
   const read = (argsExcerpt: string, pathArgs?: string[]) =>
     isSensitiveMcpFileRead({
       kind: 'mcp',
@@ -783,22 +799,6 @@ describe('a command that only names a secret command in quotes', () => {
   });
 });
 
-describe('the number of a descriptor before a redirection', () => {
-  it.each(['env 2>/dev/null', 'env 2>&1 | sort', 'export 2>&1', 'set 2>/dev/null', 'cat 0< .env'])(
-    'is no argument in %s',
-    (command) => {
-      expect(isCredentialDumpCommand(command)).toBe(true);
-    },
-  );
-
-  it.each(['env 2>/dev/null npm test', 'export 2>/dev/null A=1', 'echo $GITHUB_TOKEN 1>token.txt'])(
-    'drops no more of the rest in %s',
-    (command) => {
-      expect(isCredentialDumpCommand(command)).toBe(false);
-    },
-  );
-});
-
 describe('a command after a change of folder', () => {
   it.each([
     'cd ~/.aws && cat config',
@@ -819,6 +819,22 @@ describe('a command after a change of folder', () => {
   ])('does not in %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(false);
   });
+});
+
+describe('the number of a descriptor before a redirection', () => {
+  it.each(['env 2>/dev/null', 'env 2>&1 | sort', 'export 2>&1', 'set 2>/dev/null', 'cat 0< .env'])(
+    'is no argument in %s',
+    (command) => {
+      expect(isCredentialDumpCommand(command)).toBe(true);
+    },
+  );
+
+  it.each(['env 2>/dev/null npm test', 'export 2>/dev/null A=1', 'echo $GITHUB_TOKEN 1>token.txt'])(
+    'drops no more of the rest in %s',
+    (command) => {
+      expect(isCredentialDumpCommand(command)).toBe(false);
+    },
+  );
 });
 
 describe('a command that another program runs', () => {

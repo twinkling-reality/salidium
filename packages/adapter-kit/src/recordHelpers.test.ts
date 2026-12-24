@@ -152,6 +152,17 @@ describe('pathArgumentMetadata', () => {
     });
   });
 
+  it('takes paths under any key that names one, and never what the file holds', () => {
+    const paths = (value: unknown) => pathArgumentMetadata(value).paths;
+    expect(paths({ relative_path: 'a' })).toEqual(['a']);
+    expect(paths({ targetFile: 'a', fileName: 'b', PATH: 'c' })).toEqual(['a', 'b', 'c']);
+    expect(paths({ files: [{ path: '.env', content: 'A=1' }, { name: 'b' }] })).toEqual([
+      '.env',
+      'b',
+    ]);
+    expect(paths({ profile: 'a', query: 'b' })).toEqual([]);
+  });
+
   it('records a malformed escape under a URI key, and not under a path key', () => {
     expect(pathArgumentMetadata({ uri: '/repo/%ZZ/a.md' }).undecodable).toBe(true);
     expect(
