@@ -275,10 +275,13 @@ describe('what counts as a pause a person set', () => {
     },
   );
 
-  it('is kept when the clock was set back in it', () => {
+  it('leaves out nothing that is still to come when the clock was set back in it', () => {
     pauseCollection(home, 'manual', at(20));
     resumeCollection(home, at(15));
-    expect(ends()).toEqual([[15, 20]]);
+    expect(ends()).toEqual([]);
+    pauseCollection(home, 'manual', at(30));
+    resumeCollection(home, at(40));
+    expect(ends()).toEqual([[30, 40]]);
   });
 
   it('ends with its lease, whenever that is noticed', () => {

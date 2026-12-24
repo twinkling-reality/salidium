@@ -276,9 +276,10 @@ function pausedIntervalsIn(path: string): PausedInterval[] | undefined {
 }
 
 function addPausedInterval(home: string, { from, to }: PausedInterval): void {
-  // A clock that was set back in the pause ends it before its start. What lies between was paused.
-  const added = to < from ? { from: to, to: from } : { from, to };
-  const intervals = joined([...readPausedIntervals(home), added]);
+  // A clock that was set back in the pause ends it before its start. What lies between is still to
+  // come, and it is not paused.
+  if (to < from) return;
+  const intervals = joined([...readPausedIntervals(home), { from, to }]);
   for (const name of PAUSED_INTERVALS) writePausedIntervals(home, name, intervals);
 }
 
