@@ -1075,7 +1075,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  /* Not hidden: that can still be scrolled by focus, and there is no way back for the reader. */
+  overflow: clip;
   background: var(--bg);
   border-radius: 0;
   margin-bottom: 0;

@@ -540,6 +540,9 @@
   width: max-content;
   max-width: 320px;
   min-width: 236px;
+  /* `useDismiss` sets the height that fits. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { type Theme, useAppStore } from '../store/appStore.ts';
 import { Icon, type IconName } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
@@ -71,6 +71,24 @@ export function ToolButton({
  */
 export const DOCS = 'https://salidium.com/docs';
 
+/**
+ * Keeps an open popover on the screen: it gets the height that is left below its top edge and
+ * scrolls inside that. In a part of the page that scrolls, the page itself brings the rest up.
+ */
+function fitToScreen(panel: HTMLElement): void {
+  const anchor = panel.offsetParent;
+  if (!anchor || panel.classList.contains('is-up')) return;
+  let floor = window.innerHeight;
+  for (let el = panel.parentElement; el; el = el.parentElement) {
+    const { overflowY } = getComputedStyle(el);
+    if (overflowY === 'auto' || overflowY === 'scroll') return;
+    if (overflowY !== 'visible') floor = Math.min(floor, el.getBoundingClientRect().bottom);
+  }
+  // Not the panel's own box, which is still moving into place.
+  const top = anchor.getBoundingClientRect().top + anchor.clientTop + panel.offsetTop;
+  panel.style.maxHeight = `${Math.max(96, floor - top - 8)}px`;
+}
+
 /** Closes on Escape and on a pointer landing anywhere outside, which is what a popover owes you. */
 export function useDismiss(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
@@ -89,6 +107,14 @@ export function useDismiss(open: boolean, close: () => void) {
       document.removeEventListener('keydown', onKey);
     };
   }, [open, close]);
+  useLayoutEffect(() => {
+    const panel = ref.current?.querySelector<HTMLElement>('.pop-panel');
+    if (!open || !panel) return;
+    const fit = () => fitToScreen(panel);
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [open]);
   return ref;
 }
 
