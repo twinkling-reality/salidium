@@ -683,6 +683,37 @@ describe('a quote in a text hides nothing after it', () => {
   });
 });
 
+describe('a command that only names a secret command in quotes', () => {
+  it.each([
+    'rg "env" packages',
+    "rg 'env'",
+    'grep -rn "env | sort" docs',
+    'curl -s localhost:3000/config | grep "env"',
+    'npx vitest run -t "env"',
+    "npx vitest run -t 'cat .env'",
+    'npx vitest run 2>&1 | grep "env"',
+    'pytest -k "env"',
+    'npx vitest run && echo "env"',
+    'git log --oneline --grep="printenv"',
+    'git commit -m "cat .env: hide what it prints"',
+    'python3 -c "print(\'env\')"',
+    'npm test # not "env"',
+    'docker exec web grep -rn "env" src',
+    "echo $'it\\'s' && rg 'env'",
+    'echo "say \\"it" && rg "env"',
+    "cat > a.test.ts <<'EOF'\nit('env | sort', () => {});\nEOF\nnpx vitest run a.test.ts",
+  ])('keeps the output of %j', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+
+  it.each([
+    'git commit -m "Say why\n\nIt is late" && cat .env',
+    "git commit -F - <<'EOF'\nsay \"hello\nEOF\necho 'ok' && cat .env",
+  ])('still finds the command that follows in %j', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+});
+
 describe('the number of a descriptor before a redirection', () => {
   it.each(['env 2>/dev/null', 'env 2>&1 | sort', 'export 2>&1', 'set 2>/dev/null', 'cat 0< .env'])(
     'is no argument in %s',

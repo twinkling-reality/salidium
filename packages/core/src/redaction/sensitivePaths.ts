@@ -1788,6 +1788,20 @@ function dumps(command: string, depth: number): boolean {
   return false;
 }
 
+/** Whether a shell that reads only this line still waits for the end of a quote. */
+function leavesQuoteOpen(line: string): boolean {
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i] ?? '';
+    if (char === '\\' && quote !== "'") i++;
+    else if (quote) {
+      if (char === quote.slice(-1)) quote = '';
+    } else if (char === "'" && line[i - 1] === '$') quote = "$'";
+    else if (char === "'" || char === '"') quote = char;
+  }
+  return quote !== '';
+}
+
 /**
  * Whether a shell command prints a credential: an environment dump, or a file reader given a
  * sensitive file by name, glob, input redirection or `git show <rev>:<path>`, through prefixes
@@ -1798,12 +1812,15 @@ function dumps(command: string, depth: number): boolean {
 export function isCredentialDumpCommand(command: string): boolean {
   if (dumps(command, 0)) return true;
   // A quote in a text that is only written, or in a comment, would hide all that comes after it. So
-  // each line is read alone as well, and what stands behind its first quote, which may be a last one.
+  // each line is read alone as well. One that leaves a quote open may end a text that began before
+  // it, so what stands behind its first quote is read too; in `rg "env"` that is only a word.
   if (!/['"]/.test(command)) return false;
-  return command.split(/[\n\r]+/).some((line) => {
-    const quote = line.search(/['"]/);
-    return dumps(line, 0) || (quote >= 0 && dumps(line.slice(quote + 1), 0));
-  });
+  return command
+    .split(/[\n\r]+/)
+    .some(
+      (line) =>
+        dumps(line, 0) || (leavesQuoteOpen(line) && dumps(line.slice(line.search(/['"]/) + 1), 0)),
+    );
 }
 
 /** Where a command writes to: the target of a redirection, or of `tee`. */
