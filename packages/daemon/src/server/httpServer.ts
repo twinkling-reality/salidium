@@ -1342,8 +1342,11 @@ export function createHttpServer(deps: HttpServerDeps): Server {
           // The page asks again from here, and is then told to begin with a new snapshot.
           if (!inOrder(events, sent)) return endStream(res);
           behind = events.length === STREAM_REPLAY_PAGE;
-          if (events.length)
-            send(events, registry.changesRange(sessionId, sent, events.at(-1)?.seq ?? sent));
+          if (events.length === 0) return;
+          // The events first: the page gets on with them, also when their changes cannot be read.
+          const from = sent;
+          send(events, []);
+          send([], registry.changesRange(sessionId, from, sent));
         }
       } catch (error) {
         log.warn('a stream ended because the history could not be read', { err: String(error) });

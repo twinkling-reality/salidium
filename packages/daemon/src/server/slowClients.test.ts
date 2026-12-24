@@ -250,6 +250,25 @@ describe('the stream of a session', () => {
     expect(changed).toEqual(all);
   });
 
+  it('gives the events whose changes cannot be read, so that the page gets on', async () => {
+    const events = Array.from({ length: 50 }, (_, seq) => ({ seq }) as StoredEvent);
+    const port = await serve({
+      snapshot: () => ({ seq: events.length - 1 }) as SessionSnapshot,
+      eventsAfter: (_id, after) => events.slice(after + 1),
+      changesRange: () => {
+        throw new Error('disk I/O error');
+      },
+      subscribe: () => () => {},
+    });
+    const seen: number[] = [];
+    const response = await open(port, '/api/sessions/codex:s1/stream');
+    read(response, (message) => {
+      if (message.type === 'event') seen.push(message.event.seq);
+    });
+    await once(response, 'close');
+    expect(seen).toEqual(events.map(({ seq }) => seq));
+  });
+
   /** The page asks again from the last event that it has, so a stream must not end without giving it. */
   it.each([
     ['an event is missing in it', (seq: number) => seq !== 700],
