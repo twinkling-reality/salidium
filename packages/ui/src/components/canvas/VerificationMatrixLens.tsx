@@ -1,5 +1,4 @@
 import {
-  countedFiles,
   openFailures,
   type SessionDeltaSummary,
   type SessionView,
@@ -11,7 +10,13 @@ import { buildFixIssuesPrompt, hasSessionOpenIssues } from '../../lib/agentPromp
 import { copyText } from '../../lib/copy.ts';
 import { basename } from '../../lib/format.ts';
 import { fileVerificationBadge } from '../../lib/outcome.ts';
-import { partitionFiles, splitDisplayPath, uncoveredReason } from '../../lib/sessionHygiene.ts';
+import {
+  filesToCheck,
+  onlyDocuments,
+  partitionFiles,
+  splitDisplayPath,
+  uncoveredReason,
+} from '../../lib/sessionHygiene.ts';
 import { CheckNote, StillFailing } from '../CheckNote.tsx';
 import { FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
@@ -88,12 +93,18 @@ export function VerificationMatrixLens({
   const effectiveFiles = repoFiles.length > 0 ? repoFiles : view.changes.files;
   const excludedNoiseFiles = repoFiles.length > 0 ? noiseFiles : [];
 
-  const counted = countedFiles(effectiveFiles);
+  const counted = filesToCheck(effectiveFiles);
   const verifiedFiles = counted.filter((f) => f.verifiedAfter);
   const unverifiedFiles = counted.filter((f) => !f.verifiedAfter);
   const totalFiles = counted.length;
   const known = view.changes.atLeast ? ' known' : '';
   const hasAside = totalFiles < effectiveFiles.length;
+  const documents = onlyDocuments(effectiveFiles);
+  const everyEdit = effectiveFiles.some((file) => file.aside && !file.inferred)
+    ? `${known ? 'known ' : ''}code change`
+    : hasAside
+      ? 'recorded edit'
+      : `${known ? 'known ' : ''}edited file`;
   const pct = totalFiles > 0 ? Math.round((verifiedFiles.length / totalFiles) * 100) : 100;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
   const failures = openFailures(view.verified.runs);
@@ -191,7 +202,9 @@ export function VerificationMatrixLens({
         <div className="ver-col is-covered">
           <h3 className="sys-tier-title">Verified files ({verifiedFiles.length})</h3>
           {verifiedFiles.length === 0 ? (
-            <p className="muted">No edited files have been followed by a passing check yet.</p>
+            <p className="muted">
+              {documents ?? 'No edited files have been followed by a passing check yet.'}
+            </p>
           ) : (
             <>
               <ul className="ver-list">
@@ -302,8 +315,10 @@ export function VerificationMatrixLens({
           view.left.items.length === 0 ? (
             <p className="muted">
               {totalFiles > 0
-                ? `Every ${hasAside ? 'recorded' : known ? 'known edited' : 'edited'} ${hasAside ? 'edit' : 'file'} was followed by a passing check and no review items are open.`
-                : (view.changes.unrecorded ?? 'No files changed and no review items are open.')}
+                ? `Every ${everyEdit} was followed by a passing check and no review items are open.`
+                : documents
+                  ? 'No review items are open.'
+                  : (view.changes.unrecorded ?? 'No files changed and no review items are open.')}
             </p>
           ) : (
             <>

@@ -10,6 +10,7 @@ import {
   buildFixIssuesPrompt,
   buildSessionHandoffPrompt,
   buildSessionMarkdownSummary,
+  hasSessionOpenIssues,
 } from '../lib/agentPrompts.ts';
 import { summarizeVerificationTruth } from '../lib/sessionHygiene.ts';
 import {
@@ -728,6 +729,85 @@ describe('SessionCanvas', () => {
     const unchecked = pages(false, false, true);
     expect(unchecked.prompts[1]).toContain('ran after editing at least 2 files.');
     expect(unchecked.system).toContain('At least 2 modified files have no recorded test');
+  });
+
+  it('asks for no check of a document that changed after the checks', () => {
+    const view = makeSessionView();
+    const [first, second] = view.changes.files;
+    if (!first || !second) throw new Error('the view has two files');
+    const readme = {
+      ...second,
+      path: '/repo/README.md',
+      aside: true as const,
+      verificationLevel: 'none' as const,
+    };
+    const code = { ...first, verifiedAfter: true, verificationLevel: 'test' as const };
+    const pages = (files: SessionView['changes']['files'], checked: boolean) => {
+      const runs = checked ? view.verified.runs.filter((run) => run.outcome === 'pass') : [];
+      const shown: SessionView = {
+        ...view,
+        changes: { ...view.changes, files },
+        verified: { ...view.verified, runs, summary: [], unverifiedFiles: [] },
+        review: { ...view.review, items: [], groups: [] },
+        left: { ...view.left, items: [] },
+      };
+      const page = (lens: 'brief' | 'system' | 'verification') =>
+        renderToStaticMarkup(
+          <SessionCanvas
+            view={shown}
+            sessionId="sess-1"
+            provider="claude-code"
+            cwd="/repo"
+            displayedExplanation={undefined}
+            showingPersonalized={false}
+            hasAlternate={false}
+            personalizerOpen={false}
+            onClosePersonalizer={() => {}}
+            hasCurrentPresentation={false}
+            explanationStatus="disabled"
+            explanationCadence="off"
+            lens={lens}
+            onRef={() => {}}
+          />,
+        );
+      return {
+        brief: page('brief'),
+        system: page('system'),
+        checks: page('verification'),
+        sheet: renderToStaticMarkup(<EvidenceSheet view={shown} cwd="/repo" onRef={() => {}} />),
+        inspector: renderToStaticMarkup(
+          <InlineEvidencePopover
+            target={{ kind: 'node', nodeKind: 'modified', path: readme.path }}
+            view={shown}
+            onClose={() => {}}
+            onRef={() => {}}
+          />,
+        ),
+        prompts: [buildSessionHandoffPrompt, buildSessionMarkdownSummary].map((build) =>
+          build({ view: shown, cwd: '/repo', sessionId: 'sess-1' }),
+        ),
+        open: hasSessionOpenIssues(shown, null, '/repo'),
+      };
+    };
+
+    const both = pages([readme, code], true);
+    expect(both.inspector).toContain('No check has to cover it.');
+    expect(both.inspector).not.toContain('A command may have changed it');
+    expect(both.checks).toContain('Every code change was followed by a passing check');
+
+    const only = 'Only documents changed, and no check has to cover them.';
+    for (const checked of [false, true]) {
+      const { inspector, open, ...rest } = pages([readme], checked);
+      expect(inspector).toContain('No check has to cover it.');
+      expect(open).toBe(false);
+      for (const text of [rest.brief, rest.system, rest.checks, rest.sheet, ...rest.prompts])
+        expect(text).not.toMatch(
+          /unchecked|Unverified|0\/1|0 of 1|No checks after|followed by a passing check yet/,
+        );
+      expect(rest.checks).toContain(only);
+      for (const prompt of rest.prompts) expect(prompt).toContain(only);
+      if (!checked) expect(rest.system).toContain(only);
+    }
   });
 
   it('stays green when only a command names a file that changed after the check, and says so', () => {

@@ -24,7 +24,12 @@ import {
   providerKey,
   providerLabel,
 } from '../../lib/providerLabel.ts';
-import { cleanModelLabel, partitionFiles } from '../../lib/sessionHygiene.ts';
+import {
+  cleanModelLabel,
+  filesToCheck,
+  onlyDocuments,
+  partitionFiles,
+} from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
 import type { CanvasDensity } from '../../store/appStore.ts';
 import { CheckNote, StillFailing } from '../CheckNote.tsx';
@@ -419,10 +424,11 @@ export function SystemArchitectureLens({
   const toolMix = useMemo(() => deriveToolMix(view), [view]);
   const ep = entrypointMeta(entrypoint);
   const verifiedFilesCount = useMemo(
-    () => countedFiles(displayedFiles).filter((f) => f.verifiedAfter).length,
+    () => filesToCheck(displayedFiles).filter((f) => f.verifiedAfter).length,
     [displayedFiles],
   );
-  const totalFilesCount = countedFiles(displayedFiles).length;
+  const documents = onlyDocuments(displayedFiles);
+  const totalFilesCount = filesToCheck(displayedFiles).length;
   const verifiedPct =
     totalFilesCount > 0 ? Math.round((verifiedFilesCount / totalFilesCount) * 100) : 100;
   const specView = useMemo<SessionView>(() => {
@@ -775,13 +781,13 @@ export function SystemArchitectureLens({
                 )}
 
                 {checks.length === 0 ? (
-                  <div className="sys-card is-warn">
-                    <span className="sys-badge">Unverified</span>
+                  <div className={`sys-card ${documents ? 'is-muted' : 'is-warn'}`}>
+                    {!documents && <span className="sys-badge">Unverified</span>}
                     <strong className="sys-card-title">No checks observed</strong>
                     <span className="sys-card-meta">
                       {totalFilesCount > 0
                         ? `${view.changes.atLeast ? 'At least ' : ''}${totalFilesCount} modified ${totalFilesCount === 1 ? 'file has' : 'files have'} no recorded test or build check.`
-                        : 'No test, build, or lint runner was observed.'}
+                        : (documents ?? 'No test, build, or lint runner was observed.')}
                     </span>
                   </div>
                 ) : (

@@ -166,6 +166,7 @@ export type VerificationTruthKind =
   | 'unchecked-edits'
   | 'static-only'
   | 'verified'
+  | 'documents'
   | 'read-only';
 
 export interface VerificationTruth {
@@ -202,6 +203,20 @@ export function uncoveredReason(view: SessionView, shown: number): string | unde
   return counts && view.verified.unverifiedFiles.length !== shown ? undefined : reason;
 }
 
+const ONLY_DOCUMENTS = 'Only documents changed, and no check has to cover them.';
+
+/** The sentence of core for changes that no check has to cover, or undefined for all others. */
+export function onlyDocuments(files: ReadonlyArray<FileRow>): string | undefined {
+  return files.length > 0 && files.every((file) => file.aside && !file.inferred)
+    ? ONLY_DOCUMENTS
+    : undefined;
+}
+
+/** The files that a coverage counts. None when only documents changed. */
+export function filesToCheck(files: ReadonlyArray<FileRow>): FileRow[] {
+  return onlyDocuments(files) ? [] : countedFiles(files);
+}
+
 /**
  * Single truthful verification assessment shared across Brief prose, Checks, and Dock
  * guidance. Prevents contradictory text such as claiming checks passed after edits when
@@ -211,7 +226,8 @@ export function summarizeVerificationTruth(
   view: SessionView,
   repoFiles?: ReadonlyArray<FileRow>,
 ): VerificationTruth {
-  const files = countedFiles(repoFiles ?? partitionFiles(view.changes.files).repoFiles);
+  const changed = repoFiles ?? partitionFiles(view.changes.files).repoFiles;
+  const files = filesToCheck(changed);
   const verifiedFiles = files.filter((f) => f.verifiedAfter);
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const failingRuns = openFailures(view.verified.runs);
@@ -239,6 +255,20 @@ export function summarizeVerificationTruth(
       passingRuns,
     };
   }
+
+  const documents = onlyDocuments(changed);
+  if (documents)
+    return {
+      kind: 'documents',
+      tone: 'neutral',
+      headline: 'No check needed',
+      sentence: documents,
+      repoTotal: 0,
+      repoVerified: 0,
+      repoUnverified: 0,
+      failingRuns,
+      passingRuns,
+    };
 
   if (files.length === 0) {
     if (passingRuns.length > 0) {

@@ -419,7 +419,9 @@ export function InlineEvidencePopover({
                   </span>
                 ) : matchedFile.aside ? (
                   <span className="ev-popover-ver">
-                    A command may have changed it. No check covers that.
+                    {matchedFile.inferred
+                      ? 'A command may have changed it. No check covers that.'
+                      : 'No check has to cover it.'}
                   </span>
                 ) : (
                   <span className="ev-popover-ver is-warn">Unverified since latest edit</span>

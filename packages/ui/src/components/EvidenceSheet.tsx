@@ -1,6 +1,5 @@
 import {
   byLines,
-  countedFiles,
   type FileRow,
   lineDelta,
   type SessionView,
@@ -9,7 +8,7 @@ import {
 import { useMemo, useState } from 'react';
 import { basename, dirname, shortPath, timeOfDay } from '../lib/format.ts';
 import { checkResult, fileVerificationBadge, noteUnderResult } from '../lib/outcome.ts';
-import { partitionFiles } from '../lib/sessionHygiene.ts';
+import { filesToCheck, onlyDocuments, partitionFiles } from '../lib/sessionHygiene.ts';
 import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
 import { CheckNote, StillFailing } from './CheckNote.tsx';
@@ -93,7 +92,8 @@ export function EvidenceSheet({
     : repoFiles.length > 0
       ? repoFiles
       : view.changes.files;
-  const counted = useMemo(() => countedFiles(activeFiles), [activeFiles]);
+  const counted = useMemo(() => filesToCheck(activeFiles), [activeFiles]);
+  const documents = onlyDocuments(activeFiles);
   const coveredCount = counted.filter((f) => f.verifiedAfter).length;
   const coveragePct = counted.length > 0 ? Math.round((coveredCount / counted.length) * 100) : 0;
 
@@ -129,17 +129,23 @@ export function EvidenceSheet({
       <div className="ev-sheet-cov">
         <div className="ev-sheet-cov-head">
           <span className="ev-sheet-cov-text">
-            <strong className="num">
-              {coveredCount} of {counted.length}
-            </strong>{' '}
-            {view.changes.atLeast && 'known '}
-            {counted.length === 1 ? 'file' : 'files'} verified since last edit
+            {documents ?? (
+              <>
+                <strong className="num">
+                  {coveredCount} of {counted.length}
+                </strong>{' '}
+                {view.changes.atLeast && 'known '}
+                {counted.length === 1 ? 'file' : 'files'} verified since last edit
+              </>
+            )}
           </span>
-          <span className="ev-sheet-cov-pct mono num">{coveragePct}%</span>
+          {!documents && <span className="ev-sheet-cov-pct mono num">{coveragePct}%</span>}
         </div>
-        <div className="ev-sheet-bar" aria-hidden="true">
-          <span className="ev-sheet-bar-fill" style={{ width: `${coveragePct}%` }} />
-        </div>
+        {!documents && (
+          <div className="ev-sheet-bar" aria-hidden="true">
+            <span className="ev-sheet-bar-fill" style={{ width: `${coveragePct}%` }} />
+          </div>
+        )}
         <StillFailing view={view} />
       </div>
 
