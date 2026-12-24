@@ -1195,8 +1195,16 @@ export async function runMcpCommand(
     const id = cancelledRequest(line);
     if (id !== undefined) cancelled.push(id);
   });
+  // Nobody would get an answer any more, also not to what is already here.
+  let heard = true;
+  const end = () => {
+    heard = false;
+    rl.close();
+  };
+  process.stdout.once('error', end);
 
   for await (const line of rl) {
+    if (!heard) break;
     const trimmed = line.trim();
     if (!trimmed) continue;
     const done = cancelledRequest(trimmed);
@@ -1226,5 +1234,6 @@ export async function runMcpCommand(
       );
     }
   }
+  process.stdout.off('error', end);
   return 0;
 }

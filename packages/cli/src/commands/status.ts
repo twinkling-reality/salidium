@@ -129,7 +129,10 @@ export async function statusCommand(options: {
     interrupted = true;
     wakeWatch?.();
   };
-  if (options.watch) process.once('SIGINT', interrupt);
+  if (options.watch) {
+    process.once('SIGINT', interrupt);
+    process.stdout.once('error', interrupt);
+  }
   let lastExit = 0;
   let providers: ProviderObservation[] = [];
   let nextProviderInspectionAt = 0;
@@ -320,7 +323,10 @@ export async function statusCommand(options: {
       wakeWatch = undefined;
     } while (!interrupted);
   } finally {
-    if (options.watch) process.off('SIGINT', interrupt);
+    if (options.watch) {
+      process.off('SIGINT', interrupt);
+      process.stdout.off('error', interrupt);
+    }
   }
   return lastExit;
 }
@@ -356,8 +362,6 @@ async function whileStopped(
     return failed(error);
   }
 
-  // A closed terminal window takes no more output. That must not end this before Salidium runs again.
-  for (const output of [process.stdout, process.stderr]) output.on('error', () => {});
   const interruption = new AbortController();
   let worker: ChildProcess | undefined;
   const interrupt = () => {

@@ -318,6 +318,11 @@ async function main(argv: string[]): Promise<number> {
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
       process.on('SIGHUP', shutdown);
+      // In a terminal or behind a pipe. In the background a daemon writes into files.
+      for (const output of [process.stdout, process.stderr])
+        output.on('error', (error) => {
+          if (readerIsGone(output, error)) shutdown();
+        });
       process.stdout.write(
         `salidium daemon on http://127.0.0.1:${handle.port} (home ${handle.config.home})\n`,
       );
@@ -599,6 +604,28 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
+/** The program behind the pipe has ended, or the terminal window was closed. */
+function readerIsGone(output: NodeJS.WriteStream, error: NodeJS.ErrnoException): boolean {
+  return error.code === 'EPIPE' || (error.code === 'EIO' && output.isTTY);
+}
+
+/**
+ * A reader that stops early, as `| head -1` does, must not end a command in the middle of its work.
+ * One that runs until it is stopped has to end by itself then. A file that cannot be written is a
+ * fault.
+ */
+function goOnWithoutReader(): void {
+  for (const output of [process.stdout, process.stderr])
+    output.once('error', (error) => {
+      output.on('error', () => {});
+      if (readerIsGone(output, error)) return;
+      process.exitCode = 1;
+      if (output === process.stdout)
+        process.stderr.write(`The output is not complete: ${error.message}\n`);
+    });
+}
+
+goOnWithoutReader();
 main(process.argv.slice(2)).then(
   (code) => {
     if (code !== 0) process.exitCode = code;
