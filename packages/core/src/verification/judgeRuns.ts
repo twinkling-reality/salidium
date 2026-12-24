@@ -38,18 +38,15 @@ export interface JudgedFile {
   lastChangePlace?: number;
 }
 
-/** Earlier first. The time of the event decides, and its number only between equal times. */
-export function compareRuns(
-  a: Pick<JudgedRun, 'at' | 'seq'>,
-  b: Pick<JudgedRun, 'at' | 'seq'>,
-): number {
+type Order = Pick<JudgedRun, 'at' | 'seq' | 'place'>;
+
+/** Earlier first: by the time of the event, then its number, then the place in one command. */
+export function compareRuns(a: Order, b: Order): number {
   if (a.at !== b.at) return a.at < b.at ? -1 : 1;
-  return (a.seq ?? 0) - (b.seq ?? 0);
+  return (a.seq ?? 0) - (b.seq ?? 0) || (a.place ?? 0) - (b.place ?? 0);
 }
 
-export function newestRun<T extends Pick<JudgedRun, 'at' | 'seq'>>(
-  runs: readonly T[],
-): T | undefined {
+export function newestRun<T extends Order>(runs: readonly T[]): T | undefined {
   let newest: T | undefined;
   for (const run of runs) if (!newest || compareRuns(run, newest) > 0) newest = run;
   return newest;
@@ -134,8 +131,10 @@ export function contradictingRun<T extends JudgedRun>(
       continue;
     if (!beganAfter(run, file)) continue;
     const path = resolveFolder(base, file.path);
-    if (run.folder && path !== null && !isWithinFolder(run.folder, path)) continue;
-    if (run.scope === 'partial' && !mayLookAt(run.check ?? run.command ?? '', file.path)) continue;
+    const check = run.check ?? run.command ?? '';
+    const goesUp = /\s["']?\.\.(?:\/|["'\s]|$)/.test(check);
+    if (run.folder && path !== null && !goesUp && !isWithinFolder(run.folder, path)) continue;
+    if (run.scope === 'partial' && !mayLookAt(check, file.path)) continue;
     return run;
   }
   return undefined;

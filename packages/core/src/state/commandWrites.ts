@@ -161,6 +161,13 @@ export function applyCommandWrites(
         agentId: e.agentId,
       });
 
+  // What a check writes itself, as a build does, is there when it ends, so its result holds for it.
+  const command = a.input.kind === 'command' ? a.input.command : '';
+  const checks = open.length > 0 ? checksOf(state, a) : [];
+  const inTime = (at: number) => {
+    const check = checks.findLast(({ place }) => place <= at);
+    return check && !/[;&|\n]/.test(command.slice(check.place, at)) ? check.place - 1 : at;
+  };
   const unread = [...open, ...maybe].map(
     (one): UnreadChange => ({
       what: one.what,
@@ -169,7 +176,7 @@ export function applyCommandWrites(
       at: e.ts,
       seq: e.seq,
       callId: a.callId,
-      place: one.place,
+      place: 'path' in one ? one.place : inTime(one.place),
     }),
   );
   if (unread.length > 0) {

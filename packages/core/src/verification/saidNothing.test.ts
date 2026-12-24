@@ -213,6 +213,37 @@ describe('a check that is not there', () => {
   });
 });
 
+describe('the mark of a file after a part of the tests failed', () => {
+  const checked = (run: string) =>
+    session(PAY, TESTS, { run, exit: 1 }).view.changes.files.map((file) => file.verifiedAfter);
+  it.each([
+    'npx vitest run src/pay',
+    'cd web && npx jest ../src',
+    "npx jest 'src/**/*.test.ts'",
+    'npx jest "{src,lib}"/pay',
+  ])('is gone when that part may hold its tests: %s', (run) => {
+    expect(checked(run)).toEqual([false]);
+  });
+  it.each(['npx vitest run src/cart', 'npx vitest run src/cart.test.ts', "npx jest 'lib/*.ts'"])(
+    'stays when it does not: %s',
+    (run) => expect(checked(run)).toEqual([true]),
+  );
+});
+
+it('does not say that a check ran after itself because it writes files', () => {
+  for (const run of [
+    'npm run build',
+    'make',
+    'npx vite build && npm run build',
+    'CI=1 npm run build',
+  ])
+    expect(session(PAY, { run }).view.verdict.because).toBe(
+      'Built after the last edit, no test run was seen.',
+    );
+  const { view } = session(PAY, TESTS, { run: 'npm run build' });
+  expect(view.verdict.because).toContain('npm run build ran after this check');
+});
+
 describe('maven', () => {
   const lines = (failures: number) =>
     `[ERROR] Tests run: 3, Failures: ${failures}, Errors: 0, Skipped: 0, Time elapsed: 0.1 s\n` +
