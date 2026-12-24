@@ -7,11 +7,15 @@ export function modalIsOpen(): boolean {
   );
 }
 
+/** What takes letters. A slider or a checkbox is an `input` too, and does nothing with them. */
+const TAKES_TEXT =
+  'textarea, select, input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"])';
+
 /** Whether this key press goes into text the reader is writing. */
 function isTyping(event: KeyboardEvent): boolean {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || target.matches('input, textarea, select');
+  return target.isContentEditable || target.matches(TAKES_TEXT);
 }
 
 /**

@@ -303,6 +303,23 @@ test('history buttons name their event, and no shortcut acts behind a source rec
   await expect(page.locator('.session-docked-panel')).toHaveCount(0);
 });
 
+test('l leaves a rewound moment after the arrow keys moved the handle', async ({
+  page,
+  daemon,
+}) => {
+  await openSalidium(page, daemon);
+  await page.keyboard.press('r');
+  const handle = page.getByRole('slider', { name: /as it stood/ });
+  await handle.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.scrub-note')).toBeVisible();
+  await page.keyboard.press('l');
+  await expect(page.locator('.scrub-note')).toHaveCount(0);
+  await expect(handle).toHaveAttribute('aria-valuetext', /whole session|following live/);
+  await page.keyboard.press('r');
+  await expect(page.locator('.session-docked-panel')).toHaveCount(0);
+});
+
 test('single-key shortcuts can be turned off', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
   await page.keyboard.press('ControlOrMeta+,');
