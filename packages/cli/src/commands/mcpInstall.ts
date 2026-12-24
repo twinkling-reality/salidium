@@ -51,6 +51,7 @@ export interface McpInstallEntryResult {
     | 'removed'
     | 'would-remove'
     | 'not-present'
+    | 'kept'
     | 'not-found'
     | 'refused';
   readonly reason?: string;
@@ -147,7 +148,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 /** The server entry in one agent's configuration, read and changed as text. */
 interface ServerFile {
-  current(): { command?: unknown; args?: unknown } | undefined;
+  current(): Record<string, unknown> | undefined;
   set(server: ServerCommand): string;
   remove(): string;
 }
@@ -195,6 +196,18 @@ function isChosenPath(entry: { command?: unknown; args?: unknown }): boolean {
   );
 }
 
+/** An entry that `install` writes or leaves as it is. Anything else by this name is somebody else's. */
+function isOurs(entry: Record<string, unknown>, chosen: string | undefined): boolean {
+  const { command, args, url } = entry;
+  if (url !== undefined || typeof command !== 'string' || !Array.isArray(args)) return false;
+  if (/^npx(\.cmd)?$/.test(command))
+    return /^((-y|--yes) )?salidium(@\S+)? mcp$/.test(args.join(' '));
+  return (
+    isDeepStrictEqual(args, ['mcp']) &&
+    (command === chosen || /(^|[\\/])salidium(\.cmd|\.exe)?$/.test(command))
+  );
+}
+
 function isFound(
   target: McpClientTarget,
   configPath: string,
@@ -227,6 +240,10 @@ function changeClient(
         : codexServerFile(previous ?? '');
     const current = file.current();
     if (options.uninstall && !current) return { ...entry, status: 'not-present' };
+    if (options.uninstall && current && !isOurs(current, options.command?.trim())) {
+      const reason = 'its server named salidium is not the one Salidium adds';
+      return { ...entry, status: 'kept', reason };
+    }
     if (
       !options.uninstall &&
       current &&

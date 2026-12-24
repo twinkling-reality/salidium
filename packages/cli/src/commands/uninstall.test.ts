@@ -143,6 +143,19 @@ describe('salidium uninstall', () => {
     expect(context.read('.claude.json')).not.toContain('salidium');
   });
 
+  it("keeps a server named salidium that is somebody else's, and names it", async () => {
+    const context = connected();
+    const other = '{"mcpServers":{"salidium":{"url":"https://mcp.example.com"}}}';
+    writeFileSync(join(context.userHome, '.claude.json'), other);
+    const { code, out } = await uninstall(context, { yes: true });
+    expect(code).toBe(0);
+    expect(out).not.toContain('MCP server in claude-code');
+    expect(out).toContain(
+      `The server named salidium in claude-code, which Salidium did not add: ${join(context.userHome, '.claude.json')}`,
+    );
+    expect(context.read('.claude.json')).toBe(other);
+  });
+
   it('still finds the hooks when the Salidium folder was deleted first', async () => {
     const context = connected();
     rmSync(context.salidiumHome, { recursive: true });

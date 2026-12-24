@@ -265,9 +265,15 @@ export interface ServerCommand {
 }
 
 /** What Codex is told to run for Salidium now, or `undefined` when it has no entry. */
-export function readCodexServer(text: string): { command?: unknown; args?: unknown } | undefined {
+export function readCodexServer(text: string): Record<string, unknown> | undefined {
   const { own } = find(text);
-  return own && { command: entryOf(own, 'command')?.value, args: entryOf(own, 'args')?.value };
+  if (!own) return undefined;
+  const url = entryOf(own, 'url');
+  return {
+    command: entryOf(own, 'command')?.value,
+    args: entryOf(own, 'args')?.value,
+    ...(url ? { url: url.value } : {}),
+  };
 }
 
 /** The file with Salidium's command and arguments set, and every other character as it was. */

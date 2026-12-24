@@ -72,12 +72,19 @@ export async function runUninstallCommand(
   const hooks = providerIntegrations
     .map((agent) => ({ agent, state: agent.inspect(context) }))
     .filter(({ state }) => state.status !== 'not-configured');
-  const servers = installMcpClientConfigs({
+  const { entries } = installMcpClientConfigs({
     home: userHome,
     env,
     uninstall: true,
     dryRun: true,
-  }).entries.filter(({ status }) => status !== 'not-present');
+  });
+  const servers = entries.filter(({ status }) => status !== 'not-present' && status !== 'kept');
+  const kept = entries
+    .filter(({ status }) => status === 'kept')
+    .map(
+      ({ target, configPath }) =>
+        `The server named salidium in ${target}, which Salidium did not add: ${configPath}`,
+    );
   const service = parts.serviceInstalled();
   const running = await parts.daemonRunning();
 
@@ -89,7 +96,7 @@ export async function runUninstallCommand(
   ];
   if (found.length === 0) {
     io.out('Salidium is not connected to any agent, and nothing of it is running.\n');
-    io.out(whatStays(home));
+    io.out(whatStays(home, kept));
     return 0;
   }
   io.out(`This will be removed:\n${found.map((line) => `  ${line}\n`).join('')}`);
@@ -127,7 +134,7 @@ export async function runUninstallCommand(
     return 1;
   }
   io.out('Removed.\n');
-  io.out(whatStays(home));
+  io.out(whatStays(home, kept));
   return 0;
 }
 
@@ -148,7 +155,7 @@ function removeServer(target: McpClientTarget, home: string, env: NodeJS.Process
   if (entry?.status === 'refused') throw new Error(entry.reason);
 }
 
-function whatStays(home: string): string {
+function whatStays(home: string, kept: readonly string[]): string {
   const lines = [
     ...(existsSync(home)
       ? [
@@ -156,6 +163,7 @@ function whatStays(home: string): string {
           '  Restart agent sessions that are still open before you delete it.',
         ]
       : []),
+    ...kept,
     'Copies of settings as they were before a change: *.salidium-backup, beside each file',
     'Hooks you added with salidium hook install or --with-guardrails: salidium hook uninstall',
     'The command, if you installed it: npm uninstall -g salidium',

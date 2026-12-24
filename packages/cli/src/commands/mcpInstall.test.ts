@@ -298,6 +298,51 @@ describe('mcp uninstall', () => {
     expect(run(['uninstall', `--config-dir=${home}`]).out).toContain('codex: not-present');
   });
 
+  const json = (server: object) => JSON.stringify({ mcpServers: { salidium: server } });
+
+  it.each([
+    ['at a url', '.cursor/mcp.json', json({ url: 'https://mcp.example.com/salidium' })],
+    ['at a url', TOML, '[mcp_servers.salidium]\nurl = "https://mcp.example.com/salidium"\n'],
+    [
+      'at a url, with a command as well',
+      '.claude.json',
+      json({ url: 'https://mcp.example.com', command: 'salidium', args: ['mcp'] }),
+    ],
+    ['with a command of its own', '.cursor/mcp.json', json({ command: '/opt/x/run', args: ['a'] })],
+    ['that is another program', '.cursor/mcp.json', json({ command: '/opt/x', args: ['mcp'] })],
+    [
+      'from another package',
+      TOML,
+      '[mcp_servers.salidium]\ncommand = "npx"\nargs = ["-y", "salidium-tools", "mcp"]\n',
+    ],
+  ])('keeps a server named salidium %s', (_, file, text) => {
+    const home = makeHome({ [file]: text });
+    expect(run(['uninstall', `--config-dir=${home}`, '--dry-run']).out).not.toContain('would-rem');
+    const { code, out } = run(['uninstall', `--config-dir=${home}`]);
+    expect(code).toBe(0);
+    expect(out).toMatch(/: kept \(its server named salidium is not the one Salidium adds\)/);
+    expect(readFileSync(join(home, file), 'utf8')).toBe(text);
+  });
+
+  it.each([
+    [['mcp'], '/Users/me/node/bin/salidium'],
+    [['mcp'], 'C:\\npm\\salidium.cmd'],
+    [['-y', 'salidium@0.8.3', 'mcp'], 'npx'],
+    [['salidium', 'mcp'], 'npx'],
+  ])('takes out %j of %s, with what a person added to it', (args, command) => {
+    const home = makeHome({ '.cursor/mcp.json': json({ command, args, env: { A: '1' } }) });
+    expect(run(['uninstall', `--config-dir=${home}`]).out).toContain('cursor: removed');
+    expect(readFileSync(join(home, '.cursor/mcp.json'), 'utf8')).not.toContain('salidium');
+  });
+
+  it('takes out a command that was chosen when it is named again', () => {
+    const home = makeHome();
+    const where = [`--config-dir=${home}`, '--command=/opt/x/dev'];
+    expect(run(['install', 'cursor', ...where]).out).toContain('cursor: created');
+    expect(run(['uninstall', 'cursor', `--config-dir=${home}`]).out).toContain('cursor: kept');
+    expect(run(['uninstall', 'cursor', ...where]).out).toContain('cursor: removed');
+  });
+
   it('creates nothing, and says when it could not remove an entry', () => {
     const home = makeHome({ [TOML]: 'mcp_servers.salidium.command = "x"\n' });
     const { code, out } = run(['uninstall', 'all', `--config-dir=${home}`]);

@@ -699,7 +699,8 @@ CI scanning.
 configuration. The file as it was is kept beside it as `.salidium-backup`, a linked file stays a link,
 and a file Salidium cannot read or change safely is left alone with the reason. When `salidium` is not
 installed as a command, as with `npx salidium`, it registers `npx -y salidium@VERSION mcp` with the
-version you ran, so run it again after an update. `salidium mcp uninstall` removes the entry.
+version you ran, so run it again after an update. `salidium mcp uninstall` removes the entry. An entry
+of that name that Salidium did not add stays. If you chose a command with `--command`, name it again.
 
 `all` covers the agents found on this machine; name one to add it anyway. `CLAUDE_CONFIG_DIR` and
 `CODEX_HOME` are followed, by the background service too, and `--config-dir=PATH` overrides them.
