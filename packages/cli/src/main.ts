@@ -53,6 +53,7 @@ import {
 } from './commands/service.ts';
 import { runSetupCommand } from './commands/setup.ts';
 import {
+  checkDaemonCanStart,
   currentExplanationState,
   ensureDaemon,
   explanationStateLabel,
@@ -440,7 +441,7 @@ async function main(argv: string[]): Promise<number> {
      * synchronization mechanism, and here the wait is free.
      */
     case 'restart': {
-      validateDaemonEnvironment();
+      checkDaemonCanStart();
       const stopped = await stopDaemon();
       if (stopped && !stopped.signaled) {
         process.stderr.write(

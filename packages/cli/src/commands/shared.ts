@@ -51,7 +51,7 @@ import { explanationMode } from '../explanationMode.ts';
 import { explanationWriter } from '../explanationWriter.ts';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
 import { providerIntegrations } from '../integrations.ts';
-import { inspectMacOSService, kickstartManagedDaemon } from '../macosService.ts';
+import { kickstartManagedDaemon, otherManagedRuntime } from '../macosService.ts';
 import { resolveBrowserLaunch, validateSalidiumPort } from '../runtime.ts';
 
 const require = createRequire(import.meta.url);
@@ -611,17 +611,7 @@ export async function ensureDaemon(): Promise<DaemonJson> {
       existing.protocolVersion === PROTOCOL_VERSION &&
       existing.storeSchemaVersion === SCHEMA_VERSION;
     if (runtimeCompatible) return existing;
-    validateDaemonEnvironment();
-    const service = inspectMacOSService({ home: salidiumHome, userHome });
-    if (
-      service.installed &&
-      service.enabled &&
-      service.installedVersion !== null &&
-      service.installedVersion !== VERSION
-    )
-      throw new Error(
-        `the always-on runtime is ${service.installedVersion}, but this CLI is ${VERSION}; run \`salidium service install\` to update it before restarting`,
-      );
+    checkDaemonCanStart();
     const oldVersion = existing.version || 'unknown';
     const ordering = compareSemver(oldVersion, VERSION);
     if (ordering === undefined)
@@ -647,7 +637,7 @@ export async function ensureDaemon(): Promise<DaemonJson> {
         : `runtime protocol ${existing.protocolVersion ?? 'unknown'} / store ${existing.storeSchemaVersion ?? 'unknown'} to ${PROTOCOL_VERSION} / ${SCHEMA_VERSION}`;
     process.stdout.write(`updating daemon ${reason}\n`);
   }
-  validateDaemonEnvironment();
+  checkDaemonCanStart();
   const managed = kickstartManagedDaemon({ home: salidiumHome, userHome, version: VERSION });
   if (managed.kind === 'failed') throw new Error(managed.message);
   if (managed.kind === 'started') {
@@ -819,7 +809,13 @@ export function essentialValidations(): IntegrationValidation[] {
   return validations;
 }
 
-/** Throws when a daemon could not start here. Ask before one is stopped to be started again. */
+/** Throws when a daemon could not start here. Asked before one is stopped to be started again. */
+export function checkDaemonCanStart(): void {
+  validateDaemonEnvironment();
+  const other = otherManagedRuntime({ home: salidiumHome, userHome, version: VERSION });
+  if (other) throw new Error(other);
+}
+
 export function validateDaemonEnvironment(): void {
   validateSalidiumPort(process.env.SALIDIUM_PORT);
   validateSalidiumHistoryDays(process.env.SALIDIUM_HISTORY_DAYS);

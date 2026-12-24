@@ -26,6 +26,7 @@ import type {
 } from '@salidium/protocol';
 import { inspectMacOSService } from '../macosService.ts';
 import {
+  checkDaemonCanStart,
   collectionStatus,
   configuredHookPresent,
   currentExplanationState,
@@ -44,7 +45,6 @@ import {
   stopDaemon,
   storeDamageAdvice,
   userHome,
-  validateDaemonEnvironment,
 } from './shared.ts';
 
 /*
@@ -347,7 +347,7 @@ async function whileStopped(
   }
 
   try {
-    validateDaemonEnvironment();
+    checkDaemonCanStart();
   } catch (error) {
     return failed(error);
   }

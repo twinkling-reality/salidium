@@ -21,6 +21,7 @@ import {
   MACOS_DAEMON_LABEL,
   MACOS_MENU_LABEL,
   macOSServicePaths,
+  otherManagedRuntime,
   prepareMacOSService,
   renderLaunchAgent,
   resolveMacOSServiceSources,
@@ -348,10 +349,14 @@ describe('macOS always-on service', () => {
       run: launchctl.run,
     };
     prepareMacOSService(options);
+    const message =
+      'the always-on runtime is 1.0.0, but this CLI is 2.0.0; run `salidium service install` to update it';
+    // Known before a daemon is stopped for a restart, which this would leave without a successor.
+    expect(otherManagedRuntime({ ...options, version: '2.0.0' })).toBe(message);
+    expect(otherManagedRuntime(options)).toBeUndefined();
     expect(kickstartManagedDaemon({ ...options, version: '2.0.0' })).toEqual({
       kind: 'failed',
-      message:
-        'the always-on runtime is 1.0.0, but this CLI is 2.0.0; run `salidium service install` to update it',
+      message,
     });
     expect(launchctl.calls.some(({ args }) => args[0] === 'kickstart')).toBe(false);
   });

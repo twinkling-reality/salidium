@@ -682,6 +682,14 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
   };
 }
 
+/** Why the login service cannot run the daemon of this CLI, or nothing. Ask before one is stopped. */
+export function otherManagedRuntime(options: MacOSServiceOptions = {}): string | undefined {
+  const state = inspectMacOSService(options);
+  if (!state.enabled || !options.version || state.installedVersion === options.version)
+    return undefined;
+  return `the always-on runtime is ${state.installedVersion ?? 'unknown'}, but this CLI is ${options.version}; run \`salidium service install\` to update it`;
+}
+
 /** Starts a loaded, cleanly stopped LaunchAgent instead of escaping launchd supervision. */
 export function kickstartManagedDaemon(options: MacOSServiceOptions = {}): ManagedDaemonKickstart {
   const resolved = normalizedOptions(options);
@@ -689,11 +697,8 @@ export function kickstartManagedDaemon(options: MacOSServiceOptions = {}): Manag
     return { kind: 'not-installed' };
   const state = inspectMacOSService(options);
   if (!state.enabled) return { kind: 'disabled' };
-  if (options.version && state.installedVersion !== options.version)
-    return {
-      kind: 'failed',
-      message: `the always-on runtime is ${state.installedVersion ?? 'unknown'}, but this CLI is ${options.version}; run \`salidium service install\` to update it`,
-    };
+  const other = otherManagedRuntime(options);
+  if (other) return { kind: 'failed', message: other };
   if (!state.daemonLoaded) {
     const loaded = resolved.run(resolved.launchctl, [
       'bootstrap',
