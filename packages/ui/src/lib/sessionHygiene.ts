@@ -143,11 +143,6 @@ export interface VerificationTruth {
 }
 
 /**
- * Single truthful verification assessment shared across Brief prose, Checks, and Dock
- * guidance. Prevents contradictory text such as claiming checks passed after edits when
- * modified repository files remain unverified.
- */
-/**
  * What the number on the Checks tab counts: failing runs, unchecked files, and open warnings. The
  * warning that files are unchecked is the same fact as those files, so it does not count again.
  */
@@ -158,6 +153,11 @@ export function attentionCount(view: SessionView, failing: number, unverified: n
   return failing + unverified + warnings;
 }
 
+/**
+ * Single truthful verification assessment shared across Brief prose, Checks, and Dock
+ * guidance. Prevents contradictory text such as claiming checks passed after edits when
+ * modified repository files remain unverified.
+ */
 export function summarizeVerificationTruth(
   view: SessionView,
   repoFiles?: ReadonlyArray<FileRow>,
