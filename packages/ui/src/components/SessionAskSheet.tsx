@@ -24,6 +24,7 @@ import {
 } from '../lib/sessionQuery.ts';
 import { useSettled } from '../lib/useSettled.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { CheckNote } from './CheckNote.tsx';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
@@ -546,6 +547,10 @@ export function SessionAskSheet({
                   {localAnswer.evidence.map((item) => {
                     const interactive = Boolean(item.ref || item.path);
                     const fileRow = item.path ? filesByPath.get(item.path) : undefined;
+                    const note =
+                      item.kind === 'check'
+                        ? view.verified.runs.find((run) => item.id === `check:${run.id}`)?.note
+                        : undefined;
                     const body = (
                       <>
                         <span className="ask-ev-lead">
@@ -565,6 +570,7 @@ export function SessionAskSheet({
                           </span>
                         </span>
                         {item.detail && <span className="ask-ev-detail">{item.detail}</span>}
+                        {note && !item.detail?.includes(note) && <CheckNote note={note} />}
                         <span className="ask-ev-foot">
                           <span className="ask-ev-prov mono">
                             {EPISTEMIC_LABEL[item.epistemic] ?? item.epistemic}

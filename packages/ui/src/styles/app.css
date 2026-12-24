@@ -2481,6 +2481,15 @@
   color: var(--text-tertiary);
 }
 
+/* What limits the result of a check: one line under the result, in the voice of a remark. */
+.check-note {
+  display: block;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 /* --- a review rule that fired more than once --- */
 
 /* The row is a column, so the occurrences open underneath the heading rather than beside it. */

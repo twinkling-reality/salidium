@@ -190,6 +190,16 @@ export function attentionCount(view: SessionView, failing: number, unverified: n
 }
 
 /**
+ * Why files count as unchecked, in the words of core. A sentence that counts files is left out when
+ * the page counts fewer of them, because it leaves scratch files out.
+ */
+export function uncoveredReason(view: SessionView, shown: number): string | undefined {
+  const reason = view.verified.uncoveredBecause;
+  const counts = /^\d+ files? /.test(reason ?? '');
+  return counts && view.verified.unverifiedFiles.length !== shown ? undefined : reason;
+}
+
+/**
  * Single truthful verification assessment shared across Brief prose, Checks, and Dock
  * guidance. Prevents contradictory text such as claiming checks passed after edits when
  * modified repository files remain unverified.

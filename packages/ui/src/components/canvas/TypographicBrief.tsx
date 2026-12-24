@@ -18,6 +18,7 @@ import {
   summarizeVerificationTruth,
 } from '../../lib/sessionHygiene.ts';
 import { sessionRequests } from '../../lib/sessionRequests.ts';
+import { CheckNote } from '../CheckNote.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
@@ -743,11 +744,14 @@ export function TypographicBrief({
                   )}
                 </div>
               </div>
-              <p className="ev-brief-failure-excerpt mono">
-                {latestFail.failureExcerpt
-                  ? latestFail.failureExcerpt.slice(0, 260)
-                  : `${latestFail.label} exited with a failure status.`}
-              </p>
+              <CheckNote note={latestFail.note} />
+              {(latestFail.failureExcerpt || !latestFail.note) && (
+                <p className="ev-brief-failure-excerpt mono">
+                  {latestFail.failureExcerpt
+                    ? latestFail.failureExcerpt.slice(0, 260)
+                    : `${latestFail.label} exited with a failure status.`}
+                </p>
+              )}
             </section>
           )}
 

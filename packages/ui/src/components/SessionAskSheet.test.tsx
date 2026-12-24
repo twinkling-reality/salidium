@@ -444,6 +444,45 @@ describe('SessionAskSheet', () => {
     await mounted.unmount();
   });
 
+  it('says once under a check what limits its result', async () => {
+    const note = 'The printed results passed, but the command ended with an error.';
+    const run = {
+      id: 'c1',
+      callId: 'c1',
+      at: '2026-12-20T12:00:40.000Z',
+      label: 'Tests passed but command failed (vitest)',
+      method: 'test',
+      outcome: 'partial',
+      scope: 'full',
+      exit: { code: 1, observation: 'explicit' },
+      epistemic: 'observed',
+      caveats: ['exit-summary-mismatch'],
+      stale: false,
+      command: 'npx vitest run',
+      note,
+    } as const;
+    for (const failureExcerpt of ['Tests 12 passed (12)', undefined]) {
+      const view = makeView();
+      view.verified.runs = [{ ...run, caveats: [...run.caveats], failureExcerpt }];
+      const dom = await mountComponent(
+        <SessionAskSheet
+          view={view}
+          sessionId="claude-code:s1"
+          provider="claude-code"
+          cwd="/repo"
+          liveLatestSeq={4}
+          initialQuery="What checks ran?"
+          onRef={() => {}}
+          onFocusPath={() => {}}
+          onAction={() => {}}
+          onOpenModels={() => {}}
+        />,
+      );
+      expect(dom.html().split(note)).toHaveLength(2);
+      await dom.unmount();
+    }
+  });
+
   it('refuses hosted synthesis for OpenCode sessions and directs user to local Ollama', async () => {
     useAppStore.setState({
       authRealm: 'owner',

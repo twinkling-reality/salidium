@@ -506,6 +506,78 @@ describe('SessionCanvas', () => {
     }
   });
 
+  it('shows what limits the result of a check wherever the result is read', () => {
+    const failed = 'The printed results passed, but the command ended with an error.';
+    const reason = 'vitest ran out of time.';
+    const view = makeSessionView();
+    const [run] = view.verified.runs;
+    const [turn] = view.turns;
+    if (!run || !turn) throw new Error('no run');
+    Object.assign(run, { outcome: 'partial', note: failed, failureExcerpt: undefined });
+    view.verified.uncoveredBecause = reason;
+    view.left.items = [
+      {
+        id: `verification:${run.id}`,
+        text: run.label,
+        status: 'failing',
+        epistemic: 'observed',
+        source: 'verification',
+        refs: [run.callId],
+      },
+    ];
+    const unread = { ...run, id: 'u', callId: 'u', outcome: 'unknown' as const, note: reason };
+    view.turns = [{ ...turn, files: [], activities: [], verifications: [unread] }];
+    const page = (lens: 'brief' | 'system' | 'verification' | 'sequence') =>
+      renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens={lens}
+          onRef={() => {}}
+        />,
+      );
+    const line = (text: string) => `<span class="check-note">${text}</span>`;
+    expect(page('verification')).toContain(line(reason));
+    expect(page('verification')).toContain(line(failed));
+    expect(page('sequence')).toContain(line(reason));
+    for (const lens of ['brief', 'system'] as const) {
+      expect(page(lens)).toContain(line(failed));
+      expect(page(lens)).not.toContain('failure status');
+    }
+
+    const inspector = renderToStaticMarkup(
+      <InlineEvidencePopover
+        target={{
+          kind: 'token',
+          token: {
+            kind: 'token',
+            tokenKind: 'check',
+            label: run.label,
+            tone: 'bad',
+            epistemic: 'observed',
+            refs: [`call:${run.callId}`],
+            actionRef: run.callId,
+          },
+        }}
+        view={view}
+        onClose={() => {}}
+        onRef={() => {}}
+      />,
+    );
+    expect(inspector).toContain(line(failed));
+    expect(inspector).toContain('exit 0');
+  });
+
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {
     const view = makeSessionView();
     const html = renderToStaticMarkup(

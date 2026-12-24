@@ -21,6 +21,7 @@ import {
 import { cleanModelLabel, partitionFiles } from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
 import type { CanvasDensity } from '../../store/appStore.ts';
+import { CheckNote } from '../CheckNote.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
@@ -234,11 +235,14 @@ function FailureCausalChainSection({
 
         <div className="sys-tier">
           <h4 className="sys-stack-label">3. Error Output</h4>
-          <div className="dil-failure-excerpt mono">
-            {latestFail.failureExcerpt
-              ? latestFail.failureExcerpt.slice(0, 220)
-              : `${latestFail.label} exited with failure status.`}
-          </div>
+          <CheckNote note={latestFail.note} />
+          {(latestFail.failureExcerpt || !latestFail.note) && (
+            <div className="dil-failure-excerpt mono">
+              {latestFail.failureExcerpt
+                ? latestFail.failureExcerpt.slice(0, 220)
+                : `${latestFail.label} exited with failure status.`}
+            </div>
+          )}
         </div>
       </div>
     </section>

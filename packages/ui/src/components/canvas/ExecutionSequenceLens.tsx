@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react';
 import { basename, cleanSessionTitle, timeOfDay } from '../../lib/format.ts';
 import { fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
 import { isNoisePath, partitionFiles } from '../../lib/sessionHygiene.ts';
+import { CheckNote } from '../CheckNote.tsx';
 import { InlineEvidencePopover, type InlineInspectionTarget } from './InlineEvidencePopover.tsx';
 
 const DRIFT_SHORT_LABELS: Record<
@@ -475,6 +476,9 @@ export function ExecutionSequenceLens({
             </div>
           )}
 
+          <CheckNote
+            note={(openFailure ?? (kind === 'unread' ? checks.at(-1) : undefined))?.note}
+          />
           {openFailure?.failureExcerpt && (
             <p className="ms-fail-excerpt mono">{openFailure.failureExcerpt.slice(0, 220)}</p>
           )}

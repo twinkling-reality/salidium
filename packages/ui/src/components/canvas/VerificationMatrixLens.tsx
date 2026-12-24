@@ -1,4 +1,9 @@
-import type { SessionDeltaSummary, SessionView, SteeringActionKind } from '@salidium/core';
+import {
+  openFailures,
+  type SessionDeltaSummary,
+  type SessionView,
+  type SteeringActionKind,
+} from '@salidium/core';
 import type { ExecutionLinks } from '@salidium/project-map';
 import type { ClaimGroundingStatus } from '@salidium/protocol';
 import { useEffect, useMemo, useState } from 'react';
@@ -6,7 +11,8 @@ import { buildFixIssuesPrompt, hasSessionOpenIssues } from '../../lib/agentPromp
 import { copyText } from '../../lib/copy.ts';
 import { basename } from '../../lib/format.ts';
 import { fileVerificationBadge, STATIC_CHECK_TITLE } from '../../lib/outcome.ts';
-import { partitionFiles, splitDisplayPath } from '../../lib/sessionHygiene.ts';
+import { partitionFiles, splitDisplayPath, uncoveredReason } from '../../lib/sessionHygiene.ts';
+import { CheckNote } from '../CheckNote.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon } from '../Icon.tsx';
 import {
@@ -147,6 +153,15 @@ export function VerificationMatrixLens({
   const totalFiles = effectiveFiles.length;
   const pct = totalFiles > 0 ? Math.round((verifiedFiles.length / totalFiles) * 100) : 100;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
+  const failures = openFailures(view.verified.runs);
+  // Why files count as unchecked, or how the check that covers them was read.
+  const coverageNote =
+    unverifiedFiles.length > 0
+      ? uncoveredReason(view, unverifiedFiles.length)
+      : view.verified.runs.find(
+          (run) =>
+            run.outcome === 'pass' && verifiedFiles.some((file) => file.verifiedBy === run.label),
+        )?.note;
 
   const visibleVerified = showAllVerified
     ? verifiedFiles
@@ -236,6 +251,7 @@ export function VerificationMatrixLens({
           <div className="ver-meter-bar" aria-hidden="true">
             <span className="ver-meter-fill" style={{ width: `${pct}%` }} />
           </div>
+          <CheckNote note={coverageNote} />
         </div>
       )}
 
@@ -445,6 +461,9 @@ export function VerificationMatrixLens({
                           <span className="ver-file-name">{item.text}</span>
                           <span className="ver-file-meta">{item.status}</span>
                         </span>
+                        <CheckNote
+                          note={failures.find((run) => item.id === `verification:${run.id}`)?.note}
+                        />
                       </span>
                     </button>
                   </li>

@@ -5,6 +5,7 @@ import { fileVerificationBadge } from '../lib/outcome.ts';
 import { partitionFiles } from '../lib/sessionHygiene.ts';
 import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
+import { CheckNote } from './CheckNote.tsx';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon } from './Icon.tsx';
 import { SessionFlow } from './SessionFlow.tsx';
@@ -348,6 +349,7 @@ export function EvidenceSheet({
                           : `${runs.length} runs${failed > 0 ? `, ${failed} failed` : ''}`}
                       </span>
                     </div>
+                    <CheckNote note={latest.note} />
                   </li>
                 );
               })}

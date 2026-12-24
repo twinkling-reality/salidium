@@ -5,6 +5,7 @@ import { type ReactElement, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { basename, dirname, shortPath } from '../../lib/format.ts';
 import { fileVerificationBadge, STATIC_CHECK_TITLE } from '../../lib/outcome.ts';
+import { CheckNote } from '../CheckNote.tsx';
 import { Icon } from '../Icon.tsx';
 import { SheetSurface } from '../SheetSurface.tsx';
 import { EDGE_KIND_WORDS } from '../WhereItSits.tsx';
@@ -676,8 +677,9 @@ export function InlineEvidencePopover({
                 <span className="ev-popover-cell-label">Command and scope</span>
                 <div className="ev-popover-cell-value mono">
                   {matchedRun.command} · scope: {matchedRun.scope}
-                  {matchedRun.exit !== undefined ? ` · exit ${matchedRun.exit}` : ''}
+                  {matchedRun.exit?.code !== undefined ? ` · exit ${matchedRun.exit.code}` : ''}
                 </div>
+                <CheckNote note={matchedRun.note} />
               </div>
               {matchedRun.failureExcerpt && (
                 <div className="ev-popover-cell">

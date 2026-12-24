@@ -1205,6 +1205,10 @@ button.ms-prompt:hover {
   background: var(--warn-soft);
 }
 
+.ver-meter .check-note {
+  margin-top: var(--space-2);
+}
+
 .ver-meter-fill {
   display: block;
   height: 100%;
