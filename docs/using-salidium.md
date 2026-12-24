@@ -169,7 +169,7 @@ What your agents do during such a pause is never recorded: Salidium keeps the st
 pause, and leaves out everything the transcripts date between them, with the results of calls that
 began in it, also after a restart or a new import. A pause set by `salidium stop` or by storage maintenance is different. It only holds
 collection up, and the transcripts from that time are read when Salidium runs again.
-Use **Ingest & Storage** in the interface for the same control and its **Local operations** view:
+Use **Ingest & Storage** in the interface for the same control and for what stands behind it:
 queue and store readings that are exact or explicitly unavailable, clearly labelled rate estimates,
 maintenance and alert state, safe local policy, hook connection state, and the collection-gap
 ledger. A pause you asked for stays on that list and never raises an alert, and an ordinary stop is
@@ -320,7 +320,8 @@ adapter after restart without changing provider-owned hook files.
 ### What is using the space
 
 `salidium storage composition` measures what the store is made of and prints it by part and by
-project, and **Local operations** shows the same measurement as a bar with the projects beneath it.
+project, and **Storage breakdown** in **Ingest & Storage** shows the same measurement as a bar with
+the projects beneath it.
 The parts are recorded sessions, replay checkpoints, provenance records, reusable space, and the
 remainder, which is indexes and page overhead. That last one is a subtraction rather than its own
 measurement, and it is labelled that way wherever it appears: naming what each index costs needs a
@@ -330,20 +331,36 @@ Two of the parts are worth knowing about. Replay checkpoints are derived state t
 open quickly, one for each session that is not in use, and `salidium storage optimize` rebuilds them
 more compactly. Reusable space is pages
 that deleted history has already freed inside the file but that have not gone back to the disk;
-**Compact storage** in the panel or `salidium storage compact` returns them to the operating system.
+**Compact** in the panel or `salidium storage compact` returns them to the operating system.
 Salidium does not answer until that is done, and then reads what your agents did meanwhile. It needs
 free disk for about twice what the store still holds, and says so before it starts when that is not
 there.
 
-From the same storage panel (or from the CLI), you can preview and confirm what a deletion will
-remove before anything is deleted: the exact session count, event count, byte size, and date range.
-You can forget a single session from its toolbar (**Forget**) or with `salidium forget <id> --yes`
-(without `--yes` it names the session and removes nothing),
-keep only the last 30, 90, or 365 days in **Local policy**, forget one project's history from its
-row in **Projects** or with `salidium storage forget --project <path> [--yes]`, or forget every
-session while keeping your settings, consumer credentials, and hook configuration with **Forget
-everything…** or `salidium storage forget --all [--yes]`. Every deletion records session tombstones
-and preserves source cursors so deleted transcripts are not re-imported.
+The measurement reads the header of every stored event, so it takes about ten seconds on a store of
+a few gigabytes. It is never run on a timer and never as part of health. The daemon runs it on a
+worker with its own connection, so collection and control are unaffected while it works, and the
+answer carries the moment it was true rather than presenting itself as live.
+
+### Deleting what Salidium recorded
+
+Before anything is deleted, the page and `salidium storage forget` say what will go: how many
+sessions and events, how many bytes, and from when to when.
+
+- **One session:** **Delete session** in the menu **More session actions**, or
+  `salidium forget <id> --yes`. Without `--yes` the command names the session and removes nothing.
+- **One project:** **Delete** in its row of the storage panel, or
+  `salidium storage forget --project <path> [--yes]`.
+- **Everything:** **Clear history…** in the storage panel, or `salidium storage forget --all [--yes]`.
+  Your settings, the credentials of other tools, and the connection to your agents stay.
+- **By age:** **Keep session history** under **Retention & alerts**, or
+  `salidium config set retention.days 90`. The values are `forever`, 30, 90, and 365. A session you
+  pinned with `salidium pin` stays.
+
+All of these work while Salidium runs.
+
+Deleting changes only what Salidium recorded. The agent's own file of the session stays where the
+agent keeps it, with everything in it. Salidium remembers which sessions you deleted, so it does not
+read them in again from there.
 
 A deletion overwrites what it removes, in the store file and in its write-ahead log, and also
 removes the Explorer's record of those sessions and any hook payload set aside that belongs to
@@ -363,19 +380,39 @@ answer; what the agents do in that time is read afterwards. A store larger than 
 without that room, is left as it is: `salidium storage compact` writes it anew when you choose, and is
 then the step that leaves none.
 
-When a new version recognizes more kinds of secrets, the daemon goes through the stored history once
-in the background and applies the new rules to it. Only the text changes: every event keeps its id,
-order, time and source. The log says when it is done and how many events changed.
-
 A session you forgot stays forgotten. If you continue it in the agent, its new work is not recorded
 either, and Salidium adds an entry to **Collection gaps** to say so. A session that a 30, 90, or
 365 day limit removed is different: when you resume it, Salidium records the new work from there and
 leaves the old part out.
 
-The measurement reads the header of every stored event, so it takes about ten seconds on a store of
-a few gigabytes. It is never run on a timer and never as part of health. The daemon runs it on a
-worker with its own connection, so collection and control are unaffected while it works, and the
-answer carries the moment it was true rather than presenting itself as live.
+### Secrets in your history
+
+Salidium looks for secrets before it writes into its history, so what it finds is missing everywhere:
+on the page, in the terminal, in an export, and in what a model gets for an explanation. The page can
+also show the original line from the agent's own file, and the same rules apply to it.
+
+- **A string that looks like a key or a password** is replaced by a mark such as `[GITHUB_TOKEN#1]`.
+- **A file that holds secrets**, such as `.env`, a private key, or the credentials of a cloud tool:
+  what a command prints of it and what is written into it are left out, also through `ssh` or in a
+  container.
+- **A command that prints a sign-in key**, such as `gh auth token` or `printenv`: its output is left
+  out.
+
+Not every secret can be recognized. These stay readable in your history:
+
+- a password in ordinary words, for example in a request you typed
+- a file that is read by a script (`python3 -c`, `node -e`) or by a name in a variable
+  (`f=.env; cat "$f"`)
+- a line of such a file that a search through a whole folder finds (`grep -r KEY .`)
+
+If a secret got in, change the secret first, then delete the session. The agent's own file of the
+session still holds it.
+
+When a new version recognizes more kinds of secrets, the daemon goes through the stored history once
+in the background and applies the new rules to it. Only the text changes: every event keeps its id,
+order, time and source. The log says when it is done and how many events changed.
+
+### Maintenance and alerts
 
 `salidium maintenance queue` lists bounded queue metadata without reading payloads. Its totals count
 envelopes waiting to be stored. Quarantined files, an oversized payload or an envelope that names no
@@ -402,7 +439,7 @@ recovery; repeated samples do not create repeated alerts, and cooldown applies b
 episode can notify again.
 
 Native desktop notifications are opt-in because notification previews can appear on a lock screen.
-Enable them in **Local policy** or with
+Enable them under **Retention & alerts** or with
 `salidium config set alerts.nativeNotifications true`. Notifications contain only the minimized
 alert title and detail, never transcript text, prompts, commands, tokens, or filesystem paths, and
 fire only for a new or recovered episode. Salidium uses the operating system's local notification
@@ -678,6 +715,10 @@ characters), or by words of its name, repository or path, in quotes when there i
 `salidium pin "fix login"`. When two fit, the command names both and does nothing. Two commands
 differ: `salidium show` takes the newest session that fits the words, and `salidium forget` deletes
 only by the whole id, because that cannot be undone.
+
+`salidium pin`, `unpin` and `forget` also work while Salidium runs. `salidium reingest` and a change
+with `salidium retention` need it stopped; `salidium config set retention.days 90` changes the limit
+while it runs.
 
 | Command | Purpose |
 | --- | --- |
