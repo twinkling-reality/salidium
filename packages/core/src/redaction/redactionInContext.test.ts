@@ -183,3 +183,16 @@ describe('an address with a port', () => {
     expect(redact(text)).not.toContain(VALUE);
   });
 });
+
+describe('the ports of a container', () => {
+  it.each([
+    'docker run --name mysql -p3306:3306 mysql:8',
+    'docker run --name mysql -p127.0.0.1:3306:3306/tcp mysql:8',
+  ])('are kept: %s', (text) => {
+    expect(redact(text)).toBe(text);
+  });
+
+  it.each([VALUE, '3306:3306x', '33063306'])('are not a password: %s', (password) => {
+    expect(redact(`mysql -u root -p${password} app`)).toBe('mysql -u root -p[PASSWORD#1] app');
+  });
+});

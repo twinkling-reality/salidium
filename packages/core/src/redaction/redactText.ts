@@ -324,8 +324,9 @@ const RULES: Rule[] = (
     {
       id: 'mysql-password',
       label: 'PASSWORD',
+      // Two ports, as in `-p3306:3306`, are what a container publishes.
       pattern:
-        /\b(?:mysql|mysqldump|mysqladmin|mariadb)\s[^\n|;&]{0,300}?(?<=\s)-p([^\s"'$\\]{3,200})/g,
+        /\b(?:mysql|mysqldump|mysqladmin|mariadb)\s[^\n|;&]{0,300}?(?<=\s)-p(?!(?:[\d.]{7,15}:)?\d{1,5}:\d{1,5}(?:\/(?:tcp|udp))?(?![^\s"'\\]))([^\s"'$\\]{3,200})/g,
       group: 1,
       keywords: ['mysql', 'mariadb'],
     },
