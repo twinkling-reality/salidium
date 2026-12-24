@@ -355,6 +355,19 @@ test('Escape closes one surface at a time', async ({ page, daemon }) => {
     await page.keyboard.press('Escape');
     await expect(full).toHaveCount(0);
   });
+
+  await step('a tool in the dock and a file sheet close one after the other', async () => {
+    await page.locator('.ev-ledger-row').last().click();
+    await expect(page.locator('.studio-sheet')).toHaveCount(1);
+    await page.locator('h1.masthead-title').click();
+    await page.keyboard.press('r');
+    await expect(page.locator('.session-docked-panel')).toBeVisible();
+    const open = page.locator('.studio-sheet:not([inert]), .session-docked-panel');
+    await page.keyboard.press('Escape');
+    await expect(open).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(open).toHaveCount(0);
+  });
 });
 
 test('single-key shortcuts can be turned off', async ({ page, daemon }) => {

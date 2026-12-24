@@ -168,8 +168,9 @@ export function SessionDockedFooter({
   useEffect(() => {
     if (!activeSheet) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        // Answered here, so what is open beside it stays open.
+        e.preventDefault();
         onCloseSheet();
       }
     };

@@ -14,7 +14,7 @@ import { fileVerificationBadge, STATIC_CHECK_TITLE } from '../../lib/outcome.ts'
 import { CheckNote } from '../CheckNote.tsx';
 import { FileLines, FileSource } from '../FileFacts.tsx';
 import { Icon } from '../Icon.tsx';
-import { SheetSurface } from '../SheetSurface.tsx';
+import { SheetSurface, useSheetLeaving } from '../SheetSurface.tsx';
 import { EDGE_KIND_WORDS } from '../WhereItSits.tsx';
 
 export type InlineInspectionTarget =
@@ -197,15 +197,19 @@ export function InlineEvidencePopover({
     viaPath?: string;
   }) => void;
 }) {
+  const leaving = useSheetLeaving();
   useEffect(() => {
+    if (leaving) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
+        // Answered here, so what is open beside it stays open.
+        e.preventDefault();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [leaving, onClose]);
 
   // Portal into document.body in the browser so file/token inspection opens immediately as a
   // Floating Studio Sheet at the right edge; stay inline under SSR/unit tests.
