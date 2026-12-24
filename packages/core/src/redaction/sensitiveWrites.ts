@@ -1,4 +1,10 @@
 import {
+  namesFiles,
+  type ScriptLanguage,
+  type ScriptText,
+  scriptTexts,
+} from '../shell/scriptWrites.ts';
+import {
   invocation,
   isSensitivePath,
   isSensitiveShellWord,
@@ -52,7 +58,7 @@ interface Statement {
 
 /** Nothing is written into a file without one of these. */
 const MAY_WRITE =
-  />|\btee\b|\s-\w*i|--in-place|\*\*\* |\+\+\+ |write|open|\b(?:mv|cp|dd|ed|ex|vim?|install)\b/i;
+  />|\btee\b|\s-\w*i|--in-place|\*\*\* |\+\+\+ |write|append|put_contents|open|\b(?:mv|cp|dd|ed|ex|vim?|install)\b/i;
 const MAX_NESTED = 4;
 const OPENS = new Set(['if', 'for', 'while', 'until', 'case', 'select', '{']);
 const CLOSES = new Set(['fi', 'done', 'esac', '}']);
@@ -317,6 +323,8 @@ const IN_PLACE = /^(?:-[a-zA-Z]*i|--in-place|inplace$)/;
 const ONLY_DELETES = /^(?:[\d$,]*|\/[^/=]*\/)[dpq]$/;
 /** Programs that write the file they are given. */
 const FILE_WRITERS = new Set(['tee', 'ed', 'ex', 'vi', 'vim', 'nvim', 'patch', 'dd', 'install']);
+/** Programs whose words are the names of files, apart from their options. */
+const OF_FILES_ONLY = /^(?:tee|patch|install|cp|mv|rm|ln|cat|head|tail|touch|mkdir|cd|ls)$/;
 const COPIES = new Set(['mv', 'cp', 'install', 'scp', 'rsync']);
 
 interface Call {
@@ -366,30 +374,69 @@ function textsOf(command: string, call: Call | undefined, stage: Stage, mark: st
     }
   else if (call && editsInPlace(call)) {
     for (const script of editScripts(call)) if (!ONLY_DELETES.test(script.text)) add(script);
-  } else
+  } else if (!call || !OF_FILES_ONLY.test(call.executable))
     for (const word of stage.words)
-      if (word.quoted && /[\s=:]/.test(word.text) && !isSensitiveShellWord(word.text)) add(word);
+      if (
+        word.quoted &&
+        /[\s=:]/.test(word.text) &&
+        !isSensitiveShellWord(word.text) &&
+        !namesFiles(word.text)
+      )
+        add(word);
   return out;
 }
 
 const INTERPRETERS = /^(?:python[\d.]*|node|bun|deno|tsx|ruby|perl|php|osascript)$/;
 const SCRIPT_WRITES = /write|dump|append|save|put|print|open/i;
-/** The texts in a script, but not the names and short words that say what it does. */
-const LITERAL =
-  /("""|''')[\s\S]*?\1|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`/g;
+/** Calls that take the name of a file first, or names only. */
+const OF_A_FILE =
+  /(?:^|\.)(?:open(?:Sync)?|(?:Pure|Posix)?Path|(?:read|write|append|output)File(?:Sync)?|create(?:Read|Write)Stream|exists(?:Sync)?|is_?(?:file|dir)|mkdir(?:Sync)?|makedirs|unlink(?:Sync)?|rm(?:Sync|tree)?|r?glob(?:Sync)?|dirname|basename|file_[gp][eu]t_contents|with_name|URL|require)$|^os\.remove$|^(?:Bun|File)\.\w+$/;
+const OF_FILES =
+  /(?:^|\.)(?:joinpath|(?:rename|copy|symlink)\w*|move)$|^(?:os\.)?(?:path\.)?(?:join|resolve)$|^os\.replace$/;
+const LOOKS =
+  /(?:^|\.)(?:exists(?:Sync)?|is_?file|l?stat(?:Sync)?|access(?:Sync)?|readFile(?:Sync)?|createReadStream|load_dotenv|dotenv_values|loadEnvFile|starts_?with|ends_?with|includes|index_?of|print|log)$/i;
+const CHANGES_TEXT = /(?:^|\.)(?:replace(?:All)?|g?sub)$/;
+/** What a script writes elsewhere can still be moved to its place. */
+const MOVES = /\b(?:rename|move|copy|symlink|os\.replace)\w*\s*\(/i;
+
+/** Whether a script may write the sensitive file that it names here. */
+function isWrittenTo({ call, nth, looked, written }: ScriptText): boolean {
+  if (looked || written || LOOKS.test(call.name)) return false;
+  if (CHANGES_TEXT.test(call.name) && call.name !== 'os.replace') return call.count === 0;
+  if (nth > 0 || !/(?:^|\.)open(?:Sync)?$/.test(call.name)) return true;
+  const mode = call.given[1];
+  return call.count > 0 && (mode === undefined || /[wax+>]/.test(mode));
+}
+
+const isFileName = ({ text, call, nth }: ScriptText) =>
+  namesFiles(text) ||
+  (!text.includes('\n') && ((nth === 0 && OF_A_FILE.test(call.name)) || OF_FILES.test(call.name)));
 
 /** What a script sets in a sensitive file that it names, among the texts it holds. */
-function literals(script: string, from: number): Edit[] {
+function literals(script: string, from: number, executable: string): Edit[] {
+  if (!SCRIPT_WRITES.test(script)) return [];
+  const language: ScriptLanguage = executable.startsWith('python')
+    ? 'python'
+    : /^(?:node|bun|deno|tsx)$/.test(executable)
+      ? 'javascript'
+      : 'other';
+  const texts = scriptTexts(script, language).map((one) =>
+    one.text.endsWith(ESCAPED) ? { ...one, text: one.text.slice(0, -1), to: one.to - 1 } : one,
+  );
+  const sensitive = new Set(texts.filter((one) => isSensitivePath(one.text)));
+  const targets = [...sensitive].filter(isWrittenTo);
+  if (targets.length === 0) return [];
+  const moved = MOVES.test(script) || targets.some((one) => CHANGES_TEXT.test(one.call.name));
   const out: Edit[] = [];
-  let names = false;
-  for (const m of script.matchAll(LITERAL)) {
-    const quote = m[1]?.length ?? 1;
-    const text = m[0].slice(quote, -quote);
-    if (isSensitivePath(text)) names = true;
-    else if (/[\s=:]|^\S{8,}$/.test(text))
-      out.push({ from: from + m.index + quote, to: from + m.index + m[0].length - quote });
+  for (const one of texts) {
+    if (!/[\s=:]|^\S{8,}$/.test(one.text) || sensitive.has(one) || isFileName(one)) continue;
+    // An open quote is the end of a script that was cut, or none at all.
+    if (!one.closed && one.to < script.length) continue;
+    const into = one.written?.into;
+    if (into !== undefined && !moved && !isSensitivePath(into)) continue;
+    out.push({ from: from + one.from, to: from + one.to });
   }
-  return names && SCRIPT_WRITES.test(script) ? out : [];
+  return out;
 }
 
 /**
@@ -443,7 +490,8 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
       direct ||=
         stage.outputs.some(isTarget) || (call !== undefined && writesNamed(call, isTarget));
       const scripts = call && INTERPRETERS.test(call.executable) ? stage.given : [];
-      for (const { from, to } of scripts) out.push(...literals(command.slice(from, to), from));
+      for (const { from, to } of scripts)
+        out.push(...literals(command.slice(from, to), from, call?.executable ?? ''));
       for (const word of stage.words) {
         if (depth >= MAX_NESTED) break;
         if (word.joined) {
@@ -461,7 +509,7 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
           const written = command.slice(part.from, part.to);
           const raw = part.kind === '"' ? written.replace(/\\(?=["\\$`])/g, ESCAPED) : written;
           if (call && part.kind !== '(' && INTERPRETERS.test(call.executable))
-            out.push(...literals(raw, part.from));
+            out.push(...literals(raw, part.from, call.executable));
           const inner = edits(raw, depth + 1, quotes.replace(part.kind, ''));
           nested ||= inner.writes;
           for (const edit of inner.edits)
