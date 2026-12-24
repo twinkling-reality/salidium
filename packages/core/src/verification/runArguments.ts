@@ -2,7 +2,7 @@
 
 /** Options that make a runner print something about itself, or stop before it checks anything. */
 const NOTHING_CHECKED =
-  /(?:^|\s)(?:--version|--help|-h|--list|--listTests|--list-tests|--collect-only|--co|--no-run|--dry-run|--showConfig|--init|--print-config|--listFilesOnly|-showBuildSettings|-list|-version|-showsdks|-showdestinations)(?=\s|=|$)/;
+  /(?:^|\s)(?:--version|--help|-h|--list|--listTests|--list-tests|--collect-only|--co|--no-run|--dry-run|--dry|--showConfig|--init|--print-config|--listFilesOnly|-showBuildSettings|-list|-version|-showsdks|-showdestinations)(?=\s|=|$)/;
 
 export function reportsNothing(runner: string, text: string): boolean {
   if (NOTHING_CHECKED.test(text)) return true;

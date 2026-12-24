@@ -158,6 +158,15 @@ describe('gradle told to leave the tests out', () => {
     expect(session(PAY, { run, prints }).trust).toBe('unchecked');
     expect(session(PAY, failed, { run, prints }).trust).toBe('failed');
   });
+  it.each([
+    'mvn verify "-DskipTests"',
+    "mvn install '-DskipTests=true'",
+    "./gradlew check -x 'test'",
+    'turbo run test --dry=json',
+  ])('did not test in another way of writing it either: %s', (run) => {
+    expect(session(PAY, { run, prints }).view.verdict.headline).not.toMatch(/^Tests passed/);
+  });
+
   it('tested where it leaves out something else', () => {
     expect(plannedChecks('./gradlew test -x lint')).toMatchObject([{ method: 'test' }]);
     expect(plannedChecks('./gradlew build -x test')).toMatchObject([{ method: 'build' }]);

@@ -380,7 +380,9 @@ function normalize(segment: string): Words | undefined {
   const head = tokens[0];
   if (!head) return undefined;
   words.program = head;
-  words.text = [head.slice(head.lastIndexOf('/') + 1), ...tokens.slice(1)].join(' ');
+  // `"-DskipTests"` and `-x 'test'` are what they are without the quotes.
+  const rest = tokens.slice(1).map((token) => token.replace(/^(["'])([\w=:.,/@+-]+)\1$/, '$2'));
+  words.text = [head.slice(head.lastIndexOf('/') + 1), ...rest].join(' ');
   return words;
 }
 
