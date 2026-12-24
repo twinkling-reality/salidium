@@ -415,12 +415,12 @@ const SETTINGS = /^(?:\w+=(?!\$\()\S*\s+)+(?=\S)/;
 
 /** `isRead`: every file that this step writes is known from its words. */
 function works(
-  { real, masked }: Pick<CommandSegment, 'real' | 'masked'>,
+  { whole, masked }: Pick<CommandSegment, 'whole' | 'masked'>,
   isRead: boolean,
 ): boolean {
   const step = masked.replace(OPENS_BLOCK, '').trim().replace(SETTINGS, '');
   const inner =
-    /^(?:ba|z)?sh\s+-\w*c(?=\s|$)/.test(step) && /\s-\w*c\s+(["'])([\s\S]*)\1/.exec(real)?.[2];
+    /^(?:ba|z)?sh\s+-\w*c(?=\s|$)/.test(step) && /\s-\w*c\s+(["'])([\s\S]*)\1/.exec(whole)?.[2];
   if (inner) return splitSegments(inner).some((part) => works(part, false));
   const looks = isRead
     ? ONLY_LOOKS.test(step) || NAMES_ITS_FILES.test(step)
@@ -428,7 +428,7 @@ function works(
   if (!looks && !looksByName(step.split(/\s+/))) return true;
   if (!isRead && WRITES_AFTER_ALL.test(step)) return true;
   // `echo "$(python3 fix.py)"` runs the script.
-  return [...real.matchAll(/\$\(([^()]+)\)|`([^`]+)`/g)].some(([, a, b]) =>
+  return [...whole.matchAll(/\$\(([^()]+)\)|`([^`]+)`/g)].some(([, a, b]) =>
     splitSegments(a ?? b ?? '').some((part) => works(part, false)),
   );
 }
@@ -499,6 +499,34 @@ export function worksBesideGit(command: string, planned: readonly PlannedCheck[]
   );
 }
 
+/** What a command says that is too long to keep whole, read before it is cut. */
+export interface CommandReading {
+  /** Also the scripts that may be checks. */
+  checks: PlannedCheck[];
+  /** The files that `checkOutputs` tells. */
+  outputs: string[];
+  git: GitWork;
+  worksBesideGit: boolean;
+  lastWorkingStep?: number;
+}
+
+export function readCommand(
+  command: string,
+  from: string | undefined,
+  writes: CommandWrites,
+): CommandReading {
+  const checks = plannedChecks(command, from);
+  const all = plannedChecks(command, from, true);
+  const lastStep = lastWorkingStep(command, checks, writes);
+  return {
+    checks: all.some((check) => check.script) ? all : checks,
+    outputs: checkOutputs(command, checks),
+    git: detectGitWork(command),
+    worksBesideGit: worksBesideGit(command, checks),
+    ...(lastStep === undefined ? {} : { lastWorkingStep: lastStep }),
+  };
+}
+
 const count = (text: string, mark: RegExp) => text.match(mark)?.length ?? 0;
 
 const A_SCRIPT: RunnerRule = { runner: 'script', method: 'test', pattern: /./ };
@@ -562,7 +590,8 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
     const narrowed = script || words.narrowed || isNarrowed(rule.runner, rule.method, words.text);
     const hiddenBy = /^[\s({]*!\s/.test(segment.masked)
       ? 'negation'
-      : hiding(segments, index, stops, pipefail);
+      : // How the other shell ends is not read, so only what the check prints counts.
+        (hiding(segments, index, stops, pipefail) ?? (segment.inShell && 'next-command'));
     const name = !words.packages
       ? words.text
       : /^(?:npm|pnpm|yarn|bun)\s/.test(words.text)
@@ -844,16 +873,23 @@ const DESTRUCTIVE: Array<{ id: string; pattern: Pick<RegExp, 'test'>; summary: s
  * signal that is supposed to stop them. Spans are replaced by spaces of equal length so any
  * offsets and the surrounding text stay put.
  */
-function maskLiterals(command: string): string {
-  // Every character becomes a space except newlines, which stay put: offsets are preserved, and
-  // so is the line structure the segment split below depends on. Blanking newlines too would
-  // leave the masked copy with fewer lines than the real one, and the two would no longer agree
-  // on which segment the match landed in — the reader would be shown a different line entirely.
-  const blank = (m: string) => m.replace(/[^\n]/g, ' ');
-  return maskHeredocs(command, blank)
-    .replace(/'[^']*'/g, blank)
-    .replace(/"[^"]*"/g, blank);
+function maskLiterals(command: string, unread?: Array<[from: number, to: number]>): string {
+  // Every character becomes a space and every newline a mark, so that offsets are preserved and a
+  // line break inside a text is told from one between two commands.
+  const blank = (m: string) => m.replace(/[^\n]/g, ' ').replaceAll('\n', IN_TEXT);
+  return maskHeredocs(command, blank).replace(LITERAL, (text, at: number) => {
+    // A line that ends in a backslash goes on in the next one, but not inside a comment.
+    const isJoint = /^\\\r?\n/.test(text);
+    if (isJoint || text.startsWith('#')) unread?.push([at, at + text.length]);
+    if (isJoint) return ' '.repeat(text.length);
+    return text.startsWith('\\') ? text : blank(text);
+  });
 }
+/** A line break inside quotes or a here-document. */
+const IN_TEXT = '\v';
+/** Read from left to right: a quote in a comment opens nothing, and neither does a `#` in quotes. */
+const LITERAL =
+  /\\\r?\n|\\[\s\S]|\$'[^'\\]*(?:\\[\s\S][^'\\]*)*'|'[^']*'|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|(?<![^\s;&|()])#[^\n]*/g;
 
 /**
  * Reports which part of a compound command triggered the rule, not just that something did.
@@ -865,17 +901,21 @@ function maskLiterals(command: string): string {
  * segment and the quoted head was whatever the script happened to open with. That can quote text
  * after the `rm` or even an unrelated heredoc line under the heading "Recursive force delete".
  */
-const SEGMENT_SPLIT = /&&|\|\||;|\||\n/g;
+const SEGMENT_SPLIT = /&&|\|\||;|\||\n|\v/g;
 
 interface CommandSegment {
-  /** The segment as the agent wrote it, for quoting back to a reader. */
+  /** The segment as the agent wrote it, for quoting back to a reader: the first line of a text. */
   real: string;
+  /** The same with all lines of its texts. */
+  whole: string;
   /** The same span with quoted and heredoc text blanked, for matching against. */
   masked: string;
   /** What stands between this segment and the next one. */
   joint: string;
   /** Where it begins in the command. */
   place: number;
+  /** It stands in a text that another shell runs. */
+  inShell?: true;
 }
 
 /**
@@ -900,24 +940,50 @@ let lastSplit: { command: string; segments: readonly CommandSegment[] } = {
 };
 
 function split(command: string): CommandSegment[] {
-  // A line that ends in a backslash goes on in the next one.
-  const joined = command.replace(/\\\r?\n/g, (m) => ' '.repeat(m.length));
-  const masked = maskLiterals(joined);
+  const unread: Array<[from: number, to: number]> = [];
+  const masked = maskLiterals(command, unread);
+  let read = '';
+  for (const [from, to] of unread)
+    read += command.slice(read.length, from).padEnd(to - read.length);
+  read += command.slice(read.length);
   const out: CommandSegment[] = [];
   let start = 0;
+  let firstLine: number | undefined;
+  let inShell = false;
+  const add = (end: number, joint: string) => {
+    const whole = read.slice(start, end);
+    // An empty line is no step, and a script can have thousands of them.
+    const isStep = joint !== '\n' || whole.trim() !== '';
+    if (isStep)
+      out.push({
+        real: read.slice(start, firstLine ?? end),
+        whole,
+        masked: masked.slice(start, end).replaceAll(IN_TEXT, ' '),
+        joint,
+        place: start,
+        ...(inShell ? { inShell } : {}),
+      });
+    start = end + joint.length;
+    firstLine = undefined;
+  };
   SEGMENT_SPLIT.lastIndex = 0;
   for (let m = SEGMENT_SPLIT.exec(masked); m; m = SEGMENT_SPLIT.exec(masked)) {
-    out.push({
-      real: joined.slice(start, m.index),
-      masked: masked.slice(start, m.index),
-      joint: m[0],
-      place: start,
-    });
-    start = m.index + m[0].length;
+    if (m[0] !== IN_TEXT) {
+      add(m.index, m[0]);
+      inShell = false;
+    } else if (
+      inShell ||
+      (firstLine === undefined && GIVES_TO_SHELL.test(read.slice(start, m.index)))
+    ) {
+      add(m.index, '\n');
+      inShell = true;
+    } else firstLine ??= m.index;
   }
-  out.push({ real: joined.slice(start), masked: masked.slice(start), joint: '', place: start });
+  add(read.length, '');
   return out;
 }
+/** `bash -c "..."` and `bash <<EOF`: the lines of that text are commands. */
+const GIVES_TO_SHELL = /(?:^|[\s/])(?:ba|z|da)?sh\s(?:[^<]*\s)?(?:-\w*c\s|<<)/;
 
 export function detectDestructiveCommand(
   command: string,
@@ -948,9 +1014,8 @@ export function detectGitWork(command: string): GitWork {
   const work: GitWork = {};
   if (!command.includes('git')) return work;
   for (const segment of splitSegments(command)) {
-    const firstLine = segment.real.trimStart().split('\n', 1)[0] ?? '';
     const words =
-      normalize(firstLine.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'x'))?.text.split(' ') ?? [];
+      normalize(segment.real.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'x'))?.text.split(' ') ?? [];
     if (words[0] !== 'git') continue;
     let at = 1;
     while (words[at]?.startsWith('-')) at += GIT_VALUED.has(words[at] ?? '') ? 2 : 1;

@@ -175,7 +175,9 @@ export function applyReviewRulesAfterEvent(
       if (event.kind === 'tool.completed' && event.result.kind === 'command' && !event.isError) {
         const reported = event.result.gitOperation?.push;
         const a = ownEntry(state.activities, event.callId);
-        if (reported || (a?.input.kind === 'command' && detectGitWork(a.input.command).push))
+        const said = () =>
+          a?.input.kind === 'command' && (a.reading?.git ?? detectGitWork(a.input.command)).push;
+        if (reported || said())
           open(state, event, log, {
             id: `push:${event.callId}`,
             rule: 'git-push',

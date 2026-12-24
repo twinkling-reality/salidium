@@ -46,15 +46,15 @@ export function deriveVerifications(
   from?: string,
 ): Verification[] {
   if (activity.kind !== 'command' || activity.input.kind !== 'command') return [];
-  const checks =
-    activity.checks ?? plannedChecks(activity.input.command, activity.input.cwd ?? from);
+  const { command, cwd = from } = activity.input;
+  const kept = activity.reading?.checks;
+  const checks = kept?.filter((check) => !check.script) ?? plannedChecks(command, cwd);
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
   const exit: ExitStatus = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = result?.outputExcerpt ?? activity.errorExcerpt ?? '';
   const planned = withScripts(
     checks.filter((check) => !check.watch),
-    activity.input.command,
-    activity.input.cwd ?? from,
+    () => kept ?? (MAY_NAME_A_SCRIPT.test(command) ? plannedChecks(command, cwd, true) : []),
     output,
   );
   if (planned.length === 0) return [];
@@ -196,14 +196,12 @@ export function deriveVerifications(
  */
 function withScripts(
   checks: PlannedCheck[],
-  command: string,
-  from: string | undefined,
+  withThem: () => PlannedCheck[],
   output: string,
 ): PlannedCheck[] {
   const tests = checks.filter((check) => check.method === 'test');
   if (output === '' || tests.some((check) => check.scope !== 'partial')) return checks;
-  if (!MAY_NAME_A_SCRIPT.test(command)) return checks;
-  const all = plannedChecks(command, from, true);
+  const all = withThem();
   if (!all.some((check) => check.script)) return checks;
   const printed = addSummaries(
     parseRunnerSummaries('script', output, 'test').filter(

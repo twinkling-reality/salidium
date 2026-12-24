@@ -29,7 +29,7 @@ export function onCommandCompleted(
     if (commit) recordCommit(state, a, e, log, commit.sha, commit.kind);
     if (push) state.git.pushes.push({ branch: push.branch, at: e.ts, callId: a.callId });
   } else if (!e.isError) {
-    const git = detectGitWork(command);
+    const git = a.reading?.git ?? detectGitWork(command);
     const output = result.outputExcerpt;
     if (git.commit && !NOTHING_COMMITTED.test(output)) {
       const sha = /\[[^\]]*\s([0-9a-f]{7,40})\]/.exec(output)?.[1] ?? '';

@@ -14,7 +14,7 @@ import type {
   ToolResult,
 } from '@salidium/protocol';
 import type { CommandWrites } from '../shell/commandWrites.ts';
-import type { PlannedCheck } from '../verification/classifyCommand.ts';
+import type { CommandReading } from '../verification/classifyCommand.ts';
 
 /**
  * Derived semantic state of one agent session. Produced by folding canonical events with the
@@ -149,12 +149,10 @@ export interface Activity {
   startedAt: string;
   endedAt?: string;
   durationMs?: number;
-  /** The checks of a command too long to keep whole, read before it was cut. */
-  checks?: PlannedCheck[];
+  /** Set for a command too long to keep whole. Nothing may be read from what is left of its text. */
+  reading?: CommandReading;
   /** The files a command changes, read before it was cut. Absent: none that its words tell. */
   writes?: CommandWrites;
-  /** `lastWorkingStep` of a command too long to keep whole. */
-  lastStep?: number;
   status: ActivityStatus;
   /** Conflicting terminal records were observed for this call; no later duplicate may pick one. */
   sourceConflict?: boolean;

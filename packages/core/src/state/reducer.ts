@@ -10,10 +10,10 @@ import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { plainText } from '../claims/markdown.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
-import { lastWorkingStep, plannedChecks } from '../verification/classifyCommand.ts';
+import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
-import { applyCommandWrites, lastStepOf, markShared } from './commandWrites.ts';
+import { applyCommandWrites, markShared } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
 import { noteEdit } from './editOrder.ts';
 import {
@@ -630,20 +630,14 @@ function onAgentUsage(state: RunState, e: StoredEventOf<'agent.usage'>) {
 }
 
 /** The input as the state keeps it. A long command is cut, so what it checks and writes is read first. */
-function keptInput(
-  input: ToolInput,
-  cwd: string,
-): Pick<Activity, 'input' | 'checks' | 'writes' | 'lastStep'> {
+function keptInput(input: ToolInput, cwd: string): Pick<Activity, 'input' | 'reading' | 'writes'> {
   if (input.kind !== 'command') return { input };
   const found = commandWrites(input.command, input.cwd ?? (cwd || undefined));
   const writes = found.files.length + found.unread.length > 0 ? { writes: found } : {};
   if (input.command.length <= 1200) return { input, ...writes };
-  const checks = plannedChecks(input.command, input.cwd ?? (cwd || undefined));
-  const lastStep = lastWorkingStep(input.command, checks, found);
   return {
     input: { ...input, command: `${input.command.slice(0, 1200)}…` },
-    ...(lastStep === undefined ? {} : { lastStep }),
-    ...(checks.length > 0 ? { checks } : {}),
+    reading: readCommand(input.command, input.cwd ?? (cwd || undefined), found),
     ...writes,
   };
 }
@@ -1004,13 +998,7 @@ function upgradeCompletedActivity(
     }
     // The better record can be the first with a list of the changed files.
     if (e.result.changed && !a.result.changed)
-      applyCommandWrites(
-        state,
-        { ...a, writes: undefined, lastStep: lastStepOf(state, a) },
-        e,
-        log,
-        turn,
-      );
+      applyCommandWrites(state, a, e, log, turn, { withWords: false });
     a.result = trimResultForState(e.result);
     return;
   }

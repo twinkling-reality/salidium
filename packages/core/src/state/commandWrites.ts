@@ -67,10 +67,13 @@ export function applyCommandWrites(
   e: StoredEvent,
   log: ChangeLog,
   turn: Turn | undefined,
+  /** What the words say is not told again when a better record of the same command comes. */
+  { withWords = true } = {},
 ): void {
   const changed =
     e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
-  if (!a.writes && !changed) return;
+  const writes = withWords ? a.writes : undefined;
+  if (!writes && !changed) return;
   judgeTurnsAgain(state);
   // What waits for a check that failed did not run.
   const failed = state.verifications
@@ -80,8 +83,8 @@ export function applyCommandWrites(
     .flatMap((run) => (run.place === undefined ? [] : [run.place]));
   const ran = ({ place, needs }: { place: number; needs?: number }) =>
     needs === undefined || !failed.some((at) => at >= needs && at < place);
-  let named = (a.writes?.files ?? []).filter(ran);
-  let open = (a.writes?.unread ?? []).filter(ran);
+  let named = (writes?.files ?? []).filter(ran);
+  let open = (writes?.unread ?? []).filter(ran);
   named = named.flatMap((write) => {
     const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
     if (inside.length > 0 || !mayBeFolder(write)) return inside.length > 0 ? inside : write;
@@ -117,7 +120,7 @@ export function applyCommandWrites(
     if (more > 0)
       open.push({
         what: `a command that changed ${more} more file${more === 1 ? '' : 's'}`,
-        place: a.lastStep ?? 0,
+        place: a.reading?.lastWorkingStep ?? 0,
       });
   }
 
@@ -308,12 +311,13 @@ function goesOnElsewhere(state: RunState, a: Activity): boolean {
 
 const checksOf = (state: RunState, a: Activity) =>
   a.input.kind === 'command'
-    ? (a.checks ?? plannedChecks(a.input.command, a.input.cwd || state.cwd))
+    ? (a.reading?.checks.filter((check) => !check.script) ??
+      plannedChecks(a.input.command, a.input.cwd || state.cwd))
     : [];
 
 /** The place of the last step of a command that may have written a file its words do not name. */
-export function lastStepOf(state: RunState, a: Activity): number | undefined {
-  if (a.lastStep !== undefined || a.input.kind !== 'command') return a.lastStep;
+function lastStepOf(state: RunState, a: Activity): number | undefined {
+  if (a.reading || a.input.kind !== 'command') return a.reading?.lastWorkingStep;
   return lastWorkingStep(a.input.command, checksOf(state, a), a.writes);
 }
 
@@ -338,8 +342,9 @@ const SNAPSHOT = /\.snap$|(?:^|\/)(?:__(?:image_)?snapshots__|[^/]+-snapshots)\/
 
 /** Tells the files into which a check of this command printed or reported. */
 function outputsOf(state: RunState, a: Activity): (path: string) => boolean {
-  if (a.input.kind !== 'command' || !MAY_PRINT.test(a.input.command)) return () => false;
-  const outputs = checkOutputs(a.input.command, checksOf(state, a));
+  if (a.input.kind !== 'command') return () => false;
+  if (!a.reading && !MAY_PRINT.test(a.input.command)) return () => false;
+  const outputs = a.reading?.outputs ?? checkOutputs(a.input.command, checksOf(state, a));
   return (path) => outputs.some((file) => path === file || path.endsWith(`/${file}`));
 }
 const MAY_PRINT = />|\btee\b|\s-/;
@@ -379,7 +384,9 @@ function applyRecorded(
     lastCheck !== undefined && SNAPSHOT.test(path) ? lastCheck - 1 : undefined;
   const byGit = open.some(({ what }) => BY_GIT.test(what));
   const besideGit =
-    byGit && command !== undefined && worksBesideGit(command.command, checksOf(state, a));
+    byGit &&
+    command !== undefined &&
+    (a.reading?.worksBesideGit ?? worksBesideGit(command.command, checksOf(state, a)));
   const isOutput = outputsOf(state, a);
   let left = 0;
   const alone = changed.files.length <= TOLD_ALONE;
