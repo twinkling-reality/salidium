@@ -1,8 +1,15 @@
-import type { PlanItem, SemanticChange, StoredEvent, StoredEventOf } from '@salidium/protocol';
+import type {
+  PlanItem,
+  SemanticChange,
+  StoredEvent,
+  StoredEventOf,
+  ToolInput,
+} from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { plainText } from '../claims/markdown.ts';
 import { isOwnText } from '../redaction/ownSessions.ts';
-import { deriveMcpVerification, deriveVerification } from '../verification/deriveVerification.ts';
+import { plannedChecks } from '../verification/classifyCommand.ts';
+import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
 import { deriveStatus } from './deriveStatus.ts';
 import {
@@ -494,6 +501,16 @@ function onAgentUsage(state: RunState, e: StoredEventOf<'agent.usage'>) {
   });
 }
 
+/** The input as the state keeps it. A long command is cut, so its checks are read first. */
+function keptInput(input: ToolInput, cwd: string): Pick<Activity, 'input' | 'checks'> {
+  if (input.kind !== 'command' || input.command.length <= 1200) return { input };
+  const checks = plannedChecks(input.command, input.cwd ?? (cwd || undefined));
+  return {
+    input: { ...input, command: `${input.command.slice(0, 1200)}…` },
+    ...(checks.length > 0 ? { checks } : {}),
+  };
+}
+
 function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: ChangeLog) {
   const existing = ownEntry(state.activities, e.callId);
   if (existing) {
@@ -508,10 +525,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
     toolName: e.toolName,
     kind: e.input.kind,
     title: clip(e.title, 200),
-    input:
-      e.input.kind === 'command' && e.input.command.length > 1200
-        ? { ...e.input, command: `${e.input.command.slice(0, 1200)}…` }
-        : e.input,
+    ...keptInput(e.input, state.cwd),
     startedAt: e.ts,
     status: 'running',
     isError: false,
@@ -562,10 +576,7 @@ function upgradeLateToolCall(
   a.toolName = e.toolName;
   a.kind = e.input.kind;
   a.title = clip(e.title, 200);
-  a.input =
-    e.input.kind === 'command' && e.input.command.length > 1200
-      ? { ...e.input, command: `${e.input.command.slice(0, 1200)}…` }
-      : e.input;
+  Object.assign(a, keptInput(e.input, state.cwd));
   a.startedAt = e.ts;
   if (!a.resultDurationExplicit && a.endedAt) a.durationMs = msBetween(e.ts, a.endedAt);
   a.seqCalled = e.seq;
@@ -740,15 +751,17 @@ function upgradeCompletedActivity(
     a.resultDurationExplicit = e.durationMs !== undefined;
     a.resultFidelity = candidateFidelity;
     const full: Activity = { ...a, result: e.result, exit: e.result.exit };
-    const previousIdx = state.verifications.findIndex((v) => v.callId === a.callId);
-    const previous = previousIdx >= 0 ? state.verifications[previousIdx] : undefined;
-    if (previous) {
-      state.verifications.splice(previousIdx, 1);
-      if (turn) turn.verificationIds = turn.verificationIds.filter((id) => id !== previous.id);
+    const previous = state.verifications.filter((v) => v.callId === a.callId);
+    if (previous.length > 0) {
+      state.verifications = state.verifications.filter((v) => v.callId !== a.callId);
+      if (turn)
+        turn.verificationIds = turn.verificationIds.filter(
+          (id) => !previous.some((v) => v.id === id),
+        );
     }
-    const verification = deriveVerification(full, e.seq);
-    if (verification) {
-      const changed = previous === undefined || previous.outcome !== verification.outcome;
+    for (const verification of deriveVerifications(full, e.seq, state.cwd || undefined)) {
+      const before = previous.find((v) => v.id === verification.id);
+      const changed = before === undefined || before.outcome !== verification.outcome;
       recordVerification(state, a, verification, e, log, turn, changed);
     }
     a.result = trimResultForState(e.result);

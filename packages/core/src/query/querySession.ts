@@ -18,6 +18,7 @@ import { isCredentialDumpCommand, isSensitivePath } from '../redaction/sensitive
 import { basename, clip } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { RunState } from '../state/runState.ts';
+import { openFailures } from '../verification/judgeRuns.ts';
 import {
   buildExplorerDeepLink,
   hasStructuralFindings,
@@ -326,7 +327,7 @@ function runToEvidence(run: VerificationRow): SessionQueryEvidenceItem {
     run.scope === 'partial' ? 'partial scope' : undefined,
     run.failureExcerpt ? cleanProse(clip(run.failureExcerpt, 160)) : undefined,
     !run.failureExcerpt && run.caveats.length > 0
-      ? cleanProse(clip(run.caveats[0] ?? '', 140))
+      ? (run.unknownBecause ?? cleanProse(clip(run.caveats[0] ?? '', 140)))
       : undefined,
   ].filter(Boolean);
   return {
@@ -336,9 +337,9 @@ function runToEvidence(run: VerificationRow): SessionQueryEvidenceItem {
     detail: detailParts.join(' · '),
     meta: run.command ? clip(run.command, 64) : undefined,
     tone:
-      run.outcome === 'fail'
+      run.outcome === 'fail' || run.outcome === 'partial'
         ? 'bad'
-        : run.outcome === 'partial' || run.stale
+        : run.stale
           ? 'warn'
           : run.outcome === 'pass'
             ? 'good'
@@ -688,9 +689,7 @@ export function querySession(
   const files = options.files && options.files.length > 0 ? options.files : view.changes.files;
   const structural = options.structural ?? null;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
-  const failingRuns = view.verified.runs.filter(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  );
+  const failingRuns = openFailures(view.verified.runs);
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const allCallers = collectUneditedCallers(options.links);
   const groundingClaims = view.grounding?.claims ?? [];
@@ -747,7 +746,7 @@ export function querySession(
 
   const matchedRuns = view.verified.runs
     .filter((r) => {
-      if (asksFailure) return r.outcome === 'fail' || r.outcome === 'partial';
+      if (asksFailure) return failingRuns.includes(r);
       const hay =
         `${r.label ?? ''} ${r.command ?? ''} ${r.method} ${r.outcome} ${r.failureExcerpt ?? ''}`.toLowerCase();
       return terms.some((t) => hay.includes(t));
@@ -890,13 +889,13 @@ export function querySession(
       (c) => c.status === 'failed' || (c.exit?.code !== undefined && c.exit.code !== 0),
     );
     const evidence: SessionQueryEvidenceItem[] = [
-      ...failingRuns.slice(-4).reverse().map(runToEvidence),
+      ...failingRuns.slice(0, 4).map(runToEvidence),
       ...failedCmds.slice(-3).reverse().map(commandToEvidence),
       ...openReviews.slice(0, 2).map(reviewToEvidence),
       ...namedFiles.slice(0, 3).map((f) => fileToEvidence(f, options.cwd)),
     ];
     if (failingRuns.length > 0) {
-      const latest = failingRuns[failingRuns.length - 1];
+      const latest = failingRuns[0];
       const excerpt = latest?.failureExcerpt ? cleanProse(clip(latest.failureExcerpt, 180)) : '';
       return {
         query,
@@ -908,7 +907,7 @@ export function querySession(
         detail: excerpt || latest?.caveats[0],
         evidence: dedupeEvidence(evidence),
         matchedFiles: namedFiles.length > 0 ? namedFiles : unverifiedFiles.slice(0, 6),
-        matchedRuns: failingRuns.slice(-4).reverse(),
+        matchedRuns: failingRuns.slice(0, 4),
         matchedReviews: openReviews.slice(0, 4),
         matchedTurns,
         matchedCommands: failedCmds.slice(-4).reverse(),
@@ -933,7 +932,7 @@ export function querySession(
         summary: `No test or build check failed, but ${failedCmds.length} shell ${failedCmds.length === 1 ? 'command' : 'commands'} exited non-zero (latest: ${clip(latestCmd?.command ?? '', 64)}).`,
         evidence: dedupeEvidence(evidence),
         matchedFiles: namedFiles,
-        matchedRuns: view.verified.runs.slice(-4),
+        matchedRuns: view.verified.runs.slice(0, 4),
         matchedReviews: openReviews.slice(0, 4),
         matchedTurns,
         matchedCommands: failedCmds.slice(-4).reverse(),
@@ -957,11 +956,11 @@ export function querySession(
           ? `No failing checks or failed commands were observed across ${view.verified.runs.length} check ${view.verified.runs.length === 1 ? 'run' : 'runs'}.`
           : 'No failing checks were observed, though no verification checks ran in this session.',
       evidence: dedupeEvidence([
-        ...view.verified.runs.slice(-3).reverse().map(runToEvidence),
+        ...view.verified.runs.slice(0, 3).map(runToEvidence),
         ...unverifiedFiles.slice(0, 3).map((f) => fileToEvidence(f, options.cwd)),
       ]),
       matchedFiles: unverifiedFiles.slice(0, 6),
-      matchedRuns: view.verified.runs.slice(-4),
+      matchedRuns: view.verified.runs.slice(0, 4),
       matchedReviews: openReviews.slice(0, 4),
       matchedTurns,
       matchedCommands: [],
@@ -1169,7 +1168,6 @@ export function querySession(
   // 5. Verification status (explicit verification terms only; never hijacked by bare "why")
   if (asksVerification) {
     const passingRuns = view.verified.runs.filter((r) => r.outcome === 'pass');
-    const staleRuns = view.verified.runs.filter((r) => r.stale);
     const staticOnly =
       files.length > 0 &&
       unverifiedFiles.length === 0 &&
@@ -1178,7 +1176,7 @@ export function querySession(
     let summary: string;
     let tone: SessionQueryResult['tone'] = 'neutral';
     if (failingRuns.length > 0) {
-      const latestFail = failingRuns[failingRuns.length - 1];
+      const latestFail = failingRuns[0];
       summary = `${failingRuns.length} ${failingRuns.length === 1 ? 'check' : 'checks'} failed (latest: ${latestFail?.label || latestFail?.method || 'check'}), and ${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file remains' : 'files remain'} unverified.`;
       tone = 'bad';
     } else if (files.length === 0) {
@@ -1188,7 +1186,7 @@ export function querySession(
           : 'No repository files were edited and no verification checks ran.';
       tone = passingRuns.length > 0 ? 'good' : 'neutral';
     } else if (unverifiedFiles.length > 0 && passingRuns.length > 0) {
-      summary = `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file' : 'files'} changed after the last passing check${staleRuns.length > 0 ? `, invalidating ${staleRuns.length} earlier ${staleRuns.length === 1 ? 'run' : 'runs'}` : ''}.`;
+      summary = `${unverifiedFiles.length} of ${files.length} edited ${files.length === 1 ? 'file has' : 'files have'} no passing check that covers the last edit.${view.verdict.because ? ` ${view.verdict.because}` : ''}`;
       tone = 'warn';
     } else if (unverifiedFiles.length > 0) {
       summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
@@ -1211,7 +1209,7 @@ export function querySession(
       : [];
     const evidence: SessionQueryEvidenceItem[] = [
       ...unverifiedFiles.slice(0, 5).map((f) => fileToEvidence(f, options.cwd)),
-      ...view.verified.runs.slice(-4).reverse().map(runToEvidence),
+      ...view.verified.runs.slice(0, 4).map(runToEvidence),
       ...structVerifyEvidence.slice(0, 3),
       ...openReviews.slice(0, 2).map(reviewToEvidence),
     ];
@@ -1225,7 +1223,7 @@ export function querySession(
       summary,
       evidence: dedupeEvidence(evidence),
       matchedFiles: unverifiedFiles.length > 0 ? unverifiedFiles.slice(0, 6) : files.slice(0, 6),
-      matchedRuns: view.verified.runs.slice(-6).reverse(),
+      matchedRuns: view.verified.runs.slice(0, 6),
       matchedReviews: openReviews.slice(0, 4),
       matchedTurns,
       matchedCommands,
@@ -1507,7 +1505,7 @@ export function querySession(
           : `${delta.label}: no file edits detected in this window.`,
       evidence: dedupeEvidence(deltaFiles.slice(0, 6).map((f) => fileToEvidence(f, options.cwd))),
       matchedFiles: deltaFiles.slice(0, 6),
-      matchedRuns: view.verified.runs.slice(-4),
+      matchedRuns: view.verified.runs.slice(0, 4),
       matchedReviews,
       matchedTurns,
       matchedCommands,
@@ -1565,7 +1563,7 @@ export function querySession(
       detail: ex?.how.summary ? cleanProse(ex.how.summary) : undefined,
       evidence: dedupeEvidence(evidence),
       matchedFiles: files.slice(0, 6),
-      matchedRuns: view.verified.runs.slice(-4),
+      matchedRuns: view.verified.runs.slice(0, 4),
       matchedReviews: openReviews.slice(0, 3),
       matchedTurns: view.turns.slice(-4),
       matchedCommands: safeCommands.slice(-4),
@@ -1589,7 +1587,7 @@ export function querySession(
       summary: `Edited ${files.length} ${files.length === 1 ? 'file' : 'files'} (+${added} -${removed}); ${files.length - unverifiedFiles.length} of ${files.length} verified after edit.`,
       evidence: dedupeEvidence(files.slice(0, 8).map((f) => fileToEvidence(f, options.cwd))),
       matchedFiles: files.slice(0, 6),
-      matchedRuns: view.verified.runs.slice(-4),
+      matchedRuns: view.verified.runs.slice(0, 4),
       matchedReviews: openReviews.slice(0, 3),
       matchedTurns,
       matchedCommands,
@@ -1689,9 +1687,7 @@ export function buildSessionStarterQuestions(
   } = {},
 ): SessionStarterQuestion[] {
   const files = options.files && options.files.length > 0 ? options.files : view.changes.files;
-  const failingRuns = view.verified.runs.filter(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  );
+  const failingRuns = openFailures(view.verified.runs);
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const callers = collectUneditedCallers(options.links);
   const contradicted =
@@ -1701,7 +1697,7 @@ export function buildSessionStarterQuestions(
 
   const out: SessionStarterQuestion[] = [];
   if (failingRuns.length > 0) {
-    const latest = failingRuns[failingRuns.length - 1];
+    const latest = failingRuns[0];
     out.push({
       label: `Why did ${latest?.label || latest?.method || 'the check'} fail?`,
       query: `Why did ${latest?.label || latest?.method || 'the check'} fail?`,
@@ -1898,8 +1894,8 @@ export function buildSessionEvidenceCatalog(
   // 1. Failing checks and matched verification runs
   for (const r of [
     ...local.matchedRuns,
-    ...view.verified.runs.filter((v) => v.outcome === 'fail' || v.outcome === 'partial'),
-    ...view.verified.runs.slice(-3).reverse(),
+    ...openFailures(view.verified.runs),
+    ...view.verified.runs.slice(0, 3),
   ]) {
     if (isCredentialDumpCommand(r.command)) continue;
     push(`check:${r.id}`, {

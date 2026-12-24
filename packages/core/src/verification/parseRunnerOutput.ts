@@ -135,7 +135,7 @@ const parsers: Record<string, Parser> = {
     counts.total = (counts.passed ?? 0) + (counts.failed ?? 0) + (counts.skipped ?? 0);
     return {
       runner: 'cargo',
-      outcome: failed || (counts.failed ?? 0) > 0 ? 'fail' : 'pass',
+      outcome: failed ? 'fail' : outcomeFromCounts(counts),
       counts,
       rule: 'cargo.summary',
     };
@@ -151,10 +151,12 @@ const parsers: Record<string, Parser> = {
       counts.skipped = tests.filter((m) => m[1] === 'SKIP').length;
       counts.total = tests.length;
     }
+    // `ok` with no tests to run and `?` with no test files checked nothing.
+    const anyRan = /^ok\s+(?!.*\[no tests to run\])/m.test(t);
     const anyFail = pkgs.some((m) => m[1] === 'FAIL') || /\[build failed\]/.test(t);
     return {
       runner: 'go',
-      outcome: anyFail ? 'fail' : 'pass',
+      outcome: anyFail ? 'fail' : anyRan ? 'pass' : 'unknown',
       counts: tests.length ? counts : undefined,
       rule: 'go.package-lines',
     };
@@ -200,15 +202,16 @@ const parsers: Record<string, Parser> = {
     if (st) {
       counts.total = (counts.total ?? 0) + (num(st[1]) ?? 0);
       const issues = num(st[3]) ?? 0;
+      const ran = (num(st[1]) ?? 0) > 0;
       counts.failed = (counts.failed ?? 0) + (st[2] === 'failed' ? Math.max(1, issues) : 0);
-      outcome = st[2] === 'passed' ? 'pass' : 'fail';
+      outcome = st[2] === 'failed' ? 'fail' : ran ? 'pass' : 'unknown';
     }
     if (xct) {
       counts.total = (counts.total ?? 0) + (num(xct[1]) ?? 0);
       counts.failed = (counts.failed ?? 0) + (num(xct[3]) ?? 0);
       counts.skipped = (counts.skipped ?? 0) + (num(xct[2]) ?? 0);
       if ((num(xct[3]) ?? 0) > 0) outcome = 'fail';
-      else if (outcome === 'unknown') outcome = 'pass';
+      else if (outcome === 'unknown' && (num(xct[1]) ?? 0) > 0) outcome = 'pass';
     }
     // Swift prints two summaries and a grep-filtered log can keep parts of both, which can count
     // one failure twice and produce a negative pass count.
@@ -432,7 +435,6 @@ export const RUNNER_METHOD: Record<string, string> = {
   rspec: 'test',
   mix: 'test',
   phpunit: 'test',
-  xcodebuild: 'build',
   astro: 'build',
   tsc: 'typecheck',
   eslint: 'lint',
@@ -469,6 +471,78 @@ export function parseRunnerOutput(
     if (r) return r;
   }
   return undefined;
+}
+
+/**
+ * Where the summary of one run ends, for runners that print one per run. A command that starts two
+ * suites, or one suite per package, prints several, and the last one says nothing about the others.
+ */
+const SUMMARY_END: Readonly<Record<string, RegExp>> = {
+  vitest: /^\s*Tests\s+.+?\(\d+\)\s*$/gm,
+  jest: /^Tests:\s+.+?\d+\s+total\s*$/gm,
+  pytest: /^=+\s+.+?\s+in\s+[\d.]+s(?:\s+\([^)]*\))?\s+=+\s*$/gm,
+  playwright: /^\s*\d+ passed(?: \([^)]*\))?\s*$/gm,
+  xcodebuild: /\*\* (?:TEST|BUILD) (?:SUCCEEDED|FAILED|EXECUTE FAILED) \*\*/g,
+  dotnet:
+    /(?:Passed|Failed)!\s+-\s+Failed:\s+\d+,\s+Passed:\s+\d+,\s+Skipped:\s+\d+,\s+Total:\s+\d+/g,
+  rspec: /^\d+ examples?, \d+ failures?/gm,
+  mix: /^\d+ tests?, \d+ failures?/gm,
+  phpunit: /^(?:OK \(\d+ tests?|Tests: \d+, Assertions:)/gm,
+  tsc: /Found \d+ errors?/g,
+  biome: /Found \d+ errors?/g,
+  eslint: /✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)/g,
+};
+
+/** `packages/api test: ` in front of every line is the package manager's, not the runner's. */
+function withoutPackagePrefix(text: string): string {
+  return text.replace(/^[\w@./-]+ [\w:-]+: (?=\s|Tests|=|\d|#|ℹ|Found|test result)/gm, '');
+}
+
+/** Every summary in the output, in order. One for a runner that adds its suites up itself. */
+export function parseRunnerSummaries(
+  runner: string,
+  rawOutput: string,
+  method?: string,
+): RunnerSummary[] {
+  const text = withoutPackagePrefix(stripAnsi(rawOutput));
+  const first = parseRunnerOutput(runner, text, method);
+  if (!first) return [];
+  const end = SUMMARY_END[first.runner];
+  const parser = parsers[first.runner];
+  if (!end || !parser) return [first];
+  const out: RunnerSummary[] = [];
+  let start = 0;
+  for (const match of text.matchAll(end)) {
+    // The whole line belongs to this summary.
+    const newline = text.indexOf('\n', match.index + match[0].length);
+    const stop = newline < 0 ? text.length : newline;
+    const summary = parser(text.slice(start, stop));
+    if (summary) out.push(summary);
+    start = stop;
+  }
+  return out.length > 0 ? out : [first];
+}
+
+/** Several runs of one kind as one: a single failure is a failure, and the counts add up. */
+export function addSummaries(summaries: readonly RunnerSummary[]): RunnerSummary | undefined {
+  const [first, ...others] = summaries;
+  if (!first || others.length === 0) return first;
+  const counts: VerificationCounts = {};
+  let outcome: VerificationOutcome = 'unknown';
+  for (const summary of summaries) {
+    for (const key of ['passed', 'failed', 'skipped', 'total'] as const) {
+      const n = summary.counts?.[key];
+      if (n !== undefined) counts[key] = (counts[key] ?? 0) + n;
+    }
+    if (summary.outcome === 'fail') outcome = 'fail';
+    else if (summary.outcome === 'pass' && outcome !== 'fail') outcome = 'pass';
+  }
+  return {
+    runner: first.runner,
+    rule: first.rule,
+    outcome,
+    ...(Object.keys(counts).length > 0 ? { counts } : {}),
+  };
 }
 
 export const KNOWN_RUNNER_PARSERS = Object.keys(parsers);

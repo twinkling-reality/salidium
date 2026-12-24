@@ -1,9 +1,8 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { detectDestructiveCommand, detectGitCommand } from '../verification/classifyCommand.ts';
-import {
-  coversCodeVerification,
-  isCodeCoveringMethod,
-} from '../verification/deriveVerification.ts';
+import { isCodeCoveringMethod } from '../verification/deriveVerification.ts';
+import { beganAfter } from '../verification/judgeRuns.ts';
+import { judgeSession } from '../verification/judgeSession.ts';
 import type { ChangeLog } from './changeLog.ts';
 import { clip } from './changeLog.ts';
 import { ownEntry } from './keyedRecord.ts';
@@ -86,31 +85,45 @@ function parseVerificationClaims(text: string): ParsedVerificationClaim {
   return { claimed: true, claimsTests, claimsAllTests, claimsLintOnly };
 }
 
+/**
+ * Brings the items about failed checks and unchecked files in line with what the checks show. It runs
+ * after every new result, so a result that arrives late is judged like one that came in time.
+ */
 function applyVerificationReview(state: RunState, event: StoredEvent, log: ChangeLog): void {
-  const v = state.verifications[state.verifications.length - 1];
-  if (!v || v.seq !== event.seq) return;
-  if (v.outcome === 'fail') {
+  if (!state.verifications.some((v) => v.seq === event.seq)) return;
+  const judged = judgeSession(state);
+  const stillFailing = new Set<string>();
+  for (const v of judged.failures) {
+    const id = `verification-failed:${v.method}`;
+    // The newest failure of a kind speaks for the kind.
+    if (stillFailing.has(id)) continue;
+    stillFailing.add(id);
+    const known = state.review.find((r) => r.id === id && r.resolvedSeq === undefined);
+    const label = describeFailure(v);
+    if (known) {
+      if (v.seq === event.seq || known.label !== label) {
+        known.label = label;
+        known.summary = label;
+        known.refs = [...new Set([...known.refs, event.id])].slice(-20);
+        known.epistemic = v.outcomeEpistemic;
+      }
+      continue;
+    }
     open(state, event, log, {
-      id: `verification-failed:${v.method}`,
+      id,
       rule: 'verification-failed',
       severity: 'high',
-      label: describeFailure(v),
+      label,
       epistemic: v.outcomeEpistemic,
     });
-  } else if (v.outcome === 'pass' && v.scope !== 'partial') {
-    /*
-     * A pass always clears its own method's failure. It clears "unverified changes" only when it
-     * is the kind of run that counts as covering source code (`test`, `typecheck`, or `build` at
-     * non-partial scope — never `lint` or `design`).
-     */
-    const covers = coversCodeVerification(v);
-    resolve(
-      state,
-      event,
-      (r) =>
-        r.id === `verification-failed:${v.method}` || (covers && r.rule === 'changes-unverified'),
-    );
   }
+  resolve(
+    state,
+    event,
+    (r) =>
+      (r.rule === 'verification-failed' && !stillFailing.has(r.id)) ||
+      (r.rule === 'changes-unverified' && judged.uncovered.length === 0),
+  );
 }
 
 export function applyReviewRulesAfterEvent(
@@ -233,18 +246,17 @@ export function applyReviewRulesAfterEvent(
         });
       }
       if (turn) {
-        const lastPass = [...state.verifications]
-          .filter((v) => coversCodeVerification(v))
-          .sort((a, b) => a.at.localeCompare(b.at))
-          .pop();
-        const changedAfter = Object.values(state.files).filter(
-          (f) => !lastPass || f.lastChangedAt > lastPass.at,
-        );
+        const { lastPass, subsetPass, uncovered: changedAfter } = judgeSession(state);
         if (turn.filesTouched.length > 0 && changedAfter.length > 0) {
           const severity: ReviewSeverity = lastPass ? 'low' : 'medium';
-          const summary = lastPass
-            ? `${changedAfter.length} file${changedAfter.length === 1 ? '' : 's'} changed since the last passing check`
-            : `${changedAfter.length} file${changedAfter.length === 1 ? '' : 's'} changed with no passing check observed`;
+          const count = `${changedAfter.length} file${changedAfter.length === 1 ? '' : 's'}`;
+          const summary = subsetPass
+            ? `${count} changed, and only a part of the checks passed since`
+            : !lastPass
+              ? `${count} changed with no passing check observed`
+              : changedAfter.some((file) => !beganAfter(lastPass, file))
+                ? `${count} changed since the last passing check`
+                : `${count} changed that the last passing check did not cover`;
           const existing = state.review.find(
             (r) => r.rule === 'changes-unverified' && r.resolvedSeq === undefined,
           );
@@ -353,10 +365,13 @@ export function applyReviewRulesAfterEvent(
 
 function describeFailure(v: {
   method: string;
+  outcome: string;
   runner?: string;
   counts?: { failed?: number; total?: number };
 }): string {
   const runner = v.runner ? ` (${v.runner})` : '';
+  if (v.outcome === 'partial')
+    return `${v.method === 'test' ? 'Tests' : 'The check'} passed, but the command failed${runner}`;
   if (v.method === 'test') {
     if (v.counts?.failed)
       return `${v.counts.failed} test${v.counts.failed === 1 ? '' : 's'} failing${runner}`;

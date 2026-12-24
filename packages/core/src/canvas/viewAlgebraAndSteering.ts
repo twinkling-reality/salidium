@@ -5,6 +5,7 @@ import {
   type SessionStructuralSummary,
 } from '../query/structuralSummary.ts';
 import { basename } from '../state/changeLog.ts';
+import { openFailures } from '../verification/judgeRuns.ts';
 import type { CanvasLinksInput } from './composeCanvasSpec.ts';
 import type { SessionDeltaScope, SessionDeltaSummary } from './computeSessionDelta.ts';
 
@@ -941,9 +942,7 @@ export function compileSteeringBrief(
     .filter((f) => !f.verifiedAfter)
     .map((f) => f.path);
 
-  const failingRuns = view.verified.runs.filter(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  );
+  const failingRuns = openFailures(view.verified.runs);
   const preferredVerifyCommand =
     failingRuns[0]?.command ??
     view.verified.runs.find((r) => r.method === 'test')?.command ??

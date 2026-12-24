@@ -1,5 +1,7 @@
 import { maskHeredocs } from '../heredocs.ts';
 import type { VerificationMethod } from '../state/runState.ts';
+import { resolveFolder } from './folders.ts';
+import { isNarrowed, reportsNothing } from './runArguments.ts';
 
 export interface CommandClassification {
   method: VerificationMethod;
@@ -8,6 +10,18 @@ export interface CommandClassification {
   scope: 'full' | 'partial' | 'unknown';
   /** Watch mode never counts as verification. */
   watch: boolean;
+}
+
+/** One check of a command, with what its place in the command says about its result. */
+export interface PlannedCheck extends CommandClassification {
+  /** The check itself, as `npm test`, without wrappers and folders. */
+  check: string;
+  /** Where it runs. Null: the command names a place that cannot be read. Absent: not known. */
+  folder?: string | null;
+  /** What after the check can hide its result from the exit code of the whole command. */
+  hiddenBy?: 'pipe' | 'fallback' | 'next-command' | 'background';
+  /** Whether a step before it, other than setting up, can have made the command fail. */
+  afterOtherWork: boolean;
 }
 
 interface RunnerRule {
@@ -60,7 +74,10 @@ const RULES: RunnerRule[] = [
   { runner: 'xcodebuild', method: 'build', pattern: /^xcodebuild(\s|$)/ },
   { runner: 'swift-build', method: 'build', pattern: /^swift\s+build(\s|$)/ },
   { runner: 'vite-build', method: 'build', pattern: /^vite\s+build(\s|$)/ },
-  { runner: 'make', method: 'build', pattern: /^make(\s|$)/ },
+  { runner: 'make', method: 'test', pattern: /^g?make\s+([^\s]+\s+)*(test|tests|check)(\s|$)/ },
+  { runner: 'make', method: 'lint', pattern: /^g?make\s+([^\s]+\s+)*lint(\s|$)/ },
+  { runner: 'make', method: 'typecheck', pattern: /^g?make\s+([^\s]+\s+)*type-?check(\s|$)/ },
+  { runner: 'make', method: 'build', pattern: /^g?make(\s+-\S+)*(\s+(all|build|compile))?\s*$/ },
   // Package-manager scripts: intent is clear, runner is unknown until output is parsed.
   {
     runner: 'npm-script',
@@ -88,9 +105,7 @@ const RULES: RunnerRule[] = [
   },
 ];
 
-const WATCH = /(^|\s)(--watch(=\S+)?|-w|--watchAll)(\s|$)/;
-const PARTIAL =
-  /(^|\s)(-k|-t|--grep|-g|--filter|-run|--only-testing|--testNamePattern|--testPathPattern|-x|--bail)(\s|=)/;
+const WATCH = /(^|\s)(--watch(?!=false)(=\S+)?|--watchAll(?!=false)|-w)(\s|$)/;
 
 /** Package-manager script names that are commands themselves, not binaries to unwrap. */
 const PM_SCRIPTS = new Set([
@@ -131,83 +146,242 @@ const PM_SCRIPTS = new Set([
   'patch',
 ]);
 
-/**
- * Splits a compound command into segments and normalizes each to "<command word> <args>", where
- * the command word is the basename of the executable after removing env assignments and known
- * launcher prefixes.
- */
-function normalizedSegments(command: string): string[] {
-  const out: string[] = [];
-  for (const raw of splitSegments(command)) {
-    const seg = raw.real.trim();
-    if (!seg) continue;
-    const tokens = seg.split(/\s+/);
-    // Leading env assignments (FOO=bar cmd).
-    while (tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0] ?? '')) tokens.shift();
-    if (tokens.length === 0) continue;
-    if (tokens[0] === 'cd') continue;
-    // Launchers that run a binary given as the next token.
-    for (let guard = 0; guard < 3; guard++) {
-      const t0 = tokens[0] ?? '';
-      const t1 = tokens[1] ?? '';
-      if (t0 === 'npx' || t0 === 'bunx' || t0 === 'yarn') {
-        if (t0 === 'yarn' && (PM_SCRIPTS.has(t1) || t1.startsWith('-') || !t1)) break;
-        tokens.shift();
-        if (tokens[0]?.startsWith('-')) tokens.shift(); // e.g. npx -y
-        continue;
-      }
-      if (
-        (t0 === 'pnpm' || t0 === 'npm' || t0 === 'bun') &&
-        (t1 === 'exec' || t1 === 'dlx' || t1 === 'x')
-      ) {
-        tokens.splice(0, 2);
-        continue;
-      }
-      if (t0 === 'pnpm' && t1 && !PM_SCRIPTS.has(t1) && !t1.startsWith('-')) {
-        tokens.shift(); // pnpm <bin> runs a local binary directly
-        continue;
-      }
-      if ((t0 === 'python' || t0 === 'python3') && t1 === '-m') {
-        tokens.splice(0, 2);
-        continue;
-      }
-      if (
-        (t0 === 'bundle' && t1 === 'exec') ||
-        ((t0 === 'poetry' || t0 === 'uv' || t0 === 'pipenv') && t1 === 'run')
-      ) {
-        tokens.splice(0, 2);
-        continue;
-      }
-      break;
+/** Programs that run the command given to them, with the number of plain words they take first. */
+const WRAPPERS: Readonly<Record<string, { words: number; valued: string }>> = {
+  timeout: { words: 1, valued: '-k -s --signal --kill-after' },
+  gtimeout: { words: 1, valued: '-k -s --signal --kill-after' },
+  time: { words: 0, valued: '-f -o' },
+  env: { words: 0, valued: '-u -C --unset --chdir' },
+  nice: { words: 0, valued: '-n' },
+  nohup: { words: 0, valued: '' },
+  stdbuf: { words: 0, valued: '-i -o -e' },
+  caffeinate: { words: 0, valued: '-t -w' },
+  command: { words: 0, valued: '' },
+  exec: { words: 0, valued: '-a' },
+  sudo: { words: 0, valued: '-u -g' },
+};
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** Steps that set the shell up and do not count as work of their own. */
+const SETUP =
+  /^(cd|pushd|popd|export|source|\.|set|unset|echo|printf|mkdir|true|:|ulimit|umask|nvm|fnm|corepack|ls|pwd|sleep|which)(\s|$)/;
+
+interface Words {
+  text: string;
+  /** Folder options read on the way, in order. */
+  folders: string[];
+  narrowed: boolean;
+}
+
+/** Removes redirections, brackets and a trailing `&`, which are the shell's and not the check's. */
+function shellFree(segment: string): string {
+  return segment
+    .replace(/(?:&|\d)?>>?\s*(?:&\d|[^\s;|&]+)|<\s*[^\s;|&<]+/g, ' ')
+    .replace(/^[\s({!]+/, '')
+    .replace(/[\s)}&]+$/, '')
+    .trim();
+}
+
+/** The options package managers take before or beside a script, which say where and what it runs. */
+function readManagerOptions(tokens: string[], words: Words): string[] {
+  const manager = tokens[0] ?? '';
+  const out = [manager];
+  let rest = false;
+  for (let i = 1; i < tokens.length; i += 1) {
+    const token = tokens[i] ?? '';
+    if (token === '--' || rest) {
+      rest = true;
+      out.push(token);
+      continue;
     }
-    if (tokens.length === 0) continue;
-    const head = tokens[0] ?? '';
-    const base = head.slice(head.lastIndexOf('/') + 1);
-    out.push([base, ...tokens.slice(1)].join(' '));
+    const [name = '', inline] = token.split(/=(.*)/s);
+    const value = () => inline ?? tokens[++i] ?? '';
+    if (/^(--prefix|--dir|--cwd|-C)$/.test(name)) words.folders.push(value());
+    else if (
+      /^(--filter|--filter-prod|-F|--workspace)$/.test(name) ||
+      (name === '-w' && manager === 'npm')
+    ) {
+      value();
+      words.narrowed = true;
+    } else if (manager === 'yarn' && token === 'workspace' && out.length === 1) {
+      i += 1;
+      words.narrowed = true;
+    } else if (manager === 'yarn' && token === 'workspaces' && out.length === 1) {
+      if (tokens[i + 1] === 'foreach') i += 1;
+    } else if (token.startsWith('-') && !out.some((t) => !t.startsWith('-') && t !== manager)) {
+      // An option of the manager itself, such as `-r` or `--silent`.
+    } else out.push(token);
   }
   return out;
 }
 
-/** Detects paths passed to test runners (narrows scope). */
-function hasPathArgs(segment: string): boolean {
-  const tokens = segment.split(/\s+/).slice(1);
-  return tokens.some(
-    (t) =>
-      !t.startsWith('-') && /\.(test|spec)\.[cm]?[jt]sx?$|\/|\.py$|\.rs$|\.go$|_test\b/.test(t),
-  );
+/** One segment as "<command word> <args>", without assignments, wrappers and launchers. */
+function normalize(segment: string): Words | undefined {
+  const words: Words = { text: '', folders: [], narrowed: false };
+  let tokens = shellFree(segment).split(/\s+/).filter(Boolean);
+  for (let guard = 0; guard < 8; guard += 1) {
+    while (ASSIGNMENT.test(tokens[0] ?? '')) tokens.shift();
+    const t0 = tokens[0] ?? '';
+    const t1 = tokens[1] ?? '';
+    const wrapper = Object.hasOwn(WRAPPERS, t0) ? WRAPPERS[t0] : undefined;
+    if (wrapper && tokens.length > 1) {
+      tokens.shift();
+      let plain = wrapper.words;
+      while (tokens.length > 0) {
+        const t = tokens[0] ?? '';
+        if (t.startsWith('-')) {
+          tokens.shift();
+          if (wrapper.valued.split(' ').includes(t)) {
+            const value = tokens.shift() ?? '';
+            if (t === '-C' || t === '--chdir') words.folders.push(value);
+          }
+        } else if (ASSIGNMENT.test(t)) tokens.shift();
+        else if (plain > 0) {
+          plain -= 1;
+          tokens.shift();
+        } else break;
+      }
+      continue;
+    }
+    if (/^(npm|pnpm|yarn|bun)$/.test(t0)) tokens = readManagerOptions(tokens, words);
+    const m1 = tokens[1] ?? '';
+    if (t0 === 'npx' || t0 === 'bunx' || t0 === 'yarn') {
+      if (t0 === 'yarn' && (PM_SCRIPTS.has(m1) || m1.includes(':') || !m1)) break;
+      tokens.shift();
+      while (tokens[0]?.startsWith('-')) {
+        // `npx -p typescript tsc`: the package is a value, not the command.
+        if (/^(-p|--package)$/.test(tokens.shift() ?? '')) tokens.shift();
+      }
+      continue;
+    }
+    if (/^(pnpm|npm|bun)$/.test(t0) && /^(exec|dlx|x)$/.test(m1)) {
+      tokens.splice(0, tokens[2] === '--' ? 3 : 2);
+      continue;
+    }
+    if (t0 === 'pnpm' && m1 && !PM_SCRIPTS.has(m1) && !m1.includes(':')) {
+      tokens.shift(); // pnpm <bin> runs a local binary directly
+      continue;
+    }
+    if (/^python[\d.]*$/.test(t0.slice(t0.lastIndexOf('/') + 1)) && t1 === '-m') {
+      tokens.splice(0, 2);
+      continue;
+    }
+    if ((t0 === 'bundle' && t1 === 'exec') || (/^(poetry|uv|pipenv)$/.test(t0) && t1 === 'run')) {
+      tokens.splice(0, 2);
+      continue;
+    }
+    if (/^(g?make|go|cargo)$/.test(t0) && t1 === '-C') {
+      words.folders.push(tokens[2] ?? '');
+      tokens.splice(1, 2);
+      continue;
+    }
+    break;
+  }
+  const head = tokens[0];
+  if (!head) return undefined;
+  words.text = [head.slice(head.lastIndexOf('/') + 1), ...tokens.slice(1)].join(' ');
+  return words;
 }
 
-export function classifyCommand(command: string): CommandClassification | undefined {
-  for (const segment of normalizedSegments(command)) {
-    for (const rule of RULES) {
-      if (!rule.pattern.test(segment)) continue;
-      const watch = WATCH.test(segment);
-      let scope: CommandClassification['scope'] = rule.scopeUnknown ? 'unknown' : 'full';
-      if (!rule.scopeUnknown && (PARTIAL.test(segment) || hasPathArgs(segment))) scope = 'partial';
-      return { method: rule.method, runner: rule.runner, scope, watch };
+/** Options that point a runner at another project than the folder it was started in. */
+const PROJECT_OPTION =
+  /(?:^|\s)(?:--manifest-path|--project|-p|--root|--rootDir|--rootdir|--package-path)(?:=|\s+)(\S+)/;
+
+function projectFolder(runner: string, text: string): string | undefined {
+  if (!/^(tsc|cargo|cargo-build|clippy|vitest|jest|pytest|swift|swift-build)$/.test(runner))
+    return undefined;
+  const target = PROJECT_OPTION.exec(text)?.[1]?.replace(/^["']|["']$/g, '');
+  if (!target || !/[./]/.test(target)) return undefined;
+  if (!/\.(json|toml)$/.test(target)) return target;
+  return target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : '.';
+}
+
+/** How the segments of a command hang together when the shell was told to stop at an error. */
+function shellOptions(segments: readonly CommandSegment[]): { stops: boolean; pipefail: boolean } {
+  let stops = false;
+  let pipefail = false;
+  for (const { masked } of segments) {
+    if (!/^\s*set\s/.test(masked)) continue;
+    if (/\s-[a-z]*e/.test(masked) || /-o\s+errexit/.test(masked)) stops = true;
+    if (/pipefail/.test(masked)) pipefail = true;
+  }
+  return { stops, pipefail };
+}
+
+/** Every check a command runs, in order. `from` is the folder the shell starts in. */
+export function plannedChecks(command: string, from?: string): PlannedCheck[] {
+  const segments = splitSegments(command);
+  const { stops, pipefail } = shellOptions(segments);
+  const out: PlannedCheck[] = [];
+  let here: string | null | undefined = from || undefined;
+  let afterOtherWork = false;
+  segments.forEach((segment, index) => {
+    const words = normalize(segment.real);
+    if (!words) return;
+    const moved = /^(?:cd|pushd)(?:\s+(?:--\s+)?(.*))?$/.exec(words.text);
+    if (moved) {
+      const target = (moved[1] ?? '~').trim().replace(/^(["'])(.*)\1$/, '$2');
+      // The top of the repository: the folder the session works in is the best that is known.
+      if (/^\$\(git rev-parse --show-toplevel\)$/.test(target)) here = from || undefined;
+      else here = resolveFolder(here, target);
+      return;
     }
+    const rule = RULES.find((candidate) => candidate.pattern.test(words.text));
+    if (!rule || reportsNothing(rule.runner, words.text)) {
+      if (!SETUP.test(words.text)) afterOtherWork = true;
+      return;
+    }
+    let folder: string | null | undefined = here;
+    const project = projectFolder(rule.runner, words.text);
+    for (const step of project ? [...words.folders, project] : words.folders)
+      folder = resolveFolder(folder, step.replace(/^["']|["']$/g, ''));
+    const narrowed = words.narrowed || isNarrowed(rule.runner, rule.method, words.text);
+    const hiddenBy = hiding(segments, index, stops, pipefail);
+    out.push({
+      method: rule.method,
+      runner: rule.runner,
+      scope: narrowed ? 'partial' : rule.scopeUnknown ? 'unknown' : 'full',
+      watch: WATCH.test(words.text),
+      check: words.text,
+      ...(folder === undefined ? {} : { folder }),
+      ...(hiddenBy ? { hiddenBy } : {}),
+      afterOtherWork,
+    });
+    afterOtherWork = true;
+  });
+  return out;
+}
+
+/** What after a segment can replace its exit code. `&&` cannot, and neither can `|| exit 1`. */
+function hiding(
+  segments: readonly CommandSegment[],
+  index: number,
+  stops: boolean,
+  pipefail: boolean,
+): PlannedCheck['hiddenBy'] {
+  for (let i = index; i < segments.length; i += 1) {
+    const segment = segments[i];
+    const next = segments.slice(i + 1).find((s) => s.masked.trim() !== '');
+    if (!segment) break;
+    if (/(?:^|[^&>])&\s*$/.test(segment.masked)) return 'background';
+    if (!next) return undefined;
+    const joint = segment.joint;
+    if (joint === '&&') continue;
+    if (joint === '|') {
+      if (!pipefail) return 'pipe';
+    } else if (joint === '||') {
+      if (/^\s*\{?\s*(?:exit|return)\s+[1-9]\d*\s*$|^\s*false\s*$/.test(next.masked))
+        return undefined;
+      return 'fallback';
+    } else if (!stops && !/^\s*[)}]*\s*$/.test(next.masked)) return 'next-command';
   }
   return undefined;
+}
+
+/** The first check of a command, for places that only need to know what kind of command it is. */
+export function classifyCommand(command: string): CommandClassification | undefined {
+  const first = plannedChecks(command)[0];
+  if (!first) return undefined;
+  return { method: first.method, runner: first.runner, scope: first.scope, watch: first.watch };
 }
 
 /**
@@ -298,6 +472,8 @@ interface CommandSegment {
   real: string;
   /** The same span with quoted and heredoc text blanked, for matching against. */
   masked: string;
+  /** What stands between this segment and the next one. */
+  joint: string;
 }
 
 /**
@@ -312,15 +488,21 @@ interface CommandSegment {
  * them up by index shows the reader a different segment than the one that matched.
  */
 function splitSegments(command: string): CommandSegment[] {
-  const masked = maskLiterals(command);
+  // A line that ends in a backslash goes on in the next one.
+  const joined = command.replace(/\\\r?\n/g, (m) => ' '.repeat(m.length));
+  const masked = maskLiterals(joined);
   const out: CommandSegment[] = [];
   let start = 0;
   SEGMENT_SPLIT.lastIndex = 0;
   for (let m = SEGMENT_SPLIT.exec(masked); m; m = SEGMENT_SPLIT.exec(masked)) {
-    out.push({ real: command.slice(start, m.index), masked: masked.slice(start, m.index) });
+    out.push({
+      real: joined.slice(start, m.index),
+      masked: masked.slice(start, m.index),
+      joint: m[0],
+    });
     start = m.index + m[0].length;
   }
-  out.push({ real: command.slice(start), masked: masked.slice(start) });
+  out.push({ real: joined.slice(start), masked: masked.slice(start), joint: '' });
   return out;
 }
 

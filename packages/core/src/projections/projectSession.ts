@@ -24,7 +24,9 @@ import type {
   WaitingState,
 } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
-import { coversCodeVerification } from '../verification/deriveVerification.ts';
+import { whyUnknown } from '../state/verificationReducer.ts';
+import { beganAfter, compareRuns, newestRun, openFailures } from '../verification/judgeRuns.ts';
+import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
 import { effectiveStatus } from './summarizeSession.ts';
 
 /**
@@ -147,6 +149,11 @@ export interface VerificationRow {
   outcome: Verification['outcome'];
   counts?: Verification['counts'];
   scope: Verification['scope'];
+  /** What `openFailures` compares: the one check and the folder it ran in. */
+  check?: string;
+  folder?: string | null;
+  /** Why the result is not known, when it is not. */
+  unknownBecause?: string;
   exit: ExitStatus;
   epistemic: Epistemic;
   caveats: string[];
@@ -332,20 +339,13 @@ export interface SessionView {
 
 export function projectSession(state: RunState, now: number = Date.now()): SessionView {
   const status = effectiveStatus(state, now);
-  const verificationRows = state.verifications.map((v) => toVerificationRow(state, v));
+  const verificationRows = [...state.verifications]
+    .sort(compareRuns)
+    .map((v) => toVerificationRow(state, v));
   const latestVerification = verificationRows[verificationRows.length - 1];
   const files = Object.values(state.files).sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   const lastEditSeq = files.reduce((max, f) => Math.max(max, f.lastChangeSeq ?? 0), 0);
-  // The last passing check that can vouch for the current tree: full-scope test/build/typecheck
-  // runs (a lint pass, design capture, or single-file test subset does not clear "unverified").
-  const lastPass = [...state.verifications]
-    .filter((v) => coversCodeVerification(v))
-    .sort((a, b) => a.at.localeCompare(b.at))
-    .pop();
-  const lastTestPass = [...state.verifications]
-    .filter((v) => v.outcome === 'pass' && v.scope !== 'partial' && v.method === 'test')
-    .sort((a, b) => a.at.localeCompare(b.at))
-    .pop();
+  const judged = judgeSession(state);
   const openReview = state.review.filter((r) => r.resolvedSeq === undefined);
   const attention = openReview.filter((r) => r.severity !== 'info');
   const reviewRows = openReview
@@ -463,7 +463,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const baseView: Omit<SessionView, 'grounding'> = {
     strip,
     explained: state.explained,
-    verdict: verdict(state, status, verdictActive, lastPass, attention.length, files),
+    verdict: verdict(state, status, verdictActive, judged, attention.length),
     report: {
       whatNow,
       editing:
@@ -502,7 +502,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     },
     changes: {
       glance: changesGlance(state),
-      files: files.map((f) => toFileRow(state, f, lastPass, lastTestPass)),
+      files: files.map((f) => toFileRow(state, f, judged.covered.get(f.path))),
       commands: state.activityOrder
         .map((id) => ownEntry(state.activities, id))
         .filter((a): a is Activity =>
@@ -517,9 +517,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
       summary: summarizeByMethod(verificationRows),
       byMethod: projectVerification({ history: state.verifications }, lastEditSeq, files.length > 0)
         .byMethod,
-      unverifiedFiles: files
-        .filter((f) => !lastPass || f.lastChangedAt > lastPass.at)
-        .map((f) => f.path),
+      unverifiedFiles: files.filter((f) => !judged.covered.has(f.path)).map((f) => f.path),
       claims: state.claims.filter((c) => c.kind === 'verification').map((c) => claimLine(c)),
     },
     left,
@@ -571,20 +569,22 @@ function severityRank(s: ReviewItem['severity']): number {
   return s === 'high' ? 3 : s === 'medium' ? 2 : s === 'low' ? 1 : 0;
 }
 
-/** Checks that failed and have had no later full-scope pass of the same method to clear them. */
-function unclearedFailures(state: RunState): Verification[] {
-  return state.verifications.filter(
-    (v) =>
-      v.outcome === 'fail' &&
-      !state.verifications.some(
-        (w) =>
-          w.at >= v.at &&
-          w.seq !== v.seq &&
-          w.method === v.method &&
-          w.outcome === 'pass' &&
-          w.scope !== 'partial',
-      ),
-  );
+/** Why changed files count as unverified, from the run that says the most about them. */
+export function whyUncovered(judged: SessionJudgment): string {
+  const { lastPass, subsetPass, unseen, uncovered } = judged;
+  if (subsetPass)
+    return `${describeVerification(subsetPass)} in a run of only a part. No full run was observed${
+      lastPass ? ' after it' : ''
+    }.`;
+  const unseenWhy =
+    unseen && (!lastPass || compareRuns(unseen, lastPass) > 0) && whyUnknown(unseen);
+  if (unseenWhy) return unseenWhy;
+  if (!lastPass) return 'No passing test, build or typecheck run was observed in this session.';
+  const later = uncovered.filter((file) => !beganAfter(lastPass, file)).length;
+  const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  return later > 0
+    ? `${files(later)} changed after the last passing check began (${describeVerification(lastPass)}).`
+    : `The last passing check ran in another folder (${describeVerification(lastPass)}).`;
 }
 
 function countAfter(files: FileState[], at: string | undefined): number {
@@ -601,10 +601,10 @@ function verdict(
   state: RunState,
   status: SessionStatus,
   active: { title: string; startedAt: string; refs: string[] } | undefined,
-  lastPass: Verification | undefined,
+  judged: SessionJudgment,
   attention: number,
-  files: FileState[],
 ): VerdictView {
+  const files = Object.values(state.files);
   const changed = state.counters.filesChanged;
   const noun = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
 
@@ -619,7 +619,7 @@ function verdict(
       refs: [],
     };
 
-  const failure = unclearedFailures(state).pop();
+  const [failure] = judged.failures;
   if (failure) {
     const since = countAfter(files, failure.at);
     return {
@@ -627,11 +627,17 @@ function verdict(
       tone: 'fail',
       epistemic: failure.outcomeEpistemic,
       because:
-        since > 0
-          ? `${noun(since)} changed after this check, so it may be out of date.`
-          : failure.caveats.includes('exit-inferred')
-            ? 'Read from the output; the command reported no exit code.'
-            : undefined,
+        judged.subsetPass &&
+        judged.subsetPass.method === failure.method &&
+        compareRuns(judged.subsetPass, failure) > 0
+          ? 'A subset passed since. No full run was observed.'
+          : since > 0
+            ? `${noun(since)} changed after this check, so it may be out of date.`
+            : failure.caveats.includes('failure-not-attributed')
+              ? 'The command ran other steps too, and its output does not say which one failed.'
+              : failure.caveats.includes('exit-inferred')
+                ? 'Read from the output; the command reported no exit code.'
+                : undefined,
       at: failure.at,
       refs: [failure.callId],
     };
@@ -647,31 +653,41 @@ function verdict(
       refs: active.refs,
     };
 
-  const staleFor = countAfter(files, lastPass?.at);
-  if (changed > 0 && staleFor > 0)
+  const open = judged.uncovered.length;
+  if (changed > 0 && open > 0)
     return {
-      headline: `${noun(changed)} changed, unverified`,
+      headline:
+        open < files.length
+          ? `${open} of ${noun(files.length)} changed, unverified`
+          : `${noun(changed)} changed, unverified`,
       tone: 'attention',
       epistemic: 'observed',
-      because: lastPass
-        ? `${noun(staleFor)} changed after the last passing check (${describeVerification(lastPass)}).`
-        : 'No passing test, build or typecheck run was observed in this session.',
-      at: lastPass?.at,
-      refs: lastPass ? [lastPass.callId] : [],
+      because: whyUncovered(judged),
+      at: judged.lastPass?.at,
+      refs: judged.lastPass ? [judged.lastPass.callId] : [],
     };
 
-  if (lastPass)
+  // A test run says the most, so it is named before a typecheck that ran after it.
+  const covering = [...new Set(judged.covered.values())];
+  const pass =
+    newestRun(covering.filter((run) => run.method === 'test')) ??
+    newestRun(covering) ??
+    judged.lastPass;
+  if (pass)
     return {
-      headline: describeVerification(lastPass),
+      headline: describeVerification(pass),
       tone: 'pass',
-      epistemic: lastPass.outcomeEpistemic,
-      because: lastPass.caveats.includes('exit-inferred')
-        ? 'Read from the output; the command reported no exit code.'
-        : changed > 0
-          ? `Ran after the last of ${noun(changed)} changed.`
-          : undefined,
-      at: lastPass.at,
-      refs: [lastPass.callId],
+      epistemic: pass.outcomeEpistemic,
+      because:
+        changed > 0 && pass.method !== 'test'
+          ? `${pass.method === 'typecheck' ? 'Types checked' : 'Built'} after the last edit, no test run was seen.`
+          : pass.caveats.includes('exit-inferred')
+            ? 'Read from the output; the command reported no exit code.'
+            : changed > 0
+              ? `Ran after the last of ${noun(changed)} changed.`
+              : undefined,
+      at: pass.at,
+      refs: [pass.callId],
     };
 
   if (attention > 0)
@@ -847,7 +863,11 @@ export function methodStatus(
   hasFiles: boolean,
 ): MethodStatus {
   const runs = history.filter((v) => v.method === method);
-  const last = runs[runs.length - 1];
+  // A run nobody saw end says nothing about the runs before it.
+  const last =
+    openFailures(runs)[0] ??
+    newestRun(runs.filter((run) => run.outcome !== 'unknown')) ??
+    newestRun(runs);
   if (!last) {
     return {
       status: hasFiles ? 'unverified' : 'none',
@@ -856,15 +876,13 @@ export function methodStatus(
     };
   }
   const stale = Boolean(last.stale) || (hasFiles && lastEditSeq > last.seq);
-  const passed = (last.passed ?? last.outcome === 'pass') && !stale;
+  const passed = last.outcome === 'pass' && last.scope !== 'partial' && !stale;
   const status: MethodStatus['status'] =
-    last.outcome === 'fail' || last.passed === false
+    last.outcome === 'fail' || last.outcome === 'partial'
       ? 'failed'
-      : stale
-        ? 'unverified'
-        : last.outcome === 'pass' || last.passed === true
-          ? 'passed'
-          : 'unverified';
+      : passed
+        ? 'passed'
+        : 'unverified';
   return {
     status,
     outcome: last.outcome,
@@ -913,8 +931,12 @@ function toVerificationRow(state: RunState, v: Verification): VerificationRow {
     exit: v.exit,
     epistemic: v.outcomeEpistemic,
     caveats: v.caveats,
-    stale: v.stale,
+    // Judged from the files, so a run that is recorded after the edit it missed is stale as well.
+    stale: v.stale || Object.values(state.files).some((file) => !beganAfter(v, file)),
     command: v.command,
+    ...(v.check ? { check: v.check } : {}),
+    ...(v.folder === undefined ? {} : { folder: v.folder }),
+    ...(whyUnknown(v) ? { unknownBecause: whyUnknown(v) } : {}),
     ...(v.summary ? { summary: v.summary } : {}),
     ...(v.visualObservation ? { visualObservation: v.visualObservation } : {}),
     failureExcerpt: v.failureExcerpt,
@@ -970,24 +992,14 @@ function groupReview(rows: ReviewRow[]): ReviewGroup[] {
   return [...groups.values()];
 }
 
-function toFileRow(
-  state: RunState,
-  f: FileState,
-  lastPass: Verification | undefined,
-  lastTestPass?: Verification | undefined,
-): FileRow {
+function toFileRow(state: RunState, f: FileState, coveredBy: Verification | undefined): FileRow {
   const turnIndexes = f.turnIds
     .map((id) => state.turns.find((t) => t.id === id)?.index)
     .filter((i): i is number => i !== undefined);
   const lastTurnId = f.turnIds[f.turnIds.length - 1];
   const reason = lastTurnId ? nearestReason(state, lastTurnId, f) : undefined;
-  const verifiedAfter = lastPass !== undefined && lastPass.at > f.lastChangedAt;
-  const verifiedByTestAfter = lastTestPass !== undefined && lastTestPass.at > f.lastChangedAt;
-  const verificationLevel: 'test' | 'static-check' | 'none' = verifiedByTestAfter
-    ? 'test'
-    : verifiedAfter
-      ? 'static-check'
-      : 'none';
+  const verificationLevel: 'test' | 'static-check' | 'none' =
+    coveredBy === undefined ? 'none' : coveredBy.method === 'test' ? 'test' : 'static-check';
   return {
     path: f.path,
     changeCount: f.changeCount,
@@ -998,8 +1010,8 @@ function toFileRow(
     lastChangeSeq: f.lastChangeSeq,
     lastCallId: f.lastCallId,
     lastAgentId: f.lastAgentId,
-    verifiedAfter,
-    verifiedBy: verifiedAfter && lastPass ? describeVerification(lastPass) : undefined,
+    verifiedAfter: coveredBy !== undefined,
+    verifiedBy: coveredBy ? describeVerification(coveredBy) : undefined,
     verificationLevel,
     turnIndexes,
     reason,
@@ -1075,12 +1087,8 @@ function leftSection(state: RunState): SessionView['left'] {
         refs: [],
       });
   }
-  const failing = unclearedFailures(state);
-
-  const seen = new Set<string>();
+  const failing = openFailures(state.verifications);
   for (const v of failing) {
-    if (seen.has(v.method)) continue;
-    seen.add(v.method);
     items.push({
       id: `verification:${v.id}`,
       text: describeVerification(v),

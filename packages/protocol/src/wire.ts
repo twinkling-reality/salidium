@@ -278,6 +278,8 @@ export type SessionTrustState = z.infer<typeof SessionTrustStateSchema>;
 
 export const SessionTrustSummarySchema = z.object({
   state: SessionTrustStateSchema,
+  /** The kind of check behind `verified`: say it, because a typecheck is no test run. */
+  checkedBy: z.enum(['test', 'typecheck', 'build']).optional(),
   /** Count of distinct open warning rules (e.g. 2 instead of 149 repeated occurrences). */
   warningGroups: z.number().int().nonnegative(),
   /** Highest severity among open non-info warnings, when any exist. */

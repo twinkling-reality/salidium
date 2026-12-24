@@ -1,7 +1,12 @@
 import type { ExitStatus } from '@salidium/protocol';
 import type { Activity, Verification, VerificationOutcome } from '../state/runState.ts';
-import { classifyCommand } from './classifyCommand.ts';
-import { parseRunnerOutput, RUNNER_METHOD } from './parseRunnerOutput.ts';
+import { type PlannedCheck, plannedChecks } from './classifyCommand.ts';
+import {
+  addSummaries,
+  parseRunnerSummaries,
+  RUNNER_METHOD,
+  type RunnerSummary,
+} from './parseRunnerOutput.ts';
 
 /**
  * Verification methods capable of vouching that modified source code builds, typechecks, or passes
@@ -24,88 +29,169 @@ export function coversCodeVerification(v: {
   return v.outcome === 'pass' && v.scope !== 'partial' && isCodeCoveringMethod(v.method);
 }
 
+type DerivedOutcome = Pick<Verification, 'outcome' | 'outcomeEpistemic' | 'caveats'>;
+
 /**
- * Turns a completed command activity into a Verification when the command is a recognized
- * check (tests, typecheck, lint, build). Pure. Honest about how the outcome was established:
- * an explicit exit code is observed; a parsed summary is inferred; an inferred exit code is
- * inferred; nothing recognizable → 'unknown'.
+ * Turns a finished command into one Verification for each check it ran (tests, typecheck, lint,
+ * build). Pure. A pass needs either the runner's own summary or an exit code that nothing after the
+ * check could hide; what neither shows stays 'unknown'. `from` is the session's folder.
  */
-export function deriveVerification(activity: Activity, seq: number): Verification | undefined {
-  if (activity.input.kind !== 'command') return undefined;
-  const cls = classifyCommand(activity.input.command);
-  if (!cls || cls.watch) return undefined;
-  // A backgrounded run has not produced a result yet; its stub output must not read as a pass.
-  if (activity.input.background) return undefined;
+export function deriveVerifications(
+  activity: Activity,
+  seq: number,
+  from?: string,
+): Verification[] {
+  if (activity.kind !== 'command' || activity.input.kind !== 'command') return [];
+  const checks =
+    activity.checks ?? plannedChecks(activity.input.command, activity.input.cwd ?? from);
+  const planned = checks.filter((check) => !check.watch);
+  if (planned.length === 0) return [];
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
   const exit: ExitStatus = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = result?.outputExcerpt ?? activity.errorExcerpt ?? '';
-  const summary = parseRunnerOutput(cls.runner, output, cls.method);
-  // What the output says it was outranks what the command looked like. A compound command is
-  // classified by its first recognisable segment, so `pnpm build && pnpm lint` is typed "build";
-  // when the summary that actually parsed belongs to another method, that reading wins, and the
-  // scope caveat is kept because we still only recorded one run for the whole pipeline.
-  const parsedMethod = summary ? RUNNER_METHOD[summary.runner] : undefined;
-  const method = (parsedMethod ?? cls.method) as typeof cls.method;
-  const caveats: string[] = [];
-  if (result?.truncated) caveats.push('output-truncated');
-  if (cls.scope === 'partial') caveats.push('scope-partial');
-  if (!summary) caveats.push('no-summary-parsed');
-
-  let outcome: VerificationOutcome = 'unknown';
-  let outcomeEpistemic: Verification['outcomeEpistemic'] = 'inferred';
-
-  const exitSaysFail =
+  const stopped = result?.interrupted ? 'interrupted' : result?.timedOut ? 'timed-out' : undefined;
+  const inBackground =
+    activity.input.background === true || /^Command running in background/i.test(output);
+  const runs = withSummaries(planned, output);
+  const exitFails =
     exit.observation === 'inferred-failure' ||
     (exit.observation === 'explicit' && (exit.code ?? 0) !== 0);
-  const exitSaysPass =
+  const exitPasses =
     exit.observation === 'inferred-success' || (exit.observation === 'explicit' && exit.code === 0);
+  const read: Verification['outcomeEpistemic'] =
+    exit.observation === 'explicit' ? 'observed' : 'inferred';
 
-  if (summary && summary.outcome !== 'unknown') {
-    outcome = summary.outcome;
-    if (summary.outcome === 'pass' && exitSaysFail) {
-      outcome = 'partial';
-      caveats.push('exit-summary-mismatch');
-    } else if (summary.outcome === 'fail' && exitSaysPass) {
-      caveats.push('exit-masked');
+  // A failed command without a failure in its output: the first check that did not say it passed.
+  const saysFail = runs.some((run) => run.summary?.outcome === 'fail');
+  const suspect =
+    exitFails && !saysFail
+      ? runs.find((run) => run.summary?.outcome !== 'pass' && !run.check.hiddenBy)
+      : undefined;
+
+  const out: Verification[] = [];
+  for (const [index, run] of runs.entries()) {
+    const { check, summary } = run;
+    const caveats: string[] = [];
+    if (result?.truncated) caveats.push('output-truncated');
+    if (check.scope === 'partial') caveats.push('scope-partial');
+    if (!summary) caveats.push('no-summary-parsed');
+    let derived: DerivedOutcome = { outcome: 'unknown', outcomeEpistemic: 'inferred', caveats };
+    const last = index === runs.length - 1;
+
+    if (activity.status === 'running') caveats.push('still-running');
+    else if (inBackground || check.hiddenBy === 'background') caveats.push('background');
+    else if (stopped) caveats.push(stopped);
+    else if (summary && summary.outcome === 'unknown') {
+      caveats.push('no-tests-ran');
+    } else if (summary && summary.outcome !== 'unknown') {
+      derived = { outcome: summary.outcome, outcomeEpistemic: read, caveats };
+      if (summary.outcome === 'pass' && exitFails && !saysFail && !suspect && last) {
+        if (check.hiddenBy) caveats.push('exit-hidden');
+        else {
+          derived.outcome = 'partial';
+          caveats.push('exit-summary-mismatch');
+        }
+      } else if (summary.outcome === 'fail' && exitPasses) caveats.push('exit-masked');
+      if (check.hiddenBy) derived.outcomeEpistemic = 'inferred';
+    } else if (check.hiddenBy) {
+      caveats.push('exit-hidden', `hidden-by-${check.hiddenBy}`);
+    } else if (exitFails && runs.slice(index + 1).some((later) => later.summary)) {
+      // The shell went on to the next check, so this one passed.
+      derived = { outcome: 'pass', outcomeEpistemic: 'inferred', caveats };
+    } else if (exitFails) {
+      // What stands after the failed step never ran, so it has no result and no row.
+      if (run !== suspect) continue;
+      derived = { outcome: 'fail', outcomeEpistemic: read, caveats };
+      if (check.afterOtherWork || runs.length > 1) caveats.push('failure-not-attributed');
+    } else if (exitPasses) {
+      derived = { outcome: 'pass', outcomeEpistemic: read, caveats };
+      if (exit.observation !== 'explicit') caveats.push('exit-inferred');
+    } else if (exit.observation === 'unknown') caveats.push('not-finished');
+
+    const parsedMethod = runs.length === 1 && summary ? RUNNER_METHOD[summary.runner] : undefined;
+    const method = (parsedMethod ?? check.method) as Verification['method'];
+    const failed = derived.outcome === 'fail' || derived.outcome === 'partial';
+    out.push({
+      id: out.length === 0 ? activity.callId : `${activity.callId}#${out.length + 1}`,
+      callId: activity.callId,
+      turnId: activity.turnId,
+      at: activity.endedAt ?? activity.startedAt,
+      startedAt: activity.startedAt,
+      startSeq: activity.seqCalled,
+      seq,
+      command: activity.input.command,
+      check: check.check,
+      ...(check.folder === undefined ? {} : { folder: check.folder }),
+      runner: summary?.runner ?? check.runner,
+      method,
+      outcome: derived.outcome,
+      counts: summary?.counts,
+      scope: check.scope,
+      exit,
+      outcomeEpistemic: derived.outcomeEpistemic,
+      caveats,
+      failureExcerpt: failed ? tail(output, 800) : undefined,
+      stale: false,
+    });
+  }
+  return out;
+}
+
+interface CheckedRun {
+  check: PlannedCheck;
+  summary?: RunnerSummary;
+}
+
+/**
+ * Gives each check the summary it printed. Checks of one kind whose summaries cannot be told apart
+ * become one run with the sum, in no particular folder when they ran in several.
+ */
+function withSummaries(checks: readonly PlannedCheck[], output: string): CheckedRun[] {
+  if (checks.length === 1 && checks[0]) {
+    const summary = addSummaries(parseRunnerSummaries(checks[0].runner, output, checks[0].method));
+    return [{ check: checks[0], ...(summary ? { summary } : {}) }];
+  }
+  const out: CheckedRun[] = [];
+  const done = new Set<PlannedCheck>();
+  for (const check of checks) {
+    if (done.has(check)) continue;
+    const alike = checks.filter((c) => c.method === check.method);
+    for (const c of alike) done.add(c);
+    const byRunner = new Map<string, RunnerSummary[]>();
+    for (const c of alike) {
+      const found = parseRunnerSummaries(c.runner, output, c.method).filter(
+        (s) => (RUNNER_METHOD[s.runner] ?? c.method) === c.method,
+      );
+      if (found[0]) byRunner.set(found[0].runner, found);
     }
-    outcomeEpistemic = exit.observation === 'explicit' ? 'observed' : 'inferred';
-  } else if (exitSaysFail) {
-    outcome = 'fail';
-    outcomeEpistemic = exit.observation === 'explicit' ? 'observed' : 'inferred';
-  } else if (exitSaysPass) {
-    outcome = 'pass';
-    outcomeEpistemic = exit.observation === 'explicit' ? 'observed' : 'inferred';
-    if (exit.observation !== 'explicit') caveats.push('exit-inferred');
-  } else {
-    outcome = 'unknown';
+    const summaries = [...byRunner.values()].flat();
+    if (summaries.length === 0) for (const c of alike) out.push({ check: c });
+    else if (summaries.length === alike.length && byRunner.size === 1)
+      alike.forEach((c, i) => {
+        const summary = summaries[i];
+        out.push({ check: c, ...(summary ? { summary } : {}) });
+      });
+    else {
+      const last = alike.at(-1) ?? check;
+      const folders = new Set(alike.map((c) => c.folder));
+      const { folder: _folder, ...rest } = last;
+      const summary = addSummaries(summaries);
+      out.push({
+        check: {
+          ...rest,
+          ...(folders.size === 1
+            ? last.folder === undefined
+              ? {}
+              : { folder: last.folder }
+            : { folder: null }),
+          check: alike.map((c) => c.check).join(' + '),
+          scope: alike.some((c) => c.scope === 'partial') ? 'partial' : last.scope,
+        },
+        ...(summary ? { summary } : {}),
+      });
+    }
   }
-  if (activity.status === 'running') outcome = 'unknown';
-  if (result?.interrupted || result?.timedOut) {
-    outcome = 'unknown';
-    caveats.push(result.interrupted ? 'interrupted' : 'timed-out');
-  }
-
-  const failureExcerpt =
-    outcome === 'fail' || outcome === 'partial' ? tail(output, 800) : undefined;
-
-  return {
-    id: activity.callId,
-    callId: activity.callId,
-    turnId: activity.turnId,
-    at: activity.endedAt ?? activity.startedAt,
-    seq,
-    command: activity.input.command,
-    runner: summary?.runner ?? cls.runner,
-    method,
-    outcome,
-    counts: summary?.counts,
-    scope: cls.scope,
-    exit,
-    outcomeEpistemic,
-    caveats,
-    failureExcerpt,
-    stale: false,
-  };
+  return out.sort((a, b) => checks.indexOf(a.check) - checks.indexOf(b.check));
 }
 
 function tail(text: string, n: number): string {
@@ -246,8 +332,8 @@ export function extractNoruCaptureMetadata(
 }
 
 /**
- * Turns a completed or failed Palate `check_design` or Noru Flow (`get_latest_capture`,
- * `get_capture`, `list_captures`) MCP activity into a first-class `'design'` Verification receipt.
+ * Turns a finished Palate `check_design` call into a `'design'` Verification. A screenshot is a look
+ * at the screen and no check, so a capture tool never gets one.
  */
 export function deriveMcpVerification(
   activity: Activity | LegacyMcpActivityLike,
@@ -256,75 +342,27 @@ export function deriveMcpVerification(
 ): Verification | undefined {
   const mcp = resolveMcpServerAndTool(activity);
   if (!mcp) return undefined;
-  const { server, tool, baseTool } = mcp;
+  const { server, tool } = mcp;
 
   const matchesCheckDesign =
     tool === 'check_design' ||
     tool.endsWith('__check_design') ||
     (server.toLowerCase().includes('palate') && tool.toLowerCase().includes('check_design'));
-  const matchesNoru = isNoruMcpTool(server, tool);
 
-  if (!matchesCheckDesign && !matchesNoru) return undefined;
+  if (!matchesCheckDesign) return undefined;
 
   if (activity.status !== 'completed' && activity.status !== 'failed') {
     return undefined;
   }
 
   const resultSummary = extractActivitySummaryText(activity);
-
-  const summaryFailed =
-    typeof resultSummary === 'string' &&
-    (/\b(fail|failed|violation|error)\b/i.test(resultSummary) ||
-      /"passed":\s*false/i.test(resultSummary));
-  const passed = activity.status === 'completed' && !summaryFailed;
+  // Only the tool's own answer counts. Words such as "failed" in a description prove nothing.
+  const said = /\\?"passed\\?"\s*:\s*(true|false)/.exec(resultSummary ?? '')?.[1];
+  const outcome: VerificationOutcome =
+    said === undefined ? 'unknown' : said === 'true' ? 'pass' : 'fail';
   const timestamp = activity.endedAt ?? activity.startedAt;
   const id = (activity as LegacyMcpActivityLike).id ?? activity.callId ?? `mcp-${seq}`;
   const callId = activity.callId ?? id;
-  const outcome: VerificationOutcome = passed ? 'pass' : 'fail';
-
-  if (matchesNoru) {
-    const noruMeta = extractNoruCaptureMetadata(activity);
-    const metaParts = [
-      noruMeta?.captureId,
-      noruMeta?.target,
-      noruMeta?.dimensions,
-      noruMeta?.ocrSummary,
-    ].filter(Boolean);
-    const formattedSummary =
-      metaParts.length > 0 ? metaParts.join(' · ') : (resultSummary ?? `noru:${baseTool}`);
-
-    return {
-      id,
-      callId,
-      turnId: activity.turnId,
-      at: timestamp,
-      timestamp,
-      seq,
-      method: 'design',
-      command: `noru:${baseTool}`,
-      runner: 'noru',
-      scope: 'full',
-      targets: touchedFiles ?? [],
-      passed,
-      outcome,
-      exitCode: passed ? 0 : 1,
-      summary: formattedSummary,
-      visualObservation: {
-        ...(noruMeta?.captureId ? { captureId: noruMeta.captureId } : {}),
-        ...(noruMeta?.target ? { target: noruMeta.target } : {}),
-        ...(noruMeta?.dimensions ? { dimensions: noruMeta.dimensions } : {}),
-        hasOcrOrAx: Boolean(noruMeta?.ocrSummary),
-        ...(noruMeta?.ocrSummary
-          ? { ocrSummary: noruMeta.ocrSummary, ocrOrAxSummary: noruMeta.ocrSummary }
-          : {}),
-      },
-      exit: { code: passed ? 0 : 1, observation: 'explicit' },
-      outcomeEpistemic: 'observed',
-      caveats: [],
-      failureExcerpt: !passed && resultSummary ? tail(resultSummary, 800) : undefined,
-      stale: false,
-    };
-  }
 
   return {
     id,
@@ -338,14 +376,13 @@ export function deriveMcpVerification(
     runner: server || 'palate',
     scope: 'full',
     targets: touchedFiles ?? [],
-    passed,
+    ...(outcome === 'unknown' ? {} : { passed: outcome === 'pass' }),
     outcome,
-    exitCode: passed ? 0 : 1,
     summary: resultSummary,
-    exit: { code: passed ? 0 : 1, observation: 'explicit' },
-    outcomeEpistemic: 'observed',
-    caveats: [],
-    failureExcerpt: !passed && resultSummary ? tail(resultSummary, 800) : undefined,
+    exit: { observation: 'unknown' },
+    outcomeEpistemic: outcome === 'unknown' ? 'inferred' : 'observed',
+    caveats: outcome === 'unknown' ? ['no-summary-parsed'] : [],
+    failureExcerpt: outcome === 'fail' && resultSummary ? tail(resultSummary, 800) : undefined,
     stale: false,
   };
 }

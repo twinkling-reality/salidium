@@ -13,6 +13,7 @@ import type {
   ToolKind,
   ToolResult,
 } from '@salidium/protocol';
+import type { PlannedCheck } from '../verification/classifyCommand.ts';
 
 /**
  * Derived semantic state of one agent session. Produced by folding canonical events with the
@@ -131,6 +132,8 @@ export interface Activity {
   startedAt: string;
   endedAt?: string;
   durationMs?: number;
+  /** The checks of a command too long to keep whole, read before it was cut. */
+  checks?: PlannedCheck[];
   status: ActivityStatus;
   /** Conflicting terminal records were observed for this call; no later duplicate may pick one. */
   sourceConflict?: boolean;
@@ -211,6 +214,13 @@ export interface Verification {
   counts?: VerificationCounts;
   scope: 'full' | 'partial' | 'unknown';
   exit: ExitStatus;
+  /** When the run began. A run that began before an edit did not see it. */
+  startedAt?: string;
+  startSeq?: number;
+  /** The one check inside `command` this run reports on, without wrappers and folders. */
+  check?: string;
+  /** Where it ran. Null: the command names a place that cannot be read. */
+  folder?: string | null;
   /** How the outcome was established: exit code observed, summary parsed, or both. */
   outcomeEpistemic: Epistemic;
   caveats: string[];

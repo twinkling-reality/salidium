@@ -130,9 +130,8 @@ describe('core epistemic invariants: explainer isolation, verification coverage,
     const now = Date.parse('2026-11-15T11:05:00.000Z');
     const view = projectSession(state, now);
 
-    // Design verification receipt itself is recorded honestly
-    expect(view.verified.byMethod?.design?.status).toBe('passed');
-    expect(view.verified.byMethod?.design?.command).toBe('noru:get_latest_capture');
+    // A screenshot is no check
+    expect(view.verified.runs).toEqual([]);
 
     // Edited .ts file MUST remain unverified, and changes-unverified MUST stay open
     const editedFile = view.changes.files.find((f) => f.path.endsWith('reducer.ts'));

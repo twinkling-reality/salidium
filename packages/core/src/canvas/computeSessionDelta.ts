@@ -5,6 +5,7 @@ import {
   coversCodeVerification,
   isCodeCoveringMethod,
 } from '../verification/deriveVerification.ts';
+import { compareRuns, openFailures } from '../verification/judgeRuns.ts';
 import type { CanvasLinksInput } from './composeCanvasSpec.ts';
 import { VERIFICATION_METHODS } from './composeCanvasSpec.ts';
 
@@ -65,10 +66,7 @@ export function resolveAutoCanvasLens(
   view: SessionView,
   displayedExplanation?: Explanation,
 ): 'brief' | 'system' | 'sequence' | 'narrative' | 'verification' {
-  const hasFailingCheck = view.verified.runs.some(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  );
-  if (hasFailingCheck) {
+  if (openFailures(view.verified.runs).length > 0) {
     return 'system';
   }
   if (displayedExplanation) {
@@ -94,12 +92,7 @@ export function computeSessionDelta(
   scope: SessionDeltaScope,
   links?: CanvasLinksInput | null,
 ): SessionDeltaSummary {
-  const chronologicalRuns = [...view.verified.runs].sort((a, b) => {
-    if (a.seq !== undefined && b.seq !== undefined && a.seq !== b.seq) {
-      return a.seq - b.seq;
-    }
-    return a.at.localeCompare(b.at);
-  });
+  const chronologicalRuns = [...view.verified.runs].sort(compareRuns);
 
   const fullPassRuns = chronologicalRuns.filter((r) => coversCodeVerification(r));
   const lastPassRun = fullPassRuns[fullPassRuns.length - 1];
@@ -171,9 +164,7 @@ export function computeSessionDelta(
     }
   };
 
-  const regressedChecks = chronologicalRuns.filter(
-    (r) => isRunInScope(r) && (r.outcome === 'fail' || r.outcome === 'partial'),
-  );
+  const regressedChecks = openFailures(view.verified.runs).filter(isRunInScope).reverse();
   const newlyPassingChecks = chronologicalRuns.filter(
     (r) => isRunInScope(r) && r.outcome === 'pass',
   );
@@ -296,8 +287,9 @@ export function computeSessionDelta(
     if (methodRuns.length === 0) continue;
     const latestMethodRun = methodRuns[methodRuns.length - 1];
     if (!latestMethodRun) continue;
-    const scopedMethodRuns = methodRuns.filter((r) => isRunInScope(r));
-    const latestScoped = scopedMethodRuns[scopedMethodRuns.length - 1];
+    const latestScoped =
+      regressedChecks.findLast((r) => r.method === method) ??
+      methodRuns.findLast((r) => isRunInScope(r) && r.outcome !== 'unknown');
     const priorPass = methodRuns.some((r) => r.outcome === 'pass' && !isRunInScope(r));
     const anyPass = methodRuns.some((r) => r.outcome === 'pass');
 

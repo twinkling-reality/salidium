@@ -719,7 +719,7 @@ function safeVerificationMethodLabel(row: { method: string; runner?: string }): 
  */
 function minimizeConsumerBriefView(state: RunState, view: SessionView): SessionView {
   const sanitizeRun = <R extends SessionView['verified']['runs'][number]>(r: R): R => {
-    const { failureExcerpt: _fe, visualObservation, ...rest } = r;
+    const { failureExcerpt: _fe, check: _check, folder: _folder, visualObservation, ...rest } = r;
     const cleanVisual = visualObservation
       ? {
           ...(visualObservation.captureId !== undefined

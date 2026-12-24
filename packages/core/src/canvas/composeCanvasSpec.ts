@@ -19,7 +19,7 @@ import type {
 import type { FileRow, SessionView } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
 import type { Explanation } from '../state/runState.ts';
-import { coversCodeVerification } from '../verification/deriveVerification.ts';
+import { isFullCodePass, openFailures } from '../verification/judgeRuns.ts';
 import type { SessionDeltaSummary } from './computeSessionDelta.ts';
 
 export const VERIFICATION_METHODS = ['test', 'typecheck', 'lint', 'build', 'design'] as const;
@@ -139,9 +139,7 @@ export function composeCanvasSpec(
   const files = view.changes.files;
   const recommendedDensity: 'files' | 'modules' = files.length >= 7 ? 'modules' : 'files';
 
-  const failingRuns = view.verified.runs.filter(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  );
+  const failingRuns = openFailures(view.verified.runs);
   const openAttentionGroups = view.review.groups.filter(
     (g) => g.severity === 'high' || g.severity === 'medium',
   );
@@ -554,10 +552,11 @@ export function composeCanvasBrief(
   const { links, explanation = view.explained, delta } = options;
   const validRefs = collectValidCanvasRefs(view, links);
   const files = view.changes.files;
-  const failingRuns = view.verified.runs.filter(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  );
-  const checkOutcomes = view.verified.runs.slice(-8).map((r) => r.outcome);
+  const failingRuns = openFailures(view.verified.runs);
+  const checkOutcomes = view.verified.runs
+    .slice(0, 8)
+    .reverse()
+    .map((r) => r.outcome);
 
   // Build lookup of file paths to canonical FileRow
   const fileByPath = new Map<string, FileRow>();
@@ -1142,7 +1141,7 @@ export function composeCanvasBrief(
 
   if (failingRuns.length > 0) {
     verRelation = 'concession';
-    const failRun = failingRuns[failingRuns.length - 1] ?? failingRuns[0];
+    const [failRun] = failingRuns;
     if (failRun) {
       verEpistemic = failRun.epistemic;
       verSegs.push(
@@ -1213,7 +1212,7 @@ export function composeCanvasBrief(
     }
   } else if (files.length > 0 && unverifiedFiles.length > 0) {
     verRelation = 'concession';
-    const latestRun = view.verified.runs[view.verified.runs.length - 1];
+    const [latestRun] = view.verified.runs;
     const topUnver = unverifiedFiles[0];
     if (latestRun && topUnver) {
       verEpistemic = latestRun.epistemic;
@@ -1239,16 +1238,16 @@ export function composeCanvasBrief(
       } else {
         verSegs.push({
           kind: 'text',
-          text: ` was edited afterward without a subsequent full-scope check (${files.length - 1}/${files.length} files verified).`,
+          text: ` has no full-scope check after its last edit that covers it (${files.length - 1}/${files.length} files verified).`,
         });
       }
     }
   } else if (files.length > 0) {
     // All edited files are verified
     const passRun =
-      view.verified.runs.find((r) => coversCodeVerification(r)) ??
-      [...view.verified.runs].reverse().find((r) => r.outcome === 'pass') ??
-      view.verified.runs[view.verified.runs.length - 1];
+      view.verified.runs.find((r) => r.method === 'test' && !r.stale && isFullCodePass(r)) ??
+      view.verified.runs.find(isFullCodePass) ??
+      view.verified.runs[0];
     if (passRun) {
       verEpistemic = passRun.epistemic;
       verSegs.push(
@@ -1278,7 +1277,7 @@ export function composeCanvasBrief(
       }
     }
   } else if (view.verified.runs.length > 0) {
-    const latestRun = view.verified.runs[view.verified.runs.length - 1];
+    const [latestRun] = view.verified.runs;
     if (latestRun) {
       verEpistemic = latestRun.epistemic;
       verSegs.push(
@@ -1357,7 +1356,7 @@ export function composeCanvasBrief(
     }
     focusSegs.push({ kind: 'text', text: '.' });
   } else if (failingRuns.length > 0) {
-    const failRun = failingRuns[failingRuns.length - 1] ?? failingRuns[0];
+    const [failRun] = failingRuns;
     const topUnver = unverifiedFiles[0] ?? rankedFiles[0];
     if (failRun) {
       focusSegs.push(
@@ -1533,7 +1532,12 @@ export function composeCanvasBrief(
 
   // `view.verified.runs` is ordered newest-first
   const methodEntries: CanvasVerificationMethodEntry[] = VERIFICATION_METHODS.map((method) => {
-    const latestRun = view.verified.runs.find((r) => r.method === method);
+    // A failure stays open until a check closes it, and a run nobody saw end changes nothing.
+    const ofMethod = view.verified.runs.filter((r) => r.method === method);
+    const latestRun =
+      failingRuns.find((r) => r.method === method) ??
+      ofMethod.find((r) => r.outcome !== 'unknown') ??
+      ofMethod[0];
     if (!latestRun) {
       return {
         method,
@@ -1542,9 +1546,9 @@ export function composeCanvasBrief(
       };
     }
     const status: CanvasVerificationMethodEntry['status'] =
-      latestRun.outcome === 'fail'
+      latestRun.outcome === 'fail' || latestRun.outcome === 'partial'
         ? 'failed'
-        : latestRun.stale
+        : latestRun.stale || latestRun.scope === 'partial'
           ? 'unverified'
           : latestRun.outcome === 'pass'
             ? 'verified'

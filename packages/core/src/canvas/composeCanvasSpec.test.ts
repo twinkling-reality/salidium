@@ -502,7 +502,7 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
     );
     expect(palatePass?.method).toBe('design');
     expect(palatePass?.passed).toBe(true);
-    expect(palatePass?.exitCode).toBe(0);
+    expect(palatePass?.exitCode).toBeUndefined();
     expect(palatePass?.command).toBe('palate:check_design');
     expect(palatePass?.targets).toEqual(['packages/ui/src/App.tsx']);
 
@@ -520,7 +520,7 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
     );
     expect(palateFail?.method).toBe('design');
     expect(palateFail?.passed).toBe(false);
-    expect(palateFail?.exitCode).toBe(1);
+    expect(palateFail?.exitCode).toBeUndefined();
 
     // 2. Noru Flow visual observation receipts & extractNoruCaptureMetadata
     const noruActivity = {
@@ -541,17 +541,8 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
       ocrOrAxSummary: 'Salidium SessionCanvas header rendered cleanly',
     });
 
-    const noruReceipt = deriveMcpVerification(noruActivity, 14, ['packages/ui/src/App.tsx']);
-    expect(noruReceipt?.method).toBe('design');
-    expect(noruReceipt?.passed).toBe(true);
-    expect(noruReceipt?.command).toBe('noru:get_latest_capture');
-    expect(noruReceipt?.visualObservation?.captureId).toBe('capture_01J9XYZ88A');
-    expect(noruReceipt?.visualObservation?.target).toBe('frontmost_window');
-    expect(noruReceipt?.visualObservation?.dimensions).toBe('1440x900');
-    expect(noruReceipt?.visualObservation?.hasOcrOrAx).toBe(true);
-    expect(noruReceipt?.summary).toContain('capture_01J9XYZ88A');
-    expect(noruReceipt?.summary).toContain('frontmost_window');
-    expect(noruReceipt?.summary).toContain('1440x900');
+    // A screenshot is a look at the screen, so it is no check and gets no result.
+    expect(deriveMcpVerification(noruActivity, 14, ['packages/ui/src/App.tsx'])).toBeUndefined();
 
     // 3. Full reducer flow with MCP check_design + worktree lane tracking on file.located
     const sessionId = 'claude-code:palate-worktree';
@@ -597,7 +588,7 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
       ),
       b.toolCompleted('mcp-call-1', 'mcp__palate__check_design', {
         kind: 'generic',
-        excerpt: '0 violations, design check passed',
+        excerpt: '{"passed": true, "violations": 0}',
       }),
       b.turnEnded(),
     ]) {

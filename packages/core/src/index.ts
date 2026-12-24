@@ -133,8 +133,11 @@ export {
   COVERS_CODE_METHODS,
   coversCodeVerification,
   deriveMcpVerification,
-  deriveVerification,
+  deriveVerifications,
   extractNoruCaptureMetadata,
   isCodeCoveringMethod,
 } from './verification/deriveVerification.ts';
+export type { JudgedFile, JudgedRun } from './verification/judgeRuns.ts';
+export { compareRuns, coversFile, newestRun, openFailures } from './verification/judgeRuns.ts';
+export { judgeSession, type SessionJudgment } from './verification/judgeSession.ts';
 export { parseRunnerOutput, stripAnsi } from './verification/parseRunnerOutput.ts';

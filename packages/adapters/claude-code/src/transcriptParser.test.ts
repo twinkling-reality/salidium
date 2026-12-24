@@ -378,7 +378,9 @@ describe('ClaudeCodeTranscriptParser', () => {
         exit: activity?.exit,
         durationMs: activity?.durationMs,
         eventIds: activity?.eventIds,
-        verification: state.verifications.map(({ seq: _seq, ...verification }) => verification),
+        verification: state.verifications.map(
+          ({ seq: _seq, startSeq: _startSeq, ...verification }) => verification,
+        ),
       };
     };
     expect(reconcileFailure(true)).toEqual(reconcileFailure(false));

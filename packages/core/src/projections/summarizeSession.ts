@@ -1,6 +1,8 @@
 import type { SessionSummary, SessionTrustState, SessionTrustSummary } from '@salidium/protocol';
 import type { ReviewSeverity, RunState } from '../state/runState.ts';
-import { coversCodeVerification } from '../verification/deriveVerification.ts';
+import { COVERS_CODE_METHODS } from '../verification/deriveVerification.ts';
+import { newestRun } from '../verification/judgeRuns.ts';
+import { judgeSession } from '../verification/judgeSession.ts';
 
 /** A session silent for this long is not credibly "working" (transcript-only sessions never signal their end). */
 export const WORKING_STALE_MS = 15 * 60_000;
@@ -47,38 +49,23 @@ function deriveTrustSummary(state: RunState): SessionTrustSummary {
     return b.count - a.count;
   });
 
-  const lastVerification = state.verifications[state.verifications.length - 1];
-  const hasFailingCheck =
-    lastVerification?.outcome === 'fail' ||
-    lastVerification?.outcome === 'partial' ||
-    state.verifications.some((v) => !v.stale && (v.outcome === 'fail' || v.outcome === 'partial'));
-
-  const editedFiles = Object.values(state.files);
-  let lastCodePassSeq = 0;
-  for (const v of state.verifications) {
-    if (coversCodeVerification(v)) {
-      if (v.seq > lastCodePassSeq) lastCodePassSeq = v.seq;
-    }
-  }
-
-  let trustState: SessionTrustState;
-  if (hasFailingCheck) {
-    trustState = 'failed';
-  } else if (editedFiles.length === 0 && state.counters.filesChanged === 0) {
-    trustState = 'read-only';
-  } else if (
-    editedFiles.length > 0 &&
-    lastCodePassSeq > 0 &&
-    editedFiles.every((f) => f.lastChangeSeq <= lastCodePassSeq)
-  ) {
-    trustState = 'verified';
-  } else {
-    trustState = 'unchecked';
-  }
+  // The same judgment as the report's verdict, so the list never says something else.
+  const judged = judgeSession(state);
+  const kinds = new Set([...judged.covered.values()].map((run) => run.method));
+  const checkedBy = COVERS_CODE_METHODS.find((method) => kinds.has(method));
+  const trustState: SessionTrustState =
+    judged.failures.length > 0
+      ? 'failed'
+      : judged.covered.size + judged.uncovered.length === 0
+        ? 'read-only'
+        : judged.uncovered.length === 0
+          ? 'verified'
+          : 'unchecked';
 
   const top = rankedGroups[0];
   return {
     state: trustState,
+    ...(trustState === 'verified' && checkedBy ? { checkedBy } : {}),
     warningGroups: rankedGroups.length,
     ...(top
       ? {
@@ -92,7 +79,7 @@ function deriveTrustSummary(state: RunState): SessionTrustSummary {
 
 /** Compact list-row summary derived from state. `now` only affects the staleness rule above. */
 export function summarizeSession(state: RunState, now: number = Date.now()): SessionSummary {
-  const lastVerification = state.verifications[state.verifications.length - 1];
+  const lastVerification = newestRun(state.verifications);
   const promptTitle = state.title ? undefined : firstPromptTitle(state);
   const trust = deriveTrustSummary(state);
   return {

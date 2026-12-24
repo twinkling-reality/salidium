@@ -110,7 +110,7 @@ function verifiedSession(): CanonicalEvent[] {
       .edit('c2b', `${CWD}/src/payments/ChargeService.test.ts`, 6, 0)
       .map((event) => ({ ...event, agentId: 'reviewer' }) as StoredEvent),
     b.raw({ id: 'thinking:1', kind: 'agent.thinking', chars: 1200 } as never),
-    ...b.command('c3', `pnpm test ${CONSUMER_CANARIES.command}`, VITEST_PASS, { exitCode: 0 }),
+    ...b.command('c3', `NOTE=${CONSUMER_CANARIES.command} pnpm test`, VITEST_PASS, { exitCode: 0 }),
     b.message(
       `All tests pass. The staging key ${CONSUMER_SECRET} was never used by the fix, nor was {"password":"${CONSUMER_JSON_SECRET}"}.`,
     ),

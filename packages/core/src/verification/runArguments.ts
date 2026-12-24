@@ -1,0 +1,101 @@
+/** What the arguments of a runner say about how much of the project it checks. */
+
+/** Options that make a runner print something about itself, or stop before it checks anything. */
+const NOTHING_CHECKED =
+  /(?:^|\s)(?:--version|--help|-h|--list|--listTests|--list-tests|--collect-only|--co|--no-run|--dry-run|--showConfig|--init|--print-config|--listFilesOnly|-showBuildSettings|-list|-version|-showsdks|-showdestinations)(?=\s|=|$)/;
+
+export function reportsNothing(runner: string, text: string): boolean {
+  if (NOTHING_CHECKED.test(text)) return true;
+  if (runner === 'vitest') return /^vitest\s+(?:list|init|-v)(?:\s|$)/.test(text);
+  if (runner === 'tsc' || runner === 'jest') return /^\S+\s+-v(?:\s|$)/.test(text);
+  if (runner === 'make') return /\s(?:-n|--just-print|-q)(?:\s|$)/.test(text);
+  if (runner === 'xcodebuild')
+    return /\s(?:clean|archive)\s*$/.test(text) && !/\s(?:build|test)(?:\s|$)/.test(text);
+  return false;
+}
+
+/** Options that choose some of the tests, whatever their value is. */
+const NARROWING =
+  /(?:^|\s)(?:-k|-t|-m|--grep|-g|--grep-invert|-G|--filter|--skip|-run|-skip|-?-only-testing(?::\S+)?|-?-skip-testing(?::\S+)?|--testNamePattern|--testPathPatterns?|--testPathIgnorePatterns|--tests|-Dtest|-pl|--shard|--changed|--onlyChanged|--onlyFailures|--only-changed|--last-failed|--lf|--related|--findRelatedTests|--package|--exclude|--lib|--bins?|--doc|--example|--deselect|--ignore|--testsuite|--group)(?=\s|=|$)/;
+
+/** Options whose next word is a value and never a file or a name to run. */
+const VALUED = new Set(
+  (
+    '-c --config -r --reporter --reporters --outputFile -p --project --root --rootDir --rootdir -n ' +
+    '--numprocesses --dist --maxfail --tb --cov --cov-report --cov-config -o --output --outDir -j ' +
+    '--jobs --workers --maxWorkers --minWorkers --pool --environment --env --testTimeout ' +
+    '--test-timeout --hookTimeout --timeout -timeout --retries --retry --repeat-each -count -parallel ' +
+    '-coverprofile -covermode -coverpkg -tags -cpu --features --target --profile --manifest-path ' +
+    '--target-dir --message-format --color --format --formatter --logger -l --configuration ' +
+    '--verbosity -v --framework --results-directory --seed --sequence --coverageReporters ' +
+    '--coverageDirectory --log-level --loglevel --mode --base --browser --trace --config-file ' +
+    '--package-path --scratch-path --build-path -scheme -destination -project -workspace -sdk ' +
+    '-configuration -derivedDataPath -resultBundlePath -testPlan --require --ext --rulesdir ' +
+    '--max-warnings --cache-location'
+  ).split(' '),
+);
+/** `-v` takes a value for dotnet only. */
+const valued = (runner: string, option: string) =>
+  VALUED.has(option) && (option !== '-v' || runner === 'dotnet');
+
+/** Subcommands and other words that belong to the runner and choose nothing. */
+const OWN_WORDS: Readonly<Record<string, RegExp>> = {
+  vitest: /^(?:run|watch|dev|related|bench)$/,
+  playwright: /^test$/,
+  cargo: /^(?:nextest|run|test)$/,
+  clippy: /^clippy$/,
+  'cargo-build': /^(?:build|check)$/,
+  go: /^test$/,
+  'go-build': /^(?:build|vet)$/,
+  swift: /^test$/,
+  'swift-build': /^build$/,
+  dotnet: /^test$/,
+  mix: /^test$/,
+  gradle: /^(?::?[\w-]+:)?(?:test|clean|build|check|assemble)$/,
+  maven: /^(?:clean|test|verify|install|package|compile)$/,
+  xcodebuild: /./,
+  biome: /^(?:check|lint|ci)$/,
+  ruff: /^(?:check|format)$/,
+  'golangci-lint': /^run$/,
+  'vite-build': /^build$/,
+  make: /./,
+};
+
+/** The whole project under its usual names. */
+const EVERYTHING = /^(?:\.|\.\/|\.\/\.\.\.|\.\.\.|\*\*?|all)$/;
+/** The folders that hold all tests of a project, by custom. */
+const ALL_TESTS = /^(?:\.\/)?(?:tests?|spec|specs|__tests__)\/?$/;
+
+/**
+ * Whether the arguments leave part of the project out: a file, a folder, a name or a filter. The word
+ * after an option that is not known to take a value counts, because claiming a subset is the safer error.
+ */
+export function isNarrowed(runner: string, method: string, text: string): boolean {
+  if (NARROWING.test(text)) return true;
+  const script = runner === 'npm-script';
+  let words = text.split(/\s+/).slice(1);
+  if (script) {
+    // `npm run test:unit -- a.test.ts`: the manager's own words end at the script's name.
+    const name = words.findIndex((word) => word !== 'run' && !word.startsWith('-'));
+    words = words.slice(name + 1).filter((word) => word !== '--');
+  }
+  const own = OWN_WORDS[runner];
+  for (let i = 0; i < words.length; i += 1) {
+    const word = (words[i] ?? '').replace(/^["']|["']$/g, '');
+    if (word === '' || word === '--') continue;
+    if (word.startsWith('-')) {
+      if (word.includes('=')) continue;
+      if (valued(runner, word)) i += 1;
+      // A module path of Go or a package of cargo behind `-p` names one part.
+      if (word === '-p' && /^cargo|^clippy/.test(runner)) return true;
+      continue;
+    }
+    if (own?.test(word) || EVERYTHING.test(word) || /\/\.\.\.$/.test(word)) {
+      if (/\/\.\.\.$/.test(word) && word !== './...') return true;
+      continue;
+    }
+    if (method === 'test' && ALL_TESTS.test(word)) continue;
+    return true;
+  }
+  return false;
+}

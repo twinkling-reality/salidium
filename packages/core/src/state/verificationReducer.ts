@@ -1,6 +1,7 @@
 import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { detectGitCommand } from '../verification/classifyCommand.ts';
-import { deriveMcpVerification, deriveVerification } from '../verification/deriveVerification.ts';
+import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
+import { openFailures } from '../verification/judgeRuns.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { msBetween } from './fidelity.ts';
 import type { Activity, RunState, Turn, Verification } from './runState.ts';
@@ -57,11 +58,10 @@ export function onCommandCompleted(
     }
   }
 
-  const verification = deriveVerification(a, e.seq);
-  if (verification) {
+  const verifications = deriveVerifications(a, e.seq, state.cwd || undefined);
+  for (const verification of verifications)
     recordVerification(state, a, verification, e, log, turn);
-    return;
-  }
+  if (verifications.length > 0) return;
 
   if (e.isError) {
     state.issues.push({
@@ -105,7 +105,7 @@ export function recordVerification(
       caveats: verification.caveats,
     });
   }
-  if (verification.outcome === 'fail') {
+  if (verification.outcome === 'fail' || verification.outcome === 'partial') {
     state.issues.push({
       id: `verification:${verification.id}`,
       kind: 'commandFailed',
@@ -114,16 +114,48 @@ export function recordVerification(
       ts: e.ts,
       callId: a.callId,
     });
-  } else if (verification.outcome === 'pass' && verification.scope !== 'partial') {
+  } else if (
+    verification.outcome === 'pass' &&
+    state.issues.some(
+      (issue) => issue.resolvedSeq === undefined && issue.id.startsWith('verification:'),
+    )
+  ) {
+    const open = new Set(
+      openFailures(state.verifications, { every: true }).map((v) => `verification:${v.id}`),
+    );
     for (const issue of state.issues) {
       if (
         issue.kind === 'commandFailed' &&
         issue.resolvedSeq === undefined &&
-        issue.id.startsWith('verification:')
+        issue.id.startsWith('verification:') &&
+        !open.has(issue.id)
       )
         issue.resolvedSeq = e.seq;
     }
   }
+}
+
+/** Why the result of a run is not known, in one sentence. */
+export function whyUnknown(v: {
+  outcome: string;
+  runner?: string;
+  method?: string;
+  caveats?: string[];
+}): string | undefined {
+  if (v.outcome !== 'unknown') return undefined;
+  const has = (caveat: string) => v.caveats?.includes(caveat) ?? false;
+  const who = v.runner && v.runner !== 'npm-script' ? v.runner : 'The check';
+  if (has('no-tests-ran')) return `${who} found no tests to run.`;
+  if (has('background')) return 'The result of the background run was not observed.';
+  if (has('source-conflict')) return 'The provider records disagree about the result.';
+  if (has('interrupted') || has('not-finished'))
+    return `${who} was refused, cancelled or cut off before it finished.`;
+  if (has('timed-out')) return `${who} ran out of time.`;
+  if (has('exit-hidden'))
+    return `${who} printed no errors, and ${
+      has('hidden-by-pipe') ? 'the pipe' : 'a later step of the command'
+    } hid its exit code.`;
+  return undefined;
 }
 
 export function describeVerification(v: {
@@ -167,7 +199,8 @@ export function describeVerification(v: {
       return `Tests failed${runner}${partial}`;
     }
     if (v.outcome === 'partial') return `Tests passed but command failed${runner}`;
-    return `Test run result unknown${runner}`;
+    if (v.caveats?.includes('no-tests-ran')) return `No tests ran${runner}`;
+    return `Test run result not known${runner}`;
   }
   const label =
     v.method === 'typecheck'
@@ -182,8 +215,8 @@ export function describeVerification(v: {
   if (v.outcome === 'pass') return `${label} passed${runner}`;
   if (v.outcome === 'fail')
     return `${label} failed${runner}${c?.failed ? ` (${c.failed} error${c.failed === 1 ? '' : 's'})` : ''}`;
-  if (v.outcome === 'partial') return `${label} partially passed${runner}`;
-  return `${label} result unknown${runner}`;
+  if (v.outcome === 'partial') return `${label} passed but command failed${runner}`;
+  return `${label} result not known${runner}`;
 }
 
 /**
@@ -204,7 +237,10 @@ export function markSourceConflict(
   const turn = a.turnId ? state.turns.find((candidate) => candidate.id === a.turnId) : undefined;
   const previous = state.verifications.find((v) => v.callId === a.callId);
   state.verifications = state.verifications.filter((v) => v.callId !== a.callId);
-  if (turn) turn.verificationIds = turn.verificationIds.filter((id) => id !== a.callId);
+  if (turn)
+    turn.verificationIds = turn.verificationIds.filter(
+      (id) => id !== a.callId && !id.startsWith(`${a.callId}#`),
+    );
   state.issues = state.issues.filter((issue) => issue.callId !== a.callId);
   state.review = state.review.filter(
     (item) =>
@@ -232,7 +268,7 @@ export function markSourceConflict(
   };
   state.running = state.running.filter((id) => id !== a.callId);
 
-  const derived = deriveVerification(a, e.seq);
+  const [derived] = deriveVerifications(a, e.seq, state.cwd || undefined);
   if (derived) {
     const conflict: Verification = {
       ...derived,
@@ -290,7 +326,8 @@ export function recordToolFailure(
   log: ChangeLog,
 ) {
   if (a.kind === 'command' && a.input.kind === 'command') {
-    const inconclusive = e.cause === 'timeout' || e.cause === 'interrupted';
+    // Without an exit code the command may never have run: it was refused, cancelled or cut off.
+    const inconclusive = e.exit?.observation !== 'explicit';
     if (!a.result) {
       a.result = {
         kind: 'command',
@@ -306,11 +343,10 @@ export function recordToolFailure(
     }
     if (inconclusive) a.exit = { observation: 'unknown' };
     const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
-    const verification = deriveVerification(a, e.seq);
-    if (verification) {
+    const verifications = deriveVerifications(a, e.seq, state.cwd || undefined);
+    for (const verification of verifications)
       recordVerification(state, a, verification, e, log, turn);
-      return;
-    }
+    if (verifications.length > 0) return;
     if (e.interrupted) {
       log.add('what', `Interrupted: ${clip(a.input.command, 100)}`, 'observed');
       return;
