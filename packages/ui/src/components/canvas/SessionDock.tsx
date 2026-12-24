@@ -1,5 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef } from 'react';
-import { useKeyHint } from '../../lib/shortcuts.ts';
+import { keyboardIsIn, useKeyHint } from '../../lib/shortcuts.ts';
 import { onTabListKey } from '../../lib/tabKeys.ts';
 import { useReturnFocus, useTakeFocus } from '../../lib/useReturnFocus.ts';
 import { Icon } from '../Icon.tsx';
@@ -168,7 +168,7 @@ export function SessionDockedFooter({
   useEffect(() => {
     if (!activeSheet) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (e.key === 'Escape' && !e.defaultPrevented && !keyboardIsIn('.studio-sheet')) {
         // Answered here, so what is open beside it stays open.
         e.preventDefault();
         onCloseSheet();

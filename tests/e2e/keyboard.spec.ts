@@ -368,6 +368,28 @@ test('Escape closes one surface at a time', async ({ page, daemon }) => {
     await page.keyboard.press('Escape');
     await expect(open).toHaveCount(0);
   });
+
+  await step(
+    'of a tool in the dock and a sheet, the one with the keyboard closes first',
+    async () => {
+      const dock = page.locator('.session-docked-panel');
+      const sheet = page.locator('.studio-sheet:not([inert])');
+      await menu(page, 'Rewind timeline');
+      await menu(page, 'Project Map');
+      await expect.poll(() => focusIn(page, '.studio-sheet')).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await expect(dock).toBeVisible();
+      await menu(page, 'Project Map');
+      await expect(sheet).toHaveCount(1);
+      await dock.getByRole('slider').focus();
+      await page.keyboard.press('Escape');
+      await expect(dock).toHaveCount(0);
+      await expect(sheet).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+    },
+  );
 });
 
 test('single-key shortcuts can be turned off', async ({ page, daemon }) => {

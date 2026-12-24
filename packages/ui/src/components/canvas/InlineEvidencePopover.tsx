@@ -11,6 +11,7 @@ import { type ReactElement, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { basename, dirname, shortPath } from '../../lib/format.ts';
 import { fileVerificationBadge, STATIC_CHECK_TITLE } from '../../lib/outcome.ts';
+import { keyboardIsIn } from '../../lib/shortcuts.ts';
 import { CheckNote } from '../CheckNote.tsx';
 import { FileLines, FileSource } from '../FileFacts.tsx';
 import { Icon } from '../Icon.tsx';
@@ -201,7 +202,7 @@ export function InlineEvidencePopover({
   useEffect(() => {
     if (leaving) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (e.key === 'Escape' && !e.defaultPrevented && !keyboardIsIn('.session-docked-panel')) {
         // Answered here, so what is open beside it stays open.
         e.preventDefault();
         onClose();

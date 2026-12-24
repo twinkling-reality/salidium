@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { keyboardIsIn } from '../lib/shortcuts.ts';
 import { Icon } from './Icon.tsx';
 import { SheetSurface, useSheetLeaving } from './SheetSurface.tsx';
 
@@ -54,7 +55,7 @@ export function StudioSheet({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       // Do not steal Escape when an inner dropdown/popover or input handles it first.
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || keyboardIsIn('.session-docked-panel')) return;
       e.preventDefault();
       onClose();
     };
