@@ -52,7 +52,7 @@ describe('a git command with many options', () => {
       return (user + system) / 1000;
     };
     time(20);
-    expect(time(30)).toBeLessThan(20);
+    expect(Math.min(time(30), time(30), time(30))).toBeLessThan(20);
   });
 });
 

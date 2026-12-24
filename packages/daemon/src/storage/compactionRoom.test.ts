@@ -20,6 +20,8 @@ let path: string;
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'salidium-room-')));
   path = join(home, 'salidium.db');
+  // Else SQLite's folder is /var/tmp when TMPDIR is not set, which can be on another disk than home.
+  vi.stubEnv('SQLITE_TMPDIR', home);
 });
 
 afterEach(() => {
