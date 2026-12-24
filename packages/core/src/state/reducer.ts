@@ -948,7 +948,12 @@ function upgradeCompletedActivity(
     if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
     for (const change of e.result.changes) {
       const old = a.result.changes.find((c) => c.path === change.path);
-      if (!old) {
+      if (!old || (!old.applied && change.applied)) {
+        // The better record says the patch went in after all.
+        if (old)
+          state.issues = state.issues.filter(
+            (issue) => issue.callId !== a.callId || issue.kind !== 'patchFailed',
+          );
         applyFileChange(state, a, change, e, log, turn);
         continue;
       }

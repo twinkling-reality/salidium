@@ -2,6 +2,7 @@ import {
   asObject,
   asString,
   countHunkLines,
+  countLines,
   excerpt,
   parseMarkdownPlan,
   pathArgumentMetadata,
@@ -211,6 +212,7 @@ export function mapToolResult(
       const isCreate =
         s?.type === 'create' ||
         (toolName === 'Write' &&
+          s?.type !== 'update' &&
           (s?.originalFile === null || s?.originalFile === undefined) &&
           s?.structuredPatch !== undefined &&
           hunks.length === 0);
@@ -218,14 +220,15 @@ export function mapToolResult(
       let linesRemoved = counts.removed;
       if (isCreate) {
         const content = asString(s?.content) ?? asString(input.content) ?? '';
-        linesAdded = content ? content.split('\n').length : 0;
+        linesAdded = countLines(content);
         linesRemoved = 0;
-      } else if (hunks.length === 0 && toolName === 'Write') {
-        // Overwrite without a patch (older versions): count from content vs originalFile.
+      } else if (toolName === 'Write' && !Array.isArray(s?.structuredPatch)) {
+        // Overwrite without a patch (older versions): count from content vs originalFile. An empty
+        // patch is not that: the file was written again as it was.
         const content = asString(s?.content) ?? asString(input.content) ?? '';
         const original = asString(s?.originalFile) ?? '';
-        linesAdded = content ? content.split('\n').length : 0;
-        linesRemoved = original ? original.split('\n').length : 0;
+        linesAdded = content === original ? 0 : countLines(content);
+        linesRemoved = content === original ? 0 : countLines(original);
       }
       const change: FileChange = {
         path,

@@ -12,7 +12,9 @@ import {
   type EventSource,
   makeEventId,
   type PlanItem,
+  type ToolResult,
 } from '@salidium/protocol';
+import { isMachineNotice, promptIn, readTaskNotice } from './prompts.ts';
 import {
   mapPlanUpdate,
   mapToolInput,
@@ -45,6 +47,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private modelSeen: string | undefined;
   private lastBranch: string | undefined;
   private lastTitle: string | undefined;
+  /** The person's own name for the session. A generated one does not replace it. */
+  private named = false;
+  private lastTs: string | undefined;
+  /** Calls that came back before their work was done, by call id. */
+  private readonly inBackground = new Map<string, { toolName: string; turnId?: string }>();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -59,10 +66,13 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         this.warning(lineNo, 'malformed-record', `line ${lineNo} is not a JSON object`, trimmed),
       ];
     const type = asString(record.type);
-    const ts = normalizeProviderTimestamp(record.timestamp);
+    const own = normalizeProviderTimestamp(record.timestamp);
+    // A name given with /rename is written without an instant: it was given after the record before.
+    const ts = own ?? (type === 'custom-title' ? this.lastTs : undefined);
+    this.lastTs = own ?? this.lastTs;
     if (!ts)
       if (type !== 'user' && type !== 'assistant' && type !== 'system')
-        // Claude writes bookkeeping records such as custom titles and file-history snapshots without
+        // Claude writes bookkeeping records such as generated titles and file snapshots without
         // an instant. They cannot be placed in canonical history, but they are valid provider data,
         // not a permanent malformed-record warning. Only record families Salidium interprets require
         // a timestamp.
@@ -148,6 +158,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         break;
       case 'custom-title':
       case 'ai-title': {
+        if (type === 'custom-title') this.named = true;
+        else if (this.named) break;
         const title = asString(record.customTitle) ?? asString(record.aiTitle);
         if (title && !agentId && title !== this.lastTitle) {
           this.lastTitle = title;
@@ -247,6 +259,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           });
         } else {
           const mapped = mapToolResult(toolName, call?.input, structured, text);
+          if (runsOn(mapped.result, structured))
+            this.inBackground.set(callId, { toolName, turnId: call?.turnId ?? turnId });
           events.push({
             ...this.base(makeEventId(this.ctx.sessionId, 'tool', callId, 'result'), ts, source),
             agentId,
@@ -290,11 +304,12 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const text =
       typeof content === 'string' ? content : Array.isArray(content) ? contentText(content) : '';
     if (!text.trim()) return events;
+    if (agentId) return events; // subagent "prompts" are the parent's delegation, not user turns
+    if (isMachineNotice(text, record.origin)) return this.noticeEvents(text, ts, source);
     if (/^\[Request interrupted by user/.test(text.trim())) {
       if (turnId) {
         events.push({
           ...this.base(makeEventId(this.ctx.sessionId, 'turn', turnId, 'end'), ts, source),
-          agentId,
           turnId,
           kind: 'turn.ended',
           outcome: 'interrupted',
@@ -303,12 +318,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       return events;
     }
     if (/<local-command-stdout>|<local-command-caveat>/.test(text)) return events;
-    if (agentId) return events; // subagent "prompts" are the parent's delegation, not user turns
-    const commandName = /<command-name>([^<]+)<\/command-name>/.exec(text)?.[1];
-    const prompt = commandName ? `/${commandName.replace(/^\//, '')}` : stripPromptWrappers(text);
-    if (!prompt.trim()) return events;
-    const id = turnId ?? `line${lineNo}`;
-    if (!turnId) this.currentPromptId = id;
+    const prompt = promptIn(text);
+    if (!prompt) return events;
+    // A record without a prompt id is a request of its own, not the one before it again.
+    const id = promptId ?? `line${lineNo}`;
+    this.currentPromptId = id;
     const ex = excerpt(prompt, 4000, 1000);
     events.push({
       ...this.base(makeEventId(this.ctx.sessionId, 'turn', id, 'start'), ts, source),
@@ -331,18 +345,31 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const events: CanonicalEvent[] = [];
     const uuid = asString(record.uuid) ?? `l${source.ref?.line ?? 0}`;
     const turnId = this.currentPromptId;
+    // API error records can carry empty usage objects and a placeholder model. They are not
+    // completed model responses, so do not treat their counters or error text as ordinary assistant
+    // evidence. They do say that the turn ended here, which only a hook says otherwise.
+    if (record.isApiErrorMessage === true) {
+      if (agentId || !turnId) return events;
+      return [
+        {
+          ...this.base(makeEventId(this.ctx.sessionId, 'turn', turnId, 'end'), ts, source),
+          turnId,
+          kind: 'turn.ended',
+          outcome: 'failed',
+          error: excerpt(contentText(message.content).trim() || 'API error', 300, 0).text,
+        },
+      ];
+    }
     const model = asString(message.model);
     if (model && model !== this.modelSeen && !agentId) {
       this.modelSeen = model;
       events.push({
-        ...this.base(makeEventId(this.ctx.sessionId, 'session', 'model', model), ts, source),
+        // With the record, so that going back to an earlier model is an event of its own.
+        ...this.base(makeEventId(this.ctx.sessionId, 'session', 'model', model, uuid), ts, source),
         kind: 'session.updated',
         model,
       });
     }
-    // API error records can carry empty usage objects. They are not completed model responses, so
-    // do not treat their placeholder counters or error text as ordinary assistant evidence.
-    if (record.isApiErrorMessage === true) return events;
     events.push(...this.usageEvents(message, ts, source, agentId, uuid, model));
     const content = Array.isArray(message.content) ? message.content : [];
     const texts: string[] = [];
@@ -516,6 +543,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   ): CanonicalEvent[] {
     if (agentId) return [];
     const attachment = asObject(record.attachment) ?? record;
+    if (asString(attachment.type) === 'queued_command')
+      return this.queuedMessage(attachment, record, ts, source, lineNo);
     if (asString(attachment.type) !== 'task_reminder') return [];
     const rawTasks = Array.isArray(attachment.content)
       ? attachment.content
@@ -539,6 +568,95 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         kind: 'plan.updated',
         mode: 'merge',
         items,
+      },
+    ];
+  }
+
+  /** What reached the agent while it worked: the person's next message, or a notice. */
+  private queuedMessage(
+    attachment: Record<string, unknown>,
+    record: Record<string, unknown>,
+    ts: string,
+    source: EventSource,
+    lineNo: number,
+  ): CanonicalEvent[] {
+    if (attachment.isMeta === true || record.isMeta === true) return [];
+    const text = contentText(attachment.prompt);
+    const mode = asString(attachment.commandMode);
+    if (mode === 'task-notification' || isMachineNotice(text, attachment.origin ?? record.origin))
+      return this.noticeEvents(text, ts, source);
+    const prompt = mode === undefined || mode === 'prompt' ? promptIn(text) : '';
+    if (!prompt) return [];
+    const turnId = this.currentPromptId ?? `line${lineNo}`;
+    this.currentPromptId = turnId;
+    const ex = excerpt(prompt, 4000, 1000);
+    const recordId = asString(record.uuid) ?? lineNo;
+    return [
+      {
+        ...this.base(
+          makeEventId(this.ctx.sessionId, 'turn', turnId, 'start', recordId),
+          ts,
+          source,
+        ),
+        turnId,
+        kind: 'turn.started',
+        prompt: ex.text,
+        promptTruncated: ex.truncated || undefined,
+      },
+    ];
+  }
+
+  /** What a notice says about work that went on after its call came back. */
+  private noticeEvents(text: string, ts: string, source: EventSource): CanonicalEvent[] {
+    const notice = readTaskNotice(text);
+    const call = notice.callId ? this.inBackground.get(notice.callId) : undefined;
+    if (!notice.callId || !call) return [];
+    const { callId } = notice;
+    const sid = this.ctx.sessionId;
+    const base = (...id: string[]) => ({
+      ...this.base(makeEventId(sid, ...(id as [string, ...string[]])), ts, source),
+      turnId: call.turnId,
+    });
+    if (call.toolName === 'Agent' || call.toolName === 'Task') {
+      if (!notice.taskId || !notice.over) return [];
+      return [
+        {
+          ...base('subagent', notice.taskId, 'end'),
+          kind: 'subagent.ended',
+          subagentId: notice.taskId,
+          lastMessage: notice.result ? excerpt(notice.result, 1500, 500).text : undefined,
+        },
+      ];
+    }
+    if (notice.exitCode === undefined) return [];
+    this.inBackground.delete(callId);
+    if (notice.exitCode)
+      return [
+        {
+          ...base('tool', callId, 'failed', 'final'),
+          kind: 'tool.failed',
+          callId,
+          toolName: call.toolName,
+          errorExcerpt: excerpt(notice.summary, 300, 0).text,
+          cause: 'error',
+          exit: { code: notice.exitCode, observation: 'explicit' },
+        },
+      ];
+    return [
+      {
+        ...base('tool', callId, 'result', 'final'),
+        kind: 'tool.completed',
+        callId,
+        toolName: call.toolName,
+        result: {
+          kind: 'command',
+          exit: { code: 0, observation: 'explicit' },
+          // The notice names the file with the output and shows none of it.
+          outputExcerpt: '',
+          outputChars: 0,
+          truncated: false,
+        },
+        isError: false,
       },
     ];
   }
@@ -570,12 +688,12 @@ function contentText(content: unknown): string {
     .join('\n');
 }
 
-/** Removes system-injected wrappers from a prompt so the developer's own words remain. */
-function stripPromptWrappers(text: string): string {
-  return text
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
-    .replace(/<command-message>[\s\S]*?<\/command-message>/g, '')
-    .replace(/<command-args>[\s\S]*?<\/command-args>/g, '')
-    .replace(/<ide_[a-z_]+>[\s\S]*?<\/ide_[a-z_]+>/g, '')
-    .trim();
+/** Whether a call came back while its work went on. */
+function runsOn(result: ToolResult, structured: unknown): boolean {
+  if (result.kind === 'subagent') return result.status === 'launched';
+  if (result.kind !== 'command') return false;
+  return (
+    asString(asObject(structured)?.backgroundTaskId) !== undefined ||
+    /^Command running in background/i.test(result.outputExcerpt)
+  );
 }

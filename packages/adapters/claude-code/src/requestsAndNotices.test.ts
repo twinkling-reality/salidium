@@ -1,0 +1,303 @@
+import { applyEvent, createInitialState, projectSession } from '@salidium/core';
+import { type CanonicalEvent, makeSessionId, type StoredEvent } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { claudeCodeAdapter } from './claudeCodeAdapter.ts';
+import { parseClaudeCodeHookPayload } from './hookPayloads.ts';
+
+const PID = '11111111-2222-4333-8444-555555555555';
+const SID = makeSessionId('claude-code', PID);
+
+let clock = 0;
+/** A record as Claude Code writes it, five seconds after the one before. */
+function rec(extra: Record<string, unknown>): string {
+  clock += 5;
+  const timestamp = new Date(Date.parse('2026-08-16T10:00:00.000Z') + clock * 1000).toISOString();
+  return JSON.stringify({
+    cwd: '/repo/app',
+    sessionId: PID,
+    version: '2.1.300',
+    uuid: `u${clock}`,
+    timestamp,
+    ...extra,
+  });
+}
+const user = (content: unknown, extra: Record<string, unknown> = {}) =>
+  rec({ type: 'user', message: { role: 'user', content }, ...extra });
+const agent = (content: unknown[], extra: Record<string, unknown> = {}, stop = 'tool_use') =>
+  rec({
+    type: 'assistant',
+    message: {
+      id: `m${clock}`,
+      model: 'claude-opus-5',
+      role: 'assistant',
+      content,
+      stop_reason: stop,
+    },
+    ...extra,
+  });
+const said = (text: string) => agent([{ type: 'text', text }], {}, 'end_turn');
+const call = (id: string, name: string, input: unknown) =>
+  agent([{ type: 'tool_use', id, name, input }]);
+const result = (id: string, content: string, toolUseResult: unknown) =>
+  user([{ type: 'tool_result', tool_use_id: id, content }], { toolUseResult });
+
+function parse(lines: string[], agentId?: string): CanonicalEvent[] {
+  const parser = claudeCodeAdapter.createRecordParser({
+    sessionId: SID,
+    providerSessionId: PID,
+    path: '/tmp/x.jsonl',
+    observedAt: '2026-08-16T12:00:00.000Z',
+    ...(agentId ? { agentId } : {}),
+  });
+  return lines.flatMap((line, i) => parser.parseRecord(line, i));
+}
+function reduce(events: CanonicalEvent[]) {
+  const state = createInitialState({
+    sessionId: SID,
+    provider: 'claude-code',
+    providerSessionId: PID,
+  });
+  const seen = new Set<string>();
+  events
+    .filter((e) => !seen.has(e.id) && seen.add(e.id))
+    .forEach((e, seq) => {
+      applyEvent(state, { ...e, seq } as StoredEvent);
+    });
+  return state;
+}
+const prompts = (events: CanonicalEvent[]) =>
+  events.flatMap((e) => (e.kind === 'turn.started' ? [e.prompt] : []));
+const P1 = { promptId: 'p1' };
+
+const NOTICE = (callId: string, status: string, summary: string, more = '') =>
+  `<task-notification>\n<task-id>task1</task-id>\n<tool-use-id>${callId}</tool-use-id>\n<output-file>/tmp/task1.output</output-file>\n<status>${status}</status>\n<summary>${summary}</summary>${more}\n</task-notification>`;
+
+describe('what the person asked', () => {
+  it('is every request of a transcript that writes no prompt ids', () => {
+    const state = reduce(parse([user('add dark mode'), said('Done.'), user('now the header')]));
+    expect(state.turns.map((t) => t.prompt)).toEqual(['add dark mode', 'now the header']);
+  });
+
+  it('includes what follows a slash command', () => {
+    const typed = (name: string, args: string) =>
+      `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`;
+    expect(
+      prompts(parse([user(typed('review', 'only the header'), P1), user(typed('compact', ''))])),
+    ).toEqual(['/review only the header', '/compact']);
+  });
+
+  it('includes a message sent while the agent works, in the turn it was added to', () => {
+    const queued = (attachment: Record<string, unknown>) =>
+      rec({ type: 'attachment', attachment: { type: 'queued_command', ...attachment } });
+    const events = parse([
+      user('add dark mode', P1),
+      queued({ prompt: 'leave the settings page alone', commandMode: 'prompt' }),
+      queued({ prompt: [{ type: 'text', text: 'and only the header' }] }),
+      queued({ prompt: 'a hint of the program', isMeta: true }),
+    ]);
+    const state = reduce(events);
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]?.added?.map((a) => a.text)).toEqual([
+      'leave the settings page alone',
+      'and only the header',
+    ]);
+  });
+
+  it('is not a notice of the program or a command typed after an exclamation mark', () => {
+    const lines = [
+      user('add dark mode', P1),
+      user(NOTICE('t9', 'completed', 'Background command "x" completed (exit code 0)')),
+      user('[SYSTEM NOTIFICATION - NOT USER INPUT]\nA task ended.', { promptId: 'p2' }),
+      user('A task ended.', { origin: { kind: 'task-notification' } }),
+      user('<bash-input>git status</bash-input>'),
+      user('<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>'),
+    ];
+    expect(prompts(parse(lines))).toEqual(['add dark mode']);
+    for (const prompt of ['<task-notification>\n<task-id>a</task-id>', 'why?'])
+      expect(
+        parseClaudeCodeHookPayload(
+          { session_id: PID, hook_event_name: 'UserPromptSubmit', prompt, prompt_id: 'p3' },
+          { receivedAt: '2026-08-16T10:00:00.000Z' },
+        ),
+      ).toHaveLength(prompt === 'why?' ? 1 : 0);
+  });
+
+  it('is a text about such a notice when a person wrote it', () => {
+    const text = '<task-notification> is shown as my request, why?';
+    expect(prompts(parse([user(text, { ...P1, origin: { kind: 'human' } })]))).toEqual([text]);
+  });
+
+  it('stays the request while the agent goes on after a notice', () => {
+    const state = reduce(
+      parse([
+        user('add dark mode', P1),
+        said('Started the build.'),
+        user(NOTICE('t9', 'completed', 'Background command "x" completed'), { promptId: 'p2' }),
+        call('t10', 'Bash', { command: 'ls' }),
+      ]),
+    );
+    expect(projectSession(state, Date.parse('2026-08-16T10:01:00.000Z')).report.ask?.text).toBe(
+      'add dark mode',
+    );
+  });
+});
+
+describe('work that ends after its call came back', () => {
+  const started = (id: string, command: string) => [
+    call(id, 'Bash', { command, run_in_background: true }),
+    result(id, 'Command running in background with ID: task1', {
+      stdout: '',
+      stderr: '',
+      backgroundTaskId: 'task1',
+    }),
+  ];
+
+  it.each([
+    ['completed', 'Background command "exit code 3" completed (exit code 0)', 'pass', 0],
+    ['failed', 'Background command "Run tests" failed with exit code 1', 'fail', 1],
+  ] as const)('a test run that %s has its result', (status, summary, outcome, code) => {
+    const state = reduce(
+      parse([
+        user('test it', P1),
+        ...started('t1', 'pnpm vitest run'),
+        said('It runs.'),
+        user(NOTICE('t1', status, summary), { promptId: 'p2' }),
+      ]),
+    );
+    expect(state.verifications).toHaveLength(1);
+    expect(state.verifications[0]).toMatchObject({
+      outcome,
+      exit: { code, observation: 'explicit' },
+    });
+    expect(state.verifications[0]?.caveats).not.toContain('background');
+  });
+
+  it.each([
+    ['killed', 'Background command "Run tests" was stopped'],
+    ['completed', 'Background command "Run tests" completed'],
+  ])('a test run that was %s without an exit code stays open', (status, summary) => {
+    const state = reduce(
+      parse([
+        user('test it', P1),
+        ...started('t1', 'pnpm vitest run'),
+        user(NOTICE('t1', status, summary)),
+      ]),
+    );
+    expect(state.verifications[0]).toMatchObject({ outcome: 'unknown' });
+  });
+
+  it('a notice that reaches the working agent counts as well', () => {
+    const state = reduce(
+      parse([
+        user('test it', P1),
+        ...started('t1', 'pnpm vitest run'),
+        rec({
+          type: 'attachment',
+          attachment: {
+            type: 'queued_command',
+            commandMode: 'task-notification',
+            prompt: NOTICE('t1', 'completed', 'Background command "x" completed (exit code 0)'),
+          },
+        }),
+      ]),
+    );
+    expect(state.verifications[0]).toMatchObject({ outcome: 'pass' });
+    expect(state.turns[0]?.added).toBeUndefined();
+  });
+
+  it('a background agent ends with its report', () => {
+    const events = parse([
+      user('look around', P1),
+      call('t1', 'Agent', { description: 'Look', run_in_background: true }),
+      result('t1', 'Async agent launched', { status: 'async_launched', agentId: 'task1' }),
+      user(NOTICE('t1', 'completed', 'Agent "Look" completed', '\n<result>Found two.</result>')),
+    ]);
+    expect(reduce(events).subagents.task1).toMatchObject({
+      endedAt: events.at(-1)?.ts,
+      lastMessage: 'Found two.',
+    });
+  });
+});
+
+describe('how a turn ended', () => {
+  it('is a failure when the provider refused to go on', () => {
+    const state = reduce(
+      parse([
+        user('add dark mode', P1),
+        agent(
+          [{ type: 'text', text: 'You have reached your usage limit.' }],
+          {
+            isApiErrorMessage: true,
+            message: {
+              model: '<synthetic>',
+              content: [{ type: 'text', text: 'You have reached your usage limit.' }],
+            },
+          },
+          'stop_sequence',
+        ),
+      ]),
+    );
+    expect(state.turns[0]).toMatchObject({
+      outcome: 'failed',
+      error: 'You have reached your usage limit.',
+    });
+    expect(state.model).toBeUndefined();
+    expect(state.claims).toEqual([]);
+  });
+
+  it('does not come from a helper agent that was stopped', () => {
+    const stop = '[Request interrupted by user]';
+    expect(parse([user(stop, P1)], 'abc').some((e) => e.kind === 'turn.ended')).toBe(false);
+    expect(parse([user('go', P1), user(stop)]).at(-1)).toMatchObject({ outcome: 'interrupted' });
+  });
+});
+
+describe('what a session is called and runs on', () => {
+  it('is the name the person gave, not a generated one that comes later', () => {
+    const title = (type: string, words: Record<string, unknown>) =>
+      JSON.stringify({ type, sessionId: PID, ...words });
+    const lines = [
+      user('fix the login page', P1),
+      title('custom-title', { customTitle: 'Login rework' }),
+      rec({ type: 'ai-title', aiTitle: 'Fixing a page' }),
+    ];
+    expect(reduce(parse(lines)).title).toBe('Login rework');
+    expect(parse(lines).filter((e) => e.kind === 'ingest.warning')).toEqual([]);
+  });
+
+  it('is the model used last, also after a visit to another', () => {
+    const on = (model: string) =>
+      agent([{ type: 'text', text: 'Hm.' }], { message: { model, content: [] } });
+    const state = reduce(parse([user('go', P1), on('opus'), on('sonnet'), on('opus')]));
+    expect(state.model).toBe('opus');
+  });
+});
+
+describe('the lines of a written file', () => {
+  const write = (id: string, content: string, written: Record<string, unknown>) => [
+    call(id, 'Write', { file_path: '/repo/app/a.ts', content }),
+    result(id, 'ok', { filePath: '/repo/app/a.ts', content, ...written }),
+  ];
+  const counts = (lines: string[]) =>
+    parse(lines).flatMap((e) =>
+      e.kind === 'tool.completed' && e.result.kind === 'fileChanges'
+        ? e.result.changes.map((c) => [c.change, c.linesAdded, c.linesRemoved])
+        : [],
+    );
+
+  it('are counted as Git counts them', () => {
+    const created = { type: 'create', structuredPatch: [], originalFile: null };
+    expect(counts(write('t1', 'a\nb\nc\n', created))).toEqual([['add', 3, 0]]);
+    expect(counts(write('t1', 'a\nb\nc', created))).toEqual([['add', 3, 0]]);
+  });
+
+  it('are none when it was written again as it was', () => {
+    const same = 'a\n'.repeat(200);
+    for (const written of [
+      { type: 'update', structuredPatch: [], originalFile: same },
+      { type: 'update', structuredPatch: [] },
+      { type: 'update', originalFile: same },
+    ])
+      expect(counts(write('t1', same, written))).toEqual([['update', 0, 0]]);
+  });
+});

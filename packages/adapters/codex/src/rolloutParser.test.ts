@@ -117,7 +117,7 @@ describe('CodexRolloutParser', () => {
       { receivedAt },
     );
     const rolloutCall = events.find((e) => e.kind === 'tool.called' && e.callId === ids.exec1);
-    expect(hook[0]?.id).toBe(rolloutCall?.id);
+    expect(hook[0]?.id).toBe(`${rolloutCall?.id}:hook`);
     expect(post[0]?.id.endsWith(':result:hook')).toBe(true);
     // Rollout (explicit exit) upgrades the hook's unknown exit when both are reduced.
     const state = createInitialState({ sessionId, provider: 'codex', providerSessionId: threadId });
@@ -510,12 +510,11 @@ describe('CodexRolloutParser: item-based rollouts', () => {
     it('records each applied patch from its FileChange item, not from the script', () => {
       for (const e of events) expect(() => CanonicalEventSchema.parse(e)).not.toThrow();
       expect(parseAll(lines, sessionId, THREAD).map((e) => e.id)).toEqual(events.map((e) => e.id));
-      // Whole-file counts follow the convention both adapters share: the content split on
-      // newlines, so a file of 62 lines ending in a newline counts 63.
+      // Whole files count their lines as Git does: the newline at the end begins no other line.
       expect(changes.map((c) => [c.path, c.change, c.linesAdded, c.linesRemoved])).toEqual([
-        ['/repo/src/file1.mjs', 'add', 63, 0],
+        ['/repo/src/file1.mjs', 'add', 62, 0],
         ['/repo/src/file2.swift', 'update', 1, 1],
-        ['/repo/src/file2.swift', 'delete', 0, 36],
+        ['/repo/src/file2.swift', 'delete', 0, 35],
       ]);
       expect(changes.every((c) => c.applied && c.callId.startsWith('exec-'))).toBe(true);
       // The cell that carried the patch stays a step of its own; nothing is read from its text.
@@ -574,8 +573,9 @@ describe('CodexRolloutParser: item-based rollouts', () => {
         ),
       ];
       const rollout = events.filter((e) => 'callId' in e && e.callId === item.callId);
-      // The hook's call and the rollout's call are one event; the results are two observations.
-      expect(hook[0]?.id).toBe(rollout.find((e) => e.kind === 'tool.called')?.id);
+      // Both channels keep their own records, and the call and its result reduce to one activity.
+      const ids = new Set(rollout.map((e) => e.id));
+      expect(hook.every((e) => !ids.has(e.id))).toBe(true);
       const state = reduce([...hook, ...rollout]);
       expect(Object.keys(state.activities).filter((id) => id === item.callId)).toHaveLength(1);
       expect(state.files['/repo/src/file2.swift']).toMatchObject({
@@ -1235,7 +1235,7 @@ describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.u
         plan: [
           { step: 'Inspect rolloutParser.ts', status: 'complete' },
           { step: 'Parse code-mode update_plan', status: 'inProgress', },
-          { step: 'Drop unrecognized status', status: 'blocked' },
+          { step: 'Keep a step whose state is unknown', status: 'blocked' },
           { step: 'Run vitest suite', status: 'pending' },
         ],
       });
@@ -1247,7 +1247,8 @@ describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.u
         items: [
           { id: 'step-0', text: 'Inspect rolloutParser.ts', status: 'completed' },
           { id: 'step-1', text: 'Parse code-mode update_plan', status: 'in_progress' },
-          { id: 'step-2', text: 'Run vitest suite', status: 'pending' },
+          { id: 'step-2', text: 'Keep a step whose state is unknown', status: 'pending' },
+          { id: 'step-3', text: 'Run vitest suite', status: 'pending' },
         ],
       },
     ]);
@@ -1285,14 +1286,15 @@ describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.u
     const planEvent = events.find((e) => e.kind === 'plan.updated');
     expect(planEvent).toMatchObject({
       id: `${sessionId}#plan:call_exec_plan_1`,
-      ts: '2026-08-19T15:00:02.000Z',
+      ts: '2026-08-19T15:00:03.000Z',
       turnId: 'turn-exec-plan',
       mode: 'replace',
       explanation: "Fixing user's {nested} plan parser",
       items: [
         { id: 'step-0', text: 'Inspect rolloutParser.ts', status: 'completed' },
         { id: 'step-1', text: 'Parse code-mode update_plan', status: 'in_progress' },
-        { id: 'step-2', text: 'Run vitest suite', status: 'pending' },
+        { id: 'step-2', text: 'Keep a step whose state is unknown', status: 'pending' },
+        { id: 'step-3', text: 'Run vitest suite', status: 'pending' },
       ],
     });
 
@@ -1300,7 +1302,7 @@ describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.u
     events.forEach((e, seq) => {
       applyEvent(state, { ...e, seq } as StoredEvent);
     });
-    expect(state.plan.items).toHaveLength(3);
+    expect(state.plan.items).toHaveLength(4);
     expect(state.plan.explanation).toBe("Fixing user's {nested} plan parser");
   });
 });

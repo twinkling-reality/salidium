@@ -318,8 +318,8 @@ export function codexPlanItemsFromRaw(rawPlan: unknown): PlanItem[] {
     if (!stepObj) continue;
     const stepText = asString(stepObj.step)?.trim() ?? '';
     if (!stepText) continue;
-    const status = normalizeCodexPlanStatus(stepObj.status);
-    if (!status) continue;
+    // A state nobody can read is an open step. Without the step, the plan could look finished.
+    const status = normalizeCodexPlanStatus(stepObj.status) ?? 'pending';
     items.push({
       id: `step-${items.length}`,
       text: excerpt(stepText, 500, 0).text,
@@ -332,6 +332,9 @@ export function codexPlanItemsFromRaw(rawPlan: unknown): PlanItem[] {
 /**
  * Deterministically extracts `tools.update_plan({ explanation, plan: [{ step, status }] })`
  * arguments from a Codex code-mode `exec` JS cell without `eval`.
+ *
+ * Only a call that runs whenever the script does counts: at the top level, with no early exit
+ * before it. One inside a branch, a block or a function may never have run.
  */
 export function extractCodeCellPlanUpdates(
   script: string,
@@ -342,15 +345,22 @@ export function extractCodeCellPlanUpdates(
   const updates: Array<{ items: PlanItem[]; explanation?: string }> = [];
   let prevSigChar = '';
   let i = 0;
+  let depth = 0;
+  let braces = 0;
+  // The code of the statement being read, without its comments and texts.
+  let statement = '';
+  let mayHaveLeft = false;
 
   while (i < src.length) {
     const ch = src[i] ?? '';
     if (/\s/.test(ch)) {
+      statement += ch;
       i++;
       continue;
     }
     if (ch === '/' && src[i + 1] === '/') {
       const nl = src.indexOf('\n', i + 2);
+      statement += '\n';
       i = nl < 0 ? src.length : nl + 1;
       continue;
     }
@@ -362,21 +372,26 @@ export function extractCodeCellPlanUpdates(
     if (ch === '"' || ch === "'") {
       i = skipQuotedString(src, i, ch);
       prevSigChar = '"';
+      statement += '"';
       continue;
     }
     if (ch === '`') {
       i = skipTemplateLiteral(src, i).end;
       prevSigChar = '`';
+      statement += '"';
       continue;
     }
     if (ch === '/' && canStartRegexLiteral(prevSigChar)) {
       i = skipRegexLiteral(src, i);
       prevSigChar = '/';
+      statement += '"';
       continue;
     }
 
     if (
       ch === 't' &&
+      braces === 0 &&
+      !mayHaveLeft &&
       src.startsWith('tools', i) &&
       (i === 0 || !/[A-Za-z0-9_$.]/.test(src[i - 1] ?? '')) &&
       !/[A-Za-z0-9_$]/.test(src[i + 5] ?? '')
@@ -394,7 +409,9 @@ export function extractCodeCellPlanUpdates(
             if (src[argStart] === '{') {
               const objEnd = endOfJsObject(src, argStart, MAX_PLAN_OBJECT_CHARS);
               if (objEnd >= argStart) {
-                const parsed = parseStaticJsObject(src.slice(argStart, objEnd + 1));
+                const parsed = isUnconditional(statement)
+                  ? parseStaticJsObject(src.slice(argStart, objEnd + 1))
+                  : undefined;
                 if (parsed) {
                   const items = codexPlanItemsFromRaw(parsed.plan);
                   if (items.length > 0) {
@@ -407,6 +424,8 @@ export function extractCodeCellPlanUpdates(
                 }
                 i = objEnd + 1;
                 prevSigChar = '}';
+                depth++; // the parenthesis of this call
+                statement += 'call(';
                 continue;
               }
             }
@@ -415,11 +434,32 @@ export function extractCodeCellPlanUpdates(
       }
     }
 
+    if (/[A-Za-z_$]/.test(ch)) {
+      const word = /^[\w$]+/.exec(src.slice(i, i + 256))?.[0] ?? ch;
+      if (/^(?:return|exit|throw|break|continue)$/.test(word)) mayHaveLeft = true;
+      statement += word;
+      prevSigChar = word.at(-1) ?? ch;
+      i += word.length;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+    if (ch === '{') braces++;
+    else if (ch === '}') braces = Math.max(0, braces - 1);
+    if (depth === 0 && (ch === ';' || ch === '}')) statement = '';
+    else statement += ch;
     prevSigChar = ch;
     i++;
   }
 
   return updates;
+}
+
+/** Whether nothing that stands before a call in its statement could skip the call. */
+function isUnconditional(before: string): boolean {
+  return !/\b(?:if|else|for|while|do|switch|case|catch|function|class)\b|=>|&&|\|\||\?/.test(
+    before,
+  );
 }
 
 function canStartRegexLiteral(prev: string): boolean {

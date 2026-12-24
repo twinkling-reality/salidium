@@ -311,3 +311,24 @@ describe('a search inside an encoded sensitive file (claude-code)', () => {
     },
   );
 });
+
+it('opens the record on disk behind a call that a hook reported first', async () => {
+  const { session, call } = ingest(
+    'codex',
+    'shell',
+    { kind: 'command', command: 'ls' },
+    { failed: 'x' },
+  );
+  const event = stored(session, call);
+  if (!event) throw new Error('the call is not stored');
+  const c = daemon.registry.get(session, { cwd: '/repo' });
+  const hook = { provider: 'codex', channel: 'hook' } as const;
+  c.ingest([
+    { ...event, id: `${call}:hook`, source: hook } as CanonicalEvent,
+    { ...event, id: `${session}#tool:c2:call:hook`, source: hook } as CanonicalEvent,
+  ]);
+  c.flush();
+  expect((await raw(session, `${call}:hook`)).raw).toEqual((await raw(session, call)).raw);
+  expect((await raw(session, `${call}:hook`)).raw).not.toBeNull();
+  expect((await raw(session, `${session}#tool:c2:call:hook`)).reason).toMatch(/^no provider/);
+});

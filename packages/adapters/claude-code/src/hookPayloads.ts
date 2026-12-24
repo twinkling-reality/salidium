@@ -6,6 +6,7 @@ import {
   makeEventId,
   makeSessionId,
 } from '@salidium/protocol';
+import { isMachineNotice } from './prompts.ts';
 import { mapPlanUpdate, mapToolInput, mapToolResult, parseFailure } from './toolMapping.ts';
 
 /** Hook events Salidium subscribes to (see hookConfig.ts). */
@@ -93,6 +94,7 @@ export function parseClaudeCodeHookPayload(
     }
     case 'UserPromptSubmit': {
       const prompt = asString(p.prompt) ?? '';
+      if (isMachineNotice(prompt, undefined)) return [];
       const id = turnId ?? `h${fnv(prompt)}`;
       const ex = excerpt(prompt, 4000, 1000);
       return [

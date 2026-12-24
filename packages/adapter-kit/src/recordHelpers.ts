@@ -36,6 +36,13 @@ export function excerpt(
   return { text: `${head}\n… [${omitted} chars omitted by Salidium] …\n${tail}`, truncated: true };
 }
 
+/** The lines of a text as Git counts them: the newline at its end begins no other line. */
+export function countLines(text: string): number {
+  if (!text) return 0;
+  const breaks = text.split('\n').length;
+  return text.endsWith('\n') ? breaks - 1 : breaks;
+}
+
 export function countHunkLines(hunks: Hunk[]): { added: number; removed: number } {
   let added = 0;
   let removed = 0;

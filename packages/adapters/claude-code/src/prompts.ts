@@ -1,0 +1,64 @@
+import { asObject, asString } from '@salidium/adapter-kit';
+
+/**
+ * Whether a record in the person's place holds what the program wrote: the end of a background
+ * task, or a shell command typed after `!` and its output. A record that says a person wrote it is
+ * theirs, whatever it quotes.
+ */
+export function isMachineNotice(text: string, origin: unknown): boolean {
+  const kind = asString(asObject(origin)?.kind);
+  if (kind === 'human') return false;
+  return (
+    kind === 'task-notification' ||
+    /^\s*(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\]|<(?:task-notification|bash-input|bash-stdout|bash-stderr)>)/.test(
+      text,
+    )
+  );
+}
+
+export function readTaskNotice(text: string): {
+  callId?: string;
+  taskId?: string;
+  summary: string;
+  result?: string;
+  exitCode?: number;
+  over: boolean;
+} {
+  const from = text.indexOf('<task-notification>');
+  const body = from < 0 ? '' : text.slice(from);
+  const tag = (name: string) => {
+    const start = body.indexOf(`<${name}>`);
+    const end = start < 0 ? -1 : body.indexOf(`</${name}>`, start);
+    return end < 0 ? undefined : body.slice(start + name.length + 2, end).trim();
+  };
+  const summary = tag('summary') ?? '';
+  const status = tag('status');
+  // The words after the command's own description, which may itself name an exit code.
+  const code = /exit code:? (\d{1,3})\)?\.?$/.exec(summary)?.[1];
+  return {
+    callId: tag('tool-use-id'),
+    taskId: tag('task-id'),
+    summary,
+    result: tag('result'),
+    exitCode: code === undefined ? undefined : Number(code),
+    over: status !== undefined && status !== 'running',
+  };
+}
+
+/** The person's words in a prompt record. For a slash command, its name and what follows it. */
+export function promptIn(text: string): string {
+  const name = /<command-name>([^<]+)<\/command-name>/.exec(text)?.[1];
+  if (!name) return stripPromptWrappers(text);
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim();
+  return `/${name.trim().replace(/^\//, '')}${args ? ` ${args}` : ''}`;
+}
+
+/** Removes system-injected wrappers from a prompt so the developer's own words remain. */
+function stripPromptWrappers(text: string): string {
+  return text
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+    .replace(/<command-message>[\s\S]*?<\/command-message>/g, '')
+    .replace(/<command-args>[\s\S]*?<\/command-args>/g, '')
+    .replace(/<ide_[a-z_]+>[\s\S]*?<\/ide_[a-z_]+>/g, '')
+    .trim();
+}

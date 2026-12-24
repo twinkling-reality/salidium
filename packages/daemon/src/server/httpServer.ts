@@ -1252,9 +1252,14 @@ export function createHttpServer(deps: HttpServerDeps): Server {
   }
 
   async function rawRecord(res: ServerResponse, sessionId: string, eventId: string): Promise<void> {
-    const event = registry.eventById(sessionId, eventId);
-    if (!event) return json(res, 404, { error: 'unknown event' });
-    if (isSuppressedRecord(event))
+    const asked = registry.eventById(sessionId, eventId);
+    if (!asked) return json(res, 404, { error: 'unknown event' });
+    // A hook has no record to show. What it saw first may since have been read from the session file.
+    const recorded = eventId.endsWith(':hook')
+      ? registry.eventById(sessionId, eventId.slice(0, -':hook'.length))
+      : undefined;
+    const event = recorded ?? asked;
+    if (isSuppressedRecord(asked) || isSuppressedRecord(event))
       return json(res, 200, {
         event,
         raw: null,

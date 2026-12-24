@@ -23,6 +23,7 @@ export {
   asObject,
   asString,
   countHunkLines,
+  countLines,
   excerpt,
   hunksFromUnifiedDiff,
   normalizeProviderTimestamp,

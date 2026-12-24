@@ -42,13 +42,13 @@ describe('ClaudeCodeTranscriptParser', () => {
     expect(kinds.filter((k) => k === 'plan.updated')).toHaveLength(2);
     expect(kinds).toContain('compaction');
     // Timestamp-free provider bookkeeping is ignored rather than stored as a permanent malformed
-    // warning. A title without an instant still cannot be placed into canonical history.
+    // warning. A name the person gave takes the time of the record before it.
     expect(kinds.filter((k) => k === 'ingest.warning')).toHaveLength(1);
     expect(
       events
         .filter((e) => e.kind === 'session.updated')
         .some((e) => e.kind === 'session.updated' && e.title === 'Login session refresh fix'),
-    ).toBe(false);
+    ).toBe(true);
     // Compaction summaries and meta prompts are not turns.
     expect(
       events
@@ -87,7 +87,7 @@ describe('ClaudeCodeTranscriptParser', () => {
       write?.kind === 'tool.completed' &&
         write.result.kind === 'fileChanges' &&
         write.result.changes[0],
-    ).toMatchObject({ change: 'add', linesAdded: 2, linesRemoved: 0 });
+    ).toMatchObject({ change: 'add', linesAdded: 1, linesRemoved: 0 });
     const fail = events.find((e) => e.kind === 'tool.failed');
     expect(fail).toMatchObject({
       callId: ids.bashFail,
@@ -143,7 +143,7 @@ describe('ClaudeCodeTranscriptParser', () => {
         activeForm: 'Moving refresh ownership',
       },
     ]);
-    expect(state.title).toBeUndefined();
+    expect(state.title).toBe('Login session refresh fix');
     expect(state.model).toBe('claude-opus-5');
     expect(state.counters.compactions).toBe(1);
     expect(state.counters.ingestWarnings).toBe(1);

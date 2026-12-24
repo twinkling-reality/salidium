@@ -50,8 +50,10 @@ export function deriveVerifications(
   const exit: ExitStatus = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = result?.outputExcerpt ?? activity.errorExcerpt ?? '';
   const stopped = result?.interrupted ? 'interrupted' : result?.timedOut ? 'timed-out' : undefined;
+  // An exit code of its own means the command came to its end, wherever it ran.
   const inBackground =
-    activity.input.background === true || /^Command running in background/i.test(output);
+    exit.observation !== 'explicit' &&
+    (activity.input.background === true || /^Command running in background/i.test(output));
   const runs = withSummaries(planned, output);
   const exitFails =
     exit.observation === 'inferred-failure' ||

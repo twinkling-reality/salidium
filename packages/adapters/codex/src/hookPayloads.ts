@@ -90,7 +90,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       const ex = excerpt(prompt, 4000, 1000);
       return [
         {
-          ...base(makeEventId(sessionId, 'turn', id, 'start')),
+          ...base(makeEventId(sessionId, 'turn', id, 'start', 'hook')),
           turnId: id,
           kind: 'turn.started',
           prompt: ex.text,
@@ -105,7 +105,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       const mapped = mapCodexToolInput(toolName, p.tool_input);
       const events: CanonicalEvent[] = [
         {
-          ...base(makeEventId(sessionId, 'tool', callId, 'call')),
+          ...base(makeEventId(sessionId, 'tool', callId, 'call', 'hook')),
           kind: 'tool.called',
           callId,
           toolName,
@@ -132,7 +132,8 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       const response = p.tool_response;
       // Hook results are lower fidelity than the rollout's (no exit code, no diff hunks), so
       // they get their own id: the rollout's `tool:<callId>:result` is stored alongside and can
-      // upgrade this provisional result. `tool.called` keeps the canonical id (inputs match).
+      // upgrade this provisional result. So do calls, prompts and turn ends: the rollout's record
+      // names the line it stands on.
       const resultId = makeEventId(sessionId, 'tool', callId, 'result', 'hook');
       if (mapped.input.kind === 'command') {
         const text =
@@ -164,7 +165,11 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       if (mapped.input.kind === 'fileEdit') {
         const paths = patchPaths(asString(asObject(p.tool_input)?.command) ?? '');
         const text = typeof response === 'string' ? response : '';
-        const applied = !/failed|error/i.test(text.slice(0, 200));
+        // The first line says how it went. The names of the changed files follow it.
+        const said = text.trimStart().split('\n')[0] ?? '';
+        const applied =
+          /^(?:Success\b|Exit code: 0\b)/.test(said) ||
+          !/failed|error|rejected|^Exit code:/i.test(said);
         return [
           {
             ...base(resultId),
@@ -245,7 +250,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       const last = asString(p.last_assistant_message);
       return [
         {
-          ...base(makeEventId(sessionId, 'turn', turnId, 'end')),
+          ...base(makeEventId(sessionId, 'turn', turnId, 'end', 'hook')),
           kind: 'turn.ended',
           outcome: 'completed',
           lastMessage: last ? excerpt(last, 6000, 2000).text : undefined,

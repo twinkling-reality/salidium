@@ -3,6 +3,7 @@ import type { RecordParser, RecordParserContext } from '@salidium/adapter-kit';
 import {
   asObject,
   asString,
+  countLines,
   excerpt,
   hunksFromUnifiedDiff,
   normalizeProviderTimestamp,
@@ -41,7 +42,11 @@ interface RememberedCall {
   polls?: RunningHandle;
   /** A code-mode cell in an item-based rollout: a step whose processes are reported as items. */
   codeCell?: boolean;
+  /** What its script sets the plan to. It counts once the script has run to its end. */
+  plans?: CellPlans;
 }
+
+type CellPlans = { callId: string; updates: ReturnType<typeof extractCodeCellPlanUpdates> };
 
 /** A command whose tool call yielded while the process was still running. */
 interface PendingCommand {
@@ -88,6 +93,8 @@ export class CodexRolloutParser implements RecordParser {
   private modelSeen: string | undefined;
   private lastReasoning: string | undefined;
   private lastProposedPlanSignature: string | undefined;
+  /** Plans of code cells that still run, by handle key. */
+  private readonly cellPlans = new Map<string, CellPlans>();
   /**
    * `/root/implementer` → the thread id that lane was started with.
    *
@@ -187,7 +194,8 @@ export class CodexRolloutParser implements RecordParser {
         if (model && model !== this.modelSeen) {
           this.modelSeen = model;
           events.push({
-            ...base(makeEventId(sid, 'session', 'model', model)),
+            // With the line, so that going back to an earlier model is a record of its own.
+            ...base(makeEventId(sid, 'session', 'model', model, lineNo)),
             kind: 'session.updated',
             model,
             cwd: asString(payload.cwd),
@@ -518,17 +526,9 @@ export class CodexRolloutParser implements RecordParser {
           ];
         }
         if (name === 'exec') {
-          const planUpdates = extractCodeCellPlanUpdates(input);
-          const planEvents: CanonicalEvent[] = planUpdates.map((plan, idx) => ({
-            ...base(
-              idx === 0 ? makeEventId(sid, 'plan', callId) : makeEventId(sid, 'plan', callId, idx),
-            ),
-            kind: 'plan.updated',
-            mode: 'replace',
-            items: plan.items,
-            ...(plan.explanation !== undefined ? { explanation: plan.explanation } : {}),
-          }));
-          if (planEvents.length > 0) this.lastProposedPlanSignature = undefined;
+          const updates = extractCodeCellPlanUpdates(input);
+          const plans = updates.length > 0 ? { plans: { callId, updates } } : {};
+          if (updates.length > 0) this.lastProposedPlanSignature = undefined;
 
           const polls = codeCellPoll(input);
           // Only when the command it polls is one we saw yield. A handle we never saw start
@@ -541,26 +541,28 @@ export class CodexRolloutParser implements RecordParser {
               input: { kind: 'other', summary: 'poll' },
               turnId: this.currentTurnId,
               polls,
+              ...plans,
             });
-            return planEvents;
+            return [];
           }
           const cmds = extractCodeCellCommands(input);
-          if (this.itemBased)
-            return [
-              ...this.codeCellCalled(callId, cmds, codeCellTexts(input), base),
-              ...planEvents,
-            ];
+          if (this.itemBased) {
+            const called = this.codeCellCalled(callId, cmds, codeCellTexts(input), base);
+            Object.assign(this.calls.get(callId) ?? {}, plans);
+            return called;
+          }
           if (
             cmds.length === 0 &&
-            planEvents.length > 0 &&
+            updates.length > 0 &&
             !/tools\s*\.\s*(?:write_stdin|wait|apply_patch)\s*\(/.test(input)
           ) {
             this.calls.set(callId, {
               toolName: 'exec',
               input: { kind: 'plan' },
               turnId: this.currentTurnId,
+              ...plans,
             });
-            return planEvents;
+            return [];
           }
           const command = cmds.length
             ? cmds.join(' && ')
@@ -575,7 +577,12 @@ export class CodexRolloutParser implements RecordParser {
                   ? 'Code cell'
                   : undefined,
           };
-          this.calls.set(callId, { toolName: 'exec', input: call, turnId: this.currentTurnId });
+          this.calls.set(callId, {
+            toolName: 'exec',
+            input: call,
+            turnId: this.currentTurnId,
+            ...plans,
+          });
           if (cmds.length) this.openCells.set(callId, { commands: cmds, exits: new Map() });
           const title = cmds.length
             ? `Run: ${excerpt(cmds[0] ?? '', 120, 0).text}${cmds.length > 1 ? ` (+${cmds.length - 1} more)` : ''}`
@@ -589,7 +596,6 @@ export class CodexRolloutParser implements RecordParser {
               input: call,
               title,
             },
-            ...planEvents,
           ];
         }
         const call: ToolInput = { kind: 'other', summary: name };
@@ -611,18 +617,30 @@ export class CodexRolloutParser implements RecordParser {
         const output = outputText(p.output);
         this.calls.delete(callId);
         if (!call) return [];
-        if (call.polls) return this.pollResult(call, output, base);
-        if (call.codeCell) return this.codeCellCompleted(callId, output, base);
-        if (call.input.kind === 'plan') return [];
+        const plans = this.plansOf(call.plans, output, base);
+        if (call.polls) return [...plans, ...this.pollResult(call, output, base)];
+        if (call.codeCell) return [...this.codeCellCompleted(callId, output, base), ...plans];
+        if (call.input.kind === 'plan') return plans;
         if (call.toolName === 'exec') {
           const parsed = parseExecOutput(output);
           this.trackRunning(callId, 'exec', parsed);
-          return [this.commandCompleted(callId, 'exec', parsed, base)];
+          return [this.commandCompleted(callId, 'exec', parsed, base), ...plans];
         }
         if (call.toolName === 'apply_patch') {
           // patch_apply_end carries the structured changes; this output is just the text summary.
-          if (this.calls.has(callId)) return [];
-          return [];
+          // A patch Codex refused before it began has no such record, only this text.
+          const refused = patchRefusal(output);
+          if (!refused) return [];
+          return [
+            {
+              ...base(makeEventId(sid, 'tool', callId, 'failed')),
+              kind: 'tool.failed',
+              callId,
+              toolName: 'apply_patch',
+              errorExcerpt: excerpt(refused, 600, 200).text,
+              cause: 'error',
+            },
+          ];
         }
         return [
           {
@@ -645,6 +663,30 @@ export class CodexRolloutParser implements RecordParser {
       default:
         return []; // reasoning: covered by event_msg records in legacy mode
     }
+  }
+
+  /** The plans a script set, once it ran to its end. A script that yielded reports later. */
+  private plansOf(plans: CellPlans | undefined, output: string, base: BaseFn): CanonicalEvent[] {
+    if (!plans) return [];
+    if (/^\s*(?:Script (?:failed|error|terminated)|aborted\b)/im.test(output.slice(0, 400)))
+      return [];
+    const { running } = parseExecOutput(output);
+    if (running) {
+      this.cellPlans.set(runningHandleKey(running), plans);
+      return [];
+    }
+    const { callId, updates } = plans;
+    return updates.map(({ items, explanation }, i) => ({
+      ...base(
+        i === 0
+          ? makeEventId(this.ctx.sessionId, 'plan', callId)
+          : makeEventId(this.ctx.sessionId, 'plan', callId, i),
+      ),
+      kind: 'plan.updated',
+      mode: 'replace',
+      items,
+      ...(explanation === undefined ? {} : { explanation }),
+    }));
   }
 
   private proposedPlanEvents(text: string, base: BaseFn, idTag: string | number): CanonicalEvent[] {
@@ -1190,6 +1232,9 @@ export class CodexRolloutParser implements RecordParser {
   private pollResult(call: RememberedCall, output: string, base: BaseFn): CanonicalEvent[] {
     const parsed = parseExecOutput(output);
     const key = call.polls ? runningHandleKey(call.polls) : undefined;
+    const waiting = key ? this.cellPlans.get(key) : undefined;
+    if (key) this.cellPlans.delete(key);
+    const plans = this.plansOf(waiting, output, base);
     let target = key ? this.pending.get(key) : undefined;
     if (!target && !call.polls) target = this.lastRunning; // handle-less poll: last thing still running
     if (target && parsed.body) target.chunks.push(parsed.body);
@@ -1201,13 +1246,13 @@ export class CodexRolloutParser implements RecordParser {
       }
       return [];
     }
-    if (!target) return [];
+    if (!target) return plans;
     if (key) this.pending.delete(key);
     for (const [k, v] of this.pending) if (v.callId === target.callId) this.pending.delete(k);
     if (this.lastRunning?.callId === target.callId) this.lastRunning = undefined;
     // The whole log the command produced, not just the chunk that happened to close it.
     const whole: ParsedExecOutput = { ...parsed, body: target.chunks.join('') };
-    return [this.commandCompleted(target.callId, target.toolName, whole, base, true)];
+    return [this.commandCompleted(target.callId, target.toolName, whole, base, true), ...plans];
   }
 }
 
@@ -1224,7 +1269,7 @@ function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
     const kind = asString(c.type);
     if (kind === 'add' || kind === 'delete') {
       const content = asString(c.content) ?? '';
-      const lines = content ? content.split('\n').length : 0;
+      const lines = countLines(content);
       changes.push({
         path,
         change: kind,
@@ -1278,6 +1323,16 @@ function durationOf(value: unknown): number | undefined {
   const nanos = d?.nanos;
   if (typeof secs !== 'number' || typeof nanos !== 'number') return undefined;
   return Math.round(secs * 1000 + nanos / 1e6);
+}
+
+/** What Codex says when it refuses a patch without trying it, or nothing. */
+function patchRefusal(output: string): string | undefined {
+  const text = (asString(asObject(safeJson(output))?.output) ?? output).trim();
+  return /^(?:apply_patch verification failed|Failed to parse apply_patch|patch rejected)/i.test(
+    text,
+  )
+    ? text
+    : undefined;
 }
 
 function shellCommand(argv: unknown): string | undefined {

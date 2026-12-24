@@ -472,6 +472,8 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const whatNow = whatLines(state, effectiveActiveCall, currentTurn, files, status)[0];
 
   const unrecorded = unrecordedChanges(state);
+  // The end of a background task can start a turn nobody asked for: the last request still stands.
+  const asked = state.turns.findLast((turn) => turn.prompt);
 
   const baseView: Omit<SessionView, 'grounding'> = {
     strip,
@@ -484,12 +486,12 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
         (effectiveActiveCall.kind === 'fileEdit' || effectiveActiveCall.kind === 'fileWrite')
           ? effectiveActiveCall.title
           : files[0]?.path,
-      ask: currentTurn?.prompt
+      ask: asked?.prompt
         ? {
-            text: clip(currentTurn.prompt, 300),
+            text: clip(asked.prompt, 300),
             epistemic: 'reported',
             refs: [],
-            at: currentTurn.startedAt,
+            at: asked.startedAt,
             author: 'user',
           }
         : undefined,
