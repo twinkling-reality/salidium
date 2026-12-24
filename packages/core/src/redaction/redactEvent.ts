@@ -47,6 +47,21 @@ function commandTitle(title: string, command?: string): string {
   return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}`;
 }
 
+/**
+ * A command as it is stored. What it printed is judged by this text, also later, so a secret in it
+ * must not take the next command with it, as in `TOKEN=abc&&cat .env`.
+ */
+function storedCommand(command: string, redact: (text: string) => string): string {
+  const kept = withoutSensitiveWrites(command);
+  const stored = redact(kept);
+  if (stored === kept || isCredentialDumpCommand(stored) || !isCredentialDumpCommand(kept))
+    return stored;
+  return kept
+    .split(/(&&|[|;\n])/)
+    .map((part) => redact(part))
+    .join('');
+}
+
 /** Ids that versions up to 0.9.0 made of the words of an item, often lowercased. */
 const WORDS_AS_ID = /^(?:todo:|plan:|task-)(?![0-9a-f]{16}(?:#\d+)?$)/;
 
@@ -120,7 +135,7 @@ export function redactEvent(
               title,
               input: {
                 ...input,
-                command: r(withoutSensitiveWrites(input.command)),
+                command: storedCommand(input.command, r),
                 description: opt(input.description),
               },
             },

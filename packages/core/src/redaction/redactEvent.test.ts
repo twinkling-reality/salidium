@@ -474,6 +474,22 @@ describe('calls that touch a sensitive file', () => {
     expect(called(plain, `Run: echo "${WORDS}"`)).toContain(`Run: echo \\"${WORDS}`);
   });
 
+  it('keeps a command that prints it known as one, whatever secret stands before it', () => {
+    const { event } = redactEvent(
+      {
+        ...base,
+        kind: 'tool.called',
+        toolName: 'Bash',
+        title: 'Read it',
+        input: { kind: 'command', command: 'API_TOKEN=abc123xyz789q&&cat .env' },
+      },
+      createRedactor(),
+    );
+    expect(event).toMatchObject({
+      input: { command: expect.stringMatching(/^API_TOKEN=\[SECRET#\d\]&&cat \.env$/) },
+    });
+  });
+
   it('redacts the paths of an MCP call and of a search', () => {
     const url = 'postgres://app:pwmcpurl77@db.example.invalid/x';
     const token = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`;
