@@ -209,3 +209,9 @@ describe('a full stop after a token', () => {
     expect(redact(`${NPM}.more`)).toBe(`${NPM}.more`);
   });
 });
+
+describe('a Vault token', () => {
+  it('is hidden however long it is', () => {
+    expect(redact(`Use ${'hvs'}.${RUN.repeat(12)} please`)).not.toContain(RUN);
+  });
+});

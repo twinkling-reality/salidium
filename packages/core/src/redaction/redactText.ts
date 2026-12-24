@@ -382,7 +382,7 @@ const RULES: Rule[] = (
       label: 'VAULT_TOKEN',
       // A root token has 24 characters after the prefix, others about 95; `b` and `r` are the
       // batch and recovery kinds.
-      pattern: /\b(hv[sbr]\.[\w-]{24,300})(?![\w-])/g,
+      pattern: /\b(hv[sbr]\.[\w-]{24,})(?![\w-])/g,
       group: 1,
       entropy: 3,
       keywords: ['hvs.', 'hvb.', 'hvr.'],
