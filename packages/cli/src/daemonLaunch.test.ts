@@ -3,11 +3,12 @@ import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isolateProviders, type ProviderIsolation } from '@salidium/adapter-kit/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
+const folder = mkdtempSync(join(tmpdir(), 'salidium-daemon-launch-'));
 const temporaryDirectories: string[] = [];
 /*
  * Provider state per Salidium home, so the daemon a test starts and the commands that inspect it
@@ -25,7 +26,16 @@ function providers(home: string): ProviderIsolation {
   }
   return isolation;
 }
-const entry = join(import.meta.dirname, 'main.ts');
+/*
+ * Every process of this file has the name of its folder among its arguments, and so has the daemon
+ * that it starts, because a daemon gets the arguments of Node from whoever starts it. The folder is
+ * a condition no package has, so it changes nothing else.
+ */
+const cli = [
+  '--conditions=development',
+  `--conditions=${basename(folder)}`,
+  join(import.meta.dirname, 'main.ts'),
+];
 
 /*
  * The CLI's own version, read rather than written down.
@@ -46,14 +56,14 @@ const VERSION = (
 const NEWER = `${Number(VERSION.split('.')[0]) + 1}.0.0`;
 
 function temporaryHome(): string {
-  const path = mkdtempSync(join(tmpdir(), 'salidium-daemon-launch-'));
+  const path = mkdtempSync(join(folder, 'home-'));
   temporaryDirectories.push(path);
   return path;
 }
 
 function run(home: string, args: string[], port: string, historyDays = '0', timeout = 9_000) {
   const began = Date.now();
-  const result = spawnSync(process.execPath, ['--conditions=development', entry, ...args], {
+  const result = spawnSync(process.execPath, [...cli, ...args], {
     encoding: 'utf8',
     /*
      * A guard against a hang, not a budget. Every run here is a whole Node process loading this
@@ -137,10 +147,59 @@ function processExists(pid: number): boolean {
   }
 }
 
-afterEach(() => {
+/** The processes of this file that still run, found by name. One cut short left no other trace. */
+function started(...words: string[]): number[] {
+  const found = spawnSync('pgrep', ['-f', [basename(folder), ...words].join('.*')], {
+    encoding: 'utf8',
+  });
+  return (found.stdout ?? '').split('\n').filter(Boolean).map(Number);
+}
+
+async function endStarted(): Promise<void> {
+  for (let waited = 0; started().length > 0; waited += 50) {
+    for (const pid of started())
+      try {
+        process.kill(pid, waited < 5_000 ? 'SIGTERM' : 'SIGKILL');
+      } catch {
+        /* It ended by itself. */
+      }
+    await sleep(50);
+  }
+}
+
+// A test that ran out of time goes on until its next wait ends, and can start something then.
+afterAll(async () => {
+  await endStarted();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+afterEach(async () => {
+  await endStarted();
   for (const path of temporaryDirectories.splice(0)) rmSync(path, { recursive: true, force: true });
   for (const isolation of isolatedProviders.values()) isolation.dispose();
   isolatedProviders.clear();
+});
+
+describe('what this file starts', () => {
+  it('ends with it, also a daemon whose start was cut short', async () => {
+    const home = temporaryHome();
+    const launcher = spawn(process.execPath, [...cli, 'start'], {
+      stdio: 'ignore',
+      env: providers(home).environment({
+        SALIDIUM_HOME: home,
+        SALIDIUM_PORT: '0',
+        SALIDIUM_HISTORY_DAYS: '0',
+        SALIDIUM_NO_GIT: '1',
+      }),
+    });
+    const ended = once(launcher, 'exit');
+    while (started('daemon$').length === 0) await sleep(5);
+    launcher.kill('SIGKILL');
+    await ended;
+    expect(started('daemon$')).toHaveLength(1);
+    await endStarted();
+    expect(started()).toEqual([]);
+  }, 30_000);
 });
 
 describe('detached daemon launch failures', () => {
@@ -310,19 +369,15 @@ describe('detached daemon launch failures', () => {
   it('stops watch mode promptly on Ctrl-C instead of waiting for the refresh interval', async () => {
     const home = temporaryHome();
     expect(start(home, '0').status).toBe(0);
-    const watcher = spawn(
-      process.execPath,
-      ['--conditions=development', entry, 'status', '--watch', '--interval=60'],
-      {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: providers(home).environment({
-          SALIDIUM_HOME: home,
-          SALIDIUM_PORT: '0',
-          SALIDIUM_HISTORY_DAYS: '0',
-          SALIDIUM_NO_GIT: '1',
-        }),
-      },
-    );
+    const watcher = spawn(process.execPath, [...cli, 'status', '--watch', '--interval=60'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: providers(home).environment({
+        SALIDIUM_HOME: home,
+        SALIDIUM_PORT: '0',
+        SALIDIUM_HISTORY_DAYS: '0',
+        SALIDIUM_NO_GIT: '1',
+      }),
+    });
     let stdout = '';
     try {
       await new Promise<void>((resolve, reject) => {
@@ -350,7 +405,7 @@ describe('detached daemon launch failures', () => {
 
   it('stops in order when the terminal it runs in is closed', async () => {
     const home = temporaryHome();
-    const daemon = spawn(process.execPath, ['--conditions=development', entry, 'daemon'], {
+    const daemon = spawn(process.execPath, [...cli, 'daemon'], {
       stdio: ['ignore', 'pipe', 'ignore'],
       env: providers(home).environment({
         SALIDIUM_HOME: home,
@@ -438,19 +493,15 @@ describe('detached daemon launch failures', () => {
       const home = temporaryHome();
       expect(start(home, '0').status).toBe(0);
       const before = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid;
-      const work = spawn(
-        process.execPath,
-        ['--conditions=development', entry, 'storage', 'compact'],
-        {
-          stdio: ['ignore', 'pipe', 'pipe'],
-          env: providers(home).environment({
-            SALIDIUM_HOME: home,
-            SALIDIUM_PORT: '0',
-            SALIDIUM_HISTORY_DAYS: '0',
-            SALIDIUM_NO_GIT: '1',
-          }),
-        },
-      );
+      const work = spawn(process.execPath, [...cli, 'storage', 'compact'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: providers(home).environment({
+          SALIDIUM_HOME: home,
+          SALIDIUM_PORT: '0',
+          SALIDIUM_HISTORY_DAYS: '0',
+          SALIDIUM_NO_GIT: '1',
+        }),
+      });
       let said = '';
       work.stderr.on('data', (chunk) => {
         said += String(chunk);
