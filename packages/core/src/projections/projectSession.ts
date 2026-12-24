@@ -1026,10 +1026,10 @@ export function byLines(
   return Number(open(b)) - Number(open(a)) || size(b) - size(a);
 }
 
-const nameOf = (file: FileState) => file.path.slice(file.path.lastIndexOf('/') + 1);
+const nameOf = (file: { path: string }) => file.path.slice(file.path.lastIndexOf('/') + 1);
 
 /** Names two files and counts the rest. */
-function someNames(files: readonly FileState[]): string {
+function someNames(files: ReadonlyArray<{ path: string }>): string {
   const more = files.length - 2;
   const names = files.slice(0, 2).map(nameOf);
   if (more > 0) return `${names.join(', ')} and ${more} more`;
@@ -1139,14 +1139,17 @@ export function checkableFiles<T extends Pick<FileRow, 'aside' | 'verifiedAfter'
   return files.filter((file) => file.verifiedAfter || !file.aside);
 }
 
-/** What is to say about a file that no check covers and none has to. */
+/** What is to say about the files that no check covers and none has to. */
 export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined {
   const left = files.filter((file) => file.aside && !file.verifiedAfter);
-  const file = left.find((one) => sourceOf(one)) ?? left[0];
-  if (!file) return undefined;
-  const name = file.path.slice(file.path.lastIndexOf('/') + 1);
-  const source = sourceOf(file);
-  return source ? `${name}: ${source}, and no recorded check covers it.` : `${name} changed later.`;
+  const says = [CHANGED_BESIDE_ANOTHER, NAMED_BY_A_COMMAND, undefined].flatMap((source) => {
+    const those = left.filter((file) => sourceOf(file) === source);
+    if (those.length === 0) return [];
+    return source
+      ? `${someNames(those)}: ${source}, and no recorded check covers ${those.length === 1 ? 'it' : 'them'}.`
+      : `${someNames(those)} changed later.`;
+  });
+  return says.length > 0 ? says.join(' ') : undefined;
 }
 
 export interface NothingToCheck {

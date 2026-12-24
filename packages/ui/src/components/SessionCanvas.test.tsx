@@ -1052,6 +1052,10 @@ describe('SessionCanvas', () => {
     expect(truth([shared, code]).sentence).toBe(
       'Passing checks covered 1 of 2 edited files. cart.ts: changed while another session worked here, and no recorded check covers it.',
     );
+    const list = { ...shared, path: '/repo/src/list.ts' };
+    expect(truth([shared, later, list, code]).sentence).toBe(
+      'Passing checks covered 1 of 4 edited files. cart.ts and list.ts: changed while another session worked here, and no recorded check covers them. README.md changed later.',
+    );
   });
 
   it('counts beside the result the files of another session that no recorded check covers', () => {
