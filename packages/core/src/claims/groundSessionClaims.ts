@@ -12,6 +12,7 @@ import { knownName } from '../state/commandWrites.ts';
 import { groupOf } from '../state/fileGroups.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Claim, RunState, Verification } from '../state/runState.ts';
+import { explainRun } from '../state/verificationReducer.ts';
 import { compareRuns, isFullCodePass, newestRun, openFailures } from '../verification/judgeRuns.ts';
 import { bearsOut, readCheckClaim } from './checkClaims.ts';
 
@@ -436,7 +437,7 @@ function groundVerificationClaim(
   if (!pass || (newest.outcome === 'unknown' && newest !== pass))
     return inferred(
       'unverifiable',
-      `The result of the last ${runName(newest.method)} before this was not recorded`,
+      `The last ${runName(newest.method)} before this has no known result. ${explainRun(newest)?.replace(/\.$/, '') ?? ''}`,
       newest,
     );
 

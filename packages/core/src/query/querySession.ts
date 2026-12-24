@@ -1184,7 +1184,7 @@ export function querySession(
             : 'neutral',
       summary:
         view.verified.runs.length > 0
-          ? `No failing checks or failed commands were observed across ${view.verified.runs.length} check ${view.verified.runs.length === 1 ? 'run' : 'runs'}.${unseen > 0 ? ` The result of ${unseen} was not seen.` : ''}`
+          ? `No failing checks or failed commands were observed across ${view.verified.runs.length} check ${view.verified.runs.length === 1 ? 'run' : 'runs'}.${unseen > 0 ? ` The result of ${unseen} is not known.` : ''}`
           : 'No failing checks were observed, though no verification checks ran in this session.',
       evidence: dedupeEvidence([
         ...view.verified.runs.slice(0, 3).map(runToEvidence),
@@ -1439,7 +1439,7 @@ export function querySession(
       summary = `${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no recorded passing check that covers the last edit.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
       tone = 'warn';
     } else if (unverifiedFiles.length > 0) {
-      summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
+      summary = `No recorded check covers ${unverifiedFiles.length} edited ${unverifiedFiles.length === 1 ? 'file' : 'files'}.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
       tone = 'warn';
     } else if (countedCount === 0) {
       summary = passingRuns.some(isFullCodePass)

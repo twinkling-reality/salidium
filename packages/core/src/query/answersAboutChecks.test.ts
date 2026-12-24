@@ -270,6 +270,17 @@ describe('a question about what broke and who uses a file', () => {
 
 describe('a question about what is left and what failed', () => {
   const ask = (question: string, work: Work[]) => querySession(question, session(work).view);
+
+  it('says why no check covers a file, and not that none ran', () => {
+    const MYPY = run('mypy src', 'zsh: command not found: mypy', 127);
+    expect(ask('Is everything verified?', [A, MYPY]).summary).toBe(
+      'No recorded check covers 1 edited file. mypy did not start: there is no such script or program.',
+    );
+    expect(ask('Is everything verified?', [A, edit('src/tax.ts')]).summary).toBe(
+      'No recorded check covers 2 edited files. No passing test, build or typecheck run was observed in this session.',
+    );
+  });
+
   const README = edit('README.md');
   const CODEGEN = run('npm run codegen');
   const FAILED = run('npx vitest run', FAIL, 1);
@@ -297,6 +308,13 @@ describe('a question about what is left and what failed', () => {
         summary: 'No remaining items, active waits, or unverified edits are open.',
         tone: 'good',
       });
+  });
+
+  it('does not say of a run without tests that nobody saw its result', () => {
+    const EMPTY = run('npx jest --passWithNoTests', 'No tests found, exiting with code 0\n');
+    expect(ask('What failed?', [A, EMPTY]).summary).toBe(
+      'No failing checks or failed commands were observed across 1 check run. The result of 1 is not known.',
+    );
   });
 
   it('names the runs that failed before the last one passed', () => {
