@@ -668,11 +668,15 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
                       {retentionRange ? `, ${retentionRange}` : ''}). This cannot be undone.
                     </>
                   ) : (
-                    `No stored sessions are older than ${proposedRetention} days right now. Older sessions will be pruned automatically going forward.`
+                    `There is nothing to delete right now. From now on, sessions with no activity in the last ${proposedRetention} days are deleted automatically.`
                   )
                 ) : (
                   `Keeping ${proposedRetention} days permanently removes unpinned sessions with no activity in the last ${proposedRetention} days. This cannot be undone.`
                 )}
+                {retentionPreview?.kept !== undefined &&
+                  ` ${retentionPreview.kept.toLocaleString()} older ${
+                    retentionPreview.kept === 1 ? 'session stays' : 'sessions stay'
+                  } for now and may hold work Salidium has not read: the agent used the file since, or its folder is not there.`}
               </p>
               <div className="ops-action-row">
                 <button

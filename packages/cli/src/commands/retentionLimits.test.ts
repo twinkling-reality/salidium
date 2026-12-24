@@ -102,6 +102,7 @@ function hasOldSession(id = 'codex:old'): boolean {
   });
   return found;
 }
+const printed = () => vi.mocked(process.stdout.write).mock.calls.join('');
 function withStore(run: (store: SqliteStore) => void): void {
   const store = new SqliteStore(db);
   run(store);
@@ -564,6 +565,20 @@ describe('a session that was used after Salidium last read it', () => {
     expect(await runRetentionCommand('apply')).toBe(0);
     await run(7);
     expect(eventDays()).toEqual([day(120)]);
+    vi.mocked(process.stdout.write).mockClear();
+    expect(await runRetentionCommand(undefined)).toBe(0);
+    const said = printed();
+    expect(said).toContain('Cleanup preview: 0 complete sessions');
+    expect(said).toContain('1 session older than the limit stays');
+    expect(said).toContain(`  ${id}\n`);
+    withStore((store) => {
+      const scope = { kind: 'retention', days: 90 } as const;
+      expect(store.previewStorageDeletion(scope)).toMatchObject({ sessions: 0, kept: 1 });
+      expect(store.retentionPreview(90, undefined, undefined, [id]).kept).toEqual([]);
+      store.pinSession(id);
+      expect(store.retentionPreview(90).kept).toEqual([]);
+      store.pinSession(id, false);
+    });
     renameSync(away, join(userHome, '.claude'));
     await run(1000);
     expect(eventDays()).toEqual([day(120), day(20)]);
@@ -667,7 +682,7 @@ describe('a session that was used after Salidium last read it', () => {
     writeFileSync(database, 'x');
     await runRetentionCommand('90');
     expect(await runRetentionCommand('apply')).toBe(0);
-    expect(vi.mocked(process.stdout.write).mock.calls.join('')).toContain('Left 1 session whose');
+    expect(printed()).toContain('1 session older than the limit stays');
     expect(hasOldSession()).toBe(true);
     utimesSync(database, on(100), on(100));
     expect(await runRetentionCommand('apply')).toBe(0);

@@ -291,6 +291,23 @@ export async function runReingestCommand(arg: string | undefined, argv: string[]
   return 0;
 }
 
+/** Names the sessions older than the limit that stay, and how a person deletes one all the same. */
+function writeKeptSessions(sessionIds: readonly string[]): void {
+  if (sessionIds.length === 0) return;
+  const [who, them] =
+    sessionIds.length === 1
+      ? ['1 session older than the limit stays, because it', 'it']
+      : [`${sessionIds.length} sessions older than the limit stay, because they`, 'them'];
+  const shown = sessionIds.slice(0, 5);
+  const more = sessionIds.length - shown.length;
+  const lines = [
+    `${who} may hold work Salidium has not read: the agent used the file or database since, or its folder is not there now. The limit applies once Salidium has read ${them}. \`npx salidium forget <session> --yes\` deletes one now.`,
+    ...shown.map((id) => `  ${id}`),
+    ...(more > 0 ? [`  and ${more} more`] : []),
+  ];
+  process.stdout.write(`${lines.join('\n')}\n`);
+}
+
 export async function runRetentionCommand(arg: string | undefined): Promise<number> {
   const { db } = daemonPaths(salidiumHome);
   if (!existsSync(db)) {
@@ -319,11 +336,10 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
           .map((source) => source.sessionId),
       );
       const applied = store.applyRetention(undefined, undefined, undefined, [...unknown]);
-      const left = eligible.sessions.filter((session) => unknown.has(session.id)).length;
-      if (left > 0)
-        process.stdout.write(
-          `Left ${left} session${left === 1 ? '' : 's'} whose agent used its database since, or whose database is not there now. Salidium applies the limit once it has read it.\n`,
-        );
+      writeKeptSessions([
+        ...eligible.kept,
+        ...eligible.sessions.map(({ id }) => id).filter((id) => unknown.has(id)),
+      ]);
       sayLeftBehind(
         eraseTraces(
           store,
@@ -382,6 +398,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
         ? 'Cleanup preview: no sessions are eligible.\n'
         : `Cleanup preview: ${preview.sessions.length} complete session${preview.sessions.length === 1 ? '' : 's'}, ${preview.eventCount} events, about ${formatBytes(preview.bytes)}.\n`,
     );
+    writeKeptSessions(preview.kept);
     return 0;
   } finally {
     store.close();

@@ -277,6 +277,8 @@ export const StorageDeletionPreviewSchema = z
     bytes: z.number().int().nonnegative(),
     oldestAt: CanonicalTimestampSchema.nullable(),
     newestAt: CanonicalTimestampSchema.nullable(),
+    /** Sessions older than a limit that stay, because their files may hold work not read yet. */
+    kept: z.number().int().positive().optional(),
   })
   .strict();
 export type StorageDeletionPreview = z.infer<typeof StorageDeletionPreviewSchema>;

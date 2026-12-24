@@ -592,7 +592,9 @@ export class SqliteStore implements SalidiumStore {
       retentionSources: this.db.prepare(
         `SELECT s.id, src.path, src.inode, src.byte_offset
            FROM sessions s JOIN sources src ON src.session_id = s.id
-          WHERE COALESCE(s.last_event_at, s.started_at) < ?`,
+          WHERE COALESCE(s.last_event_at, s.started_at) < ?
+            AND NOT EXISTS (SELECT 1 FROM session_pins p WHERE p.session_id = s.id)
+            AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE x.value = s.id)`,
       ),
       deleteEventsRetained: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
       deleteChangesRetained: this.db.prepare('DELETE FROM changes WHERE session_id = ?'),
@@ -1417,10 +1419,14 @@ export class SqliteStore implements SalidiumStore {
 
   /**
    * Sessions older than the limit by what was read of them, but used since in a file that was not
-   * read again: Salidium was stopped or paused, or the file is older than the history days. They stay.
+   * read again: Salidium was stopped or paused, or the file is older than the history days. They stay,
+   * as do those whose agent keeps its files where nothing is now.
    */
-  private usedSinceRead(cutoff: string): string[] {
-    const rows = this.stmts.retentionSources.all(cutoff) as Array<{
+  private usedSinceRead(cutoff: string, excludeSessionIds: readonly string[]): string[] {
+    const rows = this.stmts.retentionSources.all(
+      cutoff,
+      JSON.stringify(excludeSessionIds),
+    ) as Array<{
       id: string;
       path: string;
       inode: number | null;
@@ -1441,11 +1447,12 @@ export class SqliteStore implements SalidiumStore {
     limit = Number.MAX_SAFE_INTEGER,
     excludeSessionIds: readonly string[] = [],
   ): RetentionPreview {
-    if (policy === 'forever') return { policy, sessions: [], eventCount: 0, bytes: 0 };
+    if (policy === 'forever') return { policy, sessions: [], kept: [], eventCount: 0, bytes: 0 };
     const cutoff = new Date(now.getTime() - policy * 24 * 60 * 60_000).toISOString();
+    const kept = this.usedSinceRead(cutoff, excludeSessionIds);
     const rows = this.stmts.retentionCandidates.all(
       cutoff,
-      JSON.stringify([...excludeSessionIds, ...this.usedSinceRead(cutoff)]),
+      JSON.stringify([...excludeSessionIds, ...kept]),
       limit,
     ) as Array<{
       id: string;
@@ -1468,6 +1475,7 @@ export class SqliteStore implements SalidiumStore {
       policy,
       cutoff,
       sessions,
+      kept,
       eventCount: sessions.reduce((sum, row) => sum + row.eventCount, 0),
       bytes: sessions.reduce((sum, row) => sum + row.bytes, 0),
     };
@@ -1584,10 +1592,9 @@ export class SqliteStore implements SalidiumStore {
         bytes: number;
       }>;
     }
-    const cutoff = new Date(now.getTime() - scope.days * 24 * 60 * 60_000).toISOString();
     return this.stmts.retentionCandidates.all(
-      cutoff,
-      JSON.stringify([...excludeSessionIds, ...this.usedSinceRead(cutoff)]),
+      new Date(now.getTime() - scope.days * 24 * 60 * 60_000).toISOString(),
+      JSON.stringify(excludeSessionIds),
       Number.MAX_SAFE_INTEGER,
     ) as Array<{
       id: string;
@@ -1598,6 +1605,20 @@ export class SqliteStore implements SalidiumStore {
       event_count: number;
       bytes: number;
     }>;
+  }
+
+  /** What a deletion would take, and how many sessions beyond a limit it leaves. */
+  private deletionOf(scope: StorageDeletionScope, now: Date, excludeSessionIds: readonly string[]) {
+    const kept =
+      scope.kind === 'retention'
+        ? this.usedSinceRead(
+            new Date(now.getTime() - scope.days * 24 * 60 * 60_000).toISOString(),
+            excludeSessionIds,
+          )
+        : [];
+    const rows = this.deletionCandidateRows(scope, now, [...excludeSessionIds, ...kept]);
+    const summary = this.summarizeDeletionCandidates(scope, rows);
+    return { rows, summary: kept.length > 0 ? { ...summary, kept: kept.length } : summary };
   }
 
   private summarizeDeletionCandidates(
@@ -1645,8 +1666,7 @@ export class SqliteStore implements SalidiumStore {
     now = new Date(),
     excludeSessionIds: readonly string[] = [],
   ): StorageDeletionPreview {
-    const rows = this.deletionCandidateRows(scope, now, excludeSessionIds);
-    return this.summarizeDeletionCandidates(scope, rows);
+    return this.deletionOf(scope, now, excludeSessionIds).summary;
   }
 
   applyStorageDeletion(
@@ -1656,8 +1676,7 @@ export class SqliteStore implements SalidiumStore {
     expectedSessions?: number,
   ): AppliedStorageDeletion {
     return this.immediateTransaction(() => {
-      const rows = this.deletionCandidateRows(scope, now, excludeSessionIds);
-      const summary = this.summarizeDeletionCandidates(scope, rows);
+      const { rows, summary } = this.deletionOf(scope, now, excludeSessionIds);
       if (expectedSessions !== undefined && summary.sessions !== expectedSessions) {
         return { status: 'conflict', current: summary };
       }

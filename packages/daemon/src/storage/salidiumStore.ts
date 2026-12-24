@@ -42,6 +42,8 @@ export interface RetentionPreview {
     eventCount: number;
     bytes: number;
   }>;
+  /** Sessions older than the limit that stay, because their files may hold work not read yet. */
+  kept: string[];
   eventCount: number;
   bytes: number;
 }
