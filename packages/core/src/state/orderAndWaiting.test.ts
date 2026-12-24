@@ -113,6 +113,37 @@ describe('rule 22: waiting for you', () => {
     expect(view.review.items.filter((item) => item.rule === 'waiting-permission')).toHaveLength(1);
   });
 
+  it('holds a request that fits none of two running calls until both have a result', () => {
+    const { b, start } = begin();
+    const asked = [
+      ...start,
+      b.toolCalled('push', 'Bash', command('git push'), 'Run: git push'),
+      b.toolCalled('list', 'Bash', command('ls'), 'Run: ls'),
+      b.permission('Bash', 'Run: git push --no-verify'),
+      b.toolCompleted('list', 'Bash', ok),
+    ];
+    expect(read(asked).summary.status).toBe('waiting');
+    const both = [...asked, b.toolCompleted('push', 'Bash', ok)];
+    expect(read(both).summary.status).toBe('working');
+    // Another call of the same agent means that it got its answer.
+    const next = [...asked, b.toolCalled('next', 'Read', { kind: 'fileRead', path: 'a.ts' })];
+    expect(read(next).summary.status).toBe('working');
+  });
+
+  it('holds the request of a subagent that does not say whose it is', () => {
+    const { b, start } = begin();
+    const asked = [
+      ...start,
+      by('agent-1', b.toolCalled('one', 'Bash', command('rm a'), 'Run: rm a')),
+      b.permission('Bash', 'Run: rm a'),
+      b.toolCalled('look', 'Read', { kind: 'fileRead', path: 'a.ts' }),
+      b.toolCompleted('look', 'Read', ok),
+    ];
+    expect(read(asked).summary.status).toBe('waiting');
+    const done = [...asked, by('agent-1', b.toolCompleted('one', 'Bash', ok))];
+    expect(read(done).summary.status).toBe('working');
+  });
+
   it('does not wait on a request that is read after its result', () => {
     const { b, start } = begin();
     const call = b.toolCalled('push', 'Bash', command('git push'), 'Run: git push');

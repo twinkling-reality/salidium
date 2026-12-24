@@ -486,6 +486,8 @@ export interface WaitingState {
   agentId?: string;
   /** The call that waits for the answer. */
   callId?: string;
+  /** The running calls it may be, when the request fits none of them by its words. */
+  among?: string[];
   /**
    * How Salidium knows the session is waiting. A permission request, a provider notification, or a
    * question tool call is observed; a question the claim classifier read in the agent's final

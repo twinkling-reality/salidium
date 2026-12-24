@@ -40,6 +40,11 @@ export function agentMovedOn(
   stopWaiting(state, (wait) => {
     if (wait.agentId !== agentId) return false;
     if (wait.callId !== undefined) return wait.callId === callId;
+    if (wait.among?.includes(callId)) {
+      // The one that ended may be another one, so the request stays until the last of them did.
+      wait.among = wait.among.filter((id) => id !== callId);
+      return wait.among.length === 0;
+    }
     return wait.kind !== 'question' && ts >= wait.since;
   });
 }
@@ -52,28 +57,31 @@ export function onPermissionRequested(
   state: RunState,
   e: StoredEventOf<'permission.requested'>,
 ): void {
-  const asked = [...state.activityOrder]
+  const calls = [...state.activityOrder]
     .reverse()
     .map((id) => ownEntry(state.activities, id))
-    .filter(
-      (a) =>
-        a !== undefined &&
-        a.agentId === e.agentId &&
-        a.toolName === e.toolName &&
-        a.startedAt <= e.ts,
-    );
-  const call =
-    asked.find((a) => a?.title === e.summary) ?? asked.find((a) => a?.endedAt === undefined);
+    .filter((a) => a !== undefined && a.toolName === e.toolName && a.startedAt <= e.ts);
+  const asked = calls.filter((a) => a?.agentId === e.agentId);
+  const running = asked.filter((a) => a?.endedAt === undefined);
+  const named = asked.find((a) => a?.title === e.summary);
+  // The request of a subagent does not always say whose it is. Its words do.
+  const ofSubagent =
+    named || e.agentId
+      ? undefined
+      : calls.find((a) => a?.title === e.summary && a.endedAt === undefined);
+  const call = named ?? ofSubagent ?? (running.length === 1 ? running[0] : undefined);
   if (call?.endedAt !== undefined && call.endedAt >= e.ts) return;
-  if (turnIsOver(state, e.agentId, e.ts)) return;
+  const agentId = call?.agentId ?? e.agentId;
+  if (turnIsOver(state, agentId, e.ts)) return;
   startWaiting(state, {
     kind: 'permission',
     since: e.ts,
     summary: e.summary,
     seq: e.seq,
     epistemic: 'observed',
-    ...(e.agentId ? { agentId: e.agentId } : {}),
+    ...(agentId ? { agentId } : {}),
     ...(call && call.endedAt === undefined ? { callId: call.callId } : {}),
+    ...(!call && running.length > 1 ? { among: running.flatMap((a) => a?.callId ?? []) } : {}),
   });
 }
 
