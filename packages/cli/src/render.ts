@@ -1,9 +1,11 @@
-import type {
-  CanvasViewAlgebraResult,
-  CompiledSteeringBrief,
-  ReportView,
-  SessionDeltaSummary,
-  SessionView,
+import {
+  type CanvasViewAlgebraResult,
+  type CompiledSteeringBrief,
+  openFailures,
+  pathBelow,
+  type ReportView,
+  type SessionDeltaSummary,
+  type SessionView,
 } from '@salidium/core';
 import type { CanvasBriefSpec } from '@salidium/protocol';
 
@@ -34,11 +36,13 @@ const H = '─';
  * multi-line text still wraps. They become spaces rather than nothing, so a word is not joined to
  * its neighbour. Nothing is stripped at ingest: the stored event stays exactly what the provider
  * wrote, so `record` still shows a reader the real bytes.
+ *
+ * Characters that turn the direction of text go too: they can make a line read backwards.
  */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are the subject.
-const CONTROL = /[\u0000-\u001F\u007F-\u009F]/g;
+const CONTROL = /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu;
 
-function plain(text: string): string {
+/** One line of text from a session, safe to print on a terminal. */
+export function plainLine(text: string): string {
   return text.replace(CONTROL, ' ');
 }
 
@@ -58,7 +62,7 @@ function wrap(raw: string, width: number): string[] {
   };
   for (const paragraph of raw.split('\n')) {
     let line = '';
-    for (const word of plain(paragraph).split(/\s+/).filter(Boolean)) {
+    for (const word of plainLine(paragraph).split(/\s+/).filter(Boolean)) {
       if (line.length === 0) line = word;
       else if (line.length + 1 + word.length <= width) line += ` ${word}`;
       else {
@@ -100,10 +104,13 @@ function chain(items: string[], width: number): string[] {
  * It says who wrote it before it says anything else, and it contributes nothing to VERIFIED, LEFT
  * or REVIEW below.
  */
-function explained(ex: NonNullable<SessionView['explained']>, width: number): string[] {
-  const body: string[] = [`Written by ${ex.model} from the evidence below, not observed.`, ''];
-  body.push(ex.what.summary);
-  if (ex.what.currently) body.push('', `Now: ${ex.what.currently}`);
+function explained(view: SessionView, ex: Explanation, width: number): string[] {
+  const body: string[] = [`Written by ${ex.model} from the evidence below, not observed.`];
+  const older = writtenBefore(view, ex);
+  if (older) body.push(older);
+  body.push('', ex.what.summary);
+  if (ex.what.currently)
+    body.push('', `${older ? 'When it was written' : 'Now'}: ${ex.what.currently}`);
 
   if (ex.why.lanes.length > 0 || ex.why.chain.length > 0) {
     body.push('', 'WHY');
@@ -138,12 +145,30 @@ function explained(ex: NonNullable<SessionView['explained']>, width: number): st
   return box('EXPLAINED', body, width);
 }
 
+/** The folder a check ran in, when it is not the whole project: it says nothing about the rest. */
+function place(folder: string | null | undefined, cwd: string | undefined): string {
+  const below = folder && cwd ? pathBelow(cwd, folder) : '';
+  return below ? ` in ${below}` : '';
+}
+
+/** What happened after an explanation was written, when that can make it untrue. */
+function writtenBefore(view: SessionView, ex: Explanation): string | undefined {
+  const edited = view.changes.files.filter((f) => (f.lastChangeSeq ?? 0) > ex.basedOnSeq).length;
+  if (edited > 0)
+    return `Out of date: ${edited} ${edited === 1 ? 'file' : 'files'} changed after it was written.`;
+  return view.verified.runs.some((run) => (run.seq ?? 0) > ex.basedOnSeq)
+    ? 'Out of date: a check ran after it was written.'
+    : undefined;
+}
+
 function duration(ms: number | undefined): string {
   if (ms === undefined) return 'unknown';
   const s = Math.round(ms / 1000);
   const m = Math.floor(s / 60);
   return m > 0 ? `${m}m ${s % 60}s` : `${s}s`;
 }
+
+type Explanation = NonNullable<SessionView['explained']>;
 
 function mark(outcome: string): string {
   return outcome === 'pass' ? '✓' : outcome === 'fail' ? '✕' : outcome === 'partial' ? '◐' : '?';
@@ -169,11 +194,21 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
   out.push('SALIDIUM');
   out.push(`Project:  ${opts.project}`);
   out.push(`Agent:    ${opts.agent}`);
-  out.push(`Run time: ${duration(r.runtimeMs)}`);
+  // From the first to the last event. Breaks are in it, so it is no time spent working.
+  out.push(`Span:     ${duration(r.runtimeMs)}`);
   out.push(`Status:   ${opts.status}`);
   out.push('');
 
-  if (view.explained) out.push(...explained(view.explained, width), '');
+  // The same sentence as the web, first, because it is what a reader acts on.
+  const { verdict } = view;
+  const sign = verdict.tone === 'pass' ? '✓' : verdict.tone === 'fail' ? '✕' : '';
+  out.push(...wrap(`${sign ? `${sign} ` : ''}${verdict.headline}`, width));
+  if (verdict.because) out.push(...wrap(verdict.because, width));
+  const { glance } = view.changes;
+  if (!verdict.headline.startsWith(glance)) out.push(...wrap(glance, width));
+  out.push('');
+
+  if (view.explained) out.push(...explained(view, view.explained, width), '');
 
   /*
    * The agent's own account used to be three boxes here — What, Why, How — relaying its narration
@@ -189,13 +224,25 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
 
   out.push('VERIFIED');
   if (view.verified.summary.length === 0) out.push('  No checks observed.');
-  for (const v of view.verified.summary) {
+  // One line per kind of check, and one for each other folder in which it still fails.
+  const listed = new Set(view.verified.summary.map((run) => run.id));
+  const failing = openFailures(view.verified.runs)
+    .filter((run) => !listed.has(run.id))
+    .map((run) => ({ ...run, laterUnreadable: 0 }));
+  for (const v of [...failing, ...view.verified.summary]) {
     const counts =
       v.counts?.total !== undefined ? ` ${v.counts.passed ?? 0} / ${v.counts.total}` : '';
     const derived = detail > 1 && v.epistemic === 'inferred' ? '  (derived)' : '';
     // Same rule as the web: an outcome that is not the newest one says so beside itself.
     const notLatest = v.laterUnreadable > 0 ? '  (not the latest run)' : '';
-    out.push(`${mark(v.outcome)} ${v.method}${counts}${notLatest}${derived}`);
+    // A pass that does not cover the code of now gets no tick.
+    const old = v.outcome === 'pass' && v.stale;
+    const part = v.outcome === 'pass' && v.scope === 'partial' ? '  (a part only)' : '';
+    const before = v.stale ? `  (${old ? 'passed ' : ''}before the latest changes)` : '';
+    const unseen = v.outcome === 'unknown' ? '  (result not seen)' : '';
+    out.push(
+      `${old ? '?' : mark(v.outcome)} ${v.method}${place(v.folder, opts.cwd)}${counts}${part}${before}${unseen}${notLatest}${derived}`,
+    );
   }
   out.push('');
 
@@ -213,7 +260,12 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
    */
   const attention = view.review.groups.filter((g) => g.severity !== 'info');
   out.push('REVIEW');
-  if (attention.length === 0) out.push('  Nothing needs you.');
+  if (attention.length === 0)
+    out.push(
+      verdict.tone === 'fail' || verdict.tone === 'attention'
+        ? '  No other warnings.'
+        : '  Nothing needs you.',
+    );
   for (const g of attention) {
     const distinct = g.items.length < g.occurrences ? `, ${g.items.length} distinct` : '';
     const count = g.occurrences > 1 ? `  (${g.occurrences}${distinct})` : '';
@@ -231,7 +283,7 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
   }
 
   // Every line, whether it went through `wrap` or was pushed whole.
-  return `${out.map(plain).join('\n')}\n`;
+  return `${out.map(plainLine).join('\n')}\n`;
 }
 
 export interface BriefPayload {
@@ -296,5 +348,5 @@ export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): s
     out.push(...box('COUNTERFACTUAL STEERING', steerLines, width), '');
   }
 
-  return `${out.map(plain).join('\n')}\n`;
+  return `${out.map(plainLine).join('\n')}\n`;
 }

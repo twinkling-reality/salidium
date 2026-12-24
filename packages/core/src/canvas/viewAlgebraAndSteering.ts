@@ -952,8 +952,7 @@ export function compileSteeringBrief(
   const preferredVerifyCommand =
     failingRuns[0]?.command ??
     view.verified.runs.find((r) => r.method === 'test')?.command ??
-    view.verified.runs[0]?.command ??
-    'pnpm test';
+    view.verified.runs.find((r) => r.method !== 'lint' && r.method !== 'design')?.command;
 
   const lines: string[] = [];
   lines.push(`## Salidium Steering Brief${sessionId ? ` (${sessionId})` : ''}`);
@@ -1083,7 +1082,7 @@ export function compileSteeringBrief(
   lines.push('');
   lines.push(`### 3. Required Verification Gate`);
   lines.push(
-    `- Run \`${preferredVerifyCommand}\` and confirm all checks pass before ending the turn.`,
+    `- Run ${preferredVerifyCommand ? `\`${preferredVerifyCommand}\`` : 'the tests of this project'} and confirm all checks pass before ending the turn.`,
   );
   if (structural?.affectedTests && structural.affectedTests.length > 0) {
     const testPaths = structural.affectedTests

@@ -104,7 +104,8 @@ export function computeSessionDelta(
       if (lf.status !== 'linked') continue;
       const targetKey = lf.relativePath ?? lf.path;
       for (const n of lf.neighbours) {
-        if (n.direction === 'imported-by' && !n.changed && n.path) {
+        // A test of the file is no caller that the change could break.
+        if (n.direction === 'imported-by' && !n.changed && n.path && !n.role) {
           let set = untouchedCallersByTarget.get(targetKey);
           if (!set) {
             set = new Set<string>();

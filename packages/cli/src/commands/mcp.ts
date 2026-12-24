@@ -19,6 +19,7 @@ import {
 } from '@salidium/project-map';
 import type { SessionStatus } from '@salidium/protocol';
 import {
+  cleanSentence,
   collectDirtyWorktreeCandidatesSync,
   evaluateSessionDriftFromState,
   loadCachedProjectMapSync,
@@ -837,13 +838,14 @@ export function handleMcpRequest(
           {
             name: 'salidium_check_session',
             description:
-              'Evaluate epistemic drift (invalidated checks ✓->?, regressions, AST blast-radius dependents, claim/plan grounding discrepancies, and peer collisions) and return a Counterfactual Steering Brief.',
+              'Say what is still open in a session, with the same verdict as its report: checks that failed and have not passed since, files changed after the last full check, unchanged files that import them, words of the agent the record contradicts, and sessions at work on the same files.',
             inputSchema: {
               type: 'object',
               properties: {
                 sessionId: {
                   type: 'string',
-                  description: 'Optional session ID (defaults to most recent session matching cwd)',
+                  description:
+                    'Optional session ID (defaults to the newest session of this folder or repository)',
                 },
                 since: {
                   type: 'string',
@@ -866,7 +868,8 @@ export function handleMcpRequest(
               properties: {
                 sessionId: {
                   type: 'string',
-                  description: 'Optional session ID (defaults to most recent session matching cwd)',
+                  description:
+                    'Optional session ID (defaults to the newest session of this folder or repository)',
                 },
                 since: {
                   type: 'string',
@@ -955,7 +958,12 @@ export function handleMcpRequest(
           id: req.id,
           result: {
             isError: true,
-            content: [{ type: 'text', text: 'No matching session found in Salidium store.' }],
+            content: [
+              {
+                type: 'text',
+                text: 'No session is recorded for this folder. Name one with sessionId.',
+              },
+            ],
           },
         };
       }
@@ -977,7 +985,7 @@ export function handleMcpRequest(
                 type: 'text',
                 text: driftResult.hasDrift
                   ? driftResult.steeringBrief.markdown
-                  : `Session ${driftResult.sessionId} is epistemically clean (0 invalidated, 0 regressed, 0 unverified edited files).`,
+                  : cleanSentence(driftResult),
               },
             ],
             structuredContent: driftResult,

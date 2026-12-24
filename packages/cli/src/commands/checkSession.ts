@@ -1,14 +1,14 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   applyEvent,
   type CanvasLinksInput,
   type CompiledSteeringBrief,
   compileSteeringBrief,
-  composeCanvasBrief,
   computeSessionDelta,
   createInitialState,
   effectiveStatus,
+  openFailures,
   ownEntry,
   projectSession,
   REDUCER_VERSION,
@@ -16,10 +16,12 @@ import {
   reviveState,
   type SessionDeltaScope,
   type SessionDeltaSummary,
+  type SessionView,
   type SteeringIntent,
-  WORKING_STALE_MS,
 } from '@salidium/core';
 import {
+  computeCrossLaneOverlaps,
+  computeSessionFreshness,
   DaemonProjectMapService,
   daemonPaths,
   listOptedInRepositories,
@@ -50,26 +52,30 @@ import type {
   SessionSummary,
   SupersedingSessionRef,
 } from '@salidium/protocol';
+import { plainLine } from '../render.ts';
 import { presenceOf, salidiumHome } from './shared.ts';
 
 export const CHECK_SESSION_HELP = `Usage:
   salidium check-session [SESSION_ID] [--since=last-pass|prev-turn|baseline|<seq>] [--fail-on-drift] [--json]
   salidium check [SESSION_ID] [--since=last-pass] [--fail-on-drift] [--json]
 
-Evaluates deterministic epistemic drift for a coding-agent session in <10ms:
-  - Checks whether files were modified after the last passing verification (✓ -> ? invalidated)
-  - Checks whether any verification regressed (✓ -> ✗)
-  - Checks whether AST blast radius expanded with unverified 1-hop dependents
-  - Checks whether agent claims or plan items are contradicted or announced-only
-  - Checks whether active peer sessions collide on edited files across worktrees
-When drift is detected, outputs a deterministic Counterfactual Steering Brief so the agent
-can run the missing verification before finishing its turn.
+Says what is still open in the newest session of this folder, with the same verdict as the report:
+  - Checks that failed and have not passed since
+  - Files changed after the last full test, typecheck or build that covers them
+  - Files that import an unverified file and were not changed (needs a project map)
+  - Words of the agent that the record contradicts, and announced steps without an edit
+  - Sessions at work right now on the same files
+When something is open, it prints a brief for the agent. With --fail-on-drift it exits with 2.
 `;
 
 export interface CheckSessionResult {
   sessionId: string;
   since: string;
   hasDrift: boolean;
+  /** The sentence the report and the list show for this session. */
+  verdict: SessionView['verdict'];
+  /** Checks that failed and have not passed since, newest first. */
+  openFailures: string[];
   counts: SessionDeltaSummary['counts'];
   unverifiedFiles: string[];
   unverifiedDependents: number;
@@ -112,6 +118,8 @@ const SKIP_SCAN_DIRS = new Set([
   'vendor',
 ]);
 const MAX_LOCAL_OVERLAY_CANDIDATES = 64;
+/** The newest sessions looked through for one of this folder. */
+const SESSIONS_READ = 1000;
 
 export function normalizeComparePath(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
@@ -148,31 +156,38 @@ export function selectSessionForCwd<
     id: string;
     cwd?: string;
     repoRoot?: string;
-    worktree?: { root?: string };
+    worktree?: { root?: string; mainRoot?: string };
     internal?: boolean;
   },
 >(summaries: readonly T[], cwd?: string): T | undefined {
   const visible = summaries.filter((s) => !s.internal);
-  if (visible.length === 0) return undefined;
-
-  const targetCwd = normalizeComparePath(cwd ?? process.cwd());
-  if (!targetCwd) return visible[0];
-
-  const worktreeOrCwdMatch = visible.find((s) => {
-    const scwd = normalizeComparePath(s.cwd);
-    const wtRoot = normalizeComparePath(s.worktree?.root);
-    return (
-      (scwd !== undefined && pathsMatchOrContain(scwd, targetCwd)) ||
-      (wtRoot !== undefined && pathsMatchOrContain(wtRoot, targetCwd))
-    );
+  const target = normalizeComparePath(cwd ?? process.cwd());
+  if (!target) return undefined;
+  // Another project's session is never the answer: its files and words would go to this one's agent.
+  const here = resolveGitRootsSync(target, []);
+  const inWorktree = visible.find((s) => {
+    const folders = [s.cwd, s.worktree?.root].map(normalizeComparePath);
+    return folders.some((folder) => {
+      if (folder === undefined) return false;
+      if (folder === target) return true;
+      if (here)
+        return (
+          isInFolder(folder, here.worktreeRoot) &&
+          (resolveGitRootsSync(folder, [])?.worktreeRoot ?? here.worktreeRoot) === here.worktreeRoot
+        );
+      return folder !== '/' && isInFolder(target, folder);
+    });
   });
-  if (worktreeOrCwdMatch) return worktreeOrCwdMatch;
-
-  const repoMatch = visible.find((s) => {
-    const repo = normalizeComparePath(s.repoRoot);
-    return repo !== undefined && pathsMatchOrContain(repo, targetCwd);
+  if (inWorktree) return inWorktree;
+  return visible.find((s) => {
+    const repo = normalizeComparePath(s.worktree?.mainRoot ?? s.repoRoot);
+    if (repo === undefined || repo === '/') return false;
+    return here ? repo === here.mainRoot || repo === here.worktreeRoot : isInFolder(target, repo);
   });
-  return repoMatch ?? visible[0];
+}
+
+function isInFolder(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(`${folder}/`);
 }
 
 function parseSinceScope(raw: string | undefined, turnCount: number): SessionDeltaScope {
@@ -201,7 +216,7 @@ export function rehydrateRunStateFromOpenStore(
 ): RunState | undefined {
   const checkpoint = store.latestCheckpoint(targetId, REDUCER_VERSION);
   let state: RunState;
-  let afterSeq = 0;
+  let afterSeq = -1;
   if (checkpoint) {
     state = reviveState(checkpoint.state);
     afterSeq = checkpoint.seq;
@@ -233,13 +248,13 @@ export function loadRunStateFromStore(
     let targetId = requestedId;
     let summaryHint: SessionSummary | undefined;
     if (!targetId) {
-      const summaries = store.listSessions(50);
+      const summaries = store.listSessions(SESSIONS_READ);
       const selected = selectSessionForCwd(summaries, options.cwd);
       targetId = selected?.id;
       summaryHint = selected;
     } else {
       const wanted = targetId;
-      const summaries = store.listSessions(200);
+      const summaries = store.listSessions(SESSIONS_READ);
       const exact = summaries.find((s) => s.id === wanted || s.id.endsWith(wanted));
       if (exact) {
         targetId = exact.id;
@@ -551,18 +566,6 @@ export interface PeerSessionRecord {
   filesByKey: Map<string, { rawPath: string; lastChangedAt: string; verifiedAfter: boolean }>;
 }
 
-export function resolveSessionEffectiveStatus(
-  state: RunState,
-  summary: SessionSummary | undefined,
-  referenceNowMs: number,
-): SessionStatus {
-  if (summary?.status === 'working' || summary?.status === 'waiting') {
-    return summary.status;
-  }
-  if (state.endedAt) return 'ended';
-  return effectiveStatus(state, referenceNowMs);
-}
-
 export function inferSessionRoots(
   state: RunState,
   optedInRepos: readonly OptedInRepoRecord[],
@@ -628,18 +631,8 @@ export function loadRepoPeerSessionsSync(
   const store = new SqliteStore(paths.db, { readOnly: true });
 
   try {
-    const summaries = store.listSessions(Math.max(limit * 3, 60));
-    let maxTimestampMs = 0;
-    for (const s of summaries) {
-      const ts = s.lastEventAt ?? s.startedAt;
-      if (ts) {
-        const parsed = Date.parse(ts);
-        if (Number.isFinite(parsed) && parsed > maxTimestampMs) maxTimestampMs = parsed;
-      }
-    }
-    const nowMs = Date.now();
-    const referenceNowMs =
-      maxTimestampMs > 0 && nowMs - maxTimestampMs > WORKING_STALE_MS ? maxTimestampMs : nowMs;
+    const summaries = store.listSessions(SESSIONS_READ);
+    const now = Date.now();
 
     const matched: PeerSessionRecord[] = [];
     for (const summary of summaries) {
@@ -703,7 +696,7 @@ export function loadRepoPeerSessionsSync(
       matched.push({
         summary,
         state,
-        status: resolveSessionEffectiveStatus(state, summary, referenceNowMs),
+        status: effectiveStatus(state, now),
         mainRoot: effectiveMain,
         worktreeRoot: roots.worktreeRoot,
         branch: state.worktree?.branch ?? state.gitBranch ?? state.git.branch,
@@ -764,6 +757,33 @@ function dependentsForKeysInMap(map: ProjectMap | undefined, keys: Iterable<stri
     }
   }
   return out;
+}
+
+/** A session with every file placed in the repository this command found for it. */
+function placedState(
+  state: RunState,
+  roots: { mainRoot: string | undefined; worktreeRoot: string | undefined },
+  status: SessionStatus,
+): RunState {
+  const { mainRoot, worktreeRoot } = roots;
+  if (!mainRoot || !worktreeRoot) return { ...state, status };
+  const fileLocations = Object.fromEntries(
+    Object.keys(state.files).map((path) => [
+      path,
+      ownEntry(state.fileLocations, path) ?? {
+        root: worktreeRoot,
+        path: canonicalFileKey(path, worktreeRoot, state.cwd),
+        ...(mainRoot !== worktreeRoot ? { mainRoot } : {}),
+      },
+    ]),
+  );
+  const worktree = {
+    name: basename(worktreeRoot),
+    ...state.worktree,
+    root: worktreeRoot,
+    mainRoot,
+  };
+  return { ...state, status, fileLocations, worktree };
 }
 
 export function resolveLocalSessionUnderstanding(
@@ -933,114 +953,17 @@ export function resolveLocalSessionUnderstanding(
     repositories: repoResolutions,
   });
 
-  // Compute cross-session overlaps, concurrent collisions, and superseding sessions.
-  const myFilesByKey = new Map<string, { rawPath: string; lastChangedAt: string }>();
-  for (const f of sortedFileStates) {
-    const loc = ownEntry(state.fileLocations, f.path);
-    const key = loc?.path ?? canonicalFileKey(f.path, roots.worktreeRoot, state.cwd);
-    myFilesByKey.set(key, { rawPath: f.path, lastChangedAt: f.lastChangedAt });
-  }
-
+  // Overlaps and freshness are the daemon's answer, so this command and the page say the same.
   const primaryMap = roots.mainRoot
     ? overlaidMapsByMain.get(normalizeComparePath(roots.mainRoot) ?? roots.mainRoot)
     : undefined;
-  const myDependents = dependentsForKeysInMap(primaryMap, myFilesByKey.keys());
-
-  const myStartMs = state.startedAt ? Date.parse(state.startedAt) : Number.NaN;
-  const myEndMs =
-    (state.endedAt ?? state.lastEventAt)
-      ? Date.parse((state.endedAt ?? state.lastEventAt) as string)
-      : Number.NaN;
-  const myIsActive = !state.endedAt && (state.status === 'working' || state.status === 'waiting');
-
-  const crossLaneOverlaps: CrossLaneOverlap[] = [];
-  const concurrentCollisions: ConcurrentCollisionRef[] = [];
-  const supersedingSessions: SupersedingSessionRef[] = [];
-
-  for (const peer of peers) {
-    const sharedFiles: string[] = [];
-    let myLatestSharedAt = '';
-    let peerLatestSharedAt = '';
-    let allPeerSharedVerified = true;
-
-    for (const [key, mine] of myFilesByKey) {
-      const theirs = peer.filesByKey.get(key);
-      if (!theirs) continue;
-      sharedFiles.push(key);
-      if (mine.lastChangedAt > myLatestSharedAt) myLatestSharedAt = mine.lastChangedAt;
-      if (theirs.lastChangedAt > peerLatestSharedAt) peerLatestSharedAt = theirs.lastChangedAt;
-      if (!theirs.verifiedAfter) allPeerSharedVerified = false;
-    }
-
-    const peerDependents = dependentsForKeysInMap(primaryMap, peer.filesByKey.keys());
-    const sharedDependents: string[] = [];
-    for (const dep of myDependents) {
-      if (peerDependents.has(dep) || peer.filesByKey.has(dep)) {
-        sharedDependents.push(dep);
-      }
-    }
-
-    if (sharedFiles.length === 0 && sharedDependents.length === 0) continue;
-
-    const sameWorktree = Boolean(
-      roots.worktreeRoot &&
-        peer.worktreeRoot &&
-        (normalizeComparePath(roots.worktreeRoot) ?? roots.worktreeRoot) ===
-          (normalizeComparePath(peer.worktreeRoot) ?? peer.worktreeRoot),
-    );
-
-    crossLaneOverlaps.push({
-      sessionId: peer.summary.id,
-      ...(peer.summary.title ? { sessionTitle: peer.summary.title } : {}),
-      status: peer.status,
-      sameWorktree,
-      ...(peer.worktreeRoot ? { worktreeRoot: peer.worktreeRoot } : {}),
-      ...(peer.state.worktree?.name ? { worktreeName: peer.state.worktree.name } : {}),
-      ...(peer.branch ? { branch: peer.branch } : {}),
-      sharedFiles,
-      sharedDependents,
-    });
-
-    const peerStartMs = peer.state.startedAt ? Date.parse(peer.state.startedAt) : Number.NaN;
-    const peerEndMs =
-      (peer.state.endedAt ?? peer.state.lastEventAt)
-        ? Date.parse((peer.state.endedAt ?? peer.state.lastEventAt) as string)
-        : Number.NaN;
-    const peerIsActive = peer.status === 'working' || peer.status === 'waiting';
-    const windowsOverlap =
-      Number.isFinite(myStartMs) &&
-      Number.isFinite(myEndMs) &&
-      Number.isFinite(peerStartMs) &&
-      Number.isFinite(peerEndMs) &&
-      myStartMs <= peerEndMs &&
-      peerStartMs <= myEndMs;
-
-    if (peerIsActive || myIsActive || windowsOverlap) {
-      concurrentCollisions.push({
-        sessionId: peer.summary.id,
-        ...(peer.summary.title ? { sessionTitle: peer.summary.title } : {}),
-        status: peer.status,
-        sameWorktree,
-        ...(peer.worktreeRoot ? { worktreeRoot: peer.worktreeRoot } : {}),
-        ...(peer.state.worktree?.name ? { worktreeName: peer.state.worktree.name } : {}),
-        ...(peer.branch ? { branch: peer.branch } : {}),
-        sharedFiles,
-        sharedDependents,
-      });
-    }
-
-    if (sharedFiles.length > 0 && peerLatestSharedAt > myLatestSharedAt && !peerIsActive) {
-      supersedingSessions.push({
-        sessionId: peer.summary.id,
-        ...(peer.summary.title ? { sessionTitle: peer.summary.title } : {}),
-        status: peer.status,
-        sharedFiles,
-        verifiedAfter: allPeerSharedVerified,
-        latestChangeAt: peerLatestSharedAt,
-      });
-    }
-  }
-
+  const dependentsOf = (key: string) => dependentsForKeysInMap(primaryMap, [key]);
+  const now = Date.now();
+  const self = placedState(state, roots, effectiveStatus(state, now));
+  const peerEntries = peers.map((peer) => ({
+    summary: { ...peer.summary, status: peer.status },
+    state: placedState(peer.state, peer, peer.status),
+  }));
   const optedForMain = roots.mainRoot
     ? optedInRepos.find(
         (r) =>
@@ -1048,58 +971,12 @@ export function resolveLocalSessionUnderstanding(
           (normalizeComparePath(roots.mainRoot) ?? roots.mainRoot),
       )
     : undefined;
-  const currentHead = optedForMain ? readHeadCommitSync(optedForMain.gitDir) : undefined;
-  const anchoredHead = state.git.atTurnEnd?.head ?? state.git.head ?? state.git.atStart?.head;
-
-  let freshness: SessionFreshness;
-  if (concurrentCollisions.length > 0) {
-    const sameWtCount = concurrentCollisions.filter((c) => c.sameWorktree).length;
-    freshness = {
-      state: 'concurrent-collision',
-      epistemic: 'observed',
-      summary:
-        sameWtCount > 0
-          ? `${concurrentCollisions.length} concurrent peer ${concurrentCollisions.length === 1 ? 'session collides' : 'sessions collide'} in the same working tree.`
-          : `${concurrentCollisions.length} concurrent peer ${concurrentCollisions.length === 1 ? 'session overlaps' : 'sessions overlap'} across worktrees.`,
-      ...(anchoredHead ? { anchoredHead } : {}),
-      ...(currentHead ? { currentHead } : {}),
-      concurrentCollisions,
-      ...(supersedingSessions.length > 0 ? { supersedingSessions } : {}),
-    };
-  } else if (supersedingSessions.length > 0) {
-    freshness = {
-      state: 'superseded-by-session',
-      epistemic: 'observed',
-      summary: `Edited files were later modified by ${supersedingSessions.length} newer ${supersedingSessions.length === 1 ? 'session' : 'sessions'}.`,
-      ...(anchoredHead ? { anchoredHead } : {}),
-      ...(currentHead ? { currentHead } : {}),
-      supersedingSessions,
-    };
-  } else if (anchoredHead && currentHead && anchoredHead !== currentHead) {
-    freshness = {
-      state: 'head-drifted',
-      epistemic: 'observed',
-      summary: `Repository HEAD moved from ${anchoredHead.slice(0, 7)} to ${currentHead.slice(0, 7)}.`,
-      anchoredHead,
-      currentHead,
-    };
-  } else if (sortedFileStates.length > 0 && state.git.commits.length === 0) {
-    freshness = {
-      state: 'uncommitted',
-      epistemic: 'observed',
-      summary: `${sortedFileStates.length} modified ${sortedFileStates.length === 1 ? 'file remains' : 'files remain'} uncommitted.`,
-      ...(anchoredHead ? { anchoredHead } : {}),
-      ...(currentHead ? { currentHead } : {}),
-    };
-  } else {
-    freshness = {
-      state: 'current',
-      epistemic: 'observed',
-      summary: 'Session state is current with no peer collisions.',
-      ...(anchoredHead ? { anchoredHead } : {}),
-      ...(currentHead ? { currentHead } : {}),
-    };
-  }
+  const crossLaneOverlaps = computeCrossLaneOverlaps(self, peerEntries, dependentsOf);
+  const freshness = computeSessionFreshness(self, peerEntries, {
+    latestRepoHead: optedForMain ? readHeadCommitSync(optedForMain.gitDir) : undefined,
+    mapOrDependents: dependentsOf,
+    now,
+  });
 
   const links: CanvasLinksInput = {
     repositories: executionLinks.repositories,
@@ -1114,8 +991,8 @@ export function resolveLocalSessionUnderstanding(
     executionLinks,
     freshness,
     crossLaneOverlaps,
-    concurrentCollisions,
-    supersedingSessions,
+    concurrentCollisions: freshness.concurrentCollisions ?? [],
+    supersedingSessions: freshness.supersedingSessions ?? [],
   };
 }
 
@@ -1191,7 +1068,9 @@ export function evaluateSessionDriftFromState(
       : baseSteeringBrief;
 
   const unverifiedDependents = delta.blastRadiusDelta.unverifiedDependentsAfter;
+  const failures = openFailures(view.verified.runs);
   const hasDrift =
+    failures.length > 0 ||
     delta.counts.invalidated > 0 ||
     delta.counts.regressed > 0 ||
     delta.counts.blastExpanded > 0 ||
@@ -1204,6 +1083,8 @@ export function evaluateSessionDriftFromState(
     sessionId: state.sessionId,
     since: options.since ?? 'last-pass',
     hasDrift,
+    verdict: view.verdict,
+    openFailures: failures.map((run) => `${run.command}: ${run.label}`),
     counts: delta.counts,
     unverifiedFiles,
     unverifiedDependents,
@@ -1214,6 +1095,12 @@ export function evaluateSessionDriftFromState(
     delta,
     steeringBrief,
   };
+}
+
+/** What is said when nothing is open. The verdict names the kind of check, or that none was seen. */
+export function cleanSentence(result: CheckSessionResult): string {
+  const { headline, because } = result.verdict;
+  return `Nothing is open in session ${result.sessionId}. ${headline}.${because ? ` ${because}` : ''}`;
 }
 
 export async function runCheckSessionCommand(
@@ -1305,14 +1192,12 @@ export async function runCheckSessionCommand(
     io.err(
       requestedId
         ? `Session not found: ${requestedId}\n`
-        : 'No recorded sessions found in Salidium store.\n',
+        : 'No session is recorded for this folder. Name one with its id.\n',
     );
     return 1;
   }
 
   const understanding = resolveLocalSessionUnderstanding(home, state);
-  const view = projectSession(state);
-  composeCanvasBrief(view, { links: understanding.links });
 
   const result = evaluateSessionDriftFromState(state, {
     since: sinceArg,
@@ -1325,12 +1210,10 @@ export async function runCheckSessionCommand(
   }
 
   if (result.hasDrift) {
-    io.out(`${result.steeringBrief.markdown}\n`);
+    io.out(`${result.steeringBrief.markdown.split('\n').map(plainLine).join('\n')}\n`);
     return failOnDrift ? 2 : 0;
   }
 
-  io.out(
-    `Session ${result.sessionId} is epistemically clean (${result.delta.label}: 0 invalidated, 0 regressed, 0 unverified edited files).\n`,
-  );
+  io.out(`${plainLine(cleanSentence(result))}\n`);
   return 0;
 }

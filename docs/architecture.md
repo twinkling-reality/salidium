@@ -51,7 +51,7 @@ or changes OpenCode's configuration.
   `state/fileChanges.ts`, `state/verificationReducer.ts`), adaptive canvas specification composition
   (`canvas/composeCanvasSpec.ts`), projections, verification parsing, review rules, replay, and
   redaction.
-- `packages/project-map` owns deterministic AST import scanning, module manifest resolution, and
+- `packages/project-map` owns deterministic import scanning, module manifest resolution, and
   Ring 1 / Ring 2 blast-radius link extraction (`ExecutionLinks`).
 - `packages/adapter-kit` defines adapter-facing contracts.
 - `packages/adapters/*` translate provider hooks and session records into canonical events.

@@ -21,6 +21,10 @@ const SEVERITY_RANK: Record<Exclude<ReviewSeverity, 'info'>, number> = {
   high: 3,
 };
 
+function gitShowsChanges(state: RunState): boolean {
+  return (state.git.newlyDirty ?? 0) > 0 || state.git.commits.length > 0;
+}
+
 function deriveTrustSummary(state: RunState): SessionTrustSummary {
   const openReviews = state.review.filter(
     (r) => r.resolvedSeq === undefined && r.severity !== 'info',
@@ -57,7 +61,10 @@ function deriveTrustSummary(state: RunState): SessionTrustSummary {
     judged.failures.length > 0
       ? 'failed'
       : judged.covered.size + judged.uncovered.length === 0
-        ? 'read-only'
+        ? // No edit was recorded, but Git shows one. A pass after it is all the report has to say.
+          !judged.lastPass && gitShowsChanges(state)
+          ? 'unchecked'
+          : 'read-only'
         : judged.uncovered.length === 0
           ? 'verified'
           : 'unchecked';

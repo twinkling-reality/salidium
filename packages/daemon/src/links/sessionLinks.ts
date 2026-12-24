@@ -1,6 +1,6 @@
 import { join, posix } from 'node:path';
 import type { Redactor, RunState, RevisionAnchor as RunStateAnchor } from '@salidium/core';
-import { coversCodeVerification, createRedactor, ownEntry, WORKING_STALE_MS } from '@salidium/core';
+import { createRedactor, judgeSession, ownEntry, WORKING_STALE_MS } from '@salidium/core';
 import {
   type ChangedFile,
   EXECUTION_LINKS_LIMITS,
@@ -969,7 +969,7 @@ function buildDependentsLookup(
 /**
  * Detects when peer sessions in the same canonical repository (`mainRoot`) — across both
  * same-worktree (`sameWorktree: true`) and distinct-worktree (`sameWorktree: false`) lanes —
- * overlap in their edited files (`sharedFiles`) or 1-hop AST dependents (`sharedDependents`).
+ * overlap in their edited files (`sharedFiles`) or in files that import them (`sharedDependents`).
  */
 export function computeCrossLaneOverlaps(
   session: CrossLaneSessionDescriptor | RunState,
@@ -1055,14 +1055,12 @@ function peerFilesVerifiedAfter(
 
   let latestChangeAt: string | undefined;
   let allVerified = true;
+  const judged = judgeSession(peerState);
   for (const fs of matchedStates) {
     if (!latestChangeAt || fs.lastChangedAt > latestChangeAt) {
       latestChangeAt = fs.lastChangedAt;
     }
-    const covered = peerState.verifications.some(
-      (v) => v.seq > fs.lastChangeSeq && coversCodeVerification(v),
-    );
-    if (!covered) allVerified = false;
+    if (!judged.covered.has(fs.path)) allVerified = false;
   }
 
   return {

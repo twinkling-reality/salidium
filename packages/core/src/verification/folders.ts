@@ -24,6 +24,14 @@ export function resolveFolder(base: string | null | undefined, target: string): 
   return clean(`${base}/${text}`);
 }
 
+/** The way from `folder` down to `path`, empty when they are the same, or `path` when it is elsewhere. */
+export function pathBelow(folder: string, path: string): string {
+  const outer = clean(folder);
+  const inner = clean(path);
+  if (inner === outer) return '';
+  return inner.startsWith(`${outer}/`) ? inner.slice(outer.length + 1) : inner;
+}
+
 /**
  * Whether `path` is `folder` or below it. Another checkout that lies below the folder, as an agent's
  * worktrees do, holds its own copy of the code and is not part of it.

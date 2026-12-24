@@ -24,6 +24,8 @@ describe('renderReport control characters', () => {
     ({
       title: 'A session',
       report: { runtimeMs: 1000 },
+      verdict: { headline: '1 of 2 tests failed', tone: 'fail', epistemic: 'observed', refs: [] },
+      changes: { glance: 'No files changed', files: [] },
       verified: {
         runs: [RUN],
         summary: [{ ...RUN, laterUnreadable: 0 }],

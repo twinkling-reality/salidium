@@ -805,7 +805,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
         provider,
         providerSessionId: id,
       });
-      const baseTs = `2026-11-30T12:00:0${tsOffsetSec}.000Z`;
+      const baseTs = new Date(Date.now() - 10_000 + tsOffsetSec * 1000).toISOString();
       const evs: StoredEvent[] = [
         {
           id: `${id}-1`,
@@ -929,7 +929,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
       expect.arrayContaining(['claude-code:agent-a', 'codex:agent-b']),
     );
 
-    // Also verify `salidium_get_brief` includes grounding + real AST blast radius
+    // Also verify `salidium_get_brief` includes grounding and the files that import the edited ones
     const briefRes = handleMcpRequest(
       {
         jsonrpc: '2.0',
@@ -973,7 +973,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
         provider,
         providerSessionId: id,
       });
-      const ts = '2026-11-30T12:10:00.000Z';
+      const ts = new Date(Date.now() - 5_000).toISOString();
       const evs: StoredEvent[] = [
         {
           id: `${id}-1`,
