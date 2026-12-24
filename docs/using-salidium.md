@@ -705,6 +705,9 @@ registration and Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail ho
 [`docs/ci/salidium-review.yml`](ci/salidium-review.yml) for zero-API-key GitHub Actions SARIF 2.1.0
 CI scanning.
 
+The server speaks MCP 2024-11-05, 2025-06-18 and 2025-11-25, which begin with `initialize`, and
+2026-07-28, which has no handshake.
+
 `salidium mcp install` changes only the command and arguments of the `salidium` entry in each agent's
 configuration. The file as it was is kept beside it as `.salidium-backup`, a linked file stays a link,
 and a file Salidium cannot read or change safely is left alone with the reason. When `salidium` is not

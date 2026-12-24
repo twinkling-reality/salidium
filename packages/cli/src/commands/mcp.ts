@@ -34,7 +34,8 @@ import {
   safeListOptedInRepositories,
 } from './checkSession.ts';
 import { ENGINE_MCP_TOOL_NAMES, ENGINE_MCP_TOOLS, handleEngineMcpToolCall } from './mcpEngine.ts';
-import { salidiumHome, VERSION } from './shared.ts';
+import { answerStateless, isStateless, SERVER_INFO } from './mcpStateless.ts';
+import { salidiumHome } from './shared.ts';
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -770,8 +771,9 @@ export function computeRepoCoordinationSync(
 }
 
 /**
- * The MCP versions this server speaks, oldest first. 2025-03-26 is left out, because it asks a
- * server to take several messages at once.
+ * The MCP versions with a handshake this server speaks, oldest first. 2025-03-26 is left out,
+ * because it asks a server to take several messages at once. For the one without, see
+ * `mcpStateless.ts`.
  */
 const PROTOCOL_VERSIONS = ['2024-11-05', '2025-06-18', '2025-11-25'] as const;
 
@@ -799,10 +801,7 @@ export function handleMcpRequest(
         capabilities: {
           tools: {},
         },
-        serverInfo: {
-          name: 'salidium-mcp',
-          version: VERSION,
-        },
+        serverInfo: SERVER_INFO,
       },
     };
   }
@@ -1151,6 +1150,15 @@ export async function handleMcpRequestAsync(
   if (req.method === 'notifications/initialized' || req.id === undefined) {
     return null;
   }
+  if (isStateless(req)) return answerStateless(req, (same) => answerOlder(same, home, options));
+  return answerOlder(req, home, options);
+}
+
+async function answerOlder(
+  req: JsonRpcRequest,
+  home: string,
+  options: HandleMcpOptions,
+): Promise<Record<string, unknown> | null> {
   if (req.method === 'tools/call') {
     const toolName = String(req.params?.name ?? '');
     if (ENGINE_MCP_TOOL_NAMES.has(toolName)) {

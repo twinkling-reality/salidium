@@ -117,39 +117,55 @@ try {
   check(['invariants', 'init', '.'], /^Initialized \.salidium\/invariants\.json/);
   check(['invariants', 'check', '.'], /total=2 pass=2 fail=0/);
 
-  const requests = [
-    {
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-06-18',
-        capabilities: {},
-        clientInfo: { name: 'smoke', version: '1' },
+  // An agent of either kind: one that begins with a handshake, and one that says its version each time.
+  const clientInfo = { name: 'smoke', version: '1' };
+  const _meta = {
+    'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+    'io.modelcontextprotocol/clientInfo': clientInfo,
+    'io.modelcontextprotocol/clientCapabilities': {},
+  };
+  const overview = { name: 'graph_overview', arguments: { cwd: repo } };
+  const agents = {
+    '2025-06-18': [
+      {
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo },
       },
-    },
-    { method: 'notifications/initialized' },
-    { id: 2, method: 'tools/list' },
-    { id: 3, method: 'tools/call', params: { name: 'graph_overview', arguments: { cwd: repo } } },
-  ];
-  const mcp = run(
-    ['mcp'],
-    requests.map((request) => `${JSON.stringify({ jsonrpc: '2.0', ...request })}\n`).join(''),
-  );
-  const said = `salidium mcp exited ${mcp.status}\n${mcp.stdout}${mcp.stderr}`;
-  assert.equal(mcp.status, 0, said);
-  const answers = new Map(
-    mcp.stdout
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-      .map((answer) => [answer.id, answer.result]),
-  );
-  assert.equal(answers.get(1)?.serverInfo?.name, 'salidium-mcp', said);
-  const tools = answers.get(2)?.tools?.map((tool) => tool.name) ?? [];
-  assert.ok(tools.includes('salidium_check_session') && tools.includes('graph_overview'), said);
-  assert.ok(answers.get(3) && !answers.get(3).isError, said);
-  assert.match(JSON.stringify(answers.get(3)), /sub:src/, said);
-  console.log(`ok  salidium mcp (${tools.length} tools listed, graph_overview called)`);
+      { method: 'notifications/initialized' },
+      { id: 2, method: 'tools/list' },
+      { id: 3, method: 'tools/call', params: overview },
+    ],
+    '2026-07-28': [
+      { id: 1, method: 'server/discover', params: { _meta } },
+      { id: 2, method: 'tools/list', params: { _meta } },
+      { id: 3, method: 'tools/call', params: { ...overview, _meta } },
+    ],
+  };
+  for (const [version, requests] of Object.entries(agents)) {
+    const mcp = run(
+      ['mcp'],
+      requests.map((request) => `${JSON.stringify({ jsonrpc: '2.0', ...request })}\n`).join(''),
+    );
+    const said = `salidium mcp exited ${mcp.status}\n${mcp.stdout}${mcp.stderr}`;
+    assert.equal(mcp.status, 0, said);
+    const answers = new Map(
+      mcp.stdout
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .map((answer) => [answer.id, answer.result]),
+    );
+    const { protocolVersion, supportedVersions = [protocolVersion] } = answers.get(1) ?? {};
+    assert.deepEqual(supportedVersions, [version], said);
+    const tools = answers.get(2)?.tools?.map((tool) => tool.name) ?? [];
+    assert.ok(tools.includes('salidium_check_session') && tools.includes('graph_overview'), said);
+    assert.ok(answers.get(3) && !answers.get(3).isError, said);
+    assert.match(JSON.stringify(answers.get(3)), /sub:src/, said);
+    console.log(
+      `ok  salidium mcp ${version} (${tools.length} tools listed, graph_overview called)`,
+    );
+  }
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
