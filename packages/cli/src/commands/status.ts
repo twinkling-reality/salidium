@@ -176,7 +176,7 @@ export async function statusCommand(options: {
         process.stdout.write(
           health.daemon.state === 'running'
             ? health.collection.state === 'active'
-              ? `Salidium keeps running in the background${sizeClause}; see it in the menu bar or here, and stop it with \`salidium stop\`${service.installed && service.enabled ? ' or `salidium service disable`' : ''}.\n`
+              ? `Salidium keeps running in the background${sizeClause}; see it ${service.menuLoaded ? 'in the menu bar or ' : ''}here, and stop it with \`salidium stop\`${service.installed && service.enabled ? ' or `salidium service disable`' : ''}.\n`
               : `Salidium is running in the background with collection paused${sizeClause}; resume with \`salidium resume\` or stop with \`salidium stop\`.\n`
             : health.daemon.state === 'unresponsive'
               ? `Salidium is running in the background (pid ${health.daemon.pid}) and catching up${sizeClause}.\n`

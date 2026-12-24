@@ -28,6 +28,12 @@ describe('terminal UI', () => {
     expect(output).toContain('├─ Written Why + How  [ Local only ]  When done   Each reply ');
   });
 
+  it('sends nobody to a menu bar control that a first run does not install', () => {
+    const output = new TerminalUi(false).open('http://127.0.0.1:1/', false, true);
+    expect(output).toContain('Salidium keeps running in the background');
+    expect(output).not.toContain('menu bar');
+  });
+
   it('uses ANSI colour only for an eligible terminal', () => {
     const output = new TerminalUi(true).header(true);
     expect(output).toContain('\u001b[48;2;59;91;219m');
