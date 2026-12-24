@@ -11,8 +11,11 @@ const LIVE_MS = 120_000;
 
 type Completed = StoredEvent & { kind: 'tool.completed' };
 
+/** A patch that was declined or failed changed nothing. */
 const edited = (act: Activity): string[] =>
-  act.result?.kind === 'fileChanges' ? act.result.changes.map(({ path }) => path) : [];
+  act.result?.kind === 'fileChanges'
+    ? act.result.changes.filter(({ applied }) => applied).map(({ path }) => path)
+    : [];
 
 /** The files that this call may have changed: by its edit, or named in its words. */
 function named(act: Activity): Set<string> {
@@ -41,16 +44,18 @@ function changedBy(act: Activity): Set<string> {
   return new Set([...edited(act), ...paths].map(withoutPrivate));
 }
 
-/** The files the agent's tool found changed when the command ended, whoever changed them. */
-/** Without its folder a path says nothing: two projects can hold the same one. */
+/**
+ * The files the agent's tool found changed when the command ended, whoever changed them. Without its
+ * folder a path says nothing: two projects can hold the same one.
+ */
 const listed = (act: Activity): string[] =>
   act.result?.kind === 'command'
     ? (act.result.changed?.files ?? []).map(({ path }) => path).filter((path) => isAbsolute(path))
     : [];
 
 /**
- * Tells two sessions in one folder apart. An agent's tool lists what changed in the repository
- * while a command ran, so the work of another session that ran at the same time stands in the list
+ * Tells apart two sessions that change the same file, in whatever folder each began. An agent's tool
+ * lists what changed in the repository while a command ran, so the work of another session that ran at the same time stands in the list
  * too. A file that the other one edited or changed by name, and that this command does not name, is
  * marked: whose work it is cannot be known. A file that only stands in both lists is not marked,
  * because the other session may only have looked, and so it needs a check in both. Only for live
@@ -116,7 +121,10 @@ export class SharedFolderEnricher {
       }
       this.mark(sessionId, event.callId, [...doubtful], event);
     } catch (err) {
-      this.log.debug('sessions in one folder not compared', { sessionId, err: String(err) });
+      this.log.debug('sessions that change the same file not compared', {
+        sessionId,
+        err: String(err),
+      });
     }
   }
 

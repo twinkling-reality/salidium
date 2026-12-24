@@ -154,6 +154,17 @@ describe('two sessions in one folder', () => {
     expect(await shared(TWO)).toEqual(['src/cart.ts']);
   });
 
+  it('marks nothing for a patch of the other one that failed', async () => {
+    begin(ONE);
+    begin(TWO);
+    call(ONE, 'a', 1, 'python3 gen.py');
+    const changes = [{ ...change('src/cart.ts'), applied: false }];
+    const result = { kind: 'fileChanges', changes };
+    put(TWO, 3, { kind: 'tool.completed', callId: 'x', toolName: 'Edit', isError: true, result });
+    done(ONE, 'a', 6, ['src/cart.ts']);
+    expect(await shared(ONE)).toEqual([]);
+  });
+
   it('forgets the mark when the session edits the file itself', async () => {
     begin(ONE);
     begin(TWO);
