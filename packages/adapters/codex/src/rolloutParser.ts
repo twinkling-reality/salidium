@@ -11,6 +11,7 @@ import {
   pathArgumentMetadata,
   safeJson,
 } from '@salidium/adapter-kit';
+import { touchesSensitiveText } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -26,7 +27,6 @@ import {
   extractCodeCellCommands,
   extractCodeCellPlanUpdates,
   leftRunning,
-  namesSensitiveFile,
   type ParsedExecOutput,
   parseExecOutput,
   parseShellFunctionArgs,
@@ -506,7 +506,8 @@ export class CodexRolloutParser implements RecordParser {
         if (call.input.kind === 'command') {
           const parsed = parseExecOutput(output);
           this.trackRunning(callId, call.toolName, parsed);
-          if (parsed.running) this.leave([parsed.running], namesSensitiveFile(call.input.command));
+          if (parsed.running)
+            this.leave([parsed.running], touchesSensitiveText(call.input.command));
           return [this.commandCompleted(callId, call.toolName, parsed, base)];
         }
         if (call.input.kind === 'plan') return [];
@@ -851,7 +852,7 @@ export class CodexRolloutParser implements RecordParser {
   ): CanonicalEvent[] {
     // What a cell fetches was printed by the command of an earlier one.
     const sensitive =
-      codeCellTexts(script).some(namesSensitiveFile) || this.fetchesSensitive(script);
+      codeCellTexts(script).some(touchesSensitiveText) || this.fetchesSensitive(script);
     const starts = script.match(/\bexec_command\b/g)?.length ?? 0;
     // Its commands may go on, until the record tells that they ended or which processes they are.
     if (sensitive && starts > 0) this.unnamed.add(callId);

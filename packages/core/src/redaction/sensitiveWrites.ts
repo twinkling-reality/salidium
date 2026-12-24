@@ -1,0 +1,568 @@
+import {
+  invocation,
+  isCredentialDumpCommand,
+  isSensitivePath,
+  isSensitiveShellWord,
+  SHELL_KEYWORDS,
+  SUPPRESSED,
+} from './sensitivePaths.ts';
+
+/**
+ * Takes the text out of a command that is on its way into a sensitive file: what an `echo` or a
+ * here-document puts into `.env`, the values that `sed -i` sets there, the lines of a patch. The
+ * command itself stays readable, with the file it writes.
+ */
+
+interface Edit {
+  from: number;
+  to: number;
+  /** What stands there afterwards, if not the usual mark. */
+  text?: string;
+}
+
+/** A part of a word that may hold a command of its own: in quotes, `$(...)` or backquotes. */
+interface Inner {
+  from: number;
+  to: number;
+  kind: "'" | '"' | '(';
+}
+
+interface Word {
+  text: string;
+  from: number;
+  to: number;
+  quoted: boolean;
+  /** Its quotes do more than hold one text, so a place in `text` is not one in the command. */
+  joined: boolean;
+  inner: Inner[];
+}
+
+interface Stage {
+  words: Word[];
+  /** The bodies of its here-documents, and the words of its here-strings. */
+  given: Edit[];
+  outputs: string[];
+}
+
+/** One pipeline, or a whole loop, group or condition with all that stands in it. */
+interface Statement {
+  from: number;
+  to: number;
+  stages: Stage[];
+}
+
+/** Nothing is written into a file without one of these. */
+const MAY_WRITE =
+  />|\btee\b|\s-\w*i|--in-place|\*\*\* |\+\+\+ |write|open|\b(?:mv|cp|dd|ed|ex|vim?|install)\b/i;
+const MAX_NESTED = 4;
+const OPENS = new Set(['if', 'for', 'while', 'until', 'case', 'select', '{']);
+const CLOSES = new Set(['fi', 'done', 'esac', '}']);
+const PLAIN = /[^\s\\'"$`|;&()<>]+/y;
+const DELIMITER = /<<-?[ \t]*(?:(['"])([^\n]*?)\1|\\?([^\s'"|;&<>()`$\\]+))/y;
+/** Stands for a backslash inside double quotes, so that every other place stays where it was. */
+const ESCAPED = '\u0001';
+
+const at = (pattern: RegExp, text: string, from: number) => {
+  pattern.lastIndex = from;
+  return pattern.exec(text);
+};
+
+/** Where a line that ends a here-document stands, at or after a place. */
+function lineFinder(command: string) {
+  let lines: Map<string, Array<{ from: number; to: number }>> | undefined;
+  const reached = new Map<string, number>();
+  return (word: string, after: number) => {
+    if (!lines) {
+      lines = new Map();
+      for (const m of command.matchAll(/[^\n\r]+/g)) {
+        const text = m[0].trim();
+        const line = { from: m.index, to: m.index + m[0].length };
+        const same = lines.get(text);
+        if (same) same.push(line);
+        else lines.set(text, [line]);
+      }
+    }
+    const same = lines.get(word) ?? [];
+    // The places asked for only grow, apart from a part of the command that is read again.
+    let i = reached.get(word) ?? 0;
+    if (i > 0 && (same[i - 1]?.from ?? 0) >= after) i = 0;
+    while (i < same.length && (same[i]?.from ?? 0) < after) i++;
+    reached.set(word, i);
+    return same[i];
+  };
+}
+
+interface Reading {
+  statements: Statement[];
+  /** A quote or a bracket was never closed: the command was cut, or read wrongly. */
+  leftOpen: boolean;
+}
+
+function read(command: string): Reading {
+  const lineOf = lineFinder(command);
+  const statements: Statement[] = [];
+  let leftOpen = false;
+
+  /** The place of the character that closes what opens at `from`. */
+  const closing = (from: number): number => {
+    const first = command[from] ?? '';
+    const open: string[] = [first];
+    let waiting: string[] = [];
+    for (let i = from + 1; i < command.length; i++) {
+      const char = command[i];
+      const inside = open.at(-1);
+      if (char === '\\') i++;
+      else if (inside === '"') {
+        if (char === '"') open.pop();
+        else if (char === '`') open.push('`');
+        else if (char === '$' && command[i + 1] === '(') {
+          open.push('(');
+          i++;
+        }
+      } else if (char === (inside === '(' ? ')' : '`')) open.pop();
+      else if (char === '"' || char === '`' || char === '(') open.push(char);
+      else if (char === "'") {
+        const end = command.indexOf("'", i + 1);
+        if (end < 0) break;
+        i = end;
+      } else if (char === '#' && /\s/.test(command[i - 1] ?? '')) {
+        const end = command.indexOf('\n', i);
+        if (end < 0) break;
+        i = end - 1;
+      } else if (char === '<' && command[i + 1] === '<') {
+        const m = command[i + 2] === '<' ? null : at(DELIMITER, command, i);
+        if (m) waiting.push(m[2] ?? m[3] ?? '');
+        i += m ? m[0].length - 1 : 2;
+      } else if (char === '\n' && waiting.length > 0) {
+        for (const word of waiting) i = Math.max(i, (lineOf(word, i)?.to ?? 0) - 1);
+        waiting = [];
+      }
+      if (open.length === 0) return i;
+    }
+    leftOpen = true;
+    return command.length;
+  };
+
+  const wordAt = (from: number): Word => {
+    const word: Word = { text: '', from, to: from, quoted: false, joined: false, inner: [] };
+    let i = from;
+    while (i < command.length) {
+      const plain = at(PLAIN, command, i)?.[0];
+      if (plain) {
+        word.text += plain;
+        i += plain.length;
+        continue;
+      }
+      const char = command[i] ?? '';
+      const next = command[i + 1];
+      if (char === '\\') {
+        if (next === '\n') i += 2;
+        else {
+          word.text += next ?? '';
+          word.joined ||= next === "'" || next === '"';
+          i += 2;
+        }
+        continue;
+      }
+      if (char === '$' && next === "'") {
+        let end = i + 2;
+        while (end < command.length && command[end] !== "'") end += command[end] === '\\' ? 2 : 1;
+        leftOpen ||= end >= command.length;
+        word.text += command.slice(i + 2, end);
+        word.quoted = true;
+        word.joined = true;
+        i = end + 1;
+        continue;
+      }
+      if (char === '$' && next === '"') {
+        i++;
+        continue;
+      }
+      if (char === "'") {
+        const found = command.indexOf("'", i + 1);
+        leftOpen ||= found < 0;
+        const end = found < 0 ? command.length : found;
+        word.inner.push({ from: i + 1, to: end, kind: "'" });
+        word.text += command.slice(i + 1, end);
+        word.quoted = true;
+        i = end + 1;
+        continue;
+      }
+      if (char === '"') {
+        const end = closing(i);
+        word.inner.push({ from: i + 1, to: end, kind: '"' });
+        word.text += command.slice(i + 1, end).replace(/\\(["\\$`])/g, '$1');
+        word.quoted = true;
+        i = end + 1;
+        continue;
+      }
+      const bracket = char === '`' ? i : next === '(' && '$<>'.includes(char) ? i + 1 : -1;
+      if (bracket >= 0) {
+        const end = closing(bracket);
+        word.inner.push({ from: bracket + 1, to: end, kind: '(' });
+        word.text += command.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
+      if (char !== '$') break;
+      word.text += char;
+      i++;
+    }
+    word.to = Math.min(i, command.length);
+    word.joined ||= word.inner.filter((part) => part.kind !== '(').length > 1;
+    return word;
+  };
+
+  const newStage = (): Stage => ({ words: [], given: [], outputs: [] });
+  let stage = newStage();
+  let stages: Stage[] = [stage];
+  let from = 0;
+  let compound = 0;
+  let brackets = 0;
+  /** Whether the next word is the name of a command. */
+  let leads = true;
+  let piped = false;
+  let expects: 'output' | 'input' | 'given' | undefined;
+  let waiting: Array<{ word: string; stage: Stage }> = [];
+  const endStage = () => {
+    expects = undefined;
+    leads = true;
+    if (stage.words.length + stage.given.length + stage.outputs.length === 0) return;
+    stage = newStage();
+    stages.push(stage);
+  };
+  const endStatement = (to: number) => {
+    endStage();
+    if (compound > 0 || brackets > 0) return;
+    if (stages.length > 1) statements.push({ from, to, stages: stages.slice(0, -1) });
+    stages = [stage];
+    from = to;
+  };
+
+  let i = 0;
+  while (i < command.length) {
+    const char = command[i] ?? '';
+    const next = command[i + 1];
+    if (char === '\n') {
+      i++;
+      const goesOn = piped && stage.words.length === 0;
+      for (const body of waiting) {
+        const last = lineOf(body.word, i);
+        const end = last ? last.from - 1 : command.length;
+        if (end > i) body.stage.given.push({ from: i, to: end, text: SUPPRESSED });
+        if (last) i = last.to;
+      }
+      waiting = [];
+      if (!goesOn) endStatement(i);
+    } else if (/\s/.test(char)) i++;
+    else if (char === '\\' && next === '\n') i += 2;
+    else if (char === '#' && /[\s;&|()]/.test(command[i - 1] ?? ' ')) {
+      const end = command.indexOf('\n', i);
+      i = end < 0 ? command.length : end;
+    } else if (char === '&' && next === '>') i++;
+    else if (char === '|' && next !== '|') {
+      endStage();
+      piped = true;
+      i += next === '&' ? 2 : 1;
+    } else if (char === ';' || char === '&' || char === '|') {
+      endStatement(i + 1);
+      i += next === char ? 2 : 1;
+    } else if (char === '(' || char === ')') {
+      endStage();
+      brackets = Math.max(0, brackets + (char === '(' ? 1 : -1));
+      i++;
+    } else if ((char === '>' || char === '<') && next !== '(') {
+      if (char === '<' && next === '<' && command[i + 2] !== '<') {
+        const m = at(DELIMITER, command, i);
+        if (m) waiting.push({ word: m[2] ?? m[3] ?? '', stage });
+        i += m?.[0].length ?? 2;
+        continue;
+      }
+      const sign = at(/>>|>\||>&|><|>|<<<|<&|<>|</y, command, i)?.[0] ?? char;
+      i += sign.length;
+      expects = sign === '<<<' ? 'given' : sign.startsWith('>') ? 'output' : 'input';
+      // `2>&1` names a descriptor, not a file.
+      if (sign.endsWith('&')) {
+        const descriptor = at(/[\d-]+/y, command, i)?.[0];
+        if (descriptor) expects = undefined;
+        i += descriptor?.length ?? 0;
+      }
+    } else {
+      const word = wordAt(i);
+      i = Math.max(word.to, i + 1);
+      if (/^\d$/.test(word.text) && !word.quoted && /[<>]/.test(command[i] ?? '')) continue;
+      piped = false;
+      if (expects === 'given') stage.given.push({ from: word.from, to: word.to });
+      else if (expects === 'output') stage.outputs.push(word.text);
+      else if (expects === undefined) {
+        stage.words.push(word);
+        if (leads && !word.quoted) {
+          if (OPENS.has(word.text)) compound++;
+          else if (CLOSES.has(word.text)) compound = Math.max(0, compound - 1);
+        }
+        leads &&= SHELL_KEYWORDS.has(word.text);
+      }
+      expects = undefined;
+    }
+  }
+  compound = 0;
+  brackets = 0;
+  endStatement(command.length);
+  return { statements, leftOpen };
+}
+
+const WRITERS = new Set(['echo', 'printf', 'print']);
+const STREAM_EDITORS = /^(?:g?sed|perl|ruby|g?awk)$/;
+const IN_PLACE = /^(?:-[a-zA-Z]*i|--in-place|inplace$)/;
+/** An address and `d`, `p` or `q`, which sets nothing. */
+const ONLY_DELETES = /^(?:[\d$,]*|\/[^/=]*\/)[dpq]$/;
+/** Programs that write the file they are given. */
+const FILE_WRITERS = new Set(['tee', 'ed', 'ex', 'vi', 'vim', 'nvim', 'patch', 'dd', 'install']);
+const COPIES = new Set(['mv', 'cp', 'install', 'scp', 'rsync']);
+
+interface Call {
+  executable: string;
+  args: Word[];
+}
+
+function callOf(stage: Stage): Call | undefined {
+  const call = invocation(stage.words.map((word) => word.text));
+  if (!call) return undefined;
+  const args = call.args.length > 0 ? stage.words.slice(-call.args.length) : [];
+  return { executable: call.executable, args };
+}
+
+const isOption = (word: Word) => word.text.startsWith('-') && word.text !== '-';
+const editsInPlace = ({ executable, args }: Call) =>
+  STREAM_EDITORS.test(executable) && args.some((arg) => IN_PLACE.test(arg.text));
+
+/** The words of a call to `sed` or its like that say what to change: the rest are files. */
+function editScripts({ args }: Call): Word[] {
+  const given = args.filter(
+    (arg, i) =>
+      /^(?:-[a-zA-Z]*e|--expression)$/.test(args[i - 1]?.text ?? '') ||
+      /^(?:-e|--expression=)./.test(arg.text),
+  );
+  const first = args.find((arg) => arg.text !== '' && !isOption(arg));
+  return given.length > 0 || !first ? given : [first];
+}
+
+/** Whether a call writes a sensitive file that it names. */
+function writesNamed(call: Call, isTarget: (name: string) => boolean): boolean {
+  const inPlace = editsInPlace(call);
+  if (!inPlace && !FILE_WRITERS.has(call.executable)) return false;
+  const scripts = inPlace ? editScripts(call) : [];
+  return call.args.some((arg) => !isOption(arg) && !scripts.includes(arg) && isTarget(arg.text));
+}
+
+/** The words of a call that may hold what goes into the file. */
+function textsOf(command: string, call: Call | undefined, stage: Stage, mark: string): Edit[] {
+  const out: Edit[] = [];
+  const add = ({ from, to }: Word) => out.push({ from, to, text: mark });
+  if (call && WRITERS.has(call.executable))
+    for (const { from, to } of call.args) {
+      const last = out.at(-1);
+      if (last && command.slice(last.to, from).trim() === '') last.to = to;
+      else out.push({ from, to });
+    }
+  else if (call && editsInPlace(call)) {
+    for (const script of editScripts(call)) if (!ONLY_DELETES.test(script.text)) add(script);
+  } else
+    for (const word of stage.words)
+      if (word.quoted && /[\s=:]/.test(word.text) && !isSensitiveShellWord(word.text)) add(word);
+  return out;
+}
+
+const INTERPRETERS = /^(?:python[\d.]*|node|bun|deno|tsx|ruby|perl|php|osascript)$/;
+const SCRIPT_WRITES = /write|dump|append|save|put|print|open/i;
+/** The texts in a script, but not the names and short words that say what it does. */
+const LITERAL =
+  /("""|''')[\s\S]*?\1|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`/g;
+
+/** What a script sets in a sensitive file that it names, among the texts it holds. */
+function literals(script: string, from: number): Edit[] {
+  const out: Edit[] = [];
+  let names = false;
+  for (const m of script.matchAll(LITERAL)) {
+    const quote = m[1]?.length ?? 1;
+    const text = m[0].slice(quote, -quote);
+    if (isSensitivePath(text)) names = true;
+    else if (/[\s=:]|^\S{8,}$/.test(text))
+      out.push({ from: from + m.index + quote, to: from + m.index + m[0].length - quote });
+  }
+  return names && SCRIPT_WRITES.test(script) ? out : [];
+}
+
+/**
+ * `quotes` are those that a word may be put in here: a mark of several words must stay one, or a
+ * reader of the command takes each of them for a file.
+ */
+function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writes: boolean } {
+  if (!MAY_WRITE.test(command)) return { edits: [], writes: false };
+  const { statements, leftOpen } = read(command);
+  const out: Edit[] = [];
+  const mark = `${quotes.slice(0, 1)}${SUPPRESSED}${quotes.slice(0, 1)}`;
+  const calls = statements.map((statement) => statement.stages.map(callOf));
+
+  const variables = new Map<string, string>();
+  const named = (word: string) =>
+    word.length > 4096
+      ? word
+      : word.replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => variables.get(a ?? b) ?? all);
+  const learn = (stage: Stage) => {
+    for (const { text } of stage.words) {
+      const [, name, value] = /^([A-Za-z_]\w*)=(.{1,1000})$/s.exec(text) ?? [];
+      if (name && value) variables.set(name, named(value).slice(0, 1000));
+    }
+  };
+  // What is moved or copied into a sensitive file was written for it.
+  const drafts = new Set<string>();
+  for (const [n, statement] of statements.entries())
+    for (const [k, stage] of statement.stages.entries()) {
+      learn(stage);
+      const call = calls[n]?.[k];
+      if (!call || !COPIES.has(call.executable)) continue;
+      const names = call.args.filter((arg) => !isOption(arg)).map((arg) => named(arg.text));
+      if (names.length > 1 && isSensitiveShellWord(names.at(-1) ?? ''))
+        for (const name of names.slice(0, -1)) if (name !== '/dev/stdin') drafts.add(name);
+    }
+  const known = new Map<string, boolean>();
+  const isTarget = (word: string) => {
+    const name = named(word);
+    const sensitive = known.get(name) ?? (drafts.has(name) || isSensitiveShellWord(name));
+    known.set(name, sensitive);
+    return sensitive;
+  };
+
+  let writes = false;
+  for (const [n, statement] of statements.entries()) {
+    let nested = false;
+    let direct = false;
+    for (const [k, stage] of statement.stages.entries()) {
+      const call = calls[n]?.[k];
+      learn(stage);
+      direct ||=
+        stage.outputs.some(isTarget) || (call !== undefined && writesNamed(call, isTarget));
+      const scripts = call && INTERPRETERS.test(call.executable) ? stage.given : [];
+      for (const { from, to } of scripts) out.push(...literals(command.slice(from, to), from));
+      for (const word of stage.words) {
+        if (depth >= MAX_NESTED) break;
+        if (word.joined) {
+          const kept = edits(word.text, depth + 1);
+          nested ||= kept.writes;
+          if (kept.edits.length > 0)
+            out.push({
+              from: word.from,
+              to: word.to,
+              text: `'${apply(word.text, kept.edits).replaceAll("'", "'\\''")}'`,
+            });
+          continue;
+        }
+        for (const part of word.inner) {
+          const written = command.slice(part.from, part.to);
+          const raw = part.kind === '"' ? written.replace(/\\(?=["\\$`])/g, ESCAPED) : written;
+          if (call && part.kind !== '(' && INTERPRETERS.test(call.executable))
+            out.push(...literals(raw, part.from));
+          const inner = edits(raw, depth + 1, quotes.replace(part.kind, ''));
+          nested ||= inner.writes;
+          for (const edit of inner.edits)
+            out.push({ ...edit, from: edit.from + part.from, to: edit.to + part.from });
+        }
+      }
+    }
+    writes ||= direct || nested;
+    if (!direct && !nested) continue;
+    for (const [k, stage] of statement.stages.entries()) {
+      const call = calls[n]?.[k];
+      out.push(...stage.given.map((edit) => ({ text: mark, ...edit })));
+      if (direct || (call && WRITERS.has(call.executable)))
+        out.push(...textsOf(command, call, stage, mark));
+    }
+  }
+  // Then what comes after the open quote was taken for a text, so each line is read alone as well.
+  if (leftOpen && depth === 0 && command.includes('\n'))
+    for (const m of command.matchAll(/[^\n]+/g))
+      for (const edit of edits(m[0], 1).edits)
+        out.push({ ...edit, from: edit.from + m.index, to: edit.to + m.index });
+  return { edits: out, writes };
+}
+
+function apply(command: string, list: Edit[]): string {
+  let out = '';
+  let cursor = 0;
+  for (const edit of [...list].sort((a, b) => a.from - b.from || b.to - a.to)) {
+    if (edit.from >= cursor) out += command.slice(cursor, edit.from) + (edit.text ?? SUPPRESSED);
+    cursor = Math.max(cursor, edit.to);
+  }
+  return out + command.slice(cursor);
+}
+
+const PATCH_HEAD = /\*\*\* (?:(?:Add|Update|Delete) File|Move to): /g;
+const DIFF_FILE = /^(?:---|\+\+\+) (?:[ab]\/)?(\S+)/;
+
+/** The files a patch names, also where it stands in the text of a script with its line ends written. */
+function patchedFiles(text: string): string[] {
+  return [...text.matchAll(PATCH_HEAD)].map((head) => {
+    const from = head.index + head[0].length;
+    const rest = text.slice(from, from + 4096);
+    return rest.split(/["'`\n]|(?<!\\)\\+[nr]/, 1)[0]?.trim() ?? '';
+  });
+}
+
+/** Whether a text holds a patch of a sensitive file. */
+export function patchesSensitiveFile(text: string): boolean {
+  return patchedFiles(text).some(isSensitivePath);
+}
+
+/** Leaves out the lines that a patch sets in a sensitive file, and keeps its other files. */
+function withoutPatchedLines(command: string): string {
+  if (!/\*\*\* |^\+\+\+ /m.test(command)) return command;
+  const out: string[] = [];
+  let kind: 'patch' | 'diff' | undefined;
+  let sensitive = false;
+  let told = false;
+  for (const line of command.split('\n')) {
+    const patched = patchedFiles(line);
+    const diff = DIFF_FILE.exec(line);
+    if (patched.length > 0) {
+      sensitive = patched.some(isSensitivePath) || (sensitive && line.includes('Move to: '));
+      kind = 'patch';
+    } else if (diff && kind !== 'patch') {
+      sensitive = isSensitivePath(diff[1] ?? '') || (sensitive && line.startsWith('+'));
+      kind = 'diff';
+    } else if (
+      kind === 'patch'
+        ? line.startsWith('*** End')
+        : kind === 'diff' && !/^(?:[ +@\\-]|$)/.test(line)
+    )
+      kind = undefined;
+    else if (kind && sensitive) {
+      if (!told) out.push(SUPPRESSED);
+      told = true;
+      continue;
+    }
+    told = false;
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+/** A command without the text it writes into a sensitive file. */
+export function withoutSensitiveWrites(command: string): string {
+  if (!MAY_WRITE.test(command)) return command;
+  const kept = withoutPatchedLines(command);
+  return apply(kept, edits(kept).edits);
+}
+
+/** The rule for paths takes a longer one for sensitive, but a longer text in a script is none. */
+const MAX_PATH_CHARS = 4096;
+
+/** Whether a command, or a text of a script, names, reads or writes a sensitive file. */
+export function touchesSensitiveText(text: string): boolean {
+  return (
+    isCredentialDumpCommand(text) ||
+    (text.length <= MAX_PATH_CHARS && isSensitivePath(text)) ||
+    patchesSensitiveFile(text) ||
+    withoutSensitiveWrites(text) !== text
+  );
+}

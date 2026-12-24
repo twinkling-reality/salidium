@@ -6,8 +6,8 @@ import {
   isSensitivePath,
   namesSensitiveMcpFile,
   SUPPRESSED,
-  withoutSensitiveWrites,
 } from './sensitivePaths.ts';
+import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 
 export interface RedactionContext {
   /** Resolves the command string for a call id (tool.completed does not carry it). */
@@ -32,6 +32,19 @@ function touchesSensitiveFile(input: ToolInput | undefined): boolean {
   )
     return input.path !== undefined && isSensitivePath(input.path);
   return false;
+}
+
+/**
+ * The title of a command is the start of its first line, which can hold a text without the file it
+ * is written into. So it is made again from the whole command, where that is known.
+ */
+function commandTitle(title: string, command?: string): string {
+  const shown = /^Run: (.*)$/s.exec(title)?.[1];
+  if (shown === undefined) return title;
+  const kept = withoutSensitiveWrites(command ?? shown);
+  if (kept === (command ?? shown)) return title;
+  const line = kept.split('\n')[0] ?? '';
+  return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}`;
 }
 
 /** Ids that versions up to 0.9.0 made of the words of an item, often lowercased. */
@@ -96,7 +109,9 @@ export function redactEvent(
       return { event: { ...event, text: r(event.text) }, findings };
     case 'tool.called': {
       const input = event.input;
-      const title = r(input.kind === 'command' ? withoutSensitiveWrites(event.title) : event.title);
+      const title = r(
+        commandTitle(event.title, input.kind === 'command' ? input.command : undefined),
+      );
       switch (input.kind) {
         case 'command':
           return {
@@ -258,8 +273,10 @@ export function redactEvent(
       return { event: { ...event, title: opt(event.title) }, findings };
     case 'compaction':
       return { event: { ...event, summaryExcerpt: opt(event.summaryExcerpt) }, findings };
-    case 'permission.requested':
-      return { event: { ...event, summary: r(event.summary) }, findings };
+    case 'permission.requested': {
+      const { command, ...kept } = event;
+      return { event: { ...kept, summary: r(commandTitle(kept.summary, command)) }, findings };
+    }
     case 'notification':
       return { event: { ...event, message: r(event.message) }, findings };
     case 'salidium.explanation':

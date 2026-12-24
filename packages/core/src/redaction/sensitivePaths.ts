@@ -1,5 +1,4 @@
 import type { ToolInput } from '@salidium/protocol';
-import { maskHeredocs } from '../heredocs.ts';
 
 /** Stands where the contents of a sensitive file, or a credential dump, would have been. */
 export const SUPPRESSED = '[contents suppressed: sensitive file or credential dump]';
@@ -871,7 +870,7 @@ const RUNNERS: Record<string, Runner> = {
 };
 
 /** Words a command may follow without being part of it. */
-const SHELL_KEYWORDS = new Set([
+export const SHELL_KEYWORDS = new Set([
   '!',
   '{',
   '}',
@@ -1218,7 +1217,7 @@ interface Invocation {
 }
 
 /** The command a segment runs, past assignments, keywords and prefixes such as `sudo`. */
-function invocation(words: string[]): Invocation | undefined {
+export function invocation(words: string[]): Invocation | undefined {
   let i = 0;
   let viaXargs = false;
   for (;;) {
@@ -1548,7 +1547,7 @@ function globNamesSensitive(word: string): boolean {
 }
 
 /** A shell word naming a sensitive file: literally, as an `option=value`, or as a glob. */
-function isSensitiveShellWord(word: string): boolean {
+export function isSensitiveShellWord(word: string): boolean {
   const eq = word.indexOf('=');
   for (const candidate of eq > 0 ? [word, word.slice(eq + 1)] : [word]) {
     // A shell passes its words through undecoded, so a `%` here is literal (an awk or grep
@@ -1905,84 +1904,4 @@ export function isCredentialDumpCommand(command: string): boolean {
       (line) =>
         dumps(line, 0) || (leavesQuoteOpen(line) && dumps(line.slice(line.search(/['"]/) + 1), 0)),
     );
-}
-
-/** Where a command writes to: the target of a redirection, or of `tee`. */
-const WRITE_TARGET = /(?:>{1,2}\|?|\btee(?:\s+-a)?)\s*(["']?)([^\s"'|;&<>()]{1,4096})\1/g;
-const WRITER = /\b(?:echo|printf)(?=\s)/g;
-const WRITER_TARGET = />{1,2}\|?\s*["']?([^\s"'|;&<>()]{1,4096})/y;
-
-/** Replaces the text an `echo` or a `printf` writes into a sensitive file. */
-function withoutWrittenText(command: string): string {
-  // The first redirection after a place depends on the place and on the quote it is in. Every place
-  // read once is remembered, so many unfinished quotes do not make each reading start again.
-  const read = [new Int32Array(0), new Int32Array(0), new Int32Array(0)];
-  const ends: number[] = [];
-  const redirection = (from: number): number => {
-    if (read[0]?.length === 0) for (let q = 0; q < 3; q++) read[q] = new Int32Array(command.length);
-    const run = ends.push(-1);
-    let quote = 0;
-    for (let at = from; at < command.length; at++) {
-      const before = read[quote]?.[at] ?? 0;
-      if (before > 0) {
-        ends[run - 1] = ends[before - 1] ?? -1;
-        break;
-      }
-      (read[quote] as Int32Array)[at] = run;
-      const char = command[at];
-      if (char === '\\' && quote !== 2) at++;
-      else if (quote === 1) quote = char === '"' ? 0 : 1;
-      else if (quote === 2) quote = char === "'" ? 0 : 2;
-      else if (char === '"') quote = 1;
-      else if (char === "'") quote = 2;
-      else if (char === '>') {
-        ends[run - 1] = at;
-        break;
-      } else if (char && '|;&\n<'.includes(char)) break;
-    }
-    return ends[run - 1] ?? -1;
-  };
-  let out = '';
-  let cursor = 0;
-  const sensitive = new Map<number, boolean>();
-  for (const writer of command.matchAll(WRITER)) {
-    if (writer.index < cursor) continue;
-    const from = writer.index + writer[0].length;
-    const end = redirection(from);
-    if (end < 0) continue;
-    if (!sensitive.has(end)) {
-      WRITER_TARGET.lastIndex = end;
-      sensitive.set(end, isSensitiveShellWord(WRITER_TARGET.exec(command)?.[1] ?? ''));
-    }
-    if (!sensitive.get(end)) continue;
-    out += `${command.slice(cursor, from)} ${SUPPRESSED} `;
-    cursor = end;
-  }
-  return out + command.slice(cursor);
-}
-
-/**
- * A command without the text it writes into a sensitive file: the body of a here-document that
- * goes to `.env`, or what an `echo` appends to it. The command itself stays readable.
- */
-export function withoutSensitiveWrites(command: string): string {
-  if (!command.includes('>') && !command.includes('tee')) return command;
-  const bodies = maskHeredocs(
-    command,
-    (text, at) => {
-      const firstBreak = text.indexOf('\n');
-      if (firstBreak < 0) return text;
-      const before = command.slice(Math.max(0, at - 2000), at);
-      const line = before.slice(before.lastIndexOf('\n') + 1) + text.slice(0, firstBreak);
-      for (const m of line.matchAll(WRITE_TARGET))
-        if (isSensitiveShellWord(m[2] ?? '')) {
-          const lastBreak = text.lastIndexOf('\n');
-          const end = lastBreak > firstBreak ? text.slice(lastBreak) : '';
-          return `${text.slice(0, firstBreak + 1)}${SUPPRESSED}${end}`;
-        }
-      return text;
-    },
-    true,
-  );
-  return withoutWrittenText(bodies);
 }
