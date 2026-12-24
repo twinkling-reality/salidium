@@ -133,7 +133,11 @@ export function asObject(v: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-const PATH_ARGUMENT = /^(?:path|paths|file|files|file_?path|file_?paths)$/i;
+/** A key whose value is a path, as `path`, `file_name`, `relative_path` or `targetFile`. */
+const PATH_ARGUMENT =
+  /(?:^|[_-])(?:path|file|file_?path|file_?name)s?$|[a-z0-9](?:Path|File|File[Nn]ame)s?$/;
+/** What a file holds, beside its path: `files: [{ path, content }]`. */
+const CONTENT_ARGUMENT = /^(?:.*[_-])?(?:contents?|text|data|body|blob|diff|patch|message)$/i;
 /** Keys whose values are URIs, which whatever opens them percent-decodes. */
 const URI_ARGUMENT = /^(?:uri|uris|url|urls|href|hrefs)$/i;
 const MAX_PATH_ARGUMENTS = 32;
@@ -198,10 +202,10 @@ export function pathArgumentMetadata(value: unknown): {
         ? 'uri'
         : context !== 'none'
           ? context
-          : PATH_ARGUMENT.test(key)
+          : PATH_ARGUMENT.test(key) || PATH_ARGUMENT.test(key.toLowerCase())
             ? 'path'
             : 'none';
-      visit(child, next);
+      visit(child, CONTENT_ARGUMENT.test(key) ? 'none' : next);
     }
   };
   visit(value, 'none', true);
