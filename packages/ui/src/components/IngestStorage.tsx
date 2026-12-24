@@ -18,7 +18,11 @@ import { useReturnFocus } from '../lib/useReturnFocus.ts';
 import { type OperationsAction, useAppStore } from '../store/appStore.ts';
 import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
-import { formatDeletionRange, StorageCompositionView } from './StorageComposition.tsx';
+import {
+  formatDeletionRange,
+  RECORDS_STAY,
+  StorageCompositionView,
+} from './StorageComposition.tsx';
 
 function bytesOrUnavailable(bytes: number | null): string {
   return bytes === null ? 'Unavailable' : formatBytes(bytes);
@@ -673,6 +677,7 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
                 ) : (
                   `Keeping ${proposedRetention} days permanently removes unpinned sessions with no activity in the last ${proposedRetention} days. This cannot be undone.`
                 )}
+                {!retentionPreviewLoading && ` ${RECORDS_STAY}`}
                 {retentionPreview?.kept !== undefined &&
                   ` ${retentionPreview.kept.toLocaleString()} older ${
                     retentionPreview.kept === 1 ? 'session stays' : 'sessions stay'

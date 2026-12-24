@@ -94,8 +94,9 @@ export function DeleteSessionDialog({
           {preview && preview.sessions > 0
             ? `${preview.eventCount.toLocaleString()} ${preview.eventCount === 1 ? 'event' : 'events'}, ${formatBytes(preview.bytes)}${range ? `, ${range}` : ''}. `
             : ''}
-          This removes it from the local store for good. It cannot be undone, and a tombstone keeps
-          the transcript from being imported again.
+          This removes it from Salidium for good and cannot be undone. The agent's own record of the
+          session stays on this machine. Salidium does not read it again, even if the session goes
+          on.
         </p>
         {error && (
           <p className="confirm-dialog-error" role="alert">

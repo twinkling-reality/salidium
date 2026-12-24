@@ -236,6 +236,7 @@ test('deleting a session asks on screen and leaves the keyboard on the next one'
   await menu(page, 'Delete session');
   const question = page.getByRole('alertdialog', { name: 'Delete this session?' });
   await expect(question).toBeInViewport({ ratio: 1 });
+  await expect(question).toContainText("The agent's own record of the session stays");
   await expect(question.getByRole('button', { name: 'Keep session' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(question).toHaveCount(0);
