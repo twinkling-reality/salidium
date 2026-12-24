@@ -2005,6 +2005,8 @@ export class SqliteStore implements SalidiumStore {
     this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
     const after = integrity();
     if (after !== 'ok') throw new Error(`compacted store failed integrity_check`);
+    // VACUUM writes the whole new store into the log, which would stay as large beside it.
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
     const afterBytes = fileBytes();
     return { beforeBytes, afterBytes };
   }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -318,6 +318,24 @@ describe('evidence schema migration', () => {
     } finally {
       registry.close();
       migrated.close();
+    }
+  });
+});
+
+describe('compaction', () => {
+  it('leaves the disk with what it reports, while the store stays open', () => {
+    const home = mkdtempSync(join(tmpdir(), 'salidium-compact-'));
+    const path = join(home, 'salidium.db');
+    const store = new SqliteStore(path);
+    try {
+      (store as unknown as { db: DatabaseSync }).db.exec(`
+        WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM rows WHERE n < 200)
+        INSERT INTO meta (key, value) SELECT 'note-' || n, hex(zeroblob(2000)) FROM rows;`);
+      const { afterBytes } = store.compact();
+      expect(statSync(path).size + statSync(`${path}-wal`).size).toBe(afterBytes);
+    } finally {
+      store.close();
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });
