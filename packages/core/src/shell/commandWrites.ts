@@ -449,6 +449,43 @@ export function commandWrites(command: string, from?: string): CommandWrites {
   return { files, unread: reader.unread };
 }
 
+const BLOCK_BEGINS = new Set(['if', 'for', 'while', 'until', 'case', 'select', OPEN]);
+const BLOCK_ENDS = new Set(['fi', 'done', 'esac', CLOSE]);
+
+/** Blanks the body of each function that the command defines and never calls. Places stay. */
+function withoutUncalled(text: string): string {
+  if (!/\)\s*\{/.test(text)) return text;
+  const defined = /(?<=^|[\n;&|])[ \t]*(?:function\s+)?([\w-]{1,80})[ \t]*\([ \t]*\)\s*\{/g;
+  let out = '';
+  let copied = 0;
+  let at = 0;
+  let quote = '';
+  for (const found of text.matchAll(defined)) {
+    if (found.index < copied) continue;
+    // A script in quotes has functions of its own language.
+    for (; at < found.index; at += 1) {
+      const char = text[at] ?? '';
+      if (char === '\\' && quote !== "'") at += 1;
+      else if (quote) quote = char === quote ? '' : quote;
+      else if (char === '"' || char === "'") quote = char;
+    }
+    if (quote) continue;
+    const begin = found.index + found[0].length;
+    const line = text.slice(begin, (text.indexOf('\n', begin) + 1 || text.length + 1) - 1);
+    const short = line.search(/[;\s]\}(?=[\s;&|)]|$)/);
+    const long = text.indexOf('\n}', begin);
+    const end = short >= 0 ? begin + short + 1 : long + 1;
+    if (end === 0) continue;
+    const called = new RegExp(
+      `(?:^|[\\n;&|({]|\\b(?:then|do|else|if|while)\\s)\\s*${found[1]}(?=[\\s;&|)]|$)(?!\\s*\\()`,
+    );
+    if (called.test(text.slice(0, found.index)) || called.test(text.slice(end + 1))) continue;
+    out += text.slice(copied, begin) + text.slice(begin, end).replace(/[^\n]/g, ' ');
+    copied = end;
+  }
+  return out + text.slice(copied);
+}
+
 class Reading {
   readonly files = new Map<string, CommandWrite>();
   readonly unread: UnreadWrite[] = [];
@@ -482,7 +519,8 @@ class Reading {
         ' '.repeat(whole.length - first - 1)
       );
     });
-    const all = steps(text);
+    const all = steps(withoutUncalled(text));
+    let blocks = 0;
     const folders: Array<string | null | undefined> = [];
     let body = 0;
     let chain: number | undefined;
@@ -496,6 +534,12 @@ class Reading {
         this.#place = place;
         this.#needs = chain;
       }
+      const first = step.words[0]?.text ?? '';
+      if (BLOCK_BEGINS.has(first)) blocks += 1;
+      else if (BLOCK_ENDS.has(first)) blocks -= 1;
+      // Nothing behind a plain `exit` runs.
+      const always = blocks === 0 && folders.length === 0 && !/^[&|]+$/.test(step.joint);
+      if (first === 'exit' && always) return;
       const end = all[index + 1]?.place ?? text.length;
       const documents: string[] = [];
       while (body < bodies.length && (bodies[body]?.place ?? 0) < end) {
@@ -628,6 +672,7 @@ class Reading {
   #program(program: string, args: Word[], body: string, depth: number): void {
     const options = args.filter((arg) => /^-./.test(arg.text)).map((arg) => plain(arg.text));
     const plainArgs = args.filter((arg) => !/^-./.test(arg.text));
+    if (options.includes('--dry-run')) return;
     switch (program) {
       case 'cd':
       case 'pushd': {
@@ -739,7 +784,6 @@ class Reading {
       case 'applypatch':
         return void this.#patch(body || plain(args[0]?.text ?? ''), 'apply_patch');
       case 'patch':
-        if (options.includes('--dry-run')) return;
         if (body) this.#patch(body, 'patch');
         else this.#lost('patch');
         return;
@@ -877,6 +921,10 @@ class Reading {
     const has = (pattern: RegExp) => rest.some((arg) => pattern.test(arg.text));
     const here = this.#here;
     this.#here = folder;
+    if (/^(?:rm|mv|clean)$/.test(sub) && has(/^-[a-zA-Z]*n/)) {
+      this.#here = here;
+      return;
+    }
     if (sub === 'rm' && !has(/^--cached$/)) this.#removes(names, has(/^-[a-z]*r/), 'git rm');
     else if (sub === 'mv') this.#copies(names, [], 'mv');
     else if (sub === 'restore' && (!has(/^(?:--staged|-S)$/) || has(/^(?:--worktree|-W)$/)))

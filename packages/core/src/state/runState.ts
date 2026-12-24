@@ -209,6 +209,8 @@ export interface UnreadChange {
   seq: number;
   callId: string;
   place: number;
+  /** The file its words name, when the record of that file does not show this change. */
+  path?: string;
 }
 
 export type VerificationMethod = 'test' | 'typecheck' | 'lint' | 'build' | 'design' | 'other';

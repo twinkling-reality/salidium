@@ -2,19 +2,18 @@ import type { Epistemic, GroundedClaimItem, SessionAskCitationKind } from '@sali
 import type { CanvasLinksInput } from '../canvas/composeCanvasSpec.ts';
 import { computeSessionDelta, type SessionDeltaSummary } from '../canvas/computeSessionDelta.ts';
 import { type SaidAndRecorded, saidAndRecorded } from '../claims/saidAndRecorded.ts';
-import type {
-  CommandRow,
-  FileRow,
-  ReviewGroup,
-  SessionView,
-  TurnRow,
-  VerificationRow,
-} from '../projections/projectSession.ts';
 import {
   byLines,
+  type CommandRow,
+  type FileRow,
+  isUnchecked,
   lineDelta,
   NAMED_BY_A_COMMAND,
+  type ReviewGroup,
+  type SessionView,
+  type TurnRow,
   totalLines,
+  type VerificationRow,
 } from '../projections/projectSession.ts';
 import { isCredentialDumpCommand, isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { basename, clip } from '../state/changeLog.ts';
@@ -781,7 +780,7 @@ export function querySession(
     askedMethods.length > 0
       ? openFailing.filter((run) => askedMethods.includes(run.method))
       : openFailing;
-  const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
+  const unverifiedFiles = files.filter(isUnchecked);
   const allCallers = collectUneditedCallers(options.links);
   const groundingClaims = view.grounding?.claims ?? [];
   const safeCommands = view.changes.commands.filter(isSafeCommand);
@@ -1187,7 +1186,7 @@ export function querySession(
         .map((file) => normalizePath(file.path)),
     );
     const outsideMap = scopeFiles.filter((file) => !inMap.has(normalizePath(file.path))).length;
-    const uncovered = asksIfItBroke ? scopeFiles.filter((file) => !file.verifiedAfter).length : 0;
+    const uncovered = asksIfItBroke ? scopeFiles.filter(isUnchecked).length : 0;
     let summary: string;
     if (scopeFiles.length === 0) summary = 'No edits were recorded in this session.';
     else if (callers.length > 0)
@@ -1927,7 +1926,7 @@ export function buildSessionStarterQuestions(
 ): SessionStarterQuestion[] {
   const files = options.files && options.files.length > 0 ? options.files : view.changes.files;
   const failingRuns = openFailures(view.verified.runs);
-  const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
+  const unverifiedFiles = files.filter(isUnchecked);
   const callers = collectUneditedCallers(options.links);
   const said = saidAndRecorded(view).rows.length;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
@@ -2152,7 +2151,7 @@ export function buildSessionEvidenceCatalog(
   // 2. Matched files, then unverified files, then top churn files
   const rankedFiles = [
     ...local.matchedFiles,
-    ...view.changes.files.filter((f) => !f.verifiedAfter),
+    ...view.changes.files.filter(isUnchecked),
     ...[...view.changes.files].sort(byLines),
   ];
   for (const f of rankedFiles) {

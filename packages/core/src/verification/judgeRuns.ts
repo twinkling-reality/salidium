@@ -73,6 +73,18 @@ export function beganAfter(run: JudgedRun, file: Omit<JudgedFile, 'path'>): bool
   );
 }
 
+interface NamedFiles {
+  files: Record<string, { inferred?: true } | undefined>;
+}
+
+/**
+ * Whether a check has to cover the file. One that only the words of a command name may never have
+ * changed, so it takes nothing away while the session has a record of any other file.
+ */
+export function countsForChecks(state: NamedFiles, file: { inferred?: true }): boolean {
+  return !file.inferred || !Object.values(state.files).some((one) => one && !one.inferred);
+}
+
 /** `base` is the folder a relative path is meant from: the session's own. */
 export function coversFile(run: JudgedRun, file: JudgedFile, base?: string): boolean {
   if (!isFullCodePass(run) || !beganAfter(run, file)) return false;

@@ -50,6 +50,10 @@ describe('files a command changes, read from its words', () => {
     'node -e "console.log(1)"',
     'prettier --check .; ruff check .; npm ci',
     'diff <(ls a) <(ls b)',
+    'fix() { echo a > a.js; }\necho done',
+    'function fix() {\n  echo a > a.js\n}\necho done',
+    'git rm --dry-run a.js; git rm -rn b; git clean -nfd; rsync --dry-run a b',
+    'exit 0\necho a > a.js',
   ])('names nothing for %s', (command) => {
     expect(commandWrites(command, HOME)).toEqual({ files: [], unread: [] });
   });
@@ -66,6 +70,13 @@ describe('files a command changes, read from its words', () => {
   ])('says that %s writes files it does not name', (command, expected) => {
     expect(files(command)).toEqual([]);
     expect(unread(command)).toEqual(expected);
+  });
+
+  it('reads a function that is called, and what follows an exit that may not run', () => {
+    expect(files('fix() { echo a > a.js; }\nfix && echo done')).toEqual(['a.js']);
+    expect(files('if [ -f x ]; then\n  exit 1\nfi\necho a > a.js')).toEqual(['a.js']);
+    expect(files('npm test || exit 1\necho a > a.js')).toEqual(['a.js']);
+    expect(files('(exit 1)\necho a > a.js')).toEqual(['a.js']);
   });
 
   it('counts a folder in a temporary place as the project when the session works there', () => {

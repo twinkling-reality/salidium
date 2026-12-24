@@ -47,6 +47,7 @@ it('never differs from a judgment made afresh', () => {
     () => b.edit('a2', '/repo/app/src/a.ts', 2, 1),
     () => b.command('t2', 'cd packages/x && npx tsc --noEmit', 'output', { exitCode: 0 }),
     () => b.command('t3', 'npx vitest run', 'output', { exitCode: 0 }),
+    () => b.command('w', 'echo x > src/named.ts; echo y > src/a.ts', '', { exitCode: 0 }),
     () => b.turnEnded('All tests pass.'),
     () => b.command('t4', 'git status', 'output', { exitCode: 0 }),
     () => b.edit('b', '/repo/app/src/b.ts', 2, 1),

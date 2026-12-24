@@ -200,7 +200,9 @@ export function applyReviewRulesAfterEvent(
 /** What a finished turn leaves open: edits without a check, and words without a run behind them. */
 function judgeEndedTurn(state: RunState, turn: Turn, event: StoredEvent, log: ChangeLog): void {
   const judged = judgeSession(state);
-  const { lastPass, subsetPass, uncovered } = judged;
+  const { lastPass, subsetPass } = judged;
+  // What only words name opens nothing.
+  const uncovered = judged.uncovered.filter((file) => !file.inferred);
   if (turn.filesTouched.length > 0 && uncovered.length > 0) {
     const severity: ReviewSeverity = lastPass ? 'low' : 'medium';
     const count = `${uncovered.length} file${uncovered.length === 1 ? '' : 's'}`;
@@ -270,12 +272,17 @@ function unprovenClaim(state: RunState, turn: Turn, text: string): string | unde
     return `${says} no passing ${claim.tests ? 'test run' : 'check'} was observed this turn`;
   if (newest && newest.outcome !== 'pass' && newest.outcome !== 'unknown')
     return `${says} the last observed ${claim.tests ? 'test run' : 'check'} failed`;
-  const severalFiles = turn.filesTouched.length > 1 || Object.keys(state.files).length > 1;
+  const severalFiles = Object.values(state.files).filter((file) => !file.inferred).length > 1;
   if (full.length === 0 && (severalFiles || (claim.tests && claim.all)))
     return `${says} only a partial ${claim.tests ? 'test' : 'check'} subset was observed this turn`;
   const editedAfter = turn.filesTouched.some((path) => {
     const file = ownEntry(state.files, path);
-    return file && !beganAfter(pass, file) && file.lastChangedAt <= (turn.endedAt ?? '~');
+    return (
+      file &&
+      !file.inferred &&
+      !beganAfter(pass, file) &&
+      file.lastChangedAt <= (turn.endedAt ?? '~')
+    );
   });
   return editedAfter
     ? 'Agent reports checks passing, but files were edited after the last passing check'

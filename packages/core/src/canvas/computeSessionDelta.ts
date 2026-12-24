@@ -1,5 +1,10 @@
 import type { CanvasDeltaVerificationTransition, EpistemicDriftKind } from '@salidium/protocol';
-import type { FileRow, SessionView, VerificationRow } from '../projections/projectSession.ts';
+import {
+  type FileRow,
+  isUnchecked,
+  type SessionView,
+  type VerificationRow,
+} from '../projections/projectSession.ts';
 import type { Explanation } from '../state/runState.ts';
 import {
   coversCodeVerification,
@@ -199,9 +204,9 @@ export function computeSessionDelta(
     let drift: EpistemicDriftKind = 'unchanged';
 
     if (editedInScope || verifiedInScope) {
-      if (!file.verifiedAfter && regressedChecks.length > 0) {
+      if (isUnchecked(file) && regressedChecks.length > 0) {
         drift = 'regressed';
-      } else if (!file.verifiedAfter && hadPriorPassBeforeLatestEdit) {
+      } else if (isUnchecked(file) && hadPriorPassBeforeLatestEdit) {
         drift = 'invalidated';
       } else if (file.verifiedAfter && (editedInScope || verifiedInScope)) {
         drift = 'newly-proven';
@@ -271,7 +276,7 @@ export function computeSessionDelta(
       }
     }
     const callerSet = untouchedCallersByTarget.get(file.path);
-    if (!file.verifiedAfter && callerSet) {
+    if (isUnchecked(file) && callerSet) {
       for (const c of callerSet) {
         currentUnverifiedCallerSet.add(c);
         if (!editedInScope) {

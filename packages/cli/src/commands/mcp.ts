@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { composeCanvasSpec, projectSession } from '@salidium/core';
+import { composeCanvasSpec, isUnchecked, projectSession } from '@salidium/core';
 import {
   DaemonProjectMapService,
   daemonPaths,
@@ -638,7 +638,7 @@ export function computeRepoCoordinationSync(
   for (const rec of records) {
     const view = projectSession(rec.state);
     const worktreeRoot = rec.worktreeRoot ?? rec.state.cwd ?? resolvedMainRoot;
-    const unverifiedFiles = view.changes.files.filter((f) => !f.verifiedAfter).map((f) => f.path);
+    const unverifiedFiles = view.changes.files.filter(isUnchecked).map((f) => f.path);
 
     for (const uf of unverifiedFiles) {
       flags.unverifiedFiles.push({ sessionId: rec.summary.id, path: uf });

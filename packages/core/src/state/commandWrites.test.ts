@@ -1,6 +1,6 @@
 import type { CommandChanges, StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { projectSession } from '../projections/projectSession.ts';
+import { isUnchecked, projectSession } from '../projections/projectSession.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
@@ -85,12 +85,49 @@ describe('files changed by a command', () => {
     expect(seen.verdict.headline).toBe('1 file changed, unverified');
   });
 
-  it('are the same file an edit tool changed, whose lines are then the least there are', () => {
-    const seen = view({ edit: 'src/pay.ts' }, { run: "sed -i '' 's/a/b/' src/pay.ts" });
-    expect(seen.changes.files).toHaveLength(1);
-    expect(seen.changes.files[0]).toMatchObject({ changeCount: 2, linesUnknown: true });
+  it('change nothing about a file the record holds, and are told as what may have happened', () => {
+    const seen = view(
+      { edit: 'src/pay.ts' },
+      { run: 'npx vitest run', prints: PASS },
+      { run: "sed -i '' 's/a/b/' src/pay.ts" },
+    );
+    expect(seen.changes.files).toMatchObject([
+      { changeCount: 1, linesAdded: 3, linesRemoved: 1, verifiedAfter: true },
+    ]);
+    expect(seen.verdict).toMatchObject({
+      tone: 'pass',
+      because: 'A command may have changed pay.ts after this check.',
+    });
+    expect(seen.review.items).toEqual([]);
+  });
+
+  it('are listed beside recorded files, and no check has to cover them', () => {
+    const seen = view(
+      { edit: 'src/pay.ts' },
+      { run: 'npx vitest run', prints: PASS },
+      { run: 'echo a > src/b.ts; echo b > src/c.ts' },
+    );
+    expect(paths(seen)).toEqual(['src/b.ts', 'src/c.ts', 'src/pay.ts']);
+    expect(seen.verified.unverifiedFiles).toEqual([]);
+    expect(seen.changes.files.filter(isUnchecked)).toEqual([]);
+    expect(seen.verdict).toMatchObject({
+      tone: 'pass',
+      because: 'A command may have changed b.ts and 1 more file after this check.',
+    });
+  });
+
+  it('count when the session has nothing else, and the verdict says where they come from', () => {
+    const seen = view({ run: 'npx vitest run', prints: PASS }, { run: 'echo a > src/b.ts' });
+    expect(seen.verdict).toMatchObject({
+      headline: '1 file changed, unverified',
+      tone: 'attention',
+    });
+    expect(seen.verdict.because).toContain('The file is named by commands');
+  });
+
+  it('give way to the record of an edit that is read later', () => {
+    const seen = view({ run: 'echo a > src/b.ts' }, { edit: 'src/b.ts' });
     expect(seen.changes.files[0]?.inferred).toBeUndefined();
-    expect(seen.changes.glance).toContain('(at least +3 −1)');
   });
 
   it('go along under a new name', () => {
@@ -133,7 +170,7 @@ describe('a check and a change in one command', () => {
         ['a.ts', true],
       ],
     ],
-    ['echo a > src/a.ts; npx vitest run; echo b > src/a.ts', [['a.ts', false]]],
+    ['echo a > src/a.ts; npx vitest run; echo b > src/a.ts', [['a.ts', true]]],
   ])('%s', (run, expected) => {
     expect(covered(run)).toEqual(expected);
   });
@@ -209,6 +246,11 @@ describe('files the tool of the agent recorded for a command', () => {
   ])('stand where the command can have changed them: %s', (run, verifiedAfter) => {
     const seen = view({ run, prints: PASS, recorded: ['src/a.ts'] });
     expect(seen.changes.files).toMatchObject([{ verifiedAfter }]);
+  });
+
+  it('are not checked by tests that ran alone, because a person may have edited them', () => {
+    const seen = view({ run: 'npx vitest run', prints: PASS, recorded: ['src/a.ts'] });
+    expect(seen.changes.files).toMatchObject([{ verifiedAfter: false }]);
   });
 
   it('are told in number when the list is cut, and close the question what else changed', () => {

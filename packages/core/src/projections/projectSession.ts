@@ -109,6 +109,8 @@ export interface FileRow {
   linesUnknown?: true;
   /** Only the words of commands say that it changed. */
   inferred?: true;
+  /** Named only by words beside recorded files: shown, and not counted as unchecked. */
+  aside?: true;
   /** A full-scope passing check ran after the last change (derived; see verifiedBy). */
   verifiedAfter: boolean;
   /** Whether post-edit verification came from behavioral test execution or static type/build check. */
@@ -524,7 +526,9 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     },
     changes: {
       glance: changesGlance(state),
-      files: files.map((f) => toFileRow(state, f, judged.covered.get(f.path))),
+      files: files.map((f) =>
+        toFileRow(state, f, judged.covered.get(f.path), judged.aside.has(f.path)),
+      ),
       commands: state.activityOrder
         .map((id) => ownEntry(state.activities, id))
         .filter((a): a is Activity =>
@@ -541,7 +545,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
       summary: summarizeByMethod(verificationRows),
       byMethod: projectVerification({ history: state.verifications }, lastEditSeq, files.length > 0)
         .byMethod,
-      unverifiedFiles: files.filter((f) => !judged.covered.has(f.path)).map((f) => f.path),
+      unverifiedFiles: files.filter((f) => judged.uncovered.includes(f)).map((f) => f.path),
       ...(judged.uncovered.length > 0 ? { uncoveredBecause: whyUncovered(judged) } : {}),
       claims: state.claims.filter((c) => c.kind === 'verification').map((c) => claimLine(c)),
     },
@@ -698,6 +702,11 @@ function verdict(
     };
 
   const open = judged.uncovered.length;
+  const named =
+    files.length > 0 && files.every((file) => file.inferred)
+      ? `The file${files.length === 1 ? ' is' : 's are'} named by commands, no record shows the change.`
+      : undefined;
+  const counted = changed - judged.aside.size;
   if (changed > 0 && open > 0)
     return {
       headline:
@@ -705,8 +714,8 @@ function verdict(
           ? `${open} of ${noun(files.length)} changed, unverified`
           : `${noun(changed)} changed, unverified`,
       tone: 'attention',
-      epistemic: 'observed',
-      because: whyUncovered(judged),
+      epistemic: named ? 'inferred' : 'observed',
+      because: named ? `${whyUncovered(judged)} ${named}` : whyUncovered(judged),
       at: judged.lastPass?.at,
       refs: judged.lastPass ? [judged.lastPass.callId] : [],
     };
@@ -724,13 +733,13 @@ function verdict(
       tone: 'pass',
       epistemic: pass.outcomeEpistemic,
       because: later
-        ? `${later.replace(/^a /, 'A ')} ran after this check and may have changed files.`
+        ? later
         : changed > 0 && pass.method !== 'test'
           ? `${pass.method === 'typecheck' ? 'Types checked' : 'Built'} after the last edit, no test run was seen.`
           : pass.caveats.includes('exit-inferred')
             ? explainRun(pass)
             : changed > 0
-              ? `Ran after the last of ${noun(changed)} changed.`
+              ? `Ran after the last of ${noun(counted)} changed.`
               : undefined,
       at: pass.at,
       refs: [pass.callId],
@@ -749,7 +758,9 @@ function verdict(
       headline: `${noun(changed)} changed`,
       tone: 'neutral',
       epistemic: 'observed',
-      because: 'No checks were observed in this session.',
+      because: named
+        ? `No checks were observed in this session. ${named}`
+        : 'No checks were observed in this session.',
       refs: [],
     };
 
@@ -824,7 +835,8 @@ export function byLines(
 
 /** The programs that changed files without naming them, each once, the newest first. */
 function unreadPrograms(state: RunState): string | undefined {
-  const programs = [...new Set((state.unreadChanges ?? []).map(({ what }) => what).reverse())];
+  const open = (state.unreadChanges ?? []).filter(({ path }) => path === undefined);
+  const programs = [...new Set(open.map(({ what }) => what).reverse())];
   if (programs.length === 0) return undefined;
   const more = programs.length - 3;
   return `${programs.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
@@ -841,9 +853,9 @@ function unreadChanges(state: RunState): Line | undefined {
   };
 }
 
-/** The newest program that changed files without naming them after a run began. */
+/** What commands may have changed after a run began, by their words alone. */
 function unreadAfter(state: RunState, run: Verification): string | undefined {
-  return state.unreadChanges?.findLast(
+  const after = (state.unreadChanges ?? []).filter(
     ({ at, seq, callId, place }) =>
       !beganAfter(run, {
         lastChangedAt: at,
@@ -851,7 +863,24 @@ function unreadAfter(state: RunState, run: Verification): string | undefined {
         lastCallId: callId,
         lastChangePlace: place,
       }),
-  )?.what;
+  );
+  const program = after.findLast(({ path }) => path === undefined)?.what;
+  if (program)
+    return `${program.replace(/^a /, 'A ')} ran after this check and may have changed files.`;
+  const paths = new Set(after.flatMap(({ path }) => path ?? []));
+  for (const file of Object.values(state.files))
+    if (file.inferred && !beganAfter(run, file)) paths.add(file.path);
+  const [path] = paths;
+  if (path === undefined) return undefined;
+  const more = paths.size - 1;
+  return `A command may have changed ${path.slice(path.lastIndexOf('/') + 1)}${
+    more > 0 ? ` and ${more} more file${more === 1 ? '' : 's'}` : ''
+  } after this check.`;
+}
+
+/** A changed file that a check should have covered and did not. */
+export function isUnchecked(file: Pick<FileRow, 'verifiedAfter' | 'aside'>): boolean {
+  return !file.verifiedAfter && !file.aside;
 }
 
 function claimLine(c: Claim): Line {
@@ -1139,7 +1168,12 @@ function groupReview(rows: ReviewRow[]): ReviewGroup[] {
   return [...groups.values()];
 }
 
-function toFileRow(state: RunState, f: FileState, coveredBy: Verification | undefined): FileRow {
+function toFileRow(
+  state: RunState,
+  f: FileState,
+  coveredBy: Verification | undefined,
+  aside: boolean,
+): FileRow {
   const turnIndexes = f.turnIds
     .map((id) => state.turns.find((t) => t.id === id)?.index)
     .filter((i): i is number => i !== undefined);
@@ -1158,6 +1192,7 @@ function toFileRow(state: RunState, f: FileState, coveredBy: Verification | unde
     ...(f.lastChangePlace === undefined ? {} : { lastChangePlace: f.lastChangePlace }),
     ...(f.linesUnknown ? { linesUnknown: true as const } : {}),
     ...(f.inferred ? { inferred: true as const } : {}),
+    ...(aside ? { aside: true as const } : {}),
     lastCallId: f.lastCallId,
     lastAgentId: f.lastAgentId,
     verifiedAfter: coveredBy !== undefined,

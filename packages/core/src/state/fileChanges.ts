@@ -136,8 +136,9 @@ export function applyFileChange(
   file.linesAdded += change.linesAdded;
   file.linesRemoved += change.linesRemoved;
   if (!file.kinds.includes(change.change)) file.kinds.push(change.change);
-  // An older edit that is read late adds its lines, but the newest edit stays the last one.
-  if (e.ts >= file.lastChangedAt) {
+  // An older edit that is read late adds its lines, but the newest edit stays the last one. What
+  // only words said of the file gives way to the record.
+  if (e.ts >= file.lastChangedAt || file.inferred) {
     file.lastChangedAt = e.ts;
     file.lastChangeSeq = e.seq;
     file.lastCallId = a.callId;

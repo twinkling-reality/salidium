@@ -1,5 +1,5 @@
 import type { CanvasBriefSpec, CanvasBriefTokenSegment } from '@salidium/protocol';
-import { lineDelta, type SessionView } from '../projections/projectSession.ts';
+import { isUnchecked, lineDelta, type SessionView } from '../projections/projectSession.ts';
 import {
   hasStructuralFindings,
   type SessionStructuralSummary,
@@ -421,14 +421,14 @@ export function evaluateCanvasViewQuery(
   const matchedCallerSet = new Set<string>();
 
   for (const file of view.changes.files) {
-    if (query.onlyUnverified && file.verifiedAfter) continue;
+    if (query.onlyUnverified && !isUnchecked(file)) continue;
     if (
       (query.onlyFailed || query.onlyRegressed) &&
       !failures.some((run) => !run.folder || isWithinFolder(run.folder, file.path))
     )
       continue;
     if (query.onlyVerified && !file.verifiedAfter) continue;
-    if (query.sinceLastPass && file.verifiedAfter) continue;
+    if (query.sinceLastPass && !isUnchecked(file)) continue;
     if (query.turnIndex !== undefined && !file.turnIndexes.includes(query.turnIndex)) continue;
     if (query.subagentId) {
       const sub = view.subagents.find((s) => s.id === query.subagentId);
@@ -944,9 +944,7 @@ export function compileSteeringBrief(
 
   const decoupledCallers = [...decoupledCallerSet];
   const remainingExposedCallers = [...allUneditedCallers].filter((c) => !decoupledCallerSet.has(c));
-  const pendingVerificationPaths = view.changes.files
-    .filter((f) => !f.verifiedAfter)
-    .map((f) => f.path);
+  const pendingVerificationPaths = view.changes.files.filter(isUnchecked).map((f) => f.path);
 
   const failingRuns = openFailures(view.verified.runs);
   const lineCounts = lineDelta({

@@ -5,7 +5,7 @@ import type {
   GroundedPlanItem,
   SessionGroundingSummary,
 } from '@salidium/protocol';
-import type { FileRow, SessionView } from '../projections/projectSession.ts';
+import { type FileRow, isUnchecked, type SessionView } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
 import { knownName } from '../state/commandWrites.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
@@ -529,7 +529,7 @@ export function groundSessionClaimsAndPlan(
     const laterCompletedTurns = laterTurns.filter((t) => t.outcome === 'completed');
     const allLaterTurnsCompleted =
       laterTurns.length > 0 && laterTurns.every((t) => t.outcome === 'completed');
-    const allEditedFilesVerified = fileRows.length > 0 && fileRows.every((f) => f.verifiedAfter);
+    const allEditedFilesVerified = fileRows.length > 0 && !fileRows.some(isUnchecked);
 
     if (
       latestTurnIndex - planTurnIndex > 1 &&

@@ -725,6 +725,10 @@ the words of the command (redirections, `sed -i`, `mv`, scripts that name what t
 lines are then not known, and a program that writes files without naming them is told as a command
 that may have changed more files.
 
+Words can be wrong: a branch is not taken, or a pattern matches nothing. So a change that only the
+words of a command name is shown and never takes a check away. Where a session has no other record
+of its changes, the named files do count, and the verdict says that commands named them.
+
 The claim classifier is deliberately conservative. A statement it cannot place remains available in
 the original record but appears under no unsupported heading. `salidium audit-claims` reports the
 distribution by rule, messages that produced no claim, and deterministic samples for human review.

@@ -18,6 +18,7 @@ import type {
 } from '@salidium/protocol';
 import {
   type FileRow,
+  isUnchecked,
   lineDelta,
   type SessionView,
   totalLines,
@@ -182,7 +183,7 @@ export function composeCanvasSpec(
   // 1. Failure Causal Chain (promoted to #1 whenever a verification gate fails)
   if (failingRuns.length > 0) {
     const unverifiedFileRefs = files
-      .filter((f) => !f.verifiedAfter)
+      .filter(isUnchecked)
       .slice(0, 6)
       .map((f) => `file:${f.path}`);
     const checkRefs = failingRuns.slice(0, 4).map((r) => `call:${r.callId}`);
@@ -206,7 +207,7 @@ export function composeCanvasSpec(
 
   // 3. System & Component Topology
   const topFileRefs = files.slice(0, 12).map((f) => `file:${f.path}`);
-  const unverifiedCount = files.filter((f) => !f.verifiedAfter).length;
+  const unverifiedCount = files.filter(isUnchecked).length;
   deterministicBlocks.push({
     kind: 'topology',
     priority: 'primary',
@@ -427,7 +428,7 @@ export function scoreFileSalience(
   coModifiedByTarget: ReadonlyMap<string, number>,
 ): number {
   const churn = file.linesAdded + file.linesRemoved;
-  const unverifiedBoost = file.verifiedAfter ? 0 : 40;
+  const unverifiedBoost = isUnchecked(file) ? 40 : 0;
   const untouchedCallers = untouchedByTarget.get(file.path) ?? 0;
   const coModPeers = coModifiedByTarget.get(file.path) ?? 0;
   const testPenalty = isTestPath(file.path) ? 20 : 0;
@@ -1147,7 +1148,7 @@ export function composeCanvasBrief(
   // ============================================================================
   // MOVE 3: Satellite (Epistemic Verification — Strictly Deterministic)
   // ============================================================================
-  const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
+  const unverifiedFiles = files.filter(isUnchecked);
   const claimConflictGroup = view.review.groups.find((g) => g.rule === 'claim-without-evidence');
   const verSegs: CanvasBriefSegment[] = [];
   let verRelation: CanvasBriefRhetoricalRelation = 'evidence';

@@ -93,7 +93,9 @@ export function recordVerification(
   logChange = true,
 ) {
   // The run may be read after the edit it did not see.
-  if (Object.values(state.files).some((file) => !beganAfter(verification, file)))
+  const files = Object.values(state.files);
+  const recorded = files.filter((file) => !file.inferred);
+  if ((recorded.length > 0 ? recorded : files).some((file) => !beganAfter(verification, file)))
     verification.stale = true;
   state.verifications.push(verification);
   turn?.verificationIds.push(verification.id);

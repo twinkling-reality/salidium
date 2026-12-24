@@ -8,6 +8,8 @@ export interface SessionJudgment {
   covered: Map<string, Verification>;
   /** Changed files no full check covers. */
   uncovered: FileState[];
+  /** Files that only words name, beside recorded ones: shown, and no check has to cover them. */
+  aside: ReadonlySet<string>;
   /** The newest full pass of a kind that covers code, whether or not it still covers anything. */
   lastPass?: Verification;
   /** The newest pass of a part, when it is newer than any full pass. */
@@ -37,21 +39,27 @@ function basisOf(state: RunState): string {
   for (const run of state.verifications) runs += run.seq;
   let files = 0;
   let edits = 0;
+  let named = 0;
   for (const path in state.files) {
     files += 1;
     edits += state.files[path]?.lastChangeSeq ?? 0;
+    if (state.files[path]?.inferred) named += 1;
   }
-  return `${state.verifications.length} ${runs} ${files} ${edits} ${state.cwd}`;
+  return `${state.verifications.length} ${runs} ${files} ${named} ${edits} ${state.cwd}`;
 }
 
 function judge(state: RunState): SessionJudgment {
   const passes = fullCodePasses(state.verifications);
   const covered = new Map<string, Verification>();
   const uncovered: FileState[] = [];
-  for (const file of Object.values(state.files)) {
+  const files = Object.values(state.files);
+  const recorded = files.some((file) => !file.inferred);
+  const aside = new Set<string>();
+  for (const file of files) {
+    if (recorded && file.inferred) aside.add(file.path);
     const run = coveringRun(passes, file, state.cwd || undefined);
     if (run) covered.set(file.path, run);
-    else uncovered.push(file);
+    else if (!aside.has(file.path)) uncovered.push(file);
   }
   const [lastPass] = passes;
   const codeRuns = state.verifications.filter((run) => run.method !== 'design');
@@ -63,6 +71,7 @@ function judge(state: RunState): SessionJudgment {
     failures: openFailures(state.verifications),
     covered,
     uncovered,
+    aside,
     ...(lastPass ? { lastPass } : {}),
     ...(subset && (!lastPass || subset.at > lastPass.at) ? { subsetPass: subset } : {}),
     ...(newest?.outcome === 'unknown' ? { unseen: newest } : {}),

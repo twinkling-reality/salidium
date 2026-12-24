@@ -2,7 +2,7 @@ import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol
 import type { CommandWrite, UnreadWrite } from '../shell/commandWrites.ts';
 import { lastWorkingStep } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
-import { beganAfter } from '../verification/judgeRuns.ts';
+import { beganAfter, countsForChecks } from '../verification/judgeRuns.ts';
 import { basename, ChangeLog } from './changeLog.ts';
 import { applyFileChange, changeVerb, markRemovedUnknown, renameFile } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
@@ -64,12 +64,18 @@ export function applyCommandWrites(
       });
   }
 
+  const maybe: Array<{ what: string; path: string; place: number }> = [];
   const touched: Array<{ file: FileState; verb: string }> = [];
   for (const write of named) {
     const from = write.movedFrom && knownName(state, write.movedFrom);
     const path = knownName(state, write.path);
     if (from && from !== path) renameFile(state, from, path);
     const existing = ownEntry(state.files, path);
+    if (existing && !existing.inferred) {
+      // Words may be wrong: a branch not taken, a pattern that matched nothing. The record stands.
+      maybe.push({ what: 'a command', path, place: write.place });
+      continue;
+    }
     const file: FileState = existing ?? {
       path,
       changeCount: 0,
@@ -102,7 +108,8 @@ export function applyCommandWrites(
     } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
     if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
     if (turn && !turn.filesTouched.includes(path)) turn.filesTouched.push(path);
-    for (const v of state.verifications) if (!v.stale && !beganAfter(v, file)) v.stale = true;
+    if (countsForChecks(state, file))
+      for (const v of state.verifications) if (!v.stale && !beganAfter(v, file)) v.stale = true;
     touched.push({ file, verb: changeVerb(write.change) });
   }
   if (touched.length > TOLD_ALONE)
@@ -116,23 +123,25 @@ export function applyCommandWrites(
         agentId: e.agentId,
       });
 
-  const unread = open.map(
-    ({ what, place }): UnreadChange => ({
-      what,
+  const unread = [...open, ...maybe].map(
+    (one): UnreadChange => ({
+      what: one.what,
+      ...('path' in one ? { path: one.path } : {}),
       at: e.ts,
       seq: e.seq,
       callId: a.callId,
-      place,
+      place: one.place,
     }),
   );
   if (unread.length > 0) {
     state.unreadChanges = [...(state.unreadChanges ?? []), ...unread].slice(-MAX_UNREAD);
-    state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
+    if (open.length > 0) state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
   }
 }
 
 /** Before any step: only the checks of the command can have written it, and their result holds for it. */
 const BY_THE_CHECK = -1;
+const CHECK_THAT_WRITES = /\s(?:-u|--update\S*|--fix\S*|--write|--apply)(?=\s|$)/;
 
 /** Work whose files are Git's and not the agent's. */
 const BY_GIT = /^git (?!rm|restore)/;
@@ -153,6 +162,8 @@ function applyRecorded(
   const command = a.input.kind === 'command' ? a.input : undefined;
   const lastStep =
     a.lastStep ?? (command && lastWorkingStep(command.command, command.cwd || state.cwd));
+  // A person can edit while the tests run. Only a check that is told to write has written it.
+  const writes = CHECK_THAT_WRITES.test(command?.command ?? '');
   const alone = changed.files.length <= TOLD_ALONE;
   const quiet = new ChangeLog(state.sessionId, e);
   const paths: string[] = [];
@@ -169,7 +180,8 @@ function applyRecorded(
       if (known && known.lastChangedAt >= a.startedAt) continue;
       change = { ...change, linesAdded: 0, linesRemoved: 0, linesUnknown: true };
     }
-    const place = write?.place ?? (others ? undefined : (lastStep ?? BY_THE_CHECK));
+    const place =
+      write?.place ?? (others ? undefined : (lastStep ?? (writes ? BY_THE_CHECK : undefined)));
     applyFileChange(state, a, change, e, alone ? log : quiet, turn, place);
     if (others && !known) {
       const file = ownEntry(state.files, path);

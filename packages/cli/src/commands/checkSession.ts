@@ -17,6 +17,7 @@ import {
   computeSessionDelta,
   createInitialState,
   effectiveStatus,
+  isUnchecked,
   openFailures,
   ownEntry,
   projectSession,
@@ -1037,7 +1038,7 @@ export function evaluateSessionDriftFromState(
   const view = projectSession(state);
   const scope = parseSinceScope(options.since, view.turns.length);
   const delta = computeSessionDelta(view, scope, options.links);
-  const unverifiedFiles = view.changes.files.filter((f) => !f.verifiedAfter).map((f) => f.path);
+  const unverifiedFiles = view.changes.files.filter(isUnchecked).map((f) => f.path);
   const intents: SteeringIntent[] = unverifiedFiles.slice(0, 6).map((targetPath, idx) => ({
     id: `auto-verify-${idx + 1}`,
     action: 'verify-first',
