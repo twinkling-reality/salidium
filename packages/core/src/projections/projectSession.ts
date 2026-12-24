@@ -28,7 +28,13 @@ import type {
 import { waitingEpistemic } from '../state/runState.ts';
 import { explainRun } from '../state/verificationReducer.ts';
 import { mayWriteFiles } from '../verification/classifyCommand.ts';
-import { beganAfter, compareRuns, newestRun, openFailures } from '../verification/judgeRuns.ts';
+import {
+  beganAfter,
+  compareRuns,
+  coversFile,
+  newestRun,
+  openFailures,
+} from '../verification/judgeRuns.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
 import { scriptOfRun } from '../verification/runArguments.ts';
 import { countChanges, filesAreAFloor } from './countChanges.ts';
@@ -735,6 +741,31 @@ export function whyUncovered(judged: SessionJudgment): string {
     : `The last passing check ran in another folder (${describeVerification(lastPass)}).`;
 }
 
+/** What to add where the run that is named does not cover every file, and other checks do. */
+function coveredByOthers(
+  state: RunState,
+  judged: SessionJudgment,
+  pass: Verification,
+  counted: number,
+): string | undefined {
+  const others = [...judged.covered].flatMap(([path, run]) => {
+    const file = run === pass ? undefined : ownEntry(state.files, path);
+    return file && !coversFile(pass, file, state.cwd) ? [{ file, run }] : [];
+  });
+  if (others.length === 0) return undefined;
+  const untested = others.filter(({ run }) => run.method !== 'test');
+  if (pass.method === 'test' && untested.length > 0) {
+    const kinds = new Set(untested.map(({ run }) => run.method));
+    const only = [
+      ...(kinds.has('typecheck') ? ['a type check'] : []),
+      ...(kinds.has('build') ? ['a build'] : []),
+    ];
+    return `No test covers the last change of ${someNames(untested.map(({ file }) => file))}, only ${only.join(' and ')}.`;
+  }
+  const n = counted - others.length;
+  return `It covers ${n} of ${counted} files changed, other checks the rest.`;
+}
+
 /** How long the agent worked: the turns, without the hours between them. */
 function runtime(state: RunState, now: number): number | undefined {
   if (!state.startedAt) return undefined;
@@ -856,28 +887,35 @@ function verdict(
   const pass = passToName(judged);
   const notes = pass ? judged.documents.filter((file) => !beganAfter(pass, file)) : [];
   const later = pass && unreadAfter(state, pass);
+  const beyond = pass && coveredByOthers(state, judged, pass, counted);
   if (pass)
     return {
       headline: describeVerification(pass),
       tone: 'pass',
       epistemic: pass.outcomeEpistemic,
-      because: later
-        ? later
-        : changed > 0 && pass.method !== 'test'
-          ? `${pass.method === 'typecheck' ? 'Types checked' : 'Built'} after the last edit, no test run was seen.`
-          : pass.caveats.includes('exit-inferred')
-            ? explainRun(pass)
-            : notes.length > 0
-              ? `${
-                  counted === 0
-                    ? 'No code changed.'
-                    : `Ran after the last code change${atLeast ? ' that is known' : ''}.`
-                } ${someNames(notes)} changed later.`
-              : changed > 0
-                ? atLeast
-                  ? `Ran after the last change that is known. ${begins(all(counted))} changed.`
-                  : `Ran after the last of ${noun(counted)} changed.`
-                : undefined,
+      because: beyond
+        ? beyond
+        : later
+          ? later
+          : changed > 0 && pass.method !== 'test'
+            ? `${pass.method === 'typecheck' ? 'Types checked' : 'Built'} after the last edit, ${
+                state.verifications.some((run) => run.method === 'test')
+                  ? 'no full test run covers it'
+                  : 'no test run was seen'
+              }.`
+            : pass.caveats.includes('exit-inferred')
+              ? explainRun(pass)
+              : notes.length > 0
+                ? `${
+                    counted === 0
+                      ? 'No code changed.'
+                      : `Ran after the last code change${atLeast ? ' that is known' : ''}.`
+                  } ${someNames(notes)} changed later.`
+                : changed > 0
+                  ? atLeast
+                    ? `Ran after the last change that is known. ${begins(all(counted))} changed.`
+                    : `Ran after the last of ${noun(counted)} changed.`
+                  : undefined,
       at: pass.at,
       refs: [pass.callId],
     };

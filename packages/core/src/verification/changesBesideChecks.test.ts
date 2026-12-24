@@ -142,7 +142,7 @@ describe('a change that a record gives, beside the checks of its command', () =>
 
 it('names the build for what the build itself wrote after the tests', () => {
   const { view } = session(PAY, { run: 'npm test; npm run build', prints: PASS, records: [PAY] });
-  expect(view.verdict.because).toBe('Built after the last edit, no test run was seen.');
+  expect(view.verdict.because).toBe('Built after the last edit, no full test run covers it.');
 });
 
 it('says so when files changed in the command of the check', () => {

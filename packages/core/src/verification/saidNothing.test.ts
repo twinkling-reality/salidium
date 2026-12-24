@@ -284,6 +284,52 @@ describe('a command whose result is read before its call', () => {
   });
 });
 
+describe('files that different checks cover', () => {
+  const TYPES: Step = { run: 'npx tsc --noEmit' };
+  const said = (...steps: Step[]) => {
+    const { view, summary } = session(...steps);
+    const moves = composeCanvasSpec(view).brief?.moves ?? [];
+    const brief = moves
+      .filter((move) => move.kind === 'epistemic-verification')
+      .flatMap((move) => move.segments)
+      .map((segment) => ('text' in segment ? segment.text : segment.label))
+      .join('');
+    return { because: view.verdict.because, by: summary.trust?.checkedBy, brief };
+  };
+
+  it('are not all covered by the tests, when one changed after them', () => {
+    const { because, by } = said(PAY, TESTS, 'src/cart.ts', TYPES);
+    expect(because).toBe('No test covers the last change of cart.ts, only a type check.');
+    expect(by).toBe('typecheck');
+  });
+
+  it('say what holds for a file that only its types were checked again', () => {
+    const { because } = said(PAY, TESTS, PAY, TYPES);
+    expect(because).toBe('Types checked after the last edit, no full test run covers it.');
+    expect(said(PAY, TYPES).because).toBe(
+      'Types checked after the last edit, no test run was seen.',
+    );
+  });
+
+  it('are counted for the run that is named, and the rest for the others', () => {
+    const inside = (folder: string): Step => ({
+      run: `cd ${folder} && npx vitest run`,
+      prints: PASS,
+    });
+    const { because, brief } = said('api/a.ts', 'web/b.ts', inside('api'), inside('web'));
+    expect(because).toBe('It covers 1 of 2 files changed, other checks the rest.');
+    expect(brief).toContain('covering 1 of 2 modified files');
+    expect(brief).toContain('Other checks cover 1 more.');
+  });
+
+  it('do not make a build that wrote files part of the tests before it', () => {
+    const build = { run: 'npm run build', records: ['src/gen/api.ts'] };
+    expect(said(PAY, TESTS, build).because).toBe(
+      'No test covers the last change of api.ts, only a build.',
+    );
+  });
+});
+
 describe('a check of Go in one folder', () => {
   it('says nothing about the folders below', () => {
     const run = { run: 'go test .', prints: 'ok  \tshop\t0.1s\n' };

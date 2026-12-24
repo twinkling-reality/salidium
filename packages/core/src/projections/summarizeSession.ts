@@ -60,7 +60,8 @@ function deriveTrustSummary(state: RunState): SessionTrustSummary {
   // The same judgment as the report's verdict, so the list never says something else.
   const judged = judgeSession(state);
   const kinds = new Set([...judged.covered.values()].map((run) => run.method));
-  const checkedBy = COVERS_CODE_METHODS.find((method) => kinds.has(method));
+  // The weakest of them, because it is all that holds for every file.
+  const checkedBy = COVERS_CODE_METHODS.findLast((method) => kinds.has(method));
   const trustState: SessionTrustState =
     judged.failures.length > 0
       ? 'failed'

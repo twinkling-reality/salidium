@@ -29,7 +29,7 @@ import {
 } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
 import type { Explanation } from '../state/runState.ts';
-import { isFullCodePass, openFailures } from '../verification/judgeRuns.ts';
+import { coversFile, isFullCodePass, openFailures } from '../verification/judgeRuns.ts';
 import type { SessionDeltaSummary } from './computeSessionDelta.ts';
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -1292,6 +1292,7 @@ export function composeCanvasBrief(
       view.verified.runs[0];
     if (passRun) {
       verEpistemic = passRun.epistemic;
+      const byIt = checkableFiles(files).filter((f) => coversFile(passRun, f)).length;
       verSegs.push(
         ...(countedCount > 0
           ? [{ kind: 'text' as const, text: 'Verified after the final edit by ' }]
@@ -1311,7 +1312,7 @@ export function composeCanvasBrief(
           text:
             countedCount === 0
               ? ' earlier'
-              : `, covering ${countedCount === files.length ? 'all ' : `${countedCount} of `}${files.length}${view.changes.atLeast ? ' known' : ''} modified ${files.length === 1 ? 'file' : 'files'}`,
+              : `, covering ${byIt === files.length ? 'all ' : `${byIt} of `}${files.length}${view.changes.atLeast ? ' known' : ''} modified ${files.length === 1 ? 'file' : 'files'}`,
         },
       );
       if (passRun.epistemic === 'inferred') {
@@ -1322,6 +1323,8 @@ export function composeCanvasBrief(
       } else {
         verSegs.push({ kind: 'text', text: '.' });
       }
+      if (byIt < countedCount)
+        verSegs.push({ kind: 'text', text: ` Other checks cover ${countedCount - byIt} more.` });
       const beside = besideChecks(files);
       if (beside) verSegs.push({ kind: 'text', text: ` ${beside}` });
     }
