@@ -21,7 +21,11 @@ import {
   disconnectBuiltInHooks,
   inspectBuiltInHooks,
 } from './hookConfiguration.ts';
-import { writeProviderSettings } from './providerSettingsFile.ts';
+import {
+  readSettingsText,
+  writeProviderSettings,
+  writeSettingsText,
+} from './providerSettingsFile.ts';
 
 const roots: string[] = [];
 
@@ -177,6 +181,17 @@ describe('writing provider settings', () => {
     expect(readFileSync(target, 'utf8')).toBe(original);
     expect(readFileSync(`${link}.salidium-backup`, 'utf8')).toBe(original);
     expect(readdirSync(dirname(target))).toEqual(['agent.json']);
+  });
+
+  it('keeps what the agent saved while the new text was being made', () => {
+    const { link, target } = linkedHome('.claude/settings.json');
+    const previous = readSettingsText(link) ?? '';
+    writeFileSync(target, '{"model": "chosen just now"}');
+    expect(() => writeSettingsText(link, '{}', { previous })).toThrow(/changed by another program/);
+    expect(readFileSync(target, 'utf8')).toBe('{"model": "chosen just now"}');
+    expect(readdirSync(dirname(target))).toEqual(['agent.json']);
+    writeSettingsText(link, '{}', { previous: '{"model": "chosen just now"}' });
+    expect(readFileSync(target, 'utf8')).toBe('{}');
   });
 
   it('creates a new file only its owner can read', () => {

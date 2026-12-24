@@ -94,7 +94,14 @@ export {
   inspectBuiltInHooks,
 } from './ingest/hookConfiguration.ts';
 export { HOOK_PAUSE_FILE, HOOK_PAUSE_LEASE_MS } from './ingest/limits.ts';
-export { readProviderSettings, writeProviderSettings } from './ingest/providerSettingsFile.ts';
+export {
+  parseSettings,
+  readProviderSettings,
+  readSettingsText,
+  settingsJson,
+  writeProviderSettings,
+  writeSettingsText,
+} from './ingest/providerSettingsFile.ts';
 export type {
   GetTriadStatusOptions,
   NoruTriadStatus,

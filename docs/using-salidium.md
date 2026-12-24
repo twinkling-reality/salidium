@@ -620,7 +620,8 @@ blast-radius neighbors.
 | `salidium catalog` / `salidium compare` | Manage opt-in portfolio roots under fail-closed `TrustZone` / `--nda-lock` isolation and build dual-snapshot comparisons. |
 | `salidium tour [url]` | Generate a sandboxed read-only commit-pinned `GuidedTourView` for a public repository (`oss-reference`). |
 | `salidium mcp` | Run the local stdio MCP server exposing read-only session and path-scrubbed engine tools (supporting opt-in `precise`, `baseRef`/`headRef`, `workspaceRepos`, `affected_tests`, pre-write `check_patch`, and read-only `verify_change`). |
-| `salidium mcp install [claude-code\|cursor\|codex\|antigravity\|all]` | Safely and idempotently register the local Salidium MCP server for coding-agent clients (`--dry-run` previews without writing, `--with-guardrails` installs opt-in Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail hooks, refuses symlinks and corrupt JSON). |
+| `salidium mcp install [claude-code\|cursor\|codex\|antigravity\|all]` | Safely and idempotently register the local Salidium MCP server for coding-agent clients (`--dry-run` previews without writing, `--with-guardrails` installs opt-in Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail hooks). |
+| `salidium mcp uninstall [claude-code\|cursor\|codex\|antigravity\|all]` | Take the MCP server out of those agents again (`--dry-run` previews). |
 | `salidium hook [install\|uninstall] [pre-commit\|pre-push\|claude-code\|codex\|all] [path]` | Install or remove opt-in git invariant and structural risk gate hooks (`--dry-run`, `--fail-on-risk=medium\|high`, preserves existing hook commands) and Claude Code / Codex `PreToolUse` / `PostToolUse` guardrail hooks (`--agent-hooks=claude-code\|codex\|all`). |
 | `salidium restart` | Restart Salidium and reopen the interface. |
 | `salidium stop` | Pause collection, account for the queue, and stop the local daemon. |
@@ -670,6 +671,12 @@ registration and Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail ho
 `salidium hook install` to enable opt-in pre-commit / pre-push invariant and risk gates, and
 [`docs/ci/salidium-review.yml`](ci/salidium-review.yml) for zero-API-key GitHub Actions SARIF 2.1.0
 CI scanning.
+
+`salidium mcp install` changes only the command and arguments of the `salidium` entry in each agent's
+configuration. The file as it was is kept beside it as `.salidium-backup`, a linked file stays a link,
+and a file Salidium cannot read or change safely is left alone with the reason. When `salidium` is not
+installed as a command, as with `npx salidium`, it registers `npx -y salidium@VERSION mcp` with the
+version you ran, so run it again after an update. `salidium mcp uninstall` removes the entry.
 
 ## Classifier behavior
 

@@ -1,42 +1,32 @@
 /**
- * Safe, idempotent MCP client configuration installer (`salidium mcp install`).
- *
- * Configures the read-only local Salidium MCP server (`salidium mcp`) for:
+ * Adds the local Salidium MCP server (`salidium mcp`) to coding agents, and takes it out again:
  * - `claude-code` (`~/.claude.json`)
  * - `cursor` (`~/.cursor/mcp.json`)
  * - `codex` (`~/.codex/config.toml`)
  * - `antigravity` (`~/.gemini/antigravity/mcp_config.json`)
  *
- * Security invariants:
- * - Refuses symlinked config files and symlinked parent directories (`lstatSync` + `O_NOFOLLOW`).
- * - Refuses corrupt JSON/TOML rather than clobbering existing user configuration.
- * - Rejects prototype-pollution keys and shell metacharacters in `--command`.
- * - Atomic `O_CREAT | O_EXCL | O_NOFOLLOW` writes with `0600` file permissions inside `0700` dirs.
- * - Full `--dry-run` preview with zero disk mutations.
+ * These files are the person's own. Only Salidium's command and arguments change, a file that
+ * cannot be read as what it should be is refused, what was there is copied first, and a preview
+ * (`--dry-run`) writes nothing.
  */
-import { randomBytes } from 'node:crypto';
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  constants as fsConstants,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeSync,
-} from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { parseSettings, readSettingsText, settingsJson, writeSettingsText } from '@salidium/daemon';
+import {
+  readCodexServer,
+  removeCodexServer,
+  type ServerCommand,
+  setCodexServer,
+} from './codexConfig.ts';
 import type { EngineCliIo } from './engineCli.ts';
 import {
   type AgentGuardrailInstallReport,
   type AgentGuardrailTarget,
   installAgentGuardrailHooks,
 } from './hookInstall.ts';
+import { VERSION } from './shared.ts';
 
 export type McpClientTarget = 'claude-code' | 'cursor' | 'codex' | 'antigravity';
 
@@ -57,8 +47,13 @@ export interface McpInstallEntryResult {
     | 'updated'
     | 'would-create'
     | 'would-update'
+    | 'removed'
+    | 'would-remove'
+    | 'not-present'
     | 'refused';
   readonly reason?: string;
+  /** Where the file as it was before is kept. */
+  readonly backupPath?: string;
 }
 
 export interface McpInstallReport {
@@ -74,7 +69,12 @@ export interface McpInstallOptions {
   readonly dryRun?: boolean;
   /** Override base home directory (used for `--config-dir` and isolated tests). */
   readonly baseDir?: string;
+  /** A command the person chose. It is registered as it is, with `mcp` as its argument. */
   readonly command?: string;
+  /** What to register otherwise. */
+  readonly launcher?: ServerCommand;
+  /** Take the entry out instead. */
+  readonly uninstall?: boolean;
   /** Opt-in: also install Claude Code / Codex PreToolUse + PostToolUse guardrail hook templates. */
   readonly installGuardrails?: boolean;
   readonly failOnRisk?: 'medium' | 'high' | null;
@@ -113,153 +113,135 @@ function targetSpec(
   }
 }
 
-/** Verifies every existing ancestor between `baseDir` and `targetPath` (plus `targetPath` itself) is not a symlink. */
-function checkNoSymlinkPath(baseDir: string, targetPath: string): string | null {
-  const root = resolve(baseDir);
-  const abs = resolve(targetPath);
-  const rel = relative(root, abs);
-  if (rel.startsWith('..') || rel === '') return 'path-escape';
-
-  const parts = rel.split('/').filter(Boolean);
-  let cur = root;
-  for (let i = 0; i < parts.length; i++) {
-    cur = join(cur, parts[i] as string);
-    if (!existsSync(cur)) {
-      // Check lstat too in case of dangling symlink!
-      try {
-        const lst = lstatSync(cur);
-        if (lst.isSymbolicLink()) return 'symlink-refused';
-      } catch {
-        break;
-      }
-    }
-    const st = lstatSync(cur);
-    if (st.isSymbolicLink()) return 'symlink-refused';
-    if (i < parts.length - 1 && !st.isDirectory()) return 'parent-not-directory';
-    if (i === parts.length - 1 && !st.isFile()) return 'target-not-regular-file';
-  }
-  return null;
+/**
+ * What starts this Salidium for an agent, later and without the shell it was installed from. A
+ * package runner such as npx puts its own copy on the PATH only while it runs, so that copy does
+ * not count as installed.
+ */
+export function salidiumLauncher(
+  env: NodeJS.ProcessEnv = process.env,
+  version: string = VERSION,
+): ServerCommand {
+  const names = process.platform === 'win32' ? ['salidium.cmd', 'salidium.exe'] : ['salidium'];
+  const installed = (env.PATH ?? '')
+    .split(delimiter)
+    .filter((folder) => isAbsolute(folder) && !/[\\/]node_modules[\\/]\.bin[\\/]*$/.test(folder))
+    .some((folder) => names.some((name) => existsSync(join(folder, name))));
+  return installed
+    ? { command: 'salidium', args: ['mcp'] }
+    : { command: 'npx', args: ['-y', `salidium@${version}`, 'mcp'] };
 }
 
-function atomicWritePrivateUtf8(destPath: string, content: string): string | null {
-  const dir = dirname(destPath);
+function isObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** The server entry in one agent's configuration, read and changed as text. */
+interface ServerFile {
+  current(): { command?: unknown; args?: unknown } | undefined;
+  set(server: ServerCommand): string;
+  remove(): string;
+}
+
+function jsonServerFile(text: string, path: string): ServerFile {
+  const settings = parseSettings(text, path);
+  if (hasForbiddenKeys(settings)) throw new Error('it has a key that is not safe to copy');
+  const servers = settings.mcpServers ?? {};
+  if (!isObject(servers)) throw new Error('its mcpServers is not an object');
+  const { salidium: entry, ...others } = servers;
+  if (entry !== undefined && !isObject(entry))
+    throw new Error('its mcpServers.salidium is not an object');
+  return {
+    current: () => entry,
+    set: (server) => {
+      if (entry?.url !== undefined)
+        throw new Error(
+          "its mcpServers.salidium is a server at a url, which is not Salidium's own",
+        );
+      return settingsJson({
+        ...settings,
+        mcpServers: { ...servers, salidium: { ...entry, ...server } },
+      });
+    },
+    remove: () => settingsJson({ ...settings, mcpServers: others }),
+  };
+}
+
+function codexServerFile(text: string): ServerFile {
+  const entry = readCodexServer(text);
+  return {
+    current: () => entry,
+    set: (server) => setCodexServer(text, server),
+    remove: () => removeCodexServer(text),
+  };
+}
+
+/** A path to Salidium that someone wrote into the entry themselves, which already works. */
+function isChosenPath(entry: { command?: unknown; args?: unknown }): boolean {
+  return (
+    typeof entry.command === 'string' &&
+    isAbsolute(entry.command) &&
+    /[\\/]salidium$/.test(entry.command) &&
+    isDeepStrictEqual(entry.args, ['mcp'])
+  );
+}
+
+function changeClient(
+  target: McpClientTarget,
+  baseDir: string,
+  server: ServerCommand,
+  options: McpInstallOptions,
+): McpInstallEntryResult {
+  const { configPath, format } = targetSpec(target, baseDir);
+  const entry = { target, configPath, format };
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const st = lstatSync(dir);
-    if (st.isSymbolicLink() || !st.isDirectory()) return 'symlink-refused';
-  } catch {
-    return 'dir-create-failed';
+    const previous = readSettingsText(configPath);
+    const file =
+      format === 'json'
+        ? jsonServerFile(previous ?? '', configPath)
+        : codexServerFile(previous ?? '');
+    const current = file.current();
+    if (options.uninstall && !current) return { ...entry, status: 'not-present' };
+    if (
+      !options.uninstall &&
+      current &&
+      (isDeepStrictEqual({ command: current.command, args: current.args }, server) ||
+        (options.command === undefined && isChosenPath(current)))
+    )
+      return { ...entry, status: 'unchanged' };
+
+    const next = options.uninstall ? file.remove() : file.set(server);
+    const verb = options.uninstall ? 'remove' : previous === undefined ? 'create' : 'update';
+    if (options.dryRun) return { ...entry, status: `would-${verb}` };
+    writeSettingsText(configPath, next, {
+      private: true,
+      ...(previous === undefined ? {} : { previous }),
+    });
+    return {
+      ...entry,
+      status: `${verb}d`,
+      ...(previous === undefined ? {} : { backupPath: `${configPath}.salidium-backup` }),
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ...entry, status: 'refused', reason };
   }
-
-  const tmpPath = join(dir, `.salidium-mcp-${process.pid}-${randomBytes(6).toString('hex')}.tmp`);
-  const flags =
-    fsConstants.O_WRONLY |
-    fsConstants.O_CREAT |
-    fsConstants.O_EXCL |
-    (typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0);
-
-  let fd = -1;
-  try {
-    const bytes = Buffer.from(content, 'utf8');
-    fd = openSync(tmpPath, flags, 0o600);
-    let offset = 0;
-    while (offset < bytes.byteLength) {
-      const n = writeSync(fd, bytes, offset, bytes.byteLength - offset);
-      if (n <= 0) throw new Error('short write');
-      offset += n;
-    }
-    fsyncSync(fd);
-    closeSync(fd);
-    fd = -1;
-
-    try {
-      const targetSt = lstatSync(destPath);
-      if (targetSt.isSymbolicLink() || targetSt.isDirectory()) {
-        rmSync(tmpPath, { force: true });
-        return 'symlink-refused';
-      }
-    } catch {
-      // Destination does not exist yet.
-    }
-
-    renameSync(tmpPath, destPath);
-    try {
-      chmodSync(destPath, 0o600);
-    } catch {
-      // best effort
-    }
-    return null;
-  } catch {
-    if (fd >= 0) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore
-      }
-    }
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // ignore
-    }
-    return 'write-failed';
-  }
-}
-
-function escapeTomlString(raw: string): string {
-  return raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
-
-function mergeCodexToml(existing: string, command: string): { next: string; changed: boolean } {
-  const desiredBlock = [
-    '[mcp_servers.salidium]',
-    `command = "${escapeTomlString(command)}"`,
-    'args = ["mcp"]',
-  ].join('\n');
-
-  const normalized = existing.replace(/\r\n/g, '\n');
-  const lines = normalized.length === 0 ? [] : normalized.split('\n');
-  const headerIdx = lines.findIndex((l) => l.trim() === '[mcp_servers.salidium]');
-
-  if (headerIdx >= 0) {
-    let endIdx = lines.length;
-    for (let i = headerIdx + 1; i < lines.length; i++) {
-      const trimmed = (lines[i] ?? '').trim();
-      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-        endIdx = i;
-        break;
-      }
-    }
-    const existingSection = lines.slice(headerIdx, endIdx).join('\n').trimEnd();
-    if (existingSection === desiredBlock) {
-      return { next: normalized, changed: false };
-    }
-    const before = lines.slice(0, headerIdx);
-    const after = lines.slice(endIdx);
-    const joined = [
-      ...before,
-      ...desiredBlock.split('\n'),
-      ...(after.length > 0 ? ['', ...after] : []),
-    ]
-      .join('\n')
-      .replace(/\n{3,}/g, '\n\n');
-    return { next: joined.endsWith('\n') ? joined : `${joined}\n`, changed: true };
-  }
-
-  const trimmed = normalized.trimEnd();
-  const next = trimmed.length > 0 ? `${trimmed}\n\n${desiredBlock}\n` : `${desiredBlock}\n`;
-  return { next, changed: true };
 }
 
 /**
- * Installs or previews Salidium MCP server entries for one or more local coding-agent clients.
+ * Installs, previews or removes the Salidium MCP server entry of one or more coding agents.
  */
 export function installMcpClientConfigs(options: McpInstallOptions = {}): McpInstallReport {
-  const command = (options.command ?? 'salidium').trim();
-  if (!SAFE_COMMAND_RE.test(command)) {
+  const server: ServerCommand =
+    options.command !== undefined
+      ? { command: options.command.trim(), args: ['mcp'] }
+      : (options.launcher ?? { command: 'salidium', args: ['mcp'] });
+  const command = [server.command, ...server.args].join(' ');
+  const dryRun = options.dryRun === true;
+  if (!SAFE_COMMAND_RE.test(server.command)) {
     return {
       ok: false,
-      dryRun: options.dryRun === true,
+      dryRun,
       command,
       entries: [
         {
@@ -274,184 +256,9 @@ export function installMcpClientConfigs(options: McpInstallOptions = {}): McpIns
   }
 
   const baseDir = resolve(options.baseDir ?? homedir());
-  const dryRun = options.dryRun === true;
   const targets = options.targets && options.targets.length > 0 ? options.targets : ALL_MCP_TARGETS;
-  const entries: McpInstallEntryResult[] = [];
-  let allOk = true;
-
-  for (const target of targets) {
-    const spec = targetSpec(target, baseDir);
-    const pathErr = checkNoSymlinkPath(baseDir, spec.configPath);
-    if (pathErr) {
-      allOk = false;
-      entries.push({
-        target,
-        configPath: spec.configPath,
-        format: spec.format,
-        status: 'refused',
-        reason: pathErr,
-      });
-      continue;
-    }
-
-    const existed = existsSync(spec.configPath);
-    let currentRaw = '';
-    if (existed) {
-      try {
-        const st = lstatSync(spec.configPath);
-        if (st.size > 2 * 1024 * 1024) {
-          allOk = false;
-          entries.push({
-            target,
-            configPath: spec.configPath,
-            format: spec.format,
-            status: 'refused',
-            reason: 'config-too-large',
-          });
-          continue;
-        }
-        currentRaw = readFileSync(spec.configPath, 'utf8');
-      } catch {
-        allOk = false;
-        entries.push({
-          target,
-          configPath: spec.configPath,
-          format: spec.format,
-          status: 'refused',
-          reason: 'read-failed',
-        });
-        continue;
-      }
-    }
-
-    let nextContent = '';
-    let changed = false;
-
-    if (spec.format === 'json') {
-      let parsed: Record<string, unknown> = {};
-      if (currentRaw.trim().length > 0) {
-        let rawObj: unknown;
-        try {
-          rawObj = JSON.parse(currentRaw);
-        } catch {
-          allOk = false;
-          entries.push({
-            target,
-            configPath: spec.configPath,
-            format: 'json',
-            status: 'refused',
-            reason: 'corrupt-json',
-          });
-          continue;
-        }
-        if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) {
-          allOk = false;
-          entries.push({
-            target,
-            configPath: spec.configPath,
-            format: 'json',
-            status: 'refused',
-            reason: 'json-root-not-object',
-          });
-          continue;
-        }
-        if (hasForbiddenKeys(rawObj)) {
-          allOk = false;
-          entries.push({
-            target,
-            configPath: spec.configPath,
-            format: 'json',
-            status: 'refused',
-            reason: 'forbidden-json-key',
-          });
-          continue;
-        }
-        parsed = { ...(rawObj as Record<string, unknown>) };
-      }
-
-      const existingServers =
-        parsed.mcpServers &&
-        typeof parsed.mcpServers === 'object' &&
-        !Array.isArray(parsed.mcpServers)
-          ? { ...(parsed.mcpServers as Record<string, unknown>) }
-          : {};
-      const desiredEntry = { command, args: ['mcp'] };
-      const prevEntry = existingServers.salidium as
-        | { command?: unknown; args?: unknown }
-        | undefined;
-      const alreadyMatches =
-        prevEntry &&
-        prevEntry.command === command &&
-        Array.isArray(prevEntry.args) &&
-        prevEntry.args.length === 1 &&
-        prevEntry.args[0] === 'mcp';
-
-      if (alreadyMatches && existed) {
-        changed = false;
-        nextContent = currentRaw;
-      } else {
-        existingServers.salidium = desiredEntry;
-        parsed.mcpServers = existingServers;
-        nextContent = `${JSON.stringify(parsed, null, 2)}\n`;
-        changed = true;
-      }
-    } else {
-      if (currentRaw.includes('\0')) {
-        allOk = false;
-        entries.push({
-          target,
-          configPath: spec.configPath,
-          format: 'toml',
-          status: 'refused',
-          reason: 'corrupt-toml',
-        });
-        continue;
-      }
-      const merged = mergeCodexToml(currentRaw, command);
-      nextContent = merged.next;
-      changed = merged.changed || !existed;
-    }
-
-    if (!changed) {
-      entries.push({
-        target,
-        configPath: spec.configPath,
-        format: spec.format,
-        status: 'unchanged',
-      });
-      continue;
-    }
-
-    if (dryRun) {
-      entries.push({
-        target,
-        configPath: spec.configPath,
-        format: spec.format,
-        status: existed ? 'would-update' : 'would-create',
-      });
-      continue;
-    }
-
-    const writeErr = atomicWritePrivateUtf8(spec.configPath, nextContent);
-    if (writeErr) {
-      allOk = false;
-      entries.push({
-        target,
-        configPath: spec.configPath,
-        format: spec.format,
-        status: 'refused',
-        reason: writeErr,
-      });
-      continue;
-    }
-
-    entries.push({
-      target,
-      configPath: spec.configPath,
-      format: spec.format,
-      status: existed ? 'updated' : 'created',
-    });
-  }
+  const entries = targets.map((target) => changeClient(target, baseDir, server, options));
+  let ok = entries.every((entry) => entry.status !== 'refused');
 
   let guardrails: AgentGuardrailInstallReport | undefined;
   if (options.installGuardrails === true) {
@@ -463,14 +270,14 @@ export function installMcpClientConfigs(options: McpInstallOptions = {}): McpIns
         targets: agentTargets,
         baseDir,
         dryRun,
-        command,
+        command: options.command?.trim() ?? 'salidium',
         failOnRisk: options.failOnRisk ?? null,
       });
-      if (!guardrails.ok) allOk = false;
+      if (!guardrails.ok) ok = false;
     }
   }
 
-  return { ok: allOk, dryRun, command, entries, ...(guardrails ? { guardrails } : {}) };
+  return { ok, dryRun, command, entries, ...(guardrails ? { guardrails } : {}) };
 }
 
 function parseFlag(argv: readonly string[], name: string): string | undefined {
@@ -498,7 +305,7 @@ export function runMcpInstallCommand(
     argv.includes('--guardrails') ||
     argv.includes('--agent-hooks');
   const configDir = parseFlag(argv, '--config-dir') ?? options.baseDir;
-  const command = parseFlag(argv, '--command') ?? 'salidium';
+  const command = parseFlag(argv, '--command');
   const rawRisk = parseFlag(argv, '--fail-on-risk')?.toLowerCase();
   let failOnRisk: 'medium' | 'high' | null = null;
   if (rawRisk !== undefined) {
@@ -511,7 +318,7 @@ export function runMcpInstallCommand(
     failOnRisk = rawRisk;
   }
 
-  // Extract positional client target after `mcp install`.
+  // The words are `mcp`, `install` or `uninstall`, and the agent.
   const valueFlags = new Set(['--config-dir', '--command', '--fail-on-risk']);
   const pos: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -521,6 +328,13 @@ export function runMcpInstallCommand(
       continue;
     }
     pos.push(t);
+  }
+  const uninstall = pos[1] === 'uninstall';
+  if (!uninstall && pos[1] !== 'install') {
+    const msg = `Unknown MCP command: ${pos[1]}. Use salidium mcp, salidium mcp install, or salidium mcp uninstall.`;
+    if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+    else io.err(`${msg}\n`);
+    return 2;
   }
   const targetArg = (pos[2] ?? 'all').toLowerCase();
   let targets: readonly McpClientTarget[];
@@ -534,7 +348,7 @@ export function runMcpInstallCommand(
   ) {
     targets = [targetArg];
   } else {
-    const msg = `Unknown MCP install target: ${targetArg}. Expected claude-code, cursor, codex, antigravity, or all.`;
+    const msg = `Unknown MCP client: ${targetArg}. Expected claude-code, cursor, codex, antigravity, or all.`;
     if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
     else io.err(`${msg}\n`);
     return 2;
@@ -543,9 +357,10 @@ export function runMcpInstallCommand(
   const report = installMcpClientConfigs({
     targets,
     dryRun,
+    uninstall,
     ...(configDir ? { baseDir: configDir } : {}),
-    command,
-    installGuardrails,
+    ...(command === undefined ? { launcher: salidiumLauncher() } : { command }),
+    installGuardrails: installGuardrails && !uninstall,
     failOnRisk,
   });
 
@@ -554,10 +369,15 @@ export function runMcpInstallCommand(
     return report.ok ? 0 : 1;
   }
 
-  io.out(`Salidium MCP install${dryRun ? ' (dry-run)' : ''} [command=${report.command}]:\n`);
+  io.out(
+    uninstall
+      ? `Salidium MCP uninstall${dryRun ? ' (dry-run)' : ''}:\n`
+      : `Salidium MCP install${dryRun ? ' (dry-run)' : ''} [command=${report.command}]:\n`,
+  );
   for (const e of report.entries) {
     const reasonText = e.reason ? ` (${e.reason})` : '';
     io.out(`  - ${e.target}: ${e.status}${reasonText} [${e.configPath}]\n`);
+    if (e.backupPath) io.out(`    before: ${e.backupPath}\n`);
   }
   if (report.guardrails) {
     io.out('Agent guardrail hooks (PreToolUse check_patch + PostToolUse verify attribution):\n');

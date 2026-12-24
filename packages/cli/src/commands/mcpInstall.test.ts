@@ -1,0 +1,273 @@
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import * as installer from './mcpInstall.ts';
+
+const { installMcpClientConfigs, runMcpInstallCommand } = installer;
+
+const homes: string[] = [];
+
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
+function makeHome(files: Record<string, string> = {}): string {
+  const home = mkdtempSync(join(tmpdir(), 'salidium-mcp-install-'));
+  homes.push(home);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(home, name)), { recursive: true });
+    writeFileSync(join(home, name), text, { mode: 0o600 });
+  }
+  return home;
+}
+
+const TOML = '.codex/config.toml';
+
+function codex(text: string) {
+  const home = makeHome({ [TOML]: text });
+  const { ok, entries } = installMcpClientConfigs({ baseDir: home, targets: ['codex'] });
+  return { home, ok, entry: entries[0], after: readFileSync(join(home, TOML), 'utf8') };
+}
+
+function run(...argv: string[]) {
+  let out = '';
+  const write = (text: string) => {
+    out += text;
+  };
+  const io = { out: write, err: write };
+  const code = runMcpInstallCommand(['mcp', ...argv], { io });
+  return { code, out };
+}
+
+describe('mcp install in a Codex configuration', () => {
+  it('changes only its own command and arguments', () => {
+    const file = (command: string, args: string) => `# my settings
+model = "m"
+developer_instructions = """
+first
+
+
+[mcp_servers.salidium]
+command = "an example"
+"""
+
+[mcp_servers.salidium]   # mine
+command = ${command} # the old one
+startup_timeout_sec = 40
+args = ${args}
+env = { SALIDIUM_HOME = "/data" }
+
+# production, do not touch
+[projects."/Users/me/work"] # trusted
+trust_level = "trusted"
+
+[features] # flags
+matrix = [
+  ["a"],
+]
+`;
+    const { ok, entry, after } = codex(file("'old'", '[\n  "x",\n]'));
+    expect(ok).toBe(true);
+    expect(entry?.status).toBe('updated');
+    expect(after).toBe(file('"salidium"', '["mcp"]'));
+  });
+
+  it.each([
+    ['a comment after the name', '[mcp_servers.salidium] # mine'],
+    ['a quoted name', '[mcp_servers."salidium"]'],
+    ['spaces in the name', '  [ mcp_servers . salidium ]'],
+  ])('finds its entry with %s', (_, header) => {
+    const { after } = codex(`${header}\ncommand = "old"\nargs = ["mcp"]\n`);
+    expect(after).toBe(`${header}\ncommand = "salidium"\nargs = ["mcp"]\n`);
+  });
+
+  it('adds what its entry lacks, and its entry where there is none', () => {
+    expect(codex('[mcp_servers.salidium]\nenabled = false').after).toBe(
+      '[mcp_servers.salidium]\ncommand = "salidium"\nargs = ["mcp"]\nenabled = false',
+    );
+    expect(codex('model = "m"\r\n').after).toBe(
+      'model = "m"\r\n\r\n[mcp_servers.salidium]\r\ncommand = "salidium"\r\nargs = ["mcp"]\r\n',
+    );
+  });
+
+  it.each([
+    ['one line', '[mcp_servers]\nsalidium = { command = "old" }\n', 'on a line of its own'],
+    ['dotted keys', 'mcp_servers.salidium.command = "old"\n', 'on a line of its own'],
+    ['a url', '[mcp_servers.salidium]\nurl = "http://127.0.0.1:1"\n', 'at a url'],
+    ['a broken line', 'model = "m\n[features]\n', 'line 1 is not valid TOML'],
+    ['a setting twice', 'model = "a"\nmodel = "b"\n', 'sets model twice'],
+    ['a table that is also a setting', '[a.b]\n[a]\nb = 1\n', 'sets a.b twice'],
+  ])('refuses %s, says why and changes nothing', (_, text, reason) => {
+    const { home, ok, entry, after } = codex(text);
+    expect(ok).toBe(false);
+    expect(entry?.status).toBe('refused');
+    expect(entry?.reason).toContain(reason);
+    expect(after).toBe(text);
+    expect(readdirSync(join(home, '.codex'))).toEqual(['config.toml']);
+  });
+});
+
+describe('mcp install in a JSON configuration', () => {
+  it('keeps the other settings of its entry, and numbers as they are written', () => {
+    const home = makeHome({
+      '.claude.json':
+        '{"account": 9007199254740993, "ratio": 1.0, "mcpServers": {"salidium": {"type": "stdio", "command": "old", "args": [], "env": {"SALIDIUM_HOME": "/data"}}}}',
+    });
+    expect(installMcpClientConfigs({ baseDir: home, targets: ['claude-code'] }).ok).toBe(true);
+    const text = readFileSync(join(home, '.claude.json'), 'utf8');
+    expect(text).toContain('"account": 9007199254740993');
+    expect(text).toContain('"ratio": 1.0');
+    expect(JSON.parse(text).mcpServers.salidium).toEqual({
+      type: 'stdio',
+      command: 'salidium',
+      args: ['mcp'],
+      env: { SALIDIUM_HOME: '/data' },
+    });
+  });
+
+  it.each([
+    ['servers in a list', '{"mcpServers": [{"name": "mine"}]}'],
+    ['an entry that is not an object', '{"mcpServers": {"salidium": "off"}}'],
+    ['an entry at a url', '{"mcpServers": {"salidium": {"url": "http://127.0.0.1:1"}}}'],
+    ['a trailing comma', '{"mcpServers": {},}'],
+  ])('refuses %s and changes nothing', (_, text) => {
+    const home = makeHome({ '.cursor/mcp.json': text });
+    expect(installMcpClientConfigs({ baseDir: home, targets: ['cursor'] }).ok).toBe(false);
+    expect(readFileSync(join(home, '.cursor/mcp.json'), 'utf8')).toBe(text);
+    expect(readdirSync(join(home, '.cursor'))).toEqual(['mcp.json']);
+  });
+});
+
+describe('mcp install and the files it changes', () => {
+  it('keeps a private copy of what was there', () => {
+    const before = '{"projects": {"/work": {"history": ["a"]}}}';
+    const home = makeHome({ '.claude.json': before });
+    chmodSync(join(home, '.claude.json'), 0o644);
+    installMcpClientConfigs({ baseDir: home, targets: ['claude-code'] });
+    const backup = join(home, '.claude.json.salidium-backup');
+    expect(readFileSync(backup, 'utf8')).toBe(before);
+    expect(lstatSync(backup).mode & 0o777).toBe(0o600);
+    expect(lstatSync(join(home, '.claude.json')).mode & 0o777).toBe(0o600);
+  });
+
+  it('writes through a link, and refuses a broken one', () => {
+    const home = makeHome({ 'dotfiles/codex.toml': 'model = "m"\n' });
+    mkdirSync(join(home, '.codex'));
+    symlinkSync('../dotfiles/codex.toml', join(home, TOML));
+    const install = () => installMcpClientConfigs({ baseDir: home, targets: ['codex'] });
+    expect(install().ok).toBe(true);
+    expect(lstatSync(join(home, TOML)).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(home, 'dotfiles/codex.toml'), 'utf8')).toContain('command =');
+    expect(readdirSync(join(home, 'dotfiles'))).toEqual(['codex.toml']);
+
+    rmSync(join(home, 'dotfiles/codex.toml'));
+    const refused = install();
+    expect(refused.ok).toBe(false);
+    expect(refused.entries[0]?.reason).toContain('there is no file there');
+    expect(existsSync(join(home, 'dotfiles/codex.toml'))).toBe(false);
+  });
+});
+
+describe('the command mcp install registers', () => {
+  const version = '9.8.7';
+
+  it('is salidium where it is installed, and npx with this version where it is not', () => {
+    const home = makeHome({
+      'bin/salidium': '',
+      'cache/_npx/1/node_modules/.bin/salidium': '',
+    });
+    const npxCache = join(home, 'cache/_npx/1/node_modules/.bin');
+    const { salidiumLauncher } = installer;
+    expect(salidiumLauncher({ PATH: `${npxCache}:${join(home, 'bin')}` }, version)).toEqual({
+      command: 'salidium',
+      args: ['mcp'],
+    });
+    for (const PATH of [npxCache, `${npxCache}/`, '', join(home, 'missing')])
+      expect(salidiumLauncher({ PATH }, version)).toEqual({
+        command: 'npx',
+        args: ['-y', 'salidium@9.8.7', 'mcp'],
+      });
+  });
+
+  it('replaces a name npx users do not have, and leaves a path that was chosen', () => {
+    const npx = { command: 'npx', args: ['-y', 'salidium@9.8.7', 'mcp'] };
+    const entry = (command: string, args = ['mcp']) => {
+      const home = makeHome({
+        '.cursor/mcp.json': JSON.stringify({ mcpServers: { salidium: { command, args } } }),
+        [TOML]: `[mcp_servers.salidium]\ncommand = "${command}"\nargs = ${JSON.stringify(args)}\n`,
+      });
+      const { entries } = installMcpClientConfigs({
+        baseDir: home,
+        targets: ['cursor', 'codex'],
+        launcher: npx,
+      });
+      const { command: now, args: nowArgs } = JSON.parse(
+        readFileSync(join(home, '.cursor/mcp.json'), 'utf8'),
+      ).mcpServers.salidium as { command: string; args: string[] };
+      expect(readFileSync(join(home, TOML), 'utf8')).toContain(`command = "${now}"`);
+      return { statuses: entries.map((e) => e.status), now: [now, ...nowArgs].join(' ') };
+    };
+    expect(entry('salidium').now).toBe('npx -y salidium@9.8.7 mcp');
+    expect(entry('npx', ['-y', 'salidium@1.0.0', 'mcp']).now).toBe('npx -y salidium@9.8.7 mcp');
+    expect(entry('/opt/homebrew/bin/salidium')).toEqual({
+      statuses: ['unchanged', 'unchanged'],
+      now: '/opt/homebrew/bin/salidium mcp',
+    });
+    expect(entry(npx.command, npx.args).statuses).toEqual(['unchanged', 'unchanged']);
+  });
+});
+
+describe('mcp uninstall', () => {
+  it('takes out what install put in and nothing else', () => {
+    const files = {
+      '.claude.json': `${JSON.stringify({ theme: 'dark', mcpServers: { mine: { command: 'x' } } }, null, 2)}\n`,
+      [TOML]: 'model = "m"\n\n# mine\n[mcp_servers.other]\ncommand = "x"\n',
+    };
+    const home = makeHome(files);
+    expect(run('install', 'all', `--config-dir=${home}`).code).toBe(0);
+    for (const name of Object.keys(files))
+      expect(readFileSync(join(home, name), 'utf8')).toContain('salidium');
+    writeFileSync(
+      join(home, TOML),
+      `${readFileSync(join(home, TOML), 'utf8')}\n[mcp_servers.salidium.env]\nA = "1"\n\n# last\n[features]\n`,
+    );
+
+    expect(run('uninstall', 'all', `--config-dir=${home}`, '--dry-run').out).toContain(
+      'codex: would-remove',
+    );
+    expect(readFileSync(join(home, TOML), 'utf8')).toContain('salidium');
+
+    const { code, out } = run('uninstall', `--config-dir=${home}`);
+    expect(code).toBe(0);
+    expect(out).toContain('codex: removed');
+    expect(readFileSync(join(home, '.claude.json'), 'utf8')).toBe(files['.claude.json']);
+    expect(readFileSync(join(home, TOML), 'utf8')).toBe(`${files[TOML]}\n# last\n[features]\n`);
+    expect(run('uninstall', `--config-dir=${home}`).out).toContain('codex: not-present');
+  });
+
+  it('creates nothing, and says when it could not remove an entry', () => {
+    const home = makeHome({ [TOML]: 'mcp_servers.salidium.command = "x"\n' });
+    const { code, out } = run('uninstall', 'all', `--config-dir=${home}`);
+    expect(code).toBe(1);
+    expect(out).toContain('codex: refused');
+    expect(readdirSync(home)).toEqual(['.codex']);
+  });
+
+  it('refuses a word it does not know instead of starting the server', () => {
+    const { code, out } = run('remove');
+    expect(code).toBe(2);
+    expect(out).toContain('salidium mcp uninstall');
+  });
+});

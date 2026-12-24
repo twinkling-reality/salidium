@@ -182,6 +182,8 @@ Usage:
   salidium mcp                  Run the Salidium stdio MCP server (session + read-only engine tools)
   salidium mcp install [claude-code|cursor|codex|antigravity|all] [--with-guardrails] [--dry-run] [--config-dir=PATH] [--json]
                                 Safely configure the local Salidium MCP server and opt-in agent guardrail hooks
+  salidium mcp uninstall [claude-code|cursor|codex|antigravity|all] [--dry-run] [--config-dir=PATH]
+                                Take the Salidium MCP server out of those agents again
   salidium hook <install|uninstall> [pre-commit|pre-push|claude-code|codex|all] [PATH]
                                 [--agent-hooks=claude-code|codex|all] [--config-dir=PATH] [--dry-run]
                                 [--fail-on-risk=medium|high] [--json]
@@ -494,9 +496,9 @@ async function main(argv: string[]): Promise<number> {
         json: jsonOutput,
       });
     case 'mcp':
-      if (arg === 'install') {
+      // Any other word: the server would wait on the terminal without a sign that nothing happened.
+      if (arg !== undefined && !arg.startsWith('-'))
         return runMcpInstallCommand(argv, { json: jsonOutput });
-      }
       return runMcpCommand(salidiumHome);
     case 'hook':
       return runHookCommand(argv, { home: salidiumHome, json: jsonOutput });
