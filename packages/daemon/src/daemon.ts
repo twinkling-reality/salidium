@@ -65,7 +65,11 @@ import { FileLocationEnricher } from './enrichers/fileLocation.ts';
 import { GitSnapshotEnricher } from './enrichers/gitSnapshot.ts';
 import { SharedFolderEnricher } from './enrichers/sharedFolder.ts';
 import { createExplorerRoutes } from './explorer/routes.ts';
-import { COLLECTION_GAP_LEDGER_FILE, recordCollectionGap } from './ingest/collectionGaps.ts';
+import {
+  COLLECTION_GAP_LEDGER_FILE,
+  FORGOTTEN_SESSION,
+  recordCollectionGap,
+} from './ingest/collectionGaps.ts';
 import {
   checkImportReach,
   expireCollectionPause,
@@ -471,7 +475,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     log.warn('a forgotten session is in use again; its new work is not recorded', { sessionId });
     try {
       recordCollectionGap(join(config.home, COLLECTION_GAP_LEDGER_FILE), {
-        reason: 'session-forgotten',
+        reason: FORGOTTEN_SESSION,
         provider: parseSessionId(sessionId)?.provider ?? null,
         event: 'New work in a session you forgot is not recorded',
         pressure: null,

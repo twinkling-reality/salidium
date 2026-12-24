@@ -2,7 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { archiveCollectionGap, readCollectionGapLedger } from './collectionGaps.ts';
+import {
+  archiveCollectionGap,
+  readCollectionGapLedger,
+  recordCollectionGap,
+} from './collectionGaps.ts';
 
 describe('collection gap ledger', () => {
   it('keeps observed loss after its active pressure marker is cleared', () => {
@@ -40,6 +44,30 @@ describe('collection gap ledger', () => {
         ],
       });
       expect(() => readFileSync(marker)).toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('counts the same work in a forgotten session as one gap', () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-collection-gap-again-'));
+    try {
+      const ledger = join(root, 'collection-gaps.json');
+      const none = { provider: 'codex', event: null, pressure: null, exactCount: null };
+      const since = (firstDroppedAt: string | null, reason = 'session-forgotten') =>
+        recordCollectionGap(ledger, { ...none, reason, firstDroppedAt });
+      since('2026-09-04T10:00:00.000Z');
+      since('2026-09-04T10:00:00Z');
+      since('2026-09-05T10:00:00.000Z');
+      // Two hooks that were lost at the same moment are two.
+      since('2026-09-06T10:00:00.000Z', 'hook-payload-malformed');
+      since('2026-09-06T10:00:00.000Z', 'hook-payload-malformed');
+      expect(readCollectionGapLedger(ledger).episodes.map((gap) => gap.firstDroppedAt)).toEqual([
+        '2026-09-04T10:00:00.000Z',
+        '2026-09-05T10:00:00.000Z',
+        '2026-09-06T10:00:00.000Z',
+        '2026-09-06T10:00:00.000Z',
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

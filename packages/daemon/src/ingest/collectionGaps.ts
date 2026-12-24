@@ -14,6 +14,7 @@ const MAX_RETAINED_EPISODES = 100;
 
 /** The reason of an interval a person asked for. It is kept on the list and is never a warning. */
 export const REQUESTED_PAUSE = 'collection-paused';
+export const FORGOTTEN_SESSION = 'session-forgotten';
 /**
  * Version 0.9.0 wrote every ordinary stop down as a gap, although the next start read the work. Only
  * one longer than the history it read back was a gap.
@@ -85,6 +86,16 @@ export function recordCollectionGap(
   recoveredAt = new Date().toISOString(),
 ): void {
   const ledger = readCollectionGapLedger(ledgerPath);
+  // Every start reads the file of a forgotten session again and finds the same new work in it.
+  const known =
+    gap.reason === FORGOTTEN_SESSION &&
+    ledger.episodes.some(
+      (episode) =>
+        episode.reason === gap.reason &&
+        episode.provider === gap.provider &&
+        Date.parse(episode.firstDroppedAt ?? '') === Date.parse(gap.firstDroppedAt ?? ''),
+    );
+  if (known) return;
   const next = [...ledger.episodes, { ...gap, recoveredAt }];
   const omitted = Math.max(0, next.length - MAX_RETAINED_EPISODES);
   const value: CollectionGapLedger = {
