@@ -175,7 +175,9 @@ function FailureCausalChainSection({
   const [latestFail] = failingRuns;
   if (!latestFail) return null;
 
-  const unverifiedFiles = view.changes.files.filter(isUnchecked).slice(0, 4);
+  const editedBefore = countedFiles(view.changes.files).filter(
+    (file) => file.firstChangedAt <= latestFail.at,
+  );
 
   return (
     <section
@@ -191,9 +193,9 @@ function FailureCausalChainSection({
       </div>
       <div className="sys-grid dil-failure-grid">
         <div className="sys-tier">
-          <h4 className="sys-stack-label">1. Edited Before Failure ({unverifiedFiles.length})</h4>
+          <h4 className="sys-stack-label">1. Edited Before Failure ({editedBefore.length})</h4>
           <div className="sys-stack">
-            {unverifiedFiles.map((file) => (
+            {editedBefore.slice(0, 4).map((file) => (
               <button
                 key={file.path}
                 type="button"

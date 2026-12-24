@@ -837,6 +837,55 @@ describe('SessionCanvas', () => {
     }
   });
 
+  it('lists before a failure the files that were changed before it, checked or not', () => {
+    const view = makeSessionView();
+    const [file] = view.changes.files;
+    const [run] = view.verified.runs;
+    if (!file || !run) throw new Error('no file or run');
+    const at = (minute: string) => `2026-04-01T12:${minute}:00.000Z`;
+    const changed = (name: string, first: string, last = first) => ({
+      ...file,
+      path: `/repo/src/${name}.ts`,
+      firstChangedAt: at(first),
+      lastChangedAt: at(last),
+      lastCallId: name,
+      verifiedAfter: false,
+    });
+    view.changes.files = [
+      { ...changed('built', '01'), verifiedAfter: true },
+      changed('twice', '02', '08'),
+      changed('three', '03'),
+      changed('four', '03'),
+      changed('five', '03'),
+      changed('after', '07'),
+      { ...changed('named', '03'), aside: true as const },
+    ];
+    view.verified.runs = [{ ...run, id: 'v2', callId: 'v2', at: at('05'), outcome: 'fail' }];
+    const html = renderToStaticMarkup(
+      <SessionCanvas
+        view={view}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="system"
+        onRef={() => {}}
+      />,
+    );
+    const [, chain = ''] = html.split('data-dil-block="failure-chain"');
+    const [list = ''] = chain.split('2. Failing Command');
+    expect(list).toContain('1. Edited Before Failure (5)');
+    const names = [...list.matchAll(/sys-node-name mono">([^<]+)</g)].map((match) => match[1]);
+    expect(names).toEqual(['built.ts', 'twice.ts', 'three.ts', 'four.ts']);
+  });
+
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {
     const view = makeSessionView();
     const html = renderToStaticMarkup(
