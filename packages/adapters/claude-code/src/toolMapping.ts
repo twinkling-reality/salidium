@@ -160,6 +160,21 @@ export interface MappedResult {
  * Maps a structured tool result. `structured` is the toolUseResult (transcript) or tool_response
  * (hook); `contentText` is the tool_result text the model saw (transcript only).
  */
+/**
+ * Whether a command came back while it still ran: started that way, or moved there at its time limit,
+ * which stands after the output so far. A helper agent's record has only the text to tell it by.
+ */
+export function wentOn(structured: Record<string, unknown> | undefined, text: string): boolean {
+  if (typeof structured?.backgroundTaskId === 'string') return true;
+  if (/^Command running in background/i.test(text)) return true;
+  return (
+    structured === undefined &&
+    /^Command [^\n]{0,80}\bbackground(?:ed)?\b[^\n]{0,40}\bID: \w+\)?\. Output is being written to: /m.test(
+      text,
+    )
+  );
+}
+
 export function mapToolResult(
   toolName: string,
   rawInput: unknown,
@@ -179,10 +194,7 @@ export function mapToolResult(
       const interrupted = s?.interrupted === true;
       const timedOut = typeof s?.timedOutAfterMs === 'number';
       // A backgrounded command has not run yet: its stub result says nothing about the outcome.
-      const background =
-        input.run_in_background === true ||
-        typeof s?.backgroundTaskId === 'string' ||
-        /^Command running in background/i.test(stdout);
+      const background = input.run_in_background === true || wentOn(s, stdout);
       const exit: ExitStatus =
         interrupted || background
           ? { observation: 'unknown' }
