@@ -72,7 +72,9 @@ export function parseSettings(text: string, path: string): Record<string, unknow
     );
   } catch {
     // The parser's own message quotes the file, which can hold keys.
-    throw new Error(`${path} is not valid JSON, so it was not changed`);
+    throw new Error(
+      `${path} is not valid JSON, so it was not changed. If it has comments or a comma after the last entry, take them out and try again`,
+    );
   }
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error(`${path} is not a JSON object`);

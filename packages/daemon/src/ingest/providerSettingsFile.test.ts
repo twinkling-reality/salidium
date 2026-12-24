@@ -170,6 +170,18 @@ describe('provider settings kept behind a link', () => {
 });
 
 describe('writing provider settings', () => {
+  it.each([
+    ['a comment', '{\n  // mine\n  "model": "m"\n}\n'],
+    ['a comma after the last entry', '{ "model": "m", }'],
+  ])('says which file has %s and what to do, and leaves it', (_, text) => {
+    const { userHome, home, link, target } = linkedHome('.claude/settings.json');
+    writeFileSync(target, text);
+    const connect = () => connectBuiltInHooks('claude-code', userHome, home, env);
+    expect(connect).toThrow(`${link} is not valid JSON, so it was not changed`);
+    expect(connect).toThrow(/comments or a comma after the last entry, take them out/);
+    expect(readFileSync(target, 'utf8')).toBe(text);
+  });
+
   it('keeps the original when the replacement fails', () => {
     const { link, target } = linkedHome('.claude/settings.json');
     const original = readFileSync(target, 'utf8');
