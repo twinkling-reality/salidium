@@ -155,6 +155,23 @@ describe('a private key after another first line', () => {
   });
 });
 
+describe('a private key beside another key or certificate', () => {
+  const key =
+    '-----BEGIN PRIVATE KEY----- MIIEvQIBAD ANBgkqhkiG 9w0BAQEFAA -----END PRIVATE KEY-----';
+
+  it.each(['CERTIFICATE', 'PUBLIC KEY', 'EC PARAMETERS'])(
+    'is hidden after the end of: %s',
+    (name) => {
+      for (const between of [' ', '', '\n', '\\n', '%20']) {
+        const text = `-----END ${name}-----${between}${key}`;
+        expect(redact(text)).toBe(`-----END ${name}-----${between}[PRIVATE_KEY#1]`);
+        expect(redact(`-----BEGIN ${name}----- MIIB ${text}`)).not.toContain('MIIEvQIBAD');
+        expect(redactHunk([`+${text}`])).not.toContain('MIIEvQIBAD');
+      }
+    },
+  );
+});
+
 describe('an address with a port', () => {
   it.each([
     // biome-ignore-start lint/suspicious/noTemplateCurlyInString: the text of a template is the subject.
@@ -235,6 +252,7 @@ describe('known forms in many surroundings', () => {
     'x-api-key:',
     'commit digest',
     '-----BEGIN PRIVATE KEY-----',
+    '-----END CERTIFICATE-----',
     'const text = `',
     "it's",
     'https://a.test/?token=',

@@ -5,9 +5,13 @@ export interface KeySpan {
 }
 
 const PEM_SPACE = '(?:[ +_]|%20)';
-/** The first or last line of a private key, as written or percent-encoded in a web address. */
+/**
+ * The first or last line of a private key, as written or percent-encoded in a web address. It does
+ * not run on past its own dashes, or the last line of a certificate would take in the first line of a
+ * key beside it.
+ */
 export const PEM_MARK = new RegExp(
-  `-----(BEGIN|END)(?:[ A-Z0-9_+-]|%20){0,100}?PRIVATE${PEM_SPACE}KEY(?:${PEM_SPACE}BLOCK)?-----`,
+  `-----(BEGIN|END)(?:(?!-----)[ A-Z0-9_+-]|%20){0,100}?PRIVATE${PEM_SPACE}KEY(?:${PEM_SPACE}BLOCK)?-----`,
   'g',
 );
 /** The farthest apart the two lines may be with anything at all between them. */
