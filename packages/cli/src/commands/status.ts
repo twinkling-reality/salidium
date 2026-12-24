@@ -44,6 +44,7 @@ import {
   stopDaemon,
   storeDamageAdvice,
   userHome,
+  validateDaemonEnvironment,
 } from './shared.ts';
 
 /*
@@ -343,6 +344,12 @@ async function whileStopped(
     } catch (error) {
       return failed(error);
     }
+  }
+
+  try {
+    validateDaemonEnvironment();
+  } catch (error) {
+    return failed(error);
   }
 
   // A closed terminal window takes no more output. That must not end this before Salidium runs again.

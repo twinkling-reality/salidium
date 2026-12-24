@@ -440,6 +440,7 @@ async function main(argv: string[]): Promise<number> {
      * synchronization mechanism, and here the wait is free.
      */
     case 'restart': {
+      validateDaemonEnvironment();
       const stopped = await stopDaemon();
       if (stopped && !stopped.signaled) {
         process.stderr.write(

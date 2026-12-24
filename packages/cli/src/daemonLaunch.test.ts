@@ -576,6 +576,26 @@ describe('detached daemon launch failures', () => {
     expect(diagnosed.stdout).toMatch(/SALIDIUM_HISTORY_DAYS must be a nonnegative whole number/);
   });
 
+  it.each([
+    ['restart', ['restart', '--no-open']],
+    ['storage work', ['maintenance', 'compact']],
+  ])(
+    'leaves a running daemon alone when %s could not start it again',
+    (_, command) => {
+      const home = temporaryHome();
+      expect(start(home, '0').status).toBe(0);
+      const record = readFileSync(join(home, 'daemon.json'), 'utf8');
+
+      const refused = run(home, command, '0', 'banana');
+      expect(refused.status).not.toBe(0);
+      expect(refused.stderr).toMatch(/SALIDIUM_HISTORY_DAYS must be a nonnegative whole number/);
+      expect(processExists(JSON.parse(record).pid)).toBe(true);
+      expect(readFileSync(join(home, 'daemon.json'), 'utf8')).toBe(record);
+      expect(existsSync(join(home, 'hooks-paused'))).toBe(false);
+    },
+    30_000,
+  );
+
   it('reports an occupied port promptly and preserves the child error in the bounded startup log', async () => {
     const home = temporaryHome();
     const server = createServer();

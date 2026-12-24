@@ -611,6 +611,7 @@ export async function ensureDaemon(): Promise<DaemonJson> {
       existing.protocolVersion === PROTOCOL_VERSION &&
       existing.storeSchemaVersion === SCHEMA_VERSION;
     if (runtimeCompatible) return existing;
+    validateDaemonEnvironment();
     const service = inspectMacOSService({ home: salidiumHome, userHome });
     if (
       service.installed &&
@@ -818,6 +819,7 @@ export function essentialValidations(): IntegrationValidation[] {
   return validations;
 }
 
+/** Throws when a daemon could not start here. Ask before one is stopped to be started again. */
 export function validateDaemonEnvironment(): void {
   validateSalidiumPort(process.env.SALIDIUM_PORT);
   validateSalidiumHistoryDays(process.env.SALIDIUM_HISTORY_DAYS);
