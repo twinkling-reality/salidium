@@ -1,4 +1,4 @@
-import type { FileRow, SessionView, VerificationRow } from '@salidium/core';
+import { type FileRow, openFailures, type SessionView, type VerificationRow } from '@salidium/core';
 import { useMemo, useState } from 'react';
 import { basename, dirname, shortPath, timeOfDay } from '../lib/format.ts';
 import { fileVerificationBadge } from '../lib/outcome.ts';
@@ -55,12 +55,9 @@ function FileTrustGlyph({ row }: { row: FileRow }) {
   );
 }
 
-/** The checks still open as failing, by name. The text of such an item starts with its counts. */
-export function stillFailingMethods(view: Pick<SessionView, 'left' | 'verified'>): string[] {
-  const methods = view.left.items
-    .filter((item) => item.source === 'verification' && item.status === 'failing')
-    .map((item) => view.verified.runs.find((run) => item.refs.includes(run.callId))?.method);
-  return [...new Set(methods.filter((method) => method !== undefined))];
+/** The checks that still fail, by name. */
+export function stillFailingMethods(view: Pick<SessionView, 'verified'>): string[] {
+  return [...new Set(openFailures(view.verified.runs).map((run) => run.method))];
 }
 
 /**

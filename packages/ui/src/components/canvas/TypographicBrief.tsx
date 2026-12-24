@@ -550,9 +550,7 @@ export function TypographicBrief({
   const cleanedModelAttr = ex ? cleanModelLabel(ex.model) : undefined;
   const requests = ex ? undefined : sessionRequests(view);
 
-  const latestFail =
-    verificationTruth.failingRuns[verificationTruth.failingRuns.length - 1] ??
-    verificationTruth.failingRuns[0];
+  const [latestFail] = verificationTruth.failingRuns;
 
   const visibleLedgerFiles = rankedRepoFiles.slice(0, 6);
   const extraFilesCount = Math.max(0, rankedRepoFiles.length - visibleLedgerFiles.length);

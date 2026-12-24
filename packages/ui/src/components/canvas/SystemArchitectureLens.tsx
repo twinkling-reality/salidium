@@ -1,6 +1,7 @@
 import {
   composeCanvasSpec,
   type FileRow,
+  openFailures,
   type SessionDeltaSummary,
   type SessionView,
   type SteeringActionKind,
@@ -162,14 +163,11 @@ function FailureCausalChainSection({
   cwd: string;
   onRef: (ref: string) => void;
 }) {
-  const failingRuns = view.verified.runs.filter(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  );
-  if (failingRuns.length === 0) return null;
+  const failingRuns = openFailures(view.verified.runs);
+  const [latestFail] = failingRuns;
+  if (!latestFail) return null;
 
   const unverifiedFiles = view.changes.files.filter((f) => !f.verifiedAfter).slice(0, 4);
-  const latestFail = failingRuns[failingRuns.length - 1] ?? failingRuns[0];
-  if (!latestFail) return null;
 
   return (
     <section

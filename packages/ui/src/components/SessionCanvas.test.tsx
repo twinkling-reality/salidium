@@ -461,6 +461,51 @@ describe('SessionCanvas', () => {
     expect(html).toContain('sec-how');
   });
 
+  it('names the newest check that still fails, on the Brief and the Overview, and no fixed one', () => {
+    const view = makeSessionView();
+    const [base] = view.verified.runs;
+    if (!base) throw new Error('no run');
+    const run = (id: string, minute: number, over: Partial<typeof base>) => ({
+      ...base,
+      id,
+      callId: id,
+      at: `2026-04-01T12:0${minute}:00.000Z`,
+      counts: undefined,
+      ...over,
+    });
+    const lint = { method: 'lint', runner: 'biome', command: 'biome lint' } as const;
+    view.verified.runs = [
+      run('d', 6, { ...lint, outcome: 'fail', failureExcerpt: 'the newest lint error' }),
+      run('c', 5, {}),
+      run('b', 4, { outcome: 'fail', failureExcerpt: 'a test that was fixed' }),
+      run('a', 3, { ...lint, outcome: 'fail', failureExcerpt: 'an old lint error' }),
+    ];
+    for (const lens of ['brief', 'system'] as const) {
+      const html = renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens={lens}
+          onRef={() => {}}
+        />,
+      );
+      expect(html).toContain('the newest lint error');
+      expect(html).not.toContain('an old lint error');
+      expect(html).not.toContain('a test that was fixed');
+      if (lens === 'system') expect(html).toContain('1 failing check');
+    }
+  });
+
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {
     const view = makeSessionView();
     const html = renderToStaticMarkup(

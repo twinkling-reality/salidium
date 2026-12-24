@@ -1,11 +1,12 @@
-import type {
-  CommitRow,
-  CompiledSteeringBrief,
-  SessionDeltaSummary,
-  SessionView,
-  SteeringActionKind,
-  SteeringIntent,
-  TurnRow,
+import {
+  type CommitRow,
+  type CompiledSteeringBrief,
+  openFailures,
+  type SessionDeltaSummary,
+  type SessionView,
+  type SteeringActionKind,
+  type SteeringIntent,
+  type TurnRow,
 } from '@salidium/core';
 import type { ExecutionLinks } from '@salidium/project-map';
 import { useMemo, useState } from 'react';
@@ -62,20 +63,13 @@ type TimelineEntry =
     };
 
 /**
- * How the checks of one turn stood when it ended. A failure counts until the same kind of check
- * passes in full after it, and a check whose result could not be read proves nothing.
+ * How the checks of one turn stood when it ended. A check whose result could not be read proves
+ * nothing.
  */
 export function turnCheckResult(
   runs: TurnRow['verifications'],
 ): 'fail' | 'pass' | 'unread' | 'none' {
-  const failing = runs.some(
-    (run, at) =>
-      (run.outcome === 'fail' || run.outcome === 'partial') &&
-      !runs
-        .slice(at + 1)
-        .some((w) => w.method === run.method && w.outcome === 'pass' && w.scope !== 'partial'),
-  );
-  if (failing) return 'fail';
+  if (openFailures(runs).length > 0) return 'fail';
   if (runs.some((run) => run.outcome === 'pass')) return 'pass';
   return runs.length > 0 ? 'unread' : 'none';
 }
@@ -324,7 +318,7 @@ export function ExecutionSequenceLens({
     (steeringIntents && steeringIntents.length > 0) || Boolean(compiledSteering);
 
   const preferredVerifyCommand =
-    view.verified.runs.find((r) => r.outcome === 'fail' || r.outcome === 'partial')?.command ??
+    openFailures(view.verified.runs)[0]?.command ??
     view.verified.runs.find((r) => r.method === 'test')?.command ??
     view.verified.runs[0]?.command ??
     'pnpm test';
@@ -337,7 +331,7 @@ export function ExecutionSequenceLens({
     const cleanedPrompt = cleanSessionTitle(rawPrompt);
     const promptText =
       rawPrompt.trim() && cleanedPrompt !== 'Untitled session' ? cleanedPrompt : 'Agent step';
-    const firstFail = checks.find((v) => v.outcome === 'fail' || v.outcome === 'partial');
+    const [openFailure] = openFailures(checks);
     const contextBits: string[] = [];
     if (readsCount > 0) contextBits.push(`${readsCount} ${readsCount === 1 ? 'read' : 'reads'}`);
     if (commandsCount > 0) {
@@ -481,8 +475,8 @@ export function ExecutionSequenceLens({
             </div>
           )}
 
-          {firstFail?.failureExcerpt && (
-            <p className="ms-fail-excerpt mono">{firstFail.failureExcerpt.slice(0, 220)}</p>
+          {openFailure?.failureExcerpt && (
+            <p className="ms-fail-excerpt mono">{openFailure.failureExcerpt.slice(0, 220)}</p>
           )}
         </div>
       </li>

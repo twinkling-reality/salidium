@@ -1,5 +1,6 @@
 import {
   buildExplorerDeepLink,
+  openFailures,
   ownEntry,
   projectSession,
   type RunState,
@@ -535,9 +536,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
   ];
   const canPersonalizeSession = authRealm !== 'companion-readonly' && scrubSeq === undefined;
   const repoUnverifiedCount = repoFiles.filter((f) => !f.verifiedAfter).length;
-  const failingRunsCount = view.verified.runs.filter(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  ).length;
+  const failingRunsCount = openFailures(view.verified.runs).length;
   const fallbackAttentionCount = attentionCount(view, failingRunsCount, repoUnverifiedCount);
   const fallbackAttentionTone: 'bad' | 'warn' | undefined =
     failingRunsCount > 0 ? 'bad' : fallbackAttentionCount > 0 ? 'warn' : undefined;

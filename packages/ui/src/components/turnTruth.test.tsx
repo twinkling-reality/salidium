@@ -1,5 +1,6 @@
 import type { SessionView } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
+import { summarizeVerificationTruth } from '../lib/sessionHygiene.ts';
 import { classifyTimelineTurns } from './canvas/ExecutionSequenceLens.tsx';
 import { stillFailingMethods } from './EvidenceSheet.tsx';
 import { toSteps } from './SessionFlow.tsx';
@@ -25,6 +26,25 @@ describe('a check that is still failing', () => {
       verified: { runs: [run('c2', 'lint', 'pass'), run('c1', 'test', 'fail')] },
     } as unknown as SessionView;
     expect(stillFailingMethods(view)).toEqual(['test']);
+  });
+
+  it('is counted once, and not at all when it passed since', () => {
+    const at = (minute: number) => `2026-04-01T12:0${minute}:00.000Z`;
+    const typecheck = [
+      run('t2', 'typecheck', 'fail', at(3)),
+      run('t1', 'typecheck', 'fail', at(1)),
+    ];
+    const tests = [run('c2', 'test', 'pass', at(4)), run('c1', 'test', 'fail', at(2))];
+    const truth = (runs: unknown[]) =>
+      summarizeVerificationTruth({ verified: { runs }, changes: { files: [] } } as never);
+
+    expect(truth([...tests, ...typecheck])).toMatchObject({
+      kind: 'failing',
+      headline: '1 check failing',
+      sentence: 'typecheck failed in this session.',
+      failingRuns: [{ callId: 't2' }],
+    });
+    expect(truth(tests).kind).not.toBe('failing');
   });
 });
 

@@ -1,6 +1,7 @@
 import {
   type FileRow,
   isCodeCoveringMethod,
+  openFailures,
   type SessionView,
   type VerificationRow,
 } from '@salidium/core';
@@ -172,6 +173,7 @@ export interface VerificationTruth {
   repoTotal: number;
   repoVerified: number;
   repoUnverified: number;
+  /** The checks that still fail, newest first. */
   failingRuns: VerificationRow[];
   passingRuns: VerificationRow[];
 }
@@ -199,16 +201,14 @@ export function summarizeVerificationTruth(
   const files = repoFiles ?? partitionFiles(view.changes.files).repoFiles;
   const verifiedFiles = files.filter((f) => f.verifiedAfter);
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
-  const failingRuns = view.verified.runs.filter(
-    (r) => r.outcome === 'fail' || r.outcome === 'partial',
-  );
+  const failingRuns = openFailures(view.verified.runs);
   const passingRuns = view.verified.runs.filter((r) => r.outcome === 'pass');
   const staticOnly =
     verifiedFiles.length > 0 &&
     verifiedFiles.every((f) => fileVerificationBadge(f).kind === 'static-check');
 
   if (failingRuns.length > 0) {
-    const latestFail = failingRuns[failingRuns.length - 1];
+    const [latestFail] = failingRuns;
     const failLabel = latestFail?.label || latestFail?.method || 'A check';
     return {
       kind: 'failing',
