@@ -584,7 +584,7 @@ function FirstRunEmpty() {
 
   return (
     <div className="main-empty-first">
-      <p>A report appears here when your agent runs.</p>
+      <h1 className="main-empty-title">A report appears here when your agent runs.</h1>
       <p className="muted">
         Start a session in Claude Code or Codex. Salidium reads what happened and shows what
         changed, what passed checks, and what still needs attention.

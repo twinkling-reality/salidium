@@ -560,6 +560,12 @@
   margin: 0;
 }
 
+/* A heading by role. It keeps the size of the line it was. */
+.main-empty-title {
+  margin: 0;
+  font: inherit;
+}
+
 .main-empty-first .link {
   align-self: center;
 }
