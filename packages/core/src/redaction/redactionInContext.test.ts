@@ -311,6 +311,15 @@ describe('a terminal color beside a token', () => {
   });
 });
 
+it.each([
+  ['the reset that tput prints', '\u001b(B\u001b[m'],
+  ['a color as a script writes it', '\\033[31m'],
+  ['a color as another script writes it', '\\e[1;31m'],
+])('a token right after %s is found', (_name, before) => {
+  const token = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`;
+  expect(createRedactor().redact(`${before}${token}`).text).toBe(`${before}ghp_[GITHUB_TOKEN#1]`);
+});
+
 describe('a terminal color after a value', () => {
   it.each([
     ['DB_PASSWORD=', 'SECRET'],
