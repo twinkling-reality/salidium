@@ -177,9 +177,12 @@ const CREDENTIAL_IN_NAME = new RegExp(
   ].join('|')}`,
   'i',
 );
-/** The end of a name that is about a credential and holds none, and a number of model tokens. */
+/**
+ * The end of a name that is about a credential and holds none, and a number of model tokens. The
+ * secret id of a Vault role is one half of its login.
+ */
 const ABOUT_CREDENTIAL =
-  /(?:^|[_.-])(?:limit|length|len|size|count|ttl|expir(?:y|es|ation)(?:[_.-]in)?|timeout|url|uri|endpoint|path|file|dir|name|id|type|mode|method|provider|enabled|disabled|required|algorithm|alg|policy|issuer|audience|rounds|interval|days|hours|minutes|seconds|format|prefix|header|scopes?)$/i;
+  /(?:^|[_.-])(?:limit|length|len|size|count|ttl|expir(?:y|es|ation)(?:[_.-]in)?|timeout|url|uri|endpoint|path|file|dir|name|(?<!secret[_.-]?)id|type|mode|method|provider|enabled|disabled|required|algorithm|alg|policy|issuer|audience|rounds|interval|days|hours|minutes|seconds|format|prefix|header|scopes?)$/i;
 const TOKEN_COUNT = /(?:^|[_.-])(?:max|min|num|total|input|output|context|prompt|completion)[_.-]/i;
 
 /** Whether the name of the key after an empty one says that its value is a credential. */
@@ -426,9 +429,10 @@ const RULES: Rule[] = (
     {
       id: 'mysql-password',
       label: 'PASSWORD',
-      // Two ports or ranges of them, as in `-p3306:3306`, are what a container publishes.
+      // Two ports or ranges of them, as in `-p3306:3306`, are what a container publishes. A folder
+      // can be called mysql too, and `-print` belongs to `find`.
       pattern: new RegExp(
-        String.raw`\b(?:mysql|mysqldump|mysqladmin|mariadb)\s[^\n|;&]{0,300}?(?<=\s)-p(?!(?:[\d.]{7,15}:)?\d{1,5}(?:-\d{1,5})?:(?:\d{1,5}(?:-\d{1,5})?|\$\{?\w{1,40}\}?)(?:\/(?:tcp|udp))?${WORD_END})((?=${WORD_SIGN}{3})${WORD}{1,200})`,
+        String.raw`\b(?:mysql|mysqldump|mysqladmin|mariadb)\s[^\n|;&]{0,300}?(?<=\s)-p(?!(?:rint[0f]?|rune|erm|ath)(?=[\s)'\"]|$)|(?:[\d.]{7,15}:)?\d{1,5}(?:-\d{1,5})?:(?:\d{1,5}(?:-\d{1,5})?|\$\{?\w{1,40}\}?)(?:\/(?:tcp|udp))?${WORD_END})((?=${WORD_SIGN}{3})${WORD}{1,200})`,
         'g',
       ),
       group: 1,

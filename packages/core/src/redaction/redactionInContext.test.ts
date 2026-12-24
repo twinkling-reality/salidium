@@ -628,6 +628,35 @@ describe('the ports of a container', () => {
   });
 });
 
+describe('the option of another program beside the word mysql', () => {
+  it.each([
+    'find /etc/mysql -type f -print',
+    'find . -path ./mysql -prune -o -name a -print0',
+    'x=$(find /var/lib/mysql -perm 600 -print)',
+  ])('is kept: %s', (text) => {
+    expect(redact(text)).toBe(text);
+  });
+
+  it.each(['printer9', 'pathfinder', 'rint-9xK'])('is not a password: %s', (password) => {
+    expect(redact(`mysql -u root -p${password} app`)).toBe('mysql -u root -p[PASSWORD#1] app');
+  });
+});
+
+describe('the secret id of a Vault role', () => {
+  const id = '912b974e-bc88-451d-a7f2-a18b126a89db';
+  it.each(['VAULT_SECRET_ID', 'APPROLE_SECRET_ID', 'secret_id'])(
+    'is hidden behind an empty key: %s',
+    (name) => {
+      expect(redact(`VAULT_TOKEN=\n${name}=${id}`)).not.toContain(id.slice(0, 8));
+    },
+  );
+
+  it('leaves another id as it is', () => {
+    const text = `VAULT_TOKEN=\nVAULT_ROLE_ID=${id}`;
+    expect(redact(text)).toBe(text);
+  });
+});
+
 describe('a full stop after a token', () => {
   it.each([`Using ${NPM}.`, `Using ${NPM}. Then`, `Using ${NPM}...`, `Is it ${JWT}.\nYes`])(
     'ends the sentence and not the hiding: %s',
