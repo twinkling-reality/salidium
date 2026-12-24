@@ -49,7 +49,7 @@ export function daemonLeft(
   if (!stopped || stopped.exited) return undefined;
   if (stopped.signaled) return `process ${stopped.pid} was asked to stop and is still running`;
   // After a crash the number in the record can belong to any program, which nobody asked anything.
-  return `process ${stopped.pid} did not answer as Salidium, so it was left alone. See what it is with: ps -p ${stopped.pid}. If it is another program, delete ${join(home, 'daemon.json')} and run this again`;
+  return `process ${stopped.pid} did not answer as Salidium, so it was left alone. See what it is with: ps -p ${stopped.pid}. A Salidium that is still ending needs a moment: run this again. If it is another program, delete ${join(home, 'daemon.json')} first`;
 }
 
 const background: BackgroundParts = {

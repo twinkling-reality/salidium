@@ -540,6 +540,9 @@ export async function storeHasWriter(d: DaemonJson | undefined): Promise<boolean
   return (await presenceOf(d)) !== 'absent';
 }
 
+/** The process that this command asked to end. It closes its port first, so it no longer answers. */
+let asked: number | undefined;
+
 /**
  * Ask the running daemon to stop, and wait until its process is actually gone.
  *
@@ -547,16 +550,18 @@ export async function storeHasWriter(d: DaemonJson | undefined): Promise<boolean
  * whether it left. A PID is not identity: it is signaled only after the tokened endpoint confirms
  * that the same PID belongs to the daemon described by daemon.json.
  */
-export async function stopDaemon(): Promise<
-  { pid: number; exited: boolean; signaled: boolean } | undefined
-> {
+export async function stopDaemon(
+  waitMs = 5_000,
+): Promise<{ pid: number; exited: boolean; signaled: boolean } | undefined> {
   const d = readDaemonJson(salidiumHome);
   if (!d || gone(d.pid)) return undefined;
   // A stale daemon.json must never turn an arbitrary live PID into a signal target. The tokened
   // endpoint identifies both the daemon secret and its PID; if either check fails, fail closed.
-  if (!(await alive(d))) return { pid: d.pid, exited: false, signaled: false };
-  process.kill(d.pid, 'SIGTERM');
-  for (let i = 0; i < 50; i++) {
+  if (await alive(d)) {
+    process.kill(d.pid, 'SIGTERM');
+    asked = d.pid;
+  } else if (asked !== d.pid) return { pid: d.pid, exited: false, signaled: false };
+  for (let waited = 0; waited < waitMs; waited += 100) {
     if (gone(d.pid)) return { pid: d.pid, exited: true, signaled: true };
     await sleep(100);
   }
