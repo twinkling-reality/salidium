@@ -309,7 +309,22 @@ describe('mcp uninstall', () => {
       json({ url: 'https://mcp.example.com', command: 'salidium', args: ['mcp'] }),
     ],
     ['with a command of its own', '.cursor/mcp.json', json({ command: '/opt/x/run', args: ['a'] })],
+    [
+      'at a url, with a command as well',
+      TOML,
+      '[mcp_servers.salidium]\nurl = "https://mcp.example.com"\ncommand = "salidium"\nargs = ["mcp"]\n',
+    ],
     ['that is another program', '.cursor/mcp.json', json({ command: '/opt/x', args: ['mcp'] })],
+    [
+      'whose program only starts with that name',
+      '.cursor/mcp.json',
+      json({ command: '/opt/salidium-proxy', args: ['mcp'] }),
+    ],
+    [
+      'that runs another command of Salidium',
+      '.cursor/mcp.json',
+      json({ command: 'salidium', args: ['mcp', '--other'] }),
+    ],
     [
       'from another package',
       TOML,

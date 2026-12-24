@@ -217,6 +217,12 @@ describe('salidium uninstall', () => {
     expect(code).toBe(0);
     expect(out).not.toContain('This will be removed');
     expect(out).toMatch(/Hooks of Claude Code, if there are any: .*there is no file there/);
+
+    mkdirSync(join(context.userHome, '.cursor'));
+    symlinkSync(join(context.userHome, 'gone.json'), join(context.userHome, '.cursor', 'mcp.json'));
+    expect((await uninstall(context, { yes: true })).out).toMatch(
+      /MCP server in cursor, if there is one: .*there is no file there/,
+    );
   });
 
   it('does not call a process Salidium that does not answer as it', async () => {
