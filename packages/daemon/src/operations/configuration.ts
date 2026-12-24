@@ -437,8 +437,12 @@ function decideRetention(
   const file = read.stored.settings.retention?.days;
   const kept = store.retentionPolicy();
   if (file === undefined) return { days: kept, file, differs: false, revision };
+  // A store that was never given a limit holds only the default, which nobody chose over the file.
+  const agreement = store.retentionAgreement();
   const differs =
-    file !== kept && (store.retentionAgreement() === 'changed' || (revision ?? 0) > (agreed ?? -1));
+    file !== kept &&
+    agreement !== 'unset' &&
+    (agreement === 'changed' || (revision ?? 0) > (agreed ?? -1));
   return { days: differs ? longerRetention(file, kept) : file, file, differs, revision };
 }
 
@@ -454,8 +458,8 @@ export function retentionInForce(
  * Brings the file and the store to one limit. The file decides, except when version 0.9.0 wrote one
  * of the two alone: there the longer one is kept, because what a shorter one deletes does not come
  * back. It wrote the store when the limit there is not the one agreed on, and the file when that has
- * a later revision, which a person who edits the file by hand does not give it. Returns the two
- * limits when they differed in that way.
+ * a later revision, which a person who edits the file by hand does not give it. A new store has no
+ * limit of its own. Returns the two limits when they differed in that way.
  *
  * Whatever deletes by age asks this or `retentionInForce` first, never the file or the store alone.
  */

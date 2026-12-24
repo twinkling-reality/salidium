@@ -165,6 +165,25 @@ describe('a retention choice and the ways it could be lost', () => {
     expect(hasOldSession()).toBe(false);
   });
 
+  it('takes a limit that was chosen before the first start', async () => {
+    expect(await runConfigCommand('set', ['retention.days', '90'], quiet)).toBe(0);
+    addOldSession();
+    expect(await runRetentionCommand(undefined)).toBe(0);
+    expect(vi.mocked(process.stdout.write).mock.calls.join('')).toContain('Policy: 90 days');
+    expect(await startOnce()).toBe(90);
+    expect(readOperationalConfig(home).stored.settings.retention?.days).toBe(90);
+    expect(await runRetentionCommand('apply')).toBe(0);
+    expect(hasOldSession()).toBe(false);
+  });
+
+  it('keeps the limit in the file when the store was removed', async () => {
+    await startOnce();
+    await runRetentionCommand('90');
+    for (const end of ['', '-wal', '-shm']) rmSync(`${db}${end}`, { force: true });
+    expect(await startOnce()).toBe(90);
+    expect(readOperationalConfig(home).stored.settings.retention?.days).toBe(90);
+  });
+
   it('takes a shorter limit from a file that a person edited', async () => {
     await startOnce();
     await runRetentionCommand('365');
