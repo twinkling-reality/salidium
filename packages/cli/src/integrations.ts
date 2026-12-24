@@ -1,5 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { claudeCodeConfigDir } from '@salidium/adapter-claude-code';
+import { defaultCodexHome } from '@salidium/adapter-codex';
 import { resolveTrustedExecutable } from '@salidium/adapter-kit';
 import { openCodeStorePath, restrictedReadsSupported } from '@salidium/adapter-opencode';
 import type { ProviderId } from '@salidium/protocol';
@@ -144,7 +146,7 @@ const claudeCode = createIntegration({
   name: 'Claude Code',
   command: 'claude',
   stateDirectory(context) {
-    return environment(context).CLAUDE_CONFIG_DIR ?? join(context.userHome, '.claude');
+    return claudeCodeConfigDir(context.userHome, environment(context));
   },
   historyDirectories(context) {
     return [join(this.stateDirectory(context), 'projects')];
@@ -166,7 +168,7 @@ const codex = createIntegration({
   command: 'codex',
   standingNote: 'Codex runs a hook only after you approve it. Salidium cannot see whether you did',
   stateDirectory(context) {
-    return environment(context).CODEX_HOME ?? join(context.userHome, '.codex');
+    return defaultCodexHome(context.userHome, environment(context));
   },
   historyDirectories(context) {
     const state = this.stateDirectory(context);

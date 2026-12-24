@@ -28,13 +28,18 @@ const ROLLOUT =
  */
 export const CODEX_EXTRA_HOMES_ENV = 'SALIDIUM_EXTRA_CODEX_HOMES';
 
+/** Where Codex keeps settings and sessions. It takes an empty variable for none, so we do. */
+export function defaultCodexHome(home: string, env: NodeJS.ProcessEnv = process.env): string {
+  return env.CODEX_HOME || join(home, '.codex');
+}
+
 /**
  * Every Codex home read now: `CODEX_HOME` (else `~/.codex`) first, always, then the extra homes.
  * The default is never replaced, because Salidium's Codex hooks live in it and a hook's
  * transcript path is only followed under these homes.
  */
 export function codexHomes(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  const homes = [env.CODEX_HOME ?? join(home, '.codex')];
+  const homes = [defaultCodexHome(home, env)];
   for (const extra of expandSourceList(env[CODEX_EXTRA_HOMES_ENV], 'directory'))
     if (!homes.includes(extra)) homes.push(extra);
   return homes;

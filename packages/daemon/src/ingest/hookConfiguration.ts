@@ -2,9 +2,14 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   buildClaudeCodeHooks,
+  claudeCodeConfigDir,
   isSalidiumHook as isClaudeSalidiumHook,
 } from '@salidium/adapter-claude-code';
-import { buildCodexHooks, isSalidiumHook as isCodexSalidiumHook } from '@salidium/adapter-codex';
+import {
+  buildCodexHooks,
+  defaultCodexHome,
+  isSalidiumHook as isCodexSalidiumHook,
+} from '@salidium/adapter-codex';
 import { readProviderSettings, updateProviderSettings } from './providerSettingsFile.ts';
 
 export type BuiltInHookProvider = 'claude-code' | 'codex';
@@ -132,8 +137,8 @@ function hookSettingsPath(
   env: NodeJS.ProcessEnv,
 ): string {
   return provider === 'claude-code'
-    ? join(env.CLAUDE_CONFIG_DIR ?? join(userHome, '.claude'), 'settings.json')
-    : join(env.CODEX_HOME ?? join(userHome, '.codex'), 'hooks.json');
+    ? join(claudeCodeConfigDir(userHome, env), 'settings.json')
+    : join(defaultCodexHome(userHome, env), 'hooks.json');
 }
 
 function hookPredicate(provider: BuiltInHookProvider): (spec: unknown) => boolean {

@@ -1,6 +1,7 @@
 export {
   CLAUDE_EXTRA_DIRS_ENV,
   claudeCodeAdapter,
+  claudeCodeConfigDir,
   claudeCodeProvider,
   extraClaudeDirs,
 } from './claudeCodeAdapter.ts';

@@ -13,6 +13,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { defaultCodexHome } from '@salidium/adapter-codex';
 import { parseSettings, readSettingsText, settingsJson, writeSettingsText } from '@salidium/daemon';
 import { integrationById } from '../integrations.ts';
 import {
@@ -107,12 +108,12 @@ function targetSpec(
 ): { readonly configPath: string; readonly format: 'json' | 'toml' } {
   switch (target) {
     case 'claude-code':
-      return { configPath: join(env.CLAUDE_CONFIG_DIR ?? root, '.claude.json'), format: 'json' };
+      return { configPath: join(env.CLAUDE_CONFIG_DIR || root, '.claude.json'), format: 'json' };
     case 'cursor':
       return { configPath: join(root, '.cursor', 'mcp.json'), format: 'json' };
     case 'codex':
       return {
-        configPath: join(env.CODEX_HOME ?? join(root, '.codex'), 'config.toml'),
+        configPath: join(defaultCodexHome(root, env), 'config.toml'),
         format: 'toml',
       };
     case 'antigravity':

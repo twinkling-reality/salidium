@@ -41,11 +41,15 @@ export function extraClaudeDirs(env: NodeJS.ProcessEnv = process.env): string[] 
   return expandSourceList(env[CLAUDE_EXTRA_DIRS_ENV], 'directory');
 }
 
+/** Where Claude Code keeps settings and sessions. It takes an empty variable for none, so we do. */
+export function claudeCodeConfigDir(home: string, env: NodeJS.ProcessEnv = process.env): string {
+  return env.CLAUDE_CONFIG_DIR || join(home, '.claude');
+}
+
 export const claudeCodeAdapter: ProviderAdapter = {
   id: 'claude-code',
   sessionRoots(home: string): string[] {
-    const configDir = process.env.CLAUDE_CONFIG_DIR ?? join(home, '.claude');
-    const roots = new Set<string>([join(configDir, 'projects')]);
+    const roots = new Set<string>([join(claudeCodeConfigDir(home), 'projects')]);
     for (const extraDir of extraClaudeDirs()) {
       const trimmed = extraDir.replace(/[/\\]+$/, '');
       if (!trimmed) continue;

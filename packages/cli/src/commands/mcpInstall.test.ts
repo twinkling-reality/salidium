@@ -254,6 +254,20 @@ describe('where mcp install writes', () => {
     ]);
   });
 
+  it('takes an empty CLAUDE_CONFIG_DIR or CODEX_HOME for none, and not for the current folder', () => {
+    const home = makeHome();
+    const { entries } = installMcpClientConfigs({
+      home,
+      env: { CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' },
+      targets: ['claude-code', 'codex'],
+      dryRun: true,
+    });
+    expect(entries.map((entry) => entry.configPath)).toEqual([
+      join(home, '.claude.json'),
+      join(home, '.codex/config.toml'),
+    ]);
+  });
+
   it('leaves out agents that are not there, unless one is named', () => {
     const home = makeHome({ [TOML]: '' });
     const options = { home, env: { PATH: '' } };

@@ -3,9 +3,14 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   buildClaudeCodeHooks,
+  claudeCodeConfigDir,
   isSalidiumHook as isClaudeSalidiumHook,
 } from '@salidium/adapter-claude-code';
-import { buildCodexHooks, isSalidiumHook as isCodexSalidiumHook } from '@salidium/adapter-codex';
+import {
+  buildCodexHooks,
+  defaultCodexHome,
+  isSalidiumHook as isCodexSalidiumHook,
+} from '@salidium/adapter-codex';
 import { readProviderSettings, updateProviderSettings, writeRelayScript } from '@salidium/daemon';
 
 export type HookProviderId = 'claude-code' | 'codex';
@@ -70,8 +75,8 @@ function mergeHookGroups(
 
 function settingsPath(provider: HookProviderId, userHome: string, env: NodeJS.ProcessEnv): string {
   return provider === 'claude-code'
-    ? join(env.CLAUDE_CONFIG_DIR ?? join(userHome, '.claude'), 'settings.json')
-    : join(env.CODEX_HOME ?? join(userHome, '.codex'), 'hooks.json');
+    ? join(claudeCodeConfigDir(userHome, env), 'settings.json')
+    : join(defaultCodexHome(userHome, env), 'hooks.json');
 }
 
 export function relayCommand(salidiumHome: string, provider: HookProviderId): string {

@@ -22,6 +22,12 @@ describe('codexAdapter sessionRoots and SALIDIUM_EXTRA_CODEX_HOMES', () => {
     ]);
   });
 
+  it('takes an empty CODEX_HOME for none, as Codex does', () => {
+    expect(codexHomes('/Users/alice', { CODEX_HOME: '' })).toEqual([
+      join('/Users/alice', '.codex'),
+    ]);
+  });
+
   it('includes default home first and deduplicates colon-separated extra codex homes', () => {
     expect(
       codexHomes('/Users/alice', {

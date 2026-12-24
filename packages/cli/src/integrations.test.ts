@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { IntegrationContext } from './integrations.ts';
 import {
   enableStoreCommand,
+  integrationById,
   ProviderIntegrationRegistry,
   providerIntegrations,
   storeIntegrationLines,
@@ -72,6 +73,24 @@ describe('provider integration boundaries', () => {
       commandFound: true,
       stateFound: false,
     });
+  });
+
+  it('takes an empty CLAUDE_CONFIG_DIR or CODEX_HOME for none, and not for the current folder', () => {
+    const userHome = temporaryDirectory();
+    const context: IntegrationContext = {
+      userHome,
+      salidiumHome: join(userHome, '.salidium'),
+      env: { PATH: '', CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' },
+    };
+    for (const [id, folder, settings] of [
+      ['claude-code', '.claude', 'settings.json'],
+      ['codex', '.codex', 'hooks.json'],
+    ] as const) {
+      mkdirSync(join(userHome, folder));
+      const agent = integrationById(id);
+      expect(agent?.detect(context).stateFound, id).toBe(true);
+      expect(agent?.inspect(context).settingsPath).toBe(join(userHome, folder, settings));
+    }
   });
 
   it('reports native Windows as history-only instead of a broken live-hook setup', () => {

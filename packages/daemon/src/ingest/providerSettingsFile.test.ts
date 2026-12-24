@@ -58,6 +58,16 @@ function linkedHome(settings: string) {
 
 const env = {};
 
+it.each(PROVIDERS)(
+  'looks for %s in the home folder when its variable is empty',
+  (provider, settings) => {
+    const empty = { CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' };
+    expect(inspectBuiltInHooks(provider, '/u', '/s', empty).settingsPath).toBe(
+      join('/u', settings),
+    );
+  },
+);
+
 describe('provider settings kept behind a link', () => {
   it.each(PROVIDERS)('connects and disconnects %s in the real file', (provider, settings) => {
     const { userHome, home, link, target } = linkedHome(settings);

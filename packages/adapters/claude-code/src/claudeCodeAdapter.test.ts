@@ -40,6 +40,14 @@ describe('claudeCodeAdapter sessionRoots and SALIDIUM_EXTRA_CLAUDE_DIRS', () => 
     }
   });
 
+  it('takes an empty CLAUDE_CONFIG_DIR for none, as Claude Code does', () => {
+    process.env.CLAUDE_CONFIG_DIR = '';
+    delete process.env.SALIDIUM_EXTRA_CLAUDE_DIRS;
+    expect(claudeCodeAdapter.sessionRoots('/Users/alice')).toEqual([
+      join('/Users/alice', '.claude', 'projects'),
+    ]);
+  });
+
   it('includes projects and root paths for extra Claude homes without duplicating /projects/projects', () => {
     delete process.env.CLAUDE_CONFIG_DIR;
     process.env.SALIDIUM_EXTRA_CLAUDE_DIRS =
