@@ -402,12 +402,23 @@ export function migrateRetentionPolicy(
   return next;
 }
 
+/**
+ * What names one state of the file that Salidium wrote. A revision alone does not: when an older copy
+ * was put back, or the file was lost, the numbers after it are given out a second time.
+ */
+export function configurationStamp({
+  revision,
+  updatedAt,
+}: Pick<StoredOperationalConfig, 'revision' | 'updatedAt'>): string {
+  return revision === 0 ? '0' : `${revision} ${updatedAt}`;
+}
+
 /** The copy of the retention policy the store keeps for its own sweeps. */
 export interface RetentionCopy {
   retentionPolicy(): OperationsRetentionDays;
   retentionAgreement(): 'agreed' | 'changed' | 'unset';
-  retentionRevision(): number | undefined;
-  agreeRetentionPolicy(policy: OperationsRetentionDays, revision?: number): void;
+  retentionStamp(): string | undefined;
+  agreeRetentionPolicy(policy: OperationsRetentionDays, stamp?: string): void;
 }
 
 function longerRetention(
@@ -424,22 +435,22 @@ interface RetentionDecision {
   file: OperationsRetentionDays | undefined;
   /** One of the two was written alone, and they name different limits. */
   differs: boolean;
-  revision: number | undefined;
+  stamp: string | undefined;
 }
 
 function decideRetention(
   read: OperationalConfigRead,
   store: Omit<RetentionCopy, 'agreeRetentionPolicy'>,
 ): RetentionDecision {
-  const agreed = store.retentionRevision();
-  // A damaged file has no revision to go by.
-  const revision = read.warning ? agreed : read.stored.revision;
+  const agreed = store.retentionStamp();
+  // A damaged file has no stamp to go by.
+  const stamp = read.warning ? agreed : configurationStamp(read.stored);
   const file = read.stored.settings.retention?.days;
   const kept = store.retentionPolicy();
   const agreement = store.retentionAgreement();
-  // Any other revision than the one agreed on, an older one too: an older copy of the file that a
-  // person put back holds what was chosen before the last choice.
-  const alone = agreement === 'changed' || (agreement === 'agreed' && revision !== agreed);
+  // Any other file than the one agreed on, an older one too: an older copy that a person put back
+  // holds what was chosen before the last choice.
+  const alone = agreement === 'changed' || (agreement === 'agreed' && stamp !== agreed);
   if (file === undefined) {
     // Version 0.9.0 took a limit that was put back to its default out of the file alone. A file that
     // was only just made from an older one, or is not there, never had a limit to take out.
@@ -447,11 +458,11 @@ function decideRetention(
     const changed = !read.warning && written > (migratedFrom === undefined ? 0 : 1);
     const reset = DEFAULT_OPERATIONAL_CONFIG.retention.days;
     const differs = alone && changed && kept !== reset;
-    return { days: differs ? longerRetention(reset, kept) : kept, file, differs, revision };
+    return { days: differs ? longerRetention(reset, kept) : kept, file, differs, stamp };
   }
   // A store that was never given a limit holds only the default, which nobody chose over the file.
   const differs = file !== kept && alone;
-  return { days: differs ? longerRetention(file, kept) : file, file, differs, revision };
+  return { days: differs ? longerRetention(file, kept) : file, file, differs, stamp };
 }
 
 /** The limit that `reconcileRetention` would settle on, read without writing anything. */
@@ -466,7 +477,7 @@ export function retentionInForce(
  * Brings the file and the store to one limit. The file decides, except when one of the two was
  * written alone: there the longer one is kept, because what a shorter one deletes does not come back.
  * Version 0.9.0 did that. It wrote the store when the limit there is not the one agreed on. The file
- * is another one when its revision is not the one agreed on, which a person who edits it by hand does
+ * is another one when its stamp is not the one agreed on, which a person who edits it by hand does
  * not change. A new store has no limit of its own. Returns the two limits when they differed in that
  * way.
  *
@@ -479,18 +490,19 @@ export function reconcileRetention(
 ): { file: OperationsRetentionDays; store: OperationsRetentionDays } | undefined {
   const read = backend.read({ migrate: true });
   const kept = store.retentionPolicy();
-  const { days, file, differs, revision } = decideRetention(read, store);
+  const { days, file, differs, stamp } = decideRetention(read, store);
+  const agree = (written: StoredOperationalConfig | undefined) =>
+    store.agreeRetentionPolicy(days, written ? configurationStamp(written) : stamp);
   if (file === undefined) {
     // A damaged file is left as it is for the person to repair, and the store's limit holds.
     const written =
       !read.warning && days !== DEFAULT_OPERATIONAL_CONFIG.retention.days
         ? backend.migrateRetention(days)
         : undefined;
-    store.agreeRetentionPolicy(days, written?.revision ?? revision);
+    agree(written);
     return differs ? { file: DEFAULT_OPERATIONAL_CONFIG.retention.days, store: kept } : undefined;
   }
-  const written = days === file ? undefined : backend.update({ retention: { days } });
-  store.agreeRetentionPolicy(days, written?.revision ?? revision);
+  agree(days === file ? undefined : backend.update({ retention: { days } }));
   return differs ? { file, store: kept } : undefined;
 }
 
@@ -503,8 +515,8 @@ export function chooseRetentionPolicy(
   store: Pick<RetentionCopy, 'agreeRetentionPolicy'>,
   policy: OperationsRetentionDays,
 ): void {
-  const { revision } = updateOperationalConfig(home, { retention: { days: policy } });
-  store.agreeRetentionPolicy(policy, revision);
+  const written = updateOperationalConfig(home, { retention: { days: policy } });
+  store.agreeRetentionPolicy(policy, configurationStamp(written));
 }
 
 /**

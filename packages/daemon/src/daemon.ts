@@ -98,6 +98,7 @@ import {
   readLocalAlerts,
 } from './operations/alerts.ts';
 import {
+  configurationStamp,
   createFileOperationalConfigBackend,
   DEFAULT_OPERATIONAL_CONFIG,
   isOperationalConfigKey,
@@ -682,8 +683,10 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   });
   let refreshHealthSampling: (() => void) | undefined;
   const applyOperationalConfig = (): EffectiveOperationalConfig => {
+    // Before the limit: should the file change in between, the next cleanup compares the two again.
+    const stamp = configurationStamp(configBackend.read().stored);
     const effective = operationalConfig();
-    store.agreeRetentionPolicy(effective.values.retention.days.value, effective.revision);
+    store.agreeRetentionPolicy(effective.values.retention.days.value, stamp);
     const nextSettings = readSettings(config.home);
     Object.assign(stored, nextSettings);
     registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));

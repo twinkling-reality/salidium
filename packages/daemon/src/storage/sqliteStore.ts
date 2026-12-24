@@ -1372,18 +1372,17 @@ export class SqliteStore implements SalidiumStore {
     return agreed?.value === days.value ? 'agreed' : 'changed';
   }
 
-  retentionRevision(): number | undefined {
-    const row = this.stmts.getMeta.get('retention_revision') as { value?: string } | undefined;
-    const revision = Number(row?.value);
-    return row?.value && Number.isSafeInteger(revision) ? revision : undefined;
+  retentionStamp(): string | undefined {
+    const row = this.stmts.getMeta.get('retention_stamp') as { value?: string } | undefined;
+    return row?.value || undefined;
   }
 
-  agreeRetentionPolicy(policy: RetentionDays, revision?: number): void {
+  agreeRetentionPolicy(policy: RetentionDays, stamp?: string): void {
     if (this.retentionPolicy() !== policy || this.retentionAgreement() !== 'agreed') {
       this.setRetentionPolicy(policy);
       this.stmts.setMeta.run('retention_agreed', String(policy));
-    } else if (this.retentionRevision() === revision) return;
-    this.stmts.setMeta.run('retention_revision', revision === undefined ? '' : String(revision));
+    } else if (this.retentionStamp() === stamp) return;
+    this.stmts.setMeta.run('retention_stamp', stamp ?? '');
   }
 
   pinSession(sessionId: string, pinned = true): boolean {

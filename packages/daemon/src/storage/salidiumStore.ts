@@ -299,10 +299,10 @@ export interface SalidiumStore {
    * `changed` is a limit that version 0.9.0 or older wrote here and nowhere else.
    */
   retentionAgreement(): 'agreed' | 'changed' | 'unset';
-  /** The revision of the configuration file the limit was last taken over from, when known. */
-  retentionRevision(): number | undefined;
+  /** What names the configuration file the limit was last taken over from, when known. */
+  retentionStamp(): string | undefined;
   /** Takes over the limit of the configuration file and remembers that it came from there. */
-  agreeRetentionPolicy(policy: RetentionDays, revision?: number): void;
+  agreeRetentionPolicy(policy: RetentionDays, stamp?: string): void;
   retentionPreview(
     policy?: RetentionDays,
     now?: Date,

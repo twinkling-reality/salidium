@@ -156,6 +156,7 @@ export type {
 } from './operations/configuration.ts';
 export {
   chooseRetentionPolicy,
+  configurationStamp,
   createFileOperationalConfigBackend,
   DEFAULT_OPERATIONAL_CONFIG,
   isOperationalConfigKey,

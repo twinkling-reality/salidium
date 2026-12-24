@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { formatBytes } from '@salidium/core';
 import {
   resumeCollection as clearCollectionPause,
+  configurationStamp,
   createFileOperationalConfigBackend,
   createHealthSnapshot,
   type DaemonJson,
@@ -166,8 +167,11 @@ export function settleOfflineRetention(reset?: { key: OperationalConfigKey | und
 /** After an offline change: the limit in the file, or the one that was in force without one there. */
 export function agreeOfflineRetention(): void {
   withOfflineStore((store) => {
-    const { revision, settings } = readOperationalConfig(salidiumHome).stored;
-    store.agreeRetentionPolicy(settings.retention?.days ?? store.retentionPolicy(), revision);
+    const { stored } = readOperationalConfig(salidiumHome);
+    store.agreeRetentionPolicy(
+      stored.settings.retention?.days ?? store.retentionPolicy(),
+      configurationStamp(stored),
+    );
   });
 }
 

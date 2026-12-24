@@ -250,6 +250,38 @@ describe('a retention choice and the ways it could be lost', () => {
     expect(inFile()).toBe('forever');
   });
 
+  it('does not take an older limit from two older copies put back one after the other', async () => {
+    const copies: string[] = [];
+    for (const days of ['30', '90', 'forever']) {
+      await runConfigCommand('set', ['retention.days', days], quiet);
+      copies.push(readFileSync(config, 'utf8'));
+    }
+    expect(await startOnce()).toBe('forever');
+    addOldSession();
+    for (const copy of [copies[0], copies[1], copies[0], copies[1]]) {
+      writeFileSync(config, copy ?? '');
+      expect(await startOnce()).toBe('forever');
+      expect(readOperationalConfig(home).stored.settings.retention?.days).toBe('forever');
+    }
+    expect(hasOldSession()).toBe(true);
+  });
+
+  it('does not take an older limit from a previous copy after the file was lost', async () => {
+    await runConfigCommand('set', ['retention.days', '30'], quiet);
+    await runConfigCommand('set', ['retention.days', 'forever'], quiet);
+    expect(await startOnce()).toBe('forever');
+    const older = readFileSync(join(home, 'operations-config.previous.json'), 'utf8');
+    addOldSession();
+    rmSync(config);
+    expect(await startOnce()).toBe('forever');
+    await runConfigCommand('set', ['history.days', '5'], quiet);
+    expect(await startOnce()).toBe('forever');
+    writeFileSync(config, older);
+    expect(readOperationalConfig(home).stored.settings.retention?.days).toBe(30);
+    expect(await startOnce()).toBe('forever');
+    expect(hasOldSession()).toBe(true);
+  });
+
   it('deletes by command what is older than the limit both places name', async () => {
     addOldSession();
     await runRetentionCommand('90');
