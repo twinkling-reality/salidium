@@ -65,6 +65,12 @@ export function isRenderedFurniture(s: MarkdownShape): boolean {
 }
 
 /**
+ * Every rule of `plainText` needs one of these characters, or a list marker or a rule at the start.
+ * Most sentences have none, and each sentence of a message is read more than once.
+ */
+const MAY_HOLD_MARKS = /[`~[<\\*_#>\n]|^\s*(?:[-+]|\d{1,3}[.)])/;
+
+/**
  * Markdown to the text it renders as, on one line.
  *
  * Deliberately conservative: it removes markers whose only job is formatting and keeps everything
@@ -73,6 +79,7 @@ export function isRenderedFurniture(s: MarkdownShape): boolean {
  * record behind the claim still has the address.
  */
 export function plainText(md: string): string {
+  if (!MAY_HOLD_MARKS.test(md)) return md.replace(/\s+/g, ' ').trim();
   return (
     md
       // Fenced code is evidence, not prose. An unterminated fence takes the rest of the text.

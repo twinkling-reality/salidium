@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { extractClaims } from './classifyAgentMessage.ts';
 import { isRenderedFurniture, markdownShape, plainText } from './markdown.ts';
 
@@ -96,5 +96,41 @@ describe('segmentation does not orphan a marker', () => {
   it('drops a marker left dangling at the edge of a clipped segment', () => {
     const claims = extractClaims('App crashed on launch with `ReferenceError', 'commentary');
     expect(claims[0]?.text).toBe('App crashed on launch with ReferenceError');
+  });
+});
+
+describe('text without any mark', () => {
+  it('is not put through every rule for marks', () => {
+    const replace = vi.spyOn(String.prototype, 'replace');
+    try {
+      expect(plainText('The page works again, and the tests pass.  Nothing is left.')).toBe(
+        'The page works again, and the tests pass. Nothing is left.',
+      );
+      expect(replace.mock.calls.length).toBeLessThanOrEqual(1);
+    } finally {
+      replace.mockRestore();
+    }
+  });
+
+  // A line break at the end changes nothing in the text, but it leads through every rule.
+  it.each([
+    'Done.',
+    '  Two  spaces,\ta tab\rand a carriage return ',
+    '- one item',
+    '  + another',
+    '12. a numbered one',
+    '3) with a bracket',
+    '1234. a year is no number of an item',
+    '1.5 seconds - or less',
+    '---',
+    ' - - - ',
+    '-',
+    'a -- b, 2 + 2, (see above) and 3) in the middle',
+    "It doesn't, he said: \u201cno\u201d!",
+    'a] b) c} d | e',
+    '',
+    '   ',
+  ])('reads the same as through every rule: %j', (text) => {
+    expect(plainText(text)).toBe(plainText(`${text}\n`));
   });
 });
