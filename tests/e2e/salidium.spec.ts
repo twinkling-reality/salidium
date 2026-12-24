@@ -1338,6 +1338,22 @@ test('rewind reveals a separate control area and preserves the selected report',
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expectNoA11yViolations(page);
 
+  // The canvas has colours of its own, which stayed light in dark once.
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  const cards = page.locator('.canvas-shell .sys-tier');
+  await expect(cards.first()).toBeVisible();
+  const light = await cards.evaluateAll((all) => {
+    const paint = document.createElement('canvas').getContext('2d');
+    return all.filter((card) => {
+      if (!paint) return true;
+      paint.fillStyle = getComputedStyle(card).backgroundColor;
+      paint.fillRect(0, 0, 1, 1);
+      const [red = 255, green = 255, blue = 255] = paint.getImageData(0, 0, 1, 1).data;
+      return red + green + blue > 200;
+    }).length;
+  });
+  expect(light, 'cards that are light in dark').toBe(0);
+
   await slider.focus();
   await slider.press('Escape');
   await expect(tray).toBeHidden();
