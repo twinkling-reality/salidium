@@ -410,6 +410,10 @@ describe('a terminal color beside what is no secret', () => {
   });
 
   it('does not take the rest of a secret for the prefix of a placeholder', () => {
+    expect(redact(`API_KEY=\nLOGIN=${VALUE}[SECRET#7]`)).not.toContain(VALUE);
+    expect(redact('API_KEY=\nDB_PW=[WINTERHORSE]')).not.toContain('WINTER');
+    expect(redact(`DB_PASSWORD=${VALUE}[SECRET#7]${ESC}[0m`)).not.toContain(VALUE);
+    expect(redact(`token: "${ESC}[32m${VALUE}[SECRET#7]${ESC}[0m"`)).not.toContain(VALUE);
     expect(redact(`//r.test/:_authToken=${VALUE}[SECRET#7]`)).not.toContain(VALUE);
   });
 

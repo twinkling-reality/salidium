@@ -573,9 +573,10 @@ const ALLOW_VALUE = [
   /^(true|false|null|none|undefined|changeme|example|placeholder|your[_-]?(api[_-]?)?key|xxx+|<[^>]+>|\$\{?[A-Z_]+\}?|%[A-Z_]+%)$/i,
   /^\d+(\.\d+){1,3}$/, // versions / ips
   /^(?:\*+|•+|\[?redacted\]?|<redacted>)$/i, // already masked
-  /^[\w.-]*\[[A-Z_]+(?:#\d+)?\]$/, // a placeholder of ours: text that crosses is redacted twice
   /^(?:\$\{[^}]*\}|\{\{[^}]*\}\}|\{\w[\w.]*\})$/, // a template that is filled in later
 ];
+/** A placeholder of ours with what stood in front of it: text that crosses is redacted twice. */
+const ENDS_IN_PLACEHOLDER = /^[\w.-]*\[[A-Z_]+(?:#\d+)?\]$/;
 /** A path or a web address, which after a key of its own names where the secret is. */
 const ALLOW_PLACE = /^\.{0,2}\/|^https?:\/\//i;
 /** The same with more than one name in it. One name behind a `/` may be a password. */
@@ -1043,6 +1044,8 @@ export function createRedactor(): Redactor {
           rule.id === 'url-credentials'
         ) {
           if (ALLOW_VALUE.some((a) => a.test(secret))) continue;
+          // What stands in front of it may be the rest of a secret.
+          if (!found.listed && !colored && ENDS_IN_PLACEHOLDER.test(secret)) continue;
           if (found.listed) {
             if (EXAMPLE_WORDS.test(secret)) continue;
             if (!found.named && isPlainSetting(secret)) continue;
