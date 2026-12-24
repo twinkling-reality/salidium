@@ -152,3 +152,29 @@ it('keeps nothing that a session read back from its checkpoint would judge in an
     expect(projectSession(state, 0)).toEqual(projectSession(reviveState(plain(state)), 0));
   }
 });
+
+it('judges a turn again when it went on and another one ended it', () => {
+  const b = new EventBuilder();
+  const looks = (id: string) => b.command(id, 'ls', 'x', { exitCode: 0 });
+  const ended = [
+    b.sessionStarted(),
+    b.turnStarted('fix the cart'),
+    ...b.edit('e1', '/repo/app/src/cart.ts', 2, 1),
+    ...b.command('t1', 'npx vitest run', 'output', { exitCode: 0 }),
+    b.turnEnded('All tests pass.'),
+  ];
+  const helper = [...b.edit('e2', '/repo/app/src/cart.ts', 1, 1), ...looks('c1')].map(
+    (event) => ({ ...event, agentId: 'h1' }) as StoredEvent,
+  );
+  const [called, completed] = looks('c2') as [StoredEvent, StoredEvent];
+  const next = { ...b.message('Now the other part.'), turnId: 'p2' } as StoredEvent;
+  const late = { ...completed, ts: next.ts, seq: next.seq + 1 } as StoredEvent;
+  const state = newState(b);
+  const claims = () => state.review.filter((item) => item.rule === 'claim-without-evidence');
+  for (const event of [...ended, ...helper, called, next]) applyEvent(state, event);
+  expect(claims()).toEqual([]);
+  applyEvent(state, late);
+  expect(claims().map((item) => item.label)).toEqual([
+    'Agent reports checks passing, but files were edited after the last passing check',
+  ]);
+});

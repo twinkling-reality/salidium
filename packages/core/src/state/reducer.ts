@@ -284,6 +284,7 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
 }
 
 function openTurn(state: RunState, id: string, prompt: string, ts: string, seq: number): Turn {
+  judgeTurnsAgain(state);
   const open = currentTurn(state);
   if (open && open.id !== id && open.activityIds.length === 0 && open.prompt === '') {
     open.id = id;
