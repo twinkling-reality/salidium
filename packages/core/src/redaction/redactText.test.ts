@@ -728,6 +728,97 @@ describe('the links and tokens of Salidium itself', () => {
     expect(redacted.includes('&view=now please')).toBe(text.includes('&view=now please'));
   });
 
+  describe.each(['salv_', 'salc_', 'salidium_consumer_'])('keys that begin with %s', (prefix) => {
+    const key = `${prefix}a1b2c3d4e5f6_${token}`;
+    const secretParts = [token.slice(0, 20), token.slice(-20)];
+
+    it.each<[string, string]>([
+      ['alone', key],
+      ['as the command prints it', `Created "editor".\n\n  ${key}\n\nIt is shown once.`],
+      ['in JSON under any name', JSON.stringify({ value: key })],
+      ['in JSON inside JSON', JSON.stringify(JSON.stringify({ value: key }))],
+      ['after an export', `export NAME=${key}`],
+      ['in a sentence', `Use ${key}, then go on.`],
+      [
+        'in a link inside a link',
+        `https://qr.test/?data=http%3A%2F%2F10.0.0.2%3A1%2F%23companion%3D${key}&size=9`,
+      ],
+      ['behind another word', `my_${key}`],
+      ['followed by a line or a dash', `${key}_old ${key}-old`],
+      ['in capitals', key.toUpperCase()],
+      ['broken by a terminal', `${key.slice(0, 40)}\r\n  ${key.slice(40)}\nadded`],
+      ['broken in a raw record', JSON.stringify(`${key.slice(0, 60)}\n${key.slice(60)}\nadded`)],
+      ['broken in its id', `${key.slice(0, prefix.length + 5)}\n${key.slice(prefix.length + 5)}`],
+      ['cut short', `${key.slice(0, -10)}...`],
+    ])('are masked %s', (_, text) => {
+      const redacted = createRedactor().redact(text).text;
+      expect(redacted).toContain('[SALIDIUM_TOKEN#1]');
+      for (const part of secretParts) expect(redacted.toLowerCase()).not.toContain(part);
+      expect(redacted.includes('added')).toBe(text.includes('added'));
+    });
+
+    it('leave names, ids and the word of a next line', () => {
+      for (const text of [
+        `const PREFIX = '${prefix}';`,
+        `revoke ${prefix}a1b2c3d4e5f6`,
+        `${prefix}a1b2c3d4e5f6\ndeadbeef`,
+        `/^${prefix}[0-9a-f]{12}_[0-9a-f]{64}$/`,
+      ])
+        expect(createRedactor().redact(text).text).toBe(text);
+    });
+
+    it('are found in linear time', () => {
+      for (const unit of [prefix, `${prefix}a1b2c3d4e5f6_\n`, `${key.slice(0, 40)}\n`])
+        within(1_000, () => createRedactor().redact(unit.repeat(256_000 / unit.length)));
+    });
+  });
+
+  // The upper left part of a drawn code, wide enough to have every kind of row.
+  const QR = [
+    '                                ',
+    '  █▀▀▀▀▀█ ▄▀ █▄▀▄▀▀█ █▀▀▀▀▀█  ',
+    '  █ ███ █ ▀█▄ ▀ ▄█▄▀ █ ███ █  ',
+    '  █ ▀▀▀ █ █ ▀▄█▀ ▄▀█ █ ▀▀▀ █  ',
+    '  ▀▀▀▀▀▀▀ ▀ █ █▄▀ █▀ ▀▀▀▀▀▀▀  ',
+    '  ▀█▄ ▀▄▀▀█▄ ▀▀█▄ ▀▄█▀ ▄▀ ▄█  ',
+    '  ▄ ▀█▄█▀ ▄▀█ ▄▀ ▀█▄ ▀█ ▀▄▀▄  ',
+    '  █▀▀▀▀▀█ ▀▄ █▀▄▀█ ▀ █▄▀ ▀█▄  ',
+    '  █ ███ █ █▀▄▀ ▄█▀▄ ▀ ▄▀█ ▀▄  ',
+    '  ▀▀▀▀▀▀▀ ▀ ▀▀ ▀  ▀▀ ▀▀ ▀ ▀▀  ',
+  ];
+
+  it.each<[string, string]>([
+    ['as a terminal shows it', `Scan this:\r\n${QR.join('\r\n')}\r\nThen open it.`],
+    ['in a raw record', JSON.stringify({ out: `Scan this:\n${QR.join('\n')}\nThen open it.` })],
+    ['with line numbers', QR.map((row, i) => `${i + 1}\t${row}`).join('\n')],
+  ])('are masked as a drawn QR code %s', (_, text) => {
+    const redacted = createRedactor().redact(text).text;
+    expect(redacted).toContain('[QR_CODE#1]');
+    expect(redacted).not.toMatch(/[█▀▄]/);
+    expect(redacted.includes('Then open it.')).toBe(text.includes('Then open it.'));
+  });
+
+  it('are masked in a QR code that comes line by line, and no line is lost', () => {
+    const { lines } = createRedactor().redactLines(['before', ...QR, 'after']);
+    expect(lines).toHaveLength(QR.length + 2);
+    expect(lines.join('\n')).not.toMatch(/[█▀▄]/);
+    expect([lines[0], lines.at(-1)]).toEqual(['before', 'after']);
+  });
+
+  it('are looked for as a QR code in linear time', () => {
+    for (const unit of ['▀', '▀ ', '▀\n', ' \n', '\\'])
+      within(1_000, () => createRedactor().redact(`▀${unit.repeat(256_000 / unit.length)}`));
+  });
+
+  it('leaves a banner, a bar chart and a progress bar', () => {
+    for (const text of [
+      '█▀▀ █▀█ █▀▄\n█▄▄ █▄█ █▄▀\n',
+      Array.from({ length: 12 }, (_, i) => '█'.repeat(i + 3)).join('\n'),
+      Array.from({ length: 12 }, (_, i) => `run ${i} █▀▄ █▄█ 80%`).join('\n'),
+    ])
+      expect(createRedactor().redact(text).text).toBe(text);
+  });
+
   it('are masked bare once the value is known, and not before or after', () => {
     const text = `sha ${token}, again ${token}`;
     expect(createRedactor().redact(text).text).toBe(text);

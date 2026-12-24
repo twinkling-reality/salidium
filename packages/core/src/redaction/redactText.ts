@@ -1,3 +1,4 @@
+import { OWN_KEY, ownKeys, qrCodes } from './ownKeys.ts';
 import { PEM_MARK, privateKeys } from './privateKeys.ts';
 
 /**
@@ -383,12 +384,21 @@ const RULES: Rule[] = (
       keywords: ['hvs.', 'hvb.', 'hvr.'],
     },
     {
-      // What pairs a phone or tablet with this Salidium.
-      id: 'salidium-viewer-token',
+      // What pairs a phone or tablet with this Salidium, or lets a local tool read it.
+      id: 'salidium-token',
       label: 'SALIDIUM_TOKEN',
-      pattern: /\b(salv_[0-9a-f]{12}_[0-9a-f]{64})(?![\w-])/g,
-      group: 1,
-      keywords: ['salv_'],
+      pattern: OWN_KEY,
+      group: 0,
+      scan: ownKeys,
+      keywords: ['salv_', 'salc_', 'salidium_consumer_'],
+    },
+    {
+      id: 'qr-code',
+      label: 'QR_CODE',
+      pattern: /▀/g,
+      group: 0,
+      scan: qrCodes,
+      keywords: ['▀'],
     },
     {
       id: 'jwt',
