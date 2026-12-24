@@ -134,17 +134,14 @@ export function recordVerification(
   }
 }
 
-/** Why the result of a run is not known, in one sentence. */
-export function whyUnknown(v: {
-  outcome: string;
-  runner?: string;
-  method?: string;
-  caveats?: string[];
-}): string | undefined {
-  if (v.outcome !== 'unknown') return undefined;
-  const has = (caveat: string) => v.caveats?.includes(caveat) ?? false;
-  const who = v.runner && v.runner !== 'npm-script' ? v.runner : 'The check';
+type RunWords = { outcome: string; runner?: string; caveats?: readonly string[] };
+
+/** Why the result of a run is not known. */
+function whyUnknown({ runner, caveats = [] }: RunWords): string {
+  const has = (caveat: string) => caveats.includes(caveat);
+  const who = runner && runner !== 'npm-script' ? runner : 'The check';
   if (has('no-tests-ran')) return `${who} found no tests to run.`;
+  if (has('still-running')) return `${who} is still running.`;
   if (has('background')) return 'The result of the background run was not observed.';
   if (has('source-conflict')) return 'The provider records disagree about the result.';
   if (has('interrupted') || has('not-finished'))
@@ -154,6 +151,31 @@ export function whyUnknown(v: {
     return `${who} printed no errors, and ${
       has('hidden-by-pipe') ? 'the pipe' : 'a later step of the command'
     } hid its exit code.`;
+  return 'The records do not show how it ended.';
+}
+
+/**
+ * What limits the result of a run, in one sentence for a person, or nothing when nothing does.
+ * Every view takes the words from here, so that none claims more than another.
+ */
+export function explainRun(run: RunWords): string | undefined {
+  if (run.outcome === 'unknown') return whyUnknown(run);
+  const has = (caveat: string) => run.caveats?.includes(caveat) ?? false;
+  if (has('failure-not-attributed'))
+    return 'The command ran other steps too, and its output does not say which one failed.';
+  if (has('exit-summary-mismatch'))
+    return 'The printed results passed, but the command ended with an error.';
+  if (has('exit-masked'))
+    return 'The printed results name a failure, though the command ended without an error.';
+  if (has('exit-hidden'))
+    return `Read from the printed results; ${
+      has('hidden-by-pipe') ? 'the pipe' : 'another step of the command'
+    } hid the exit code.`;
+  if (has('exit-inferred')) return 'Read from the output; the command reported no exit code.';
+  if (has('no-summary-parsed'))
+    return 'Read from the exit code; the output showed no result that Salidium can read.';
+  if (has('scope-partial')) return 'It ran a part only.';
+  if (has('output-truncated')) return 'Only a part of its output was recorded.';
   return undefined;
 }
 

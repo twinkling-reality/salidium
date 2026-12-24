@@ -119,6 +119,7 @@ export { deriveStatus } from './state/deriveStatus.ts';
 export { ownEntry, setEntry } from './state/keyedRecord.ts';
 export { applyEvent, describeVerification } from './state/reducer.ts';
 export * from './state/runState.ts';
+export { explainRun } from './state/verificationReducer.ts';
 export {
   classifyCommand,
   detectDestructiveCommand,

@@ -2,8 +2,10 @@ import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { summarizeSession } from '../projections/summarizeSession.ts';
+import { querySession } from '../query/querySession.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
+import { explainRun } from '../state/verificationReducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 
 /** The rules of the verdict, one row each. A step edits a file or runs a command with its output. */
@@ -398,5 +400,58 @@ describe('verdict rules', () => {
     expect(view.left.items.filter((i) => i.status === 'failing').map((i) => i.text)).toEqual([
       '1 of 12 tests failed (vitest)',
     ]);
+  });
+});
+
+describe('what limits the result of a run', () => {
+  it.each<[string, Step, string, string | undefined]>([
+    ['nothing', { run: 'npx vitest run', prints: FAIL, exit: 1 }, 'fail', undefined],
+    [
+      'a pipe',
+      { run: 'npx tsc --noEmit | head -5' },
+      'unknown',
+      'tsc printed no errors, and the pipe hid its exit code.',
+    ],
+    [
+      'a background run',
+      { run: 'npx vitest run', background: true },
+      'unknown',
+      'The result of the background run was not observed.',
+    ],
+    [
+      'an end before the result',
+      { run: 'npx vitest run', cut: true },
+      'unknown',
+      'vitest was refused, cancelled or cut off before it finished.',
+    ],
+    [
+      'no exit code',
+      { run: 'npx tsc --noEmit' },
+      'pass',
+      'Read from the output; the command reported no exit code.',
+    ],
+    [
+      'printed results that passed and a command that did not',
+      { run: 'npx vitest run', prints: PASS, exit: 1 },
+      'partial',
+      'The printed results passed, but the command ended with an error.',
+    ],
+  ])('says so for %s', (_, step, outcome, note) => {
+    const { view } = session([step]);
+    const [run] = view.verified.runs;
+    expect([run?.outcome, run?.note]).toEqual([outcome, note]);
+  });
+
+  it('has words for a result that is not known, whatever the records hold', () => {
+    expect(explainRun({ outcome: 'unknown' })).toBe('The records do not show how it ended.');
+    expect(explainRun({ outcome: 'pass', caveats: ['a-code-of-a-later-version'] })).toBeUndefined();
+  });
+
+  it('answers a question about a check in words, never with a code', () => {
+    const { view } = session([{ run: 'npx tsc --noEmit | head -5' }]);
+    const { summary, detail, evidence } = querySession('What checks ran?', view);
+    const answer = [summary, detail, ...evidence.map((item) => item.detail)].join('\n');
+    expect(answer).toContain('the pipe hid its exit code');
+    expect(answer).not.toMatch(/exit-hidden|hidden-by/);
   });
 });

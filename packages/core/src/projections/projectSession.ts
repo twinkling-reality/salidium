@@ -24,7 +24,7 @@ import type {
   WaitingState,
 } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
-import { whyUnknown } from '../state/verificationReducer.ts';
+import { explainRun } from '../state/verificationReducer.ts';
 import { mayWriteFiles } from '../verification/classifyCommand.ts';
 import { beganAfter, compareRuns, newestRun, openFailures } from '../verification/judgeRuns.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
@@ -153,8 +153,8 @@ export interface VerificationRow {
   /** What `openFailures` compares: the one check and the folder it ran in. */
   check?: string;
   folder?: string | null;
-  /** Why the result is not known, when it is not. */
-  unknownBecause?: string;
+  /** What limits the result, in one sentence: why it is not known, or how it was read. */
+  note?: string;
   exit: ExitStatus;
   epistemic: Epistemic;
   caveats: string[];
@@ -593,7 +593,7 @@ export function whyUncovered(judged: SessionJudgment): string {
       lastPass ? ' after it' : ''
     }.`;
   const unseenWhy =
-    unseen && (!lastPass || compareRuns(unseen, lastPass) > 0) && whyUnknown(unseen);
+    unseen && (!lastPass || compareRuns(unseen, lastPass) > 0) && explainRun(unseen);
   if (unseenWhy) return unseenWhy;
   if (!lastPass) return 'No passing test, build or typecheck run was observed in this session.';
   const later = uncovered.filter((file) => !beganAfter(lastPass, file)).length;
@@ -668,11 +668,7 @@ function verdict(
           ? 'A subset passed since. No full run was observed.'
           : since > 0
             ? `${noun(since)} changed after this check, so it may be out of date.`
-            : failure.caveats.includes('failure-not-attributed')
-              ? 'The command ran other steps too, and its output does not say which one failed.'
-              : failure.caveats.includes('exit-inferred')
-                ? 'Read from the output; the command reported no exit code.'
-                : undefined,
+            : explainRun(failure),
       at: failure.at,
       refs: [failure.callId],
     };
@@ -717,7 +713,7 @@ function verdict(
         changed > 0 && pass.method !== 'test'
           ? `${pass.method === 'typecheck' ? 'Types checked' : 'Built'} after the last edit, no test run was seen.`
           : pass.caveats.includes('exit-inferred')
-            ? 'Read from the output; the command reported no exit code.'
+            ? explainRun(pass)
             : changed > 0
               ? `Ran after the last of ${noun(changed)} changed.`
               : undefined,
@@ -976,6 +972,7 @@ export function projectVerification(
 function toVerificationRow(state: RunState, v: Verification): VerificationRow {
   const turn = v.turnId ? state.turns.find((t) => t.id === v.turnId) : undefined;
   const agentId = ownEntry(state.activities, v.callId)?.agentId;
+  const note = explainRun(v);
   return {
     id: v.id,
     callId: v.callId,
@@ -995,7 +992,7 @@ function toVerificationRow(state: RunState, v: Verification): VerificationRow {
     command: v.command,
     ...(v.check ? { check: v.check } : {}),
     ...(v.folder === undefined ? {} : { folder: v.folder }),
-    ...(whyUnknown(v) ? { unknownBecause: whyUnknown(v) } : {}),
+    ...(note ? { note } : {}),
     ...(v.summary ? { summary: v.summary } : {}),
     ...(v.visualObservation ? { visualObservation: v.visualObservation } : {}),
     failureExcerpt: v.failureExcerpt,

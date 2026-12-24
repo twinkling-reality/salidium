@@ -326,9 +326,7 @@ function runToEvidence(run: VerificationRow): SessionQueryEvidenceItem {
     run.stale ? 'stale after later edit' : undefined,
     run.scope === 'partial' ? 'partial scope' : undefined,
     run.failureExcerpt ? cleanProse(clip(run.failureExcerpt, 160)) : undefined,
-    !run.failureExcerpt && run.caveats.length > 0
-      ? (run.unknownBecause ?? cleanProse(clip(run.caveats[0] ?? '', 140)))
-      : undefined,
+    run.failureExcerpt ? undefined : run.note,
   ].filter(Boolean);
   return {
     id: `check:${run.id}`,
@@ -714,16 +712,14 @@ function answerForMethod(
     return {
       tone: 'bad',
       summary: `The last ${name} run that showed a result failed: ${failure.label}.`,
-      detail: failure.failureExcerpt
-        ? cleanProse(clip(failure.failureExcerpt, 180))
-        : failure.caveats[0],
+      detail: failure.failureExcerpt ? cleanProse(clip(failure.failureExcerpt, 180)) : failure.note,
     };
   if (!newest) return { tone: 'neutral', summary: `No ${name} run was observed in this session.` };
   if (newest.outcome === 'unknown')
     return {
       tone: 'neutral',
       summary: `A ${name} run was observed, but not its result.`,
-      detail: newest.unknownBecause,
+      detail: newest.note,
     };
   const open = [
     newest.scope === 'partial' ? 'It ran only a part.' : '',
