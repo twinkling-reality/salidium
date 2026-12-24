@@ -97,7 +97,7 @@ export function deriveVerifications(
     else if (stopped) caveats.push(stopped);
     else if (summary && summary.outcome === 'unknown') {
       caveats.push('no-tests-ran');
-    } else if (run === blamed) {
+    } else if (run === blamed && check.hiddenBy) {
       derived = { outcome: summary ? 'partial' : 'fail', outcomeEpistemic: 'observed', caveats };
       caveats.push(summary ? 'exit-summary-mismatch' : 'failure-printed');
     } else if (summary?.outcome === 'pass' && unseenEnd) {
