@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LocalAlert, OperationsHealthSnapshot } from '@salidium/protocol';
@@ -360,5 +360,55 @@ describe('local alert policy transitions', () => {
     stopped.daemon = { state: 'stopped', pid: null, startedAt: null, version: null };
     const { active } = await evaluateLocalAlerts(dir, stopped, config);
     expect(active[0]?.detail).toMatch(says);
+  });
+});
+
+describe('a store that takes no writes', () => {
+  const config = (dir: string) => resolveOperationalConfig(dir, { environment: {} });
+  const full = { reason: 'disk-full', message: 'database or disk is full' } as const;
+
+  it('is said as critical, and is over once a write works', async () => {
+    const dir = home();
+    const said = await evaluateLocalAlerts(dir, snapshot(), config(dir), { writeFailure: full });
+    expect(said.active).toMatchObject([
+      {
+        severity: 'critical',
+        title: 'The disk is full',
+        recoveryTitle: 'Salidium can store again',
+      },
+    ]);
+    expect(said.active[0]?.detail).toContain('until there is free space on the disk');
+    expect(said.active[0]?.detail).not.toContain(dir);
+    const over = await evaluateLocalAlerts(dir, snapshot('2026-09-04T12:01:00.000Z'), config(dir));
+    expect(over.active).toEqual([]);
+  });
+
+  it('names what SQLite says when the disk is not full', async () => {
+    const dir = home();
+    const said = await evaluateLocalAlerts(dir, snapshot(), config(dir), {
+      writeFailure: { reason: 'refused', message: 'attempt to write a readonly database' },
+    });
+    expect(said.active[0]?.title).toBe('Salidium cannot write to its store');
+    expect(said.active[0]?.detail).toContain('attempt to write a readonly database');
+  });
+
+  it('is said also when the list of alerts cannot be written, and only once', async () => {
+    const dir = home();
+    // Nothing can be renamed over a folder, so this file cannot be written.
+    const ledger = join(dir, 'operations-alerts.json');
+    mkdirSync(ledger);
+    const sink = new CapturingSink();
+    const options = { writeFailure: full, sink };
+    const first = await evaluateLocalAlerts(dir, snapshot(), config(dir), options);
+    expect(readLocalAlerts(dir).active).toEqual(first.active);
+    const again = snapshot('2026-09-04T12:01:00.000Z');
+    const second = await evaluateLocalAlerts(dir, again, config(dir), options);
+    expect(second.active.map((alert) => alert.id)).toEqual(first.active.map((alert) => alert.id));
+    expect(sink.alerts).toHaveLength(1);
+    rmSync(ledger, { recursive: true });
+    await evaluateLocalAlerts(dir, snapshot('2026-09-04T12:02:00.000Z'), config(dir));
+    expect(JSON.parse(readFileSync(ledger, 'utf8')).alerts).toMatchObject([
+      { id: first.active[0]?.id, state: 'recovered' },
+    ]);
   });
 });

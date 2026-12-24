@@ -210,6 +210,8 @@ export class SessionCoordinator {
   private idleEndTimer: NodeJS.Timeout | undefined;
   /** Reports persistence errors (the coordinator itself never throws on the live path). */
   onError: ((err: unknown) => void) | undefined;
+  /** Why the last flush failed, for as long as what it held waits for the next one. */
+  flushError: unknown;
 
   private constructor(
     sessionId: string,
@@ -774,11 +776,13 @@ export class SessionCoordinator {
       this.pendingFingerprints = [];
     }
     this.flushFailures = 0;
+    this.flushError = undefined;
     return true;
   }
 
   private retryFlush(err: unknown): void {
     this.flushFailures += 1;
+    this.flushError = err;
     this.onError?.(err);
     const backoff = Math.min(30_000, this.opts.flushDelayMs * 2 ** Math.min(this.flushFailures, 8));
     this.flushTimer = setTimeout(() => this.flush(), backoff);

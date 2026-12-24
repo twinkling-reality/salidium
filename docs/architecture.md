@@ -248,8 +248,10 @@ empty require two exact observations separated by at least ten seconds and remai
 estimates.
 
 Local alerts cover queue age and growth, database size, new gap fingerprints, daemon health,
-maintenance failure, and hook-trust change. A bounded owner-only ledger records active,
-acknowledged, and recovered episodes. Only state transitions are notification-eligible;
+maintenance failure, and hook-trust change. A store that takes no writes is critical in health and
+in an alert from the first failed write until what waited is stored, and the ledger stays in memory
+while it cannot be written either. A bounded owner-only ledger records active, acknowledged, and
+recovered episodes. Only state transitions are notification-eligible;
 deduplication, cooldown, and acknowledgement prevent repeated polling from becoming repeated
 notification. The shipped native sink is opt-in and launches only a trusted operating-system
 notification helper with minimized title/detail arguments. It introduces no telemetry or resident

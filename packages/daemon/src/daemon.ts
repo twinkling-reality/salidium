@@ -136,6 +136,7 @@ import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeSt
 import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
 import { createSqliteStore, SCHEMA_VERSION } from './storage/sqliteStore.ts';
 import { tellDamage } from './storage/storeDamage.ts';
+import { type WriteFailure, writeFailure } from './storage/writeFailure.ts';
 
 export interface DaemonHandle {
   config: DaemonConfig;
@@ -441,8 +442,14 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       ...(usage ? { usage } : {}),
     };
   };
-  registry.onPersistError = (sessionId, err) =>
+  let saidUnwritable = false;
+  registry.onPersistError = (sessionId, err) => {
     log.warn('persist failed; will retry', { sessionId, err: String(err) });
+    if (saidUnwritable || !writeFailure(err)) return;
+    // Said now and not with the next sample, but not from inside the write that failed.
+    saidUnwritable = true;
+    setImmediate(() => refreshHealthSampling?.());
+  };
   const emptyLog = () => {
     if (!store.truncateLog || store.truncateLog()) return;
     // A reader still needs the log. What was removed must not stay in it, so this is asked again.
@@ -611,6 +618,9 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     return collectionStatus();
   };
 
+  /** Why the last health sample was not stored, which shows it also while no agent works. */
+  let sampleFailure: WriteFailure | undefined;
+  const storeWriteFailure = () => registry.writeFailure() ?? sampleFailure;
   const storeLayout = inspectStoreLayout(paths.db);
   const operationsSnapshot = (): OperationsHealthSnapshot => {
     const effective = operationalConfig();
@@ -677,6 +687,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       schemaVersion: storeLayout.schemaVersion,
       layoutVersion: storeLayout.layoutVersion,
       ...(storeProblem ? { storeProblem } : {}),
+      storeRefusesWrites: storeWriteFailure() !== undefined,
       now,
     });
   };
@@ -1460,14 +1471,23 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       try {
         const snapshot = operationsSnapshot();
         const effective = operationalConfig();
-        retainHealthSample(store, snapshot, effective);
+        try {
+          retainHealthSample(store, snapshot, effective);
+          sampleFailure = undefined;
+        } catch (error) {
+          sampleFailure = writeFailure(error);
+          log.warn('health sampling failed; will retry', { err: String(error) });
+        }
+        const failure = storeWriteFailure();
+        saidUnwritable = failure !== undefined;
         void evaluateLocalAlerts(config.home, snapshot, effective, {
+          writeFailure: failure,
           ...(effective.values.alerts.nativeNotifications.value ? { sink: alertSink } : {}),
         }).catch((error) =>
           log.warn('local alert evaluation failed; will retry', { err: String(error) }),
         );
       } catch (error) {
-        log.warn('health sampling failed; will retry', { err: String(error) });
+        log.warn('local alert evaluation failed; will retry', { err: String(error) });
       }
     };
     const scheduleHealthSample = () => {

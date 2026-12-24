@@ -36,6 +36,7 @@ import type {
   SessionTombstone,
 } from '../storage/salidiumStore.ts';
 import { inDatabaseUsedSince } from '../storage/unreadWork.ts';
+import { type WriteFailure, writeFailure } from '../storage/writeFailure.ts';
 import {
   type CoordinatorListener,
   explanationIsCurrent,
@@ -217,6 +218,15 @@ export class SessionRegistry {
     }
     this.lastTouched.set(sessionId, Date.now());
     return c;
+  }
+
+  /** Why the store takes no writes, read from what sessions are waiting to store. */
+  writeFailure(): WriteFailure | undefined {
+    for (const { flushError } of this.live.values()) {
+      const failure = flushError === undefined ? undefined : writeFailure(flushError);
+      if (failure) return failure;
+    }
+    return undefined;
   }
 
   /**

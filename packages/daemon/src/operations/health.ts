@@ -249,6 +249,8 @@ export interface HealthSnapshotInput {
   layoutVersion: number | null;
   /** What SQLite said when the store could not be read. */
   storeProblem?: string;
+  /** Whether the store takes no writes, as on a full disk. */
+  storeRefusesWrites?: boolean;
   now?: Date;
 }
 
@@ -291,7 +293,8 @@ export function createHealthSnapshot(input: HealthSnapshotInput): OperationsHeal
   const critical =
     input.daemon.state === 'unresponsive' ||
     input.collection.health === 'runaway' ||
-    input.storeProblem !== undefined;
+    input.storeProblem !== undefined ||
+    input.storeRefusesWrites === true;
   const attention =
     activeGaps > 0 ||
     maintenanceNeedsRecovery ||

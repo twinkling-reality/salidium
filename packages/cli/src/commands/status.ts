@@ -18,6 +18,7 @@ import {
   runRetentionCompactionMaintenance,
   runStorageOptimizationMaintenance,
   SqliteStore,
+  STORE_WRITE_ALERT,
   storageOptimizationPreflight,
 } from '@salidium/daemon';
 import type {
@@ -81,6 +82,12 @@ export function maintenancePhaseLabel(phase: string): string {
   if (phase === 'completed') return 'Finished';
   if (phase === 'running') return 'Running';
   return phase;
+}
+
+/** What keeps the daemon from storing anything, as on a full disk, in the words of its alert. */
+export function storeRefusalLine(alerts: LocalAlertState): string | undefined {
+  const alert = alerts.active.find((one) => one.deduplicationKey === STORE_WRITE_ALERT);
+  return alert && `${alert.title}. ${alert.detail}`;
 }
 
 /**
@@ -272,6 +279,8 @@ export async function statusCommand(options: {
         );
         if (health.store.integrity === 'failed')
           process.stdout.write(`${storeDamageAdvice(health.daemon.state === 'running')}\n`);
+        const refused = storeRefusalLine(operations.alerts);
+        if (refused) process.stdout.write(`${refused}\n`);
         process.stdout.write(`Explanations: ${explanationStateLabel(explanations)}\n`);
         process.stdout.write(
           `Maintenance: ${health.maintenance ? `${maintenancePhaseLabel(health.maintenance.phase)} · ${health.maintenance.message}` : 'Idle'}\n`,

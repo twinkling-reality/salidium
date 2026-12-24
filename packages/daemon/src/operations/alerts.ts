@@ -10,7 +10,11 @@ import type {
 } from '@salidium/protocol';
 import { LocalAlertSchema, LocalAlertStateSchema } from '@salidium/protocol';
 import { REQUESTED_PAUSE } from '../ingest/collectionGaps.ts';
+import type { WriteFailure } from '../storage/writeFailure.ts';
 import { readJsonFile, writePrivateJsonAtomic } from './files.ts';
+
+/** The key of the alert that says that nothing can be stored. */
+export const STORE_WRITE_ALERT = 'store-writes';
 
 const MAX_RETAINED_ALERTS = 100;
 const MAX_RETAINED_NOTIFICATION_KEYS = 200;
@@ -42,7 +46,21 @@ function ledgerPath(home: string): string {
   return join(home, 'operations-alerts.json');
 }
 
+/** Ledgers that could not be written. The alert about a full disk would be lost to that same disk. */
+const unwritten = new Map<string, StoredAlertLedger>();
+
+function writeLedger(home: string, ledger: StoredAlertLedger): void {
+  try {
+    writePrivateJsonAtomic(ledgerPath(home), ledger);
+    unwritten.delete(home);
+  } catch {
+    unwritten.set(home, structuredClone(ledger));
+  }
+}
+
 function readLedger(home: string): StoredAlertLedger {
+  const held = unwritten.get(home);
+  if (held) return structuredClone(held);
   const path = ledgerPath(home);
   if (!existsSync(path)) return structuredClone(EMPTY_LEDGER);
   try {
@@ -105,9 +123,30 @@ function conditions(
   config: EffectiveOperationalConfig,
   ledger: Pick<StoredAlertLedger, 'gapFingerprint' | 'evaluatedAt'>,
   now: Date,
+  writeFailure: WriteFailure | undefined,
 ): Condition[] {
   const values = config.values;
   const out: Condition[] = [];
+  if (writeFailure) {
+    const later =
+      'It keeps trying, and reads what it misses from the files of your agents later, as far as those could be written.';
+    out.push({
+      key: STORE_WRITE_ALERT,
+      kind: 'daemon-health',
+      severity: 'critical',
+      ...(writeFailure.reason === 'disk-full'
+        ? {
+            title: 'The disk is full',
+            detail: `Salidium cannot store what your agents do until there is free space on the disk that holds its store. ${later}`,
+          }
+        : {
+            title: 'Salidium cannot write to its store',
+            detail: `What your agents do is not stored until the disk accepts it. SQLite says: ${writeFailure.message}. ${later}`,
+          }),
+      recoveryTitle: 'Salidium can store again',
+      recoveryDetail: 'What was waiting is stored. No action is needed.',
+    });
+  }
   const lastGap = snapshot.gaps.recoveredEpisodes
     .filter((episode) => episode.reason !== REQUESTED_PAUSE)
     .at(-1);
@@ -236,7 +275,7 @@ export async function evaluateLocalAlerts(
   home: string,
   snapshot: OperationsHealthSnapshot,
   config: EffectiveOperationalConfig,
-  options: { now?: Date; sink?: AlertSink } = {},
+  options: { now?: Date; sink?: AlertSink; writeFailure?: WriteFailure | undefined } = {},
 ): Promise<LocalAlertState> {
   const now = options.now ?? new Date(snapshot.observedAt);
   const at = now.toISOString();
@@ -247,7 +286,7 @@ export async function evaluateLocalAlerts(
       .filter((alert) => alert.state !== 'recovered')
       .map((alert) => [alert.deduplicationKey, alert] as const),
   );
-  const current = conditions(snapshot, config, ledger, now);
+  const current = conditions(snapshot, config, ledger, now, options.writeFailure);
   const currentKeys = new Set(current.map((condition) => condition.key));
   const transitions: LocalAlert[] = [];
   const cooldownMs = values(config).cooldownMinutes * 60_000;
@@ -315,7 +354,7 @@ export async function evaluateLocalAlerts(
       .sort((left, right) => right[1].localeCompare(left[1]))
       .slice(0, MAX_RETAINED_NOTIFICATION_KEYS),
   );
-  writePrivateJsonAtomic(ledgerPath(home), ledger);
+  writeLedger(home, ledger);
   for (const alert of transitions) await sink.publish(alert);
   return output(ledger, at);
 }
@@ -339,7 +378,7 @@ export function acknowledgeLocalAlert(home: string, id: string, now = new Date()
     alert.acknowledgedAt = now.toISOString();
     alert.lastTransitionAt = now.toISOString();
     alert.notificationEligible = false;
-    writePrivateJsonAtomic(ledgerPath(home), ledger);
+    writeLedger(home, ledger);
   }
   return output(ledger, now.toISOString());
 }

@@ -352,7 +352,8 @@ verified copy and replacement, restarts, and returns collection to its prior sta
 phase after completion, failure, or crash recovery.
 
 Local alerts are visible in status and the rail. They cover an aging or growing queue, database
-size, new collection gaps, daemon health, failed maintenance, and hook-trust changes. An alert
+size, new collection gaps, daemon health, failed maintenance, and hook-trust changes. A disk that
+takes no writes, for example because it is full, is said as soon as a write fails. An alert
 carries wording for both of its edges, so a recovery is announced in its own words rather than in
 the ones that raised it. Acknowledge an
 episode in the rail or with `salidium maintenance acknowledge ALERT_ID`. Acknowledgement lasts until

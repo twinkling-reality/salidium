@@ -148,6 +148,7 @@ export {
   evaluateLocalAlerts,
   NoopAlertSink,
   readLocalAlerts,
+  STORE_WRITE_ALERT,
 } from './operations/alerts.ts';
 export type {
   OperationalConfigBackend,
