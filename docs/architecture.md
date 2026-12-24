@@ -238,6 +238,13 @@ pages available for SQLite to reuse. New checkpoints use a versioned binary fast
 existing plaintext and base64 checkpoints remain readable, and corrupt cache rows are discarded in
 favor of replaying the authoritative event log.
 
+A loaded session has up to six checkpoints, and one that is unloaded keeps the newest, which is all
+its next load reads. Stepping back in time by the clock never used them; a state asked for by event
+number replays the events then. A provider record that is read again adds a hash row only when the
+stored event has no hash itself. After a start, in slices of 40 ms with a rest as long after each,
+the daemon removes the older checkpoints and repeated hashes that earlier versions left. It frees
+pages for reuse and does not rewrite the file.
+
 Structured and launcher logs use bounded numbered rotation. Logs contain operational fields rather
 than transcript content.
 

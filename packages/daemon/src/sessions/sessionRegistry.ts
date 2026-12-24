@@ -757,6 +757,11 @@ export class SessionRegistry {
     }
   }
 
+  /** One slice of `SalidiumStore.tidy` for the sessions that are not loaded. */
+  tidy(sliceMs: number): boolean {
+    return this.store.tidy?.({ sliceMs, loaded: [...this.live.keys()] }) ?? true;
+  }
+
   previewDeletion(scope: StorageDeletionScope, now = new Date()): StorageDeletionPreview {
     this.flushAll();
     if (!this.store.previewStorageDeletion) {

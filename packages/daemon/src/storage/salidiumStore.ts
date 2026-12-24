@@ -193,6 +193,17 @@ export interface SalidiumStore {
     seq: number,
   ): CheckpointRow | undefined;
   deleteCheckpoints(sessionId: string): void;
+  /**
+   * For a session that is unloaded: the next load reads the newest one, and stepping back in time
+   * replays the events. The older ones only make that quicker while somebody works in it.
+   */
+  keepNewestCheckpoint?(sessionId: string): void;
+  /**
+   * Removes what nothing reads any more and older versions left: every checkpoint but the newest of
+   * sessions that are not loaded, and the second copy of a hash that its event has itself. Works for
+   * about `sliceMs` and returns whether all is done.
+   */
+  tidy?(options?: { sliceMs?: number; loaded?: readonly string[] }): boolean;
   eventsAfter(
     sessionId: string,
     afterSeq: number,

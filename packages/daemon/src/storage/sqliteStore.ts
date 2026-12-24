@@ -128,6 +128,8 @@ const MATCHES_TERMS = `NOT EXISTS (
 
 const HISTORY_CLEANING_KEY = 'history_cleaning';
 const PAGES_CLEAN_KEY = 'pages_clean';
+const HASHES_TIDY_KEY = 'hashes_tidy';
+const TIDY_ROWS = 200;
 const WIPE_TABLE = 'wipe_free_pages';
 const WIPE_SLICE_BYTES = 8 * 1024 * 1024;
 
@@ -539,6 +541,21 @@ export class SqliteStore implements SalidiumStore {
       fingerprint: this.db.prepare(
         'SELECT path, line, record_hash, captured_at, origin, session_id, event_id FROM raw_record_fingerprints WHERE session_id = ? AND event_id = ? AND path = ? AND line = ?',
       ),
+      hashesAfter: this.db.prepare(
+        `SELECT f.session_id, f.event_id, f.record_hash, e.json
+           FROM raw_record_fingerprints f
+           LEFT JOIN events e ON e.session_id = f.session_id AND e.event_id = f.event_id
+          WHERE (f.session_id, f.event_id) > (?, ?)
+          ORDER BY f.session_id, f.event_id LIMIT ?`,
+      ),
+      deleteFingerprint: this.db.prepare(
+        'DELETE FROM raw_record_fingerprints WHERE session_id = ? AND event_id = ?',
+      ),
+      severalCheckpoints: this.db.prepare(
+        `SELECT session_id AS id FROM checkpoints
+          WHERE session_id NOT IN (SELECT value FROM json_each(?))
+          GROUP BY session_id HAVING COUNT(*) > 1 LIMIT ?`,
+      ),
       fingerprintConflict: this.db.prepare(`INSERT INTO raw_fingerprint_conflicts
           (path, line, candidate_hash, captured_at, session_id, event_id, reason)
           VALUES (?, ?, ?, ?, ?, ?, ?)`),
@@ -908,6 +925,56 @@ export class SqliteStore implements SalidiumStore {
       this.insertChanges(changes, reducerVersion);
       this.writeCheckpoint(summary.id, summary.latestSeq, reducerVersion, state, 6);
       this.upsertSession(summary);
+    });
+  }
+
+  keepNewestCheckpoint(sessionId: string): void {
+    this.stmts.pruneCheckpoints.run(sessionId, sessionId, 1);
+  }
+
+  tidy(options: { sliceMs?: number; loaded?: readonly string[] } = {}): boolean {
+    const until = Date.now() + (options.sliceMs ?? Number.POSITIVE_INFINITY);
+    const loaded = JSON.stringify(options.loaded ?? []);
+    for (let rows: Array<{ id: string }>; ; ) {
+      rows = this.stmts.severalCheckpoints.all(loaded, TIDY_ROWS) as Array<{ id: string }>;
+      for (const { id } of rows) {
+        this.keepNewestCheckpoint(id);
+        if (Date.now() >= until) return false;
+      }
+      if (rows.length < TIDY_ROWS) break;
+    }
+    while (!this.dropRepeatedHashes()) if (Date.now() >= until) return false;
+    return true;
+  }
+
+  /**
+   * Hash rows that older versions wrote although the event has the same hash itself, two hundred
+   * rows at a time and once per store. Its place is saved with each step.
+   */
+  private dropRepeatedHashes(): boolean {
+    const saved = this.stmts.getMeta.get(HASHES_TIDY_KEY) as { value: string } | undefined;
+    if (saved?.value === 'done') return true;
+    const [sessionId = '', eventId = ''] = saved ? (JSON.parse(saved.value) as string[]) : [];
+    const rows = this.stmts.hashesAfter.all(sessionId, eventId, TIDY_ROWS) as Array<{
+      session_id: string;
+      event_id: string;
+      record_hash: string;
+      json: EncodedJson | null;
+    }>;
+    return this.immediateTransaction(() => {
+      for (const row of rows)
+        if (
+          row.json !== null &&
+          decodeEventJson(row.json).source.ref?.recordHash === row.record_hash
+        )
+          this.stmts.deleteFingerprint.run(row.session_id, row.event_id);
+      const last = rows.at(-1);
+      const done = !last || rows.length < TIDY_ROWS;
+      this.stmts.setMeta.run(
+        HASHES_TIDY_KEY,
+        done ? 'done' : JSON.stringify([last.session_id, last.event_id]),
+      );
+      return done;
     });
   }
 

@@ -812,6 +812,11 @@ export class SessionCoordinator {
     this.explanationAbort?.abort();
     if (this.summaryTimer) clearTimeout(this.summaryTimer);
     this.checkpoint();
+    try {
+      this.store.keepNewestCheckpoint?.(this.sessionId);
+    } catch (err) {
+      this.onError?.(err);
+    }
     this.listener.onSummary(this.summary);
   }
 

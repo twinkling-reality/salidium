@@ -477,6 +477,19 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       return false;
     }
   };
+  /** Rests as long as it works, because nobody waits for it. */
+  const tidyStore = async (): Promise<void> => {
+    try {
+      for (;;) {
+        const pauseMs = backgroundWorkIsPaused() ? 1_000 : 40;
+        await new Promise<void>((resolve) => setTimeout(resolve, pauseMs).unref());
+        if (stopped) return;
+        if (!backgroundWorkIsPaused() && registry.tidy(40)) return;
+      }
+    } catch (err) {
+      log.warn('tidying the store stopped; it goes on at the next start', { err: String(err) });
+    }
+  };
   let lastRecordedAt = Date.now();
   registry.subscribeAll(() => {
     lastRecordedAt = Date.now();
@@ -1489,6 +1502,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       void historyCleaning.sessionsSettled().then(() => {
         if (!stopped) historyWarmup.start();
       });
+      void historyCleaning.settled().then(tidyStore);
     }
 
     const sampleOperations = () => {

@@ -302,7 +302,8 @@ measurement, and it is labelled that way wherever it appears: naming what each i
 scan of every page in the file, which takes longer than the answer is worth.
 
 Two of the parts are worth knowing about. Replay checkpoints are derived state that makes a session
-open quickly, and `salidium storage optimize` rebuilds them more compactly. Reusable space is pages
+open quickly, one for each session that is not in use, and `salidium storage optimize` rebuilds them
+more compactly. Reusable space is pages
 that deleted history has already freed inside the file but that have not gone back to the disk;
 **Compact storage** in the panel or `salidium storage compact` coordinates a brief pause and returns
 them to the operating system. Meanwhile it needs free disk for about twice what the store still
