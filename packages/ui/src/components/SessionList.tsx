@@ -1,3 +1,4 @@
+import { lineDelta } from '@salidium/core';
 import type { SessionStatus, SessionSummary } from '@salidium/protocol';
 import { useEffect, useMemo, useState } from 'react';
 import { providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
@@ -492,7 +493,7 @@ export function SessionRow({
         ? `${trust.warningGroups} warnings: ${trust.warningSummary}`
         : `Warning: ${trust.warningSummary}`
       : undefined,
-    hasDiff ? `+${s.counts.linesAdded} -${s.counts.linesRemoved}` : undefined,
+    hasDiff ? lineDelta(s.counts) : undefined,
     providerLabel(s.provider),
   ]
     .filter(Boolean)
@@ -569,6 +570,7 @@ export function SessionRow({
             <span className="session-sub-context">{contextLine || providerLabel(s.provider)}</span>
             {hasDiff && (
               <span className="session-sub-diff mono num">
+                {s.counts.linesUnknown && 'at least '}
                 <span className="add">+{formatCompactCount(s.counts.linesAdded)}</span>
                 {s.counts.linesRemoved > 0 && (
                   <>

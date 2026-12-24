@@ -2511,6 +2511,41 @@ describe('SessionCanvas', () => {
     }
   });
 
+  it('says in the session list that a line total is a floor', () => {
+    const counts = {
+      turns: 1,
+      toolCalls: 3,
+      filesChanged: 2,
+      linesAdded: 1240,
+      linesRemoved: 5,
+      reviewOpen: 0,
+      remaining: 0,
+    };
+    const row = (extra: { linesUnknown?: true }) =>
+      renderToStaticMarkup(
+        <SessionRow
+          s={{
+            id: 'claude-code:s-row',
+            provider: 'claude-code',
+            providerSessionId: 's-row',
+            cwd: '/repo',
+            title: 'Format the project',
+            status: 'ended',
+            lastEventAt: '2026-04-01T12:05:00.000Z',
+            latestSeq: 12,
+            counts: { ...counts, ...extra },
+          }}
+          selected
+          now={Date.parse('2026-04-01T12:10:00.000Z')}
+          onSelect={() => {}}
+        />,
+      );
+    expect(row({})).not.toContain('at least');
+    const html = row({ linesUnknown: true });
+    expect(html).toContain('at least <span class="add">');
+    expect(html).toMatch(/title="[^"]*at least \+1240 -5/);
+  });
+
   it('tightens SessionRow ✓ badge to full-scope code-covering methods and renders worktree branch in sub-row', () => {
     const baseSummary: SessionSummary = {
       id: 'claude-code:s-row',
