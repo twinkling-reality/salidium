@@ -348,5 +348,5 @@ function describeFailure(v: {
           : v.method === 'design'
             ? 'Design check'
             : 'Check';
-  return `${label} failing${runner}${v.counts?.failed ? ` (${v.counts.failed} errors)` : ''}`;
+  return `${label} failing${runner}${v.counts?.failed ? ` (${v.counts.failed} error${v.counts.failed === 1 ? '' : 's'})` : ''}`;
 }

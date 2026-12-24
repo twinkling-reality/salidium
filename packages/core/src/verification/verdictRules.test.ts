@@ -634,6 +634,16 @@ describe('verdict rules', () => {
       '1 of 12 tests failed (vitest)',
     ]);
   });
+
+  it('counts one error as one error', () => {
+    const titles = (prints: string) =>
+      session([A, { run: 'npx tsc --noEmit', prints, exit: 2 }])
+        .view.review.items.filter((r) => r.rule === 'verification-failed')
+        .map((r) => r.label);
+    const error = (line: number) => `src/pay.ts(${line},1): error TS2322: Type is wrong.\n`;
+    expect(titles(error(1))).toEqual(['Typecheck failing (tsc) (1 error)']);
+    expect(titles(error(1) + error(2))).toEqual(['Typecheck failing (tsc) (2 errors)']);
+  });
 });
 
 describe('what limits the result of a run', () => {
