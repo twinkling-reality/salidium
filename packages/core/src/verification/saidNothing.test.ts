@@ -388,6 +388,107 @@ describe('a number of files', () => {
   });
 });
 
+describe('what is said of a file that no check covered', () => {
+  type Kind = 'document' | 'shared' | 'words' | 'scratch';
+  const NAMES = { document: 'README.md', shared: 'other.ts', words: 'named.ts', scratch: 'try.ts' };
+  const CLAIMS =
+    /covering all|verified by passing|Verified after|Ran after the last (?:of|change that)|unverified edits are open\.$/;
+
+  /** The page of a session that changed such a file, alone or beside a code file. */
+  function page(kind: Kind, check: 'never' | 'before' | 'after', beside: boolean) {
+    const b = new EventBuilder('claude-code:shop');
+    const events: StoredEvent[] = [b.sessionStarted(ROOT), b.turnStarted('Work on the shop')];
+    const run = (id: string, command: string, prints = '', records?: string[]) =>
+      events.push(
+        b.toolCalled(id, 'Bash', { kind: 'command', command }),
+        result(b, id, prints, records),
+      );
+    const tests = (id: string) => run(id, 'npx vitest run', PASS);
+    if (beside) events.push(...b.edit('p', whole(PAY), 3, 1));
+    if (check === 'before') tests('t');
+    if (kind === 'document') events.push(...b.edit('k', whole('README.md'), 3, 1));
+    if (kind === 'words') run('k', "sed -i '' s/a/b/ src/named.ts");
+    if (kind === 'scratch') {
+      run('k', "cat > try.ts <<'EOF'\nx\nEOF\nnode try.ts");
+      run('k2', 'rm try.ts');
+    }
+    if (kind === 'shared') {
+      run('k', 'make deploy', '', ['src/other.ts']);
+      events.push({
+        ...b.turnEnded(''),
+        kind: 'file.located',
+        files: [],
+        shared: { callId: 'k', paths: [whole('src/other.ts')] },
+      } as unknown as StoredEvent);
+    }
+    if (check === 'after') tests('t');
+    events.push(b.turnEnded('Done.'));
+    const { view, trust } = fold(events);
+    const said = {
+      verdict: `${view.verdict.headline}. ${view.verdict.because ?? ''}`,
+      brief: (composeCanvasSpec(view).brief?.moves ?? [])
+        .filter((move) => move.kind === 'epistemic-verification')
+        .flatMap((move) => move.segments)
+        .map((segment) => ('text' in segment ? segment.text : segment.label))
+        .join(''),
+      open: querySession('what is not verified?', view).summary,
+      left: querySession('what is left?', view).summary,
+    };
+    const row = view.changes.files.find((file) => file.path.endsWith(NAMES[kind]));
+    return { ...said, trust, row, all: Object.values(said) };
+  }
+
+  const KINDS: Kind[] = ['document', 'shared', 'words', 'scratch'];
+
+  it.each(KINDS)('claims no check when none ran, for one alone: %s', (kind) => {
+    const { all, trust, row } = page(kind, 'never', false);
+    expect(row?.verifiedAfter ?? false).toBe(false);
+    expect(trust).not.toBe('verified');
+    for (const sentence of all.slice(0, 3)) expect(sentence).not.toMatch(CLAIMS);
+  });
+
+  it.each(KINDS)('claims no check of one that changed after it, alone: %s', (kind) => {
+    const { all, trust, row } = page(kind, 'before', false);
+    expect(row?.verifiedAfter ?? false).toBe(false);
+    expect(trust).not.toBe('verified');
+    for (const sentence of all.slice(0, 3)) expect(sentence).not.toMatch(CLAIMS);
+  });
+
+  it.each(KINDS)('counts it when the check came after it, alone: %s', (kind) => {
+    const { row, trust, brief } = page(kind, 'after', false);
+    // What was made and removed again is no file of the session.
+    if (kind === 'scratch') expect([row, trust]).toEqual([undefined, 'read-only']);
+    else {
+      expect([row?.verifiedAfter, trust]).toEqual([true, 'verified']);
+      expect(brief).toMatch(/covering all 1 (?:known )?modified file /);
+    }
+  });
+
+  it.each(KINDS)('speaks of the code only, beside a file without a check: %s', (kind) => {
+    const none = page(kind, 'never', true);
+    expect(none.trust).toBe('unchecked');
+    for (const sentence of none.all) expect(sentence).not.toMatch(CLAIMS);
+    const { brief, open, left, trust, row } = page(kind, 'before', true);
+    expect(trust).toBe('verified');
+    expect(row?.verifiedAfter ?? false).toBe(false);
+    if (kind === 'scratch') {
+      expect(brief).toContain('covering all 1 modified file ');
+      return;
+    }
+    expect(brief).toMatch(/covering 1 of 2 (?:known )?modified files/);
+    expect(brief).toContain(NAMES[kind]);
+    expect(open).toMatch(/^The edited file was verified/);
+    expect(open).toContain(NAMES[kind]);
+    if (kind !== 'document') expect(left).toContain(`${NAMES[kind]}: `);
+  });
+
+  it('says of files that all changed beside another session that they did', () => {
+    const { verdict } = page('shared', 'never', false);
+    expect(verdict).toContain('The file changed while another session worked in the same folder.');
+    expect(verdict).not.toContain('named by commands');
+  });
+});
+
 describe('what the page says of a document that no check has to cover', () => {
   const words = (...steps: Step[]) => {
     const { view } = session(...steps);

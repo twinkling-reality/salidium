@@ -835,7 +835,9 @@ function verdict(
   const open = judged.uncovered.length;
   const named =
     files.length > 0 && files.every((file) => file.inferred)
-      ? `The file${files.length === 1 ? ' is' : 's are'} named by commands, no record shows the change.`
+      ? files.every((file) => file.shared)
+        ? `The file${files.length === 1 ? '' : 's'} changed while another session worked in the same folder.`
+        : `The file${files.length === 1 ? ' is' : 's are'} named by commands, no record shows the change.`
       : undefined;
   const counted = changed - judged.aside.size;
   if (changed > 0 && open > 0)

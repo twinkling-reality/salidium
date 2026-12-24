@@ -1420,7 +1420,9 @@ export function querySession(
           }`;
       const later = view.verified.mayHaveChanged ?? besideChecks(files);
       if (later) summary += ` ${later}`;
-      const open = view.verified.mayHaveChanged || files.some((f) => f.aside && sourceOf(f));
+      const open =
+        view.verified.mayHaveChanged ||
+        files.some((f) => f.aside && !f.verifiedAfter && sourceOf(f));
       tone = staticOnly || open ? 'neutral' : 'good';
     }
 
@@ -1542,6 +1544,7 @@ export function querySession(
       })),
       ...unverifiedFiles.slice(0, 4).map((f) => fileToEvidence(f, options.cwd)),
     ];
+    const maybeOpen = besideChecks(files.filter(sourceOf));
     const parts: string[] = [];
     if (waiting)
       parts.push(`waiting on ${waiting.kind} (${cleanProse(clip(waiting.summary, 80))})`);
@@ -1558,11 +1561,20 @@ export function querySession(
       intent: 'remaining',
       coverage: 'direct',
       epistemic: waiting?.epistemic ?? 'inferred',
-      tone: waiting || failingRuns.length > 0 ? 'bad' : parts.length > 0 ? 'warn' : 'good',
+      tone:
+        waiting || failingRuns.length > 0
+          ? 'bad'
+          : parts.length > 0
+            ? 'warn'
+            : maybeOpen
+              ? 'neutral'
+              : 'good',
       summary:
         parts.length > 0
           ? `Still open: ${parts.join(', ')}.`
-          : 'No remaining items, active waits, or unverified edits are open.',
+          : ['No remaining items, active waits, or unverified edits are open.', maybeOpen]
+              .filter(Boolean)
+              .join(' '),
       evidence: dedupeEvidence(evidence),
       matchedFiles: unverifiedFiles.slice(0, 6),
       matchedRuns: failingRuns.slice(0, 4),
