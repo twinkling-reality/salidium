@@ -168,6 +168,8 @@ function steps(command: string): Step[] {
   while (at < command.length) {
     const char = command[at] ?? '';
     const next = command[at + 1] ?? '';
+    const compared =
+      next === char && begun < 0 && (char === '(' || char === '[') ? comparison(command, at) : 0;
     if (char === ' ' || char === '\t' || char === '\r') {
       endWord();
       BLANK.lastIndex = at;
@@ -228,6 +230,11 @@ function steps(command: string): Step[] {
       const joined = next === char ? char + char : char;
       endStep(joined);
       at += joined.length;
+    } else if (compared > 0) {
+      // What is compared in `[[ a > b ]]` and `(( 3 > 2 ))` is no file.
+      begin(at);
+      text = 'test';
+      at = compared;
     } else if (char === '(') {
       // `name() {` is a function; anything else is a shell of its own.
       endStep('');
@@ -281,6 +288,19 @@ function steps(command: string): Step[] {
   endStep('');
   return out;
 }
+
+/** Where the `[[ ... ]]` or `(( ... ))` that begins here ends, or 0 when it is something else. */
+function comparison(command: string, open: number): number {
+  const text = command.slice(open, open + MAX_COMPARISON);
+  if (text.startsWith('[')) {
+    const whole = /^\[\[\s(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^'"\\])*?\s\]\](?=[\s;&|)]|$)/;
+    return open + (whole.exec(text)?.[0].length ?? -open);
+  }
+  // `((cd a; make); ls)` is a shell in a shell.
+  const end = closing(text, 0);
+  return end < text.length && closing(text, 1) === end - 1 ? open + end + 1 : 0;
+}
+const MAX_COMPARISON = 1000;
 
 /** The place of the bracket that closes the one at `open`, past quotes. */
 function closing(text: string, open: number): number {
@@ -938,6 +958,8 @@ class Reading {
             to === '..' ||
             words.length > 2 ||
             (!looksLikeFile(to.replaceAll('*', 'x')) &&
+              // `pay.log` and `pay.ts.bak` are files, `conf.d` and `Shop.app` folders.
+              !/[^/.]\.(?!(?:d|app|bundle|framework|xcodeproj)$)[a-z]\w{0,7}$/i.test(to) &&
               from !== undefined &&
               looksLikeFile(from.replaceAll('*', 'x')));
           if (from === undefined ? folder : whole && !looksLikeFile(from)) {

@@ -51,6 +51,12 @@ describe('files a command changes, read from its words', () => {
     ["git apply <<'EOF'\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\nEOF", ['a.js']],
     ['bash -c "echo a > a.js"', ['a.js']],
     ['curl -sSo a.json https://example.com', ['a.json']],
+    ['[[ a > b ]] && echo x > c.js', ['c.js']],
+    ['[[ -f a && "x ]] y" > b ]]; echo x > c.js', ['c.js']],
+    ['if (( 3 > 2 )); then echo x > c.js; fi', ['c.js']],
+    ['((cd web; echo x > a.js); echo x > c.js)', ['web/a.js', 'c.js']],
+    ['cp src/pay.js pay.log', ['pay.log']],
+    ['cp src/pay.js conf.d', ['conf.d/pay.js']],
   ])('%s', (command, expected) => {
     expect(files(command)).toEqual(expected);
   });
