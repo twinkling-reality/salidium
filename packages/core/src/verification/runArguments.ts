@@ -16,9 +16,13 @@ export function reportsNothing(runner: string, text: string): boolean {
 
 /** Options that choose some of the tests, whatever their value is. */
 const NARROWING =
-  /(?:^|\s)(?:-k|-t|-m|--grep|-g|--grep-invert|-G|--filter|--skip|-run|-skip|-?-only-testing(?::\S+)?|-?-skip-testing(?::\S+)?|--testNamePattern|--testPathPatterns?|--testPathIgnorePatterns|--tests|-Dtest|-pl|--shard|--changed|--onlyChanged|--onlyFailures|--only-changed|--last-failed|--lf|--related|--findRelatedTests|--package|--exclude|--lib|--bins?|--doc|--example|--deselect|--ignore|--testsuite|--group)(?=\s|=|$)/;
+  /(?:^|\s)(?:-k|-t|-m|--grep|-g|--grep-invert|-G|--filter|--skip|-run|-skip|-?-only-testing(?::\S+)?|-?-skip-testing(?::\S+)?|--testNamePattern|--testPathPatterns?|--testPathIgnorePatterns|--tests|-Dtest|-pl|--shard|--changed|--onlyChanged|--onlyFailures|--only-changed|--last-failed|--lf|--related|--findRelatedTests|--package|--exclude|--selectProjects|--ignoreProjects|--test-name-pattern|--test-skip-pattern|--test-only|--lib|--bins?|--doc|--example|--deselect|--ignore|--testsuite|--group)(?=\s|=|$)/;
 
 export const choosesPart = (option: string) => NARROWING.test(option);
+
+/** Go takes the folder it stands in and nothing below, unless it is told `./...`. */
+export const staysInFolder = (check: string) =>
+  /^go\s+(?:test|vet|build)(?=\s|$)/.test(check) && !/(?:^|[\s/])\.\.\.(?=\s|$)/.test(check);
 
 /** Options whose next word is a value and never a file or a name to run. */
 const VALUED = new Set(
@@ -36,6 +40,7 @@ const VALUED = new Set(
     '--max-warnings --cache-location'
   ).split(' '),
 );
+export const takesValue = (option: string) => VALUED.has(option);
 /** `-v` takes a value for dotnet only. */
 const valued = (runner: string, option: string) =>
   VALUED.has(option) && (option !== '-v' || runner === 'dotnet');
@@ -89,10 +94,14 @@ const runsAll = (script: string) =>
 export function isNarrowed(runner: string, method: string, text: string): boolean {
   if (NARROWING.test(text)) return true;
   // One project of the settings, not another folder as for the compiler.
-  if (/^(?:vitest|playwright)$/.test(runner) && /\s--project(?=\s|=)/.test(text)) return true;
+  const script = runner === 'npm-script';
+  const ofTests = /^(?:vitest|playwright)$/.test(runner) || (script && method === 'test');
+  if (ofTests && /\s--project(?=\s|=)/.test(text)) return true;
+  // The short forms of `--onlyChanged` and `--onlyFailures`.
+  if ((runner === 'jest' || (script && method === 'test')) && /\s-[of](?=\s|$)/.test(text))
+    return true;
   // `discover -s tests` looks in the usual place; another folder or pattern is a part.
   if (runner === 'unittest' && /\s(?:-p|--pattern)(?=\s|=)/.test(text)) return true;
-  const script = runner === 'npm-script';
   let words = text.split(/\s+/).slice(1);
   if (script) {
     // `npm run test:unit -- a.test.ts`: the manager's own words end at the script's name.

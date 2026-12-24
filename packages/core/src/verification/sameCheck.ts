@@ -4,7 +4,7 @@
  * where its command is known to run what the other one ran.
  */
 
-import { choosesPart } from './runArguments.ts';
+import { choosesPart, scriptOfRun, staysInFolder, takesValue } from './runArguments.ts';
 
 export interface NamedCheck {
   method: string;
@@ -25,6 +25,11 @@ interface Target {
   make?: true;
   /** Variables and options that may change what is checked. */
   settings: readonly string[];
+}
+
+interface Known extends Target {
+  /** The command without the options that change nothing about what it checks. */
+  essence: string;
 }
 
 /** Runners whose second word says what they do. */
@@ -59,13 +64,13 @@ const OTHER_PROJECT =
 
 /** Options that change how a run goes or what it prints, and nothing about what it checks. */
 const HARMLESS =
-  /^(?:--?(?:reporters?|test-reporter|silent|verbose|quiet|nologo|no-?colou?rs?|colou?rs?|ci|bail|fail-?fast|maxfail|exitfirst|maxWorkers|minWorkers|workers|jobs|runInBand|pool|no-file-parallelism|parallel|numprocesses|tb|outputFile|output-file|noEmit|pretty|format|formatter|cache|no-cache|cache-location|run|no-watch|watch=false|watchAll=false|fix|write|apply|update|updateSnapshot|update-snapshots|progress|stacktrace|info|console|batch-mode|locked|frozen|offline|message-format|nocapture|show-output|no-fail-fast|keep-going|no-coverage|coverage=false|coverageReporters|coverageDirectory|cov-report|count|timeout|testTimeout|test-timeout|hookTimeout|if-present|no-build|no-restore|logger|derivedDataPath|resultBundlePath|test|ntp|showLocals|durations)(?:=.*)?|-[qvxs]+|-[jnTwloBfiuU]\d*|-r[A-Za-z]?)$/;
+  /^(?:--?(?:reporters?|test-reporter|silent|verbose|quiet|nologo|no-?colou?rs?|colou?rs?|ci|bail|fail-?fast|maxfail|exitfirst|maxWorkers|minWorkers|workers|jobs|runInBand|pool|no-file-parallelism|parallel|numprocesses|tb|outputFile|output-file|noEmit|pretty|format|formatter|cache|no-cache|cache-location|run|no-watch|watch=false|watchAll=false|fix|write|apply|update|updateSnapshot|update-snapshots|progress|stacktrace|info|console|batch-mode|locked|frozen|offline|message-format|nocapture|show-output|no-fail-fast|keep-going|no-coverage|coverage=false|coverageReporters|coverageDirectory|cov-report|coverprofile|covermode|count|timeout|testTimeout|test-timeout|hookTimeout|if-present|no-header|no-summary|forceExit|detectOpenHandles|test-threads|no-build|no-restore|logger|derivedDataPath|resultBundlePath|test|ntp|showLocals|durations)(?:=.*)?|-[qvxs]+|-[jnTwloBfiuU]\d*|-r[A-Za-z]?)$/;
 /** The same, with a value in the next word. */
 const HARMLESS_VALUED =
-  /^(?:--?(?:reporters?|test-reporter|maxfail|maxWorkers|minWorkers|workers|jobs|pool|numprocesses|tb|outputFile|output-file|format|formatter|cache-location|message-format|coverageReporters|coverageDirectory|cov-report|count|timeout|testTimeout|test-timeout|hookTimeout|logger|derivedDataPath|resultBundlePath|console|durations)|-[jnTlof])$/;
+  /^(?:--?(?:reporters?|test-reporter|maxfail|maxWorkers|minWorkers|workers|jobs|pool|numprocesses|tb|outputFile|output-file|format|formatter|cache-location|message-format|coverageReporters|coverageDirectory|cov-report|coverprofile|covermode|count|timeout|testTimeout|test-timeout|hookTimeout|test-threads|logger|derivedDataPath|resultBundlePath|console|durations)|-[jnTlof])$/;
 /** What a pass may have on top of the failure it answers: it checks more. */
 const CHECKS_MORE =
-  /^(?:--coverage|--cov(?:=.*)?|-cover|-race|--max-warnings=0|--workspace|--all|--all-targets|--include-ignored|--strict|--build)$/;
+  /^(?:--coverage|--cov(?:=.*)?|-cover|-race|--max-warnings=\d+|--workspace|--all|--all-targets|--include-ignored|--strict|--build)$/;
 
 /** The options that may change what is checked. A file, a name or a filter only says which part. */
 function readSettings(words: readonly string[], program: string): string[] {
@@ -84,22 +89,39 @@ function readSettings(words: readonly string[], program: string): string[] {
       !choosesPart(word)
     ) {
       // `--max-warnings 0` and `--max-warnings=0`. A file behind a switch is no value of it.
-      if (!word.includes('=') && next && /^(?:\d+|\w+)$/.test(next.replace(/["']/g, ''))) {
-        word += `=${next.replace(/["']/g, '')}`;
-        i += 1;
-      }
+      const value = next?.replace(/["']/g, '');
+      if (!word.includes('=') && value && !value.startsWith('-'))
+        if (takesValue(word) || /^\.?\w+(?:,\.?\w+)*$/.test(value)) {
+          word += `=${value}`;
+          i += 1;
+        }
       out.push(word);
     }
   }
   return out;
 }
 
+const warnings = (setting: string) => /^--max-warnings=(\d+)$/.exec(setting)?.[1];
+
 /** Whether a pass with these settings checked at least what a failure with those did. */
 function asMuch(pass: Target, failure: Target): boolean {
+  const allowed = Number(pass.settings.map(warnings).find((n) => n !== undefined));
+  const asStrict = (setting: string) => allowed <= Number(warnings(setting));
   return (
-    failure.settings.every((one) => pass.settings.includes(one)) &&
+    failure.settings.every((one) => pass.settings.includes(one) || asStrict(one)) &&
     pass.settings.every((one) => failure.settings.includes(one) || CHECKS_MORE.test(one))
   );
+}
+
+function readEssence(check: string): string {
+  const words = check.split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i] ?? '';
+    if (choosesPart(word) || !HARMLESS.test(word)) out.push(word);
+    else if (HARMLESS_VALUED.test(word) && /^(?![-./])[^/.]+$/.test(words[i + 1] ?? '-')) i += 1;
+  }
+  return out.join(' ');
 }
 
 function readTarget(check: string): Target {
@@ -150,16 +172,25 @@ function readTarget(check: string): Target {
 }
 
 /** A session runs the same few commands again and again, and each is compared with all the others. */
-const targets = new Map<string, Target>();
-function targetOf(run: NamedCheck): Target {
+const targets = new Map<string, Known>();
+function targetOf(run: NamedCheck): Known {
   const check = run.check ?? run.command ?? '';
   let target = targets.get(check);
   if (!target) {
     if (targets.size >= 2000) targets.clear();
-    target = readTarget(check);
+    target = { ...readTarget(check), essence: readEssence(check) };
     targets.set(check, target);
   }
   return target;
+}
+
+export const essenceOf = (run: NamedCheck): string => targetOf(run).essence;
+
+/** Whether two commands run the same part, one of them with other options for its output or speed. */
+export function isSamePart(a: NamedCheck, b: NamedCheck): boolean {
+  const essence = essenceOf(a);
+  // What an option of a script of the project means is written in the script.
+  return essence !== '' && essence === essenceOf(b) && scriptOfRun(essence) === undefined;
 }
 
 /**
@@ -190,8 +221,13 @@ export function runsAllOf(whole: NamedCheck, part: NamedCheck): boolean {
         (DOES_ALL_OF[a.name]?.includes(b.name) ?? false) ||
         (a.name === 'gradle test' && /^gradle :[\w:-]+:test$/.test(b.name))
       );
+    if (staysInFolder(whole.check ?? '') && !staysInFolder(part.check ?? '')) return false;
     const everyProject = a.name === 'tsc' && /\s(?:-b|--build)(?=\s|$)/.test(whole.check ?? '');
-    return a.options === b.options || everyProject;
+    // Without `--project` these run all projects of the same settings.
+    const oneOfAll =
+      /^(?:vitest|playwright test)$/.test(a.name) &&
+      a.options === b.options.replace(/(?:^| )-p \S+/g, '').trim();
+    return a.options === b.options || everyProject || oneOfAll;
   }
   const [script, direct] = a.kind === 'script' ? [a, b] : [b, a];
   if (!GENERAL.test(script.name) || !whole.runner || !part.runner) return false;

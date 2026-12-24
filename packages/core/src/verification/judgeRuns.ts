@@ -1,7 +1,7 @@
 import { isCodeCoveringMethod } from './deriveVerification.ts';
-import { isWithinFolder, resolveFolder } from './folders.ts';
-import { mayLookAt } from './runArguments.ts';
-import { familyOf, runsAllOf } from './sameCheck.ts';
+import { isWithinFolder, pathBelow, resolveFolder } from './folders.ts';
+import { mayLookAt, staysInFolder } from './runArguments.ts';
+import { essenceOf, familyOf, isSamePart, runsAllOf } from './sameCheck.ts';
 
 /**
  * The one judgment of what a session's checks show. The report, the session list, the brief, the
@@ -78,7 +78,11 @@ export function coversFile(run: JudgedRun, file: JudgedFile, base?: string): boo
   if (isScratchPath(file.path, base)) return true;
   if (run.folder === null) return false;
   const path = resolveFolder(base, file.path);
-  return path === null || isWithinFolder(run.folder, path);
+  if (path === null) return true;
+  return (
+    isWithinFolder(run.folder, path) &&
+    !(staysInFolder(run.check ?? '') && pathBelow(run.folder, path).includes('/'))
+  );
 }
 
 /**
@@ -151,7 +155,9 @@ function repeats(later: JudgedRun, earlier: JudgedRun): boolean {
   const check = earlier.check ?? earlier.command;
   const samePlace = sameFolder(later.folder, earlier.folder);
   if (check !== undefined && check === (later.check ?? later.command) && samePlace) return true;
-  if (later.method !== earlier.method || later.scope === 'partial') return false;
+  if (later.method !== earlier.method) return false;
+  if (later.scope === 'partial')
+    return earlier.scope === 'partial' && samePlace && isSamePart(later, earlier);
   if (!runsAllOf(later, earlier)) return false;
   if (samePlace) return true;
   return Boolean(later.folder && earlier.folder && isWithinFolder(later.folder, earlier.folder));
@@ -204,14 +210,14 @@ class RunIndex<T extends JudgedRun> {
       else map.set(key, [run]);
     };
     const family = familyOf(run);
-    put(this.#byCheck, run.check ?? run.command ?? '');
+    put(this.#byCheck, essenceOf(run));
     put(this.#all, family);
     if (run.scope !== 'partial') put(this.#full, family);
   }
 
   /** Runs that may look at everything `run` did, or, with `parts`, whose all it may look at. */
   *near(run: JudgedRun, parts = false): Generator<T> {
-    yield* this.#byCheck.get(run.check ?? run.command ?? '') ?? [];
+    yield* this.#byCheck.get(essenceOf(run)) ?? [];
     if (parts && run.scope === 'partial') return;
     const lists = parts ? this.#all : this.#full;
     const family = familyOf(run);
@@ -228,7 +234,7 @@ function some<T>(items: Iterable<T>, test: (item: T) => boolean): boolean {
 /**
  * The checks that still fail, newest first, each once. A failure stays open until the same check
  * passes, or a full check that is known to hold it passes in its folder or above. A later edit, a
- * subset, another script or a run whose result nobody saw closes nothing.
+ * smaller part, another script or a run whose result nobody saw closes nothing.
  */
 export function openFailures<T extends JudgedRun>(runs: readonly T[]): T[] {
   if (!runs.some(isFailure)) return [];

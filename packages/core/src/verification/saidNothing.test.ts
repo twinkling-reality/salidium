@@ -184,6 +184,9 @@ describe('a script of the project that prints results of tests', () => {
     const run = './scripts/check.sh || true';
     expect(session(PAY, TESTS, { run, prints: FAIL }).trust).toBe('failed');
     expect(session(PAY, { run, prints: FAIL }, { run, prints: PASS }).trust).toBe('unchecked');
+    // What `-q` means is written in the script.
+    const quick = { run: './scripts/check.sh -q || true', prints: PASS };
+    expect(session(PAY, { run, prints: FAIL }, quick).trust).toBe('failed');
   });
 
   it('adds nothing beside a run of all tests, and none that printed no result', () => {
@@ -236,6 +239,16 @@ describe('a script that runs some of the tests', () => {
     'is the whole by custom: %s',
     (run) => expect(session(PAY, { run, prints: PASS }).trust).toBe('verified'),
   );
+});
+
+describe('a check of Go in one folder', () => {
+  it('says nothing about the folders below', () => {
+    const run = { run: 'go test .', prints: 'ok  \tshop\t0.1s\n' };
+    expect(session('pay.go', run).trust).toBe('verified');
+    expect(session('api/pay.go', run).trust).toBe('unchecked');
+    expect(session('api/pay.go', { ...run, run: 'cd api && go test .' }).trust).toBe('verified');
+    expect(session('api/pay.go', { ...run, run: 'go test ./...' }).trust).toBe('verified');
+  });
 });
 
 describe('a check that is not there', () => {

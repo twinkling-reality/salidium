@@ -308,7 +308,7 @@ function readManagerOptions(tokens: string[], words: Words): string[] {
 
 /** Variables that change what a run prints or where it finds its programs, not what it checks. */
 const HARMLESS_VARIABLE =
-  /^(?:CI|NO_COLOR|FORCE_COLOR|CLICOLOR\w*|TERM|COLUMNS|LINES|LANG|LC_\w+|PATH|HOME|TMPDIR|NODE_ENV=test$|npm_config_\w+|PYTHONUNBUFFERED|PYTHONDONTWRITEBYTECODE|RUST_BACKTRACE|DEBUG|NODE_NO_WARNINGS|PAGER|GIT_PAGER)(?:=|$)/;
+  /^(?:CI|NO_COLOR|FORCE_COLOR|CLICOLOR\w*|TERM|COLUMNS|LINES|LANG|LC_\w+|PATH|HOME|TMPDIR|NODE_ENV=test$|NODE_OPTIONS=["']?(?:\s*--(?:max-old-space-size|max-semi-space-size|stack-size|no-warnings|trace-warnings|no-deprecation|enable-source-maps|experimental-vm-modules)(?:=\d+)?)+["']?$|PYTHONPATH|npm_config_\w+|PYTHONUNBUFFERED|PYTHONDONTWRITEBYTECODE|RUST_BACKTRACE|DEBUG|NODE_NO_WARNINGS|PAGER|GIT_PAGER)(?:=|$)/;
 
 /** One segment as "<command word> <args>", without assignments, wrappers and launchers. */
 function normalize(segment: string): Words | undefined {

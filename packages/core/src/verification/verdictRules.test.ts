@@ -469,6 +469,19 @@ describe('which pass closes which failure', () => {
     ['E2E=1 npm test', 'npm test'],
     ['npm test', 'SUITE=unit npm test'],
     ['npm test', 'npm test -- --some-option'],
+    ['go test ./...', 'go test .'],
+    ['go test ./...', 'go test'],
+    ['go vet ./...', 'go vet .'],
+    ['npx jest', 'npx jest -o'],
+    ['npx jest', 'npx jest -f'],
+    ['npm test', 'npm test -- --project ui'],
+    ['go test -tags api,db ./...', 'go test -tags api,web ./...'],
+    ['cargo test --features api,db', 'cargo test --features api,web'],
+    ['npx eslint . --ext .ts,.tsx', 'npx eslint . --ext .js'],
+    ['npx eslint . --max-warnings 0', 'npx eslint . --max-warnings 50'],
+    ['npx vitest run --project ui', 'npx vitest run --project api'],
+    ['npx vitest run a.test.ts', 'npx vitest run b.test.ts --reporter=verbose'],
+    ['go test -run TestPay ./...', 'go test -run TestCart -v ./...'],
   ])('%s is not answered by %s', (failed, passed) => {
     expect(session([A, failing(failed), { run: passed }]).trust?.state).toBe('failed');
   });
@@ -494,6 +507,17 @@ describe('which pass closes which failure', () => {
     ['npx jest -i pay', 'npx jest --maxWorkers 2 --silent'],
     ['pytest -x -k pay', 'pytest -q --cov=shop'],
     ['make test', 'make -j4 test'],
+    ['npx vitest run --project ui', 'npx vitest run'],
+    ['npx playwright test --project=chromium', 'npx playwright test'],
+    ['npx eslint . --max-warnings 50', 'npx eslint . --max-warnings 0'],
+    ['npx vitest run', 'NODE_OPTIONS=--max-old-space-size=4096 npx vitest run'],
+    ['pytest', 'PYTHONPATH=. pytest --no-header'],
+    ['npx jest', 'npx jest --forceExit'],
+    ['go test ./...', 'go test -coverprofile=c.out ./...'],
+    ['go test .', 'go test ./...'],
+    ['cargo test', 'cargo test -- --test-threads=1'],
+    ['npx vitest run a.test.ts', 'npx vitest run a.test.ts --reporter=verbose'],
+    ['pytest -k pay', 'pytest -k pay -x --tb short'],
   ])('%s is answered by %s', (failed, passed) => {
     expect(session([A, failing(failed), { run: passed }]).trust?.state).not.toBe('failed');
   });
