@@ -1,17 +1,25 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { readDaemonJson } from '@salidium/daemon';
 import { type ProviderIntegration, providerIntegrations } from '../integrations.ts';
 import { inspectMacOSService } from '../macosService.ts';
 import type { CompanionCliIo } from './companion.ts';
 import { installMcpClientConfigs, type McpClientTarget } from './mcpInstall.ts';
 import { serviceCommand } from './service.ts';
-import { presenceOf, salidiumHome, setCollectionState, stopDaemon, VERSION } from './shared.ts';
+import {
+  type Presence,
+  presenceOf,
+  salidiumHome,
+  setCollectionState,
+  stopDaemon,
+  VERSION,
+} from './shared.ts';
 
 /** What runs in the background, which tests replace: nothing here may reach a real login service. */
 export interface BackgroundParts {
   serviceInstalled(): boolean;
-  daemonRunning(): Promise<boolean>;
+  daemon(): Promise<Presence>;
   /** Stops all of it and removes the login service. Throws when something still runs. */
   remove(): Promise<void>;
 }
@@ -24,6 +32,17 @@ export interface UninstallOptions {
   background?: BackgroundParts;
 }
 
+/** Why the daemon was not ended, or nothing when it is gone. */
+export function daemonLeft(
+  stopped: Awaited<ReturnType<typeof stopDaemon>>,
+  home: string,
+): string | undefined {
+  if (!stopped || stopped.exited) return undefined;
+  if (stopped.signaled) return `process ${stopped.pid} was asked to stop and is still running`;
+  // After a crash the number in the record can belong to any program, which nobody asked anything.
+  return `process ${stopped.pid} did not answer as Salidium, so it was left alone. See what it is with: ps -p ${stopped.pid}. If it is another program, delete ${join(home, 'daemon.json')} and run this again`;
+}
+
 const background: BackgroundParts = {
   serviceInstalled() {
     const service = inspectMacOSService({
@@ -33,18 +52,14 @@ const background: BackgroundParts = {
     });
     return service.installed || service.leftBehind;
   },
-  daemonRunning: async () => (await presenceOf(readDaemonJson(salidiumHome))) !== 'absent',
+  daemon: () => presenceOf(readDaemonJson(salidiumHome)),
   async remove() {
-    if (background.serviceInstalled()) {
-      if ((await serviceCommand('uninstall', { json: false, quiet: true })) !== 0)
-        throw new Error('it was asked to stop and is still running');
-      return;
-    }
+    if (background.serviceInstalled())
+      await serviceCommand('uninstall', { json: false, quiet: true });
     // An agent session that is open still has its hooks. The marker makes them save nothing.
-    if (existsSync(salidiumHome)) await setCollectionState('pause', 'stop');
-    const stopped = await stopDaemon();
-    if (stopped && !stopped.exited)
-      throw new Error(`process ${stopped.pid} was asked to stop and is still running`);
+    else if (existsSync(salidiumHome)) await setCollectionState('pause', 'stop');
+    const left = daemonLeft(await stopDaemon(), salidiumHome);
+    if (left) throw new Error(left);
   },
 };
 
@@ -86,13 +101,16 @@ export async function runUninstallCommand(
         `The server named salidium in ${target}, which Salidium did not add: ${configPath}`,
     );
   const service = parts.serviceInstalled();
-  const running = await parts.daemonRunning();
+  const daemon = await parts.daemon();
 
   const found = [
     ...hooks.map(({ agent, state }) => `Hooks of ${agent.name}: ${state.settingsPath}`),
     ...servers.map(({ target, configPath }) => `MCP server in ${target}: ${configPath}`),
     ...(service ? ['Login service and menu bar'] : []),
-    ...(running ? ['Salidium running in the background'] : []),
+    ...(daemon === 'reachable' ? ['Salidium running in the background'] : []),
+    ...(daemon === 'unresponsive'
+      ? ['Salidium in the background, if it still runs: it does not answer']
+      : []),
   ];
   if (found.length === 0) {
     io.out('Salidium is not connected to any agent, and nothing of it is running.\n');

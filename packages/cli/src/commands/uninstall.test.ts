@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { providerIntegrations } from '../integrations.ts';
 import { installMcpClientConfigs } from './mcpInstall.ts';
-import { type BackgroundParts, runUninstallCommand } from './uninstall.ts';
+import { type BackgroundParts, daemonLeft, runUninstallCommand } from './uninstall.ts';
 
 const roots: string[] = [];
 const daemons: ChildProcess[] = [];
@@ -61,7 +61,7 @@ async function uninstall(
       yes,
       background: {
         serviceInstalled: () => false,
-        daemonRunning: async () => false,
+        daemon: async () => 'absent',
         remove: async () => {
           // What agents call goes first, so that nothing calls a Salidium that is gone.
           calls.push(context.read(SETTINGS).includes('relay.sh') ? 'too early' : 'background');
@@ -84,7 +84,7 @@ describe('salidium uninstall', () => {
     const { code, out, calls } = await uninstall(context, {
       yes: true,
       serviceInstalled: () => true,
-      daemonRunning: async () => true,
+      daemon: async () => 'reachable',
     });
     expect(code).toBe(0);
     for (const line of [
@@ -154,6 +154,23 @@ describe('salidium uninstall', () => {
       `The server named salidium in claude-code, which Salidium did not add: ${join(context.userHome, '.claude.json')}`,
     );
     expect(context.read('.claude.json')).toBe(other);
+  });
+
+  it('does not call a process Salidium that does not answer as it', async () => {
+    const context = connected();
+    const { out } = await uninstall(context, { answer: false, daemon: async () => 'unresponsive' });
+    expect(out).not.toContain('Salidium running in the background');
+    expect(out).toContain('Salidium in the background, if it still runs: it does not answer');
+
+    const left = { pid: 7, exited: false, signaled: false };
+    // The number in daemon.json can belong to another program by now, which was never asked.
+    expect(daemonLeft(left, '/s')).toMatch(/^process 7 did not answer as Salidium, .*left alone/);
+    expect(daemonLeft(left, '/s')).toContain(join('/s', 'daemon.json'));
+    expect(daemonLeft({ ...left, signaled: true }, '/s')).toBe(
+      'process 7 was asked to stop and is still running',
+    );
+    expect(daemonLeft({ ...left, signaled: true, exited: true }, '/s')).toBeUndefined();
+    expect(daemonLeft(undefined, '/s')).toBeUndefined();
   });
 
   it('still finds the hooks when the Salidium folder was deleted first', async () => {
