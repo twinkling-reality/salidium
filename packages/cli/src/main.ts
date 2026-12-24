@@ -202,6 +202,8 @@ Usage:
   salidium audit-claims         Measure the claim classifier against every session in your store
                                 --sample=N (default 8), --only=rule, --seed=N, --limit=N, --json
 
+A session is named by its id, by the start or end of that id, or by words of its name, repository
+or path. When two fit, the command names both. For words, show takes the newest.
 Add --help to any command to see only its own lines; nothing runs.
 ${SHORT_NAME_NOTE}
 

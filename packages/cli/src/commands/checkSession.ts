@@ -63,6 +63,13 @@ import type {
   SupersedingSessionRef,
 } from '@salidium/protocol';
 import { plainLine } from '../render.ts';
+import {
+  findStoredSession,
+  pickSession,
+  type SessionRow,
+  sessionNotPicked,
+  sessionSearchQuery,
+} from '../showSession.ts';
 import { presenceOf, salidiumHome } from './shared.ts';
 
 export const CHECK_SESSION_HELP = `Usage:
@@ -75,6 +82,7 @@ Says what is still open in the newest session of this folder, with the same verd
   - Files that import an unverified file and were not changed (needs a project map)
   - Words of the agent that the record contradicts, and announced steps without an edit
   - Sessions at work right now on the same files
+SESSION_ID is the id, its start or end, or words of its name, repository or path.
 When something is open, it prints a brief for the agent. With --fail-on-drift it exits with 2.
 `;
 
@@ -249,10 +257,21 @@ export function rehydrateRunStateFromOpenStore(
   return state;
 }
 
+/** The text a person or an agent gave fits more than one session. The message names them. */
+export class SeveralSessionsError extends Error {
+  readonly sessions: readonly SessionRow[];
+
+  constructor(wanted: string, sessions: readonly SessionRow[]) {
+    super(sessionNotPicked(wanted, { kind: 'several', sessions }).trimEnd());
+    this.sessions = sessions;
+  }
+}
+
 export function loadRunStateFromStore(
   home: string,
   requestedId?: string,
-  options: { cwd?: string } = {},
+  /** `idOnly` keeps the words of a name or a path from finding a session. */
+  options: { cwd?: string; idOnly?: boolean } = {},
 ): RunState | undefined {
   const paths = daemonPaths(home);
   if (!existsSync(paths.db)) return undefined;
@@ -266,13 +285,10 @@ export function loadRunStateFromStore(
       targetId = selected?.id;
       summaryHint = selected;
     } else {
-      const wanted = targetId;
-      const summaries = store.listSessions(SESSIONS_READ);
-      const exact = summaries.find((s) => s.id === wanted || s.id.endsWith(wanted));
-      if (exact) {
-        targetId = exact.id;
-        summaryHint = exact;
-      }
+      const pick = findStoredSession(store, targetId);
+      if (pick.kind === 'none' || (options.idOnly && pick.by === 'words')) return undefined;
+      if (pick.kind === 'several') throw new SeveralSessionsError(targetId, pick.sessions);
+      targetId = pick.session.id;
     }
     if (!targetId) return undefined;
     return rehydrateRunStateFromOpenStore(store, targetId, summaryHint);
@@ -1137,7 +1153,14 @@ export async function runCheckSessionCommand(
   const requestedId = arg && !arg.startsWith('--') ? arg : undefined;
 
   // Fast path: evaluate directly from SQLite store in <10ms if present.
-  let state = loadRunStateFromStore(home, requestedId, { cwd });
+  let state: RunState | undefined;
+  try {
+    state = loadRunStateFromStore(home, requestedId, { cwd });
+  } catch (error) {
+    if (!(error instanceof SeveralSessionsError)) throw error;
+    io.err(`${error.message}\n`);
+    return 1;
+  }
 
   // Fallback to live daemon snapshot if not yet flushed to SQLite.
   if (!state) {
@@ -1164,18 +1187,14 @@ export async function runCheckSessionCommand(
             sessionId = selectSessionForCwd(list, cwd)?.id;
           }
         } else {
-          const wantedId = sessionId;
-          const listRes = await fetch(`http://127.0.0.1:${d.port}/api/sessions`, {
+          const query = encodeURIComponent(sessionSearchQuery(sessionId));
+          const listRes = await fetch(`http://127.0.0.1:${d.port}/api/sessions/search?q=${query}`, {
             headers: { Authorization: `Bearer ${d.token}` },
           });
           if (listRes.ok) {
-            const rawList = (await listRes.json()) as unknown;
-            if (Array.isArray(rawList)) {
-              const matched = (rawList as Array<{ id: string }>).find(
-                (s) => s.id === wantedId || s.id.endsWith(wantedId),
-              );
-              if (matched) sessionId = matched.id;
-            }
+            const { sessions } = (await listRes.json()) as { sessions: SessionSummary[] };
+            const pick = pickSession(sessions, sessionId);
+            if (pick.kind === 'one') sessionId = pick.session.id;
           }
         }
         if (sessionId) {
@@ -1202,7 +1221,7 @@ export async function runCheckSessionCommand(
   if (!state) {
     io.err(
       requestedId
-        ? `Session not found: ${requestedId}\n`
+        ? sessionNotPicked(requestedId, { kind: 'none' })
         : 'No session is recorded for this folder. Name one with its id.\n',
     );
     return 1;

@@ -26,7 +26,14 @@ import {
 } from '@salidium/protocol';
 import { auditClaims, renderAudit } from '../auditClaims.ts';
 import { type BriefPayload, renderBriefReport, renderReport } from '../render.ts';
-import { providerDisplayName, sessionSearchQuery } from '../showSession.ts';
+import {
+  findStoredSession,
+  pickSession,
+  providerDisplayName,
+  sessionLine,
+  sessionNotPicked,
+  sessionSearchQuery,
+} from '../showSession.ts';
 import { liveStoreWriteBlocked, presenceOf, salidiumHome, storeHasWriter } from './shared.ts';
 import { maintenanceCommand } from './status.ts';
 
@@ -86,15 +93,21 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
   const list = wanted ? await search() : undefined;
   const sessions = list ? list.sessions : await api<Summary[]>('/api/sessions');
   /*
-   * An exact id wins wherever it sits in the result; otherwise the newest match, the daemon
-   * having ordered them by recency. The old single pass took the newest row satisfying any of
-   * its three tests, so a fresher path match could outrank the id actually typed.
+   * An id wins wherever it sits in the result. Words take the newest match, the daemon having
+   * ordered them by recency: the name of a repository means the last work in it. A part of an id
+   * means one session, so when two have it a person has to say which.
    */
-  const picked = wanted
-    ? (sessions.find((s) => s.id === wanted) ??
-      sessions.find((s) => s.id.endsWith(wanted)) ??
-      sessions[0])
-    : sessions[0];
+  const pick = wanted ? pickSession(sessions, wanted) : undefined;
+  if (wanted && pick?.kind === 'several' && pick.by === 'id') {
+    process.stderr.write(sessionNotPicked(wanted, pick));
+    return 1;
+  }
+  const picked =
+    pick === undefined || pick.kind === 'several'
+      ? (pick?.sessions ?? sessions)[0]
+      : pick.kind === 'one'
+        ? pick.session
+        : undefined;
   if (!picked) {
     // `total` is counted over the store by the same predicate the query used, so this says how
     // much was actually looked at rather than how much happened to be on a page.
@@ -260,9 +273,24 @@ export async function runReingestCommand(arg: string | undefined, argv: string[]
   let missing = 0;
   try {
     const sources = store.reingestSources();
-    const matching = target
-      ? sources.filter((s) => s.sessionId === target || s.sessionId.endsWith(target))
-      : sources;
+    let matching = sources;
+    if (target) {
+      let pick = findStoredSession(store, target);
+      // A file can be known while its session has no record yet.
+      if (pick.kind === 'none')
+        pick = pickSession(
+          [...new Set(sources.map((s) => s.sessionId))]
+            .filter((id) => id.toLowerCase().includes(sessionSearchQuery(target).toLowerCase()))
+            .map((id) => ({ id })),
+          target,
+        );
+      if (pick.kind !== 'one') {
+        process.stderr.write(sessionNotPicked(target, pick));
+        return 1;
+      }
+      const { id } = pick.session;
+      matching = sources.filter((s) => s.sessionId === id);
+    }
     if (matching.length === 0) {
       process.stderr.write(
         target ? `no session files recorded for ${target}\n` : 'no session files recorded\n',
@@ -690,14 +718,18 @@ export async function runPinCommand(
   if (await liveStoreWriteBlocked(`${cmd} a session`)) return 2;
   const store = new SqliteStore(db);
   try {
-    if (!store.pinSession(arg, cmd === 'pin')) {
-      process.stderr.write(`unknown session: ${arg}\n`);
+    const pick = findStoredSession(store, arg);
+    if (pick.kind !== 'one') {
+      process.stderr.write(sessionNotPicked(arg, pick));
       return 1;
     }
+    store.pinSession(pick.session.id, cmd === 'pin');
+    process.stdout.write(
+      `${cmd === 'pin' ? 'Pinned' : 'No longer pinned'}: ${sessionLine(pick.session)}\n`,
+    );
   } finally {
     store.close();
   }
-  process.stdout.write(`${arg} is ${cmd === 'pin' ? 'pinned' : 'no longer pinned'}.\n`);
   return 0;
 }
 
@@ -711,9 +743,19 @@ export async function runForgetCommand(
     return 2;
   }
   if (!assumeYes) {
-    process.stderr.write(
-      'Forgetting removes the whole session and cannot be undone from Salidium. Re-run with --yes.\n',
-    );
+    const store = new SqliteStore(db, { readOnly: true });
+    try {
+      const pick = findStoredSession(store, arg);
+      if (pick.kind !== 'one') {
+        process.stderr.write(sessionNotPicked(arg, pick));
+        return 1;
+      }
+      process.stderr.write(
+        `Forgetting removes the whole session and cannot be undone from Salidium:\n  ${sessionLine(pick.session)}\nTo forget it: npx salidium forget ${pick.session.id} --yes\n`,
+      );
+    } finally {
+      store.close();
+    }
     return 2;
   }
   const running = readDaemonJson(salidiumHome);
@@ -724,17 +766,28 @@ export async function runForgetCommand(
     return 2;
   }
   const store = new SqliteStore(db);
+  let id: string;
   try {
-    if (!store.forgetSession(arg)) {
-      process.stderr.write(`unknown session: ${arg}\n`);
+    const pick = findStoredSession(store, arg);
+    if (pick.kind !== 'one') {
+      process.stderr.write(sessionNotPicked(arg, pick));
       return 1;
     }
-    sayLeftBehind(eraseTraces(store, [arg]));
+    id = pick.session.id;
+    // Words can fit a session a person did not think of, and this cannot be taken back.
+    if (pick.by === 'words') {
+      process.stderr.write(
+        `This matches ${arg}:\n  ${sessionLine(pick.session)}\nForgetting cannot be undone, so name it by its id: npx salidium forget ${id} --yes\n`,
+      );
+      return 2;
+    }
+    store.forgetSession(id);
+    sayLeftBehind(eraseTraces(store, [id]));
   } finally {
     store.close();
   }
   process.stdout.write(
-    `Forgot ${arg}. If the session is continued, Salidium does not record the new work either.\n`,
+    `Forgot ${id}. If the session is continued, Salidium does not record the new work either.\n`,
   );
   return 0;
 }

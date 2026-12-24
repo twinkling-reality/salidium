@@ -1,4 +1,11 @@
-import { type DaemonInfo, ProviderIdSchema, parseSessionId } from '@salidium/protocol';
+import type { SqliteStore } from '@salidium/daemon';
+import {
+  type DaemonInfo,
+  ProviderIdSchema,
+  parseSessionId,
+  type SessionSummary,
+} from '@salidium/protocol';
+import { plainLine } from './render.ts';
 
 /**
  * Search the provider's own session id, while retaining arbitrary text that only happens to use a
@@ -23,4 +30,77 @@ export function providerDisplayName(
   if (provider === 'claude-code') return 'Claude Code';
   if (provider === 'codex') return 'Codex';
   return provider;
+}
+
+/** The shortest text that is read as a part of an id. Git reads a commit the same way. */
+const SHORTEST_ID_PART = 4;
+const LISTED = 5;
+
+export type SessionRow = Pick<SessionSummary, 'id'> &
+  Partial<Pick<SessionSummary, 'title' | 'cwd'>>;
+
+export type SessionPick<T extends SessionRow> =
+  | { kind: 'one'; session: T; by: 'id' | 'words' }
+  /** Newest first. */
+  | { kind: 'several'; sessions: T[]; by: 'id' | 'words' }
+  | { kind: 'none' };
+
+/**
+ * Which session a person named, out of the rows a search for that text returned, newest first. An id
+ * wins, whole or its start or end, because that is what a page or another command shows. Only then do
+ * the words count that the search found in the name, the repository or the path.
+ */
+export function pickSession<T extends SessionRow>(
+  found: readonly T[],
+  wanted: string,
+): SessionPick<T> {
+  const part = sessionSearchQuery(wanted).toLowerCase();
+  const provider = wanted.slice(0, wanted.length - part.length).toLowerCase();
+  const rows = found.filter((row) => row.id.toLowerCase().startsWith(provider));
+  const own = (row: T) => sessionSearchQuery(row.id).toLowerCase();
+  const whole = rows.filter((row) => own(row) === part);
+  const partly =
+    part.length < SHORTEST_ID_PART
+      ? []
+      : rows.filter((row) => own(row).startsWith(part) || own(row).endsWith(part));
+  const byId = whole.length > 0 ? whole : partly;
+  const sessions = byId.length > 0 ? byId : rows;
+  const by = byId.length > 0 ? 'id' : 'words';
+  const [session] = sessions;
+  if (!session) return { kind: 'none' };
+  return sessions.length === 1 ? { kind: 'one', session, by } : { kind: 'several', sessions, by };
+}
+
+/** The same search as `salidium show`, for a command that reads the store itself. */
+export function findStoredSession(
+  store: Pick<SqliteStore, 'getSession' | 'searchSessions'>,
+  wanted: string,
+): SessionPick<SessionRow> {
+  // The search leaves out what Salidium did for itself. A whole id finds that too.
+  const exact = store.getSession(wanted);
+  if (exact) return { kind: 'one', session: exact, by: 'id' };
+  const terms = sessionSearchQuery(wanted).toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.length === 0
+    ? { kind: 'none' }
+    : pickSession(store.searchSessions(terms).sessions, wanted);
+}
+
+/** Names a session so that a person recognises it and can use its id in the next command. */
+export function sessionLine({ id, title, cwd }: SessionRow): string {
+  const facts = [title && `"${title}"`, cwd].filter(Boolean).join(', in ');
+  return plainLine(facts ? `${id}  ${facts}` : id);
+}
+
+/** What a command says when the text fits no session, or more than one. */
+export function sessionNotPicked(
+  wanted: string,
+  pick: { kind: 'none' } | { kind: 'several'; sessions: readonly SessionRow[] },
+): string {
+  if (pick.kind === 'none')
+    return `no session matching ${plainLine(wanted)}, by id, name, repository or path\n`;
+  const { sessions } = pick;
+  const listed = sessions.slice(0, LISTED).map((session) => `  ${sessionLine(session)}\n`);
+  return `more than one session matches ${plainLine(wanted)}. Name one by its id:\n${listed.join('')}${
+    sessions.length > LISTED ? '  and older ones\n' : ''
+  }`;
 }

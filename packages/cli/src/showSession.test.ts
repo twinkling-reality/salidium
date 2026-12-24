@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { providerDisplayName, sessionSearchQuery } from './showSession.ts';
+import {
+  pickSession,
+  providerDisplayName,
+  sessionNotPicked,
+  sessionSearchQuery,
+} from './showSession.ts';
 
 describe('show session provider handling', () => {
   it('searches the provider session suffix for built-in and namespaced full ids', () => {
@@ -26,5 +31,48 @@ describe('show session provider handling', () => {
     expect(providerDisplayName('another/agent')).toBe('another/agent');
     expect(providerDisplayName('claude-code')).toBe('Claude Code');
     expect(providerDisplayName('codex')).toBe('Codex');
+  });
+});
+
+describe('which session a person named', () => {
+  const rows = [
+    { id: 'claude-code:aaaa1111-0000-4000-8000-00000000beef', title: 'Fix the login' },
+    { id: 'codex:aaaa2222-0000-4000-8000-00000000cafe', title: 'Tidy the aaaa1111 notes' },
+  ];
+  const [first, second] = rows as [(typeof rows)[0], (typeof rows)[0]];
+
+  it('takes the whole id, its start or its end, with or without the agent', () => {
+    for (const text of [
+      first.id,
+      'aaaa1111-0000-4000-8000-00000000beef',
+      'aaaa1111',
+      'AAAA1111',
+      '0000beef',
+      'claude-code:aaaa1111',
+      'claude-code:aaaa',
+    ])
+      expect(pickSession(rows, text), text).toEqual({ kind: 'one', session: first, by: 'id' });
+  });
+
+  it('names both when two fit', () => {
+    const pick = pickSession(rows, 'aaaa');
+    expect(pick).toEqual({ kind: 'several', sessions: rows, by: 'id' });
+    if (pick.kind !== 'several') throw new Error('unreachable');
+    expect(sessionNotPicked('aaaa', pick)).toBe(
+      `more than one session matches aaaa. Name one by its id:\n  ${first.id}  "Fix the login"\n  ${second.id}  "Tidy the aaaa1111 notes"\n`,
+    );
+  });
+
+  it('uses the words only when no id fits, and says so', () => {
+    expect(pickSession([second], 'notes')).toEqual({ kind: 'one', session: second, by: 'words' });
+    // Three letters are a word. An id that happens to start with them is not what was meant.
+    expect(pickSession(rows, 'aaa')).toEqual({ kind: 'several', sessions: rows, by: 'words' });
+  });
+
+  it('never takes the session of another agent for the one that was named', () => {
+    expect(pickSession([first], 'codex:aaaa1111')).toEqual({ kind: 'none' });
+    expect(sessionNotPicked('codex:aaaa1111', { kind: 'none' })).toBe(
+      'no session matching codex:aaaa1111, by id, name, repository or path\n',
+    );
   });
 });

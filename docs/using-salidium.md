@@ -628,6 +628,11 @@ blast-radius neighbors.
 
 ## Commands
 
+Where a command takes a session, name it by its id, by the start or end of that id (at least four
+characters), or by words of its name, repository or path. When two fit, the command names both and does
+nothing. Two commands differ: `salidium show` takes the newest session that fits the words, and
+`salidium forget` deletes only by id, because that cannot be undone.
+
 | Command | Purpose |
 | --- | --- |
 | `salidium` | Connect detected agents on first run, then start and open Salidium. |
@@ -638,7 +643,7 @@ blast-radius neighbors.
 | `salidium doctor` | Check the local setup and report problems. |
 | `salidium doctor --bundle [--dry-run]` | Preview or write a redacted local diagnostic bundle. |
 | `salidium pause` / `salidium resume` | Pause or resume every new collection path. |
-| `salidium show` | Print a report as text. |
+| `salidium show [session]` | Print a report as text. |
 | `salidium audit-claims` | Inspect classifier behavior against your local store. |
 | `salidium reingest --all` | Re-read provider files after adapter improvements. |
 | `salidium retention` | Preview or set local history retention. |
@@ -656,7 +661,7 @@ blast-radius neighbors.
 | `salidium maintenance acknowledge <alert>` | Acknowledge one alert episode until it recovers. |
 | `salidium storage optimize` | Alias for the coordinated lossless optimization workflow. |
 | `salidium pin [session]` / `unpin [session]` | Add or remove an automatic-retention exemption. |
-| `salidium forget <id>` | Remove a session and prevent source-file resurrection. |
+| `salidium forget [session]` | Remove a session and prevent source-file resurrection. |
 | `salidium status [--watch]` | Show or monitor daemon, hook, queue, store, estimate, alert, and gap state. |
 | `salidium service install` / `status` | Install or inspect macOS login startup, crash recovery, and menu-bar control. |
 | `salidium service enable` / `disable` | Turn installed macOS always-on mode on or off without deleting data. |

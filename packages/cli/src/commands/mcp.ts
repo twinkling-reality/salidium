@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { composeCanvasSpec, isUnchecked, projectSession } from '@salidium/core';
+import { composeCanvasSpec, isUnchecked, projectSession, type RunState } from '@salidium/core';
 import {
   DaemonProjectMapService,
   daemonPaths,
@@ -31,6 +31,7 @@ import {
   relativeToRoot,
   resolveGitRootsSync,
   resolveLocalSessionUnderstanding,
+  SeveralSessionsError,
   safeListOptedInRepositories,
 } from './checkSession.ts';
 import { ENGINE_MCP_TOOL_NAMES, ENGINE_MCP_TOOLS, handleEngineMcpToolCall } from './mcpEngine.ts';
@@ -929,21 +930,27 @@ export function handleMcpRequest(
         typeof rawArgs.since === 'string' && rawArgs.since.trim().length > 0
           ? rawArgs.since.trim()
           : undefined;
-      const state = loadRunStateFromStore(home, sessionId, { cwd: effectiveCwd });
+      let state: RunState | undefined;
+      let missing = sessionId
+        ? `No session has the id ${sessionId}, or an id that starts or ends with it.`
+        : 'No session is recorded for this folder. Name one with sessionId.';
+      try {
+        // By id only, and ids alone in the answer: an agent asks about the work it is in, and the
+        // names and folders of other work are not for it.
+        state = loadRunStateFromStore(home, sessionId, { cwd: effectiveCwd, idOnly: true });
+      } catch (error) {
+        if (!(error instanceof SeveralSessionsError)) throw error;
+        missing = `More than one session has such an id. Name one of these: ${error.sessions
+          .slice(0, 5)
+          .map((session) => session.id)
+          .join(', ')}.`;
+      }
 
       if (!state) {
         return {
           jsonrpc: '2.0',
           id: req.id,
-          result: {
-            isError: true,
-            content: [
-              {
-                type: 'text',
-                text: 'No session is recorded for this folder. Name one with sessionId.',
-              },
-            ],
-          },
+          result: { isError: true, content: [{ type: 'text', text: missing }] },
         };
       }
 

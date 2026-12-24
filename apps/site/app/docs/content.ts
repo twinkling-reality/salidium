@@ -623,6 +623,9 @@ const RAW: Array<Omit<Page, "n">> = [
         ["`salidium audit-claims`", "Measure the claim classifier against every session in your store."],
         ["`salidium --version`", "Print the installed version."],
       ]),
+      p(
+        "Name a session by its id, by the start or end of that id, or by words of its name, repository or path. When two fit, the command names both and does nothing. `salidium show` takes the newest session that fits the words, and `salidium forget` deletes only by id.",
+      ),
       note(
         "`reingest`, `retention`, `pin`, `unpin` and `forget` will not write while Salidium is running. Stop it first; offline maintenance does not rewrite a store under a running daemon.",
       ),
