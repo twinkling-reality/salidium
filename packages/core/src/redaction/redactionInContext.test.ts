@@ -6,6 +6,7 @@ import { createRedactor } from './redactText.ts';
 // What stands before, after or around a secret must not bring it out. Every value is made up, and
 // the known shapes are put together from parts.
 const VALUE = 'q7Rk2mXv9Lp4Wz8T';
+const HEX = '3f9a1c7e5b2d8064'.repeat(4);
 
 const redact = (text: string): string => createRedactor().redact(text).text;
 
@@ -86,4 +87,19 @@ describe('a key without a value and the key after it', () => {
       expect(growth(unit)).toBeLessThan(10);
     },
   );
+});
+
+describe('a word about hashes', () => {
+  it.each([
+    ['comment', ['+# digest of the build', `+  api_token: "${HEX}"`]],
+    ['key', [' commit: main', `+  token: ${HEX}`]],
+  ])('does not excuse a token on the line after it: %s', (_, lines) => {
+    expect(redactHunk(lines)).not.toContain(HEX);
+    expect(redact(lines.join('\n'))).not.toContain(HEX);
+  });
+
+  it('excuses a hash on its own line', () => {
+    const text = `commit token: ${HEX}`;
+    expect(redact(text)).toBe(text);
+  });
 });

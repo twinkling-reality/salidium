@@ -841,13 +841,13 @@ export function createRedactor(): Redactor {
             if (!words || EXAMPLE_WORD.test(secret) || /^[A-Z_]+$|\./.test(secret)) continue;
           }
           if (UUID.test(secret) && !found.named) continue;
-          // A hex hash is allowed only for the generic rule when the context talks about hashes;
+          // A hex hash is allowed only for the generic rule when its line talks about hashes;
           // "token=<64 hex>" or "Authorization: Bearer <64 hex>" is a credential.
           if (HEX_HASH.test(secret)) {
-            const context = text.slice(
-              Math.max(0, m.index - 40),
-              Math.max(end, m.index + m[0].length),
-            );
+            const before = text.slice(Math.max(0, m.index - 40), m.index);
+            const context =
+              before.replace(/^.*(?:[\n\r]|\\(?=[nr]))/s, '') +
+              text.slice(m.index, Math.max(end, m.index + m[0].length));
             if (rule.id === 'generic-secret' && HASH_KEYWORD.test(context)) continue;
             if (
               rule.id !== 'generic-secret' &&
