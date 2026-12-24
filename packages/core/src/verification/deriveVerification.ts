@@ -4,8 +4,10 @@ import { type PlannedCheck, plannedChecks } from './classifyCommand.ts';
 import {
   addSummaries,
   parseRunnerSummaries,
+  printedFailure,
   RUNNER_METHOD,
   type RunnerSummary,
+  stripAnsi,
 } from './parseRunnerOutput.ts';
 
 /**
@@ -63,11 +65,21 @@ export function deriveVerifications(
   const read: Verification['outcomeEpistemic'] =
     exit.observation === 'explicit' ? 'observed' : 'inferred';
 
-  // A failed command without a failure in its output: the first check that did not say it passed.
-  const saysFail = runs.some((run) => run.summary?.outcome === 'fail');
-  const suspect =
-    exitFails && !saysFail
-      ? runs.find((run) => run.summary?.outcome !== 'pass' && !run.check.hiddenBy)
+  // The step that failed a command: one that says so, or the first after the last printed pass,
+  // because `&&` goes on only after a step that passed.
+  const saysPass = (run: CheckedRun) => run.summary?.outcome === 'pass';
+  const explained = runs.some((run) => run.summary?.outcome === 'fail' && !run.check.hiddenBy);
+  const lastPass = runs.findLastIndex(saysPass);
+  const failsCommand = exitFails && !explained;
+  const suspect = failsCommand
+    ? runs.slice(lastPass + 1).find((run) => !run.check.hiddenBy && !run.summary)
+    : undefined;
+  // The output can say that a step failed where a pipe hid the exit code.
+  const printed = printedFailure(output);
+  const saidBefore = printed && withSummaries(planned, stripAnsi(output).slice(0, printed.at));
+  const blamed =
+    printed && saidBefore && !runs.some((run) => run.summary?.outcome === 'fail') && !suspect
+      ? blame(runs, saidBefore, printed.coverage)
       : undefined;
 
   const out: Verification[] = [];
@@ -78,16 +90,22 @@ export function deriveVerifications(
     if (check.scope === 'partial') caveats.push('scope-partial');
     if (!summary) caveats.push('no-summary-parsed');
     let derived: DerivedOutcome = { outcome: 'unknown', outcomeEpistemic: 'inferred', caveats };
-    const last = index === runs.length - 1;
+    const unseenEnd = result?.truncated === true && check.hiddenBy !== undefined;
 
     if (activity.status === 'running') caveats.push('still-running');
     else if (inBackground || check.hiddenBy === 'background') caveats.push('background');
     else if (stopped) caveats.push(stopped);
     else if (summary && summary.outcome === 'unknown') {
       caveats.push('no-tests-ran');
+    } else if (run === blamed) {
+      derived = { outcome: summary ? 'partial' : 'fail', outcomeEpistemic: 'observed', caveats };
+      caveats.push(summary ? 'exit-summary-mismatch' : 'failure-printed');
+    } else if (summary?.outcome === 'pass' && unseenEnd) {
+      // Another package may have failed in the part that is missing.
+      caveats.push('exit-hidden', `hidden-by-${check.hiddenBy}`);
     } else if (summary && summary.outcome !== 'unknown') {
       derived = { outcome: summary.outcome, outcomeEpistemic: read, caveats };
-      if (summary.outcome === 'pass' && exitFails && !saysFail && !suspect && last) {
+      if (summary.outcome === 'pass' && failsCommand && !suspect && index === lastPass) {
         if (check.hiddenBy) caveats.push('exit-hidden');
         else {
           derived.outcome = 'partial';
@@ -97,6 +115,8 @@ export function deriveVerifications(
       if (check.hiddenBy) derived.outcomeEpistemic = 'inferred';
     } else if (check.hiddenBy) {
       caveats.push('exit-hidden', `hidden-by-${check.hiddenBy}`);
+    } else if (check.maybeSkipped && run !== suspect) {
+      caveats.push('maybe-skipped');
     } else if (exitFails && runs.slice(index + 1).some((later) => later.summary)) {
       // The shell went on to the next check, so this one passed.
       derived = { outcome: 'pass', outcomeEpistemic: 'inferred', caveats };
@@ -113,6 +133,20 @@ export function deriveVerifications(
     const parsedMethod = runs.length === 1 && summary ? RUNNER_METHOD[summary.runner] : undefined;
     const method = (parsedMethod ?? check.method) as Verification['method'];
     const failed = derived.outcome === 'fail' || derived.outcome === 'partial';
+    // Any step after it that said nothing may be the one that failed.
+    const others =
+      derived.outcome === 'fail' && !summary && (run === suspect || run === blamed)
+        ? runs
+            .slice(index + 1)
+            .filter((later) => !later.summary && (run === blamed || !later.check.hiddenBy))
+            .map(({ check: { method, runner, scope, check, folder } }) => ({
+              method,
+              runner,
+              scope,
+              check,
+              ...(folder === undefined ? {} : { folder }),
+            }))
+        : [];
     out.push({
       id: out.length === 0 ? activity.callId : `${activity.callId}#${out.length + 1}`,
       callId: activity.callId,
@@ -126,6 +160,7 @@ export function deriveVerifications(
       ...(check.folder === undefined ? {} : { folder: check.folder }),
       runner: summary?.runner ?? check.runner,
       method,
+      ...(others.length > 0 ? { others } : {}),
       outcome: derived.outcome,
       counts: summary?.counts,
       scope: check.scope,
@@ -142,6 +177,18 @@ export function deriveVerifications(
 interface CheckedRun {
   check: PlannedCheck;
   summary?: RunnerSummary;
+}
+
+/** Which run a printed failure belongs to, from what had passed when it was printed. */
+function blame(
+  runs: readonly CheckedRun[],
+  before: readonly CheckedRun[],
+  coverage: boolean,
+): CheckedRun | undefined {
+  const passed = before.findLast((run) => run.summary?.outcome === 'pass');
+  const at = passed ? runs.findIndex((run) => run.check.check === passed.check.check) : -1;
+  const next = runs.slice(at + 1).find((run) => run.summary?.outcome !== 'pass');
+  return (coverage ? undefined : next) ?? runs[at] ?? runs.at(-1);
 }
 
 /**

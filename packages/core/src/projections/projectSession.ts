@@ -153,6 +153,7 @@ export interface VerificationRow {
   /** What `openFailures` compares: the one check and the folder it ran in. */
   check?: string;
   folder?: string | null;
+  others?: Verification['others'];
   /** What limits the result, in one sentence: why it is not known, or how it was read. */
   note?: string;
   exit: ExitStatus;
@@ -992,6 +993,7 @@ function toVerificationRow(state: RunState, v: Verification): VerificationRow {
     command: v.command,
     ...(v.check ? { check: v.check } : {}),
     ...(v.folder === undefined ? {} : { folder: v.folder }),
+    ...(v.others ? { others: v.others } : {}),
     ...(note ? { note } : {}),
     ...(v.summary ? { summary: v.summary } : {}),
     ...(v.visualObservation ? { visualObservation: v.visualObservation } : {}),

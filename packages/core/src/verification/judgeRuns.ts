@@ -1,5 +1,6 @@
 import { isCodeCoveringMethod } from './deriveVerification.ts';
 import { isWithinFolder, resolveFolder } from './folders.ts';
+import { familyOf, runsAllOf } from './sameCheck.ts';
 
 /**
  * The one judgment of what a session's checks show. The report, the session list, the brief, the
@@ -21,6 +22,8 @@ export interface JudgedRun {
   check?: string;
   /** Where it ran. Absent: not recorded. Null: the command names a place that cannot be read. */
   folder?: string | null;
+  /** Checks of the same command that may have failed instead of this one. */
+  others?: ReadonlyArray<Pick<JudgedRun, 'method' | 'runner' | 'scope' | 'check' | 'folder'>>;
 }
 
 export interface JudgedFile {
@@ -111,53 +114,105 @@ export function coveringRun<T extends JudgedRun>(
 
 const isFailure = (run: JudgedRun) => run.outcome === 'fail' || run.outcome === 'partial';
 
-/** A script's own name says nothing about which runner printed the result. */
-const NAMELESS_RUNNERS = new Set(['npm-script', 'make']);
-
 function sameFolder(a: string | null | undefined, b: string | null | undefined): boolean {
   return a === b || a === undefined || b === undefined;
 }
 
-function closes(pass: JudgedRun, failure: JudgedRun): boolean {
-  if (pass.outcome !== 'pass' || compareRuns(pass, failure) <= 0) return false;
-  const check = failure.check ?? failure.command;
-  if (check !== undefined && check === (pass.check ?? pass.command))
-    if (sameFolder(pass.folder, failure.folder)) return true;
-  if (pass.method !== failure.method || pass.scope === 'partial') return false;
-  // Unit tests that pass say nothing about browser tests that failed.
-  if (
-    pass.runner &&
-    failure.runner &&
-    pass.runner !== failure.runner &&
-    !NAMELESS_RUNNERS.has(pass.runner) &&
-    !NAMELESS_RUNNERS.has(failure.runner)
-  )
-    return false;
-  if (sameFolder(pass.folder, failure.folder)) return true;
-  return Boolean(pass.folder && failure.folder && isWithinFolder(pass.folder, failure.folder));
+/** Whether `later` looked at everything `earlier` did: the same check, or a full one that holds it. */
+function repeats(later: JudgedRun, earlier: JudgedRun): boolean {
+  const check = earlier.check ?? earlier.command;
+  const samePlace = sameFolder(later.folder, earlier.folder);
+  if (check !== undefined && check === (later.check ?? later.command) && samePlace) return true;
+  if (later.method !== earlier.method || later.scope === 'partial') return false;
+  if (!runsAllOf(later, earlier)) return false;
+  if (samePlace) return true;
+  return Boolean(later.folder && earlier.folder && isWithinFolder(later.folder, earlier.folder));
+}
+
+/** Whether a pass answers a failure that came before it. */
+export function closes(pass: JudgedRun, failure: JudgedRun): boolean {
+  return pass.outcome === 'pass' && compareRuns(pass, failure) > 0 && repeats(pass, failure);
+}
+
+/** Every check that may be the one that failed, each as a run of its own. */
+function suspects(failure: JudgedRun): JudgedRun[] {
+  return [failure, ...(failure.others ?? []).map((other) => ({ ...failure, ...other }))];
+}
+
+/** Whether passes answer a failure: every check of its command that may be the one that failed. */
+export function isAnswered(passes: readonly JudgedRun[], failure: JudgedRun): boolean {
+  return suspects(failure).every((one) => passes.some((pass) => closes(pass, one)));
 }
 
 /**
- * The checks that still fail, newest first, one for each kind of check and folder. A failure stays
- * open until the same check passes, or a full check of the same kind passes in its folder or above.
- * A later edit, a subset or a run whose result nobody saw closes nothing.
+ * Runs by what can be compared with them. A long session has hundreds of failures and passes, it is
+ * judged after every event, and comparing all with all would hold everything else up.
  */
-export function openFailures<T extends JudgedRun>(
-  runs: readonly T[],
-  /** `every`: older failures of a kind and folder too, for bookkeeping. */
-  options: { every?: boolean } = {},
-): T[] {
+class RunIndex<T extends JudgedRun> {
+  readonly #byCheck = new Map<string, T[]>();
+  readonly #all = new Map<string | null, T[]>();
+  readonly #full = new Map<string | null, T[]>();
+
+  add(run: T): void {
+    const put = <K>(map: Map<K, T[]>, key: K) => {
+      const list = map.get(key);
+      if (list) list.push(run);
+      else map.set(key, [run]);
+    };
+    const family = familyOf(run);
+    put(this.#byCheck, run.check ?? run.command ?? '');
+    put(this.#all, family);
+    if (run.scope !== 'partial') put(this.#full, family);
+  }
+
+  /** Runs that may look at everything `run` did, or, with `parts`, whose all it may look at. */
+  *near(run: JudgedRun, parts = false): Generator<T> {
+    yield* this.#byCheck.get(run.check ?? run.command ?? '') ?? [];
+    if (parts && run.scope === 'partial') return;
+    const lists = parts ? this.#all : this.#full;
+    const family = familyOf(run);
+    if (family === null) for (const list of lists.values()) yield* list;
+    else for (const key of [family, null]) yield* lists.get(key) ?? [];
+  }
+}
+
+function some<T>(items: Iterable<T>, test: (item: T) => boolean): boolean {
+  for (const item of items) if (test(item)) return true;
+  return false;
+}
+
+/**
+ * The checks that still fail, newest first, each once. A failure stays open until the same check
+ * passes, or a full check that is known to hold it passes in its folder or above. A later edit, a
+ * subset, another script or a run whose result nobody saw closes nothing.
+ */
+export function openFailures<T extends JudgedRun>(runs: readonly T[]): T[] {
   if (!runs.some(isFailure)) return [];
-  const passes = runs.filter((run) => run.outcome === 'pass');
-  const open = runs
-    .filter((run) => isFailure(run) && !passes.some((pass) => closes(pass, run)))
-    .sort((a, b) => compareRuns(b, a));
-  if (options.every) return open;
-  const seen = new Set<string>();
-  return open.filter((run) => {
-    const key = `${run.method}\0${run.folder ?? ''}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  // Of the passes of one check only the newest matters.
+  const newest = new Map<string, T>();
+  for (const run of runs) {
+    if (run.outcome !== 'pass') continue;
+    const key = `${run.check ?? run.command}\0${run.folder}\0${run.method}\0${run.scope}\0${run.runner}`;
+    const known = newest.get(key);
+    if (!known || compareRuns(run, known) > 0) newest.set(key, run);
+  }
+  const passes = new RunIndex<T>();
+  for (const pass of newest.values()) passes.add(pass);
+  const answered = (run: T) =>
+    suspects(run).every((one) => some(passes.near(one), (pass) => closes(pass, one)));
+
+  const open: T[] = [];
+  const known = new RunIndex<T>();
+  for (const run of runs.filter(isFailure).sort((a, b) => compareRuns(b, a))) {
+    // The same failure again. One that may be another step's is that only for the same command.
+    const same = (newer: T) =>
+      !run.others || (newer.command !== undefined && newer.command === run.command);
+    const again =
+      some(known.near(run), (newer) => same(newer) && repeats(newer, run)) ||
+      (!run.others && some(known.near(run, true), (newer) => repeats(run, newer)));
+    if (again || answered(run)) continue;
+    open.push(run);
+    known.add(run);
+  }
+  return open;
 }

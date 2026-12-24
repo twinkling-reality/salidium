@@ -85,14 +85,19 @@ const parsers: Record<string, Parser> = {
     }
     const counts = tokenCounts(src[1] ?? '');
     counts.total = num(src[2]);
-    return { runner: 'vitest', outcome: outcomeFromCounts(counts), counts, rule: 'vitest.summary' };
+    // A file that did not load, and an error outside every test, have no test to be counted as.
+    const broken =
+      /\d+ failed/.test(files?.[1] ?? '') || /^\s*Errors\s+[1-9]\d* errors?\s*$/m.test(t);
+    const outcome = broken ? 'fail' : outcomeFromCounts(counts);
+    return { runner: 'vitest', outcome, counts, rule: 'vitest.summary' };
   },
   jest: (t) => {
     const m = lastMatch(/^Tests:\s+(.+?),\s*(\d+)\s+total\s*$/m, t);
     if (!m) return undefined;
     const counts = tokenCounts(m[1] ?? '');
     counts.total = num(m[2]);
-    return { runner: 'jest', outcome: outcomeFromCounts(counts), counts, rule: 'jest.summary' };
+    const outcome = /^Test Suites:.*?\d+ failed/m.test(t) ? 'fail' : outcomeFromCounts(counts);
+    return { runner: 'jest', outcome, counts, rule: 'jest.summary' };
   },
   pytest: (t) => {
     const m = lastMatch(/^=+\s+(.+?)\s+in\s+[\d.]+s(?:\s+\([^)]*\))?\s+=+\s*$/m, t);
@@ -234,7 +239,9 @@ const parsers: Record<string, Parser> = {
     counts.total = (counts.passed ?? 0) + (counts.failed ?? 0) + (counts.skipped ?? 0);
     return {
       runner: 'playwright',
-      outcome: outcomeFromCounts(counts),
+      outcome: /^\s*\d+ errors? (?:was|were) not a part of any test/m.test(t)
+        ? 'fail'
+        : outcomeFromCounts(counts),
       counts,
       rule: 'playwright.summary',
     };
@@ -478,7 +485,7 @@ export function parseRunnerOutput(
  * suites, or one suite per package, prints several, and the last one says nothing about the others.
  */
 const SUMMARY_END: Readonly<Record<string, RegExp>> = {
-  vitest: /^\s*Tests\s+.+?\(\d+\)\s*$/gm,
+  vitest: /^\s*Tests\s+.+?\(\d+\)[ \t]*$(?:\n\s*(?:Type )?Errors\s.*$)*/gm,
   jest: /^Tests:\s+.+?\d+\s+total\s*$/gm,
   pytest: /^=+\s+.+?\s+in\s+[\d.]+s(?:\s+\([^)]*\))?\s+=+\s*$/gm,
   playwright: /^\s*\d+ passed(?: \([^)]*\))?\s*$/gm,
@@ -495,7 +502,10 @@ const SUMMARY_END: Readonly<Record<string, RegExp>> = {
 
 /** `packages/api test: ` in front of every line is the package manager's, not the runner's. */
 function withoutPackagePrefix(text: string): string {
-  return text.replace(/^[\w@./-]+ [\w:-]+: (?=\s|Tests|=|\d|#|ℹ|Found|test result)/gm, '');
+  return text.replace(
+    /^(?!Test Suites: )[\w@./-]+ [\w:-]+: (?=\s|Tests|Test Suites|=|\d|#|ℹ|Found|test result)/gm,
+    '',
+  );
 }
 
 /** Every summary in the output, in order. One for a runner that adds its suites up itself. */
@@ -543,6 +553,22 @@ export function addSummaries(summaries: readonly RunnerSummary[]): RunnerSummary
     outcome,
     ...(Object.keys(counts).length > 0 ? { counts } : {}),
   };
+}
+
+/** What package managers print under a script that failed. */
+const SCRIPT_FAILED =
+  /^\s*(?:\[?ELIFECYCLE\]?\s|ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL|npm (?:ERR!|error) (?:Lifecycle script|Test failed|code ELIFECYCLE)|error Command failed with exit code|error: script ".*" exited with code)/m;
+/** What vitest and jest print when the tests passed and too little of the code was run. */
+const COVERAGE_MISSED =
+  /^\s*(?:ERROR: Coverage for \w+ \([\d.]+%\) does not meet|Jest: .*coverage threshold for .* not met)/m;
+
+/** Where the output says that a step failed, for a command whose exit code nobody saw. */
+export function printedFailure(rawOutput: string): { at: number; coverage: boolean } | undefined {
+  const text = stripAnsi(rawOutput);
+  const coverage = COVERAGE_MISSED.exec(text);
+  if (coverage) return { at: coverage.index, coverage: true };
+  const script = SCRIPT_FAILED.exec(text);
+  return script ? { at: script.index, coverage: false } : undefined;
 }
 
 export const KNOWN_RUNNER_PARSERS = Object.keys(parsers);

@@ -19,7 +19,9 @@ export interface PlannedCheck extends CommandClassification {
   /** Where it runs. Null: the command names a place that cannot be read. Absent: not known. */
   folder?: string | null;
   /** What after the check can hide its result from the exit code of the whole command. */
-  hiddenBy?: 'pipe' | 'fallback' | 'next-command' | 'background';
+  hiddenBy?: 'pipe' | 'fallback' | 'next-command' | 'background' | 'negation';
+  /** It stands after `||`, so a command that succeeds may have left it out. */
+  maybeSkipped?: true;
   /** Whether a step before it, other than setting up, can have made the command fail. */
   afterOtherWork: boolean;
 }
@@ -170,6 +172,8 @@ interface Words {
   /** Folder options read on the way, in order. */
   folders: string[];
   narrowed: boolean;
+  /** The manager and the packages it was told to run in, as `pnpm --filter api`. */
+  packages?: string;
 }
 
 /** Removes redirections, brackets and a trailing `&`, which are the shell's and not the check's. */
@@ -185,6 +189,9 @@ function shellFree(segment: string): string {
 function readManagerOptions(tokens: string[], words: Words): string[] {
   const manager = tokens[0] ?? '';
   const out = [manager];
+  const choose = (...chosen: string[]) => {
+    words.packages = [words.packages ?? manager, ...chosen].join(' ');
+  };
   let rest = false;
   for (let i = 1; i < tokens.length; i += 1) {
     const token = tokens[i] ?? '';
@@ -200,13 +207,17 @@ function readManagerOptions(tokens: string[], words: Words): string[] {
       /^(--filter|--filter-prod|-F|--workspace)$/.test(name) ||
       (name === '-w' && manager === 'npm')
     ) {
-      value();
+      choose(manager === 'npm' ? '-w' : '--filter', value());
       words.narrowed = true;
     } else if (manager === 'yarn' && token === 'workspace' && out.length === 1) {
       i += 1;
+      choose('workspace', tokens[i] ?? '');
       words.narrowed = true;
     } else if (manager === 'yarn' && token === 'workspaces' && out.length === 1) {
       if (tokens[i + 1] === 'foreach') i += 1;
+      choose('workspaces');
+    } else if (/^(?:-r|--recursive|--workspaces|-ws)$/.test(name) && manager !== 'yarn') {
+      choose('-r');
     } else if (token.startsWith('-') && !out.some((t) => !t.startsWith('-') && t !== manager)) {
       // An option of the manager itself, such as `-r` or `--silent`.
     } else out.push(token);
@@ -314,7 +325,14 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
   const out: PlannedCheck[] = [];
   let here: string | null | undefined = from || undefined;
   let afterOtherWork = false;
+  let maybe = false;
+  let group = false;
   segments.forEach((segment, index) => {
+    // What stands after `||` runs only when what is before it failed, and so does a group there.
+    const other = segments[index - 1]?.joint === '||';
+    if (other || !group) maybe = other;
+    if (other) group = /^\s*[({]/.test(segment.masked);
+    if (group && /[)}]\s*$/.test(segment.masked)) group = false;
     const words = normalize(segment.real);
     if (!words) return;
     const moved = /^(?:cd|pushd)(?:\s+(?:--\s+)?(.*))?$/.exec(words.text);
@@ -335,15 +353,23 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
     for (const step of project ? [...words.folders, project] : words.folders)
       folder = resolveFolder(folder, step.replace(/^["']|["']$/g, ''));
     const narrowed = words.narrowed || isNarrowed(rule.runner, rule.method, words.text);
-    const hiddenBy = hiding(segments, index, stops, pipefail);
+    const hiddenBy = /^[\s({]*!\s/.test(segment.masked)
+      ? 'negation'
+      : hiding(segments, index, stops, pipefail);
+    const check = !words.packages
+      ? words.text
+      : /^(?:npm|pnpm|yarn|bun)\s/.test(words.text)
+        ? words.text.replace(/^\S+/, words.packages)
+        : `${words.packages} exec ${words.text}`;
     out.push({
       method: rule.method,
       runner: rule.runner,
       scope: narrowed ? 'partial' : rule.scopeUnknown ? 'unknown' : 'full',
       watch: WATCH.test(words.text),
-      check: words.text,
+      check,
       ...(folder === undefined ? {} : { folder }),
       ...(hiddenBy ? { hiddenBy } : {}),
+      ...(maybe ? { maybeSkipped: true as const } : {}),
       afterOtherWork,
     });
     afterOtherWork = true;

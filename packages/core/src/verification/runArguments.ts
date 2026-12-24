@@ -51,7 +51,7 @@ const OWN_WORDS: Readonly<Record<string, RegExp>> = {
   'swift-build': /^build$/,
   dotnet: /^test$/,
   mix: /^test$/,
-  gradle: /^(?::?[\w-]+:)?(?:test|clean|build|check|assemble)$/,
+  gradle: /^:?(?:test|clean|build|check|assemble)$/,
   maven: /^(?:clean|test|verify|install|package|compile)$/,
   xcodebuild: /./,
   biome: /^(?:check|lint|ci)$/,
@@ -72,6 +72,8 @@ const ALL_TESTS = /^(?:\.\/)?(?:tests?|spec|specs|__tests__)\/?$/;
  */
 export function isNarrowed(runner: string, method: string, text: string): boolean {
   if (NARROWING.test(text)) return true;
+  // One project of the settings, not another folder as for the compiler.
+  if (/^(?:vitest|playwright)$/.test(runner) && /\s--project(?=\s|=)/.test(text)) return true;
   const script = runner === 'npm-script';
   let words = text.split(/\s+/).slice(1);
   if (script) {

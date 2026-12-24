@@ -207,6 +207,8 @@ export interface VisualObservation {
   ocrOrAxSummary?: string;
 }
 
+export type OtherCheck = Pick<Verification, 'method' | 'runner' | 'scope' | 'check' | 'folder'>;
+
 export interface Verification {
   id: string;
   callId: string;
@@ -233,6 +235,8 @@ export interface Verification {
   check?: string;
   /** Where it ran. Null: the command names a place that cannot be read. */
   folder?: string | null;
+  /** The later checks of a failed command that may be the one that failed instead of this one. */
+  others?: OtherCheck[];
   /** How the outcome was established: exit code observed, summary parsed, or both. */
   outcomeEpistemic: Epistemic;
   caveats: string[];

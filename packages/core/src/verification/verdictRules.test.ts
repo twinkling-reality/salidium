@@ -7,6 +7,7 @@ import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { explainRun } from '../state/verificationReducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
+import { openFailures } from './judgeRuns.ts';
 
 /** The rules of the verdict, one row each. A step edits a file or runs a command with its output. */
 type Step =
@@ -71,7 +72,7 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
     'a pipe with nothing printed',
     [A, { run: 'npx tsc | head' }],
     'unchecked',
-    'tsc printed no errors, and the pipe hid its exit code.',
+    'The output shows no result of tsc that can be read, and the pipe hid its exit code.',
   ],
   [
     '2',
@@ -143,6 +144,31 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
     'failed',
     'Build failed',
   ],
+  [
+    '4',
+    'a build that fails after checks without a printed result',
+    [A, { run: 'npm run lint && npx tsc && npm test && npm run build', prints: PASS, exit: 1 }],
+    'failed',
+    'Build failed',
+  ],
+  [
+    '4',
+    'tests that pass last after a lint that prints nothing, and the command fails',
+    [A, { run: 'npm run lint && npx vitest run', prints: PASS, exit: 1 }],
+    'failed',
+    'Tests passed but command failed',
+  ],
+  [
+    '4',
+    'a build that fails after tests whose failure a pipe hid',
+    [
+      A,
+      { run: 'npx vitest run | tail; npm run build', prints: FAIL, exit: 1 },
+      { run: 'npx vitest run', prints: PASS },
+    ],
+    'failed',
+    'Build failed',
+  ],
   ['5', 'timeout', [A, { run: 'npm test' }, { run: 'timeout 120 pnpm test', exit: 1 }], 'failed'],
   [
     '5',
@@ -150,6 +176,11 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
     [A, { run: 'pnpm test' }, { run: 'pnpm --filter api test', exit: 1 }],
     'failed',
   ],
+  ['5', 'behind ||, which leaves it out', [A, { run: 'npm run lint || npm test' }], 'unchecked'],
+  ['5', 'in a group behind ||', [A, { run: 'test -f x || (cd . && npm test)' }], 'unchecked'],
+  ['5', 'behind || and failed', [A, { run: 'npm run lint || npm test', exit: 1 }], 'failed'],
+  ['5', 'after a group behind ||', [A, { run: 'test -f x || (cd .) && npm test' }], 'verified'],
+  ['5', 'turned around by !', [A, { run: '! npm test' }], 'unchecked'],
   ['6', 'make clean', [A, { run: 'make clean' }], 'unchecked'],
   ['6', '--version', [A, { run: 'npx vitest --version' }], 'unchecked'],
   [
@@ -226,6 +257,12 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
     '12/12 tests passed (vitest) [subset] in a run of only a part.',
   ],
   ['12', 'a name filter', [A, { run: 'npx vitest run auth', prints: PASS }], 'unchecked'],
+  [
+    '12',
+    'one project of a runner',
+    [A, { run: 'npx vitest run --project ui', prints: PASS }],
+    'unchecked',
+  ],
   [
     '12',
     'all Go packages',
@@ -353,6 +390,132 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
   ],
 ];
 
+describe('a failure that the output names and a pipe hides', () => {
+  const SUITES = 'Test Suites: 1 failed, 3 passed, 4 total\nTests:       9 passed, 9 total\n';
+  it.each<[string, string, string]>([
+    [
+      'a test file that did not load',
+      ' Test Files  1 failed | 3 passed (4)\n      Tests  9 passed (9)\n',
+      'Tests failed',
+    ],
+    ['an error outside the tests', `${PASS}     Errors  1 error\n`, 'Tests failed'],
+    ['a jest suite that did not run', SUITES, 'Tests failed'],
+    ['the same in a package', SUITES.replace(/^/gm, 'packages/api test: '), 'Tests failed'],
+    [
+      'an error of no browser test',
+      '  1 error was not a part of any test, see above\n  9 passed (3s)\n',
+      'Tests failed',
+    ],
+    [
+      'a script that failed',
+      `${PASS} ELIFECYCLE  Test failed. See above for more details.\n`,
+      'command failed',
+    ],
+    ['npm', `${PASS}npm error Lifecycle script \`test\` failed with error:\n`, 'command failed'],
+    [
+      'too little coverage',
+      `${PASS}ERROR: Coverage for lines (50%) does not meet global threshold (80%)\n`,
+      'command failed',
+    ],
+    [
+      'a script that printed no counts',
+      ' ELIFECYCLE  Command failed with exit code 2.\n',
+      'Tests failed',
+    ],
+  ])('is a failure: %s', (_, prints, says) => {
+    const { view, trust } = session([A, { run: 'npm test 2>&1 | tail -20', prints }]);
+    expect(trust?.state).toBe('failed');
+    expect(view.verdict.headline).toContain(says);
+  });
+
+  it('belongs to the step after the last that passed', () => {
+    const prints = `${PASS}src/a.ts(1,1): bad\n ELIFECYCLE  Command failed with exit code 1.\n`;
+    const { view } = session([A, { run: 'npm test && npm run build 2>&1 | tail', prints }]);
+    expect(view.verified.runs.map((run) => [run.method, run.outcome])).toEqual(
+      expect.arrayContaining([
+        ['test', 'pass'],
+        ['build', 'fail'],
+      ]),
+    );
+  });
+});
+
+describe('which pass closes which failure', () => {
+  const failing = (run: string) => ({ run, exit: 1 });
+  it.each([
+    ['npm run test:e2e', 'npm run test:unit'],
+    ['npm test', 'npm run test:unit'],
+    ['npm run test:unit', 'npm test'],
+    ['cargo test', 'npm test'],
+    ['go vet ./...', 'go build ./...'],
+    ['pnpm --filter api test', 'pnpm --filter web test'],
+    ['npm test -w api', 'npm test --workspace=web'],
+    ['yarn workspace api test', 'yarn workspace web test'],
+    ['pnpm -r test', 'pnpm test'],
+    ['./gradlew :api:test', './gradlew :web:test'],
+    ['npx vitest run --config e2e.config.ts', 'npx vitest run'],
+    ['npx tsc -p tsconfig.app.json', 'npx tsc --noEmit'],
+    ['xcodebuild test -scheme Shop', 'xcodebuild test -scheme Admin'],
+    ['npx vitest run a.test.ts && npx jest b', 'npx vitest run'],
+  ])('%s is not answered by %s', (failed, passed) => {
+    expect(session([A, failing(failed), { run: passed }]).trust?.state).toBe('failed');
+  });
+
+  it.each([
+    ['npm test', 'npm run test'],
+    ['npm test -- a.test.ts', 'npm test'],
+    ['npx vitest run a.test.ts', 'npm test'],
+    ['npx vitest run a.test.ts', 'npx vitest run --reporter=dot'],
+    ['cargo test pay', 'cargo test'],
+    ['cargo check', 'cargo build'],
+    ['mvn test', 'mvn -q verify'],
+    ['./gradlew :api:test', './gradlew test'],
+    ['npx tsc --noEmit', 'npm run typecheck'],
+    ['npx tsc -p tsconfig.app.json', 'npx tsc --build'],
+    ['pnpm --filter api test', 'pnpm --filter api test'],
+    ['pnpm -F api test', 'pnpm -r test'],
+    ['npx eslint .', 'npm run lint && npm test'],
+  ])('%s is answered by %s', (failed, passed) => {
+    expect(session([A, failing(failed), { run: passed }]).trust?.state).not.toBe('failed');
+  });
+
+  it('waits for every step that may have failed when none of them said so', () => {
+    const steps = [
+      A,
+      failing('npm run lint && npx tsc && npm test'),
+      { run: 'npm run lint' },
+      { run: 'npx tsc' },
+    ];
+    expect(session(steps).trust?.state).toBe('failed');
+    const { state, trust } = session([...steps, { run: 'npm test' }]);
+    expect(trust?.state).toBe('verified');
+    expect(state.issues.every((issue) => issue.resolvedSeq !== undefined)).toBe(true);
+  });
+
+  it('judges hundreds of open failures without holding everything else up', () => {
+    const steps = Array.from({ length: 300 }, (_, i) =>
+      i % 2 ? failing(`npm run test:s${i}`) : { run: 'npx vitest run' },
+    );
+    const start = performance.now();
+    const { state } = session([A, ...steps]);
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(openFailures(state.verifications)).toHaveLength(150);
+  });
+
+  it('reads both scripts that fail as two failures, and one that fails twice as one', () => {
+    const { state } = session([
+      A,
+      failing('npm run test:e2e'),
+      failing('npm run test:unit'),
+      failing('npm run test:unit'),
+    ]);
+    expect(openFailures(state.verifications).map((run) => run.check)).toEqual([
+      'npm run test:unit',
+      'npm run test:e2e',
+    ]);
+  });
+});
+
 describe('verdict rules', () => {
   it.each(rows)('rule %s: %s', (_rule, _what, steps, trust, says) => {
     const { view, trust: listed } = session(steps);
@@ -410,7 +573,7 @@ describe('what limits the result of a run', () => {
       'a pipe',
       { run: 'npx tsc --noEmit | head -5' },
       'unknown',
-      'tsc printed no errors, and the pipe hid its exit code.',
+      'The output shows no result of tsc that can be read, and the pipe hid its exit code.',
     ],
     [
       'a background run',

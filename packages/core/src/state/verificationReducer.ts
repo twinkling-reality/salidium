@@ -1,7 +1,7 @@
 import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { detectGitWork } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { beganAfter, openFailures } from '../verification/judgeRuns.ts';
+import { beganAfter, closes, isAnswered } from '../verification/judgeRuns.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { msBetween } from './fidelity.ts';
 import type { Activity, RunState, Turn, Verification } from './runState.ts';
@@ -105,6 +105,8 @@ export function recordVerification(
     });
   }
   if (verification.outcome === 'fail' || verification.outcome === 'partial') {
+    // Its pass can have been read before it.
+    const answered = isAnswered(state.verifications, verification);
     state.issues.push({
       id: `verification:${verification.id}`,
       kind: 'commandFailed',
@@ -112,6 +114,7 @@ export function recordVerification(
       seq: e.seq,
       ts: e.ts,
       callId: a.callId,
+      ...(answered ? { resolvedSeq: e.seq } : {}),
     });
   } else if (
     verification.outcome === 'pass' &&
@@ -119,17 +122,15 @@ export function recordVerification(
       (issue) => issue.resolvedSeq === undefined && issue.id.startsWith('verification:'),
     )
   ) {
-    const open = new Set(
-      openFailures(state.verifications, { every: true }).map((v) => `verification:${v.id}`),
-    );
+    // Only against the new pass: the ones before it were compared when they came.
+    const failures = new Map(state.verifications.map((v) => [`verification:${v.id}`, v]));
     for (const issue of state.issues) {
-      if (
-        issue.kind === 'commandFailed' &&
-        issue.resolvedSeq === undefined &&
-        issue.id.startsWith('verification:') &&
-        !open.has(issue.id)
-      )
-        issue.resolvedSeq = e.seq;
+      if (issue.resolvedSeq !== undefined || !issue.id.startsWith('verification:')) continue;
+      const failure = failures.get(issue.id);
+      const answered =
+        !failure ||
+        (failure.others ? isAnswered(state.verifications, failure) : closes(verification, failure));
+      if (answered) issue.resolvedSeq = e.seq;
     }
   }
 }
@@ -147,10 +148,16 @@ function whyUnknown({ runner, caveats = [] }: RunWords): string {
   if (has('interrupted') || has('not-finished'))
     return `${who} was refused, cancelled or cut off before it finished.`;
   if (has('timed-out')) return `${who} ran out of time.`;
-  if (has('exit-hidden'))
-    return `${who} printed no errors, and ${
-      has('hidden-by-pipe') ? 'the pipe' : 'a later step of the command'
-    } hid its exit code.`;
+  if (has('maybe-skipped'))
+    return `${who} runs only when the step before it fails, and the records do not show whether it ran.`;
+  if (has('hidden-by-negation'))
+    return `${who} stands behind a "!", so the exit code says the opposite of its result.`;
+  if (has('exit-hidden')) {
+    const hid = has('hidden-by-pipe') ? 'the pipe' : 'a later step of the command';
+    if (has('output-truncated'))
+      return `Only a part of the output was recorded, and ${hid} hid the exit code.`;
+    return `The output shows no result of ${who.replace(/^The/, 'the')} that can be read, and ${hid} hid its exit code.`;
+  }
   return 'The records do not show how it ended.';
 }
 
@@ -161,6 +168,7 @@ function whyUnknown({ runner, caveats = [] }: RunWords): string {
 export function explainRun(run: RunWords): string | undefined {
   if (run.outcome === 'unknown') return whyUnknown(run);
   const has = (caveat: string) => run.caveats?.includes(caveat) ?? false;
+  if (has('failure-printed')) return 'Read from the output, which says that this step failed.';
   if (has('failure-not-attributed'))
     return 'The command ran other steps too, and its output does not say which one failed.';
   if (has('exit-summary-mismatch'))
