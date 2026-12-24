@@ -32,7 +32,7 @@ it('starts no Codex to find out whether its hooks were approved', () => {
     spawnSync(
       process.execPath,
       ['--conditions=development', join(import.meta.dirname, 'main.ts'), ...args],
-      { encoding: 'utf8', timeout: 9_000, env: environment },
+      { encoding: 'utf8', timeout: 40_000, env: environment },
     );
   const connected = run('install-hooks', 'codex');
   expect(connected.status).toBe(0);
@@ -51,4 +51,4 @@ it('starts no Codex to find out whether its hooks were approved', () => {
   } finally {
     run('stop');
   }
-}, 30_000);
+}, 120_000);
