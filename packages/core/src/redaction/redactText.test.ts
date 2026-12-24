@@ -743,6 +743,19 @@ describe('the links and tokens of Salidium itself', () => {
     expect(redacted.includes('&view=now please')).toBe(text.includes('&view=now please'));
   });
 
+  it('are masked where a terminal broke the line, when this process knows them', () => {
+    const forget = redactAlways(token, 'SALIDIUM_TOKEN');
+    for (const text of [
+      `#key ${token.slice(0, 40)}\n  ${token.slice(40)} now`,
+      JSON.stringify(`#key ${token.slice(0, 5)}\r\n${token.slice(5)} now`),
+    ]) {
+      const redacted = createRedactor().redact(text).text;
+      expect(redacted).not.toContain(token.slice(-20));
+      expect(redacted).toContain('#key [SALIDIUM_TOKEN#1] now');
+    }
+    forget();
+  });
+
   describe.each(['salv_', 'salc_', 'salidium_consumer_'])('keys that begin with %s', (prefix) => {
     const key = `${prefix}a1b2c3d4e5f6_${token}`;
     const secretParts = [token.slice(0, 20), token.slice(-20)];

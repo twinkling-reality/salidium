@@ -906,7 +906,9 @@ function withoutColors(text: string): PlainText | undefined {
 }
 
 /** Values this process knows to be secret, whatever stands around them. */
-const KNOWN_SECRETS = new Map<string, string>();
+const KNOWN_SECRETS = new Map<string, { label: string; pattern: RegExp }>();
+/** Where a terminal broke a line, as it is or as a raw record writes it, with the next indent. */
+const BREAK = String.raw`(?:(?:\\{1,31}r)?(?:\r?\n|\\{1,31}n)[ \t]{0,16})?`;
 
 /**
  * Has every redactor of this process replace a value wherever it stands. For Salidium's own access
@@ -914,7 +916,8 @@ const KNOWN_SECRETS = new Map<string, string>();
  */
 export function redactAlways(value: string, label: string): () => void {
   if (value.length < 16) throw new Error('a value this short would be replaced in ordinary text');
-  KNOWN_SECRETS.set(value, label);
+  const letters = [...value].map((letter) => letter.replace(/[^A-Za-z0-9]/, '\\$&'));
+  KNOWN_SECRETS.set(value, { label, pattern: new RegExp(letters.join(BREAK), 'g') });
   return () => void KNOWN_SECRETS.delete(value);
 }
 
@@ -986,9 +989,15 @@ export function createRedactor(): Redactor {
     if (!text) return [];
     const lower = text.toLowerCase();
     const spans: Span[] = [];
-    for (const [secret, label] of KNOWN_SECRETS)
-      for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
-        spans.push({ start: at, end: at + secret.length, ruleId: 'known-secret', label, secret });
+    for (const [secret, { label, pattern }] of KNOWN_SECRETS)
+      for (const { index, 0: found } of text.matchAll(pattern))
+        spans.push({
+          start: index,
+          end: index + found.length,
+          ruleId: 'known-secret',
+          label,
+          secret,
+        });
     // Without a color in it, the secret is the one the rule read, which may have been unescaped.
     const uncolored = ({ start, end, secret }: Candidate): string => {
       if (!plain) return secret;
