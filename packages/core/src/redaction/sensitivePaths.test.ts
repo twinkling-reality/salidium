@@ -573,6 +573,9 @@ describe('the last option-parsing cases', () => {
     'sudo --us root cat .env',
     'sudo --chd /tmp cat .env',
     'sudo --preserve-env cat .env',
+    'nice -- cat .env',
+    'sudo -u root -- cat .env',
+    'timeout -k 5 -- 10 cat .env',
   ])('suppresses %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(true);
   });
@@ -602,6 +605,12 @@ describe('commands that print a bare credential', () => {
     'heroku config:get DATABASE_URL',
     'kubectl get secret db -o yaml',
     'terraform output -raw db_password',
+    // Options before the subcommand, with a value of their own or without.
+    'kubectl -n prod get secret db -o yaml',
+    'kubectl --context a --namespace prod get secrets -o json',
+    'aws --profile dev --region eu-west-1 ssm get-parameter --name /db/password',
+    'gcloud --project shop --quiet auth print-access-token',
+    'op --account shop read op://vault/db/password',
     'echo $DB_PASSWORD',
     'echo "token: ${GITHUB_TOKEN}"',
     'cd x && printf "%s" "$API_KEY"',
@@ -620,6 +629,9 @@ describe('commands that print a bare credential', () => {
     'security find-certificate -a',
     'kubectl get pods -o yaml',
     'kubectl get secrets',
+    'kubectl -n prod get pods -o yaml',
+    'kubectl -n secrets get pods -o yaml',
+    'aws --profile dev configure get region',
     'terraform output -raw url',
     'echo $HOME',
     'echo $GITHUB_TOKEN | docker login --password-stdin',

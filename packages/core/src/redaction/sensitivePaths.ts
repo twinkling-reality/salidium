@@ -1237,6 +1237,10 @@ function invocation(words: string[]): Invocation | undefined {
           script: [inline, ...words.slice(i + 1)].join(' '),
         };
       }
+      if (arg === '--') {
+        i++;
+        continue;
+      }
       // After `env`, a bare `-` is an option (`-i`), not a command.
       if (arg.startsWith('-') && (arg !== '-' || executable === 'env')) {
         i += takesValue(arg, prefix.values, prefix.longFlags) ? 2 : 1;
@@ -1704,6 +1708,27 @@ const CREDENTIAL_PRINTERS: Record<string, RegExp> = {
   tofu: /^output .*(?:secret|token|passw|credential|key)/i,
 };
 
+/** So many options before a subcommand are looked past. */
+const MAX_LEADING_VALUES = 8;
+
+/**
+ * The words of a command without its options, in each way they can be read: a word right after an
+ * option at the start is the option's value or already the subcommand, `-n prod get`, `--quiet auth`.
+ */
+function subcommands(args: string[]): string[] {
+  const words: string[] = [];
+  let leading = 0;
+  args.forEach((arg, i) => {
+    if (arg.startsWith('-')) return;
+    const before = args[i - 1] ?? '';
+    if (leading === words.length && before.startsWith('-') && !before.includes('=')) leading++;
+    words.push(arg);
+  });
+  return Array.from({ length: Math.min(leading, MAX_LEADING_VALUES) + 1 }, (_, from) =>
+    words.slice(from).join(' '),
+  );
+}
+
 function printsCredential(executable: string, args: string[], taken: boolean): boolean {
   if (taken) return false;
   if (executable === 'echo' || executable === 'printf')
@@ -1714,8 +1739,7 @@ function printsCredential(executable: string, args: string[], taken: boolean): b
     });
   const printer = CREDENTIAL_PRINTERS[executable];
   if (!printer) return false;
-  const words = args.filter((arg) => !arg.startsWith('-')).join(' ');
-  if (!printer.test(words)) return false;
+  if (!subcommands(args).some((words) => printer.test(words))) return false;
   // These print where a value is, unless the option that prints the value is there too.
   if (executable === 'security') return args.some((arg) => /^-[a-z]*[wg]/.test(arg));
   if (executable === 'kubectl') return args.some((arg) => /^(?:-o|--output)/.test(arg));
