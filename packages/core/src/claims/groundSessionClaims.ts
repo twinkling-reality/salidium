@@ -318,15 +318,25 @@ function groundVerificationClaim(
   const matching = state.verifications.filter((v) => bearsOut(said, v.method)).sort(compareRuns);
 
   // A run that began after the claim overtook it. One that only ended after it is the run it means.
-  const later = matching.find(
-    (v) =>
-      isAfterClaim(v, c) && isAfterClaim({ at: v.startedAt ?? v.at, seq: v.startSeq ?? v.seq }, c),
-  );
-  if (later)
+  const beganAfter = (v: Verification) =>
+    isAfterClaim(v, c) && isAfterClaim({ at: v.startedAt ?? v.at, seq: v.startSeq ?? v.seq }, c);
+  const later = matching.find(beganAfter);
+  if (later) {
+    // Said on its own, a later failure would read as if the sentence had been wrong when it was said.
+    const verifications = state.verifications.filter((v) => !beganAfter(v));
+    const then = groundVerificationClaim(c, { ...state, verifications }, editTimeline);
+    const next =
+      later.outcome === 'pass'
+        ? 'passed'
+        : later.outcome === 'unknown'
+          ? 'left no result'
+          : 'did not pass';
     return {
-      ...inferred('superseded', `A later ${runName(later.method)} was recorded`, later),
+      ...inferred('superseded', `${then.reason}. The next ${runName(later.method)} ${next}`, later),
+      ...(then.refs?.length ? { refs: then.refs } : {}),
       supersededBySeq: later.seq,
     };
+  }
 
   const newest = matching.at(-1);
   const failure = newestRun(
@@ -345,9 +355,8 @@ function groundVerificationClaim(
   }
 
   if (!newest) {
-    const otherPass = newestRun(
-      state.verifications.filter((v) => v.outcome === 'pass' && !isAfterClaim(v, c)),
-    );
+    const other = newestRun(state.verifications.filter((v) => !isAfterClaim(v, c)));
+    const otherPass = other?.outcome === 'pass' ? other : undefined;
     return inferred(
       'unverifiable',
       `No ${saidCheck(said)} was recorded before this${otherPass ? `. A ${runName(otherPass.method)} passed` : ''}`,

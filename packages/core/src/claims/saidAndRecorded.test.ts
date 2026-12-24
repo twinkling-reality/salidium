@@ -92,6 +92,24 @@ describe('what the agent said beside what was recorded', () => {
     expect(unrecorded).toBe(0);
   });
 
+  it('says what had run when the sentence was said, and only then what came later', () => {
+    const { rows } = read('Finished.', (b) => [
+      ...edit(b, 'e', 'src/pay.ts'),
+      ...run(b, 't1', 'npx vitest run', PASS),
+      b.message('All tests pass.'),
+      ...run(b, 't2', 'npx vitest run', FAIL),
+      b.message('The typecheck passes.'),
+    ]);
+    expect(rows.map((row) => [row.said, row.recorded, row.ref])).toEqual([
+      ['The typecheck passes.', 'No typecheck was recorded before this', undefined],
+      [
+        'All tests pass.',
+        'The last test run before this passed. The next test run did not pass',
+        'call:t1',
+      ],
+    ]);
+  });
+
   it('counts a sentence that names neither a check nor a changed file, and shows no row for it', () => {
     const { rows, unrecorded } = read('Done. The prices look right now.', (b) =>
       edit(b, 'e', 'src/pay.ts'),
