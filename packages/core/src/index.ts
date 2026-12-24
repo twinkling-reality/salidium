@@ -97,6 +97,7 @@ export {
   hasStructuralFindings,
 } from './query/structuralSummary.ts';
 export {
+  isOwnSummary,
   isOwnText,
   OWN_SESSION_TITLE,
   withoutOwnText,

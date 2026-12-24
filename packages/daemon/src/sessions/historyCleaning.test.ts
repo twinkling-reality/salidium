@@ -617,10 +617,41 @@ describe('cleaning stored history with the current redaction rules', () => {
         const kept = store.eventsAfter(id, -1);
         expect(kept.map((event) => event.id)).toEqual(session(id, folder, said).map((e) => e.id));
         expect(JSON.stringify(kept)).toContain('Fixed the first bug');
+        registry.get(id);
       }
+      // A session in a folder of the person is also in the list, whatever it opens with.
+      if (folder && !folder.endsWith('/explainer'))
+        expect(registry.listSessions().map((row) => row.id)).toEqual(
+          expect.arrayContaining([old, live]),
+        );
       registry.close();
       store.close();
     });
+  });
+
+  it('keeps the work of a session that began in the folder of the helpers and went on elsewhere', () => {
+    const store = new SqliteStore(oldStore(newHome(), []));
+    const registry = new SessionRegistry(store);
+    const id = 'claude-code:moved';
+    const base = (n: number) => ({
+      id: `${id}#${n}`,
+      sessionId: id,
+      ts: `2026-08-18T00:00:0${n}.000Z`,
+      tsSource: 'provider' as const,
+      source: { provider: 'claude-code' as const, channel: 'transcript' as const },
+    });
+    const events = [
+      { ...base(1), kind: 'session.started', cwd: '/repo' },
+      { ...base(2), kind: 'session.started', cwd: FOLDER },
+      { ...base(3), kind: 'turn.started', turnId: 't', prompt: PROMPT },
+      { ...base(4), kind: 'agent.message', text: 'Fixed the first bug', phase: 'commentary' },
+    ] as unknown as CanonicalEvent[];
+    for (const event of events) registry.ingest(id, [event], { cwd: '/repo' });
+    registry.flushAll();
+    expect(store.eventsAfter(id, -1).map((event) => event.id)).toEqual(events.map((e) => e.id));
+    expect(registry.listSessions().map((row) => row.id)).toContain(id);
+    registry.close();
+    store.close();
   });
 
   it('keeps only times and usage of a session Salidium caused itself', async () => {

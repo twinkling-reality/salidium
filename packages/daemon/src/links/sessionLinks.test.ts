@@ -292,7 +292,7 @@ beforeAll(async () => {
   registry.ingest(
     INTERNAL,
     provider([
-      internal.sessionStarted(REPO, 'model'),
+      internal.sessionStarted('/home/sam/.salidium/explainer', 'model'),
       internal.turnStarted('[salidium-explainer] x'),
     ]),
     { cwd: REPO },

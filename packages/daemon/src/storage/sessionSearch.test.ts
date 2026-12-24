@@ -98,15 +98,26 @@ describe('searchSessions', () => {
     store.upsertSession(summary({ id: 'flagged', title: 'ship the search', internal: true }));
     // A summary persisted before its first turn arrived carries the marker but not yet the flag.
     store.upsertSession(
-      summary({ id: 'unflagged', title: '[salidium-explainer] ship the search' }),
+      summary({
+        id: 'unflagged',
+        title: '[salidium-explainer] ship the search',
+        cwd: '/home/sam/.salidium/explainer',
+      }),
     );
+    // A person who asks about the marker works in a folder of their own.
+    store.upsertSession(summary({ id: 'about it', title: '[salidium-explainer] ship what?' }));
 
     const r = store.searchSessions(['ship'], 500);
-    expect(r.sessions.map((s) => s.id)).toEqual(['mine']);
-    expect(r.matched).toBe(1);
-    expect(r.total).toBe(1);
-    expect(store.searchSessions([], 500).total).toBe(1);
-    expect(store.listSessions(500).map((s) => s.id)).toEqual(['mine']);
+    expect(r.sessions.map((s) => s.id).sort()).toEqual(['about it', 'mine']);
+    expect(r.matched).toBe(2);
+    expect(r.total).toBe(2);
+    expect(store.searchSessions([], 500).total).toBe(2);
+    expect(
+      store
+        .listSessions(500)
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['about it', 'mine']);
   });
 
   it('needs every word, so a second one narrows', () => {

@@ -4,7 +4,7 @@ import {
   cloneState,
   createInitialState,
   effectiveStatus,
-  isOwnText,
+  isOwnSummary,
   REDUCER_VERSION,
   type RunState,
   replayEvents,
@@ -57,7 +57,7 @@ export type RemovalSubscriber = (sessionId: string) => void;
  * is not set yet. Every path that emits a summary must use this — the list and the stream both.
  */
 export function isUserSession(s: SessionSummary): boolean {
-  return !s.internal && !isOwnText(s.title);
+  return !isOwnSummary(s);
 }
 
 /** Last activity first, which is the order every session surface presents. */

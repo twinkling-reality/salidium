@@ -8,7 +8,7 @@ import type {
 } from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { plainText } from '../claims/markdown.ts';
-import { isOwnText } from '../redaction/ownSessions.ts';
+import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
 import { plannedChecks } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
@@ -229,7 +229,11 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
 const EXPLAINER_CWD = /\.salidium[/\\]explainer$/;
 
 function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, log: ChangeLog) {
-  if (EXPLAINER_CWD.test(e.cwd)) state.internal = true;
+  // One start in another folder makes it a person's session, whatever its prompt says.
+  if (!canBeHelperFolder(e.cwd)) {
+    state.ranElsewhere = true;
+    if (state.internal) state.internal = false;
+  } else if (EXPLAINER_CWD.test(e.cwd) && !state.ranElsewhere) state.internal = true;
   const resumed = e.reason === 'resume';
   if (!state.startedAt || !resumed) state.startedAt = state.startedAt ?? e.ts;
   if (e.cwd) state.cwd = e.cwd;
@@ -336,7 +340,8 @@ function closeTurn(
 }
 
 function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: ChangeLog) {
-  if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt)) state.internal = true;
+  if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt))
+    state.internal = !state.ranElsewhere;
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;
   const existing = state.turns.find((t) => t.id === id);
   if (existing) {

@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, statfsSync, statSync } from 'node:fs'
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import { isOwnText, type RunState } from '@salidium/core';
+import { isOwnSummary, isOwnText, type RunState } from '@salidium/core';
 import type {
   CanonicalEvent,
   SemanticChange,
@@ -92,8 +92,7 @@ export const SESSION_PAGE = 500;
  * One predicate for "a session a person might want to read", shared by the search and its count so
  * the rows and the number can never be answers to different questions.
  *
- * Schema 8 materializes this classification. `upsertSession` treats the title marker as internal
- * as well as the explicit flag, so even a summary persisted before its first turn is excluded.
+ * Schema 8 materializes this classification and `upsertSession` keeps it, see `isOwnSummary`.
  *
  * `instr`, not `LIKE`, everywhere: LIKE reads `_` and `%` as wildcards and these fields are full of
  * paths. `instr` matches the literal-substring behavior the UI defines.
@@ -613,7 +612,6 @@ export class SqliteStore implements SalidiumStore {
                   AS bytes
            FROM sessions s
           WHERE s.internal = 0
-            AND COALESCE(s.title, '') NOT LIKE '[salidium-explainer]%'
             AND COALESCE(NULLIF(s.repo_root, ''), NULLIF(s.cwd, ''), '') = ?
           ORDER BY COALESCE(s.last_event_at, s.started_at), s.id`,
       ),
@@ -780,7 +778,7 @@ export class SqliteStore implements SalidiumStore {
 
   upsertSession(summary: SessionSummary): void {
     const updatedAt = new Date().toISOString();
-    const internal = summary.internal || isOwnText(summary.title) ? 1 : 0;
+    const internal = isOwnSummary(summary) ? 1 : 0;
     this.stmts.upsertSession.run(
       summary.id,
       summary.provider,
@@ -1470,7 +1468,7 @@ export class SqliteStore implements SalidiumStore {
           | undefined;
         if (usage && usage.messages > 0)
           this.stmts.addUsageRollup.run(
-            session?.internal || isOwnText(session?.title) ? 1 : 0,
+            session && isOwnSummary(session) ? 1 : 0,
             usage.messages,
             usage.input_tokens,
             usage.output_tokens,
@@ -1507,10 +1505,6 @@ export class SqliteStore implements SalidiumStore {
       this.stmts.unpinSession.run(sessionId);
     });
     return true;
-  }
-
-  private isInternalRow(row: { internal?: number; title: string | null }): boolean {
-    return Boolean(row.internal) || isOwnText(row.title);
   }
 
   private deletionCandidateRows(
@@ -1593,7 +1587,7 @@ export class SqliteStore implements SalidiumStore {
     let newestAt: string | null = null;
     let userSessions = 0;
     for (const row of rows) {
-      if (!this.isInternalRow(row)) userSessions += 1;
+      if (!row.internal) userSessions += 1;
       eventCount += Number(row.event_count ?? 0);
       bytes += Number(row.bytes ?? 0);
       for (const candidate of [row.started_at, row.last_event_at]) {
@@ -1663,7 +1657,7 @@ export class SqliteStore implements SalidiumStore {
             | undefined;
           if (usage && usage.messages > 0)
             this.stmts.addUsageRollup.run(
-              session?.internal || isOwnText(session?.title) ? 1 : 0,
+              session && isOwnSummary(session) ? 1 : 0,
               usage.messages,
               usage.input_tokens,
               usage.output_tokens,
@@ -1698,7 +1692,7 @@ export class SqliteStore implements SalidiumStore {
           newestAt: summary.newestAt,
         },
         removedSessionIds: rows.map((row) => row.id),
-        removedUserSessionIds: rows.filter((row) => !this.isInternalRow(row)).map((row) => row.id),
+        removedUserSessionIds: rows.filter((row) => !row.internal).map((row) => row.id),
       };
     });
   }
@@ -1734,7 +1728,7 @@ export class SqliteStore implements SalidiumStore {
         `SELECT id, internal, title, COALESCE(NULLIF(repo_root, ''), NULLIF(cwd, ''), '') AS project FROM sessions`,
       )
       .all() as { id: string; internal: number; title: string | null; project: string }[];
-    const sessions = allSessions.filter((row) => !this.isInternalRow(row));
+    const sessions = allSessions.filter((row) => !row.internal);
     const projectOf = new Map(sessions.map((row) => [row.id, row.project]));
 
     const perProject = new Map<string, { sessions: number; bytes: number }>();
@@ -1834,7 +1828,7 @@ export class SqliteStore implements SalidiumStore {
       | { id: string; internal: number; title: string | null }
       | undefined;
     if (!row) return undefined;
-    return { sessionId: row.id, own: this.isInternalRow(row) && this.isOwnSession(row.id) };
+    return { sessionId: row.id, own: Boolean(row.internal) && this.isOwnSession(row.id) };
   }
 
   /**

@@ -16,6 +16,26 @@ export function isOwnText(text: string | null | undefined): boolean {
   return text?.startsWith(OWN_MARKER) ?? false;
 }
 
+/** Every version runs its helpers in a folder of this name in its home, wherever that is. */
+const HELPER_FOLDER = /[/\\]explainer[/\\]?$/;
+
+export function canBeHelperFolder(cwd: string | null | undefined): boolean {
+  return !cwd || HELPER_FOLDER.test(cwd);
+}
+
+/**
+ * Whether no list shows a session, because Salidium itself caused it. The title counts for a summary
+ * that was stored before the first prompt arrived, and only where a helper can have run.
+ */
+export function isOwnSummary(session: {
+  internal?: boolean | number;
+  title?: string | null;
+  cwd?: string | null;
+}): boolean {
+  if (session.internal !== undefined) return Boolean(session.internal);
+  return isOwnText(session.title) && canBeHelperFolder(session.cwd);
+}
+
 /**
  * What is kept of an event in a session Salidium itself caused by asking for an explanation: when it
  * ran and what it used. Its prompt repeats the prompts and replies of the session it explains, no

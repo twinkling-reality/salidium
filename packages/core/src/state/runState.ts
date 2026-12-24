@@ -51,6 +51,8 @@ export interface RunState {
   explained?: Explanation;
   /** Salidium's own enrichment call, which must never be shown or explained. */
   internal?: boolean;
+  /** It started in a folder no helper of Salidium uses, so it is a person's own. */
+  ranElsewhere?: boolean;
   providerSessionId: string;
   cwd: string;
   repoRoot?: string;

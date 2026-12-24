@@ -237,7 +237,7 @@ function internalSession(): CanonicalEvent[] {
     `claude-code:${SCENARIO_SESSIONS.internal.sessionId}`,
     '2026-09-20T16:10:00.000Z',
   );
-  const started = b.sessionStarted(CWD, 'claude-opus-5');
+  const started = b.sessionStarted('/home/sam/.salidium/explainer', 'claude-opus-5');
   return withProvider(
     [
       { ...started, title: '[salidium-explainer] explain session' } as StoredEvent,

@@ -395,11 +395,12 @@ export class SessionCoordinator {
     // Its first prompt opens with the marker and it ran in the folder of the helpers. A person can
     // paste such a prompt, so without that folder everything is kept.
     const data = read.flatMap(({ parsed }) => (parsed.success ? [parsed.data] : []));
-    const folder =
-      this.state.cwd ||
-      data.flatMap((event) => (event.kind === 'session.started' && event.cwd ? event.cwd : []))[0];
+    const starts = data.flatMap((event) => (event.kind === 'session.started' ? [event.cwd] : []));
+    const folders = this.state.cwd ? [this.state.cwd, ...starts] : starts;
     const own =
-      isExplainerFolder(folder) &&
+      !this.state.ranElsewhere &&
+      folders.length > 0 &&
+      folders.every(isExplainerFolder) &&
       isOwnText(
         this.state.turns.find((turn) => turn.prompt)?.prompt ??
           data.flatMap((event) =>
