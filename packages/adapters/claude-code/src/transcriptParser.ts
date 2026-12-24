@@ -304,7 +304,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const text =
       typeof content === 'string' ? content : Array.isArray(content) ? contentText(content) : '';
     if (!text.trim()) return events;
-    if (agentId) return events; // subagent "prompts" are the parent's delegation, not user turns
+    // The "prompts" of a subagent are the parent's delegation, not user turns.
+    if (agentId || record.isSidechain === true) return events;
     if (isMachineNotice(text, record.origin)) return this.noticeEvents(text, ts, source);
     if (/^\[Request interrupted by user/.test(text.trim())) {
       if (turnId) {
@@ -352,7 +353,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       if (agentId || !turnId) return events;
       return [
         {
-          ...this.base(makeEventId(this.ctx.sessionId, 'turn', turnId, 'end'), ts, source),
+          // An id of its own: the agent may go on, and then the turn ends once more.
+          ...this.base(makeEventId(this.ctx.sessionId, 'turn', turnId, 'error', uuid), ts, source),
           turnId,
           kind: 'turn.ended',
           outcome: 'failed',

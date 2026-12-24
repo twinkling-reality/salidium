@@ -1,19 +1,29 @@
 import { asObject, asString } from '@salidium/adapter-kit';
 
+const NOTICE_OPENS =
+  /^\s*(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\]|<(?:task-notification|bash-input|bash-stdout|bash-stderr)>)/;
+/** A notice without its end. No person writes these lines by hand. */
+const CUT_NOTICE =
+  /^\s*(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\][^\S\n]*\n|<task-notification>\s*<task-id>)/;
+
 /**
  * Whether a record in the person's place holds what the program wrote: the end of a background
  * task, or a shell command typed after `!` and its output. A record that says a person wrote it is
- * theirs, whatever it quotes.
+ * theirs, whatever it quotes. Where a record says nothing, the program's notice is a whole element
+ * with nothing of a person behind it.
  */
 export function isMachineNotice(text: string, origin: unknown): boolean {
   const kind = asString(asObject(origin)?.kind);
   if (kind === 'human') return false;
-  return (
-    kind === 'task-notification' ||
-    /^\s*(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\]|<(?:task-notification|bash-input|bash-stdout|bash-stderr)>)/.test(
-      text,
-    )
-  );
+  if (kind === 'task-notification') return true;
+  if (!NOTICE_OPENS.test(text)) return false;
+  const ends = ['task-notification', 'bash-input', 'bash-stdout', 'bash-stderr'].map((name) => {
+    const at = text.lastIndexOf(`</${name}>`);
+    return at < 0 ? -1 : at + name.length + 3;
+  });
+  const end = Math.max(...ends);
+  if (end < 0) return CUT_NOTICE.test(text);
+  return /^\s*(?:Read the output file[^\n]*\s*)?$/.test(text.slice(end));
 }
 
 export function readTaskNotice(text: string): {

@@ -1,0 +1,112 @@
+import { applyEvent, createInitialState } from '@salidium/core';
+import type { StoredEvent } from '@salidium/protocol';
+import { expect, it } from 'vitest';
+import { claudeCodeAdapter } from './index.ts';
+
+const SESSION = '11111111-1111-4111-8111-111111111111';
+const ID = `claude-code:${SESSION}`;
+
+function read(records: object[]) {
+  const parser = claudeCodeAdapter.createRecordParser({
+    sessionId: ID,
+    path: '/t/x.jsonl',
+    observedAt: '2026-12-01T00:00:00.000Z',
+  });
+  return records.flatMap((record, i) =>
+    parser.parseRecord(
+      JSON.stringify({
+        uuid: `u${i}`,
+        timestamp: `2026-11-01T00:00:0${i}.000Z`,
+        cwd: '/repo',
+        ...record,
+      }),
+      i + 1,
+    ),
+  );
+}
+const user = (content: string, more: object = {}) => ({
+  type: 'user',
+  promptId: 'p1',
+  message: { content },
+  ...more,
+});
+const answer = (text: string, more: object = {}, message: object = {}) => ({
+  type: 'assistant',
+  message: { id: text, content: [{ type: 'text', text }], ...message },
+  ...more,
+});
+const failed = answer('API Error: overloaded', { isApiErrorMessage: true });
+
+function turnAfter(events: ReturnType<typeof read>) {
+  const state = createInitialState({
+    sessionId: ID,
+    provider: 'claude-code',
+    providerSessionId: SESSION,
+  });
+  const seen = new Set<string>();
+  for (const event of events) {
+    if (seen.has(event.id)) continue; // the store keeps the first event of an id
+    applyEvent(state, { ...event, seq: seen.size } as StoredEvent);
+    seen.add(event.id);
+  }
+  return state.turns.at(-1);
+}
+
+it('calls a turn completed when the agent finished it after an API error', () => {
+  const events = read([
+    user('fix it'),
+    failed,
+    user('Continue where you left off.', { isMeta: true }),
+    answer('All done', {}, { stop_reason: 'end_turn' }),
+  ]);
+  expect(turnAfter(events)?.outcome).toBe('completed');
+});
+
+it('keeps the Stop hook of a turn that had an API error before', () => {
+  const events = read([user('fix it'), failed]);
+  const stop = claudeCodeAdapter.parseHookPayload(
+    {
+      session_id: SESSION,
+      hook_event_name: 'Stop',
+      prompt_id: 'p1',
+      last_assistant_message: 'All done',
+    },
+    { receivedAt: '2026-11-01T00:00:09.000Z' },
+  );
+  expect(stop).toHaveLength(1);
+  expect(events.map((event) => event.id)).not.toContain(stop[0]?.id);
+  expect(turnAfter([...events, ...stop])?.outcome).toBe('completed');
+});
+
+it('keeps a request that opens with a pasted tag, in a record that names no origin', () => {
+  const events = read([user('<task-notification> what does this tag in my log mean?')]);
+  expect(events.filter((event) => event.kind === 'turn.started')).toHaveLength(1);
+});
+
+it('does not show the task of a subagent as a request of the person', () => {
+  // A record without agentId, which falls on the id of the open turn.
+  const events = read([
+    user('fix it'),
+    user('look for X', { promptId: undefined, isSidechain: true }),
+  ]);
+  const prompts = new Map<string, string>();
+  // The store keeps the first event of an id.
+  for (const event of events)
+    if (event.kind === 'turn.started' && !prompts.has(event.id))
+      prompts.set(event.id, event.prompt);
+  expect([...prompts.values()]).toEqual(['fix it']);
+});
+
+it('keeps a request behind a whole notice that a person pasted', () => {
+  const notice = '<task-notification>\n<task-id>a</task-id>\n</task-notification>';
+  const started = (text: string) =>
+    read([user(text)]).filter((event) => event.kind === 'turn.started').length;
+  expect(started(`${notice}\nwhy did this fail?`)).toBe(1);
+  expect(started(notice)).toBe(0);
+  expect(started(`${notice}\nRead the output file to retrieve the result: /tmp/a.output`)).toBe(0);
+});
+
+it('says that a turn failed when nothing came after the error, once', () => {
+  const state = read([user('fix it'), failed, failed]);
+  expect(turnAfter(state)).toMatchObject({ outcome: 'failed' });
+});
