@@ -639,7 +639,8 @@ function keyedValue(
   const strong = !weak && NAMES_CREDENTIAL.test(name) && (quoted || envStyle);
   if (raw === undefined) {
     const env = envStyle && !quoted;
-    const unquoted = /[?&#]/.test(text[key.index - 1] ?? '')
+    const parameter = /[?&#]/.test(text[key.index - 1] ?? '');
+    const unquoted = parameter
       ? env
         ? ENV_PARAMETER
         : GENERIC_PARAMETER
