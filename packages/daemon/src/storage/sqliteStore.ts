@@ -132,6 +132,8 @@ const HASHES_TIDY_KEY = 'hashes_tidy';
 const TIDY_ROWS = 200;
 const WIPE_TABLE = 'wipe_free_pages';
 const WIPE_SLICE_BYTES = 8 * 1024 * 1024;
+/** How large the write log gets before SQLite moves it into the database file and starts it again. */
+const WRITE_LOG_BYTES = 2 * 1024 * 1024;
 
 /** What a session recorded, and how many rows of it one transaction erases. A checkpoint can be large. */
 const ERASED_BY_ROWS = [
@@ -170,6 +172,7 @@ export class SqliteStore implements SalidiumStore {
         this.db.exec(
           'PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;',
         );
+        this.keepLogSmall();
         registerEventDecoder(this.db);
         rejectNewerSchema(this.db);
         const version = existingSchemaVersion(this.db);
@@ -247,6 +250,7 @@ export class SqliteStore implements SalidiumStore {
     this.db.exec(
       'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;',
     );
+    this.keepLogSmall();
     this.db.exec(DDL);
     if (priorVersion === undefined && !hadLegacyTables) {
       this.db.exec(SCHEMA_6_DDL);
@@ -2081,6 +2085,16 @@ export class SqliteStore implements SalidiumStore {
       written += bytes;
     }
     return false;
+  }
+
+  /**
+   * SQLite writes the log from its start again only when it holds so many pages, by default 1,000,
+   * which is 16 MB with pages of 16 KB. With less free than that the log fills the disk, and then
+   * neither a deletion nor any other write succeeds.
+   */
+  private keepLogSmall(): void {
+    const { page_size } = this.db.prepare('PRAGMA page_size').get() as { page_size: number };
+    this.db.exec(`PRAGMA wal_autocheckpoint = ${Math.ceil(WRITE_LOG_BYTES / page_size)}`);
   }
 
   /**

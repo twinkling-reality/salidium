@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -336,6 +337,43 @@ describe('compaction', () => {
     } finally {
       store.close();
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the write log', () => {
+  // On a nearly full disk it would take the room that a deletion needs, and then no write succeeds.
+  it.each([4_096, 16_384])('is used again after 2 MB with pages of %i bytes', (pageSize) => {
+    const { dir } = temporaryStore();
+    const path = join(dir, 'paged.db');
+    const store = new SqliteStore(path, { pageSize });
+    const worker = new SqliteStore(path, { concurrentWriter: true });
+    try {
+      for (const { db } of [store, worker] as unknown as { db: DatabaseSync }[])
+        expect(db.prepare('PRAGMA wal_autocheckpoint').get()).toEqual({
+          wal_autocheckpoint: (2 * 1_024 * 1_024) / pageSize,
+        });
+    } finally {
+      worker.close();
+      store.close();
+    }
+  });
+
+  it('stays small while much is stored', () => {
+    const { path, store } = temporaryStore();
+    try {
+      for (let batch = 0; batch < 60; batch++)
+        store.insertEvents(
+          Array.from({ length: 20 }, (_, n) => ({
+            ...message('codex:much', `codex:much#${batch}-${n}`),
+            seq: batch * 20 + n,
+            text: randomBytes(6_000).toString('base64'),
+          })),
+        );
+      expect(statSync(path).size).toBeGreaterThan(5_000_000);
+      expect(statSync(`${path}-wal`).size).toBeLessThan(4_000_000);
+    } finally {
+      store.close();
     }
   });
 });

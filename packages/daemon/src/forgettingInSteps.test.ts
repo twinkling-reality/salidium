@@ -87,8 +87,7 @@ describe('forgetting in steps', () => {
       if (applied.status !== 'deleted') throw new Error('not deleted');
       expect(applied.result.removedBytes).toBeGreaterThan(30_000_000);
       expect(store.eraseForgotten()).toBe(true);
-      // SQLite uses the log again from about a thousand pages on.
-      expect(statSync(`${path}-wal`).size).toBeLessThan(20_000_000);
+      expect(statSync(`${path}-wal`).size).toBeLessThan(5_000_000);
     } finally {
       store.close();
     }
