@@ -514,7 +514,7 @@ records the decision; this is the durable shape.
   documents.
 - **Feed.** Notifications, not state: `resync` on every connection, then `session.changed` with the
   new evidence sequence, `session.removed`, `heartbeat`, and `closing`. No replay; a reader more than
-  1 MiB behind is disconnected.
+  1 MiB behind is disconnected, and so is the oldest feed of a credential that opens more than 64.
 - **Revisions and repositories (1.1).** A report's `revision` carries HEAD, the branch and the
   repository read at the first session start and the latest turn end, from git snapshots that name
   the boundary that triggered them; a resume, clear or compaction is not a start. Each changed file carries the Git working tree that holds it, resolved while the

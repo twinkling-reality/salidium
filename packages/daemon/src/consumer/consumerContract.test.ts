@@ -23,6 +23,7 @@ import {
   revokeConsumerCredential,
 } from './credentials.ts';
 import { consumerDiscovery, consumerDiscoveryPath, experimentalContracts } from './discovery.ts';
+import { MAX_CREDENTIAL_FEEDS } from './routes.ts';
 import {
   CONSUMER_CANARIES,
   CONSUMER_JSON_SECRET,
@@ -787,6 +788,28 @@ describe('consumer change feed', () => {
     expect(message).toMatchObject({ type: 'closing', reason: 'credential-revoked' });
     expect(await feed.next()).toBe('ended');
     expect((await get('/consumer/v1/sessions')).status).toBe(200);
+  });
+
+  it('ends the oldest feeds of a tool that opens more and more, and no other', async () => {
+    const { token: many } = createConsumerCredential(home, 'a tool that forgets its feeds');
+    const feeds: Awaited<ReturnType<typeof openFeed>>[] = [];
+    for (const credential of [token, ...Array<string>(MAX_CREDENTIAL_FEEDS + 2).fill(many)]) {
+      const feed = await openFeed(credential);
+      expect(await feed.next()).toMatchObject({ type: 'resync' });
+      feeds.push(feed);
+    }
+    // A connection that the server cuts reads as an error.
+    const ended = (feed: Awaited<ReturnType<typeof openFeed>>) =>
+      Promise.race([
+        feed.next().then(
+          (message) => message === 'ended',
+          () => true,
+        ),
+        new Promise((resolve) => setTimeout(resolve, 300, false)),
+      ]);
+    const all = await Promise.all(feeds.map(ended));
+    expect(all).toEqual([false, true, true, ...Array(MAX_CREDENTIAL_FEEDS).fill(false)]);
+    for (const feed of feeds) feed.close();
   });
 
   it('reports a removed session', async () => {

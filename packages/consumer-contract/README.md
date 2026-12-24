@@ -62,8 +62,9 @@ Every connection starts with `resync`: discard cached state and re-read the list
 - `heartbeat`: every fifteen seconds.
 - `closing`: the credential was revoked or Salidium is stopping.
 
-There is no replay. After any disconnect, reconnect and handle `resync` again. Use `readFeedMessage`,
-which returns `null` for a message type this version does not know.
+There is no replay. After any disconnect, reconnect and handle `resync` again. A reader that falls
+1 MiB behind is disconnected, and so is the oldest feed of a credential that opens more than 64. Use
+`readFeedMessage`, which returns `null` for a message type this version does not know.
 
 Status can change through time alone: a session that goes silent mid-turn reads `working` for
 fifteen minutes and then `idle`, without new evidence and so without a notification.

@@ -83,6 +83,8 @@ export const MAX_CACHED_LIST_ENTRIES = 10_000;
 const MAX_SESSION_ID = 1100;
 /** A feed this far behind is not being read. It is closed, and the reconnect starts with resync. */
 export const MAX_FEED_BUFFER_BYTES = 1024 * 1024;
+/** Far more than a tool has use for, so a tool with more has forgotten to close some. */
+export const MAX_CREDENTIAL_FEEDS = 64;
 const FEED_HEARTBEAT_MS = 15_000;
 /** How quickly a revocation reaches an already open feed. Requests are checked every time. */
 const FEED_REVOCATION_CHECK_MS = 2_000;
@@ -90,6 +92,8 @@ const FEED_REVOCATION_CHECK_MS = 2_000;
 interface OpenFeed {
   credential: ConsumerCredential;
   close: (reason: 'credential-revoked' | 'shutting-down') => void;
+  /** Ends it for a reason that the contract has no word for. The tool connects again. */
+  drop: (why: string) => void;
 }
 
 /**
@@ -582,21 +586,30 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
   }
 
   function feed(res: ServerResponse, credential: ConsumerCredential): undefined {
+    const others = [...feeds].filter((other) => other.credential.id === credential.id);
+    if (others.length >= MAX_CREDENTIAL_FEEDS) others[0]?.drop('its tool opened too many');
     startSse(res);
     const stamp = () => new Date(now()).toISOString();
     let open = true;
+    const entry: OpenFeed = {
+      credential,
+      close: (reason) => {
+        send({ ...base, type: 'closing', at: stamp(), reason });
+        cleanup();
+        res.end();
+      },
+      drop: (why) => {
+        log.warn(`consumer feed closed: ${why}`, { credential: credential.id });
+        cleanup();
+        res.destroy();
+      },
+    };
     const send = (message: FeedMessage) => {
       if (!open) return;
       const key = 'sessionId' in message ? message.sessionId : message.type;
       if (!checked(FeedMessageSchema, message, key)) return;
       res.write(`data: ${JSON.stringify(message)}\n\n`);
-      if (res.writableLength > MAX_FEED_BUFFER_BYTES) {
-        log.warn('consumer feed closed: the reader fell too far behind', {
-          credential: credential.id,
-        });
-        cleanup();
-        res.destroy();
-      }
+      if (res.writableLength > MAX_FEED_BUFFER_BYTES) entry.drop('the reader fell too far behind');
     };
     const base = { format: 'salidium.session-feed', version: 1 } as const;
     send({ ...base, type: 'resync', at: stamp(), reason: 'connected' });
@@ -638,14 +651,6 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
     );
     heartbeat.unref();
 
-    const entry: OpenFeed = {
-      credential,
-      close: (reason) => {
-        send({ ...base, type: 'closing', at: stamp(), reason });
-        cleanup();
-        res.end();
-      },
-    };
     feeds.add(entry);
     function cleanup(): void {
       if (!open) return;
