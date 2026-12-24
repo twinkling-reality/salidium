@@ -12,6 +12,7 @@ function makeView(): { view: SessionView; repoFiles: FileRow[]; links: UiExecuti
       linesAdded: 24,
       linesRemoved: 5,
       kinds: ['update'],
+      firstChangedAt: '2026-12-20T12:02:00.000Z',
       lastChangedAt: '2026-12-20T12:02:00.000Z',
       lastCallId: 'call-edit-auth',
       verifiedAfter: false,

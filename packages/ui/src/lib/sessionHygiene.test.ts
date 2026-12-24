@@ -27,6 +27,7 @@ function fileRow(path: string, verifiedAfter: boolean, verifiedBy?: string): Fil
     linesAdded: 10,
     linesRemoved: 2,
     kinds: ['update'],
+    firstChangedAt: '2026-04-01T12:00:00.000Z',
     lastChangedAt: '2026-04-01T12:00:00.000Z',
     lastCallId: `call-${path}`,
     verifiedAfter,

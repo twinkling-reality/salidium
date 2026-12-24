@@ -100,6 +100,7 @@ export interface FileRow {
   linesAdded: number;
   linesRemoved: number;
   kinds: FileState['kinds'];
+  firstChangedAt: string;
   lastChangedAt: string;
   lastChangeSeq?: number;
   lastChangePlace?: number;
@@ -1196,6 +1197,7 @@ function toFileRow(
     linesAdded: f.linesAdded,
     linesRemoved: f.linesRemoved,
     kinds: f.kinds,
+    firstChangedAt: f.firstChangedAt,
     lastChangedAt: f.lastChangedAt,
     lastChangeSeq: f.lastChangeSeq,
     ...(f.lastChangePlace === undefined ? {} : { lastChangePlace: f.lastChangePlace }),
