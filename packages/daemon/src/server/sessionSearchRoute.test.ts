@@ -146,4 +146,22 @@ describe('GET /api/sessions/search', () => {
     expect(body.steering?.epistemic).toBe('planned');
     expect(body.steering?.markdown).toContain('## Salidium: what is open and what to do next (s0)');
   });
+
+  it.each([
+    ['turn:1', 200],
+    ['since-seq:0', 200],
+    // The session has none yet, which is an answer.
+    ['subagent', 200],
+    ['last-hour', 400],
+    ['turn:0', 400],
+    ['turn:2x', 400],
+    ['subagent:', 400],
+  ])('answers a delta of %s with %i', async (delta, status) => {
+    const res = await fetch(`${base}/api/sessions/s0/brief?delta=${encodeURIComponent(delta)}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(res.status).toBe(status);
+    if (status === 400)
+      expect(((await res.json()) as { error: string }).error).toContain('since-last-pass');
+  });
 });

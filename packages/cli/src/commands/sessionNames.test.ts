@@ -334,7 +334,7 @@ describe('a session in a command', () => {
     );
   });
 
-  it('is found by `show` the same way, and words take the newest', async () => {
+  it('is found by `show` the same way, words take the newest, and a part must be one it knows', async () => {
     const daemon = await startDaemon({
       home,
       userHome: home,
@@ -354,6 +354,14 @@ describe('a session in a command', () => {
       expect(output).toContain(NOTES);
       output = '';
       expect(await runShowCommand('the', [])).toBe(0);
+
+      expect(await runShowCommand(MENU, ['--delta=latest-turn'])).toBe(0);
+      expect(output).toContain('WHAT CHANGED');
+      output = '';
+      expect(await runShowCommand(MENU, ['--delta=last-hour'])).toBe(2);
+      expect(output).toBe(
+        'delta must be since-last-pass, latest-turn, turn:N, subagent, subagent:ID or since-seq:N\n',
+      );
     } finally {
       await daemon.stop();
     }

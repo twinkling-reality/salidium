@@ -272,39 +272,31 @@ export const MAX_DEVICE_STREAMS = 16;
  */
 const MAX_SETTINGS_BODY_BYTES = 4 * 1024;
 
+const DELTA_FORMS =
+  'delta must be since-last-pass, latest-turn, turn:N, subagent, subagent:ID or since-seq:N';
+
+/** Null when the session has no such part yet, and 'unknown' when the text names no part at all. */
 function resolveDeltaQueryParam(
   rawDelta: string | null,
   view: SessionView,
-): SessionDeltaScope | null {
-  if (!rawDelta) return null;
-  const trimmed = rawDelta.trim();
-  if (trimmed === 'since-last-pass' || trimmed === 'since-pass') {
-    return { kind: 'since-last-pass' };
-  }
-  if (trimmed === 'latest-turn' && view.turns.length > 0) {
-    const last = view.turns[view.turns.length - 1];
+): SessionDeltaScope | null | 'unknown' {
+  const wanted = rawDelta?.trim();
+  if (!wanted) return null;
+  if (wanted === 'since-last-pass' || wanted === 'since-pass') return { kind: 'since-last-pass' };
+  if (wanted === 'latest-turn') {
+    const last = view.turns.at(-1);
     return last ? { kind: 'turn', turnIndex: last.index } : null;
   }
-  if (trimmed.startsWith('turn:')) {
-    const n = Number.parseInt(trimmed.slice('turn:'.length), 10);
-    if (Number.isFinite(n) && n >= 1) {
-      return { kind: 'turn', turnIndex: n - 1 };
-    }
+  if (wanted === 'subagent') {
+    const first = view.subagents[0];
+    return first ? { kind: 'subagent', subagentId: first.id } : null;
   }
-  if (trimmed === 'subagent' && view.subagents[0]) {
-    return { kind: 'subagent', subagentId: view.subagents[0].id };
-  }
-  if (trimmed.startsWith('subagent:')) {
-    const subId = trimmed.slice('subagent:'.length).trim();
-    if (subId) return { kind: 'subagent', subagentId: subId };
-  }
-  if (trimmed.startsWith('since-seq:')) {
-    const seq = Number.parseInt(trimmed.slice('since-seq:'.length), 10);
-    if (Number.isFinite(seq) && seq >= 0) {
-      return { kind: 'since-seq', sinceSeq: seq };
-    }
-  }
-  return null;
+  const [, kind, value = ''] = /^(turn|subagent|since-seq):\s*(\S.*)$/.exec(wanted) ?? [];
+  if (kind === 'subagent') return { kind, subagentId: value };
+  const n = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  if (kind === 'turn' && n >= 1) return { kind, turnIndex: n - 1 };
+  if (kind === 'since-seq' && n >= 0) return { kind, sinceSeq: n };
+  return 'unknown';
 }
 
 function isPrivateOrTailscaleIpv4(hostname: string): boolean {
@@ -1161,6 +1153,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
             ? evaluateCanvasViewQuery(view, parseCanvasViewQuery(rawQuery, view), links)
             : null;
           const explicitDeltaScope = resolveDeltaQueryParam(url.searchParams.get('delta'), view);
+          if (explicitDeltaScope === 'unknown') return json(res, 400, { error: DELTA_FORMS });
           const effectiveDeltaScope = explicitDeltaScope ?? viewAlgebra?.inferredDeltaScope ?? null;
           const delta = effectiveDeltaScope
             ? computeSessionDelta(view, effectiveDeltaScope, links)
