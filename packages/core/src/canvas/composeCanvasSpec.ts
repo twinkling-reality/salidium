@@ -1150,19 +1150,17 @@ export function composeCanvasBrief(
     const [failRun] = failingRuns;
     if (failRun) {
       verEpistemic = failRun.epistemic;
-      verSegs.push(
-        { kind: 'text', text: 'Verification gate failed on ' },
-        {
-          kind: 'token',
-          tokenKind: 'check',
-          label: failRun.label,
-          epistemic: failRun.epistemic,
-          tone: 'bad',
-          refs: [`call:${failRun.callId}`],
-          actionRef: failRun.callId,
-          checkOutcomes,
-        },
-      );
+      // The label is a sentence of its own: "Tests failed (vitest)".
+      verSegs.push({
+        kind: 'token',
+        tokenKind: 'check',
+        label: failRun.label,
+        epistemic: failRun.epistemic,
+        tone: 'bad',
+        refs: [`call:${failRun.callId}`],
+        actionRef: failRun.callId,
+        checkOutcomes,
+      });
       if (claimConflictGroup) {
         const conflictRef = claimConflictGroup.items[0]?.refs[0] ?? failRun.callId;
         verSegs.push(
@@ -1185,7 +1183,7 @@ export function composeCanvasBrief(
       } else if (unverifiedFiles.length > 0) {
         verSegs.push({
           kind: 'text',
-          text: `, leaving ${unverifiedFiles.length} of ${files.length} modified ${files.length === 1 ? 'file' : 'files'} unverified.`,
+          text: `. ${files.length === 1 ? 'The edited file' : `${unverifiedFiles.length} of ${files.length} edited files`} ${unverifiedFiles.length === 1 ? 'has no passing check that covers its' : 'have no passing check that covers their'} last edit.`,
         });
       } else {
         verSegs.push({ kind: 'text', text: '.' });
@@ -1196,23 +1194,24 @@ export function composeCanvasBrief(
     const topUnver = unverifiedFiles[0] ?? rankedFiles[0];
     verSegs.push({
       kind: 'text',
-      text: 'No test, build, or typecheck run was observed; ',
+      text: 'No test, build or typecheck run was observed in this session',
     });
     if (topUnver) {
-      verSegs.push(makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }));
+      verSegs.push(
+        { kind: 'text', text: ', so no check covers ' },
+        makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }),
+      );
       if (unverifiedFiles.length > 1) {
         verSegs.push({
           kind: 'text',
-          text: ` and ${unverifiedFiles.length - 1} other modified ${unverifiedFiles.length - 1 === 1 ? 'file remain' : 'files remain'} unverified`,
+          text: ` and ${unverifiedFiles.length - 1} other edited ${unverifiedFiles.length === 2 ? 'file' : 'files'}`,
         });
-      } else {
-        verSegs.push({ kind: 'text', text: ' remains unverified' });
       }
     }
     if (claimConflictGroup) {
       verSegs.push({
         kind: 'text',
-        text: ' despite an unsubstantiated agent verification claim.',
+        text: ', although the agent reported checks passing.',
       });
     } else {
       verSegs.push({ kind: 'text', text: '.' });

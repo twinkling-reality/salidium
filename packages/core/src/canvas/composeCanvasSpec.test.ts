@@ -336,6 +336,65 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
     );
   });
 
+  it('says what a failing or missing check means in sentences a person would say', () => {
+    const verification = (
+      fill: (b: EventBuilder) => ReadonlyArray<Parameters<typeof applyEvent>[1]>,
+    ) => {
+      const sessionId = 'claude-code:check-sentence';
+      const state = createInitialState({
+        sessionId,
+        provider: 'claude-code',
+        providerSessionId: 'check-sentence',
+      });
+      const b = new EventBuilder(sessionId, '2026-11-01T16:00:00.000Z');
+      for (const ev of [
+        b.sessionStarted('/repo', 'claude-sonnet-4-6'),
+        b.turnStarted('Change the totals'),
+        ...fill(b),
+        b.turnEnded(),
+      ]) {
+        applyEvent(state, ev);
+      }
+      const brief = composeCanvasBrief(
+        projectSession(state, Date.parse('2026-11-01T16:05:00.000Z')),
+      );
+      return brief.moves.find((m) => m.kind === 'epistemic-verification')?.plainText;
+    };
+    const one = (b: EventBuilder) => b.edit('e1', '/repo/src/a.ts', 3, 1);
+    const two = (b: EventBuilder) => [...one(b), ...b.edit('e2', '/repo/src/b.ts', 2, 0)];
+    const three = (b: EventBuilder) => [...two(b), ...b.edit('e3', '/repo/src/c.ts', 1, 0)];
+    const passed = (b: EventBuilder, id: string, exitCode: number) =>
+      b.command(id, 'npx vitest run', 'Tests  7 passed (7)', { exitCode });
+
+    expect(verification((b) => [...one(b), ...passed(b, 'c1', 1)])).toBe(
+      'Tests passed but command failed (vitest). The edited file has no passing check that covers its last edit.',
+    );
+    expect(verification((b) => [...two(b), ...passed(b, 'c1', 1)])).toBe(
+      'Tests passed but command failed (vitest). 2 of 2 edited files have no passing check that covers their last edit.',
+    );
+    expect(
+      verification((b) => [
+        ...one(b),
+        ...passed(b, 'c1', 0),
+        ...b.edit('e2', '/repo/src/b.ts', 2, 0),
+        ...b.command('c2', 'npx tsc --noEmit', 'src/b.ts(1,1): error TS2322: No.', { exitCode: 2 }),
+      ]),
+    ).toMatch(
+      /^Typecheck failed \(tsc\).*\. 1 of 2 edited files has no passing check that covers its last edit\.$/,
+    );
+
+    expect(verification(one)).toBe(
+      'No test, build or typecheck run was observed in this session, so no check covers a.ts.',
+    );
+    expect(verification((b) => [...one(b), b.turnEnded('Done. All tests pass.')])).toMatch(
+      /, so no check covers a\.ts, although the agent reported checks passing\.$/,
+    );
+    expect(verification(two)).toMatch(/, so no check covers [ab]\.ts and 1 other edited file\.$/);
+    expect(verification(three)).toMatch(
+      /, so no check covers [abc]\.ts and 2 other edited files\.$/,
+    );
+  });
+
   it('computes epistemic delta states (invalidated, newly-proven, regressed) and multi-path rollup focusPaths', () => {
     const sessionId = 'claude-code:delta-test';
     const state = createInitialState({
