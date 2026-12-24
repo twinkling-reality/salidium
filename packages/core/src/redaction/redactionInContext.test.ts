@@ -125,6 +125,91 @@ describe('a list of keys without values', () => {
   });
 
   it.each([
+    ['WEBHOOK_URL', `https://a.test/hook/${VALUE}`],
+    ['CALLBACK', `https://a.test/${VALUE}/done`],
+    ['SENTRY_DSN', `https://${HEX.slice(0, 32)}@o1.ingest.sentry.test/42`],
+    ['SAS_URL', `https://acct.blob.core.test/c?sv=2024-01-01&sig=${VALUE}%3D`],
+    ['DATABASE_URL', 'postgres://bob:hunter@db.test/app'],
+    ['KEY_FILE', `/${VALUE}/x`],
+    ['MIRROR', `redis:${VALUE}`],
+    ['DB_PW', 'Winter2024'],
+    ['DB_PW', 'hunterx'],
+    ['PASS', 'abc123'],
+    ['PIN', '4821'],
+    ['HEROKU_KEY', '3f9a1c7e-5b2d-8064-3f9a-1c7e5b2d8064'],
+    ['LOGIN', 'Winter2024'],
+    ['LOGIN', 'hunter2'],
+    ['LOGIN', 'hunter2-Blue42'],
+    ['LOGIN', 'correct-horse-battery-staple'],
+    ['LOGIN', 'correct.horse.battery.staple'],
+    ['LOGIN', 'blue-horse-monkey'],
+    ['LOGIN', 'my-dog-has-fleas'],
+    ['LOGIN', 'xkqvbzmhtr'],
+    ['LOGIN', 'bob:Hunter2@db.test'],
+    ['LOGIN', 'bob:4821'],
+    ['CODES', 'ABCD-EFGH-IJKL-MNOP'],
+    ['CODES', 'AB12-CD34-EF56'],
+    ['CODES', '4821-9375-1120'],
+  ])('hides what may be a secret and keeps its name: %s=%s', (name, value) => {
+    for (const first of ['API_KEY=', '# DB_PASSWORD=', 'x-api-key:'])
+      for (const line of ['\n', '\r\n']) {
+        const text = redact(`${first}${line}${name}=${value}${line}PORT=8080`);
+        expect(text).not.toContain(value);
+        expect(text).toContain(`${line}${name}=[`);
+        expect(text).toContain(`]${line}PORT=8080`);
+      }
+    expect(redactHunk(['+AUTH_TOKEN=', `+${name}=${value}`])).not.toContain(value);
+  });
+
+  it('knows the name of a password behind the mark of a comment or a change', () => {
+    for (const mark of ['#', '+', '-'])
+      expect(redact(`API_KEY=\n${mark}PIN=482193`)).toBe(`API_KEY=\n${mark}PIN=[SECRET#1]`);
+  });
+
+  it('hides the address of a second credential', () => {
+    expect(redact(`AUTH_TOKEN=\nAPI_KEY=https://a.test/h/${VALUE}`)).toBe(
+      'AUTH_TOKEN=\nAPI_KEY=[SECRET#1]',
+    );
+  });
+
+  it('does not excuse a value by a word on the line before it', () => {
+    expect(redact(`commit API_KEY=\nLOGIN=${HEX}`)).not.toContain(HEX);
+  });
+
+  it.each([
+    'https://example.com/api/v1',
+    'https://db1.a.test:8443/',
+    'postgres://localhost:5432/app',
+    'localhost:5432',
+    'smtp.mail.example.com',
+    'bob@example.com',
+    '127.0.0.1:8080',
+    '/var/lib/app/data.json',
+    './src/index.ts',
+    'claude-3-5-sonnet-20241022',
+    'gpt-4o-mini',
+    'eu-central-1',
+    'europe-west4-a',
+    'Europe/Berlin',
+    'production',
+    'order-service',
+    'INFO',
+    'true',
+    'changeme',
+    'your-api-key-here',
+    '30s',
+    '512MB',
+    'v1.24.3',
+    '2026-12-24T10:00:00Z',
+    '[SECRET#4]',
+  ])('keeps a plain value: %s', (value) => {
+    const text = `API_KEY=\nSETTING=${value}\nNEXT=1`;
+    expect(redact(text)).toBe(text);
+    const colored = `API_KEY=\n${ESC}[32mSETTING=${value}${ESC}[0m\nNEXT=1`;
+    expect(redact(colored)).toBe(colored);
+  });
+
+  it.each([
     VALUE,
     `admin:${VALUE}`,
     'Ab3=xyz9Kq#1',
@@ -265,6 +350,11 @@ describe('a terminal color beside what is no secret', () => {
         ["Authorization: 'Basic ", "'"],
       ])
         expect(redact(`${before}${word}${quote}`)).toContain('#1]');
+  });
+
+  it('still hides a token of the length of a hash with a color inside', () => {
+    const text = `commit "api_token": "${HEX.slice(0, 20)}${ESC}[31m${HEX.slice(20, 40)}"`;
+    expect(redact(text)).toBe('commit "api_token": "[SECRET#1]"');
   });
 });
 

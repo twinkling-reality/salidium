@@ -63,6 +63,8 @@ interface Candidate {
   named?: boolean;
   /** Letters alone are enough here, because no code would stand in this place. */
   wordsCount?: boolean;
+  /** The value of the key after an empty one: whatever is not a plain setting is a secret. */
+  listed?: boolean;
 }
 
 /**
@@ -161,8 +163,59 @@ const ENV_PARAMETER = /(?:[^\s"'`\\;|()<>,}[\]&#]|\[[^\s"'`\\[\]]*\])*/y;
  */
 const NEXT_KEY =
   /[#+-]{0,2}(?:(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[a-z]+\d{0,3}(?:[_.-][a-z]+\d{0,3})+|[A-Z]{2,12}|[A-Z]?[a-z]{3,15})(?:[ \t]{1,3}=(?!=)|(=)(?!=)|[ \t]{0,3}:(?=\s|$))|[A-Za-z]{1,30}[ \t]{0,3}:(?=\s|$))/y;
-/** What a plain setting is made of between its separators: a model, a region, a date, an address. */
-const SETTING_WORD = /^(?:[A-Z]?[a-z]{0,14}\d{0,4}|[A-Z]{1,15}\d{0,4}|\d+[a-z]{0,2})$/;
+/** Names of a credential that are too short or too common to be looked for everywhere. */
+const SHORT_CREDENTIAL_NAME =
+  /(?:^|[_.-])(?:pass|pwd?|psw|pin|t?otp|pat|key|auth|salt|seed|(?:recovery|backup|access|auth|login)[_.-]?codes?)$/i;
+const MODEL =
+  'claude|gpt|o\\d|gemini|gemma|llama\\d?|mistral|mixtral|qwen\\d?|deepseek|grok|whisper|dall-e|text-embedding';
+/**
+ * The values of a setting that are known to hold no secret: a number, a size, a version, a date, a
+ * time, one word or two, a time zone, a cloud region and a model. Words with digits, capitals in the
+ * middle or more of them are what people choose as a password, so they are none of these.
+ */
+const PLAIN_SETTING = new RegExp(
+  `^(?:${[
+    String.raw`\d[\d_]*(?:ms|[smhdw%]|[kmgt]i?b?|px)?`,
+    String.raw`v?\d{1,5}(?:\.\d{1,5}){1,3}(?:-[a-z]{1,10}(?:\.\d{1,3})?)?`,
+    String.raw`\d{4}-\d\d-\d\d(?:[T_]\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:?\d\d)?)?`,
+    String.raw`\d\d:\d\d(?::\d\d)?`,
+    '[A-Z]?[a-z]{1,14}(?:[-_.][a-z]{1,14})?',
+    '[A-Z]{1,12}(?:_[A-Z]{1,12})?',
+    '(?:Africa|America|Asia|Atlantic|Australia|Etc|Europe|Pacific)/[A-Z][A-Za-z_]{1,20}',
+    String.raw`(?:us|eu|ap|sa|ca|me|af|il|cn|mx|asia|europe|(?:north|south)america|australia)-(?:gov-)?(?:north|south)?(?:east|west|central|north|south)-?\d{0,2}(?:-?[a-d])?`,
+    String.raw`(?:[a-z]{1,15}/)?(?:${MODEL})(?:[-.:_](?:[a-z]{1,12}|v?\d{1,3}[a-z]{0,2}|\d{4}|\d{8}))*`,
+  ].join('|')})$`,
+);
+const NAME = '[a-z]{1,15}(?:-[a-z]{1,15}){0,2}';
+const IP = String.raw`\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]{2,39}\]`;
+/** The host after a scheme. */
+const HOST = new RegExp(
+  String.raw`^(?:${NAME}\d{0,2}(?:\.${NAME}\d{0,2}){0,5}|${IP})(?::\d{1,5})?$`,
+);
+/** A host or a mail address on its own. A name and a password, or words joined by dots, are none. */
+const BARE_HOST = new RegExp(
+  `^(?:(?:localhost|db|redis|postgres|mysql|mariadb|mongo|kafka|rabbitmq|elasticsearch|minio)|(?:[a-z]{1,15}(?:[._+-][a-z]{1,15}){0,2}@)?(?:${NAME}\\.){1,5}(?:[a-z]{2,3}|cloud|example|info|internal|local|test)|${IP})(?::\\d{1,5})?$`,
+);
+/** One name in a path. A long run, or a name with capitals and digits, may be a key to an address. */
+const PATH_NAME =
+  /^(?:~|\$[A-Z_]{1,20}|\.{0,2}|\d{1,4}|v\d{1,3}(?:\.\d{1,3})?|\.?[A-Za-z]?[a-z]{0,14}(?:[-_.][A-Za-z]?[a-z]{1,14}){0,2}\d{0,2}|[A-Z]{1,12}(?:\.[a-z]{1,4})?)$/;
+
+/** Five consonants in a row, which random letters have and a word has not. */
+const NO_WORD = /[b-df-hj-np-tv-xz]{5}/i;
+
+/** Whether the value of a setting is of a form that holds no secret. */
+function isPlainSetting(value: string): boolean {
+  if (NO_WORD.test(value.replace(/^https?:/, ''))) return false;
+  if (PLAIN_SETTING.test(value) || BARE_HOST.test(value)) return true;
+  const [, scheme, host = '', path = ''] =
+    /^([a-z][a-z0-9+]{1,14}:\/\/)?([^/]*)(\/.*)?$/.exec(value) ?? [];
+  if (!scheme && !path) return false;
+  const known = scheme
+    ? host === '' || HOST.test(host)
+    : BARE_HOST.test(host) || PATH_NAME.test(host);
+  return known && path.split('/').every((name) => PATH_NAME.test(name));
+}
+
 /** A placeholder already in the text, whose number a fresh redactor must not hand out again. */
 const PLACEHOLDER_NUMBER = /\[[A-Z_]+#(\d+)\]/g;
 /**
@@ -472,15 +525,18 @@ const UUID = /^[0-9a-f-]{36}$/i;
 /** What people write where a password goes in an example. */
 const EXAMPLE_WORD =
   /^(?:(?:your|my|some|the|change|replace|insert|enter|put|set|add|example|sample|dummy|fake|todo)(?:[_.-]|me|this|it|$).*|.*(?:password|passwd|secret|token|key|value|here)|user(?:name)?|pass|pwd|postgres|root|admin|test(?:ing)?|guest|local(?:host)?|default|(?:development|production|staging))$/i;
+/** Nothing but such words. One of them beside another word may be a password: `my-dog`, `monkey`. */
+const EXAMPLE_WORDS =
+  /^(?:(?:your|my|some|the|change|me|replace|insert|enter|put|set|add|example|sample|dummy|fake|todo|this|it|with|real|api|auth|password|passwd|secret|token|key|value|here|user|name|pass|pwd|postgres|root|admin|test|testing|guest|local|localhost|default|development|production|staging)[_.-]?){1,8}$/i;
 const ALLOW_VALUE = [
   /^(true|false|null|none|undefined|changeme|example|placeholder|your[_-]?(api[_-]?)?key|xxx+|<[^>]+>|\$\{?[A-Z_]+\}?|%[A-Z_]+%)$/i,
-  /^\/|^\.\.?\//, // paths
-  /^https?:\/\//i,
   /^\d+(\.\d+){1,3}$/, // versions / ips
   /^(?:\*+|•+|\[?redacted\]?|<redacted>)$/i, // already masked
   /^[\w.-]*\[[A-Z_]+(?:#\d+)?\]$/, // a placeholder of ours: text that crosses is redacted twice
   /^(?:\$\{[^}]*\}|\{\{[^}]*\}\}|\{\w[\w.]*\})$/, // a template that is filled in later
 ];
+/** A path or a web address, which after a key of its own names where the secret is. */
+const ALLOW_PLACE = /^\.{0,2}\/|^https?:\/\//i;
 /** Bare 40/64-hex values are usually git SHAs or content hashes — unless the surrounding keyword says otherwise. */
 const HEX_HASH = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/i;
 const HASH_KEYWORD = /\b(sha|hash|commit|digest|checksum|integrity|rev|revision|blob|tree|oid)\b/i;
@@ -601,11 +657,6 @@ function keyedValue(
   const quote = text[i + depth];
   const quoted = quote === '"' || quote === "'" || quote === '`';
   if (!quoted && depth > 0) return undefined;
-  if (!quoted && /[:=]\s*[\n\r]/.test(key[4] ?? '')) {
-    NEXT_KEY.lastIndex = i;
-    const next = NEXT_KEY.exec(text);
-    if (next) return next[1] ? nextKeyValue(text, NEXT_KEY.lastIndex) : undefined;
-  }
   const start = quoted ? i + depth + 1 : i;
   let end = quoted ? quotedValueEnd(text, start, quote, depth) : -1;
   // A "value" that opens with `,` `]` or `}` may be the gap between two JSON strings, read from the
@@ -619,6 +670,17 @@ function keyedValue(
   if (key[2] === undefined && name.startsWith('-')) {
     DIFF_MARK.lastIndex = key.index;
     name = name.slice(DIFF_MARK.exec(text)?.[0].length ?? 0);
+  }
+  const envStyle = key[2] === undefined && ENV_NAME.test(name) && /^\s*[:=]/.test(key[4] ?? '');
+  if (!quoted && /[:=]\s*[\n\r]/.test(key[4] ?? '')) {
+    NEXT_KEY.lastIndex = i;
+    const next = NEXT_KEY.exec(text);
+    if (next && !next[1]) return undefined;
+    if (next) {
+      const sure =
+        kind === 'header' ? !/authorization$/i.test(name) : envStyle && NAMES_CREDENTIAL.test(name);
+      return nextKeyValue(text, i, NEXT_KEY.lastIndex, sure);
+    }
   }
 
   if (kind === 'header') {
@@ -656,7 +718,6 @@ function keyedValue(
     raw = undefined;
     weak = true;
   }
-  const envStyle = key[2] === undefined && ENV_NAME.test(name) && /^\s*[:=]/.test(key[4] ?? '');
   const strong = !weak && NAMES_CREDENTIAL.test(name) && (quoted || envStyle);
   if (raw === undefined) {
     const env = envStyle && !quoted;
@@ -686,18 +747,26 @@ function keyedValue(
 }
 
 /**
- * The value of a key that follows an empty credential key. It is no password of that one, but in
- * such a list it may be a secret whose own name does not say so, and then it looks like one.
+ * The value of a key that follows an empty credential key, from `start` on; its name begins at
+ * `from`. Name and value together are what an empty key was always taken to hold, so together they
+ * need the length and the randomness of its value. The name is no secret and stays, and so does a
+ * value of a plain form, unless the name says that a password follows.
  */
-function nextKeyValue(text: string, start: number): Candidate | undefined {
+function nextKeyValue(
+  text: string,
+  from: number,
+  start: number,
+  sure: boolean,
+): Candidate | undefined {
   ENV_VALUE.lastIndex = start;
   const secret = ENV_VALUE.exec(text)?.[0] ?? '';
-  if (
-    secret.length < 8 ||
-    secret.split(/[-_.:/@]|=(?=\w)/).every((word) => SETTING_WORD.test(word))
-  )
-    return undefined;
-  return { start, end: start + secret.length, secret, entropy: 2, wordsCount: true };
+  const end = start + secret.length;
+  const whole = text.slice(from, end);
+  if (whole.length < (sure ? 6 : 12) || shannonEntropy(whole) < (sure ? 2 : 3.5)) return undefined;
+  const name = text.slice(from, start - 1).replace(/^[#+-]+/, '');
+  const named = NAMES_CREDENTIAL.test(name) || SHORT_CREDENTIAL_NAME.test(name);
+  if (secret.length < (named ? 3 : 6)) return undefined;
+  return { start, end, secret, entropy: 0, named, listed: true };
 }
 
 /**
@@ -924,7 +993,11 @@ export function createRedactor(): Redactor {
           rule.id === 'url-credentials'
         ) {
           if (ALLOW_VALUE.some((a) => a.test(secret))) continue;
-          if (WORDS_ONLY.test(secret)) {
+          if (found.listed) {
+            if (EXAMPLE_WORDS.test(secret)) continue;
+            if (!found.named && isPlainSetting(secret)) continue;
+          } else if (ALLOW_PLACE.test(secret)) continue;
+          else if (WORDS_ONLY.test(secret)) {
             const words = found.wordsCount || colored || rule.id === 'url-credentials';
             if (!words || EXAMPLE_WORD.test(secret)) continue;
             if (/^[A-Z_]+$|\./.test(secret) && !parted) continue;
@@ -932,11 +1005,12 @@ export function createRedactor(): Redactor {
           if (UUID.test(secret) && !found.named && !colored) continue;
           // A hex hash is allowed only for the generic rule when its line talks about hashes;
           // "token=<64 hex>" or "Authorization: Bearer <64 hex>" is a credential.
-          if (HEX_HASH.test(secret)) {
-            const before = text.slice(Math.max(0, m.index - 40), m.index);
+          if (HEX_HASH.test(secret) && !colored) {
+            const key = found.listed ? start : m.index;
+            const before = text.slice(Math.max(0, key - 40), key);
             const context =
               before.replace(/^.*(?:[\n\r]|\\(?=[nr]))/s, '') +
-              text.slice(m.index, Math.max(end, m.index + m[0].length));
+              text.slice(key, Math.max(end, m.index + m[0].length));
             if (rule.id === 'generic-secret' && HASH_KEYWORD.test(context)) continue;
             if (
               rule.id !== 'generic-secret' &&
