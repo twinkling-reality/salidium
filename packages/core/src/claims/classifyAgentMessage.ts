@@ -1,6 +1,7 @@
 import type { ClaimKind } from '../state/runState.ts';
 import { readCheckClaim } from './checkClaims.ts';
 import { isRenderedFurniture, markdownShape, plainText } from './markdown.ts';
+import { saysDone, saysNothing } from './openItems.ts';
 
 /**
  * What the agent said, classified — with a confidence, and with the right to say "I do not know".
@@ -181,7 +182,13 @@ export function looksLikeTask(text: string): boolean {
   if (announcesList(t)) return false; // announces a list; the items are elsewhere
   if (/\*\*|^#{1,6}\s|```/.test(t)) return false; // markdown: written to be rendered, not listed
   if (sentenceCount(t) > 1) return false; // more than one sentence is prose
-  return true;
+  return !namesNothing(t);
+}
+
+/** "Remaining: nothing." and "Next steps: update the docs (done)." */
+function namesNothing(t: string): boolean {
+  const item = /^[^:]{1,40}:\s*(\S.*)$/.exec(t)?.[1];
+  return item !== undefined && (saysNothing(item) || saysDone(item));
 }
 
 /**
@@ -193,7 +200,8 @@ const TASK_BEHIND_PROSE =
 
 function isTaskBehindProse(sentence: string): boolean {
   const t = forMatching(plainText(sentence).trim());
-  return t.length <= TASK_MAX && TASK_BEHIND_PROSE.test(t) && !announcesList(t);
+  if (t.length > TASK_MAX || !TASK_BEHIND_PROSE.test(t)) return false;
+  return !announcesList(t) && !namesNothing(t);
 }
 
 /** A heading, alone in its line, that says that what stands below it is still to be done. */
@@ -208,7 +216,7 @@ const LEFT_ITEMS = 8;
 /**
  * The items of the lists that a message puts under such a heading, and the message without them.
  * Read alone, an item such as "Update the docs" is no more than a sentence: the heading says what
- * it is. A box that is ticked is done.
+ * it is. A box that is ticked is done, and so is what the list itself calls done.
  */
 function readLeftLists(text: string): { items: string[]; rest: string } {
   const items: string[] = [];
@@ -221,7 +229,7 @@ function readLeftLists(text: string): { items: string[]; rest: string } {
     if (list && !list.found) rest.push(...list.lines);
     list = undefined;
   };
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
     const item = fenced ? null : LIST_ITEM.exec(line);
     if (list && (item || line.trim() === '')) {
@@ -231,8 +239,9 @@ function readLeftLists(text: string): { items: string[]; rest: string } {
       // What stands further in belongs to the item above it.
       if (!item || indent > (list.indent ?? 0) + 1) continue;
       const said = plainText(item[2] ?? '').trim();
-      if (item[1]?.toLowerCase() === 'x' || OFFER.test(said) || isQuestion(said)) continue;
-      items.push(said);
+      if (item[1]?.toLowerCase() === 'x' || saysDone(item[2] ?? '')) continue;
+      if (OFFER.test(said) || isQuestion(said)) continue;
+      if (!saysNothing(forMatching(said))) items.push(said);
       list.found = true;
       continue;
     }
