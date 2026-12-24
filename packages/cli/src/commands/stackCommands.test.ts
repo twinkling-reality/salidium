@@ -792,6 +792,15 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
         '',
       ].join('\n'),
     );
+    for (const [file, line] of [
+      [
+        'session.ts',
+        "import { verifyToken } from './auth.ts';\nexport function createSession() {}\n",
+      ],
+      ['auth.test.ts', "import { verifyToken } from './auth.ts';\n"],
+      ['session.test.ts', "import { createSession } from './session.ts';\n"],
+    ] as const)
+      writeFileSync(join(repoDir, 'src', file), line);
 
     // Seed two active sessions colliding on `src/auth.ts` in `repoDir`
     const store = new SqliteStore(daemonPaths(home).db);

@@ -413,29 +413,51 @@ export function createResolver(
       if (dir === '' || !pythonInit(dir)) roots.push({ dir, rule: 'python-module' });
       if (dir === '') break;
     }
-    roots.push({ dir: 'src', rule: 'python-module' });
-    for (const pkg of options.pythonPackages ?? []) {
-      if (!pkg.dir) continue;
-      roots.push({ dir: pkg.dir, rule: 'python-workspace' });
-      roots.push({ dir: `${pkg.dir}/src`, rule: 'python-workspace' });
-    }
+    // The project the importer is in comes before `src` and before every other project.
+    const packages = (options.pythonPackages ?? []).filter((pkg) => pkg.dir);
+    const inside = packages
+      .filter((pkg) => importer.startsWith(`${pkg.dir}/`))
+      .sort((a, b) => b.dir.length - a.dir.length);
+    const both = (dir: string) => [
+      { dir, rule: 'python-workspace' },
+      { dir: `${dir}/src`, rule: 'python-workspace' },
+    ];
+    roots.push(...inside.flatMap((pkg) => both(pkg.dir)), { dir: 'src', rule: 'python-module' });
+    const near = roots.length;
+    for (const pkg of packages) if (!inside.includes(pkg)) roots.push(...both(pkg.dir));
 
     const slash = clean.replaceAll('.', '/');
     const top = clean.split('.')[0] || clean;
     const standard = PYTHON_STANDARD_LIBRARY.has(top);
     let partial: Resolution | undefined;
+    let elsewhere: Resolution | undefined;
     let ours = false;
-    for (const { dir, rule } of roots) {
+    for (const [index, { dir, rule }] of roots.entries()) {
       const at = (path: string) => (dir ? `${dir}/${path}` : path);
-      // A folder named like a standard module is taken for it only when it is a real package.
-      if (standard && !pythonInit(at(top))) continue;
+      // A folder named like a standard module is taken for it only when it is a real package, and a
+      // file only beside the importer, where a script finds it first.
+      const beside = dir === importerDir && pythonModule(at(top));
+      if (standard && !pythonInit(at(top)) && (!beside || beside === importer)) continue;
       const found = pythonTargets(at(slash), names, rule);
-      if (found?.class === 'file' && !found.missing) return found;
+      if (found?.class === 'file' && !found.missing) {
+        if (index < near) return found;
+        // Two projects that hold a package of this name: which one is meant cannot be told.
+        if (elsewhere?.class === 'file' && elsewhere.target !== found.target)
+          return { class: 'unresolved', reason: 'in-several-projects' };
+        elsewhere ??= found;
+      }
       partial ??= found;
       ours ||= pythonModule(at(top)) !== undefined || pythonDirs().has(at(top));
     }
-    if (partial) return partial;
+    if (elsewhere ?? partial) return (elsewhere ?? partial) as Resolution;
     if (ours) return nothing;
+    // A script inside a package finds its neighbours too. It is one only when it holds the names.
+    const neighbour =
+      clean === top && !standard ? pythonModule(`${importerDir}/${top}`) : undefined;
+    const held = neighbour ? (options.exportsByFile?.get(neighbour) ?? []) : [];
+    if (neighbour && neighbour !== importer && names.length > 0)
+      if (names.every((name) => held.includes(name)))
+        return { class: 'file', target: neighbour, rule: 'python-neighbour' };
     return standard ? { class: 'builtin', package: top } : { class: 'external', package: top };
   };
 
@@ -980,6 +1002,21 @@ export function createResolver(
           options.tsconfigs.has(baseConfigPath)
         ) {
           prepared = buildPreparedTsConfig(compileTsConfigChain(baseConfigPath, options.tsconfigs));
+        }
+        // A solution file such as the Vite template writes keeps its paths in the ones it names.
+        const { references } = options.tsconfigs.get(tsconfigPath) ?? {};
+        for (const reference of Array.isArray(references) ? references.slice(0, 8) : []) {
+          if (prepared.paths !== undefined || prepared.baseUrlDir !== undefined) break;
+          const path: unknown = reference?.path;
+          const file =
+            typeof path === 'string' &&
+            resolveRelativeTsConfigExtends(
+              tsconfigPath,
+              path.startsWith('.') ? path : `./${path}`,
+              options.tsconfigs,
+            );
+          if (file && dirOf(file) === cur)
+            prepared = buildPreparedTsConfig(compileTsConfigChain(file, options.tsconfigs));
         }
         resolved = prepared;
         break;

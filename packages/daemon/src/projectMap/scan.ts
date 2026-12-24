@@ -13,6 +13,8 @@
 import { hasUnprintable } from '@salidium/project-map';
 
 const MAX_IMPORT_SYMBOLS = 128;
+/** A name in a Python import can be a module of its own, so more of them are kept for the resolver. */
+const MAX_PYTHON_IMPORT_NAMES = 1024;
 const MAX_EXPORT_SYMBOLS = 256;
 const MAX_SYMBOL_LENGTH = 120;
 
@@ -233,9 +235,14 @@ interface PolyToken {
  * while preserving line numbers.
  */
 export function scanPythonImports(source: string): ScannedImport[] {
+  return scanPython(source).imports;
+}
+
+/** The imports of a Python file, and how many `import_module` calls name no literal. */
+export function scanPython(source: string): { imports: ScannedImport[]; computed: number } {
   const tokens: PolyToken[] = [];
   let line = 1;
-  let i = 0;
+  let i = source.charCodeAt(0) === 0xfeff ? 1 : 0;
   let parenDepth = 0;
   const n = source.length;
 
@@ -265,6 +272,7 @@ export function scanPythonImports(source: string): ScannedImport[] {
     }
     if (c === "'" || c === '"') {
       const startLine = line;
+      const start = i;
       const triple = source[i + 1] === c && source[i + 2] === c;
       if (triple) {
         i += 3;
@@ -295,7 +303,10 @@ export function scanPythonImports(source: string): ScannedImport[] {
         }
         if (source[i] === c) i += 1;
       }
-      tokens.push({ type: 'str', value: '', line: startLine });
+      // Kept only where it can be the name of a module.
+      const text = i - start < 256 ? source.slice(start + 1, i - 1) : '';
+      const value = /^[\w.]+$/.test(text) ? text : '';
+      tokens.push({ type: 'str', value, line: startLine });
       continue;
     }
     if (c === '(' || c === '[' || c === '{') {
@@ -310,8 +321,9 @@ export function scanPythonImports(source: string): ScannedImport[] {
       i += 1;
       continue;
     }
-    if (c === ';') {
-      if (parenDepth === 0) tokens.push({ type: 'newline', value: ';', line });
+    // `if x: import y` starts a statement after the colon.
+    if (c === ';' || (c === ':' && parenDepth === 0)) {
+      if (parenDepth === 0) tokens.push({ type: 'newline', value: c, line });
       i += 1;
       continue;
     }
@@ -332,6 +344,16 @@ export function scanPythonImports(source: string): ScannedImport[] {
   }
 
   const results: ScannedImport[] = [];
+  let computed = 0;
+  tokens.forEach((token, at) => {
+    if (token.type !== 'id' || !/^(?:import_module|__import__)$/.test(token.value)) return;
+    if (tokens[at + 1]?.value !== '(' || tokens[at - 1]?.value === 'def') return;
+    const name = tokens[at + 2];
+    const after = tokens[at + 3]?.value;
+    if (name?.type === 'str' && name.value && (after === ')' || after === ','))
+      results.push({ specifier: name.value, kind: 'static', line: token.line, symbols: ['*'] });
+    else computed += 1;
+  });
   let atStatementStart = true;
   let k = 0;
   while (k < tokens.length) {
@@ -346,6 +368,14 @@ export function scanPythonImports(source: string): ScannedImport[] {
       continue;
     }
     atStatementStart = false;
+
+    // Python 3.15: `lazy import x` and `lazy from x import y`.
+    const next = tokens[k + 1];
+    if (t.value === 'lazy' && next?.type === 'id' && /^(?:import|from)$/.test(next.value)) {
+      atStatementStart = true;
+      k += 1;
+      continue;
+    }
 
     if (t.type === 'id' && t.value === 'import') {
       const importLine = t.line;
@@ -439,7 +469,7 @@ export function scanPythonImports(source: string): ScannedImport[] {
           }
           const symbols = normalizeSymbolList(
             importedSymbols.length > 0 ? importedSymbols : ['*'],
-            MAX_IMPORT_SYMBOLS,
+            MAX_PYTHON_IMPORT_NAMES,
           );
           results.push({ specifier: moduleSpec, kind: 'static', line: fromLine, symbols });
         }
@@ -450,7 +480,7 @@ export function scanPythonImports(source: string): ScannedImport[] {
     k += 1;
   }
 
-  return results;
+  return { imports: results, computed };
 }
 
 /**

@@ -86,7 +86,7 @@ export interface FileImpactTargetReport {
   /** Whether `dependents` and `relatedTests` name everything there is. If not, `missing` says why. */
   answer: 'complete' | 'incomplete';
   missing: string[];
-  /** Null when none was found and the answer is incomplete: that is not known, not none. */
+  /** Null when none was found: that is not known, not none. */
   dependents: FileDependent[] | null;
   relatedTests: RelatedTest[] | null;
   activePeerSessions: Array<{
@@ -225,6 +225,9 @@ const LINK_FAMILY: Readonly<Record<string, readonly string[]>> = {
   go: ['go'],
 };
 
+/** Files that hold imports the map does not read. */
+const COMPONENT_FILE = /\.(?:vue|svelte|astro|mdx)$/i;
+
 /** Why the users of one file may not all be in the map. Empty when nothing is known to be missing. */
 function missingLinks(map: ProjectMap, file: FileNode, headCommit: string | undefined): string[] {
   const { coverage } = map;
@@ -237,10 +240,13 @@ function missingLinks(map: ProjectMap, file: FileNode, headCommit: string | unde
       `The map is of commit ${map.repository.commit.slice(0, 12)}, which is not the one checked out.`,
     );
   let unread = 0;
+  if (family.includes('typescript'))
+    for (const node of map.nodes)
+      if (node.kind === 'file' && COMPONENT_FILE.test(node.path)) unread += 1;
   for (const row of coverage.languages) {
     if (!family.includes(row.language)) continue;
-    const { tooLarge, overBudget, symlink, missing: gone } = row.notParsed;
-    unread += tooLarge + overBudget + symlink + gone;
+    const { tooLarge, overBudget, declaration, symlink, missing: gone } = row.notParsed;
+    unread += tooLarge + overBudget + declaration + symlink + gone;
   }
   if (unread > 0)
     missing.push(`${count(unread, 'file was', 'files were')} not read for its links.`);
@@ -254,6 +260,27 @@ function missingLinks(map: ProjectMap, file: FileNode, headCommit: string | unde
     missing.push(
       `${count(unresolved, 'import leads', 'imports lead')} to no file of the repository that could be named.`,
     );
+  // Computed imports and broken project files are counted for the whole map, not by language.
+  const computed = coverage.dynamicImportsWithoutLiteral;
+  if (computed > 0)
+    missing.push(`${count(computed, 'import computes', 'imports compute')} the name of its file.`);
+  const broken = coverage.manifestErrors.count;
+  if (broken > 0)
+    missing.push(`${count(broken, 'project file', 'project files')} could not be read.`);
+  const outside = new Set<string>();
+  const own = new Set(file.path.replace(/\.[^/]*$/, '').split('/'));
+  for (const edge of map.edges) {
+    const [, kind, name = ''] = /^(package|builtin):(.*)$/s.exec(edge.to) ?? [];
+    if (!kind || !family.includes(languages.get(edge.from) ?? '')) continue;
+    // `@/` and `~/` are no names a package can have: they are aliases nobody could follow.
+    if (own.has(name.split('/')[0] ?? '') || /^[@~#]\//.test(name)) outside.add(name);
+  }
+  if (outside.size > 0)
+    missing.push(
+      `Imports of ${[...outside].slice(0, 3).join(', ')} were taken for a package from outside, and may mean this file.`,
+    );
+  if (/(?:^|\/)__init__\.pyi?$/.test(file.path))
+    missing.push('Importing any module of this package runs this file too.');
   if (file.language === 'go')
     missing.push('Files of one Go package, its tests included, use each other without an import.');
   return missing;
@@ -294,6 +321,7 @@ export function computeFileImpactSync(
   let resolvedCommit: string | null = null;
   let headCommit: string | undefined;
   let overlaidMap: ProjectMap | undefined;
+  let notLookedAt: string[] = [];
 
   if (optedRepo && worktreeRoot) {
     headCommit = readHeadCommitSync(gitRoots?.gitDir) ?? readHeadCommitSync(optedRepo.gitDir);
@@ -324,12 +352,9 @@ export function computeFileImpactSync(
         }
       }
 
-      const candidatePaths = collectDirtyWorktreeCandidatesSync(
-        worktreeRoot,
-        cached.map,
-        priorityRelPaths,
-        true,
-      );
+      const dirty = collectDirtyWorktreeCandidatesSync(worktreeRoot, cached.map, priorityRelPaths);
+      const candidatePaths = dirty.paths;
+      notLookedAt = dirty.left;
       const mapsService = new DaemonProjectMapService({ home });
       overlaidMap =
         candidatePaths.length > 0
@@ -525,9 +550,17 @@ export function computeFileImpactSync(
       ...relatedTests.filter((t) => t.distance === 1).map((t) => t.path),
     ];
 
-    const missing = missingLinks(overlaidMap, fileNode, headCommit);
-    const known = <T>(found: T[]): T[] | null =>
-      found.length > 0 || missing.length === 0 ? found : null;
+    const missing = [...missingLinks(overlaidMap, fileNode, headCommit), ...notLookedAt];
+    // Nobody can be told from nobody found: code can name a file in ways that no import shows.
+    const none = [
+      ...(dependents.length === 0 ? ['file'] : []),
+      ...(relatedTests.length === 0 ? ['test'] : []),
+    ];
+    if (none.length > 0)
+      missing.push(
+        `No ${none.join(' and no ')} that imports it was found, which does not prove that there is none.`,
+      );
+    const known = <T>(found: T[]): T[] | null => (found.length > 0 ? found : null);
     return {
       file: rawFile,
       relativePath: relPath,

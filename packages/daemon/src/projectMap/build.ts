@@ -36,6 +36,7 @@ import {
   type SpecifierKind,
   scanExports,
   scanImports,
+  scanPython,
   scanSpecifiers,
 } from './scan.ts';
 
@@ -50,7 +51,7 @@ import {
  * the CLI and the tests. Ported from the prototype that docs/project-map-validation.md measured.
  */
 
-export const INDEXER_VERSION = '0.2.0';
+export const INDEXER_VERSION = '0.3.0';
 
 export interface MapBounds {
   /** Tree entries. Over this the map is refused. */
@@ -477,12 +478,14 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
 
   // Inert `tsconfig*.json` configs for path alias & baseUrl resolution.
   const tsconfigs = new Map<string, Record<string, unknown>>();
+  const manifestErrors: string[] = [];
   for (const entry of tsconfigEntries) {
     await pace();
     const text = contentOf(entry);
     if (text === undefined) continue;
     const parsedCfg = parseJsonc(text);
     if (parsedCfg) tsconfigs.set(entry.path, parsedCfg);
+    else manifestErrors.push(entry.path);
   }
 
   // Modules: what each manifest declares and the files it governs.
@@ -512,7 +515,6 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
   const swiftTargets = new Map<string, SwiftTargetConfig>();
   const swiftTargetModules = new Map<string, { id: string; dependencies: string[] }>();
 
-  const manifestErrors: string[] = [];
   for (const entry of manifests) {
     await pace();
     const dir = dirOf(entry.path);
@@ -1025,15 +1027,16 @@ export async function buildProjectMap(input: BuildInput): Promise<ProjectMap> {
     if (source === undefined) continue;
     parsed.add(entry.path);
     const from = fileNodeId(entry.path);
+    const python = /\.pyi?$/.test(entry.path) ? scanPython(source) : undefined;
     const scanned = POLYGLOT_SCRIPT.test(entry.path)
       ? {
-          specifiers: scanImports(source, entry.path).map((imp) => ({
+          specifiers: (python?.imports ?? scanImports(source, entry.path)).map((imp) => ({
             specifier: imp.specifier,
             kind: (imp.kind === 'static' ? 'import' : imp.kind) as SpecifierKind,
             line: imp.line,
             ...(imp.symbols ? { symbols: imp.symbols } : {}),
           })),
-          dynamicWithoutLiteral: 0,
+          dynamicWithoutLiteral: python?.computed ?? 0,
           incomplete: false,
         }
       : scanSpecifiers(source, entry.path);

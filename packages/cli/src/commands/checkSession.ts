@@ -1,4 +1,13 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  type Dirent,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   applyEvent,
@@ -118,6 +127,9 @@ const SKIP_SCAN_DIRS = new Set([
   'vendor',
 ]);
 const MAX_LOCAL_OVERLAY_CANDIDATES = 64;
+const MAX_SCANNED_ENTRIES = 20_000;
+/** Files compared with the commit by their content, before only their size and time are. */
+const MAX_HASHED_BYTES = 64 * 1024 * 1024;
 /** The newest sessions looked through for one of this folder. */
 const SESSIONS_READ = 1000;
 
@@ -455,105 +467,128 @@ export function loadCachedProjectMapSync(
   return undefined;
 }
 
+/** A linked worktree has a file named .git that says where its own settings are. */
+function isSparseCheckout(worktreeRoot: string): boolean {
+  let gitDir = join(worktreeRoot, '.git');
+  try {
+    if (lstatSync(gitDir).isFile()) {
+      const named = /^gitdir: (.+)$/m.exec(readFileSync(gitDir, 'utf8'))?.[1];
+      if (named) gitDir = resolve(worktreeRoot, named);
+    }
+  } catch {
+    return false;
+  }
+  return existsSync(join(gitDir, 'info', 'sparse-checkout'));
+}
+
+/** Git's name for these bytes, to tell a file that was only written again from one that changed. */
+function isBlob(path: string, oid: string, size: number): boolean {
+  try {
+    return (
+      createHash(oid.length === 64 ? 'sha256' : 'sha1')
+        .update(`blob ${size}\0`)
+        .update(readFileSync(path))
+        .digest('hex') === oid
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The files whose links differ from the commit of the map: what changed, is new or is gone, and what
+ * imports a file that is gone. `left` says in words what was not looked at, for an answer that would
+ * otherwise claim to know every user of a file.
+ */
 export function collectDirtyWorktreeCandidatesSync(
   worktreeRoot: string,
   baseMap: ProjectMap,
   priorityRelativePaths: ReadonlyArray<string>,
-  scanDiskForDirtyFiles: boolean,
-): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const pushRel = (rel: string | undefined) => {
-    if (!rel || rel.startsWith('/') || rel.includes('..') || seen.has(rel)) return;
-    seen.add(rel);
-    out.push(rel);
-  };
-
+): { paths: string[]; left: string[] } {
+  const paths = new Set<string>();
+  const usable = (rel: string) => !!rel && !rel.startsWith('/') && !rel.includes('..');
   for (const p of priorityRelativePaths) {
-    pushRel(p.replace(/\\/g, '/').replace(/^(?:\.\/)+/, ''));
-    if (out.length >= MAX_LOCAL_OVERLAY_CANDIDATES) return out;
+    const rel = p.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+    if (usable(rel) && paths.size < MAX_LOCAL_OVERLAY_CANDIDATES) paths.add(rel);
   }
+  const priorityDirs = new Set([...paths].map((rel) => dirname(rel)));
 
-  if (!scanDiskForDirtyFiles) return out;
-
-  const baseBytes = new Map<string, number | null>();
-  for (const node of baseMap.nodes) {
-    if (node.kind === 'file') {
-      baseBytes.set(node.path, node.bytes);
-    }
-  }
+  const known = new Set<string>();
+  const changed: string[] = [];
+  const beside: string[] = [];
+  const gone = new Set<string>();
   const commitMs = Date.parse(baseMap.repository.commitTime);
-  const dirtyFound: string[] = [];
-  const cleanSiblings: string[] = [];
-
-  const queue: string[] = [''];
-  const priorityDirs = new Set<string>();
-  for (const rel of out) {
-    const d = dirname(rel);
-    if (d && d !== '.') priorityDirs.add(d);
-  }
-  for (const d of priorityDirs) {
-    if (!queue.includes(d)) queue.unshift(d);
-  }
-
-  const visitedDirs = new Set<string>();
-  let entriesVisited = 0;
-
-  while (queue.length > 0 && entriesVisited < 200) {
-    const relDir = queue.shift() ?? '';
-    if (visitedDirs.has(relDir)) continue;
-    visitedDirs.add(relDir);
-
-    const fullDir = relDir ? join(worktreeRoot, relDir) : worktreeRoot;
-    let names: string[];
+  let hashBytes = MAX_HASHED_BYTES;
+  // In a sparse checkout a tracked file that is not there was not deleted.
+  const sparse = isSparseCheckout(worktreeRoot);
+  for (const node of baseMap.nodes) {
+    if (node.kind !== 'file' || node.entry === 'symlink') continue;
+    known.add(node.path);
+    if (!SCANNABLE_SOURCE_RE.test(node.path)) continue;
+    const full = join(worktreeRoot, node.path);
+    let st: ReturnType<typeof lstatSync>;
     try {
-      names = readdirSync(fullDir);
+      st = lstatSync(full);
     } catch {
+      if (sparse) continue;
+      gone.add(node.id);
+      changed.push(node.path);
       continue;
     }
-
-    for (const name of names) {
-      if (entriesVisited >= 200) break;
-      if (SKIP_SCAN_DIRS.has(name)) continue;
-      entriesVisited += 1;
-      const childRel = relDir ? `${relDir}/${name}` : name;
-      const childFull = join(worktreeRoot, childRel);
-      let st: ReturnType<typeof lstatSync>;
-      try {
-        st = lstatSync(childFull);
-      } catch {
-        continue;
-      }
-      if (st.isSymbolicLink()) continue;
-      if (st.isDirectory()) {
-        queue.push(childRel);
-        continue;
-      }
-      if (!st.isFile() || !SCANNABLE_SOURCE_RE.test(name)) continue;
-      if (seen.has(childRel)) continue;
-
-      const knownBytes = baseBytes.get(childRel);
-      const isDirtyOrNew =
-        knownBytes === undefined ||
-        knownBytes !== st.size ||
-        (Number.isFinite(commitMs) && st.mtimeMs >= commitMs - 2_000);
-      if (isDirtyOrNew) {
-        dirtyFound.push(childRel);
-      } else if (priorityDirs.has(relDir)) {
-        cleanSiblings.push(childRel);
-      }
+    if (!st.isFile()) continue;
+    const written = !Number.isFinite(commitMs) || st.mtimeMs >= commitMs - 2_000;
+    let same = node.bytes === st.size && !written;
+    // A fresh clone writes every file after the commit, so its time alone says nothing.
+    if (node.bytes === st.size && hashBytes >= st.size) {
+      hashBytes -= st.size;
+      same = isBlob(full, node.blob, st.size);
     }
+    if (!same) changed.push(node.path);
+    else if (priorityDirs.has(dirname(node.path))) beside.push(node.path);
+  }
+  const importers = baseMap.edges.flatMap((edge) =>
+    gone.has(edge.to) && FILE_EDGE_SET.has(edge.kind) && edge.from.startsWith('file:')
+      ? [edge.from.slice('file:'.length)]
+      : [],
+  );
+
+  // What the commit does not know: every folder is looked through for new files.
+  const queue = [''];
+  let entries = 0;
+  for (let dir = queue.shift(); dir !== undefined && entries < MAX_SCANNED_ENTRIES; ) {
+    let found: Dirent[] = [];
+    try {
+      found = readdirSync(join(worktreeRoot, dir), { withFileTypes: true });
+    } catch {
+      // A folder that cannot be read holds nothing the overlay could read either.
+    }
+    for (const entry of found) {
+      entries += 1;
+      if (SKIP_SCAN_DIRS.has(entry.name)) continue;
+      const rel = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) queue.push(rel);
+      else if (entry.isFile() && SCANNABLE_SOURCE_RE.test(rel) && !known.has(rel))
+        changed.push(rel);
+    }
+    dir = queue.shift();
   }
 
-  for (const rel of dirtyFound) {
-    pushRel(rel);
-    if (out.length >= MAX_LOCAL_OVERLAY_CANDIDATES) return out;
+  let unread = 0;
+  for (const rel of new Set([...changed, ...importers])) {
+    if (!usable(rel) || paths.has(rel)) continue;
+    if (paths.size < MAX_LOCAL_OVERLAY_CANDIDATES) paths.add(rel);
+    else unread += 1;
   }
-  for (const rel of cleanSiblings) {
-    pushRel(rel);
-    if (out.length >= MAX_LOCAL_OVERLAY_CANDIDATES) return out;
-  }
-  return out;
+  for (const rel of beside) if (paths.size < MAX_LOCAL_OVERLAY_CANDIDATES) paths.add(rel);
+  return {
+    paths: [...paths],
+    left: [
+      ...(unread > 0
+        ? [`${unread} changed ${unread === 1 ? 'file was' : 'files were'} not read again.`]
+        : []),
+      ...(entries >= MAX_SCANNED_ENTRIES ? ['Not every folder was searched for new files.'] : []),
+    ],
+  };
 }
 
 export interface PeerSessionRecord {
@@ -916,11 +951,10 @@ export function resolveLocalSessionUnderstanding(
         worktreeRoot: roots.worktreeRoot ?? opted.root,
         relPaths: [],
       };
-    const candidatePaths = collectDirtyWorktreeCandidatesSync(
+    const { paths: candidatePaths } = collectDirtyWorktreeCandidatesSync(
       bucket.worktreeRoot,
       cached.map,
       bucket.relPaths,
-      true,
     );
     const overlaid =
       candidatePaths.length > 0
