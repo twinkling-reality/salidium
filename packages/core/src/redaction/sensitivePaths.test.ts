@@ -799,6 +799,28 @@ describe('the number of a descriptor before a redirection', () => {
   );
 });
 
+describe('a command after a change of folder', () => {
+  it.each([
+    'cd ~/.aws && cat config',
+    'cd ~ && cd .kube; head config',
+    '(cd ~/.ssh && cat *)',
+    'cd ~/.aws && rg key',
+    'pushd ~/.docker && jq . < config.json',
+  ])('prints a sensitive file by its bare name: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'cd app && cat config',
+    'cd ~/.aws && ls',
+    'cd ~/.aws && cat ~/notes.txt /tmp/x',
+    'cd ~/.kube && cat cache.json',
+    'cd app && rg key',
+  ])('does not in %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+});
+
 describe('a command that another program runs', () => {
   it.each([
     'ssh web cat .env',

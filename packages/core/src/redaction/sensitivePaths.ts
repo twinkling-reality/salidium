@@ -1835,11 +1835,17 @@ function dumps(command: string, depth: number): boolean {
   if (inner.some((script) => dumps(script, depth + 1))) return true;
   // A backquote in quotes begins no script, so what looks like one is read where it stands as well.
   const segments = [outer, ...(inner.length > 0 ? [command] : [])].flatMap(shellSegments);
+  // `cd ~/.aws && cat config`: a name is read as it stands and from where the command went.
+  let folder = '';
+  const fromFolder = (names: string[]) =>
+    folder
+      ? [...names, ...names.flatMap((name) => (/^[/~$]/.test(name) ? [] : `${folder}/${name}`))]
+      : names;
   // What an `xargs` reader may be fed, worked out once per command rather than per segment.
   let xargsFed: boolean | undefined;
   for (const [index, segment] of segments.entries()) {
     // Whatever reads a sensitive file on standard input can print it: `< .env cat`, `done < .env`.
-    if (segment.inputs.some(isSensitiveShellWord)) return true;
+    if (fromFolder(segment.inputs).some(isSensitiveShellWord)) return true;
     const call = invocation(segment.words);
     if (!call) continue;
     const { executable, args } = call;
@@ -1860,8 +1866,15 @@ function dumps(command: string, depth: number): boolean {
       if (run && FILE_OUTPUT_COMMANDS.has(run.executable) && anyNamesSensitive(args.slice(0, exec)))
         return true;
     }
+    if (executable === 'cd' || executable === 'pushd') {
+      const to = args.find((arg) => !arg.startsWith('-')) ?? '';
+      folder = (/^[/~$]/.test(to) || !folder ? to : `${folder}/${to}`).slice(-300);
+    }
     if (!FILE_OUTPUT_COMMANDS.has(executable)) continue;
-    if (anyNamesSensitive(readerFiles(executable, args))) return true;
+    const files = readerFiles(executable, args);
+    // A search with no file reads all of the folder.
+    const all = folder && files.length === 0 && executable === 'rg';
+    if (anyNamesSensitive(fromFolder(all ? ['.'] : files))) return true;
     // `xargs` takes file names from its input, so a name earlier in the pipeline may be one.
     if (call.viaXargs) {
       xargsFed ??= anyNamesSensitive(forwardedNames(segments));
