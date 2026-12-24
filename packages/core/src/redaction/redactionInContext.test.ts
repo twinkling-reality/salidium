@@ -86,12 +86,58 @@ describe('a key without a value and the key after it', () => {
     );
   });
 
-  it.each(['TOKEN=/{', '{TOKEN=', 'token:"', 'credentials:\n', 'T_PASS=T_PASS='])(
-    'reads a long run of keys in linear time: %j',
-    (unit) => {
-      expect(growth(unit)).toBeLessThan(10);
-    },
-  );
+  it.each([
+    'TOKEN=/{',
+    '{TOKEN=',
+    'token:"',
+    'credentials:\n',
+    'T_PASS=T_PASS=',
+    'T_PASS=\nA_B=1-A-',
+    'T_PASS=\n',
+  ])('reads a long run of keys in linear time: %j', (unit) => {
+    expect(growth(unit)).toBeLessThan(10);
+  });
+});
+
+describe('a list of keys without values', () => {
+  const lists = [
+    'OPENAI_API_KEY=\nANTHROPIC_API_KEY=\nSTRIPE_SECRET_KEY=\nPORT=8080',
+    'API_KEY=\n#LOG_LEVEL=debug\n# DB_TOKEN=\nHTTP2_PORT = 8080',
+    'API_KEY:\n  SECRET_KEY:\n  LOG_LEVEL: debug',
+    'secrets:\n  DB_PASSWORD:\n    external: true\n  API_TOKEN:\n    file: ./token.txt',
+    'db_password=\nserver.port2=8080\napi_token=\ndb_name=main',
+    'API_KEY=\nMODEL=claude-sonnet-4-5\nAPI_TOKEN=\nAWS_REGION=us-east-1',
+    'DB_PASSWORD=\nCACHE_URL=redis://localhost:6379/0\nAPI_TOKEN=\nSINCE=2026-12-24',
+  ];
+
+  it.each(lists)('is kept: %j', (text) => {
+    expect(redact(text)).toBe(text);
+    const change = text.split('\n').map((line) => `+${line}`);
+    expect(redactHunk(change)).toContain(JSON.stringify(change));
+    expect(redact(change.join('\n'))).toBe(change.join('\n'));
+  });
+
+  it('does not bring out a secret whose own key does not name one', () => {
+    expect(redact(`API_KEY=\nSESSION_SALT=${VALUE}\nPORT=8080`)).toBe(
+      'API_KEY=\nSESSION_SALT=[SECRET#1]\nPORT=8080',
+    );
+    expect(redact('API_KEY=\nSALT=bEdwdTlPeHQw')).toBe('API_KEY=\nSALT=[SECRET#1]');
+  });
+
+  it.each([
+    VALUE,
+    `admin:${VALUE}`,
+    'Ab3=xyz9Kq#1',
+    'JBSWY3DPEHPK3PXP=',
+    'QWxhZGRpbjpvcGVuU2VzYW1l==',
+    'hunter2:x',
+    'eHZiTjgyRWI=',
+    'SxYLAuWRh=PU',
+    'KRUGKIDROVUWG2Z=',
+  ])('still hides a value on the line after its key: %s', (value) => {
+    expect(redact(`DB_PASSWORD=\n${value}\nx`)).toBe('DB_PASSWORD=\n[SECRET#1]\nx');
+    expect(redact(`DB_PASSWORD:\n  ${value}`)).toBe('DB_PASSWORD:\n  [SECRET#1]');
+  });
 });
 
 describe('a word about hashes', () => {

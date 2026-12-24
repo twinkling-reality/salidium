@@ -154,6 +154,15 @@ const ENV_VALUE = /(?:[^\s"'`\\;|()<>,}[\]]|\[[^\s"'`\\[\]]*\])*/y;
 /** The same two for a parameter in a web address, which ends where the next one begins. */
 const GENERIC_PARAMETER = /[A-Za-z0-9_+/=.~!$%^*-]*/y;
 const ENV_PARAMETER = /(?:[^\s"'`\\;|()<>,}[\]&#]|\[[^\s"'`\\[\]]*\])*/y;
+/**
+ * The next key, where the value of an empty one was looked for on the next line. A name has words
+ * and digits where names have them, so that a password with a `:` or `=` in it, or base32 and base64
+ * with their `=` at the end, is still read as a value. A list may stand in a comment or in a diff.
+ */
+const NEXT_KEY =
+  /[#+-]{0,2}(?:(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[a-z]+\d{0,3}(?:[_.-][a-z]+\d{0,3})+|[A-Z]{2,12}|[A-Z]?[a-z]{3,15})(?:[ \t]{1,3}=(?!=)|(=)(?!=)|[ \t]{0,3}:(?=\s|$))|[A-Za-z]{1,30}[ \t]{0,3}:(?=\s|$))/y;
+/** What a plain setting is made of between its separators: a model, a region, a date, an address. */
+const SETTING_WORD = /^(?:[A-Z]?[a-z]{0,14}\d{0,4}|[A-Z]{1,15}\d{0,4}|\d+[a-z]{0,2})$/;
 /** A placeholder already in the text, whose number a fresh redactor must not hand out again. */
 const PLACEHOLDER_NUMBER = /\[[A-Z_]+#(\d+)\]/g;
 /**
@@ -592,6 +601,11 @@ function keyedValue(
   const quote = text[i + depth];
   const quoted = quote === '"' || quote === "'" || quote === '`';
   if (!quoted && depth > 0) return undefined;
+  if (!quoted && /[:=]\s*[\n\r]/.test(key[4] ?? '')) {
+    NEXT_KEY.lastIndex = i;
+    const next = NEXT_KEY.exec(text);
+    if (next) return next[1] ? nextKeyValue(text, NEXT_KEY.lastIndex) : undefined;
+  }
   const start = quoted ? i + depth + 1 : i;
   let end = quoted ? quotedValueEnd(text, start, quote, depth) : -1;
   // A "value" that opens with `,` `]` or `}` may be the gap between two JSON strings, read from the
@@ -669,6 +683,21 @@ function keyedValue(
     wordsCount:
       strong && envStyle && key[4] === '=' && isEnvLine(text, key.index, start + raw.length),
   };
+}
+
+/**
+ * The value of a key that follows an empty credential key. It is no password of that one, but in
+ * such a list it may be a secret whose own name does not say so, and then it looks like one.
+ */
+function nextKeyValue(text: string, start: number): Candidate | undefined {
+  ENV_VALUE.lastIndex = start;
+  const secret = ENV_VALUE.exec(text)?.[0] ?? '';
+  if (
+    secret.length < 8 ||
+    secret.split(/[-_.:/@]|=(?=\w)/).every((word) => SETTING_WORD.test(word))
+  )
+    return undefined;
+  return { start, end: start + secret.length, secret, entropy: 2, wordsCount: true };
 }
 
 /**
