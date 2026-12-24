@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { SiteHead } from "../SiteHead";
 import { useCopy } from "../copy";
-import { GROUPS, pagesByGroup, SEARCH_INDEX, type SearchEntry } from "./content";
+import { GROUPS, pagesByGroup, searchDocs } from "./content";
 
 function Mark({ done }: { done: boolean }) {
   return (
@@ -42,27 +42,6 @@ function Mark({ done }: { done: boolean }) {
   );
 }
 
-function scoreEntry(entry: SearchEntry, tokens: string[]): number {
-  const title = entry.title.toLowerCase();
-  const group = entry.group.toLowerCase();
-  const summary = entry.summary.toLowerCase();
-  let score = 0;
-
-  for (const token of tokens) {
-    if (!entry.keywords.includes(token)) return 0;
-    if (title === token) score += 40;
-    else if (title.startsWith(token)) score += 26;
-    else if (title.includes(token)) score += 16;
-    else if (group.includes(token)) score += 8;
-    else if (summary.includes(token)) score += 6;
-    else score += 3;
-  }
-
-  // Prefer page-level entries over subsections on close ties.
-  if (!entry.section) score += 4;
-  return score;
-}
-
 function DocsSearch() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -71,18 +50,7 @@ function DocsSearch() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const results = useMemo(() => {
-    const clean = query.trim().toLowerCase();
-    if (!clean) {
-      return SEARCH_INDEX.filter((item) => !item.section).slice(0, 8);
-    }
-    const tokens = clean.split(/\s+/).filter(Boolean);
-    return SEARCH_INDEX.map((entry) => ({ entry, score: scoreEntry(entry, tokens) }))
-      .filter((row) => row.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 10)
-      .map((row) => row.entry);
-  }, [query]);
+  const results = useMemo(() => searchDocs(query), [query]);
 
   const safeIdx = Math.min(activeIdx, Math.max(0, results.length - 1));
 

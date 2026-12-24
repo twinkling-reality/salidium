@@ -102,7 +102,8 @@ export const OVERVIEW = {
   lede: "Understand any codebase and verify coding-agent changes locally. Use Salidium Core from your terminal, or Salidium Live on macOS.",
 };
 
-function blockKeywords(block: Block): string {
+/** Every word a reader can see in a block, so the search finds what the page says. */
+function blockText(block: Block): string {
   switch (block.kind) {
     case "p":
     case "h":
@@ -111,17 +112,19 @@ function blockKeywords(block: Block): string {
     case "command":
       return block.command;
     case "code":
-      return `${block.title ?? ""} ${block.lang}`;
+      return `${block.title ?? ""} ${block.code}`;
     case "codeTabs":
-      return block.tabs.map((t) => `${t.label} ${t.title ?? ""}`).join(" ");
+      return block.tabs.map((t) => `${t.label} ${t.title ?? ""} ${t.code}`).join(" ");
     case "steps":
-      return block.items.map((s) => `${s.title} ${s.command ?? ""}`).join(" ");
+      return block.items
+        .map((s) => [s.title, s.body, s.command, s.code?.title, s.code?.code].join(" "))
+        .join(" ");
     case "list":
       return block.items.join(" ");
     case "terms":
       return block.items.map(([k, v]) => `${k} ${v}`).join(" ");
     case "table":
-      return block.rows.map((r) => r[0] ?? "").join(" ");
+      return [block.headers, ...block.rows].map((row) => row.join(" ")).join(" ");
     case "keys":
       return block.items.map(([ks, m]) => `${ks.join(" ")} ${m}`).join(" ");
     case "shot":
@@ -130,46 +133,96 @@ function blockKeywords(block: Block): string {
   }
 }
 
+function searchable(...parts: string[]): string {
+  return parts
+    .join(" ")
+    .replace(/\]\([^)]*\)/g, " ")
+    .replace(/[`*[\]]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** One entry for each page and one for each section, each holding the whole of its own text. */
 export function buildSearchIndex(): SearchEntry[] {
   const groupNames = new Map(GROUPS.map((g) => [g.id, g.title]));
   const entries: SearchEntry[] = [];
 
   for (const page of PAGES) {
-    const groupTitle = groupNames.get(page.group) ?? page.group;
-    const pageKeywordText = page.blocks
-      .map(blockKeywords)
-      .join(" ")
-      .replace(/[`*[\]()]/g, " ")
-      .replace(/\s+/g, " ")
-      .slice(0, 1200)
-      .toLowerCase();
-
+    const group = groupNames.get(page.group) ?? page.group;
     entries.push({
       slug: page.slug,
       title: page.title,
-      group: groupTitle,
+      group,
       summary: page.summary,
       href: `/docs/${page.slug}`,
-      keywords: `${page.title} ${groupTitle} ${page.summary} ${pageKeywordText}`.toLowerCase(),
+      keywords: searchable(page.title, group, page.summary, ...page.blocks.map(blockText)),
     });
 
-    for (const heading of pageHeadings(page)) {
+    const headings = pageHeadings(page);
+    let section = -1;
+    const text = headings.map(() => [] as string[]);
+    for (const block of page.blocks) {
+      if (block.kind === "h") section += 1;
+      else if (section >= 0) text[section].push(blockText(block));
+    }
+    headings.forEach((heading, i) => {
       entries.push({
         slug: page.slug,
         title: heading.text,
-        group: groupTitle,
+        group,
         summary: `${page.title}: ${page.summary}`,
         href: `/docs/${page.slug}#${heading.id}`,
         section: page.title,
-        keywords: `${heading.text} ${page.title} ${groupTitle}`.toLowerCase(),
+        keywords: searchable(heading.text, page.title, group, ...text[i]),
       });
-    }
+    });
   }
 
   return entries;
 }
 
 export const SEARCH_INDEX: SearchEntry[] = buildSearchIndex();
+
+function scoreEntry(entry: SearchEntry, tokens: string[]): { score: number; named: boolean } {
+  const title = entry.title.toLowerCase();
+  const group = entry.group.toLowerCase();
+  const summary = entry.summary.toLowerCase();
+  let score = 0;
+  let named = false;
+
+  for (const token of tokens) {
+    if (!entry.keywords.includes(token)) return { score: 0, named: false };
+    if (title === token) score += 40;
+    else if (title.startsWith(token)) score += 26;
+    else if (title.includes(token)) score += 16;
+    else if (group.includes(token)) score += 8;
+    else if (!entry.section && summary.includes(token)) score += 6;
+    else score += 3;
+    if (title.includes(token)) named = true;
+  }
+
+  // Prefer page-level entries over subsections on close ties.
+  if (!entry.section) score += 4;
+  return { score, named };
+}
+
+/** The best matches, first page entries for an empty query. */
+export function searchDocs(query: string, limit = 10): SearchEntry[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return SEARCH_INDEX.filter((entry) => !entry.section).slice(0, 8);
+
+  const hits = SEARCH_INDEX.map((entry) => ({ entry, ...scoreEntry(entry, tokens) })).filter(
+    (hit) => hit.score > 0,
+  );
+  // Words found only in the body of one section lead there, not to the top of its page.
+  const inSection = new Set(hits.filter((hit) => hit.entry.section).map((hit) => hit.entry.slug));
+  return hits
+    .filter((hit) => hit.entry.section || hit.named || !inSection.has(hit.entry.slug))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((hit) => hit.entry);
+}
 
 export function llmsTxt(origin = "https://salidium.com"): string {
   const lines: string[] = [
