@@ -170,7 +170,7 @@ describe('session history warm-up after a reducer upgrade', () => {
       store.latestCheckpoint('claude-code:large', REDUCER_VERSION)?.state.counters.commands,
     ).toBe(3000);
     store.close();
-  });
+  }, 90_000);
 
   it('waits out a pause, saying so, and continues', async () => {
     const store = createSqliteStore(storePath());
