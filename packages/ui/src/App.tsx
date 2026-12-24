@@ -445,7 +445,9 @@ export function App() {
             <p className="side-error-title">The session list is not updating</p>
             <p>
               {daemonError.message}.{' '}
-              {daemonError.unreachable ? (
+              {daemonError.unreachable && authRealm === 'companion-readonly' ? (
+                'Salidium may be stopped on the computer it runs on, or access from other devices is switched off there.'
+              ) : daemonError.unreachable ? (
                 <>
                   Start the daemon again with <code>{CLI}</code> in a terminal.
                 </>
@@ -573,6 +575,7 @@ function FirstRun() {
 }
 
 function FirstRunEmpty() {
+  const readOnly = useAppStore((s) => s.authRealm === 'companion-readonly');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -589,18 +592,20 @@ function FirstRunEmpty() {
         changed, what passed checks, and what still needs attention.
       </p>
       <div className="main-empty-actions">
-        <button
-          type="button"
-          className={`ops-btn ${copied ? 'is-copied' : ''}`}
-          onClick={() => {
-            void copyText(buildSetupAgentPrompt('setup-first-run')).then((res) => {
-              if (res === 'copied') setCopied(true);
-            });
-          }}
-        >
-          <Icon name={copied ? 'check' : 'copy'} />
-          <span>{copied ? 'Copied setup prompt' : 'Copy setup prompt for agent'}</span>
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            className={`ops-btn ${copied ? 'is-copied' : ''}`}
+            onClick={() => {
+              void copyText(buildSetupAgentPrompt('setup-first-run')).then((res) => {
+                if (res === 'copied') setCopied(true);
+              });
+            }}
+          >
+            <Icon name={copied ? 'check' : 'copy'} />
+            <span>{copied ? 'Copied setup prompt' : 'Copy setup prompt for agent'}</span>
+          </button>
+        )}
         <a className="link" href={DOCS} target="_blank" rel="noreferrer">
           Read the documentation
         </a>
@@ -723,24 +728,27 @@ function Gate({
               Command selected. Press {COPY_KEY} to copy.
             </p>
           )}
-          <div className="gate-agent-row">
-            <button
-              type="button"
-              className={`agent-prompt-link ${promptCopied ? 'is-copied' : ''}`}
-              onClick={() => {
-                void copyText(buildSetupAgentPrompt('connect-gate', { command })).then((res) => {
-                  if (res === 'copied') setPromptCopied(true);
-                });
-              }}
-            >
-              <Icon name={promptCopied ? 'check' : 'copy'} />
-              <span>
-                {promptCopied
-                  ? 'Copied prompt for your agent'
-                  : 'Or copy a prompt to paste into your agent'}
-              </span>
-            </button>
-          </div>
+          {/* The command of a paired device runs on another computer, where its agent is not. */}
+          {authRejected !== 'companion-readonly' && (
+            <div className="gate-agent-row">
+              <button
+                type="button"
+                className={`agent-prompt-link ${promptCopied ? 'is-copied' : ''}`}
+                onClick={() => {
+                  void copyText(buildSetupAgentPrompt('connect-gate', { command })).then((res) => {
+                    if (res === 'copied') setPromptCopied(true);
+                  });
+                }}
+              >
+                <Icon name={promptCopied ? 'check' : 'copy'} />
+                <span>
+                  {promptCopied
+                    ? 'Copied prompt for your agent'
+                    : 'Or copy a prompt to paste into your agent'}
+                </span>
+              </button>
+            </div>
+          )}
 
           <form className="gate-paste" onSubmit={submit}>
             <div className={`gate-control gate-input-shell ${bad ? 'is-invalid' : ''}`}>

@@ -191,6 +191,28 @@ describe('a link with a key the daemon refuses', () => {
     expect(gateText('companion-readonly').copy).toContain('scan the code');
     expect(gateText('owner').command).toBe('npx salidium open');
   });
+
+  it('still says so after a reload, until the device is paired again', async () => {
+    const reloaded = async () => {
+      vi.resetModules();
+      const { useAppStore: fresh } = await import('./appStore.ts');
+      return fresh.getState();
+    };
+    const { rememberToken } = await import('../api/client.ts');
+    const refuse = (key: string) => {
+      rememberToken(key);
+      useAppStore.getState().setToken(key);
+      useAppStore.getState().unauthorized();
+    };
+    refuse('salv_9a8b7c6d5e4f3a2b');
+    expect(await reloaded()).toMatchObject({ api: undefined, authRejected: 'companion-readonly' });
+
+    rememberToken('salv_0a1b2c3d4e5f6a7b');
+    expect((await reloaded()).authRejected).toBe(false);
+
+    refuse(GOOD);
+    expect(await reloaded()).toMatchObject({ authRejected: false, authRealm: 'owner' });
+  });
 });
 
 describe('daemon connection lifecycle', () => {

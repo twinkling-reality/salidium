@@ -3,6 +3,7 @@ import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
 import { copyText } from '../lib/copy.ts';
 import { basename, shortHome } from '../lib/format.ts';
+import { useAppStore } from '../store/appStore.ts';
 import { Icon } from './Icon.tsx';
 
 /** A path as one shell word, so the command can be pasted as shown. */
@@ -29,6 +30,7 @@ export function RepoAccessCard({
   allowError?: string;
   buttonLabel?: string;
 }) {
+  const readOnly = useAppStore((s) => s.authRealm === 'companion-readonly');
   const [copied, setCopied] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const allowCmd = `${CLI} map allow ${shellWord(root)}`;
@@ -47,20 +49,34 @@ export function RepoAccessCard({
     return () => clearTimeout(t);
   }, [copiedPrompt]);
 
+  const identity = (
+    <div className="repo-grant-id">
+      <span className="repo-grant-icon" aria-hidden="true">
+        <Icon name="folder" />
+      </span>
+      <div className="repo-grant-titles">
+        <span className="repo-grant-name">{repoName}</span>
+        <span className="repo-grant-path mono" title={root}>
+          <bdi>{shortHome(root)}</bdi>
+        </span>
+      </div>
+    </div>
+  );
+  if (readOnly)
+    return (
+      <div className="repo-grant">
+        <div className="repo-grant-head">{identity}</div>
+        <p className="repo-grant-lead">
+          Project Map is not allowed for this repository. That is decided on the computer that runs
+          Salidium.
+        </p>
+      </div>
+    );
+
   return (
     <div className="repo-grant">
       <div className="repo-grant-head">
-        <div className="repo-grant-id">
-          <span className="repo-grant-icon" aria-hidden="true">
-            <Icon name="folder" />
-          </span>
-          <div className="repo-grant-titles">
-            <span className="repo-grant-name">{repoName}</span>
-            <span className="repo-grant-path mono" title={root}>
-              <bdi>{shortHome(root)}</bdi>
-            </span>
-          </div>
-        </div>
+        {identity}
         {onAllowRepository && (
           <button
             type="button"

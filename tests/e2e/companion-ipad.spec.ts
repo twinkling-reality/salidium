@@ -1,3 +1,7 @@
+import {
+  listCompanionCredentials,
+  revokeCompanionCredential,
+} from '../../packages/daemon/dist/index.js';
 import { expect, test } from './fixtures.ts';
 import { pairDevice } from './pairedDevice.ts';
 
@@ -74,6 +78,30 @@ test.describe('iPad Pro Companion Display & Touch Ergonomics', () => {
       // 3. Resize to Mobile Narrow (390x844) and verify responsive touch layout
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(badge).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('a device that was removed is told so, also after a reload', async ({ browser, daemon }) => {
+    const device = await pairDevice(daemon, 'removed-e2e');
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${device.url}/#companion=${device.token}`);
+      await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
+
+      const paired = listCompanionCredentials(daemon.salidiumHome).find(
+        (one) => one.name === 'removed-e2e',
+      );
+      revokeCompanionCredential(daemon.salidiumHome, paired?.id ?? '');
+      for (const visit of ['open', 'reloaded']) {
+        if (visit === 'reloaded') await page.reload();
+        await expect(page.locator('.gate-title')).toHaveText('This device no longer has access');
+        await expect(page.locator('.gate')).toContainText('on the computer that runs Salidium');
+        await expect(page.locator('.gate-cmd')).toContainText('npx salidium companion pair');
+        await expect(page.locator('.gate')).not.toContainText('your agent');
+      }
     } finally {
       await context.close();
     }

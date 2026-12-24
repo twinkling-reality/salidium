@@ -766,14 +766,22 @@ export function tokenAccepted(token: string): void {
 
 /**
  * Drops a token the daemon refused and returns the one to go back to: the saved token, when it was
- * another one that was refused. Otherwise the refused token is forgotten in every tab.
+ * another one that was refused. Otherwise the refused token is forgotten in every tab. That it was
+ * a paired device stays known, or its first screen after a reload would be the owner's.
  */
 export function tokenRefused(token: string): string | undefined {
+  const realm = getAuthRealm();
   unproven = undefined;
   const saved = savedToken();
   if (saved && saved !== token) return saved;
   clearToken();
+  if (realm === 'companion-readonly') setAuthRealm(realm);
   return undefined;
+}
+
+/** A paired device whose access was removed, until it is paired again. */
+export function lostAccess(): boolean {
+  return !unproven && !savedToken() && getAuthRealm() === 'companion-readonly';
 }
 
 /** Reads `#companion=<token>` or `#token=<token>` from the URL hash, takes token + realm, and scrubs the hash. */

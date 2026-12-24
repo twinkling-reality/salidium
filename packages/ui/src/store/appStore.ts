@@ -22,6 +22,7 @@ import {
   ApiClient,
   type AuthRealm,
   getAuthRealm,
+  lostAccess,
   setAuthRealm as persistAuthRealm,
   tokenAccepted,
   tokenRefused,
@@ -283,7 +284,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   personalizationLoadError: undefined,
   personalized: {},
   daemonError: undefined,
-  authRejected: false,
+  authRejected: lostAccess() && 'companion-readonly',
   authRealm: getAuthRealm(),
 
   openPanel: (panel) => set({ panel }),

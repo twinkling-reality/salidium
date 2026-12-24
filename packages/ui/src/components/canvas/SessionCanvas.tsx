@@ -371,6 +371,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
 
   const api = useAppStore((s) => s.api);
   const summaryFreshness = useAppStore((s) => s.sessions[sessionId]?.freshness);
+  const readOnly = useAppStore((s) => s.authRealm === 'companion-readonly');
   const storeCanvasLens = useAppStore((s) => s.canvasLens);
   const setCanvasLens = useAppStore((s) => s.setCanvasLens);
   const canvasDensity = useAppStore((s) => s.canvasDensity);
@@ -1562,7 +1563,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
               canPersonalize={canPersonalize}
               explanationStatus={explanationStatus}
               explanationCadence={explanationCadence}
-              onOpenModels={() => useAppStore.getState().toggleStats()}
+              onOpenModels={readOnly ? undefined : () => useAppStore.getState().toggleStats()}
               onOpenPersonalizer={() => handleOpenSheet('terms')}
               onSelectLens={(nextLens) => setCanvasLens(nextLens)}
               hoveredPath={activeBrushFile}

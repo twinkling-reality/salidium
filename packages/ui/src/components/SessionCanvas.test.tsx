@@ -24,6 +24,7 @@ import {
 import { useAppStore } from '../store/appStore.ts';
 import { InlineEvidencePopover } from './canvas/InlineEvidencePopover.tsx';
 import { EvidenceSheet } from './EvidenceSheet.tsx';
+import { RepoAccessCard } from './RepoAccessCard.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
 import { SessionRow } from './SessionList.tsx';
 import { WhereItSitsPanel } from './WhereItSitsPanel.tsx';
