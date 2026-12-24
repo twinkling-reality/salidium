@@ -142,6 +142,12 @@ export {
 } from './verification/deriveVerification.ts';
 export { pathBelow } from './verification/folders.ts';
 export type { JudgedFile, JudgedRun } from './verification/judgeRuns.ts';
-export { compareRuns, coversFile, newestRun, openFailures } from './verification/judgeRuns.ts';
+export {
+  beganAfter,
+  compareRuns,
+  coversFile,
+  newestRun,
+  openFailures,
+} from './verification/judgeRuns.ts';
 export { judgeSession, type SessionJudgment } from './verification/judgeSession.ts';
 export { parseRunnerOutput, stripAnsi } from './verification/parseRunnerOutput.ts';

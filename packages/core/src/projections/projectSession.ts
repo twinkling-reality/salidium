@@ -150,6 +150,9 @@ export interface VerificationSummaryRow extends VerificationRow {
 export interface VerificationRow {
   id: string;
   callId: string;
+  /** When it began. A run that began before a change did not see it: see `beganAfter`. */
+  startedAt?: string;
+  startSeq?: number;
   at: string;
   seq?: number;
   label: string;
@@ -1159,6 +1162,8 @@ function toVerificationRow(state: RunState, known: LookedUp, v: Verification): V
   return {
     id: v.id,
     callId: v.callId,
+    ...(v.startedAt === undefined ? {} : { startedAt: v.startedAt }),
+    ...(v.startSeq === undefined ? {} : { startSeq: v.startSeq }),
     at: v.at,
     seq: v.seq,
     label: describeVerification(v),
