@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef } from 'react';
 import { onTabListKey } from '../../lib/tabKeys.ts';
 import { useReturnFocus, useTakeFocus } from '../../lib/useReturnFocus.ts';
 import { Icon } from '../Icon.tsx';
@@ -140,6 +140,7 @@ export function SessionDockedFooter({
   onClearSteer,
   scrubLabel,
   onLive,
+  panelStyle,
 }: {
   activeSheet: DockSheetId;
   sheetTitle?: string;
@@ -154,6 +155,8 @@ export function SessionDockedFooter({
   onClearSteer: () => void;
   scrubLabel?: string;
   onLive?: () => void;
+  /** The reader's own canvas colours, which the panel stands outside of. */
+  panelStyle?: CSSProperties;
 }) {
   const panelRef = useRef<HTMLElement>(null);
   const panelOpen = Boolean(activeSheet && sheetContent);
@@ -178,6 +181,7 @@ export function SessionDockedFooter({
         ref={panelRef}
         tabIndex={-1}
         className={`session-docked-panel is-sheet-${activeSheet}`}
+        style={panelStyle}
         aria-label={sheetTitle ?? 'Session tools'}
         data-testid={`dock-tray-${activeSheet}`}
       >

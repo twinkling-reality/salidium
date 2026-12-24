@@ -1409,6 +1409,7 @@ export function SessionCanvas(props: SessionCanvasProps) {
       onClearSteer={() => setSteeringIntents([])}
       scrubLabel={scrubTs ? `Snapshot ${timeOfDay(scrubTs)}` : undefined}
       onLive={onLive}
+      panelStyle={inlineStyle}
     />
   );
 

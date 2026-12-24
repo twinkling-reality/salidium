@@ -4,7 +4,12 @@
 
 .canvas-shell {
   margin-top: var(--space-2);
-  /* Centralized semantic aliases over customizer + scale.css tokens */
+}
+
+/* Centralized semantic aliases over customizer + scale.css tokens. The dock shows tools of the
+   canvas from outside its box, so it needs them too. */
+.canvas-shell,
+.session-docked-panel {
   --canvas-bg: var(--custom-canvas-bg, var(--bg-subtle));
   --canvas-surface: var(--custom-card-bg, var(--bg));
   --canvas-surface-subtle: var(--custom-card-subtle-bg, var(--bg-subtle));
@@ -297,7 +302,6 @@
 
 .canvas-algebra-field:focus {
   border-color: var(--canvas-accent);
-  outline: none;
 }
 
 .canvas-algebra-presets {
