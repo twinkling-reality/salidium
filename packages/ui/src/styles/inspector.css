@@ -813,6 +813,13 @@
   color: var(--text-tertiary);
 }
 
+/* On the fill of a selected pill or tab the count takes the ink of its label. */
+.hist-pill.is-on .num,
+.ev-sheet-pill.is-on .num,
+.studio-sheet-tab.is-on .studio-sheet-tab-badge {
+  color: inherit;
+}
+
 .hist-filter-btn {
   display: inline-flex;
   align-items: center;
@@ -1227,16 +1234,13 @@
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 500;
-  opacity: 0.72;
   transition:
     background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease),
-    opacity var(--motion-fast) var(--ease);
+    color var(--motion-fast) var(--ease);
 }
 
 .htab-row:hover .htab-record-btn,
 .htab-record-btn:focus-visible {
-  opacity: 1;
   background: var(--bg-muted);
   color: var(--text);
 }
