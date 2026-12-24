@@ -5,7 +5,6 @@ import { formatBytes } from '@salidium/core';
 import {
   createDiagnosticBundle,
   diagnosticManifest,
-  inspectCodexHookTrust,
   REQUESTED_PAUSE,
   readDaemonJson,
   readSettings,
@@ -19,7 +18,7 @@ import {
   configuredHookPresent,
   essentialValidations,
   explanationStateLabel,
-  hookTrustLabel,
+  HOOK_TRUST_NOT_ASKED,
   localExplanationState,
   observeProviders,
   presenceOf,
@@ -133,17 +132,9 @@ export async function doctorCommand(options: {
   }
   const codexResult = providerResults.find((provider) => provider.id === 'codex');
   if (codexResult?.detected && codexResult.hookStatus !== 'not-configured') {
-    const trust = await inspectCodexHookTrust(
-      process.cwd(),
-      process.env,
-      3_000,
-      undefined,
-      VERSION,
-    );
-    codexResult.hookTrust = trust.trust;
-    codexResult.hookTrustIssue = trust.issue ?? null;
-    lines.push(`Codex hook trust ${hookTrustLabel(trust.trust).toLowerCase()}`);
-    if (trust.trust === 'untrusted' || trust.trust === 'modified') problems++;
+    codexResult.hookTrust = 'unknown';
+    codexResult.hookTrustIssue = HOOK_TRUST_NOT_ASKED;
+    lines.push('Codex hook approval is not known; run /hooks in Codex to see it');
   }
   // Providers read from their own database have nothing to install; say whether each is found
   // and whether it is observed. A config that cannot be read leaves the shipped defaults.

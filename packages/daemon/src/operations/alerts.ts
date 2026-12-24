@@ -19,7 +19,6 @@ interface StoredAlertLedger {
   version: 1;
   alerts: LocalAlert[];
   notifications: Record<string, string>;
-  hookTrust: Record<string, string>;
   gapFingerprint?: string;
   /** When this was last evaluated. A gap that ended before has been judged, whatever it was called. */
   evaluatedAt?: string;
@@ -29,7 +28,6 @@ const EMPTY_LEDGER: StoredAlertLedger = {
   version: 1,
   alerts: [],
   notifications: {},
-  hookTrust: {},
 };
 
 export interface AlertSink {
@@ -66,7 +64,6 @@ function readLedger(home: string): StoredAlertLedger {
       version: 1,
       alerts: alerts.slice(0, MAX_RETAINED_ALERTS),
       notifications: strings(raw.notifications, MAX_RETAINED_NOTIFICATION_KEYS),
-      hookTrust: strings(raw.hookTrust, 32),
       ...(typeof raw.gapFingerprint === 'string' ? { gapFingerprint: raw.gapFingerprint } : {}),
       evaluatedAt:
         typeof raw.evaluatedAt === 'string' ? raw.evaluatedAt : statSync(path).mtime.toISOString(),
@@ -102,7 +99,6 @@ interface Condition {
 function conditions(
   snapshot: OperationsHealthSnapshot,
   config: EffectiveOperationalConfig,
-  priorHookTrust: Record<string, string>,
   ledger: Pick<StoredAlertLedger, 'gapFingerprint' | 'evaluatedAt'>,
   now: Date,
 ): Condition[] {
@@ -205,25 +201,6 @@ function conditions(
       recoveryTitle: 'Maintenance finished',
       recoveryDetail: 'The operation that needed attention completed. No action is needed.',
     });
-  for (const hook of snapshot.hooks) {
-    const prior = priorHookTrust[hook.id];
-    const unsafe = hook.trust === 'modified' || hook.trust === 'untrusted';
-    const recovering = prior === 'modified' || prior === 'untrusted';
-    if (unsafe || (prior && prior !== hook.trust && hook.trust !== 'unknown' && !recovering))
-      out.push({
-        key: `hook-trust-change:${hook.id}`,
-        kind: 'hook-trust-change',
-        severity: hook.trust === 'modified' || hook.trust === 'untrusted' ? 'critical' : 'notice',
-        title: unsafe
-          ? `The ${hook.name} hook is no longer approved`
-          : `The ${hook.name} hook was approved`,
-        detail: unsafe
-          ? `The hook file changed since you approved it (${prior} to ${hook.trust}). Salidium will not trust it until you approve the new version.`
-          : `Approval state went from ${prior} to ${hook.trust}.`,
-        recoveryTitle: `The ${hook.name} hook is approved again`,
-        recoveryDetail: 'The hook file matches an approved version. No action is needed.',
-      });
-  }
   return out;
 }
 
@@ -258,7 +235,7 @@ export async function evaluateLocalAlerts(
       .filter((alert) => alert.state !== 'recovered')
       .map((alert) => [alert.deduplicationKey, alert] as const),
   );
-  const current = conditions(snapshot, config, ledger.hookTrust, ledger, now);
+  const current = conditions(snapshot, config, ledger, now);
   const currentKeys = new Set(current.map((condition) => condition.key));
   const transitions: LocalAlert[] = [];
   const cooldownMs = values(config).cooldownMinutes * 60_000;
@@ -313,9 +290,6 @@ export async function evaluateLocalAlerts(
     transitions.push(alert);
   }
 
-  for (const hook of snapshot.hooks) {
-    if (hook.trust !== 'unknown') ledger.hookTrust[hook.id] = hook.trust;
-  }
   ledger.evaluatedAt = at;
   if (snapshot.gaps.latestFingerprint) ledger.gapFingerprint = snapshot.gaps.latestFingerprint;
   ledger.alerts.sort((left, right) => right.lastTransitionAt.localeCompare(left.lastTransitionAt));

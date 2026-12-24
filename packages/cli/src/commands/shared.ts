@@ -16,7 +16,6 @@ import {
   evaluateLocalAlerts,
   getExplainerStatus,
   inspectBuiltInHooks,
-  inspectCodexHookTrust,
   inspectQueue,
   inspectStoreLayout,
   type OperationalConfigKey,
@@ -90,10 +89,10 @@ export async function observeProviders(): Promise<ProviderObservation[]> {
         detection.detected && provider.liveHooksSupported(context)
           ? provider.inspect(context)
           : undefined;
-      const trust =
-        provider.id === 'codex' && detection.detected && inspection?.status !== 'not-configured'
-          ? await inspectCodexHookTrust(process.cwd(), process.env, 3_000, undefined, VERSION)
-          : undefined;
+      // Only Codex knows whether its hooks were approved, and asking it means starting it, which
+      // makes it contact its own servers. Salidium does not do that by itself.
+      const asksApproval =
+        provider.id === 'codex' && detection.detected && inspection?.status !== 'not-configured';
       return {
         id: provider.id,
         name: provider.name,
@@ -101,8 +100,8 @@ export async function observeProviders(): Promise<ProviderObservation[]> {
         liveHooksSupported: provider.liveHooksSupported(context),
         hookStatus: inspection?.status ?? null,
         missingEvents: [...(inspection?.missingEvents ?? [])],
-        hookTrust: trust?.trust ?? null,
-        hookTrustIssue: trust?.issue ?? null,
+        hookTrust: asksApproval ? 'unknown' : null,
+        hookTrustIssue: asksApproval ? HOOK_TRUST_NOT_ASKED : null,
       };
     }),
   );
@@ -287,12 +286,15 @@ export function hookStatusLabel(status: string | null): string {
   return 'Not connected';
 }
 
+/** Why the approval of a Codex hook is not reported. */
+export const HOOK_TRUST_NOT_ASKED = 'Salidium does not start Codex to ask; run /hooks in Codex';
+
 export function hookTrustLabel(trust: string | null): string {
   if (trust === 'trusted') return 'Approved';
   if (trust === 'managed') return 'Managed';
   if (trust === 'untrusted') return 'Approval required';
   if (trust === 'modified') return 'Changed since approval';
-  return 'Unavailable';
+  return 'Not known, see /hooks in Codex';
 }
 
 export async function setCollectionState(

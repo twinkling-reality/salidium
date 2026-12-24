@@ -196,7 +196,7 @@ describe('local alert policy transitions', () => {
     ]);
   });
 
-  it('alerts once for a gap fingerprint and keeps unsafe hook trust active until it changes', async () => {
+  it('alerts once for a gap fingerprint', async () => {
     const dir = home();
     const config = resolveOperationalConfig(dir, { environment: {} });
     const changed = snapshot();
@@ -208,38 +208,12 @@ describe('local alert policy transitions', () => {
       activeEpisodes: [],
       recoveredEpisodes: [],
     };
-    changed.hooks = [
-      {
-        id: 'codex',
-        name: 'Codex',
-        detected: true,
-        configuration: 'configured',
-        trust: 'modified',
-      },
-    ];
-
     const first = await evaluateLocalAlerts(dir, changed, config);
-    expect(first.active.map((alert) => alert.kind).sort()).toEqual([
-      'collection-gap',
-      'hook-trust-change',
-    ]);
+    expect(first.active.map((alert) => alert.kind)).toEqual(['collection-gap']);
     const repeated = await evaluateLocalAlerts(dir, changed, config, {
       now: new Date('2026-09-04T12:01:00.000Z'),
     });
-    expect(repeated.active).toHaveLength(2);
-
-    const repaired = snapshot('2026-09-04T12:02:00.000Z');
-    repaired.gaps = changed.gaps;
-    const changedHook = changed.hooks[0];
-    if (!changedHook) throw new Error('test fixture has no hook');
-    repaired.hooks = [{ ...changedHook, trust: 'trusted' }];
-    const recovered = await evaluateLocalAlerts(dir, repaired, config);
-    expect(recovered.active.map((alert) => alert.kind)).toEqual(['collection-gap']);
-    expect(
-      recovered.recent.some(
-        (alert) => alert.kind === 'hook-trust-change' && alert.state === 'recovered',
-      ),
-    ).toBe(true);
+    expect(repeated.active).toHaveLength(1);
 
     const gapClosed = snapshot('2026-09-04T12:03:00.000Z');
     gapClosed.gaps = { ...changed.gaps, active: 0, recovered: 1 };

@@ -259,8 +259,7 @@ export function consumerScenario(): Array<{ sessionId: string; events: Canonical
 /**
  * Providers that are enabled and do nothing: no session roots, no parser output, no hooks. The
  * fixtures capture a daemon whose discovery really lists claude-code and codex without reading
- * any provider state. The daemon still looks for a `codex` executable to read hook trust, so a
- * caller removes provider tools from PATH first.
+ * any provider state.
  */
 export function inertProviderDescriptors(ids: readonly ProviderId[]): ProviderDescriptor[] {
   return ids.map((id) => ({

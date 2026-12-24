@@ -73,15 +73,6 @@ export type {
   ExplainerStatus,
 } from './enrich/explainerBackends.ts';
 export { getExplainerStatus } from './enrich/explainerBackends.ts';
-export type {
-  CodexHookTrust,
-  CodexHookTrustInspection,
-} from './ingest/codexHookTrust.ts';
-export {
-  inspectCodexHookTrust,
-  MAX_CODEX_HOOK_TRUST_OUTPUT_BYTES,
-  summarizeCodexHookTrustResponse,
-} from './ingest/codexHookTrust.ts';
 export { REQUESTED_PAUSE } from './ingest/collectionGaps.ts';
 export type { CollectionPause } from './ingest/collectionState.ts';
 export {

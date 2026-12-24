@@ -64,7 +64,6 @@ import { structuralFindingsAllowed } from './enrich/structuralScope.ts';
 import { FileLocationEnricher } from './enrichers/fileLocation.ts';
 import { GitSnapshotEnricher } from './enrichers/gitSnapshot.ts';
 import { createExplorerRoutes } from './explorer/routes.ts';
-import { type CodexHookTrust, inspectCodexHookTrust } from './ingest/codexHookTrust.ts';
 import { COLLECTION_GAP_LEDGER_FILE, recordCollectionGap } from './ingest/collectionGaps.ts';
 import {
   expireCollectionPause,
@@ -513,7 +512,6 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   const descriptorsById = new Map(
     providerRegistry.list().map((descriptor) => [descriptor.adapter.id, descriptor] as const),
   );
-  let codexHookTrust: CodexHookTrust = 'unknown';
   const hookInspections = (): HookConfigurationInspection[] =>
     adapters.flatMap((adapter) =>
       adapter.id === 'claude-code' || adapter.id === 'codex'
@@ -536,7 +534,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
         displayName: descriptorsById.get(a.id)?.displayName ?? a.id,
         hooksInstalled: inspection?.status === 'configured',
         ...(inspection ? { hookStatus: inspection.status } : {}),
-        hookTrust: a.id === 'codex' ? codexHookTrust : 'not-applicable',
+        hookTrust: a.id === 'codex' ? 'unknown' : 'not-applicable',
         sourcesWatched: tailer.countForProvider(a.id) + storeTailer.countForProvider(a.id),
       };
     }),
@@ -1222,8 +1220,6 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
   let usageBackfillWorker: Worker | undefined;
   let usageBackfillRetryTimer: NodeJS.Timeout | undefined;
   let healthTimer: NodeJS.Timeout | undefined;
-  let hookTrustTimer: NodeJS.Timeout | undefined;
-  let trustRefreshController: AbortController | undefined;
   let collectionControlTimer: NodeJS.Timeout | undefined;
   const stop = async () => {
     if (stopped) return;
@@ -1235,8 +1231,6 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     if (usageBackfillWorker) void usageBackfillWorker.terminate();
     if (compositionWorker) void compositionWorker.terminate();
     if (healthTimer) clearTimeout(healthTimer);
-    if (hookTrustTimer) clearInterval(hookTrustTimer);
-    trustRefreshController?.abort();
     if (collectionControlTimer) clearInterval(collectionControlTimer);
     tailer.stop();
     storeTailer.stop();
@@ -1431,37 +1425,6 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       scheduleHealthSample();
     };
     refreshHealthSampling();
-
-    // Codex exposes trust through its app protocol rather than its config file. Refresh it on a
-    // fixed, bounded cadence and cache the result so the five-second UI poll never spawns work.
-    let trustRefreshInFlight = false;
-    const refreshCodexHookTrust = () => {
-      if (stopped || trustRefreshInFlight || !adapters.some((adapter) => adapter.id === 'codex'))
-        return;
-      trustRefreshInFlight = true;
-      const controller = new AbortController();
-      trustRefreshController = controller;
-      void inspectCodexHookTrust(
-        process.cwd(),
-        process.env,
-        3_000,
-        controller.signal,
-        runtimeVersion,
-      )
-        .then((result) => {
-          const changed = result.trust !== codexHookTrust;
-          codexHookTrust = result.trust;
-          if (changed) sampleOperations();
-        })
-        .catch((error) => log.warn('Codex hook trust inspection failed', { err: String(error) }))
-        .finally(() => {
-          trustRefreshInFlight = false;
-          if (trustRefreshController === controller) trustRefreshController = undefined;
-        });
-    };
-    refreshCodexHookTrust();
-    hookTrustTimer = setInterval(refreshCodexHookTrust, 5 * 60_000);
-    hookTrustTimer.unref();
 
     const reconcileCollectionPause = () => {
       const markerExists = existsSync(join(config.home, HOOK_PAUSE_FILE));

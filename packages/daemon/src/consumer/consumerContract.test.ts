@@ -56,7 +56,6 @@ async function start(): Promise<DaemonHandle> {
     home,
     userHome: providers,
     port: 0,
-    // No adapters: the Codex one would start `codex app-server` from PATH to read hook trust.
     providers: [],
     gitEnrichment: false,
     historyDays: 0,

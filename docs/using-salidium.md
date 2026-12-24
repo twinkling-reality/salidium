@@ -13,7 +13,8 @@ It shows the settings files it wants to update and asks one combined permission 
 connections are merged with existing settings; unrelated hooks are preserved. A settings file that is
 a link, as in a dotfiles folder, stays a link, and the file behind it is the one that changes. If that
 file is missing or read-only, Salidium says so and changes nothing. If Salidium changes Codex hooks,
-approve them once in `/hooks` before Codex runs them.
+approve them once in `/hooks` before Codex runs them. Salidium cannot see that approval: only Codex
+knows it, and Salidium never starts Codex to ask.
 
 The same setup asks about the optional written Why and How. **Local only** is selected by default
 and makes no model calls. **When done** makes one call after a session ends or goes quiet. **Each
@@ -76,7 +77,7 @@ reported, and offers **Show Log**. The reason stays in the menu after you dismis
 again or the daemon starts, so a refused start does not disappear the moment you press OK.
 
 A provider is reported only when Salidium can see it and something is actually wrong with its
-hooks: malformed, or changed since the agent approved them. A provider you disconnected on purpose,
+hooks. A provider you disconnected on purpose,
 or never installed, is not a fault and is not mentioned.
 
 The menu shows aggregate operational state only. It does not list sessions, projects or paths, and

@@ -276,7 +276,7 @@ export async function statusCommand(options: {
               : hookStatusLabel(provider.hookStatus);
           const trust =
             provider.id === 'codex' && provider.hookStatus !== 'not-configured'
-              ? `; trust ${hookTrustLabel(provider.hookTrust)}`
+              ? `; approval: ${hookTrustLabel(provider.hookTrust)}`
               : '';
           process.stdout.write(`${provider.name}: ${label}${trust}\n`);
         }
