@@ -529,6 +529,11 @@
   overflow: hidden;
 }
 
+/* Only a script puts focus here, when what had it is gone. */
+.main:focus {
+  outline: none;
+}
+
 .main-empty {
   display: grid;
   place-items: center;

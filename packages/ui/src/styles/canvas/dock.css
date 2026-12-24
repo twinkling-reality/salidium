@@ -632,6 +632,47 @@
   }
 }
 
+/* A question asked over the page. It stands in the box of the command menu. */
+.confirm-dialog {
+  gap: var(--space-3);
+  width: min(420px, 100%);
+  padding: var(--space-4);
+  overflow-y: auto;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.confirm-dialog p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.confirm-dialog p.confirm-dialog-error {
+  color: var(--danger);
+}
+
+.confirm-dialog-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 560;
+}
+
+.confirm-dialog-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.confirm-dialog .btn {
+  border: 1px solid var(--border-strong);
+}
+
+.confirm-dialog .btn.is-confirm {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .session-cmdk-backdrop,
   .session-cmdk-modal {

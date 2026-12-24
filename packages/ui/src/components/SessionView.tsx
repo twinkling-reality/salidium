@@ -1,13 +1,11 @@
 import {
   buildExplorerDeepLink,
-  formatBytes,
   ownEntry,
   projectSession,
   type RunState,
   reviveState,
   type SessionStructuralSummary,
 } from '@salidium/core';
-import type { StorageDeletionPreview } from '@salidium/protocol';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TopbarStatusPills } from '../App.tsx';
 import type { UiExecutionLinks } from '../api/client.ts';
@@ -33,6 +31,7 @@ import { AgentCopyButton } from './AgentCopyButton.tsx';
 import { ConnectionBadge, DOCS, ThemeToggle, ToolButton, useDismiss } from './Controls.tsx';
 import type { SessionCanvasActionHandle } from './canvas/SessionCanvas.tsx';
 import { type PrimarySessionTab, SessionViewTabs } from './canvas/SessionDock.tsx';
+import { DeleteSessionDialog } from './DeleteSessionDialog.tsx';
 import { EvidenceSheet } from './EvidenceSheet.tsx';
 import { HistoryRail } from './HistoryRail.tsx';
 import { HistoryTable } from './HistoryTable.tsx';
@@ -44,7 +43,6 @@ import { SessionAskSheet } from './SessionAskSheet.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
 import { statusGlyph } from './SessionList.tsx';
 import { SheetPresence } from './SheetSurface.tsx';
-import { formatDeletionRange } from './StorageComposition.tsx';
 import { StudioSheet, type StudioSheetTab } from './StudioSheet.tsx';
 import { Timeline } from './Timeline.tsx';
 import { WhereItSitsPanel } from './WhereItSitsPanel.tsx';
@@ -108,9 +106,6 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
   const [moreOpen, setMoreOpen] = useState(false);
   const [impactOpen, setImpactOpen] = useState(false);
   const [forgetOpen, setForgetOpen] = useState(false);
-  const [forgetPreview, setForgetPreview] = useState<StorageDeletionPreview>();
-  const [forgetting, setForgetting] = useState(false);
-  const [forgetError, setForgetError] = useState<string>();
   const [structuralAttribution, setStructuralAttribution] = useState<SessionAttributionDto | null>(
     null,
   );
@@ -134,10 +129,10 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
     [publishDock],
   );
   const canvasActionRef = useRef<SessionCanvasActionHandle | null>(null);
-  const forgetSession = useAppStore((s) => s.forgetSession);
   const canvasLens = useAppStore((s) => s.canvasLens);
   const setCanvasLens = useAppStore((s) => s.setCanvasLens);
   const ingestTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const moreRef = useDismiss(moreOpen, () => setMoreOpen(false));
   const impactRef = useDismiss(impactOpen, () => setImpactOpen(false));
   const contentRef = useScrollState<HTMLDivElement>();
@@ -167,26 +162,6 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
   useEffect(() => {
     setAskTabPinned(false);
   }, [sessionId]);
-
-  useEffect(() => {
-    if (!forgetOpen || !api) {
-      setForgetPreview(undefined);
-      setForgetError(undefined);
-      return;
-    }
-    let cancelled = false;
-    void api
-      .previewStorageDeletion({ kind: 'session', sessionId })
-      .then((preview) => {
-        if (!cancelled) setForgetPreview(preview);
-      })
-      .catch(() => {
-        if (!cancelled) setForgetPreview(undefined);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [forgetOpen, api, sessionId]);
 
   const hasLiveState = Boolean(live?.state);
   const attributionKey = live?.state ? whereKey(live.state) : '';
@@ -619,6 +594,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
               <TopbarStatusPills />
               <div className="pop" ref={moreRef}>
                 <button
+                  ref={moreButtonRef}
                   type="button"
                   className={`btn topbar-btn btn-icon ${moreOpen ? 'is-on' : ''}`}
                   data-testid="session-more-btn"
@@ -786,7 +762,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                         data-testid="delete-session-btn"
                         onClick={() => {
                           setMoreOpen(false);
-                          setForgetOpen((open) => !open);
+                          setForgetOpen(true);
                         }}
                       >
                         <Icon name="trash" />
@@ -1092,51 +1068,6 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                       </div>
                     )}
                   </div>
-                  {forgetOpen && (
-                    <div className="operations-retention-confirm" role="alert">
-                      <p>
-                        Permanently delete this session
-                        {forgetPreview && forgetPreview.sessions > 0 ? (
-                          <>
-                            {' '}
-                            ({forgetPreview.eventCount.toLocaleString()}{' '}
-                            {forgetPreview.eventCount === 1 ? 'event' : 'events'},{' '}
-                            {formatBytes(forgetPreview.bytes)}
-                            {formatDeletionRange(forgetPreview.oldestAt, forgetPreview.newestAt)
-                              ? `, ${formatDeletionRange(forgetPreview.oldestAt, forgetPreview.newestAt)}`
-                              : ''}
-                            )
-                          </>
-                        ) : null}{' '}
-                        from the local store? This cannot be undone, and a tombstone prevents the
-                        transcript from being re-imported.
-                      </p>
-                      {forgetError && <p>{forgetError}</p>}
-                      <button
-                        type="button"
-                        className="btn is-confirm"
-                        disabled={forgetting}
-                        onClick={() => {
-                          setForgetting(true);
-                          setForgetError(undefined);
-                          void forgetSession(sessionId).catch((err) => {
-                            setForgetting(false);
-                            setForgetError(err instanceof Error ? err.message : String(err));
-                          });
-                        }}
-                      >
-                        {forgetting ? 'Deleting...' : 'Delete 1 session'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={forgetting}
-                        onClick={() => setForgetOpen(false)}
-                      >
-                        Keep session
-                      </button>
-                    </div>
-                  )}
                 </header>
 
                 {scrubSeq !== undefined && (
@@ -1211,6 +1142,12 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
           {/* Conditional flat docked footer: 0px at rest; renders flush below `.session-content` only when Filter, Steer, Rewind, or Personalize is active. */}
           <div className="session-dock-host" ref={dockHostRef} hidden={historyMode === 'table'} />
         </div>
+        <DeleteSessionDialog
+          open={forgetOpen}
+          onClose={() => setForgetOpen(false)}
+          sessionId={sessionId}
+          openerRef={moreButtonRef}
+        />
         <Panel id="left" title="Remaining">
           <StatusColumn which="left" view={view} onRef={onRef} />
         </Panel>

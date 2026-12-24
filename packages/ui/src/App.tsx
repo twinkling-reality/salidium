@@ -460,7 +460,12 @@ export function App() {
           </button>
         </div>
       </aside>
-      <main className="main" inert={mobileSidebarOpen} aria-hidden={mobileSidebarOpen || undefined}>
+      <main
+        className="main"
+        tabIndex={-1}
+        inert={mobileSidebarOpen}
+        aria-hidden={mobileSidebarOpen || undefined}
+      >
         {exploreMode && authRealm !== 'companion-readonly' ? (
           <Suspense
             fallback={
