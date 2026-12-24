@@ -94,7 +94,11 @@ export function parseClaudeCodeHookPayload(
     }
     case 'UserPromptSubmit': {
       const prompt = asString(p.prompt) ?? '';
-      if (isMachineNotice(prompt, undefined)) return [];
+      // Nothing to tell, but the session was used at this time.
+      if (isMachineNotice(prompt, undefined))
+        return [
+          { ...base(makeEventId(sessionId, 'session', 'used', stamp)), kind: 'session.updated' },
+        ];
       const id = turnId ?? `h${fnv(prompt)}`;
       const ex = excerpt(prompt, 4000, 1000);
       return [

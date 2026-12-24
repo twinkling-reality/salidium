@@ -118,8 +118,8 @@ describe('what the person asked', () => {
         parseClaudeCodeHookPayload(
           { session_id: PID, hook_event_name: 'UserPromptSubmit', prompt, prompt_id: 'p3' },
           { receivedAt: '2026-08-16T10:00:00.000Z' },
-        ),
-      ).toHaveLength(prompt === 'why?' ? 1 : 0);
+        ).map((event) => event.kind),
+      ).toEqual([prompt === 'why?' ? 'turn.started' : 'session.updated']);
   });
 
   it('is a text about such a notice when a person wrote it', () => {
@@ -139,6 +139,57 @@ describe('what the person asked', () => {
     expect(projectSession(state, Date.parse('2026-08-16T10:01:00.000Z')).report.ask?.text).toBe(
       'add dark mode',
     );
+  });
+});
+
+describe('the last use of a session', () => {
+  const asked = () => user('add dark mode', P1);
+  it.each([
+    ['a command typed after an exclamation mark', () => user('<bash-input>ls</bash-input>')],
+    ['what a slash command printed', () => user('<local-command-stdout>x</local-command-stdout>')],
+    ['a notice', () => user(NOTICE('t9', 'completed', 'Background command "x" completed'))],
+    ['a queued message', () => rec({ type: 'queue-operation', operation: 'enqueue' })],
+    [
+      'a notice that reached the agent at work',
+      () =>
+        rec({
+          type: 'attachment',
+          attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: 'Over.' },
+        }),
+    ],
+  ])('is the time of %s', (_what, used) => {
+    const lines = [asked(), said('Done.'), used()];
+    const at = JSON.parse(lines[2] ?? '').timestamp;
+    const state = reduce(parse(lines));
+    expect(state.lastEventAt).toBe(at);
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]?.outcome).toBe('completed');
+    // The same after a restart, which begins a new reader in the middle of the file.
+    const later = parse(lines.slice(2)).filter((event) => event.kind === 'session.updated');
+    if (JSON.parse(lines[2] ?? '').type !== 'queue-operation') expect(later).toHaveLength(1);
+  });
+
+  it('is not the time of what the program writes for itself', () => {
+    const lines = [
+      asked(),
+      said('Done.'),
+      user('a hint of the program', { isMeta: true }),
+      rec({ type: 'queue-operation', operation: 'dequeue' }),
+      rec({ type: 'last-prompt', lastPrompt: 'add dark mode' }),
+    ];
+    expect(reduce(parse(lines)).lastEventAt).toBe(JSON.parse(lines[1] ?? '').timestamp);
+  });
+
+  it('is the time at which a hook hands a notice to the agent', () => {
+    const receivedAt = '2026-08-17T10:00:00.000Z';
+    const prompt = NOTICE('t9', 'completed', 'Background command "x" completed');
+    const events = parseClaudeCodeHookPayload(
+      { session_id: PID, hook_event_name: 'UserPromptSubmit', prompt, prompt_id: 'p3' },
+      { receivedAt },
+    );
+    const state = reduce([...parse([asked()]), ...events]);
+    expect(state.lastEventAt).toBe(receivedAt);
+    expect(state.turns).toHaveLength(1);
   });
 });
 

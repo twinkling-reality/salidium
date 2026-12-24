@@ -190,6 +190,21 @@ describe('a patch', () => {
   });
 });
 
+it('counts a command that the person typed as a use of the session, and tells nothing else', () => {
+  const typed = (text: string): Rec => [
+    'response_item',
+    { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+  ];
+  const kinds = (text: string) =>
+    parse([typed(text)])
+      .slice(1)
+      .map((event) => event.kind);
+  expect(kinds('<user_shell_command>\n<command>\nls\n</command>\n</user_shell_command>')).toEqual([
+    'session.updated',
+  ]);
+  expect(kinds('<environment_context>\n</environment_context>')).toEqual([]);
+});
+
 describe('a session that hooks and the rollout both report', () => {
   const hook = (hook_event_name: string, more: Record<string, unknown>) =>
     parseCodexHookPayload(

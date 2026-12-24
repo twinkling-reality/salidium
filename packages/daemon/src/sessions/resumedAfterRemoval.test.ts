@@ -113,6 +113,39 @@ describe('a session resumed after its history was removed', () => {
     expect(await read()).toEqual(resumed);
   });
 
+  it('is not removed when its last use inside the limit was only a command of the person', async () => {
+    await read();
+    store.setRetentionPolicy(30);
+    const now = new Date('2026-12-01T00:00:00.000Z');
+    const old = () => {
+      const summary = store.getSession(sessionId);
+      if (summary) store.upsertSession({ ...summary, status: 'ended' });
+      return store.retentionPreview(30, now).sessions.map((row) => row.id);
+    };
+    const summary = store.getSession(sessionId);
+    if (summary) store.upsertSession({ ...summary, lastEventAt: '2026-08-16T11:00:00.000Z' });
+    expect(old()).toEqual([sessionId]);
+    close();
+    open();
+    const record = (n: number, content: string) =>
+      JSON.stringify({
+        type: 'user',
+        cwd: '/repo/app',
+        sessionId: providerSessionId,
+        version: '2.1.300',
+        uuid: `typed-${n}`,
+        timestamp: `2026-11-30T10:00:0${n}.000Z`,
+        message: { role: 'user', content },
+      });
+    appendFileSync(
+      file,
+      `${record(1, '<bash-input>git status</bash-input>')}\n${record(2, '<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>')}\n`,
+    );
+    await read();
+    expect(store.getSession(sessionId)?.lastEventAt).toBe('2026-11-30T10:00:02.000Z');
+    expect(old()).toEqual([]);
+  });
+
   it('stays out when a person forgot it, and says so once', async () => {
     await read();
     registry.forget(sessionId);

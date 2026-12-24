@@ -147,6 +147,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       }
     }
 
+    // A session opened again repeats its opening events, which are stored already.
+    const opening = events.length;
     switch (type) {
       case 'user':
         events.push(...this.parseUser(record, ts, source, agentId, lineNo));
@@ -176,9 +178,18 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         break;
       }
       default:
-        // attachment, queue-operation, last-prompt, mode, permission-mode, pr-link, file-history-*, bridge-session, ...
+        // last-prompt, mode, permission-mode, pr-link, file-history-*, bridge-session, ...
         break;
     }
+    if (events.length === opening && !agentId && this.sessionStarted && isUse(record, type))
+      events.push({
+        ...this.base(
+          makeEventId(this.ctx.sessionId, 'session', 'used', asString(record.uuid) ?? lineNo),
+          ts,
+          source,
+        ),
+        kind: 'session.updated',
+      });
     return events;
   }
 
@@ -673,6 +684,19 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       this.taskStatuses.set(item.id, item.status);
     }
   }
+}
+
+/**
+ * Whether a record shows that somebody used the session at its time, also when nothing in it is
+ * worth telling: a shell command typed after `!`, a notice, a message put in the queue. The limit
+ * on how long history is kept counts from the last use, so this time must not be lost.
+ */
+function isUse(record: Record<string, unknown>, type: string | undefined): boolean {
+  if (record.isMeta === true || record.isSidechain === true) return false;
+  if (type === 'queue-operation') return asString(record.operation) === 'enqueue';
+  if (type === 'user') return true;
+  const attachment = type === 'attachment' ? asObject(record.attachment) : undefined;
+  return attachment?.isMeta !== true && asString(attachment?.type) === 'queued_command';
 }
 
 function recordHash(line: string): string {

@@ -659,6 +659,11 @@ export class CodexRolloutParser implements RecordParser {
         if (asString(p.role) === 'assistant') {
           return this.proposedPlanEvents(outputText(p.content), base, asString(p.id) ?? lineNo);
         }
+        // A command typed after `!` is not the agent's work, but the session was used then.
+        if (asString(p.role) === 'user' && /^\s*<user_shell_command>/.test(outputText(p.content)))
+          return [
+            { ...base(makeEventId(sid, 'session', 'used', lineNo)), kind: 'session.updated' },
+          ];
         return [];
       default:
         return []; // reasoning: covered by event_msg records in legacy mode
