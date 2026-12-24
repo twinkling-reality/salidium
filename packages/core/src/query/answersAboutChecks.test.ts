@@ -220,6 +220,18 @@ describe('a question about what broke and who uses a file', () => {
     expect(summary).not.toContain('edited');
   });
 
+  it('takes no file whose name only ends with the word', () => {
+    const answer = (question: string, file: string) =>
+      querySession(question, session([edit(file), TESTS]).view);
+    const none = answer('Is pay tested?', 'src/repay.ts');
+    expect(none.tone).toBe('neutral');
+    expect(none.summary).toMatch(/^No edited file has "pay" in its name\. /);
+    expect(answer('Is everything tested?', 'src/repay.ts').summary).not.toContain('in its name');
+    expect(answer('Is pay tested?', 'src/usePayTable.ts').summary).toContain('usePayTable.ts');
+    expect(answer('Is pay tested?', 'src/pay-table.ts').summary).toContain('pay-table.ts');
+    expect(answer('Is paytable tested?', 'src/payTable.ts').summary).toContain('payTable.ts');
+  });
+
   it('takes the name of a library for no file', () => {
     expect(ask('What changed in Next.js?', [A, TESTS]).summary).not.toContain('No edit of');
   });

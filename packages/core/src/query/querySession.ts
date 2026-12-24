@@ -194,6 +194,13 @@ const QUESTION_STOP_WORDS = new Set([
 const SYNTHESIS_CUES =
   /\b(why|explain|reason|compare|difference|actually|instead|intent|cause|root\s+cause|decide|decided|tradeoff|trade-off|should\s+i|safe\s+to\s+merge|ready\s+to\s+merge|summarize)\b/i;
 
+/** What a question about a check is about: `Is the cart tested?`, `Did you verify checkout?`. */
+const ASKS_ABOUT_ONE =
+  /^(?:is|are|was|were|has|have)\s+(?:the\s+|my\s+|your\s+)?([\w-]+)(?:\s+(?:been|really|fully|still|now|actually))?\s+(?:tested|verified|checked|covered|validated)\b/i;
+/** Words for the whole work, which name no part of it. */
+const THE_WHOLE =
+  /^(?:it|its|this|that|these|those|they|all|any|anything|everything|every|each|both|some|something|code|work|changes?|edits?|files?|session|build|project|app|repo|repository|types?|tests?|result|rest|most|things?|agent|you|we)$/i;
+
 const QUESTION_LEAD =
   /^(?:why|what|which|where|when|who|how|did|does|do|is|are|was|were|can|could|should|has|have|explain|compare|summarize|tell\s+me)\b/i;
 
@@ -254,7 +261,13 @@ function fileMatchesTerm(filePath: string, term: string): boolean {
   if (term.includes('/') || term.includes('.')) {
     return norm.includes(term);
   }
-  return term.length >= 3 && (base.includes(term) || norm.includes(`/${term}`));
+  // `pay` means `payTable.ts` and `use-pay.ts`, and not `repay.ts`.
+  const words = basename(normalizePath(filePath)).replace(/([a-z\d])([A-Z])/g, '$1-$2');
+  const begins = (name: string) =>
+    name.split(/[^\p{L}\d]+/u).some((_, at, all) => all.slice(at).join('').startsWith(term));
+  return (
+    term.length >= 3 && (norm.includes(`/${term}`) || begins(base) || begins(words.toLowerCase()))
+  );
 }
 
 function findNamedFiles(
@@ -1424,6 +1437,12 @@ export function querySession(
         view.verified.mayHaveChanged ||
         files.some((f) => f.aside && !f.verifiedAfter && sourceOf(f));
       tone = staticOnly || open ? 'neutral' : 'good';
+    }
+    // The answer is about all files, and what the question names may not be among them.
+    const [, one] = ASKS_ABOUT_ONE.exec(query.trim()) ?? [];
+    if (one && namedFiles.length === 0 && files.length > 0 && !THE_WHOLE.test(one)) {
+      summary = `No edited file has "${one}" in its name. ${summary}`;
+      if (tone === 'good') tone = 'neutral';
     }
 
     const structVerifyEvidence = structural
