@@ -97,8 +97,10 @@ export class CodexRolloutParser implements RecordParser {
   private modelSeen: string | undefined;
   private lastReasoning: string | undefined;
   private lastProposedPlanSignature: string | undefined;
-  /** The script texts of the code cells that left a process running, by its handle key. */
+  /** What a process that was left running prints comes from these texts, by its handle key. */
   private readonly runningTexts = new Map<string, readonly string[]>();
+  /** The same for a command that had not ended with its code cell, which named no process. */
+  private readonly unnamedTexts = new Set<string>();
   /** Plans of code cells that still run, by handle key. */
   private readonly cellPlans = new Map<string, CellPlans>();
   /**
@@ -493,6 +495,7 @@ export class CodexRolloutParser implements RecordParser {
         if (call.input.kind === 'command') {
           const parsed = parseExecOutput(output);
           this.trackRunning(callId, call.toolName, parsed);
+          if (parsed.running) this.keepTexts([call.input.command], [parsed.running]);
           return [this.commandCompleted(callId, call.toolName, parsed, base)];
         }
         if (call.input.kind === 'plan') return [];
@@ -554,10 +557,7 @@ export class CodexRolloutParser implements RecordParser {
           const cmds = extractCodeCellCommands(input);
           if (this.itemBased) {
             // What a cell fetches was printed by the command of an earlier one.
-            const fetched = polledHandles(input).flatMap(
-              (handle) => this.runningTexts.get(runningHandleKey(handle)) ?? [],
-            );
-            const texts = [...new Set([...codeCellTexts(input), ...fetched])];
+            const texts = [...new Set([...codeCellTexts(input), ...this.fetchedTexts(input)])];
             const called = this.codeCellCalled(callId, cmds, texts, base);
             Object.assign(this.calls.get(callId) ?? {}, plans);
             return called;
@@ -867,8 +867,12 @@ export class CodexRolloutParser implements RecordParser {
     base: BaseFn,
   ): CanonicalEvent[] {
     const parsed = parseExecOutput(output);
-    for (const handle of leftRunning(output))
-      this.runningTexts.set(runningHandleKey(handle), scriptTexts);
+    const left = leftRunning(output);
+    this.keepTexts(scriptTexts, left);
+    const cell = this.openCells.get(callId);
+    const goesOn = cell && [...cell.exits.values()].flat().length < cell.commands.length;
+    if (goesOn && !left.some(({ kind }) => kind === 'session'))
+      for (const text of scriptTexts) this.unnamedTexts.add(text);
     // A cell that yielded keeps its process running; the item that finishes it may come later.
     if (!parsed.running) this.openCells.delete(callId);
     return [
@@ -1235,6 +1239,25 @@ export class CodexRolloutParser implements RecordParser {
     };
   }
 
+  /** Adds the texts of a step to those of every process that it left running or speaks of. */
+  private keepTexts(texts: readonly string[], left: RunningHandle[]): void {
+    if (texts.length === 0) return;
+    for (const key of left.map(runningHandleKey)) {
+      const before = this.runningTexts.get(key) ?? [];
+      this.runningTexts.set(key, [...new Set([...before, ...texts])]);
+    }
+  }
+
+  /** The texts behind what a script fetches. A number that it does not write out can be any. */
+  private fetchedTexts(script: string): string[] {
+    const texts = polledHandles(script).map((h) => this.runningTexts.get(runningHandleKey(h)));
+    const known = texts.flatMap((of) => of ?? []);
+    if (!/\bwrite_stdin\b/.test(script)) return known;
+    if (texts.length === 0)
+      return [...[...this.runningTexts.values()].flat(), ...this.unnamedTexts];
+    return texts.includes(undefined) ? [...known, ...this.unnamedTexts] : known;
+  }
+
   /** Remembers a command whose call yielded while still running, keyed by its poll handle. */
   private trackRunning(callId: string, toolName: string, parsed: ParsedExecOutput): void {
     if (!parsed.running) return;
@@ -1259,6 +1282,8 @@ export class CodexRolloutParser implements RecordParser {
   private pollResult(call: RememberedCall, output: string, base: BaseFn): CanonicalEvent[] {
     const parsed = parseExecOutput(output);
     const key = call.polls ? runningHandleKey(call.polls) : undefined;
+    // The cell it waited for can name the process that goes on.
+    if (key) this.keepTexts(this.runningTexts.get(key) ?? [], leftRunning(output));
     const waiting = key ? this.cellPlans.get(key) : undefined;
     if (key) this.cellPlans.delete(key);
     const plans = this.plansOf(waiting, output, base);

@@ -1354,45 +1354,115 @@ describe('what a code cell names, for the rules about sensitive files', () => {
     ).toEqual(['cat $f', '.env', "it's"]);
   });
 
-  it('is also what the script of the command names whose output it fetches', () => {
-    const cell = (id: string, script: string) => ({
-      type: 'custom_tool_call',
-      call_id: id,
-      name: 'exec',
-      input: script,
-    });
-    const printed = (id: string, text: string) => ({
-      type: 'custom_tool_call_output',
-      call_id: id,
-      output: `Script completed\nWall time 0.1 seconds\nOutput:\n\n${text}`,
-    });
-    const run = 'text(JSON.stringify(await tools.exec_command({cmd: "cat .env; pnpm dev"})))';
-    const poll = (id: number) => `text((await tools.write_stdin({session_id: ${id}})).output)`;
-    const records = [
-      cell('dev', run),
-      printed('dev', '{"wall_time_seconds":0.5,"session_id":3,"output":""}'),
-      cell('other', poll(4)),
-      cell('first', poll(3)),
-      printed('first', '{"session_id":3,"output":"ready"}'),
-      cell('beside', `await tools.exec_command({cmd: "ls"}); ${poll(3)}`),
-    ];
+  const cell = (id: string, script: string) => ({
+    type: 'custom_tool_call',
+    call_id: id,
+    name: 'exec',
+    input: script,
+  });
+  const printed = (id: string, text: string, head = 'Script completed') => ({
+    type: 'custom_tool_call_output',
+    call_id: id,
+    output: `${head}\nWall time 0.1 seconds\nOutput:\n\n${text}`,
+  });
+  const called = (id: string, name: string, args: object) => ({
+    type: 'function_call',
+    call_id: id,
+    name,
+    arguments: JSON.stringify(args),
+  });
+  const returned = (id: string, output: string) => ({
+    type: 'function_call_output',
+    call_id: id,
+    output,
+  });
+  const command = 'cat .env; pnpm dev';
+  const run = (print = 'JSON.stringify(r)') =>
+    `const r = await tools.exec_command({cmd: "${command}"}); text(${print})`;
+  const poll = (id: number | string) =>
+    `text((await tools.write_stdin({session_id: ${id}})).output)`;
+  const names3 = '{"wall_time_seconds":0.5,"session_id":3,"output":""}';
+
+  /** The texts of each code cell, by its id. */
+  function textsOf(records: ({ type: string } & Record<string, unknown>)[]) {
     const lines = [
       { type: 'session_meta', payload: { cwd: '/repo', cli_version: '0.150.0' } },
-      ...records.map((payload) => ({ type: 'response_item', payload })),
+      ...records.map((payload) => ({
+        type: payload.type === 'item_completed' ? 'event_msg' : 'response_item',
+        payload,
+      })),
     ].map((record) => JSON.stringify({ timestamp: '2026-12-01T10:00:00.000Z', ...record }));
     const id = '11111111-1111-4111-8111-111111111111';
-    const texts = parseAll(lines, makeSessionId('codex', id), id).flatMap((event) =>
+    return parseAll(lines, makeSessionId('codex', id), id).flatMap((event) =>
       event.kind === 'tool.called' && event.input.kind === 'other'
         ? [{ [event.callId]: event.input.scriptTexts }]
         : [],
     );
-    const own = ['cat .env; pnpm dev'];
-    expect(texts).toEqual([
-      { dev: own },
+  }
+
+  it('is also what the script of the command names whose output it fetches', () => {
+    expect(
+      textsOf([
+        cell('dev', run()),
+        printed('dev', names3),
+        cell('other', poll(4)),
+        cell('first', poll(3)),
+        printed('first', '{"session_id":3,"output":"ready"}'),
+        cell('log', 'text((await tools.exec_command({cmd: "cat log"})).output)'),
+        printed('log', 'reads from session ID 3'),
+        cell('beside', `await tools.exec_command({cmd: "ls"}); ${poll(3)}`),
+      ]),
+    ).toEqual([
+      { dev: [command] },
       { other: [] },
-      { first: own },
-      { beside: ['ls', ...own] },
+      { first: [command] },
+      { log: ['cat log'] },
+      { beside: ['ls', command, 'cat log'] },
     ]);
+  });
+
+  it('is what a command names whose process only a later wait or a function call tells', () => {
+    const waited = [
+      cell('dev', run()),
+      printed('dev', '', 'Script running with cell ID 7'),
+      called('wait', 'wait', { cell_id: '7' }),
+      returned('wait', `Script completed\nWall time 1 seconds\nOutput:\n\n${names3}`),
+      cell('later', poll(3)),
+    ];
+    expect(textsOf(waited).at(-1)).toEqual({ later: [command] });
+    const byFunction = [
+      called('dev', 'exec_command', { cmd: command }),
+      returned('dev', 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n'),
+      cell('later', `await tools.exec_command({cmd: "ls"}); ${poll(3)}`),
+    ];
+    expect(textsOf(byFunction)).toEqual([{ later: ['ls', command] }]);
+  });
+
+  it.each([
+    ['a number in words', '"session " + r.session_id', 'session 3', poll(3)],
+    ['a number alone', 'r.session_id', '3', poll(3)],
+    ['a number kept in the store', 'r.output', '', poll('load("dev")')],
+    ['a number in a variable', 'JSON.stringify(r)', names3, `const id = 3; ${poll('id')}`],
+  ])('is what a command names that went on, with %s', (_, print, output, fetch) => {
+    const went = [cell('dev', run(print)), printed('dev', output), cell('later', fetch)];
+    expect(textsOf(went).at(-1)).toMatchObject({ later: expect.arrayContaining([command]) });
+    // One that ended with its cell printed nothing that is left to fetch.
+    const item = {
+      type: 'CommandExecution',
+      id: 'exec-1',
+      command: ['/bin/zsh', '-lc', command],
+      cwd: '/repo',
+      exit_code: 0,
+      aggregated_output: '',
+    };
+    const ended = { type: 'item_completed', turn_id: 't', item };
+    const texts = textsOf([
+      cell('dev', run(print)),
+      ended,
+      printed('dev', output.replace(names3, '{"exit_code":0,"output":""}')),
+      cell('later', fetch),
+    ]);
+    expect(Object.values(texts.at(-1) ?? {})[0]).not.toContain(command);
   });
 
   it('takes time in proportion to a text that never ends', () => {
