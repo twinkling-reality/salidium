@@ -199,17 +199,19 @@ them in again and reads recent work from the agents' own session files.
 The interactive session canvas at the top of a report adapts its layout (`salidium.canvas-spec/v1`)
 to observed session telemetry and repository dependency links:
 
-- **View** switches between **Overview** (system architecture and code map), **Steps**
-  (chronological execution sequence and verification matrix), and **Why & How** (attributed
-  narrative diagram).
-- **Detail** adjusts progressive disclosure across **Summary** (compact 3-card overview ribbon),
-  **Standard** (integrated `Code Map & Impact` topology with upstream imports, edited files, and
-  downstream dependents and tests), and **Full** (including AST resolver rules and line references).
-- **Customize** opens the canvas design inspector (`salidium.canvas-style/v1`), where you can adjust
-  layout direction (`Left to Right` or `Top to Bottom`), density (`Compact`, `Comfortable`,
-  `Spacious`), connector style (`Smooth Curves`, `Orthogonal Steps`, `Straight Lines`), surface and
-  border colors (guarded by automatic perceptual contrast checks across backdrop, container, and
-  card tiers), and block visibility, or share styles via **Export Style** and **Import Style**.
+- Four tabs show one session in four ways. **Brief** says what changed, why, and what still needs a
+  look. **Overview** shows the agent and its tools, the edited files, the checks, and the code map
+  (`Code Map & Impact`). **Steps** lists the turns in order. **Checks** shows which edited files a
+  passing check covers and what needs attention.
+- The code map in **Overview** has three levels of detail: `summary` leaves the map out and groups
+  the edited files by folder, `standard` shows what they import and which files depend on them, and
+  `full` shows more of both, with the rule and the line behind each link. Open the command menu
+  (Cmd+K or Ctrl+K) on **Overview** and choose **Overview detail**.
+- **Appearance** in Settings holds the look: **Mode**, **Surface theme** with **Higher contrast**,
+  **Accent color**, **Color expression**, **Interface density**, and **Keyboard**. Under **Canvas
+  layout** you choose the **Overview sections**, the **Connector curve** (`Bezier`, `Step`,
+  `Straight`), and the **Section index**, and **Advanced overrides** sets spacing, colors, and
+  borders of the canvas. These choices are saved in your browser.
 
 Evidence opens coverage, checks, changes, activity, and the original local record. Rewind lifts the
 report to reveal one horizontal rail beneath it. Stable pastel bands distinguish recorded turns,
@@ -222,14 +224,14 @@ and follows live work; a finished run offers **Whole session**. Choose **Rewind*
 Escape while using the tray to hide it without changing the selected moment.
 **Models & Usage** holds explanation timing, model
 choices, and provider-reported tokens. **Ingest & Storage** shares that inspector slot and accounts
-for local collection cost. **Personalize** appears in the toolbar when a generated
-explanation is available and adapts that explanation in place; History shows how the session unfolded.
+for local collection cost. **Personalize terms** in the "..." menu adapts a generated explanation in
+place; History shows how the session unfolded.
 When the record cannot support a conclusion, Salidium leaves it unknown.
 
-The session list groups work as **Needs you**, **Working**, and **Recent**. Light, dark, and system
-themes are supported and the choice is remembered locally.
+The session list keeps live sessions under **Active** and groups the rest by project, or by time when
+you switch **Projects** to **Recent**.
 
-**Export** saves the current live report as versioned JSON. It contains the projected report and
+**Export JSON** saves the current live report as versioned JSON. It contains the projected report and
 its evidence references, not provider transcript records. Rewind changes what you see on screen;
 export still saves the complete current report.
 

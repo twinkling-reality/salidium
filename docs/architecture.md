@@ -573,8 +573,9 @@ documented in [ADR 0006](decisions/0006-cognitive-visual-canvas-architecture.md)
   `Dependents & Tests` with barycenter row ordering and no mid-gutter `L##` import line-number pills.
 - **Data-driven dynamic columns and progressive disclosure**: Column presence and titles (`Imports`,
   `Imported Files`, `Imported Packages`, `Edited Files`, `Dependents & Tests`, `Related Tests`,
-  `Dependents`) adapt dynamically to the session's observed dependency graph, controlled via two
-  top-level switches (`View: Overview | Steps | Why & How` and `Detail: Summary | Standard | Full`).
+  `Dependents`) adapt dynamically to the session's observed dependency graph. The person picks one of
+  four tabs (Brief, Overview, Steps, Checks) and, from the command menu, how much detail Overview
+  shows (summary, standard, full).
 - **Perceptual contrast guardrails (`salidium.canvas-style/v1`)**: `visualPresets.ts`
   (`canvasStyleToInlineVars`) enforces OKLab lightness separation and WCAG relative luminance
   contrast across the 3 elevation tiers (Canvas Backdrop, Section Container, and Inner Node Card) so
