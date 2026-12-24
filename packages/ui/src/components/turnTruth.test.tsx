@@ -1,5 +1,6 @@
 import type { SessionView } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
+import { classifyTimelineTurns } from './canvas/ExecutionSequenceLens.tsx';
 import { stillFailingMethods } from './EvidenceSheet.tsx';
 
 const run = (callId: string, method: string, outcome: string, at = callId) => ({
@@ -23,5 +24,31 @@ describe('a check that is still failing', () => {
       verified: { runs: [run('c2', 'lint', 'pass'), run('c1', 'test', 'fail')] },
     } as unknown as SessionView;
     expect(stillFailingMethods(view)).toEqual(['test']);
+  });
+});
+
+describe('the headline of a turn on the timeline', () => {
+  const kindOf = (turn: { verifications?: unknown[]; activities?: unknown[]; files?: string[] }) =>
+    classifyTimelineTurns({
+      turns: [{ id: 't', index: 0, verifications: [], activities: [], files: [], ...turn }],
+      changes: { files: [], commits: [] },
+    } as unknown as SessionView).items[0]?.kind;
+
+  it('is not a failure when a search found nothing', () => {
+    const search = { callId: 'a', kind: 'command', isVerification: false, exit: { code: 1 } };
+    expect(kindOf({ activities: [search], files: ['/repo/a.ts'] })).toBe('edit');
+  });
+
+  it('is not a failure once the failed check passed, and stays one when another check passed', () => {
+    const failed = run('1', 'test', 'fail');
+    expect(kindOf({ verifications: [failed, run('2', 'test', 'pass')] })).toBe('check');
+    expect(kindOf({ verifications: [failed, run('2', 'lint', 'pass')] })).toBe('fail');
+    expect(kindOf({ verifications: [run('0', 'test', 'pass'), failed] })).toBe('fail');
+  });
+
+  it('is only checked when a check passed', () => {
+    const unread = [run('1', 'test', 'unknown')];
+    expect(kindOf({ verifications: unread })).toBe('unread');
+    expect(kindOf({ verifications: unread, files: ['/repo/a.ts'] })).toBe('edit');
   });
 });

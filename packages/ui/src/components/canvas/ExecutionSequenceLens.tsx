@@ -29,6 +29,7 @@ export type MilestoneKind =
   | 'fail'
   | 'commit'
   | 'check'
+  | 'unread'
   | 'edit'
   | 'pivot'
   | 'start'
@@ -60,6 +61,25 @@ type TimelineEntry =
       commandsCount: number;
     };
 
+/**
+ * How the checks of one turn stood when it ended. A failure counts until the same kind of check
+ * passes in full after it, and a check whose result could not be read proves nothing.
+ */
+export function turnCheckResult(
+  runs: TurnRow['verifications'],
+): 'fail' | 'pass' | 'unread' | 'none' {
+  const failing = runs.some(
+    (run, at) =>
+      (run.outcome === 'fail' || run.outcome === 'partial') &&
+      !runs
+        .slice(at + 1)
+        .some((w) => w.method === run.method && w.outcome === 'pass' && w.scope !== 'partial'),
+  );
+  if (failing) return 'fail';
+  if (runs.some((run) => run.outcome === 'pass')) return 'pass';
+  return runs.length > 0 ? 'unread' : 'none';
+}
+
 export function classifyTimelineTurns(view: SessionView): {
   items: ClassifiedTurn[];
   milestoneCount: number;
@@ -81,7 +101,6 @@ export function classifyTimelineTurns(view: SessionView): {
     let commandsCount = 0;
     let delegatesCount = 0;
     let plansCount = 0;
-    let failedCmd = false;
     const commits: CommitRow[] = [];
 
     for (const act of turn.activities) {
@@ -99,10 +118,7 @@ export function classifyTimelineTurns(view: SessionView): {
       ) {
         readsCount += 1;
       } else if (act.kind === 'command') {
-        if (!act.isVerification) {
-          commandsCount += 1;
-          if (act.exit?.code !== undefined && act.exit.code !== 0) failedCmd = true;
-        }
+        if (!act.isVerification) commandsCount += 1;
       } else if (act.kind === 'subagent') {
         delegatesCount += 1;
       } else if (act.kind === 'plan') {
@@ -110,20 +126,20 @@ export function classifyTimelineTurns(view: SessionView): {
       }
     }
 
-    const hasFailCheck = turn.verifications.some(
-      (v) => v.outcome === 'fail' || v.outcome === 'partial',
-    );
+    const result = turnCheckResult(turn.verifications);
     const hasPassCheck = turn.verifications.some((v) => v.outcome === 'pass');
 
     let kind: MilestoneKind;
-    if (hasFailCheck || failedCmd) {
+    if (result === 'fail') {
       kind = 'fail';
     } else if (commits.length > 0) {
       kind = 'commit';
-    } else if (turn.verifications.length > 0) {
+    } else if (result === 'pass') {
       kind = 'check';
     } else if (repoFiles.length > 0 || (turn.files.length === 0 && editsCount > 0)) {
       kind = 'edit';
+    } else if (result === 'unread') {
+      kind = 'unread';
     } else if (plansCount > 0 || delegatesCount > 0) {
       kind = 'pivot';
     } else if (idx === 0) {
@@ -176,6 +192,7 @@ const KIND_LABELS: Record<MilestoneKind, string> = {
   fail: 'Failed',
   commit: 'Committed',
   check: 'Checked',
+  unread: 'Check, no result',
   edit: 'Edited',
   pivot: 'Pivot',
   start: 'Started',
@@ -187,6 +204,7 @@ const KIND_GLYPHS: Record<MilestoneKind, string> = {
   fail: '✗',
   commit: '●',
   check: '✓',
+  unread: '?',
   edit: '±',
   pivot: '↳',
   start: '○',
