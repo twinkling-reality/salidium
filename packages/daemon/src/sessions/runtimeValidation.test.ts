@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CanonicalEvent } from '@salidium/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { SessionCoordinator } from './sessionCoordinator.ts';
 
@@ -103,6 +103,52 @@ describe('SessionCoordinator runtime validation', () => {
     expect(coordinator.ingest([arbitrary])).toBe(0);
     expect(store.countEvents(sessionId)).toBe(1);
 
+    coordinator.close();
+    store.close();
+  });
+});
+
+describe('SessionCoordinator with the hash of a provider line', () => {
+  it('looks for the stored event only when the line was read before', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'salidium-hashes-'));
+    dirs.push(dir);
+    const store = new SqliteStore(join(dir, 'db.sqlite'));
+    const sessionId = 'claude-code:hashes';
+    const lines = (...numbers: number[]) =>
+      numbers.map(
+        (n): CanonicalEvent => ({
+          id: `${sessionId}#msg:${n}`,
+          sessionId,
+          ts: `2026-08-16T10:30:0${n}.000Z`,
+          tsSource: 'provider',
+          source: {
+            provider: 'claude-code',
+            channel: 'transcript',
+            ref: { path: '/s.jsonl', line: n, recordHash: `sha256:${String(n).repeat(64)}` },
+          },
+          kind: 'agent.message',
+          text: `line ${n}`,
+        }),
+      );
+    const open = () =>
+      SessionCoordinator.load({
+        sessionId,
+        provider: 'claude-code',
+        providerSessionId: 'hashes',
+        store,
+        listener: { onEvents() {}, onSummary() {} },
+        options: { explain: false },
+      });
+    const asked = vi.spyOn(store, 'eventById');
+    const looked = () => asked.mock.calls.splice(0).map(([, id]) => id.at(-1));
+    let coordinator = open();
+    expect(coordinator.ingest(lines(1, 2, 3, 2))).toBe(3);
+    expect(looked()).toEqual(['2']);
+    coordinator.close();
+    // After a restart the whole file is read again.
+    coordinator = open();
+    expect(coordinator.ingest(lines(1, 2, 3, 4))).toBe(1);
+    expect(looked()).toEqual(['1', '2', '3']);
     coordinator.close();
     store.close();
   });

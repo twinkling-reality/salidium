@@ -441,11 +441,14 @@ export class SessionCoordinator {
               isWithheld(id) ? { kind: 'other', sensitive: true } : inputForCall(id),
           })
         : undefined;
-      // Re-ingestion must be able to strengthen old provenance even when the canonical event id
-      // dedupes. Compare the same redacted shape that was stored; a changed raw record must never
-      // authenticate older immutable event payload under a newly observed hash.
-      if (red) this.recordFingerprint(red.event, fingerprintOrigin);
-      if (this.seen.has(eventId) || persisted.has(eventId)) continue;
+      if (this.seen.has(eventId) || persisted.has(eventId)) {
+        // Re-ingestion must be able to strengthen old provenance even when the canonical event id
+        // dedupes. Compare the same redacted shape that was stored; a changed raw record must never
+        // authenticate older immutable event payload under a newly observed hash. A new event
+        // carries its hash itself.
+        if (red) this.recordFingerprint(red.event, fingerprintOrigin);
+        continue;
+      }
       let stored: StoredEvent;
       let c: SemanticChange[];
       if (!parsed.success) {
