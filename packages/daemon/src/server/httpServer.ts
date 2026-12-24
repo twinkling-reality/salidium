@@ -18,6 +18,7 @@ import {
   isSensitiveUri,
   parseCanvasViewQuery,
   parseSteeringCommand,
+  patchesSensitiveFile,
   projectSession,
   redactEvent,
   type SessionDeltaScope,
@@ -1474,7 +1475,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         raw: null,
         reason: 'raw record identity unavailable; re-ingest this session',
       });
-    if (sharesSuppressedRecord(event, line))
+    // A patch is one step with the name of its first file; the record holds them all.
+    if (sharesSuppressedRecord(event, line) || patchesSensitiveFile(line))
       return json(res, 200, {
         event,
         raw: null,
@@ -1676,6 +1678,7 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
     )
       return true;
     if (i.kind === 'command' && isCredentialDumpCommand(i.command)) return true;
+    if (i.kind === 'other' && i.sensitive) return true;
     if (i.kind === 'mcp' && isSensitiveMcpFileRead(i)) return true;
     if (i.kind === 'search' && i.path !== undefined && isSensitivePath(i.path)) return true;
     return false;
