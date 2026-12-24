@@ -49,6 +49,8 @@ export function readCheckClaim(text: string): CheckClaim {
     all: false,
   };
   let lastNoun: string | undefined;
+  // "Tests, lint and typecheck pass" says it of all three.
+  let listed: string[] = [];
   for (const clause of text.split(
     /[.!?](?:\s+|$)|[;\n]+|,\s+|\s+(?:and|but|while|though|because)\s+/i,
   )) {
@@ -63,14 +65,21 @@ export function readCheckClaim(text: string): CheckClaim {
       match !== null && !NEGATED.test(clause.slice(0, match.index));
     const fails = said(fail) && fail !== null && !REPAIRED.test(clause.slice(0, fail.index));
     const passes = said(pass);
-    if (!fails && !passes) continue;
+    if (!fails && !passes) {
+      const alone = clause.trim().split(/\s+/).length <= 4;
+      listed = alone && spoken ? [...listed, spoken] : [];
+      continue;
+    }
     if (fails) claim.fails = true;
     if (passes) claim.passes = true;
-    if (/^(?:test|suite|spec)/.test(noun)) claim.tests = true;
-    else if (/^type/.test(noun)) claim.typecheck = true;
-    else if (/^(?:build|compile)/.test(noun)) claim.build = true;
-    else if (noun === 'lint') claim.lint = true;
-    else claim.unnamed = true;
+    for (const kind of [...listed, noun]) {
+      if (/^(?:test|suite|spec)/.test(kind)) claim.tests = true;
+      else if (/^type/.test(kind)) claim.typecheck = true;
+      else if (/^(?:build|compile)/.test(kind)) claim.build = true;
+      else if (kind === 'lint') claim.lint = true;
+      else claim.unnamed = true;
+    }
+    listed = [];
     if (passes && /\ball\b/i.test(clause)) claim.all = true;
   }
   return claim;

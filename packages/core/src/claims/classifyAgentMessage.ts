@@ -1,4 +1,5 @@
 import type { ClaimKind } from '../state/runState.ts';
+import { readCheckClaim } from './checkClaims.ts';
 import { isRenderedFurniture, markdownShape, plainText } from './markdown.ts';
 
 /**
@@ -265,8 +266,8 @@ function scoreApproach(t: string): Classification | undefined {
    * two are indistinguishable without parsing: "Now wiring it into the section" announces a step,
    * "Building that preflight surfaced a latent bug" is a finding whose subject is a gerund, and
    * "Making the dark theme the default deserves reconsideration" is an opinion. The bare form is
-   * wrong too often. Temporal sequencing is the corroboration —
-   * an announcement is marked either by first-person modality or by its place in a sequence — and
+   * wrong too often. Its place in time is the corroboration:
+   * an announcement is marked either by first-person modality or by its place in a sequence, and
    * with it required the rule stops guessing at the other two.
    */
   if (sequenced && APPROACH_GERUND.test(rest))
@@ -364,6 +365,10 @@ export function classifySegment(raw: string, phase: Phase = 'commentary'): Class
    * reader cannot see. If it is not on the page it does not count.
    */
   const shown = clipSegment(plainText(raw));
+  // "All tests pass." is short and says everything.
+  const said = shown.length < CLAIM_MIN ? readCheckClaim(shown) : undefined;
+  if (said?.passes || said?.fails)
+    return { kind: 'verification', confidence: CORROBORATED, rule: 'short-outcome' };
   if (shown.length < CLAIM_MIN || shown.length > CLAIM_MAX)
     return {
       kind: 'other',

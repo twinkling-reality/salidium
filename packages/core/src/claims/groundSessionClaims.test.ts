@@ -58,7 +58,9 @@ describe('groundSessionClaimsAndPlan', () => {
 
     // p2 was marked completed by the agent, yet ghost.ts was never modified!
     expect(p2?.grounding).toBe('announced-only');
-    expect(p2?.reason).toBe('Marked completed by agent, but named file was not modified');
+    expect(p2?.reason).toBe(
+      'Marked completed by agent, but no edit of the named file was recorded',
+    );
     expect(p2?.citedFiles).toEqual(['packages/core/src/ghost.ts']);
     expect(p2?.matchedFiles).toEqual([]);
 
@@ -95,11 +97,11 @@ describe('groundSessionClaimsAndPlan', () => {
     // Stage 1: Implemented, no check run yet -> implemented-unverified
     const v1 = projectSession(state, Date.parse('2026-11-20T11:01:00.000Z'));
     expect(v1.grounding.planItems[0]?.grounding).toBe('implemented-unverified');
-    expect(v1.grounding.planItems[1]?.grounding).toBe('implemented-unverified');
+    expect(v1.grounding.planItems[1]?.grounding).toBe('unverifiable');
     expect(v1.grounding.claims.find((c) => c.kind === 'summary')?.grounding).toBe(
       'implemented-unverified',
     );
-    expect(v1.grounding.counts.implementedUnverified).toBe(3);
+    expect(v1.grounding.counts.implementedUnverified).toBe(2);
 
     // Stage 2: Typecheck passes -> static-checked (NOT corroborated by tests yet!)
     for (const ev of [
@@ -112,10 +114,10 @@ describe('groundSessionClaimsAndPlan', () => {
 
     const v2 = projectSession(state, Date.parse('2026-11-20T11:02:00.000Z'));
     expect(v2.grounding.planItems[0]?.grounding).toBe('static-checked');
-    expect(v2.grounding.planItems[1]?.grounding).toBe('static-checked');
+    expect(v2.grounding.planItems[1]?.grounding).toBe('unverifiable');
     const tcClaim = v2.grounding.claims.find((c) => c.text === 'Typecheck passes.');
     expect(tcClaim?.grounding).toBe('static-checked');
-    expect(v2.grounding.counts.staticChecked).toBeGreaterThanOrEqual(3);
+    expect(v2.grounding.counts.staticChecked).toBeGreaterThanOrEqual(2);
     expect(v2.grounding.counts.corroborated).toBe(0);
 
     // Stage 3: Full behavioral test suite passes -> corroborated
@@ -129,7 +131,7 @@ describe('groundSessionClaimsAndPlan', () => {
 
     const v3 = projectSession(state, Date.parse('2026-11-20T11:03:00.000Z'));
     expect(v3.grounding.planItems[0]?.grounding).toBe('corroborated');
-    expect(v3.grounding.planItems[1]?.grounding).toBe('corroborated');
+    expect(v3.grounding.planItems[1]?.grounding).toBe('unverifiable');
     const testClaim = v3.grounding.claims.find((c) => c.text === 'All 18 tests pass.');
     expect(testClaim?.grounding).toBe('corroborated');
   });

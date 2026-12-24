@@ -9,16 +9,19 @@ import type { FileRow, SessionView } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Claim, RunState, Verification } from '../state/runState.ts';
-import {
-  coversCodeVerification,
-  isCodeCoveringMethod,
-} from '../verification/deriveVerification.ts';
+import { mayWriteFiles } from '../verification/classifyCommand.ts';
+import { compareRuns, isFullCodePass, newestRun, openFailures } from '../verification/judgeRuns.ts';
+import { bearsOut, readCheckClaim } from './checkClaims.ts';
 
 const FILE_EXT_PATTERN =
   /(?:^|[\s`'"([{<,;:])((?:\.{0,2}\/)?(?:[\w@.-]+\/)*[\w@.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|css|scss|sass|less|json|jsonl|md|mdx|rs|swift|py|pyi|go|rb|java|kt|kts|sql|sh|bash|zsh|toml|yml|yaml|html|htm|astro|vue|svelte|c|cc|cpp|h|hpp|cs|php|ex|exs|proto|graphql|gql|xml|svg))(?::\d+(?::\d+)?)?(?=$|[\s`'")\]}>.,;:!?])/gi;
 
 const MARKDOWN_LINK_TARGET = /\[[^\]]+\]\(([^)\s]+)\)/g;
 const SPECIAL_BASENAMES = new Set(['Makefile', 'Dockerfile', 'Containerfile', 'Justfile']);
+
+/** Products that are named like a file. */
+const PRODUCT_NAME =
+  /^(?:next|node|nuxt|vue|react|express|nest|angular|ember|three|d3|p5|chart|alpine|solid|socket\.io|discord|electron|remix|gatsby|deno|bun|backbone|moment|day|require|pdf|tensorflow|babylon|pixi|phaser|handlebars|ethers|web3)\.js$/i;
 
 const PAST_MOD_VERB =
   /\b(?:updated|modified|edited|added|created|rewrote|refactored|implemented|patched|fixed|wired|changed|removed|deleted|migrated|replaced)\b/i;
@@ -55,6 +58,8 @@ export function extractFileReferents(text: string, state: RunState): string[] {
   const pushRef = (candidate: string) => {
     const clean = normalizeRefPath(candidate);
     if (!clean || clean.includes('://')) return;
+    if (PRODUCT_NAME.test(clean) && !Object.keys(state.files).some((f) => basename(f) === clean))
+      return;
     if (seen.has(clean)) return;
     seen.add(clean);
     found.push(clean);
@@ -154,10 +159,26 @@ function namedInPassingTestCommand(referent: string, state: RunState): Verificat
         v.method === 'test' &&
         v.outcome === 'pass' &&
         !v.stale &&
-        (v.command.includes(ref) ||
-          (base.length > 0 && v.command.includes(base)) ||
-          Boolean(v.targets?.some((t) => t.endsWith(ref) || basename(t) === base))),
+        (namesFile(v.command, base) || Boolean(v.targets?.some((t) => basename(t) === base))),
     );
+}
+
+/** `pay.ts` is not named by `prepay.ts`. */
+function namesFile(command: string, base: string): boolean {
+  if (!base) return false;
+  const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^\\w.-])${escaped}(?![\\w-])`).test(command);
+}
+
+/** Whether a command, which no edit tool reports, may have changed the file. */
+function changedByCommand(referent: string, state: RunState): boolean {
+  const base = basename(normalizeRefPath(referent));
+  return Object.values(state.activities).some(
+    (a) =>
+      a.input.kind === 'command' &&
+      namesFile(a.input.command, base) &&
+      mayWriteFiles(a.input.command),
+  );
 }
 
 function closureForMatchedFiles(matched: ReadonlyArray<FileRow>): {
@@ -204,7 +225,7 @@ function collectFileEditTimeline(state: RunState): FileEditEvent[] {
       });
     }
   }
-  timeline.sort((a, b) => a.seq - b.seq || a.at.localeCompare(b.at));
+  timeline.sort(compareRuns);
   return timeline;
 }
 
@@ -233,156 +254,163 @@ function filterModifiedReferents(text: string, citedFiles: ReadonlyArray<string>
   return filtered.length > 0 ? filtered : [...citedFiles];
 }
 
-const SHORT_VERIFICATION_CLAIM =
-  /\b(?:all\s+)?(?:tests?|suites?|specs?|checks?|builds?|typechecks?|lint|compile)\s+(?:are\s+|is\s+|now\s+|still\s+|all\s+)?(?:pass|passes|passed|passing|green|succeeds|succeeded|clean|fail|fails|failed|failing|red)\b/i;
-const SHORT_CLAIM_NEGATION =
-  /\b(?:not|n't|never|should|will|would|until|once|need to|needs to|make sure|to see if|whether|if)\b/i;
+/** Whether something happened after the claim was made. Its time decides, then its number. */
+function isAfterClaim(event: { at: string; seq: number }, c: Claim): boolean {
+  return compareRuns(event, { at: c.ts, seq: c.seq }) > 0;
+}
 
-function isShortVerificationClaim(c: Claim): boolean {
-  if (c.kind !== 'other' || c.rule !== 'too-short') return false;
-  return SHORT_VERIFICATION_CLAIM.test(c.text) && !SHORT_CLAIM_NEGATION.test(c.text);
+interface Grounding {
+  grounding: ClaimGroundingStatus;
+  epistemic: Epistemic;
+  supersededBySeq?: number;
+  reason: string;
+  refs?: string[];
 }
 
 function groundVerificationClaim(
   c: Claim,
   state: RunState,
   editTimeline: ReadonlyArray<FileEditEvent>,
-): {
-  grounding: ClaimGroundingStatus;
-  epistemic: Epistemic;
-  supersededBySeq?: number;
-  reason: string;
-  refs: string[];
-} {
-  const claimsFail =
-    /\b(?:fail|fails|failed|failing|red|broken)\b/i.test(c.text) &&
-    !/\b0\s+(?:fail|fails|failed|failing|errors?)\b/i.test(c.text);
-  const claimsTests = /\b(?:tests?|suites?|specs?)\b/i.test(c.text);
-  const claimsTypecheck = /\btypechecks?\b/i.test(c.text);
-  const claimsBuild = /\b(?:builds?|compile)\b/i.test(c.text);
-  const claimsLintOnly =
-    /\blint\b/i.test(c.text) &&
-    !claimsTests &&
-    !claimsTypecheck &&
-    !claimsBuild &&
-    !/\bchecks?\b/i.test(c.text);
-
-  const matchesMethod = (v: Verification): boolean => {
-    if (claimsTests) return v.method === 'test';
-    if (claimsLintOnly) return v.method === 'lint';
-    if (claimsTypecheck && !claimsBuild) return v.method === 'typecheck';
-    if (claimsBuild && !claimsTypecheck) return v.method === 'build';
-    return isCodeCoveringMethod(v.method);
-  };
-
-  // Intra-session supersession: a later verification run of the target method overtook this claim
-  const laterMethodRun = state.verifications.find((v) => v.seq > c.seq && matchesMethod(v));
-  if (laterMethodRun) {
+): Grounding {
+  const said = readCheckClaim(c.text);
+  const inferred = (
+    grounding: ClaimGroundingStatus,
+    reason: string,
+    run?: Verification,
+  ): Grounding => ({
+    grounding,
+    epistemic: 'inferred',
+    reason,
+    refs: run ? [`call:${run.callId}`] : [],
+  });
+  if (!said.passes && !said.fails)
     return {
-      grounding: 'superseded',
-      epistemic: 'inferred',
-      supersededBySeq: laterMethodRun.seq,
-      reason: 'Overtaken by a later verification run in this session',
-      refs: [`call:${laterMethodRun.callId}`],
+      grounding: 'unverifiable',
+      epistemic: 'reported',
+      reason: 'Names no check and its result',
+      refs: [],
     };
-  }
+  const matching = state.verifications.filter((v) => bearsOut(said, v.method)).sort(compareRuns);
 
-  const priorRuns = state.verifications.filter(
-    (v) => v.seq <= c.seq || (c.turnId !== undefined && v.turnId === c.turnId && v.at <= c.ts),
+  // A run that began after the claim overtook it. One that only ended after it is the run it means.
+  const later = matching.find(
+    (v) =>
+      isAfterClaim(v, c) && isAfterClaim({ at: v.startedAt ?? v.at, seq: v.startSeq ?? v.seq }, c),
   );
-  const matchingPrior = priorRuns.filter(matchesMethod);
-  const latestMatch = matchingPrior[matchingPrior.length - 1];
-
-  if (claimsFail) {
-    if (latestMatch && (latestMatch.outcome === 'fail' || latestMatch.outcome === 'partial')) {
-      return {
-        grounding: 'corroborated',
-        epistemic: 'inferred',
-        reason: 'Matches observed failing verification run',
-        refs: [`call:${latestMatch.callId}`],
-      };
-    }
+  if (later)
     return {
-      grounding: 'contradicted',
-      epistemic: 'inferred',
-      reason: latestMatch
-        ? 'Agent reported failure, but observed check passed'
-        : 'Agent reported failure, but no matching check run was observed',
-      refs: latestMatch ? [`call:${latestMatch.callId}`] : [],
+      ...inferred('superseded', 'Overtaken by a later verification run in this session', later),
+      supersededBySeq: later.seq,
     };
-  }
 
-  if (!latestMatch) {
-    const otherPass = [...priorRuns].reverse().find((v) => v.outcome === 'pass');
-    return {
-      grounding: 'contradicted',
-      epistemic: 'inferred',
-      reason:
-        claimsTests && otherPass
-          ? `Agent claimed tests passed, but only ${otherPass.method} ran`
-          : 'No matching passing verification run was observed',
-      refs: otherPass ? [`call:${otherPass.callId}`] : [],
-    };
-  }
-
-  if (latestMatch.outcome !== 'pass') {
-    return {
-      grounding: 'contradicted',
-      epistemic: 'inferred',
-      reason: `Latest ${latestMatch.method} run did not pass (${latestMatch.outcome})`,
-      refs: [`call:${latestMatch.callId}`],
-    };
-  }
-
-  const editsUpToClaim = new Set(editTimeline.filter((e) => e.seq <= c.seq).map((e) => e.path));
-  const claimsAll = /\ball\s+(?:\d+\s+)?(?:tests?|suites?|specs?|checks?)\b/i.test(c.text);
-  if (latestMatch.scope === 'partial' && (editsUpToClaim.size > 1 || claimsAll)) {
-    return {
-      grounding: 'contradicted',
-      epistemic: 'inferred',
-      reason: 'Only a partial subset check ran while multiple files changed or all tests claimed',
-      refs: [`call:${latestMatch.callId}`],
-    };
-  }
-
-  const editedBetweenPassAndClaim = editTimeline.some(
-    (e) => e.seq > latestMatch.seq && e.seq <= c.seq,
+  const newest = matching.at(-1);
+  const failure = newestRun(
+    matching.filter((v) => v.outcome === 'fail' || v.outcome === 'partial'),
   );
-  if (editedBetweenPassAndClaim) {
-    return {
-      grounding: 'contradicted',
-      epistemic: 'inferred',
-      reason: 'Files were modified after the last passing check before this claim',
-      refs: [`call:${latestMatch.callId}`],
-    };
+  if (said.fails) {
+    if (failure)
+      return inferred('corroborated', 'Matches observed failing verification run', failure);
+    // Bad news without a run is no overclaim. It only cannot be checked.
+    return newest?.outcome === 'pass' && !said.passes
+      ? inferred('contradicted', 'Agent reported failure, but observed check passed', newest)
+      : inferred('unverifiable', 'Agent reported failure, and no failing run was observed', newest);
   }
+
+  if (!newest) {
+    const otherPass = newestRun(
+      state.verifications.filter((v) => v.outcome === 'pass' && !isAfterClaim(v, c)),
+    );
+    return inferred(
+      'contradicted',
+      said.tests && otherPass
+        ? `Agent claimed tests passed, but only ${otherPass.method} ran`
+        : 'No matching passing verification run was observed',
+      otherPass,
+    );
+  }
+  const [open] = openFailures(matching);
+  if (open)
+    return inferred(
+      'contradicted',
+      `Latest ${open.method} run did not pass (${open.outcome})`,
+      open,
+    );
+  const passes = matching.filter((v) => v.outcome === 'pass');
+  const full = newestRun(passes.filter((v) => v.scope !== 'partial'));
+  const pass = full ?? newestRun(passes);
+  if (!pass || (newest.outcome === 'unknown' && newest !== pass))
+    return inferred(
+      'unverifiable',
+      `The result of the ${newest.method} run was not observed`,
+      newest,
+    );
+
+  const before = editTimeline.filter((e) => !isAfterClaim(e, c));
+  if (!full && (new Set(before.map((e) => e.path)).size > 1 || (said.tests && said.all)))
+    return inferred(
+      'contradicted',
+      'Only a partial subset check ran while multiple files changed or all tests claimed',
+      pass,
+    );
+  if (before.some((e) => compareRuns(e, pass) > 0))
+    return inferred(
+      'contradicted',
+      'Files were modified after the last passing check before this claim',
+      pass,
+    );
 
   // The claim was valid when stated; check whether later file edits invalidated it
-  const laterEdit = editTimeline.find((e) => e.seq > c.seq);
-  if (laterEdit) {
+  const laterEdit = editTimeline.find((e) => isAfterClaim(e, c));
+  if (laterEdit)
     return {
       grounding: 'superseded',
       epistemic: 'inferred',
       supersededBySeq: laterEdit.seq,
       reason: 'Files were modified in a later step after this verification claim',
-      refs: [`call:${latestMatch.callId}`, `file:${laterEdit.path}`],
+      refs: [`call:${pass.callId}`, `file:${laterEdit.path}`],
     };
-  }
+  return pass.method === 'test'
+    ? inferred('corroborated', 'Backed by passing behavioral test run', pass)
+    : inferred(
+        'static-checked',
+        `Backed by passing ${pass.method} run (no behavioral test run)`,
+        pass,
+      );
+}
 
-  if (latestMatch.method === 'test') {
+/** What the record shows about one step of the plan. Only a named file links a step to a check. */
+function groundPlanItem(
+  item: RunState['plan']['items'][number],
+  state: RunState,
+  citedFiles: string[],
+  matchedRows: FileRow[],
+): Grounding {
+  const plain = (reason: string): Grounding => ({
+    grounding: 'unverifiable',
+    epistemic: 'planned',
+    reason,
+  });
+  if (item.status === 'cancelled') return plain('Plan item cancelled');
+  if (item.status === 'in_progress') return plain('In progress, not done yet');
+  if (item.status !== 'completed') return plain('Pending plan item, not done yet');
+  if (citedFiles.length === 0)
+    return plain('Marked completed. It names no file, so it is not linked to an edit or a check');
+  if (matchedRows.length > 0)
+    return { ...closureForMatchedFiles(matchedRows), epistemic: 'inferred' };
+  const passes = citedFiles.map((cf) => namedInPassingTestCommand(cf, state));
+  if (passes[0] && passes.every(Boolean))
     return {
       grounding: 'corroborated',
       epistemic: 'inferred',
-      reason: 'Backed by passing behavioral test run',
-      refs: [`call:${latestMatch.callId}`],
+      reason: 'Named test file executed and passed',
+      refs: [`call:${passes[0].callId}`],
     };
-  }
-
+  if (citedFiles.some((cf) => changedByCommand(cf, state)))
+    return plain('No edit tool changed the named file. A command ran that may have');
   return {
-    grounding: 'static-checked',
+    grounding: 'announced-only',
     epistemic: 'inferred',
-    reason: `Backed by passing ${latestMatch.method} run (no behavioral test run)`,
-    refs: [`call:${latestMatch.callId}`],
+    reason: 'Marked completed by agent, but no edit of the named file was recorded',
   };
 }
 
@@ -396,140 +424,33 @@ export function groundSessionClaimsAndPlan(
 ): SessionGroundingSummary {
   const fileRows = view.changes.files;
   const editTimeline = collectFileEditTimeline(state);
+  const match = (citedFiles: readonly string[]): FileRow[] => {
+    const rows = new Map<string, FileRow>();
+    for (const cf of citedFiles)
+      for (const row of matchReferentToFileRows(cf, state, fileRows)) rows.set(row.path, row);
+    return [...rows.values()];
+  };
 
   const planItems: GroundedPlanItem[] = state.plan.items.map((item) => {
     const citedFiles = extractFileReferents(item.text, state);
-    const matchedRowMap = new Map<string, FileRow>();
-    for (const cf of citedFiles) {
-      for (const row of matchReferentToFileRows(cf, state, fileRows)) {
-        matchedRowMap.set(row.path, row);
-      }
-    }
-    const matchedRows = [...matchedRowMap.values()];
-    const matchedFiles = matchedRows.map((r) => r.path);
-    const refs = buildRefsForFiles(matchedRows);
-
-    if (item.status === 'completed') {
-      if (citedFiles.length > 0) {
-        if (matchedRows.length === 0) {
-          const testPass = citedFiles
-            .map((cf) => namedInPassingTestCommand(cf, state))
-            .find((v): v is Verification => Boolean(v));
-          if (testPass && citedFiles.every((cf) => Boolean(namedInPassingTestCommand(cf, state)))) {
-            return {
-              id: item.id,
-              text: item.text,
-              status: item.status,
-              ...(item.activeForm ? { activeForm: item.activeForm } : {}),
-              grounding: 'corroborated',
-              epistemic: 'inferred',
-              citedFiles,
-              matchedFiles,
-              reason: 'Named test file executed and passed',
-              refs: [`call:${testPass.callId}`],
-            };
-          }
-          return {
-            id: item.id,
-            text: item.text,
-            status: item.status,
-            ...(item.activeForm ? { activeForm: item.activeForm } : {}),
-            grounding: 'announced-only',
-            epistemic: 'inferred',
-            citedFiles,
-            matchedFiles,
-            reason: 'Marked completed by agent, but named file was not modified',
-            refs,
-          };
-        }
-        const closure = closureForMatchedFiles(matchedRows);
-        return {
-          id: item.id,
-          text: item.text,
-          status: item.status,
-          ...(item.activeForm ? { activeForm: item.activeForm } : {}),
-          grounding: closure.grounding,
-          epistemic: 'inferred',
-          citedFiles,
-          matchedFiles,
-          reason: closure.reason,
-          refs,
-        };
-      }
-
-      if (fileRows.length > 0) {
-        const closure = closureForMatchedFiles(fileRows);
-        return {
-          id: item.id,
-          text: item.text,
-          status: item.status,
-          ...(item.activeForm ? { activeForm: item.activeForm } : {}),
-          grounding: closure.grounding,
-          epistemic: 'inferred',
-          citedFiles,
-          matchedFiles,
-          reason: closure.reason,
-          refs: buildRefsForFiles(fileRows.slice(0, 4)),
-        };
-      }
-
-      return {
-        id: item.id,
-        text: item.text,
-        status: item.status,
-        ...(item.activeForm ? { activeForm: item.activeForm } : {}),
-        grounding: 'unverifiable',
-        epistemic: 'planned',
-        citedFiles,
-        matchedFiles,
-        reason: 'Marked completed with no concrete file referent or session edits',
-        refs,
-      };
-    }
-
-    if (item.status === 'cancelled') {
-      return {
-        id: item.id,
-        text: item.text,
-        status: item.status,
-        ...(item.activeForm ? { activeForm: item.activeForm } : {}),
-        grounding: 'unverifiable',
-        epistemic: 'planned',
-        citedFiles,
-        matchedFiles,
-        reason: 'Plan item cancelled',
-        refs,
-      };
-    }
-
-    if (matchedRows.length > 0) {
-      const closure = closureForMatchedFiles(matchedRows);
-      return {
-        id: item.id,
-        text: item.text,
-        status: item.status,
-        ...(item.activeForm ? { activeForm: item.activeForm } : {}),
-        grounding: closure.grounding,
-        epistemic: 'inferred',
-        citedFiles,
-        matchedFiles,
-        reason: closure.reason,
-        refs,
-      };
-    }
-
+    const matchedRows = match(citedFiles);
+    const { grounding, epistemic, reason, refs } = groundPlanItem(
+      item,
+      state,
+      citedFiles,
+      matchedRows,
+    );
     return {
       id: item.id,
       text: item.text,
       status: item.status,
       ...(item.activeForm ? { activeForm: item.activeForm } : {}),
-      grounding: 'unverifiable',
-      epistemic: 'planned',
+      grounding,
+      epistemic,
       citedFiles,
-      matchedFiles,
-      reason:
-        item.status === 'in_progress' ? 'In progress; awaiting file changes' : 'Pending plan item',
-      refs,
+      matchedFiles: matchedRows.map((r) => r.path),
+      reason,
+      refs: refs ?? buildRefsForFiles(matchedRows),
     };
   });
 
@@ -562,9 +483,7 @@ export function groundSessionClaimsAndPlan(
     }
   }
 
-  const assertedClaims: Claim[] = state.claims
-    .filter((c) => c.kind !== 'other' || isShortVerificationClaim(c))
-    .map((c) => (c.kind === 'other' ? { ...c, kind: 'verification' as const } : c));
+  const assertedClaims: Claim[] = state.claims.filter((c) => c.kind !== 'other');
   const lastTurn = state.turns[state.turns.length - 1];
 
   const citedByClaimId = new Map<string, string[]>();
@@ -574,389 +493,12 @@ export function groundSessionClaimsAndPlan(
 
   const claims: GroundedClaimItem[] = assertedClaims.map((c) => {
     const citedFiles = citedByClaimId.get(c.id) ?? [];
-    const matchedRowMap = new Map<string, FileRow>();
-    for (const cf of citedFiles) {
-      for (const row of matchReferentToFileRows(cf, state, fileRows)) {
-        matchedRowMap.set(row.path, row);
-      }
-    }
-    const matchedRows = [...matchedRowMap.values()];
-    const matchedFiles = matchedRows.map((r) => r.path);
-    const baseRefs = buildRefsForFiles(matchedRows);
-
-    const cTurn = c.turnId ? state.turns.find((t) => t.id === c.turnId) : undefined;
-    const isEarlierTurn = Boolean(cTurn && lastTurn && cTurn.index < lastTurn.index);
-    const turnEndSeq = cTurn?.endSeq ?? c.seq;
-
-    if (c.kind === 'verification') {
-      const res = groundVerificationClaim(c, state, editTimeline);
-      return {
-        id: c.id,
-        seq: c.seq,
-        ts: c.ts,
-        ...(c.turnId ? { turnId: c.turnId } : {}),
-        ...(c.agentId ? { agentId: c.agentId } : {}),
-        kind: c.kind,
-        text: c.text,
-        grounding: res.grounding,
-        epistemic: res.epistemic,
-        citedFiles,
-        matchedFiles,
-        ...(res.supersededBySeq !== undefined ? { supersededBySeq: res.supersededBySeq } : {}),
-        reason: res.reason,
-        refs: res.refs.length > 0 ? res.refs : baseRefs,
-      };
-    }
-
-    if (c.kind === 'approach') {
-      if (citedFiles.length > 0) {
-        const laterFileEdit = editTimeline.find(
-          (e) =>
-            e.seq > turnEndSeq &&
-            (c.turnId === undefined || e.turnId !== c.turnId) &&
-            citedFiles.some((cf) => {
-              const normPath = e.path.replace(/\\/g, '/');
-              return cf.includes('/') ? normPath.endsWith(cf) : basename(normPath) === cf;
-            }),
-        );
-        const laterSameTargetApproach = assertedClaims.find(
-          (c2) =>
-            c2.seq > c.seq &&
-            c2.kind === 'approach' &&
-            (citedByClaimId.get(c2.id) ?? []).some((cf2) =>
-              citedFiles.some((cf1) => basename(cf1) === basename(cf2)),
-            ),
-        );
-        const supersedingSeq = laterFileEdit?.seq ?? laterSameTargetApproach?.seq;
-        if (supersedingSeq !== undefined) {
-          return {
-            id: c.id,
-            seq: c.seq,
-            ts: c.ts,
-            ...(c.turnId ? { turnId: c.turnId } : {}),
-            ...(c.agentId ? { agentId: c.agentId } : {}),
-            kind: c.kind,
-            text: c.text,
-            grounding: 'superseded',
-            epistemic: 'inferred',
-            citedFiles,
-            matchedFiles,
-            supersededBySeq: supersedingSeq,
-            reason: 'Superseded by a later approach or subsequent edit to the named file',
-            refs: baseRefs,
-          };
-        }
-
-        if (matchedRows.length === 0) {
-          const turnClosed = Boolean(cTurn?.endedAt) || view.strip.status !== 'working';
-          return {
-            id: c.id,
-            seq: c.seq,
-            ts: c.ts,
-            ...(c.turnId ? { turnId: c.turnId } : {}),
-            ...(c.agentId ? { agentId: c.agentId } : {}),
-            kind: c.kind,
-            text: c.text,
-            grounding: turnClosed ? 'announced-only' : 'unverifiable',
-            epistemic: turnClosed ? 'inferred' : 'reported',
-            citedFiles,
-            matchedFiles,
-            reason: turnClosed
-              ? 'Announced approach for named file, but file was not modified'
-              : 'In-flight approach; file not yet modified',
-            refs: baseRefs,
-          };
-        }
-
-        const closure = closureForMatchedFiles(matchedRows);
-        return {
-          id: c.id,
-          seq: c.seq,
-          ts: c.ts,
-          ...(c.turnId ? { turnId: c.turnId } : {}),
-          ...(c.agentId ? { agentId: c.agentId } : {}),
-          kind: c.kind,
-          text: c.text,
-          grounding: closure.grounding,
-          epistemic: 'inferred',
-          citedFiles,
-          matchedFiles,
-          reason: closure.reason,
-          refs: baseRefs,
-        };
-      }
-
-      if (isEarlierTurn) {
-        const laterApproach = assertedClaims.find(
-          (c2) => c2.seq > c.seq && c2.turnId !== c.turnId && c2.kind === 'approach',
-        );
-        if (laterApproach) {
-          return {
-            id: c.id,
-            seq: c.seq,
-            ts: c.ts,
-            ...(c.turnId ? { turnId: c.turnId } : {}),
-            ...(c.agentId ? { agentId: c.agentId } : {}),
-            kind: c.kind,
-            text: c.text,
-            grounding: 'superseded',
-            epistemic: 'inferred',
-            citedFiles,
-            matchedFiles,
-            supersededBySeq: laterApproach.seq,
-            reason: 'Superseded by a later turn approach',
-            refs: baseRefs,
-          };
-        }
-      }
-
-      return {
-        id: c.id,
-        seq: c.seq,
-        ts: c.ts,
-        ...(c.turnId ? { turnId: c.turnId } : {}),
-        ...(c.agentId ? { agentId: c.agentId } : {}),
-        kind: c.kind,
-        text: c.text,
-        grounding: 'unverifiable',
-        epistemic: 'reported',
-        citedFiles,
-        matchedFiles,
-        reason: 'No concrete file path named in approach statement',
-        refs: baseRefs,
-      };
-    }
-
-    if (c.kind === 'remaining') {
-      if (citedFiles.length > 0) {
-        const laterEdit = editTimeline.find(
-          (e) =>
-            e.seq > c.seq &&
-            citedFiles.some((cf) => {
-              const normPath = e.path.replace(/\\/g, '/');
-              return cf.includes('/') ? normPath.endsWith(cf) : basename(normPath) === cf;
-            }),
-        );
-        if (laterEdit) {
-          return {
-            id: c.id,
-            seq: c.seq,
-            ts: c.ts,
-            ...(c.turnId ? { turnId: c.turnId } : {}),
-            ...(c.agentId ? { agentId: c.agentId } : {}),
-            kind: c.kind,
-            text: c.text,
-            grounding: 'superseded',
-            epistemic: 'inferred',
-            citedFiles,
-            matchedFiles,
-            supersededBySeq: laterEdit.seq,
-            reason: 'Addressed by later modification to the named file',
-            refs: [`file:${laterEdit.path}`],
-          };
-        }
-      }
-
-      if (isEarlierTurn) {
-        const laterPass = state.verifications.find(
-          (v) => v.seq > c.seq && coversCodeVerification(v),
-        );
-        const laterRemaining = assertedClaims.find(
-          (c2) => c2.seq > c.seq && c2.kind === 'remaining',
-        );
-        const laterCompletedTurn = state.turns.find(
-          (t) => t.startSeq > c.seq && t.outcome === 'completed' && t.endSeq !== undefined,
-        );
-        const supersedingSeq =
-          laterPass?.seq ?? laterRemaining?.seq ?? laterCompletedTurn?.endSeq ?? undefined;
-        if (supersedingSeq !== undefined) {
-          return {
-            id: c.id,
-            seq: c.seq,
-            ts: c.ts,
-            ...(c.turnId ? { turnId: c.turnId } : {}),
-            ...(c.agentId ? { agentId: c.agentId } : {}),
-            kind: c.kind,
-            text: c.text,
-            grounding: 'superseded',
-            epistemic: 'inferred',
-            citedFiles,
-            matchedFiles,
-            supersededBySeq: supersedingSeq,
-            reason: 'Superseded by subsequent turn activity',
-            refs: baseRefs,
-          };
-        }
-      }
-
-      return {
-        id: c.id,
-        seq: c.seq,
-        ts: c.ts,
-        ...(c.turnId ? { turnId: c.turnId } : {}),
-        ...(c.agentId ? { agentId: c.agentId } : {}),
-        kind: c.kind,
-        text: c.text,
-        grounding: 'unverifiable',
-        epistemic: 'reported',
-        citedFiles,
-        matchedFiles,
-        reason: 'Agent-reported remaining work',
-        refs: baseRefs,
-      };
-    }
-
-    if (c.kind === 'summary') {
-      if (isEarlierTurn && matchedRows.length > 0) {
-        const laterEdit = editTimeline.find(
-          (e) =>
-            e.seq > turnEndSeq &&
-            (c.turnId === undefined || e.turnId !== c.turnId) &&
-            matchedFiles.includes(e.path),
-        );
-        if (laterEdit) {
-          return {
-            id: c.id,
-            seq: c.seq,
-            ts: c.ts,
-            ...(c.turnId ? { turnId: c.turnId } : {}),
-            ...(c.agentId ? { agentId: c.agentId } : {}),
-            kind: c.kind,
-            text: c.text,
-            grounding: 'superseded',
-            epistemic: 'inferred',
-            citedFiles,
-            matchedFiles,
-            supersededBySeq: laterEdit.seq,
-            reason: 'Cited file was modified again in a later turn',
-            refs: [`file:${laterEdit.path}`],
-          };
-        }
-      } else if (isEarlierTurn && citedFiles.length === 0) {
-        const laterSummary = assertedClaims.find(
-          (c2) => c2.seq > c.seq && c2.turnId !== c.turnId && c2.kind === 'summary',
-        );
-        if (laterSummary) {
-          return {
-            id: c.id,
-            seq: c.seq,
-            ts: c.ts,
-            ...(c.turnId ? { turnId: c.turnId } : {}),
-            ...(c.agentId ? { agentId: c.agentId } : {}),
-            kind: c.kind,
-            text: c.text,
-            grounding: 'superseded',
-            epistemic: 'inferred',
-            citedFiles,
-            matchedFiles,
-            supersededBySeq: laterSummary.seq,
-            reason: 'Superseded by a later turn summary',
-            refs: baseRefs,
-          };
-        }
-      }
-
-      if (citedFiles.length > 0 && (PAST_MOD_VERB.test(c.text) || SUMMARY_DONE_LEAD.test(c.text))) {
-        const modTargets = filterModifiedReferents(c.text, citedFiles);
-        const untouched = modTargets.filter(
-          (cf) => matchReferentToFileRows(cf, state, fileRows).length === 0,
-        );
-        if (untouched.length > 0) {
-          return {
-            id: c.id,
-            seq: c.seq,
-            ts: c.ts,
-            ...(c.turnId ? { turnId: c.turnId } : {}),
-            ...(c.agentId ? { agentId: c.agentId } : {}),
-            kind: c.kind,
-            text: c.text,
-            grounding: 'announced-only',
-            epistemic: 'inferred',
-            citedFiles,
-            matchedFiles,
-            reason: `Agent claimed modifications to ${untouched.join(', ')}, but file was not modified`,
-            refs: baseRefs,
-          };
-        }
-      }
-
-      if (matchedRows.length > 0) {
-        const closure = closureForMatchedFiles(matchedRows);
-        return {
-          id: c.id,
-          seq: c.seq,
-          ts: c.ts,
-          ...(c.turnId ? { turnId: c.turnId } : {}),
-          ...(c.agentId ? { agentId: c.agentId } : {}),
-          kind: c.kind,
-          text: c.text,
-          grounding: closure.grounding,
-          epistemic: 'inferred',
-          citedFiles,
-          matchedFiles,
-          reason: closure.reason,
-          refs: baseRefs,
-        };
-      }
-
-      if (citedFiles.length === 0 && fileRows.length > 0) {
-        const closure = closureForMatchedFiles(fileRows);
-        return {
-          id: c.id,
-          seq: c.seq,
-          ts: c.ts,
-          ...(c.turnId ? { turnId: c.turnId } : {}),
-          ...(c.agentId ? { agentId: c.agentId } : {}),
-          kind: c.kind,
-          text: c.text,
-          grounding: closure.grounding,
-          epistemic: 'inferred',
-          citedFiles,
-          matchedFiles,
-          reason: closure.reason,
-          refs: buildRefsForFiles(fileRows.slice(0, 4)),
-        };
-      }
-
-      return {
-        id: c.id,
-        seq: c.seq,
-        ts: c.ts,
-        ...(c.turnId ? { turnId: c.turnId } : {}),
-        ...(c.agentId ? { agentId: c.agentId } : {}),
-        kind: c.kind,
-        text: c.text,
-        grounding: 'unverifiable',
-        epistemic: 'reported',
-        citedFiles,
-        matchedFiles,
-        reason: 'Summary prose without matching file changes',
-        refs: baseRefs,
-      };
-    }
-
-    if (c.kind === 'question' && isEarlierTurn) {
-      const nextTurn = state.turns.find((t) => t.startSeq > c.seq);
-      if (nextTurn) {
-        return {
-          id: c.id,
-          seq: c.seq,
-          ts: c.ts,
-          ...(c.turnId ? { turnId: c.turnId } : {}),
-          ...(c.agentId ? { agentId: c.agentId } : {}),
-          kind: c.kind,
-          text: c.text,
-          grounding: 'superseded',
-          epistemic: 'inferred',
-          citedFiles,
-          matchedFiles,
-          supersededBySeq: nextTurn.startSeq,
-          reason: 'Answered or overtaken by a subsequent user turn',
-          refs: baseRefs,
-        };
-      }
-    }
-
+    const matchedRows = match(citedFiles);
+    const res =
+      c.kind === 'verification'
+        ? groundVerificationClaim(c, state, editTimeline)
+        : groundStatement(c, citedFiles, matchedRows);
+    const refs = res.refs ?? [];
     return {
       id: c.id,
       seq: c.seq,
@@ -965,13 +507,141 @@ export function groundSessionClaimsAndPlan(
       ...(c.agentId ? { agentId: c.agentId } : {}),
       kind: c.kind,
       text: c.text,
-      grounding: 'unverifiable',
-      epistemic: 'reported',
+      grounding: res.grounding,
+      epistemic: res.epistemic,
       citedFiles,
-      matchedFiles,
-      refs: baseRefs,
+      matchedFiles: matchedRows.map((r) => r.path),
+      ...(res.supersededBySeq !== undefined ? { supersededBySeq: res.supersededBySeq } : {}),
+      ...(res.reason ? { reason: res.reason } : {}),
+      refs: refs.length > 0 ? refs : buildRefsForFiles(matchedRows),
     };
   });
+
+  /** What the record shows about a statement that is not about the result of a check. */
+  function groundStatement(c: Claim, citedFiles: string[], matchedRows: FileRow[]): Grounding {
+    const turn = c.turnId ? state.turns.find((t) => t.id === c.turnId) : undefined;
+    const isEarlierTurn = Boolean(turn && lastTurn && turn.index < lastTurn.index);
+    const turnEnd = { at: turn?.endedAt ?? c.ts, seq: turn?.endSeq ?? c.seq };
+    const afterTurn = (e: FileEditEvent) =>
+      compareRuns(e, turnEnd) > 0 && (c.turnId === undefined || e.turnId !== c.turnId);
+    const names = (e: FileEditEvent) =>
+      citedFiles.some((cf) => {
+        const path = e.path.replace(/\\/g, '/');
+        return cf.includes('/') ? path.endsWith(cf) : basename(path) === cf;
+      });
+    const laterClaim = (test: (other: Claim) => boolean) =>
+      assertedClaims.find((o) => isAfterClaim({ at: o.ts, seq: o.seq }, c) && test(o));
+    const superseded = (seq: number, reason: string, refs?: string[]): Grounding => ({
+      grounding: 'superseded',
+      epistemic: 'inferred',
+      supersededBySeq: seq,
+      reason,
+      refs,
+    });
+    const reported = (reason: string): Grounding => ({
+      grounding: 'unverifiable',
+      epistemic: 'reported',
+      reason,
+    });
+    const fromFiles = (): Grounding => ({
+      ...closureForMatchedFiles(matchedRows),
+      epistemic: 'inferred',
+    });
+
+    switch (c.kind) {
+      case 'approach': {
+        if (citedFiles.length === 0) {
+          const next = isEarlierTurn
+            ? laterClaim((o) => o.turnId !== c.turnId && o.kind === 'approach')
+            : undefined;
+          return next
+            ? superseded(next.seq, 'Superseded by a later turn approach')
+            : reported('No concrete file path named in approach statement');
+        }
+        const overtaken =
+          editTimeline.find((e) => afterTurn(e) && names(e))?.seq ??
+          laterClaim(
+            (o) =>
+              o.kind === 'approach' &&
+              (citedByClaimId.get(o.id) ?? []).some((a) =>
+                citedFiles.some((d) => basename(d) === basename(a)),
+              ),
+          )?.seq;
+        if (overtaken !== undefined)
+          return superseded(
+            overtaken,
+            'Superseded by a later approach or subsequent edit to the named file',
+          );
+        if (matchedRows.length > 0) return fromFiles();
+        if (!turn?.endedAt && view.strip.status === 'working')
+          return reported('In-flight approach; file not yet modified');
+        if (citedFiles.some((cf) => changedByCommand(cf, state)))
+          return reported('No edit tool changed the named file. A command ran that may have');
+        return {
+          grounding: 'announced-only',
+          epistemic: 'inferred',
+          reason: 'Announced approach for named file, but no edit of it was recorded',
+        };
+      }
+      case 'remaining': {
+        const edit = editTimeline.find((e) => isAfterClaim(e, c) && names(e));
+        if (edit)
+          return superseded(edit.seq, 'Addressed by later modification to the named file', [
+            `file:${edit.path}`,
+          ]);
+        const overtaken = isEarlierTurn
+          ? (state.verifications.find((v) => isAfterClaim(v, c) && isFullCodePass(v))?.seq ??
+            laterClaim((o) => o.kind === 'remaining')?.seq ??
+            state.turns.find((t) => t.startedAt > c.ts && t.outcome === 'completed')?.endSeq)
+          : undefined;
+        return overtaken === undefined
+          ? reported('Agent-reported remaining work')
+          : superseded(overtaken, 'Superseded by subsequent turn activity');
+      }
+      case 'summary': {
+        if (isEarlierTurn) {
+          const paths = new Set(matchedRows.map((row) => row.path));
+          const edit = editTimeline.find((e) => afterTurn(e) && paths.has(e.path));
+          if (edit)
+            return superseded(edit.seq, 'Cited file was modified again in a later turn', [
+              `file:${edit.path}`,
+            ]);
+          const next =
+            citedFiles.length === 0
+              ? laterClaim((o) => o.turnId !== c.turnId && o.kind === 'summary')
+              : undefined;
+          if (next) return superseded(next.seq, 'Superseded by a later turn summary');
+        }
+        if (PAST_MOD_VERB.test(c.text) || SUMMARY_DONE_LEAD.test(c.text)) {
+          const untouched = filterModifiedReferents(c.text, citedFiles).filter(
+            (cf) =>
+              matchReferentToFileRows(cf, state, fileRows).length === 0 &&
+              !changedByCommand(cf, state),
+          );
+          if (untouched.length > 0)
+            return {
+              grounding: 'announced-only',
+              epistemic: 'inferred',
+              reason: `Agent claimed modifications to ${untouched.join(', ')}, but no edit of it was recorded`,
+            };
+        }
+        if (matchedRows.length > 0) return fromFiles();
+        return reported(
+          citedFiles.length > 0
+            ? 'Summary prose without matching file changes'
+            : 'Names no file, so it is not linked to an edit or a check',
+        );
+      }
+      case 'question': {
+        const next = isEarlierTurn ? state.turns.find((t) => t.startedAt > c.ts) : undefined;
+        if (next)
+          return superseded(next.startSeq, 'Answered or overtaken by a subsequent user turn');
+        return reported('');
+      }
+      default:
+        return reported('');
+    }
+  }
 
   const counts = {
     corroborated: 0,
