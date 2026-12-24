@@ -230,6 +230,90 @@ describe('a file of the session that a command moves or removes', () => {
     expect(files(PAY, TESTS, { run, prints, completedWith: 1, hook: true })).toEqual(expected);
   });
 
+  const NO_FILE = 'No such file or directory';
+  const [TOTAL, SUM] = ['src/pay/total.ts', 'src/sum.ts'];
+
+  it.each<[string, string, number, string[]]>([
+    // The shell leaves out the step whose pattern fits nothing, and goes on.
+    [`ls *.map; ${REMOVE}`, '(eval):1: no matches found: *.map', 0, GONE],
+    [`rm -f src/*.bak\n${MOVE}\nls no`, '(eval):1: no matches found: src/*.bak', 1, MOVED],
+    [`cat *.map | head -3; ${REMOVE}`, 'zsh:1: no matches found: *.map', 0, GONE],
+    [`ls *.map; ls *.map && ${REMOVE}; ls`, 'zsh:1: no matches found: *.map', 0, GONE],
+    [`ls *.map && ${REMOVE}; echo done`, '(eval):1: no matches found: *.map', 0, KEPT],
+    // What the shell does itself ends all of it.
+    [`echo *.map; ${REMOVE}; ls`, '(eval):1: no matches found: *.map', 1, KEPT],
+    [`for f in *.map; do cat $f; done; ${REMOVE}`, 'zsh:1: no matches found: *.map', 1, KEPT],
+    [`echo *.map | head; ${REMOVE}; ls no`, '(eval):1: no matches found: *.map', 1, GONE],
+    [`(echo *.map); ${REMOVE}; ls no`, '(eval):1: no matches found: *.map', 1, GONE],
+    // Git complains of one step.
+    [
+      `git add no.ts; git rm ${TOTAL}; echo ok`,
+      "fatal: pathspec 'no.ts' did not match any",
+      0,
+      GONE,
+    ],
+    [`git rm ${TOTAL}; git checkout no; ls`, "error: pathspec 'no' did not match any", 0, GONE],
+    [
+      `git rm src/b.ts; git rm ${TOTAL}; echo ok`,
+      'error: the following file has local modifications:\n    src/b.ts\n(use --cached to keep it)',
+      0,
+      GONE,
+    ],
+    [
+      `git mv ${TOTAL} ${SUM}; git add ${TOTAL}`,
+      `fatal: pathspec '${TOTAL}' did not match any`,
+      1,
+      MOVED,
+    ],
+    [`${REMOVE}; git add ${TOTAL}`, `fatal: pathspec '${TOTAL}' did not match any files`, 1, GONE],
+    [`git add no.ts && git rm ${TOTAL}; ls`, "fatal: pathspec 'no.ts' did not match any", 0, KEPT],
+    [`git rm ${TOTAL} no.ts; echo ok`, "fatal: pathspec 'no.ts' did not match any files", 0, KEPT],
+    [`git rm ${TOTAL}; echo ok`, 'fatal: not a git repository', 0, KEPT],
+    [
+      `git mv src/no.ts ${TOTAL} lib; echo ok`,
+      'fatal: bad source, source=src/no.ts, destination=lib/no.ts',
+      0,
+      KEPT,
+    ],
+    [`git mv ${TOTAL} b.ts lib; echo ok`, "fatal: destination 'lib' is not a directory", 0, KEPT],
+    // One folder was not there, another was.
+    [`cd app; cd ${ROOT} && ${REMOVE}; ls`, '(eval):cd:1: no such file or directory: app', 0, GONE],
+    [`cd app && ls; cd ${ROOT} && ${REMOVE}; ls`, `sh: line 0: cd: app: ${NO_FILE}`, 0, GONE],
+    [`cd ${ROOT}/no && rm ../${TOTAL}; ls`, `zsh:cd:1: not a directory: ${ROOT}/no`, 0, KEPT],
+    // The same last name is no name of the file.
+    ['rm total.ts; rm src/pay/total.ts', `rm: total.ts: ${NO_FILE}`, 0, GONE],
+    [`rm total.ts ${TOTAL}; echo ok`, `rm: cannot remove 'total.ts': ${NO_FILE}`, 0, GONE],
+    [`cd src; rm ${TOTAL}; rm pay/total.ts; ls`, `rm: ${TOTAL}: ${NO_FILE}`, 0, GONE],
+    [`rm "src/a total.ts" ${TOTAL}; ls`, `rm: src/a total.ts: ${NO_FILE}`, 0, GONE],
+    [`mv total.ts lib/; ${MOVE}; ls`, `mv: rename total.ts to lib/total.ts: ${NO_FILE}`, 0, MOVED],
+    // The second try finds nothing, because the first one worked.
+    [`git rm -q ${TOTAL}; ${REMOVE}; echo ok`, `rm: ${TOTAL}: ${NO_FILE}`, 0, GONE],
+    [`${REMOVE}; ${REMOVE}`, `rm: ${TOTAL}: ${NO_FILE}`, 1, GONE],
+    [`${MOVE}; mkdir -p src; ${MOVE}; ls`, `mv: rename ${TOTAL} to ${SUM}: ${NO_FILE}`, 0, MOVED],
+    [`${REMOVE}; ${REMOVE}; ls`, `rm: ${TOTAL}: ${NO_FILE}\nrm: ${TOTAL}: ${NO_FILE}`, 0, KEPT],
+    // The step it waited for complained.
+    [`mkdir lib && ${MOVE} && echo ok`, 'mkdir: lib: File exists', 1, KEPT],
+    [`make no && ${REMOVE} && ls`, "make: *** No rule to make target `no'.  Stop.", 2, KEPT],
+    [`rm src/no.ts && ${REMOVE} && ls`, `rm: src/no.ts: ${NO_FILE}`, 1, KEPT],
+    [`mkdir lib; ${REMOVE}; ls no`, 'mkdir: lib: File exists', 1, GONE],
+    [`mkdir a && ${REMOVE} && mkdir lib`, 'mkdir: lib: File exists', 1, GONE],
+    [`ls no | head && ${REMOVE}; echo ok`, `ls: no: ${NO_FILE}`, 0, GONE],
+    // The shell read nothing of it, or nothing of a script that it ran.
+    [`${REMOVE}; echo "it is`, '(eval):1: unmatched "', 1, KEPT],
+    [
+      `./x.sh; ${REMOVE}; ls no`,
+      "./x.sh: line 3: syntax error near unexpected token `fi'",
+      1,
+      GONE,
+    ],
+  ])('is judged by what is said of its own step: %s, %s', (run, prints, code, expected) => {
+    const left = (...steps: Step[]) =>
+      files(PAY, TESTS, ...steps).filter((file) => /^src\/(?:pay\/total|sum)\.ts /.test(file));
+    expect(left({ run, prints, ...(code ? { exit: code } : {}) })).toEqual(expected);
+    expect(left({ run, prints, completedWith: code })).toEqual(expected);
+    expect(left({ run, prints, completedWith: code, hook: true })).toEqual(expected);
+  });
+
   const NOTE = `cat > notes.txt <<'EOF'\n${'a line; of a note\n'.repeat(100)}EOF\n`;
 
   it.each<[string, string, string[]]>([

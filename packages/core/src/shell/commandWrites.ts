@@ -14,6 +14,12 @@ export interface CommandWrite {
   path: string;
   change: FileChangeKind;
   movedFrom?: string;
+  /** What a move or a removal calls the file that goes, when that is not its path. */
+  named?: string;
+  /** How often the command moves or removes it, when more than once. */
+  tries?: number;
+  /** Git moves or removes it, all files of its step or none. */
+  git?: true;
   /** Where in the command it stands, to tell a check before it from one after it. */
   place: number;
   /** It runs only when all steps since this place passed (`npm test && cp a b`). */
@@ -103,6 +109,51 @@ const SPECIAL: Readonly<Record<string, string | undefined>> = {
 const LETTERS = /[\w./:=@%+~^!-]+/y;
 const BLANK = /[^\S\n]+/y;
 const QUOTED = /[^"\\$]+/y;
+
+/** A step of a command, for a reader of what the command printed. */
+export interface CommandStep {
+  /** The place that a write of this step has. */
+  place: number;
+  program: string;
+  /** All of its words. What the shell puts in the place of a variable is not in them. */
+  words: string[];
+  /** What joins the next step to it. */
+  next: string;
+  /** In brackets, so in a shell of its own. */
+  inside: boolean;
+}
+
+export function commandSteps(command: string): CommandStep[] {
+  const all = steps(withoutUncalled(withoutDocuments(command)));
+  let depth = 0;
+  return all.map((step, index) => {
+    depth += step.opened - step.closed;
+    const words = step.words.map(({ text }) => plain(text));
+    const program = words.find((word) => !KEYWORDS.has(word) && !ASSIGNMENT.test(word)) ?? '';
+    return {
+      place: step.place,
+      program: program.replace(/^.*\//, ''),
+      words,
+      next: all[index + 1]?.joint ?? '',
+      inside: depth > 0,
+    };
+  });
+}
+
+/** Blanks the text of each here-document. Lengths and places stay. */
+function withoutDocuments(command: string, found?: (text: string, place: number) => void): string {
+  return maskHeredocs(command, (whole, at) => {
+    const opener = /^<<-?\s*(['"]?)\w+\1/.exec(whole)?.[0] ?? '';
+    const first = whole.indexOf('\n');
+    if (first < 0) return whole;
+    found?.(whole.slice(first + 1, Math.max(first + 1, whole.lastIndexOf('\n'))), at);
+    return (
+      ' '.repeat(opener.length) +
+      whole.slice(opener.length, first + 1) +
+      ' '.repeat(whole.length - first - 1)
+    );
+  });
+}
 
 /** Splits a command whose here-documents are blanked into steps. Lengths and places stay. */
 function steps(command: string): Step[] {
@@ -529,6 +580,7 @@ class Reading {
   #place = 0;
   #needs: number | undefined;
   #maybe = false;
+  #byGit = false;
 
   constructor(from: string | undefined) {
     this.#from = from;
@@ -540,18 +592,7 @@ class Reading {
   read(command: string, offset: number, here: string | null | undefined, depth: number): void {
     this.#here = here;
     const bodies: Array<{ place: number; text: string }> = [];
-    const text = maskHeredocs(command, (whole, at) => {
-      const opener = /^<<-?\s*(['"]?)\w+\1/.exec(whole)?.[0] ?? '';
-      const first = whole.indexOf('\n');
-      if (first < 0) return whole;
-      const last = whole.lastIndexOf('\n');
-      bodies.push({ place: at, text: whole.slice(first + 1, Math.max(first + 1, last)) });
-      return (
-        ' '.repeat(opener.length) +
-        whole.slice(opener.length, first + 1) +
-        ' '.repeat(whole.length - first - 1)
-      );
-    });
+    const text = withoutDocuments(command, (body, place) => bodies.push({ place, text: body }));
     const all = steps(withoutUncalled(text));
     let blocks = 0;
     const folders: Array<string | null | undefined> = [];
@@ -636,6 +677,7 @@ class Reading {
     what: string,
     movedFrom?: string,
     maybe = false,
+    named = value,
   ): void {
     const text = plain(value);
     if (text === '' || text === '-' || text.startsWith('/dev/')) return;
@@ -651,11 +693,16 @@ class Reading {
     const again = change === 'update' && !movedFrom && !known?.maybe ? known : undefined;
     const from = movedFrom ?? again?.movedFrom;
     const needs = again && again.needs === undefined ? undefined : this.#needs;
+    const goes = movedFrom ?? (change === 'delete' ? path : undefined);
+    const before = goes !== undefined && known?.change === change && known.movedFrom === movedFrom;
     this.files.set(path, {
       path,
       change,
       place: this.#place,
       ...(from ? { movedFrom: from } : {}),
+      ...(goes !== undefined && goes !== plain(named) ? { named: plain(named) } : {}),
+      ...(before ? { tries: (known.tries ?? 1) + 1 } : {}),
+      ...(goes !== undefined && this.#byGit ? { git: true as const } : {}),
       ...(maybe ? { maybe: true as const } : {}),
       ...(again?.whole ? { whole: true as const } : {}),
       ...(needs === undefined ? {} : { needs }),
@@ -858,7 +905,10 @@ class Reading {
         else this.#lost('patch');
         return;
       case 'git':
-        return void this.#git(args, body);
+        this.#byGit = true;
+        this.#git(args, body);
+        this.#byGit = false;
+        return;
       case 'eval':
         return;
       case 'python':
@@ -985,6 +1035,7 @@ class Reading {
             program,
             gone ? old : undefined,
             gone && (this.#maybe || kept),
+            from,
           );
           if (gone && old !== undefined && this.files.get(old)?.change !== 'delete')
             this.files.delete(old);

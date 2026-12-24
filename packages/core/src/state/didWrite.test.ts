@@ -29,6 +29,8 @@ describe('what a complaint names', () => {
     ['rm src/a.ts; cat src/a.ts', 'cat: src/a.ts: No such file or directory', false],
     ['git rm src/a.ts; git commit -m x', 'fatal: unable to write a new file', false],
     ['git rm src/a.ts; ls no', 'fatal: not a git repository', true],
+    ['make no && rm src/a.ts && ls', "make: *** No rule to make target `no'.  Stop.", true],
+    ['make && rm src/a.ts && ls no', "make: Nothing to be done for `all'.", false],
   ])('%s, %s', (command, prints, denied) => {
     expect(judge(command, prints)).toEqual([denied ? 'no' : 'yes']);
   });
@@ -44,6 +46,7 @@ describe('the time it takes', () => {
     ['many complaints', `rm ${deep.join(' ')}`, deep.slice(0, 20).join('\nrm: ')],
     ['many marks', `rm ${deep.join(' ')}`, `${'(eval):1: parse error '.repeat(400)}`],
     ['many blanks', `rm a ${' '.repeat(100_000)}x`, 'a'],
+    ['many patterns', deep.map((name) => `ls ${name}*`).join('; '), `${deep[0]}*`],
     ['many steps', deep.map((name) => `rm ${name}`).join('; '), 'a/a '.repeat(2000)],
   ])('stays far below a second for %s', (_, command, text) => {
     const writes = commandWrites(command, '/repo');
