@@ -1563,6 +1563,10 @@ export function querySession(
       })),
       ...unverifiedFiles.slice(0, 4).map((f) => fileToEvidence(f, options.cwd)),
     ];
+    // Nothing is clear while a command may have changed code that no check has seen since.
+    const doubt =
+      view.verified.mayHaveChanged?.replace('after this check', 'after the last passing check') ??
+      (view.verified.runs.some(isFullCodePass) ? undefined : view.changes.unread?.text);
     const maybeOpen = besideChecks(files.filter(sourceOf));
     const parts: string[] = [];
     if (waiting)
@@ -1585,13 +1589,18 @@ export function querySession(
           ? 'bad'
           : parts.length > 0
             ? 'warn'
-            : maybeOpen
+            : doubt || maybeOpen
               ? 'neutral'
               : 'good',
       summary:
         parts.length > 0
           ? `Still open: ${parts.join(', ')}.`
-          : ['No remaining items, active waits, or unverified edits are open.', maybeOpen]
+          : [
+              doubt
+                ? `${doubt} No other open point is recorded.`
+                : 'No remaining items, active waits, or unverified edits are open.',
+              maybeOpen,
+            ]
               .filter(Boolean)
               .join(' '),
       evidence: dedupeEvidence(evidence),

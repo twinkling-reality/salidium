@@ -268,6 +268,37 @@ describe('a question about what broke and who uses a file', () => {
   });
 });
 
+describe('a question about what is left and what failed', () => {
+  const ask = (question: string, work: Work[]) => querySession(question, session(work).view);
+  const README = edit('README.md');
+  const CODEGEN = run('npm run codegen');
+
+  it.each<[string, Work[], string]>([
+    [
+      'documents and a command',
+      [README, CODEGEN],
+      'A command may have changed more files: npm run codegen.',
+    ],
+    [
+      'a command after the tests',
+      [A, TESTS, CODEGEN],
+      'npm run codegen ran after the last passing check and may have changed files.',
+    ],
+  ])('calls nothing clear after %s', (_, work, doubt) => {
+    const answer = ask('What is left?', work);
+    expect(answer.summary).toBe(`${doubt} No other open point is recorded.`);
+    expect(answer.tone).toBe('neutral');
+  });
+
+  it('says so when nothing is left', () => {
+    for (const work of [[A, TESTS], [A, CODEGEN, TESTS], [README]])
+      expect(ask('What is left?', work)).toMatchObject({
+        summary: 'No remaining items, active waits, or unverified edits are open.',
+        tone: 'good',
+      });
+  });
+});
+
 describe('a question about a turn, a reason or a file', () => {
   const work = [edit('src/a.ts'), next('Add logout'), edit('src/logout.ts'), TESTS];
 
