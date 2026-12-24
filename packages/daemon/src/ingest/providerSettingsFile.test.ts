@@ -182,6 +182,20 @@ describe('writing provider settings', () => {
     expect(readFileSync(target, 'utf8')).toBe(text);
   });
 
+  it('replaces a link where its copy goes, and leaves the file the link leads to', () => {
+    const { root, link, target } = linkedHome('.claude/settings.json');
+    const before = readFileSync(target, 'utf8');
+    const other = join(root, 'other.txt');
+    writeFileSync(other, 'not a copy');
+    symlinkSync(other, `${link}.salidium-backup`);
+    writeSettingsText(link, '{}\n');
+    expect(readFileSync(other, 'utf8')).toBe('not a copy');
+    expect(lstatSync(`${link}.salidium-backup`).isSymbolicLink()).toBe(false);
+    expect(readFileSync(`${link}.salidium-backup`, 'utf8')).toBe(before);
+    expect(statSync(`${link}.salidium-backup`).mode & 0o777).toBe(0o640);
+    expect(readdirSync(dirname(link)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('keeps the original when the replacement fails', () => {
     const { link, target } = linkedHome('.claude/settings.json');
     const original = readFileSync(target, 'utf8');

@@ -4,7 +4,6 @@ import {
   chmodSync,
   closeSync,
   constants,
-  copyFileSync,
   existsSync,
   fsyncSync,
   lstatSync,
@@ -148,26 +147,35 @@ export function writeSettingsText(
   if (exists) assertWritable(target);
   assertWritable(directory);
   const mode = exists && !options.private ? statSync(target).mode & 0o777 : 0o600;
-  if (exists) {
-    copyFileSync(target, `${path}.salidium-backup`);
-    chmodSync(`${path}.salidium-backup`, mode);
-  }
+  if (exists) replaceWhole(`${path}.salidium-backup`, readFileSync(target), mode, renameSync);
+  replaceWhole(target, text, mode, (temporary) => {
+    if ('previous' in options && readSettingsText(path) !== options.previous)
+      throw new ChangedMeanwhile(`${path} was changed by another program just now. Try again`);
+    (options.replaceFile ?? renameSync)(temporary, target);
+  });
+}
+
+/** Writes one complete, flushed file beside `path` and lets `replace` put it there, link or not. */
+function replaceWhole(
+  path: string,
+  content: string | Buffer,
+  mode: number,
+  replace: ReplaceFile,
+): void {
   const temporary = join(
-    directory,
-    `.${basename(target)}.salidium-${process.pid}-${randomBytes(6).toString('hex')}.tmp`,
+    dirname(path),
+    `.${basename(path)}.salidium-${process.pid}-${randomBytes(6).toString('hex')}.tmp`,
   );
   try {
     const descriptor = openSync(temporary, 'wx', mode);
     try {
-      writeFileSync(descriptor, text);
+      writeFileSync(descriptor, content);
       fsyncSync(descriptor);
     } finally {
       closeSync(descriptor);
     }
     chmodSync(temporary, mode);
-    if ('previous' in options && readSettingsText(path) !== options.previous)
-      throw new ChangedMeanwhile(`${path} was changed by another program just now. Try again`);
-    (options.replaceFile ?? renameSync)(temporary, target);
+    replace(temporary, path);
   } catch (error) {
     try {
       unlinkSync(temporary);
