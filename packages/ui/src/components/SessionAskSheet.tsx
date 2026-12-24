@@ -22,6 +22,7 @@ import {
   type SessionQueryEvidenceItem,
   type SessionQuerySuggestedAction,
 } from '../lib/sessionQuery.ts';
+import { useSettled } from '../lib/useSettled.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon } from './Icon.tsx';
@@ -427,6 +428,9 @@ export function SessionAskSheet({
     return map;
   }, [activeModelResponse]);
 
+  // Said once typing has paused, or every letter would be read over the last.
+  const announcement = useSettled(localAnswer?.summary ?? '', 600);
+
   const filesByPath = useMemo(() => {
     const map = new Map<string, FileRow>();
     for (const f of view.changes.files) map.set(f.path, f);
@@ -435,6 +439,9 @@ export function SessionAskSheet({
 
   return (
     <div className="ask-sheet" data-testid="session-ask-sheet">
+      <p className="sr-only" aria-live="polite" data-testid="ask-announcement">
+        {announcement}
+      </p>
       <form
         className="ask-sheet-form"
         onSubmit={(e) => {

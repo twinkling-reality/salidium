@@ -1,5 +1,5 @@
 import type { ReviewGroup, SessionView, StripView, VerdictView } from '@salidium/core';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { shortHome } from '../lib/format.ts';
 import type { PanelId } from '../store/appStore.ts';
 import { useDismiss } from './Controls.tsx';
@@ -131,6 +131,25 @@ function ReviewGroupRow({ group, onRef }: { group: ReviewGroup; onRef: (ref: str
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * Says the verdict of a running session when it turns, for someone who hears the page. The count
+ * of files in the headline grows with every edit, which is not worth interrupting anybody for.
+ */
+export function VerdictAnnouncer({ verdict }: { verdict: VerdictView }) {
+  const [said, setSaid] = useState('');
+  const known = useRef(verdict.tone);
+  useEffect(() => {
+    if (known.current === verdict.tone) return;
+    known.current = verdict.tone;
+    setSaid(verdict.headline);
+  }, [verdict.tone, verdict.headline]);
+  return (
+    <span className="sr-only" aria-live="polite">
+      {said}
+    </span>
   );
 }
 

@@ -39,7 +39,7 @@ import { HistoryTable } from './HistoryTable.tsx';
 import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
 import { Panel } from './Panel.tsx';
-import { StatusColumn, VerdictBadge } from './Report.tsx';
+import { StatusColumn, VerdictAnnouncer, VerdictBadge } from './Report.tsx';
 import { SessionAskSheet } from './SessionAskSheet.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
 import { statusGlyph } from './SessionList.tsx';
@@ -219,6 +219,19 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
    * The second pass only exists while a drag is in flight: with nothing scrubbed `scrubState` is
    * undefined and `view` is `liveView`, which is the one projection per render this always did.
    */
+  // The window and its tab in the browser carry the name of the session they show.
+  const title = cleanSessionTitle(
+    liveState?.title || summary?.title,
+    liveState?.cwd ?? summary?.cwd,
+    sessionId,
+  );
+  useEffect(() => {
+    document.title = `${title} · Salidium`;
+    return () => {
+      document.title = 'Salidium';
+    };
+  }, [title]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: `liveState` is mutated in place by the reducer, so `revision` is the signal that it moved.
   const liveView = useMemo(
     () => (liveState ? projectSession(liveState, now) : undefined),
@@ -1144,6 +1157,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
           {/* Conditional flat docked footer: 0px at rest; renders flush below `.session-content` only when Filter, Steer, Rewind, or Personalize is active. */}
           <div className="session-dock-host" ref={dockHostRef} hidden={historyMode === 'table'} />
         </div>
+        <VerdictAnnouncer verdict={liveView.verdict} />
         <DeleteSessionDialog
           open={forgetOpen}
           onClose={() => setForgetOpen(false)}
