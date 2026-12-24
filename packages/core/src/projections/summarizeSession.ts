@@ -3,7 +3,7 @@ import type { ReviewSeverity, RunState } from '../state/runState.ts';
 import { COVERS_CODE_METHODS } from '../verification/deriveVerification.ts';
 import { newestRun } from '../verification/judgeRuns.ts';
 import { judgeSession } from '../verification/judgeSession.ts';
-import { countChanges } from './countChanges.ts';
+import { countChanges, filesAreAFloor } from './countChanges.ts';
 
 /** A session silent for this long is not credibly "working" (transcript-only sessions never signal their end). */
 export const WORKING_STALE_MS = 15 * 60_000;
@@ -119,6 +119,7 @@ export function summarizeSession(state: RunState, now: number = Date.now()): Ses
       turns: state.turns.length,
       toolCalls: state.counters.toolCalls,
       filesChanged: changes.files,
+      ...(filesAreAFloor(state) ? { filesAtLeast: true as const } : {}),
       linesAdded: changes.linesAdded,
       linesRemoved: changes.linesRemoved,
       linesRemovedExact: !state.counters.linesRemovedUnknown,

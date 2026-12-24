@@ -30,7 +30,7 @@ import { explainRun } from '../state/verificationReducer.ts';
 import { mayWriteFiles } from '../verification/classifyCommand.ts';
 import { beganAfter, compareRuns, newestRun, openFailures } from '../verification/judgeRuns.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
-import { countChanges } from './countChanges.ts';
+import { countChanges, filesAreAFloor } from './countChanges.ts';
 import { effectiveStatus } from './summarizeSession.ts';
 
 /**
@@ -975,20 +975,6 @@ function scratchLine(state: RunState, scratch: ReadonlySet<string>): Line | unde
     epistemic: 'inferred',
     refs: newest.slice(0, 8).map((file) => file.lastCallId),
   };
-}
-
-/**
- * Whether more files may have changed than are known. What the words of a command name is never the
- * whole: measured on made-up sessions they named about a third of what the commands changed.
- */
-export function filesAreAFloor(state: RunState): boolean {
-  if (countChanges(state).files === 0) return false;
-  return (
-    (state.counters.unreadChanges ?? 0) > 0 ||
-    Object.values(state.files).some(
-      (file) => file.inferred === true && groupOf(state, file) !== 'scratch',
-    )
-  );
 }
 
 /** How many files changed: `3 files`, or `at least 3 files` where commands may have changed more. */

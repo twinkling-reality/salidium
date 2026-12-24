@@ -1,7 +1,7 @@
 import type { FileChangeKind } from '@salidium/protocol';
 import { maskHeredocs } from '../heredocs.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
-import { runsUnread, scriptName } from './programsOfTheProject.ts';
+import { moduleName, runsUnread, scriptName } from './programsOfTheProject.ts';
 import { looksLikeFile, type ScriptLanguage, scriptWrites } from './scriptWrites.ts';
 
 /**
@@ -429,7 +429,7 @@ const GENERATED =
 
 /** A word that can write, or a redirection to a file. Most commands of an agent only look. */
 const MAY_WRITE =
-  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(]\s*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
+  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(]\s*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
 
 export function commandWrites(command: string, from?: string): CommandWrites {
   if (!MAY_WRITE.test(command)) return { files: [], unread: [] };
@@ -677,8 +677,15 @@ class Reading {
         while (words[i]?.text.startsWith('-')) i += valued.includes(words[i]?.text ?? '') ? 2 : 1;
         if (/^g?timeout$/.test(bare)) i += 1;
         words = words.slice(i);
+      } else if (/^(?:uv|poetry|pipenv)$/.test(bare) && words[1]?.text === 'run') {
+        let i = 2;
+        while (words[i]?.text.startsWith('-'))
+          i += /^(?:--with|--python|-p|--project|--extra|--group)$/.test(words[i]?.text ?? '')
+            ? 2
+            : 1;
+        words = words.slice(i);
       } else if (
-        /^(?:pnpm|npm|yarn|bun|uv|poetry|pipenv)$/.test(bare) &&
+        /^(?:pnpm|npm|yarn|bun)$/.test(bare) &&
         /^(?:exec|dlx|x|run)$/.test(words[1]?.text ?? '') &&
         /^(?:prettier|eslint|biome|vitest|jest|playwright|python[\d.]*|node|tsx|ruff|black|isort)$/.test(
           words[2]?.text ?? '',
@@ -1037,7 +1044,12 @@ class Reading {
     );
     const file = args.find((arg) => !arg.text.startsWith('-'));
     const text = at >= 0 ? plain(args[at + 1]?.text ?? '') : (file && this.#written(file)) || body;
-    const tests = args.some((arg) => /^(?:-m|--test)$/.test(arg.text));
+    const module = args.findIndex((arg) => arg.text === '-m');
+    const tests = module >= 0 || args.some((arg) => arg.text === '--test');
+    if (module >= 0 && at < 0) {
+      const name = moduleName(plain(args[module + 1]?.text ?? ''));
+      if (name) return void this.#lost(name, true);
+    }
     const own =
       text || tests || at >= 0 || !file
         ? undefined

@@ -1,6 +1,6 @@
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { RunState } from '../state/runState.ts';
-import { judgeSession } from '../verification/judgeSession.ts';
+import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
 
 /** What a session changed, without what the work left behind. */
 export function countChanges(
@@ -15,4 +15,25 @@ export function countChanges(
     linesRemoved -= file?.linesRemoved ?? 0;
   }
   return { files, linesAdded, linesRemoved };
+}
+
+/** Per judgment, which is a new one whenever a file changes: this is asked after every event. */
+const namedByWords = new WeakMap<SessionJudgment, boolean>();
+
+/**
+ * Whether more files may have changed than are known. What the words of a command name is never the
+ * whole: measured on made-up sessions they named about a third of what the commands changed.
+ */
+export function filesAreAFloor(state: RunState): boolean {
+  if (countChanges(state).files === 0) return false;
+  if ((state.counters.unreadChanges ?? 0) > 0) return true;
+  const judged = judgeSession(state);
+  let named = namedByWords.get(judged);
+  if (named === undefined) {
+    named = Object.values(state.files).some(
+      ({ inferred, path }) => inferred === true && !judged.scratch.has(path),
+    );
+    namedByWords.set(judged, named);
+  }
+  return named;
 }

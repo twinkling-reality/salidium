@@ -325,6 +325,8 @@ export const SessionSummarySchema = z.object({
     turns: z.number().int().nonnegative(),
     toolCalls: z.number().int().nonnegative(),
     filesChanged: z.number().int().nonnegative(),
+    /** Commands may have changed more files than `filesChanged` counts. */
+    filesAtLeast: z.literal(true).optional(),
     linesAdded: z.number().int().nonnegative(),
     linesRemoved: z.number().int().nonnegative(),
     /**

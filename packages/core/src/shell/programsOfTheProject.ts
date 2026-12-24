@@ -12,6 +12,12 @@ const GENERATES =
   /^(?:build|gen|generate|codegen|format|fmt|compile|bundle|sync|migrate)(?=[:._-]|$)/;
 const SCRIPT_FILE = /\.(?:sh|bash|zsh|py|rb|pl|js|mjs|cjs|ts|mts)$/;
 
+const MANAGER = /^(?:npm|pnpm|yarn|bun)$/;
+const choosesAPackage = (program: string, option: string) =>
+  /^(?:--filter|-F|--workspace|-C|--dir|--prefix|--cwd)$/.test(option) ||
+  (program === 'npm' && option === '-w');
+const runsAScript = (word: string) => SCRIPT_FILE.test(word) && !reads(word.replace(/^.*\//, ''));
+
 const reads = (name: string) =>
   /[:._-](?:check|test)$/.test(name) || (LOOKS.test(name) && !REPAIRS.test(name));
 
@@ -22,6 +28,13 @@ export function scriptName([path = '', word = '']: readonly string[]): string | 
   if (reads(name) || reads(word) || word === 'runserver' || !/^[\w.@-]+$/.test(name))
     return undefined;
   return /^(?:\/|~|\.\.)/.test(path) || path.length > 60 ? name : path.replace(/^(?:\.\/)+/, '');
+}
+
+/** A module of the project that Python runs with `-m`, when it may write. One word is a tool. */
+export function moduleName(name: string): string | undefined {
+  return /^[a-z_]\w*(?:\.\w+)+$/i.test(name) && !/^json\./.test(name) && !reads(name)
+    ? name
+    : undefined;
 }
 
 /** Whether a script or a target of the project only looks, runs or serves, by its name. */
@@ -36,7 +49,13 @@ export function looksByName([program = '', ...rest]: readonly string[]): boolean
 
 /** What such a program is called, or nothing for one that only looks or is not known. */
 export function runsUnread(program: string, args: readonly string[]): string | undefined {
-  const plain = args.filter((arg) => !arg.startsWith('-') && !arg.includes('='));
+  const plain = args.filter(
+    (arg, i) =>
+      !arg.startsWith('-') &&
+      !arg.includes('=') &&
+      !(MANAGER.test(program) && choosesAPackage(program, args[i - 1] ?? '')),
+  );
+  if (program === 'yarn' && plain[0] === 'workspace') plain.splice(0, 2);
   const [first = ''] = plain;
   const named = (...words: string[]) => {
     const name = words.filter(Boolean).join(' ');
@@ -47,7 +66,12 @@ export function runsUnread(program: string, args: readonly string[]): string | u
     return plain.length > 0 && plain.every(reads)
       ? undefined
       : named(program, ...plain.slice(0, 2));
-  if (/^(?:npm|pnpm|yarn|bun)$/.test(program)) {
+  if (program === 'docker' || program === 'docker-compose') {
+    // What runs in a container may work on the project's own files.
+    const script = /\b(?:run|exec)\b/.test(plain.join(' ')) && plain.find(runsAScript);
+    return script ? named(script) : undefined;
+  }
+  if (MANAGER.test(program)) {
     const script = first === 'run' ? plain[1] : first;
     if (!script || reads(script) || (first !== 'run' && !GENERATES.test(script))) return undefined;
     return named(program, first === 'run' ? 'run' : '', script);
@@ -63,7 +87,7 @@ export function runsUnread(program: string, args: readonly string[]): string | u
     return task && named('gradle', task);
   }
   if (/codegen|^protoc|^openapi|^create-/.test(program)) return named(program);
-  if (/^(?:generate|gen|codegen|scaffold|new|init|migrate)(?=:|$)/.test(first))
+  if (/^(?:generate|gen|codegen|scaffold|new|init|migrate|revision)(?=:|$)/.test(first))
     return named(program, first);
   return undefined;
 }

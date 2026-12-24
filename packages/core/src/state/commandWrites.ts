@@ -6,7 +6,7 @@ import {
   plannedChecks,
   worksBesideGit,
 } from '../verification/classifyCommand.ts';
-import { isWithinFolder, pathBelow } from '../verification/folders.ts';
+import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
 import { forgetEdits, hasRecordedFile, noteEdit, outdateRuns } from './editOrder.ts';
 import {
@@ -65,7 +65,11 @@ export function applyCommandWrites(
     if (changed) state.listsChanges = true;
     // A tool that lists what a command changed, and lists nothing here, saw no change. It leaves the
     // list out after an error, in a helper, and where Git moved the files.
-    else if (state.listsChanges && !open.some(({ what }) => BY_GIT.test(what)))
+    else if (
+      state.listsChanges &&
+      !open.some(({ what }) => BY_GIT.test(what)) &&
+      !goesOnElsewhere(state, a)
+    )
       open = open.filter(({ guess }) => !guess);
   }
   if (changed) {
@@ -183,6 +187,20 @@ export function applyCommandWrites(
     state.unreadChanges = [...(state.unreadChanges ?? []), ...unread].slice(-MAX_UNREAD);
     if (open.length > 0) state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
   }
+}
+
+/** Whether the list would miss what a command did: it goes on behind, or works in another folder. */
+function goesOnElsewhere(state: RunState, a: Activity): boolean {
+  if (a.input.kind !== 'command') return false;
+  const { command, cwd, background } = a.input;
+  if (background || /(?:^|[^&>\d<])&(?![&>\d])/.test(command)) return true;
+  const project = state.worktree?.root ?? state.repoRoot ?? state.cwd;
+  if (!project) return false;
+  const moves = command.matchAll(/(?:^|[\s;&|(])(?:cd|pushd)\s+["']?([^\s"';&|)]+)/g);
+  return [...moves].some(([, target = '']) => {
+    const folder = resolveFolder(cwd || state.cwd, target);
+    return folder === null || !isWithinFolder(project, folder);
+  });
 }
 
 const checksOf = (state: RunState, a: Activity) =>

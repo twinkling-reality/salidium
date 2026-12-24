@@ -255,3 +255,45 @@ describe('maven', () => {
     expect(passed.view.verdict.headline).toBe('4/5 tests passed, 1 skipped (maven)');
   });
 });
+
+describe('a number of files', () => {
+  const list: Step = { run: 'python3 gen.py', records: ['src/cart.ts'] };
+  const headline = (...steps: Step[]) => session(PAY, ...steps).view.verdict.headline;
+
+  it.each<Step & object>([
+    { run: 'npm run codegen', background: true },
+    { run: 'python3 other.py &' },
+    { run: 'cd ../other && python3 gen.py' },
+  ])('is a floor when the list of its tool cannot hold the work: $run', (step) => {
+    expect(headline(list, step)).toContain('At least');
+  });
+  it.each(['python3 other.py', 'cd src && python3 gen.py', 'cd /work/shop && python3 gen.py 2>&1'])(
+    'is the whole when the tool listed nothing: %s',
+    (run) => expect(headline(list, { run })).toBe('2 files changed, unverified'),
+  );
+  it.each([
+    'uv run gen.py',
+    'uv run --with rich scripts/gen.py',
+    'python3 -m scripts.gen',
+    'yarn workspace a run codegen',
+    'pnpm --filter api run codegen',
+    'npm -w api run codegen',
+    'alembic revision -m x',
+    'docker compose run --rm web python gen.py',
+  ])('is a floor after a program of the project: %s', (run) => {
+    expect(headline({ run })).toContain('At least');
+  });
+  it.each([
+    'uv run pytest',
+    'python3 -m http.server',
+    'yarn workspace a test',
+    'docker run -p 80:80 nginx',
+  ])('is the whole after one that looks or runs: %s', (run) =>
+    expect(headline({ run })).not.toContain('t least'),
+  );
+
+  it('is a floor in the list of sessions too', () => {
+    expect(session(PAY, { run: 'python3 gen.py' }).summary.counts.filesAtLeast).toBe(true);
+    expect(session(PAY).summary.counts.filesAtLeast).toBeUndefined();
+  });
+});
