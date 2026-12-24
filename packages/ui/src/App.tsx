@@ -62,7 +62,7 @@ export function TopbarStatusPills() {
             className={`btn topbar-btn triad-trigger ${open ? 'is-on' : ''}`}
             data-testid="triad-vitals-pill"
             aria-expanded={open}
-            title="Other tools found on this machine"
+            title="What other tools on this machine recorded"
             onClick={() => setOpen((cur) => !cur)}
           >
             <span className={`triad-dot ${working ? 'is-ok' : ''}`} aria-hidden="true" />

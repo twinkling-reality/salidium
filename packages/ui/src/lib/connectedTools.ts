@@ -10,49 +10,37 @@ export interface ConnectedTool {
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * The other tools the daemon found on this machine, in the words of what it reported.
+ * What the other tools on this machine recorded, for those that have something to tell. That one
+ * is installed says nothing a reader can use, so it is not listed for that alone.
  *
- * It finds Palate and Noru by their folders and by their names in an agent's settings, and counts
- * what their tools left in the recorded sessions. It never learns the result of a design check, so
- * nothing here may say that one passed.
+ * The daemon counts what Palate and Noru left in the recorded sessions. It never learns the result
+ * of a design check, so nothing here may say that one passed.
  */
 export function connectedTools(triad: TriadStatus | undefined): ConnectedTool[] {
   if (!triad) return [];
-  const tools: ConnectedTool[] = [];
   const { seorak, palate, noru } = triad;
-  if (seorak.discovered) {
-    const detail = seorak.reachable ? ['online'] : ['offline'];
-    if (seorak.reachable && typeof seorak.totalCostUsd === 'number')
-      detail.push(`$${seorak.totalCostUsd.toFixed(2)}`);
-    if (seorak.reachable && typeof seorak.rateLimitHeadroomPct === 'number')
-      detail.push(`${Math.round(seorak.rateLimitHeadroomPct)}% headroom`);
-    tools.push({
-      name: 'Seorak',
-      detail: detail.join(' · '),
-      tone: seorak.reachable ? 'ok' : 'muted',
-    });
+  const tools: ConnectedTool[] = [];
+  if (seorak.discovered && seorak.reachable) {
+    const detail: string[] = [];
+    if (typeof seorak.totalCostUsd === 'number')
+      detail.push(`$${seorak.totalCostUsd.toFixed(2)} spent`);
+    if (typeof seorak.rateLimitHeadroomPct === 'number')
+      detail.push(`${Math.round(seorak.rateLimitHeadroomPct)}% of the usage limit left`);
+    if (detail.length > 0) tools.push({ name: 'Seorak', detail: detail.join(' · '), tone: 'ok' });
   }
-  if (palate.discovered) {
-    const checks = palate.designChecksCount ?? 0;
+  const checks = palate.designChecksCount ?? 0;
+  if (checks > 0)
     tools.push({
       name: 'Palate',
-      detail:
-        checks > 0
-          ? `${count(checks, 'design check', 'design checks')} recorded`
-          : 'no design checks recorded',
+      detail: `${count(checks, 'design check', 'design checks')} recorded`,
       tone: 'muted',
     });
-  }
-  if (noru && (noru.discovered || noru.detected || noru.mcpConfigured)) {
-    const captures = noru.visualCapturesCount ?? 0;
+  const captures = noru?.visualCapturesCount ?? 0;
+  if (captures > 0)
     tools.push({
       name: 'Noru',
-      detail:
-        captures > 0
-          ? `${count(captures, 'capture', 'captures')} recorded`
-          : 'no captures recorded',
-      tone: captures > 0 ? 'ok' : 'muted',
+      detail: `${count(captures, 'screen capture', 'screen captures')} recorded`,
+      tone: 'ok',
     });
-  }
   return tools;
 }

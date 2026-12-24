@@ -16,33 +16,28 @@ describe('connectedTools', () => {
     expect(connectedTools(triad())).toEqual([]);
   });
 
-  it('never says a design check passed', () => {
+  it('leaves out a tool that was found and has nothing to tell', () => {
     const found = { discovered: true, mcpConfigured: true };
-    expect(connectedTools(triad({ palate: { ...found, designChecksCount: 0 } }))).toEqual([
-      { name: 'Palate', detail: 'no design checks recorded', tone: 'muted' },
-    ]);
-    expect(connectedTools(triad({ palate: { ...found, designChecksCount: 1 } }))).toEqual([
+    expect(connectedTools(triad({ palate: found, noru: found }))).toEqual([]);
+    expect(connectedTools(triad({ seorak: { discovered: true, reachable: true } }))).toEqual([]);
+    const away = { discovered: true, reachable: false, totalCostUsd: 12.5 };
+    expect(connectedTools(triad({ seorak: away }))).toEqual([]);
+  });
+
+  it('says in plain words what the others recorded, and never that a design check passed', () => {
+    const seorak = { discovered: true, reachable: true, totalCostUsd: 12.5 };
+    expect(
+      connectedTools(
+        triad({
+          seorak: { ...seorak, rateLimitHeadroomPct: 40.2 },
+          palate: { discovered: true, designChecksCount: 1 },
+          noru: { mcpConfigured: true, visualCapturesCount: 2 },
+        }),
+      ),
+    ).toEqual([
+      { name: 'Seorak', detail: '$12.50 spent · 40% of the usage limit left', tone: 'ok' },
       { name: 'Palate', detail: '1 design check recorded', tone: 'muted' },
-    ]);
-  });
-
-  it('shows the cost and headroom Seorak reported, and only while it answers', () => {
-    const seorak = { discovered: true, totalCostUsd: 12.5, rateLimitHeadroomPct: 40.2 };
-    expect(connectedTools(triad({ seorak: { ...seorak, reachable: true } }))).toEqual([
-      { name: 'Seorak', detail: 'online · $12.50 · 40% headroom', tone: 'ok' },
-    ]);
-    expect(connectedTools(triad({ seorak: { ...seorak, reachable: false } }))).toEqual([
-      { name: 'Seorak', detail: 'offline', tone: 'muted' },
-    ]);
-  });
-
-  it('does not call Noru connected because it is installed', () => {
-    expect(connectedTools(triad({ noru: { discovered: true } }))).toEqual([
-      { name: 'Noru', detail: 'no captures recorded', tone: 'muted' },
-    ]);
-    const used = triad({ noru: { mcpConfigured: true, visualCapturesCount: 2 } });
-    expect(connectedTools(used)).toEqual([
-      { name: 'Noru', detail: '2 captures recorded', tone: 'ok' },
+      { name: 'Noru', detail: '2 screen captures recorded', tone: 'ok' },
     ]);
   });
 });
