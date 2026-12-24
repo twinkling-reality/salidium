@@ -21,7 +21,9 @@ const home = vi.hoisted(() => {
   process.env.SALIDIUM_HOME = path;
   return path;
 });
-const { runForgetCommand, runRetentionCommand, runStorageCommand } = await import('./ingest.ts');
+const { runForgetCommand, runPinCommand, runRetentionCommand, runStorageCommand } = await import(
+  './ingest.ts'
+);
 const { runConfigCommand, runExplanationsCommand } = await import('./service.ts');
 const { changeLiveConfig } = await import('./shared.ts');
 
@@ -139,6 +141,70 @@ describe('storage forget --all', () => {
       });
     } finally {
       await daemon?.stop();
+    }
+  });
+});
+
+describe('one session, by its id', () => {
+  it('is pinned and forgotten also while Salidium runs', async () => {
+    await startOnce();
+    const id = 'claude-code:one';
+    const before = new SqliteStore(db);
+    for (const name of [id, 'claude-code:other'])
+      before.upsertSession({
+        id: name,
+        provider: 'claude-code',
+        providerSessionId: name.slice(12),
+        cwd: '/repo',
+        title: 'Rotate the keys',
+        status: 'ended',
+        lastEventAt: '2026-08-18T00:00:00.000Z',
+        latestSeq: 0,
+        counts: {},
+      } as never);
+    before.close();
+    // A folder stands for whatever cannot be removed.
+    mkdirSync(join(home, 'spool/pending/_1.ready.json.unattributed'), { recursive: true });
+    const kept = () => {
+      const store = new SqliteStore(db, { readOnly: true });
+      try {
+        const known = [id, 'claude-code:other'].filter((name) => store.getSession(name));
+        return { known, pinned: store.pinnedSessionIds() };
+      } finally {
+        store.close();
+      }
+    };
+    let errors = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors += String(chunk);
+      return true;
+    });
+    const daemon = await startDaemon({
+      home,
+      userHome,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    try {
+      expect(await runPinCommand('pin', id)).toBe(0);
+      expect(kept().pinned).toEqual([id]);
+      expect(await runPinCommand('unpin', id)).toBe(0);
+      expect(kept().pinned).toEqual([]);
+      expect(await runPinCommand('pin', 'claude-code:none')).toBe(1);
+
+      expect(await runForgetCommand('claude-code:none', true)).toBe(1);
+      expect(await runForgetCommand(id, false)).toBe(2);
+      expect(kept().known).toHaveLength(2);
+      errors = '';
+      expect(await runForgetCommand(id, true)).toBe(0);
+      expect(kept().known).toEqual(['claude-code:other']);
+      expect(output).toContain(`Forgot ${id}.`);
+      expect(errors).toMatch(/^Not removed: hook payloads set aside/);
+    } finally {
+      await daemon.stop();
     }
   });
 });

@@ -1038,12 +1038,10 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       if (sessionId === undefined) return badEncoding(res);
       const rest = m[2] ?? '';
       if (req.method === 'DELETE' && rest === '') {
-        registry.forget(sessionId);
+        const leftBehind = [...registry.forget(sessionId)];
         const erased = await registry.eraseForgotten().catch(() => false);
-        return json(res, 200, {
-          ok: true,
-          ...(erased ? {} : { leftBehind: [REST_IS_ERASED_LATER] }),
-        });
+        if (!erased) leftBehind.push(REST_IS_ERASED_LATER);
+        return json(res, 200, { ok: true, ...(leftBehind.length > 0 ? { leftBehind } : {}) });
       }
       if (req.method === 'POST' && rest === 'personalized-presentation' && deps.settings) {
         const result = await deps.settings.personalize(sessionId);
