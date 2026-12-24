@@ -118,7 +118,7 @@ export interface HttpServerDeps {
     deleteStorage?: (
       scope: StorageDeletionScope,
       expectedSessions: number | undefined,
-    ) => AppliedStorageDeletion;
+    ) => AppliedStorageDeletion | Promise<AppliedStorageDeletion>;
     compactStorage?: () => Promise<StorageCompactResult>;
   };
   projectMapRepositories?: {
@@ -837,7 +837,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       const parsed = StorageDeletionRequestSchema.safeParse(payload);
       if (!parsed.success) return json(res, 400, { error: 'invalid deletion request' });
       try {
-        const outcome = deps.operations.deleteStorage(
+        const outcome = await deps.operations.deleteStorage(
           parsed.data.scope,
           parsed.data.expectedSessions,
         );
@@ -1040,6 +1040,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       const rest = m[2] ?? '';
       if (req.method === 'DELETE' && rest === '') {
         registry.forget(sessionId);
+        // The daemon erases what an error left here as soon as it can.
+        await registry.eraseForgotten().catch(() => false);
         return json(res, 200, { ok: true });
       }
       if (req.method === 'POST' && rest === 'personalized-presentation' && deps.settings) {

@@ -222,6 +222,14 @@ missing, as on a disk that is not mounted, its sessions stay too; a task folder 
 pattern and was cleared away does not count. A session in a provider's database stays while that
 database was written within the limit and holds something Salidium has not read, for instance while
 collection is paused or the provider is not enabled.
+
+Every removal has two parts. One short transaction writes the tombstone and takes the session row
+away, so the session is out of every list at once and every other session is untouched. What it
+recorded follows in transactions of at most a few hundred rows, in slices of 40 ms between other
+work, so the write-ahead log stays near its checkpoint size whatever is removed. A tombstone without
+a session row that still has records is the only mark of unfinished work, so a stop needs no journal:
+the next start finds them. Until then nothing reads them, and an expired session that starts again
+is erased to the end first.
 Aggregate token usage is rolled forward before automatic
 expiry. `salidium retention compact` performs an integrity-checked offline compaction. It is refused
 before it starts unless the disk has room for what the store holds twice: once in SQLite's temporary

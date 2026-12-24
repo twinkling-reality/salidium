@@ -321,6 +321,13 @@ export interface SalidiumStore {
   isSessionTombstoned(sessionId: string): boolean;
   sessionTombstone(sessionId: string): SessionTombstone | undefined;
   forgetSession(sessionId: string, now?: Date): boolean;
+  /**
+   * Erases what forgotten sessions recorded, for about `sliceMs` or to the end, all of them or one.
+   * Forgetting only takes a session out of every list, in one short transaction; this follows in many
+   * small ones, so the write log stays small, and what a stop leaves is found again by any later
+   * call. Returns whether nothing is left.
+   */
+  eraseForgotten?(options?: { sliceMs?: number; sessionId?: string }): boolean;
   previewStorageDeletion?(
     scope: StorageDeletionScope,
     now?: Date,

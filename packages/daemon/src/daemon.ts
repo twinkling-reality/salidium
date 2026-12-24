@@ -356,6 +356,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     log.warn('the store is damaged', { path: paths.db, err: damage });
   });
   let logRetryTimer: NodeJS.Timeout | undefined;
+  let eraseRetryTimer: NodeJS.Timeout | undefined;
   try {
     const copies = removeStaleStoreCopies(paths.db);
     if (copies > 0)
@@ -460,6 +461,22 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     }, 2_000);
     logRetryTimer.unref();
   };
+  /** Whether nothing of a forgotten session is left in the store. Otherwise it is tried again. */
+  const eraseForgotten = async (): Promise<boolean> => {
+    try {
+      if (!(await registry.eraseForgotten())) return false;
+      emptyLog();
+      return true;
+    } catch (err) {
+      log.warn('erasing forgotten sessions stopped; it goes on later', { err: String(err) });
+      eraseRetryTimer ??= setTimeout(() => {
+        eraseRetryTimer = undefined;
+        void eraseForgotten();
+      }, 30_000);
+      eraseRetryTimer.unref();
+      return false;
+    }
+  };
   let lastRecordedAt = Date.now();
   registry.subscribeAll(() => {
     lastRecordedAt = Date.now();
@@ -468,7 +485,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     const erased = eraseOutsideStore(config.home, removed);
     for (const problem of erased.problems)
       log.warn('something about forgotten sessions could not be removed', { what: problem });
-    emptyLog();
+    void eraseForgotten();
     return erased.problems;
   };
   registry.onForgottenActivity = (sessionId, since) => {
@@ -985,29 +1002,34 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       storageComposition: () => composition,
       analyzeStorage,
       previewStorageDeletion: (scope) => registry.previewDeletion(scope),
-      deleteStorage: (scope, expectedSessions) => {
+      deleteStorage: async (scope, expectedSessions) => {
         const outcome = registry.deleteSessions(scope, expectedSessions);
-        if (outcome.status === 'deleted') {
-          if (scope.kind === 'retention') {
-            configBackend.update({ retention: { days: scope.days } });
-            applyOperationalConfig();
-          }
-          if (compositionWorker) {
-            const running = compositionWorker;
-            compositionWorker = undefined;
-            void running.terminate();
-            analyzeStorage();
-          } else if (composition.state === 'ready') {
-            analyzeStorage();
-          }
-          refreshHealthSampling?.();
+        if (outcome.status !== 'deleted') return outcome;
+        if (scope.kind === 'retention') {
+          configBackend.update({ retention: { days: scope.days } });
+          applyOperationalConfig();
         }
-        return outcome;
+        const measureAgain = compositionWorker !== undefined || composition.state === 'ready';
+        // Its long read would keep the write log from being used again while the rest is erased.
+        const measuring = compositionWorker;
+        compositionWorker = undefined;
+        await measuring?.terminate();
+        const erased = await eraseForgotten();
+        if (stopped) return outcome;
+        if (measureAgain) analyzeStorage();
+        refreshHealthSampling?.();
+        if (erased) return outcome;
+        const leftBehind = [
+          ...(outcome.result.leftBehind ?? []),
+          'the rest of what was recorded, which Salidium erases once it can write to its store again',
+        ];
+        return { ...outcome, result: { ...outcome.result, leftBehind } };
       },
       compactStorage: async () => {
         if (store.usageBackfillProgress?.().complete === false) {
           throw new Error('historical usage preparation must finish before compacting the store');
         }
+        await eraseForgotten();
         const shortage = existsSync(paths.db) ? compactionShortage(paths.db) : undefined;
         if (shortage) throw new Error(shortage);
         const wasMeasuring = composition.state === 'ready' || composition.state === 'running';
@@ -1299,6 +1321,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     locations.stop();
     sharedFolders.stop();
     if (logRetryTimer) clearInterval(logRetryTimer);
+    if (eraseRetryTimer) clearTimeout(eraseRetryTimer);
     await historyCleaning.stop();
     await historyWarmup.stop();
     await companion.close();
@@ -1459,6 +1482,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       });
     };
     startUsageBackfillWorker();
+    // What a stop in the middle of a deletion left.
+    void eraseForgotten();
     if (overrides.historyWarmup !== false) {
       historyCleaning.start();
       void historyCleaning.sessionsSettled().then(() => {

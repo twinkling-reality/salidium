@@ -131,10 +131,21 @@ const PAGES_CLEAN_KEY = 'pages_clean';
 const WIPE_TABLE = 'wipe_free_pages';
 const WIPE_SLICE_BYTES = 8 * 1024 * 1024;
 
+/** What a session recorded, and how many rows of it one transaction erases. A checkpoint can be large. */
+const ERASED_BY_ROWS = [
+  { table: 'events', key: 'seq', rows: 200 },
+  { table: 'changes', key: 'seq, ordinal', rows: 200 },
+  { table: 'checkpoints', key: 'seq', rows: 1 },
+  { table: 'raw_record_fingerprints', key: 'event_id', rows: 200 },
+  { table: 'usage_messages', key: 'lane, message_id', rows: 200 },
+] as const;
+
 export class SqliteStore implements SalidiumStore {
   private readonly db: DatabaseSync;
   private readonly eventsHaveRowid: boolean;
   private readonly stmts;
+  /** Forgotten sessions of which records are still in the file, read from it at the first use. */
+  private unerased: Set<string> | undefined;
 
   /**
    * `readOnly` opens the store for inspection: no DDL, no migration, no write lock taken against a
@@ -596,16 +607,21 @@ export class SqliteStore implements SalidiumStore {
             AND NOT EXISTS (SELECT 1 FROM session_pins p WHERE p.session_id = s.id)
             AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE x.value = s.id)`,
       ),
-      deleteEventsRetained: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
-      deleteChangesRetained: this.db.prepare('DELETE FROM changes WHERE session_id = ?'),
-      deleteCheckpointsRetained: this.db.prepare('DELETE FROM checkpoints WHERE session_id = ?'),
-      deleteFingerprintsRetained: this.db.prepare(
-        'DELETE FROM raw_record_fingerprints WHERE session_id = ?',
+      unerasedSessions: this.db.prepare(
+        `SELECT t.session_id AS id FROM session_tombstones t
+          WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = t.session_id)
+            AND (${ERASED_BY_ROWS.map(({ table }) => `EXISTS (SELECT 1 FROM ${table} r WHERE r.session_id = t.session_id)`).join(' OR ')})`,
       ),
-      deleteFingerprintConflictsRetained: this.db.prepare(
-        'DELETE FROM raw_fingerprint_conflicts WHERE session_id = ?',
+      eraseRows: ERASED_BY_ROWS.map(({ table, key, rows }) => ({
+        rows,
+        statement: this.db.prepare(
+          `DELETE FROM ${table} WHERE session_id = ?1 AND (${key}) IN
+             (SELECT ${key} FROM ${table} WHERE session_id = ?1 LIMIT ?2)`,
+        ),
+      })),
+      deleteFingerprintConflicts: this.db.prepare(
+        'DELETE FROM raw_fingerprint_conflicts WHERE session_id IN (SELECT value FROM json_each(?))',
       ),
-      deleteUsageMessages: this.db.prepare('DELETE FROM usage_messages WHERE session_id = ?'),
       deleteSessionUsage: this.db.prepare('DELETE FROM session_usage WHERE session_id = ?'),
       deleteSessionRetained: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
       deletionCandidatesById: this.db.prepare(
@@ -896,6 +912,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   latestCheckpoint(sessionId: string, reducerVersion: string): CheckpointRow | undefined {
+    if (this.notErased().has(sessionId)) return undefined;
     const row = this.stmts.latestCheckpoint.get(sessionId, reducerVersion) as
       | { seq: number; reducer_version: string; state_json: EncodedJson }
       | undefined;
@@ -949,6 +966,7 @@ export class SqliteStore implements SalidiumStore {
     untilSeq = Number.MAX_SAFE_INTEGER,
     limit = 100_000,
   ): StoredEvent[] {
+    if (this.notErased().has(sessionId)) return [];
     const rows = this.stmts.eventsAfter.all(sessionId, afterSeq, untilSeq, limit) as Array<{
       json: EncodedJson;
     }>;
@@ -956,6 +974,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   eventById(sessionId: string, eventId: string): StoredEvent | undefined {
+    if (this.notErased().has(sessionId)) return undefined;
     const row = this.stmts.eventById.get(sessionId, eventId) as { json: EncodedJson } | undefined;
     return row ? decodeEventJson(row.json) : undefined;
   }
@@ -976,6 +995,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   latestSeq(sessionId: string): number {
+    if (this.notErased().has(sessionId)) return -1;
     const row = this.stmts.latestSeq.get(sessionId) as { s: number | null } | undefined;
     return row?.s ?? -1;
   }
@@ -992,6 +1012,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   changesRange(sessionId: string, afterSeq: number, untilSeq: number): SemanticChange[] {
+    if (this.notErased().has(sessionId)) return [];
     const rows = this.stmts.changesRange.all(sessionId, afterSeq, untilSeq) as Array<{
       json: string;
     }>;
@@ -1013,6 +1034,7 @@ export class SqliteStore implements SalidiumStore {
     // working for exactly the people with the most to measure.
     for (const row of this.stmts.agentText.iterate()) {
       const r = row as unknown as { session_id: string; kind: string; json: EncodedJson };
+      if (this.notErased().has(r.session_id)) continue;
       const e = decodeEventJson(r.json) as StoredEvent & {
         text?: string;
         lastMessage?: string;
@@ -1493,6 +1515,7 @@ export class SqliteStore implements SalidiumStore {
     if (!this.usageBackfillProgress().complete)
       throw new Error('historical usage preparation must finish before retention can delete data');
     const cutoff = preview.cutoff;
+    const ids = preview.sessions.map((row) => row.id);
     this.transaction(() => {
       for (const row of preview.sessions) {
         const session = this.getSession(row.id);
@@ -1514,36 +1537,67 @@ export class SqliteStore implements SalidiumStore {
             usage.cache_read_tokens,
             usage.cache_write_tokens,
           );
-        this.stmts.insertTombstone.run(row.id, now.toISOString(), cutoff, `retention:${policy}`);
-        this.stmts.deleteEventsRetained.run(row.id);
-        this.stmts.deleteChangesRetained.run(row.id);
-        this.stmts.deleteCheckpointsRetained.run(row.id);
-        this.stmts.deleteFingerprintsRetained.run(row.id);
-        this.stmts.deleteFingerprintConflictsRetained.run(row.id);
-        this.stmts.deleteUsageMessages.run(row.id);
-        this.stmts.deleteSessionUsage.run(row.id);
-        this.stmts.deleteSessionRetained.run(row.id);
       }
+      this.takeOut(ids, now.toISOString(), cutoff, `retention:${policy}`);
     });
+    this.toErase(ids);
     return preview;
   }
 
   /** Explicit Forget is immediate and keeps the same anti-resurrection tombstone as retention. */
   forgetSession(sessionId: string, now = new Date()): boolean {
     if (!this.getSession(sessionId)) return false;
-    this.transaction(() => {
-      this.stmts.insertTombstone.run(sessionId, now.toISOString(), now.toISOString(), 'forgotten');
-      this.stmts.deleteEventsRetained.run(sessionId);
-      this.stmts.deleteChangesRetained.run(sessionId);
-      this.stmts.deleteCheckpointsRetained.run(sessionId);
-      this.stmts.deleteFingerprintsRetained.run(sessionId);
-      this.stmts.deleteFingerprintConflictsRetained.run(sessionId);
-      this.stmts.deleteUsageMessages.run(sessionId);
-      this.stmts.deleteSessionUsage.run(sessionId);
-      this.stmts.deleteSessionRetained.run(sessionId);
-      this.stmts.unpinSession.run(sessionId);
-    });
+    const at = now.toISOString();
+    this.transaction(() => this.takeOut([sessionId], at, at, 'forgotten'));
+    this.toErase([sessionId]);
     return true;
+  }
+
+  /** Takes sessions out of every list for good. What they recorded follows in `eraseForgotten`. */
+  private takeOut(ids: readonly string[], deletedAt: string, cutoff: string, reason: string): void {
+    for (const id of ids) {
+      this.stmts.insertTombstone.run(id, deletedAt, cutoff, reason);
+      this.stmts.deleteSessionUsage.run(id);
+      this.stmts.deleteSessionRetained.run(id);
+      this.stmts.unpinSession.run(id);
+    }
+    this.stmts.deleteFingerprintConflicts.run(JSON.stringify(ids));
+  }
+
+  /** Only after the commit: a session that is still there must never be in this set. */
+  private toErase(ids: readonly string[]): void {
+    const left = this.notErased();
+    for (const id of ids) left.add(id);
+  }
+
+  private notErased(): Set<string> {
+    this.unerased ??= new Set(
+      (this.stmts.unerasedSessions.all() as Array<{ id: string }>).map(({ id }) => id),
+    );
+    return this.unerased;
+  }
+
+  eraseForgotten(options: { sliceMs?: number; sessionId?: string } = {}): boolean {
+    const left = this.notErased();
+    const until = Date.now() + (options.sliceMs ?? Number.POSITIVE_INFINITY);
+    const ids = options.sessionId === undefined ? [...left] : [options.sessionId];
+    for (const id of ids) {
+      if (!left.has(id)) continue;
+      while (!this.eraseSome(id)) if (Date.now() >= until) return false;
+      left.delete(id);
+      if (Date.now() >= until) break;
+    }
+    return options.sessionId === undefined ? left.size === 0 : !left.has(options.sessionId);
+  }
+
+  /** One small transaction. True when nothing of the session is left. */
+  private eraseSome(sessionId: string): boolean {
+    return this.immediateTransaction(() => {
+      if (this.stmts.sessionExists.get(sessionId)) return true;
+      for (const { statement, rows } of this.stmts.eraseRows)
+        if (Number(statement.run(sessionId, rows).changes) >= rows) return false;
+      return true;
+    });
   }
 
   private deletionCandidateRows(
@@ -1675,7 +1729,7 @@ export class SqliteStore implements SalidiumStore {
     excludeSessionIds: readonly string[] = [],
     expectedSessions?: number,
   ): AppliedStorageDeletion {
-    return this.immediateTransaction(() => {
+    const applied = this.immediateTransaction((): AppliedStorageDeletion => {
       const { rows, summary } = this.deletionOf(scope, now, excludeSessionIds);
       if (expectedSessions !== undefined && summary.sessions !== expectedSessions) {
         return { status: 'conflict', current: summary };
@@ -1715,17 +1769,13 @@ export class SqliteStore implements SalidiumStore {
               usage.cache_write_tokens,
             );
         }
-        this.stmts.insertTombstone.run(row.id, deletedAt, cutoff, reason);
-        this.stmts.deleteEventsRetained.run(row.id);
-        this.stmts.deleteChangesRetained.run(row.id);
-        this.stmts.deleteCheckpointsRetained.run(row.id);
-        this.stmts.deleteFingerprintsRetained.run(row.id);
-        this.stmts.deleteFingerprintConflictsRetained.run(row.id);
-        this.stmts.deleteUsageMessages.run(row.id);
-        this.stmts.deleteSessionUsage.run(row.id);
-        this.stmts.deleteSessionRetained.run(row.id);
-        this.stmts.unpinSession.run(row.id);
       }
+      this.takeOut(
+        rows.map((row) => row.id),
+        deletedAt,
+        cutoff,
+        reason,
+      );
       if (scope.kind === 'all') {
         this.stmts.clearUsageRollups.run();
         this.stmts.completeEmptyUsageBackfill.run();
@@ -1745,6 +1795,8 @@ export class SqliteStore implements SalidiumStore {
         removedUserSessionIds: rows.filter((row) => !row.internal).map((row) => row.id),
       };
     });
+    if (applied.status === 'deleted') this.toErase(applied.removedSessionIds);
+    return applied;
   }
 
   /*
@@ -2018,6 +2070,7 @@ export class SqliteStore implements SalidiumStore {
    * The daemon does the same in the background.
    */
   eraseRemoved(): boolean {
+    this.eraseForgotten();
     if (!this.pagesAreClean() && !this.rebuildPages()) while (!this.wipeFreePages());
     return this.truncateLog();
   }
@@ -2026,6 +2079,7 @@ export class SqliteStore implements SalidiumStore {
   compact(): { beforeBytes: number; afterBytes: number } {
     if (!this.usageBackfillProgress().complete)
       throw new Error('historical usage preparation must finish before compacting the store');
+    this.eraseForgotten();
     const path = this.db.location();
     const shortage = path ? compactionShortage(path) : undefined;
     if (shortage) throw new Error(shortage);

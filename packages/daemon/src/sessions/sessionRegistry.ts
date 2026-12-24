@@ -87,6 +87,9 @@ function callOf(event: CanonicalEvent): string | undefined {
 
 const isResult = ({ kind }: CanonicalEvent) => kind === 'tool.completed' || kind === 'tool.failed';
 
+/** Hooks and requests are answered after each of these. */
+const ERASE_SLICE_MS = 40;
+
 export class SessionRegistry {
   private readonly store: SalidiumStore;
   private readonly live = new Map<string, SessionCoordinator>();
@@ -108,6 +111,8 @@ export class SessionRegistry {
   onRemoved: ((removed: readonly string[] | 'all') => readonly string[]) | undefined;
   /** Whether all work in a provider's database is read. Nobody reads one until this is set. */
   hasReadDatabase: (path: string) => boolean = () => false;
+  private erasing: Promise<boolean> | undefined;
+  private closed = false;
   private readonly reportedForgotten = new Set<string>();
   /** The opening record of a session that retention removed, held until new work arrives. */
   private readonly earlierStarts = new Map<string, CanonicalEvent>();
@@ -319,6 +324,8 @@ export class SessionRegistry {
       : events;
     const tombstone = this.store.sessionTombstone(sessionId);
     const wanted = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, outside) : outside;
+    // Its new events must not be counted on from the old ones, nor be erased with them.
+    if (tombstone && wanted.length > 0) this.store.eraseForgotten?.({ sessionId });
     if (wanted.length === 0) return 0;
     return this.get(sessionId, hint).ingest(wanted, hint?.fingerprintOrigin, hint?.call);
   }
@@ -729,6 +736,27 @@ export class SessionRegistry {
     }
   }
 
+  /**
+   * Erases what forgotten sessions recorded, between other work. True when nothing of it is left.
+   * What a stop or an error leaves is taken up by the next call, also after a restart.
+   */
+  eraseForgotten(): Promise<boolean> {
+    this.erasing ??= this.eraseInSlices();
+    return this.erasing;
+  }
+
+  private async eraseInSlices(): Promise<boolean> {
+    try {
+      for (;;) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (this.closed) return false;
+        if (this.store.eraseForgotten?.({ sliceMs: ERASE_SLICE_MS }) ?? true) return true;
+      }
+    } finally {
+      this.erasing = undefined;
+    }
+  }
+
   previewDeletion(scope: StorageDeletionScope, now = new Date()): StorageDeletionPreview {
     this.flushAll();
     if (!this.store.previewStorageDeletion) {
@@ -827,6 +855,7 @@ export class SessionRegistry {
   }
 
   close(): void {
+    this.closed = true;
     if (this.evictTimer) clearInterval(this.evictTimer);
     for (const c of this.live.values()) c.close();
     this.live.clear();

@@ -543,7 +543,8 @@ export async function runStorageCommand(
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ scope }),
-          signal: AbortSignal.timeout(10_000),
+          // It answers when nothing of the sessions is left, which takes a while in a large store.
+          signal: AbortSignal.timeout(10 * 60_000),
         },
       );
       if (!response.ok) {

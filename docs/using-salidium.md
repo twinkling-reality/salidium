@@ -320,7 +320,12 @@ and preserves source cursors so deleted transcripts are not re-imported.
 A deletion overwrites what it removes, in the store file and in its write-ahead log, and also
 removes the Explorer's record of those sessions and any hook payload set aside that belongs to
 them. Forgetting everything removes all set aside payloads and the Explorer's copies of source
-files too. If something there cannot be removed, the command and the storage panel name it. A store
+files too. If something there cannot be removed, the command and the storage panel name it.
+
+The sessions leave every list at once. What they recorded is then erased in small steps while
+Salidium goes on recording, so a deletion needs only a little free disk, and the command and the
+storage panel say that it is done when nothing is left. If Salidium is stopped in the middle, it goes
+on at its next start. A store
 that was larger than 2 GB when it was upgraded from version 0.9.0 or earlier can keep fragments of
 old text inside the file, as SQLite moves rows between pages; `salidium storage compact` writes the
 file anew and is the step that leaves none.

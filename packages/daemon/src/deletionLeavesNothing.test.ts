@@ -120,7 +120,7 @@ describe('deleting a session', () => {
   };
 
   for (const [name, remove] of Object.entries(ways))
-    it(`leaves none of what was recorded after ${name}`, () => {
+    it(`leaves none of what was recorded after ${name}`, async () => {
       const dir = mkdtempSync(join(tmpdir(), 'salidium-deletion-'));
       dirs.push(dir);
       const path = join(dir, 'store.db');
@@ -171,6 +171,7 @@ describe('deleting a session', () => {
       const store = new SqliteStore(path);
       const registry = new SessionRegistry(store);
       remove(registry, store);
+      expect(await registry.eraseForgotten()).toBe(true);
       registry.close();
       store.close();
 
