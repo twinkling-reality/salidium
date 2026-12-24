@@ -38,6 +38,7 @@ export type SetupPromptKind =
 
 const MAX_PROMPT_FILES = 15;
 const MAX_PROMPT_WARNINGS = 10;
+const MAX_PROMPT_RUNS = 8;
 
 function formatFileLine(file: FileRow, cwd?: string): string {
   const rel = shortHome(shortPath(file.path, cwd));
@@ -62,6 +63,16 @@ function formatRunLine(run: VerificationRow): string {
   const counts =
     run.counts?.total !== undefined ? ` (${run.counts.passed ?? 0}/${run.counts.total})` : '';
   return `- ${label}: ${status}${counts}`;
+}
+
+/** What still fails first, then the newest, so that no old failure pushes a later pass out. */
+function formatRunLines(runs: VerificationRow[], failing: VerificationRow[]): string[] {
+  const ordered = [...new Set([...failing, ...runs])];
+  const more = ordered.length - MAX_PROMPT_RUNS;
+  return [
+    ...ordered.slice(0, MAX_PROMPT_RUNS).map(formatRunLine),
+    ...(more > 0 ? [`- ...and ${more} more check${more === 1 ? '' : 's'}`] : []),
+  ];
 }
 
 function actionableReviewGroups(view: SessionView): ReviewGroup[] {
@@ -172,9 +183,7 @@ export function buildSessionHandoffPrompt(input: SessionPromptInput): string {
   if (view.verified.runs.length > 0) {
     lines.push('');
     lines.push('## Checks run');
-    for (const run of view.verified.runs.slice(-8)) {
-      lines.push(formatRunLine(run));
-    }
+    lines.push(...formatRunLines(view.verified.runs, truth.failingRuns));
   }
 
   if (warnings.length > 0) {
@@ -340,9 +349,7 @@ export function buildSessionMarkdownSummary(input: SessionPromptInput): string {
 
   if (view.verified.runs.length > 0) {
     lines.push('## Verification');
-    for (const run of view.verified.runs.slice(-8)) {
-      lines.push(formatRunLine(run));
-    }
+    lines.push(...formatRunLines(view.verified.runs, truth.failingRuns));
     lines.push('');
   }
 

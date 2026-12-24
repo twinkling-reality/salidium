@@ -132,6 +132,42 @@ describe('agentPrompts', () => {
     expect(fix).toContain('Edited after last check');
   });
 
+  it('lists what still fails first, then the newest checks, and says how many more ran', () => {
+    // Nine failures with a pass between them, the newest first as in every view.
+    const runs = Array.from({ length: 10 }, (_, index) => ({
+      ...makeView().verified.runs[0],
+      callId: `run-${index}`,
+      at: `2026-12-20T12:0${9 - index}:00.000Z`,
+      command: 'npx vitest run',
+      outcome: index === 4 ? 'pass' : 'fail',
+      label: index === 4 ? 'the pass' : `failure ${index}`,
+    }));
+    const lint = { ...runs[9], method: 'lint', command: 'npm run lint', label: 'the lint' };
+    const listed = (rows: unknown[]) => {
+      const view = makeView({ verified: { runs: rows } as unknown as SessionView['verified'] });
+      const [handoff, summary] = [buildSessionHandoffPrompt, buildSessionMarkdownSummary].map(
+        (build) =>
+          build({ sessionId: 'sess-1', view, cwd: '/repo' })
+            .split('\n')
+            .filter((line) => /^- (failure \d|the |\.\.\.and)/.test(line))
+            .map((line) => line.replace(/^- |:.*$/g, '')),
+      );
+      expect(summary).toEqual(handoff);
+      return handoff;
+    };
+    const newest = ['failure 0', 'failure 1', 'failure 2', 'failure 3', 'the pass', 'failure 5'];
+    expect(listed(runs)).toEqual([...newest, 'failure 6', 'failure 7', '...and 2 more checks']);
+    // Old, but no pass has answered it.
+    expect(listed([...runs, lint])).toEqual([
+      'failure 0',
+      'the lint',
+      ...newest.slice(1),
+      'failure 6',
+      '...and 3 more checks',
+    ]);
+    expect(listed(runs.slice(4))).toHaveLength(6);
+  });
+
   it('builds clean Markdown summaries without em or en dashes', () => {
     const md = buildSessionMarkdownSummary({
       sessionId: 'claude-code:s1',
