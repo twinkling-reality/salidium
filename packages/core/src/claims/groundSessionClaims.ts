@@ -187,20 +187,27 @@ function namedInPassingTestCommand(referent: string, state: RunState): Verificat
 
 /** `pay.ts` is not named by `prepay.ts`. */
 function namesFile(command: string, base: string): boolean {
-  if (!base) return false;
+  // A session has thousands of commands, and nearly none of them holds the name at all.
+  if (!base || !command.includes(base)) return false;
   const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?:^|[^\\w.-])${escaped}(?![\\w-])`).test(command);
 }
 
-/** Whether a command, which no edit tool reports, may have changed the file. */
-function changedByCommand(referent: string, state: RunState): boolean {
-  const base = basename(normalizeRefPath(referent));
-  return Object.values(state.activities).some(
-    (a) =>
-      a.input.kind === 'command' &&
-      namesFile(a.input.command, base) &&
-      mayWriteFiles(a.input.command),
+/** Tells whether a command, which no edit tool reports, may have changed a file. */
+function commandChanges(state: RunState): (referent: string) => boolean {
+  const commands = Object.values(state.activities).flatMap(({ input }) =>
+    input.kind === 'command' ? [input.command] : [],
   );
+  const known = new Map<string, boolean>();
+  return (referent) => {
+    const base = basename(normalizeRefPath(referent));
+    let answer = known.get(base);
+    if (answer === undefined) {
+      answer = commands.some((command) => namesFile(command, base) && mayWriteFiles(command));
+      known.set(base, answer);
+    }
+    return answer;
+  };
 }
 
 function closureForMatchedFiles(matched: ReadonlyArray<FileRow>): {
@@ -255,8 +262,9 @@ function collectFileEditTimeline(state: RunState): FileEditEvent[] {
       timeline.push({ path: ch.path, seq, at, turnId: act.turnId });
     }
   }
+  const seen = new Set(timeline.map((e) => `${e.seq} ${e.path}`));
   for (const f of Object.values(state.files)) {
-    if (!timeline.some((e) => e.path === f.path && e.seq === f.lastChangeSeq)) {
+    if (!seen.has(`${f.lastChangeSeq} ${f.path}`)) {
       timeline.push({
         path: f.path,
         seq: f.lastChangeSeq,
@@ -446,6 +454,7 @@ function groundPlanItem(
   state: RunState,
   citedFiles: string[],
   matchedRows: FileRow[],
+  changedByCommand: (referent: string) => boolean,
 ): Grounding {
   const plain = (reason: string): Grounding => ({
     grounding: 'unverifiable',
@@ -467,7 +476,7 @@ function groundPlanItem(
       reason: 'The test file it names ran and passed',
       refs: [`call:${passes[0].callId}`],
     };
-  if (citedFiles.some((cf) => changedByCommand(cf, state)))
+  if (citedFiles.some((cf) => changedByCommand(cf)))
     return plain('No edit tool changed the named file. A command ran that may have');
   return plain(`${NO_EDIT}of ${citedFiles.map(basename).join(', ')} was recorded`);
 }
@@ -482,6 +491,7 @@ export function groundSessionClaimsAndPlan(
 ): SessionGroundingSummary {
   const fileRows = view.changes.files;
   const editTimeline = collectFileEditTimeline(state);
+  const changedByCommand = commandChanges(state);
   const match = (citedFiles: readonly string[]): FileRow[] => {
     const rows = new Map<string, FileRow>();
     for (const cf of citedFiles)
@@ -497,6 +507,7 @@ export function groundSessionClaimsAndPlan(
       state,
       citedFiles,
       matchedRows,
+      changedByCommand,
     );
     return {
       id: item.id,
@@ -633,7 +644,7 @@ export function groundSessionClaimsAndPlan(
         if (matchedRows.length > 0) return fromFiles();
         if (!turn?.endedAt && view.strip.status === 'working')
           return reported('In-flight approach; file not yet modified');
-        if (citedFiles.some((cf) => changedByCommand(cf, state)))
+        if (citedFiles.some((cf) => changedByCommand(cf)))
           return reported('No edit tool changed the named file. A command ran that may have');
         return reported(`${NO_EDIT}of ${citedFiles.map(basename).join(', ')} was recorded`);
       }
@@ -669,8 +680,7 @@ export function groundSessionClaimsAndPlan(
         if (PAST_MOD_VERB.test(c.text) || SUMMARY_DONE_LEAD.test(c.text)) {
           const untouched = filterModifiedReferents(c.text, citedFiles).filter(
             (cf) =>
-              matchReferentToFileRows(cf, state, fileRows).length === 0 &&
-              !changedByCommand(cf, state),
+              matchReferentToFileRows(cf, state, fileRows).length === 0 && !changedByCommand(cf),
           );
           if (untouched.length > 0)
             return reported(`${NO_EDIT}of ${untouched.map(basename).join(', ')} was recorded`);

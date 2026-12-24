@@ -364,13 +364,15 @@ export interface SessionView {
 
 export function projectSession(state: RunState, now: number = Date.now()): SessionView {
   const status = effectiveStatus(state, now);
+  const known = lookUp(state);
   const verificationRows = [...state.verifications]
     .sort(compareRuns)
-    .map((v) => toVerificationRow(state, v));
+    .map((v) => toVerificationRow(state, known, v));
   const latestVerification = verificationRows[verificationRows.length - 1];
   const files = Object.values(state.files).sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   const lastEditSeq = files.reduce((max, f) => Math.max(max, f.lastChangeSeq ?? 0), 0);
   const judged = judgeSession(state);
+  const uncovered = new Set(judged.uncovered);
   const openReview = state.review.filter((r) => r.resolvedSeq === undefined);
   const attention = openReview.filter((r) => r.severity !== 'info');
   const reviewRows = openReview
@@ -528,14 +530,14 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     changes: {
       glance: changesGlance(state),
       files: files.map((f) =>
-        toFileRow(state, f, judged.covered.get(f.path), judged.aside.has(f.path)),
+        toFileRow(state, known, f, judged.covered.get(f.path), judged.aside.has(f.path)),
       ),
       commands: state.activityOrder
         .map((id) => ownEntry(state.activities, id))
         .filter((a): a is Activity =>
           Boolean(a && a.kind === 'command' && a.input.kind === 'command'),
         )
-        .map((a) => toCommandRow(state, a)),
+        .map((a) => toCommandRow(known, a)),
       commits: state.git.commits.map((c) => ({ sha: c.sha, at: c.at, callId: c.callId })),
       ...(unrecorded ? { unrecorded } : {}),
       ...(unread ? { unread } : {}),
@@ -546,24 +548,16 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
       summary: summarizeByMethod(verificationRows),
       byMethod: projectVerification({ history: state.verifications }, lastEditSeq, files.length > 0)
         .byMethod,
-      unverifiedFiles: files.filter((f) => judged.uncovered.includes(f)).map((f) => f.path),
+      unverifiedFiles: files.filter((f) => uncovered.has(f)).map((f) => f.path),
       ...(judged.uncovered.length > 0 ? { uncoveredBecause: whyUncovered(judged) } : {}),
       claims: state.claims.filter((c) => c.kind === 'verification').map((c) => claimLine(c)),
     },
     left,
-    turns: state.turns.map((t) => toTurnRow(state, t, verificationRows)),
+    turns: state.turns.map((t) => toTurnRow(state, known, t, verificationRows)),
     subagents: Object.values(state.subagents).map((s) => {
+      const edited = known.editedBy.get(s.id);
       const filesChanged = files
-        .filter(
-          (f) =>
-            f.lastAgentId === s.id ||
-            Object.values(state.activities).some(
-              (a) =>
-                a?.agentId === s.id &&
-                a.result?.kind === 'fileChanges' &&
-                a.result.changes.some((c) => c.path === f.path),
-            ),
-        )
+        .filter((f) => f.lastAgentId === s.id || edited?.has(f.path))
         .map((f) => f.path);
       // Without a record of its end, it cannot have outlived the session.
       const over =
@@ -594,6 +588,66 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   return {
     ...baseView,
     grounding: groundSessionClaimsAndPlan(state, baseView),
+  };
+}
+
+interface LookedUp {
+  turns: Map<string, Turn>;
+  /** Calls that ran a check. */
+  checks: Set<string>;
+  /** Files each agent changed with an edit tool. */
+  editedBy: Map<string, Set<string>>;
+  claimsOfTurn: Map<string | undefined, Claim[]>;
+  /** What may say why a file changed, by its turn or by its subagent, oldest first. */
+  reasonsOfTurn: Map<string | undefined, Claim[]>;
+  reasonsOfAgent: Map<string, Claim[]>;
+  latestEdit: string;
+  callsThatEdited: Set<string>;
+}
+
+/** What the rows of a report look up, gathered in one walk: a session can have thousands of each. */
+function lookUp(state: RunState): LookedUp {
+  const put = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
+    const list = map.get(key);
+    if (list) list.push(value);
+    else map.set(key, [value]);
+  };
+  const turns = new Map<string, Turn>();
+  for (const turn of state.turns) if (!turns.has(turn.id)) turns.set(turn.id, turn);
+  const editedBy = new Map<string, Set<string>>();
+  for (const a of Object.values(state.activities)) {
+    if (!a?.agentId || a.result?.kind !== 'fileChanges') continue;
+    const paths = editedBy.get(a.agentId) ?? new Set();
+    for (const change of a.result.changes) paths.add(change.path);
+    editedBy.set(a.agentId, paths);
+  }
+  const claimsOfTurn = new Map<string | undefined, Claim[]>();
+  const reasonsOfTurn = new Map<string | undefined, Claim[]>();
+  const reasonsOfAgent = new Map<string, Claim[]>();
+  for (const claim of state.claims) {
+    put(claimsOfTurn, claim.turnId, claim);
+    if (claim.kind !== 'approach' && claim.kind !== 'discovery' && claim.kind !== 'status')
+      continue;
+    if (claim.agentId) put(reasonsOfAgent, claim.agentId, claim);
+    else put(reasonsOfTurn, claim.turnId, claim);
+  }
+  for (const claims of [...reasonsOfTurn.values(), ...reasonsOfAgent.values()])
+    claims.sort((a, b) => a.ts.localeCompare(b.ts));
+  let latestEdit = '';
+  const callsThatEdited = new Set<string>();
+  for (const file of Object.values(state.files)) {
+    if (file.lastChangedAt > latestEdit) latestEdit = file.lastChangedAt;
+    callsThatEdited.add(file.lastCallId);
+  }
+  return {
+    turns,
+    checks: new Set(state.verifications.map((run) => run.callId)),
+    editedBy,
+    claimsOfTurn,
+    reasonsOfTurn,
+    reasonsOfAgent,
+    latestEdit,
+    callsThatEdited,
   };
 }
 
@@ -1096,8 +1150,10 @@ export function projectVerification(
   };
 }
 
-function toVerificationRow(state: RunState, v: Verification): VerificationRow {
-  const turn = v.turnId ? state.turns.find((t) => t.id === v.turnId) : undefined;
+function toVerificationRow(state: RunState, known: LookedUp, v: Verification): VerificationRow {
+  const turn = v.turnId ? known.turns.get(v.turnId) : undefined;
+  // One that began after the newest edit saw them all.
+  const sawAll = (v.startedAt ?? v.at) > known.latestEdit && !known.callsThatEdited.has(v.callId);
   const agentId = ownEntry(state.activities, v.callId)?.agentId;
   const note = explainRun(v);
   return {
@@ -1115,7 +1171,7 @@ function toVerificationRow(state: RunState, v: Verification): VerificationRow {
     epistemic: v.outcomeEpistemic,
     caveats: v.caveats,
     // Judged from the files, so a run that is recorded after the edit it missed is stale as well.
-    stale: v.stale || Object.values(state.files).some((file) => !beganAfter(v, file)),
+    stale: v.stale || (!sawAll && Object.values(state.files).some((file) => !beganAfter(v, file))),
     command: v.command,
     ...(v.check ? { check: v.check } : {}),
     ...(v.folder === undefined ? {} : { folder: v.folder }),
@@ -1180,15 +1236,16 @@ function groupReview(rows: ReviewRow[]): ReviewGroup[] {
 
 function toFileRow(
   state: RunState,
+  known: LookedUp,
   f: FileState,
   coveredBy: Verification | undefined,
   aside: boolean,
 ): FileRow {
   const turnIndexes = f.turnIds
-    .map((id) => state.turns.find((t) => t.id === id)?.index)
+    .map((id) => known.turns.get(id)?.index)
     .filter((i): i is number => i !== undefined);
   const lastTurnId = f.turnIds[f.turnIds.length - 1];
-  const reason = lastTurnId ? nearestReason(state, lastTurnId, f) : undefined;
+  const reason = lastTurnId ? nearestReason(state, known, lastTurnId, f) : undefined;
   const verificationLevel: 'test' | 'static-check' | 'none' =
     coveredBy === undefined ? 'none' : coveredBy.method === 'test' ? 'test' : 'static-check';
   return {
@@ -1218,18 +1275,17 @@ function toFileRow(
  * Nearest preceding narration by time (attributed, inferred binding). Files changed by a
  * subagent are explained by that subagent's own narration or its delegation description.
  */
-function nearestReason(state: RunState, turnId: string, f: FileState): Line | undefined {
+function nearestReason(
+  state: RunState,
+  known: LookedUp,
+  turnId: string,
+  f: FileState,
+): Line | undefined {
   const lane = f.lastAgentId;
-  const candidates = state.claims
-    .filter(
-      (c) =>
-        (lane ? c.agentId === lane : c.turnId === turnId && !c.agentId) &&
-        c.ts <= f.lastChangedAt &&
-        (c.kind === 'approach' || c.kind === 'discovery' || c.kind === 'status'),
-    )
-    .sort((a, b) => a.ts.localeCompare(b.ts));
+  const said = lane ? known.reasonsOfAgent.get(lane) : known.reasonsOfTurn.get(turnId);
+  const candidates = said?.filter((c) => c.ts <= f.lastChangedAt) ?? [];
   const name = basename(f.path).replace(/\.[^.]+$/, '');
-  const mention = [...candidates].reverse().find((c) => name.length > 2 && c.text.includes(name));
+  const mention = candidates.findLast((c) => name.length > 2 && c.text.includes(name));
   // The nearest words may be about another file. Then no reason was recorded for this one.
   const nearest = candidates[candidates.length - 1];
   const pick = mention ?? (nearest && !namesAFile(nearest.text) ? nearest : undefined);
@@ -1255,9 +1311,9 @@ function nearestReason(state: RunState, turnId: string, f: FileState): Line | un
   return undefined;
 }
 
-function toCommandRow(state: RunState, a: Activity): CommandRow {
+function toCommandRow(known: LookedUp, a: Activity): CommandRow {
   const input = a.input.kind === 'command' ? a.input : undefined;
-  const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
+  const turn = a.turnId ? known.turns.get(a.turnId) : undefined;
   return {
     callId: a.callId,
     command: input?.command ?? a.title,
@@ -1266,7 +1322,7 @@ function toCommandRow(state: RunState, a: Activity): CommandRow {
     status: a.status,
     exit: a.exit,
     durationMs: a.durationMs,
-    isVerification: state.verifications.some((v) => v.callId === a.callId),
+    isVerification: known.checks.has(a.callId),
     turnIndex: turn?.index,
     agentId: a.agentId,
   };
@@ -1334,7 +1390,13 @@ function leftSection(state: RunState): SessionView['left'] {
   };
 }
 
-function toTurnRow(state: RunState, t: Turn, verificationRows: VerificationRow[]): TurnRow {
+function toTurnRow(
+  state: RunState,
+  known: LookedUp,
+  t: Turn,
+  verificationRows: VerificationRow[],
+): TurnRow {
+  const checks = new Set(t.verificationIds);
   const activities = t.activityIds
     .map((id) => ownEntry(state.activities, id))
     .filter((a): a is Activity => Boolean(a));
@@ -1369,7 +1431,7 @@ function toTurnRow(state: RunState, t: Turn, verificationRows: VerificationRow[]
     ...(t.filesTouched.some((path) => ownEntry(state.files, path)?.linesUnknown)
       ? { linesUnknown: true as const }
       : {}),
-    verifications: verificationRows.filter((v) => t.verificationIds.includes(v.id)),
+    verifications: checks.size === 0 ? [] : verificationRows.filter((v) => checks.has(v.id)),
     activities: activities.map((a) => ({
       callId: a.callId,
       kind: a.kind,
@@ -1379,10 +1441,10 @@ function toTurnRow(state: RunState, t: Turn, verificationRows: VerificationRow[]
       durationMs: a.durationMs,
       status: a.status,
       agentId: a.agentId,
-      isVerification: t.verificationIds.includes(a.callId),
+      isVerification: checks.has(a.callId),
       exit: a.exit,
       eventIds: a.eventIds,
     })),
-    claims: state.claims.filter((c) => c.turnId === t.id).map(claimLine),
+    claims: (known.claimsOfTurn.get(t.id) ?? []).map(claimLine),
   };
 }

@@ -68,6 +68,23 @@ it('needs about twice the work for a session of twice the length', () => {
   expect(twice / once).toBeLessThan(2.3);
 });
 
+it('reads each step of a session a few times for its report, however many helpers it has', () => {
+  const { b, events } = helpersAtWork(1500);
+  const state = newState(b);
+  for (const event of events) applyEvent(state, event);
+  let reads = 0;
+  for (const [id, activity] of Object.entries(state.activities))
+    state.activities[id] = new Proxy(activity, {
+      get: (target, key) => {
+        reads += 1;
+        return Reflect.get(target, key);
+      },
+    });
+  const { subagents } = projectSession(state);
+  expect(subagents.filter((lane) => lane.filesChanged?.length)).toHaveLength(HELPERS);
+  expect(reads / state.activityOrder.length).toBeLessThan(80);
+});
+
 /** The same numbers in every run. */
 function numbers(seed: number): (below: number) => number {
   let a = seed;
