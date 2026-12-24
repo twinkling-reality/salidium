@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir, uptime } from 'node:os';
@@ -65,15 +65,32 @@ describe('maintenance state and coordination', () => {
     expect(() => acquireMaintenanceLock(dir)).toThrow(/already running/);
     writeFileSync(maintenancePaths(dir).state, `${JSON.stringify(state('optimize'))}\n`);
 
-    const recovered = acquireMaintenanceLock(dir, {
-      now: new Date('2026-09-04T11:00:00.000Z'),
-      isProcessAlive: () => false,
-    });
+    // What a process that was killed leaves behind.
+    first.release();
+    mkdirSync(maintenancePaths(dir).lock);
+    writeFileSync(maintenancePaths(dir).owner, JSON.stringify(first.owner));
+    const recovered = acquireMaintenanceLock(dir, { now: new Date('2026-09-04T11:00:00.000Z') });
     expect(recovered.recovered).toMatchObject({ phase: 'recovery', resumedFrom: 'optimize' });
     expect(readMaintenanceState(dir)).toMatchObject({ phase: 'recovery' });
     recovered.release();
     expect(existsSync(maintenancePaths(dir).lock)).toBe(false);
-    void first;
+  });
+
+  it('keeps a second out also in the moment before the first has written who it is', () => {
+    const dir = home();
+    const first = acquireMaintenanceLock(dir);
+    rmSync(maintenancePaths(dir).owner);
+    expect(() => acquireMaintenanceLock(dir)).toThrow(/already running/);
+    first.release();
+    acquireMaintenanceLock(dir).release();
+  });
+
+  it('takes the lock also when something wrote into its file', () => {
+    const dir = home();
+    writeFileSync(maintenancePaths(dir).held, 'not a lock\n');
+    const lock = acquireMaintenanceLock(dir);
+    expect(() => acquireMaintenanceLock(dir)).toThrow(/already running/);
+    lock.release();
   });
 
   it('does not call work running that ended with its process', () => {
@@ -83,8 +100,9 @@ describe('maintenance state and coordination', () => {
     expect(readMaintenanceState(dir)).toMatchObject({ phase: 'optimize' });
 
     // What a process that was killed leaves behind.
-    const gone = spawnSync(process.execPath, ['--eval', '']).pid;
-    writeFileSync(maintenancePaths(dir).owner, JSON.stringify({ ...running.owner, pid: gone }));
+    running.release();
+    mkdirSync(maintenancePaths(dir).lock);
+    writeFileSync(maintenancePaths(dir).owner, JSON.stringify(running.owner));
     expect(readMaintenanceState(dir)).toMatchObject({
       phase: 'idle',
       progress: null,

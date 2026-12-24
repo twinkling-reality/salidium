@@ -23,17 +23,8 @@ const OWNER = 'history.pid';
  */
 export function claimHistory(home: string): (() => void) | undefined {
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  let lock: DatabaseSync | undefined;
-  try {
-    lock = holdFile(join(home, LOCK));
-  } catch (error) {
-    if (!notADatabase(error)) throw error;
-    // Nothing is kept in this file, so whatever wrote into it must not keep Salidium from starting.
-    truncateSync(join(home, LOCK), 0);
-    lock = holdFile(join(home, LOCK));
-  }
-  if (!lock) return undefined;
-  const held = lock;
+  const held = holdFile(join(home, LOCK));
+  if (!held) return undefined;
   try {
     writeFileSync(join(home, OWNER), `${process.pid}\n`, { mode: 0o600 });
   } catch {
@@ -44,15 +35,24 @@ export function claimHistory(home: string): (() => void) | undefined {
   };
 }
 
-/** Something wrote into a file that only serves as a lock. So nobody holds it. */
-export function notADatabase(error: unknown): boolean {
-  return /file is not a database/.test(String(error));
+/**
+ * Holds `path` for this process until it is closed, or returns undefined when another still holds it
+ * after `waitMs`. Nothing is kept in such a file, so whatever wrote into it must not keep Salidium
+ * from working.
+ */
+export function holdFile(path: string, waitMs = 0): DatabaseSync | undefined {
+  try {
+    return holdLockFile(path, waitMs);
+  } catch (error) {
+    if (!/file is not a database/.test(String(error))) throw error;
+    truncateSync(path, 0);
+    return holdLockFile(path, waitMs);
+  }
 }
 
-/** Holds `path` for this process until it is closed, or returns undefined when another holds it. */
-export function holdFile(path: string): DatabaseSync | undefined {
+function holdLockFile(path: string, waitMs: number): DatabaseSync | undefined {
   if (existsSync(path)) makeWritable(path);
-  const lock = new DatabaseSync(path, { timeout: 0 });
+  const lock = new DatabaseSync(path, { timeout: waitMs });
   try {
     lock.exec('PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE');
     return lock;

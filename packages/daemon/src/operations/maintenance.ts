@@ -10,12 +10,7 @@ import {
   readCollectionPause,
   resumeCollection,
 } from '../ingest/collectionState.ts';
-import {
-  claimHistory,
-  HistoryInUseError,
-  holdFile,
-  notADatabase,
-} from '../storage/historyClaim.ts';
+import { claimHistory, HistoryInUseError, holdFile } from '../storage/historyClaim.ts';
 import {
   inspectStoreLayout,
   optimizeStoreLayout,
@@ -59,7 +54,7 @@ export function maintenancePaths(home: string) {
     previous: join(home, 'maintenance.previous.json'),
     lock: join(home, 'maintenance.lock'),
     owner: join(home, 'maintenance.lock', 'owner.json'),
-    held: join(home, 'maintenance.lock', 'held'),
+    held: join(home, 'maintenance.held'),
   };
 }
 
@@ -105,7 +100,7 @@ export function maintenanceRuns(home: string): boolean {
 export function readMaintenanceState(home: string, now = new Date()): MaintenanceState | null {
   const state = storedMaintenanceState(home, now);
   if (!state || !UNDER_WAY.includes(state.phase)) return state;
-  if (stillAtWork(home, lockOwner(home))) return state;
+  if (stillAtWork(home)) return state;
   return {
     ...state,
     phase: 'idle',
@@ -161,27 +156,28 @@ function processAlive(pid: number): boolean {
 }
 
 /**
- * Whether the work that `owner` names goes on. The number of its process alone does not say so: after
- * a crash or a power cut it can belong to any other program. So the process also holds a file, which
- * the system gives back when it ends.
+ * Whether the work that the lock names goes on. The number of its process alone does not say so:
+ * after a crash or a power cut it can belong to any other program.
  */
-function stillAtWork(
-  home: string,
-  owner: Partial<LockOwner> | undefined,
-  isAlive = processAlive,
-): boolean {
-  if (typeof owner?.pid !== 'number' || !isAlive(owner.pid)) return false;
+function stillAtWork(home: string): boolean {
+  const owner = lockOwner(home);
+  if (!owner?.holdsFile) return olderVersionAtWork(owner);
   const { held } = maintenancePaths(home);
-  // Version 0.9.0 holds none. What it began before this start of the computer has ended.
-  if (!existsSync(held))
-    return !(Date.parse(owner.acquiredAt ?? '') < Date.now() - uptime() * 1_000);
+  if (!existsSync(held)) return false;
   try {
     const free = holdFile(held);
     free?.close();
     return free === undefined;
-  } catch (error) {
-    return !notADatabase(error);
+  } catch {
+    return true;
   }
+}
+
+/** Version 0.9.0 holds no file. What it began before this start of the computer has ended. */
+function olderVersionAtWork(owner: Partial<LockOwner> | undefined): boolean {
+  if (!owner || owner.holdsFile || typeof owner.pid !== 'number') return false;
+  const started = Date.parse(owner.acquiredAt ?? '');
+  return processAlive(owner.pid) && !(started < Date.now() - uptime() * 1_000);
 }
 
 interface LockOwner {
@@ -189,6 +185,8 @@ interface LockOwner {
   operationId: string;
   pid: number;
   acquiredAt: string;
+  /** The process also holds `maintenance.held`, which the system gives back when it ends. */
+  holdsFile: true;
 }
 
 export interface MaintenanceLock {
@@ -197,21 +195,40 @@ export interface MaintenanceLock {
   release(): void;
 }
 
-/** Atomic directory creation is the cross-process lock; the owner file is recovery metadata. */
+/** One that only looks whether the file is free holds it for a moment. */
+const LOOKING_MS = 250;
+
+/**
+ * The lock between processes is a file the system holds for one of them. The directory is what
+ * version 0.9.0 looks at, and says who has the lock.
+ */
 export function acquireMaintenanceLock(
   home: string,
-  options: { now?: Date; isProcessAlive?: (pid: number) => boolean } = {},
+  options: { now?: Date } = {},
 ): MaintenanceLock {
-  const now = options.now ?? new Date();
+  const held = holdFile(maintenancePaths(home).held, LOOKING_MS);
+  if (!held) throw alreadyRunning(home);
+  try {
+    return takeDirectory(home, options.now ?? new Date(), () => held.close());
+  } catch (error) {
+    held.close();
+    throw error;
+  }
+}
+
+function alreadyRunning(home: string): Error {
+  const pid = lockOwner(home)?.pid;
+  return new Error(`maintenance is already running${pid ? ` in process ${pid}` : ''}`);
+}
+
+function takeDirectory(home: string, now: Date, giveBack: () => void): MaintenanceLock {
   const paths = maintenancePaths(home);
   let recovered: MaintenanceState | undefined;
   try {
     mkdirSync(paths.lock, { mode: 0o700 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    const owner = lockOwner(home);
-    if (stillAtWork(home, owner, options.isProcessAlive))
-      throw new Error(`maintenance is already running in process ${owner?.pid}`);
+    if (olderVersionAtWork(lockOwner(home))) throw alreadyRunning(home);
 
     const prior = storedMaintenanceState(home, now);
     if (prior && prior.phase !== 'completed') {
@@ -234,8 +251,8 @@ export function acquireMaintenanceLock(
     operationId: randomBytes(12).toString('hex'),
     pid: process.pid,
     acquiredAt: now.toISOString(),
+    holdsFile: true,
   };
-  const held = holdFile(paths.held);
   writePrivateJsonAtomic(paths.owner, owner);
   let released = false;
   return {
@@ -244,16 +261,16 @@ export function acquireMaintenanceLock(
     release() {
       if (released) return;
       released = true;
-      held?.close();
       try {
         const current = JSON.parse(readFileSync(paths.owner, 'utf8')) as Partial<LockOwner>;
         if (current.operationId !== owner.operationId)
           throw new Error('maintenance lock ownership changed before release');
+        rmSync(paths.lock, { recursive: true, force: true });
       } catch (error) {
-        if (!existsSync(paths.owner)) return;
-        throw error;
+        if (existsSync(paths.owner)) throw error;
+      } finally {
+        giveBack();
       }
-      rmSync(paths.lock, { recursive: true, force: true });
     },
   };
 }
