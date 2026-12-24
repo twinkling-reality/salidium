@@ -28,6 +28,23 @@ describe('a check that is still failing', () => {
     expect(stillFailing(view)).toBe('The tests are still failing.');
   });
 
+  it('is not said to fail still when files changed since it ran', () => {
+    const said = (...runs: Array<[method: string, stale: boolean]>) =>
+      stillFailing({
+        verified: {
+          runs: runs.map(([method, stale]) => ({ ...run(method, method, 'fail'), stale })),
+        },
+      } as unknown as SessionView);
+    expect(said(['test', true])).toBe('The tests failed the last time they ran.');
+    expect(said(['build', true])).toBe('The build failed the last time it ran.');
+    expect(said(['typecheck', true], ['lint', true])).toBe(
+      'The typecheck and lint failed the last time they ran.',
+    );
+    expect(said(['typecheck', false], ['test', true])).toBe(
+      'The typecheck is still failing. The tests failed the last time they ran.',
+    );
+  });
+
   it('is counted once, and not at all when it passed since', () => {
     const at = (minute: number) => `2026-04-01T12:0${minute}:00.000Z`;
     const typecheck = [

@@ -58,14 +58,27 @@ const CHECK_NAMES: Record<string, string> = {
   lint: 'lint',
 };
 
-/** The checks that still fail, in one sentence, for every place that prints a coverage. */
+/** The checks whose last run failed, in words, for every place that prints a coverage. */
 export function stillFailing(view: Pick<SessionView, 'verified'>): string | undefined {
-  const methods = [...new Set(openFailures(view.verified.runs).map((run) => run.method))];
-  const names = methods.map((method) => CHECK_NAMES[method] ?? `${method} check`);
-  const last = names.pop();
-  if (last === undefined) return undefined;
-  const all = names.length > 0 ? `${names.join(', ')} and ${last}` : last;
-  return `The ${all} ${names.length > 0 || last === CHECK_NAMES.test ? 'are' : 'is'} still failing.`;
+  const open = openFailures(view.verified.runs);
+  const fails = new Set(open.filter((run) => !run.stale).map((run) => run.method));
+  // Files changed since these ran, so nobody knows whether they fail still.
+  const failed = new Set(open.map((run) => run.method).filter((method) => !fails.has(method)));
+  const said = (methods: Set<string>, one: string, many: string) => {
+    const names = [...methods].map((method) => CHECK_NAMES[method] ?? `${method} check`);
+    const last = names.pop();
+    if (last === undefined) return undefined;
+    const all = names.length > 0 ? `${names.join(', ')} and ${last}` : last;
+    return `The ${all} ${names.length > 0 || last === CHECK_NAMES.test ? many : one}.`;
+  };
+  return (
+    [
+      said(fails, 'is still failing', 'are still failing'),
+      said(failed, 'failed the last time it ran', 'failed the last time they ran'),
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined
+  );
 }
 
 export const STATIC_CHECK_TITLE =

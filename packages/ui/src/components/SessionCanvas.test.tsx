@@ -825,7 +825,7 @@ describe('SessionCanvas', () => {
       expect(html).not.toContain('still failing');
     }
 
-    const later = { at: '2026-04-01T12:09:00.000Z', outcome: 'fail' as const };
+    const later = { at: '2026-04-01T12:09:00.000Z', outcome: 'fail' as const, stale: false };
     view.verified.runs = [
       { ...run, ...later, id: 'v3', callId: 'v3', method: 'typecheck', command: 'npx tsc' },
       { ...run, ...later, id: 'v2', callId: 'v2', method: 'lint', command: 'npx eslint .' },
