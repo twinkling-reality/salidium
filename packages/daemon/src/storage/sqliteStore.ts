@@ -383,7 +383,6 @@ export class SqliteStore implements SalidiumStore {
       sourcesForSession: this.db.prepare(
         'SELECT path, session_id, provider, agent_id, inode, byte_offset, line_no FROM sources WHERE session_id = ?',
       ),
-      deleteSession: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
       deleteEvents: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
       deleteChanges: this.db.prepare('DELETE FROM changes WHERE session_id = ?'),
       deleteCheckpoints: this.db.prepare('DELETE FROM checkpoints WHERE session_id = ?'),
@@ -569,7 +568,6 @@ export class SqliteStore implements SalidiumStore {
         'INSERT OR REPLACE INTO session_pins (session_id, pinned_at) VALUES (?, ?)',
       ),
       unpinSession: this.db.prepare('DELETE FROM session_pins WHERE session_id = ?'),
-      isPinned: this.db.prepare('SELECT 1 AS yes FROM session_pins WHERE session_id = ?'),
       pinnedSessionIds: this.db.prepare('SELECT session_id FROM session_pins'),
       tombstone: this.db.prepare(
         'SELECT deleted_at, cutoff, reason FROM session_tombstones WHERE session_id = ?',
@@ -1394,10 +1392,6 @@ export class SqliteStore implements SalidiumStore {
     return true;
   }
 
-  isSessionPinned(sessionId: string): boolean {
-    return Boolean(this.stmts.isPinned.get(sessionId));
-  }
-
   pinnedSessionIds(): string[] {
     return (this.stmts.pinnedSessionIds.all() as Array<{ session_id: string }>).map(
       (row) => row.session_id,
@@ -2147,10 +2141,6 @@ export class SqliteStore implements SalidiumStore {
       byteOffset: r.byte_offset,
       lineNo: r.line_no,
     }));
-  }
-
-  deleteSession(sessionId: string): void {
-    this.forgetSession(sessionId);
   }
 
   close(): void {

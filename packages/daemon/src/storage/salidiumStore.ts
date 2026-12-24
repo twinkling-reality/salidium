@@ -206,7 +206,6 @@ export interface SalidiumStore {
   searchSessions(terms: string[], limit?: number): SessionSearchResult;
   listSessions(limit?: number): SessionSummary[];
   getSession(id: string): SessionSummary | undefined;
-  deleteSession(sessionId: string): void;
   usageTotals(internal: boolean): UsageTotals | undefined;
   /** Optional for injected stores; SQLite reconstructs old usage cooperatively after startup. */
   /**
@@ -316,7 +315,6 @@ export interface SalidiumStore {
     excludeSessionIds?: readonly string[],
   ): RetentionPreview;
   pinSession(sessionId: string, pinned?: boolean): boolean;
-  isSessionPinned(sessionId: string): boolean;
   pinnedSessionIds(): string[];
   isSessionTombstoned(sessionId: string): boolean;
   sessionTombstone(sessionId: string): SessionTombstone | undefined;
