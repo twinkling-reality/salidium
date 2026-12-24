@@ -82,7 +82,10 @@ export function applyCommandWrites(
   let named = (a.writes?.files ?? []).filter(ran);
   let open = (a.writes?.unread ?? []).filter(ran);
   if (e.agentId === undefined && e.kind === 'tool.completed') {
-    if (changed) state.listsChanges = true;
+    if (changed) {
+      if (!state.listsChanges) takeBackGuesses(state, a);
+      state.listsChanges = true;
+    }
     // A tool that lists what a command changed, and lists nothing here, saw no change. It leaves the
     // list out after an error, in a helper, and where Git moved the files.
     else if (
@@ -207,6 +210,28 @@ export function applyCommandWrites(
     state.unreadChanges = [...(state.unreadChanges ?? []), ...unread].slice(-MAX_UNREAD);
     if (open.length > 0) state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
   }
+}
+
+/**
+ * With the first list it is known that this tool gives one. The commands of the same turn before it
+ * had none, so what was guessed of them did not happen, as it is for those that come later.
+ */
+function takeBackGuesses(state: RunState, a: Activity): void {
+  const all = state.unreadChanges ?? [];
+  const calls = new Set(all.flatMap(({ callId, guess }) => (guess ? [callId] : [])));
+  let kept = all;
+  for (const callId of calls) {
+    const before = ownEntry(state.activities, callId);
+    const open = all.filter((one) => one.callId === callId && one.path === undefined);
+    if (before?.status !== 'completed' || before.agentId || !a.turnId || callId === a.callId)
+      continue;
+    if (before.turnId !== a.turnId || goesOnElsewhere(state, before)) continue;
+    if (open.some(({ what }) => BY_GIT.test(what))) continue;
+    kept = kept.filter((one) => one.callId !== callId || !one.guess);
+    if (open.every(({ guess }) => guess))
+      state.counters.unreadChanges = Math.max(0, (state.counters.unreadChanges ?? 0) - 1);
+  }
+  if (kept !== all) state.unreadChanges = kept;
 }
 
 /** Whether the list would miss what a command did: it goes on behind, or works in another folder. */

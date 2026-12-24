@@ -273,6 +273,17 @@ describe('a command that writes files it does not name', () => {
     expect(view(first, { run: 'git pull && npm run build' }).changes.atLeast).toBe(true);
   });
 
+  it('wrote nothing either when it ran before the first list of its turn', () => {
+    const list = { run: 'python3 gen.py', recorded: ['src/a.ts'] };
+    const before = view({ run: 'npm run build' }, { run: 'make report' }, list);
+    expect(before.changes.atLeast).toBeUndefined();
+    expect(before.changes.unread?.text).toBeUndefined();
+    expect(view({ run: 'npm run build', exit: 1 }, list).changes.atLeast).toBe(true);
+    expect(view({ run: 'git pull && npm run build' }, list).changes.atLeast).toBe(true);
+    expect(view({ run: 'npm run build & sleep 1' }, list).changes.atLeast).toBe(true);
+    expect(view({ run: 'npx prettier --write .' }, list).changes.atLeast).toBe(true);
+  });
+
   it('is why a session without a named file does not say that nothing changed', () => {
     const seen = view({ run: 'npm install left-pad' });
     expect(seen.verdict.headline).toBe('No edits recorded');
@@ -288,6 +299,14 @@ describe('files the tool of the agent recorded for a command', () => {
     expect(paths(seen)).toEqual(['src/a.ts', 'src/b.ts']);
     expect(seen.changes.glance).toBe('2 files changed (+8 −4) · 1 command');
     expect(seen.changes.files[0]?.inferred).toBeUndefined();
+  });
+
+  it('are one file when the command moved it and then wrote it again', () => {
+    const seen = view({
+      run: "git mv a.svg b.svg; sed -i '' s/a/b/ b.svg; npm run gen",
+      recorded: ['a.svg', 'b.svg'],
+    });
+    expect(paths(seen)).toEqual(['b.svg']);
   });
 
   it('win over the words: a file that is not among them was not changed', () => {

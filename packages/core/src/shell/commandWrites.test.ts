@@ -6,6 +6,21 @@ const files = (command: string, from = HOME) =>
   commandWrites(command, from).files.map(({ path }) => path.replace(`${HOME}/`, ''));
 const unread = (command: string) => commandWrites(command, HOME).unread.map(({ what }) => what);
 
+describe('a file that a command moves or makes, and then writes again', () => {
+  it('still is that file', () => {
+    const [moved] = commandWrites("mv a.js b.js; sed -i '' s/a/b/ b.js", HOME).files;
+    expect(moved?.movedFrom).toBe(`${HOME}/a.js`);
+    // The move was not certain, so neither is where the file came from.
+    const [maybe] = commandWrites("mv -n a.js b.js; sed -i '' s/a/b/ b.js", HOME).files;
+    expect(maybe?.movedFrom).toBeUndefined();
+    const made = "cat > a.js <<'EOF'\nx\nEOF\nsed -i '' s/x/y/ a.js; node a.js; rm a.js";
+    expect(files(made)).toEqual([]);
+    // Written before the check, whatever the check says of what waits for it.
+    const [twice] = commandWrites('echo a > a.js; npm test && echo b >> a.js', HOME).files;
+    expect(twice?.needs).toBeUndefined();
+  });
+});
+
 describe('files a command changes, read from its words', () => {
   it.each<[string, string[]]>([
     ['echo a > a.js', ['a.js']],

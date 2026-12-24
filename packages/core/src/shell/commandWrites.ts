@@ -621,13 +621,18 @@ class Reading {
     const known = this.files.get(path);
     if (!known && this.files.size >= MAX_FILES) return void this.#lost(what);
     if (change === 'delete' && known?.whole && !maybe) return void this.files.delete(path);
+    // A file that was moved or made here, and then written again, still is that file.
+    const again = change === 'update' && !movedFrom && !known?.maybe ? known : undefined;
+    const from = movedFrom ?? again?.movedFrom;
+    const needs = again && again.needs === undefined ? undefined : this.#needs;
     this.files.set(path, {
       path,
       change,
       place: this.#place,
-      ...(movedFrom ? { movedFrom } : {}),
+      ...(from ? { movedFrom: from } : {}),
       ...(maybe ? { maybe: true as const } : {}),
-      ...(this.#needs === undefined ? {} : { needs: this.#needs }),
+      ...(again?.whole ? { whole: true as const } : {}),
+      ...(needs === undefined ? {} : { needs }),
     });
   }
 
