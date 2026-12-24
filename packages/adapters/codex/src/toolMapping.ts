@@ -346,22 +346,27 @@ export function extractCodeCellPlanUpdates(
   let prevSigChar = '';
   let i = 0;
   let depth = 0;
-  let braces = 0;
+  // Each open brace, and whether it stands in a function: a `return` there ends no script.
+  const open: boolean[] = [];
   // The code of the statement being read, without its comments and texts.
   let statement = '';
+  let brokeLine = false;
+  // The parentheses of an `if` or a loop. The statement goes on behind them.
+  let inHead = false;
+  let afterHead = false;
   let mayHaveLeft = false;
 
   while (i < src.length) {
     const ch = src[i] ?? '';
     if (/\s/.test(ch)) {
-      statement += ch;
+      if (ch === '\n') brokeLine = true;
+      if (!statement.endsWith(' ')) statement += ' ';
       i++;
       continue;
     }
     if (ch === '/' && src[i + 1] === '/') {
       const nl = src.indexOf('\n', i + 2);
-      statement += '\n';
-      i = nl < 0 ? src.length : nl + 1;
+      i = nl < 0 ? src.length : nl;
       continue;
     }
     if (ch === '/' && src[i + 1] === '*') {
@@ -369,28 +374,34 @@ export function extractCodeCellPlanUpdates(
       i = end < 0 ? src.length : end + 2;
       continue;
     }
-    if (ch === '"' || ch === "'") {
-      i = skipQuotedString(src, i, ch);
-      prevSigChar = '"';
+    // Without semicolons a line break ends a statement, unless one of the two lines leads on.
+    if (
+      brokeLine &&
+      depth === 0 &&
+      !afterHead &&
+      /[\w$"'`{]/.test(ch) &&
+      /[\w$"'`/)\]}]/.test(prevSigChar) &&
+      !LEADS_ON.test(statement.slice(-14))
+    )
+      statement = '';
+    brokeLine = false;
+    if (
+      ch === '"' ||
+      ch === "'" ||
+      ch === '`' ||
+      (ch === '/' && canStartRegexLiteral(prevSigChar))
+    ) {
+      if (ch === '`') i = skipTemplateLiteral(src, i).end;
+      else i = ch === '/' ? skipRegexLiteral(src, i) : skipQuotedString(src, i, ch);
+      prevSigChar = ch;
       statement += '"';
-      continue;
-    }
-    if (ch === '`') {
-      i = skipTemplateLiteral(src, i).end;
-      prevSigChar = '`';
-      statement += '"';
-      continue;
-    }
-    if (ch === '/' && canStartRegexLiteral(prevSigChar)) {
-      i = skipRegexLiteral(src, i);
-      prevSigChar = '/';
-      statement += '"';
+      afterHead = false;
       continue;
     }
 
     if (
       ch === 't' &&
-      braces === 0 &&
+      open.length === 0 &&
       !mayHaveLeft &&
       src.startsWith('tools', i) &&
       (i === 0 || !/[A-Za-z0-9_$.]/.test(src[i - 1] ?? '')) &&
@@ -426,6 +437,7 @@ export function extractCodeCellPlanUpdates(
                 prevSigChar = '}';
                 depth++; // the parenthesis of this call
                 statement += 'call(';
+                afterHead = false;
                 continue;
               }
             }
@@ -436,16 +448,24 @@ export function extractCodeCellPlanUpdates(
 
     if (/[A-Za-z_$]/.test(ch)) {
       const word = /^[\w$]+/.exec(src.slice(i, i + 256))?.[0] ?? ch;
-      if (/^(?:return|exit|throw|break|continue)$/.test(word)) mayHaveLeft = true;
+      const leaves =
+        word === 'exit'
+          ? src[skipWsAndComments(src, i + word.length)] === '('
+          : /^(?:return|throw)$/.test(word) && prevSigChar !== '.' && open.at(-1) !== true;
+      if (leaves) mayHaveLeft = true;
       statement += word;
       prevSigChar = word.at(-1) ?? ch;
+      afterHead = false;
       i += word.length;
       continue;
     }
+    if (ch === '(' && depth === 0) inHead = /\b(?:if|while|for|await|with) ?$/.test(statement);
+    if (ch === '{') open.push(open.at(-1) === true || opensFunction(statement.slice(-400)));
+    else if (ch === '}') open.pop();
     if (ch === '(' || ch === '[' || ch === '{') depth++;
     else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
-    if (ch === '{') braces++;
-    else if (ch === '}') braces = Math.max(0, braces - 1);
+    afterHead = ch === ')' && depth === 0 && inHead;
+    if (depth === 0) inHead = false;
     if (depth === 0 && (ch === ';' || ch === '}')) statement = '';
     else statement += ch;
     prevSigChar = ch;
@@ -453,6 +473,15 @@ export function extractCodeCellPlanUpdates(
   }
 
   return updates;
+}
+
+/** Words that need what follows them, also on the next line. */
+const LEADS_ON = /\b(?:else|do|await|new|typeof|void|delete|in|of|instanceof|return|throw|case) ?$/;
+
+/** Whether the brace after this code opens the body of a function or a method. */
+function opensFunction(before: string): boolean {
+  const named = /(?:=>|([\w$]+) ?\((?:[^()]|\([^()]*\))*\)) ?$/.exec(before);
+  return named !== null && !/^(?:if|for|await|while|switch|catch|with)$/.test(named[1] ?? '');
 }
 
 /** Whether nothing that stands before a call in its statement could skip the call. */

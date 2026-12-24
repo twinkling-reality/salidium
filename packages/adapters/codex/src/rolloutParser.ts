@@ -668,7 +668,8 @@ export class CodexRolloutParser implements RecordParser {
   /** The plans a script set, once it ran to its end. A script that yielded reports later. */
   private plansOf(plans: CellPlans | undefined, output: string, base: BaseFn): CanonicalEvent[] {
     if (!plans) return [];
-    if (/^\s*(?:Script (?:failed|error|terminated)|aborted\b)/im.test(output.slice(0, 400)))
+    // Only the first line speaks of the script. What follows is what its commands printed.
+    if (/^\s*(?:Script (?:failed|error|terminated)|aborted\b)/i.test(output.slice(0, 400)))
       return [];
     const { running } = parseExecOutput(output);
     if (running) {
