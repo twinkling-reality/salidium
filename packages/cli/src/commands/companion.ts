@@ -48,7 +48,8 @@ Options for enable / pair:
   --name=LABEL                      Label for the paired device (default "iPad Pro Companion")
   --tls-cert=PATH --tls-key=PATH    Certificate and private key, to encrypt the connection
   --yes                             Do not ask before opening Salidium to the network
-  --json                            Print machine-readable JSON output
+  --json                            Print machine-readable JSON output. With pair it prints the device's
+                                    key, so it needs --yes
 `;
 
 const DEFAULT_LABEL = 'iPad Pro Companion';
@@ -102,7 +103,10 @@ export interface CompanionRefusal {
     | 'not-running'
     | 'no-address'
     | 'no-terminal'
+    /** A yes would open Salidium to a network. */
     | 'confirmation-required'
+    /** A yes would print a key and open nothing more. */
+    | 'key-confirmation-required'
     | 'declined'
     | 'failed';
   message: string;
@@ -366,6 +370,11 @@ async function openCompanion(
     io.out(notice);
     if (!(await io.ask('Open it?'))) return refuse('declined', 'Nothing was opened.');
   }
+  if (forPairing && options.json && !options.yes)
+    return refuse(
+      'key-confirmation-required',
+      'This prints a key that lasts and can read every session. The person who uses this computer has to agree with --yes. No device was paired.',
+    );
 
   // Read again: someone may have disabled it while the question waited.
   const stored = loadCompanionConfig(home);
@@ -470,7 +479,11 @@ export function pairingLines(pairing: CompanionPairing): string[] {
 export function report(refusal: CompanionRefusal, json: boolean, io: CompanionCliIo): number {
   if (json) io.out(`${JSON.stringify(refusal, null, 2)}\n`);
   else io.err(`${refusal.message}\n`);
-  return ['invalid', 'no-terminal', 'confirmation-required'].includes(refusal.error) ? 2 : 1;
+  return ['invalid', 'no-terminal', 'confirmation-required', 'key-confirmation-required'].includes(
+    refusal.error,
+  )
+    ? 2
+    : 1;
 }
 
 export async function runCompanionCommand(

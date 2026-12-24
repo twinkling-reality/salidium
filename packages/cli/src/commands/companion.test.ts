@@ -145,6 +145,28 @@ describe('salidium companion pair', () => {
     expect((JSON.parse(window.out) as CompanionPairing).url).toContain('#companion=salv_');
   });
 
+  it.each([
+    ['the address is open already', ['pair']],
+    ['something forwards https to it', ['pair', '--url=https://mac.example.com']],
+  ])('does not print a key as JSON without --yes, also when %s', async (_, args) => {
+    const home = makeHome();
+    if (args.length === 1) await run(home, ['enable', LAN], { yes: true });
+    const before = loadCompanionConfig(home);
+    for (const answer of [undefined, true]) {
+      const { code, out } = await run(home, args, { json: true, answer });
+      expect(code).toBe(2);
+      // Another name than the question about the network, because this opens nothing.
+      expect(JSON.parse(out) as CompanionRefusal).toMatchObject({
+        error: 'key-confirmation-required',
+        message: expect.stringMatching(/--yes.*No device was paired/),
+      });
+      expect(out).not.toContain('salv_');
+    }
+    expect(listCompanionCredentials(home)).toEqual([]);
+    expect(loadCompanionConfig(home)).toEqual(before);
+    expect((await run(home, args, { json: true, yes: true })).out).toContain('#companion=salv_');
+  });
+
   it('gives a link to the address it listens on, and only that one, after a yes', async () => {
     const home = makeHome();
     const { code, out } = await run(home, ['pair', 'Kitchen', 'tablet', LAN], { answer: true });
@@ -156,7 +178,7 @@ describe('salidium companion pair', () => {
     expect(out).toContain('salidium companion disable');
     expect(listCompanionCredentials(home).map((c) => c.name)).toEqual(['Kitchen tablet']);
 
-    const second = await run(home, ['pair'], { json: true });
+    const second = await run(home, ['pair'], { json: true, yes: true });
     const pairing = JSON.parse(second.out) as CompanionPairing;
     expect(pairing.candidateUrls).toEqual([pairing.url]);
     expect(pairing.encrypted).toBe(false);
@@ -348,7 +370,7 @@ describe('a pairing with the daemon running', () => {
         args[0],
         args.slice(1),
         ['companion', ...args],
-        { json: true },
+        { json: true, yes: true },
         {
           out: (text) => {
             out = text;

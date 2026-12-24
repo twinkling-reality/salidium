@@ -1348,6 +1348,9 @@ private final class AppDelegate: NSObject,
         if let refusal = payload, refusal["error"] as? String == "confirmation-required" {
             guard confirmOpeningToNetwork(refusal) else { return }
             payload = runCliCaptureJson(["companion", "pair", "--yes", "--json"])
+        } else if payload?["error"] as? String == "key-confirmation-required" {
+            // It opens nothing more, and the person asked for the key by choosing this item.
+            payload = runCliCaptureJson(["companion", "pair", "--yes", "--json"])
         }
         guard let resolvedUrl = payload?["url"] as? String, !resolvedUrl.isEmpty else {
             showError("Salidium could not pair a device",
