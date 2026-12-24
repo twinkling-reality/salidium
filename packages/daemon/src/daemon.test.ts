@@ -433,6 +433,22 @@ describe('daemon', () => {
     }
   });
 
+  it('ends once and in order when it is asked twice, as by a second Ctrl-C', async () => {
+    const home = join(tmp, 'asked-twice');
+    const asked = await startDaemon({
+      home,
+      userHome: join(tmp, 'asked-twice-user'),
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    void asked.stop();
+    // `salidium daemon` ends its process as soon as this is done.
+    await asked.stop();
+    expect(existsSync(join(home, 'daemon.json'))).toBe(false);
+  });
+
   it('stops promptly while a browser-style event stream is open', async () => {
     const streamHome = join(tmp, 'stream-stop');
     const streamed = await startDaemon({

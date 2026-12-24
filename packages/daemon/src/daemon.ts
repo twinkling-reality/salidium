@@ -1242,8 +1242,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
       log.warn('the time of the last read could not be saved', { err: String(err) });
     }
   };
-  const stop = async () => {
-    if (stopped) return;
+  const end = async () => {
     noteRead();
     stopped = true;
     abortPersonalization();
@@ -1284,6 +1283,11 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     } catch {
       /* ignore */
     }
+  };
+  let ending: Promise<void> | undefined;
+  const stop = () => {
+    ending ??= end();
+    return ending;
   };
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
