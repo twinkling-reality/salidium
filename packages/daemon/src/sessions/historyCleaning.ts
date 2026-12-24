@@ -88,7 +88,8 @@ const SUMMARY_LINKS = new Set(['id', 'provider', 'providerSessionId', 'cwd', 're
 export class HistoryCleaning {
   private readonly opts: Required<Omit<HistoryCleaningOptions, 'onChanged' | 'yieldToLoop'>> &
     Pick<HistoryCleaningOptions, 'onChanged' | 'yieldToLoop'>;
-  private readonly redactor: Redactor = createRedactor();
+  private redactor: Redactor = createRedactor();
+  private secretsBefore = 0;
   private stopped = false;
   private running: Promise<void> | undefined;
   private sliceStart = 0;
@@ -159,6 +160,8 @@ export class HistoryCleaning {
     const begun = this.withRenewal(this.begin(store), saved);
     if (!begun || !(await this.whenFree(() => store.saveHistoryCleaning(begun)))) return;
     let record = begun;
+    this.secretsBefore = record.secrets ?? 0;
+    this.redactor = createRedactor(this.secretsBefore);
     this.sliceStart = this.opts.now();
     if (record.phase === 'sessions') {
       for (;;) {
@@ -247,13 +250,13 @@ export class HistoryCleaning {
   private begin(store: CleaningStore): HistoryCleaningRecord | undefined {
     const saved = store.historyCleaning();
     const now = new Date(this.opts.now()).toISOString();
-    if (saved?.redactionVersion !== this.opts.redactionVersion)
-      return { ...freshRecord(this.opts.redactionVersion), ownUntil: now };
+    const fresh = { ...freshRecord(this.opts.redactionVersion), secrets: saved?.secrets };
+    if (saved?.redactionVersion !== this.opts.redactionVersion) return { ...fresh, ownUntil: now };
     const since = saved.ownUntil ?? '';
     const retry = saved.failed ?? [];
     if (saved.phase === 'done')
       return store.sessionToClean('', since, retry)
-        ? { ...freshRecord(saved.redactionVersion), since, retry, ownUntil: now }
+        ? { ...fresh, since, retry, ownUntil: now }
         : undefined;
     // The pass was stopped on its way. What it had read already may have been written since.
     const nextSince =
@@ -332,6 +335,7 @@ export class HistoryCleaning {
         withheld.read(cleaned ?? event);
         if (cleaned !== undefined) rows.push({ seq: event.seq, event: cleaned });
         record.afterSeq = event.seq;
+        record.secrets = this.secretsBefore + this.redactor.findingsCount;
         if (this.opts.now() - this.sliceStart > this.opts.sliceMs) break;
       }
       if (rows.length > 0) {

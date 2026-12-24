@@ -923,11 +923,12 @@ export function redactAlways(value: string, label: string): () => void {
 
 /**
  * Creates a redactor whose placeholder numbering is stable per session: the same secret text
- * always maps to the same label number, without storing the plaintext.
+ * always maps to the same label number, without storing the plaintext. `used` is how many numbers a
+ * session that is loaded again has already, so that a new secret does not get one of them.
  */
-export function createRedactor(): Redactor {
+export function createRedactor(used = 0): Redactor {
   const labels = new Map<string, number>();
-  let counter = 0;
+  let counter = used;
   let findingsCount = 0;
   const numberFor = (label: string, secret: string): number => {
     const key = `${label} ${fnv1a(secret)}`;

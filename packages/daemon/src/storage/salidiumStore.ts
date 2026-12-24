@@ -152,6 +152,8 @@ export interface HistoryCleaningRecord {
   sessionChanged?: boolean;
   changedSessions: number;
   changedEvents: number;
+  /** How many secrets were found, so that the next one after a stop gets a number of its own. */
+  secrets?: number;
   failedSessions: number;
   /** The sessions that could not be cleaned. The next start tries them again. */
   failed?: string[];
