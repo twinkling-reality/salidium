@@ -27,7 +27,7 @@ import {
   summarizeVerificationTruth,
 } from '../../lib/sessionHygiene.ts';
 import { sessionRequests } from '../../lib/sessionRequests.ts';
-import { CheckNote } from '../CheckNote.tsx';
+import { CheckNote, OfAnotherSession } from '../CheckNote.tsx';
 import { FileLines, FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon } from '../Icon.tsx';
@@ -850,6 +850,7 @@ export function TypographicBrief({
                   <div className="ver-meter-bar ev-ledger-bar" aria-hidden="true">
                     <span className="ver-meter-fill" style={{ width: `${coveragePct}%` }} />
                   </div>
+                  <OfAnotherSession files={repoFiles} />
                 </div>
               )}
 

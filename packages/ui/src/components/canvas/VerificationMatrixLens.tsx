@@ -17,7 +17,7 @@ import {
   splitDisplayPath,
   uncoveredReason,
 } from '../../lib/sessionHygiene.ts';
-import { CheckNote, StillFailing } from '../CheckNote.tsx';
+import { CheckNote, OfAnotherSession, StillFailing } from '../CheckNote.tsx';
 import { FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon } from '../Icon.tsx';
@@ -196,6 +196,7 @@ export function VerificationMatrixLens({
             <span className="ver-meter-fill" style={{ width: `${pct}%` }} />
           </div>
           <StillFailing view={view} />
+          <OfAnotherSession files={effectiveFiles} />
           <CheckNote note={coverageNote} />
         </div>
       )}

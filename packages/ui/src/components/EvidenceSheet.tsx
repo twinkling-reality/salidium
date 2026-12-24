@@ -12,7 +12,7 @@ import { checkResult, fileVerificationBadge, noteUnderResult } from '../lib/outc
 import { noCheckNeeded, partitionFiles } from '../lib/sessionHygiene.ts';
 import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
-import { CheckNote, StillFailing } from './CheckNote.tsx';
+import { CheckNote, OfAnotherSession, StillFailing } from './CheckNote.tsx';
 import { FileLines, FileSource } from './FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon } from './Icon.tsx';
@@ -148,6 +148,7 @@ export function EvidenceSheet({
           </div>
         )}
         <StillFailing view={view} />
+        <OfAnotherSession files={activeFiles} />
       </div>
 
       <div

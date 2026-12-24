@@ -33,7 +33,7 @@ import {
 } from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
 import type { CanvasDensity } from '../../store/appStore.ts';
-import { CheckNote, StillFailing } from '../CheckNote.tsx';
+import { CheckNote, OfAnotherSession, StillFailing } from '../CheckNote.tsx';
 import { FileLines, FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
@@ -780,6 +780,7 @@ export function SystemArchitectureLens({
                       <span className="ver-meter-fill" style={{ width: `${verifiedPct}%` }} />
                     </div>
                     <StillFailing view={view} />
+                    <OfAnotherSession files={displayedFiles} />
                   </div>
                 )}
 

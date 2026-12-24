@@ -1012,6 +1012,66 @@ describe('SessionCanvas', () => {
     );
   });
 
+  it('counts beside the result the files of another session that no check covers', () => {
+    const base = makeSessionView();
+    const [first, second] = base.changes.files;
+    if (!first || !second) throw new Error('the view has two files');
+    const code = { ...first, verifiedAfter: true, verificationLevel: 'test' as const };
+    const other = (name: string, verifiedAfter = false) => ({
+      ...second,
+      path: `/repo/src/${name}`,
+      inferred: true as const,
+      shared: true as const,
+      aside: true as const,
+      verifiedAfter,
+    });
+    const pages = (files: SessionView['changes']['files']) => {
+      const view: SessionView = {
+        ...base,
+        changes: { ...base.changes, files },
+        verified: {
+          ...base.verified,
+          runs: base.verified.runs.filter((run) => run.outcome === 'pass'),
+          unverifiedFiles: [],
+        },
+        review: { ...base.review, items: [], groups: [] },
+        left: { ...base.left, items: [] },
+      };
+      const page = (lens: 'brief' | 'system' | 'verification') =>
+        renderToStaticMarkup(
+          <SessionCanvas
+            view={view}
+            sessionId="sess-1"
+            provider="claude-code"
+            cwd="/repo"
+            displayedExplanation={undefined}
+            showingPersonalized={false}
+            hasAlternate={false}
+            personalizerOpen={false}
+            onClosePersonalizer={() => {}}
+            hasCurrentPresentation={false}
+            explanationStatus="disabled"
+            explanationCadence="off"
+            lens={lens}
+            onRef={() => {}}
+          />,
+        );
+      return [
+        page('brief'),
+        page('system'),
+        page('verification'),
+        renderToStaticMarkup(<EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />),
+      ];
+    };
+
+    const words = 'changed while another session worked here, and no check covers';
+    for (const html of pages([other('cart.ts'), other('tax.ts'), other('sum.ts', true), code]))
+      expect(html.split(`2 files ${words} them.`)).toHaveLength(2);
+    for (const html of pages([other('cart.ts'), code]))
+      expect(html.split(`1 file ${words} it.`)).toHaveLength(2);
+    for (const html of pages([other('sum.ts', true), code])) expect(html).not.toContain(words);
+  });
+
   it('stays green when only a command names a file that changed after the check, and says so', () => {
     const view = makeSessionView();
     const [first, second] = view.changes.files;
