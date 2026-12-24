@@ -296,6 +296,13 @@ describe('salidium companion pair', () => {
       ['--tls-cert=/no.pem', '--tls-key=/no.pem'],
       'cannot be used',
     ],
+    // What a script gives when its variables are not set.
+    [
+      'an empty certificate and key',
+      ['--tls-cert=', '--tls-key='],
+      'both --tls-cert and --tls-key',
+    ],
+    ['an empty certificate', ['--tls-cert', ''], 'both --tls-cert and --tls-key'],
     ['an option it does not know', ['--tls-certificate=/cert.pem'], 'Unknown option'],
     ['a host that is a name', ['--host=mac.local'], 'must be an IP address'],
     ['a link to a port nothing listens on', ['--url=http://192.168.1.50:47822'], 'port 47823'],

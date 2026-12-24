@@ -200,9 +200,10 @@ function parseOptions(
     return refuse('invalid', '--port must be a number from 1 to 65535');
   const certPath = last('--tls-cert');
   const keyPath = last('--tls-key');
-  if (Boolean(certPath) !== Boolean(keyPath))
-    return refuse('invalid', 'Give both --tls-cert and --tls-key, or neither');
   const tls = certPath && keyPath ? { certPath, keyPath } : undefined;
+  // An empty path is a variable that was not set, and must not mean no encryption.
+  if (!tls && (certPath !== undefined || keyPath !== undefined))
+    return refuse('invalid', 'Give a path for both --tls-cert and --tls-key, or leave both out');
   const problem = tls && certificateProblem(tls);
   if (problem) return refuse('invalid', problem);
   const url = last('--url');
