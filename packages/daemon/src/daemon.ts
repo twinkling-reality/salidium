@@ -1081,36 +1081,30 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           usageBackfillWorker = undefined;
           await running.terminate();
         }
-        const wasPaused = readCollectionPause(config.home) !== null;
-        if (!wasPaused) setCollectionPaused('manual');
         registry.flushAll();
         let beforeBytes = 0;
         let afterBytes = 0;
-        try {
-          const measure = () => {
-            let total = 0;
-            for (const file of [paths.db, `${paths.db}-wal`]) {
-              try {
-                total += statSync(file).size;
-              } catch {
-                /* absent */
-              }
+        const measure = () => {
+          let total = 0;
+          for (const file of [paths.db, `${paths.db}-wal`]) {
+            try {
+              total += statSync(file).size;
+            } catch {
+              /* absent */
             }
-            return total;
-          };
-          const measuredBefore = measure();
-          beforeBytes = measuredBefore;
-          runRetentionCompactionMaintenance(config.home, () => {
-            const res = store.compact();
-            if (res) {
-              beforeBytes = Math.max(measuredBefore, res.beforeBytes);
-              afterBytes = res.afterBytes;
-            }
-          });
-          if (afterBytes === 0) afterBytes = measure();
-        } finally {
-          if (!wasPaused) setCollectionActive();
-        }
+          }
+          return total;
+        };
+        const measuredBefore = measure();
+        beforeBytes = measuredBefore;
+        runRetentionCompactionMaintenance(config.home, () => {
+          const res = store.compact();
+          if (res) {
+            beforeBytes = Math.max(measuredBefore, res.beforeBytes);
+            afterBytes = res.afterBytes;
+          }
+        });
+        if (afterBytes === 0) afterBytes = measure();
         if (wasMeasuring) analyzeStorage();
         refreshHealthSampling?.();
         return {

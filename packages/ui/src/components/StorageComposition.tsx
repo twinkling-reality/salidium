@@ -549,8 +549,8 @@ export function StorageCompositionView({
       {confirmCompact && (
         <ConfirmCard>
           <p id="storage-confirm-text">
-            Compacting briefly pauses capture while SQLite reclaims deleted pages and returns space
-            to disk.
+            Compacting gives the space of deleted sessions back to the disk. Salidium does not
+            answer until it is done, and then reads what your agents did meanwhile.
           </p>
           <div className="ops-action-row">
             <button

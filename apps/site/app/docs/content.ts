@@ -615,7 +615,7 @@ const RAW: Array<Omit<Page, "n">> = [
         ["`salidium storage composition`", "Measure what is using the space, by part and by project."],
         ["`salidium storage forget --project <path> [--yes]`", "Preview or delete every stored session for one project."],
         ["`salidium storage forget --all [--yes]`", "Preview or delete all stored sessions while keeping settings and hooks."],
-        ["`salidium storage compact`", "Coordinate a brief pause and return reusable SQLite pages to disk."],
+        ["`salidium storage compact`", "Return reusable SQLite pages to disk."],
         ["`salidium storage optimize`", "Alias for coordinated, verified storage optimization."],
         ["`salidium pin`", "Exempt a session from automatic retention."],
         ["`salidium unpin`", "Remove that exemption."],
