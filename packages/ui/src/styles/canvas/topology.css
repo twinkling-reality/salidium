@@ -1473,15 +1473,13 @@ button.ms-prompt:hover {
 }
 
 @container page (max-width: 660px) {
-  .said-head span + span {
-    display: none;
-  }
-
+  .said-head,
   .said-row {
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--space-2);
   }
 
+  .said-head > span + span,
   .said-row > div + div {
     padding-left: var(--space-3);
     border-left: 2px solid var(--canvas-border, var(--border-strong));
