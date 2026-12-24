@@ -749,22 +749,19 @@ function answerForMethods(
   };
 }
 
-/** Whether a text names a file. Where both name a folder, it has to be the same one. */
-function namesFileIn(text: string | undefined, file: string): boolean {
+/** Whether two names mean one file. Where both name a folder, it has to be the same one. */
+function isSameFile(said: string, asked: string): boolean {
   const plain = (path: string) =>
     normalizePath(path)
       .toLowerCase()
       .replace(/^(?:\.\/)+/, '');
-  const asked = plain(file);
-  return (text ?? '').split(/[\s"'`=(),:]+/).some((word) => {
-    const said = plain(word);
-    return (
-      said === asked ||
-      said.endsWith(`/${asked}`) ||
-      (said.includes('/') && asked.endsWith(`/${said}`))
-    );
-  });
+  const a = plain(said);
+  const b = plain(asked);
+  return a === b || a.endsWith(`/${b}`) || (a.includes('/') && b.endsWith(`/${a}`));
 }
+
+const namesFileIn = (text: string | undefined, file: string): boolean =>
+  (text ?? '').split(/[\s"'`=(),:]+/).some((word) => isSameFile(word, file));
 
 export function querySession(
   rawQuery: string,
@@ -788,7 +785,11 @@ export function querySession(
   const allCallers = collectUneditedCallers(options.links);
   const groundingClaims = view.grounding?.claims ?? [];
   const safeCommands = view.changes.commands.filter(isSafeCommand);
-  const namedFiles = findNamedFiles(terms, q, files);
+  // A file named with its ending is that file, and none of a similar name.
+  const askedFiles = query.match(new RegExp(FILE_WITH_ENDING, 'gi'));
+  const namedFiles = findNamedFiles(terms, q, files).filter(
+    (file) => !askedFiles || askedFiles.some((asked) => isSameFile(file.path, asked)),
+  );
 
   const looksLikeQuestion = query.endsWith('?') || QUESTION_LEAD.test(query);
   const asksSynthesis = SYNTHESIS_CUES.test(q);
