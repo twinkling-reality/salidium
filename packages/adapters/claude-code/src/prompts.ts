@@ -29,7 +29,6 @@ export function isMachineNotice(text: string, origin: unknown): boolean {
 export function readTaskNotice(text: string): {
   callId?: string;
   taskId?: string;
-  summary: string;
   result?: string;
   exitCode?: number;
   over: boolean;
@@ -48,7 +47,6 @@ export function readTaskNotice(text: string): {
   return {
     callId: tag('tool-use-id'),
     taskId: tag('task-id'),
-    summary,
     result: tag('result'),
     exitCode: code === undefined ? undefined : Number(code),
     over: status !== undefined && status !== 'running',
