@@ -696,11 +696,10 @@ const METHOD_NAMES: Partial<Record<VerificationRow['method'], string>> = {
   test: 'test',
 };
 
-/** The one kind of check a question is about. Two kinds, or a question for files, is a wider one. */
-function methodAskedAbout(q: string): VerificationRow['method'] | undefined {
-  if (/\b(?:files?|which|untested|affected|add(?:ed)?|wrote|written)\b/i.test(q)) return undefined;
-  const asked = METHOD_WORDS.filter(([, words]) => words.test(q));
-  return asked.length === 1 ? asked[0]?.[0] : undefined;
+/** The kinds of check a question is about. None for a question for files, which is a wider one. */
+function methodsAskedAbout(q: string): VerificationRow['method'][] {
+  if (/\b(?:files?|which|untested|affected|add(?:ed)?|wrote|written)\b/i.test(q)) return [];
+  return METHOD_WORDS.filter(([, words]) => words.test(q)).map(([method]) => method);
 }
 
 /** What the runs of one kind show. `runs` and `failing` are newest first. */
@@ -735,6 +734,30 @@ function answerForMethod(
   };
 }
 
+const WORST_FIRST: ReadonlyArray<SessionQueryResult['tone']> = ['bad', 'warn', 'neutral', 'good'];
+
+/** Each kind on its own, the worst first, so a pass of one never speaks for the other. */
+function answerForMethods(
+  methods: readonly VerificationRow['method'][],
+  runs: readonly VerificationRow[],
+  failing: readonly VerificationRow[],
+): Pick<SessionQueryResult, 'summary' | 'tone' | 'detail'> {
+  const answers = methods
+    .map((method) =>
+      answerForMethod(
+        method,
+        runs.filter((run) => run.method === method),
+        failing.filter((run) => run.method === method),
+      ),
+    )
+    .sort((a, b) => WORST_FIRST.indexOf(a.tone) - WORST_FIRST.indexOf(b.tone));
+  return {
+    tone: answers[0]?.tone ?? 'neutral',
+    summary: answers.map((answer) => answer.summary).join(' '),
+    detail: answers.find((answer) => answer.detail)?.detail,
+  };
+}
+
 export function querySession(
   rawQuery: string,
   view: SessionView,
@@ -746,12 +769,13 @@ export function querySession(
   const files = options.files && options.files.length > 0 ? options.files : view.changes.files;
   const structural = options.structural ?? null;
   const openReviews = view.review.groups.filter((g) => g.severity !== 'info');
-  const askedMethod = methodAskedAbout(q);
+  const askedMethods = methodsAskedAbout(q);
   const openFailing = openFailures(view.verified.runs);
   // "Did lint fail?" is about lint, also while a test fails.
-  const failingRuns = askedMethod
-    ? openFailing.filter((run) => run.method === askedMethod)
-    : openFailing;
+  const failingRuns =
+    askedMethods.length > 0
+      ? openFailing.filter((run) => askedMethods.includes(run.method))
+      : openFailing;
   const unverifiedFiles = files.filter((f) => !f.verifiedAfter);
   const allCallers = collectUneditedCallers(options.links);
   const groundingClaims = view.grounding?.claims ?? [];
@@ -972,15 +996,15 @@ export function querySession(
       looksLikeQuestion,
     };
 
-  // 1. One kind of check, answered from the runs of that kind alone
+  // 1. Named kinds of check, answered from the runs of those kinds alone
   if (
-    askedMethod &&
-    (askedMethod === 'lint' || !namesFile) &&
+    askedMethods.length > 0 &&
+    (askedMethods.includes('lint') || !namesFile) &&
     (asksVerification || asksFailure || ASKS_OUTCOME.test(q)) &&
     !(asksFailure && failingRuns.length > 0)
   ) {
-    const runs = view.verified.runs.filter((run) => run.method === askedMethod);
-    const answer = answerForMethod(askedMethod, runs, failingRuns);
+    const runs = view.verified.runs.filter((run) => askedMethods.includes(run.method));
+    const answer = answerForMethods(askedMethods, runs, failingRuns);
     return {
       query,
       intent: 'verification',

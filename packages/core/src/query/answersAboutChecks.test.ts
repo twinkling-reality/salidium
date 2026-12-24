@@ -62,6 +62,21 @@ const brief = (work: readonly Work[], says?: string) =>
 const A = edit('src/pay.ts');
 const TESTS = run('npx vitest run', PASS);
 
+describe('a question about two kinds of check', () => {
+  const LINT = run('npx eslint .');
+  const NO_LINT = 'No lint run was observed in this session. The last test run passed: 12/12 tests';
+  it.each<[string, Work[], string, string]>([
+    ['Did tests and lint pass?', [A, TESTS], NO_LINT, 'neutral'],
+    ['Are lint and tests green?', [A, LINT, TESTS], 'The last lint run passed: Lint', 'good'],
+    ['Did the build and tests pass?', [A, TESTS, A], 'Files changed after it began. No', 'warn'],
+    ['Did tests and lint pass?', [A, run('npx eslint .', '', 1), TESTS], 'The last lint', 'bad'],
+  ])('%s', (question, work, answer, tone) => {
+    const result = querySession(question, session(work).view, {});
+    expect(result.summary).toContain(answer);
+    expect(result.tone).toBe(tone);
+  });
+});
+
 describe('a question about one kind of check', () => {
   it.each<[string, Work[], string, string]>([
     ['Did lint pass?', [A, TESTS], 'No lint run was observed in this session.', 'neutral'],
