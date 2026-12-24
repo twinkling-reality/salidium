@@ -59,6 +59,37 @@ async function startOnce() {
   await (await start()).stop();
   return policy();
 }
+function addOldSession(): void {
+  withStore((store) =>
+    store.upsertSession({
+      id: 'codex:old',
+      provider: 'codex',
+      providerSessionId: 'old',
+      cwd: '/repo',
+      status: 'ended',
+      startedAt: '2020-01-01T00:00:00.000Z',
+      lastEventAt: '2020-01-01T00:00:00.000Z',
+      endedAt: '2020-01-01T00:00:00.000Z',
+      latestSeq: -1,
+      counts: {
+        turns: 0,
+        toolCalls: 0,
+        filesChanged: 0,
+        linesAdded: 0,
+        linesRemoved: 0,
+        reviewOpen: 0,
+        remaining: 0,
+      },
+    }),
+  );
+}
+function hasOldSession(): boolean {
+  let found = false;
+  withStore((store) => {
+    found = store.getSession('codex:old') !== undefined;
+  });
+  return found;
+}
 function withStore(run: (store: SqliteStore) => void): void {
   const store = new SqliteStore(db);
   run(store);
@@ -99,6 +130,39 @@ describe('a retention choice and the ways it could be lost', () => {
     withStore((store) => store.setRetentionPolicy('forever'));
     expect(await startOnce()).toBe('forever');
     expect(readOperationalConfig(home).stored.settings.retention?.days).toBe('forever');
+  });
+
+  it.each([
+    ['the file', 90, 'forever'],
+    ['the store', 'forever', 90],
+  ] as const)(
+    'deletes nothing by command when 0.9.0 left the shorter limit in %s',
+    async (_, file, kept) => {
+      // The home of 0.9.0: it knows nothing of an agreement, and no start of a later version fixed it.
+      addOldSession();
+      updateOperationalConfig(home, { retention: { days: file } });
+      withStore((store) => store.setRetentionPolicy(kept));
+      const before = readFileSync(config, 'utf8');
+
+      expect(await runRetentionCommand(undefined)).toBe(0);
+      const said = vi.mocked(process.stdout.write).mock.calls.join('');
+      expect(said).toContain('Policy: forever');
+      expect(said).toContain('no sessions are eligible');
+      expect(readFileSync(config, 'utf8')).toBe(before);
+      expect(policy()).toBe(kept);
+
+      expect(await runRetentionCommand('apply')).toBe(0);
+      expect(hasOldSession()).toBe(true);
+      expect(policy()).toBe('forever');
+      expect(readOperationalConfig(home).stored.settings.retention?.days).toBe('forever');
+    },
+  );
+
+  it('deletes by command what is older than the limit both places name', async () => {
+    addOldSession();
+    await runRetentionCommand('90');
+    expect(await runRetentionCommand('apply')).toBe(0);
+    expect(hasOldSession()).toBe(false);
   });
 
   it('takes a shorter limit from a file that a person edited', async () => {

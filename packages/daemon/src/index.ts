@@ -168,6 +168,7 @@ export {
   resetOperationalConfig,
   resetRetentionCopy,
   resolveOperationalConfig,
+  retentionInForce,
   setOperationalConfigValue,
   updateOperationalConfig,
 } from './operations/configuration.ts';

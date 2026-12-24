@@ -3,13 +3,15 @@ import { resolve } from 'node:path';
 import { formatBytes, basename as pathBasename } from '@salidium/core';
 import {
   chooseRetentionPolicy,
+  createFileOperationalConfigBackend,
   daemonPaths,
   eraseOutsideStore,
   historyIsClaimed,
   inspectStoreLayout,
   readDaemonJson,
+  reconcileRetention,
   removeStaleStoreCopies,
-  resolveOperationalConfig,
+  retentionInForce,
   runRetentionCompactionMaintenance,
   SqliteStore,
   storeFileSizes,
@@ -295,10 +297,6 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
   }
   if (arg !== undefined && (await liveStoreWriteBlocked('change or apply retention'))) return 2;
   const store = new SqliteStore(db, { readOnly: arg === undefined });
-  // The configuration file decides. The store's own value counts only where the file has none.
-  const effectivePolicy = () =>
-    resolveOperationalConfig(salidiumHome, { retentionFallback: store.retentionPolicy() }).values
-      .retention.days.value;
   try {
     if (arg === 'apply') {
       const running = readDaemonJson(salidiumHome);
@@ -308,7 +306,9 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
         );
         return 2;
       }
-      const applied = store.applyRetention(effectivePolicy());
+      // As a daemon start does, so that a limit 0.9.0 wrote in one place alone deletes nothing.
+      reconcileRetention(createFileOperationalConfigBackend(salidiumHome), store);
+      const applied = store.applyRetention(store.retentionPolicy());
       sayLeftBehind(
         eraseTraces(
           store,
@@ -356,7 +356,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
           : `Sessions older than ${policy} days will expire automatically in bounded batches. Working, waiting, and pinned sessions are never eligible.\n`,
       );
     }
-    const policy = effectivePolicy();
+    const policy = retentionInForce(salidiumHome, store);
     const preview = store.retentionPreview(policy);
     const storeBytes = storeFileSizes(salidiumHome)?.totalBytes ?? 0;
     process.stdout.write(`Policy: ${policy === 'forever' ? 'forever' : `${policy} days`}\n`);
