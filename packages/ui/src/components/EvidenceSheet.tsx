@@ -3,7 +3,6 @@ import {
   countedFiles,
   type FileRow,
   lineDelta,
-  openFailures,
   type SessionView,
   type VerificationRow,
 } from '@salidium/core';
@@ -13,7 +12,7 @@ import { checkResult, fileVerificationBadge, noteUnderResult } from '../lib/outc
 import { partitionFiles } from '../lib/sessionHygiene.ts';
 import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
-import { CheckNote } from './CheckNote.tsx';
+import { CheckNote, StillFailing } from './CheckNote.tsx';
 import { FileLines, FileSource } from './FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon } from './Icon.tsx';
@@ -66,11 +65,6 @@ function FileTrustGlyph({ row }: { row: FileRow }) {
   );
 }
 
-/** The checks that still fail, by name. */
-export function stillFailingMethods(view: Pick<SessionView, 'verified'>): string[] {
-  return [...new Set(openFailures(view.verified.runs).map((run) => run.method))];
-}
-
 /**
  * Proof, coverage, file churn, check runs, and execution trail for the current session.
  * Uses `partitionFiles` so every file count matches the Brief and Masthead by default.
@@ -102,8 +96,6 @@ export function EvidenceSheet({
   const counted = useMemo(() => countedFiles(activeFiles), [activeFiles]);
   const coveredCount = counted.filter((f) => f.verifiedAfter).length;
   const coveragePct = counted.length > 0 ? Math.round((coveredCount / counted.length) * 100) : 0;
-
-  const failingMethods = useMemo(() => stillFailingMethods(view), [view]);
 
   const rankedFiles = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -147,12 +139,7 @@ export function EvidenceSheet({
         <div className="ev-sheet-bar" aria-hidden="true">
           <span className="ev-sheet-bar-fill" style={{ width: `${coveragePct}%` }} />
         </div>
-        {failingMethods.length > 0 && (
-          <p className="ev-sheet-cov-alert">
-            {failingMethods.join(', ')} {failingMethods.length === 1 ? 'check is' : 'checks are'}{' '}
-            still failing.
-          </p>
-        )}
+        <StillFailing view={view} />
       </div>
 
       <div

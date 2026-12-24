@@ -26,7 +26,7 @@ import {
 import { cleanModelLabel, partitionFiles } from '../../lib/sessionHygiene.ts';
 import type { CanvasStyleConfig } from '../../lib/visualPresets.ts';
 import type { CanvasDensity } from '../../store/appStore.ts';
-import { CheckNote } from '../CheckNote.tsx';
+import { CheckNote, StillFailing } from '../CheckNote.tsx';
 import { FileLines, FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
@@ -739,6 +739,7 @@ export function SystemArchitectureLens({
                     <div className="ver-meter-bar" aria-hidden="true">
                       <span className="ver-meter-fill" style={{ width: `${verifiedPct}%` }} />
                     </div>
+                    <StillFailing view={view} />
                   </div>
                 )}
 

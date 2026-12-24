@@ -12,7 +12,7 @@ import { copyText } from '../../lib/copy.ts';
 import { basename } from '../../lib/format.ts';
 import { fileVerificationBadge } from '../../lib/outcome.ts';
 import { partitionFiles, splitDisplayPath, uncoveredReason } from '../../lib/sessionHygiene.ts';
-import { CheckNote } from '../CheckNote.tsx';
+import { CheckNote, StillFailing } from '../CheckNote.tsx';
 import { FileSource } from '../FileFacts.tsx';
 import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
 import { Icon } from '../Icon.tsx';
@@ -182,6 +182,7 @@ export function VerificationMatrixLens({
           <div className="ver-meter-bar" aria-hidden="true">
             <span className="ver-meter-fill" style={{ width: `${pct}%` }} />
           </div>
+          <StillFailing view={view} />
           <CheckNote note={coverageNote} />
         </div>
       )}

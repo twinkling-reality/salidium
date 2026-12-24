@@ -1,8 +1,8 @@
 import type { SessionView } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
+import { stillFailing } from '../lib/outcome.ts';
 import { summarizeVerificationTruth } from '../lib/sessionHygiene.ts';
 import { classifyTimelineTurns } from './canvas/ExecutionSequenceLens.tsx';
-import { stillFailingMethods } from './EvidenceSheet.tsx';
 import { toSteps } from './SessionFlow.tsx';
 
 const run = (callId: string, method: string, outcome: string, at = callId) => ({
@@ -25,7 +25,7 @@ describe('a check that is still failing', () => {
       },
       verified: { runs: [run('c2', 'lint', 'pass'), run('c1', 'test', 'fail')] },
     } as unknown as SessionView;
-    expect(stillFailingMethods(view)).toEqual(['test']);
+    expect(stillFailing(view)).toBe('The tests are still failing.');
   });
 
   it('is counted once, and not at all when it passed since', () => {

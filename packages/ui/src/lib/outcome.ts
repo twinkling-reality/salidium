@@ -1,4 +1,4 @@
-import { explainRun, type VerificationRow } from '@salidium/core';
+import { explainRun, openFailures, type SessionView, type VerificationRow } from '@salidium/core';
 
 /**
  * The mark a check's outcome is drawn as, in one place.
@@ -48,6 +48,24 @@ export function noteUnderResult(
 ): string | undefined {
   if (!run.caveats.includes('scope-partial')) return run.note;
   return explainRun({ ...run, caveats: run.caveats.filter((one) => one !== 'scope-partial') });
+}
+
+/** Each kind of check, as a person says it. */
+const CHECK_NAMES: Record<string, string> = {
+  test: 'tests',
+  typecheck: 'typecheck',
+  build: 'build',
+  lint: 'lint',
+};
+
+/** The checks that still fail, in one sentence, for every place that prints a coverage. */
+export function stillFailing(view: Pick<SessionView, 'verified'>): string | undefined {
+  const methods = [...new Set(openFailures(view.verified.runs).map((run) => run.method))];
+  const names = methods.map((method) => CHECK_NAMES[method] ?? `${method} check`);
+  const last = names.pop();
+  if (last === undefined) return undefined;
+  const all = names.length > 0 ? `${names.join(', ')} and ${last}` : last;
+  return `The ${all} ${names.length > 0 || last === CHECK_NAMES.test ? 'are' : 'is'} still failing.`;
 }
 
 export const STATIC_CHECK_TITLE =

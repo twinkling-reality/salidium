@@ -352,12 +352,6 @@
   transition: width 220ms var(--ease);
 }
 
-.ev-sheet-cov-alert {
-  margin: 0;
-  font-size: 12px;
-  color: var(--danger);
-}
-
 .ev-sheet-subtabs {
   display: flex;
   align-items: center;

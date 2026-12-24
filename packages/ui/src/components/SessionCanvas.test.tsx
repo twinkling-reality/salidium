@@ -792,6 +792,49 @@ describe('SessionCanvas', () => {
     expect(overview).toContain('pass · part only');
   });
 
+  it('names the check that still fails beside a coverage of 100%', () => {
+    const view = makeSessionView();
+    const [run] = view.verified.runs;
+    if (!run) throw new Error('no run');
+    for (const file of view.changes.files) file.verifiedAfter = true;
+    const page = (lens: 'system' | 'verification') =>
+      renderToStaticMarkup(
+        <SessionCanvas
+          view={view}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens={lens}
+          onRef={() => {}}
+        />,
+      );
+    const sheet = () =>
+      renderToStaticMarkup(<EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />);
+    for (const html of [page('system'), page('verification'), sheet()]) {
+      expect(html).toContain('100%');
+      expect(html).not.toContain('still failing');
+    }
+
+    const later = { at: '2026-04-01T12:09:00.000Z', outcome: 'fail' as const };
+    view.verified.runs = [
+      { ...run, ...later, id: 'v3', callId: 'v3', method: 'typecheck', command: 'npx tsc' },
+      { ...run, ...later, id: 'v2', callId: 'v2', method: 'lint', command: 'npx eslint .' },
+      run,
+    ];
+    for (const html of [page('system'), page('verification'), sheet()]) {
+      expect(html).toContain('100%');
+      expect(html).toContain('The typecheck and lint are still failing.');
+    }
+  });
+
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {
     const view = makeSessionView();
     const html = renderToStaticMarkup(

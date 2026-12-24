@@ -1205,7 +1205,8 @@ button.ms-prompt:hover {
   background: var(--warn-soft);
 }
 
-.ver-meter .check-note {
+.ver-meter .check-note,
+.ver-meter .coverage-alert {
   margin-top: var(--space-2);
 }
 
