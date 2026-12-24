@@ -649,7 +649,8 @@ export class SqliteStore implements SalidiumStore {
       this.db.exec('COMMIT');
       return out;
     } catch (e) {
-      this.db.exec('ROLLBACK');
+      // A full disk ends the transaction by itself. Its own error is the one to report.
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
       throw e;
     }
   }
@@ -661,7 +662,7 @@ export class SqliteStore implements SalidiumStore {
       this.db.exec('COMMIT');
       return out;
     } catch (error) {
-      this.db.exec('ROLLBACK');
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
       throw error;
     }
   }

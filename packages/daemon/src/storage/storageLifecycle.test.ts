@@ -322,6 +322,24 @@ describe('evidence schema migration', () => {
   });
 });
 
+describe('a write that fails', () => {
+  it('reports its own error when SQLite has already ended the transaction, as on a full disk', () => {
+    const home = mkdtempSync(join(tmpdir(), 'salidium-full-'));
+    const store = new SqliteStore(join(home, 'salidium.db'));
+    try {
+      expect(() =>
+        store.transaction(() => {
+          (store as unknown as { db: DatabaseSync }).db.exec('ROLLBACK');
+          throw new Error('database or disk is full');
+        }),
+      ).toThrow('database or disk is full');
+    } finally {
+      store.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('raw fingerprint backfill', () => {
   it('enriches an identical immutable event and rejects a changed payload', () => {
     const { store } = temporaryStore();
