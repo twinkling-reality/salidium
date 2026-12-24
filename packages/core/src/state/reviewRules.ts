@@ -2,7 +2,11 @@ import type { StoredEvent } from '@salidium/protocol';
 import { bearsOut, readCheckClaim } from '../claims/checkClaims.ts';
 import { detectDestructiveCommand, detectGitWork } from '../verification/classifyCommand.ts';
 import { beganAfter, compareRuns } from '../verification/judgeRuns.ts';
-import { judgeSession, sessionFailures } from '../verification/judgeSession.ts';
+import {
+  judgeSession,
+  type SessionJudgment,
+  sessionFailures,
+} from '../verification/judgeSession.ts';
 import type { ChangeLog } from './changeLog.ts';
 import { clip } from './changeLog.ts';
 import { ownEntry } from './keyedRecord.ts';
@@ -97,7 +101,7 @@ function applyVerificationReview(state: RunState, event: StoredEvent, log: Chang
     (r) =>
       (r.rule === 'verification-failed' && !stillFailing.has(r.id)) ||
       // Looked up only for an item that is open: a long session has many files and many results.
-      (r.rule === 'changes-unverified' && judgeSession(state).uncovered.length === 0),
+      (r.rule === 'changes-unverified' && unchecked(judgeSession(state)).length === 0),
   );
 }
 
@@ -209,13 +213,17 @@ export function applyReviewRulesAfterEvent(
   }
 }
 
+/** Files that no check passed for. A check that failed later has an item of its own. */
+const unchecked = (judged: SessionJudgment) =>
+  judged.uncovered.filter((file) => !judged.refuted.has(file.path));
+
 /** What a finished turn leaves open: edits without a check, and words without a run behind them. */
 function judgeEndedTurn(state: RunState, turn: Turn, event: StoredEvent, log: ChangeLog): void {
   const judged = judgeSession(state);
   const { lastPass, subsetPass } = judged;
   let changed = false;
   // What only words name opens nothing.
-  const uncovered = judged.uncovered.filter((file) => !file.inferred);
+  const uncovered = unchecked(judged).filter((file) => !file.inferred);
   if (turn.filesTouched.length > 0 && uncovered.length > 0) {
     const severity: ReviewSeverity = lastPass ? 'low' : 'medium';
     const count = `${uncovered.length} file${uncovered.length === 1 ? '' : 's'}`;

@@ -2,6 +2,7 @@ import type { FileState, RunState, Verification } from '../state/runState.ts';
 import {
   canChangeOpenFailures,
   compareRuns,
+  contradictingRun,
   coveringRun,
   coversFile,
   isFullCodePass,
@@ -12,9 +13,11 @@ import {
 export interface SessionJudgment {
   /** Checks that still fail, newest first. */
   failures: Verification[];
-  /** Changed files with the run that covers their last edit. */
+  /** Changed files with the run that covers their last edit and that no later one contradicts. */
   covered: Map<string, Verification>;
-  /** Changed files no full check covers. */
+  /** Files whose check passed and that failed when it was looked at again, with the failing run. */
+  refuted: ReadonlyMap<string, Verification>;
+  /** Changed files no full check vouches for. */
   uncovered: FileState[];
   /** Files that only words name, beside recorded ones: shown, and no check has to cover them. */
   aside: ReadonlySet<string>;
@@ -47,6 +50,8 @@ interface Kept {
   removed: Set<Verification>;
   cwd: string;
   files: Map<string, KeptFile>;
+  /** The failures the files were held against. */
+  against: readonly Verification[] | undefined;
   /** The last answer, until a run or a file changes. */
   judgment: SessionJudgment | undefined;
 }
@@ -59,6 +64,8 @@ interface KeptFile {
   callId: string | undefined;
   place: number | undefined;
   run: Verification | undefined;
+  /** The failure that takes the mark of `run` away. */
+  refuted: Verification | undefined;
 }
 
 const kept = new WeakMap<RunState, Kept>();
@@ -79,6 +86,7 @@ function takeInRuns(state: RunState): Kept {
       removed: new Set(),
       cwd: state.cwd,
       files: new Map(),
+      against: undefined,
       judgment: undefined,
     };
     kept.set(state, known);
@@ -157,9 +165,12 @@ export function judgeSession(state: RunState): SessionJudgment {
   const recorded = files.some((file) => !file.inferred);
   const covered = new Map<string, Verification>();
   const uncovered: FileState[] = [];
+  const refuted = new Map<string, Verification>();
+  const sameFailures = known.against === failures;
   const aside = new Set<string>();
   for (const file of files) {
     let entry = before.get(file.path);
+    const lastRun = entry?.run;
     if (entry && isSameChange(entry, file) && !(entry.run && known.removed.has(entry.run))) {
       for (const run of known.added) if (coversBetter(run, entry.run, file, base)) entry.run = run;
     } else
@@ -171,14 +182,19 @@ export function judgeSession(state: RunState): SessionJudgment {
         callId: file.lastCallId,
         place: file.lastChangePlace,
         run: coveringRun(known.passes, file, base),
+        refuted: undefined,
       };
+    if (!sameFailures || entry !== before.get(file.path) || entry.run !== lastRun)
+      entry.refuted = entry.run && contradictingRun(failures, entry.run, file, base);
     now.set(file.path, entry);
     if (recorded && file.inferred) aside.add(file.path);
-    if (entry.run) covered.set(file.path, entry.run);
+    if (entry.run && entry.refuted) refuted.set(file.path, entry.refuted);
+    if (entry.run && !entry.refuted) covered.set(file.path, entry.run);
     else if (!aside.has(file.path)) uncovered.push(file);
   }
   known.files = now;
   known.cwd = state.cwd;
+  known.against = failures;
   known.added = [];
   known.removed.clear();
   const [lastPass] = known.passes;
@@ -186,6 +202,7 @@ export function judgeSession(state: RunState): SessionJudgment {
   known.judgment = {
     failures,
     covered,
+    refuted,
     uncovered,
     aside,
     ...(lastPass ? { lastPass } : {}),

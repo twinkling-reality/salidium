@@ -1,5 +1,6 @@
 import { isCodeCoveringMethod } from './deriveVerification.ts';
 import { isWithinFolder, resolveFolder } from './folders.ts';
+import { mayLookAt } from './runArguments.ts';
 import { familyOf, runsAllOf } from './sameCheck.ts';
 
 /**
@@ -114,6 +115,30 @@ export function coveringRun<T extends JudgedRun>(
     other = run;
   }
   return other;
+}
+
+/**
+ * The failure that takes the mark of a pass away from a file: the check that looked at it last does
+ * not pass. Tests that passed did pass, also when types or a build fail after them. `open` holds the
+ * checks that still fail, newest first.
+ */
+export function contradictingRun<T extends JudgedRun>(
+  open: readonly T[],
+  pass: JudgedRun,
+  file: JudgedFile,
+  base?: string,
+): T | undefined {
+  for (const run of open) {
+    if (compareRuns(run, pass) < 0) return undefined;
+    if (pass.method === 'test' ? run.method !== 'test' : !isCodeCoveringMethod(run.method))
+      continue;
+    if (!beganAfter(run, file)) continue;
+    const path = resolveFolder(base, file.path);
+    if (run.folder && path !== null && !isWithinFolder(run.folder, path)) continue;
+    if (run.scope === 'partial' && !mayLookAt(run.check ?? run.command ?? '', file.path)) continue;
+    return run;
+  }
+  return undefined;
 }
 
 const isFailure = (run: JudgedRun) => run.outcome === 'fail' || run.outcome === 'partial';

@@ -662,7 +662,10 @@ function severityRank(s: ReviewItem['severity']): number {
 
 /** Why changed files count as unverified, from the run that says the most about them. */
 export function whyUncovered(judged: SessionJudgment): string {
-  const { lastPass, subsetPass, unseen, uncovered } = judged;
+  const { lastPass, subsetPass, unseen, uncovered, refuted } = judged;
+  const [failed] = refuted.values();
+  if (failed && refuted.size === uncovered.length)
+    return `A check passed and a later one failed: ${describeVerification(failed)}.`;
   if (subsetPass)
     return `${describeVerification(subsetPass)} in a run of only a part. No full run was observed${
       lastPass ? ' after it' : ''

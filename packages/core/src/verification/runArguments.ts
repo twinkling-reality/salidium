@@ -106,3 +106,25 @@ export function isNarrowed(runner: string, method: string, text: string): boolea
   }
   return false;
 }
+
+/**
+ * Whether a run of a part may have looked at a file. A test names what it tests in its own name, by
+ * custom. Where the run names no file and no folder, nobody can tell which part it was.
+ */
+export function mayLookAt(check: string, path: string): boolean {
+  const named = check
+    .split(/\s+/)
+    .slice(1)
+    .map((word) => word.replace(/["']/g, '').replace(/::.*$/, ''))
+    .filter((word) => !word.startsWith('-') && /\/|\.\w+$/.test(word));
+  return (
+    named.length === 0 ||
+    named.some((word) => {
+      const place = word.replace(/^(?:\.\/)+/, '').replace(/\/(?:\.\.\.)?$/, '');
+      const [, file] = /([^/]+)\.\w+$/.exec(place) ?? [];
+      if (file === undefined) return /test|spec/i.test(place) || `/${path}/`.includes(`/${place}/`);
+      const subject = file.replace(/^test_|(?:[._-](?:test|spec)|Tests?|Spec)$/g, '');
+      return subject.length > 0 && path.includes(subject);
+    })
+  );
+}
