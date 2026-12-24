@@ -474,6 +474,22 @@ describe('calls that touch a sensitive file', () => {
     expect(called(plain, `Run: echo "${WORDS}"`)).toContain(`Run: echo \\"${WORDS}`);
   });
 
+  it('keeps a command that prints it known as one, whatever secret stands before it', () => {
+    const { event } = redactEvent(
+      {
+        ...base,
+        kind: 'tool.called',
+        toolName: 'Bash',
+        title: 'Read it',
+        input: { kind: 'command', command: 'API_TOKEN=abc123xyz789q&&cat .env' },
+      },
+      createRedactor(),
+    );
+    expect(event).toMatchObject({
+      input: { command: expect.stringMatching(/^API_TOKEN=\[SECRET#\d\]&&cat \.env$/) },
+    });
+  });
+
   it('withholds what a script prints that writes it or patches it', () => {
     const sensitive = (text: string) =>
       called({ kind: 'other', scriptTexts: [text] } as ToolInput).includes('"sensitive":true');

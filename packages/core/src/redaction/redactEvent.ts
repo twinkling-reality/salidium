@@ -47,6 +47,21 @@ function commandTitle(title: string, command?: string): string {
   return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}`;
 }
 
+/**
+ * A command as it is stored. What it printed is judged by this text, also later, so a secret in it
+ * must not take the next command with it, as in `TOKEN=abc&&cat .env`.
+ */
+function storedCommand(command: string, redact: (text: string) => string): string {
+  const kept = withoutSensitiveWrites(command);
+  const stored = redact(kept);
+  if (stored === kept || isCredentialDumpCommand(stored) || !isCredentialDumpCommand(kept))
+    return stored;
+  return kept
+    .split(/(&&|[|;\n])/)
+    .map((part) => redact(part))
+    .join('');
+}
+
 /** Whether a script reads a sensitive file, or writes one, by its commands and texts. */
 function touchesSensitiveText(text: string): boolean {
   return (
@@ -130,7 +145,7 @@ export function redactEvent(
               title,
               input: {
                 ...input,
-                command: r(withoutSensitiveWrites(input.command)),
+                command: storedCommand(input.command, r),
                 description: opt(input.description),
               },
             },
