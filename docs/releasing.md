@@ -51,7 +51,9 @@ vulnerability reporting, secret scanning and push protection, and protect `main`
 
 Use the **Release CLI** GitHub Actions workflow. It is manual-only: it has no push, pull-request, or
 tag trigger. Dispatch it from current `main`, enter the existing version tag in `release_tag`, and
-type `publish salidium@<version>` exactly. The job repeats audit, lint, build, test, tarball smoke
+type `publish salidium@<version>` exactly. When `main` already holds later work, a repair of a
+released version comes from its own protected branch `release/<major>.<minor>` instead, with the tag
+at the tip of that branch and a full manual CI run for the same commit. The job repeats audit, lint, build, test, tarball smoke
 checks, and tag/version checks before publishing with npm provenance. Build and smoke testing run
 without an npm credential or OIDC permission. A separate protected job receives only the checksummed
 tarball and owns the publish identity.

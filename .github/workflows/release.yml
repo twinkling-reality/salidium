@@ -78,10 +78,14 @@ jobs:
           const tagCommit = execFileSync('git', ['rev-list', '-n', '1', expectedTag], { encoding: 'utf8' }).trim();
           const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
           if (tagCommit !== head) throw new Error(`${expectedTag} does not point at the checked-out commit`);
-          const main = execFileSync('git', ['rev-parse', 'refs/remotes/origin/main'], { encoding: 'utf8' }).trim();
-          if (head !== main) throw new Error(`${expectedTag} must point at the current main commit`);
-          if (process.env.GITHUB_REF !== 'refs/heads/main' || process.env.GITHUB_SHA !== head)
-            throw new Error('dispatch the workflow from current main so provenance identifies the artifact source');
+          // Repairs for a released version come from its own branch while main holds later work.
+          const [major, minor] = cli.version.split('.');
+          const branch = ['main', `release/${major}.${minor}`].find((name) => process.env.GITHUB_REF === `refs/heads/${name}`);
+          if (!branch) throw new Error('dispatch the workflow from main or from the release branch of this version');
+          const tip = execFileSync('git', ['rev-parse', `refs/remotes/origin/${branch}`], { encoding: 'utf8' }).trim();
+          if (head !== tip) throw new Error(`${expectedTag} must point at the current ${branch} commit`);
+          if (process.env.GITHUB_SHA !== head)
+            throw new Error(`dispatch the workflow from current ${branch} so provenance identifies the artifact source`);
           NODE
 
       - name: Require successful CI for the release commit
