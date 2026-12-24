@@ -175,9 +175,9 @@ kept, and the log of the daemon says so. A limit that a person edits in the file
 also a shorter one and also while Salidium runs. The store remembers the revision and the time of
 writing of the file it last agreed with, and a file with another one, such as an older copy that was
 put back, cannot shorten the limit. A damaged file never brings back the limit of the previous copy:
-the limit the store holds stays in force until the file is repaired. Invalid current and previous
-files fall back to safe defaults, including explanations off, so corruption cannot silently resume
-model calls.
+the limit the store holds stays in force until the file is repaired, and `salidium retention` and
+`salidium config` say so and name it. Invalid current and previous files fall back to safe defaults,
+including explanations off, so corruption cannot silently resume model calls.
 Provider settings use the same atomic replacement discipline but are not Salidium policy.
 
 The store rejects a schema created by a newer Salidium version. Older logical schemas are migrated

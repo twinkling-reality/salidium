@@ -34,7 +34,13 @@ import {
   sessionNotPicked,
   sessionSearchQuery,
 } from '../showSession.ts';
-import { liveStoreWriteBlocked, presenceOf, salidiumHome, storeHasWriter } from './shared.ts';
+import {
+  liveStoreWriteBlocked,
+  presenceOf,
+  salidiumHome,
+  settingsFileProblem,
+  storeHasWriter,
+} from './shared.ts';
 import { maintenanceCommand } from './status.ts';
 
 export async function runShowCommand(arg: string | undefined, argv: string[]): Promise<number> {
@@ -345,6 +351,8 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
   if (arg !== undefined && (await liveStoreWriteBlocked('change or apply retention'))) return 2;
   const store = new SqliteStore(db, { readOnly: arg === undefined });
   try {
+    const unusable = arg === undefined || arg === 'apply' ? settingsFileProblem(store) : undefined;
+    if (unusable) process.stdout.write(`${unusable}\n`);
     if (arg === 'apply') {
       const running = readDaemonJson(salidiumHome);
       if (await storeHasWriter(running)) {

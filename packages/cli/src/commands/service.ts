@@ -47,6 +47,7 @@ import {
   salidiumHome,
   sayPauseGoesOn,
   setCollectionState,
+  settingsFileProblem,
   settleOfflineRetention,
   stopDaemon,
   uiUrl,
@@ -137,8 +138,10 @@ export async function runConfigCommand(
   if (action === 'show') {
     const effective = await readEffectiveOperationalConfig(d, presence);
     if (!options.quiet) {
+      const unusable = settingsFileProblem();
       if (options.json) process.stdout.write(`${JSON.stringify(effective)}\n`);
       else renderEffectiveConfig(effective);
+      if (unusable) process[options.json ? 'stderr' : 'stdout'].write(`${unusable}\n`);
     }
     return 0;
   }

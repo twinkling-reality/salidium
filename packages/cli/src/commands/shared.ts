@@ -23,6 +23,7 @@ import {
   type OperationalConfigKey,
   observeCollectionStatus,
   oldestWaitingAt,
+  operationalConfigPaths,
   REQUESTED_PAUSE,
   readCollectionPause,
   readDaemonJson,
@@ -52,12 +53,14 @@ import {
   type OperationsOverview,
   OperationsOverviewSchema,
   PROTOCOL_VERSION,
+  RetentionDaysSchema,
 } from '@salidium/protocol';
 import { explanationMode } from '../explanationMode.ts';
 import { explanationWriter } from '../explanationWriter.ts';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
 import { providerIntegrations } from '../integrations.ts';
 import { kickstartManagedDaemon, otherManagedRuntime } from '../macosService.ts';
+import { plainLine } from '../render.ts';
 import { resolveBrowserLaunch, validateSalidiumPort } from '../runtime.ts';
 
 const require = createRequire(import.meta.url);
@@ -368,6 +371,41 @@ export function gapLines(gaps: CollectionStatus['gaps']): string[] {
         : `${gaps.omittedEpisodes} older times are no longer listed.`,
     );
   return lines;
+}
+
+/**
+ * One line when the settings file holds something Salidium cannot use. It then uses none of it, and
+ * the limit for old sessions that held before goes on deleting. Undefined when the file is fine.
+ */
+export function settingsFileProblem(store?: SqliteStore): string | undefined {
+  if (readOperationalConfig(salidiumHome).warning === undefined) return undefined;
+  const { current, legacy } = operationalConfigPaths(salidiumHome);
+  const path = existsSync(current) ? current : legacy;
+  const limit = store
+    ? retentionInForce(createFileOperationalConfigBackend(salidiumHome), store)
+    : localRetention();
+  const holds =
+    limit === null
+      ? 'the last limit for old sessions goes on'
+      : limit === 'forever'
+        ? 'no session is deleted for its age'
+        : `sessions older than ${limit} days are deleted`;
+  return `${path} ${settingsFault(path)}, so Salidium does not use this file: ${holds}.`;
+}
+
+function settingsFault(path: string): string {
+  let days: unknown;
+  try {
+    const file = JSON.parse(readFileSync(path, 'utf8')) as {
+      settings?: { retention?: { days?: unknown } };
+    } | null;
+    days = file?.settings?.retention?.days;
+  } catch {
+    return 'cannot be read';
+  }
+  return days === undefined || RetentionDaysSchema.safeParse(days).success
+    ? 'holds a setting that Salidium does not know'
+    : `sets a limit of ${plainLine(JSON.stringify(days))} for old sessions. It can only be "forever", 30, 90 or 365`;
 }
 
 export function hookStatusLabel(status: string | null): string {

@@ -127,6 +127,36 @@ describe('a retention choice and the ways it could be lost', () => {
     },
   );
 
+  it('says so when the settings file names a limit there is none of, and which limit holds', async () => {
+    await startOnce();
+    await runConfigCommand('set', ['retention.days', '90'], quiet);
+    expect(await startOnce()).toBe(90);
+    const text = readFileSync(config, 'utf8');
+    writeFileSync(config, text.replace(/"days": 90/, '"days": 3650'));
+    const said = `${config} sets a limit of 3650 for old sessions. It can only be "forever", 30, 90 or 365, so Salidium does not use this file: sessions older than 90 days are deleted.\n`;
+    const loud = { json: false, quiet: false };
+    for (const command of [
+      () => runRetentionCommand(undefined),
+      () => runRetentionCommand('apply'),
+      () => runConfigCommand('show', [], loud),
+    ]) {
+      vi.mocked(process.stdout.write).mockClear();
+      expect(await command()).toBe(0);
+      expect(printed()).toContain(said);
+    }
+    // One of the four puts the file right.
+    expect(await runRetentionCommand('forever')).toBe(0);
+    vi.mocked(process.stdout.write).mockClear();
+    await runRetentionCommand(undefined);
+    expect(printed()).toContain('Policy: forever\n');
+    expect(printed()).not.toContain(config);
+    writeFileSync(config, '{');
+    await runRetentionCommand(undefined);
+    expect(printed()).toContain(
+      `${config} cannot be read, so Salidium does not use this file: no session is deleted for its age.\n`,
+    );
+  });
+
   it('keeps a choice of forever that 0.9.0 wrote to the store just before the update', async () => {
     await startOnce();
     await runConfigCommand('set', ['retention.days', '90'], quiet);
