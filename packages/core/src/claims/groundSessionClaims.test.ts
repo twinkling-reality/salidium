@@ -81,6 +81,14 @@ describe('groundSessionClaimsAndPlan', () => {
     ['Review and fix src/ghost.ts', true],
     ['Check src/ghost.ts, then update it', true],
     ['Update src/ghost.ts', true],
+    ['Look into src/ghost.ts again, then compare src/ghost.ts and src/other.md', false],
+    ['Review and harden src/ghost.ts', true],
+    ['Investigate and resolve the crash in src/ghost.ts', true],
+    ['Audit src/ghost.ts, fixing what is wrong', true],
+    ['Check src/ghost.ts to make it faster', true],
+    ['Audit log in src/ghost.ts', true],
+    ['Read-only mode in src/ghost.ts', true],
+    ['Open graph tags in src/ghost.ts', true],
   ])('asks for a recorded edit only of a step that speaks of one: %s', (text, asked) => {
     const b = new EventBuilder('claude-code:plan-reading', '2026-11-20T10:00:00.000Z');
     const events = [

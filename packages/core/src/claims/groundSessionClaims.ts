@@ -31,11 +31,27 @@ const SUMMARY_DONE_LEAD = /^(?:done|completed|finished|all done|what changed|wha
 const READ_ONLY_PREFIX =
   /\b(?:read|reading|inspected|inspecting|checked|checking|viewed|viewing|from|per|see)\s+[`'"]?$/i;
 
-/** A step such as "Review src/cart.ts" asks for no edit. "Review and fix src/cart.ts" does. */
-const READING_STEP =
-  /^(?:re-?)?(?:read|review|inspect|check|look (?:at|into|through)|examine|explore|investigate|analy[sz]e|understand|study|verify|audit|scan|trace|compare|confirm|assess|evaluate|open)\b/i;
-const CHANGING_STEP =
-  /\b(?:add|apply|adjust|change|clean|convert|correct|create|delete|edit|extend|extract|fix|implement|improve|make|migrate|move|patch|refactor|remove|rename|replace|rewrite|simplify|split|update|wire|write)\b/i;
+const READING_VERB =
+  /^(?:re-?)?(?:read|review|inspect|check|look (?:at|into|through)|examine|explore|investigate|analy[sz]e|understand|study|verify|audit|scan|trace|compare|confirm|assess|evaluate|open)(?=\s|$)/i;
+const SMALL_WORDS =
+  /^(?:\s*\b(?:the|this|a|an|all|of|in|at|with|whole|entire|current|existing|file|files|code|again|once|more|closely|carefully)\b)*\s*$/i;
+
+/**
+ * Whether a step such as "Review src/cart.ts" only reads, so that no edit is missing after it. In
+ * "Review and harden src/cart.ts" and "Audit log in src/cart.ts" the first word does not say it, so
+ * nothing but the file may follow it, and each further part must begin with such a verb as well.
+ */
+function onlyReads(step: string, citedFiles: readonly string[]): boolean {
+  const words = citedFiles.reduce((text, file) => text.replaceAll(file, ' '), step);
+  const [first = '', ...more] = words
+    .replace(/[`'"*()[\]]/g, '')
+    .split(/[,;:.&+\n]|\b(?:and|then)\b/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const verb = READING_VERB.exec(first)?.[0];
+  if (!verb || !SMALL_WORDS.test(first.slice(verb.length))) return false;
+  return more.every((part) => READING_VERB.test(part));
+}
 
 /** Said of a sentence about checks that names neither one nor its result. */
 export const NAMES_NO_CHECK = 'Names no check and its result';
@@ -495,10 +511,7 @@ function groundPlanItem(
     };
   if (citedFiles.some((cf) => changedByCommand(cf)))
     return plain('No edit tool changed the named file. A command ran that may have');
-  // A file name can hold such a word too, as `src/update.ts` does.
-  const words = citedFiles.reduce((text, file) => text.replaceAll(file, ''), item.text).trim();
-  if (READING_STEP.test(words) && !CHANGING_STEP.test(words))
-    return plain('Marked completed. The step asks for no edit, and none was recorded');
+  if (onlyReads(item.text, citedFiles)) return plain('Marked completed. No edit was recorded');
   return plain(`${NO_EDIT}of ${citedFiles.map(basename).join(', ')} was recorded`);
 }
 
