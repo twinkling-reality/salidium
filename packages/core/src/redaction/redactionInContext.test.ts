@@ -559,10 +559,62 @@ describe('an address with a port', () => {
   });
 });
 
+describe('a password in a command', () => {
+  it.each([
+    ['Run `mysql -uroot -p', '`, then stop.'],
+    ['x=$(mysql -uroot -p', ')'],
+    ['mysql -uroot -p', ';ls'],
+    ['mysql -uroot -p', '&& ls'],
+    ['mysql -uroot -p', '<dump.sql'],
+    ['Run mysql -uroot -p', '. Then stop.'],
+    ['Run mysql -uroot -p', ', then stop.'],
+    ['[mysql -uroot -p', ']'],
+    ['curl -u bob:', '|jq .'],
+    ['(see `curl -u bob:', '`)'],
+    ['curl -u "bob:', '" https://a.test'],
+  ])('ends where the word ends: %s...%s', (before, after) => {
+    for (const password of ['example', 'exam.ple,1', 'exa]m}ple!'])
+      expect(redact(`${before}${password}${after}`)).toBe(`${before}[PASSWORD#1]${after}`);
+  });
+
+  it('goes to the quote when it is quoted', () => {
+    for (const quote of ['"', "'"])
+      expect(redact(`curl -u ${quote}bob:ex;am|p)le,${quote} x`)).toBe(
+        `curl -u ${quote}bob:[PASSWORD#1]${quote} x`,
+      );
+  });
+
+  it('leaves the text around a token of npm', () => {
+    expect(redact(`(//r.test/:_authToken=${VALUE}).`)).toBe(
+      '(//r.test/:_authToken=[NPM_TOKEN#1]).',
+    );
+    expect(redact(`//r.test/:_password=${VALUE}==`)).toBe('//r.test/:_password=[NPM_TOKEN#1]');
+    expect(redact(`//r.test/:_password=a&b;${VALUE}`)).toBe('//r.test/:_password=[NPM_TOKEN#1]');
+    const twice = '(//r.test/:_authToken=npm_[NPM_TOKEN#7]).';
+    expect(redact(twice)).toBe(twice);
+  });
+
+  it.each(['mysql -p,', 'mysql -p]a', 'curl -u b:],', 'curl -u "b:', '//r/:_auth=)'])(
+    'is read in linear time: %j',
+    (unit) => {
+      expect(growth(unit)).toBeLessThan(10);
+      expect(growth(unit.slice(-1), unit)).toBeLessThan(10);
+    },
+  );
+});
+
 describe('the ports of a container', () => {
   it.each([
     'docker run --name mysql -p3306:3306 mysql:8',
     'docker run --name mysql -p127.0.0.1:3306:3306/tcp mysql:8',
+    'docker run --name mysql -p33060-33062:3306 mysql:8',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a variable of the shell is the subject.
+    'docker run --name mysql -p3306:${PORT} mysql:8',
+    '`docker run --name mysql -p3306:3306`.',
+    'docker run --name mysql -p3306:3306.',
+    'x=$(docker run --name mysql -p3306:3306)',
+    'docker run --name mysql -p3306:3306; docker ps',
+    'docker run --name mysql -p3306:3306, then stop',
   ])('are kept: %s', (text) => {
     expect(redact(text)).toBe(text);
   });

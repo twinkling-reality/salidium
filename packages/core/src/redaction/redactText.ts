@@ -257,6 +257,16 @@ const MAX_PLACEHOLDER_NUMBER = 1e9;
 const TOKEN_START = String.raw`(?:\b|(?<=\\[nrt]))`;
 /** What stands for a port in the text of a program or in an example, where digits come later. */
 const PORT_NAME = String.raw`(?:[$#%]?\{{1,2}[^{}\s/]{1,60}\}{1,2}|\$\w{1,60}|%\w{1,60}%|(?:\w{0,30}[_-])?port|\*)`;
+/**
+ * An unquoted word of a command, as a shell ends it: at a space, a quote or a sign that begins the
+ * next command. A comma, a full stop or a bracket at its end belongs to the text around the command.
+ * One of our own placeholders is read whole.
+ */
+const IN_WORD = String.raw`[^\s"'${'`'}\\$;|&()<>,.\]}]`;
+const WORD_SIGN = String.raw`[^\s"'${'`'}\\$;|&()<>]`;
+const WORD = String.raw`(?:\[[A-Z_]+#\d+\]|${IN_WORD}|[,.\]}]{1,20}(?=${IN_WORD}))`;
+/** The end of such a word. */
+const WORD_END = String.raw`(?![,.\]}]*${IN_WORD})`;
 const startsToken = (rule: Rule): Rule =>
   rule.pattern.source.startsWith(String.raw`\b(`)
     ? {
@@ -395,7 +405,9 @@ const RULES: Rule[] = (
     {
       id: 'npmrc-auth',
       label: 'NPM_TOKEN',
-      pattern: /:_(?:authToken|auth|password)\s{0,3}=\s{0,3}([^\s"'`\\$]{8,500})/g,
+      // A sign at the end that belongs to the text around it stays, unless it closes a placeholder.
+      pattern:
+        /:_(?:authToken|auth|password)\s{0,3}=\s{0,3}((?=[^\s"'`\\$]{8})[^\s"'`\\$]{0,499}(?:[^\s"'`\\$),.;|&\]}]|(?<=\[[A-Z_]{1,30}#\d{1,10})\]))/g,
       group: 1,
       keywords: [':_auth', ':_password'],
     },
@@ -403,17 +415,22 @@ const RULES: Rule[] = (
       // `curl -u name:password` and `mysql -ppassword`, which name no key.
       id: 'command-password',
       label: 'PASSWORD',
-      pattern:
-        /\bcurl\s[^\n|;&]{0,300}?(?<=\s)(?:-u|--user|--proxy-user)[ =]?["']?[^\s:"'$\\]{1,100}:([^\s"'$\\]{3,200})/g,
+      // In quotes the password goes to the quote.
+      pattern: new RegExp(
+        String.raw`\bcurl\s[^\n|;&]{0,300}?(?<=\s)(?:-u|--user|--proxy-user)[ =]?["']?[^\s:"'$\\]{1,100}:((?:(?<=["'][^\s:"'$\\]{1,100}:)[^\s"'$\\]{3,200}|(?=${WORD_SIGN}{3})${WORD}{1,200}))`,
+        'g',
+      ),
       group: 1,
       keywords: ['curl'],
     },
     {
       id: 'mysql-password',
       label: 'PASSWORD',
-      // Two ports, as in `-p3306:3306`, are what a container publishes.
-      pattern:
-        /\b(?:mysql|mysqldump|mysqladmin|mariadb)\s[^\n|;&]{0,300}?(?<=\s)-p(?!(?:[\d.]{7,15}:)?\d{1,5}:\d{1,5}(?:\/(?:tcp|udp))?(?![^\s"'\\]))([^\s"'$\\]{3,200})/g,
+      // Two ports or ranges of them, as in `-p3306:3306`, are what a container publishes.
+      pattern: new RegExp(
+        String.raw`\b(?:mysql|mysqldump|mysqladmin|mariadb)\s[^\n|;&]{0,300}?(?<=\s)-p(?!(?:[\d.]{7,15}:)?\d{1,5}(?:-\d{1,5})?:(?:\d{1,5}(?:-\d{1,5})?|\$\{?\w{1,40}\}?)(?:\/(?:tcp|udp))?${WORD_END})((?=${WORD_SIGN}{3})${WORD}{1,200})`,
+        'g',
+      ),
       group: 1,
       keywords: ['mysql', 'mariadb'],
     },
