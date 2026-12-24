@@ -806,6 +806,10 @@ describe('a command after a change of folder', () => {
     '(cd ~/.ssh && cat *)',
     'cd ~/.aws && rg key',
     'pushd ~/.docker && jq . < config.json',
+    '(cd /tmp && ls); (cd ~/.aws && (cd sso && ls); cat config)',
+    'cd ~/.aws && pushd /tmp && ls && popd && cat config',
+    'cd ~/.aws && cd /tmp && ls && cd - && cat config',
+    `cd ~/.aws && head -1 ${Array.from({ length: 600 }, (_, i) => `f${i}.ts`).join(' ')} config`,
   ])('prints a sensitive file by its bare name: %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(true);
   });
@@ -816,6 +820,11 @@ describe('a command after a change of folder', () => {
     'cd ~/.aws && cat ~/notes.txt /tmp/x',
     'cd ~/.kube && cat cache.json',
     'cd app && rg key',
+    '(cd ~/.aws && ls); cat config',
+    'cat <(cd ~/.aws && ls) config',
+    'pushd ~/.ssh >/dev/null; ls; popd >/dev/null; cat config',
+    'cd ~/.aws && ls; cd - >/dev/null; cat config',
+    `cd src && head -1 ${Array.from({ length: 600 }, (_, i) => `f${i}.ts`).join(' ')}`,
   ])('does not in %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(false);
   });
