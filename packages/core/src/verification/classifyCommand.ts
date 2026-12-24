@@ -69,7 +69,7 @@ const RULES: RunnerRule[] = [
     runner: 'gradle',
     method: 'test',
     pattern:
-      /^gradlew?\s+(?:\S+\s+)*?(?<!\s-x\s+)(?::[\w:-]+:)?(?:test(?:[A-Z]\w*)?|check)(?=\s|$)/,
+      /^gradlew?\s+(?!(?:.*\s)?(?:-x\s*|--exclude-task[\s=]+)(?::?[\w-]+:)*test(?=\s|$))(?:\S+\s+)*?(?<!\s-x\s+|--exclude-task\s+)(?::[\w:-]+:)?(?:test(?:[A-Z]\w*)?|check)(?=\s|$)/,
   },
   {
     runner: 'maven',
@@ -385,18 +385,6 @@ function projectFolder(runner: string, text: string): string | undefined {
   return target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : '.';
 }
 
-/** How the segments of a command hang together when the shell was told to stop at an error. */
-function shellOptions(segments: readonly CommandSegment[]): { stops: boolean; pipefail: boolean } {
-  let stops = false;
-  let pipefail = false;
-  for (const { masked } of segments) {
-    if (!/^\s*set\s/.test(masked)) continue;
-    if (/\s-[a-z]*e/.test(masked) || /-o\s+errexit/.test(masked)) stops = true;
-    if (/pipefail/.test(masked)) pipefail = true;
-  }
-  return { stops, pipefail };
-}
-
 /** What opens a block or a bracket before the program of a step. */
 const OPENS_BLOCK = /^(?:[\s({!]+|(?:if|then|elif|else|do|while|until|time)(?=\s))+/;
 const ONLY_LOOKS =
@@ -504,7 +492,8 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
   // Without the name of a program that checks something there is no check, whatever the rest says.
   if (!NAMES_A_RUNNER.test(command)) return [];
   const segments = splitSegments(command);
-  const { stops, pipefail } = shellOptions(segments);
+  let stops = false;
+  let pipefail = false;
   const out: PlannedCheck[] = [];
   let here: string | null | undefined = from || undefined;
   let afterOtherWork = false;
@@ -512,6 +501,12 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
   /** How many brackets are open since a `||` before the first of them. */
   let group = 0;
   segments.forEach((segment, index) => {
+    if (/^\s*set\s/.test(segment.masked)) {
+      const { masked } = segment;
+      if (/\s-[a-z]*e|-o\s+errexit/.test(masked)) stops = true;
+      else if (/\s\+[a-z]*e|\+o\s+errexit/.test(masked)) stops = false;
+      if (/pipefail/.test(masked)) pipefail = !/\+o\s+pipefail/.test(masked);
+    }
     // What stands after `||` runs only when what is before it failed, and so does a group there.
     let before = index - 1;
     while (before > 0 && segments[before]?.joint !== '||' && !segments[before]?.masked.trim())
@@ -566,6 +561,40 @@ export function plannedChecks(command: string, from?: string): PlannedCheck[] {
   return out;
 }
 
+const isBlank = ({ masked }: CommandSegment) => masked.trim() === '';
+const opened = (text: string) => count(text, /[({]/g) - count(text, /[)}]/g);
+
+/** The last segment of the command or bracket that begins at `from`. */
+function unitEnd(segments: readonly CommandSegment[], from: number): number {
+  let depth = 0;
+  for (let i = from; i < segments.length; i += 1) {
+    depth += opened(segments[i]?.masked ?? '');
+    if (depth <= 0) return i;
+  }
+  return segments.length - 1;
+}
+
+/** Where the subshell ends that a segment stands in. Nothing: it stands in the main shell. */
+function subshellEnd(segments: readonly CommandSegment[], index: number): number | undefined {
+  const open: string[] = [];
+  let around: number | undefined;
+  for (const [i, { masked }] of segments.entries()) {
+    for (const bracket of masked.match(/[(){}]/g) ?? []) {
+      if (bracket === '(' || bracket === '{') open.push(bracket);
+      else {
+        open.pop();
+        if (around !== undefined && open.length < around) return i;
+      }
+    }
+    if (i !== index || around !== undefined) continue;
+    // What the segment itself opened and closed again does not count.
+    const last = open.lastIndexOf('(');
+    if (last < 0) return /^[^(]*\)/.test(masked) ? i : undefined;
+    around = last + 1;
+  }
+  return undefined;
+}
+
 /** What after a segment can replace its exit code. `&&` cannot, and neither can `|| exit 1`. */
 function hiding(
   segments: readonly CommandSegment[],
@@ -573,36 +602,82 @@ function hiding(
   stops: boolean,
   pipefail: boolean,
 ): PlannedCheck['hiddenBy'] {
-  for (let i = index; i < segments.length; i += 1) {
+  // `set -e` ends the shell only after a failure that nothing in the line waits for.
+  let waited = false;
+  for (let i = index; i < segments.length; ) {
     const segment = segments[i];
-    const next = segments.slice(i + 1).find((s) => s.masked.trim() !== '');
     if (!segment) break;
     if (/(?:^|[^&>])&\s*$/.test(segment.masked)) return 'background';
-    if (!next) return undefined;
+    const next = segments.findIndex((s, at) => at > i && !isBlank(s));
+    if (next < 0) return undefined;
     const joint = segment.joint;
-    if (joint === '&&') continue;
-    if (joint === '|') {
-      if (!pipefail) return 'pipe';
+    if (joint === '|' && !pipefail) return 'pipe';
+    if (joint === '&&' || joint === '|') {
+      if (joint === '&&') waited = true;
+      i = unitEnd(segments, next);
     } else if (joint === '||') {
-      return endsInFailure(segments, segments.indexOf(next)) ? undefined : 'fallback';
-    } else if (!stops && !/^\s*[)}]*\s*$/.test(next.masked)) return 'next-command';
+      const way = passesOn(segments, next);
+      if (way === undefined) return 'fallback';
+      waited = false;
+      if (way === 'exit') {
+        const end = subshellEnd(segments, next);
+        if (end === undefined) return undefined;
+        i = end;
+      } else i = unitEnd(segments, next);
+    } else if (/^\s*[)}]*\s*$/.test(segments[next]?.masked ?? '')) i = next;
+    else if (stops && !waited) {
+      const end = subshellEnd(segments, i);
+      if (end === undefined || end <= i) return undefined;
+      i = end;
+    } else return 'next-command';
   }
   return undefined;
 }
 
-/** Whether what stands after `||` passes the failure on: `|| exit 1`, `|| { cat log; exit 1; }`. */
-function endsInFailure(segments: readonly CommandSegment[], from: number): boolean {
-  const fails = /^\s*[({]*\s*(?:(?:exit|return)\s+[1-9]\d*|false)\s*\)?\s*$/;
+const EXITS = /^(?:exit|return)\s+[1-9]\d*$/;
+/** Steps that do not fail, so what waits for them runs. */
+const NEVER_FAILS = /^(?:echo|printf|true|:)(?=\s|$)/;
+const BEGINS_BLOCK = /^(?:if|for|while|until|case|select)(?=\s|$)/;
+const ENDS_BLOCK = /^(?:fi|done|esac)(?=\s|$)/;
+
+/**
+ * How what stands after `||` passes the failure on, when it always does: it ends the shell, as
+ * `|| exit 1` and `|| { tail log; exit 1; }`, or it fails itself, as `|| false` and
+ * `|| (echo bad; exit 1)`, and then what follows decides.
+ */
+function passesOn(segments: readonly CommandSegment[], from: number): 'exit' | 'fails' | undefined {
   const first = segments[from]?.masked ?? '';
-  if (fails.test(first)) return true;
-  if (!/^\s*[({]/.test(first)) return false;
-  let depth = 0;
-  for (const { masked } of segments.slice(from)) {
-    depth += count(masked, /[({]/g) - count(masked, /[)}]/g);
-    if (fails.test(masked)) return true;
-    if (depth <= 0) return false;
+  const bracket = /^\s*([({])/.exec(first)?.[1];
+  const plain = (text: string) => text.replace(/^[\s({]+|[\s)}]+$/g, '');
+  if (!bracket) {
+    if (EXITS.test(plain(first)) && segments[from]?.joint !== '|') return 'exit';
+    return EXITS.test(plain(first)) || plain(first) === 'false' ? 'fails' : undefined;
   }
-  return false;
+  const end = unitEnd(segments, from);
+  const parts = segments.slice(from, end + 1).filter((part) => plain(part.masked) !== '');
+  let depth = 0;
+  let blocks = 0;
+  /** Whether the step runs whatever the steps before it gave. */
+  let certain = true;
+  for (const [i, { masked, joint }] of parts.entries()) {
+    const text = plain(masked);
+    const before = depth;
+    depth += opened(masked);
+    if (ENDS_BLOCK.test(text)) blocks -= 1;
+    const nested = blocks > 0 || (i === 0 ? /^\s*[({]\s*[({]/.test(masked) : before > 1);
+    if (BEGINS_BLOCK.test(text)) blocks += 1;
+    if (!nested && joint !== '|') {
+      if (certain && EXITS.test(text)) return bracket === '(' ? 'fails' : 'exit';
+      // At the end behind `&&`, either this fails or what it waits for did.
+      const chained = certain || parts[i - 1]?.joint === '&&';
+      if (i === parts.length - 1 && chained && (EXITS.test(text) || text === 'false'))
+        return 'fails';
+    }
+    if (joint === '&&') certain = certain && NEVER_FAILS.test(text);
+    else if (joint === '||') certain = false;
+    else if (joint !== '|') certain = true;
+  }
+  return undefined;
 }
 
 /** The first check of a command, for places that only need to know what kind of command it is. */
