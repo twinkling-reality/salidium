@@ -748,9 +748,12 @@ function upgradeLateToolCall(
   if (e.input.kind !== 'command' || a.status === 'running' || previousInputKind === 'command')
     return;
 
+  // The result was read first and keeps its own time: what the command changed, it changed by then.
+  const ts = a.endedAt ?? e.ts;
   if (a.result?.kind === 'command') {
     const completion = {
       ...e,
+      ts,
       id: a.eventIds.find((id) => id !== e.id) ?? e.id,
       kind: 'tool.completed',
       callId: a.callId,
@@ -770,6 +773,7 @@ function upgradeLateToolCall(
         state.issues.splice(i, 1);
     const failure = {
       ...e,
+      ts,
       id: a.eventIds.find((id) => id !== e.id) ?? e.id,
       kind: 'tool.failed',
       callId: a.callId,

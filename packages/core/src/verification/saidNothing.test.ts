@@ -264,6 +264,26 @@ describe('a run without a single test', () => {
   });
 });
 
+describe('a command whose result is read before its call', () => {
+  it('changed its files when it ended, after the tests', () => {
+    const b = new EventBuilder('claude-code:shop');
+    const before = [
+      b.sessionStarted(ROOT),
+      b.turnStarted('Work'),
+      ...b.edit('e', whole(PAY), 3, 1),
+    ];
+    const call = b.toolCalled('g', 'Bash', { kind: 'command', command: 'python3 gen.py' });
+    const tests = [
+      b.toolCalled('t', 'Bash', { kind: 'command', command: 'npx vitest run' }),
+      result(b, 't', PASS),
+    ];
+    const changed = result(b, 'g', '', [PAY]);
+    const end = b.turnEnded('Done.');
+    expect(fold([...before, call, ...tests, changed, end]).trust).toBe('unchecked');
+    expect(fold([...before, ...tests, changed, call, end]).trust).toBe('unchecked');
+  });
+});
+
 describe('a check of Go in one folder', () => {
   it('says nothing about the folders below', () => {
     const run = { run: 'go test .', prints: 'ok  \tshop\t0.1s\n' };
