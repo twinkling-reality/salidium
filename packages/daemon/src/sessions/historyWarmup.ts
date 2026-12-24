@@ -120,6 +120,7 @@ export class HistoryWarmup {
         sessions: this.remaining,
         total: this.total,
       });
+    let sessions = 0;
     while (!this.stopped) {
       if (this.opts.isPaused()) {
         this.paused = true;
@@ -142,7 +143,10 @@ export class HistoryWarmup {
           err: String(error),
         });
       }
-      this.refreshCounts();
+      // Counting reads the whole list, so a long one is not counted after every session.
+      sessions += 1;
+      if (this.remaining <= 50 || sessions % 50 === 0) this.refreshCounts();
+      else this.remaining -= 1;
       // Between sessions too: thousands of small ones would otherwise run back to back.
       await this.yieldToLoop();
     }
@@ -199,7 +203,11 @@ export class HistoryWarmup {
     // come between them.
     if (this.opts.isLive(session.sessionId)) return;
     if (store.latestSeq(session.sessionId) !== state.latestSeq) return; // grew; next pass redoes it
-    if (state.latestSeq < 0) return;
+    if (state.latestSeq < 0) {
+      // A row without its events, from a damaged store. Nothing can be written that ends its turn here.
+      this.failed.add(session.sessionId);
+      return;
+    }
     // The list reads this row, so it has to say what the page of the session says.
     const summary = summarizeSession(state, now());
     summary.explanationStatus = explanationIsCurrent(state.latestSeq, state.explained?.basedOnSeq)

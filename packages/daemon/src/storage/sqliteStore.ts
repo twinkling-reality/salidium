@@ -104,7 +104,8 @@ const REAL_SESSION = `internal = 0`;
  * session for one of them when it opened with the same words, so those are judged again too.
  */
 const WORTH_JUDGING_AGAIN = `s.latest_seq >= 0
-          AND (s.internal = 0 OR (s.cwd <> '' AND s.cwd NOT LIKE '%explainer'))`;
+          AND (s.internal = 0 OR (s.cwd <> ''
+            AND rtrim(s.cwd, '/') NOT LIKE '%/explainer' AND s.cwd NOT LIKE '%\\explainer'))`;
 
 /*
  * Every typed word has to appear somewhere in the row's name, repo, path or provider session id —
