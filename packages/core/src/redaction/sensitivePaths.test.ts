@@ -670,3 +670,141 @@ describe('a quote in a text hides nothing after it', () => {
     expect(isCredentialDumpCommand(command)).toBe(false);
   });
 });
+
+describe('a command that another program runs', () => {
+  it.each([
+    'ssh web cat .env',
+    "ssh -i ~/keys/web -p 2222 -o BatchMode=yes me@web 'cd /app && cat .env'",
+    'ssh -tt web -v printenv',
+    'ssh -J jump web -- env',
+    'ssh -- web cat .env',
+    'ssh jump ssh web cat .env',
+    'ssh web "sudo docker compose exec web env"',
+    "ssh web 'cat .env' | head -3",
+    'sshpass -p x ssh web cat .env',
+    'tailscale ssh me@web cat .env',
+    'docker exec web env',
+    'docker exec -it -u root -w /app web cat .env',
+    'docker exec -itu root --env-file app.list web printenv',
+    'docker --context prod -H tcp://a container exec web cat .env',
+    "docker exec web sh -c 'cat /app/.env'",
+    'docker run --rm -it -v /srv:/srv --name x --network=host node:24 cat /srv/.env',
+    'docker run --rm --env-file .env node:24 env',
+    'docker run --entrypoint cat --rm img /app/.env',
+    "docker run --entrypoint=sh img -c 'cat /app/.env'",
+    'docker run --rm --entrypoint env img',
+    'docker compose exec web env',
+    'docker compose -f a.yml -p shop exec -T --index 2 web cat .env',
+    'docker compose run --rm --no-deps -e A=1 web printenv',
+    "docker compose run --entrypoint 'cat .env' web",
+    'docker-compose exec -T web cat .env',
+    'podman exec web cat .env',
+    'nerdctl -n k8s.io exec web env',
+    'kubectl exec web -- env',
+    'kubectl -n shop exec -it deploy/web -c app -- cat /app/.env',
+    "kubectl exec --stdin --tty web --container app -- sh -c 'env | sort'",
+    'kubectl exec -f web.yaml -- env',
+    'kubectl run tmp --rm -it --image=busybox --command -- env',
+    'oc exec web -- printenv',
+    'k3s kubectl exec web -- env',
+    "gcloud compute ssh web --zone a --command='cat .env'",
+    "aws ecs execute-command --cluster a --task b --interactive --command 'cat .env'",
+    "fly ssh console -a shop -C 'cat .env'",
+    "vagrant ssh web -c 'cat .env'",
+    'heroku run -a shop -- env',
+    'multipass exec vm -- cat .env',
+    'limactl shell vm cat .env',
+    'lxc exec box -- cat .env',
+    'op run --env-file=.env -- printenv',
+    'doppler run -p a -c dev -- env',
+    "doppler run --command 'env | sort'",
+    'dotenvx run -f .env -- env',
+    'dotenv -e .env -- printenv',
+    'dotenv -f .env run -- env',
+    'aws-vault exec prod -- env',
+    'chamber exec shop db -- env',
+    'direnv exec . env',
+    'npx -y dotenv -- env',
+    "npx -c 'env'",
+    'pnpm --filter web exec env',
+    'npm exec -- env',
+    'uv run --env-file .env printenv',
+    'poetry run env',
+    'pipenv run env',
+    'bundle exec env',
+    "su - deploy -c 'cat .env'",
+    "su -lc 'cat .env' deploy",
+    'chroot /srv cat .env',
+    'script -q /dev/null cat .env',
+    'caffeinate -i -t 5 cat .env',
+    'arch -arm64 cat .env',
+    'noglob cat .env',
+    "flock /tmp/lock -c 'cat .env'",
+    "watch -n 1 'cat .env'",
+    'echo .env | xargs docker exec web cat',
+  ])('withholds the output of %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'ssh web uptime',
+    'ssh -i ~/.ssh/id_rsa web',
+    'ssh -T git@example.com',
+    "ssh web 'cd /app && git log -3 && ls -la .env'",
+    'ssh env uptime',
+    'docker ps',
+    'docker exec web ls -la .env',
+    'docker exec -it env npm test',
+    'docker exec -e env web npm test',
+    'docker run --rm --env-file .env -v ./.env:/app/.env node:24 npm test',
+    'docker run --name env --rm img',
+    'docker run --rm img',
+    'docker build --secret id=env,src=.env .',
+    'docker compose --env-file .env up -d',
+    'docker compose exec env npm test',
+    'docker compose run --rm web npm test',
+    'docker compose logs env',
+    'kubectl exec web -- ls',
+    'kubectl exec -c env web -- npm test',
+    'kubectl get pods -n env',
+    'kubectl set env deploy/web A=1',
+    'heroku run -a env rails c',
+    'op run --env-file=.env -- npm start',
+    'dotenv -e .env -- npm start',
+    'dotenv set A 1',
+    'npx vitest run',
+    'pnpm --filter env test',
+    'pnpm run env:check',
+    'poetry export',
+    'uv run pytest',
+    'su deploy',
+    'constructor(private env: Env) {}',
+  ])('keeps the output of %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+
+  it.each([
+    ['ssh '],
+    ['ssh "'],
+    ['docker exec '],
+    ['docker exec a '],
+    ['docker run --entrypoint docker a run '],
+    ['kubectl exec '],
+    ['kubectl exec a -- '],
+    ['op run '],
+    ['npx '],
+    ['su -c '],
+    ['ssh a $('],
+    ['ssh a ` '],
+  ])('reads %j said thousands of times without trying each again', (part) => {
+    const command = `${part.repeat(32_000)}ls`;
+    let best = Infinity;
+    for (let round = 0; round < 3; round++) {
+      const from = process.cpuUsage();
+      isCredentialDumpCommand(command);
+      const { user, system } = process.cpuUsage(from);
+      best = Math.min(best, (user + system) / 1000);
+    }
+    expect(best).toBeLessThan(500);
+  });
+});

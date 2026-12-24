@@ -651,6 +651,205 @@ const COMMAND_PREFIXES: Record<
   },
 };
 
+/**
+ * How a program that runs a command for someone (on another machine, in a container, with the
+ * variables of a file) is told which: its options and words of its own, and then the command.
+ */
+interface Runner {
+  /** The letters of its short options that take a value. */
+  short?: string;
+  /** Its long options that take no value. Any other takes the next word, unless it carries `=`. */
+  flags?: string[];
+  /** Words of its own before the command, such as the host or the container. */
+  operands?: number;
+  /** The word that must come first, with what follows it. `''` stands for none of the others. */
+  verbs?: Record<string, Runner>;
+  /** The command begins at `--`, whatever is still missing before it. */
+  dashes?: true;
+  /** A shell reads the command's words once more, joined by spaces. */
+  joined?: true;
+  /** Options whose value is a script. */
+  scripts?: string[];
+  /** The option that names the program, for which the command's words are the arguments. */
+  entry?: string;
+}
+
+const CONTAINER_FLAGS = [
+  '--all-resources',
+  '--build',
+  '--compatibility',
+  '--debug',
+  '--detach',
+  '--dry-run',
+  '--env-host',
+  '--help',
+  '--init',
+  '--interactive',
+  '--latest',
+  '--no-deps',
+  '--no-healthcheck',
+  '--no-hosts',
+  '--no-tty',
+  '--oom-kill-disable',
+  '--privileged',
+  '--publish-all',
+  '--quiet',
+  '--quiet-build',
+  '--quiet-pull',
+  '--read-only',
+  '--remote',
+  '--remove-orphans',
+  '--replace',
+  '--rm',
+  '--rmi',
+  '--service-ports',
+  '--sig-proxy',
+  '--tls',
+  '--tlsverify',
+  '--tty',
+  '--use-aliases',
+  '--use-api-socket',
+  '--verbose',
+  '--version',
+];
+const inContainer: Record<string, Runner> = {
+  exec: { short: 'euw', flags: CONTAINER_FLAGS, operands: 1 },
+  run: { short: 'acehlmpuvw', flags: CONTAINER_FLAGS, operands: 1, entry: '--entrypoint' },
+};
+const COMPOSE: Runner = { short: 'fp', flags: CONTAINER_FLAGS, verbs: inContainer };
+const DOCKER: Runner = {
+  short: 'acHln',
+  flags: CONTAINER_FLAGS,
+  verbs: { ...inContainer, container: { verbs: inContainer }, compose: COMPOSE },
+};
+const inPod: Runner = {
+  short: 'cfnsv',
+  flags: [
+    '--attach',
+    '--command',
+    '--disable-compression',
+    '--expose',
+    '--insecure-skip-tls-verify',
+    '--leave-stdin-open',
+    '--match-server-version',
+    '--privileged',
+    '--quiet',
+    '--rm',
+    '--share-processes',
+    '--stdin',
+    '--tty',
+    '--warnings-as-errors',
+  ],
+  operands: 1,
+  dashes: true,
+};
+const KUBECTL: Runner = { ...inPod, verbs: { exec: inPod, run: inPod, debug: inPod } };
+/** All words before `--` are its own, or an option carries the command as a script. */
+const behindDashes: Runner = { operands: Infinity, dashes: true, scripts: ['--command'] };
+const REMOTE_SHELL: Runner = { short: 'BbcDEeFIiJLlmOoPpQRSWw', operands: 1, joined: true };
+const FLY: Runner = {
+  verbs: { ssh: { verbs: { console: { operands: Infinity, scripts: ['-C', '--command'] } } } },
+};
+const JS_FLAGS = [
+  '--ignore-existing',
+  '--no',
+  '--no-install',
+  '--offline',
+  '--quiet',
+  '--recursive',
+  '--silent',
+  '--workspace-root',
+  '--workspaces',
+  '--yes',
+];
+const packageRunner: Runner = { short: 'pw', flags: JS_FLAGS, scripts: ['-c', '--call'] };
+const PYTHON_FLAGS = [
+  '--active',
+  '--all-extras',
+  '--all-groups',
+  '--exact',
+  '--frozen',
+  '--isolated',
+  '--locked',
+  '--no-config',
+  '--no-dev',
+  '--no-env-file',
+  '--no-project',
+  '--no-sync',
+  '--offline',
+  '--quiet',
+  '--verbose',
+];
+const pythonRunner: Runner = {
+  short: 'CPp',
+  flags: PYTHON_FLAGS,
+  verbs: { run: { short: 'p', flags: PYTHON_FLAGS } },
+};
+
+const RUNNERS: Record<string, Runner> = {
+  ssh: REMOTE_SHELL,
+  autossh: { ...REMOTE_SHELL, short: `${REMOTE_SHELL.short}M` },
+  sshpass: { short: 'dfPp' },
+  tailscale: { verbs: { ssh: { operands: 1, joined: true } } },
+  docker: DOCKER,
+  podman: DOCKER,
+  nerdctl: DOCKER,
+  'docker-compose': COMPOSE,
+  'podman-compose': COMPOSE,
+  kubectl: KUBECTL,
+  oc: KUBECTL,
+  k3s: { verbs: { kubectl: KUBECTL } },
+  microk8s: { verbs: { kubectl: KUBECTL } },
+  gcloud: {
+    flags: ['--quiet'],
+    verbs: { compute: { verbs: { ssh: { ...behindDashes, joined: true } } } },
+  },
+  aws: { verbs: { ecs: { verbs: { 'execute-command': behindDashes } } } },
+  fly: FLY,
+  flyctl: FLY,
+  vagrant: { verbs: { ssh: { operands: Infinity, scripts: ['-c', '--command'] } } },
+  heroku: { verbs: { run: { short: 'aers', flags: ['--exit-code', '--no-tty'] } } },
+  multipass: { verbs: { exec: { short: 'd', operands: 1, dashes: true } } },
+  limactl: { verbs: { shell: { operands: 1 } } },
+  lima: {},
+  colima: { short: 'p', verbs: { ssh: { short: 'p' } } },
+  lxc: { verbs: { exec: { operands: 1, dashes: true } } },
+  incus: { verbs: { exec: { operands: 1, dashes: true } } },
+  // These add the variables of a file or a vault to the command's own.
+  op: { verbs: { run: behindDashes } },
+  doppler: { verbs: { run: behindDashes } },
+  infisical: { verbs: { run: behindDashes } },
+  dotenvx: { verbs: { run: behindDashes } },
+  dotenv: { short: 'efqv', verbs: { run: {}, '': {} } },
+  'aws-vault': { verbs: { exec: { operands: 1, dashes: true } } },
+  chamber: { verbs: { exec: behindDashes } },
+  direnv: { verbs: { exec: { operands: 1 } } },
+  npx: packageRunner,
+  bunx: packageRunner,
+  npm: { short: 'w', flags: JS_FLAGS, verbs: { exec: packageRunner, x: packageRunner } },
+  pnpm: { short: 'CF', flags: JS_FLAGS, verbs: { exec: packageRunner, dlx: packageRunner } },
+  yarn: { verbs: { exec: {}, dlx: packageRunner } },
+  uv: pythonRunner,
+  poetry: pythonRunner,
+  pipenv: pythonRunner,
+  bundle: { verbs: { exec: {} } },
+  mise: { verbs: { exec: behindDashes, x: behindDashes } },
+  su: { short: 'gGsw', operands: Infinity, scripts: ['-c', '--command'] },
+  runuser: { short: 'gGsuw', scripts: ['-c', '--command'] },
+  gosu: { operands: 1 },
+  'su-exec': { operands: 1 },
+  chroot: { operands: 1 },
+  flock: { short: 'Ew', operands: 1, scripts: ['-c', '--command'] },
+  script: { short: 'Tt', operands: 1, scripts: ['-c', '--command'] },
+  watch: { short: 'n', flags: ['--color', '--differences', '--no-title'], joined: true },
+  caffeinate: { short: 'tw' },
+  arch: {},
+  setsid: {},
+  unbuffer: {},
+  noglob: {},
+  nocorrect: {},
+};
+
 /** Words a command may follow without being part of it. */
 const SHELL_KEYWORDS = new Set([
   '!',
@@ -910,12 +1109,88 @@ function envCommandIsDump(args: string[], start = 0): boolean {
   return true;
 }
 
+/** What a runner's option does, and its value when that stands in the same word. */
+function runnerOption(
+  runner: Runner,
+  arg: string,
+): { kind: 'flag' | 'value' | 'script' | 'entry'; attached?: string } {
+  if (arg.startsWith('--')) {
+    const eq = arg.indexOf('=');
+    const name = eq < 0 ? arg : arg.slice(0, eq);
+    const attached = eq < 0 ? undefined : arg.slice(eq + 1);
+    if (runner.scripts?.includes(name)) return { kind: 'script', attached };
+    if (name === runner.entry) return { kind: 'entry', attached };
+    return { kind: eq >= 0 || runner.flags?.includes(name) ? 'flag' : 'value' };
+  }
+  for (let k = 1; k < arg.length; k++) {
+    const letter = arg[k] ?? '';
+    if (!OPTION_CHAR.test(letter)) break;
+    const attached = k + 1 < arg.length ? arg.slice(k + 1) : undefined;
+    if (runner.scripts?.includes(`-${letter}`)) return { kind: 'script', attached };
+    if (runner.short?.includes(letter))
+      return { kind: attached === undefined ? 'value' : 'flag', attached };
+  }
+  return { kind: 'flag' };
+}
+
+const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
+
+/**
+ * The command that a runner is given, from `start` on: the place of its first word, or a script
+ * for a shell. Reads each word once, so a chain of runners stays linear.
+ */
+function commandBehind(
+  words: string[],
+  start: number,
+  first: Runner,
+): { at: number } | { script: string } | undefined {
+  let runner = first;
+  let operands = runner.operands ?? 0;
+  let entry: string | undefined;
+  let i = start;
+  for (; i < words.length; i++) {
+    const word = words[i] ?? '';
+    if (word === '--') {
+      if (!runner.dashes || runner.verbs) continue;
+      i++;
+      break;
+    }
+    if (word.startsWith('-')) {
+      const { kind, attached } = runnerOption(runner, word);
+      if (kind === 'flag') continue;
+      // A flag that the table does not know must not take the mark before the command with it.
+      const value = attached ?? (words[i + 1] === '--' ? undefined : words[++i]);
+      if (kind === 'script') return { script: value ?? '' };
+      if (kind === 'entry') entry = value;
+      continue;
+    }
+    if (runner.verbs) {
+      const named = word !== '' && Object.hasOwn(runner.verbs, word);
+      const next = runner.verbs[named ? word : ''];
+      if (!next) return undefined;
+      runner = next;
+      operands = next.operands ?? 0;
+      if (named) continue;
+    }
+    if (operands === 0) break;
+    operands--;
+    // Most take all that follows as the command. Some go on with options of their own.
+    if (operands === 0 && !runner.dashes && !runner.joined && !runner.scripts) {
+      i++;
+      break;
+    }
+  }
+  if (runner.verbs) return undefined;
+  if (entry) return { script: [entry, ...words.slice(i).map(quoted)].join(' ') };
+  return runner.joined ? { script: words.slice(i).join(' ') } : { at: i };
+}
+
 interface Invocation {
   executable: string;
   args: string[];
   /** Run by `xargs`, which takes further arguments from its input. */
   viaXargs: boolean;
-  /** A script the words carry for a shell to run (`env -S '...'`). */
+  /** A script the words carry for a shell to run (`env -S '...'`, `ssh host '...'`). */
   script?: string;
 }
 
@@ -932,6 +1207,14 @@ function invocation(words: string[]): Invocation | undefined {
     const word = words[i];
     if (word === undefined) return undefined;
     const executable = executableName(word);
+    const runner = Object.hasOwn(RUNNERS, executable) ? RUNNERS[executable] : undefined;
+    const behind = runner && commandBehind(words, i + 1, runner);
+    if (behind) {
+      if ('script' in behind)
+        return { executable, args: words.slice(i + 1), viaXargs, script: behind.script };
+      i = behind.at;
+      continue;
+    }
     const prefix = COMMAND_PREFIXES[executable];
     // The arguments are copied only once, for the command finally run, so a long prefix chain
     // stays linear.
@@ -1481,7 +1764,8 @@ function dumps(command: string, depth: number): boolean {
 /**
  * Whether a shell command prints a credential: an environment dump, or a file reader given a
  * sensitive file by name, glob, input redirection or `git show <rev>:<path>`, through prefixes
- * such as `sudo`, `xargs` or `bash -c`. Lexical only, and it prefers over-matching a sensitive
+ * such as `sudo`, `xargs` or `bash -c` and programs that run a command elsewhere, such as `ssh`,
+ * `docker exec` or `kubectl exec`. Lexical only, and it prefers over-matching a sensitive
  * name to missing it.
  */
 export function isCredentialDumpCommand(command: string): boolean {
