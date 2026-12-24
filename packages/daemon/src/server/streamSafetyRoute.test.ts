@@ -107,15 +107,11 @@ describe('session stream replay safety', () => {
 
   it('returns a typed 409 before SSE when the backlog exceeds the replay window', async () => {
     const latestSeq = MAX_STREAM_REPLAY_EVENTS + 8;
-    const events = Array.from(
-      { length: MAX_STREAM_REPLAY_EVENTS + 1 },
-      (_, seq) => ({ seq }) as StoredEvent,
-    );
-    const unsubscribe = vi.fn();
+    const subscribe = vi.fn();
     const base = await fixture({
       snapshot: () => snapshot(latestSeq),
-      subscribe: () => unsubscribe,
-      eventsAfter: () => events,
+      subscribe,
+      eventsAfter: (_id, after) => [{ seq: after + 1 }] as StoredEvent[],
     });
 
     const result = await streamRefusal(base, -1);
@@ -129,14 +125,12 @@ describe('session stream replay safety', () => {
       after: -1,
       latestSeq,
     });
-    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(subscribe).not.toHaveBeenCalled();
   });
 
   it('refuses a missing persisted sequence and a cursor ahead of the store', async () => {
-    const unsubscribe = vi.fn();
     const base = await fixture({
       snapshot: () => snapshot(12),
-      subscribe: () => unsubscribe,
       eventsAfter: (_id, after) =>
         after === 10 ? ([{ seq: 12 }] as StoredEvent[]) : ([] as StoredEvent[]),
     });

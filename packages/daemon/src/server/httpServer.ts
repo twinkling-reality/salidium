@@ -44,6 +44,7 @@ import type {
   PersonalizationSettingsRequest,
   PersonalizedExplanation,
   QueueInspection,
+  SemanticChange,
   SessionAskRequest,
   SessionAskResponse,
   StorageCompactResult,
@@ -246,6 +247,8 @@ const VIEWER_CHECK_MS = 1_000;
 export const STALLED_READER_MS = 30_000;
 /** So little that a slow reader takes it in far less than that time. */
 const STREAM_PIECE_BYTES = 64 * 1024;
+/** How many events a stream reads at once from the store for a reader that is behind. */
+const STREAM_REPLAY_PAGE = 100;
 
 /**
  * The HTTP server: hook ingress, JSON API, server-sent event streams, static UI. The daemon opens
@@ -500,36 +503,56 @@ export function createHttpServer(deps: HttpServerDeps): Server {
    * only at the end that it was taken, however long a slow reader has been reading.
    */
   const outboxes = new WeakMap<ServerResponse, { waiting: Readable; takenAt: number }>();
-  function outboxOf(res: ServerResponse) {
-    const known = outboxes.get(res);
-    if (known) return known;
+
+  /** Opens a stream. `more` is asked each time that its reader took something. */
+  function openStream(res: ServerResponse, more: () => void): void {
+    startSse(res);
     const outbox = { waiting: new Readable({ read() {} }), takenAt: Date.now() };
     outboxes.set(res, outbox);
     res.on('drain', () => {
       outbox.takenAt = Date.now();
+      more();
     });
     outbox.waiting.pipe(res);
-    return outbox;
   }
 
   /**
-   * Sends one message, unless the device it is for has lost access since the stream opened, or has
-   * stopped reading, as a tablet does that went to sleep. The page connects again and catches up.
+   * Whether more can wait for this reader. What does not fit is not lost: the stream takes it from
+   * where it is kept, once the reader has taken enough. Ends the stream if its device has lost access
+   * since it opened, or has stopped reading, as a tablet does that went to sleep. The page connects
+   * again and catches up.
    */
-  function sendMessage(res: ServerResponse, message: StreamMessage): void {
-    const outbox = outboxOf(res);
+  function hasRoom(res: ServerResponse): boolean {
+    const outbox = outboxes.get(res);
+    if (!outbox || res.destroyed) return false;
     const { waiting } = outbox;
     if (waiting.readableLength === 0) outbox.takenAt = Date.now();
-    const stoppedReading =
-      waiting.readableLength > MAX_FEED_BUFFER_BYTES &&
-      Date.now() - outbox.takenAt > STALLED_READER_MS;
-    if (!stillPermitted(res) || stoppedReading) {
+    const full = waiting.readableLength > MAX_FEED_BUFFER_BYTES;
+    if (!stillPermitted(res) || (full && Date.now() - outbox.takenAt > STALLED_READER_MS)) {
       res.destroy();
-      return;
+      return false;
     }
+    return !full;
+  }
+
+  function sendMessage(res: ServerResponse, message: StreamMessage): void {
     const text = Buffer.from(`data: ${JSON.stringify(message)}\n\n`);
     for (let at = 0; at < text.length; at += STREAM_PIECE_BYTES)
-      waiting.push(text.subarray(at, at + STREAM_PIECE_BYTES));
+      outboxes.get(res)?.waiting.push(text.subarray(at, at + STREAM_PIECE_BYTES));
+  }
+
+  /** Ends a stream after what already waits for its reader. */
+  function endStream(res: ServerResponse): void {
+    outboxes.get(res)?.waiting.push(null);
+    outboxes.delete(res);
+  }
+
+  /** Says now and then that the stream is alive, and looks whether its reader still is. */
+  function heartbeat(res: ServerResponse): void {
+    const beat = setInterval(() => {
+      if (hasRoom(res)) sendMessage(res, { type: 'heartbeat', at: new Date().toISOString() });
+    }, 15_000);
+    res.on('close', () => clearInterval(beat));
   }
 
   function authenticateRealm(req: IncomingMessage, res: ServerResponse): AuthRealm | null {
@@ -1223,19 +1246,32 @@ export function createHttpServer(deps: HttpServerDeps): Server {
   server.on('close', () => deps.consumer?.close());
 
   function streamSummaries(res: ServerResponse): void {
-    startSse(res);
-    const send = (m: StreamMessage) => sendMessage(res, m);
-    for (const s of registry.listSessions()) send({ type: 'session', summary: s });
+    // The last word on each session. A reader that is behind has no use for the ones before it.
+    const news = new Map<string, StreamMessage>();
+    const handOver = () => {
+      for (const [id, message] of news) {
+        if (!hasRoom(res)) return;
+        news.delete(id);
+        sendMessage(res, message);
+      }
+    };
+    const tell = (id: string, message: StreamMessage) => {
+      news.set(id, message);
+      handOver();
+    };
+    openStream(res, handOver);
+    for (const s of registry.listSessions()) tell(s.id, { type: 'session', summary: s });
     const unsub = registry.subscribeSummaries((summary) => {
-      if (isUserSession(summary)) send({ type: 'session', summary });
+      if (isUserSession(summary)) tell(summary.id, { type: 'session', summary });
     });
-    const unsubRemoved = registry.subscribeRemovals((id) => send({ type: 'sessionRemoved', id }));
-    const hb = setInterval(() => send({ type: 'heartbeat', at: new Date().toISOString() }), 15000);
+    const unsubRemoved = registry.subscribeRemovals((id) =>
+      tell(id, { type: 'sessionRemoved', id }),
+    );
     res.on('close', () => {
       unsub();
       unsubRemoved();
-      clearInterval(hb);
     });
+    heartbeat(res);
   }
 
   function streamSession(res: ServerResponse, sessionId: string, after: number): void {
@@ -1246,34 +1282,21 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       json(res, 404, { error: 'unknown session' });
       return;
     }
-    const send = (m: StreamMessage) => sendMessage(res, m);
-    // Subscribe first, then replay the gap, so nothing is lost between the two.
-    let replaying = true;
-    const buffered: StreamMessage[] = [];
-    const unsub = registry.subscribe(sessionId, (events, changes) => {
-      const msgs: StreamMessage[] = [
-        ...events.map((e) => ({ type: 'event' as const, event: e })),
-        ...(changes.length ? [{ type: 'changes' as const, changes }] : []),
-      ];
-      if (replaying) buffered.push(...msgs);
-      else for (const m of msgs) send(m);
-    });
-    const gap = registry.eventsAfter(sessionId, after, undefined, MAX_STREAM_REPLAY_EVENTS + 1);
-    let latestSeq = Math.max(initial.seq, registry.snapshot(sessionId, 0)?.seq ?? -1);
-    for (const message of buffered)
-      if (message.type === 'event') latestSeq = Math.max(latestSeq, message.event.seq);
-    const firstSeq = gap[0]?.seq;
-    const hasGap = gap.some((event, index) => event.seq !== after + index + 1);
+    const read = (from: number) =>
+      registry.eventsAfter(sessionId, from, undefined, STREAM_REPLAY_PAGE);
+    const inOrder = (events: StoredEvent[], from: number) =>
+      events.every((event, index) => event.seq === from + index + 1);
+    let next: StoredEvent[] | undefined = read(after);
+    const latestSeq = Math.max(initial.seq, registry.snapshot(sessionId, 0)?.seq ?? -1);
     const reason =
       after > latestSeq
         ? 'cursor-ahead'
-        : gap.length > MAX_STREAM_REPLAY_EVENTS
+        : latestSeq - after > MAX_STREAM_REPLAY_EVENTS
           ? 'backlog-exceeded'
-          : latestSeq > after && (firstSeq !== after + 1 || hasGap)
+          : latestSeq > after && (next.length === 0 || !inOrder(next, after))
             ? 'history-gap'
             : undefined;
     if (reason) {
-      unsub();
       json(res, 409, {
         error: 'resnapshot-required',
         reason,
@@ -1284,24 +1307,39 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       return;
     }
 
-    startSse(res);
-    let lastSeq = after;
-    for (const e of gap) {
-      send({ type: 'event', event: e });
-      lastSeq = e.seq;
-    }
-    if (gap.length)
-      send({ type: 'changes', changes: registry.changesRange(sessionId, after, lastSeq) });
-    replaying = false;
-    for (const m of buffered) {
-      if (m.type === 'event' && m.event.seq <= lastSeq) continue;
-      send(m);
-    }
-    const hb = setInterval(() => send({ type: 'heartbeat', at: new Date().toISOString() }), 15000);
-    res.on('close', () => {
-      unsub();
-      clearInterval(hb);
+    let sent = after;
+    // Whether the store has, or may have, events that this stream has not sent yet.
+    let behind = true;
+    const send = (events: StoredEvent[], changes: SemanticChange[]) => {
+      for (const event of events) sendMessage(res, { type: 'event', event });
+      if (changes.length) sendMessage(res, { type: 'changes', changes });
+      sent = events.at(-1)?.seq ?? sent;
+    };
+    const catchUp = () => {
+      try {
+        while (behind && hasRoom(res)) {
+          const events = next ?? read(sent);
+          next = undefined;
+          // The page asks again from here, and is then told to begin with a new snapshot.
+          if (!inOrder(events, sent)) return endStream(res);
+          behind = events.length === STREAM_REPLAY_PAGE;
+          if (events.length)
+            send(events, registry.changesRange(sessionId, sent, events.at(-1)?.seq ?? sent));
+        }
+      } catch (error) {
+        log.warn('a stream ended because the history could not be read', { err: String(error) });
+        endStream(res);
+      }
+    };
+    openStream(res, catchUp);
+    // Before the first events are sent, so nothing is lost between the two.
+    const unsub = registry.subscribe(sessionId, (events, changes) => {
+      if (behind || !hasRoom(res)) behind = true;
+      else send(events, changes);
     });
+    res.on('close', unsub);
+    catchUp();
+    heartbeat(res);
   }
 
   async function rawRecord(res: ServerResponse, sessionId: string, eventId: string): Promise<void> {

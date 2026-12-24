@@ -1,9 +1,17 @@
+import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { get, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DaemonInfo, SessionSummary } from '@salidium/protocol';
+import type {
+  DaemonInfo,
+  SemanticChange,
+  SessionSnapshot,
+  SessionSummary,
+  StoredEvent,
+  StreamMessage,
+} from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
@@ -38,6 +46,24 @@ async function serve(registry: Partial<SessionRegistry> = {}): Promise<number> {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return (server.address() as AddressInfo).port;
+}
+
+async function open(port: number, path: string): Promise<IncomingMessage> {
+  const response = await new Promise<IncomingMessage>((resolve) =>
+    get({ port, path, headers: { Authorization: `Bearer ${TOKEN}` } }, resolve),
+  );
+  response.on('error', () => {});
+  return response;
+}
+
+function read(response: IncomingMessage, hear: (message: StreamMessage) => void): void {
+  let rest = '';
+  response.setEncoding('utf8').on('data', (chunk: string) => {
+    const frames = (rest + chunk).split('\n\n');
+    rest = frames.pop() ?? '';
+    for (const frame of frames)
+      if (frame.startsWith('data: ')) hear(JSON.parse(frame.slice(6)) as StreamMessage);
+  });
 }
 
 describe.skipIf(process.platform === 'win32')('a file of the page', () => {
@@ -88,13 +114,10 @@ describe('a stream of the page', () => {
     server.once('connection', (opened) => {
       socket = opened;
     });
-    const response = await new Promise<IncomingMessage>((resolve) =>
-      get({ port, path: '/api/stream', headers: { Authorization: `Bearer ${TOKEN}` } }, resolve),
-    );
-    response.on('error', () => {});
-    const summary = { id: 'codex:s1', cwd: 'x'.repeat(MESSAGE_BYTES) } as SessionSummary;
+    const response = await open(port, '/api/stream');
+    const cwd = 'x'.repeat(MESSAGE_BYTES);
     const sayMuch = () => {
-      for (let i = 0; i < MESSAGES; i++) say?.(summary);
+      for (let i = 0; i < MESSAGES; i++) say?.({ id: `codex:s${i}`, cwd } as SessionSummary);
     };
     const later = (ms: number) => {
       const now = Date.now() + ms;
@@ -107,7 +130,7 @@ describe('a stream of the page', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     };
-    return { response, sayMuch, later, full, ended };
+    return { response, say: (s: SessionSummary) => say?.(s), sayMuch, later, full, ended };
   }
 
   it('ends when its reader has taken nothing for long, instead of holding all of it', async () => {
@@ -156,5 +179,108 @@ describe('a stream of the page', () => {
       later(STALLED_READER_MS * 2);
     }
     expect(ended).not.toHaveBeenCalled();
+  });
+
+  it('tells a reader that was behind only the last word on each session', async () => {
+    const { response, say, full } = await stream();
+    const cwd = 'x'.repeat(MESSAGE_BYTES);
+    const LAST = 600;
+    for (let latestSeq = 0; latestSeq <= LAST; latestSeq++)
+      for (const id of ['codex:a', 'codex:b']) say({ id, cwd, latestSeq } as SessionSummary);
+    await full();
+    const heard: SessionSummary[] = [];
+    read(response, (message) => {
+      if (message.type === 'session') heard.push(message.summary);
+    });
+    const last = (id: string) => heard.findLast((summary) => summary.id === id)?.latestSeq;
+    await expect.poll(() => [last('codex:a'), last('codex:b')]).toEqual([LAST, LAST]);
+    // The rest was in the hands of the system before it stopped taking more.
+    expect(heard.length).toBeLessThan(LAST);
+  });
+});
+
+describe('the stream of a session', () => {
+  it('leaves in the store what its reader is not ready for, and gives it all in order', async () => {
+    const text = 'x'.repeat(8 * 1024);
+    const events = Array.from(
+      { length: 6_000 },
+      (_, seq) => ({ seq, text }) as unknown as StoredEvent,
+    );
+    const changesOf = (some: StoredEvent[]) =>
+      some.map(({ seq }) => ({ seq, ordinal: 0 }) as unknown as SemanticChange);
+    let looked = 0;
+    let tell: Parameters<SessionRegistry['subscribe']>[1] | undefined;
+    const port = await serve({
+      snapshot: () => ({ seq: events.length - 1 }) as SessionSnapshot,
+      eventsAfter: (_id, after, _until, limit = events.length) => {
+        const page = events.slice(after + 1, after + 1 + limit);
+        looked = Math.max(looked, after + 1 + page.length);
+        return page;
+      },
+      changesRange: (_id, after, until) => changesOf(events.slice(after + 1, until + 1)),
+      subscribe: (_id, subscriber) => {
+        tell = subscriber;
+        return () => {};
+      },
+    });
+    const response = await open(port, '/api/sessions/codex:s1/stream');
+    const work = () => {
+      const more = Array.from({ length: 50 }, (_, i) => ({ seq: events.length + i, text }));
+      events.push(...(more as unknown as StoredEvent[]));
+      tell?.(more as unknown as StoredEvent[], changesOf(more as unknown as StoredEvent[]));
+    };
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    for (let i = 0; i < 20; i++) work();
+    // The system itself keeps up to ten megabytes for a reader.
+    expect(looked).toBeLessThan(3_000);
+
+    const seen: number[] = [];
+    const changed: number[] = [];
+    read(response, (message) => {
+      if (message.type === 'event') seen.push(message.event.seq);
+      if (message.type === 'changes') changed.push(...message.changes.map(({ seq }) => seq));
+      // While it catches up, the session goes on.
+      if (message.type === 'event' && message.event.seq % 1_000 === 0) work();
+    });
+    await expect.poll(() => seen.length === events.length, { timeout: 15_000 }).toBe(true);
+    work();
+    await expect.poll(() => changed.length).toBe(events.length);
+    const all = events.map(({ seq }) => seq);
+    expect(seen).toEqual(all);
+    expect(changed).toEqual(all);
+  });
+
+  /** The page asks again from the last event that it has, so a stream must not end without giving it. */
+  it.each([
+    ['an event is missing in it', (seq: number) => seq !== 700],
+    ['it cannot be read', undefined],
+  ])('gives what it has before it ends because further on %s', async (_what, kept) => {
+    const events = Array.from({ length: 1_000 }, (_, seq) => ({ seq }) as StoredEvent);
+    const ended = vi.fn();
+    const port = await serve({
+      snapshot: () => ({ seq: events.length - 1 }) as SessionSnapshot,
+      eventsAfter: (_id, after, _until, limit = events.length) => {
+        const page = events.slice(after + 1, after + 1 + limit);
+        if (!kept && page.some(({ seq }) => seq === 700)) throw new Error('disk I/O error');
+        return page.filter(({ seq }) => kept?.(seq) ?? true);
+      },
+      changesRange: () => [],
+      subscribe: () => ended,
+    });
+    let after = -1;
+    let status: number | undefined;
+    for (let connections = 0; connections < 5; connections++) {
+      const response = await open(port, `/api/sessions/codex:s1/stream?after=${after}`);
+      status = response.statusCode;
+      if (status !== 200) break;
+      read(response, (message) => {
+        if (message.type === 'event') after = message.event.seq;
+      });
+      await once(response, 'close');
+    }
+    expect(after).toBeGreaterThan(500);
+    expect(after).toBeLessThan(700);
+    expect(status).toBe(kept ? 409 : 500);
+    expect(ended).toHaveBeenCalled();
   });
 });

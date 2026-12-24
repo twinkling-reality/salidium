@@ -130,6 +130,13 @@ The session event stream replays only from a contiguous persisted cursor. If a c
 the daemon returns a typed resnapshot response before opening SSE. The interface then discards the
 old stream generation, loads a fresh snapshot, and reconnects from its new sequence.
 
+A stream holds about one megabyte for its reader. What comes after that stays in the store and is
+read from there in small pages as the reader takes more, so a slow reader costs little memory and
+misses nothing. A gap that shows up in a later page ends the stream after the events before it, and
+the next connection gets the resnapshot response. The stream of all sessions keeps only the last
+state of each session for a reader that is behind. A reader that takes nothing at all for 30 seconds
+while that much waits for it is disconnected.
+
 Hook delivery is asynchronous and must never block the coding agent. If the daemon cannot be
 reached, each hook invocation writes its own spool envelope and atomically renames it ready. The
 daemon atomically claims ready files before ingestion. Legacy shared spool files remain readable for
