@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -431,6 +432,29 @@ describe('daemon', () => {
     } finally {
       reopened.close();
     }
+  });
+
+  it('starts no second one on the history of one that runs, and one after it has ended', async () => {
+    const home = mkdtempSync(join(tmp, 'one-writer-'));
+    const options = {
+      home,
+      userHome,
+      port: 0,
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    } as const;
+    const first = await startDaemon(options);
+    const record = readFileSync(join(home, 'daemon.json'), 'utf8');
+    await expect(startDaemon({ ...options, historyWaitMs: 0 })).rejects.toThrow(
+      /another Salidium process is using the history/,
+    );
+    expect(readFileSync(join(home, 'daemon.json'), 'utf8')).toBe(record);
+
+    // One that is ending is waited for, as on a restart.
+    const second = startDaemon(options);
+    await first.stop();
+    await (await second).stop();
   });
 
   it('ends once and in order when it is asked twice, as by a second Ctrl-C', async () => {

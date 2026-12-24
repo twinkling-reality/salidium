@@ -498,6 +498,18 @@ describe('detached daemon launch failures', () => {
     }
   });
 
+  it('starts no second daemon on the same history under another port', () => {
+    const home = temporaryHome();
+    expect(start(home, '0').status).toBe(0);
+    const record = readFileSync(join(home, 'daemon.json'), 'utf8');
+
+    const second = run(home, ['daemon'], '0');
+    expect(second.status).toBe(1);
+    expect(second.stderr).toContain('another Salidium process is using the history');
+    expect(readFileSync(join(home, 'daemon.json'), 'utf8')).toBe(record);
+    expect(run(home, ['stop'], '0').status).toBe(0);
+  }, 30_000);
+
   it('does not signal or replace an unrelated live PID from stale daemon.json', async () => {
     const home = temporaryHome();
     const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000)'], {

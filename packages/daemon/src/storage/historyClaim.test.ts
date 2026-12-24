@@ -1,0 +1,59 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { claimHistory, historyIsClaimed, waitForHistory } from './historyClaim.ts';
+
+const homes: string[] = [];
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+function newHome(): string {
+  const home = mkdtempSync(join(tmpdir(), 'salidium-claim-'));
+  homes.push(home);
+  return home;
+}
+
+describe('the claim on a history', () => {
+  it('is held by one, for one home, until it is given up', async () => {
+    const home = newHome();
+    const release = claimHistory(home);
+    expect(release).toBeTypeOf('function');
+    expect(claimHistory(home)).toBeUndefined();
+    expect(historyIsClaimed(home)).toBe(true);
+    expect(historyIsClaimed(newHome())).toBe(false);
+    await expect(waitForHistory(home, 0)).rejects.toThrow(home);
+
+    const next = waitForHistory(home, 5_000);
+    release?.();
+    release?.();
+    (await next)();
+    expect(historyIsClaimed(home)).toBe(false);
+  });
+
+  it('ends with a process that is killed', async () => {
+    const home = newHome();
+    const holder = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `import { claimHistory } from ${JSON.stringify(new URL('./historyClaim.ts', import.meta.url).href)};
+        globalThis.release = claimHistory(${JSON.stringify(home)});
+        console.log('held');
+        setInterval(() => {}, 1000);`,
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    try {
+      await once(holder.stdout, 'data');
+      expect(historyIsClaimed(home)).toBe(true);
+    } finally {
+      holder.kill('SIGKILL');
+      if (holder.exitCode === null && holder.signalCode === null) await once(holder, 'exit');
+    }
+    expect(historyIsClaimed(home)).toBe(false);
+  }, 20_000);
+});

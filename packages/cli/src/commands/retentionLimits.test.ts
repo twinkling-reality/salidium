@@ -148,11 +148,12 @@ describe('a retention choice and the ways it could be lost', () => {
     expect(await startOnce()).toBe(90);
   });
 
-  it('holds with two daemons on one home', async () => {
+  // A second daemon does not start, but one of 0.9.0 or earlier does not know that.
+  it('holds with a second writer that opened the history before', async () => {
     await startOnce();
     await runRetentionCommand('30');
     const first = await start();
-    const second = await start();
+    const second = new SqliteStore(db);
     try {
       const response = await fetch(`http://127.0.0.1:${first.port}/api/operations/config`, {
         method: 'PUT',
@@ -160,11 +161,11 @@ describe('a retention choice and the ways it could be lost', () => {
         body: JSON.stringify({ retention: { days: 'forever' } }),
       });
       expect(response.status).toBe(200);
-      expect(second.registry.applyRetention(new Date('2100-01-01T00:00:00Z')).policy).toBe(
-        'forever',
-      );
+      expect(
+        second.applyRetention(second.retentionPolicy(), new Date('2100-01-01T00:00:00Z')).policy,
+      ).toBe('forever');
     } finally {
-      await second.stop();
+      second.close();
       await first.stop();
     }
     expect(await startOnce()).toBe('forever');

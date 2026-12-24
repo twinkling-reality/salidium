@@ -5,6 +5,7 @@ import {
   chooseRetentionPolicy,
   daemonPaths,
   eraseOutsideStore,
+  historyIsClaimed,
   inspectStoreLayout,
   readDaemonJson,
   removeStaleStoreCopies,
@@ -455,6 +456,12 @@ export async function runStorageCommand(
       );
       return 2;
     }
+    if (presence === 'absent' && historyIsClaimed(salidiumHome)) {
+      process.stderr.write(
+        'another Salidium process is using the history, such as storage work in another window; let it end before deleting history\n',
+      );
+      return 2;
+    }
     if (!options.assumeYes) {
       let preview: ReturnType<SqliteStore['previewStorageDeletion']>;
       if (daemon && presence === 'reachable') {
@@ -681,7 +688,9 @@ export async function runForgetCommand(
   }
   const running = readDaemonJson(salidiumHome);
   if (await storeHasWriter(running)) {
-    process.stderr.write('stop Salidium before forgetting a session\n');
+    process.stderr.write(
+      'stop Salidium, or let the storage work in another window end, before forgetting a session\n',
+    );
     return 2;
   }
   const store = new SqliteStore(db);

@@ -14,6 +14,7 @@ import {
   effectiveCadence,
   evaluateLocalAlerts,
   getExplainerStatus,
+  historyIsClaimed,
   inspectBuiltInHooks,
   inspectQueue,
   inspectStoreLayout,
@@ -537,7 +538,7 @@ export async function presenceOf(d: DaemonJson | undefined): Promise<Presence> {
  * store for itself, and the only safe reading of an unanswered probe is that it may not.
  */
 export async function storeHasWriter(d: DaemonJson | undefined): Promise<boolean> {
-  return (await presenceOf(d)) !== 'absent';
+  return (await presenceOf(d)) !== 'absent' || historyIsClaimed(salidiumHome);
 }
 
 /** The process that this command asked to end. It closes its port first, so it no longer answers. */

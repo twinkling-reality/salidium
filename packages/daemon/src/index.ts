@@ -237,6 +237,7 @@ export {
 } from './projectMap/workingTreeOverlay.ts';
 export { effectiveCadence } from './sessions/sessionCoordinator.ts';
 export { type ErasedOutside, eraseOutsideStore } from './storage/eraseOutside.ts';
+export { claimHistory, historyIsClaimed } from './storage/historyClaim.ts';
 export type {
   StoreLayoutInspection,
   StoreOptimizationOptions,

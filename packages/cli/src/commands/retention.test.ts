@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
+import { claimHistory, readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The commands read their home once, when they are imported.
@@ -10,7 +10,7 @@ const home = vi.hoisted(() => {
   process.env.SALIDIUM_HOME = path;
   return path;
 });
-const { runRetentionCommand, runStorageCommand } = await import('./ingest.ts');
+const { runForgetCommand, runRetentionCommand, runStorageCommand } = await import('./ingest.ts');
 const { runConfigCommand } = await import('./service.ts');
 
 const userHome = mkdtempSync(join(tmpdir(), 'salidium-retention-user-'));
@@ -102,6 +102,29 @@ describe('storage forget --all', () => {
     } finally {
       await daemon?.stop();
     }
+  });
+});
+
+describe('a deletion while another process works on the history', () => {
+  it('is refused, and works after that', async () => {
+    await startOnce();
+    let errors = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors += String(chunk);
+      return true;
+    });
+    const all = () =>
+      runStorageCommand('forget', ['--all'], { assumeYes: true, json: false, quiet: false });
+    const release = claimHistory(home);
+    try {
+      expect(await all()).toBe(2);
+      expect(errors).toContain('another Salidium process is using the history');
+      expect(await runForgetCommand('claude-code:a', true)).toBe(2);
+      expect(await runRetentionCommand('apply')).toBe(2);
+    } finally {
+      release?.();
+    }
+    expect(await all()).toBe(0);
   });
 });
 

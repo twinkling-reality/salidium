@@ -130,6 +130,7 @@ import { HistoryWarmup } from './sessions/historyWarmup.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
 import { eraseExplorerRecord, eraseOutsideStore } from './storage/eraseOutside.ts';
+import { waitForHistory } from './storage/historyClaim.ts';
 import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeStore.ts';
 import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
 import { createSqliteStore, SCHEMA_VERSION } from './storage/sqliteStore.ts';
@@ -178,6 +179,8 @@ export type StartDaemonOptions = Partial<DaemonConfig> & {
    * Salidium folder. No command can find this daemon any more, so the process should end.
    */
   onOrphaned?: () => void;
+  /** How long to wait for another Salidium that is ending on the same history. */
+  historyWaitMs?: number;
   /** Test seam: false leaves stored sessions to be re-derived on first open only. */
   historyWarmup?: boolean;
   /** Internal persistence seam; SQLite is the production authority and default. */
@@ -290,6 +293,27 @@ export function defaultUiDist(): string | undefined {
 }
 
 export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<DaemonHandle> {
+  const release = await waitForHistory(
+    resolveDaemonConfig(overrides).home,
+    overrides.historyWaitMs ?? 5_000,
+  );
+  try {
+    const daemon = await startOnHistory(overrides);
+    let ended: Promise<void> | undefined;
+    return {
+      ...daemon,
+      stop: () => {
+        ended ??= daemon.stop().finally(release);
+        return ended;
+      },
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHandle> {
   const runtimeVersion = overrides.version ?? VERSION;
   const bootstrap = resolveDaemonConfig(overrides);
   const configBackend = createFileOperationalConfigBackend(bootstrap.home);
