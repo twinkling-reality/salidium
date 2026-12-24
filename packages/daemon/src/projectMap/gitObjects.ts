@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import type { Stats } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { MapOverBound } from './build.ts';
@@ -131,6 +132,16 @@ async function assertOwned(path: string, what: string): Promise<void> {
   if (info.uid !== uid) throw new GitReadError('unsupported', `${what} belongs to another user`);
 }
 
+/** What is there now. Git takes locks, temporary packs and old packs away while it tidies up. */
+async function entryAt(path: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 /**
  * The object directory's own entries (the loose-object fan-out directories, `info` and `pack`) must
  * be real directories or files: a symbolic link there would serve another repository's objects as
@@ -143,8 +154,8 @@ async function assertPlainEntries(directory: string, what: string): Promise<void
   if (names.length > MAX_OBJECT_DIRECTORY_ENTRIES)
     throw new GitReadError('unsupported', `${what} holds more entries than any real one`);
   for (const name of names) {
-    const entry = await lstat(join(directory, name));
-    if (!entry.isDirectory() && !entry.isFile())
+    const entry = await entryAt(join(directory, name));
+    if (entry && !entry.isDirectory() && !entry.isFile())
       throw new GitReadError(
         'unsupported',
         `${what} holds a symbolic link or special file; Salidium maps only repositories that hold their own objects`,
@@ -166,8 +177,8 @@ async function assertRegularPacks(pack: string): Promise<void> {
   if (names.length > MAX_PACK_ENTRIES)
     throw new GitReadError('unsupported', 'the pack directory holds more files than any real one');
   for (const name of names) {
-    const entry = await lstat(join(pack, name));
-    if (!entry.isFile())
+    const entry = await entryAt(join(pack, name));
+    if (entry && !entry.isFile())
       throw new GitReadError('unsupported', 'the pack directory holds something other than files');
   }
 }
