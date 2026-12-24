@@ -36,6 +36,7 @@ describe('collection state', () => {
       expiresAt: '2026-09-05T12:00:00.000Z',
       reason: 'manual',
       manualFrom: '2026-09-04T12:00:00.000Z',
+      manualUntil: '2026-09-05T12:00:00.000Z',
     });
     expect(statSync(join(dir, HOOK_PAUSE_FILE)).mode & 0o777).toBe(0o600);
     expect(expireCollectionPause(dir, new Date('2026-09-05T11:59:59.999Z'))).toBe(false);

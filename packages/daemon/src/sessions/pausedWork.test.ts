@@ -199,6 +199,19 @@ describe('what counts as a pause a person set', () => {
     expect(ends()).toEqual([[0, 24 * 60]]);
   });
 
+  it('ends when the person was told, whatever comes after it', () => {
+    const HOUR = 60;
+    // The computer was off, so nothing noticed the end of the first one.
+    pauseCollection(home, 'manual', at(0));
+    pauseCollection(home, 'manual', at(50 * HOUR));
+    pauseCollection(home, 'stop', at(73 * HOUR));
+    resumeCollection(home, at(90 * HOUR));
+    expect(ends()).toEqual([
+      [0, 24 * HOUR],
+      [50 * HOUR, 74 * HOUR],
+    ]);
+  });
+
   it('is a pause from version 0.9.0, and a marker nobody can read', () => {
     const marker = { version: 1, pausedAt: at(1), expiresAt: at(90), reason: 'manual' };
     writeFileSync(join(home, 'hooks-paused'), JSON.stringify(marker));

@@ -44,6 +44,11 @@ export interface CollectionPause {
    * A stop during a pause does not end what was asked, so this stays until the resume.
    */
   manualFrom: string | null;
+  /**
+   * When that person was told their pause ends. A later stop or a pause days after does not move it:
+   * what happens after it is recorded.
+   */
+  manualUntil: string | null;
 }
 
 /** A span a person paused, both ends included. Work in it is never recorded, however late it is read. */
@@ -73,12 +78,21 @@ export function pauseCollection(
       },
       now.toISOString(),
     );
+  const at = now.toISOString();
+  const expiresAt = new Date(now.getTime() + HOOK_PAUSE_LEASE_MS).toISOString();
+  const manual = previous && previous.manualFrom !== null ? previous : undefined;
+  // Nobody noticed the end of the earlier pause, so it is written down before a new one begins.
+  const over = manual?.manualUntil != null && Date.parse(manual.manualUntil) < now.getTime();
+  if (over) closeManualPause(home, manual, now);
+  const goesOn = over ? undefined : manual;
+  const stopped = previous?.reason === 'stop';
   const pause: CollectionPause = {
     version: 1,
-    pausedAt: previous?.pausedAt ?? now.toISOString(),
-    expiresAt: new Date(now.getTime() + HOOK_PAUSE_LEASE_MS).toISOString(),
-    reason: previous?.reason === 'stop' || reason === 'stop' ? 'stop' : 'manual',
-    manualFrom: previous?.manualFrom ?? (reason === 'manual' ? now.toISOString() : null),
+    pausedAt: (over && !stopped ? undefined : previous?.pausedAt) ?? at,
+    expiresAt,
+    reason: stopped || reason === 'stop' ? 'stop' : 'manual',
+    manualFrom: goesOn?.manualFrom ?? (reason === 'manual' ? at : null),
+    manualUntil: reason === 'manual' ? expiresAt : (goesOn?.manualUntil ?? null),
   };
   writePrivateJson(join(home, HOOK_PAUSE_FILE), pause);
   return pause;
@@ -104,7 +118,14 @@ export function readCollectionPause(home: string): CollectionPause | undefined {
         : typeof value.manualFrom === 'string' && Number.isFinite(Date.parse(value.manualFrom))
           ? value.manualFrom
           : null;
-    return { ...(value as CollectionPause), manualFrom };
+    // And one from before the end was kept lasts as long as its lease.
+    const manualUntil =
+      manualFrom === null
+        ? null
+        : typeof value.manualUntil === 'string' && Number.isFinite(Date.parse(value.manualUntil))
+          ? value.manualUntil
+          : value.expiresAt;
+    return { ...(value as CollectionPause), manualFrom, manualUntil };
   } catch {
     return undefined;
   }
@@ -120,40 +141,42 @@ export function resumeCollection(home: string, now = new Date()): boolean {
   if (!existsSync(path)) return false;
   const pause = readCollectionPause(home);
   // Before the marker goes: if this cannot be written, collection stays paused.
-  if (!pause || pause.manualFrom !== null) {
+  if (pause && pause.manualFrom !== null) closeManualPause(home, pause, now);
+  else if (!pause) {
     // Nobody can say what an unreadable marker was for, so it counts as a person's pause.
-    const from = pause?.manualFrom ?? statSync(path).mtime.toISOString();
-    const lease = pause ? Date.parse(pause.expiresAt) : now.getTime();
     addPausedInterval(home, {
-      from: new Date(from).toISOString(),
-      to: new Date(Math.min(now.getTime(), lease)).toISOString(),
+      from: statSync(path).mtime.toISOString(),
+      to: now.toISOString(),
     });
+    recordPauseGap(home, 'collection-pause-marker-invalid', null, now);
   }
-  const reason = !pause
-    ? 'collection-pause-marker-invalid'
-    : pause.manualFrom !== null
-      ? REQUESTED_PAUSE
-      : outlastsImport(home, pause, now)
-        ? 'collection-stopped-past-history'
-        : undefined;
-  if (reason === undefined) {
-    unlinkSync(path);
-    return true;
-  }
-  recordCollectionGap(
-    join(home, COLLECTION_GAP_LEDGER_FILE),
-    {
-      reason,
-      provider: null,
-      event: null,
-      pressure: null,
-      firstDroppedAt: pause?.pausedAt ?? null,
-      exactCount: null,
-    },
-    now.toISOString(),
-  );
+  if (pause?.reason === 'stop' && outlastsImport(home, pause, now))
+    recordPauseGap(home, 'collection-stopped-past-history', pause.pausedAt, now);
   unlinkSync(path);
   return true;
+}
+
+/** Writes down the span a person paused, up to the end they were told, and that it is a gap. */
+function closeManualPause(home: string, pause: CollectionPause, now: Date): void {
+  const until = Date.parse(pause.manualUntil ?? pause.expiresAt);
+  addPausedInterval(home, {
+    from: new Date(pause.manualFrom ?? pause.pausedAt).toISOString(),
+    to: new Date(Math.min(now.getTime(), until)).toISOString(),
+  });
+  recordPauseGap(home, REQUESTED_PAUSE, pause.pausedAt, now);
+}
+
+function recordPauseGap(
+  home: string,
+  reason: string,
+  firstDroppedAt: string | null,
+  now: Date,
+): void {
+  recordCollectionGap(
+    join(home, COLLECTION_GAP_LEDGER_FILE),
+    { reason, provider: null, event: null, pressure: null, firstDroppedAt, exactCount: null },
+    now.toISOString(),
+  );
 }
 
 function outlastsImport(home: string, pause: CollectionPause, now: Date): boolean {
