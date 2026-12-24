@@ -46,6 +46,9 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** For a poll that is asked once. How much it reads must not depend on how busy the computer is. */
+const NO_CLOCK_MS = 60_000;
+
 interface Harness {
   source: StoreSource;
   cursors: Map<string, StoreCursor>;
@@ -330,6 +333,7 @@ describe('OpenCode store source', () => {
       observedAt: '2026-10-02T14:00:00.000Z',
       maxRecordBytes: 8 * 1024 * 1024,
       rowBudget: 500,
+      timeBudgetMs: NO_CLOCK_MS,
     });
     const messageEvents = again.batches
       .flatMap((b) => b.events)
@@ -402,6 +406,7 @@ describe('OpenCode store source', () => {
       observedAt: '2026-10-02T13:00:00.000Z',
       maxRecordBytes: 8 * 1024 * 1024,
       rowBudget: 20,
+      timeBudgetMs: NO_CLOCK_MS,
     });
     const events = result.batches.flatMap((batch) => batch.events);
     expect(result.more).toBe(false);
@@ -444,6 +449,7 @@ describe('OpenCode store source', () => {
       observedAt: '2026-10-02T13:00:00.000Z',
       maxRecordBytes: 8 * 1024 * 1024,
       rowBudget: 20,
+      timeBudgetMs: NO_CLOCK_MS,
     });
     expect(result.more).toBe(false);
     const healthyEvents =
@@ -741,6 +747,7 @@ describe('OpenCode store source', () => {
       observedAt: '2026-10-02T13:00:00.000Z',
       maxRecordBytes: 1000,
       rowBudget: 10,
+      timeBudgetMs: NO_CLOCK_MS,
     });
     const events = result.batches.flatMap((b) => b.events);
     expect(of(events, 'ingest.warning')).toEqual([
@@ -1117,6 +1124,7 @@ describe('OpenCode raw records', () => {
       observedAt: '2026-10-02T13:00:00.000Z',
       maxRecordBytes: 8 * 1024 * 1024,
       rowBudget: 100,
+      timeBudgetMs: NO_CLOCK_MS,
       byteBudget: 2500,
     });
     // Each row is about 950 bytes: two fit, a third would pass 2,500.
