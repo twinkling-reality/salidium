@@ -23,6 +23,7 @@ import {
   type OperationalConfigKey,
   observeCollectionStatus,
   oldestWaitingAt,
+  REQUESTED_PAUSE,
   readCollectionPause,
   readDaemonJson,
   readMaintenanceState,
@@ -332,6 +333,41 @@ export function sayPauseGoesOn(): void {
     process.stderr.write(
       `Your pause goes on until ${until}. End it with \`npx salidium resume\`.\n`,
     );
+}
+
+/**
+ * What a person can use of the gaps: when it was, and that a report of that time may lack something.
+ * How much is missing was never counted, and a pause a person asked for is no gap.
+ */
+export function gapLines(gaps: CollectionStatus['gaps']): string[] {
+  const lines: string[] = [];
+  const since = gaps.active
+    .map(({ firstDroppedAt }) => firstDroppedAt)
+    .filter((at) => at !== null)
+    .sort()[0];
+  if (gaps.active.length > 0)
+    lines.push(
+      `Salidium cannot record everything ${since ? `since ${since}` : 'at the moment'}. Reports of that time may lack something.`,
+    );
+  const ended = gaps.recovered.filter(({ reason }) => reason !== REQUESTED_PAUSE);
+  const last = ended.at(-1);
+  if (last?.recoveredAt) {
+    const when = last.firstDroppedAt
+      ? `from ${last.firstDroppedAt} to ${last.recoveredAt}`
+      : `until ${last.recoveredAt}`;
+    lines.push(
+      ended.length === 1
+        ? `Salidium could not record everything ${when}. Reports of that time may lack something.`
+        : `Salidium could not record everything at ${ended.length} times, the last ${when}. Reports of these times may lack something. All of them: npx salidium open --storage`,
+    );
+  }
+  if (gaps.omittedEpisodes > 0)
+    lines.push(
+      gaps.omittedEpisodes === 1
+        ? '1 older time is no longer listed.'
+        : `${gaps.omittedEpisodes} older times are no longer listed.`,
+    );
+  return lines;
 }
 
 export function hookStatusLabel(status: string | null): string {

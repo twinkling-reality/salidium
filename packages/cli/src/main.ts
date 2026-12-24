@@ -416,7 +416,7 @@ async function main(argv: string[]): Promise<number> {
             ? `Your pause goes on: work done until ${pausedUntil}, or until \`npx salidium resume\`, is not recorded, also not later. What your agents do after it is read from their own files at the next start.`
             : 'What your agents do until Salidium starts again is read from their own files at that start.';
       process.stdout.write(
-        `${later} Observed queue at pause: ${queueLabel(collection)}.${paused ? '' : ' To leave a time out for good, use `npx salidium pause`.'}\n`,
+        `${later} Received and not read yet: ${queueLabel(collection)}.${paused ? '' : ' To leave a time out for good, use `npx salidium pause`.'}\n`,
       );
       return stopped === undefined || (stopped.signaled && stopped.exited) ? 0 : 1;
     }
@@ -426,7 +426,7 @@ async function main(argv: string[]): Promise<number> {
         if (jsonOutput) process.stdout.write(`${JSON.stringify(status)}\n`);
         else
           process.stdout.write(
-            `Collection paused until ${status.pause?.expiresAt ?? 'the pause is cleared'}. Work done until then, or until \`npx salidium resume\`, is not recorded, also not later. Observed queue now: ${queueLabel(status)}.\n`,
+            `Collection paused until ${status.pause?.expiresAt ?? 'the pause is cleared'}. Work done until then, or until \`npx salidium resume\`, is not recorded, also not later. Received and not read yet: ${queueLabel(status)}.\n`,
           );
       }
       return 0;

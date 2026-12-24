@@ -455,7 +455,9 @@ describe('detached daemon launch failures', () => {
     expect(stopped.stdout).toMatch(
       /What your agents do until Salidium starts again is read from their own files/,
     );
-    expect(stopped.stdout).toMatch(/Observed queue at pause: 0 files, 0 B/);
+    expect(stopped.stdout).toContain('Received and not read yet: 0 files, 0 B.');
+    // Nobody paused.
+    expect(stopped.stdout).not.toMatch(/at pause|queue/);
     expect(existsSync(join(home, 'hooks-paused'))).toBe(true);
   });
 

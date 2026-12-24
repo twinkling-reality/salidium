@@ -5,7 +5,6 @@ import { formatBytes } from '@salidium/core';
 import {
   createDiagnosticBundle,
   diagnosticManifest,
-  REQUESTED_PAUSE,
   readDaemonJson,
   readSettings,
 } from '@salidium/daemon';
@@ -18,6 +17,7 @@ import {
   configuredHookPresent,
   essentialValidations,
   explanationStateLabel,
+  gapLines,
   HOOK_TRUST_NOT_ASKED,
   localExplanationState,
   observeProviders,
@@ -163,17 +163,11 @@ export async function doctorCommand(options: {
   );
   const storeProblem = storeProblemNow();
   if (storeProblem) lines.push(`${storeProblem}. ${storeDamageAdvice()}`);
-  if (collection.gaps.active.length > 0)
-    lines.push(
-      `collection has ${collection.gaps.active.length} active loss marker${collection.gaps.active.length === 1 ? '' : 's'}; exact dropped event counts are unavailable`,
-    );
-  const ended = collection.gaps.recovered.filter(({ reason }) => reason !== REQUESTED_PAUSE).length;
-  if (ended > 0 || collection.gaps.omittedEpisodes > 0)
-    lines.push(
-      `collection ledger has ${ended} recovered episode${ended === 1 ? '' : 's'} and ${collection.gaps.omittedEpisodes} older omitted`,
-    );
+  lines.push(...gapLines(collection.gaps));
   if (collection.state === 'paused' && !collection.pause)
-    lines.push('collection pause marker is unreadable; any later ordinary command will clear it');
+    lines.push(
+      'the file of the pause cannot be read; `npx salidium resume` ends the pause, and so does the next command',
+    );
   const exit =
     collection.health === 'runaway' || storeProblem
       ? 4
