@@ -13,6 +13,9 @@ const OWN_HELP: Record<string, string> = {
   setup: SETUP_HELP,
 };
 
+/** The help is written with the short name, which `npx` does not put on the PATH. */
+export const SHORT_NAME_NOTE = 'Without an install, type npx salidium in place of salidium.';
+
 const EVERYWHERE = ['--yes', '-y', '--no-open', '--json', '--quiet', '--no-resume'];
 
 /** The options of the commands that write to an agent's settings or to the login items. */
@@ -43,7 +46,7 @@ export function requestedHelp(argv: readonly string[], everything: string): stri
   const command = words(argv)[0];
   if (command === undefined) return everything;
   const own = Object.hasOwn(OWN_HELP, command) ? OWN_HELP[command] : undefined;
-  if (own) return own;
+  if (own) return `${own}\n${SHORT_NAME_NOTE}\n`;
   const lines: string[] = [];
   let inside = false;
   for (const line of everything.split('\n')) {
@@ -52,7 +55,7 @@ export function requestedHelp(argv: readonly string[], everything: string): stri
     if (inside) lines.push(line);
   }
   return lines.length > 0
-    ? `Usage:\n${lines.join('\n')}\n\nAll commands: salidium --help\n`
+    ? `Usage:\n${lines.join('\n')}\n\nAll commands: salidium --help\n${SHORT_NAME_NOTE}\n`
     : everything;
 }
 

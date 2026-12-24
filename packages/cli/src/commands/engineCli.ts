@@ -732,7 +732,7 @@ export async function runGraphCommand(
     const nodeId = nodeFlag ?? pos[2];
     const targetPath = resolve(cwd, (nodeFlag ? pos[2] : pos[3]) ?? '.');
     if (!nodeId) {
-      io.err('Usage: salidium graph expand <nodeId> [path] [--audience=...]\n');
+      io.err('Usage: npx salidium graph expand <nodeId> [path] [--audience=...]\n');
       return 2;
     }
     const ctx = await loadRepoContext(targetPath, home, {
@@ -789,7 +789,7 @@ export async function runGraphCommand(
     const maxHops = parseIntFlag(argv, '--max-hops', 6, 1, 16);
     if (!symbol && !file && !contractKey) {
       io.err(
-        'Usage: salidium graph trace [path] --symbol=NAME | --file=PATH [--line=N] | --contract=KEY\n',
+        'Usage: npx salidium graph trace [path] --symbol=NAME | --file=PATH [--line=N] | --contract=KEY\n',
       );
       return 2;
     }
@@ -848,7 +848,9 @@ export async function runGraphCommand(
     }
     const maxHops = parseIntFlag(argv, '--max-hops', 5, 1, 8);
     if (!symbol && !file && !contractKey) {
-      io.err('Usage: salidium graph impact [path] --symbol=NAME | --file=PATH | --contract=KEY\n');
+      io.err(
+        'Usage: npx salidium graph impact [path] --symbol=NAME | --file=PATH | --contract=KEY\n',
+      );
       return 2;
     }
     const ctx = await loadRepoContext(targetPath, home, {
@@ -1014,7 +1016,7 @@ export async function runCatalogCommand(
       const target = pos[2];
       if (!target) {
         io.err(
-          'Usage: salidium catalog add <path> [--trust-zone=personal|oss-reference|client:<id>] [--label=NAME]\n',
+          'Usage: npx salidium catalog add <path> [--trust-zone=personal|oss-reference|client:<id>] [--label=NAME]\n',
         );
         return 2;
       }
@@ -1043,7 +1045,7 @@ export async function runCatalogCommand(
       }
       if (roots.length === 0) {
         io.out(
-          'No catalog roots registered. Add one with: salidium catalog add <path> --trust-zone=...\n',
+          'No catalog roots registered. Add one with: npx salidium catalog add <path> --trust-zone=...\n',
         );
         return 0;
       }
@@ -1056,7 +1058,7 @@ export async function runCatalogCommand(
     if (sub === 'remove') {
       const rootId = pos[2];
       if (!rootId) {
-        io.err('Usage: salidium catalog remove <rootId>\n');
+        io.err('Usage: npx salidium catalog remove <rootId>\n');
         return 2;
       }
       const removed = catalog.removeRoot(rootId);
@@ -1160,7 +1162,7 @@ export async function runCompareCommand(
   const referenceCatalogId = pos[1];
   if (!referenceCatalogId) {
     io.err(
-      'Usage: salidium compare <referenceCatalogId> [activePath] [--topic=TOPIC] [--trust-zone=ZONE] [--allow-personal] [--nda-lock]\n',
+      'Usage: npx salidium compare <referenceCatalogId> [activePath] [--topic=TOPIC] [--trust-zone=ZONE] [--allow-personal] [--nda-lock]\n',
     );
     return 2;
   }
@@ -1760,7 +1762,9 @@ export async function runCheckpointCommand(
     const outputArg = getFlagValue(argv, '--output') ?? pos[3];
     const repoArg = pos[2] ?? '.';
     if (!outputArg) {
-      io.err('Usage: salidium checkpoint export [repoPath] --output=<destFile> [--commit=REF]\n');
+      io.err(
+        'Usage: npx salidium checkpoint export [repoPath] --output=<destFile> [--commit=REF]\n',
+      );
       return 2;
     }
     const repoRoot = resolveVerifiedRepoRoot(
@@ -1799,7 +1803,7 @@ export async function runCheckpointCommand(
     const repoArg = pos[3] ?? '.';
     if (!artifactArg) {
       io.err(
-        'Usage: salidium checkpoint import <artifactFile> [repoPath] [--expected-commit=SHA] [--allow-foreign-analyzer]\n',
+        'Usage: npx salidium checkpoint import <artifactFile> [repoPath] [--expected-commit=SHA] [--allow-foreign-analyzer]\n',
       );
       return 2;
     }
@@ -1855,7 +1859,7 @@ export async function runScipCommand(
   if (sub === 'inspect') {
     const fileArg = pos[2];
     if (!fileArg) {
-      io.err('Usage: salidium scip inspect <index.scip> [--json]\n');
+      io.err('Usage: npx salidium scip inspect <index.scip> [--json]\n');
       return 2;
     }
     const scrubRoots = collectScrubRoots(home, cwd);
@@ -1885,7 +1889,7 @@ export async function runScipCommand(
     const repoArg = pos[3] ?? '.';
     if (!fileArg) {
       io.err(
-        'Usage: salidium scip import <index.scip> [repoPath] [--in-repo] [--prefix=SUBDIR] [--json]\n',
+        'Usage: npx salidium scip import <index.scip> [repoPath] [--in-repo] [--prefix=SUBDIR] [--json]\n',
       );
       return 2;
     }

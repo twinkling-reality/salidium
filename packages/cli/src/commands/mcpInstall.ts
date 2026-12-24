@@ -373,7 +373,7 @@ export function runMcpInstallCommand(
   }
   const uninstall = pos[1] === 'uninstall';
   if (!uninstall && pos[1] !== 'install') {
-    const msg = `Unknown MCP command: ${pos[1]}. Use salidium mcp, salidium mcp install, or salidium mcp uninstall.`;
+    const msg = `Unknown MCP command: ${pos[1]}. Use npx salidium mcp, npx salidium mcp install, or npx salidium mcp uninstall.`;
     if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
     else io.err(`${msg}\n`);
     return 2;

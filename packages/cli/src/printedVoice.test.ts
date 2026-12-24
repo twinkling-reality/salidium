@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PAUSE_POLICY } from './pauseOnRun.ts';
 
 const packages = join(import.meta.dirname, '..', '..');
 const repository = join(packages, '..');
@@ -81,6 +82,35 @@ describe('what the product prints', () => {
         });
       }
     }
+    expect(offenders).toEqual([]);
+  });
+
+  /*
+   * `npx salidium` is the documented way to start, and it puts no `salidium` on the PATH, so the short
+   * form ends in "command not found". The page has the same rule in `packages/ui/src/lib/cli.ts`. A
+   * line of help keeps the short form, and says so at its end. What the consumer contract fixes word
+   * by word, and the text of a git hook, are not sentences for a person.
+   */
+  it('writes a command so that it also runs where nothing is installed', () => {
+    const offenders: string[] = [];
+    const surfaces = [
+      ...sources(join(packages, 'cli', 'src')).filter((file) => !file.endsWith('hookInstall.ts')),
+      join(packages, 'daemon', 'src', 'operations', 'nativeNotifications.ts'),
+      join(packages, 'cli', 'native', 'SalidiumMenuBar.swift'),
+    ];
+    const command = Object.keys(PAUSE_POLICY)
+      .filter((name) => /^[a-z]/.test(name))
+      .join('|');
+    const short = new RegExp(
+      `(?<!npx |[\\w/@.-])salidium (${command})\\b(?! on )|\\\\?\`salidium\\\\?\``,
+    );
+    for (const file of surfaces)
+      emittable(readFileSync(file, 'utf8'))
+        .split('\n')
+        .forEach((line, i) => {
+          if (!/^ {2,}salidium /.test(line) && short.test(line))
+            offenders.push(`${file.slice(packages.length + 1)}:${i + 1}`);
+        });
     expect(offenders).toEqual([]);
   });
 

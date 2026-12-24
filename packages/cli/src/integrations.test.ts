@@ -137,13 +137,13 @@ describe('store integrations', () => {
     mkdirSync(join(xdg, 'opencode'), { recursive: true });
     writeFileSync(join(xdg, 'opencode', 'opencode.db'), '');
     expect(storeIntegrationLines(context, ['claude-code', 'codex'])).toEqual([
-      'OpenCode (experimental) store found; off. To observe it: salidium config set providers.enabled claude-code,codex,salidium/opencode',
+      'OpenCode (experimental) store found; off. To observe it: npx salidium config set providers.enabled claude-code,codex,salidium/opencode',
     ]);
     expect(storeIntegrationLines(context, ['salidium/opencode'])).toEqual([
       'OpenCode (experimental) observed read only; store found',
     ]);
     expect(enableStoreCommand(openCode, ['salidium/opencode'])).toBe(
-      'salidium config set providers.enabled salidium/opencode',
+      'npx salidium config set providers.enabled salidium/opencode',
     );
   });
 });

@@ -350,7 +350,7 @@ describe('macOS always-on service', () => {
     };
     prepareMacOSService(options);
     const message =
-      'the always-on runtime is 1.0.0, but this CLI is 2.0.0; run `salidium service install` to update it';
+      'the always-on runtime is 1.0.0, but this CLI is 2.0.0; run `npx salidium service install` to update it';
     // Known before a daemon is stopped for a restart, which this would leave without a successor.
     expect(otherManagedRuntime({ ...options, version: '2.0.0' })).toBe(message);
     expect(otherManagedRuntime(options)).toBeUndefined();

@@ -42,11 +42,11 @@ function notificationText(alert: LocalAlert): { title: string; detail: string } 
     };
   const detail =
     alert.kind === 'maintenance-failure'
-      ? 'Maintenance needs local review. Open Salidium or run salidium maintenance status for details.'
+      ? 'Maintenance needs local review. Open Salidium or run npx salidium maintenance status for details.'
       : alert.detail;
   return {
     title: alert.title,
-    detail: `${detail} Open Salidium or run salidium status for details.`,
+    detail: `${detail} Open Salidium or run npx salidium status for details.`,
   };
 }
 

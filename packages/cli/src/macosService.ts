@@ -586,7 +586,7 @@ export function activateMacOSService(options: MacOSServiceOptions = {}): MacOSSe
   assertMacOS(resolved.platform);
   assertOwnedOrAbsent(resolved.paths);
   if (!existsSync(resolved.paths.manifest))
-    throw new Error('the macOS service is not installed; run `salidium service install` first');
+    throw new Error('the macOS service is not installed; run `npx salidium service install` first');
 
   bootoutIfLoaded(resolved.run, resolved.launchctl, resolved.uid, MACOS_MENU_LABEL);
   bootoutIfLoaded(resolved.run, resolved.launchctl, resolved.uid, MACOS_DAEMON_LABEL);
@@ -687,7 +687,7 @@ export function otherManagedRuntime(options: MacOSServiceOptions = {}): string |
   const state = inspectMacOSService(options);
   if (!state.enabled || !options.version || state.installedVersion === options.version)
     return undefined;
-  return `the always-on runtime is ${state.installedVersion ?? 'unknown'}, but this CLI is ${options.version}; run \`salidium service install\` to update it`;
+  return `the always-on runtime is ${state.installedVersion ?? 'unknown'}, but this CLI is ${options.version}; run \`npx salidium service install\` to update it`;
 }
 
 /** Starts a loaded, cleanly stopped LaunchAgent instead of escaping launchd supervision. */
@@ -727,7 +727,7 @@ export function kickstartManagedDaemon(options: MacOSServiceOptions = {}): Manag
 export function describeMacOSService(state: MacOSServiceState): string[] {
   if (!state.supported) return ['Always-on mode: unavailable on this operating system'];
   if (!state.installed)
-    return ['Always-on mode: not installed', 'Install: salidium service install'];
+    return ['Always-on mode: not installed', 'Install: npx salidium service install'];
   return [
     `Always-on mode: ${state.enabled ? 'enabled' : 'disabled'}`,
     `Installed runtime: ${state.installedVersion ?? 'unknown'}`,

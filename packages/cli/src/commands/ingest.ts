@@ -33,7 +33,7 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
     process.stderr.write(
       d && presence === 'unresponsive'
         ? `daemon pid ${d.pid} is running but did not answer; try again once it has caught up\n`
-        : 'daemon is not running; start it with `salidium start`\n',
+        : 'daemon is not running; start it with `npx salidium start`\n',
     );
     return 1;
   }
@@ -75,7 +75,7 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
       // filter the capped page — is the bug this replaced: it would answer from the newest 500
       // rows again and not say it had. Name the cause instead.
       if (err instanceof Error && err.message.endsWith(': 404'))
-        throw new Error('this daemon is older than the CLI; run `salidium restart`');
+        throw new Error('this daemon is older than the CLI; run `npx salidium restart`');
       throw err;
     }
   };
@@ -283,7 +283,7 @@ export async function runReingestCommand(arg: string | undefined, argv: string[]
     process.stdout.write(
       `${missing} file${missing === 1 ? ' is' : 's are'} currently missing; the job remains recorded with that outcome.\n`,
     );
-  process.stdout.write('Restart the daemon to apply: salidium restart\n');
+  process.stdout.write('Restart the daemon to apply: npx salidium restart\n');
   return 0;
 }
 
@@ -316,7 +316,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
         ),
       );
       process.stdout.write(
-        `Forgot ${applied.sessions.length} complete session${applied.sessions.length === 1 ? '' : 's'} (${formatBytes(applied.bytes)}, ${applied.eventCount} events). SQLite can reuse the freed pages; run \`salidium retention compact\` offline to return them to the OS.\n`,
+        `Forgot ${applied.sessions.length} complete session${applied.sessions.length === 1 ? '' : 's'} (${formatBytes(applied.bytes)}, ${applied.eventCount} events). SQLite can reuse the freed pages; run \`npx salidium retention compact\` offline to return them to the OS.\n`,
       );
       return 0;
     }
@@ -365,7 +365,7 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
       process.stdout.write(
         inspectStoreLayout(db).optimized
           ? 'Storage warning: history is over 1 GB. Preview exactly what retention would delete before opting in.\n'
-          : 'Lossless storage optimization is available before deleting history. Run `salidium storage`, then `salidium storage optimize`; it coordinates queue drain and daemon stop.\n',
+          : 'Lossless storage optimization is available before deleting history. Run `npx salidium storage`, then `npx salidium storage optimize`; it coordinates queue drain and daemon stop.\n',
       );
     process.stdout.write(`Pinned: ${store.pinnedSessionIds().length}\n`);
     process.stdout.write(
@@ -388,7 +388,7 @@ function eraseTraces(store: SqliteStore, removed: readonly string[] | 'all'): st
   const erased = eraseOutsideStore(salidiumHome, removed);
   if (!store.eraseRemoved())
     erased.problems.push(
-      'the write-ahead log, which another program is reading (`salidium storage compact` removes it)',
+      'the write-ahead log, which another program is reading (`npx salidium storage compact` removes it)',
     );
   if (erased.payloads > 0)
     process.stderr.write(
@@ -437,7 +437,7 @@ export async function runStorageCommand(
       }
     }
     if ((forgetAll && projectTarget !== undefined) || (!forgetAll && projectTarget === undefined)) {
-      process.stderr.write('usage: salidium storage forget (--project PATH | --all) [--yes]\n');
+      process.stderr.write('usage: npx salidium storage forget (--project PATH | --all) [--yes]\n');
       return 2;
     }
     const scope: StorageDeletionScope = forgetAll
@@ -530,7 +530,7 @@ export async function runStorageCommand(
         if (options.json) process.stdout.write(`${JSON.stringify(result)}\n`);
         else
           process.stdout.write(
-            `Forgot ${result.removedSessions} session${result.removedSessions === 1 ? '' : 's'} (${result.removedEvents.toLocaleString()} events, ${formatBytes(result.removedBytes)}). Run \`salidium storage compact\` to return reusable space to disk.\n`,
+            `Forgot ${result.removedSessions} session${result.removedSessions === 1 ? '' : 's'} (${result.removedEvents.toLocaleString()} events, ${formatBytes(result.removedBytes)}). Run \`npx salidium storage compact\` to return reusable space to disk.\n`,
           );
       }
       return 0;
@@ -549,7 +549,7 @@ export async function runStorageCommand(
         if (options.json) process.stdout.write(`${JSON.stringify(result)}\n`);
         else
           process.stdout.write(
-            `Forgot ${result.removedSessions} session${result.removedSessions === 1 ? '' : 's'} (${result.removedEvents.toLocaleString()} events, ${formatBytes(result.removedBytes)}). Run \`salidium storage compact\` to return reusable space to disk.\n`,
+            `Forgot ${result.removedSessions} session${result.removedSessions === 1 ? '' : 's'} (${result.removedEvents.toLocaleString()} events, ${formatBytes(result.removedBytes)}). Run \`npx salidium storage compact\` to return reusable space to disk.\n`,
           );
       }
       return 0;
@@ -643,7 +643,7 @@ export async function runStorageCommand(
       }
       if (!layout.optimized)
         process.stdout.write(
-          'Lossless optimization is available. Run `salidium storage optimize`; it coordinates queue drain and daemon stop.\n',
+          'Lossless optimization is available. Run `npx salidium storage optimize`; it coordinates queue drain and daemon stop.\n',
         );
     }
     return layout.optimized ? 0 : 3;

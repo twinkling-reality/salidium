@@ -359,7 +359,7 @@ describe('detached daemon launch failures', () => {
       );
       expect(status.stdout).toMatch(/Local endpoint: http:\/\/127\.0\.0\.1:\d+ · state /);
       expect(status.stdout).toMatch(/Desktop notifications: Off/);
-      expect(status.stdout).toMatch(/Control: salidium open/);
+      expect(status.stdout).toMatch(/Control: npx salidium open/);
       // No login service in this home, so there is no control in the menu bar either.
       expect(status.stdout).not.toMatch(/menu bar/);
     } finally {

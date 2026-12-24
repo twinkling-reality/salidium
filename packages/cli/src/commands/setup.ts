@@ -221,7 +221,7 @@ export async function runSetupCommand(
     ...hooks.refused.map(({ provider, reason }) => `  ${provider} was not configured: ${reason}`),
     ...(hooks.skipped
       ? [
-          `  ${hooks.skipped.providers.join(', ')} not connected. To connect: salidium setup --yes, or salidium install-hooks`,
+          `  ${hooks.skipped.providers.join(', ')} not connected. To connect: npx salidium setup --yes, or npx salidium install-hooks`,
         ]
       : []),
     '',
@@ -262,7 +262,7 @@ export async function runSetupCommand(
   } else {
     lines.push(
       '',
-      'Companion Display: not paired. To read sessions on an iPad: salidium companion pair',
+      'Companion Display: not paired. To read sessions on an iPad: npx salidium companion pair',
     );
   }
 

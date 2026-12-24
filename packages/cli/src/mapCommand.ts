@@ -52,7 +52,7 @@ export async function runMapCommand(
   const cwd = options.cwd ?? process.cwd();
 
   if (subcommand === 'allow') {
-    const target = oneArgument(args, 'salidium map allow REPOSITORY', io);
+    const target = oneArgument(args, 'npx salidium map allow REPOSITORY', io);
     if (target === undefined) return 2;
     const root = await mainRootOf(resolve(cwd, target));
     if (!root) {
@@ -84,7 +84,7 @@ export async function runMapCommand(
           : `${shown(root)} was already allowed (since ${result.repository.allowedAt}).`,
         `Maps read its committed objects from ${shown(gitDir)}.`,
         "Tools you've given a consumer credential can read this repository's committed structure.",
-        `Stop with: salidium map revoke ${quote(shown(root))}`,
+        `Stop with: npx salidium map revoke ${quote(shown(root))}`,
         '',
       ].join('\n'),
     );
@@ -108,7 +108,7 @@ export async function runMapCommand(
       return 0;
     }
     if (repositories.length === 0) {
-      io.out('No repository is allowed. Allow one with: salidium map allow REPOSITORY\n');
+      io.out('No repository is allowed. Allow one with: npx salidium map allow REPOSITORY\n');
       return 0;
     }
     io.out(
@@ -120,7 +120,7 @@ export async function runMapCommand(
   }
 
   if (subcommand === 'revoke') {
-    const target = oneArgument(args, 'salidium map revoke REPOSITORY', io);
+    const target = oneArgument(args, 'npx salidium map revoke REPOSITORY', io);
     if (target === undefined) return 2;
     let repositories: ReturnType<typeof listOptedInRepositories>;
     try {
@@ -136,7 +136,7 @@ export async function runMapCommand(
       : await mainRootOf(absolute);
     const record = repositories.find((r) => r.root === root);
     if (!root || !record || !revokeRepository(home, root)) {
-      io.err(`${shown(target)} is not allowed; see salidium map list\n`);
+      io.err(`${shown(target)} is not allowed; see npx salidium map list\n`);
       return 1;
     }
     new ProjectMapCache(home).forget(record);
@@ -151,7 +151,7 @@ export async function runMapCommand(
   if (subcommand === 'show') {
     const [target, commitArgument, ...rest] = args;
     if (!target || rest.length > 0) {
-      io.err('usage: salidium map show REPOSITORY [COMMIT]\n');
+      io.err('usage: npx salidium map show REPOSITORY [COMMIT]\n');
       return 2;
     }
     const root = await mainRootOf(resolve(cwd, target));
@@ -163,7 +163,7 @@ export async function runMapCommand(
     // Checked first, so nothing under a repository that is not allowed is read, HEAD included.
     if (!maps.isOptedIn(root)) {
       io.err(
-        `${shown(root)} is not allowed. Allow it first with: salidium map allow ${quote(shown(root))}\n`,
+        `${shown(root)} is not allowed. Allow it first with: npx salidium map allow ${quote(shown(root))}\n`,
       );
       return 1;
     }
@@ -176,7 +176,7 @@ export async function runMapCommand(
         const { gitDir } = await locateObjectStore(root);
         if (!granted || gitDir !== granted.gitDir) {
           io.err(
-            `${shown(root)} now resolves to a different git directory than when it was allowed; allow it again with: salidium map allow ${quote(shown(root))}\n`,
+            `${shown(root)} now resolves to a different git directory than when it was allowed; allow it again with: npx salidium map allow ${quote(shown(root))}\n`,
           );
           return 1;
         }

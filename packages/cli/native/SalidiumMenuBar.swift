@@ -1339,7 +1339,7 @@ private final class AppDelegate: NSObject,
             + (encrypted
                 ? "The connection is encrypted with your certificate. "
                 : "The connection is not encrypted: anyone who can watch this network can read what the paired device shows, your prompts and replies included, and can copy its key. ")
-            + "A paired device can read every session and change nothing. It stays open until you run “salidium companion disable”."
+            + "A paired device can read every session and change nothing. It stays open until you run “npx salidium companion disable”."
         alert.addButton(withTitle: "Open and Pair")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -1368,7 +1368,7 @@ private final class AppDelegate: NSObject,
         alert.messageText = "Pair Companion Display (iPad)"
         alert.informativeText = "Scan with the iPad Camera app to read your sessions there."
             + (encrypted ? "" : " The connection is not encrypted.")
-            + " To close it again, run “salidium companion disable”."
+            + " To close it again, run “npx salidium companion disable”."
         alert.addButton(withTitle: "Copy Pairing URL")
         alert.addButton(withTitle: "Done")
 
@@ -1400,7 +1400,7 @@ private final class AppDelegate: NSObject,
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Turn off Salidium always-on mode?"
-        alert.informativeText = "This stops Salidium and removes its menu-bar control until you run “salidium service enable”. Your reports and settings stay on this Mac."
+        alert.informativeText = "This stops Salidium and removes its menu-bar control until you run “npx salidium service enable”. Your reports and settings stay on this Mac."
         alert.addButton(withTitle: "Turn Off")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }

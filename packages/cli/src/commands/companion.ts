@@ -54,7 +54,7 @@ Options for enable / pair:
 
 const DEFAULT_LABEL = 'iPad Pro Companion';
 const NOT_RUNNING =
-  'Salidium is not running, or was started by an older version. Start it first: salidium restart --no-open';
+  'Salidium is not running, or was started by an older version. Start it first: npx salidium restart --no-open';
 
 export interface CompanionCliIo {
   out: (text: string) => void;
@@ -271,7 +271,7 @@ function openingNotice(host: string, port: number, encrypted: boolean): string {
       ? '  Encrypted with the certificate you gave.'
       : '  Not encrypted: anyone who can watch this network can read what is shown on the paired device,\n  your prompts and replies included, and can copy its key and use it.',
     '  A paired device can read every session, raw records included. It can change nothing.',
-    '  It stays open until you run: salidium companion disable',
+    '  It stays open until you run: npx salidium companion disable',
     '',
   ].join('\n');
 }
@@ -419,7 +419,7 @@ export async function pairCompanion(
   if (!options.json && !io.ask)
     return refuse(
       'no-terminal',
-      'Pairing shows a key that only you should see, so a person has to run it in a terminal: salidium companion pair. No device was paired.',
+      'Pairing shows a key that only you should see, so a person has to run it in a terminal: npx salidium companion pair. No device was paired.',
     );
   const opened = await openCompanion(home, request, true, options, io);
   if (!opened.ok) return opened;
@@ -470,9 +470,9 @@ export function pairingLines(pairing: CompanionPairing): string[] {
     ...(isLoopbackAddress(host)
       ? [`Something on this computer must forward that address to ${host}, port ${port}.`]
       : [
-          `Salidium is open on ${host === '0.0.0.0' || host === '::' ? 'every network this computer joins' : host}, port ${port}, until you run: salidium companion disable`,
+          `Salidium is open on ${host === '0.0.0.0' || host === '::' ? 'every network this computer joins' : host}, port ${port}, until you run: npx salidium companion disable`,
         ]),
-    `Unpair this device with: salidium companion revoke ${pairing.id}`,
+    `Unpair this device with: npx salidium companion revoke ${pairing.id}`,
     '',
   ];
 }
@@ -530,9 +530,9 @@ export async function runCompanionCommand(
       [
         status
           ? `Companion mode enabled: listening on ${endpoint(status)}.`
-          : 'Companion mode enabled. It opens when Salidium starts: salidium start --no-open',
+          : 'Companion mode enabled. It opens when Salidium starts: npx salidium start --no-open',
         ...(addresses.urls.length > 0 ? [`Addresses: ${addresses.urls.join(', ')}`] : []),
-        'Pair a device with: salidium companion pair',
+        'Pair a device with: npx salidium companion pair',
         '',
       ].join('\n'),
     );
@@ -580,7 +580,7 @@ export async function runCompanionCommand(
       return 0;
     }
     if (credentials.length === 0) {
-      io.out('No companion credentials. Pair a device with: salidium companion pair\n');
+      io.out('No companion credentials. Pair a device with: npx salidium companion pair\n');
       return 0;
     }
     const idWidth = 12;
@@ -598,7 +598,7 @@ export async function runCompanionCommand(
   if (sub === 'revoke') {
     const id = args[0];
     if (!id) {
-      io.err('Specify a credential ID to revoke: salidium companion revoke ID\n');
+      io.err('Specify a credential ID to revoke: npx salidium companion revoke ID\n');
       return 2;
     }
     const revoked = revokeCompanionCredential(home, id);

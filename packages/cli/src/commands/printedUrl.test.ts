@@ -7,7 +7,7 @@ describe('the address a command prints', () => {
   it('holds the access token on a terminal only', () => {
     expect(printedUrl(daemon, true)).toBe(`http://127.0.0.1:47822/#token=${daemon.token}`);
     expect(printedUrl(daemon, false)).toBe(
-      'http://127.0.0.1:47822/ (sign in with `salidium open`)',
+      'http://127.0.0.1:47822/ (sign in with `npx salidium open`)',
     );
   });
 });

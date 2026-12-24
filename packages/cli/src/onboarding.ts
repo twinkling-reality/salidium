@@ -99,7 +99,7 @@ export async function runFirstRunOnboarding(
         ui.status(
           '○',
           store.name,
-          `Found · ${store.experimental ? 'experimental, ' : ''}off until enabled (salidium doctor)`,
+          `Found · ${store.experimental ? 'experimental, ' : ''}off until enabled (npx salidium doctor)`,
           'muted',
         ),
       );
@@ -172,12 +172,14 @@ export async function runFirstRunOnboarding(
       io.write(
         ui.close(
           '○',
-          'No changes made. Re-run with --yes, or use salidium install-hooks later.',
+          'No changes made. Re-run with --yes, or use npx salidium install-hooks later.',
           'muted',
         ),
       );
     } else {
-      io.write(ui.close('○', 'No changes made. Use salidium install-hooks when ready.', 'muted'));
+      io.write(
+        ui.close('○', 'No changes made. Use npx salidium install-hooks when ready.', 'muted'),
+      );
     }
   }
 

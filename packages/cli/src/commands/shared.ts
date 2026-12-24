@@ -440,7 +440,7 @@ export function uiUrl(d: DaemonJson, target?: 'storage' | 'operations'): string 
  * person reads it: an agent or a script that runs the command would keep it in its own record.
  */
 export function printedUrl(d: DaemonJson, terminal = Boolean(process.stdout.isTTY)): string {
-  return terminal ? uiUrl(d) : `http://127.0.0.1:${d.port}/ (sign in with \`salidium open\`)`;
+  return terminal ? uiUrl(d) : `http://127.0.0.1:${d.port}/ (sign in with \`npx salidium open\`)`;
 }
 
 export interface ExplanationState {
@@ -629,7 +629,7 @@ export async function ensureDaemon(): Promise<DaemonJson> {
       );
     if (!stopped.exited)
       throw new Error(
-        `daemon ${oldVersion} is older than this CLI (${VERSION}) and did not stop; run \`salidium restart\``,
+        `daemon ${oldVersion} is older than this CLI (${VERSION}) and did not stop; run \`npx salidium restart\``,
       );
     const reason =
       oldVersion !== VERSION

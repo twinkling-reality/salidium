@@ -154,7 +154,7 @@ export async function runConfigCommand(
   const key = args[0];
   if (action === 'set' && (!key || !isOperationalConfigKey(key) || args[1] === undefined)) {
     process.stderr.write(
-      `usage: salidium config set KEY VALUE\nSupported keys: ${OPERATIONAL_CONFIG_KEYS.join(', ')}\n`,
+      `usage: npx salidium config set KEY VALUE\nSupported keys: ${OPERATIONAL_CONFIG_KEYS.join(', ')}\n`,
     );
     return 2;
   }
@@ -229,14 +229,14 @@ export async function runExplanationsCommand(arg: string | undefined): Promise<n
     const state = await currentExplanationState(d, presence);
     const mode = explanationMode(state.effective);
     process.stdout.write(
-      `Explanations: ${explanationStateLabel(state)}\n${state.writer ? `Written by: ${state.writer}\n` : ''}${mode.detail}. Reports, evidence, and quantities stay local.\nChange with: salidium explanations off|when-done|each-reply\n`,
+      `Explanations: ${explanationStateLabel(state)}\n${state.writer ? `Written by: ${state.writer}\n` : ''}${mode.detail}. Reports, evidence, and quantities stay local.\nChange with: npx salidium explanations off|when-done|each-reply\n`,
     );
     return 0;
   }
   const cadence = parseExplanationMode(arg);
   if (!cadence) {
     process.stderr.write(
-      'Choose off, when-done, or each-reply. Example: salidium explanations off\n',
+      'Choose off, when-done, or each-reply. Example: npx salidium explanations off\n',
     );
     return 2;
   }
@@ -392,7 +392,7 @@ export async function serviceCommand(
         );
       else
         process.stdout.write(
-          `Always-on mode installed. Salidium keeps running in the background (pid ${running.pid}); see it in the menu bar or with \`salidium status\`, and stop it any time with \`salidium stop\` or \`salidium service disable\`.\nData remains in ${salidiumHome}.\nDisable: salidium service disable\nRemove service files: salidium service uninstall\n`,
+          `Always-on mode installed. Salidium keeps running in the background (pid ${running.pid}); see it in the menu bar or with \`npx salidium status\`, and stop it any time with \`npx salidium stop\` or \`npx salidium service disable\`.\nData remains in ${salidiumHome}.\nDisable: npx salidium service disable\nRemove service files: npx salidium service uninstall\n`,
         );
     }
     return 0;
@@ -402,7 +402,7 @@ export async function serviceCommand(
     validateDaemonEnvironment();
     const before = inspectMacOSService(serviceOptions);
     if (!before.installed) {
-      process.stderr.write('always-on mode is not installed; run `salidium service install`\n');
+      process.stderr.write('always-on mode is not installed; run `npx salidium service install`\n');
       return 1;
     }
     const stopped = await stopDaemon();
@@ -442,7 +442,7 @@ export async function serviceCommand(
       process.stdout.write(
         options.json
           ? `${JSON.stringify({ installed: true, enabled: false, daemonStopped: stopped?.exited ?? true })}\n`
-          : `Always-on mode disabled. Salidium and its menu bar are stopped; reports and settings remain in ${salidiumHome}.\nEnable again: salidium service enable\n`,
+          : `Always-on mode disabled. Salidium and its menu bar are stopped; reports and settings remain in ${salidiumHome}.\nEnable again: npx salidium service enable\n`,
       );
     return stopped && (!stopped.signaled || !stopped.exited) ? 1 : 0;
   }

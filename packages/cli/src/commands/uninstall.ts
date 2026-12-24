@@ -83,7 +83,7 @@ export async function runUninstallCommand(
 ): Promise<number> {
   if (extra !== undefined) {
     io.err(
-      'salidium uninstall removes Salidium from every agent. For one: salidium uninstall-hooks NAME, salidium mcp uninstall NAME\n',
+      'npx salidium uninstall removes Salidium from every agent. For one: npx salidium uninstall-hooks NAME, npx salidium mcp uninstall NAME\n',
     );
     return 2;
   }
@@ -143,7 +143,7 @@ export async function runUninstallCommand(
     if (!answer) {
       io.out(
         answer === undefined
-          ? 'Nothing was removed. To agree without a question: salidium uninstall --yes\n'
+          ? 'Nothing was removed. To agree without a question: npx salidium uninstall --yes\n'
           : 'Nothing was removed.\n',
       );
       return answer === undefined ? 1 : 0;
@@ -167,7 +167,7 @@ export async function runUninstallCommand(
 
   if (failed.length > 0) {
     io.err(`Not removed:\n${failed.map((line) => `  ${line}\n`).join('')}`);
-    io.err('The rest was removed. Run salidium uninstall again after fixing this.\n');
+    io.err('The rest was removed. Run npx salidium uninstall again after fixing this.\n');
     return 1;
   }
   io.out('Removed.\n');
@@ -208,10 +208,10 @@ function whatStays(home: string, found: readonly string[]): string {
         ]),
     ...found,
     'Hooks and servers in other settings folders:',
-    '  With --config-dir: salidium mcp uninstall --config-dir=PATH',
-    '  With CLAUDE_CONFIG_DIR or CODEX_HOME: set it again and run salidium uninstall',
+    '  With --config-dir: npx salidium mcp uninstall --config-dir=PATH',
+    '  With CLAUDE_CONFIG_DIR or CODEX_HOME: set it again and run npx salidium uninstall',
     'Copies of settings as they were before a change: *.salidium-backup, beside each file',
-    'Hooks you added with salidium hook install or --with-guardrails: salidium hook uninstall',
+    'Hooks you added with npx salidium hook install or --with-guardrails: npx salidium hook uninstall',
     'The command, if you installed it: npm uninstall -g salidium',
   ];
   return `\nWhat stays, and how to remove it:\n${lines.map((line) => `  ${line}\n`).join('')}`;

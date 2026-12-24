@@ -39,7 +39,7 @@ export function runConsumerCommand(
   if (subcommand === 'create') {
     const label = args.join(' ').trim();
     if (!label) {
-      io.err('name the tool this credential is for: salidium consumer create LABEL\n');
+      io.err('name the tool this credential is for: npx salidium consumer create LABEL\n');
       return 2;
     }
     let created: ReturnType<typeof createConsumerCredential>;
@@ -64,7 +64,7 @@ export function runConsumerCommand(
         `  ${created.token}`,
         '',
         `The tool finds the daemon in ${consumerDiscoveryPath(home)} while Salidium runs.`,
-        `Revoke it with: salidium consumer revoke ${created.credential.id}`,
+        `Revoke it with: npx salidium consumer revoke ${created.credential.id}`,
         '',
       ].join('\n'),
     );
@@ -86,7 +86,7 @@ export function runConsumerCommand(
       return 0;
     }
     if (credentials.length === 0) {
-      io.out('No consumer credentials. Create one with: salidium consumer create LABEL\n');
+      io.out('No consumer credentials. Create one with: npx salidium consumer create LABEL\n');
       return 0;
     }
     const idWidth = 12;
@@ -104,7 +104,7 @@ export function runConsumerCommand(
   if (subcommand === 'revoke') {
     const id = args[0];
     if (!id || args.length > 1) {
-      io.err('name one credential id: salidium consumer revoke ID\n');
+      io.err('name one credential id: npx salidium consumer revoke ID\n');
       return 2;
     }
     let revoked: boolean;

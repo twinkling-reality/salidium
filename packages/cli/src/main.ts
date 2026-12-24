@@ -13,7 +13,7 @@ import {
   SqliteStore,
   startDaemon,
 } from '@salidium/daemon';
-import { requestedHelp, unknownInstallerOption } from './commandHelp.ts';
+import { requestedHelp, SHORT_NAME_NOTE, unknownInstallerOption } from './commandHelp.ts';
 import { runCheckSessionCommand } from './commands/checkSession.ts';
 import { type CompanionCliIo, runCompanionCommand } from './commands/companion.ts';
 import { doctorCommand } from './commands/doctor.ts';
@@ -201,6 +201,7 @@ Usage:
                                 --sample=N (default 8), --only=rule, --seed=N, --limit=N, --json
 
 Add --help to any command to see only its own lines; nothing runs.
+${SHORT_NAME_NOTE}
 
 First-run options:
   --yes, -y                    Approve detected provider configuration without a prompt
@@ -271,7 +272,7 @@ async function main(argv: string[]): Promise<number> {
   const unknown = unknownInstallerOption(argv);
   if (unknown !== undefined) {
     const command = argv.find((value) => !value.startsWith('-'));
-    process.stderr.write(`Unknown option: ${unknown}. See: salidium ${command} --help\n`);
+    process.stderr.write(`Unknown option: ${unknown}. See: npx salidium ${command} --help\n`);
     return 2;
   }
   const assumeYes = argv.includes('--yes') || argv.includes('-y');
@@ -394,7 +395,7 @@ async function main(argv: string[]): Promise<number> {
       const storedMode = readSettings(salidiumHome).explainerCadence;
       if (storedMode !== 'off') {
         process.stdout.write(
-          `Explanations remain set to ${explanationMode(storedMode).label} for the next start. Disable them with: salidium explanations off\n`,
+          `Explanations remain set to ${explanationMode(storedMode).label} for the next start. Disable them with: npx salidium explanations off\n`,
         );
       }
       const days = readHistoryDays();
@@ -404,10 +405,10 @@ async function main(argv: string[]): Promise<number> {
         days <= 0
           ? 'What your agents do until Salidium starts again is not recorded, because reading earlier work is off (history.days is 0).'
           : paused
-            ? `Your pause goes on: work done until ${pausedUntil}, or until \`salidium resume\`, is not recorded, also not later. What your agents do after it is read from their own files at the next start.`
+            ? `Your pause goes on: work done until ${pausedUntil}, or until \`npx salidium resume\`, is not recorded, also not later. What your agents do after it is read from their own files at the next start.`
             : 'What your agents do until Salidium starts again is read from their own files at that start.';
       process.stdout.write(
-        `${later} Observed queue at pause: ${queueLabel(collection)}.${paused ? '' : ' To leave a time out for good, use `salidium pause`.'}\n`,
+        `${later} Observed queue at pause: ${queueLabel(collection)}.${paused ? '' : ' To leave a time out for good, use `npx salidium pause`.'}\n`,
       );
       return stopped === undefined || (stopped.signaled && stopped.exited) ? 0 : 1;
     }
@@ -417,7 +418,7 @@ async function main(argv: string[]): Promise<number> {
         if (jsonOutput) process.stdout.write(`${JSON.stringify(status)}\n`);
         else
           process.stdout.write(
-            `Collection paused until ${status.pause?.expiresAt ?? 'the pause is cleared'}. Work done until then, or until \`salidium resume\`, is not recorded, also not later. Observed queue now: ${queueLabel(status)}.\n`,
+            `Collection paused until ${status.pause?.expiresAt ?? 'the pause is cleared'}. Work done until then, or until \`npx salidium resume\`, is not recorded, also not later. Observed queue now: ${queueLabel(status)}.\n`,
           );
       }
       return 0;

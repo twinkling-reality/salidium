@@ -180,11 +180,11 @@ export async function statusCommand(options: {
         process.stdout.write(
           health.daemon.state === 'running'
             ? health.collection.state === 'active'
-              ? `Salidium keeps running in the background${sizeClause}; see it ${service.menuLoaded ? 'in the menu bar or ' : ''}here, and stop it with \`salidium stop\`${service.installed && service.enabled ? ' or `salidium service disable`' : ''}.\n`
-              : `Salidium is running in the background with collection paused${sizeClause}; resume with \`salidium resume\` or stop with \`salidium stop\`.\n`
+              ? `Salidium keeps running in the background${sizeClause}; see it ${service.menuLoaded ? 'in the menu bar or ' : ''}here, and stop it with \`npx salidium stop\`${service.installed && service.enabled ? ' or `npx salidium service disable`' : ''}.\n`
+              : `Salidium is running in the background with collection paused${sizeClause}; resume with \`npx salidium resume\` or stop with \`npx salidium stop\`.\n`
             : health.daemon.state === 'unresponsive'
               ? `Salidium is running in the background (pid ${health.daemon.pid}) and catching up${sizeClause}.\n`
-              : `Salidium is stopped${sizeClause}. Start it with \`salidium\` or manage storage with \`salidium storage\`.\n`,
+              : `Salidium is stopped${sizeClause}. Start it with \`npx salidium\` or manage storage with \`npx salidium storage\`.\n`,
         );
         /*
          * One line about the daemon, in one shape.
@@ -211,7 +211,7 @@ export async function statusCommand(options: {
           process.stdout.write(
             service.installed
               ? `Always-on: ${service.enabled ? 'Enabled' : 'Disabled'} · daemon ${service.daemonLoaded ? 'loaded' : 'not loaded'} · menu bar ${service.menuLoaded ? 'loaded' : 'not loaded'}\n`
-              : 'Always-on: Not installed · enable with salidium service install\n',
+              : 'Always-on: Not installed · enable with npx salidium service install\n',
           );
         process.stdout.write(
           `Collection: ${health.collection.state === 'active' ? 'Active' : `Paused${health.collection.pauseExpiresAt ? ` until ${health.collection.pauseExpiresAt}` : ''}`}\n`,
@@ -306,7 +306,7 @@ export async function statusCommand(options: {
           );
         if (!options.watch)
           process.stdout.write(
-            'Control: salidium open · salidium status --watch · salidium pause|resume|stop\n',
+            'Control: npx salidium open · npx salidium status --watch · npx salidium pause|resume|stop\n',
           );
       }
       if (!options.watch || interrupted) break;
@@ -615,7 +615,7 @@ export async function maintenanceCommand(
   if (command === 'acknowledge') {
     const id = args[0];
     if (!id) {
-      process.stderr.write('usage: salidium maintenance acknowledge ALERT_ID\n');
+      process.stderr.write('usage: npx salidium maintenance acknowledge ALERT_ID\n');
       return 2;
     }
     let alerts: LocalAlertState;

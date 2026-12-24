@@ -259,7 +259,7 @@ export function enableStoreCommand(
   enabled: readonly string[],
 ): string {
   const next = enabled.includes(integration.id) ? enabled : [...enabled, integration.id];
-  return `salidium config set providers.enabled ${next.join(',')}`;
+  return `npx salidium config set providers.enabled ${next.join(',')}`;
 }
 
 /** One line per store provider for doctor: found or not, observed or not. */

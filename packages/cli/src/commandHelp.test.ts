@@ -56,6 +56,13 @@ describe('--help after a command', () => {
     expect(existsSync(join(root, 'salidium'))).toBe(false);
   });
 
+  it('says what to type without an install, whatever was asked for', () => {
+    const note = 'type npx salidium in place of salidium';
+    for (const args of [['--help'], ['status', '--help'], ['setup', '--help'], ['nonsense', '-h']])
+      expect(requestedHelp(args, everything)?.split(note)).toHaveLength(2);
+    expect(everything).toContain(note);
+  });
+
   it('leaves a pause in place', () => {
     const marker = join('salidium', HOOK_PAUSE_FILE);
     const { root, status } = salidium(['pin', '-h'], (folder) => {
