@@ -12,7 +12,7 @@ export interface PaletteCommand {
 }
 
 /** Every typed word has to occur, in any order: "stripe retry" finds "Retry failed Stripe webhooks". */
-function matches(query: string, text: string): boolean {
+export function matchWords(query: string, text: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const haystack = text.toLowerCase();
   return words.length > 0 && words.every((word) => haystack.includes(word));
@@ -22,7 +22,7 @@ export function matchCommands(
   query: string,
   commands: ReadonlyArray<PaletteCommand>,
 ): PaletteCommand[] {
-  return commands.filter((command) => matches(query, `${command.label} ${command.keywords}`));
+  return commands.filter((command) => matchWords(query, `${command.label} ${command.keywords}`));
 }
 
 export interface SessionMatch {
@@ -47,7 +47,7 @@ export function matchSessions(
       project: basename(session.cwd),
       at: session.lastEventAt ?? '',
     }))
-    .filter((session) => matches(query, `${session.title} ${session.project}`))
+    .filter((session) => matchWords(query, `${session.title} ${session.project}`))
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, limit)
     .map(({ id, title, project }) => ({ id, title, project }));

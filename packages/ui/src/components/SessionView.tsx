@@ -481,7 +481,6 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
       },
       liveView,
     );
-  // Delete is left out: it asks its question in the masthead, which a palette would hide.
   const menuCommands: PaletteCommand[] = [
     {
       id: 'evidence',
@@ -527,6 +526,13 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
             icon: 'storage' as const,
             keywords: 'settings disk size retention collection pause compact',
             run: () => openSettings('storage'),
+          },
+          {
+            id: 'delete',
+            label: 'Delete session',
+            icon: 'trash' as const,
+            keywords: 'remove forget erase',
+            run: () => setForgetOpen(true),
           },
         ]
       : []),

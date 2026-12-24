@@ -62,6 +62,37 @@ test('the command menu works by keyboard and by ear', async ({ page, daemon }) =
   });
 });
 
+test('the command menu finds an action by the word a person types', async ({ page, daemon }) => {
+  await openSalidium(page, daemon);
+  for (const [typed, action] of [
+    ['why', 'Brief'],
+    ['detail', 'Overview detail'],
+    ['customize', 'Appearance and theme'],
+    ['dark mode', 'Appearance and theme'],
+    ['remove', 'Delete session'],
+  ] as const)
+    await step(typed, async () => {
+      await palette(page);
+      await page.keyboard.type(typed);
+      await expect(page.getByRole('option', { name: action })).toBeVisible();
+      await expect(page.getByText('No direct match')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.session-cmdk-modal')).toHaveCount(0);
+    });
+
+  await step('Enter after "delete" asks before anything is deleted', async () => {
+    await palette(page);
+    await page.keyboard.type('delete');
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => focusIn(page, '[role="alertdialog"]')).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('h1.masthead-title')).toBeVisible();
+  });
+});
+
 test('the arrow keys walk through every view and every evidence tab', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
   await page.getByRole('tab', { name: 'Brief' }).focus();

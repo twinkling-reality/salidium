@@ -13,7 +13,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { UiExecutionLinks } from '../../api/client.ts';
 import { basename } from '../../lib/format.ts';
-import { matchCommands, matchSessions, type PaletteCommand } from '../../lib/paletteSearch.ts';
+import {
+  matchCommands,
+  matchSessions,
+  matchWords,
+  type PaletteCommand,
+} from '../../lib/paletteSearch.ts';
 import type { VerificationTruth } from '../../lib/sessionHygiene.ts';
 import { splitDisplayPath } from '../../lib/sessionHygiene.ts';
 import { answerSessionQuery } from '../../lib/sessionQuery.ts';
@@ -93,7 +98,13 @@ const VIEW_ITEMS: ReadonlyArray<{
   icon: IconName;
   keywords: string;
 }> = [
-  { key: 'brief', label: 'Brief', shortcut: '1', icon: 'record', keywords: 'summary narrative' },
+  {
+    key: 'brief',
+    label: 'Brief',
+    shortcut: '1',
+    icon: 'record',
+    keywords: 'summary narrative why how reason',
+  },
   {
     key: 'system',
     label: 'Overview',
@@ -246,22 +257,24 @@ export function SessionCommandPalette({
       });
     }
 
-    if (
-      onOpenAsk &&
-      trimmed.length >= 2 &&
-      !parsedSteer &&
-      !isAlgebraSyntax &&
-      queryAnswer &&
-      (queryAnswer.looksLikeQuestion || queryAnswer.coverage === 'needs-synthesis')
-    ) {
+    const pushAsk = () => {
+      if (
+        !onOpenAsk ||
+        trimmed.length < 2 ||
+        parsedSteer ||
+        isAlgebraSyntax ||
+        !queryAnswer ||
+        !(queryAnswer.looksLikeQuestion || queryAnswer.coverage === 'needs-synthesis')
+      )
+        return;
       list.push({
         id: 'cmd-open-ask',
         group: 'Run',
         label: `Inspect answer: "${trimmed}"`,
         sub:
           queryAnswer.coverage === 'direct'
-            ? 'Open grounded local answer and citations'
-            : 'Open local evidence and optional model synthesis',
+            ? 'Open the answer and its evidence'
+            : 'Open the evidence found in this session',
         shortcut: '↵',
         icon: 'help',
         onSelect: () => {
@@ -269,7 +282,8 @@ export function SessionCommandPalette({
           onClose();
         },
       });
-    }
+    };
+    if (queryAnswer?.looksLikeQuestion) pushAsk();
 
     const actionItems: CommandItem[] = [];
     if (activeFilterQuery || hasActiveScope) {
@@ -320,7 +334,7 @@ export function SessionCommandPalette({
         id: 'act-ask',
         group: 'Actions',
         label: 'Ask about this session',
-        sub: 'Local evidence lookup and optional model synthesis',
+        sub: 'Answered from what was recorded',
         shortcut: '?',
         icon: 'help',
         keywords: 'ask question qa why explain summary claims failed unverified',
@@ -391,7 +405,8 @@ export function SessionCommandPalette({
       });
     }
 
-    if (activeTab === 'system') {
+    // Elsewhere only for who looks for it: it says nothing about the view that is open.
+    if (activeTab === 'system' || q) {
       const next = nextDetailLevel(detailLevel);
       actionItems.push({
         id: 'act-detail',
@@ -399,9 +414,10 @@ export function SessionCommandPalette({
         label: `Overview detail: ${detailLevel}`,
         sub: `Switch to ${next}`,
         icon: 'sliders',
-        keywords: 'overview detail summary standard full density',
+        keywords: 'overview detail details level more less summary standard full density',
         onSelect: () => {
           onSelectDetailLevel(next);
+          if (activeTab !== 'system') onSelectTab('system');
           onClose();
         },
       });
@@ -413,7 +429,8 @@ export function SessionCommandPalette({
       label: 'Appearance and theme',
       shortcut: '⌘,',
       icon: 'settings',
-      keywords: 'theme surface dark light accent contrast density settings',
+      keywords:
+        'theme surface dark light mode accent colors contrast density layout sections keyboard shortcuts settings customize customise preferences look',
       onSelect: () => {
         onOpenAppearance();
         onClose();
@@ -421,12 +438,7 @@ export function SessionCommandPalette({
     });
 
     for (const action of actionItems) {
-      if (
-        !q ||
-        action.label.toLowerCase().includes(q) ||
-        (action.sub?.toLowerCase().includes(q) ?? false) ||
-        (action.keywords?.toLowerCase().includes(q) ?? false)
-      ) {
+      if (!q || matchWords(q, `${action.label} ${action.sub ?? ''} ${action.keywords ?? ''}`)) {
         list.push(action);
       }
     }
@@ -443,9 +455,11 @@ export function SessionCommandPalette({
         },
       });
     }
+    // Who types "delete" means the action, so Enter must not ask a question about the word.
+    if (!queryAnswer?.looksLikeQuestion) pushAsk();
 
     for (const v of VIEW_ITEMS) {
-      if (!q || v.label.toLowerCase().includes(q) || v.keywords.toLowerCase().includes(q)) {
+      if (!q || matchWords(q, `${v.label} ${v.keywords}`)) {
         list.push({
           id: `view-${v.key}`,
           group: 'Views',
@@ -600,11 +614,19 @@ export function SessionCommandPalette({
     sessionId,
   ]);
 
+  // That nothing in the session holds the word says nothing beside a command that does.
+  const shownAnswer =
+    queryAnswer?.intent === 'general' &&
+    queryAnswer.evidence.length === 0 &&
+    items.some((item) => item.id !== 'cmd-open-ask')
+      ? null
+      : queryAnswer;
+
   // Said once typing has paused, or every letter would be read over the last.
   const outcome = !open
     ? ''
     : [
-        trimmed.length >= 2 ? (queryAnswer?.summary ?? '') : '',
+        trimmed.length >= 2 ? (shownAnswer?.summary ?? '') : '',
         items.length === 0
           ? `No match for ${trimmed}.`
           : `${items.length} ${items.length === 1 ? 'result' : 'results'}.`,
@@ -709,9 +731,9 @@ export function SessionCommandPalette({
           </button>
         </div>
 
-        {trimmed.length >= 2 && queryAnswer && (
-          <div className="session-cmdk-summary" data-tone={queryAnswer.tone}>
-            <span>{queryAnswer.summary}</span>
+        {trimmed.length >= 2 && shownAnswer && (
+          <div className="session-cmdk-summary" data-tone={shownAnswer.tone}>
+            <span>{shownAnswer.summary}</span>
             <div className="session-cmdk-summary-actions">
               {onOpenAsk && (
                 <button
@@ -726,25 +748,25 @@ export function SessionCommandPalette({
                   Open answer
                 </button>
               )}
-              {queryAnswer.suggestedAction && (
+              {shownAnswer.suggestedAction && (
                 <button
                   type="button"
                   className="session-cmdk-summary-btn"
                   onClick={() => {
-                    const kind = queryAnswer.suggestedAction?.kind;
+                    const kind = shownAnswer.suggestedAction?.kind;
                     if (kind === 'checks') onSelectTab('verification');
                     else if (kind === 'steps') onSelectTab('sequence');
                     else if (kind === 'overview') onSelectTab('system');
                     else if (kind === 'steer') onOpenSteer();
-                    else if (kind === 'explorer' && queryAnswer.suggestedAction?.explorerHref) {
-                      window.location.hash = queryAnswer.suggestedAction.explorerHref;
+                    else if (kind === 'explorer' && shownAnswer.suggestedAction?.explorerHref) {
+                      window.location.hash = shownAnswer.suggestedAction.explorerHref;
                     } else if (kind === 'filter-unverified') {
-                      onOpenFilter(queryAnswer.suggestedAction?.filterQuery ?? 'unverified files');
+                      onOpenFilter(shownAnswer.suggestedAction?.filterQuery ?? 'unverified files');
                     }
                     onClose();
                   }}
                 >
-                  {queryAnswer.suggestedAction.label}
+                  {shownAnswer.suggestedAction.label}
                 </button>
               )}
             </div>
