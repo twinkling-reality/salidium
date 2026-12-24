@@ -810,6 +810,35 @@ describe('SessionCanvas', () => {
     }
   });
 
+  it('names the files that are not counted, also when no other file changed', () => {
+    const view = makeSessionView();
+    const text = '4 scratch files not counted: d.py, run.log and 2 more.';
+    const brief = (files: SessionView['changes']['files']) =>
+      renderToStaticMarkup(
+        <SessionCanvas
+          view={{
+            ...view,
+            changes: { ...view.changes, files, scratch: { text, epistemic: 'inferred', refs: [] } },
+          }}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens="brief"
+          onRef={() => {}}
+        />,
+      );
+    expect(brief(view.changes.files).split(text)).toHaveLength(2);
+    expect(brief([]).split(text)).toHaveLength(2);
+  });
+
   it('stays green when only a command names a file that changed after the check, and says so', () => {
     const view = makeSessionView();
     const [first, second] = view.changes.files;

@@ -986,6 +986,7 @@ export function TypographicBrief({
                 </button>
               )}
               <CheckNote note={view.changes.unread?.text} />
+              <CheckNote note={view.changes.scratch?.text} />
               {noiseFiles.length > 0 && (
                 <div className="ev-noise-disclosure">
                   <button
@@ -1046,6 +1047,7 @@ export function TypographicBrief({
                   </div>
                 )}
               </dl>
+              <CheckNote note={view.changes.scratch?.text} />
               {noiseFiles.length > 0 && (
                 <p className="ev-ledger-note">
                   {noiseFiles.length}{' '}
