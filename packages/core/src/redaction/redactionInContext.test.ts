@@ -7,8 +7,11 @@ import { createRedactor } from './redactText.ts';
 // the known shapes are put together from parts.
 const VALUE = 'q7Rk2mXv9Lp4Wz8T';
 const RUN = 'aB3dE6gH9kM2nP5qR8sT1uV4wX7yZ0cF3hJ6';
+const NPM = `npm_${RUN}`;
+const AWS = `AKIA${'Q7RKZMXVYLP4WZ2T'}`;
 const HEX = '3f9a1c7e5b2d8064'.repeat(4);
 const JWT = `eyJhbGciOiJIUzI1NiJ9.eyJ${RUN.repeat(8)}.${RUN}`;
+const ESC = String.fromCharCode(27);
 
 const redact = (text: string): string => createRedactor().redact(text).text;
 
@@ -113,5 +116,19 @@ describe('two finds that overlap', () => {
     ['line after a mention of a private key', `-----BEGIN PRIVATE KEY-----\n${JWT}`],
   ])('hide all that either of them found: %s', (_, text) => {
     expect(redact(text)).not.toContain(RUN);
+  });
+});
+
+describe('a terminal color beside a token', () => {
+  it.each([
+    ['full stop', `Using ${NPM}${ESC}[0m.x`, RUN],
+    ['full stop, raw record', `Using ${NPM}\\u001b[0m.x`, RUN],
+    ['slash', `x ${NPM}${ESC}[39m/${ESC}[0m`, RUN],
+    ['word', `key ${AWS}${ESC}[0mdone`, AWS],
+    ['cursor move between columns', `${AWS}${ESC}[5Cus-east-1`, AWS],
+    ['before it and after it', `${ESC}[32m${AWS}${ESC}[0mdone`, AWS],
+    ['inside it', `key ${AWS.slice(0, 9)}${ESC}[1m${AWS.slice(9)} done`, AWS.slice(9)],
+  ])('ends it or belongs to it: %s', (_, text, secret) => {
+    expect(redact(text)).not.toContain(secret);
   });
 });

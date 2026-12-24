@@ -771,16 +771,22 @@ export function createRedactor(): Redactor {
     counter = Math.max(counter, highest);
     return highest;
   };
-  /** The secrets in a text, in order and without overlap, whatever colors a terminal gave it. */
-  const find = (text: string): Span[] => {
+  /**
+   * The secrets in a text, whatever colors a terminal gave it. It is searched without them, since a
+   * color can stand inside a secret, with a space for each, since a color can be all that parts a
+   * secret from the text beside it, and as it is, so that neither can lose what stands there.
+   */
+  const search = (text: string): Span[] => {
     const plain = withoutColors(text);
-    if (!plain) return findPlain(text);
-    return findPlain(plain.text).map((span) => ({
+    if (!plain) return searchPlain(text);
+    const spans = searchPlain(plain.text).map((span) => ({
       ...span,
       start: plain.original(span.start),
       // The end is after the last character of the secret, not after the color that follows it.
       end: plain.original(span.end - 1) + 1,
     }));
+    const apart = text.replace(COLOR, (color) => ' '.repeat(color.length));
+    return [...spans, ...searchPlain(apart), ...searchPlain(text)];
   };
   /**
    * One rule never takes text away from its own next match: the search goes on inside a value after a
@@ -788,7 +794,7 @@ export function createRedactor(): Redactor {
    * refused. Only so many characters are read again, since keys that each open a value to the end of
    * a long run would take quadratic time.
    */
-  const findPlain = (text: string): Span[] => {
+  const searchPlain = (text: string): Span[] => {
     if (!text) return [];
     const lower = text.toLowerCase();
     const spans: Span[] = [];
@@ -863,6 +869,10 @@ export function createRedactor(): Redactor {
         if (!rule.keyed) rule.pattern.lastIndex = after;
       }
     }
+    return spans;
+  };
+  /** The secrets found in a text, in order and without overlap. */
+  const merge = (text: string, spans: Span[]): Span[] => {
     if (spans.length === 0) return [];
     // Text redacted at ingest is redacted again where it crosses a boundary, by a fresh redactor.
     // A number already in the text is taken, or two different secrets would share a placeholder.
@@ -892,7 +902,8 @@ export function createRedactor(): Redactor {
     },
     reserve,
     redactLines(lines) {
-      const spans = find(lines.join('\n'));
+      const text = lines.join('\n');
+      const spans = merge(text, search(text));
       const out: string[] = [];
       let lineStart = 0;
       let next = 0;
@@ -916,7 +927,7 @@ export function createRedactor(): Redactor {
       return { lines: out, findings: spans.length };
     },
     redact(text: string): RedactionResult {
-      const merged = find(text);
+      const merged = merge(text, search(text));
       if (merged.length === 0) return { text, findings: [] };
       let out = '';
       let cursor = 0;
