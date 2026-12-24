@@ -9,7 +9,7 @@ import {
 } from '@salidium/core';
 import { useMemo, useState } from 'react';
 import { basename, dirname, shortPath, timeOfDay } from '../lib/format.ts';
-import { fileVerificationBadge } from '../lib/outcome.ts';
+import { checkResult, fileVerificationBadge, noteUnderResult } from '../lib/outcome.ts';
 import { partitionFiles } from '../lib/sessionHygiene.ts';
 import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
@@ -329,11 +329,8 @@ export function EvidenceSheet({
                       <span className="ev-check-method">{method}</span>
                       <span className={`ev-check-pill is-${latest.outcome}`}>
                         {OUTCOME_LABEL[latest.outcome]}
-                        {latest.counts?.total !== undefined && (
-                          <span className="mono num">
-                            {' '}
-                            {latest.counts.passed ?? 0}/{latest.counts.total}
-                          </span>
+                        {checkResult(latest) && (
+                          <span className="mono num"> {checkResult(latest)}</span>
                         )}
                       </span>
                       <span className="ev-check-time mono">{timeOfDay(latest.at)}</span>
@@ -357,7 +354,7 @@ export function EvidenceSheet({
                           : `${runs.length} runs${failed > 0 ? `, ${failed} failed` : ''}`}
                       </span>
                     </div>
-                    <CheckNote note={latest.note} />
+                    <CheckNote note={noteUnderResult(latest)} />
                   </li>
                 );
               })}

@@ -1,3 +1,5 @@
+import { explainRun, type VerificationRow } from '@salidium/core';
+
 /**
  * The mark a check's outcome is drawn as, in one place.
  *
@@ -25,6 +27,27 @@ const OUTCOME_GLYPH: Record<string, string> = {
 /** The mark for an outcome, falling back to the one that means nothing was established. */
 export function outcomeGlyph(outcome: string): string {
   return OUTCOME_GLYPH[outcome] ?? '?';
+}
+
+/**
+ * What stands beside the name of a check: how many passed, and whether it ran a part only. A part
+ * that passed says nothing about the rest, so no row may show it like a full run.
+ */
+export function checkResult(
+  run: Pick<VerificationRow, 'counts' | 'scope'>,
+  uncounted?: string,
+): string | undefined {
+  const counts = run.counts;
+  const result = counts?.total !== undefined ? `${counts.passed ?? 0}/${counts.total}` : uncounted;
+  return [result, run.scope === 'partial' && 'part only'].filter(Boolean).join(' · ') || undefined;
+}
+
+/** The sentence under a `checkResult`, without what that result already says. */
+export function noteUnderResult(
+  run: Pick<VerificationRow, 'caveats' | 'note' | 'outcome' | 'runner'>,
+): string | undefined {
+  if (!run.caveats.includes('scope-partial')) return run.note;
+  return explainRun({ ...run, caveats: run.caveats.filter((one) => one !== 'scope-partial') });
 }
 
 export const STATIC_CHECK_TITLE =

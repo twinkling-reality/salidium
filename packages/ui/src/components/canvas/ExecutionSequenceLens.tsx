@@ -13,7 +13,12 @@ import {
 import type { ExecutionLinks } from '@salidium/project-map';
 import { useMemo, useState } from 'react';
 import { basename, cleanSessionTitle, timeOfDay } from '../../lib/format.ts';
-import { fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
+import {
+  checkResult,
+  fileVerificationBadge,
+  noteUnderResult,
+  outcomeGlyph,
+} from '../../lib/outcome.ts';
 import { isNoisePath, partitionFiles } from '../../lib/sessionHygiene.ts';
 import { CheckNote } from '../CheckNote.tsx';
 import { FileLines } from '../FileFacts.tsx';
@@ -336,6 +341,7 @@ export function ExecutionSequenceLens({
     const promptText =
       rawPrompt.trim() && cleanedPrompt !== 'Untitled session' ? cleanedPrompt : 'Agent step';
     const [openFailure] = openFailures(checks);
+    const limited = openFailure ?? (kind === 'unread' ? checks.at(-1) : undefined);
     const contextBits: string[] = [];
     if (readsCount > 0) contextBits.push(`${readsCount} ${readsCount === 1 ? 'read' : 'reads'}`);
     if (commandsCount > 0) {
@@ -446,11 +452,7 @@ export function ExecutionSequenceLens({
                 >
                   <span aria-hidden="true">{outcomeGlyph(v.outcome)}</span>
                   <span>{v.method}</span>
-                  {v.counts?.total !== undefined && (
-                    <span className="num">
-                      {v.counts.passed ?? 0}/{v.counts.total}
-                    </span>
-                  )}
+                  {checkResult(v) && <span className="num">{checkResult(v)}</span>}
                 </button>
               ))}
 
@@ -478,9 +480,7 @@ export function ExecutionSequenceLens({
             </div>
           )}
 
-          <CheckNote
-            note={(openFailure ?? (kind === 'unread' ? checks.at(-1) : undefined))?.note}
-          />
+          {limited && <CheckNote note={noteUnderResult(limited)} />}
           {openFailure?.failureExcerpt && (
             <p className="ms-fail-excerpt mono">{openFailure.failureExcerpt.slice(0, 220)}</p>
           )}

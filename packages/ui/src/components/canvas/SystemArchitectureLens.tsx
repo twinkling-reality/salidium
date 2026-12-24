@@ -16,7 +16,7 @@ import type { FileLink } from '@salidium/project-map';
 import { useCallback, useMemo, useState } from 'react';
 import type { UiExecutionLinks } from '../../api/client.ts';
 import { basename, commonDir, dirname, shortHome, shortPath, timeOfDay } from '../../lib/format.ts';
-import { fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
+import { checkResult, fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
 import {
   entrypointMeta,
   providerIcon,
@@ -765,11 +765,7 @@ export function SystemArchitectureLens({
                           {outcomeGlyph(v.outcome)}
                         </span>
                         <span className="sys-node-name">{v.method}</span>
-                        <span className="sys-node-meta mono">
-                          {v.counts?.total !== undefined
-                            ? `${v.counts.passed ?? 0}/${v.counts.total}`
-                            : v.outcome}
-                        </span>
+                        <span className="sys-node-meta mono">{checkResult(v, v.outcome)}</span>
                       </button>
                     ))}
                   </div>

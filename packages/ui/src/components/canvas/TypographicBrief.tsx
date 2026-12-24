@@ -15,7 +15,7 @@ import type {
 import { useMemo, useState } from 'react';
 import { basename, cleanSessionTitle, timeOfDay } from '../../lib/format.ts';
 import { isAutomaticModel } from '../../lib/modelName.ts';
-import { fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
+import { checkResult, fileVerificationBadge, outcomeGlyph } from '../../lib/outcome.ts';
 import {
   cleanModelLabel,
   isNoisePath,
@@ -859,10 +859,8 @@ export function TypographicBrief({
                         </span>
                         <span className="ev-ledger-primary">
                           <span className="ev-ledger-name">{run.method}</span>
-                          {run.counts?.total !== undefined && (
-                            <span className="ev-ledger-sub mono num">
-                              {run.counts.passed ?? 0}/{run.counts.total}
-                            </span>
+                          {checkResult(run) && (
+                            <span className="ev-ledger-sub mono num">{checkResult(run)}</span>
                           )}
                         </span>
                         <span className="ev-ledger-meta mono">{timeOfDay(run.at)}</span>

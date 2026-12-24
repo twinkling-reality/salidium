@@ -734,6 +734,64 @@ describe('SessionCanvas', () => {
     expect(await checks(note, undefined)).not.toContain(note);
   });
 
+  it('says beside its result that a check ran only a part, wherever the result stands', async () => {
+    const view = makeSessionView();
+    const [run] = view.verified.runs;
+    const [row] = view.verified.summary;
+    const [turn] = view.turns;
+    if (!run || !row || !turn) throw new Error('no run');
+    const pages = async () => {
+      view.turns = [{ ...turn, verifications: [run] }];
+      const page = (lens: 'brief' | 'system' | 'sequence') =>
+        renderToStaticMarkup(
+          <SessionCanvas
+            view={view}
+            sessionId="sess-1"
+            provider="claude-code"
+            cwd="/repo"
+            displayedExplanation={undefined}
+            showingPersonalized={false}
+            hasAlternate={false}
+            personalizerOpen={false}
+            onClosePersonalizer={() => {}}
+            hasCurrentPresentation={false}
+            explanationStatus="disabled"
+            explanationCadence="off"
+            lens={lens}
+            onRef={() => {}}
+          />,
+        );
+      const mounted = await mountWithMiniDom(
+        <EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />,
+      );
+      await act(async () => mounted.findButtonByText('Checks1')?.dispatchClick());
+      const evidence = mounted.html();
+      await mounted.unmount();
+      return [page('brief'), page('system'), page('sequence'), evidence];
+    };
+    for (const html of await pages()) {
+      expect(html).toContain('42/42');
+      expect(html).not.toContain('part only');
+    }
+
+    const part = {
+      scope: 'partial',
+      caveats: ['scope-partial'],
+      note: 'It ran a part only.',
+    } as const;
+    Object.assign(run, part);
+    Object.assign(row, part);
+    const [brief, system, steps, evidence] = await pages();
+    for (const html of [brief, system, steps, evidence])
+      expect(html).toContain('42/42 · part only');
+    // Said once: the sentence under the result would only repeat it.
+    expect(evidence).not.toContain('It ran a part only.');
+
+    for (const uncounted of [run, row]) Object.assign(uncounted, { counts: undefined });
+    const [, overview] = await pages();
+    expect(overview).toContain('pass · part only');
+  });
+
   it('aliases Narrative lens to adaptive Brief without rigid boilerplate Why/How diagrams when no model explanation exists', () => {
     const view = makeSessionView();
     const html = renderToStaticMarkup(
