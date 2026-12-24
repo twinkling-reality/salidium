@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { formatBytes } from '@salidium/core';
 import {
@@ -28,6 +27,7 @@ import {
   reconcileRetention,
   resetRetentionCopy,
   resolveOperationalConfig,
+  resolveSalidiumHome,
   rotateLogFile,
   SCHEMA_VERSION,
   SqliteStore,
@@ -67,7 +67,7 @@ export const VERSION: string = (() => {
 })();
 
 export const userHome = homedir();
-export const salidiumHome = process.env.SALIDIUM_HOME ?? join(userHome, '.salidium');
+export const salidiumHome = resolveSalidiumHome(userHome);
 
 export interface ProviderObservation {
   id: 'claude-code' | 'codex';

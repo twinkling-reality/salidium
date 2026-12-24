@@ -1,10 +1,10 @@
 import { realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
+import { resolveSalidiumHome } from '../config/daemonConfig.ts';
 
 /** Where every helper Salidium starts has run, since the first release. */
 export function explainerFolder(): string {
-  return join(process.env.SALIDIUM_HOME ?? join(homedir(), '.salidium'), 'explainer');
+  return join(resolveSalidiumHome(), 'explainer');
 }
 
 const DEFAULT_FOLDER = `${sep}${join('.salidium', 'explainer')}`;

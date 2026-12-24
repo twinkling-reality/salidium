@@ -14,6 +14,7 @@ import {
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { trustedPathEntries } from '@salidium/adapter-kit';
+import { resolveSalidiumHome } from '@salidium/daemon';
 
 export const MACOS_DAEMON_LABEL = 'com.salidium.daemon';
 export const MACOS_MENU_LABEL = 'com.salidium.menubar';
@@ -368,7 +369,7 @@ export function resolveStableNodeExecutable(
 function normalizedOptions(options: MacOSServiceOptions) {
   const environment = options.environment ?? process.env;
   const userHome = options.userHome ?? homedir();
-  const home = options.home ?? environment.SALIDIUM_HOME ?? join(userHome, '.salidium');
+  const home = options.home ?? resolveSalidiumHome(userHome, environment);
   const platform = options.platform ?? process.platform;
   const uid = options.uid ?? (platform === 'darwin' ? process.getuid?.() : 0);
   if (!Number.isInteger(uid) || (uid ?? -1) < 0)

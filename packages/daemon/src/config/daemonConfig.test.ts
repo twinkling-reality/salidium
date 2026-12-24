@@ -1,4 +1,7 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { explainerFolder } from '../enrich/explainerFolder.ts';
 import {
   DEFAULT_HISTORY_DAYS,
   resolveDaemonConfig,
@@ -6,6 +9,14 @@ import {
 } from './daemonConfig.ts';
 
 afterEach(() => vi.unstubAllEnvs());
+
+it('takes an empty SALIDIUM_HOME for none, and not for the current folder', () => {
+  vi.stubEnv('SALIDIUM_HOME', '');
+  expect(resolveDaemonConfig({ userHome: '/u' }).home).toBe(join('/u', '.salidium'));
+  expect(explainerFolder()).toBe(join(homedir(), '.salidium', 'explainer'));
+  vi.stubEnv('SALIDIUM_HOME', '/data');
+  expect(resolveDaemonConfig({ userHome: '/u' }).home).toBe('/data');
+});
 
 describe('transcript history window', () => {
   it.each([undefined, '0', '1', '7', '0007', String(Number.MAX_SAFE_INTEGER)])(

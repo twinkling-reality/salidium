@@ -49,9 +49,17 @@ function validateHistoryDaysOverride(value: number): number {
   return value;
 }
 
+/** Salidium's state directory. An empty variable is not a choice: it would be the current folder. */
+export function resolveSalidiumHome(
+  userHome: string = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return env.SALIDIUM_HOME || join(userHome, '.salidium');
+}
+
 export function resolveDaemonConfig(overrides: Partial<DaemonConfig> = {}): DaemonConfig {
   const userHome = overrides.userHome ?? homedir();
-  const home = overrides.home ?? process.env.SALIDIUM_HOME ?? join(userHome, '.salidium');
+  const home = overrides.home ?? resolveSalidiumHome(userHome);
   return {
     home,
     userHome,

@@ -43,6 +43,7 @@ export {
   DEFAULT_PORT,
   daemonPaths,
   resolveDaemonConfig,
+  resolveSalidiumHome,
   validateSalidiumHistoryDays,
 } from './config/daemonConfig.ts';
 export type { ConsumerCredential } from './consumer/credentials.ts';
