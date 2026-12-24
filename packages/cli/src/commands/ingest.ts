@@ -753,8 +753,10 @@ export async function runPinCommand(
     process.stderr.write(!arg ? `name a session to ${cmd}\n` : `no store at ${db}\n`);
     return 2;
   }
-  if (await liveStoreWriteBlocked(`${cmd} a session`)) return 2;
-  const store = new SqliteStore(db);
+  const running = (await presenceOf(readDaemonJson(salidiumHome))) === 'reachable';
+  if (!running && (await liveStoreWriteBlocked(`${cmd} a session`))) return 2;
+  // One short write, which a running Salidium sees the next time it applies the limit.
+  const store = new SqliteStore(db, running ? { concurrentWriter: true } : {});
   try {
     const pick = findStoredSession(store, arg);
     if (pick.kind !== 'one') {
@@ -796,14 +798,15 @@ export async function runForgetCommand(
     }
     return 2;
   }
-  const running = readDaemonJson(salidiumHome);
-  if (await storeHasWriter(running)) {
+  const daemon = readDaemonJson(salidiumHome);
+  const running = daemon && (await presenceOf(daemon)) === 'reachable' ? daemon : undefined;
+  if (!running && (await storeHasWriter(daemon))) {
     process.stderr.write(
       'stop Salidium, or let the storage work in another window end, before forgetting a session\n',
     );
     return 2;
   }
-  const store = new SqliteStore(db);
+  const store = new SqliteStore(db, { readOnly: running !== undefined });
   let id: string;
   try {
     const pick = findStoredSession(store, arg);
@@ -830,10 +833,28 @@ export async function runForgetCommand(
       );
       return 2;
     }
-    store.forgetSession(id);
-    sayLeftBehind(eraseTraces(store, [id]));
+    if (!running) {
+      store.forgetSession(id);
+      sayLeftBehind(eraseTraces(store, [id]));
+    }
   } finally {
     store.close();
+  }
+  if (running) {
+    const response = await fetch(
+      `http://127.0.0.1:${running.port}/api/sessions/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${running.token}` },
+        // It answers when nothing of the session is left, which takes a while in a large store.
+        signal: AbortSignal.timeout(10 * 60_000),
+      },
+    );
+    if (!response.ok) {
+      process.stderr.write(`daemon refused to forget the session (${response.status})\n`);
+      return 1;
+    }
+    sayLeftBehind(((await response.json()) as { leftBehind?: string[] }).leftBehind);
   }
   process.stdout.write(
     `Forgot ${id}. If the session is continued, Salidium does not record the new work either.\n`,
