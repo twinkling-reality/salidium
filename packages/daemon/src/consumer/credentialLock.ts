@@ -178,6 +178,8 @@ function sameHolders(state: LockState, seen: LockState, claimed: string): boolea
   return (
     state.ino === seen.ino &&
     state.owner?.identity === seen.owner?.identity &&
+    // A file system may give a new file the number of the removed one, and the same time.
+    state.owner?.pid === seen.owner?.pid &&
     state.claims.length === expected.length &&
     state.claims.every((claim, index) => claim.identity === expected[index])
   );

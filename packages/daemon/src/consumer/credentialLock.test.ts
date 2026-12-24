@@ -276,6 +276,26 @@ describe('credential lock', () => {
     expect(readFileSync(join(lock, 'owner'), 'utf8')).toBe(String(process.pid));
   });
 
+  test('a fresh lock with the file number and the time of the abandoned one is left alone', () => {
+    const home = freshHome();
+    const lock = plantLock(home, String(deadPid()));
+    const owner = join(lock, 'owner');
+    const abandoned = lockIdentity(home);
+    const { mtime } = statSync(owner);
+    expect(() =>
+      acquireCredentialLock(home, {
+        attempts: 2,
+        beforeClaim: () => {
+          // Linux gives a new file the number of the one just removed, in the same millisecond too.
+          writeFileSync(owner, String(process.pid));
+          utimesSync(owner, mtime, mtime);
+        },
+      }),
+    ).toThrow(/changed elsewhere/);
+    expect(lockIdentity(home)).toBe(abandoned);
+    expect(readdirSync(lock).filter((name) => !name.startsWith('reclaimed-'))).toEqual(['owner']);
+  });
+
   test('a reclaimer that died after its claim and before taking ownership is reclaimed in turn', () => {
     const home = freshHome();
     const lock = plantLock(home, String(deadPid()));
