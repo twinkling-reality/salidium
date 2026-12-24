@@ -150,6 +150,18 @@ export interface HistoryCleaningRecord {
   changedSessions: number;
   changedEvents: number;
   failedSessions: number;
+  /** The sessions that could not be cleaned. The next start tries them again. */
+  failed?: string[];
+  /** Only sessions written since this time, or named in `retry`, are read. Absent: all of them. */
+  since?: string;
+  retry?: string[];
+  /** Another round for what an older version wrote while this one was under way. */
+  nextSince?: string;
+  /**
+   * Until when this version is known to have done all the writing. A session written later was
+   * written by a version that may not know the current rules.
+   */
+  ownUntil?: string;
 }
 
 export interface SessionToClean {
@@ -222,7 +234,12 @@ export interface SalidiumStore {
   ): void;
   historyCleaning?(): HistoryCleaningRecord | undefined;
   saveHistoryCleaning?(record: HistoryCleaningRecord): void;
-  sessionToClean?(after: string): SessionToClean | undefined;
+  /** The next session in id order, of all or of those written since a time or named in a list. */
+  sessionToClean?(
+    after: string,
+    since?: string,
+    also?: readonly string[],
+  ): SessionToClean | undefined;
   toolCallsAfter?(sessionId: string, afterSeq: number, limit: number): StoredEvent[];
   rewriteEvents?(
     sessionId: string,

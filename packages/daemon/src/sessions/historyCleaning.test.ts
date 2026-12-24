@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { REDACTION_VERSION, type RunState, summarizeSession } from '@salidium/core';
 import type { CanonicalEvent, StoredEvent } from '@salidium/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PROMPT } from '../enrich/explainer.ts';
 import { createLogger } from '../logging/logger.ts';
 import { decodeEventJsonValue, SqliteStore } from '../storage/sqliteStore.ts';
@@ -337,14 +337,11 @@ describe('cleaning stored history with the current redaction rules', () => {
       changedEvents: 0,
     });
     expect(contents(path)).toEqual(settled);
-    const read = store.sessionToClean.bind(store);
-    store.sessionToClean = () => {
-      throw new Error('a finished pass must not read the history again');
-    };
+    const read = vi.spyOn(store, 'eventsAfter');
     const third = clean(store, { redactionVersion: 'next' });
     third.start();
     await third.settled();
-    store.sessionToClean = read;
+    expect(read).not.toHaveBeenCalled();
     store.close();
   });
 
@@ -384,6 +381,68 @@ describe('cleaning stored history with the current redaction rules', () => {
     expect(writes).toBeGreaterThan(20);
     expect(store.historyCleaning()).toMatchObject({ phase: 'done', failedSessions: 0 });
     expect(left(contents(path).text)).toEqual([]);
+    store.close();
+  });
+
+  it('tries again at the next start what failed, and nothing else', async () => {
+    const store = new SqliteStore(oldStore(newHome()));
+    const rewrite = store.rewriteEvents.bind(store);
+    store.rewriteEvents = (id, rows, record) => {
+      if (id === IDS[1]) throw new Error('disk I/O error');
+      rewrite(id, rows, record);
+    };
+    const first = clean(store);
+    first.start();
+    await first.settled();
+    expect(store.historyCleaning()).toMatchObject({ phase: 'done', failed: [IDS[1]] });
+    store.rewriteEvents = rewrite;
+    first.leave();
+
+    const changed: string[] = [];
+    const second = clean(store, { onChanged: (id) => changed.push(id) });
+    second.start();
+    await second.settled();
+    expect(changed).toEqual([IDS[1]]);
+    expect(store.historyCleaning()).toMatchObject({ phase: 'done', failedSessions: 0 });
+    expect(JSON.stringify(store.eventsAfter(IDS[1] ?? '', -1))).not.toContain(TOKEN);
+    store.close();
+  });
+
+  it('cleans what an older version wrote after the pass, or while it was interrupted', async () => {
+    const store = new SqliteStore(oldStore(newHome()));
+    const id = IDS[0] ?? '';
+    const text = () => JSON.stringify(store.eventsAfter(id, -1));
+    /** What 0.9.0 does with a session that goes on: an event as it came, and the session row. */
+    const older = (seq: number) => {
+      const said = { ...sessionEvents(id)[1], id: `${id}#late${seq}`, seq, prompt: `Now ${TOKEN}` };
+      store.insertEvents([said as StoredEvent]);
+      const session = store.getSession(id);
+      if (session) store.upsertSession(session);
+    };
+    // Stopped after its first session, which an older version then goes on with.
+    let sessions = 0;
+    const first: HistoryCleaning = clean(store, {
+      onChanged: () => {
+        if (++sessions === 1) void first.stop();
+      },
+    });
+    first.start();
+    await first.settled();
+    first.leave();
+    expect(store.historyCleaning()?.phase).toBe('sessions');
+    older(9001);
+    expect(text()).toContain(TOKEN);
+    const second = clean(store);
+    second.start();
+    await second.settled();
+    second.leave();
+    expect(text()).not.toContain(TOKEN);
+    older(9002);
+    const third = clean(store);
+    third.start();
+    await third.settled();
+    expect(text()).not.toContain(TOKEN);
+    expect(text()).toContain(`${id}#late9002`);
     store.close();
   });
 

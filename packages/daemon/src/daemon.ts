@@ -1252,6 +1252,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     server.closeAllConnections();
     await closed;
     registry.close();
+    historyCleaning.leave();
     store.close();
     forgetToken();
     try {

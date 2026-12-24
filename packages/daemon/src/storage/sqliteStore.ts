@@ -489,7 +489,9 @@ export class SqliteStore implements SalidiumStore {
       ),
       hasChanges: this.db.prepare('SELECT 1 AS yes FROM changes WHERE session_id = ? LIMIT 1'),
       sessionAfter: this.db.prepare(
-        'SELECT id, internal, title FROM sessions WHERE id > ? ORDER BY id LIMIT 1',
+        `SELECT id, internal, title FROM sessions
+          WHERE id > ? AND (updated_at >= ? OR id IN (SELECT value FROM json_each(?)))
+          ORDER BY id LIMIT 1`,
       ),
       firstTurns: this.db.prepare(
         `SELECT json FROM events WHERE session_id = ? AND kind = 'turn.started' ORDER BY seq LIMIT 8`,
@@ -1824,8 +1826,12 @@ export class SqliteStore implements SalidiumStore {
     this.stmts.setMeta.run(HISTORY_CLEANING_KEY, JSON.stringify(record));
   }
 
-  sessionToClean(after: string): SessionToClean | undefined {
-    const row = this.stmts.sessionAfter.get(after) as
+  sessionToClean(
+    after: string,
+    since = '',
+    also: readonly string[] = [],
+  ): SessionToClean | undefined {
+    const row = this.stmts.sessionAfter.get(after, since, JSON.stringify(also)) as
       | { id: string; internal: number; title: string | null }
       | undefined;
     if (!row) return undefined;

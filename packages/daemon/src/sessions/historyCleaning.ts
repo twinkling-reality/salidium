@@ -55,6 +55,9 @@ type CleaningStore = SalidiumStore &
     >
   >;
 
+/** How many sessions that could not be cleaned are remembered for the next start. */
+const MAX_RETRIES = 1000;
+
 /** A larger store would hold the daemon too long. `salidium storage compact` does the same for it. */
 const MAX_REBUILD_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -67,7 +70,8 @@ const SUMMARY_LINKS = new Set(['id', 'provider', 'providerSessionId', 'cwd', 're
  * Events are never changed otherwise, and here only their text is: id, order, time and source stay.
  * It runs in the daemon between other work. A slice reads, redacts and writes for about `sliceMs`,
  * so no write waits for it, and the place it reached is saved with every write, so a stop loses
- * nothing. What was derived from a changed session, its checkpoints, change log and title, is
+ * nothing. A session that could not be cleaned, and one that an older version wrote after the pass, is
+ * cleaned at the next start. What was derived from a changed session, its checkpoints, change log and title, is
  * dropped or redacted with it and derived again by the next replay. At the end the free pages and
  * the write-ahead log, which still hold what was replaced, are overwritten and emptied, and a store
  * from before deleted bytes were overwritten is written anew once, when nothing is recorded.
@@ -126,32 +130,30 @@ export class HistoryCleaning {
     const { log, redactionVersion } = this.opts;
     const store = this.opts.store as CleaningStore;
     if (!store.historyCleaning || !store.sessionToClean) return;
-    const saved = store.historyCleaning();
-    let record: HistoryCleaningRecord =
-      saved?.redactionVersion === redactionVersion
-        ? saved
-        : {
-            redactionVersion,
-            phase: 'sessions',
-            afterSession: '',
-            changedSessions: 0,
-            changedEvents: 0,
-            failedSessions: 0,
-          };
-    if (record.phase === 'done') return;
+    const begun = this.begin(store);
+    if (!begun || !(await this.whenFree(() => store.saveHistoryCleaning(begun)))) return;
+    let record = begun;
     this.sliceStart = this.opts.now();
     if (record.phase === 'sessions') {
       for (;;) {
         if (!(await this.breathe())) return;
-        const next = store.sessionToClean(record.afterSession);
-        if (!next) break;
+        const next = store.sessionToClean(record.afterSession, record.since, record.retry);
+        if (!next) {
+          if (record.nextSince === undefined) break;
+          record = nextRound(record);
+          continue;
+        }
         try {
           const cleaned = await this.cleanSession(store, next, record);
           if (!cleaned) return;
           record = cleaned;
         } catch (error) {
           record = store.historyCleaning() ?? record;
-          const failed = { ...record, failedSessions: record.failedSessions + 1 };
+          const failed = {
+            ...record,
+            failedSessions: record.failedSessions + 1,
+            failed: [...new Set(record.failed).add(next.sessionId)].slice(-MAX_RETRIES),
+          };
           const after = await this.finishSession(store, next, failed);
           if (!after) return;
           record = after;
@@ -185,7 +187,11 @@ export class HistoryCleaning {
       });
       if (!rebuilt || !(await this.emptyLog(store))) return;
     }
-    const finished: HistoryCleaningRecord = { ...record, phase: 'done' };
+    const finished: HistoryCleaningRecord = {
+      ...record,
+      phase: 'done',
+      ownUntil: new Date(this.opts.now()).toISOString(),
+    };
     if (!(await this.whenFree(() => store.saveHistoryCleaning(finished)))) return;
     log.info('stored history was cleaned with the current redaction rules', {
       redactionVersion,
@@ -197,6 +203,41 @@ export class HistoryCleaning {
       log.info(
         'run `salidium storage compact` to also remove what older versions left inside the store file',
       );
+  }
+
+  /**
+   * Where to go on, or undefined when nothing is left. A finished pass is taken up again for the
+   * sessions it could not clean and for those an older version wrote since.
+   */
+  private begin(store: CleaningStore): HistoryCleaningRecord | undefined {
+    const saved = store.historyCleaning();
+    const now = new Date(this.opts.now()).toISOString();
+    if (saved?.redactionVersion !== this.opts.redactionVersion)
+      return { ...freshRecord(this.opts.redactionVersion), ownUntil: now };
+    const since = saved.ownUntil ?? '';
+    const retry = saved.failed ?? [];
+    if (saved.phase === 'done')
+      return store.sessionToClean('', since, retry)
+        ? { ...freshRecord(saved.redactionVersion), since, retry, ownUntil: now }
+        : undefined;
+    // The pass was stopped on its way. What it had read already may have been written since.
+    const nextSince =
+      saved.nextSince !== undefined && saved.nextSince < since ? saved.nextSince : since;
+    const again = store.sessionToClean('', nextSince) !== undefined;
+    return {
+      ...saved,
+      phase: again ? 'sessions' : saved.phase,
+      ...(again ? { nextSince } : {}),
+      ownUntil: now,
+    };
+  }
+
+  /** The last write before the store is closed: up to here this version did all the writing. */
+  leave(): void {
+    const { store, redactionVersion, now } = this.opts;
+    const record = store.historyCleaning?.();
+    if (record?.redactionVersion !== redactionVersion) return;
+    store.saveHistoryCleaning?.({ ...record, ownUntil: new Date(now()).toISOString() });
   }
 
   private async emptyLog(store: CleaningStore): Promise<boolean> {
@@ -363,6 +404,23 @@ export class HistoryCleaning {
     }
     return !this.stopped;
   }
+}
+
+function freshRecord(redactionVersion: string): HistoryCleaningRecord {
+  return {
+    redactionVersion,
+    phase: 'sessions',
+    afterSession: '',
+    changedSessions: 0,
+    changedEvents: 0,
+    failedSessions: 0,
+  };
+}
+
+/** The round after the one that is finished, over what was written while it was under way. */
+function nextRound(record: HistoryCleaningRecord): HistoryCleaningRecord {
+  const { nextSince, retry: _retry, ...rest } = withoutPlace(record);
+  return { ...rest, afterSession: '', since: nextSince };
 }
 
 function withoutPlace(record: HistoryCleaningRecord): HistoryCleaningRecord {
