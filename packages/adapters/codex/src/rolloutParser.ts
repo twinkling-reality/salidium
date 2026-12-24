@@ -25,10 +25,12 @@ import {
   codexPlanItemsFromRaw,
   extractCodeCellCommands,
   extractCodeCellPlanUpdates,
+  leftRunning,
   type ParsedExecOutput,
   parseExecOutput,
   parseShellFunctionArgs,
   patchPaths,
+  polledHandles,
   type RunningHandle,
   runningHandleFromArgs,
   runningHandleKey,
@@ -42,6 +44,8 @@ interface RememberedCall {
   polls?: RunningHandle;
   /** A code-mode cell in an item-based rollout: a step whose processes are reported as items. */
   codeCell?: boolean;
+  /** The texts of the script of such a cell. */
+  scriptTexts?: string[];
   /** What its script sets the plan to. It counts once the script has run to its end. */
   plans?: CellPlans;
 }
@@ -93,6 +97,8 @@ export class CodexRolloutParser implements RecordParser {
   private modelSeen: string | undefined;
   private lastReasoning: string | undefined;
   private lastProposedPlanSignature: string | undefined;
+  /** The script texts of the code cells that left a process running, by its handle key. */
+  private readonly runningTexts = new Map<string, readonly string[]>();
   /** Plans of code cells that still run, by handle key. */
   private readonly cellPlans = new Map<string, CellPlans>();
   /**
@@ -547,7 +553,12 @@ export class CodexRolloutParser implements RecordParser {
           }
           const cmds = extractCodeCellCommands(input);
           if (this.itemBased) {
-            const called = this.codeCellCalled(callId, cmds, codeCellTexts(input), base);
+            // What a cell fetches was printed by the command of an earlier one.
+            const fetched = polledHandles(input).flatMap(
+              (handle) => this.runningTexts.get(runningHandleKey(handle)) ?? [],
+            );
+            const texts = [...new Set([...codeCellTexts(input), ...fetched])];
+            const called = this.codeCellCalled(callId, cmds, texts, base);
             Object.assign(this.calls.get(callId) ?? {}, plans);
             return called;
           }
@@ -619,7 +630,7 @@ export class CodexRolloutParser implements RecordParser {
         if (!call) return [];
         const plans = this.plansOf(call.plans, output, base);
         if (call.polls) return [...plans, ...this.pollResult(call, output, base)];
-        if (call.codeCell) return [...this.codeCellCompleted(callId, output, base), ...plans];
+        if (call.codeCell) return [...this.codeCellCompleted(callId, call, output, base), ...plans];
         if (call.input.kind === 'plan') return plans;
         if (call.toolName === 'exec') {
           const parsed = parseExecOutput(output);
@@ -833,7 +844,8 @@ export class CodexRolloutParser implements RecordParser {
     base: BaseFn,
   ): CanonicalEvent[] {
     const input: ToolInput = { kind: 'other', summary: 'code cell' };
-    this.calls.set(callId, { toolName: 'exec', input, turnId: this.currentTurnId, codeCell: true });
+    const turnId = this.currentTurnId;
+    this.calls.set(callId, { toolName: 'exec', input, turnId, codeCell: true, scriptTexts });
     if (commands.length) this.openCells.set(callId, { commands, exits: new Map() });
     return [
       {
@@ -848,8 +860,15 @@ export class CodexRolloutParser implements RecordParser {
   }
 
   /** The cell's own result: whether its script ran. Its commands' results are their items'. */
-  private codeCellCompleted(callId: string, output: string, base: BaseFn): CanonicalEvent[] {
+  private codeCellCompleted(
+    callId: string,
+    { scriptTexts = [] }: RememberedCall,
+    output: string,
+    base: BaseFn,
+  ): CanonicalEvent[] {
     const parsed = parseExecOutput(output);
+    for (const handle of leftRunning(output))
+      this.runningTexts.set(runningHandleKey(handle), scriptTexts);
     // A cell that yielded keeps its process running; the item that finishes it may come later.
     if (!parsed.running) this.openCells.delete(callId);
     return [

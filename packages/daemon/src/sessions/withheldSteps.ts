@@ -54,7 +54,9 @@ export class WithheldSteps {
       if (!isCredentialDumpCommand(input.command)) return;
       if (input.background) this.inBackground = true;
       if (parentCallId) this.around.add(parentCallId);
-      else if (inACell) for (const cell of this.openCells) this.around.add(cell);
+      // The command went on after its cell had ended, so an open one may print what it printed.
+      if (parentCallId ? !this.openCells.has(parentCallId) : inACell)
+        for (const cell of this.openCells) this.around.add(cell);
     } else if (event.kind === 'tool.completed' || event.kind === 'tool.failed') {
       this.openCells.delete(event.callId);
       // A command can also go to the background while it runs.

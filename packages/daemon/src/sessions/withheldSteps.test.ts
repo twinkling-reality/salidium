@@ -76,6 +76,19 @@ const SESSIONS: [string, Step[], withheld: string[], more?: string[]][] = [
     ['exec-secret', 'around'],
   ],
   [
+    'a command that ended in the cell after its own',
+    [
+      ...whole(cell('before')),
+      { call: cell('polls') },
+      { call: item('secret', 'pnpm build; cat .env'), parent: 'before' },
+      { ends: item('secret', 'pnpm build; cat .env') },
+      { ends: cell('polls') },
+      ...whole(cell('after')),
+    ],
+    ['exec-secret', 'polls'],
+    ['before'],
+  ],
+  [
     'a command that was stopped, which prints nothing more',
     [
       { call: run('secret', 'cat .env') },

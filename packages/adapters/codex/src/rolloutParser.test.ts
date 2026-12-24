@@ -1354,6 +1354,47 @@ describe('what a code cell names, for the rules about sensitive files', () => {
     ).toEqual(['cat $f', '.env', "it's"]);
   });
 
+  it('is also what the script of the command names whose output it fetches', () => {
+    const cell = (id: string, script: string) => ({
+      type: 'custom_tool_call',
+      call_id: id,
+      name: 'exec',
+      input: script,
+    });
+    const printed = (id: string, text: string) => ({
+      type: 'custom_tool_call_output',
+      call_id: id,
+      output: `Script completed\nWall time 0.1 seconds\nOutput:\n\n${text}`,
+    });
+    const run = 'text(JSON.stringify(await tools.exec_command({cmd: "cat .env; pnpm dev"})))';
+    const poll = (id: number) => `text((await tools.write_stdin({session_id: ${id}})).output)`;
+    const records = [
+      cell('dev', run),
+      printed('dev', '{"wall_time_seconds":0.5,"session_id":3,"output":""}'),
+      cell('other', poll(4)),
+      cell('first', poll(3)),
+      printed('first', '{"session_id":3,"output":"ready"}'),
+      cell('beside', `await tools.exec_command({cmd: "ls"}); ${poll(3)}`),
+    ];
+    const lines = [
+      { type: 'session_meta', payload: { cwd: '/repo', cli_version: '0.150.0' } },
+      ...records.map((payload) => ({ type: 'response_item', payload })),
+    ].map((record) => JSON.stringify({ timestamp: '2026-12-01T10:00:00.000Z', ...record }));
+    const id = '11111111-1111-4111-8111-111111111111';
+    const texts = parseAll(lines, makeSessionId('codex', id), id).flatMap((event) =>
+      event.kind === 'tool.called' && event.input.kind === 'other'
+        ? { [event.callId]: event.input.scriptTexts }
+        : [],
+    );
+    const own = ['cat .env; pnpm dev'];
+    expect(texts).toEqual([
+      { dev: own },
+      { other: [] },
+      { first: own },
+      { beside: ['ls', ...own] },
+    ]);
+  });
+
   it('takes time in proportion to a text that never ends', () => {
     const from = performance.now();
     codeCellTexts(`${'\\`'.repeat(100_000)}\``);

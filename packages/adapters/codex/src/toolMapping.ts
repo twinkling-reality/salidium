@@ -120,6 +120,22 @@ export function codeCellPoll(script: string): RunningHandle | undefined {
   return undefined;
 }
 
+/** Every process and cell whose output a script fetches, also beside other work. */
+export function polledHandles(script: string): RunningHandle[] {
+  return handlesIn(script, /\b(session|cell)_id["']?\s*:\s*["']?(\d+)/g);
+}
+
+/** Every process and cell that the output of a cell says is still running. */
+export function leftRunning(output: string): RunningHandle[] {
+  return handlesIn(output, /\b(session|cell)(?:_id\\*["']?\s*:\s*\\*["']?| ID )(\d+)/g);
+}
+
+const handlesIn = (text: string, pattern: RegExp): RunningHandle[] =>
+  [...text.matchAll(pattern)].map(([, kind, id = '']) => ({
+    kind: kind === 'cell' ? 'cell' : 'session',
+    id,
+  }));
+
 /**
  * Codex truncates a long command's output in the middle. The wrappers announce it differently:
  * the shell tool with a warning line, the code-mode result object with an inline `…N tokens
