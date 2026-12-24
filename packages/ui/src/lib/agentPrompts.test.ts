@@ -179,6 +179,7 @@ describe('agentPrompts', () => {
       'setup-first-run',
       'service-install',
       'storage-cleanup',
+      'explorer-restart',
     ] as const) {
       const commands = /```bash\n([\s\S]*?)```/.exec(buildSetupAgentPrompt(kind))?.[1]?.trim();
       for (const line of commands?.split('\n') ?? ['none'])
@@ -188,7 +189,7 @@ describe('agentPrompts', () => {
 
   it('builds paste-ready setup and maintenance prompts', () => {
     const restart = buildSetupAgentPrompt('explorer-restart');
-    expect(restart).toContain('pnpm salidium restart --no-open');
+    expect(restart).toContain('npx salidium restart --no-open');
     const cleanup = buildSetupAgentPrompt('storage-cleanup', { storageSize: '14.00 GB' });
     expect(cleanup).toContain('14.00 GB');
     expect(cleanup).toContain('salidium storage compact');

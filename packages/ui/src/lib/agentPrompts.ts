@@ -470,7 +470,7 @@ export function buildSetupAgentPrompt(
 ): string {
   switch (kind) {
     case 'explorer-restart': {
-      const cmd = context?.command ?? 'pnpm salidium restart --no-open';
+      const cmd = context?.command ?? `${CLI} restart --no-open`;
       return [
         'Restart the local Salidium daemon from this workspace so the Explorer API routes are loaded:',
         '',
