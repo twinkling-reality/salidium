@@ -444,9 +444,12 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   turn.outcome = e.outcome;
   turn.lastMessage = e.lastMessage ?? turn.lastMessage;
   turn.error = e.error;
-  // A background agent works on after the main one stopped.
+  // A background agent works on after the main one stopped. When that failed or was interrupted,
+  // only one whose call came back before is known to be in the background.
   const goesOn = (agentId: string | undefined) =>
-    e.outcome === 'completed' && agentId !== undefined && isBackground(state, agentId);
+    agentId !== undefined &&
+    isBackground(state, agentId) &&
+    (e.outcome === 'completed' || ownEntry(state.subagents, agentId)?.background === true);
   if (state.turns.at(-1) === turn) stopWaiting(state, (wait) => !goesOn(wait.agentId));
   endRunningCalls(state, e.ts, (a) => a.turnId === turn.id && !goesOn(a.agentId));
   stopWaiting(

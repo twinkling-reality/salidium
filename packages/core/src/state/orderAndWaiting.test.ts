@@ -209,6 +209,27 @@ describe('rule 22: waiting for you', () => {
     }
   });
 
+  it.each(['failed', 'interrupted'] as const)(
+    'keeps the request of a background agent when the main turn has %s',
+    (outcome) => {
+      const { b, start } = begin();
+      const asked = [
+        ...start,
+        b.toolCalled('d', 'Agent', { kind: 'subagent', description: 'Fix it', background: true }),
+        b.toolCompleted('d', 'Agent', { kind: 'subagent', agentId: 'a1', status: 'launched' }),
+        by('a1', b.toolCalled('one', 'Bash', command('rm a'), 'Run: rm a')),
+        by('a1', b.permission('Bash', 'Run: rm a')),
+        later(b.raw({ id: 'end', kind: 'turn.ended', turnId: 'p1', outcome }), 9),
+      ];
+      const { state, summary } = read(asked);
+      expect(summary.status).toBe('waiting');
+      expect(state.waits).toMatchObject([{ agentId: 'a1', callId: 'one' }]);
+      expect(state.subagents.a1?.endedAt).toBeUndefined();
+      const answered = later(by('a1', b.toolCompleted('one', 'Bash', ok)), 10);
+      expect(read([...asked, answered]).state.waits).toEqual([]);
+    },
+  );
+
   it('does not wait on a request that is read after its result', () => {
     const { b, start } = begin();
     const call = b.toolCalled('push', 'Bash', command('git push'), 'Run: git push');
