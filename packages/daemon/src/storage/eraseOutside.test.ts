@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { CanonicalEvent } from '@salidium/protocol';
+import { type CanonicalEvent, StorageDeletionResultSchema } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 
@@ -134,6 +134,39 @@ describe('forgetting', () => {
     expect(deleted.status).toBe(200);
     expect(holders(home)).toEqual([]);
     expect(drift()).toEqual([]);
+  });
+
+  it('answers what it had to leave, and removes the rest', async () => {
+    const home = newHome();
+    const daemon = await start(home);
+    const pending = join(home, 'spool', 'pending');
+    // A folder stands for whatever cannot be removed, and comes first.
+    mkdirSync(join(pending, '_1-1.ready.json.unattributed'), { recursive: true });
+    writeFileSync(join(pending, '_1-2.ready.json.unattributed'), `new ${PLAIN}`);
+    writeFileSync(join(pending, '_1-3.ready.json.unattributed'), PLAIN);
+    daemon.registry.ingest('claude-code:new', events('claude-code:new'), { cwd: '/repo' });
+
+    const remove = async (scope: object) => {
+      const response = await fetch(
+        `http://127.0.0.1:${daemon.port}/api/operations/storage/delete`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${daemon.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope }),
+        },
+      );
+      expect(response.status).toBe(200);
+      return StorageDeletionResultSchema.parse(await response.json());
+    };
+    const left = [expect.stringMatching(/^hook payloads set aside in spool\/pending \(\w+\)$/)];
+    const one = await remove({ kind: 'session', sessionId: 'claude-code:new' });
+    expect(one).toMatchObject({ removedSessions: 1, leftBehind: left });
+    expect(holders(home)).toEqual(['spool/pending/_1-3.ready.json.unattributed']);
+    expect((await remove({ kind: 'all' })).leftBehind).toEqual(left);
+    expect(holders(home)).toEqual([]);
+
+    rmSync(join(pending, '_1-1.ready.json.unattributed'), { recursive: true });
+    expect(await remove({ kind: 'all' })).not.toHaveProperty('leftBehind');
   });
 
   it('empties the log as soon as a reader lets go of it', async () => {

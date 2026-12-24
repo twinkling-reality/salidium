@@ -299,6 +299,8 @@ export const StorageDeletionResultSchema = z
     removedBytes: z.number().int().nonnegative(),
     oldestAt: CanonicalTimestampSchema.nullable(),
     newestAt: CanonicalTimestampSchema.nullable(),
+    /** What is still there about those sessions, beside the store. Absent when nothing is. */
+    leftBehind: z.array(z.string()).optional(),
   })
   .strict();
 export type StorageDeletionResult = z.infer<typeof StorageDeletionResultSchema>;

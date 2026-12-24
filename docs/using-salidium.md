@@ -298,9 +298,10 @@ and preserves source cursors so deleted transcripts are not re-imported.
 A deletion overwrites what it removes, in the store file and in its write-ahead log, and also
 removes the Explorer's record of those sessions and any hook payload set aside that belongs to
 them. Forgetting everything removes all set aside payloads and the Explorer's copies of source
-files too. A store that was larger than 2 GB when it was upgraded from version 0.9.0 or earlier can
-keep fragments of old text inside the file, as SQLite moves rows between pages; `salidium storage
-compact` writes the file anew and is the step that leaves none.
+files too. If something there cannot be removed, the command and the storage panel name it. A store
+that was larger than 2 GB when it was upgraded from version 0.9.0 or earlier can keep fragments of
+old text inside the file, as SQLite moves rows between pages; `salidium storage compact` writes the
+file anew and is the step that leaves none.
 
 When a new version recognizes more kinds of secrets, the daemon goes through the stored history once
 in the background and applies the new rules to it. Only the text changes: every event keeps its id,

@@ -270,6 +270,26 @@ describe('operations store lifecycle', () => {
     expect(useAppStore.getState().operations?.alerts).toBe(alerts);
   });
 
+  it('says what a deletion had to leave', async () => {
+    const leftBehind = ['hook payloads set aside in spool/pending (EPERM)'];
+    const api = {
+      deleteStorage: async () => ({ removedSessions: 1, leftBehind }),
+      operations: async () => operations(1, 30),
+      sessions: async () => [],
+      info: async () => ({ home: '/tmp/salidium', providers: [] }),
+    } as unknown as ApiClient;
+    const said = 'Not removed: hook payloads set aside in spool/pending (EPERM).';
+    for (const remove of [
+      () => useAppStore.getState().deleteStorage({ kind: 'all' }),
+      () => useAppStore.getState().deleteStorage({ kind: 'project', project: '/repo' }),
+      () => useAppStore.getState().forgetSession('claude-code:a'),
+    ]) {
+      useAppStore.setState({ api, operationsActionError: undefined });
+      await remove();
+      expect(useAppStore.getState().operationsActionError).toBe(said);
+    }
+  });
+
   it('keeps an action failure visible after a successful background refresh', async () => {
     const api = {
       acknowledgeAlert: async () => {

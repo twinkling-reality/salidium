@@ -10,7 +10,7 @@ const home = vi.hoisted(() => {
   process.env.SALIDIUM_HOME = path;
   return path;
 });
-const { runRetentionCommand } = await import('./ingest.ts');
+const { runRetentionCommand, runStorageCommand } = await import('./ingest.ts');
 const { runConfigCommand } = await import('./service.ts');
 
 const userHome = mkdtempSync(join(tmpdir(), 'salidium-retention-user-'));
@@ -64,6 +64,46 @@ async function startOnce(reset?: 'retention.days' | 'all') {
     store.close();
   }
 }
+
+describe('storage forget --all', () => {
+  it.each(['running', 'stopped'])('names what it could not remove, %s', async (state) => {
+    await startOnce();
+    // A folder stands for whatever cannot be removed.
+    mkdirSync(join(home, 'spool/pending/_1.ready.json.unattributed'), { recursive: true });
+    let errors = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors += String(chunk);
+      return true;
+    });
+    const daemon =
+      state === 'running'
+        ? await startDaemon({
+            home,
+            userHome,
+            port: 0,
+            providers: [],
+            gitEnrichment: false,
+            historyDays: 0,
+            logLevel: 'silent',
+          })
+        : undefined;
+    try {
+      const forget = (json: boolean) =>
+        runStorageCommand('forget', ['--all'], { assumeYes: true, json, quiet: false });
+      expect(await forget(false)).toBe(0);
+      expect(errors).toMatch(
+        /^Not removed: hook payloads set aside in spool\/pending \(\w+\)\.\n$/,
+      );
+      output = '';
+      expect(await forget(true)).toBe(0);
+      expect(JSON.parse(output)).toMatchObject({
+        leftBehind: [expect.stringContaining('hook payloads set aside')],
+      });
+    } finally {
+      await daemon?.stop();
+    }
+  });
+});
 
 describe('the retention policy across a restart', () => {
   it('keeps a limit chosen from the command line', async () => {

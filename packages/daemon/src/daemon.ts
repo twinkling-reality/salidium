@@ -428,6 +428,7 @@ export async function startDaemon(overrides: StartDaemonOptions = {}): Promise<D
     for (const problem of erased.problems)
       log.warn('something about forgotten sessions could not be removed', { what: problem });
     emptyLog();
+    return erased.problems;
   };
   registry.onForgottenActivity = (sessionId, since) => {
     log.warn('a forgotten session is in use again; its new work is not recorded', { sessionId });

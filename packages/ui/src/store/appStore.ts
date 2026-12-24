@@ -41,6 +41,7 @@ import {
   type LiveError,
   type LiveSession,
   merged,
+  notRemoved,
   type OperationsAction,
   type SessionSearch,
   sortIds,
@@ -564,7 +565,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   forgetSession: async (sessionId) => {
     const api = get().api;
     if (!api) throw new Error('daemon is not connected');
-    await api.deleteStorage({ kind: 'session', sessionId });
+    const result = await api.deleteStorage({ kind: 'session', sessionId });
+    set({ operationsActionError: notRemoved(result) });
     get().removeSession(sessionId);
     if (get().operations) get().loadCollection();
   },
@@ -578,6 +580,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const result = await api.deleteStorage(scope, expectedSessions);
       const [operations, list] = await Promise.all([api.operations(), api.sessions()]);
       if (request === operationsLoadGeneration && api === get().api) {
+        set({ operationsActionError: notRemoved(result) });
         if (scope.kind === 'all') {
           set({
             sessions: {},

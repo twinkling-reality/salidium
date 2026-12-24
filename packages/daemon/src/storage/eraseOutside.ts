@@ -38,9 +38,9 @@ export function eraseOutsideStore(
   attempt('Explorer records', () => {
     erased.explorerRows = eraseExplorerRows(join(home, 'engine', 'drift', 'drift.db'), forgotten);
   });
-  attempt('payloads set aside', () => {
-    erased.payloads = eraseSetAside(join(home, 'spool', 'pending'), forgotten);
-  });
+  attempt('hook payloads set aside in spool/pending', () =>
+    eraseSetAside(join(home, 'spool', 'pending'), forgotten, erased),
+  );
   if (forgotten === 'all') {
     attempt('Explorer source copies', () =>
       rmSync(join(home, 'engine', 'snapshots'), { recursive: true, force: true }),
@@ -87,24 +87,33 @@ function eraseExplorerRows(path: string, forgotten: readonly string[] | 'all'): 
 
 /**
  * Payloads are set aside because they name no provider or are too large, and so before anything in
- * them is redacted. Which session one belongs to is only in its content.
+ * them is redacted. Which session one belongs to is only in its content. One that stays does not
+ * keep the others: it is the failure this ends with.
  */
-function eraseSetAside(pending: string, forgotten: readonly string[] | 'all'): number {
-  if (!existsSync(pending)) return 0;
+function eraseSetAside(
+  pending: string,
+  forgotten: readonly string[] | 'all',
+  erased: ErasedOutside,
+): void {
+  if (!existsSync(pending)) return;
   const names =
     forgotten === 'all'
       ? []
       : forgotten.map((id) => Buffer.from(parseSessionId(id)?.providerSessionId ?? id));
-  let removed = 0;
+  const failures: unknown[] = [];
   for (const file of readdirSync(pending)) {
     if (!file.endsWith('.oversized') && !file.endsWith(UNATTRIBUTED_SUFFIX)) continue;
     const path = join(pending, file);
-    if (forgotten !== 'all') {
-      const content = readFileSync(path);
-      if (!names.some((name) => content.includes(name))) continue;
+    try {
+      if (forgotten !== 'all') {
+        const content = readFileSync(path);
+        if (!names.some((name) => content.includes(name))) continue;
+      }
+      rmSync(path, { force: true });
+      erased.payloads += 1;
+    } catch (error) {
+      failures.push(error);
     }
-    rmSync(path, { force: true });
-    removed += 1;
   }
-  return removed;
+  if (failures.length > 0) throw failures[0];
 }

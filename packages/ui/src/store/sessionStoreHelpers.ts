@@ -1,5 +1,10 @@
 import { isOwnSummary, type RunState } from '@salidium/core';
-import type { Facet, SemanticChange, SessionSummary } from '@salidium/protocol';
+import type {
+  Facet,
+  SemanticChange,
+  SessionSummary,
+  StorageDeletionResult,
+} from '@salidium/protocol';
 
 /** Every kind of change the log records, in the order the rail and the table list them. */
 export const ALL_FACETS: Facet[] = ['status', 'what', 'why', 'how', 'verified', 'left', 'review'];
@@ -53,6 +58,11 @@ export function byTime(a: SemanticChange, b: SemanticChange): number {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Why a deletion is not complete, when something about the sessions had to stay. */
+export function notRemoved({ leftBehind }: StorageDeletionResult): string | undefined {
+  return leftBehind?.length ? `Not removed: ${leftBehind.join('; ')}.` : undefined;
 }
 
 /**
