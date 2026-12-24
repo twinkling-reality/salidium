@@ -313,8 +313,19 @@ export async function runHooksCommand(
     targets = targets.filter((provider) => provider.liveHooksSupported(context));
     if (targets.length === 0) return 1;
   }
+  let failed = false;
   for (const provider of targets) {
-    const r = remove ? provider.remove(context) : provider.install(context);
+    let r: ReturnType<typeof provider.install>;
+    try {
+      r = remove ? provider.remove(context) : provider.install(context);
+    } catch (error) {
+      // The settings of one agent say nothing about those of the next.
+      failed = true;
+      process.stderr.write(
+        `${provider.name}: not ${remove ? 'removed' : 'connected'}. ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+      continue;
+    }
     process.stdout.write(
       `${provider.name}: ${remove ? 'removed' : 'connected'}${r.changed ? '' : ' (no change)'} → ${r.settingsPath}\n`,
     );
@@ -330,7 +341,7 @@ export async function runHooksCommand(
       }
     }
   }
-  return 0;
+  return failed ? 1 : 0;
 }
 
 export async function serviceCommand(
