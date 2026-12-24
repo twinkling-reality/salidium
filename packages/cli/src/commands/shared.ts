@@ -574,6 +574,18 @@ export function printedUrl(d: DaemonJson, terminal = Boolean(process.stdout.isTT
   return terminal ? uiUrl(d) : `http://127.0.0.1:${d.port}/ (sign in with \`npx salidium open\`)`;
 }
 
+/** What `open` prints, since over SSH or without a desktop no browser appears. */
+export function openedAddress(
+  d: DaemonJson,
+  target: 'storage' | 'operations' | undefined,
+  noOpen: boolean,
+  terminal = Boolean(process.stdout.isTTY),
+): string {
+  if (!terminal)
+    return `http://127.0.0.1:${d.port}/ (run this in a terminal to see it with its access token)\n`;
+  return `${noOpen ? '' : 'If no browser opens, go to '}${uiUrl(d, target)}\n`;
+}
+
 export interface ExplanationState {
   stored: ExplainerCadence;
   effective: ExplainerCadence;
