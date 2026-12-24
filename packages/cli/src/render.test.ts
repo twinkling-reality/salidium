@@ -80,7 +80,7 @@ describe('renderReport control characters', () => {
     for (const l of bordered) expect([...l.replace(SGR, '')]).toHaveLength(60);
   });
 
-  it('renders EXECUTIVE BRIEF, EPISTEMIC DELTA, and COUNTERFACTUAL STEERING boxes without control characters', () => {
+  it('says what changed and what to do next in plain words, without control characters', () => {
     const out = renderBriefReport(
       {
         sessionId: 'claude-code:s1',
@@ -157,7 +157,8 @@ describe('renderReport control characters', () => {
               rationale: 'Revert edits to `/repo/packages/daemon/src/daemon.ts`.',
             },
           ],
-          markdown: '## Salidium Steering Brief\n- **[REVERT]** Revert edits to `daemon.ts`.',
+          markdown:
+            '## Salidium: what is open and what to do next\n- **[REVERT]** Revert edits to `daemon.ts`.',
         },
       },
       opts,
@@ -165,9 +166,9 @@ describe('renderReport control characters', () => {
 
     expect(out).toContain('SALIDIUM BRIEF');
     expect(out).toContain('EXECUTIVE BRIEF');
-    expect(out).toContain('EPISTEMIC DELTA');
-    expect(out).toContain('1 invalidated (✓->?)');
-    expect(out).toContain('COUNTERFACTUAL STEERING');
+    expect(out).toContain('Since last passing check: 1 file changed after a full');
+    expect(out).toContain('WHAT TO DO NEXT');
+    expect(out).not.toMatch(/epistemic|counterfactual|invalidated/i);
     expect(out).toContain('Revert edits to `daemon.ts`.');
   });
 });

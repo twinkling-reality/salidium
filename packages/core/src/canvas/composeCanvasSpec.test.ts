@@ -518,7 +518,7 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
     expect(brief.epistemic).toBe('planned');
     expect(brief.directives).toHaveLength(2);
     expect(brief.decoupledCallers).toContain('packages/ui/src/App.tsx');
-    expect(brief.markdown).toContain('## Salidium Steering Brief (sess-1)');
+    expect(brief.markdown).toContain('## Salidium: what is open and what to do next (sess-1)');
     expect(brief.markdown).toContain(
       'Revert direct edits to `/repo/salidium/packages/ui/src/components/SessionCanvas.tsx`',
     );

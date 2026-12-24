@@ -151,7 +151,7 @@ Usage:
   salidium companion enable|disable|status|list|revoke
                                 Open, close and inspect access for paired devices
   salidium check-session [SESSION] [--since=last-pass] [--fail-on-drift]
-                                Evaluate epistemic drift and print a Counterfactual Steering Brief
+                                Say what is still open in a session and what to do next
   salidium review [PATH] [--base=REF] [--head=REF] [--format=text|json|markdown|sarif]
                                 [--fail-on-invariant] [--fail-on-risk=medium|high] [--precise]
                                 [--repo=PATH] [--export-constraints] [--pack] [--invariants=PATH]
@@ -197,7 +197,8 @@ Usage:
                                 [--fail-on-risk=medium|high] [--json]
                                 Install or remove opt-in git invariant/risk gates and Claude Code / Codex guardrail hooks
   salidium setup [--companion] [--stack]
-                                Configure hooks, discover Seorak/Palate/Noru, and pair iPad Pro
+                                Connect the agents found here, start Salidium, and with
+                                --companion pair an iPad or other device
   salidium audit-claims         Measure the claim classifier against every session in your store
                                 --sample=N (default 8), --only=rule, --seed=N, --limit=N, --json
 

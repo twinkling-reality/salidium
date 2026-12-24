@@ -855,6 +855,18 @@ export function evaluateViewQuery(
   };
 }
 
+/** The counts of a delta in words. Only what happened is named, so this is empty when nothing did. */
+export function deltaCountsText(counts: SessionDeltaSummary['counts']): string {
+  const files = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
+  const parts = [
+    counts.invalidated > 0 && `${files(counts.invalidated)} changed after a full check passed`,
+    counts.regressed > 0 &&
+      `${files(counts.regressed)} changed, and a check that passed before fails now`,
+    counts.newlyProven > 0 && `${files(counts.newlyProven)} checked`,
+  ].filter((part) => part !== false);
+  return parts.join('; ');
+}
+
 /**
  * Compiles counterfactual (`planned`) steering intents and observed session telemetry into a
  * structured, evidence-backed Steering Brief ready to paste into an agent session or read via CLI/MCP.
@@ -937,7 +949,7 @@ export function compileSteeringBrief(
       directives.push({
         action: 'verify-first',
         targetPath: cleanTarget,
-        rationale: `Execute full-scope verification covering \`${cleanTarget}\` before continuing further edits.${intent.note ? ` ${intent.note}` : ''}`,
+        rationale: `Run the tests, typecheck or build that cover \`${cleanTarget}\` before you change more.${intent.note ? ` ${intent.note}` : ''}`,
       });
     }
   }
@@ -957,33 +969,33 @@ export function compileSteeringBrief(
     view.verified.runs.find((r) => r.method !== 'lint' && r.method !== 'design')?.command;
 
   const lines: string[] = [];
-  lines.push(`## Salidium Steering Brief${sessionId ? ` (${sessionId})` : ''}`);
+  lines.push(`## Salidium: what is open and what to do next${sessionId ? ` (${sessionId})` : ''}`);
   lines.push('');
-  lines.push(`### 1. Observed Session State (\`observed\`)`);
+  lines.push('### 1. What the record shows');
   lines.push(`- **Verdict**: ${view.verdict.headline}`);
   lines.push(
-    `- **Scope**: ${view.changes.atLeast ? 'at least ' : ''}${view.changes.files.length} modified ${view.changes.files.length === 1 ? 'file' : 'files'} ${lineCounts ? `(${lineCounts}) ` : ''}across ${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'}.`,
+    `- **Changes**: ${view.changes.atLeast ? 'at least ' : ''}${view.changes.files.length} changed ${view.changes.files.length === 1 ? 'file' : 'files'} ${lineCounts ? `(${lineCounts}) ` : ''}in ${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'}.`,
   );
-  if (delta) {
-    lines.push(
-      `- **Delta Scope (${delta.label})**: ${delta.counts.invalidated} invalidated (✓→?), ${delta.counts.regressed} regressed, ${delta.counts.newlyProven} newly proven (?→✓).`,
-    );
+  const counted = delta ? deltaCountsText(delta.counts) : '';
+  if (delta && counted) {
+    const since = `${delta.label.charAt(0).toUpperCase()}${delta.label.slice(1)}`;
+    lines.push(`- **${since}**: ${counted}.`);
   }
   if (failingRuns.length > 0) {
     for (const fail of failingRuns.slice(0, 2)) {
       lines.push(
-        `- **Failing Check**: \`${fail.command}\` (${fail.label})${fail.failureExcerpt ? `: \`${fail.failureExcerpt.slice(0, 140)}\`` : ''}`,
+        `- **Failing check**: \`${fail.command}\` (${fail.label})${fail.failureExcerpt ? `: \`${fail.failureExcerpt.slice(0, 140)}\`` : ''}`,
       );
     }
   }
   if (pendingVerificationPaths.length > 0) {
     lines.push(
-      `- **Unverified Files**: ${pendingVerificationPaths.map((p) => `\`${p}\``).join(', ')}`,
+      `- **Not checked since the last change**: ${pendingVerificationPaths.map((p) => `\`${p}\``).join(', ')}`,
     );
   }
   if (allUneditedCallers.size > 0) {
     lines.push(
-      `- **Unedited Downstream Callers**: ${[...allUneditedCallers].map((p) => `\`${p}\``).join(', ')}`,
+      `- **Not changed, but import a changed file**: ${[...allUneditedCallers].map((p) => `\`${p}\``).join(', ')}`,
     );
   }
   if (structural && hasStructuralFindings(structural)) {
@@ -1017,7 +1029,7 @@ export function compileSteeringBrief(
   }
 
   lines.push('');
-  lines.push(`### 2. Counterfactual Architecture Directives (\`planned\`)`);
+  lines.push('### 2. What to do next (proposed, not done)');
   if (directives.length > 0) {
     for (const d of directives) {
       const tag =
@@ -1038,17 +1050,17 @@ export function compileSteeringBrief(
   } else {
     if (failingRuns.length > 0) {
       lines.push(
-        `- **[FIX]** Resolve failing check \`${failingRuns[0]?.command}\` before modifying additional files.`,
+        `- **[FIX]** Make \`${failingRuns[0]?.command}\` pass before you change more files.`,
       );
     }
     if (allUneditedCallers.size > 0) {
       lines.push(
-        `- **[VERIFY CALLERS]** Inspect unedited callers (${[...allUneditedCallers].map((c) => `\`${basename(c)}\``).join(', ')}) for contract compatibility.`,
+        `- **[VERIFY]** See whether the files that import a changed file still fit it: ${[...allUneditedCallers].map((c) => `\`${basename(c)}\``).join(', ')}.`,
       );
     }
     if (pendingVerificationPaths.length > 0) {
       lines.push(
-        `- **[VERIFY]** Run full-scope verification covering ${pendingVerificationPaths.map((p) => `\`${basename(p)}\``).join(', ')}.`,
+        `- **[VERIFY]** Run the tests, typecheck or build that cover ${pendingVerificationPaths.map((p) => `\`${basename(p)}\``).join(', ')}.`,
       );
     }
   }
@@ -1082,16 +1094,16 @@ export function compileSteeringBrief(
   }
 
   lines.push('');
-  lines.push(`### 3. Required Verification Gate`);
+  lines.push('### 3. Before the turn ends');
   lines.push(
-    `- Run ${preferredVerifyCommand ? `\`${preferredVerifyCommand}\`` : 'the tests of this project'} and confirm all checks pass before ending the turn.`,
+    `- Run ${preferredVerifyCommand ? `\`${preferredVerifyCommand}\`` : 'the tests of this project'} and see that every check passes.`,
   );
   if (structural?.affectedTests && structural.affectedTests.length > 0) {
     const testPaths = structural.affectedTests
       .slice(0, 4)
       .map((t) => `\`${t.path}\``)
       .join(', ');
-    lines.push(`- Confirm affected tests covering edited symbols pass: ${testPaths}.`);
+    lines.push(`- See that the tests of what was changed pass: ${testPaths}.`);
   }
 
   return {

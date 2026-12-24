@@ -177,7 +177,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     expect(elapsedMs).toBeLessThan(25);
     expect(directEval.hasDrift).toBe(true);
     expect(directEval.counts.invalidated).toBeGreaterThan(0);
-    expect(directEval.steeringBrief.markdown).toContain('## Salidium Steering Brief');
+    expect(directEval.steeringBrief.markdown).toContain('## Salidium: what is open');
 
     let out = '';
     const exitCode = await runCheckSessionCommand(
@@ -192,7 +192,14 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
       },
     );
     expect(exitCode).toBe(2);
-    expect(out).toContain('## Salidium Steering Brief');
+    expect(out).toContain(`## Salidium: what is open and what to do next (${sessionId})\n`);
+    expect(out).toMatch(
+      /^- \*\*Since last passing check\*\*: 1 file changed after a full check passed/m,
+    );
+    // A person reads this in a terminal, so it says what happened and not how it is modelled.
+    expect(out).not.toMatch(
+      /counterfactual|epistemic|invalidated|directive|steering|downstream|full-scope|`(?:observed|planned)`/i,
+    );
 
     // Also verify MCP stdio handler on the same store (synchronous contract)
     const mcpRes = handleMcpRequest(
@@ -209,7 +216,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     );
     expect(mcpRes).toBeTruthy();
     const result = mcpRes?.result as { content: Array<{ text: string }> };
-    expect(result.content[0]?.text).toContain('## Salidium Steering Brief');
+    expect(result.content[0]?.text).toContain('## Salidium: what is open');
   });
 
   it('salidium setup opens nothing to the network, and with --companion or --stack only after a yes', async () => {
@@ -329,11 +336,11 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     );
     expect(stackExit).toBe(1);
     expect(loadCompanionConfig(stackHome).enabled).toBe(false);
-    expect(stackOut).toContain('Companion Display: not paired. Salidium is not running');
-    expect(stackOut).toContain('Seorak (:4317)');
-    expect(stackOut).toContain('Palate (MCP)');
-    expect(stackOut).toContain('Noru Flow');
-    expect(stackOut).toContain('1 captures');
+    expect(stackOut).toContain('No iPad or other device was paired. Salidium is not running');
+    expect(stackOut).toContain('  Seorak: ');
+    expect(stackOut).toContain('  Palate: ');
+    expect(stackOut).toContain('  Noru: ');
+    expect(stackOut).toContain('1 capture\n');
 
     // 4. `--no-companion` explicitly disables companion mode even when `--stack` is passed
     let noCompOut = '';

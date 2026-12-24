@@ -25,12 +25,12 @@ export const SETUP_HELP = `Usage:
   salidium setup [--companion] [--no-companion] [--stack] [--name=LABEL] [--url=BASE_URL] [--yes]
                  [--json]
 
-Local-first setup for Salidium and sibling stack integrations:
-  1. Connects the coding agents it finds (Claude Code & Codex) by adding hooks to their settings.
+Sets Salidium up on this computer:
+  1. Connects the coding agents it finds (Claude Code and Codex) by adding hooks to their settings.
      It asks first, unless --yes is given
-  2. Starts or verifies the local Salidium background daemon on 127.0.0.1
-  3. Auto-discovers sibling stack services (Seorak :4317, Palate MCP, Noru Flow perception)
-  4. When --companion or --stack is passed, pairs an iPad or other device and prints its QR code.
+  2. Starts Salidium in the background, reachable from this computer only
+  3. Names the other tools it can work with, when one is on this computer
+  4. With --companion or --stack, pairs an iPad or other device and prints its QR code.
      That opens Salidium to your network, so it asks first, unless --yes is given
      (--no-companion closes it). For another address or port, or a certificate, use instead:
      salidium companion pair
@@ -104,6 +104,31 @@ async function connectAgents(
   return result;
 }
 
+/** One line for each tool that is on this computer. A tool that is not there is not named. */
+function otherTools({ seorak, palate, noru }: TriadStatus): string[] {
+  const line = (name: string, ...facts: (string | false)[]) =>
+    `  ${name}: ${facts.filter((fact) => fact !== false).join(', ')}`;
+  const setUpIn = (tool: { mcpConfigured: boolean; configuredIn: string[] }) =>
+    tool.mcpConfigured &&
+    `set up in ${tool.configuredIn.filter((id) => id === 'claude-code' || id === 'codex').join(' and ')}`;
+  const lines: string[] = [];
+  if (seorak.reachable) lines.push(line('Seorak', `running at ${seorak.url}`));
+  else if (seorak.detected)
+    lines.push(line('Seorak', `installed in ${seorak.homeDir}`, 'not running'));
+  if (palate.detected)
+    lines.push(line('Palate', setUpIn(palate) || `installed in ${palate.homeDir}`));
+  if (noru.detected)
+    lines.push(
+      line(
+        'Noru',
+        setUpIn(noru) || `installed in ${noru.appPath ?? noru.homeDir}`,
+        noru.visualCapturesCount > 0 &&
+          `${noru.visualCapturesCount} ${noru.visualCapturesCount === 1 ? 'capture' : 'captures'}`,
+      ),
+    );
+  return lines;
+}
+
 export async function runSetupCommand(
   argv: readonly string[],
   options: SetupCommandOptions = {},
@@ -147,6 +172,7 @@ export async function runSetupCommand(
   let port = readDaemonJson(home)?.port ?? DEFAULT_PORT;
   let pid: number | null = readDaemonJson(home)?.pid ?? null;
   let daemonError: string | null = null;
+  let started = false;
 
   if (!options.skipDaemon && !argv.includes('--no-daemon')) {
     try {
@@ -154,6 +180,7 @@ export async function runSetupCommand(
       const running = await startDaemonFn();
       port = running.port;
       pid = running.pid;
+      started = true;
     } catch (error) {
       // The rest of the setup does not need it, and says what it found.
       daemonError = message(error);
@@ -214,55 +241,29 @@ export async function runSetupCommand(
 
   const lines: string[] = [
     complete
-      ? `Salidium stack setup complete (port ${port}${pid ? `, pid ${pid}` : ''}).`
+      ? `Salidium is set up${started ? ` and runs on port ${port} (pid ${pid})` : ''}.`
       : 'Salidium setup did not finish.',
     ...(daemonError ? [`Salidium is not running: ${daemonError}`] : []),
-    `Hooks configured: ${hooks.configured.length > 0 ? hooks.configured.join(', ') : 'none'}`,
-    ...hooks.refused.map(({ provider, reason }) => `  ${provider} was not configured: ${reason}`),
+    `Connected agents: ${hooks.configured.length > 0 ? hooks.configured.join(', ') : 'none'}`,
+    ...hooks.refused.map(({ provider, reason }) => `  ${provider} was not connected: ${reason}`),
     ...(hooks.skipped
       ? [
           `  ${hooks.skipped.providers.join(', ')} not connected. To connect: npx salidium setup --yes, or npx salidium install-hooks`,
         ]
       : []),
-    '',
-    'Stack Discovery:',
-    `  Seorak (:4317) : ${
-      triad.seorak.reachable
-        ? `online (${triad.seorak.url})`
-        : triad.seorak.detected
-          ? `installed at ${triad.seorak.homeDir} (collector offline)`
-          : 'not detected'
-    }`,
-    `  Palate (MCP)   : ${
-      triad.palate.mcpConfigured
-        ? `configured (${triad.palate.configuredIn.join(', ')})`
-        : triad.palate.detected
-          ? `detected at ${triad.palate.homeDir}`
-          : 'not detected'
-    }`,
-    `  Noru Flow      : ${
-      triad.noru.mcpConfigured || triad.noru.detected
-        ? `detected (${[
-            triad.noru.appPath ?? triad.noru.homeDir,
-            triad.noru.mcpConfigured ? `MCP: ${triad.noru.configuredIn.join(', ')}` : null,
-            triad.noru.visualCapturesCount > 0
-              ? `${triad.noru.visualCapturesCount} captures`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')})`
-        : 'not detected'
-    }`,
   ];
 
+  const others = otherTools(triad);
+  if (others.length > 0) lines.push('', 'Other tools found on this computer:', ...others);
+
   if (pairing) {
-    lines.push('', 'Companion Display:', '', ...pairingLines(pairing));
+    lines.push('', ...pairingLines(pairing));
   } else if (companionRefused) {
-    lines.push('', `Companion Display: not paired. ${companionRefused.message}`);
+    lines.push('', `No iPad or other device was paired. ${companionRefused.message}`);
   } else {
     lines.push(
       '',
-      'Companion Display: not paired. To read sessions on an iPad: npx salidium companion pair',
+      'To read your sessions on an iPad or another device: npx salidium companion pair',
     );
   }
 

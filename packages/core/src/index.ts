@@ -35,6 +35,7 @@ export type {
 } from './canvas/viewAlgebraAndSteering.ts';
 export {
   compileSteeringBrief,
+  deltaCountsText,
   evaluateCanvasViewQuery,
   evaluateViewQuery,
   parseCanvasViewQuery,

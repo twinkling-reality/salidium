@@ -144,6 +144,6 @@ describe('GET /api/sessions/search', () => {
     expect(body.brief.moves.length).toBeGreaterThanOrEqual(2);
     expect(body.delta?.label).toBe('Since last passing check');
     expect(body.steering?.epistemic).toBe('planned');
-    expect(body.steering?.markdown).toContain('## Salidium Steering Brief (s0)');
+    expect(body.steering?.markdown).toContain('## Salidium: what is open and what to do next (s0)');
   });
 });

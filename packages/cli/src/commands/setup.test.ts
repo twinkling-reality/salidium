@@ -1,9 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { type CompanionStatus, companionBindHost, loadCompanionConfig } from '@salidium/daemon';
+import {
+  type CompanionStatus,
+  companionBindHost,
+  loadCompanionConfig,
+  TriadBridge,
+} from '@salidium/daemon';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runSetupCommand, type SetupCommandOptions } from './setup.ts';
+import { runSetupCommand, SETUP_HELP, type SetupCommandOptions } from './setup.ts';
 
 const homes: string[] = [];
 
@@ -59,7 +64,7 @@ describe('salidium setup and the agents on this machine', () => {
     const home = makeHome({ '.codex/config.toml': '' });
     const { code, out } = await setup(home, { yes: true });
     expect(code).toBe(0);
-    expect(out).toContain('Hooks configured: codex\n');
+    expect(out).toContain('Connected agents: codex\n');
     expect(readFileSync(join(home, HOOKS), 'utf8')).toContain('relay.sh');
     expect(existsSync(join(home, '.claude'))).toBe(false);
   });
@@ -94,14 +99,48 @@ describe('salidium setup and the agents on this machine', () => {
   });
 });
 
+describe('salidium setup and the other tools on this computer', () => {
+  const tools = (userHome: string) => ({
+    triadBridge: new TriadBridge({
+      userHome,
+      seorakHome: join(userHome, '.seorak'),
+      palateHome: join(userHome, '.palate'),
+      noruHome: join(userHome, '.noru'),
+      noruAppPaths: [join(userHome, 'Noru.app')],
+      fetchImpl: async () => {
+        throw new Error('nothing answers');
+      },
+    }),
+  });
+
+  it('names none when none is there, also not in its help', async () => {
+    const home = makeHome();
+    const { code, out } = await setup(home, tools(home));
+    expect(code).toBe(0);
+    expect(out).toContain('Salidium is set up and runs on port 48999 (pid 12345).\n');
+    expect(`${out}${SETUP_HELP}`).not.toMatch(
+      /seorak|palate|noru|not detected|stack (?:setup|discovery|integrations)|sibling/i,
+    );
+  });
+
+  it('names one that is there in a sentence a person can read', async () => {
+    const home = makeHome({ '.seorak/config.json': '{}', '.noru/captures/capture_1/a': '' });
+    const { out } = await setup(home, tools(home));
+    expect(out).toContain(
+      `Other tools found on this computer:\n  Seorak: installed in ${join(home, '.seorak')}, not running\n  Noru: installed in ${join(home, '.noru')}, 1 capture\n`,
+    );
+    expect(out).not.toContain('Palate');
+  });
+});
+
 describe('salidium setup when something fails', () => {
   it('names the settings it could not change, and exits 1', async () => {
     const home = makeHome({ [HOOKS]: '{ not json' });
     const { code, out } = await setup(home, { yes: true });
     expect(code).toBe(1);
-    expect(out).toContain('codex was not configured');
+    expect(out).toContain('codex was not connected');
     expect(out).toContain('not valid JSON');
-    expect(out).not.toContain('setup complete');
+    expect(out).not.toContain('is set up');
     expect(readFileSync(join(home, HOOKS), 'utf8')).toBe('{ not json');
   });
 
@@ -112,7 +151,7 @@ describe('salidium setup when something fails', () => {
     const { code, out } = await setup(makeHome(), { ensureDaemon });
     expect(code).toBe(1);
     expect(out).toContain('Salidium is not running: the port is taken');
-    expect(out).not.toContain('setup complete');
+    expect(out).not.toContain('is set up');
     const json = await setup(makeHome(), { ensureDaemon, json: true });
     expect(json.code).toBe(1);
     expect(JSON.parse(json.out).daemon.error).toBe('the port is taken');

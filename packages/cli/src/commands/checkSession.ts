@@ -1058,15 +1058,16 @@ export function evaluateSessionDriftFromState(
 
   const extraLines: string[] = [];
   if (concurrentCollisions && concurrentCollisions.length > 0) {
-    extraLines.push('', '### 4. Concurrent Multi-Agent Collisions (`observed`)');
+    extraLines.push('', '### 4. Other sessions at work on the same files');
     for (const col of concurrentCollisions.slice(0, 4)) {
-      const scopeTag = col.sameWorktree ? 'same-worktree' : 'cross-worktree';
-      const filesLabel =
-        col.sharedFiles.length > 0
-          ? col.sharedFiles.map((f) => `\`${f}\``).join(', ')
-          : col.sharedDependents.map((d) => `\`${d}\` (dependent)`).join(', ');
+      const where = col.sameWorktree ? 'in the same folder' : 'in another working tree';
+      const names = (paths: string[]) => paths.map((path) => `\`${path}\``).join(', ');
       extraLines.push(
-        `- **[COLLISION: ${scopeTag}]** Peer session \`${col.sessionId}\` overlaps on ${filesLabel}.`,
+        `- Session \`${col.sessionId}\`, ${where}, ${
+          col.sharedFiles.length > 0
+            ? `also changed ${names(col.sharedFiles)}`
+            : `made changes that meet the ones here in ${names(col.sharedDependents)}`
+        }.`,
       );
     }
   }

@@ -121,9 +121,9 @@ read-only witness boundary:
      `3. Verification Gate`) so the developer can inspect the proposed next turn as a sequence.
 5. **Compiled Markdown Steering Brief (`compileSteeringBrief`)**:
    - Compiles observed telemetry, active delta drift, simulated blast-radius reduction, and
-     counterfactual directives into a structured 3-section Markdown brief (`1. Observed Session State`,
-     `2. Counterfactual Architecture Directives`, `3. Required Verification Gate`) for one-click
-     copying or CLI/HTTP consumption.
+     counterfactual directives into a structured 3-section Markdown brief (`1. What the record shows`,
+     `2. What to do next (proposed, not done)`, `3. Before the turn ends`) for one-click
+     copying or CLI/HTTP consumption. People read it in a terminal too, so it is in plain words.
 
 ### 5. Modular Canvas CSS Architecture & HTTP/CLI Parity
 

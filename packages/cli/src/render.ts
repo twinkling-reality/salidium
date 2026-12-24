@@ -1,6 +1,7 @@
 import {
   type CanvasViewAlgebraResult,
   type CompiledSteeringBrief,
+  deltaCountsText,
   lineDelta,
   openFailures,
   pathBelow,
@@ -297,6 +298,15 @@ export interface BriefPayload {
   steering?: CompiledSteeringBrief | null;
 }
 
+const DRIFT_WORDS: Record<SessionDeltaSummary['activeFiles'][number]['drift'], string> = {
+  invalidated: 'changed after a full check passed',
+  regressed: 'changed, and a check that passed before fails now',
+  'newly-proven': 'checked',
+  'blast-expanded': 'not checked, and unchanged files import it',
+  'newly-touched': 'not checked',
+  unchanged: 'not changed',
+};
+
 export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): string {
   const width = Math.min(Math.max(opts.width ?? process.stdout.columns ?? 80, 48), 100);
   const out: string[] = [];
@@ -317,15 +327,13 @@ export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): s
 
   if (payload.delta) {
     const d = payload.delta;
-    const deltaLines: string[] = [
-      `Scope: ${d.label}`,
-      `Counts: ${d.counts.invalidated} invalidated (✓->?), ${d.counts.regressed} regressed, ${d.counts.newlyProven} newly proven (?->✓), ${d.counts.newlyTouched} newly touched`,
-    ];
+    const counted = deltaCountsText(d.counts);
+    const deltaLines: string[] = [counted ? `${d.label}: ${counted}` : d.label];
     for (const entry of d.activeFiles.slice(0, 8)) {
       const lines = lineDelta(entry);
-      deltaLines.push(`· [${entry.drift}] ${entry.path}${lines ? ` (${lines})` : ''}`);
+      deltaLines.push(`· ${entry.path}${lines ? ` (${lines})` : ''}: ${DRIFT_WORDS[entry.drift]}`);
     }
-    out.push(...box('EPISTEMIC DELTA', deltaLines, width), '');
+    out.push(...box('WHAT CHANGED', deltaLines, width), '');
   }
 
   if (payload.viewAlgebra) {
@@ -337,17 +345,12 @@ export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): s
     for (const cp of va.matchedCallerPaths.slice(0, 6)) {
       vaLines.push(`· caller: ${cp}`);
     }
-    out.push(...box('VIEW ALGEBRA', vaLines, width), '');
+    out.push(...box('MATCHING FILES', vaLines, width), '');
   }
 
   if (payload.steering) {
     const st = payload.steering;
-    const steerLines: string[] = [
-      `Posture: ${st.epistemic} · ${st.headline}`,
-      '',
-      ...st.markdown.split('\n'),
-    ];
-    out.push(...box('COUNTERFACTUAL STEERING', steerLines, width), '');
+    out.push(...box('WHAT TO DO NEXT', st.markdown.split('\n'), width), '');
   }
 
   return `${out.map(plainLine).join('\n')}\n`;

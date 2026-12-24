@@ -45,14 +45,14 @@ Options for enable / pair:
   --url=BASE_URL                    Address to put in the link, if devices reach this computer by another
                                     one. With https and no certificate, something else must forward
                                     to Salidium, so it listens on 127.0.0.1 only
-  --name=LABEL                      Label for the paired device (default "iPad Pro Companion")
+  --name=LABEL                      Label for the paired device (default "Paired device")
   --tls-cert=PATH --tls-key=PATH    Certificate and private key, to encrypt the connection
   --yes                             Do not ask before opening Salidium to the network
   --json                            Print machine-readable JSON output. With pair it prints the device's
                                     key, so it needs --yes
 `;
 
-const DEFAULT_LABEL = 'iPad Pro Companion';
+const DEFAULT_LABEL = 'Paired device';
 const NOT_RUNNING =
   'Salidium is not running, or was started by an older version. Start it first: npx salidium restart --no-open';
 
