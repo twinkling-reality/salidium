@@ -59,11 +59,15 @@ function DocsSearch() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setOpen((was) => !was);
+        setQuery("");
+        setActiveIdx(0);
         return;
       }
       if (event.key === "Escape" && open) {
         event.preventDefault();
         setOpen(false);
+        setQuery("");
+        setActiveIdx(0);
         triggerRef.current?.focus();
       }
     };
