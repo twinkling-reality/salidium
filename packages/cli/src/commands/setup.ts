@@ -15,6 +15,8 @@ import {
   type CompanionRefusal,
   pairCompanion,
   pairingLines,
+  readOptions,
+  report,
   runningCompanionDaemon,
 } from './companion.ts';
 import { ensureDaemon, salidiumHome } from './shared.ts';
@@ -30,8 +32,11 @@ Local-first setup for Salidium and sibling stack integrations:
   3. Auto-discovers sibling stack services (Seorak :4317, Palate MCP, Noru Flow perception)
   4. When --companion or --stack is passed, pairs an iPad or other device and prints its QR code.
      That opens Salidium to your network, so it asks first, unless --yes is given
-     (--no-companion closes it)
+     (--no-companion closes it). For another address or port, or a certificate, use instead:
+     salidium companion pair
 `;
+
+const SWITCHES = ['--companion', '--no-companion', '--stack', '--no-daemon'];
 
 export interface SetupCommandOptions {
   home?: string;
@@ -42,8 +47,6 @@ export interface SetupCommandOptions {
   json?: boolean;
   skipDaemon?: boolean;
   yes?: boolean;
-  label?: string;
-  urlOverride?: string;
   triadBridge?: TriadBridge;
   ensureDaemon?: () => Promise<{ port: number; pid: number }>;
   companionDaemon?: CompanionDaemon;
@@ -117,6 +120,13 @@ export async function runSetupCommand(
   const home = options.home ?? salidiumHome;
   const userHome = options.userHome ?? homedir();
   const jsonOutput = options.json ?? argv.includes('--json');
+  const given = readOptions(argv, ['--name', '--url'], SWITCHES);
+  if (!given.ok) return report(given.refusal, jsonOutput, io);
+  const stray = given.value.words[1];
+  if (stray !== undefined)
+    return report({ error: 'invalid', message: `Unknown word: ${stray}` }, jsonOutput, io);
+  const label = given.value.last('--name');
+  const url = given.value.last('--url');
   const explicitDisableCompanion = options.companion === false || argv.includes('--no-companion');
   const enableCompanion = explicitDisableCompanion
     ? false
@@ -133,11 +143,6 @@ export async function runSetupCommand(
     { yes, json: jsonOutput },
     io,
   );
-
-  const nameFlag = argv.find((a) => a.startsWith('--name='))?.slice('--name='.length);
-  const urlFlag = argv.find((a) => a.startsWith('--url='))?.slice('--url='.length);
-  const label = options.label ?? nameFlag;
-  const url = options.urlOverride ?? urlFlag;
 
   let port = readDaemonJson(home)?.port ?? DEFAULT_PORT;
   let pid: number | null = readDaemonJson(home)?.pid ?? null;
@@ -169,8 +174,8 @@ export async function runSetupCommand(
   } else if (enableCompanion) {
     const paired = await pairCompanion(
       home,
-      label,
-      url ? { pairingBaseUrl: url } : {},
+      label || undefined,
+      url !== undefined ? { pairingBaseUrl: url } : {},
       {
         json: jsonOutput,
         yes,

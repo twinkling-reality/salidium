@@ -149,10 +149,16 @@ const VALUE_FLAGS = [
 ];
 const SWITCHES = ['--json', '--yes', '-y', '--no-open', '--quiet', '--no-resume'];
 
-/** An option this command does not know is an error: a mistyped --tls-cert must not mean no TLS. */
-function parseOptions(
+/** An option the command does not know is an error: a mistyped --tls-cert must not mean no TLS. */
+export function readOptions(
   argv: readonly string[],
-): Outcome<{ request: CompanionRequest; name: string | undefined }> {
+  valueFlags: readonly string[],
+  switches: readonly string[] = [],
+): Outcome<{
+  last: (flag: string) => string | undefined;
+  all: Map<string, string[]>;
+  words: string[];
+}> {
   const values = new Map<string, string[]>();
   const words: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -161,15 +167,23 @@ function parseOptions(
       words.push(arg);
       continue;
     }
-    if (SWITCHES.includes(arg)) continue;
+    if (SWITCHES.includes(arg) || switches.includes(arg)) continue;
     const equals = arg.indexOf('=');
     const flag = equals === -1 ? arg : arg.slice(0, equals);
-    if (!VALUE_FLAGS.includes(flag)) return refuse('invalid', `Unknown option: ${flag}`);
+    if (!valueFlags.includes(flag)) return refuse('invalid', `Unknown option: ${flag}`);
     const value = equals === -1 ? argv[++i] : arg.slice(equals + 1);
     if (value === undefined) return refuse('invalid', `${flag} needs a value`);
     values.set(flag, [...(values.get(flag) ?? []), value.trim()]);
   }
-  const last = (flag: string) => values.get(flag)?.at(-1);
+  return { ok: true, value: { last: (flag) => values.get(flag)?.at(-1), all: values, words } };
+}
+
+function parseOptions(
+  argv: readonly string[],
+): Outcome<{ request: CompanionRequest; name: string | undefined }> {
+  const read = readOptions(argv, VALUE_FLAGS);
+  if (!read.ok) return read;
+  const { last, all, words } = read.value;
 
   const host = last('--host')?.replace(/^\[(.*)\]$/, '$1');
   if (host !== undefined && host !== 'localhost' && (isIP(host) === 0 || host.includes('%')))
@@ -186,7 +200,7 @@ function parseOptions(
   const problem = tls && certificateProblem(tls);
   if (problem) return refuse('invalid', problem);
   const url = last('--url');
-  const allowedHosts = (values.get('--allow-host') ?? []).filter(Boolean);
+  const allowedHosts = (all.get('--allow-host') ?? []).filter(Boolean);
   return {
     ok: true,
     value: {
@@ -438,7 +452,7 @@ export function pairingLines(pairing: CompanionPairing): string[] {
   ];
 }
 
-function report(refusal: CompanionRefusal, json: boolean, io: CompanionCliIo): number {
+export function report(refusal: CompanionRefusal, json: boolean, io: CompanionCliIo): number {
   if (json) io.out(`${JSON.stringify(refusal, null, 2)}\n`);
   else io.err(`${refusal.message}\n`);
   return ['invalid', 'no-terminal', 'confirmation-required'].includes(refusal.error) ? 2 : 1;

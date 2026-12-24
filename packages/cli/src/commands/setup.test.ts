@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { type CompanionStatus, companionBindHost, loadCompanionConfig } from '@salidium/daemon';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runSetupCommand, type SetupCommandOptions } from './setup.ts';
 
@@ -21,7 +22,12 @@ function makeHome(files: Record<string, string> = {}): string {
 }
 
 /** `answer` is what the person says when asked. Without one there is no terminal to ask in. */
-async function setup(userHome: string, options: SetupCommandOptions = {}, answer?: boolean) {
+async function setup(
+  userHome: string,
+  options: SetupCommandOptions = {},
+  answer?: boolean,
+  args: string[] = [],
+) {
   let out = '';
   const asked: string[] = [];
   const write = (text: string) => {
@@ -32,7 +38,7 @@ async function setup(userHome: string, options: SetupCommandOptions = {}, answer
     return answer === true;
   };
   const code = await runSetupCommand(
-    ['setup'],
+    ['setup', ...args],
     {
       home: join(userHome, '.salidium'),
       userHome,
@@ -110,5 +116,46 @@ describe('salidium setup when something fails', () => {
     const json = await setup(makeHome(), { ensureDaemon, json: true });
     expect(json.code).toBe(1);
     expect(JSON.parse(json.out).daemon.error).toBe('the port is taken');
+  });
+});
+
+describe('salidium setup --companion', () => {
+  /** No listener is opened: this answers for the daemon from what is stored. */
+  const pairWith = (home: string, ...args: string[]) => {
+    const status = async (): Promise<CompanionStatus> => {
+      const config = loadCompanionConfig(join(home, '.salidium'));
+      return config.enabled
+        ? { state: 'listening', host: companionBindHost(config), port: 49000, scheme: 'http' }
+        : { state: 'off' };
+    };
+    const companionDaemon = { status, apply: status };
+    return setup(home, { yes: true, companionDaemon }, true, ['--companion', ...args]);
+  };
+
+  it.each([
+    [['--tls-cert=/tmp/cert.pem'], 'Unknown option: --tls-cert'],
+    [['--host=127.0.0.1'], 'Unknown option: --host'],
+    [['--port', '5000'], 'Unknown option: --port'],
+    [['--url'], '--url needs a value'],
+    [['Kitchen'], 'Unknown word: Kitchen'],
+  ])('changes nothing when it is given %s', async (args, said) => {
+    const home = makeHome({ '.codex/config.toml': '' });
+    const { code, out } = await pairWith(home, ...args);
+    expect(code).toBe(2);
+    expect(out).toContain(said);
+    expect(existsSync(join(home, HOOKS))).toBe(false);
+    expect(existsSync(join(home, '.salidium'))).toBe(false);
+  });
+
+  it.each([
+    [['--url=https://mac.example.com', '--name=Kitchen tablet']],
+    [['--url', 'https://mac.example.com', '--name', 'Kitchen tablet']],
+  ])('listens on this computer only behind the https address in %j', async (args) => {
+    const home = makeHome();
+    const { code, out } = await pairWith(home, ...args);
+    expect(code).toBe(0);
+    expect(out).toContain('Paired "Kitchen tablet"');
+    expect(out).toContain('https://mac.example.com/#companion=');
+    expect(companionBindHost(loadCompanionConfig(join(home, '.salidium')))).toBe('127.0.0.1');
   });
 });
