@@ -221,13 +221,12 @@ export interface SalidiumStore {
    */
   replayTotal?(reducerVersion: string, remaining: number): number;
   /**
-   * Stores a session re-derived at `reducerVersion`, exactly as its first load would: the new
-   * checkpoint and the whole rewritten change log, and drops its checkpoints of other versions,
-   * all in one transaction.
+   * Stores a session re-derived at `reducerVersion`, exactly as its first load would: its summary,
+   * the new checkpoint and the whole rewritten change log, and drops its checkpoints of other
+   * versions, all in one transaction.
    */
   saveReplayedSession?(
-    sessionId: string,
-    seq: number,
+    summary: SessionSummary,
     reducerVersion: string,
     state: RunState,
     changes: SemanticChange[],

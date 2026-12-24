@@ -1,7 +1,14 @@
-import { applyEvent, createInitialState, REDUCER_VERSION, type RunState } from '@salidium/core';
+import {
+  applyEvent,
+  createInitialState,
+  REDUCER_VERSION,
+  type RunState,
+  summarizeSession,
+} from '@salidium/core';
 import type { ProviderId, SemanticChange } from '@salidium/protocol';
 import type { Logger } from '../logging/logger.ts';
 import type { SalidiumStore, SessionNeedingReplay } from '../storage/salidiumStore.ts';
+import { explanationIsCurrent } from './sessionCoordinator.ts';
 
 /** Where the warm-up stands, for status and the operations contract. */
 export interface HistoryWarmupProgress {
@@ -40,8 +47,8 @@ const PAGE = 500;
  * the main thread, in one piece: a large session held the daemon for seconds, and hooks, the CLI
  * and stop all timed out behind it. This replays the same way an interface load does, newest
  * activity first, in slices that yield to the event loop, so no slice holds it for more than about
- * `sliceMs`. When a session is done it writes what that load would have written, the checkpoint
- * and the rewritten change log, and drops the session's checkpoints from older reducers, in one
+ * `sliceMs`. When a session is done it writes what that load would have written, the checkpoint,
+ * the rewritten change log and the row the list shows, and drops the session's checkpoints from older reducers, in one
  * transaction. It never creates a coordinator, so it neither marks a session as loaded for
  * retention nor schedules an explanation.
  *
@@ -193,7 +200,12 @@ export class HistoryWarmup {
     if (this.opts.isLive(session.sessionId)) return;
     if (store.latestSeq(session.sessionId) !== state.latestSeq) return; // grew; next pass redoes it
     if (state.latestSeq < 0) return;
-    store.saveReplayedSession?.(session.sessionId, state.latestSeq, reducerVersion, state, changes);
+    // The list reads this row, so it has to say what the page of the session says.
+    const summary = summarizeSession(state, now());
+    summary.explanationStatus = explanationIsCurrent(state.latestSeq, state.explained?.basedOnSeq)
+      ? 'generated'
+      : store.getSession(session.sessionId)?.explanationStatus;
+    store.saveReplayedSession?.(summary, reducerVersion, state, changes);
   }
 
   private yieldToLoop(): Promise<void> {

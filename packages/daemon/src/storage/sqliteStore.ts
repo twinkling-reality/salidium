@@ -100,6 +100,13 @@ export const SESSION_PAGE = 500;
 const REAL_SESSION = `internal = 0`;
 
 /*
+ * Salidium's own helpers run in a folder called explainer. An older version also took a person's
+ * session for one of them when it opened with the same words, so those are judged again too.
+ */
+const WORTH_JUDGING_AGAIN = `s.latest_seq >= 0
+          AND (s.internal = 0 OR (s.cwd <> '' AND s.cwd NOT LIKE '%explainer'))`;
+
+/*
  * Every typed word has to appear somewhere in the row's name, repo, path or provider session id —
  * the same conjunction, over the same four fields, that the list's own matcher used when this ran
  * in the browser. The id is in there because it is the only thing a "Nothing recorded" row shows,
@@ -384,13 +391,13 @@ export class SqliteStore implements SalidiumStore {
       sessionsNeedingReplay:
         this.db.prepare(`SELECT id, provider, provider_session_id, cwd, latest_seq
         FROM sessions s
-        WHERE s.internal = 0 AND s.latest_seq >= 0
+        WHERE ${WORTH_JUDGING_AGAIN}
           AND NOT EXISTS (SELECT 1 FROM checkpoints c WHERE c.session_id = s.id AND c.reducer_version = ?)
-        ORDER BY s.activity_at DESC, s.id
+        ORDER BY s.internal, s.activity_at DESC, s.id
         LIMIT ?`),
       countSessionsNeedingReplay: this.db.prepare(`SELECT COUNT(*) AS n
         FROM sessions s
-        WHERE s.internal = 0 AND s.latest_seq >= 0
+        WHERE ${WORTH_JUDGING_AGAIN}
           AND NOT EXISTS (SELECT 1 FROM checkpoints c WHERE c.session_id = s.id AND c.reducer_version = ?)`),
       getMeta: this.db.prepare('SELECT value FROM meta WHERE key = ?'),
       setMeta: this.db.prepare(
@@ -866,16 +873,16 @@ export class SqliteStore implements SalidiumStore {
   }
 
   saveReplayedSession(
-    sessionId: string,
-    seq: number,
+    summary: SessionSummary,
     reducerVersion: string,
     state: RunState,
     changes: SemanticChange[],
   ): void {
     this.atomically(() => {
-      this.stmts.deleteChanges.run(sessionId);
+      this.stmts.deleteChanges.run(summary.id);
       this.insertChanges(changes, reducerVersion);
-      this.writeCheckpoint(sessionId, seq, reducerVersion, state, 6);
+      this.writeCheckpoint(summary.id, summary.latestSeq, reducerVersion, state, 6);
+      this.upsertSession(summary);
     });
   }
 
