@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { commandWrites } from '../shell/commandWrites.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import {
   patchesSensitiveFile,
@@ -61,6 +62,15 @@ describe('text on its way into a sensitive file', () => {
       `node -e "require('fs').writeFileSync('.env', '[-]')"`,
     ],
     [
+      `node -e "fs.appendFileSync(\\".env\\", \\"${LINE}\\")"`,
+      'node -e "fs.appendFileSync(\\".env\\", \\"[-]\\")"',
+    ],
+    [
+      `ruby -e 'File.write(".env", File.read(".env").sub(/a/, "${LINE}"))'`,
+      `ruby -e 'File.write(".env", File.read(".env").sub(/a/, "[-]"))'`,
+    ],
+    [`python3 -c "open('.env','w').write('${LINE}`, `python3 -c "open('.env','w').write('[-]`],
+    [
       `apply_patch <<'E'\n*** Begin Patch\n*** Update File: a.ts\n+keep\n*** Add File: .env\n+${LINE}\n+B=2\n*** Update File: b.ts\n+keep\n*** End Patch\nE`,
       "apply_patch <<'E'\n*** Begin Patch\n*** Update File: a.ts\n+keep\n*** Add File: .env\n[-]\n*** Update File: b.ts\n+keep\n*** End Patch\nE",
     ],
@@ -119,6 +129,66 @@ describe('text on its way into a sensitive file', () => {
       const words = (text: string) => text.match(/(?:GONE|KEPT)\d+z/g) ?? [];
       expect(words(kept), command).toEqual(words(command).filter((w) => w.startsWith('KEPT')));
     }
+  });
+});
+
+/** Texts that name a file, before and after a text of a script that is hidden. */
+const FILES = [
+  'src/config.ts',
+  'docs/setup guide.md',
+  'src/components/Header.tsx',
+  '/srv/app/settings.json',
+];
+
+describe('the names of files', () => {
+  const python = (...lines: string[]) => `python3 - <<'E'\n${lines.join('\n')}\nE`;
+  const node = (...lines: string[]) => `node <<'E'\n${lines.join('\n')}\nE`;
+  const HIDES = `open('.env', 'w').write('${LINE}')`;
+  const HIDES_JS = `fs.writeFileSync('.env', '${LINE}');`;
+
+  it.each([
+    ...FILES.flatMap((file) => [
+      python(HIDES, `s = open('${file}').read()`, `open('${file}', 'w').write(s)`),
+      python(`p = Path("${file}")`, 'p.write_text("a b")', HIDES),
+      python(HIDES, `for p in ['${file}', 'README.md']:`, "    open(p, 'w').write('a: b')"),
+      node(HIDES_JS, `fs.writeFileSync('${file}', 'a = b');`),
+      node(`const p = "${file}"; fs.writeFileSync(p, 'a = b');`, HIDES_JS),
+      `echo "${LINE}" | tee -a "${file}" .env`,
+      `{ cat "${file}"; echo "${LINE}"; } > .env; cp "${file}" 'my copy.md'`,
+    ]),
+    python(HIDES, "for p in 'src/a.ts src/b.ts'.split():", "    open(p, 'w').write('a: b')"),
+    python(HIDES, "root = Path('src/components')", "(root / 'a.ts').write_text('a: b')"),
+    python(HIDES, "base = 'packages/core/src'", "open(f'{base}/a.ts', 'w').write('a: b')"),
+    python(HIDES, "open(os.path.join('SomeFolder', 'a.ts'), 'w').write('a: b')"),
+    python("# don't", `x = 'it"s'`, "open('src/a.ts', 'w').write('a: b')", HIDES),
+    node(HIDES_JS, "const dir = 'src/components'; fs.writeFileSync(dir + '/a.ts', 'a: b');"),
+    node("s = s.replace(/'/g, 'an a');", "fs.writeFileSync('src/a.ts', s);", HIDES_JS),
+  ])('stay in %j', (command) => {
+    const kept = withoutSensitiveWrites(command);
+    expect(kept).not.toContain('mango');
+    const names = (text: string) => commandWrites(text, '/repo').files.map((file) => file.path);
+    expect(names(kept)).toEqual(names(command));
+    for (const file of FILES) expect(kept.includes(file)).toBe(command.includes(file));
+  });
+
+  it.each([
+    python("if not Path('.env').exists():", "    print('no env file here')"),
+    python("s = open('.env').read()", "open('a.txt', 'w').write(s + 'some words')"),
+    python("s = s.replace('env.txt', '.env')", "open('a.txt', 'w').write(s + 'some words')"),
+    python("if '.env' not in text:", "    open('a.txt', 'w').write('some words')"),
+    node("if (fs.existsSync('.env')) fs.writeFileSync('a.txt', 'some words');"),
+    node("fs.writeFileSync('.dockerignore', ['node_modules', '.env'].join('\\n'));"),
+  ])('stay with every other text where the sensitive file is not written: %j', (command) => {
+    expect(withoutSensitiveWrites(command)).toBe(command);
+  });
+
+  it('stay beside what another file is given, unless that is moved to its place', () => {
+    const other = "open('a.txt', 'w').write('some words')";
+    expect(shown(python(HIDES, other))).toBe(python("open('.env', 'w').write('[-]')", other));
+    const moved = python(`open('a.txt', 'w').write('${LINE}')`, "os.replace('a.txt', '.env')");
+    expect(shown(moved)).toBe(
+      python("open('a.txt', 'w').write('[-]')", "os.replace('a.txt', '.env')"),
+    );
   });
 });
 
