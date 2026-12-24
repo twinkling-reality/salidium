@@ -723,15 +723,18 @@ const DOCKER: Runner = {
   verbs: { ...inContainer, container: { verbs: inContainer }, compose: COMPOSE },
 };
 const inPod: Runner = {
-  short: 'cfnsv',
+  short: 'cfkLlnosv',
   flags: [
+    '--all-namespaces',
     '--attach',
     '--command',
     '--disable-compression',
     '--expose',
+    '--ignore-not-found',
     '--insecure-skip-tls-verify',
     '--leave-stdin-open',
     '--match-server-version',
+    '--no-headers',
     '--privileged',
     '--quiet',
     '--rm',
@@ -739,6 +742,7 @@ const inPod: Runner = {
     '--stdin',
     '--tty',
     '--warnings-as-errors',
+    '--watch',
   ],
   operands: 1,
   dashes: true,
@@ -1703,7 +1707,7 @@ const CREDENTIAL_PRINTERS: Record<string, RegExp> = {
   security: /^find-(?:generic|internet)-password/,
   heroku: /^config\b/,
   doppler: /^secrets\b/,
-  kubectl: /^get secrets?\b/,
+  kubectl: /^get (?:\S*,)?secrets?\b|^get .*\bsecrets?\//,
   terraform: /^output .*(?:secret|token|passw|credential|key)/i,
   tofu: /^output .*(?:secret|token|passw|credential|key)/i,
 };
@@ -1711,11 +1715,22 @@ const CREDENTIAL_PRINTERS: Record<string, RegExp> = {
 /** So many options before a subcommand are looked past. */
 const MAX_LEADING_VALUES = 8;
 
+/** The words of a command without its options and their values, as far as its options are known. */
+function withoutOptions(args: string[], runner: Runner): string {
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (!arg.startsWith('-')) words.push(arg);
+    else if (runnerOption(runner, arg).kind === 'value' && !args[i + 1]?.startsWith('-')) i++;
+  }
+  return words.join(' ');
+}
+
 /**
  * The words of a command without its options, in each way they can be read: a word right after an
  * option at the start is the option's value or already the subcommand, `-n prod get`, `--quiet auth`.
  */
-function subcommands(args: string[]): string[] {
+function subcommands(args: string[], runner: Runner | undefined): string[] {
   const words: string[] = [];
   let leading = 0;
   args.forEach((arg, i) => {
@@ -1724,9 +1739,10 @@ function subcommands(args: string[]): string[] {
     if (leading === words.length && before.startsWith('-') && !before.includes('=')) leading++;
     words.push(arg);
   });
-  return Array.from({ length: Math.min(leading, MAX_LEADING_VALUES) + 1 }, (_, from) =>
+  const read = Array.from({ length: Math.min(leading, MAX_LEADING_VALUES) + 1 }, (_, from) =>
     words.slice(from).join(' '),
   );
+  return runner ? [...read, withoutOptions(args, runner)] : read;
 }
 
 function printsCredential(executable: string, args: string[], taken: boolean): boolean {
@@ -1739,10 +1755,12 @@ function printsCredential(executable: string, args: string[], taken: boolean): b
     });
   const printer = CREDENTIAL_PRINTERS[executable];
   if (!printer) return false;
-  if (!subcommands(args).some((words) => printer.test(words))) return false;
+  const runner = Object.hasOwn(RUNNERS, executable) ? RUNNERS[executable] : undefined;
+  if (!subcommands(args, runner).some((words) => printer.test(words))) return false;
   // These print where a value is, unless the option that prints the value is there too.
   if (executable === 'security') return args.some((arg) => /^-[a-z]*[wg]/.test(arg));
-  if (executable === 'kubectl') return args.some((arg) => /^(?:-o|--output)/.test(arg));
+  if (executable === 'kubectl')
+    return args.some((arg) => /^(?:-[Aw]*o|--output|--template)/.test(arg));
   return true;
 }
 
