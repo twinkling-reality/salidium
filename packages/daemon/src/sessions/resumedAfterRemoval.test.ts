@@ -203,10 +203,16 @@ describe('a session resumed after its history was removed', () => {
       appendFileSync(file, after.replaceAll('2026-12-20T', '2126-12-20T'));
       const ledger = join(home, 'collection-gaps.json');
       await expect
-        .poll(() => readCollectionGapLedger(ledger).episodes.map((gap) => gap.reason), {
-          timeout: 5000,
-        })
-        .toContain('session-forgotten');
+        .poll(
+          () => readCollectionGapLedger(ledger).episodes.map((gap) => [gap.reason, gap.event]),
+          {
+            timeout: 5000,
+          },
+        )
+        .toContainEqual([
+          'session-forgotten',
+          'New work in sessions you forgot has not been recorded since you forgot them',
+        ]);
       expect(daemon.registry.summaryOf(sessionId)).toBeUndefined();
     } finally {
       await daemon?.stop();

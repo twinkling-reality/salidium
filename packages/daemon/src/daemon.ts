@@ -507,7 +507,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       recordCollectionGap(join(config.home, COLLECTION_GAP_LEDGER_FILE), {
         reason: FORGOTTEN_SESSION,
         provider: parseSessionId(sessionId)?.provider ?? null,
-        event: 'New work in a session you forgot is not recorded',
+        // One gap stands for every session that was forgotten at that moment.
+        event: 'New work in sessions you forgot has not been recorded since you forgot them',
         pressure: null,
         firstDroppedAt: since,
         exactCount: null,
