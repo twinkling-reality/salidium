@@ -155,6 +155,7 @@ export function SessionCommandPalette({
   menuCommands = NO_COMMANDS,
 }: SessionCommandPaletteProps) {
   // Read only while open, so a closed palette does no work when another session moves.
+  const singleKeys = useAppStore((s) => s.singleKeyShortcuts);
   const sessions = useAppStore((s) => (open ? s.sessions : NO_SESSIONS));
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -797,7 +798,7 @@ export function SessionCommandPalette({
                             {item.meta}
                           </span>
                         )}
-                        {item.shortcut && (
+                        {item.shortcut && (singleKeys || !/^[A-Z0-9?]$/.test(item.shortcut)) && (
                           <kbd className="session-cmdk-kbd mono">{item.shortcut}</kbd>
                         )}
                       </span>

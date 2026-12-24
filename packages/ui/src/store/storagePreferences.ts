@@ -3,6 +3,7 @@ export const THEME_KEY = 'salidium.theme';
 export const APPEARANCE_KEY = 'salidium.appearance.v1';
 export const STATS_KEY = 'salidium.stats';
 export const INGEST_KEY = 'salidium.ingest';
+export const SINGLE_KEYS_KEY = 'salidium.singleKeyShortcuts';
 export const REWIND_KEY = 'salidium.rewind';
 export const SIDE_FOLDS_KEY = 'salidium.sideFolds';
 export const CANVAS_LENS_KEY = 'salidium.canvasLens';

@@ -1,3 +1,5 @@
+import { useAppStore } from '../store/appStore.ts';
+
 /** Whether a modal surface is open, one that is fading out not counted. */
 export function modalIsOpen(): boolean {
   return Array.from(document.querySelectorAll('[aria-modal="true"]')).some(
@@ -14,8 +16,17 @@ function isTyping(event: KeyboardEvent): boolean {
 
 /**
  * Whether a shortcut that is one bare key may act on this press. Every listener for such keys asks
- * here, so none of them acts behind a modal surface or inside a text field.
+ * here, so none of them acts behind a modal surface, inside a text field, or once the reader has
+ * turned single-key shortcuts off. Someone who speaks to the computer sets those off by accident.
  */
 export function singleKeyMayAct(event: KeyboardEvent): boolean {
-  return !(event.metaKey || event.ctrlKey || event.altKey) && !isTyping(event) && !modalIsOpen();
+  if (!useAppStore.getState().singleKeyShortcuts) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  return !isTyping(event) && !modalIsOpen();
+}
+
+/** A tooltip that names its key, for as long as that key does something. */
+export function useKeyHint(): (label: string, key: string) => string {
+  const enabled = useAppStore((s) => s.singleKeyShortcuts);
+  return (label, key) => (enabled ? `${label} (${key})` : label);
 }

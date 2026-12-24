@@ -272,6 +272,8 @@ export function AppearanceSettings({
   const setTheme = useAppStore((s) => s.setTheme);
   const appearance = useAppStore((s) => s.appearance);
   const setAppearance = useAppStore((s) => s.setAppearance);
+  const singleKeys = useAppStore((s) => s.singleKeyShortcuts);
+  const setSingleKeys = useAppStore((s) => s.setSingleKeyShortcuts);
   const resetAppearance = useAppStore((s) => s.resetAppearance);
   const canvasStyleConfig = useAppStore((s) => s.canvasStyleConfig);
   const updateCanvasStyleConfig = useAppStore((s) => s.updateCanvasStyleConfig);
@@ -600,7 +602,38 @@ export function AppearanceSettings({
         <p className="appearance-note">{activeDensity.note}</p>
       </section>
 
-      {/* Section 6: Canvas layout (structural controls + decoupled advanced inspector) */}
+      {/* Section 6: Keyboard */}
+      <section className="appearance-section" aria-labelledby="appearance-keyboard-heading">
+        <div className="appearance-head">
+          <h3 className="appearance-title" id="appearance-keyboard-heading">
+            Keyboard
+          </h3>
+        </div>
+        <div className="appearance-contrast-row">
+          <div className="appearance-contrast-copy">
+            <span className="appearance-contrast-label" id="appearance-single-keys-label">
+              Single-key shortcuts
+            </span>
+            <span className="appearance-contrast-sub">
+              {singleKeys
+                ? 'Keys such as H, F and 1 to 4 act on their own.'
+                : 'Only shortcuts with Cmd or Ctrl act.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-labelledby="appearance-single-keys-label"
+            aria-checked={singleKeys}
+            className={`appearance-switch ${singleKeys ? 'is-on' : ''}`}
+            onClick={() => setSingleKeys(!singleKeys)}
+          >
+            <span className="appearance-switch-thumb" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+
+      {/* Section 7: Canvas layout (structural controls + decoupled advanced inspector) */}
       <section className="appearance-section">
         <details className="ops-disclosure appearance-disclosure">
           <summary>

@@ -1,4 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef } from 'react';
+import { useKeyHint } from '../../lib/shortcuts.ts';
 import { onTabListKey } from '../../lib/tabKeys.ts';
 import { useReturnFocus, useTakeFocus } from '../../lib/useReturnFocus.ts';
 import { Icon } from '../Icon.tsx';
@@ -92,13 +93,14 @@ export function SessionTopbarActions({
   filterActive: boolean;
   onToggleFilter: () => void;
 }) {
+  const keyHint = useKeyHint();
   return (
     <>
       <button
         type="button"
         className="btn topbar-btn session-cmdk-btn"
         data-testid="session-cmdk-btn"
-        title="Commands and search (Cmd+K or /)"
+        title={keyHint('Commands and search, Cmd+K', '/')}
         onClick={onOpenCommandPalette}
       >
         <Icon name="search" />
@@ -110,7 +112,7 @@ export function SessionTopbarActions({
         className={`btn topbar-btn btn-icon session-filter-trigger ${filterOpen || filterActive ? 'is-on' : ''}`}
         data-testid="view-algebra-toggle"
         aria-pressed={filterOpen || filterActive}
-        title="Filter and scope (F)"
+        title={keyHint('Filter and scope', 'F')}
         onClick={onToggleFilter}
       >
         <Icon name="filter" />

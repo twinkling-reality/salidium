@@ -61,6 +61,7 @@ import {
   REWIND_KEY,
   SIDE_FOLDS_KEY,
   SIDEBAR_KEY,
+  SINGLE_KEYS_KEY,
   STATS_KEY,
   saveAppearance,
   storageGet,
@@ -130,6 +131,8 @@ interface AppState {
   historyKinds: Facet[];
   theme: Theme;
   appearance: AppearancePreferences;
+  /** Shortcuts that are one bare key, such as `h` for the history. */
+  singleKeyShortcuts: boolean;
   canvasLens: CanvasLens;
   canvasDensity: CanvasDensity;
   canvasBlastRadius: boolean;
@@ -196,6 +199,7 @@ interface AppState {
   setHistoryKinds(kinds: Facet[]): void;
   setTheme(theme: Theme): void;
   setAppearance(patch: Partial<AppearancePreferences>): void;
+  setSingleKeyShortcuts(on: boolean): void;
   resetAppearance(): void;
   syncStoredAppearance(): void;
   setCanvasLens(lens: CanvasLens): void;
@@ -250,6 +254,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   historyKinds: [...ALL_FACETS],
   theme: storedTheme(),
   appearance: storedAppearance(),
+  singleKeyShortcuts: storageGet(SINGLE_KEYS_KEY) !== '0',
   canvasLens: storedCanvasLens(),
   canvasDensity: storedCanvasDensity(),
   canvasBlastRadius: storageGet(CANVAS_BLAST_KEY) !== '0',
@@ -747,6 +752,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       applyAppearance(appearance, { atomic: true });
       return { appearance };
     }),
+  setSingleKeyShortcuts: (singleKeyShortcuts) => {
+    storageSet(SINGLE_KEYS_KEY, singleKeyShortcuts ? '1' : '0');
+    set({ singleKeyShortcuts });
+  },
   resetAppearance: () => {
     const nextTheme: Theme = 'system';
     const nextAppearance: AppearancePreferences = { ...DEFAULT_APPEARANCE };

@@ -37,7 +37,7 @@ import { buildSetupAgentPrompt } from './lib/agentPrompts.ts';
 import { connectedTools } from './lib/connectedTools.ts';
 import { copyText } from './lib/copy.ts';
 import { activeExplanationMode } from './lib/explanationMode.ts';
-import { modalIsOpen, singleKeyMayAct } from './lib/shortcuts.ts';
+import { modalIsOpen, singleKeyMayAct, useKeyHint } from './lib/shortcuts.ts';
 import { useModalFocus } from './lib/useModalFocus.ts';
 import { usePublishedHeight } from './lib/usePublishedHeight.ts';
 import { APPEARANCE_KEY, useAppStore } from './store/appStore.ts';
@@ -137,6 +137,7 @@ function useNarrowLayout(): boolean {
 }
 
 export function App() {
+  const keyHint = useKeyHint();
   const api = useAppStore((s) => s.api);
   const setToken = useAppStore((s) => s.setToken);
   const authRejected = useAppStore((s) => s.authRejected);
@@ -276,7 +277,7 @@ export function App() {
   // Global keyboard shortcuts: `[` toggles sidebar, Cmd+, / Ctrl+, toggles Settings.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { sidebarOpen, toggleSidebar } = useAppStore.getState();
+      const { sidebarOpen, toggleSidebar, singleKeyShortcuts } = useAppStore.getState();
       const listIsModal = sidebarOpen && window.matchMedia(NARROW).matches;
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ',') {
         e.preventDefault();
@@ -291,7 +292,7 @@ export function App() {
       // The key that opened the narrow list also closes it.
       const bare = !(e.metaKey || e.ctrlKey || e.altKey);
       const typing = e.target instanceof HTMLInputElement;
-      if (listIsModal ? bare && !typing : singleKeyMayAct(e)) toggleSidebar();
+      if (listIsModal ? singleKeyShortcuts && bare && !typing : singleKeyMayAct(e)) toggleSidebar();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -325,7 +326,11 @@ export function App() {
       />
       {!sidebarOpen && (
         <div className="mobile-side-trigger" ref={mobileSideTriggerRef}>
-          <ToolButton icon="panel" title="Show the session list ([)" onClick={toggleSidebar} />
+          <ToolButton
+            icon="panel"
+            title={keyHint('Show the session list', '[')}
+            onClick={toggleSidebar}
+          />
         </div>
       )}
       {/* Biome resolves the native aside role statically; on mobile this element is explicitly a dialog. */}
@@ -371,7 +376,11 @@ export function App() {
           {/* The control that folds the list belongs to the list. Same primitive as the toolbar's,
               so it is the same box and the same glyph in both states rather than a stray chevron. */}
           <span data-modal-initial="true">
-            <ToolButton icon="panel" title="Hide the session list ([)" onClick={toggleSidebar} />
+            <ToolButton
+              icon="panel"
+              title={keyHint('Hide the session list', '[')}
+              onClick={toggleSidebar}
+            />
           </span>
         </div>
         {authRealm !== 'companion-readonly' && (

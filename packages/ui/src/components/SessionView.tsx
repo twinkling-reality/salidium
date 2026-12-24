@@ -24,7 +24,7 @@ import {
   partitionFiles,
   resolveWorkspaceDisplay,
 } from '../lib/sessionHygiene.ts';
-import { singleKeyMayAct } from '../lib/shortcuts.ts';
+import { singleKeyMayAct, useKeyHint } from '../lib/shortcuts.ts';
 import { usePublishedHeight } from '../lib/usePublishedHeight.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { type LiveError, useAppStore } from '../store/appStore.ts';
@@ -133,6 +133,8 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
   const canvasLens = useAppStore((s) => s.canvasLens);
   const setCanvasLens = useAppStore((s) => s.setCanvasLens);
   const ingestTriggerRef = useRef<HTMLButtonElement>(null);
+  const singleKeys = useAppStore((s) => s.singleKeyShortcuts);
+  const keyHint = useKeyHint();
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const moreRef = useDismiss(moreOpen, () => setMoreOpen(false));
   const impactRef = useDismiss(impactOpen, () => setImpactOpen(false));
@@ -536,7 +538,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
               {!sidebarOpen && (
                 <ToolButton
                   icon="panel"
-                  title="Show the session list ([)"
+                  title={keyHint('Show the session list', '[')}
                   onClick={toggleSidebar}
                 />
               )}
@@ -579,7 +581,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                 icon="history"
                 label="History"
                 on={historyMode !== 'off'}
-                title="Toggle history (h)"
+                title={keyHint('Toggle history', 'h')}
                 onClick={toggleHistory}
               />
               <AgentCopyButton
@@ -640,7 +642,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                       >
                         <Icon name="help" />
                         <span>Ask about session</span>
-                        <span className="session-menu-kbd mono">?</span>
+                        {singleKeys && <span className="session-menu-kbd mono">?</span>}
                       </button>
                       <button
                         type="button"
@@ -653,7 +655,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                       >
                         <Icon name="filter" />
                         <span>Filter and scope</span>
-                        <span className="session-menu-kbd mono">F</span>
+                        {singleKeys && <span className="session-menu-kbd mono">F</span>}
                       </button>
                       <button
                         type="button"
@@ -667,7 +669,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                       >
                         <Icon name="edit" />
                         <span>Steer next turn</span>
-                        <span className="session-menu-kbd mono">S</span>
+                        {singleKeys && <span className="session-menu-kbd mono">S</span>}
                       </button>
                       <button
                         type="button"
@@ -680,7 +682,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                       >
                         <Icon name="history" />
                         <span>Rewind timeline</span>
-                        <span className="session-menu-kbd mono">R</span>
+                        {singleKeys && <span className="session-menu-kbd mono">R</span>}
                       </button>
                       {canPersonalizeSession && (
                         <button
@@ -694,7 +696,7 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
                         >
                           <Icon name="sparkles" />
                           <span>Personalize terms</span>
-                          <span className="session-menu-kbd mono">P</span>
+                          {singleKeys && <span className="session-menu-kbd mono">P</span>}
                         </button>
                       )}
                       <hr className="session-menu-sep" />
