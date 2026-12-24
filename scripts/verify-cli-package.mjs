@@ -69,6 +69,12 @@ for (const [label, name] of [
 }
 assert.ok(notices.includes('Rollup-derived portions'), 'third-party notice is missing Rollup');
 assert.ok(notices.includes('Permission is hereby granted'));
+for (const file of readdirSync(resolve(root, 'bundle/ui/fonts'))) {
+  // ibm-plex-mono-400-latin.woff2 is the font IBM Plex Mono.
+  const font = file.replace(/-(\d+|latin).*$/, '').replaceAll('-', ' ');
+  assert.ok(notices.toLowerCase().includes(`- ${font}: copyright`), `no notice for font ${file}`);
+}
+assert.ok(notices.includes('SIL OPEN FONT LICENSE Version 1.1'), 'the font licence is missing');
 
 process.stdout.write(
   `verified ${manifest.name}@${manifest.version} package contents and notices\n`,
