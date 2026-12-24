@@ -1,0 +1,123 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { HOOK_PAUSE_FILE } from '@salidium/daemon';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { requestedHelp, unknownInstallerOption } from './commandHelp.ts';
+import { PAUSE_POLICY } from './pauseOnRun.ts';
+
+const MAIN = join(dirname(fileURLToPath(import.meta.url)), 'main.ts');
+const homes: string[] = [];
+
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
+/** The real command, with every folder it could write to inside one throwaway folder. */
+function salidium(args: string[], prepare: (root: string) => void = () => {}) {
+  const root = mkdtempSync(join(tmpdir(), 'salidium-help-'));
+  homes.push(root);
+  mkdirSync(join(root, 'codex'));
+  prepare(root);
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ['--conditions=development', MAIN, ...args],
+    {
+      encoding: 'utf8',
+      timeout: 20_000,
+      env: {
+        PATH: '/usr/bin:/bin',
+        HOME: root,
+        SALIDIUM_HOME: join(root, 'salidium'),
+        CLAUDE_CONFIG_DIR: join(root, 'claude'),
+        CODEX_HOME: join(root, 'codex'),
+        XDG_DATA_HOME: join(root, 'share'),
+        SALIDIUM_PORT: '0',
+      },
+    },
+  );
+  return { root, status, stdout, stderr };
+}
+
+let everything = '';
+beforeAll(() => {
+  everything = salidium(['--help']).stdout;
+});
+
+describe('--help after a command', () => {
+  it('prints the help of that command and does not run it', () => {
+    const { root, status, stdout } = salidium(['install-hooks', 'codex', '--help']);
+    expect(status).toBe(0);
+    expect(stdout).toContain('salidium install-hooks [claude-code|codex|all]');
+    expect(stdout).not.toContain('salidium pause');
+    expect(readdirSync(join(root, 'codex'))).toEqual([]);
+    expect(existsSync(join(root, 'salidium'))).toBe(false);
+  });
+
+  it('leaves a pause in place', () => {
+    const marker = join('salidium', HOOK_PAUSE_FILE);
+    const { root, status } = salidium(['pin', '-h'], (folder) => {
+      mkdirSync(dirname(join(folder, marker)), { recursive: true });
+      const now = Date.now();
+      writeFileSync(
+        join(folder, marker),
+        JSON.stringify({
+          version: 1,
+          reason: 'manual',
+          pausedAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + 3_600_000).toISOString(),
+        }),
+      );
+    });
+    expect(status).toBe(0);
+    expect(existsSync(join(root, marker))).toBe(true);
+  });
+
+  it('is there for every command a person can run', () => {
+    expect(requestedHelp(['--json', '--help'], everything)).toBe(everything);
+    for (const [command, policy] of Object.entries(PAUSE_POLICY)) {
+      if (policy === 'worker' || command.startsWith('-')) continue;
+      for (const flag of ['--help', '-h'])
+        expect(requestedHelp([command, 'x', flag], everything)).toContain('salidium');
+    }
+    const service = requestedHelp(['service', 'install', '--help'], everything);
+    expect(service?.match(/salidium service/g)).toHaveLength(5);
+    expect(service).not.toContain('salidium config');
+    expect(requestedHelp(['mcp', '--help'], everything)).toContain('Take the Salidium MCP server');
+    expect(requestedHelp(['start'], everything)).toBeUndefined();
+  });
+});
+
+describe('a misspelled option of an installer', () => {
+  it('stops it before it writes anything', () => {
+    const { root, status, stderr } = salidium(['install-hooks', 'codex', '--dryrun']);
+    expect(status).toBe(2);
+    expect(stderr).toContain('--dryrun');
+    expect(stderr).toContain('salidium install-hooks --help');
+    expect(readdirSync(join(root, 'codex'))).toEqual([]);
+  });
+
+  it('is told from the options each one has', () => {
+    for (const line of [
+      'mcp install all --dry-run --config-dir=/x --command=salidium --with-guardrails --json',
+      'mcp install codex --config-dir /x --fail-on-risk high',
+      'mcp uninstall --dry-run',
+      'mcp --stdio',
+      'setup --companion --stack --no-companion --name=x --url=http://x --no-daemon --yes -y',
+      'install-hooks codex --quiet --no-resume',
+      'service status --json',
+      'status --watcher',
+    ])
+      expect(unknownInstallerOption(line.split(' ')), line).toBeUndefined();
+    for (const [line, option] of [
+      ['mcp install --dryrun', '--dryrun'],
+      ['--json mcp uninstall --dry-run=1 --all', '--all'],
+      ['setup --compaion', '--compaion'],
+      ['service install --at-login=no', '--at-login=no'],
+      ['uninstall-hooks -n', '-n'],
+    ] as const)
+      expect(unknownInstallerOption(line.split(' ')), line).toBe(option);
+  });
+});

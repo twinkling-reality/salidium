@@ -1,0 +1,66 @@
+import { CHECK_SESSION_HELP } from './commands/checkSession.ts';
+import { COMPANION_HELP } from './commands/companion.ts';
+import { SETUP_HELP } from './commands/setup.ts';
+
+/*
+ * What is decided before a command runs: whether a person only asked what it does, and whether they
+ * misspelled an option of a command that changes other programs' settings.
+ */
+
+const OWN_HELP: Record<string, string> = {
+  'check-session': CHECK_SESSION_HELP,
+  companion: COMPANION_HELP,
+  setup: SETUP_HELP,
+};
+
+const EVERYWHERE = ['--yes', '-y', '--no-open', '--json', '--quiet', '--no-resume'];
+
+/** The options of the commands that write to an agent's settings or to the login items. */
+const INSTALLER_OPTIONS: Record<string, readonly string[]> = {
+  'install-hooks': [],
+  'uninstall-hooks': [],
+  service: [],
+  setup: ['--companion', '--no-companion', '--stack', '--name', '--url', '--no-daemon'],
+  mcp: [
+    '--dry-run',
+    '--config-dir',
+    '--command',
+    '--with-guardrails',
+    '--guardrails',
+    '--agent-hooks',
+    '--fail-on-risk',
+  ],
+};
+
+function words(argv: readonly string[]): string[] {
+  return argv.filter((value) => !value.startsWith('-'));
+}
+
+/** The help to print instead of running anything, when `--help` or `-h` is anywhere in `argv`. */
+export function requestedHelp(argv: readonly string[], everything: string): string | undefined {
+  if (!argv.includes('--help') && !argv.includes('-h')) return undefined;
+  const command = words(argv)[0];
+  if (command === undefined) return everything;
+  const own = Object.hasOwn(OWN_HELP, command) ? OWN_HELP[command] : undefined;
+  if (own) return own;
+  const lines: string[] = [];
+  let inside = false;
+  for (const line of everything.split('\n')) {
+    // A line with two spaces starts an entry, deeper ones belong to it, and a blank one ends them.
+    if (!line.startsWith('   ')) inside = `${line} `.startsWith(`  salidium ${command} `);
+    if (inside) lines.push(line);
+  }
+  return lines.length > 0
+    ? `Usage:\n${lines.join('\n')}\n\nAll commands: salidium --help\n`
+    : everything;
+}
+
+/** The first option an installer does not have. It would otherwise do its work without a word. */
+export function unknownInstallerOption(argv: readonly string[]): string | undefined {
+  const [command, action] = words(argv);
+  if (command === undefined || !Object.hasOwn(INSTALLER_OPTIONS, command)) return undefined;
+  // `salidium mcp` alone is the server, which agents start with whatever they were told to.
+  if (command === 'mcp' && action === undefined) return undefined;
+  const known = [...EVERYWHERE, ...(INSTALLER_OPTIONS[command] ?? [])];
+  return argv.find((value) => value.startsWith('-') && !known.includes(value.split('=')[0] ?? ''));
+}

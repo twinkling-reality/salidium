@@ -11,6 +11,7 @@ import {
   SqliteStore,
   startDaemon,
 } from '@salidium/daemon';
+import { requestedHelp, unknownInstallerOption } from './commandHelp.ts';
 import { runCheckSessionCommand } from './commands/checkSession.ts';
 import { type CompanionCliIo, runCompanionCommand } from './commands/companion.ts';
 import { doctorCommand } from './commands/doctor.ts';
@@ -193,6 +194,8 @@ Usage:
   salidium audit-claims         Measure the claim classifier against every session in your store
                                 --sample=N (default 8), --only=rule, --seed=N, --limit=N, --json
 
+Add --help to any command to see only its own lines; nothing runs.
+
 First-run options:
   --yes, -y                    Approve detected provider configuration without a prompt
   --no-open                    Start Salidium without opening a browser
@@ -241,6 +244,18 @@ function terminalIo(): CompanionCliIo {
 }
 
 async function main(argv: string[]): Promise<number> {
+  // Before the pause is cleared or anything runs: asking what a command does must not do it.
+  const help = requestedHelp(argv, HELP);
+  if (help !== undefined) {
+    process.stdout.write(help);
+    return 0;
+  }
+  const unknown = unknownInstallerOption(argv);
+  if (unknown !== undefined) {
+    const command = argv.find((value) => !value.startsWith('-'));
+    process.stderr.write(`Unknown option: ${unknown}. See: salidium ${command} --help\n`);
+    return 2;
+  }
   const assumeYes = argv.includes('--yes') || argv.includes('-y');
   const noOpen = argv.includes('--no-open');
   const jsonOutput = argv.includes('--json');
@@ -497,7 +512,7 @@ async function main(argv: string[]): Promise<number> {
       });
     case 'mcp':
       // Any other word: the server would wait on the terminal without a sign that nothing happened.
-      if (arg !== undefined && !arg.startsWith('-'))
+      if (positional.slice(1).some((value) => !value.startsWith('-')))
         return runMcpInstallCommand(argv, { json: jsonOutput });
       return runMcpCommand(salidiumHome);
     case 'hook':
