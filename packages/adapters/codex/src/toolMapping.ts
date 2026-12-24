@@ -284,7 +284,7 @@ export function parseShellFunctionArgs(args: Record<string, unknown>): string {
 const EXEC_CALL = /tools\.exec_command\s*\(\s*\{([\s\S]*?)\}\s*\)/g;
 // The key is written bare (`cmd:`) or, as in a fifth of real cells, quoted like JSON (`"cmd":`).
 const CMD_LITERAL =
-  /(?:\bcmd|"cmd"|'cmd')\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)/;
+  /(?:\bcmd|"cmd"|'cmd')\s*:\s*("(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`)/;
 
 /** Best-effort extraction of shell commands from a code-mode JS cell. */
 export function extractCodeCellCommands(script: string): string[] {
@@ -298,7 +298,13 @@ export function extractCodeCellCommands(script: string): string[] {
 }
 
 /** Every text written out in a script. An escaped character outside one is stepped over. */
-const TEXT_LITERAL = /\\[\s\S]|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`/g;
+const TEXT_LITERAL =
+  /\\[\s\S]|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`/g;
+/** As above, past the comments, since a quote in one of them hides the texts after it. */
+const TEXT_OUTSIDE_COMMENTS = new RegExp(
+  `//[^\\n]*|/\\*[\\s\\S]*?\\*/|${TEXT_LITERAL.source}`,
+  'g',
+);
 
 /**
  * The commands of a code cell and the texts its script writes out, since a script can also build a
@@ -306,24 +312,34 @@ const TEXT_LITERAL = /\\[\s\S]|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\
  */
 export function codeCellTexts(script: string): string[] {
   const texts = new Set(extractCodeCellCommands(script));
-  for (const m of script.matchAll(TEXT_LITERAL))
-    if (!m[0].startsWith('\\')) texts.add(decodeLiteral(m[0]));
+  for (const pattern of [TEXT_LITERAL, TEXT_OUTSIDE_COMMENTS])
+    for (const m of script.matchAll(pattern))
+      if (/^["'`]/.test(m[0])) texts.add(decodeLiteral(m[0]));
   return [...texts];
 }
 
+const ESCAPE = /\\(?:u\{([0-9a-f]{1,6})\}|u([0-9a-f]{4})|x([0-9a-f]{2})|(\r\n|[\s\S]))/gi;
+const NAMED_ESCAPE: Record<string, string> = {
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  b: '\b',
+  f: '\f',
+  v: '\v',
+  0: '\0',
+  '\n': '',
+  '\r\n': '',
+};
+
+/** The value of a text as a script writes it, quotes included. */
 function decodeLiteral(lit: string): string {
-  const q = lit[0];
-  const inner = lit.slice(1, -1);
-  if (q === '"') {
-    try {
-      return JSON.parse(lit) as string;
-    } catch {
-      return inner;
-    }
-  }
-  return inner.replace(/\\(['`\\nrt])/g, (_, c: string) =>
-    c === 'n' ? '\n' : c === 'r' ? '\r' : c === 't' ? '\t' : c,
-  );
+  return lit
+    .slice(1, -1)
+    .replace(ESCAPE, (all, braced?: string, four?: string, two?: string, one = '') => {
+      const code = Number.parseInt(braced ?? four ?? two ?? '', 16);
+      if (Number.isNaN(code)) return NAMED_ESCAPE[one] ?? one;
+      return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    });
 }
 
 /** Paths named in an apply_patch payload ("*** Update File: path", "*** Add File:", "*** Delete File:"). */
