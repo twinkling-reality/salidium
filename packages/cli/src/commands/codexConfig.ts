@@ -286,8 +286,6 @@ export function setCodexServer(text: string, server: ServerCommand): string {
   ] as const;
   let next: string;
   if (own) {
-    if (entryOf(own, 'url'))
-      throw new Error(`its ${SERVERS}.${NAME} is a server at a url, which is not Salidium's own`);
     const missing = wanted.filter(([key]) => !entryOf(own, key));
     const edits = wanted.flatMap(([key, value]) => {
       const entry = entryOf(own, key);

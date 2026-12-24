@@ -164,16 +164,8 @@ function jsonServerFile(text: string, path: string): ServerFile {
     throw new Error('its mcpServers.salidium is not an object');
   return {
     current: () => entry,
-    set: (server) => {
-      if (entry?.url !== undefined)
-        throw new Error(
-          "its mcpServers.salidium is a server at a url, which is not Salidium's own",
-        );
-      return settingsJson({
-        ...settings,
-        mcpServers: { ...servers, salidium: { ...entry, ...server } },
-      });
-    },
+    set: (server) =>
+      settingsJson({ ...settings, mcpServers: { ...servers, salidium: { ...entry, ...server } } }),
     remove: () => settingsJson({ ...settings, mcpServers: others }),
   };
 }
@@ -241,9 +233,12 @@ function changeClient(
         : codexServerFile(previous ?? '');
     const current = file.current();
     if (options.uninstall && !current) return { ...entry, status: 'not-present' };
-    if (options.uninstall && current && !isOurs(current, options.command?.trim())) {
+    // An entry that starts nothing has nothing to lose, and `install` completes it.
+    const starts = current?.command !== undefined || current?.url !== undefined;
+    if (current && (starts || options.uninstall) && !isOurs(current, options.command?.trim())) {
       const reason = 'its server named salidium is not the one Salidium adds';
-      return { ...entry, status: 'kept', reason };
+      if (options.uninstall) return { ...entry, status: 'kept', reason };
+      throw new Error(`${reason}. Rename that server or take it out, then run this again`);
     }
     if (
       !options.uninstall &&

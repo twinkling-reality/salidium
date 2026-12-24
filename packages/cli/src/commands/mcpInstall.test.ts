@@ -78,7 +78,7 @@ matrix = [
   ["a"],
 ]
 `;
-    const { ok, entry, after } = codex(file("'old'", '[\n  "x",\n]'));
+    const { ok, entry, after } = codex(file("'npx'", '[\n  "salidium@0.8.0", "mcp",\n]'));
     expect(ok).toBe(true);
     expect(entry?.status).toBe('updated');
     expect(after).toBe(file('"salidium"', '["mcp"]'));
@@ -89,7 +89,7 @@ matrix = [
     ['a quoted name', '[mcp_servers."salidium"]'],
     ['spaces in the name', '  [ mcp_servers . salidium ]'],
   ])('finds its entry with %s', (_, header) => {
-    const { after } = codex(`${header}\ncommand = "old"\nargs = ["mcp"]\n`);
+    const { after } = codex(`${header}\ncommand = "salidium.cmd"\nargs = ["mcp"]\n`);
     expect(after).toBe(`${header}\ncommand = "salidium"\nargs = ["mcp"]\n`);
   });
 
@@ -103,9 +103,22 @@ matrix = [
   });
 
   it.each([
-    ['one line', '[mcp_servers]\nsalidium = { command = "old" }\n', 'on a line of its own'],
-    ['dotted keys', 'mcp_servers.salidium.command = "old"\n', 'on a line of its own'],
-    ['a url', '[mcp_servers.salidium]\nurl = "http://127.0.0.1:1"\n', 'at a url'],
+    [
+      'one line',
+      '[mcp_servers]\nsalidium = { command = "npx", args = ["salidium", "mcp"] }\n',
+      'on a line of its own',
+    ],
+    [
+      'dotted keys',
+      'mcp_servers.salidium.command = "npx"\nmcp_servers.salidium.args = ["salidium", "mcp"]\n',
+      'on a line of its own',
+    ],
+    ['a url', '[mcp_servers.salidium]\nurl = "http://127.0.0.1:1"\n', 'Rename'],
+    [
+      'another command',
+      '[mcp_servers.salidium]\ncommand = "/opt/mine"\nargs = ["mcp"]\n',
+      'Rename',
+    ],
     ['a broken line', 'model = "m\n[features]\n', 'line 1 is not valid TOML'],
     ['a setting twice', 'model = "a"\nmodel = "b"\n', 'sets model twice'],
     ['a table that is also a setting', '[a.b]\n[a]\nb = 1\n', 'sets a.b twice'],
@@ -123,7 +136,7 @@ describe('mcp install in a JSON configuration', () => {
   it('keeps the other settings of its entry, and numbers as they are written', () => {
     const home = makeHome({
       '.claude.json':
-        '{"account": 9007199254740993, "ratio": 1.0, "mcpServers": {"salidium": {"type": "stdio", "command": "old", "args": [], "env": {"SALIDIUM_HOME": "/data"}}}}',
+        '{"account": 9007199254740993, "ratio": 1.0, "mcpServers": {"salidium": {"type": "stdio", "command": "npx", "args": ["salidium@0.8.0", "mcp"], "env": {"SALIDIUM_HOME": "/data"}}}}',
     });
     expect(installMcpClientConfigs({ baseDir: home, targets: ['claude-code'] }).ok).toBe(true);
     const text = readFileSync(join(home, '.claude.json'), 'utf8');
@@ -141,6 +154,10 @@ describe('mcp install in a JSON configuration', () => {
     ['servers in a list', '{"mcpServers": [{"name": "mine"}]}'],
     ['an entry that is not an object', '{"mcpServers": {"salidium": "off"}}'],
     ['an entry at a url', '{"mcpServers": {"salidium": {"url": "http://127.0.0.1:1"}}}'],
+    [
+      'an entry with a command of its own',
+      '{"mcpServers": {"salidium": {"command": "node", "args": ["/work/salidium/mine.js"]}}}',
+    ],
     ['a trailing comma', '{"mcpServers": {},}'],
   ])('refuses %s and changes nothing', (_, text) => {
     const home = makeHome({ '.cursor/mcp.json': text });
