@@ -166,6 +166,53 @@ describe('a list of keys without values', () => {
       expect(redact(`API_KEY=\n${mark}PIN=482193`)).toBe(`API_KEY=\n${mark}PIN=[SECRET#1]`);
   });
 
+  it.each([
+    'DBPASS',
+    'PGPASS',
+    'ROOTPW',
+    'MYSQLPWD',
+    'DB_PSWD',
+    'PASSCODE',
+    'PIN_CODE',
+    'MFA_CODE',
+    'WIFI_PSK',
+    'DB_PASSWORD_PROD',
+    'DB_PASSWORD_TEST',
+    'PASSWORD_ADMIN',
+    'ADMIN_PASS1',
+    'SECRET_KEY_BASE',
+    'API_KEY_2',
+    'TOKEN_1',
+    'PASSWORDS',
+    'CREDENTIALS_JSON',
+    'db.pass.old',
+    'PWD',
+  ])('hides even a plain value when its name says that it is one: %s', (name) => {
+    for (const value of ['dragonfly', 'blue-horse', '48213377', 'DRAGONFLY']) {
+      expect(redact(`API_KEY=\n${name}=${value}\nPORT=8080`)).toBe(
+        `API_KEY=\n${name}=[SECRET#1]\nPORT=8080`,
+      );
+      expect(redactHunk(['+API_KEY=', `+${name}=${value}`])).not.toContain(value);
+    }
+  });
+
+  it.each([
+    'PASSWORD_MIN_LENGTH=12',
+    'TOKEN_TTL=3600',
+    'JWT_SECRET_NAME=order-service',
+    'PASSWORD_FILE=/run/secrets/db',
+    'MAX_TOKENS=4096',
+    'TOKENIZER=whisper',
+    'PWD=/home/bob/app',
+    'OLDPWD=/home/bob',
+    'COUNTRY_CODE=498211',
+    'AUTHOR=bob-miller',
+    'BYPASS=localhost',
+  ])('keeps a plain value of a name that is only about one: %s', (line) => {
+    const text = `API_KEY=\n${line}\nPORT=8080`;
+    expect(redact(text)).toBe(text);
+  });
+
   it('hides the address of a second credential', () => {
     expect(redact(`AUTH_TOKEN=\nAPI_KEY=https://a.test/h/${VALUE}`)).toBe(
       'AUTH_TOKEN=\nAPI_KEY=[SECRET#1]',

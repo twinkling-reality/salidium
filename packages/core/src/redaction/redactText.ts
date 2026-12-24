@@ -163,9 +163,33 @@ const ENV_PARAMETER = /(?:[^\s"'`\\;|()<>,}[\]&#]|\[[^\s"'`\\[\]]*\])*/y;
  */
 const NEXT_KEY =
   /[#+-]{0,2}(?:(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[a-z]+\d{0,3}(?:[_.-][a-z]+\d{0,3})+|[A-Z]{2,12}|[A-Z]?[a-z]{3,15})(?:[ \t]{1,3}=(?!=)|(=)(?!=)|[ \t]{0,3}:(?=\s|$))|[A-Za-z]{1,30}[ \t]{0,3}:(?=\s|$))/y;
-/** Names of a credential that are too short or too common to be looked for everywhere. */
-const SHORT_CREDENTIAL_NAME =
-  /(?:^|[_.-])(?:pass|pwd?|psw|pin|t?otp|pat|key|auth|salt|seed|(?:recovery|backup|access|auth|login)[_.-]?codes?)$/i;
+/**
+ * What makes the name of a key after an empty one a credential's, wherever it stands: people glue it
+ * to another word and add an environment or a number (`DBPASS`, `DB_PASSWORD_TEST`, `API_KEY_2`).
+ * The short ones count only where a word ends, and not in the words that happen to end in them.
+ */
+const CREDENTIAL_IN_NAME = new RegExp(
+  `${[
+    '(?<!com|by)pass(?!ive|enger|thr)|p(?:as)?sw|pw|psk|secret|credential|token(?!i[sz])|phrase|mnemonic',
+    'contrasen|kennwort|senha',
+    '(?:(?<!s)pin|(?<!com|ex)pat|(?<!mon|tur|hoc|joc|don|whis)key|auth|salt|seed|otp|mfa|2fa|tfa|cvv|cvc|cred)s?(?![a-z])',
+    '(?<!(?:error|exit|status|return|response|country|lang|language|locale|region|area|zip|post|postal|currency|source)[_.-]?|bar|vs|uni|en|de|op)codes?(?![a-z])',
+  ].join('|')}`,
+  'i',
+);
+/** The end of a name that is about a credential and holds none, and a number of model tokens. */
+const ABOUT_CREDENTIAL =
+  /(?:^|[_.-])(?:limit|length|len|size|count|ttl|expir(?:y|es|ation)(?:[_.-]in)?|timeout|url|uri|endpoint|path|file|dir|name|id|type|mode|method|provider|enabled|disabled|required|algorithm|alg|policy|issuer|audience|rounds|interval|days|hours|minutes|seconds|format|prefix|header|scopes?)$/i;
+const TOKEN_COUNT = /(?:^|[_.-])(?:max|min|num|total|input|output|context|prompt|completion)[_.-]/i;
+
+/** Whether the name of the key after an empty one says that its value is a credential. */
+function namesCredential(name: string, value: string): boolean {
+  if (NAMES_CREDENTIAL.test(name)) return true;
+  if (!CREDENTIAL_IN_NAME.test(name) || ABOUT_CREDENTIAL.test(name)) return false;
+  if (/tokens$/i.test(name) && TOKEN_COUNT.test(name) && /^\d{1,7}$/.test(value)) return false;
+  // The folder a shell is in, which `env` prints.
+  return !(/^(?:old)?pwd$/i.test(name) && value.startsWith('/'));
+}
 const MODEL =
   'claude|gpt|o\\d|gemini|gemma|llama\\d?|mistral|mixtral|qwen\\d?|deepseek|grok|whisper|dall-e|text-embedding';
 /**
@@ -764,7 +788,7 @@ function nextKeyValue(
   const whole = text.slice(from, end);
   if (whole.length < (sure ? 6 : 12) || shannonEntropy(whole) < (sure ? 2 : 3.5)) return undefined;
   const name = text.slice(from, start - 1).replace(/^[#+-]+/, '');
-  const named = NAMES_CREDENTIAL.test(name) || SHORT_CREDENTIAL_NAME.test(name);
+  const named = namesCredential(name, secret);
   if (secret.length < (named ? 3 : 6)) return undefined;
   return { start, end, secret, entropy: 0, named, listed: true };
 }
