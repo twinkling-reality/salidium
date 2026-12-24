@@ -8,6 +8,7 @@ import {
   isOwnText,
   ownEntry,
   REDUCER_VERSION,
+  type Redactor,
   type RunState,
   redactEvent,
   summarizeSession,
@@ -180,7 +181,7 @@ export class SessionCoordinator {
   readonly state: RunState;
   private readonly store: SalidiumStore;
   private readonly listener: CoordinatorListener;
-  private readonly redactor = createRedactor();
+  private readonly redactor: Redactor;
   private readonly seen: Set<string>;
   private readonly commands = new Map<string, string>();
   private readonly withheld: WithheldSteps;
@@ -230,6 +231,7 @@ export class SessionCoordinator {
     this.opts = opts;
     this.explainerChoice = explainerChoice;
     this.withheld = new WithheldSteps(state);
+    this.redactor = createRedactor(state.counters.redactions);
     this.nextSeq = state.latestSeq + 1;
     this.lastCheckpointSeq = state.latestSeq;
     this.eventsSinceCheckpoint = 0;
