@@ -423,13 +423,18 @@ function isTestPath(path: string, roleKind?: string | null): boolean {
 /**
  * Ranks a modified file by supervisory salience so inline prose names the top 1 to 2 spine files
  * rather than dumping an unranked list of filenames.
+ *
+ * A recorded change whose lines nobody counted may be the largest, so it weighs as much as the
+ * largest one that was counted, and stands after it.
  */
 export function scoreFileSalience(
   file: FileRow,
   untouchedByTarget: ReadonlyMap<string, number>,
   coModifiedByTarget: ReadonlyMap<string, number>,
+  largestChurn = 0,
 ): number {
-  const churn = file.linesAdded + file.linesRemoved;
+  const counted = file.linesAdded + file.linesRemoved;
+  const churn = counted === 0 && file.linesUnknown && !file.aside ? largestChurn : counted;
   const unverifiedBoost = isUnchecked(file) ? 40 : 0;
   const untouchedCallers = untouchedByTarget.get(file.path) ?? 0;
   const coModPeers = coModifiedByTarget.get(file.path) ?? 0;
@@ -649,6 +654,9 @@ export function composeCanvasBrief(
   );
 
   // Rank modified files by salience (prioritizing active delta files when delta mode is engaged)
+  const largestChurn = Math.max(0, ...files.map((f) => f.linesAdded + f.linesRemoved));
+  const salience = (file: FileRow) =>
+    scoreFileSalience(file, untouchedByTarget, coModifiedByTarget, largestChurn);
   const rankedFiles = [...files].sort((a, b) => {
     if (delta) {
       const aDrift = delta.driftByPath[a.path] ?? 'unchanged';
@@ -658,8 +666,8 @@ export function composeCanvasBrief(
       if (bActive !== aActive) return bActive - aActive;
     }
     const diff =
-      scoreFileSalience(b, untouchedByTarget, coModifiedByTarget) -
-      scoreFileSalience(a, untouchedByTarget, coModifiedByTarget);
+      salience(b) - salience(a) ||
+      Number(a.linesUnknown ?? false) - Number(b.linesUnknown ?? false);
     if (diff !== 0) return diff;
     return b.lastChangedAt.localeCompare(a.lastChangedAt);
   });

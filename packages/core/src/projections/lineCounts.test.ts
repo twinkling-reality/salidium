@@ -86,6 +86,23 @@ describe('lines that nobody counted', () => {
     );
   });
 
+  it('names a recorded change of unknown size in the brief before a small one, a guess after it', () => {
+    const named = (file: { recorded: boolean }) => {
+      const view = session((b) => [
+        ...b.edit('e1', '/repo/src/large.ts', 90, 30),
+        ...b.edit('e2', '/repo/src/small.ts', 2, 1),
+        ...b.edit('e3', '/repo/src/tiny.ts', 1, 0),
+        ...b.edit('e4', '/repo/src/open.ts', 0, 0),
+      ]);
+      const open = view.changes.files.find((one) => one.path === '/repo/src/open.ts');
+      if (!open) throw new Error('no file');
+      Object.assign(open, { linesUnknown: true }, file.recorded ? {} : { aside: true });
+      return composeCanvasBrief(view).moves[0]?.plainText;
+    };
+    expect(named({ recorded: true })).toMatch(/large\.ts.*open\.ts.*\+2 more/);
+    expect(named({ recorded: false })).toMatch(/large\.ts.*small\.ts.*\+2 more/);
+  });
+
   it('counts a file that only a command names neither as checked nor as unchecked', () => {
     const view = session((b) => [
       ...b.edit('e1', '/repo/src/pay.ts', 12, 3),
