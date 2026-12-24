@@ -155,7 +155,7 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
       return 0;
     }
     process.stdout.write(
-      renderBriefReport(briefPayload, {
+      renderBriefReport(view, briefPayload, {
         width: flag('width') ? Number(flag('width')) : undefined,
         project: pathBasename(picked.cwd),
         agent: providerDisplayName(picked.provider, daemonInfo.providers),

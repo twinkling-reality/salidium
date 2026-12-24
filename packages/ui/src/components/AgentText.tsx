@@ -1,8 +1,7 @@
-import type { SessionView } from '@salidium/core';
+import { lastExchange, type SessionView } from '@salidium/core';
 import type { ReactNode } from 'react';
 import { type TextBlock, textBlocks, textParts } from '../lib/agentText.ts';
 import { cleanSessionTitle, timeOfDay } from '../lib/format.ts';
-import { lastExchange } from '../lib/lastExchange.ts';
 
 type Item = Extract<TextBlock, { kind: 'item' }>;
 

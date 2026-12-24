@@ -82,6 +82,7 @@ describe('renderReport control characters', () => {
 
   it('says what changed and what to do next in plain words, without control characters', () => {
     const out = renderBriefReport(
+      view({ turns: [] }),
       {
         sessionId: 'claude-code:s1',
         brief: {
@@ -175,11 +176,71 @@ describe('renderReport control characters', () => {
     );
 
     expect(out).toContain('SALIDIUM BRIEF');
-    expect(out).toContain('EXECUTIVE BRIEF');
+    expect(out).toContain('✕ 1 of 2 tests failed');
+    // A paragraph made from file names said "Removed a.js, b.js" of a file that was only changed.
+    expect(out).not.toContain('Updated daemon.ts');
     expect(out).toContain('Since last passing check: 1 file changed after a full');
     expect(out).toContain('README.md (+1 -0): changed, and no check covers it');
     expect(out).toContain('WHAT TO DO NEXT');
     expect(out).not.toMatch(/epistemic|counterfactual|invalidated/i);
     expect(out).toContain('Revert edits to `daemon.ts`.');
+  });
+
+  describe('the last request and the last answer', () => {
+    const REQUEST = `Round the prices.\n\n${'Keep the old name. '.repeat(30)}\n1. Say what you did not test.`;
+    const ANSWER = [
+      'The prices are rounded.',
+      '',
+      '| Check | Result |',
+      '| ----- | ------ |',
+      '| tests | passed |',
+      '',
+      '  if (cents)   round(cents);',
+      `- ${'a long point '.repeat(12)}`,
+      '✓ test 2 / 2',
+      'Not tested: refunds.',
+    ].join('\n');
+    const said = (answer?: string, index = 0, request = 'Round the prices.\n\n1. Keep the name.') =>
+      view({
+        report: { runtimeMs: 1000, ask: { text: request, at: `2026-12-20T1${index}:00:00.000Z` } },
+        strip: { status: 'idle' },
+        turns: [{ index: 0, startedAt: '2026-12-20T10:00:00.000Z', lastMessage: answer }],
+      });
+    const shown = (of: SessionView) =>
+      renderBriefReport(of, { sessionId: 's', brief: { moves: [] } } as never, opts);
+    const words = (text: string) => text.replace(/[│\s]+/g, ' ');
+
+    it('stand with their lines as they were written', () => {
+      const out = shown(said(ANSWER));
+      expect(out).toContain('LAST REQUEST');
+      expect(out).toContain('LAST ANSWER');
+      expect(out).toMatch(/^│ Round the prices\. +│\n│ +│\n│ 1\. Keep the name\. +│$/m);
+      expect(out).not.toContain('npx salidium open');
+      expect(words(out)).toContain(words('a long point '.repeat(12)).trim());
+      expect(out).toMatch(/^│ \| ----- \| ------ \| +│$/m);
+      expect(out).toMatch(/^│ {3}if \(cents\) {3}round\(cents\); +│$/m);
+      const lines = out.split('\n').filter((line) => line.startsWith('│'));
+      for (const line of lines) expect([...line]).toHaveLength(60);
+      // What an agent wrote never stands as a line of the report itself.
+      expect(out).not.toMatch(/^✓ test/m);
+    });
+
+    it('say when the last request has no answer yet', () => {
+      expect(shown(said())).toContain('No answer to this request is recorded.');
+      const earlier = shown(said('The first part is done.', 1));
+      expect(earlier).toContain('No answer to this request is recorded.');
+      expect(earlier).toContain('ANSWER TO AN EARLIER REQUEST');
+      expect(earlier).not.toContain('LAST ANSWER');
+    });
+
+    it('leaves a long request short in both reports, and says where the whole one is', () => {
+      const long = said(ANSWER, 0, REQUEST);
+      for (const out of [renderReport(long, opts), shown(long)]) {
+        expect(out).toContain('Round the prices.');
+        expect(out).not.toContain('Say what you did not test.');
+        expect(out).toContain('The whole request is on the page: npx salidium open');
+      }
+      expect(words(shown(long))).toContain('Not tested: refunds.');
+    });
   });
 });

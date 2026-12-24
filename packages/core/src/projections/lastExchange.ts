@@ -1,4 +1,4 @@
-import type { SessionView } from '@salidium/core';
+import type { SessionView } from './projectSession.ts';
 
 interface Said {
   text: string;
@@ -19,7 +19,6 @@ export function lastExchange(view: Pick<SessionView, 'turns' | 'report'>): LastE
   const { ask } = view.report;
   const words = ask?.text.replace(CLIENT_TAGS, '').trim();
   const answered = view.turns.findLast((turn) => turn.lastMessage?.trim());
-  const asked = view.turns.findLast((turn) => turn.prompt.trim());
   return {
     ...(words ? { request: { text: words, at: ask?.at } } : {}),
     ...(answered?.lastMessage
@@ -27,7 +26,7 @@ export function lastExchange(view: Pick<SessionView, 'turns' | 'report'>): LastE
           answer: {
             text: answered.lastMessage.trim(),
             at: answered.endedAt,
-            earlier: asked !== undefined && answered.index < asked.index,
+            earlier: ask?.at !== undefined && answered.startedAt < ask.at,
           },
         }
       : {}),

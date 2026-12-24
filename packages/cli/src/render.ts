@@ -1,8 +1,10 @@
 import {
   type CanvasViewAlgebraResult,
   type CompiledSteeringBrief,
+  clip,
   deltaCountsText,
   failingCheckText,
+  lastExchange,
   lineDelta,
   openFailures,
   pathBelow,
@@ -78,11 +80,21 @@ function wrap(raw: string, width: number): string[] {
   return out.length > 0 ? out : [''];
 }
 
+/** Keeps the lines of a text as they were written. Only one that is too long is wrapped, indented. */
+function asWritten(text: string, width: number): string[] {
+  return text.split('\n').flatMap((raw) => {
+    const line = plainLine(raw.replace(/\t/g, '    ')).trimEnd();
+    if (line.length <= width) return [line];
+    const indent = /^ */.exec(line)?.[0].slice(0, width >> 1) ?? '';
+    return wrap(line, width - indent.length).map((part) => indent + part);
+  });
+}
+
 /** A titled box. The title sits in the top rule, so it costs no extra line. */
-function box(title: string, body: string[], width: number): string[] {
+function box(title: string, body: string[], width: number, lay = wrap): string[] {
   const inner = width - 4;
   const head = `┌─ ${title} ${H.repeat(Math.max(0, width - title.length - 5))}┐`;
-  const lines = body.flatMap((l) => wrap(l, inner));
+  const lines = body.flatMap((l) => lay(l, inner));
   return [head, ...lines.map((l) => `│ ${l.padEnd(inner)} │`), `└${H.repeat(width - 2)}┘`];
 }
 
@@ -188,6 +200,18 @@ export interface RenderOptions {
   cwd?: string;
 }
 
+/** The same sentence as the web, first, because it is what a reader acts on. */
+function verdictLines(view: SessionView, width: number): string[] {
+  const { verdict } = view;
+  const { glance } = view.changes;
+  const sign = verdict.tone === 'pass' ? '✓ ' : verdict.tone === 'fail' ? '✕ ' : '';
+  return [
+    ...wrap(`${sign}${verdict.headline}`, width),
+    ...(verdict.because ? wrap(verdict.because, width) : []),
+    ...(verdict.headline.startsWith(glance) ? [] : wrap(glance, width)),
+  ];
+}
+
 export function renderReport(view: SessionView, opts: RenderOptions): string {
   const width = Math.min(Math.max(opts.width ?? process.stdout.columns ?? 80, 48), 100);
   const detail = opts.detail ?? 1;
@@ -202,14 +226,7 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
   out.push(`Status:   ${opts.status}`);
   out.push('');
 
-  // The same sentence as the web, first, because it is what a reader acts on.
-  const { verdict } = view;
-  const sign = verdict.tone === 'pass' ? '✓' : verdict.tone === 'fail' ? '✕' : '';
-  out.push(...wrap(`${sign ? `${sign} ` : ''}${verdict.headline}`, width));
-  if (verdict.because) out.push(...wrap(verdict.because, width));
-  const { glance } = view.changes;
-  if (!verdict.headline.startsWith(glance)) out.push(...wrap(glance, width));
-  out.push('');
+  out.push(...verdictLines(view, width), '');
 
   if (view.explained) out.push(...explained(view, view.explained, width), '');
 
@@ -222,7 +239,8 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
    * nothing else on the page states it.
    */
   if (r.ask) {
-    out.push(...box('ASKED', wrap(r.ask.text, width - 4), width), '');
+    // The beginning. `--brief` shows it whole.
+    out.push(...requestLines('ASKED', r.ask.text, width), '');
   }
 
   out.push('VERIFIED');
@@ -267,7 +285,7 @@ export function renderReport(view: SessionView, opts: RenderOptions): string {
   out.push('REVIEW');
   if (attention.length === 0)
     out.push(
-      verdict.tone === 'fail' || verdict.tone === 'attention'
+      view.verdict.tone === 'fail' || view.verdict.tone === 'attention'
         ? '  No other warnings.'
         : '  Nothing needs you.',
     );
@@ -311,7 +329,38 @@ const DRIFT_WORDS: Record<
   unchanged: 'not changed',
 };
 
-export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): string {
+/** What a person asked. A long request would push all the rest off the screen. */
+function requestLines(title: string, text: string, width: number): string[] {
+  const most = 300;
+  if (text.replace(/\s+/g, ' ').trim().length <= most) return box(title, [text], width, asWritten);
+  return [
+    ...box(title, [clip(text, most)], width),
+    ...wrap('The whole request is on the page: npx salidium open', width),
+  ];
+}
+
+/** What the person asked for last, and what the agent answered last, whole as on the page. */
+function exchangeLines(view: SessionView, width: number): string[] {
+  const { request, answer } = lastExchange(view);
+  const { whatNow } = view.report;
+  const out: string[] = [];
+  if (request) out.push(...requestLines('LAST REQUEST', request.text, width), '');
+  if (request && (!answer || answer.earlier)) {
+    const yet = view.strip.status === 'working' ? ' yet' : '';
+    out.push(...wrap(`No answer to this request is recorded${yet}.`, width));
+    if (whatNow?.author === 'agent') out.push(...wrap(`Latest update: ${whatNow.text}`, width));
+    out.push('');
+  }
+  const title = answer?.earlier ? 'ANSWER TO AN EARLIER REQUEST' : 'LAST ANSWER';
+  if (answer) out.push(...box(title, [answer.text], width, asWritten), '');
+  return out;
+}
+
+export function renderBriefReport(
+  view: SessionView,
+  payload: BriefPayload,
+  opts: RenderOptions,
+): string {
   const width = Math.min(Math.max(opts.width ?? process.stdout.columns ?? 80, 48), 100);
   const out: string[] = [];
 
@@ -319,15 +368,11 @@ export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): s
   out.push(`Project:   ${opts.project}`);
   out.push(`Agent:     ${opts.agent}`);
   out.push(`Status:    ${opts.status}`);
-  out.push(`Archetype: ${payload.brief.archetype} (${payload.brief.mode})`);
   out.push('');
 
-  const briefLines: string[] = [];
-  payload.brief.moves.forEach((move, idx) => {
-    if (idx > 0) briefLines.push('');
-    briefLines.push(`[${idx + 1}/${payload.brief.moves.length}] ${move.plainText}`);
-  });
-  out.push(...box('EXECUTIVE BRIEF', briefLines, width), '');
+  out.push(...verdictLines(view, width), '');
+  if (view.explained) out.push(...explained(view, view.explained, width), '');
+  out.push(...exchangeLines(view, width));
 
   if (payload.delta) {
     const d = payload.delta;

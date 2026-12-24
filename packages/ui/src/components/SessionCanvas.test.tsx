@@ -2139,6 +2139,7 @@ describe('SessionCanvas', () => {
     if (!first || !last) throw new Error('the session has two turns');
     first.lastMessage = 'The first part is in.';
     last.lastMessage = undefined;
+    if (view.report.ask) view.report.ask.at = last.startedAt;
     const page = () => renderToStaticMarkup(<LastExchange view={view} />);
     expect(page()).toContain('No answer to this request is recorded.');
     expect(page()).toMatch(/Answer to an earlier request.*The first part is in\./);
