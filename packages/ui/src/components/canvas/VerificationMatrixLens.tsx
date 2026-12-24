@@ -112,12 +112,14 @@ export function VerificationMatrixLens({
   const coverageNote =
     unverifiedFiles.length > 0
       ? uncoveredReason(view, unverifiedFiles.length)
-      : hasAside && view.verdict.tone === 'pass'
-        ? view.verdict.because
-        : view.verified.runs.find(
-            (run) =>
-              run.outcome === 'pass' && verifiedFiles.some((file) => file.verifiedBy === run.label),
-          )?.note;
+      : (view.verified.mayHaveChanged ??
+        (hasAside && view.verdict.tone === 'pass'
+          ? view.verdict.because
+          : view.verified.runs.find(
+              (run) =>
+                run.outcome === 'pass' &&
+                verifiedFiles.some((file) => file.verifiedBy === run.label),
+            )?.note));
 
   const visibleVerified = showAllVerified
     ? verifiedFiles

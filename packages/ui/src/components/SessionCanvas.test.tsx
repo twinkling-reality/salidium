@@ -839,6 +839,52 @@ describe('SessionCanvas', () => {
     expect(brief([]).split(text)).toHaveLength(2);
   });
 
+  it('says beside a covered file that a command may have changed it after its check', () => {
+    const view = makeSessionView();
+    const [first] = view.changes.files;
+    if (!first) throw new Error('the view has files');
+    const mayHaveChanged = 'A command may have changed daemon.ts after this check.';
+    const file = {
+      ...first,
+      verifiedAfter: true,
+      verificationLevel: 'test' as const,
+      mayHaveChanged,
+    };
+    const shown: SessionView = {
+      ...view,
+      changes: { ...view.changes, files: [file] },
+      verified: { ...view.verified, unverifiedFiles: [], mayHaveChanged },
+    };
+    const checks = renderToStaticMarkup(
+      <SessionCanvas
+        view={shown}
+        sessionId="sess-1"
+        provider="claude-code"
+        cwd="/repo"
+        displayedExplanation={undefined}
+        showingPersonalized={false}
+        hasAlternate={false}
+        personalizerOpen={false}
+        onClosePersonalizer={() => {}}
+        hasCurrentPresentation={false}
+        explanationStatus="disabled"
+        explanationCadence="off"
+        lens="verification"
+        onRef={() => {}}
+      />,
+    );
+    const inspector = renderToStaticMarkup(
+      <InlineEvidencePopover
+        target={{ kind: 'node', nodeKind: 'modified', path: file.path }}
+        view={shown}
+        onClose={() => {}}
+        onRef={() => {}}
+      />,
+    );
+    expect(checks.split(mayHaveChanged)).toHaveLength(2);
+    expect(inspector.split(mayHaveChanged)).toHaveLength(2);
+  });
+
   it('stays green when only a command names a file that changed after the check, and says so', () => {
     const view = makeSessionView();
     const [first, second] = view.changes.files;

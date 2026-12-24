@@ -426,6 +426,7 @@ export function InlineEvidencePopover({
                 ) : (
                   <span className="ev-popover-ver is-warn">Unverified since latest edit</span>
                 )}
+                <CheckNote note={matchedFile.mayHaveChanged} />
               </div>
             </div>
 
