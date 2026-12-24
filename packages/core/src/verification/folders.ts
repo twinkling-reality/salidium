@@ -2,7 +2,20 @@
 
 const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/])/;
 
+/** A session asks about the same few paths again and again, for every file against every run. */
+const cleaned = new Map<string, string>();
+
 function clean(path: string): string {
+  let out = cleaned.get(path);
+  if (out === undefined) {
+    if (cleaned.size >= 5000) cleaned.clear();
+    out = cleanPath(path);
+    cleaned.set(path, out);
+  }
+  return out;
+}
+
+function cleanPath(path: string): string {
   const parts: string[] = [];
   const text = path.replaceAll('\\', '/').replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
   const root = /^(?:[A-Za-z]:)?\//.exec(text)?.[0] ?? '';

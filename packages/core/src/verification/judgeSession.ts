@@ -16,8 +16,35 @@ export interface SessionJudgment {
   unseen?: Verification;
 }
 
-/** What the checks of a session show, for everything that states a verdict. */
+const lastJudgment = new WeakMap<RunState, { basis: string; judgment: SessionJudgment }>();
+
+/**
+ * What the checks of a session show, for everything that states a verdict. It is asked after almost
+ * every event, and helpers go on for thousands of them after a turn has ended. So the answer is kept
+ * until a file or a run changes: each change of one gives it the number of the event.
+ */
 export function judgeSession(state: RunState): SessionJudgment {
+  const basis = basisOf(state);
+  const known = lastJudgment.get(state);
+  if (known?.basis === basis) return known.judgment;
+  const judgment = judge(state);
+  lastJudgment.set(state, { basis, judgment });
+  return judgment;
+}
+
+function basisOf(state: RunState): string {
+  let runs = 0;
+  for (const run of state.verifications) runs += run.seq;
+  let files = 0;
+  let edits = 0;
+  for (const path in state.files) {
+    files += 1;
+    edits += state.files[path]?.lastChangeSeq ?? 0;
+  }
+  return `${state.verifications.length} ${runs} ${files} ${edits} ${state.cwd}`;
+}
+
+function judge(state: RunState): SessionJudgment {
   const passes = fullCodePasses(state.verifications);
   const covered = new Map<string, Verification>();
   const uncovered: FileState[] = [];
