@@ -146,3 +146,11 @@ describe('a line of a file change', () => {
     expect(out.findings).toBe(2);
   });
 });
+
+describe('a private key after another first line', () => {
+  it('is hidden with all that stands between the two', () => {
+    const begin = '-----BEGIN PRIVATE KEY-----';
+    const text = `a\n${begin}\nshort: ${VALUE}\n${begin}\n${RUN}\n-----END PRIVATE KEY-----\nb`;
+    expect(redact(text)).toBe('a\n[PRIVATE_KEY#1]\nb');
+  });
+});

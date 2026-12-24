@@ -111,9 +111,16 @@ export function privateKeys(text: string): KeySpan[] {
       const next = marks[i + 1];
       const limit = next?.index ?? text.length;
       const pair = next?.[1] === 'END' ? next : undefined;
-      const near = limit - after <= PEM_ANY_BODY;
-      const lines = pair && near ? undefined : keyLinesEnd(text, after, limit);
-      if (pair && (near || lines?.reached)) {
+      // Another first line in between, as of a key that was cut, does not end the search.
+      let close = i + 1;
+      const near = () => (marks[close]?.index ?? Number.POSITIVE_INFINITY) - after <= PEM_ANY_BODY;
+      while (near() && marks[close]?.[1] === 'BEGIN') close++;
+      const last = near() ? marks[close] : undefined;
+      const lines = last ? undefined : keyLinesEnd(text, after, limit);
+      if (last) {
+        end = last.index + last[0].length;
+        i = close;
+      } else if (pair && lines?.reached) {
         end = limit + pair[0].length;
         i++;
       } else if (lines) end = lines.end;
