@@ -10,6 +10,7 @@ import {
   useRef,
 } from 'react';
 import { useReturnFocus, useTakeFocus } from '../lib/useReturnFocus.ts';
+import { useSkipCovered } from '../lib/useSkipCovered.ts';
 
 const SheetLeaving = createContext<{ leaving: boolean; onLeft: () => void }>({
   leaving: false,
@@ -72,6 +73,7 @@ export function SheetSurface({
 
   useReturnFocus(!leaving && !modal, ref, view);
   useTakeFocus(!leaving && !modal, ref, view);
+  useSkipCovered(!leaving && !modal, ref);
 
   useLayoutEffect(() => {
     if (!leaving) return;
