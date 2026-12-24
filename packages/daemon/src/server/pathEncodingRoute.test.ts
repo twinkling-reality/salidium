@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { DaemonInfo, SessionSummary } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
@@ -16,6 +16,8 @@ import { createHttpServer } from './httpServer.ts';
  */
 const TOKEN = 'testtoken';
 const MALFORMED = ['%E0%A4%A', '%', 'claude-code%3A%ZZ'];
+/** The files that the interface is served with as they are, beside what is built. */
+const PUBLIC = join(import.meta.dirname, '../../../ui/public');
 let dir: string;
 let store: SqliteStore;
 let registry: SessionRegistry;
@@ -38,6 +40,7 @@ beforeAll(async () => {
   const ui = join(dir, 'ui');
   mkdirSync(ui);
   writeFileSync(join(ui, 'index.html'), '<!doctype html>');
+  cpSync(PUBLIC, ui, { recursive: true });
   store = new SqliteStore(join(dir, 'test.db'));
   store.upsertSession({
     id: 'claude-code:known',
@@ -184,4 +187,19 @@ describe('a number in the query of a session that is not one', () => {
     ])
       expect((await send('GET', `${session}/${query}`)).status, query).toBe(200);
   });
+});
+
+it('serves every file of the interface with a type of its own', async () => {
+  const files = readdirSync(PUBLIC, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(PUBLIC, join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
+  expect(files).toContain('manifest.webmanifest');
+  for (const file of files) {
+    const response = await fetch(`${base}/${file}`);
+    await response.arrayBuffer();
+    expect(response.headers.get('content-type'), file).not.toBe('application/octet-stream');
+  }
+  expect((await fetch(`${base}/manifest.webmanifest`)).headers.get('content-type')).toBe(
+    'application/manifest+json',
+  );
 });
