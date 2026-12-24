@@ -45,6 +45,7 @@ export interface SessionQueryAnswer {
     verificationLevel?: FileRow['verificationLevel'];
     lines?: string;
     inferred?: true;
+    shared?: true;
     aside?: true;
     callId: string;
   }>;
@@ -102,6 +103,7 @@ export function answerSessionQuery(
       verificationLevel: f.verificationLevel,
       lines: lineDelta(f),
       inferred: f.inferred,
+      shared: f.shared,
       aside: f.aside,
       callId: f.lastCallId,
     };

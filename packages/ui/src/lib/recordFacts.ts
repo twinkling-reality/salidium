@@ -1,4 +1,4 @@
-import { lineDelta, totalLines } from '@salidium/core';
+import { CHANGED_BESIDE_ANOTHER, lineDelta, totalLines } from '@salidium/core';
 import type {
   ExitStatus,
   PlanItemStatus,
@@ -342,14 +342,21 @@ function facts(e: StoredEvent): Fact[] {
         })),
       ];
     case 'file.located':
-      return e.files.map((f) => ({
-        label: f.repository ? f.repository.path : 'not in a repository',
-        value: f.path,
-        mono: true,
-        note: f.repository
-          ? `in ${f.repository.root}${f.repository.mainRoot ? `, a worktree of ${f.repository.mainRoot}` : ''}`
-          : undefined,
-      }));
+      return [
+        ...e.files.map((f) => ({
+          label: f.repository ? f.repository.path : 'not in a repository',
+          value: f.path,
+          mono: true,
+          note: f.repository
+            ? `in ${f.repository.root}${f.repository.mainRoot ? `, a worktree of ${f.repository.mainRoot}` : ''}`
+            : undefined,
+        })),
+        ...(e.shared?.paths ?? []).map((path) => ({
+          label: CHANGED_BESIDE_ANOTHER,
+          value: path,
+          mono: true,
+        })),
+      ];
     case 'ingest.warning':
       return [{ label: 'Problem', value: e.code }, ...opt('Detail', e.detail, true, false, true)];
     case 'salidium.explanation':

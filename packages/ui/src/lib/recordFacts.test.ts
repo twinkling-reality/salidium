@@ -249,6 +249,10 @@ describe('recordFacts', () => {
           ],
         },
       ],
+      [
+        'file.located',
+        { files: [], shared: { callId: 'call-1', paths: ['/repo/a.ts', '/repo/b.ts'] } },
+      ],
       ['ingest.warning', { code: 'malformed-record' }],
     ];
     for (const [kind, rest] of kinds) {
@@ -266,5 +270,14 @@ describe('recordFacts', () => {
       // The record's identity lives in the head line, not twice in the fact list.
       expect(recordFacts(ev({ kind, ...rest })).meta, kind).toMatch(/^seq \d+ · /);
     }
+  });
+
+  it('names the files that another session changed at the same time', () => {
+    const paths = ['/repo/a.ts', '/repo/b.ts'];
+    const { facts } = recordFacts(
+      ev({ kind: 'file.located', files: [], shared: { callId: 'call-1', paths } }),
+    );
+    expect(facts.map((fact) => fact.value)).toEqual(paths);
+    for (const fact of facts) expect(fact.label).toBe('changed while another session worked here');
   });
 });

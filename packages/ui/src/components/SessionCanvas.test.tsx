@@ -885,6 +885,37 @@ describe('SessionCanvas', () => {
     expect(inspector.split(mayHaveChanged)).toHaveLength(2);
   });
 
+  it('says that a file may be the work of another session', () => {
+    const view = makeSessionView();
+    const [first, second] = view.changes.files;
+    if (!first || !second) throw new Error('the view has two files');
+    const words = 'changed while another session worked here';
+    view.changes = {
+      ...view.changes,
+      files: [
+        { ...first, verifiedAfter: true, verificationLevel: 'test' },
+        { ...second, inferred: true, shared: true, aside: true, verificationLevel: 'none' },
+      ],
+    };
+    const sheet = renderToStaticMarkup(<EvidenceSheet view={view} cwd="/repo" onRef={() => {}} />);
+    const inspector = renderToStaticMarkup(
+      <InlineEvidencePopover
+        target={{ kind: 'node', nodeKind: 'modified', path: second.path }}
+        view={view}
+        onClose={() => {}}
+        onRef={() => {}}
+      />,
+    );
+    const prompt = buildSessionHandoffPrompt({ view, cwd: '/repo', sessionId: 'sess-1' });
+    for (const text of [sheet, inspector, prompt]) {
+      expect(text).toContain(words);
+      expect(text).not.toContain('named by a command');
+    }
+    expect(sheet).not.toContain('Read from the words of a command');
+    expect(inspector).toContain('It may be the work of the other session. No check covers that.');
+    expect(inspector).not.toContain('A command may have changed it');
+  });
+
   it('stays green when only a command names a file that changed after the check, and says so', () => {
     const view = makeSessionView();
     const [first, second] = view.changes.files;

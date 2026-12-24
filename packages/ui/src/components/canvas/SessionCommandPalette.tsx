@@ -2,12 +2,12 @@ import {
   type FileRow,
   isUnchecked,
   lineDelta,
-  NAMED_BY_A_COMMAND,
   parseSteeringCommand,
   type SessionDeltaSummary,
   type SessionStructuralSummary,
   type SessionView,
   type SteeringActionKind,
+  sourceOf,
 } from '@salidium/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -491,6 +491,7 @@ export function SessionCommandPalette({
                 verifiedAfter: f.verifiedAfter,
                 lines: lineDelta(f),
                 inferred: f.inferred,
+                shared: f.shared,
                 aside: f.aside,
                 callId: f.lastCallId,
               };
@@ -504,6 +505,7 @@ export function SessionCommandPalette({
             verifiedAfter: f.verifiedAfter,
             lines: lineDelta(f),
             inferred: f.inferred,
+            shared: f.shared,
             aside: f.aside,
             callId: f.lastCallId,
           };
@@ -516,7 +518,7 @@ export function SessionCommandPalette({
         label: f.name,
         filePath: f.path,
         fileName: f.name,
-        sub: [f.dir, f.inferred && NAMED_BY_A_COMMAND].filter(Boolean).join(' · ') || undefined,
+        sub: [f.dir, sourceOf(f)].filter(Boolean).join(' · ') || undefined,
         meta: f.lines,
         metaTone: f.verifiedAfter ? 'good' : isUnchecked(f) ? 'warn' : undefined,
         onSelect: () => {

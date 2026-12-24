@@ -4,6 +4,7 @@ import {
   type SessionDeltaSummary,
   type SessionView,
   type SteeringActionKind,
+  sourceOf,
 } from '@salidium/core';
 import type { ExecutionLinks, FileLink, Neighbour } from '@salidium/project-map';
 import type { CanvasBriefTokenSegment, EpistemicDriftKind } from '@salidium/protocol';
@@ -346,7 +347,7 @@ export function InlineEvidencePopover({
               {matchedFile.changeCount} {matchedFile.changeCount === 1 ? 'edit' : 'edits'}
               {matchedFile.turnIndexes.length > 0 &&
                 ` · Turn ${matchedFile.turnIndexes.map((i) => i + 1).join(', ')}`}
-              {matchedFile.inferred && ' · '}
+              {sourceOf(matchedFile) && ' · '}
               <FileSource file={matchedFile} />
             </span>
           </div>
@@ -419,9 +420,11 @@ export function InlineEvidencePopover({
                   </span>
                 ) : matchedFile.aside ? (
                   <span className="ev-popover-ver">
-                    {matchedFile.inferred
-                      ? 'A command may have changed it. No check covers that.'
-                      : 'No check has to cover it.'}
+                    {matchedFile.shared
+                      ? 'It may be the work of the other session. No check covers that.'
+                      : matchedFile.inferred
+                        ? 'A command may have changed it. No check covers that.'
+                        : 'No check has to cover it.'}
                   </span>
                 ) : (
                   <span className="ev-popover-ver is-warn">Unverified since latest edit</span>
