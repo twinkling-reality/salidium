@@ -873,7 +873,8 @@ export function composeCanvasBrief(
         text: `${sanitizeClauseProse(explanation.what.summary, 160)} across `,
       });
     } else {
-      segs.push({ kind: 'text', text: 'Read-only investigation across ' });
+      const across = view.changes.unrecorded ? 'Worked across ' : 'Read-only investigation across ';
+      segs.push({ kind: 'text', text: across });
     }
 
     if (lastTurn) {
@@ -890,7 +891,10 @@ export function composeCanvasBrief(
       segs.push({ kind: 'text', text: `${turnCount} turns` });
     }
 
-    segs.push({ kind: 'text', text: ' with 0 file edits' });
+    segs.push({
+      kind: 'text',
+      text: view.changes.unrecorded ? ' without a recorded edit' : ' with 0 file edits',
+    });
     if (cmdCount > 0 && firstCmd) {
       segs.push(
         { kind: 'text', text: ', running ' },

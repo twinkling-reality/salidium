@@ -418,6 +418,13 @@ describe('what the page says of a document that no check has to cover', () => {
     expect(later.answer).toBe('A check passed earlier. README.md changed later.');
   });
 
+  it('calls no session read-only whose commands may have changed files', () => {
+    const { brief } = words({ run: 'npm run build' });
+    expect(brief).toContain('Worked across 1 turn without a recorded edit');
+    expect(brief).not.toMatch(/Read-only|0 file edits/);
+    expect(words({ run: 'cat a.ts' }).brief).toContain('Read-only investigation across 1 turn');
+  });
+
   it('counts it when it changed before the tests', () => {
     expect(words(PAY, 'README.md', TESTS).brief).toContain('covering all 2 modified files');
   });
