@@ -106,6 +106,8 @@ function lineFinder(command: string) {
 
 interface Reading {
   statements: Statement[];
+  /** Where one command ends and the next begins, outside of quotes and here-documents. */
+  ends: number[];
   /** A quote or a bracket was never closed: the command was cut, or read wrongly. */
   leftOpen: boolean;
 }
@@ -113,6 +115,7 @@ interface Reading {
 function read(command: string): Reading {
   const lineOf = lineFinder(command);
   const statements: Statement[] = [];
+  const ends: number[] = [];
   let leftOpen = false;
 
   /** The place of the character that closes what opens at `from`. */
@@ -255,6 +258,7 @@ function read(command: string): Reading {
   while (i < command.length) {
     const char = command[i] ?? '';
     const next = command[i + 1];
+    if (/[\n;|]/.test(char) || (char === '&' && next !== '>')) ends.push(i);
     if (char === '\n') {
       i++;
       const goesOn = piped && stage.words.length === 0;
@@ -320,7 +324,7 @@ function read(command: string): Reading {
   compound = 0;
   brackets = 0;
   endStatement(command.length);
-  return { statements, leftOpen };
+  return { statements, ends, leftOpen };
 }
 
 const WRITERS = new Set(['echo', 'printf', 'print']);
@@ -619,6 +623,12 @@ function withoutPatchedLines(command: string): string {
     out.push(line);
   }
   return out.join('\n');
+}
+
+/** Where the commands in a text end, or nothing when it cannot be told. */
+export function commandEnds(text: string): number[] {
+  const { ends, leftOpen } = read(text);
+  return leftOpen ? [] : ends;
 }
 
 /** A command without the text it writes into a sensitive file. */

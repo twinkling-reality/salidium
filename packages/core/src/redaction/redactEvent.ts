@@ -1,5 +1,5 @@
 import type { CanonicalEvent, FileChange, ToolInput } from '@salidium/protocol';
-import type { Redactor } from './redactText.ts';
+import { ENDS_IN_PLACEHOLDER, type RedactionResult, type Redactor } from './redactText.ts';
 import {
   isCredentialDumpCommand,
   isSensitiveMcpFileRead,
@@ -7,7 +7,7 @@ import {
   namesSensitiveMcpFile,
   SUPPRESSED,
 } from './sensitivePaths.ts';
-import { withoutSensitiveWrites } from './sensitiveWrites.ts';
+import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
 
 export interface RedactionContext {
   /** Resolves the command string for a call id (tool.completed does not carry it). */
@@ -47,19 +47,33 @@ function commandTitle(title: string, command?: string): string {
   return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}`;
 }
 
+const MAX_ENDS = 20;
+
 /**
  * A command as it is stored. What it printed is judged by this text, also later, so a secret in it
- * must not take the next command with it, as in `TOKEN=abc&&cat .env`.
+ * must not take the next command with it, as in `TOKEN=abc&&cat .env`. Then what stands after the
+ * end of a command for the shell is put back, and nothing else: a key has lines, and a password may
+ * hold a `;`.
  */
-function storedCommand(command: string, redact: (text: string) => string): string {
+function storedCommand(command: string, redactor: Redactor): RedactionResult {
   const kept = withoutSensitiveWrites(command);
-  const stored = redact(kept);
-  if (stored === kept || isCredentialDumpCommand(stored) || !isCredentialDumpCommand(kept))
+  const stored = redactor.redact(kept);
+  const { text, findings } = stored;
+  if (text === kept || isCredentialDumpCommand(text) || !isCredentialDumpCommand(kept))
     return stored;
-  return kept
-    .split(/(&&|[|;\n])/)
-    .map((part) => redact(part))
-    .join('');
+  for (const at of commandEnds(kept).slice(-MAX_ENDS).reverse()) {
+    const found = findings.find(({ from, to }) => from < at && at < to);
+    if (!found) continue;
+    const { start, end, from, to } = found;
+    // What was redacted before stays as it is.
+    const before = kept.slice(from, at);
+    const known = ENDS_IN_PLACEHOLDER.test(before);
+    const hidden = known ? before : text.slice(start, end);
+    const whole = `${text.slice(0, start)}${hidden}${kept.slice(at, to)}${text.slice(end)}`;
+    if (isCredentialDumpCommand(whole))
+      return { text: whole, findings: known ? findings.filter((one) => one !== found) : findings };
+  }
+  return { text: `cat '${SUPPRESSED}/.env'; ${text}`, findings };
 }
 
 /** Ids that versions up to 0.9.0 made of the words of an item, often lowercased. */
@@ -128,19 +142,23 @@ export function redactEvent(
         commandTitle(event.title, input.kind === 'command' ? input.command : undefined),
       );
       switch (input.kind) {
-        case 'command':
+        case 'command': {
+          const stored = storedCommand(input.command, redactor);
+          findings += stored.findings.length;
+          const description = opt(input.description);
           return {
             event: {
               ...event,
               title,
               input: {
                 ...input,
-                command: storedCommand(input.command, r),
-                description: opt(input.description),
+                command: stored.text,
+                description,
               },
             },
             findings,
           };
+        }
         case 'mcp':
           return {
             event: {
