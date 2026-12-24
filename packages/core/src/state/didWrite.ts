@@ -107,11 +107,13 @@ function countRefusals(
 
   for (const { about, names, times } of complaints.values()) {
     const [name = ''] = names;
-    const holders = steps.filter(({ words }) => words.includes(name));
+    const holders = isCut ? [] : steps.filter(({ words }) => words.includes(name));
+    // Several steps can hold the name, and nothing says which one the complaint is about.
+    const allFailed = holders.length <= times;
     if (about === 'syntax') {
       if (wrong) refuse(() => true, Number.POSITIVE_INFINITY);
     } else if (about === 'pattern')
-      for (const step of holders.slice(0, times)) {
+      for (const step of allFailed ? holders : []) {
         // In the shell itself it ends the whole command, else only the step that it is for.
         if (wrong && SHELL_WORD.test(step.program) && !step.inside && step.next !== '|')
           refuse(({ place }) => place > step.place);
@@ -123,7 +125,7 @@ function countRefusals(
         stopAfter(step.place);
     else if (about === 'pathspec') {
       const git = holders.filter(({ program }) => program === 'git');
-      if (!isCut && git.length <= times) git.forEach(fail);
+      if (git.length <= times) git.forEach(fail);
     } else if (about === 'git') {
       const ofGit = files.filter(
         (write) => write.git && (!name || names.some((one) => isNamed(write, one))),

@@ -240,6 +240,8 @@ describe('a file of the session that a command moves or removes', () => {
     [`cat *.map | head -3; ${REMOVE}`, 'zsh:1: no matches found: *.map', 0, GONE],
     [`ls *.map; ls *.map && ${REMOVE}; ls`, 'zsh:1: no matches found: *.map', 0, GONE],
     [`ls *.map && ${REMOVE}; echo done`, '(eval):1: no matches found: *.map', 0, KEPT],
+    // The first one can have taken away what the second one looks for.
+    [`${REMOVE} src/*.bak; ls src/*.bak`, '(eval):1: no matches found: src/*.bak', 1, GONE],
     // What the shell does itself ends all of it.
     [`echo *.map; ${REMOVE}; ls`, '(eval):1: no matches found: *.map', 1, KEPT],
     [`for f in *.map; do cat $f; done; ${REMOVE}`, 'zsh:1: no matches found: *.map', 1, KEPT],
@@ -343,6 +345,16 @@ describe('a file of the session that a command moves or removes', () => {
       files(PAY, TESTS, { run, ...exit }).filter((file) => !file.startsWith('notes.txt'));
     expect(left({ exit: 1 })).toEqual(expected);
     expect(left({ completedWith: 1 })).toEqual(expected);
+  });
+
+  it.each([
+    [
+      `cd src && rm pay/total.ts; ls ..; ${NOTE}cd src && ls`,
+      '(eval):cd:104: no such file or directory: src',
+    ],
+    [`${REMOVE} src/*.bak; ${NOTE}ls src/*.bak`, '(eval):104: no matches found: src/*.bak'],
+  ])('is not judged by a complaint that can be about the end of a long one: %#', (run, prints) => {
+    expect(files(PAY, TESTS, { run, prints, exit: 1 })).toEqual(expect.arrayContaining(GONE));
   });
 
   it('is not verified any more by a pass from before', () => {
