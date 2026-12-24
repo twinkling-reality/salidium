@@ -1,8 +1,11 @@
 import { type ReactNode, useEffect, useRef } from 'react';
+import { onTabListKey } from '../../lib/tabKeys.ts';
 import { useReturnFocus } from '../../lib/useReturnFocus.ts';
 import { Icon } from '../Icon.tsx';
 
 export type PrimarySessionTab = 'brief' | 'system' | 'sequence' | 'verification';
+/** The report below the toolbar, which the view tabs switch. */
+export const SESSION_VIEW_ID = 'session-view';
 export type DockSheetId = 'filter' | 'steer' | 'terms' | 'rewind' | null;
 
 const VIEW_TABS: ReadonlyArray<{
@@ -31,22 +34,15 @@ export function SessionViewTabs({
   attentionCount: number;
   attentionTone?: 'bad' | 'warn';
 }) {
-  const handleKeyDown = (event: React.KeyboardEvent, idx: number) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-    event.preventDefault();
-    const delta = event.key === 'ArrowRight' ? 1 : -1;
-    const next = VIEW_TABS[(idx + delta + VIEW_TABS.length) % VIEW_TABS.length];
-    if (next) onSelectTab(next.key);
-  };
-
   return (
     <div
       className="session-view-tabs"
       role="tablist"
       aria-label="Session views"
       data-testid="session-topbar-tabs"
+      onKeyDown={onTabListKey}
     >
-      {VIEW_TABS.map((tab, idx) => {
+      {VIEW_TABS.map((tab) => {
         const active = activeTab === tab.key;
         const showAttention = tab.key === 'verification' && attentionCount > 0;
         return (
@@ -54,7 +50,10 @@ export function SessionViewTabs({
             key={tab.key}
             type="button"
             role="tab"
+            id={`session-view-tab-${tab.key}`}
             aria-selected={active}
+            aria-controls={SESSION_VIEW_ID}
+            tabIndex={active ? 0 : -1}
             className={`session-view-tab canvas-mode-btn ${active ? 'is-on' : ''}`}
             data-dock-view={tab.key}
             title={
@@ -62,7 +61,6 @@ export function SessionViewTabs({
                 ? `${tab.label}, ${attentionCount} to review (${tab.shortcut})`
                 : `${tab.label} (${tab.shortcut})`
             }
-            onKeyDown={(e) => handleKeyDown(e, idx)}
             onClick={() => onSelectTab(tab.key)}
           >
             <span>{tab.label}</span>

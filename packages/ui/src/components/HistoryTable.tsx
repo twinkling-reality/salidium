@@ -4,6 +4,7 @@ import { type RefCallback, useCallback, useMemo, useRef, useState } from 'react'
 import { shortHome, timeOfDay } from '../lib/format.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { SESSION_VIEW_ID } from './canvas/SessionDock.tsx';
 import {
   FACET_LABEL,
   facetsForPreset,
@@ -86,7 +87,7 @@ export function HistoryTable({
   });
 
   return (
-    <div className="htab">
+    <div className="htab" id={SESSION_VIEW_ID}>
       <header className="htab-head">
         <div className="htab-head-left">
           <h1 className="htab-title">

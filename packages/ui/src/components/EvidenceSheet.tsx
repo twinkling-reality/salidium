@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { basename, dirname, shortPath, timeOfDay } from '../lib/format.ts';
 import { fileVerificationBadge } from '../lib/outcome.ts';
 import { partitionFiles } from '../lib/sessionHygiene.ts';
+import { onTabListKey } from '../lib/tabKeys.ts';
 import { useClamped } from '../lib/useClamped.ts';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon } from './Icon.tsx';
@@ -152,11 +153,19 @@ export function EvidenceSheet({
         )}
       </div>
 
-      <div className="ev-sheet-subtabs" role="tablist" aria-label="Evidence views">
+      <div
+        className="ev-sheet-subtabs"
+        role="tablist"
+        aria-label="Evidence views"
+        onKeyDown={onTabListKey}
+      >
         <button
           type="button"
           role="tab"
+          id="evidence-tab-files"
           aria-selected={tab === 'files'}
+          aria-controls="evidence-pane"
+          tabIndex={tab === 'files' ? 0 : -1}
           className={`ev-sheet-pill ${tab === 'files' ? 'is-on' : ''}`}
           onClick={() => setTab('files')}
         >
@@ -166,7 +175,10 @@ export function EvidenceSheet({
         <button
           type="button"
           role="tab"
+          id="evidence-tab-checks"
           aria-selected={tab === 'checks'}
+          aria-controls="evidence-pane"
+          tabIndex={tab === 'checks' ? 0 : -1}
           className={`ev-sheet-pill ${tab === 'checks' ? 'is-on' : ''}`}
           onClick={() => setTab('checks')}
         >
@@ -176,7 +188,10 @@ export function EvidenceSheet({
         <button
           type="button"
           role="tab"
+          id="evidence-tab-trail"
           aria-selected={tab === 'trail'}
+          aria-controls="evidence-pane"
+          tabIndex={tab === 'trail' ? 0 : -1}
           className={`ev-sheet-pill ${tab === 'trail' ? 'is-on' : ''}`}
           onClick={() => setTab('trail')}
         >
@@ -186,7 +201,12 @@ export function EvidenceSheet({
       </div>
 
       {tab === 'files' && (
-        <div className="ev-sheet-pane">
+        <div
+          className="ev-sheet-pane"
+          id="evidence-pane"
+          role="tabpanel"
+          aria-labelledby="evidence-tab-files"
+        >
           {activeFiles.length > 6 && (
             <div className="sheet-search-wrap">
               <Icon name="search" />
@@ -277,7 +297,12 @@ export function EvidenceSheet({
       )}
 
       {tab === 'checks' && (
-        <div className="ev-sheet-pane">
+        <div
+          className="ev-sheet-pane"
+          id="evidence-pane"
+          role="tabpanel"
+          aria-labelledby="evidence-tab-checks"
+        >
           {checksByMethod.length === 0 ? (
             <div className="sheet-empty-block">
               <p className="sheet-empty">
@@ -336,7 +361,12 @@ export function EvidenceSheet({
       )}
 
       {tab === 'trail' && (
-        <div className="ev-sheet-pane">
+        <div
+          className="ev-sheet-pane"
+          id="evidence-pane"
+          role="tabpanel"
+          aria-labelledby="evidence-tab-trail"
+        >
           {view.changes.commits.length > 0 && (
             <section className="ev-trail-section">
               <h3 className="ev-trail-head">

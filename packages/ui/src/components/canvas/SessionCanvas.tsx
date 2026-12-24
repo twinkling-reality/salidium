@@ -44,6 +44,7 @@ import { SessionCommandPalette } from './SessionCommandPalette.tsx';
 import {
   type DockSheetId,
   type PrimarySessionTab,
+  SESSION_VIEW_ID,
   SessionDockedFooter,
   SessionTopbarActions,
   SessionViewTabs,
@@ -1457,6 +1458,11 @@ export function SessionCanvas(props: SessionCanvasProps) {
   return (
     <div
       className="canvas-shell"
+      id={SESSION_VIEW_ID}
+      // Without a toolbar the tabs stand inside this element, and a panel cannot hold its own tabs.
+      {...(topbarTabsHost
+        ? { role: 'tabpanel', 'aria-labelledby': `session-view-tab-${activePrimaryTab}` }
+        : {})}
       data-canvas-lens={activePrimaryTab}
       data-canvas-density={canvasDensity}
       data-section-marker={styleConfig.sectionMarker}
