@@ -174,7 +174,7 @@ export function VerificationMatrixLens({
     ? Math.max(0, grounding.claims.length - visibleClaims.length)
     : 0;
 
-  const canCopyFixPrompt = hasSessionOpenIssues(view);
+  const canCopyFixPrompt = hasSessionOpenIssues(view, null, cwd);
 
   return (
     <section className="ex canvas-diagram" aria-label="Verification and risk matrix">

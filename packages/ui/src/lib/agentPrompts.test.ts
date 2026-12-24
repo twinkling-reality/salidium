@@ -146,6 +146,32 @@ describe('agentPrompts', () => {
     expect(md).not.toContain('–');
   });
 
+  it('names the files of a clone in a temporary directory when the session worked there', () => {
+    const base = makeView();
+    const view = makeView({
+      changes: {
+        ...base.changes,
+        files: base.changes.files
+          .slice(0, 1)
+          .map((f) => ({ ...f, path: '/private/tmp/fix/src/router.ts', verifiedAfter: false })),
+      },
+    });
+    const input = { sessionId: 'claude-code:s1', title: 'Fix', cwd: '/tmp/fix', view };
+    for (const build of [
+      buildSessionHandoffPrompt,
+      buildFixIssuesPrompt,
+      buildSessionMarkdownSummary,
+    ])
+      expect(build(input), build.name).toContain('src/router.ts');
+    const quiet = {
+      ...view,
+      left: { ...view.left, items: [] },
+      review: { ...view.review, items: [], groups: [] },
+    };
+    expect(hasSessionOpenIssues(quiet, null, '/tmp/fix')).toBe(true);
+    expect(hasSessionOpenIssues(quiet, null, '/repo')).toBe(false);
+  });
+
   it('builds paste-ready setup and maintenance prompts', () => {
     const restart = buildSetupAgentPrompt('explorer-restart');
     expect(restart).toContain('pnpm salidium restart --no-open');

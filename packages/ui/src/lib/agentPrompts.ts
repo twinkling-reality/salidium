@@ -105,8 +105,9 @@ function formatStructuralLines(structural?: SessionStructuralSummary | null): st
 export function hasSessionOpenIssues(
   view: SessionView,
   structural?: SessionStructuralSummary | null,
+  cwd?: string,
 ): boolean {
-  const { repoFiles } = partitionFiles(view.changes.files);
+  const { repoFiles } = partitionFiles(view.changes.files, cwd);
   const truth = summarizeVerificationTruth(view, repoFiles);
   const warnings = actionableReviewGroups(view);
   return (
@@ -124,7 +125,7 @@ export function hasSessionOpenIssues(
  */
 export function buildSessionHandoffPrompt(input: SessionPromptInput): string {
   const { view, cwd, gitBranch, sessionId } = input;
-  const { repoFiles } = partitionFiles(view.changes.files);
+  const { repoFiles } = partitionFiles(view.changes.files, cwd);
   const workspace = resolveWorkspaceDisplay(cwd, repoFiles);
   const title = cleanSessionTitle(input.title, workspace.fullPath, sessionId);
   const truth = summarizeVerificationTruth(view, repoFiles);
@@ -222,7 +223,7 @@ export function buildSessionHandoffPrompt(input: SessionPromptInput): string {
  */
 export function buildFixIssuesPrompt(input: SessionPromptInput): string {
   const { view, cwd, gitBranch, sessionId } = input;
-  const { repoFiles } = partitionFiles(view.changes.files);
+  const { repoFiles } = partitionFiles(view.changes.files, cwd);
   const workspace = resolveWorkspaceDisplay(cwd, repoFiles);
   const title = cleanSessionTitle(input.title, workspace.fullPath, sessionId);
   const truth = summarizeVerificationTruth(view, repoFiles);
@@ -294,7 +295,7 @@ export function buildFixIssuesPrompt(input: SessionPromptInput): string {
  */
 export function buildSessionMarkdownSummary(input: SessionPromptInput): string {
   const { view, cwd, gitBranch, sessionId } = input;
-  const { repoFiles } = partitionFiles(view.changes.files);
+  const { repoFiles } = partitionFiles(view.changes.files, cwd);
   const workspace = resolveWorkspaceDisplay(cwd, repoFiles);
   const title = cleanSessionTitle(input.title, workspace.fullPath, sessionId);
   const truth = summarizeVerificationTruth(view, repoFiles);
@@ -376,7 +377,7 @@ export interface AskFollowUpPromptInput extends SessionPromptInput {
  */
 export function buildAskFollowUpPrompt(input: AskFollowUpPromptInput): string {
   const { view, cwd, gitBranch, sessionId } = input;
-  const { repoFiles } = partitionFiles(view.changes.files);
+  const { repoFiles } = partitionFiles(view.changes.files, cwd);
   const workspace = resolveWorkspaceDisplay(cwd, repoFiles);
   const title = cleanSessionTitle(input.title, workspace.fullPath, sessionId);
   const truth = summarizeVerificationTruth(view, repoFiles);

@@ -50,7 +50,7 @@ export function AgentCopyButton({
   }, [copiedLabel, refused]);
 
   const promptInput = { sessionId, title, cwd, gitBranch, provider, view, structural };
-  const openIssues = hasSessionOpenIssues(view, structural);
+  const openIssues = hasSessionOpenIssues(view, structural, cwd);
 
   const runCopy = (text: string, feedback: string) => {
     setOpen(false);
