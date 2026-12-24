@@ -679,8 +679,9 @@ function isEnvLine(text: string, from: number, end: number): boolean {
 export interface Redactor {
   redact(text: string): RedactionResult;
   /**
-   * Redacts lines as the one text they are, so a secret that spans several is seen whole, and
-   * returns the same number of lines. A line that lies inside such a secret holds its placeholder.
+   * Redacts lines as the one text they are, so a secret that spans several is seen whole, and each
+   * line alone. Returns the same number of lines. One that lies inside such a secret holds its
+   * placeholder.
    */
   redactLines(lines: readonly string[]): { lines: string[]; findings: number };
   /**
@@ -902,10 +903,18 @@ export function createRedactor(): Redactor {
     },
     reserve,
     redactLines(lines) {
-      const text = lines.join('\n');
-      const spans = merge(text, search(text));
-      const out: string[] = [];
+      const whole = lines.join('\n');
+      const found = search(whole);
       let lineStart = 0;
+      // Each line is searched alone too: what the next one holds must not change what it hides.
+      for (const line of lines) {
+        for (const span of search(line))
+          found.push({ ...span, start: lineStart + span.start, end: lineStart + span.end });
+        lineStart += line.length + 1;
+      }
+      const spans = merge(whole, found);
+      const out: string[] = [];
+      lineStart = 0;
       let next = 0;
       for (const line of lines) {
         const lineEnd = lineStart + line.length;

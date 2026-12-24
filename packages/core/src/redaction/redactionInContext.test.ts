@@ -132,3 +132,17 @@ describe('a terminal color beside a token', () => {
     expect(redact(text)).not.toContain(secret);
   });
 });
+
+describe('a line of a file change', () => {
+  it('hides a value whose quote closes on a later line', () => {
+    expect(redactHunk(['+  password: `hunter2x', '+second line`'])).not.toContain('hunter2x');
+  });
+
+  it('counts a secret once that is found in the line and in the change', () => {
+    expect(redactHunk([`+A_TOKEN=${VALUE}`, `-A_TOKEN=${VALUE}`, ' x'])).toContain(
+      '["+A_TOKEN=[SECRET#1]","-A_TOKEN=[SECRET#1]"," x"]',
+    );
+    const out = createRedactor().redactLines([`A_TOKEN=${VALUE}`, 'x', `B_TOKEN=${VALUE}`]);
+    expect(out.findings).toBe(2);
+  });
+});
