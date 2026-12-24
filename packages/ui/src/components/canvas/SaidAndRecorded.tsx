@@ -33,7 +33,7 @@ export function SaidAndRecorded({
           const [file] = row.files;
           const run = file
             ? undefined
-            : view.verified.runs.find((candidate) => `call:${candidate.callId}` === ref);
+            : view.verified.runs.find((candidate) => candidate.callId === ref);
           const opens = file
             ? basename(file)
             : run

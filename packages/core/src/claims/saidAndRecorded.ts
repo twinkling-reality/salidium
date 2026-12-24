@@ -10,7 +10,7 @@ export interface SaidAndRecorded {
   /** When it was said. A step of the plan has no time of its own. */
   at?: string;
   recorded: string;
-  /** Opens the run or the change that `recorded` speaks of. */
+  /** The id of the call that ran the check or made the change that `recorded` speaks of. */
   ref?: string;
   files: string[];
 }
@@ -24,17 +24,16 @@ export function saidAndRecorded(view: Pick<SessionView, 'changes' | 'verified' |
   /** Sentences about which the record holds nothing, because they name no check and no changed file. */
   unrecorded: number;
 } {
-  const runs = new Set(view.verified.runs.map((run) => `call:${run.callId}`));
   const beside = (item: GroundedClaimItem | GroundedPlanItem, isCheck: boolean) => {
     const aboutFiles = isCheck ? undefined : recordedAboutFiles(item, view);
     const recorded = aboutFiles ?? item.reason;
-    const run = item.refs.find((ref) => runs.has(ref));
+    const run = view.verified.runs.find((r) => item.refs.includes(`call:${r.callId}`));
     const known =
       aboutFiles !== undefined ||
       (isCheck ? item.reason !== NAMES_NO_CHECK : Boolean(run || item.reason?.startsWith(NO_EDIT)));
     if (!known || !recorded) return undefined;
     const change = view.changes.files.find((file) => item.matchedFiles.includes(file.path));
-    const ref = aboutFiles && change ? `call:${change.lastCallId}` : run;
+    const ref = aboutFiles && change ? change.lastCallId : run?.callId;
     return {
       id: item.id,
       said: item.text,

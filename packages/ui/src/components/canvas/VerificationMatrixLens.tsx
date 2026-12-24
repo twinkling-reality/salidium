@@ -471,7 +471,7 @@ export function VerificationMatrixLens({
             kind: 'node',
             nodeKind: 'modified',
             path,
-            ...(ref ? { callId: ref.replace(/^call:/, '') } : {}),
+            ...(ref ? { callId: ref } : {}),
           })
         }
       />

@@ -45,7 +45,7 @@ describe('what the agent said beside what was recorded', () => {
       'All tests pass.',
       (b) => [...edit(b, 'e', 'src/pay.ts'), ...run(b, 't', 'npx vitest run', FAIL)],
       'The last test run before this did not pass',
-      'call:t',
+      't',
     ],
     [
       'files changed after the run',
@@ -56,7 +56,7 @@ describe('what the agent said beside what was recorded', () => {
         ...edit(b, 'e2', 'src/tax.ts'),
       ],
       '2 files changed after the last test run that passed',
-      'call:t',
+      't',
     ],
     [
       'no run at all',
@@ -70,21 +70,21 @@ describe('what the agent said beside what was recorded', () => {
       'All tests pass.',
       (b) => [...edit(b, 'e', 'src/pay.ts'), ...run(b, 't', 'npx vitest run', PASS)],
       'The last test run before this passed',
-      'call:t',
+      't',
     ],
     [
       'a file that was changed and not checked',
       'Updated src/pay.ts.',
       (b) => edit(b, 'e', 'src/pay.ts'),
       'pay.ts was changed. No passing check was recorded after it',
-      'call:e',
+      'e',
     ],
     [
       'one file with an edit and one without',
       'Updated src/pay.ts and rewrote src/tax.ts.',
       (b) => edit(b, 'e', 'src/pay.ts'),
       'No edit of tax.ts was recorded. pay.ts was changed. No passing check was recorded after it',
-      'call:e',
+      'e',
     ],
   ])('shows %s', (_what, says, work, recorded, ref) => {
     const { rows, unrecorded } = read(says, work);
@@ -105,7 +105,7 @@ describe('what the agent said beside what was recorded', () => {
       [
         'All tests pass.',
         'The last test run before this passed. The next test run did not pass',
-        'call:t1',
+        't1',
       ],
     ]);
   });
