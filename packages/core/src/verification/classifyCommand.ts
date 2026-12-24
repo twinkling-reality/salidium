@@ -259,7 +259,7 @@ function shellFree(segment: string): string {
   return segment
     .replace(/(?:&|\d)?>>?\s*(?:&\d|[^\s;|&]+)|<\s*[^\s;|&<]+/g, ' ')
     .replace(/^[\s({!]+/, '')
-    .replace(/[\s)}&]+$/, '')
+    .replace(/(?<![\s)}&])[\s)}&]+$/, '')
     .trim();
 }
 

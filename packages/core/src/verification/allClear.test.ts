@@ -124,6 +124,15 @@ describe('no all-clear where something may have changed code', () => {
     expect(more).toContain(`A tool may have changed more files: ${tool}.`);
   });
 
+  it('a tool of an MCP server, also when the agent lists what its commands changed', () => {
+    const { text, more } = read((b) => [
+      ...ran('npx prettier --write README.md', '', ['README.md'])(b),
+      ...usedTool('serena', 'replace_symbol_body')(b),
+    ]);
+    expect(text).not.toContain(ALL_CLEAR);
+    expect(more).toContain('A tool may have changed more files: replace_symbol_body.');
+  });
+
   it('a subagent of which nothing was recorded', () => {
     const { text, more } = read((b) => [
       b.subagentStarted('s1', 'general-purpose', 'Fix the prices'),
@@ -176,6 +185,7 @@ describe('no alarm for ordinary work on documents', () => {
     ['a check', ran('npx markdownlint-cli2 README.md')],
     ['a tool of a service', usedTool('github', 'create_issue')],
     ['a tool that reads', usedTool('filesystem', 'read_file')],
+    ['the plan of the agent', usedTool('app', 'update_plan')],
   ])('%s', (_what, work) => {
     expect(read(work)).toMatchObject({ tone: 'neutral', text: expect.stringContaining(ALL_CLEAR) });
   });

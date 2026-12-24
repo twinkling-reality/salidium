@@ -91,6 +91,7 @@ it('reads a very long command in a moment', () => {
     `echo ${'$(a '.repeat(30_000)}`,
     `echo ${'"a $(b) " '.repeat(10_000)}`,
     'a & '.repeat(30_000),
+    `curl -d '${'word '.repeat(40_000)}' localhost:3000`,
   ])
     ask(long);
   expect(performance.now() - start).toBeLessThan(4000);

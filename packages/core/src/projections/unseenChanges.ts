@@ -36,7 +36,7 @@ function changesFiles(tool: string): boolean {
       words,
     ) &&
     // A service keeps these, and they are no files of the project.
-    !/(?:^|[^a-z])(?:issues?|pull|pr|comments?|messages?|pages?|events?|tickets?|branch|repository|releases?|labels?|reviews?|threads?|emails?|drafts?|records?|rows?|tables?|query|sql|database|cards?|tests?|todos?|tasks?)(?![a-z])/.test(
+    !/(?:^|[^a-z])(?:issues?|pull|pr|comments?|messages?|pages?|events?|tickets?|branch|repository|releases?|labels?|reviews?|threads?|emails?|drafts?|records?|rows?|tables?|query|sql|database|cards?|tests?|todos?|tasks?|plans?)(?![a-z])/.test(
       words,
     )
   );
@@ -54,8 +54,10 @@ export function unseenChanges(state: RunState): UnseenChange[] {
     if (writers.length === 0) continue;
     // With the first list of a turn it is known that the tool gives one, as in `takeBackGuesses`.
     const isListing = first >= 0 && (index >= first || a.turnId === calls[first]?.turnId);
-    if (tellsItsChanges(state, a, isListing)) continue;
-    const tool = a.input.kind === 'command' ? {} : { tool: true as const };
+    // An agent lists what its commands changed, never what another tool did.
+    const isCommand = a.input.kind === 'command';
+    if (isCommand && tellsItsChanges(state, a, isListing)) continue;
+    const tool = isCommand ? {} : { tool: true as const };
     unseen.push(...writers.map((what) => ({ what, callId: a.callId, ...tool })));
   }
   return unseen;

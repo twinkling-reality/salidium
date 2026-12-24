@@ -105,7 +105,7 @@ export function scriptOnlyReads(whole: string): boolean {
   if (/<</.test(text) && !/\n/.test(text)) return false;
   if (!language.startsWith('python')) return true;
   // What a module of the project does is not in these words.
-  return [...text.matchAll(/(?:^|[\n;'"])\s*(?:from|import)\s+([\w., ]+)/g)].every(
+  return [...text.matchAll(/(?:^|[\n;'"])[ \t]*(?:from|import)\s+([\w., ]+)/g)].every(
     ([line, names = '']) =>
       (/\bfrom\s/.test(line) ? [names] : names.split(',')).every((name) =>
         PYTHON_ONLY_READS_WITH.test(/^\s*(\w*)/.exec(name)?.[1] ?? ''),
