@@ -133,6 +133,31 @@ describe('a terminal color beside a token', () => {
   });
 });
 
+describe('a terminal color after a value', () => {
+  it.each([
+    ['DB_PASSWORD=', 'SECRET'],
+    ['DB_PASSWORD: ', 'SECRET'],
+    ['//r.test/:_authToken=', 'NPM_TOKEN'],
+    ['curl -u bob:', 'PASSWORD'],
+  ])('stays and does not change the number of the secret: %s', (before, label) => {
+    for (const color of [`${ESC}[0m`, `${ESC}[K`, `${ESC}[0m${ESC}[1m`])
+      expect(redact(`${before}${VALUE}${color} x\n${before}${VALUE}`)).toBe(
+        `${before}[${label}#1]${color} x\n${before}[${label}#1]`,
+      );
+  });
+
+  it('stays before a value and goes with it inside one', () => {
+    const before = '//r.test/:_authToken=';
+    expect(redact(`${before}${ESC}[32m${VALUE}${ESC}[0m`)).toBe(
+      `${before}${ESC}[32m[NPM_TOKEN#1]${ESC}[0m`,
+    );
+    const parted = `${VALUE.slice(0, 9)}${ESC}[1m${VALUE.slice(9)}`;
+    expect(redact(`DB_PASSWORD=${parted}\nDB_PASSWORD=${VALUE}`)).toBe(
+      'DB_PASSWORD=[SECRET#1]\nDB_PASSWORD=[SECRET#1]',
+    );
+  });
+});
+
 describe('a line of a file change', () => {
   it('hides a value whose quote closes on a later line', () => {
     expect(redactHunk(['+  password: `hunter2x', '+second line`'])).not.toContain('hunter2x');

@@ -707,10 +707,16 @@ export interface Redactor {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape character is what this finds.
 const COLOR = /(?:\x1b|\\u001b|\\x1b)\[[0-9;:?]{0,40}[A-Za-z]/gi;
 
-/** The text without its colors, and where a position in it was before; undefined without any. */
-function withoutColors(
-  text: string,
-): { text: string; original: (position: number) => number } | undefined {
+interface PlainText {
+  text: string;
+  /** Where a position in it was in the text with colors. */
+  original: (position: number) => number;
+  /** Where a position in the text with colors is in it. Inside a color, the place of the color. */
+  plain: (position: number) => number;
+}
+
+/** The text without its colors; undefined without any. */
+function withoutColors(text: string): PlainText | undefined {
   if (!text.includes('\x1b') && !/[ux]0{0,2}1b/i.test(text)) return undefined;
   const pieces: Array<{ at: number; from: number }> = [];
   let plain = '';
@@ -723,18 +729,27 @@ function withoutColors(
   if (from === 0) return undefined;
   pieces.push({ at: plain.length, from });
   plain += text.slice(from);
+  /** The last piece that begins at or before a position, in the one text or in the other. */
+  const pieceAt = (side: 'at' | 'from', position: number): number => {
+    let low = 0;
+    let high = pieces.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if ((pieces[middle]?.[side] ?? 0) <= position) low = middle;
+      else high = middle - 1;
+    }
+    return low;
+  };
   return {
     text: plain,
     original: (position) => {
-      let low = 0;
-      let high = pieces.length - 1;
-      while (low < high) {
-        const middle = Math.ceil((low + high) / 2);
-        if ((pieces[middle]?.at ?? 0) <= position) low = middle;
-        else high = middle - 1;
-      }
-      const piece = pieces[low] ?? { at: 0, from: 0 };
+      const piece = pieces[pieceAt('at', position)] ?? { at: 0, from: 0 };
       return piece.from + position - piece.at;
+    },
+    plain: (position) => {
+      const index = pieceAt('from', position);
+      const piece = pieces[index] ?? { at: 0, from: 0 };
+      return Math.min(piece.at + position - piece.from, pieces[index + 1]?.at ?? plain.length);
     },
   };
 }
@@ -782,19 +797,30 @@ export function createRedactor(): Redactor {
   /**
    * The secrets in a text, whatever colors a terminal gave it. It is searched without them, since a
    * color can stand inside a secret, with a space for each, since a color can be all that parts a
-   * secret from the text beside it, and as it is, so that neither can lose what stands there.
+   * secret from the text beside it, and as it is, so that neither can lose what stands there. A
+   * color at the end of a find is no part of the secret and stays, or it would never be switched off.
    */
   const search = (text: string): Span[] => {
     const plain = withoutColors(text);
     if (!plain) return searchPlain(text);
-    const spans = searchPlain(plain.text).map((span) => ({
+    const colored = (span: Span): Span => ({
       ...span,
       start: plain.original(span.start),
       // The end is after the last character of the secret, not after the color that follows it.
       end: plain.original(span.end - 1) + 1,
-    }));
+    });
+    const spans = searchPlain(plain.text).map(colored);
     const apart = text.replace(COLOR, (color) => ' '.repeat(color.length));
-    return [...spans, ...searchPlain(apart), ...searchPlain(text)];
+    for (const span of [...searchPlain(apart), ...searchPlain(text)]) {
+      const start = plain.plain(span.start);
+      const end = plain.plain(span.end);
+      if (end <= start) continue;
+      // Without a color in it, the secret is the one the rule read, which may have been unescaped.
+      const secret =
+        end - start === span.end - span.start ? span.secret : plain.text.slice(start, end);
+      spans.push(colored({ ...span, start, end, secret }));
+    }
+    return spans;
   };
   /**
    * One rule never takes text away from its own next match: the search goes on inside a value after a
