@@ -108,7 +108,7 @@ export const REFERENCE_PAGES: RawPage[] = [
           ["`npx salidium explanations [MODE]`", "Shows or sets when a model writes Why and How: `off`, `when-done` or `each-reply`."],
           ["`npx salidium config show`", "Lists the settings and where each value comes from."],
           ["`npx salidium config set KEY VALUE`", "Changes one setting. The keys are the names that `config show` prints."],
-          ["`npx salidium config reset [KEY]`", "Puts one setting, or all of them, back to the default. It does not change how long sessions are kept."],
+          ["`npx salidium config reset [KEY]`", "Puts one setting, or all of them, back to the default."],
         ],
       ),
       p(
@@ -150,6 +150,9 @@ export const REFERENCE_PAGES: RawPage[] = [
       code("sh", "npx salidium stop\nnpx salidium reingest --all\nnpx salidium start"),
       p(
         "`pin`, `unpin` and `forget` need the full id, which starts with `claude-code:` or `codex:`. It is in the address of the page after `#/s/`, where the colon is written as `%3A`.",
+      ),
+      p(
+        "Version 0.9.0 could go back to an older limit when it restarted. If you set a limit there, run `npx salidium retention` once after the update to see which one is in force. Where two were stored, the longer one is kept.",
       ),
       h("Maintenance"),
       table(
