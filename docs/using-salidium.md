@@ -132,23 +132,17 @@ and the active explanation mode.
 the next start is read from their own files at that start; only what a hook alone reports, such as an
 open permission question, is not kept. When Salidium did not read for longer
 than `history.days`, after a stop or a crash, that leaves a gap, and the gap is reported. Work already in the
-queue stays there and the command prints its exact observed file count and bytes. The hold is a
-24-hour lease. Starting or opening Salidium (`salidium`, `salidium start`, `salidium open`,
-`salidium restart`) or running an ordinary command after an ordinary pause
-resumes collection, and `salidium resume` does so explicitly. The background service that starts
-again by itself, after a crash or a restart of the computer, ends a stop and leaves a pause you set
-until the time it told you. A pause set by `salidium stop` stays
-in effect across inspection and configuration commands until you start, open, or resume Salidium.
-Lifecycle commands whose purpose is to preserve state (`pause`, `stop`, and every `service`
-command) and coordinated `storage optimize` and `storage compact` do not implicitly resume it. Commands that agents and
-scripts run (`mcp`, `check`, `check-session`, `verify-turn`) and `companion` leave
-a pause alone. Any command can be told to leave a pause alone with `--no-resume`, which is for a caller that has
-already seen the daemon answer: the marker it would clear can only be stale if the process that
-clears leases has died, and a live daemon expires its own. If the daemon crashes while paused and
-no ordinary command runs, the marker cannot clear itself. The next command that resumes collection
-preserves that interval in the collection-gap ledger instead of silently forgetting it.
+queue stays there and the command prints its exact observed file count and bytes. The hold lasts
+until you start, open, or resume Salidium (`salidium`, `salidium start`, `salidium open`,
+`salidium restart`, `salidium resume`), or until the background service starts again by itself.
 
 Use `salidium pause` to stop new hook and transcript observations without stopping the interface.
+The pause lasts until the time it names, 24 hours later, or until `salidium resume`. Looking at
+something or changing a setting does not end it, and `salidium status` says until when it lasts. A
+background service that starts again by itself, after a crash or a restart of the computer, leaves it
+in place. Starting or opening Salidium yourself ends it, unless you add `--no-resume`. When
+Salidium was not running at the time a pause should have ended, the next command or start ends it.
+
 What your agents do during such a pause is never recorded: Salidium keeps the start and end of the
 pause, and leaves out everything the transcripts date between them, with the results of calls that
 began in it, also after a restart or a new import. A pause set by `salidium stop` or by storage maintenance is different. It only holds

@@ -207,7 +207,7 @@ describe('what this file starts', () => {
 });
 
 describe('detached daemon launch failures', () => {
-  it('pauses with a lease and a later ordinary command resumes collection', () => {
+  it('keeps a pause until its time, and lets a later command clear one that is over', () => {
     const home = temporaryHome();
     const paused = run(home, ['pause', '--json'], '0');
     expect(paused.status).toBe(0);
@@ -235,9 +235,23 @@ describe('detached daemon launch failures', () => {
     expect(run(home, ['stauts'], '0').status).toBe(2);
     expect(existsSync(join(home, 'hooks-paused'))).toBe(true);
 
-    // There is no store here, so it reports a failure, but it ran and so it recovered the pause.
+    // Looking whether the pause holds does not end it, and says until when it holds.
+    const marker = join(home, 'hooks-paused');
+    const { expiresAt } = JSON.parse(readFileSync(marker, 'utf8')) as { expiresAt: string };
+    expect(run(home, ['status'], '0').stdout).toContain(
+      `Collection: Paused until ${expiresAt}, or until \`npx salidium resume\`\n`,
+    );
+    expect(run(home, ['doctor'], '0').stdout).toContain(`collection paused until ${expiresAt}`);
     run(home, ['storage'], '0');
-    expect(existsSync(join(home, 'hooks-paused'))).toBe(false);
+    run(home, ['config', 'set', 'alerts.queueGrowthFiles', '101'], '0');
+    expect(existsSync(marker)).toBe(true);
+
+    // The daemon that would have ended it at its time is gone, so the next command does.
+    const over = new Date(Date.now() - 1000).toISOString();
+    const pause = JSON.parse(readFileSync(marker, 'utf8')) as object;
+    writeFileSync(marker, JSON.stringify({ ...pause, expiresAt: over, manualUntil: over }));
+    run(home, ['storage'], '0');
+    expect(existsSync(marker)).toBe(false);
     expect(JSON.parse(readFileSync(join(home, 'collection-gaps.json'), 'utf8'))).toMatchObject({
       episodes: [{ reason: 'collection-paused', exactCount: null }],
     });

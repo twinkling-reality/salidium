@@ -225,12 +225,10 @@ Environment:
                          way; read only while salidium/opencode is enabled
 
 Native Windows imports transcript history but does not install the POSIX live-hook relay.
-Ordinary commands resume an expired or manual pause. help, version, pause, stop, service commands,
-and coordinated storage optimize or compact do not; resume changes collection state explicitly. A pause
-from stop or service disable lasts until a command starts Salidium again (up, start, open, restart) or
-resume is run, because nothing drains the queue while it is stopped. Add --no-resume to any command
-to leave a pause in place, for a caller that has already seen the daemon answer and so cannot be
-recovering a marker its dead owner left behind.
+A pause lasts until the time it names, or until \`npx salidium resume\`. Looking at something, such as
+\`npx salidium status\`, and changing a setting do not end it. Starting Salidium (up, start, open,
+restart, setup) does, unless you add --no-resume. After \`npx salidium stop\` or service disable, new
+work waits until Salidium starts again.
 `;
 
 /** Output, and a question only where a person can see it and answer. */
@@ -293,7 +291,7 @@ async function main(argv: string[]): Promise<number> {
       ].includes(value),
   );
   const [cmd = 'up', arg, ...args] = positional;
-  if (clearsPauseOnRun(cmd, arg, argv, readCollectionPause(salidiumHome)?.reason))
+  if (clearsPauseOnRun(cmd, arg, argv, readCollectionPause(salidiumHome)))
     await implicitlyResumeCollection();
   switch (cmd) {
     case 'help':

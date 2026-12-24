@@ -627,7 +627,7 @@ const RAW: Array<Omit<Page, "n">> = [
         "`reingest`, `retention`, `pin`, `unpin` and `forget` will not write while Salidium is running. Stop it first; offline maintenance does not rewrite a store under a running daemon.",
       ),
       note(
-        "An ordinary command implicitly resumes an ordinary pause. A pause set by `salidium stop` stays in effect until you start, open, or resume Salidium (`salidium`, `start`, `open`, `restart`, `daemon`, or `resume`). `pause`, `stop`, every `service` command, and coordinated `storage optimize` and `storage compact` never implicitly resume collection.",
+        "A pause lasts until the time it names, or until `salidium resume`. Looking at something, such as `salidium status`, or changing a setting does not end it. Starting or opening Salidium does, unless you add `--no-resume`. After `salidium stop`, collection waits until you start, open, or resume Salidium.",
       ),
     ],
   },

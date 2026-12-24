@@ -7,23 +7,42 @@ import { clearsPauseOnRun, PAUSE_POLICY } from './pauseOnRun.ts';
  * and looks at the marker. That costs a Node process per case, and the cases are now a list rather
  * than a pair, so the list is checked here and the mechanism is checked once there.
  */
+const HOUR = 3_600_000;
+const pause = (reason: 'manual' | 'stop', endsIn: number) => ({
+  reason,
+  expiresAt: new Date(Date.now() + endsIn).toISOString(),
+});
+const manual = pause('manual', HOUR);
+const stop = pause('stop', HOUR);
+
 describe('which commands clear a pause', () => {
-  it('lets an ordinary command recover a marker whose owner may have died', () => {
-    expect(clearsPauseOnRun('up', undefined, [], 'manual')).toBe(true);
-    expect(clearsPauseOnRun('status', undefined, [], 'manual')).toBe(true);
-    expect(clearsPauseOnRun('open', undefined, [], 'manual')).toBe(true);
-    expect(clearsPauseOnRun('storage', 'composition', [], 'manual')).toBe(true);
+  /*
+   * The regression this guards. `salidium pause` said that it holds until its time or until `resume`,
+   * and `salidium status`, run to see whether it does, ended it without a word.
+   */
+  it('lets no command that looks or sets something end a pause that still runs', () => {
+    for (const [command, policy] of Object.entries(PAUSE_POLICY))
+      if (policy === 'ordinary')
+        expect(clearsPauseOnRun(command, undefined, [], manual), command).toBe(false);
+    expect(clearsPauseOnRun('storage', 'composition', [], manual)).toBe(false);
+  });
+
+  it('lets an ordinary command recover a pause whose daemon died before its end', () => {
+    const over = pause('manual', -1000);
+    for (const command of ['status', 'show', 'storage', 'config', 'doctor', 'forget'])
+      expect(clearsPauseOnRun(command, undefined, [], over), command).toBe(true);
     // A marker that cannot be read stays recoverable.
     expect(clearsPauseOnRun('status', undefined, [], undefined)).toBe(true);
+    // The marker of a stop stands in for the daemon, however old it is.
+    expect(clearsPauseOnRun('status', undefined, [], pause('stop', -1000))).toBe(false);
   });
 
   it('leaves it alone for the commands whose purpose is preserving lifecycle state', () => {
     for (const command of ['pause', 'resume', 'stop', 'service'])
-      expect(clearsPauseOnRun(command, 'status', [], 'manual')).toBe(false);
-    expect(clearsPauseOnRun('storage', 'optimize', [], 'manual')).toBe(false);
-    expect(clearsPauseOnRun('storage', 'compact', [], 'manual')).toBe(false);
-    expect(clearsPauseOnRun('maintenance', 'optimize', [], 'manual')).toBe(false);
-    expect(clearsPauseOnRun('maintenance', 'compact', [], 'manual')).toBe(false);
+      expect(clearsPauseOnRun(command, 'status', [], pause('manual', -1000))).toBe(false);
+    for (const command of ['storage', 'maintenance'])
+      for (const action of ['optimize', 'compact'])
+        expect(clearsPauseOnRun(command, action, [], pause('manual', -1000))).toBe(false);
   });
 
   /*
@@ -33,17 +52,17 @@ describe('which commands clear a pause', () => {
    */
   it('never lets help, the version, or an unknown command clear a pause', () => {
     for (const command of ['help', '--help', '-h', 'version', '--version', '-v', 'stauts'])
-      for (const reason of ['manual', 'stop', undefined] as const)
-        expect(clearsPauseOnRun(command, undefined, [], reason)).toBe(false);
+      for (const marker of [pause('manual', -1000), stop, undefined])
+        expect(clearsPauseOnRun(command, undefined, [], marker)).toBe(false);
   });
 
   it('never lets a command that an agent or a script runs by itself clear a pause', () => {
     for (const command of ['mcp', 'check', 'check-session', 'verify-turn', 'hook'])
-      for (const reason of ['manual', 'stop', undefined] as const)
-        expect(clearsPauseOnRun(command, undefined, [], reason), command).toBe(false);
+      for (const marker of [pause('manual', -1000), stop, undefined])
+        expect(clearsPauseOnRun(command, undefined, [], marker), command).toBe(false);
     // The menu bar runs `companion pair` during a pause and shows nothing about an end of it.
     for (const action of [undefined, 'list', 'status', 'enable', 'disable', 'pair', 'revoke'])
-      expect(clearsPauseOnRun('companion', action, [], 'manual'), String(action)).toBe(false);
+      expect(clearsPauseOnRun('companion', action, [], manual), String(action)).toBe(false);
   });
 
   /*
@@ -52,11 +71,11 @@ describe('which commands clear a pause', () => {
    */
   it('keeps a stop pause until a command starts the daemon again', () => {
     for (const command of ['status', 'show', 'storage', 'config', 'doctor', 'install-hooks'])
-      expect(clearsPauseOnRun(command, undefined, [], 'stop')).toBe(false);
+      expect(clearsPauseOnRun(command, undefined, [], stop)).toBe(false);
     for (const command of ['up', 'start', 'open', 'restart'])
-      expect(clearsPauseOnRun(command, undefined, [], 'stop')).toBe(true);
-    expect(clearsPauseOnRun('storage', 'optimize', [], 'stop')).toBe(false);
-    expect(clearsPauseOnRun('storage', 'compact', [], 'stop')).toBe(false);
+      expect(clearsPauseOnRun(command, undefined, [], stop)).toBe(true);
+    expect(clearsPauseOnRun('storage', 'optimize', [], stop)).toBe(false);
+    expect(clearsPauseOnRun('storage', 'compact', [], stop)).toBe(false);
   });
 
   /*
@@ -66,18 +85,18 @@ describe('which commands clear a pause', () => {
    * bar's "Open Salidium", reintroduced through a different door.
    */
   it('never lets a private worker entrypoint resume collection', () => {
-    expect(clearsPauseOnRun('__usage-backfill', '/tmp/store.db', [], 'manual')).toBe(false);
-    expect(clearsPauseOnRun('__storage-composition', '/tmp/store.db', [], 'manual')).toBe(false);
+    expect(clearsPauseOnRun('__usage-backfill', '/tmp/store.db', [], manual)).toBe(false);
+    expect(clearsPauseOnRun('__storage-composition', '/tmp/store.db', [], manual)).toBe(false);
   });
 
   it('honours --no-resume for a caller that has already seen the daemon answer', () => {
-    expect(clearsPauseOnRun('open', undefined, ['open', '--no-resume'], 'manual')).toBe(false);
+    expect(clearsPauseOnRun('open', undefined, ['open', '--no-resume'], manual)).toBe(false);
     expect(
-      clearsPauseOnRun('status', undefined, ['status', '--json', '--no-resume'], 'manual'),
+      clearsPauseOnRun('status', undefined, ['status', '--json', '--no-resume'], undefined),
     ).toBe(false);
-    expect(clearsPauseOnRun('up', undefined, ['--no-resume'], 'stop')).toBe(false);
+    expect(clearsPauseOnRun('up', undefined, ['--no-resume'], stop)).toBe(false);
     // Opt-in only: every other caller keeps the documented recovery behaviour.
-    expect(clearsPauseOnRun('open', undefined, ['open'], 'manual')).toBe(true);
+    expect(clearsPauseOnRun('open', undefined, ['open'], manual)).toBe(true);
   });
 
   /*

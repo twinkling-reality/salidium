@@ -155,7 +155,8 @@ export async function doctorCommand(options: {
     observed: enabledProviders.includes(integration.id),
   }));
   const collection = await collectionStatus(d, presence, configuredHookPresent());
-  lines.push(`collection ${collectionStatusLabel(collection).toLowerCase()}`);
+  const label = collectionStatusLabel(collection);
+  lines.push(`collection ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
   lines.push(`queue ${queueLabel(collection)}`);
   lines.push(
     `store ${collection.store.bytes === null ? 'unavailable' : formatBytes(collection.store.bytes)}, retention ${retentionLabel(collection.store.retention).toLowerCase()}, last ingest ${collection.store.lastIngestAt ?? 'unavailable'}`,

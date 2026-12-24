@@ -22,6 +22,7 @@ import {
   type OperationalConfigKey,
   observeCollectionStatus,
   oldestWaitingAt,
+  readCollectionPause,
   readDaemonJson,
   readMaintenanceState,
   readOperationalConfig,
@@ -309,9 +310,18 @@ export function retentionLabel(retention: CollectionStatus['store']['retention']
 }
 
 export function collectionStatusLabel(status: CollectionStatus): string {
-  if (!status.pause) return status.state === 'paused' ? 'Paused; lease unreadable' : 'Active';
-  if (status.pause.reason === 'stop') return 'On hold until Salidium starts';
-  return `Paused until ${status.pause.expiresAt}`;
+  if (!status.pause)
+    return status.state === 'paused' ? 'Paused; until when cannot be read' : 'Active';
+  const until = personalPauseUntil();
+  if (status.pause.reason === 'stop')
+    return `On hold until Salidium starts${until ? `; your pause goes on until ${until}` : ''}`;
+  return `Paused until ${status.pause.expiresAt}, or until \`npx salidium resume\``;
+}
+
+/** Until when a pause a person set goes on, or undefined when none does. A stop does not end it. */
+export function personalPauseUntil(now = new Date()): string | undefined {
+  const until = readCollectionPause(salidiumHome)?.manualUntil;
+  return until != null && Date.parse(until) > now.getTime() ? until : undefined;
 }
 
 export function hookStatusLabel(status: string | null): string {

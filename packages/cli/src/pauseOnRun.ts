@@ -8,6 +8,8 @@
  * decide whether to clear their pause.
  */
 
+import type { CollectionPause } from '@salidium/daemon';
+
 /**
  * What each command in `main.ts` is, as far as a pause is concerned. Every `case` label of the
  * command switch has an entry, and `pauseOnRun.test.ts` fails when one is added without a decision,
@@ -23,7 +25,8 @@
  * - `starts-daemon` brings back the process that drains the queue.
  * - `daemon` is that process. The login service runs it after a crash or a restart of the computer, and
  *   `storage compact` after its work, so it ends a stop and leaves a person's own pause (`endStop`).
- * - `ordinary` is everything else, and is the recovery step ADR 0003 describes.
+ * - `ordinary` is everything else, and is the recovery step ADR 0003 describes: it ends only a pause
+ *   whose time is over or that nobody can read.
  */
 export const PAUSE_POLICY = {
   help: 'informational',
@@ -87,25 +90,29 @@ export const PAUSE_POLICY = {
 >;
 
 /**
- * Implicit resume exists to clear a marker whose only owner has died: a pause is a lease that the
- * running daemon expires, so a daemon that crashed while paused leaves collection stopped with
- * nothing able to restart it. ADR 0003 makes the next ordinary command that recovery step.
+ * A pause a person set holds until the time they were told, or until `resume`. A command that only
+ * looks at something or sets something does not end it: a person who looks whether the pause holds
+ * must not end it by looking.
+ *
+ * What ADR 0003 calls recovery is for a marker whose only owner has died: the running daemon ends a
+ * pause at its time, so a daemon that crashed leaves one that nothing ends. The next ordinary command
+ * clears it when its time is over. It also clears a marker that nobody can read, which may be of any
+ * age.
  *
  * A pause written by `stop` or `service disable` has no such owner. Those commands pause and then
  * remove the daemon on purpose, so the marker is the only thing keeping hooks from spooling into a
  * queue nothing drains, and it is not stale while the daemon is down: it is doing its job. Only a
- * command that starts the daemon again clears it, because that restores what the pause stood in
- * for. Asking for the status of a stopped Salidium leaves it stopped.
+ * command that starts the daemon again ends it, because that restores what the pause stood in for.
+ * Asking for the status of a stopped Salidium leaves it stopped.
  *
- * `--no-resume` is for a caller that has already seen the daemon answer and so cannot be recovering
- * after a crash, and whose surface cannot show that recovery happened. A pause marker that cannot be
- * read has no reason, and is treated as an ordinary pause so that a corrupt file stays recoverable.
+ * `--no-resume` is for a caller whose surface cannot show that recovery happened.
  */
 export function clearsPauseOnRun(
   command: string,
   argument: string | undefined,
   argv: readonly string[],
-  pauseReason?: string,
+  pause: Pick<CollectionPause, 'reason' | 'expiresAt'> | undefined,
+  now = new Date(),
 ): boolean {
   if (argv.includes('--no-resume')) return false;
   const policy = Object.hasOwn(PAUSE_POLICY, command)
@@ -118,5 +125,6 @@ export function clearsPauseOnRun(
     (argument === 'optimize' || argument === 'compact')
   )
     return false;
-  return pauseReason !== 'stop';
+  if (!pause) return true;
+  return pause.reason === 'manual' && Date.parse(pause.expiresAt) <= now.getTime();
 }

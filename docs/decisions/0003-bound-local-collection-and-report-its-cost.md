@@ -39,15 +39,18 @@ instead of a claim the implementation cannot keep.
 5. Size-based destructive retention is deferred until lossless waste is reclaimed and the product
    can preview what a byte target would actually delete. Database file size is not treated as an
    exact measure of deletable session content.
-6. An ordinary pause is a 24-hour lease. The running daemon clears it when it expires, and an
-   ordinary CLI command implicitly resumes an ordinary pause. A pause written by `salidium stop`
-   stays in place across inspection and configuration commands until Salidium is explicitly started,
-   opened, restarted, or resumed. A daemon that starts by itself, after a crash or at login, ends a
-   stop and leaves a pause a person set until its lease runs out. State-preserving lifecycle and offline maintenance commands never
-   implicitly resume collection. The relay keeps the zero-subprocess marker check. If the daemon
-   crashes while paused and no resuming command is run, automatic wall-clock expiry is not
-   guaranteed; the next command that resumes collection must preserve the stopped interval in the
-   collection-gap ledger while it resumes collection.
+6. An ordinary pause is a 24-hour lease. The running daemon clears it when it expires. A CLI command
+   that inspects or configures something leaves a running lease alone: a person who asks whether the
+   pause holds must not end it by asking. When the daemon died before the lease ran out, the next
+   ordinary command clears it, as it clears a marker that cannot be read. A pause written by
+   `salidium stop` stays in place across inspection and configuration commands until Salidium is
+   explicitly started, opened, restarted, or resumed. A daemon that starts by itself, after a crash
+   or at login, ends a stop and leaves a pause a person set until its lease runs out.
+   State-preserving lifecycle and offline maintenance commands never implicitly resume collection.
+   The relay keeps the zero-subprocess marker check. If the daemon crashes while paused and no later
+   command is run, automatic wall-clock expiry is not guaranteed; the next command that resumes
+   collection must preserve the stopped interval in the collection-gap ledger while it resumes
+   collection.
    A pause a person sets also leaves out what the transcripts date inside it, however late they
    are read, and the results of calls that began in it; `paused-intervals.json` and a copy of it
    keep those spans. A pause set by a stop or by maintenance
@@ -71,8 +74,8 @@ Existing large stores require an explicit maintenance window. Retention deletion
 the first remedy for bytes that can be reclaimed without deleting evidence.
 
 The zero-subprocess paused path is favored over pretending a marker can expire by itself after the
-only process able to clear it has died. Starting or running an ordinary Salidium command clears that
-stale state; commands whose purpose is to preserve lifecycle state, including service inspection,
+only process able to clear it has died. Running an ordinary Salidium command after the lease ran out
+clears that stale state; commands whose purpose is to preserve lifecycle state, including service inspection,
 do not implicitly resume collection.
 
 ## Rejected alternatives

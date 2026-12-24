@@ -30,6 +30,7 @@ import { inspectMacOSService } from '../macosService.ts';
 import {
   checkDaemonCanStart,
   collectionStatus,
+  collectionStatusLabel,
   configuredHookPresent,
   currentExplanationState,
   ensureDaemon,
@@ -225,9 +226,7 @@ export async function statusCommand(options: {
               ? `Always-on: ${service.enabled ? 'Enabled' : 'Disabled'} · daemon ${service.daemonLoaded ? 'loaded' : 'not loaded'} · menu bar ${service.menuLoaded ? 'loaded' : 'not loaded'}\n`
               : 'Always-on: Not installed · enable with npx salidium service install\n',
           );
-        process.stdout.write(
-          `Collection: ${health.collection.state === 'active' ? 'Active' : `Paused${health.collection.pauseExpiresAt ? ` until ${health.collection.pauseExpiresAt}` : ''}`}\n`,
-        );
+        process.stdout.write(`Collection: ${collectionStatusLabel(collection)}\n`);
         process.stdout.write(
           health.queue.availability === 'exact'
             ? `Queue (exact): ${(health.queue.files ?? 0).toLocaleString()} files, ${formatBytes(health.queue.bytes ?? 0)}${health.queue.oldestAt ? `, oldest ${health.queue.oldestAt}` : ''}\n`
