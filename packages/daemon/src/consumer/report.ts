@@ -294,6 +294,13 @@ function run(row: VerificationRow, text: ConsumerText): VerificationRun {
   };
 }
 
+/**
+ * The contract names every recorded change that no passing check came after, whoever made it and
+ * whether or not it needs one: `coverage` says the same of the file. What only words name is left out.
+ */
+const hasNoPass = (file: SessionView['changes']['files'][number]) =>
+  !file.verifiedAfter && (!file.aside || !file.inferred || file.shared === true);
+
 /** A path is required wherever it appears and never clipped, so the contract's bound is a limit. */
 export const MAX_CONSUMER_PATH = 4096;
 
@@ -381,7 +388,9 @@ export function toSessionReport(
         ...run(row, text),
         laterUnreadable: row.laterUnreadable,
       })),
-      unverifiedFiles: view.verified.unverifiedFiles.flatMap((path) => carried(path) ?? []),
+      unverifiedFiles: view.changes.files
+        .filter(hasNoPass)
+        .flatMap(({ path }) => carried(path) ?? []),
       statements: view.verified.claims.flatMap((line) => statement(line, text) ?? []),
     },
     review: {

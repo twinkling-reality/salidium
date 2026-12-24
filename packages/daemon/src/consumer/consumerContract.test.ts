@@ -12,7 +12,7 @@ import {
   SessionReportSchema,
 } from '@salidium/consumer-contract';
 import type { EventBuilder } from '@salidium/core/testing';
-import type { CanonicalEvent } from '@salidium/protocol';
+import type { CanonicalEvent, StoredEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
@@ -1245,6 +1245,56 @@ describe('consumer contract edges', () => {
         expect(serialized).not.toContain(canary);
       expect(serialized).not.toContain('tools.exec_command');
     }
+  });
+
+  it('names a change without a passing check also where the page asks for none', async () => {
+    const { applyEvent, createInitialState, projectSession, summarizeSession } = await import(
+      '@salidium/core'
+    );
+    const { EventBuilder } = await import('@salidium/core/testing');
+    const { redactedDocument, toSessionReport } = await import('./report.ts');
+    const b = new EventBuilder('claude-code:beside', '2026-09-20T16:00:00.000Z');
+    const state = createInitialState({
+      sessionId: 'claude-code:beside',
+      provider: 'claude-code',
+      providerSessionId: 'beside',
+      cwd: '/repo',
+    });
+    /** What Claude Code lists as changed when a command ends. */
+    const listing = (path: string) => (event: StoredEvent) => {
+      if (event.kind === 'tool.completed' && event.result.kind === 'command')
+        event.result.changed = {
+          files: [{ path, change: 'update', linesAdded: 1, linesRemoved: 0, applied: true }],
+          complete: true,
+        };
+      return event;
+    };
+    for (const event of [
+      b.sessionStarted('/repo'),
+      b.turnStarted('Change the price'),
+      ...b.edit('e1', '/repo/src/price.ts', 3, 1),
+      ...b.command('c1', 'pnpm vitest run', ' Tests  25 passed (25)', { exitCode: 0 }),
+      ...b.edit('e2', '/repo/README.md', 2, 0),
+      ...b.command('c2', 'node build.js', '', { exitCode: 0 }).map(listing('/repo/src/other.ts')),
+      ...b.command('c3', 'touch src/named.ts', '', { exitCode: 0 }),
+      b.turnEnded('Done.'),
+      // Another session worked on this file at the same time.
+      b.raw({
+        id: 'shared:1',
+        kind: 'file.located',
+        files: [],
+        shared: { callId: 'c2', paths: ['/repo/src/other.ts'] },
+      } as never),
+    ])
+      applyEvent(state, event);
+    const at = Date.parse('2026-09-20T16:01:00.000Z');
+    const view = projectSession(state, at);
+    expect(view.verified.unverifiedFiles).toEqual([]);
+    const report = redactedDocument((text) =>
+      toSessionReport(state, view, summarizeSession(state, at), at, text),
+    );
+    exactly(SessionReportSchema, report);
+    expect(report.verification.unverifiedFiles).toEqual(['/repo/src/other.ts', '/repo/README.md']);
   });
 
   it('labels a question read from the agent’s message as reported, and the verdict follows', async () => {
