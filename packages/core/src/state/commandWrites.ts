@@ -53,7 +53,8 @@ export function markShared(state: RunState, callId: string, paths: readonly stri
     if (run.stale && !missedAnEdit(state, run)) run.stale = false;
 }
 
-const withoutPrivate = (path: string) => path.replace(/^\/private(?=\/)/, '');
+/** macOS gives `/tmp` and `/var` a second name below `/private`. */
+export const withoutPrivate = (path: string) => path.replace(/^\/private(?=\/)/, '');
 
 /**
  * Takes over the files a finished command changed. What the agent's own tool recorded comes first,

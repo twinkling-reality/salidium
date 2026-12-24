@@ -52,10 +52,11 @@ function readPath({ path, meant, wasThere }: FileState, cwd: string): FileGroup 
 }
 
 /** Made in this session and removed again, or written by a check: nobody's change to the project. */
-const isPassing = (file: FileState) => file.printed === true || (file.made && file.gone) === true;
+const leavesNothing = (file: FileState) =>
+  file.printed === true || (file.made && file.gone) === true;
 
 export function groupOf(state: RunState, file: FileState): FileGroup {
-  return isPassing(file) ? 'scratch' : groupOfPath(state, file);
+  return leavesNothing(file) ? 'scratch' : groupOfPath(state, file);
 }
 
 /**
@@ -66,5 +67,5 @@ export function scratchFiles(state: RunState): ReadonlySet<string> {
   const files = Object.values(state.files);
   const scratch = files.filter((file) => groupOf(state, file) === 'scratch');
   const none = scratch.length === files.length;
-  return new Set(scratch.filter((file) => !none || isPassing(file)).map(({ path }) => path));
+  return new Set(scratch.filter((file) => !none || leavesNothing(file)).map(({ path }) => path));
 }

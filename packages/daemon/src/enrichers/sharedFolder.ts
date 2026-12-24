@@ -1,4 +1,5 @@
-import { type Activity, ownEntry, type RunState } from '@salidium/core';
+import { isAbsolute } from 'node:path';
+import { type Activity, ownEntry, withoutPrivate } from '@salidium/core';
 import { type CanonicalEventOf, makeEventId, type StoredEvent } from '@salidium/protocol';
 import type { Logger } from '../logging/logger.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
@@ -10,15 +11,13 @@ const LIVE_MS = 120_000;
 
 type Completed = StoredEvent & { kind: 'tool.completed' };
 
-const plain = (path: string) => path.replace(/^\/private(?=\/)/, '');
-
 const edited = (act: Activity): string[] =>
   act.result?.kind === 'fileChanges' ? act.result.changes.map(({ path }) => path) : [];
 
 /** The files that this call may have changed: by its edit, or named in its words. */
 function named(act: Activity): Set<string> {
   const words = (act.writes?.files ?? []).flatMap(({ path, movedFrom }) => [path, movedFrom ?? []]);
-  return new Set([...edited(act), ...words.flat()].map(plain));
+  return new Set([...edited(act), ...words.flat()].map(withoutPrivate));
 }
 
 /**
@@ -39,14 +38,15 @@ function changedBy(act: Activity): Set<string> {
   // What stands behind `&&` ran only when all before it passed.
   const sure = words.filter(({ maybe, needs }) => !maybe && (needs === undefined || passed));
   const paths = sure.flatMap(({ path, movedFrom }) => (movedFrom ? [path, movedFrom] : [path]));
-  return new Set([...edited(act), ...paths].map(plain));
+  return new Set([...edited(act), ...paths].map(withoutPrivate));
 }
 
 /** The files the agent's tool found changed when the command ended, whoever changed them. */
+/** Without its folder a path says nothing: two projects can hold the same one. */
 const listed = (act: Activity): string[] =>
-  act.result?.kind === 'command' ? (act.result.changed?.files ?? []).map(({ path }) => path) : [];
-
-const folderOf = (state: RunState) => plain(state.worktree?.root ?? state.repoRoot ?? state.cwd);
+  act.result?.kind === 'command'
+    ? (act.result.changed?.files ?? []).map(({ path }) => path).filter((path) => isAbsolute(path))
+    : [];
 
 /**
  * Tells two sessions in one folder apart. An agent's tool lists what changed in the repository
@@ -96,21 +96,20 @@ export class SharedFolderEnricher {
       const state = this.registry.peek(sessionId)?.state;
       const act = state && ownEntry(state.activities, event.callId);
       if (!state || !act) return;
-      const folder = folderOf(state);
-      if (!folder) return;
       const mine = { listed: listed(act), named: named(act), changed: changedBy(act) };
       if (mine.listed.length + mine.changed.size === 0) return;
       const doubtful = new Set<string>();
       for (const other of this.registry.besides(sessionId)) {
-        if (folderOf(other) !== folder) continue;
         for (const callId of other.activityOrder.slice(-CALLS)) {
           const their = ownEntry(other.activities, callId);
           if (!their || !overlaps(act, their)) continue;
           const theirs = { listed: listed(their), named: named(their), changed: changedBy(their) };
           for (const path of mine.listed)
-            if (!mine.named.has(plain(path)) && theirs.changed.has(plain(path))) doubtful.add(path);
+            if (!mine.named.has(withoutPrivate(path)) && theirs.changed.has(withoutPrivate(path)))
+              doubtful.add(path);
           const back = theirs.listed.filter(
-            (path) => !theirs.named.has(plain(path)) && mine.changed.has(plain(path)),
+            (path) =>
+              !theirs.named.has(withoutPrivate(path)) && mine.changed.has(withoutPrivate(path)),
           );
           this.mark(other.sessionId, callId, back, event);
         }

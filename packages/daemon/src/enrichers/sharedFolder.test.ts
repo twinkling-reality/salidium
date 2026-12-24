@@ -62,8 +62,8 @@ const call = (id: string, callId: string, second: number, command: string) =>
     title: 'Run',
     input: { kind: 'command', command },
   });
-const change = (name: string) => ({
-  path: `${ROOT}/${name}`,
+const change = (name: string, root = ROOT) => ({
+  path: `${root}/${name}`,
   change: 'update',
   linesAdded: 1,
   linesRemoved: 0,
@@ -81,23 +81,23 @@ const done = (id: string, callId: string, second: number, names: string[], print
       outputExcerpt: prints,
       outputChars: prints.length,
       truncated: false,
-      changed: { files: names.map(change), complete: true },
+      changed: { files: names.map((name) => change(name)), complete: true },
     },
   });
-function edit(id: string, callId: string, second: number, name: string): void {
+function edit(id: string, callId: string, second: number, name: string, root = ROOT): void {
   put(id, second, {
     kind: 'tool.called',
     callId,
     toolName: 'Edit',
     title: 'Edit',
-    input: { kind: 'fileEdit', path: `${ROOT}/${name}` },
+    input: { kind: 'fileEdit', path: `${root}/${name}` },
   });
   put(id, second, {
     kind: 'tool.completed',
     callId,
     toolName: 'Edit',
     isError: false,
-    result: { kind: 'fileChanges', changes: [change(name)] },
+    result: { kind: 'fileChanges', changes: [change(name, root)] },
   });
 }
 async function view(id: string) {
@@ -168,18 +168,20 @@ describe('two sessions in one folder', () => {
     expect(changes.files[0]?.aside).toBeUndefined();
   });
 
-  it.each<[string, string, number, number]>([
-    ['the other one works in another folder', '/work/other', 2, 4],
-    ['its command was over before', ROOT, 0, 1],
-    ['its command began after', ROOT, 8, 9],
-  ])('marks nothing when %s', async (_what, cwd, from, to) => {
+  it.each<[string, string[], string, string, number]>([
+    ['the file, from a folder below', ['src/cart.ts'], `${ROOT}/src`, ROOT, 4],
+    ['nothing for a file of that name in another folder', [], '/work/other', '/work/other', 4],
+    ['nothing for an edit before the command', [], ROOT, ROOT, 1],
+    ['nothing for an edit after the command', [], ROOT, ROOT, 8],
+  ])('marks %s', async (_what, marked, cwd, root, second) => {
     begin(ONE);
     begin(TWO, cwd);
-    call(TWO, 'x', from, 'python3 other.py');
-    done(TWO, 'x', to, ['src/cart.ts']);
+    if (second < 2) edit(TWO, 'x', second, 'src/cart.ts', root);
     call(ONE, 'a', 2, 'python3 gen.py');
+    if (second === 4) edit(TWO, 'x', second, 'src/cart.ts', root);
     done(ONE, 'a', 6, ['src/cart.ts']);
-    expect(await shared(ONE)).toEqual([]);
+    if (second > 6) edit(TWO, 'x', second, 'src/cart.ts', root);
+    expect(await shared(ONE)).toEqual(marked);
     expect(await shared(TWO)).toEqual([]);
   });
 
