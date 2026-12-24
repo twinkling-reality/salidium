@@ -249,6 +249,11 @@ export const STALLED_READER_MS = 30_000;
 const STREAM_PIECE_BYTES = 64 * 1024;
 /** How many events a stream reads at once from the store for a reader that is behind. */
 const STREAM_REPLAY_PAGE = 100;
+/**
+ * A browser opens at most six connections to one address, so a device with more streams than this
+ * has left some behind, as a tablet does that went from one network to another.
+ */
+export const MAX_DEVICE_STREAMS = 16;
 
 /**
  * The HTTP server: hook ingress, JSON API, server-sent event streams, static UI. The daemon opens
@@ -503,9 +508,23 @@ export function createHttpServer(deps: HttpServerDeps): Server {
    * only at the end that it was taken, however long a slow reader has been reading.
    */
   const outboxes = new WeakMap<ServerResponse, { waiting: Readable; takenAt: number }>();
+  /** The open streams of paired devices, the oldest first. */
+  const deviceStreams = new Set<ServerResponse>();
 
   /** Opens a stream. `more` is asked each time that its reader took something. */
   function openStream(res: ServerResponse, more: () => void): void {
+    const device = viewers.get(res);
+    if (device !== undefined) {
+      const open = [...deviceStreams].filter((other) => viewers.get(other) === device);
+      // The oldest and not this one: a device that connects is there, and an old stream may not be.
+      const [oldest] = open;
+      if (oldest && open.length >= MAX_DEVICE_STREAMS) {
+        deviceStreams.delete(oldest);
+        oldest.destroy();
+      }
+      deviceStreams.add(res);
+      res.on('close', () => deviceStreams.delete(res));
+    }
     startSse(res);
     const outbox = { waiting: new Readable({ read() {} }), takenAt: Date.now() };
     outboxes.set(res, outbox);

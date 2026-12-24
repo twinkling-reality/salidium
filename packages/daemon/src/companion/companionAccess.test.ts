@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { EMPTY_PERSONALIZATION } from '../config/personalization.ts';
 import { createConsumerCredential } from '../consumer/credentials.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import { MAX_DEVICE_STREAMS } from '../server/httpServer.ts';
 import {
   type CompanionConfig,
   disableCompanionMode,
@@ -228,6 +229,25 @@ describe('the companion listener', () => {
     const consumer = createConsumerCredential(home, 'a local tool');
     for (const path of ['/consumer/v1/sessions', '/project-map/v0/repositories'])
       expect((await get(port, path, bearer(consumer.token))).status, path).not.toBe(200);
+  });
+
+  it('ends the oldest streams of a device that opens more and more, and no other', async () => {
+    const { home, device, daemon, port } = await startPaired();
+    const other = issueCompanionCredential(home, 'Other tablet');
+    const kept = await openStream(port, '/api/stream', other.token);
+    const streams: Awaited<ReturnType<typeof openStream>>[] = [];
+    for (let i = 0; i < MAX_DEVICE_STREAMS + 3; i++)
+      streams.push(await openStream(port, '/api/stream', device.token));
+    await until('the oldest three to end', () =>
+      streams.slice(0, 3).every(({ seen }) => seen.ended),
+    );
+    await prompt(daemon, PROMPT_BEFORE);
+    const open = [kept, ...streams.slice(3)];
+    await until('the news on all others', () =>
+      open.every(({ seen }) => seen.text.includes('companion-access')),
+    );
+    expect(open.some(({ seen }) => seen.ended)).toBe(false);
+    for (const stream of open) await stream.cancel();
   });
 
   it('keeps a paired device to reading', async () => {

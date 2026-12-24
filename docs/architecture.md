@@ -412,7 +412,8 @@ allows only reading. It accepts a Host only for its own addresses, private and T
 address or certificate it cannot use leaves it closed, never open in plain text, and leaves the first
 listener untouched. A device credential is stored only as a SHA-256 digest in the owner-only
 `companion-credentials.json`. Every streamed message checks that its device is still paired and the
-mode still on, and idle streams are checked once a second.
+mode still on, and idle streams are checked once a second. A device has at most 16 open streams, and
+one more ends the oldest.
 
 Hook installation invokes an absolute relay path. The relay uses a trusted shell, resets its
 environment and path, bounds request time, and sends authentication through curl configuration on
