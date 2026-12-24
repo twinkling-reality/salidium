@@ -1136,18 +1136,3 @@ export function detectGitWork(command: string): GitWork {
   }
   return work;
 }
-
-const READS_ONLY =
-  /^(ls|cat|head|tail|grep|rg|find|fd|pwd|which|echo|printf|wc|tree|stat|file|du|df|env|printenv|sort|uniq|cut|diff|jq|less|more|type|curl|cd|export|set|true|sleep|date|whoami|git (status|log|diff|show|blame|branch|remote|rev-parse|ls-files|fetch))(\s|$)/;
-
-/** Whether a command may have written files that no edit tool reports. Checks count as reading. */
-export function mayWriteFiles(command: string): boolean {
-  if (/(?:^|[^&\d>])>>?\s*(?!\/dev\/null|&)[^\s&]/.test(maskLiterals(command))) return true;
-  return splitSegments(command).some((segment) => {
-    const text = normalize(segment.masked)?.text;
-    if (!text) return false;
-    if (/^sed\s+(?!.*\s-i)|^awk\s/.test(`${text} `) && !/\s-i/.test(text)) return false;
-    if (READS_ONLY.test(text)) return /^find\s.*-(delete|exec)/.test(text);
-    return !RULES.some((rule) => rule.pattern.test(text));
-  });
-}

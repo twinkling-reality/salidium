@@ -14,7 +14,8 @@ export interface UnseenChange {
 /** Per input, which is a new object when a better record of the call comes. */
 const writersIn = new WeakMap<Activity['input'], readonly string[]>();
 
-function writersOf(state: RunState, a: Activity): readonly string[] {
+/** What in a call may have changed files that its words do not name. */
+export function writersOf(state: RunState, a: Activity): readonly string[] {
   if (a.input.kind === 'mcp') return changesFiles(a.input.tool) ? [a.input.tool] : [];
   if (a.input.kind === 'other') return changesFiles(a.toolName) ? [a.toolName] : [];
   if (a.input.kind !== 'command') return [];

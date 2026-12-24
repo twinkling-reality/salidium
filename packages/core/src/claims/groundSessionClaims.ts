@@ -6,12 +6,12 @@ import type {
   SessionGroundingSummary,
 } from '@salidium/protocol';
 import { type FileRow, isUnchecked, type SessionView } from '../projections/projectSession.ts';
+import { writersOf } from '../projections/unseenChanges.ts';
 import { basename } from '../state/changeLog.ts';
 import { knownName } from '../state/commandWrites.ts';
 import { groupOf } from '../state/fileGroups.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Claim, RunState, Verification } from '../state/runState.ts';
-import { mayWriteFiles } from '../verification/classifyCommand.ts';
 import { compareRuns, isFullCodePass, newestRun, openFailures } from '../verification/judgeRuns.ts';
 import { bearsOut, readCheckClaim } from './checkClaims.ts';
 
@@ -202,15 +202,21 @@ function namesFile(command: string, base: string): boolean {
 
 /** Tells whether a command, which no edit tool reports, may have changed a file. */
 function commandChanges(state: RunState): (referent: string) => boolean {
-  const commands = Object.values(state.activities).flatMap(({ input }) =>
-    input.kind === 'command' ? [input.command] : [],
+  const commands = Object.values(state.activities).flatMap((a) =>
+    a.input.kind === 'command' ? [{ a, command: a.input.command }] : [],
   );
   const known = new Map<string, boolean>();
   return (referent) => {
     const base = basename(normalizeRefPath(referent));
     let answer = known.get(base);
     if (answer === undefined) {
-      answer = commands.some((command) => namesFile(command, base) && mayWriteFiles(command));
+      answer = commands.some(
+        ({ a, command }) =>
+          a.writes?.files.some(
+            ({ path, movedFrom = path }) => basename(path) === base || basename(movedFrom) === base,
+          ) ||
+          (namesFile(command, base) && writersOf(state, a).length > 0),
+      );
       known.set(base, answer);
     }
     return answer;

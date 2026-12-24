@@ -324,6 +324,32 @@ describe('groundSessionClaimsAndPlan', () => {
     ).toEqual(['packages/core/src/index.ts']);
   });
 
+  it.each([
+    ['npx eslint --fix src/pay.ts', true],
+    ['node gen.js src/pay.ts', true],
+    ['mv src/pay.ts src/bill.ts', true],
+    ['cat src/pay.ts', false],
+    ['npx eslint src/pay.ts', false],
+    ['echo x > log.txt; cat src/pay.ts', false],
+    ['mkdir -p src && cat src/pay.ts', false],
+    ['git add src/pay.ts && git commit -m "Change pay.ts"', false],
+  ])('says of `%s` whether it may have done the step: %s', (command, may) => {
+    const b = new EventBuilder('claude-code:by-command', '2026-11-20T10:00:00.000Z');
+    const state = buildState([
+      b.sessionStarted('/repo/salidium'),
+      b.turnStarted('Work on the payment'),
+      ...b.command('c1', command, 'ok', { exitCode: 0 }),
+      b.plan([{ id: 'p1', text: 'Update src/pay.ts', status: 'completed' }]),
+      b.turnEnded('Done.'),
+    ]);
+    const view = projectSession(state, Date.parse('2026-11-20T15:10:00.000Z'));
+    expect(view.grounding.planItems[0]?.reason).toBe(
+      may
+        ? 'No edit tool changed the named file. A command ran that may have'
+        : 'No edit of pay.ts was recorded',
+    );
+  });
+
   it('does not hold an open item that names no file against every edit of the session', () => {
     const readsFor = (edits: number) => {
       const b = new EventBuilder('claude-code:open-items', '2026-11-20T10:00:00.000Z');
