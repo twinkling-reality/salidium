@@ -269,6 +269,38 @@ describe('the stream of a session', () => {
     expect(seen).toEqual(events.map(({ seq }) => seq));
   });
 
+  it('asks again for events that the store could not write when it was read', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const events = Array.from({ length: 140 }, (_, seq) => ({ seq }) as StoredEvent);
+      let stored = 30;
+      let tell: Parameters<SessionRegistry['subscribe']>[1] | undefined;
+      const port = await serve({
+        snapshot: () => ({ seq: 99 }) as SessionSnapshot,
+        eventsAfter: (_id, after, _until, limit = events.length) =>
+          events.slice(after + 1, Math.min(stored, after + 1 + limit)),
+        changesRange: () => [],
+        subscribe: (_id, subscriber) => {
+          tell = subscriber;
+          return () => {};
+        },
+      });
+      const seen: number[] = [];
+      read(await open(port, '/api/sessions/codex:s1/stream'), (message) => {
+        if (message.type === 'event') seen.push(message.event.seq);
+      });
+      await expect.poll(() => seen.length).toBe(30);
+      tell?.(events.slice(100), []);
+      vi.advanceTimersByTime(15_000);
+      stored = events.length;
+      vi.advanceTimersByTime(15_000);
+      await expect.poll(() => seen.length).toBe(events.length);
+      expect(seen).toEqual(events.map(({ seq }) => seq));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /** The page asks again from the last event that it has, so a stream must not end without giving it. */
   it.each([
     ['an event is missing in it', (seq: number) => seq !== 700],

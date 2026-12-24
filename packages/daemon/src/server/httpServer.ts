@@ -567,9 +567,11 @@ export function createHttpServer(deps: HttpServerDeps): Server {
   }
 
   /** Says now and then that the stream is alive, and looks whether its reader still is. */
-  function heartbeat(res: ServerResponse): void {
+  function heartbeat(res: ServerResponse, more?: () => void): void {
     const beat = setInterval(() => {
-      if (hasRoom(res)) sendMessage(res, { type: 'heartbeat', at: new Date().toISOString() });
+      if (!hasRoom(res)) return;
+      sendMessage(res, { type: 'heartbeat', at: new Date().toISOString() });
+      more?.();
     }, 15_000);
     res.on('close', () => clearInterval(beat));
   }
@@ -1327,7 +1329,9 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     }
 
     let sent = after;
-    // Whether the store has, or may have, events that this stream has not sent yet.
+    let newest = latestSeq;
+    // Whether the session has, or may have, events that this stream has not sent yet. One that the
+    // store could not write is told all the same, and is read once it stands there.
     let behind = true;
     const send = (events: StoredEvent[], changes: SemanticChange[]) => {
       for (const event of events) sendMessage(res, { type: 'event', event });
@@ -1341,7 +1345,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
           next = undefined;
           // The page asks again from here, and is then told to begin with a new snapshot.
           if (!inOrder(events, sent)) return endStream(res);
-          behind = events.length === STREAM_REPLAY_PAGE;
+          behind = events.length === STREAM_REPLAY_PAGE || (events.at(-1)?.seq ?? sent) < newest;
           if (events.length === 0) return;
           // The events first: the page gets on with them, also when their changes cannot be read.
           const from = sent;
@@ -1356,12 +1360,13 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     openStream(res, catchUp);
     // Before the first events are sent, so nothing is lost between the two.
     const unsub = registry.subscribe(sessionId, (events, changes) => {
+      newest = events.at(-1)?.seq ?? newest;
       if (behind || !hasRoom(res)) behind = true;
       else send(events, changes);
     });
     res.on('close', unsub);
     catchUp();
-    heartbeat(res);
+    heartbeat(res, catchUp);
   }
 
   async function rawRecord(res: ServerResponse, sessionId: string, eventId: string): Promise<void> {
