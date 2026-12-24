@@ -385,6 +385,47 @@ describe('a terminal color beside what is no secret', () => {
     expect(redact(`//r.test/:_authToken=${VALUE}[SECRET#7]`)).not.toContain(VALUE);
   });
 
+  it.each([
+    'WINTERHORSE',
+    'QKZTRWMVPLXNBAGH',
+    'winter.horse',
+    'Winter.Horse',
+    'monkey',
+    'my-dog-rex',
+    `/${VALUE}`,
+    `https://a.test/h/${VALUE}`,
+  ])('hides a password whatever it looks like: %s', (value) => {
+    for (const [before, after] of [
+      ['token: "', '"'],
+      ["'x-api-key': '", "',"],
+    ])
+      expect(redact(`${before}${ESC}[32m${value}${ESC}[0m${after}`)).not.toContain(value);
+    if (value.includes('/')) return;
+    for (const [before, label, after] of [
+      ['ADMIN_PASSWORD=', 'SECRET', ' x'],
+      ['API_TOKEN: ', 'SECRET', ''],
+      ['https://bob:', 'URL_PASSWORD', '@a.test'],
+    ])
+      expect(redact(`${before}${value}${ESC}[0m${after}`)).toBe(
+        `${before}[${label}#1]${ESC}[0m${after}`,
+      );
+  });
+
+  it('keeps a place where a secret lies', () => {
+    for (const place of ['/etc/ssl/app.pem', './key.json', 'https://a.test/docs/token'])
+      for (const text of [
+        `token: "${ESC}[32m${place}${ESC}[0m"`,
+        `KEY_TOKEN=${place}${ESC}[0m`,
+        `KEY_TOKEN=/home/bob/Key-${VALUE}.json${ESC}[0m`,
+      ])
+        expect(redact(text)).toBe(text);
+  });
+
+  it('hides an identifier with a color inside it in a header behind a web address', () => {
+    const id = `3f9a${ESC}[31m1c7e-5b2d-8064-3f9a-1c7e5b2d8064`;
+    expect(redact(`https://a.test?Proxy-Authorization: "Basic ${id}"`)).not.toContain('5b2d');
+  });
+
   it('still hides letters alone where they are a password', () => {
     for (const after of ['', ' x', ',', ';'])
       expect(redact(`DB_PASSWORD=hunterx${ESC}[0m${after}`)).toBe(

@@ -561,6 +561,11 @@ const ALLOW_VALUE = [
 ];
 /** A path or a web address, which after a key of its own names where the secret is. */
 const ALLOW_PLACE = /^\.{0,2}\/|^https?:\/\//i;
+/** The same with more than one name in it. One name behind a `/` may be a password. */
+const LONG_PLACE = /^(?:\.{1,2}|\/[^/]+)\/|^https?:\/\//i;
+/** Where code reads a value (`process.env.TOKEN`), and the name of a file (`key.json`). */
+const PLACE_IN_CODE =
+  /^(?:(?:(?:process|import\.meta)\.env|os\.environ|config|settings|env|self|this|options|args|props|ctx|req)(?:\.(?:[A-Z_]{1,40}|[a-z]{1,14}(?:[A-Z][a-z]{1,14}){0,3}))+|[a-z]{1,15}(?:[-_.][a-z]{1,15}){0,3}\.(?:json|ya?ml|toml|env|pem|key|crt|cert|txt|ini|conf|cfg|[jt]s|py|sh))$/;
 /** Bare 40/64-hex values are usually git SHAs or content hashes — unless the surrounding keyword says otherwise. */
 const HEX_HASH = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/i;
 const HASH_KEYWORD = /\b(sha|hash|commit|digest|checksum|integrity|rev|revision|blob|tree|oid)\b/i;
@@ -1005,9 +1010,9 @@ export function createRedactor(): Redactor {
         if (isOwnPlaceholder(secret)) continue;
         // A color beside or inside a value is no reason to show letters or an identifier there. Only
         // a parameter in a web address was always read without it.
-        const parameter = m[2] === undefined && /[?&]/.test(text[m.index - 1] ?? '');
+        const parameter =
+          rule.keyed === 'generic' && m[2] === undefined && /[?&]/.test(text[m.index - 1] ?? '');
         const colored = secret !== found.secret && !parameter;
-        const parted = colored && !text.slice(start, end).includes(secret);
         if (found.certain) {
           // Proven by its content; the bars below are for values that are only probably secrets.
         } else if (
@@ -1020,11 +1025,15 @@ export function createRedactor(): Redactor {
           if (found.listed) {
             if (EXAMPLE_WORDS.test(secret)) continue;
             if (!found.named && isPlainSetting(secret)) continue;
+          } else if (colored) {
+            // Only what is known to be no secret stays, so that a color brings nothing out.
+            if (EXAMPLE_WORDS.test(secret) || PLACE_IN_CODE.test(secret)) continue;
+            if (ALLOW_PLACE.test(found.secret)) continue;
+            if (LONG_PLACE.test(secret) && isPlainSetting(secret)) continue;
           } else if (ALLOW_PLACE.test(secret)) continue;
           else if (WORDS_ONLY.test(secret)) {
-            const words = found.wordsCount || colored || rule.id === 'url-credentials';
-            if (!words || EXAMPLE_WORD.test(secret)) continue;
-            if (/^[A-Z_]+$|\./.test(secret) && !parted) continue;
+            const words = found.wordsCount || rule.id === 'url-credentials';
+            if (!words || EXAMPLE_WORD.test(secret) || /^[A-Z_]+$|\./.test(secret)) continue;
           }
           if (UUID.test(secret) && !found.named && !colored) continue;
           // A hex hash is allowed only for the generic rule when its line talks about hashes;
