@@ -721,6 +721,20 @@ describe('what the page says of a document that no check has to cover', () => {
     expect(words({ run: 'cat a.ts' }).brief).toContain('Read-only investigation across 1 turn');
   });
 
+  it('stays without a warning in the list when it is committed', () => {
+    const commit = {
+      run: 'git add -A && git commit -m docs',
+      prints: '[main 1a2b3c4] docs\n 1 file changed, 3 insertions(+), 1 deletion(-)\n',
+    };
+    const { trust, view } = session('README.md', commit);
+    expect(view.verdict.because).toContain('Only documents changed');
+    expect(view.strip.commits).toBe(1);
+    expect(trust).toBe('read-only');
+    // What else such a commit holds is not known where the session has no record of an edit.
+    expect(session(commit).trust).toBe('unchecked');
+    expect(session(PAY, 'README.md', commit).trust).toBe('unchecked');
+  });
+
   it('counts it when it changed before the tests', () => {
     expect(words(PAY, 'README.md', TESTS).brief).toContain('covering all 2 modified files');
   });

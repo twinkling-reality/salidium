@@ -66,8 +66,9 @@ function deriveTrustSummary(state: RunState): SessionTrustSummary {
     judged.failures.length > 0
       ? 'failed'
       : judged.covered.size + judged.uncovered.length === 0
-        ? // No edit was recorded, but Git shows one. A pass after it is all the report has to say.
-          !judged.lastPass && gitShowsChanges(state)
+        ? // No edit was recorded, but Git shows one. A pass after it is all the report has to say, and
+          // where documents are what changed, a commit of them is no other change.
+          !judged.lastPass && judged.documents.length === 0 && gitShowsChanges(state)
           ? 'unchecked'
           : 'read-only'
         : judged.uncovered.length === 0
