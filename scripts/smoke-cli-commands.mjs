@@ -94,7 +94,7 @@ try {
   // every installed copy and passes in a checkout.
   check(['checkpoint', 'inspect', '.'], /checkpoint invalid or absent: missing/, 1);
   check(['catalog', 'add', repo], /discovered=1/);
-  check(['check-session'], /^No recorded sessions found/, 1);
+  check(['check-session'], /^No session is recorded for this folder/, 1);
   check(['config', 'show'], /^Configuration schema /);
   check(['map', 'list'], /^No repository is allowed/);
   check(['companion', 'status'], /^Companion mode: disabled/);
