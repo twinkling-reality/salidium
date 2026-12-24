@@ -64,6 +64,11 @@ function recordedSession(id: string, canary: string): CanonicalEvent[] {
   }));
 }
 
+function withoutHash(event: CanonicalEvent): CanonicalEvent {
+  const { recordHash: _hash, ...ref } = event.source.ref ?? {};
+  return { ...event, source: { ...event.source, ref } };
+}
+
 /** A column as it was before storage: events and checkpoints are compressed past a certain size. */
 function stored(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -126,8 +131,9 @@ describe('deleting a session', () => {
         [NEIGHBOUR, 'canaryneighbour'],
       ] as const) {
         const events = recordedSession(id, canary);
-        recording.ingest(id, events);
-        // Read a second time, the last line changed: that is what records fingerprints and conflicts.
+        recording.ingest(id, events.map(withoutHash));
+        // An older version recorded no hash. Read a second time, the last line changed: that is what
+        // records fingerprints and conflicts.
         recording.flush(id);
         recording.ingest(id, [
           ...events.slice(0, -1),
