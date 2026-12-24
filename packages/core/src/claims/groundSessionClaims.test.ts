@@ -350,6 +350,19 @@ describe('groundSessionClaimsAndPlan', () => {
     );
   });
 
+  it('knows that a command which was refused changed nothing', () => {
+    const b = new EventBuilder('claude-code:refused', '2026-11-20T10:00:00.000Z');
+    const state = buildState([
+      b.sessionStarted('/repo/salidium'),
+      b.turnStarted('Work on the payment'),
+      b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npx prettier -w src/pay.ts' }),
+      { ...b.toolFailed('c1', 'Bash', 'Refused'), cause: 'rejected' } as StoredEvent,
+      b.plan([{ id: 'p1', text: 'Update src/pay.ts', status: 'completed' }]),
+    ]);
+    const view = projectSession(state, Date.parse('2026-11-20T15:10:00.000Z'));
+    expect(view.grounding.planItems[0]?.reason).toBe('No edit of pay.ts was recorded');
+  });
+
   it('does not hold an open item that names no file against every edit of the session', () => {
     const readsFor = (edits: number) => {
       const b = new EventBuilder('claude-code:open-items', '2026-11-20T10:00:00.000Z');

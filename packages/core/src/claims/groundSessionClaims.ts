@@ -203,7 +203,9 @@ function namesFile(command: string, base: string): boolean {
 /** Tells whether a command, which no edit tool reports, may have changed a file. */
 function commandChanges(state: RunState): (referent: string) => boolean {
   const commands = Object.values(state.activities).flatMap((a) =>
-    a.input.kind === 'command' ? [{ a, command: a.input.command }] : [],
+    a.input.kind === 'command' && a.failureCause !== 'rejected' && a.failureCause !== 'denied'
+      ? [{ a, command: a.input.command }]
+      : [],
   );
   const known = new Map<string, boolean>();
   return (referent) => {
