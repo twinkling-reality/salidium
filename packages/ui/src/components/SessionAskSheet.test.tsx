@@ -239,6 +239,11 @@ async function mountComponent(element: ReactElement) {
         node.dispatchEvent({ type: 'click', bubbles: true });
       });
     },
+    rerender: async (next: ReactElement) => {
+      await act(async () => {
+        root.render(next);
+      });
+    },
     unmount: async () => {
       await act(async () => {
         root.unmount();
@@ -592,6 +597,63 @@ describe('SessionAskSheet', () => {
     expect(errMount.html()).toContain('Model synthesis timed out.');
     expect(errMount.html()).toContain('Try again');
     await errMount.unmount();
+  });
+
+  it('sends a follow-up question with the one before it, and not across sessions', async () => {
+    const answer = (question: string) =>
+      ({
+        question,
+        answer: 'It was too permissive.',
+        confidence: 'supported',
+        evidencePoints: [],
+        citations: [
+          { id: 'E1', kind: 'file', label: 'auth.ts', ref: 'call-edit-1', epistemic: 'observed' },
+        ],
+        gaps: [],
+        epistemic: 'explained',
+        model: 'm',
+        backend: 'claude',
+        basedOnSeq: 3,
+        generatedAt: '2026-12-20T12:05:00.000Z',
+      }) as unknown as SessionAskResponse;
+    const askSession = vi.fn(async (_id: string, req: { question: string }) =>
+      answer(req.question),
+    );
+    useAppStore.setState({
+      api: { askSession } as unknown as ApiClient,
+      authRealm: 'owner',
+      explainer: makeExplainer({ cadence: 'session' }),
+    });
+    const sheet = (sessionId: string, query: string, nonce: number) => (
+      <SessionAskSheet
+        sessionId={sessionId}
+        provider="claude-code"
+        cwd="/repo"
+        view={makeView()}
+        liveLatestSeq={3}
+        initialQuery={query}
+        initialQueryNonce={nonce}
+        onRef={() => {}}
+        onFocusPath={() => {}}
+        onAction={() => {}}
+        onOpenModels={() => {}}
+      />
+    );
+    const mounted = await mountComponent(sheet('claude-code:s1', 'What changed in auth.ts?', 1));
+    await mounted.click(mounted.findByTestId('ask-synthesize-btn'));
+    await mounted.rerender(sheet('claude-code:s1', 'and why did it happen?', 2));
+    await mounted.click(mounted.findByTestId('ask-synthesize-btn'));
+    expect(askSession.mock.calls[1]?.[1]).toMatchObject({
+      question: 'and why did it happen?',
+      priorQuestion: 'What changed in auth.ts?',
+      priorRefs: ['call-edit-1'],
+    });
+
+    await mounted.rerender(sheet('claude-code:s2', 'and why did it happen?', 2));
+    await mounted.click(mounted.findByTestId('ask-synthesize-btn'));
+    expect(askSession).toHaveBeenCalledTimes(3);
+    expect(askSession.mock.calls[2]?.[1]).not.toHaveProperty('priorQuestion');
+    await mounted.unmount();
   });
 
   it('surfaces clickable Explorer deep links for structural findings in owner mode and hides them in companion-readonly', async () => {

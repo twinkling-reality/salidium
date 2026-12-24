@@ -124,6 +124,8 @@ export function SessionAskSheet({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastSessionIdRef = useRef(sessionId);
+  /** The last question a model answered, so "why did it happen?" can be sent with what "it" is. */
+  const lastAnswerRef = useRef<{ question: string; response: SessionAskResponse } | null>(null);
 
   const isCompanion = authRealm === 'companion-readonly';
 
@@ -139,6 +141,7 @@ export function SessionAskSheet({
       lastSessionIdRef.current = sessionId;
       abortRef.current?.abort();
       abortRef.current = null;
+      lastAnswerRef.current = null;
       setDraft(initialQuery ?? '');
       setActiveQuery(initialQuery?.trim() ?? '');
       setRecentQueries([]);
@@ -286,19 +289,15 @@ export function SessionAskSheet({
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const priorQuestion =
-      modelState.response &&
-      modelState.forQuery &&
-      modelState.forQuery !== activeQuery &&
-      FOLLOWUP_PRONOUN_RE.test(activeQuery)
-        ? modelState.forQuery
+    const last = lastAnswerRef.current;
+    const prior =
+      last && last.question !== activeQuery && FOLLOWUP_PRONOUN_RE.test(activeQuery)
+        ? last
         : undefined;
-    const priorRefs = priorQuestion
-      ? modelState.response?.citations
-          .map((c) => c.ref ?? (c.path ? `file:${c.path}` : undefined))
-          .filter((r): r is string => Boolean(r))
-          .slice(0, 8)
-      : undefined;
+    const priorRefs = prior?.response.citations
+      .map((c) => c.ref ?? (c.path ? `file:${c.path}` : undefined))
+      .filter((r): r is string => Boolean(r))
+      .slice(0, 8);
     const focusPath =
       localAnswer?.matchedFiles.length === 1 ? localAnswer.matchedFiles[0]?.path : undefined;
 
@@ -309,12 +308,13 @@ export function SessionAskSheet({
         {
           question: activeQuery,
           ...(focusPath ? { focusPath } : {}),
-          ...(priorQuestion ? { priorQuestion } : {}),
+          ...(prior ? { priorQuestion: prior.question } : {}),
           ...(priorRefs && priorRefs.length > 0 ? { priorRefs } : {}),
         },
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      lastAnswerRef.current = { question: activeQuery, response };
       setModelState({ status: 'ready', forQuery: activeQuery, response });
     } catch (err) {
       if (controller.signal.aborted) {
@@ -343,7 +343,7 @@ export function SessionAskSheet({
         abortRef.current = null;
       }
     }
-  }, [api, activeQuery, synthesisEligibility.kind, modelState, localAnswer, sessionId]);
+  }, [api, activeQuery, synthesisEligibility.kind, localAnswer, sessionId]);
 
   const cancelModelSynthesis = useCallback(() => {
     abortRef.current?.abort();
