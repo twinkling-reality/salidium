@@ -996,9 +996,9 @@ function upgradeCompletedActivity(
       const changed = before === undefined || before.outcome !== verification.outcome;
       recordVerification(state, a, verification, e, log, turn, changed);
     }
-    // The better record can be the first with a list of the changed files.
-    if (e.result.changed && !a.result.changed)
-      applyCommandWrites(state, a, e, log, turn, { withWords: false });
+    // The better record can be the first with a list of the changed files, or with an exit code.
+    if ((e.result.changed && !a.result.changed) || a.openWrites?.length)
+      applyCommandWrites(state, a, e, log, turn);
     a.result = trimResultForState(e.result);
     return;
   }

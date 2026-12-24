@@ -17,6 +17,9 @@ type Step =
       exit?: number;
       /** The same, as Codex reports it: the call completed. */
       completedWith?: number;
+      /** What a hook of Codex reported before that, which knows no exit code. */
+      hook?: true;
+      stopped?: 'interrupted' | 'timedOut';
       refused?: true;
       /** The files the agent's own tool recorded, by their names in the project. */
       recorded?: string[];
@@ -46,15 +49,22 @@ function view(...steps: Step[]) {
     } else if (step.exit) events.push(b.toolFailed(id, 'Bash', prints, step.exit));
     else {
       const code = step.completedWith;
+      const printed = { outputExcerpt: prints, outputChars: prints.length, truncated: false };
+      if (step.hook) {
+        const exit = { observation: 'unknown' as const };
+        const early = b.toolCompleted(id, 'Bash', { kind: 'command', exit, ...printed });
+        const source = { provider: 'codex' as const, channel: 'hook' as const };
+        events.push({ ...early, id: `${early.id}:hook`, source });
+        if (code === undefined) return;
+      }
       const result: ToolResult = {
         kind: 'command',
         exit:
           code === undefined
-            ? { observation: 'inferred-success' }
+            ? { observation: step.stopped ? 'unknown' : 'inferred-success' }
             : { code, observation: 'explicit' },
-        outputExcerpt: prints,
-        outputChars: prints.length,
-        truncated: false,
+        ...(step.stopped ? { [step.stopped]: true } : {}),
+        ...printed,
         ...(step.recorded
           ? {
               changed: {
@@ -71,7 +81,7 @@ function view(...steps: Step[]) {
             }
           : {}),
       };
-      events.push(b.toolCompleted(id, 'Bash', result, code !== undefined));
+      events.push(b.toolCompleted(id, 'Bash', result, Boolean(code)));
     }
   });
   events.push(b.turnEnded('Done.'));
@@ -171,13 +181,87 @@ describe('a file of the session that a command moves or removes', () => {
       'src/pay/total.ts +3 -1 open',
     ]);
     // It may not have happened, so the page only says that it may.
-    for (const run of ['rm src/pay/total.ts src/no.ts', 'mv src/pay/total.ts src/no/sum.ts'])
-      for (const ended of [{ exit: 1 }, { completedWith: 1 }])
-        expect(files(PAY, TESTS, { run, ...ended })).toContain('src/pay/total.ts +3 -1 checked');
     const maybe = view(PAY, TESTS, { run: 'mv -n src/pay/total.ts src/sum.ts' });
     expect(maybe.changes.files.find(({ aside }) => !aside)?.verifiedAfter).toBe(true);
     expect(maybe.verdict.because).toMatch(/may have changed/);
   });
+
+  const KEPT = ['src/pay/total.ts +3 -1 checked'];
+  const GONE = ['src/pay/total.ts +3 -1 open'];
+  const MOVED = ['src/sum.ts +3 -1 open'];
+  const REMOVE = 'rm src/pay/total.ts';
+  const MOVE = 'mv src/pay/total.ts src/sum.ts';
+
+  it.each<[string, string, string[]]>([
+    [`${REMOVE}; grep -rn total src`, '', GONE],
+    [`${REMOVE} && git diff --exit-code`, 'diff --git a/b.ts b/b.ts', GONE],
+    ['git rm src/pay/total.ts && git commit -m x', 'fatal: unable to detect an address', GONE],
+    ['rm src/pay/total.ts src/no.ts', 'rm: src/no.ts: No such file or directory', GONE],
+    [`cd ${ROOT} && ${REMOVE}; ls no`, 'ls: no: No such file or directory', GONE],
+    [`${MOVE}; grep -rn total.ts src`, '', MOVED],
+    [`${MOVE} && npx vitest run`, FAIL, MOVED],
+    [`${MOVE} && npx tsc -p .`, "src/a.ts(1,1): error TS2307: no './total'", MOVED],
+    [REMOVE, 'rm: src/pay/total.ts: Permission denied', KEPT],
+    [REMOVE, '', KEPT],
+    [`test -f src/no.ts && ${REMOVE}`, '', KEPT],
+    [`mkdir -p out && ${REMOVE} && ls no`, '', GONE],
+    [REMOVE, "rm: cannot remove 'src/pay/total.ts': Read-only file system", KEPT],
+    ['cd src/pay && rm total.ts', 'bash: line 1: rm: total.ts: Permission denied', KEPT],
+    [`cd ../shop && ${REMOVE}`, 'cd: no such file or directory: ../shop', KEPT],
+    ['git rm src/pay/total.ts src/no.ts', "fatal: pathspec 'src/no.ts' did not match any", KEPT],
+    [
+      'git rm src/pay/total.ts',
+      'error: the following file has local modifications:\n    src/pay/total.ts',
+      KEPT,
+    ],
+    [
+      'mv src/pay/total.ts src/no/sum.ts',
+      'mv: rename src/pay/total.ts to src/no/sum.ts: No such file or directory',
+      KEPT,
+    ],
+    ['mv src/pay/total.ts src/no/', "mv: target 'src/no': No such file or directory", KEPT],
+    ['rm src/*.bak src/pay/total.ts', '(eval):1: no matches found: src/*.bak', KEPT],
+    [`${REMOVE}; rm src/*.bak`, '(eval):1: no matches found: src/*.bak', GONE],
+    [`${REMOVE}; echo (`, "(eval):1: parse error near `)'", KEPT],
+  ])('is judged by what an ended command printed, not by its last step: %s, %s', (...given) => {
+    const [run, prints, expected] = given;
+    expect(files(PAY, TESTS, { run, prints, exit: 1 })).toEqual(expected);
+    expect(files(PAY, TESTS, { run, prints, completedWith: 1 })).toEqual(expected);
+    expect(files(PAY, TESTS, { run, prints, completedWith: 1, hook: true })).toEqual(expected);
+  });
+
+  it('is not verified any more by a pass from before', () => {
+    const { verdict, changes } = view(PAY, TESTS, { run: `${REMOVE}; grep -rn pay src`, exit: 1 });
+    expect(verdict).toMatchObject({ tone: 'attention', headline: '1 file changed, unverified' });
+    expect(changes.files[0]?.kinds).toEqual(['update', 'delete']);
+  });
+
+  it('stays as it was while a record only says that the command came back', () => {
+    for (const run of [REMOVE, MOVE]) {
+      const seen = view(PAY, TESTS, { run, hook: true });
+      expect(seen.verdict.because).toMatch(/may have changed total\.ts/);
+      expect(files(PAY, TESTS, { run, hook: true })).toEqual(KEPT);
+    }
+    for (const run of [REMOVE, MOVE]) {
+      const known = view(PAY, TESTS, { run, hook: true, completedWith: 0 });
+      const without = ({ changes }: typeof known) =>
+        changes.files.map(({ lastChangeSeq: _seq, lastChangedAt: _at, ...file }) => file);
+      expect(without(known)).toEqual(without(view(PAY, TESTS, { run })));
+      expect(known.changes.unread).toBeUndefined();
+      expect(known.verdict.because).not.toMatch(/may have/);
+    }
+  });
+
+  it.each(['interrupted', 'timedOut'] as const)(
+    'is only sure at the start of one %s',
+    (stopped) => {
+      const after = (run: string) => files(PAY, TESTS, { run, stopped });
+      expect(after(`pnpm build && ${REMOVE}`)).toEqual(KEPT);
+      expect(after(`pnpm build; ${MOVE}`)).toEqual(KEPT);
+      expect(after(`${MOVE} && pnpm dev`)).toEqual(MOVED);
+      expect(after(`cd ${ROOT} && ${REMOVE}; pnpm dev`)).toEqual(GONE);
+    },
+  );
 
   it('goes along with its folder', () => {
     const moved = { run: 'mv src/pay src/bill' };

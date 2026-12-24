@@ -13,7 +13,7 @@ import type {
   ToolKind,
   ToolResult,
 } from '@salidium/protocol';
-import type { CommandWrites } from '../shell/commandWrites.ts';
+import type { CommandWrite, CommandWrites } from '../shell/commandWrites.ts';
 import type { CommandReading } from '../verification/classifyCommand.ts';
 
 /**
@@ -153,6 +153,8 @@ export interface Activity {
   reading?: CommandReading;
   /** The files a command changes, read before it was cut. Absent: none that its words tell. */
   writes?: CommandWrites;
+  /** Set once these were taken over: the moves and removals that its record leaves open. */
+  openWrites?: CommandWrite[];
   status: ActivityStatus;
   /** Conflicting terminal records were observed for this call; no later duplicate may pick one. */
   sourceConflict?: boolean;

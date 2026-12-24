@@ -9,6 +9,7 @@ import {
 } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
+import { type DidWrite, judgeWrites } from './didWrite.ts';
 import { forgetEdits, hasRecordedFile, missesAnEdit, noteEdit, outdateRuns } from './editOrder.ts';
 import {
   applyFileChange,
@@ -60,7 +61,8 @@ export const withoutPrivate = (path: string) => path.replace(/^\/private(?=\/)/,
  * Takes over the files a finished command changed. What the agent's own tool recorded comes first,
  * then what the words of the command say, which also reach files that Git does not see. A command
  * that failed or was stopped counts too, because it may have written before; one that was refused
- * never comes here.
+ * never comes here. When a better record of the same command comes, its words are not told again,
+ * except for the moves and removals that the first record left open.
  */
 export function applyCommandWrites(
   state: RunState,
@@ -68,13 +70,17 @@ export function applyCommandWrites(
   e: StoredEvent,
   log: ChangeLog,
   turn: Turn | undefined,
-  /** What the words say is not told again when a better record of the same command comes. */
-  { withWords = true } = {},
 ): void {
   const changed =
     e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
-  const writes = withWords ? a.writes : undefined;
-  if (!writes && !changed) return;
+  const { openWrites } = a;
+  const writes = openWrites ? { files: openWrites, unread: [] } : a.writes;
+  if (!changed && (!writes || openWrites?.length === 0)) return;
+  if (writes) a.openWrites = [];
+  if (openWrites && openWrites.length > 0)
+    state.unreadChanges = state.unreadChanges?.filter(
+      (one) => one.callId !== a.callId || one.path === undefined,
+    );
   judgeTurnsAgain(state);
   // What waits for a check that failed did not run.
   const failed = state.verifications
@@ -84,7 +90,14 @@ export function applyCommandWrites(
     .flatMap((run) => (run.place === undefined ? [] : [run.place]));
   const ran = ({ place, needs }: { place: number; needs?: number }) =>
     needs === undefined || !failed.some((at) => at >= needs && at < place);
-  let named = (writes?.files ?? []).filter(ran);
+  const did = judgeWrites(
+    a.input.kind === 'command' ? a.input.command : '',
+    a.writes ?? { files: [], unread: [] },
+    e,
+  );
+  let named: Judged[] = (writes?.files ?? [])
+    .filter(ran)
+    .map((write) => ({ ...write, did: did(write) }));
   let open = (writes?.unread ?? []).filter(ran);
   named = named.flatMap((write) => {
     const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
@@ -126,14 +139,25 @@ export function applyCommandWrites(
   }
 
   const isOutput = outputsOf(state, a);
-  // Codex reports a command that ended with an error as completed, Claude Code as failed.
-  const worked = e.kind === 'tool.completed' && !e.isError;
   const maybe: Array<{ what: string; path: string; place: number }> = [];
   const touched: Array<{ file: FileState; verb: string }> = [];
   for (const write of named) {
     const from = write.movedFrom && knownName(state, write.movedFrom);
     const path = knownName(state, write.path);
-    // A branch not taken, `mv -n` or a command that failed may have moved nothing.
+    const own = ownEntry(state.files, from || path);
+    const isRecorded = own !== undefined && !own.inferred;
+    if (from || write.change === 'delete') {
+      if (write.did !== 'yes' && isRecorded)
+        maybe.push({ what: 'a command', path: own.path, place: write.place });
+      if (write.did === 'open' && isRecorded) {
+        const { did: _, ...open } = write;
+        a.openWrites?.push(open);
+        continue;
+      }
+      if (write.did === 'no') continue;
+    }
+    // A branch not taken or `mv -n` may have moved nothing.
+    const worked = write.did === 'yes';
     const moved = !write.maybe && worked;
     const wasRecorded = from && ownEntry(state.files, from)?.inferred === undefined;
     const recorded = moved && from !== path && wasRecorded && ownEntry(state.files, from);
@@ -246,6 +270,8 @@ export function applyCommandWrites(
   }
 }
 
+type Judged = CommandWrite & { did: DidWrite };
+
 const NO_ENDING = /(?:^|\/)[^/.]+$/;
 
 /** Whether a move is of a name that a folder has more often than a file: `src/pay`. */
@@ -256,9 +282,9 @@ const mayBeFolder = ({ path, movedFrom }: CommandWrite) =>
 /** The moves of single files that the move of a folder stands for, as far as the files are known. */
 function insideOfFolder(
   state: RunState,
-  write: CommandWrite,
+  write: Judged,
   changed: CommandChanges | undefined,
-): CommandWrite[] {
+): Judged[] {
   const from = write.movedFrom ?? '';
   if (ownEntry(state.files, knownName(state, from))) return [];
   const known = Object.keys(state.files)
