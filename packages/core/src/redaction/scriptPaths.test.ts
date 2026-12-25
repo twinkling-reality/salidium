@@ -84,6 +84,38 @@ describe('what goes into the sensitive file goes', () => {
       'given back for that name',
       'def content(p):\n    if p.name == ".env":\n        return "A=mango12345"\n    return "other"\nfor p in Path("tpl").iterdir():\n    p.write_text(content(p))',
     ],
+    [
+      'where a variable is called new',
+      'new = ".env"\n(Path("app") / new).write_text("A=mango12345")',
+    ],
+    [
+      'where the script has a get of its own',
+      'FILES = {"env": ".env"}\ndef get(kind):\n    return FILES[kind]\nopen(get("env"), "w").write("A=mango12345")',
+    ],
+    [
+      'as the default of an argument',
+      'p = argparse.ArgumentParser()\np.add_argument("--key", default="mango12345")\nopen(".env", "w").write(f"A={p.parse_args().key}")',
+    ],
+    [
+      'given back by setdefault',
+      'env = {}\nkey = env.setdefault("A", "mango12345")\nprint(env)\nopen(".env", "w").write("A=" + key)',
+    ],
+    [
+      'collected by a function for two files',
+      'LINES = []\ndef step(value, path):\n    LINES.append(value)\n    open(path, "w").write("".join(LINES))\nstep("A=mango12345", "a.txt")\nstep("B=1", ".env")',
+    ],
+    [
+      'by a method that map calls',
+      'with open(".env", "w") as f:\n    list(map(f.write, ["A=mango12345"]))',
+    ],
+    [
+      'found in a text',
+      'key = re.search(r"key: (.+)", "key: mango12345").group(1)\nopen(".env", "w").write(f"A={key}")',
+    ],
+    [
+      'printed by a program that the script reads',
+      'out = subprocess.run(["echo", "A=mango12345"], capture_output=True).stdout\nopen(".env", "wb").write(out)',
+    ],
   ])('in Python %s', (_, script) => {
     expect(withoutSensitiveWrites(python(script))).not.toContain('mango');
   });
@@ -144,6 +176,39 @@ describe('what goes into the sensitive file goes', () => {
     [
       'as one of two short values',
       'fs.writeFileSync(".env", "A=" + (isProd ? "mango7" : "mango9"));',
+    ],
+    [
+      'behind a type of TypeScript',
+      "const env: Record<string, string> = { A: 'mango12345' };\nfs.writeFileSync('.env', Object.entries(env).map(([k, v]) => `${k}=${v}`).join(''));",
+    ],
+    [
+      'that is waited for with others',
+      "const key = async () => 'mango12345';\nconst [k] = await Promise.all([key()]);\nconsole.log(k);\nfs.writeFileSync('.env', k);",
+    ],
+    [
+      'in a text that a function is called with',
+      "function main() {\n  const body = dedent`A=mango12345`;\n  fs.writeFileSync('.env', body);\n}\nmain();",
+    ],
+    [
+      'in a command in such a text',
+      'async function main() {\n  await $`echo A=mango12345 > .env`;\n}\nmain();',
+    ],
+    [
+      'whose name is also that of a question',
+      "const keys = { test: 'mango12345', size: 'mango67890' };\nfs.writeFileSync('.env', 'A=' + keys.test + keys.size);",
+    ],
+    [
+      'set in one of several cases',
+      "let key;\nswitch (process.argv[2]) {\n  case 'a':\n    console.log('first');\n    key = 'mango12345';\n    console.log(key);\n    break;\n  default:\n    console.log('second');\n    key = 'none at all';\n    console.log(key);\n}\nfs.writeFileSync('.env', key);",
+    ],
+    [
+      'behind a text within the text',
+      "fs.writeFileSync('.env', `${names.map((k) => `${k}=1`).join('')}\\nA=mango12345`);",
+    ],
+    ['spread with the name of the file', "fs.writeFileSync(...['.env', 'A=mango12345']);"],
+    [
+      'as the fourth of the names of a callback',
+      "[['a', 'b', 'c', 'mango12345']].forEach(([a, b, c, d]) => { console.log(a, b, c); fs.appendFileSync('.env', d); });",
     ],
   ])('in JavaScript %s', (_, script) => {
     expect(withoutSensitiveWrites(node(script))).not.toContain('mango');
@@ -210,6 +275,26 @@ describe('what goes into the sensitive file goes', () => {
       'printed by a function in a here-document',
       'make_key() { echo mango12345; }\ncat > .env <<END\nKEY=$(make_key)\nEND',
     ],
+    [
+      'behind a here-document that is set in',
+      'cat <<-END > a.md\n\ttext\n\tEND\ncat > .env <<END\nKEY=mango12345\nEND',
+    ],
+    [
+      'given to a function that writes',
+      'save() { cat > "$1"; }\nsave .env <<END\nKEY=mango12345\nEND',
+    ],
+    ['that comes into a function', 'save() { cat > .env; }\necho "KEY=mango12345" | save'],
+    ['read from a command', 'cat <(echo KEY=mango12345) > .env'],
+    [
+      'read from a command by a loop',
+      'while read -r line; do echo "$line"; done < <(printf "KEY=mango12345") > .env',
+    ],
+    [
+      'written by a script on another machine',
+      'ssh host python3 - <<END\nopen(".env", "w").write("KEY=mango12345")\nEND',
+    ],
+    ['given to ts-node', 'npx ts-node -e \'fs.writeFileSync(".env", "KEY=mango12345")\''],
+    ['given to gawk', 'gawk -i inplace \'{sub(/KEY=.*/, "KEY=mango12345")}1\' .env'],
   ])('in a shell %s', (_, command) => {
     expect(withoutSensitiveWrites(command)).not.toContain('mango');
   });
@@ -233,9 +318,57 @@ describe('what goes into another file stays', () => {
       'where the sensitive file is left out',
       'for p in Path(".").rglob("*"):\n    if p.name == ".env":\n        print("left out")\n        continue\n    Path("all.txt").write_text("plum list")\nopen(".env", "w").write("A=mango12345")',
     ],
+    [
+      'where a pair has the name new',
+      's = open("a.ts").read()\nfor old, new in [("plum before", "plum after")]:\n    s = s.replace(old, new)\nopen("a.ts", "w").write(s)\nopen(".env", "a").write("A=mango12345")',
+    ],
+    [
+      'put in by re.subn',
+      's, n = re.subn(r"before", "plum after", open("a.md").read())\nopen("a.md", "w").write(s)\nopen(".env", "a").write("A=mango12345")',
+    ],
+    [
+      'said to the person',
+      'print("plum said", file=sys.stderr)\nopen(".env", "a").write("A=mango12345")',
+    ],
   ])('in Python %s', (_, script) => {
     const kept = withoutSensitiveWrites(python(script));
     expect(kept).not.toContain('mango');
     expect(kept).toContain('"plum');
+  });
+});
+
+describe('what other statements say stays', () => {
+  it.each([
+    [
+      'in TypeScript',
+      node(
+        "import fs from 'node:fs';\nconst title: string = 'plum title';\nfunction put(file: string, text?: string): void { fs.writeFileSync(file, text); }\nput('a.md', title);\nput('b.md', 'plum text');\nput('.env', 'A=mango12345');",
+      ),
+      ['node:fs', 'plum title', 'plum text'],
+    ],
+    [
+      'behind a here-document that is set in',
+      'cat <<-END > .env\n\tA=mango12345\n\tEND\ngit commit -m "plum message"\ncat > a.md <<END\nplum text\nEND',
+      ['plum message', 'plum text'],
+    ],
+    [
+      'to a function that writes the file it is given',
+      'put() { echo "$2" >> "$1"; }\nput notes.md "plum note"\nput .env "A=mango12345"',
+      ['plum note'],
+    ],
+    [
+      'to a function that reads what it writes',
+      'put() { cat > "$1"; }\nput notes.md <<END\nplum note\nEND\nput .env <<END\nA=mango12345\nEND',
+      ['plum note'],
+    ],
+    [
+      'to a function that only runs a command',
+      'run() { "$@"; }\nrun git commit -m "plum message"\nrun echo A=mango12345 >> .env',
+      ['git commit -m "plum message"'],
+    ],
+  ])('%s', (_, command, kept) => {
+    const stored = withoutSensitiveWrites(command);
+    expect(stored).not.toContain('mango');
+    for (const text of kept) expect(stored).toContain(text);
   });
 });
