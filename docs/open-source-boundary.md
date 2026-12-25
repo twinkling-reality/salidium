@@ -13,7 +13,7 @@ Everything needed for local use stays public:
 - canonical events, reducers, verification, redaction, and evidence provenance
 - the local daemon, SQLite storage, recovery paths, and loopback API
 - the interface, site, documentation, and local explanations
-- local personalization, retention, session export, and deletion controls
+- local settings, retention, session export, and deletion controls
 - the read-only consumer contract that lets other local tools read reports, and the credential
   controls that grant and revoke that access
 
