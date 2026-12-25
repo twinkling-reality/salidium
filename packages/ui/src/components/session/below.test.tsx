@@ -19,6 +19,7 @@ import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { Below } from './Below.tsx';
 import { AroundPages, OfSession, placeOf, say } from './parts.tsx';
 import { Quoting, quotesOf } from './Quoted.tsx';
+import { titleOf } from './Step.tsx';
 import { openStep } from './Way.tsx';
 
 const all = Object.entries(examplePages);
@@ -711,6 +712,20 @@ describe('text of a person, an agent or a program', () => {
     await shown.toggle(wayFold(shown));
     expect(shown.text()).toContain('onerror');
     expect(shown.place('root')?.findAll((node) => node.tagName === 'IMG')).toEqual([]);
+  });
+
+  it('gives a step without a title the first command in it that does something', () => {
+    const { page } = failed;
+    const step = failed.ways.flatMap(({ entries }) => entries).find((one) => one.is === 'step');
+    if (step?.is !== 'step') throw new Error('no step');
+    const called = (of: Partial<WayStep>) =>
+      titleOf({ ...step, title: undefined, name: undefined, command: undefined, ...of }, page);
+    expect(called({ command: 'cd web && mkdir -p out\nnpm run build', path: 'web' })).toBe(
+      'npm run build',
+    );
+    expect(called({ command: "python3 - <<'E'\nprint(1)\nE" })).toBe(LABELS.script);
+    expect(called({ path: 'web/a.ts' })).toBe('web/a.ts');
+    expect(called({ title: 'Build it', command: 'npm run build' })).toBe('Build it');
   });
 
   it('breaks a long name at its joints', async () => {

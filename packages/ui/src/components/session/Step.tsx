@@ -1,7 +1,8 @@
-import { cut, type Mark, near } from '@salidium/core/facts';
+import { cut, LABELS, type Mark, near } from '@salidium/core/facts';
 import type { SessionPage, ShortRun, WayHelper, WayStep } from '@salidium/protocol';
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
+import { commandName } from '../../lib/commandName.ts';
 import { Line } from '../sessions/Row.tsx';
 import { Parts, read } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
@@ -53,14 +54,11 @@ const Results = ({ of }: { of: readonly Mark[][] }) =>
     </Fragment>
   ));
 
-/** What the agent or Salidium calls a step, or else how its command begins. */
+/** What the agent or Salidium calls a step, or else the first command in it that does something. */
 export function titleOf({ title, name, command, path }: WayStep, page: SessionPage): string {
   if (title || name) return near(title || name || '', page);
-  const [first] = (command ?? '')
-    .replace(/^cd \S+\s*(?:&&|;)?\s*/, '')
-    .replace(/^(?:\w+=\S*[;\s]\s*)+/, '')
-    .split('\n');
-  return cut(near(first || path || command || '', page), 70);
+  if (!command) return cut(near(path ?? '', page), 70);
+  return cut(near(commandName(command) ?? LABELS.script, page), 70);
 }
 
 /** One step: its command and what it printed, or the lines that it changed, and its raw record. */
