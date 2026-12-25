@@ -44,6 +44,7 @@ const HOLDS: Array<[name: string, command: string]> = [
   ['groups in one another', `${'{ '.repeat(12_000)}${WRITES}; ${'}; '.repeat(12_000)}`],
   ['groups and no sensitive file', `${'{ '.repeat(12_000)}echo a > b; ${'}; '.repeat(12_000)}`],
   ['shells for one file', `${WRITES}\n${'bash -c "npm test && ls" >> .env\n'.repeat(900)}`],
+  ['one key word after the other', `${'! '.repeat(12_000)}npm test`],
   ['a long pipe', `${WRITES}\n${'cat a>b|'.repeat(2000)}tee .env`],
 ];
 
@@ -100,6 +101,23 @@ describe('a command that takes too many steps to read', () => {
     expect(withoutProgramValues(ended(pipe))).toBe(ended(SUPPRESSED));
     // Five texts that each take all their steps.
   }, 60_000);
+
+  it('loses its output where that takes too many steps to judge', () => {
+    const files = Array.from({ length: 90 }, (_, i) => `src/a${i}.ts`);
+    const gone = files.map((file) => `rm: ${file}: No such file or directory`);
+    const removes = ['cat .env', ...files.map((file) => `rm ${file}`)];
+    const printed = [`ROUTE=${VALUE}`, ...gone].join('\n');
+    expect(stored(removes.join('\n'), printed)[1]).toBe(SUPPRESSED);
+    // A command with half as many keeps what tells how each step ended.
+    const half = stored(
+      removes.slice(0, 46).join('\n'),
+      printed.split('\n').slice(0, 46).join('\n'),
+    );
+    expect(half[1].split('\n')).toEqual([SUPPRESSED, ...gone.slice(0, 45)]);
+
+    const open = Array.from({ length: 1400 }, (_, i) => `cat <<E${i} > .env\nA=x`).join('\n');
+    expect(stored(open, 'x')[1]).toBe(SUPPRESSED);
+  }, 30_000);
 
   it('shares its steps with all texts of the same call', () => {
     const one = `${'cat a>b|'.repeat(300)}cat`;

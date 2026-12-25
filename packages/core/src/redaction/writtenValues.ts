@@ -1,3 +1,5 @@
+import { spend } from '../shell/readingSteps.ts';
+
 import { createRedactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import { sensitiveEdits, withoutSensitiveWrites } from './sensitiveWrites.ts';
@@ -56,6 +58,7 @@ function writtenBy(command: string): Written | undefined {
   for (const { from, to } of edits) {
     // The name can stand before what is hidden, as in `BANNER="..."`.
     const start = Math.max(0, from - 80);
+    spend(to - start);
     const text = told.slice(start, to);
     const written = told.slice(from, to);
     for (const [word] of written.matchAll(WORD)) {

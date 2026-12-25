@@ -745,7 +745,10 @@ class Reading {
         // The other branch begins in the folder from before, and which one ran is not known.
         else if (first.startsWith('el') && this.#here !== groups.at(-1)?.here) this.#here = null;
         isFunction = first === 'function';
-        if (begins) words = words.slice(1);
+        if (begins) {
+          spend(words.length);
+          words = words.slice(1);
+        }
       }
       replaced = words[0]?.text === 'exec' ? groups.length : -1;
       if (joint === '|' && this.steps.at(-1)?.not) noted.not = true;
