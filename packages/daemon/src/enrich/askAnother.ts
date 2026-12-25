@@ -18,7 +18,7 @@ import { type HelperEnd, helperEnvironment, startHelper } from './explainerBacke
  */
 
 /** Why no other agent is started from here. */
-export type NotOffered = NonNullable<Ask['because']> | 'other-service';
+export type NotOffered = NonNullable<Ask['because']> | 'other-service' | 'held-back';
 /** Why no answer came. */
 export type AskFailure = NonNullable<Ask['failed']> | 'limit';
 
@@ -130,6 +130,12 @@ function wayInto(folder: string, path: string): string | undefined {
   return way === '..' || way.startsWith(`..${sep}`) || isAbsolute(way) ? undefined : way;
 }
 
+/**
+ * Names that Claude Code opens for nobody who cannot be asked, whatever its rules allow, because
+ * Windows reads some of them as another name. It says this nowhere: seen with 2.1.346 on macOS.
+ */
+const HELD_BACK = /~\d|[. ](?:\/|$)|(?:^|\/)[^/]*\.(?:con|prn|aux|nul|com\d|lpt\d)(?:\/|$)/i;
+
 /** The lock opens the whole folder, so none may hold the home folder or other conversations. */
 function isWide(folder: string, { userHome, home, environment }: Computer): boolean {
   const claude = [claudeCodeConfigDir(userHome, environment), ...extraClaudeDirs(environment)];
@@ -236,6 +242,7 @@ export function notOffered(
   if (!recorded) return 'no-file';
   if (!folder || !statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return 'no-folder';
   if (isWide(folder, computer)) return 'wide-folder';
+  if ([folder, computer.home].some((path) => HELD_BACK.test(realPath(path)))) return 'held-back';
   const program = askProgram(computer.environment, folder);
   if (!program) return 'no-program';
   if (withoutLock.has(fileMark(program))) return 'no-lock';
@@ -253,9 +260,11 @@ export function notOffered(
 
 /**
  * The changed files that the other agent cannot open: they lie outside of its folder, or their name
- * or a folder above them can hold credentials. A search leaves such a file out without a word.
+ * or a folder above them can hold credentials or is held back. A search leaves such a file out
+ * without a word.
  */
 export function unseenFiles(folder: string, files: readonly string[]): string[] {
+  const isClosed = (way: string) => isRefusedRead(way) || HELD_BACK.test(way);
   const real = realPath(folder);
   return files.flatMap((file) => {
     const path = resolve(folder, file);
@@ -263,8 +272,8 @@ export function unseenFiles(folder: string, files: readonly string[]): string[] 
     const realWay = wayInto(real, realPath(path));
     if (way === undefined) return [path];
     const gone = !statSync(path, { throwIfNoEntry: false });
-    const seen = gone || (realWay !== undefined && !isRefusedRead(realWay));
-    return seen && !isRefusedRead(way) ? [] : [way];
+    const seen = gone || (realWay !== undefined && !isClosed(realWay));
+    return seen && !isClosed(way) ? [] : [way];
   });
 }
 
@@ -282,7 +291,8 @@ export function askQuestion(
   if (unseen.length === 0) return question;
   const names = unseen
     .slice(0, MAX_UNSEEN_NAMES)
-    .map((name) => `"${inOneLine(name).slice(0, MAX_NAME_CHARS)}"`);
+    // A quote inside a name does not end it.
+    .map((name) => JSON.stringify(inOneLine(name).slice(0, MAX_NAME_CHARS)));
   const more = unseen.length - names.length;
   const list = names.join(', ') + (more > 0 ? ` and ${more} more` : '');
   return `${question}\n\nThe agent also changed files that you cannot open or find here: ${list}. Do not report them as missing.`;
