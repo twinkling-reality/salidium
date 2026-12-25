@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { expect, test } from './fixtures.ts';
+import { expect, openAddress, test } from './fixtures.ts';
 
 const FANOUT = 'claude-code:e2e-fanout';
 const FANOUT_TITLE = 'Find the unbounded queries';
@@ -31,7 +31,7 @@ test('a link on another site opens the session it names in a new tab', async ({
   daemon,
 }) => {
   // Sign in once, the way `salidium open` does.
-  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  await openAddress(page, `${daemon.url}/#token=${daemon.token}`);
   await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
 
   const site = await linkingSite(`${daemon.url}/#/s/${encodeURIComponent(FANOUT)}`);

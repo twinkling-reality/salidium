@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { type DaemonHandle, SqliteStore, startDaemon } from '../../packages/daemon/dist/index.js';
+import { openAddress } from './fixtures.ts';
 
 function initGitRepo(dir: string, files: Record<string, string>): void {
   mkdirSync(dir, { recursive: true });
@@ -217,7 +218,7 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     test.setTimeout(60_000);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${baseUrl}/#/explore?token=${token}`);
+    await openAddress(page, `${baseUrl}/#/explore?token=${token}`);
 
     await expect(page.getByTestId('explorer-page')).toBeVisible();
     await expect(page.getByTestId('explorer-understand-panel')).toBeVisible();
@@ -577,7 +578,7 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${baseUrl}/#/explore?token=${token}`);
+    await openAddress(page, `${baseUrl}/#/explore?token=${token}`);
     await expect(page.getByTestId('explorer-page')).toBeVisible();
 
     // Switch to Multi Pkg Scale via the top-bar repository switcher popover

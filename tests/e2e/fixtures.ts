@@ -181,11 +181,23 @@ export const test = base.extend<object, WorkerFixtures>({
 
 export { expect };
 
+/**
+ * Opens an address with a key in it. The page takes the key out of its address while it is loading,
+ * and in Firefox `goto` then sometimes waits in vain for the end of that, so the page is asked.
+ */
+export async function openAddress(
+  page: import('@playwright/test').Page,
+  address: string,
+): Promise<void> {
+  await page.goto(address, { waitUntil: 'commit' });
+  await expect.poll(() => page.evaluate(() => document.readyState)).toBe('complete');
+}
+
 export async function openSalidium(
   page: import('@playwright/test').Page,
   daemon: BrowserDaemon,
 ): Promise<void> {
-  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  await openAddress(page, `${daemon.url}/#token=${daemon.token}`);
   // On a narrow viewport the session list intentionally makes the document inert/aria-hidden.
   // Its heading remains visibly painted behind the modal, but is correctly absent from role queries.
   await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');

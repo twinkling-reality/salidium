@@ -2,7 +2,7 @@ import {
   listCompanionCredentials,
   revokeCompanionCredential,
 } from '../../packages/daemon/dist/index.js';
-import { expect, test } from './fixtures.ts';
+import { expect, openAddress, test } from './fixtures.ts';
 import { pairDevice } from './pairedDevice.ts';
 
 test.describe('iPad Pro Companion Display & Touch Ergonomics', () => {
@@ -20,7 +20,7 @@ test.describe('iPad Pro Companion Display & Touch Ergonomics', () => {
     });
     try {
       const page = await context.newPage();
-      await page.goto(`${minted.url}/#companion=${minted.token}`);
+      await openAddress(page, `${minted.url}/#companion=${minted.token}`);
 
       // URL hash should have #companion=... scrubbed while preserving session navigation
       await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
@@ -88,7 +88,7 @@ test.describe('iPad Pro Companion Display & Touch Ergonomics', () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     try {
       const page = await context.newPage();
-      await page.goto(`${device.url}/#companion=${device.token}`);
+      await openAddress(page, `${device.url}/#companion=${device.token}`);
       await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
 
       const paired = listCompanionCredentials(daemon.salidiumHome).find(

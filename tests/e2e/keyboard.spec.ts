@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { expect, openSalidium, test } from './fixtures.ts';
+import { expect, openAddress, openSalidium, test } from './fixtures.ts';
 
 /*
  * What someone needs who uses the report by keyboard, zoomed in, by touch, or by ear.
@@ -556,7 +556,7 @@ test('storage scrolls at once when motion is reduced', async ({ page, daemon }) 
 test('the first screen has a heading', async ({ page, daemon }) => {
   await page.route('**/api/sessions*', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/stream*', (route) => route.abort());
-  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  await openAddress(page, `${daemon.url}/#token=${daemon.token}`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'A report appears here when your agent runs.',
   );
@@ -565,14 +565,14 @@ test('the first screen has a heading', async ({ page, daemon }) => {
 test('a link with a wrong key does not sign the other tabs out', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
   const old = await page.context().newPage();
-  await old.goto(`${daemon.url}/#token=0123456789abcdef0123456789abcdef`);
+  await openAddress(old, `${daemon.url}/#token=0123456789abcdef0123456789abcdef`);
   await expect(old.locator('h1.masthead-title')).toBeVisible();
   await page.reload();
   await expect(page.locator('h1.masthead-title')).toBeVisible();
 });
 
 test('a paired device without access is told so', async ({ page, daemon }) => {
-  await page.goto(`${daemon.url}/#companion=salv_9a8b7c6d5e4f3a2b`);
+  await openAddress(page, `${daemon.url}/#companion=salv_9a8b7c6d5e4f3a2b`);
   await expect(page.getByRole('alert')).toHaveText('This device no longer has access');
   await expect(page.locator('.gate-cmd code')).toHaveText('npx salidium companion pair');
 });
