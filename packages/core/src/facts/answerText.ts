@@ -20,6 +20,7 @@ const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const ROW = /^\s*\|/;
+/** So many steps a list goes in. What stands further in stays at the last one. */
 const DEEPEST = 3;
 
 const BAR = /(?<!\\)\|/;
@@ -78,6 +79,8 @@ export function textBlocks(text: string): TextBlock[] {
   const blocks: TextBlock[] = [];
   /** The block that a next line without a mark goes on with. Line breaks are kept as written. */
   let open: { kind: string; text: string } | undefined;
+  /** How far in the points stand to which a next one can belong, the outermost first. */
+  let steps: number[] = [];
   /** Whether the text goes on inside code behind this line: then one mark more closes than opens. */
   const insideCode = (at: number) =>
     lines.slice(at + 1).filter((line) => FENCE.test(line)).length % 2 === 1;
@@ -87,13 +90,18 @@ export function textBlocks(text: string): TextBlock[] {
     const item = ITEM.exec(line);
     const quote = QUOTE.exec(line);
     const heading = HEADING.exec(line)?.[1];
+    /** What begins at the edge ends the list before it. What stands further in is a part of it. */
+    const put = (block: TextBlock) => {
+      if (/^\S/.test(line)) steps = [];
+      blocks.push(block);
+    };
     if (CUT.test(line)) {
       open = { kind: 'text', text: line };
-      blocks.push(open as TextBlock);
+      put(open as TextBlock);
       if (insideCode(i)) {
         const from = i + 1;
         while (++i < lines.length && !FENCE.test(lines[i] ?? ''));
-        blocks.push({ kind: 'code', text: lines.slice(from, i).join('\n') });
+        put({ kind: 'code', text: lines.slice(from, i).join('\n') });
         open = undefined;
       }
     } else if (fence) {
@@ -110,7 +118,7 @@ export function textBlocks(text: string): TextBlock[] {
       }
       // The name of a language alone says nothing to a reader. More than that is mostly a file.
       const name = /[^\w+#-]/.test(behind.trim()) ? { name: behind.trim() } : {};
-      blocks.push({ kind: 'code', text: code.join('\n'), ...name });
+      put({ kind: 'code', text: code.join('\n'), ...name });
       if (left(i)) i--;
       open = undefined;
     } else if (!line.trim()) {
@@ -119,31 +127,33 @@ export function textBlocks(text: string): TextBlock[] {
       const rows = [cells(line)];
       while (ROW.test(lines[i + 1] ?? '')) rows.push(cells(lines[++i] ?? '', rows[0]?.length));
       const headed = rows[1]?.every((cell) => /^:?-+:?$/.test(cell)) ?? false;
-      blocks.push(
-        headed ? { kind: 'table', head: rows[0], rows: rows.slice(2) } : { kind: 'table', rows },
-      );
+      put(headed ? { kind: 'table', head: rows[0], rows: rows.slice(2) } : { kind: 'table', rows });
       open = undefined;
     } else if (heading) {
-      blocks.push({ kind: 'heading', text: heading.trimEnd().replace(/\s#+$/, '').trimEnd() });
+      put({ kind: 'heading', text: heading.trimEnd().replace(/\s#+$/, '').trimEnd() });
       open = undefined;
     } else if (RULE.test(line)) {
-      blocks.push({ kind: 'rule' });
+      put({ kind: 'rule' });
       open = undefined;
     } else if (item) {
       const [, indent = '', mark = '', words = ''] = item;
-      const depth = Math.min(DEEPEST, Math.floor(indent.replaceAll('\t', '    ').length / 2));
+      // One agent sets a list in a list two spaces further in, another one four.
+      const far = indent.replaceAll('\t', '    ').length;
+      steps = steps.filter((step) => step < far - 1);
+      const depth = Math.min(DEEPEST, steps.length);
+      steps.push(far);
       const block = { kind: 'item' as const, mark, depth, text: words };
       blocks.push(block);
       open = block;
     } else if (quote && open?.kind !== 'quote') {
       const block = { kind: 'quote' as const, text: quote[1] ?? '' };
-      blocks.push(block);
+      put(block);
       open = block;
     } else if (open) {
       open.text += `\n${open.kind === 'quote' && quote ? quote[1] : line.trim()}`;
     } else {
       const block = { kind: 'text' as const, text: line.trim() };
-      blocks.push(block);
+      put(block);
       open = block;
     }
   }
