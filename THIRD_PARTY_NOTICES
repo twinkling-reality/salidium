@@ -8,8 +8,6 @@ License below:
 - React 19.2.8, React DOM 19.2.8, and Scheduler 0.27.0: Copyright (c) Meta
   Platforms, Inc. and affiliates
 - Zustand 5.0.15: Copyright (c) 2019 Paul Henschel
-- TanStack React Virtual 3.14.9 and TanStack Virtual Core 3.17.7: Copyright (c)
-  2021-present Tanner Linsley
 - Vite 8.2.6 generated browser runtime: Copyright (c) 2019-present, VoidZero Inc.
   and Vite contributors
 - Rolldown 1.2.19 generated browser runtime: Copyright (c) 2024-present VoidZero

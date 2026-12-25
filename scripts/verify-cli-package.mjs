@@ -74,8 +74,6 @@ for (const [label, name] of [
   ['React DOM', 'react-dom'],
   ['Scheduler', 'scheduler'],
   ['Zustand', 'zustand'],
-  ['TanStack React Virtual', '@tanstack/react-virtual'],
-  ['TanStack Virtual Core', '@tanstack/virtual-core'],
   ['Vite', 'vite'],
   ['Rolldown', 'rolldown'],
   ['esbuild', 'esbuild'],

@@ -56,7 +56,7 @@ export default defineConfig({
             },
             {
               name: 'ui-runtime',
-              test: /node_modules\/(?:zustand|@tanstack)\//,
+              test: /node_modules\/zustand\//,
               includeDependenciesRecursively: true,
             },
             {
