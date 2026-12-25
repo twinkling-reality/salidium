@@ -141,12 +141,15 @@ export function Gap({ gap }: { gap: NonNullable<Words['gap']> }) {
   );
 }
 
-/** What the page did not take along of a text. It comes on a press. */
+/**
+ * What the page did not take along of a text. It comes on a press. `data-once`: with that the press
+ * itself goes, and the keyboard goes on at the text that came.
+ */
 export function Left({ words, load }: { words?: Words; load: () => void }) {
   const more = words && say.left(words);
   if (!more) return null;
   return (
-    <button type="button" className="sp-press" onClick={load}>
+    <button type="button" className="sp-press" onClick={load} data-once>
       {more}
     </button>
   );
@@ -359,7 +362,11 @@ export function CopyPress({
   const { tell } = useAround();
   const [copied, setCopied] = useState(false);
   const [byHand, setByHand] = useState<string>();
-  useEscape(byHand !== undefined, () => setByHand(undefined));
+  const press = useRef<HTMLButtonElement>(null);
+  useEscape(byHand !== undefined, () => {
+    setByHand(undefined);
+    press.current?.focus({ preventScroll: true });
+  });
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2_000);
@@ -374,6 +381,7 @@ export function CopyPress({
   return (
     <>
       <button
+        ref={press}
         type="button"
         className={className}
         onClick={() => {

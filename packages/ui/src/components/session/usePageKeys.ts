@@ -26,6 +26,10 @@ function openAll(main: HTMLElement | null): void {
   const folds = Array.from(main?.querySelectorAll('details') ?? []);
   const open = folds.some((one) => !one.open);
   for (const one of folds) one.open = open;
+  if (open) return;
+  // The keyboard goes to the line behind which it would be hidden now.
+  const outer = folds.find((one) => one.contains(document.activeElement));
+  outer?.querySelector('summary')?.focus({ preventScroll: true });
 }
 
 /** Runs what belongs to a key. Esc and the keys with Cmd or Ctrl cannot be switched off. */

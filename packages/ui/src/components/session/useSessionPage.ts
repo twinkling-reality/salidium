@@ -97,9 +97,12 @@ function placesIn(main: HTMLElement): Array<{ block: HTMLElement; top: number }>
   return places;
 }
 
-/** Whether something was opened on the page: folded parts, or the lines of a file in the words. */
-const isOpen = (main: HTMLElement) =>
-  main.querySelector('details[open], .sp-name[aria-expanded="true"]') !== null;
+/**
+ * Whether somebody holds the page as it is: a folded part or the lines of a file are open, or the
+ * keyboard stands on something. A click with the mouse leaves no visible frame and holds nothing.
+ */
+const isHeld = (main: HTMLElement) =>
+  main.querySelector('details[open], .sp-name[aria-expanded="true"], :focus-visible') !== null;
 
 /** What went wrong when no page could be had. 'deleted': it was there, on this page or in the daemon. */
 export interface Failed {
@@ -117,8 +120,8 @@ const failed = (error: unknown): Failed => {
 
 /**
  * The page of a session, and each new one while it is open. What somebody reads stays at its place.
- * A new request takes the place of the old one only at the top of the page. Further down, or with
- * something open, it waits as `fresh` until `show` is pressed.
+ * A new request takes the place of the old one only at the top of the page. Further down, or while
+ * somebody holds it, it waits as `fresh` until `show` is pressed.
  */
 export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, now: number) {
   const { client } = useAround();
@@ -147,7 +150,7 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
         const { page: shown } = known.current;
         known.current.version = next.version;
         const at = main.current;
-        if (shown && at && (at.scrollTop > TOP || isOpen(at)) && isNewRequest(shown, next)) {
+        if (shown && at && (at.scrollTop > TOP || isHeld(at)) && isNewRequest(shown, next)) {
           setFresh(next);
           return;
         }
