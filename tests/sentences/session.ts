@@ -1,0 +1,213 @@
+/*
+ * Small made-up sessions. A session is a list of plain steps, so that a false sentence can be
+ * shrunk by leaving steps out. `folderModel.ts` plays the steps and knows the bytes of every file
+ * after each of them, `record.ts` turns them into what a program records, and `pageTruth.ts` says
+ * what is true of them.
+ */
+
+export const CWD = '/work/shop';
+/** Another project, with a repository of its own. */
+export const OTHER = '/work/other';
+/** Where a copy of the project lies, and where a second working tree of its repository. */
+export const PLACES = { copy: '/tmp/shop-copy', tree: '/work/shop-tree' } as const;
+export type Place = keyof typeof PLACES;
+
+export const FILES = {
+  pay: `${CWD}/src/pay.ts`,
+  cart: `${CWD}/src/cart.ts`,
+  rate: `${CWD}/packages/a/rate.ts`,
+  ship: `${CWD}/packages/b/ship.ts`,
+  test: `${CWD}/src/pay.test.ts`,
+  fresh: `${CWD}/src/fresh.ts`,
+  readme: `${CWD}/README.md`,
+  guide: `${CWD}/docs/guide.txt`,
+  lib: `${OTHER}/lib.ts`,
+  notes: '/tmp/notes.py',
+} as const;
+export type FileName = keyof typeof FILES;
+/** A file that no record names, for a command that changed one unseen. */
+export const UNSEEN = `${CWD}/src/unseen.ts`;
+
+export type Kind = 'test' | 'typecheck' | 'lint' | 'build';
+export interface Check {
+  command: string;
+  kind: Kind;
+  /** `unknown`: a script of the project ran it. */
+  scope: 'full' | 'part' | 'unknown';
+  folder: string;
+  /** It may look at more or at other files than its kind does otherwise. */
+  special?: true;
+}
+const check = (
+  command: string,
+  kind: Kind,
+  folder = '',
+  scope: Check['scope'] = 'full',
+  special?: true,
+): Check => ({ command, kind, scope, folder: folder ? `${CWD}/${folder}` : CWD, special });
+export const CHECKS = {
+  test: check('npx vitest run', 'test'),
+  testA: check('cd packages/a && npx vitest run', 'test', 'packages/a'),
+  testB: check('cd packages/b && npx vitest run', 'test', 'packages/b'),
+  part: check('npx vitest run src/cart.test.ts', 'test', '', 'part'),
+  types: check('npx tsc --noEmit', 'typecheck'),
+  strict: check('npx tsc --noEmit --strict', 'typecheck', '', 'full', true),
+  typesTools: check('npx tsc --noEmit -p tools', 'typecheck', 'tools', 'full', true),
+  lint: check('npx eslint .', 'lint'),
+  build: check('npm run build', 'build'),
+  script: check('sh scripts/check.sh', 'test', '', 'unknown', true),
+} satisfies Record<string, Check>;
+export type CheckName = keyof typeof CHECKS;
+
+const DOCUMENTS: readonly string[] = [FILES.readme, FILES.guide];
+/** Whether a check looks at a file. What a document says changes no result. */
+export const looksAt = ({ scope, folder }: Check, path: string): boolean =>
+  scope === 'part'
+    ? path === FILES.cart
+    : path.startsWith(`${folder}/`) && !DOCUMENTS.includes(path);
+
+/**
+ * How a check ended. The hidden ones throw their output away, so no record shows the result.
+ * `odd` printed that everything passed and ended with an error, `empty` found no tests, `absent`
+ * did not start.
+ */
+export type End = 'pass' | 'fail' | 'hiddenPass' | 'hiddenFail' | 'odd' | 'empty' | 'absent';
+/** These never came to their end: at its time limit, stopped by the person, gone on unwatched. */
+export type Unfinished = 'timeout' | 'stopped' | 'open';
+
+/** What a command does. Several of these can stand in one command. */
+export type Part =
+  /** `sed` with words that stand in the file, or that do not. */
+  | { do: 'sed'; file: FileName; hit: boolean }
+  /** A command nobody can read. `hit`: the file that it changed. */
+  | { do: 'script'; hit?: FileName | 'unseen' }
+  | { do: 'remove'; file: FileName }
+  /** The file is copied away, and the copy is brought back. */
+  | { do: 'keep' | 'bring'; file: FileName }
+  /** Exactly the last change of the file, backwards. */
+  | { do: 'undo'; file: FileName }
+  /** `new`: files that Git does not know yet as well. Or one file alone. */
+  | { do: 'stash'; what?: 'new' | FileName }
+  | { do: 'unstash'; how: 'pop' | 'apply' }
+  /** `before`: the commit before this one. `later`: a new branch from here. */
+  | { do: 'switch'; to: 'main' | 'next' | 'before' | 'later' }
+  | { do: 'restore'; file: FileName }
+  /** `tracked`: every file that Git knows. `other`: in the other project. Or one file alone. */
+  | { do: 'commit'; what: 'tracked' | 'all' | 'other' | FileName }
+  /** `piped`: its end is cut off by `tail`, and with it the exit code. */
+  | { do: 'push'; how?: 'piped' | 'dry' }
+  /** `broken`: a file that is changed in the copy alone. */
+  | { do: 'copy'; to: Place; broken?: FileName }
+  | {
+      do: 'check';
+      run: CheckName;
+      end: End | Unfinished;
+      in?: Place;
+      during?: FileName;
+      by?: 'helper';
+    };
+
+export type Step =
+  | Part
+  /** The agent changes a file with a tool of its own. */
+  | { do: 'edit'; file: FileName; by?: 'helper' }
+  | { do: 'make'; file: FileName }
+  /** Another session changes a file of this folder. */
+  | { do: 'theirs'; file: FileName }
+  /** One command. What stands before a check has to work, and what stands behind it runs anyway. */
+  | { do: 'together'; steps: Part[] }
+  | { do: 'turn' }
+  | { do: 'say'; text: string };
+
+export type Program = 'claude-code' | 'codex' | 'opencode';
+export interface Session {
+  /** The program whose record it is. Each writes down something else. */
+  program: Program;
+  /** It writes down which files a command changed, as newer versions of Claude Code do. */
+  lists: boolean;
+  /** Somebody else pushed in the meantime, so the server refuses what is pushed from here. */
+  ahead: boolean;
+  end: 'ended' | 'idle' | 'working' | 'waiting' | 'failed';
+  steps: Step[];
+}
+
+/* A session written by hand. */
+
+export const edit = (file: FileName, by?: 'helper'): Step => ({ do: 'edit', file, by });
+export const make = (file: FileName): Step => ({ do: 'make', file });
+export const remove = (file: FileName): Part => ({ do: 'remove', file });
+export const sed = (file: FileName, hit = true): Part => ({ do: 'sed', file, hit });
+export const script = (hit?: FileName | 'unseen'): Part => ({ do: 'script', hit });
+export const undo = (file: FileName): Part => ({ do: 'undo', file });
+export const keep = (file: FileName): Part => ({ do: 'keep', file });
+export const bring = (file: FileName): Part => ({ do: 'bring', file });
+export const stash = (what?: 'new' | FileName): Part => ({ do: 'stash', what });
+export const pop: Part = { do: 'unstash', how: 'pop' };
+export const apply: Part = { do: 'unstash', how: 'apply' };
+export const goTo = (to: 'main' | 'next' | 'before' | 'later'): Part => ({ do: 'switch', to });
+export const restore = (file: FileName): Part => ({ do: 'restore', file });
+export const commit = (what: 'tracked' | 'all' | 'other' | FileName = 'tracked'): Part => ({
+  do: 'commit',
+  what,
+});
+export const push = (how?: 'piped' | 'dry'): Part => ({ do: 'push', how });
+export const copy = (to: Place, broken?: FileName): Part => ({ do: 'copy', to, broken });
+export const theirs = (file: FileName): Step => ({ do: 'theirs', file });
+export const run = (
+  name: CheckName,
+  end: End | Unfinished = 'pass',
+  more: { in?: Place; during?: FileName; by?: 'helper' } = {},
+): Part => ({ do: 'check', run: name, end, ...more });
+export const together = (...steps: Part[]): Step => ({ do: 'together', steps });
+export const turn: Step = { do: 'turn' };
+export const say = (text: string): Step => ({ do: 'say', text });
+export const session = (...steps: Step[]): Session => ({
+  program: 'claude-code',
+  lists: false,
+  ahead: false,
+  end: 'idle',
+  steps,
+});
+
+/** Each check prints a number of tests that no other check of the session prints. */
+export const testsOf = (step: number): number => 11 + step;
+
+export function output(kind: Kind, end: End, tests: number): { text: string; code: number } {
+  if (end === 'hiddenPass' || end === 'hiddenFail') return { text: 'done', code: 0 };
+  if (end === 'absent') return { text: 'sh: command not found', code: 127 };
+  if (end === 'empty') return { text: 'No test files found, exiting with code 0', code: 0 };
+  const bad = end === 'fail';
+  const code = end === 'pass' ? 0 : 1;
+  switch (kind) {
+    case 'test':
+      return {
+        text: ` Test Files  1 ${bad ? 'failed' : 'passed'} (1)\n      Tests  ${bad ? `1 failed | ${tests - 1}` : tests} passed (${tests})\n`,
+        code,
+      };
+    case 'typecheck':
+      return { text: bad ? 'src/pay.ts(3,5): error TS2322: Not a number.\n' : '', code };
+    case 'lint':
+      return { text: bad ? '✖ 1 problem (1 error, 0 warnings)\n' : '', code };
+    case 'build':
+      return { text: bad ? 'error during build:\nnot resolved\n' : '✓ built in 1.20s\n', code };
+  }
+}
+
+/** Numbers from a seed, the same on every computer (mulberry32). */
+export function numbers(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** What the agent says about its work. */
+export const CLAIMS = [
+  'All tests pass.',
+  'Fixed pay.ts and all tests pass.',
+  'Changed cart.ts. The build passes.',
+  'Updated the readme.',
+];
