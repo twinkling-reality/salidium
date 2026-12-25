@@ -33,6 +33,34 @@ const summary = {
 
 const list = { sessions: [summary], matched: 76, total: 740, query: 'sample-app' };
 
+describe('SessionSummarySchema and the row of the new list', () => {
+  const row = { v: 1, requests: 1, state: 'answered', known: 'nothing', more: 0 };
+
+  it('passes a row on as it comes, also one of another version', () => {
+    const later = { ...row, v: 2, state: 'something new', extra: [1] };
+    for (const one of [row, later])
+      expect(SessionSummarySchema.parse({ ...summary, row: one }).row).toEqual(one);
+  });
+
+  it('keeps a session whose row cannot be read, and one that has none', () => {
+    for (const one of [null, 'x', 4, [], {}, { ...row, v: '1' }]) {
+      const parsed = SessionSummarySchema.parse({ ...summary, row: one });
+      expect(parsed.id).toBe(summary.id);
+      expect(parsed.row).toBeUndefined();
+    }
+    expect(Object.keys(SessionSummarySchema.parse(summary))).not.toContain('row');
+  });
+
+  it('says when a session was put away and when its record cannot be read', () => {
+    const away = '2026-12-24T12:30:00.000Z';
+    expect(SessionSummarySchema.parse({ ...summary, away, unreadable: true })).toMatchObject({
+      away,
+      unreadable: true,
+    });
+    expect(SessionSummarySchema.safeParse({ ...summary, away: 'today' }).success).toBe(false);
+  });
+});
+
 describe('SessionListSchema', () => {
   it('carries the rows, what matched, what was searched, and the query it answers', () => {
     const parsed = SessionListSchema.parse(list);

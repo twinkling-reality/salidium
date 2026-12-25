@@ -36,6 +36,7 @@ import {
   VerificationMethodSchema,
 } from './events.ts';
 import type { NoruTriadStatus, TriadStatus } from './operations.ts';
+import type { SessionRow } from './page.ts';
 import { EpistemicSchema, ProviderIdSchema } from './provenance.ts';
 import { CanonicalTimestampSchema } from './timestamps.ts';
 
@@ -291,6 +292,14 @@ export const SessionTrustSummarySchema = z.object({
 });
 export type SessionTrustSummary = z.infer<typeof SessionTrustSummarySchema>;
 
+/** Only its version is looked at. A row that cannot be read counts as missing, and its session stays. */
+const SessionRowSchema = z
+  .custom<SessionRow>(
+    (row) => typeof row === 'object' && row !== null && typeof (row as SessionRow).v === 'number',
+  )
+  .optional()
+  .catch(undefined);
+
 /** Compact row for the session list; derived by the reducer, cached by the daemon. */
 export const SessionSummarySchema = z.object({
   id: z.string(),
@@ -351,6 +360,12 @@ export const SessionSummarySchema = z.object({
     .optional(),
   trust: SessionTrustSummarySchema.optional(),
   freshness: SessionFreshnessSchema.optional(),
+  /** What stands in the list, made out of the page of the session. */
+  row: SessionRowSchema,
+  /** When the person put the session away. */
+  away: CanonicalTimestampSchema.optional(),
+  /** Its record could not be read again after an update. */
+  unreadable: z.literal(true).optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
