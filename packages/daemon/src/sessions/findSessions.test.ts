@@ -21,6 +21,8 @@ import { letterAt, sessionWords } from './sessionWords.ts';
 
 /** What happened in a made-up session. Its words are made of a real state. */
 interface Texts {
+  /** The folder in which it ran. */
+  cwd?: string;
   request?: string;
   answer?: string;
   file?: string;
@@ -28,11 +30,12 @@ interface Texts {
   line?: string;
   printed?: string;
 }
-function stateOf({ request = 'Begin', answer, file, command, line, printed }: Texts): RunState {
+function stateOf(texts: Texts): RunState {
+  const { cwd, request = 'Begin', answer, file, command, line, printed } = texts;
   const b = new EventBuilder();
   const change = file ?? (line === undefined ? undefined : '/x.ts');
   const events = [
-    b.sessionStarted(),
+    b.sessionStarted(cwd),
     b.turnStarted(request),
     change ? b.edit('e', change, 1, 0, [`+${line ?? ''}`]) : [],
     command || printed ? b.command('c', command ?? 'ls', printed ?? '') : [],
@@ -293,7 +296,7 @@ describe('what was typed', () => {
     ['r=>', 'the signs stand otherwise'],
     ['claude-code', 'the name of a program, which begins the id of each session'],
     ['claude-code:', 'the same with its sign'],
-    ['~/', 'the home folder alone'],
+    ['./', 'the sign for the folder where one stands, alone'],
   ])('is not found: %s (%s)', async (typed) => {
     const own = { ...session, id: 'claude-code:77aa', providerSessionId: '77aa' };
     const { hits, of, more } = await find([own], typed);
@@ -581,6 +584,71 @@ describe('the id of a session', () => {
       expect(await find(usual, typed)).toMatchObject({ of: 1, hits: [] });
     },
   );
+});
+
+describe('the home folder', () => {
+  const HOME = '/Users/mia';
+  const ran = (id: string, cwd: string, texts: Texts, title?: string): Made => ({
+    id,
+    cwd,
+    texts: { cwd, ...texts },
+    ...(title ? { title } : {}),
+  });
+  const file = `${HOME}/dev/shop/src/total.ts`;
+  const made: Made[] = [
+    ran('shop', `${HOME}/dev/shop`, {
+      file,
+      command: `cd ${HOME}/dev/shop && pnpm test`,
+      printed: `at ${file}:3`,
+    }),
+    ran('notes', `${HOME}/dev/notes`, {}, `Read ${HOME}/dev/notes/a.md`),
+    ran('login', '/srv/auth', { request: 'Let a user log in as mia' }),
+    ran('server', `${HOME}/ops`, { request: 'Look at /home/deploy/app' }),
+    ran('home', HOME, {}),
+    ran('elsewhere', '/srv/app', { answer: `See ${file}` }),
+  ];
+  const found = async (typed: string) => (await find(made, typed)).hits.map((hit) => hit.id);
+
+  it.each([
+    ['user', ['login', 'elsewhere']],
+    ['users', ['elsewhere']],
+    ['mia', ['home', 'login', 'elsewhere']],
+    ['deploy', ['server']],
+  ])('does not find each session that ran below it: %s', async (typed, ids) => {
+    expect(await found(typed)).toEqual(ids);
+  });
+
+  it.each([
+    [file, ['shop', 'elsewhere']],
+    ['~/dev/shop/src/total.ts', ['shop', 'elsewhere']],
+    [`cd ${HOME}/dev/shop && pnpm test`, ['shop']],
+    [`[total.ts](${file}:3)`, ['shop']],
+    [`${HOME}/dev/`, ['shop', 'notes', 'elsewhere']],
+    [`${HOME}/dev/notes/a.md`, ['notes']],
+    [`${HOME}/`, ['shop', 'notes', 'server']],
+    ['/home/deploy/app', ['server']],
+  ])('is no hindrance when a path is typed in full: %s', async (typed, ids) => {
+    expect(await found(typed)).toEqual(ids);
+  });
+
+  it('is no hindrance for a phrase', async () => {
+    const texts = { ...made[0]?.texts, request: 'In dev/shop: cd && pnpm test' };
+    const typed = `cd ${HOME}/dev/shop && pnpm test`;
+    for (const one of [typed, typed.replace(HOME, '~')])
+      expect((await find([{ id: 'one', cwd: HOME, texts }], one)).hits).toMatchObject([
+        { in: 'command', text: 'cd ~/dev/shop && pnpm test' },
+      ]);
+  });
+
+  it('is shown in short', async () => {
+    const texts = async (typed: string) =>
+      (await find(made, typed)).hits.map((hit) => `${hit.in}: ${hit.text}`);
+    expect(await texts('dev/shop')).toEqual(['project: ~/dev/shop', `answer: See ${file}`]);
+    expect((await texts('total.ts'))[0]).toBe('file: ~/dev/shop/src/total.ts');
+    expect(await texts('read')).toEqual(['name: Read ~/dev/notes/a.md']);
+    expect(await texts('deploy')).toEqual(['request: Look at /home/deploy/app']);
+    expect((await texts('mia'))[0]).toBe('project: mia');
+  });
 });
 
 describe('a title that an older Salidium stored', () => {
