@@ -35,6 +35,17 @@ function cells(line: string, most = Number.POSITIVE_INFINITY): string[] {
   );
 }
 
+/**
+ * A text with the marks that turn the direction of writing shown as text. One of them makes the rest
+ * of its line read backwards, so a file name could pass for another one.
+ */
+export function withVisibleTurns(text: string): string {
+  return text.replace(/\p{Bidi_Control}/gu, (mark) => {
+    const code = mark.charCodeAt(0);
+    return code < 0x202a ? mark : `[U+${code.toString(16).toUpperCase()}]`;
+  });
+}
+
 export function textBlocks(text: string): TextBlock[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const blocks: TextBlock[] = [];

@@ -1,6 +1,6 @@
 import { lastExchange, type SessionView } from '@salidium/core';
 import type { ReactNode } from 'react';
-import { type TextBlock, textBlocks, textParts } from '../lib/agentText.ts';
+import { type TextBlock, textBlocks, textParts, withVisibleTurns } from '../lib/agentText.ts';
 import { cleanSessionTitle, timeOfDay } from '../lib/format.ts';
 
 type Item = Extract<TextBlock, { kind: 'item' }>;
@@ -98,7 +98,7 @@ function Block({ block }: { block: Exclude<TextBlock, Item> }) {
 /** The words of an agent, whole, with its headings, lists, tables and code set as such. */
 export function AgentText({ text }: { text: string }) {
   const groups: Array<Item[] | Exclude<TextBlock, Item>> = [];
-  for (const block of textBlocks(text)) {
+  for (const block of textBlocks(withVisibleTurns(text))) {
     const last = groups.at(-1);
     if (block.kind !== 'item') groups.push(block);
     else if (Array.isArray(last)) last.push(block);
@@ -138,7 +138,7 @@ export function LastExchange({ view }: { view: SessionView }) {
       {request && (
         <section className="exchange is-request" aria-label="Last request">
           <h2 className="exchange-label">Last request {time(request.at)}</h2>
-          <p className="exchange-request">{request.text}</p>
+          <p className="exchange-request">{withVisibleTurns(request.text)}</p>
         </section>
       )}
       {open && (
@@ -149,7 +149,7 @@ export function LastExchange({ view }: { view: SessionView }) {
       {open && whatNow?.author === 'agent' && (
         <p className="ev-brief-now">
           <span className="ev-brief-now-label">Latest update</span>
-          <span>{cleanSessionTitle(whatNow.text)}</span>
+          <span>{withVisibleTurns(cleanSessionTitle(whatNow.text))}</span>
         </p>
       )}
       {answer && (

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AgentText } from './AgentText.tsx';
+import { AgentText, LastExchange } from './AgentText.tsx';
 
 const shown = (text: string) => renderToStaticMarkup(<AgentText text={text} />);
 const words = (text: string) => shown(text).replace(/<[^>]+>/g, '');
@@ -26,6 +26,31 @@ describe('the words of an agent on the page', () => {
     expect(block('```12:14:apps/api/cart.ts')).toContain('12:14:apps/api/cart.ts');
     for (const plain of ['```', '```ts', '```c++', '```objective-c'])
       expect(block(plain)).toBe('<div class="agent-text"><pre>const a = 1;</pre></div>');
+  });
+
+  it('show what would turn the direction of the letters behind it, also in code and a request', () => {
+    const turn = String.fromCharCode(0x202e);
+    const name = `user${turn}gnp.exe`;
+    const seen = 'user[U+202E]gnp.exe';
+    const html = [
+      shown(`${name} and \`${name}\`, [a](${name})\n\n| ${name} |\n\n\`\`\`\n${name}\n\`\`\``),
+      renderToStaticMarkup(
+        <LastExchange
+          view={
+            {
+              turns: [],
+              strip: { status: 'working' },
+              report: { ask: { text: name }, whatNow: { text: name, author: 'agent' } },
+            } as never
+          }
+        />,
+      ),
+    ].join('');
+    expect(html).not.toContain(turn);
+    expect(html.split(seen)).toHaveLength(8);
+    // Hebrew and Arabic need no such mark, and the ones they are written with stay.
+    const arabic = `${String.fromCharCode(0x0627, 0x0644, 0x200f)}!`;
+    expect(words(arabic)).toBe(arabic);
   });
 
   it('keep code in a sentence that only looks like a link', () => {
