@@ -1,0 +1,472 @@
+import { describe, expect, it } from 'vitest';
+import { complaintsIn } from './complaints.ts';
+import { concludeChecks, type Ending, type Open } from './concludeChecks.ts';
+import { planCommand } from './planCommand.ts';
+import type { Said } from './recordedLines.ts';
+
+/*
+ * Commands that really ran, on 25 December 2026, in zsh 5.9 as Claude Code starts it and in bash 3.2
+ * as Codex does, once for each way in which their checks can end. The checks were the stand-ins of
+ * testing/shell, which write down how they ended. `new Machine().explore(command, 'claude in zsh')`
+ * of testing/shell/shellRuns.ts records another one.
+ *
+ * A record: how the command ended, what it printed, and what follows for each check. Where the walk
+ * says less than the runs show, the last words are what happened in all runs that left this record.
+ */
+type Recorded = readonly [end: number, output: string, says: string, was?: string];
+type Command = readonly [command: string, ...records: Recorded[]];
+
+const IN_BOTH: readonly Command[] = [
+  ['npx tsc --noEmit', [0, '', 'passed'], [1, '', 'failed']],
+  ['npx tsc --noEmit && echo TYPES OK', [0, 'TYPES OK', 'passed'], [1, '', 'failed']],
+  [
+    'npx tsc --noEmit || echo FAILED; git status --short',
+    [0, '', 'passed'],
+    [0, 'FAILED', 'failed'],
+  ],
+  ['npx tsc --noEmit; echo "exit $?"', [0, 'exit 0', 'passed'], [0, 'exit 1', 'failed']],
+  ['npx tsc --noEmit | tail -5', [0, '', 'passed or failed']],
+  ['set -o pipefail; npx tsc --noEmit | tail -5', [0, '', 'passed'], [1, '', 'failed']],
+  [
+    'set -o pipefail; npx tsc --noEmit | tail -5 && echo TYPES OK',
+    [0, 'TYPES OK', 'passed'],
+    [1, '', 'failed'],
+  ],
+  ['! npx tsc --noEmit', [1, '', 'passed'], [0, '', 'failed']],
+  [
+    'npx tsc --noEmit && npx eslint .',
+    [0, '', 'passed, passed'],
+    [1, '', 'passed or failed, failed or left out'],
+  ],
+  [
+    'npx tsc --noEmit; npx eslint .',
+    [0, '', 'passed or failed, passed'],
+    [1, '', 'passed or failed, failed'],
+  ],
+  [
+    'npx tsc --noEmit || npx eslint .',
+    [0, '', 'passed or failed, passed or left out'],
+    [1, '', 'failed, failed'],
+  ],
+  [
+    'if npx tsc --noEmit; then echo GOOD; else echo BAD; fi',
+    [0, 'GOOD', 'passed'],
+    [0, 'BAD', 'failed'],
+  ],
+  [
+    'if npx tsc --noEmit; then npx eslint .; fi',
+    [0, '', 'passed or failed, passed or left out'],
+    [1, '', 'passed, failed'],
+  ],
+  [
+    'npx tsc --noEmit; code=$?; git status --short; exit $code',
+    [0, '', 'passed'],
+    [1, '', 'failed'],
+  ],
+  [
+    'npx tsc --noEmit; code=$?; echo "types $code"; git status --short',
+    [0, 'types 0', 'passed'],
+    [0, 'types 1', 'failed'],
+  ],
+  ['(npx tsc --noEmit; echo DONE)', [0, 'DONE', 'passed or failed']],
+  ['(cd api && npx tsc --noEmit) || exit 3', [0, '', 'passed'], [3, '', 'failed']],
+  [
+    'check() { npx tsc --noEmit || return 2; echo LINT; npx eslint .; }; check',
+    [0, 'LINT', 'passed, passed'],
+    [2, '', 'failed, left out'],
+    [1, 'LINT', 'passed, failed'],
+  ],
+  [
+    'for p in api src; do npx tsc --noEmit || echo "FAILED $p"; done',
+    [0, '', 'passed'],
+    [0, 'FAILED api', 'passed or failed'],
+    [0, 'FAILED api\nFAILED src', 'passed or failed', 'failed'],
+  ],
+  [
+    'for p in api src; do npx tsc --noEmit || break; done; echo END',
+    [0, 'END', 'passed or failed'],
+  ],
+  [
+    'for i in 1 2 3; do npx tsc --noEmit && break; done',
+    [0, '', 'passed or failed'],
+    [1, '', 'failed'],
+  ],
+  [
+    'until npx tsc --noEmit; do echo again; done',
+    [0, '', 'passed'],
+    [0, 'again', 'passed or failed'],
+  ],
+  ["trap 'echo BYE' EXIT; npx tsc --noEmit", [0, 'BYE', 'passed'], [1, 'BYE', 'failed']],
+  ['npx tsc --noEmit & npx eslint .; wait', [0, '', 'passed or failed, passed or failed']],
+  [
+    'npm run typecheck && npm run lint',
+    [
+      0,
+      '\n> shop@1.0.0 typecheck\n> run typecheck\n\n\n> shop@1.0.0 lint\n> run lint\n',
+      'passed, passed',
+    ],
+    [1, '\n> shop@1.0.0 typecheck\n> run typecheck\n', 'failed, left out'],
+    [
+      1,
+      '\n> shop@1.0.0 typecheck\n> run typecheck\n\n\n> shop@1.0.0 lint\n> run lint\n',
+      'passed or failed, failed or left out',
+      'passed, failed',
+    ],
+  ],
+  [
+    'npm run typecheck; npm run lint',
+    [
+      0,
+      '\n> shop@1.0.0 typecheck\n> run typecheck\n\n\n> shop@1.0.0 lint\n> run lint\n',
+      'passed or failed, passed',
+    ],
+    [
+      1,
+      '\n> shop@1.0.0 typecheck\n> run typecheck\n\n\n> shop@1.0.0 lint\n> run lint\n',
+      'passed or failed, failed',
+    ],
+  ],
+  [
+    'case $1 in a) npx tsc --noEmit;; *) npx eslint .;; esac',
+    [0, '', 'passed or left out, passed or left out', 'left out, passed'],
+    [1, '', 'failed or left out, failed or left out', 'left out, failed'],
+  ],
+  [
+    'npx tsc --noEmit && git push || echo "something failed"',
+    [0, '', 'passed'],
+    [0, 'something failed', 'passed or failed'],
+  ],
+  [
+    '[ -f src/a.ts ] && npx tsc --noEmit',
+    [0, '', 'passed'],
+    [1, '', 'failed or left out', 'failed'],
+  ],
+  ['npx tsc --noEmit; [ $? -eq 0 ] && echo YES', [0, 'YES', 'passed'], [1, '', 'failed']],
+  ["bash -c 'npx tsc --noEmit; exit 0'", [0, '', 'passed or failed']],
+  [
+    'npx tsc --noEmit > /dev/null 2>&1 && echo ok || echo bad',
+    [0, 'ok', 'passed'],
+    [0, 'bad', 'failed'],
+  ],
+  ['npx tsc --noEmit || true', [0, '', 'passed or failed']],
+  [
+    'npx tsc --noEmit || true; npx eslint .',
+    [0, '', 'passed or failed, passed'],
+    [1, '', 'passed or failed, failed'],
+  ],
+  [
+    'n=0; while [ $n -lt 2 ]; do npx tsc --noEmit || exit 1; n=$((n+1)); done; echo ALL',
+    [0, 'ALL', 'passed or left out', 'passed'],
+    [1, '', 'passed or failed'],
+  ],
+  [
+    'for p in api src; do npx tsc --noEmit && continue; echo "FAILED $p"; done',
+    [0, '', 'passed'],
+    [0, 'FAILED api', 'passed or failed'],
+    [0, 'FAILED api\nFAILED src', 'passed or failed', 'failed'],
+  ],
+  [
+    'types() { npx tsc --noEmit; }; types && npx eslint .',
+    [0, '', 'passed, passed'],
+    [1, '', 'passed or failed, failed or left out'],
+  ],
+  [
+    'types() { npx tsc --noEmit; return $?; }; types; echo "exit $?"',
+    [0, 'exit 0', 'passed'],
+    [0, 'exit 1', 'failed'],
+  ],
+  [
+    'if npx tsc --noEmit; then echo TYPES; elif npx eslint .; then echo LINT; else exit 4; fi',
+    [0, 'TYPES', 'passed, left out'],
+    [0, 'LINT', 'failed, passed'],
+    [4, '', 'failed, failed'],
+  ],
+  ['(npx tsc --noEmit && exit 0; exit 5)', [0, '', 'passed'], [5, '', 'failed']],
+  ['npx tsc --noEmit || { echo FAILED; exit 1; }', [0, '', 'passed'], [1, 'FAILED', 'failed']],
+  [
+    'npx tsc --noEmit || { echo FAILED; false; }; npx eslint .',
+    [0, '', 'passed, passed'],
+    [0, 'FAILED', 'failed, passed'],
+    [1, '', 'passed, failed'],
+    [1, 'FAILED', 'failed, failed'],
+  ],
+  [
+    'while ! npx tsc --noEmit; do echo again; done',
+    [0, '', 'passed'],
+    [0, 'again', 'passed or failed'],
+  ],
+  [
+    'npx tsc --noEmit && npx eslint . && echo ALL || echo SOME',
+    [0, 'ALL', 'passed, passed'],
+    [0, 'SOME', 'passed or failed, failed or left out'],
+  ],
+  [
+    'npx tsc --noEmit | npx eslint .',
+    [0, '', 'passed or failed, passed'],
+    [1, '', 'passed or failed, failed'],
+  ],
+  [
+    '{ npx tsc --noEmit; npx eslint .; } | tail -3; echo done',
+    [0, 'done', 'passed or failed, passed or failed'],
+  ],
+  [
+    'r=0; npx tsc --noEmit || r=1; npx eslint . || r=2; exit $r',
+    [0, '', 'passed or failed, passed or failed', 'passed, passed'],
+    [1, '', 'passed or failed, passed or failed', 'failed, passed'],
+    [2, '', 'passed or failed, passed or failed', 'passed or failed, failed'],
+  ],
+  [
+    'npx tsc --noEmit; a=$?; npx eslint .; b=$?; echo "types $a"; echo "lint $b"',
+    [0, 'types 0\nlint 0', 'passed, passed'],
+    [0, 'types 1\nlint 0', 'failed, passed'],
+    [0, 'types 0\nlint 1', 'passed, failed'],
+    [0, 'types 1\nlint 1', 'failed, failed'],
+  ],
+  ['mkdir -p out && npx tsc --noEmit', [0, '', 'passed'], [1, '', 'failed']],
+  ['mkdir README.md && npx tsc --noEmit', [1, 'mkdir: README.md: File exists', 'left out']],
+  ['set -e; npx tsc --noEmit || true; echo DONE', [0, 'DONE', 'passed or failed']],
+  [
+    'set -e; npx tsc --noEmit && echo TYPES; echo DONE',
+    [0, 'TYPES\nDONE', 'passed'],
+    [0, 'DONE', 'failed'],
+  ],
+  [
+    'npx tsc --noEmit; echo "a: $?"; npx eslint .; echo "b: $?"',
+    [0, 'a: 0\nb: 0', 'passed, passed'],
+    [0, 'a: 1\nb: 0', 'failed, passed'],
+    [0, 'a: 0\nb: 1', 'passed, failed'],
+    [0, 'a: 1\nb: 1', 'failed, failed'],
+  ],
+  [
+    'npm run typecheck || npm run lint',
+    [0, '\n> shop@1.0.0 typecheck\n> run typecheck\n', 'passed, left out'],
+    [
+      0,
+      '\n> shop@1.0.0 typecheck\n> run typecheck\n\n\n> shop@1.0.0 lint\n> run lint\n',
+      'passed or failed, passed or left out',
+      'failed, passed',
+    ],
+    [
+      1,
+      '\n> shop@1.0.0 typecheck\n> run typecheck\n\n\n> shop@1.0.0 lint\n> run lint\n',
+      'failed, failed',
+    ],
+  ],
+  [
+    'npm run typecheck; echo "--- lint"; npm run lint',
+    [
+      0,
+      '\n> shop@1.0.0 typecheck\n> run typecheck\n\n--- lint\n\n> shop@1.0.0 lint\n> run lint\n',
+      'passed or failed, passed',
+    ],
+    [
+      1,
+      '\n> shop@1.0.0 typecheck\n> run typecheck\n\n--- lint\n\n> shop@1.0.0 lint\n> run lint\n',
+      'passed or failed, failed',
+    ],
+  ],
+];
+
+const IN_ZSH: readonly Command[] = [
+  [
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a variable of the shell is the subject.
+    'npx tsc --noEmit | tail -5; echo "exit ${pipestatus[1]}"',
+    [0, 'exit 0', 'passed'],
+    [0, 'exit 1', 'failed'],
+  ],
+  ['set -e\nnpx tsc --noEmit\necho DONE', [0, 'DONE', 'passed or failed']],
+  [
+    'set -e; npx tsc --noEmit; npx eslint .',
+    [0, '', 'passed or failed, passed'],
+    [1, '', 'passed or failed, failed or left out', 'passed or failed, failed'],
+  ],
+  [
+    'cd nowhere && npx tsc --noEmit',
+    [1, '(eval):cd:1: no such file or directory: nowhere', 'left out'],
+  ],
+  [
+    'cd nowhere; npx tsc --noEmit',
+    [0, '(eval):cd:1: no such file or directory: nowhere', 'passed'],
+    [1, '(eval):cd:1: no such file or directory: nowhere', 'failed'],
+  ],
+  ['npx tsc --noEmit nowhere/*.ts', [1, '(eval):1: no matches found: nowhere/*.ts', '']],
+  ['set -euo pipefail; npx tsc --noEmit | tail -3; echo DONE', [0, 'DONE', 'passed or failed']],
+];
+
+const IN_BASH: readonly Command[] = [
+  [
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a variable of the shell is the subject.
+    'npx tsc --noEmit | tail -5; echo "${PIPESTATUS[0]}"',
+    [0, '0', 'passed or failed', 'passed'],
+    [0, '1', 'passed or failed', 'failed'],
+  ],
+  ['set -e\nnpx tsc --noEmit\necho DONE', [0, 'DONE', 'passed'], [1, '', 'failed']],
+  [
+    'set -e; npx tsc --noEmit; npx eslint .',
+    [0, '', 'passed, passed'],
+    [1, '', 'passed or failed, failed or left out'],
+  ],
+  [
+    'cd nowhere && npx tsc --noEmit',
+    [1, '/bin/bash: line 0: cd: nowhere: No such file or directory', 'left out'],
+  ],
+  [
+    'cd nowhere; npx tsc --noEmit',
+    [0, '/bin/bash: line 0: cd: nowhere: No such file or directory', 'passed'],
+    [1, '/bin/bash: line 0: cd: nowhere: No such file or directory', 'failed'],
+  ],
+  [
+    'set -euo pipefail; npx tsc --noEmit | tail -3; echo DONE',
+    [0, 'DONE', 'passed'],
+    [1, '', 'failed'],
+  ],
+];
+
+const words = ({ pass, fail, skip }: Pick<Open, 'pass' | 'fail' | 'skip'>) =>
+  [pass && 'passed', fail && 'failed', skip && 'left out'].filter(Boolean).join(' or ');
+
+/** What follows for each check, in the words of the tables. */
+function saysOf(command: string, end: number, output: string, more: Partial<Ending> = {}) {
+  const lines = output.split('\n');
+  const plan = planCommand(command, '/repo/shop', complaintsIn(lines));
+  const ends = end === 0 ? ('ok' as const) : ('bad' as const);
+  const ending = { ends, ...(end ? { code: end } : {}), lines, complete: true, ...more };
+  return concludeChecks(plan, ending)?.checks.map(words).join(', ');
+}
+
+describe('what follows for the checks of a command that really ran', () => {
+  const inZsh = [...IN_BOTH, ...IN_ZSH].map((one) => ['zsh', one] as const);
+  const inBash = [...IN_BOTH, ...IN_BASH].map((one) => ['bash', one] as const);
+
+  it.each([...inZsh, ...inBash])('in %s: %s', (shell, [command, ...records]) => {
+    // Claude Code starts its shell in a way that makes `set -e` do nothing.
+    const strict = shell === 'bash';
+    for (const [end, output, says] of records)
+      expect([end, output, saysOf(command, end, output, { strict })]).toEqual([end, output, says]);
+  });
+
+  it('never leaves out what happened', () => {
+    for (const [command, ...records] of [...IN_BOTH, ...IN_ZSH, ...IN_BASH])
+      for (const [, , says, was = says] of records) {
+        const [said, happened] = [says, was].map((text) => text.split(', '));
+        for (const [index, one] of (happened ?? []).entries())
+          for (const way of one.split(' or '))
+            expect(said?.[index]?.split(' or '), command).toContain(way);
+      }
+  });
+});
+
+describe('a record that tells less', () => {
+  it('leaves the end of the command open', () => {
+    const open = { ends: undefined };
+    expect(saysOf('npx tsc --noEmit && echo OK', 0, '', open)).toBe('failed');
+    expect(saysOf('npx tsc --noEmit && echo OK', 0, 'OK', open)).toBe('passed');
+    expect(saysOf('npx tsc --noEmit', 0, '', open)).toBe('passed or failed');
+  });
+
+  it('says nothing by a line that is missing when a part of the output is', () => {
+    const command = 'npx tsc --noEmit || echo FAILED; git status --short';
+    expect(saysOf(command, 0, '', { complete: false })).toBe('passed or failed');
+    expect(saysOf(command, 0, 'FAILED', { complete: false })).toBe('failed');
+  });
+
+  it('takes a line for that of a step only where no other program can have printed it', () => {
+    const [check, output] = ['npx tsc --noEmit; echo "exit $?"', 'exit 0\nexit 1'];
+    expect(saysOf(`${check}; cat notes.md`, 0, output)).toBe('passed');
+    expect(saysOf(`cat notes.md; ${check}`, 0, output)).toBe('failed');
+    expect(saysOf(`cat a.md; ${check}; cat b.md`, 0, output)).toBe('passed or failed');
+  });
+
+  it('says nothing of a command that it could not have been', () => {
+    expect(saysOf('npx tsc --noEmit; echo A; exit 0', 1, 'A')).toBeUndefined();
+  });
+
+  it('says nothing of a command that cannot be read', () => {
+    expect(saysOf('npx tsc --noEmit && (echo', 1, '')).toBeUndefined();
+  });
+});
+
+describe('what the checks said themselves', () => {
+  const plan = planCommand('npm test && npm run lint && ./deploy.sh', '/repo/shop');
+  const ending: Ending = { ends: 'bad', code: 1, lines: [''], complete: true };
+
+  it('is held against the end as well', () => {
+    const followed = (check: number, said: Said) =>
+      concludeChecks(plan, ending, new Map([[check, said]]))
+        ?.checks.map(words)
+        .join(', ');
+    expect(followed(0, {})).toBe('passed or failed, passed or failed or left out');
+    expect(followed(0, { end: 'ok' })).toBe('passed, passed or failed');
+    expect(followed(0, { end: 'bad' })).toBe('failed, left out');
+    // What printed something has run, so what stands before it passed.
+    expect(followed(1, { end: 'bad', line: 0 })).toBe('passed, failed');
+  });
+
+  it('tells whether one of them failed for sure, and which alone would explain it', () => {
+    const whoFailed = (command: string, end: 'ok' | 'bad' = 'bad') =>
+      concludeChecks(planCommand(command, '/repo/shop'), { ...ending, ends: end })?.whoFailed();
+    expect(whoFailed('npm test && npm run lint')).toEqual({ someFailed: true, suspects: [0, 1] });
+    expect(whoFailed('npm test && ./deploy.sh')).toEqual({ someFailed: false, suspects: [0] });
+    expect(whoFailed('npm test; exit 1')).toEqual({ someFailed: false, suspects: [] });
+    expect(whoFailed('npm test && npm run lint', 'ok')).toEqual({
+      someFailed: false,
+      suspects: [],
+    });
+  });
+});
+
+describe('what became of the steps that change files', () => {
+  const worksOf = (command: string, end: number, output = '') => {
+    const lines = output.split('\n');
+    const plan = planCommand(command, '/repo/shop', complaintsIn(lines));
+    const ends = end === 0 ? ('ok' as const) : ('bad' as const);
+    return concludeChecks(plan, { ends, lines, complete: true })?.works.map(
+      ({ after, ...went }) => `${words(went)} after ${after}`,
+    );
+  };
+
+  it('stands with the last check that may have begun before it ended', () => {
+    expect(worksOf('sed -i "" s/a/b/ a.ts && npm test && rm b.ts', 0)).toEqual([
+      'passed after -1',
+      'passed after 0',
+    ]);
+    expect(worksOf('npm test & rm b.ts; wait', 0)).toEqual(['passed after 0']);
+    expect(worksOf('npm test || rm b.ts', 0)).toEqual(['passed or left out after 0']);
+  });
+
+  it('is held against the last round of a loop', () => {
+    const [test, change] = ['npm test', 'sed -i "" s/a/b/ a.ts'];
+    const loopOf = (...steps: string[]) => `for p in a b; do ${steps.join('; ')}; done`;
+    expect(worksOf(loopOf(test, change), 0)).toEqual(['passed after 0']);
+    expect(worksOf(loopOf(change, test), 0)).toEqual(['passed after -1']);
+  });
+});
+
+/**
+ * How many times as long the second takes on the processor. Both are tried in turns and the least of
+ * each counts, because what else runs on this computer only ever adds to it.
+ */
+function timesAsLong(one: () => void, two: () => void): number {
+  const spent = (run: () => void) => {
+    const from = process.cpuUsage().user;
+    run();
+    return process.cpuUsage().user - from;
+  };
+  const tries = Array.from({ length: 40 }, () => [spent(one), spent(two)] as const);
+  return Math.min(...tries.map(([, time]) => time)) / Math.min(...tries.map(([time]) => time));
+}
+
+describe('a long command', () => {
+  it.each<[string, (n: number) => string, (n: number) => string]>([
+    ['steps', (n) => 'npx tsc --noEmit && echo ok; '.repeat(n), () => 'ok'],
+    ['lines', () => 'npx tsc --noEmit && echo ok', (n) => 'some words\n'.repeat(n * 50)],
+    ['loops', (n) => 'for p in a b; do npx tsc --noEmit || break; done; '.repeat(n), () => ''],
+  ])('of twice the %s takes at most two and a half times as long', (_, command, output) => {
+    const ask = (n: number) => {
+      const plan = planCommand(command(n), '/repo/shop');
+      const lines = output(n).split('\n');
+      return () => void concludeChecks(plan, { ends: 'ok', lines, complete: true });
+    };
+    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
+  });
+});
