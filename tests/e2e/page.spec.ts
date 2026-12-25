@@ -520,6 +520,19 @@ test('the edges of the search field and of the open row are strong enough to be 
   }
 });
 
+test('the system draws the bars of scrolling, and none is hidden', async ({ page, daemon }) => {
+  await answerWith(page, daemon, [longAnswer, failed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  await expect(main(page)).toContainText('Passage 20 says what was done.');
+  const colours = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('*'), (one) => getComputedStyle(one))
+      .filter((style) => /auto|scroll/.test(`${style.overflowX} ${style.overflowY}`))
+      .map((style) => style.scrollbarColor ?? 'auto'),
+  );
+  expect(colours.length).toBeGreaterThan(0);
+  expect([...new Set(colours)]).toEqual(['auto']);
+});
+
 test('what is round is drawn round', async ({ page, daemon }) => {
   await answerWith(page, daemon, [failed]);
   await openAddress(page, pageAddress(daemon, failed.page.id));

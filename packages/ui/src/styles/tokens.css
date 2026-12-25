@@ -34,24 +34,6 @@ body {
   color: var(--text);
 }
 
-*::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  background: var(--scroll-thumb);
-  border-radius: 999px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background: var(--scroll-thumb-hover);
-}
-
 /* Restrained heading weight by default; primary session titles earn deliberate emphasis. */
 h1,
 h2,

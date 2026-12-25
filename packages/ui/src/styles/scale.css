@@ -52,9 +52,6 @@
   --topbar-h: 44px;
   --sheet-section-gap: 18px;
 
-  --scroll-thumb: color-mix(in oklch, var(--text) 16%, transparent);
-  --scroll-thumb-hover: color-mix(in oklch, var(--text) 30%, transparent);
-
   /* Default accent: Glacier blue (light) */
   --accent: #0e64b8;
   --accent-text: #0b5094;

@@ -1,7 +1,7 @@
 /*
  * Salidium control primitives.
  *
- * This file is the only place a button, chip, option list, popover or scrollbar is described. Component
+ * This file is the only place a button, chip, option list or popover is described. Component
  * stylesheets compose these classes; they do not redeclare a height, a corner radius, a hover fill
  * or a transition of their own. That rule is the whole point of the file — the previous build had
  * four button-ish things (`.btn`, `.icon-btn`, `.btn-quiet`, `.chip`) each with its own padding
@@ -14,55 +14,6 @@
  * Adding a control means adding it here. If a component needs a one-off, that is a signal the
  * primitive is missing a variant, not that the component should grow its own.
  */
-
-/* ------------------------------------------------------------------ scrollbars */
-
-/*
- * A thumb, and only while the pane is moving. A default scrollbar paints a track — a stripe of
- * chrome down the side of every pane at rest — and styling `::-webkit-scrollbar` at all opts out
- * of the platform's overlay scrollbars, which is what pinned it there permanently. `data-scrolling`
- * comes from `useScrollState`; the bar fades back out ~900 ms after the last scroll event.
- *
- * The thumb is inset with a transparent border so it floats over the panel rather than sitting in
- * a groove, and the track never paints at all.
- */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
-}
-
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-/* The one corner outside the shared family: a thumb is a bar, and a bar's ends are round. */
-::-webkit-scrollbar-thumb {
-  border: 3px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  background-clip: padding-box;
-  transition: background var(--motion-base) var(--ease);
-}
-
-[data-scrolling]::-webkit-scrollbar-thumb {
-  background: var(--scroll-thumb);
-  background-clip: padding-box;
-}
-
-[data-scrolling] {
-  scrollbar-color: var(--scroll-thumb) transparent;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--scroll-thumb-hover);
-  background-clip: padding-box;
-}
 
 /* ------------------------------------------------------------------ scroll fade */
 
@@ -85,10 +36,9 @@
  * moves the change into something that does interpolate, and one gradient with both distances in
  * it covers all four states by setting either to zero.
  *
- * `fast`, because this answers the reader's own scrolling and belongs to the same beat as the
- * scrollbar it appears beside. It is not as frequent as it looks: `useScrollState` writes
- * `data-fade` on every frame of a scroll, but writes the same value nearly every time, and only
- * a crossing at an actual edge changes the computed style and starts anything.
+ * `fast`, because this answers the reader's own scrolling. It is not as frequent as it looks:
+ * `useScrollState` writes `data-fade` on every frame of a scroll, but writes the same value nearly
+ * every time, and only a crossing at an actual edge changes the computed style and starts anything.
  */
 @property --fade-top {
   syntax: "<length>";
