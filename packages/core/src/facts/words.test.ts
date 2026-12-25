@@ -512,7 +512,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'openCode',
       'withheld',
     ],
-    on: { passed: '+6 −1 lines', changedAfter: '+9 −48 lines', questions: '+1 lines' },
+    on: { passed: '+6 −1 lines', changedAfter: '+9 −48 lines', questions: '+1 line' },
   },
   maybe: {
     changedAfter: '1 command may have modified more files.',
@@ -1204,7 +1204,7 @@ describe('the list', () => {
       'The answer contains a question',
       'Ended without an answer',
       'A check failed',
-      'Files changed after the last check',
+      'Files changed after a check',
       'Working',
       'Archived, nothing is deleted',
     ]);

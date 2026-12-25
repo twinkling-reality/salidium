@@ -22,7 +22,15 @@ import type {
   Words,
   Wrote,
 } from '@salidium/protocol';
-import { type AnswerPart, countWords, cut, LONG_REQUEST, plain, visible } from './answerText.ts';
+import {
+  type AnswerPart,
+  countWords,
+  cut,
+  inOneLine,
+  LONG_REQUEST,
+  plain,
+  visible,
+} from './answerText.ts';
 import type { RowGroup } from './rowOf.ts';
 
 declare const made: unique symbol;
@@ -269,9 +277,25 @@ export function runGroups({ runs, after }: Facts): Array<{ runs: Run[]; after: A
   return out.map(({ runs, after }) => ({ runs, after }));
 }
 
+const missing = (n: number) =>
+  n
+    ? `${many(n, 'character')} ${n === 1 ? 'is' : 'are'} missing here in the record.`
+    : 'A part of the text is missing here in the record.';
+
+/**
+ * A recorded text to copy. A hole in it has a line of its own, or its two sides would read as one
+ * sentence, and so has the rest that is not here.
+ */
+export function textOf({ text, gap, left }: Words): string {
+  const whole = gap
+    ? `${text.slice(0, gap.at).trimEnd()}\n[${missing(gap.n)}]\n${text.slice(gap.at).trimStart()}`
+    : text;
+  return left ? `${whole.trimEnd()}\n[${many(left, 'more character')} in the record.]` : whole;
+}
+
 /** What the agent wrote as its answer, with what it added later. */
 export const reportOf = ({ answer, later }: PageTurn): string =>
-  [answer, ...later].flatMap((one) => (one ? [one.text] : [])).join('\n\n');
+  [answer, ...later].flatMap((one) => (one ? [textOf(one)] : [])).join('\n\n');
 
 /** What ran, when, what came out of it, or why nothing did. */
 type Plain =
@@ -698,11 +722,25 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const where = [here, there].filter(Boolean).join(' and ');
       return s(`Changed later by another session ${where}, most recently ${at(last, shown)}.`);
     },
-    /** `entire`: more than the piece that stands on the page. */
-    repeat: ({ changed, perhaps, wrote }: After, entire = false) =>
-      changed.some((one) => one.kind === 'code') || perhaps.length || wrote.length
-        ? s(`Copy the ${entire ? 'entire ' : ''}command to run it again`)
-        : undefined,
+    /**
+     * On the press that copies what runs the checks of one group again. `entire`: more than the piece
+     * that stands on the page. `some` of its `checks` have a command that is known.
+     */
+    repeat(
+      { changed, perhaps, wrote }: After,
+      {
+        entire = false,
+        some = 1,
+        checks = some,
+      }: { entire?: boolean; some?: number; checks?: number } = {},
+    ) {
+      if (!(changed.some((one) => one.kind === 'code') || perhaps.length || wrote.length))
+        return undefined;
+      const what = `Copy the ${entire ? 'entire ' : ''}command`;
+      if (checks === 1) return s(`${what} to run it again`);
+      const these = `${some < checks ? `${num(some)} of ` : ''}these ${num(checks)} checks`;
+      return s(`${what}${some > 1 ? 's' : ''} to run ${these} again`);
+    },
     held: ({ held, changed, perhaps, wrote, others, pauses }: After) =>
       held && !(changed.length + perhaps.length + wrote.length + others.length + pauses)
         ? s('No later changes are recorded in this session.')
@@ -737,13 +775,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** Beside the name of one changed file. */
     newOrGone: ({ made, gone }: ChangedFile) => (gone ? s('deleted') : made ? s('new') : undefined),
     movedFrom: ({ from }: ChangedFile) => (from ? s(`Moved from ${from}`) : undefined),
-    noFiles: ({ files: { sum }, way }: SessionPage) =>
-      way.steps && !sum.files && !sum.perhaps ? s('No file changes are recorded.') : undefined,
+    noFiles: ({ files: { sum, outside }, way }: SessionPage) =>
+      way.steps && !sum.files && !sum.perhaps
+        ? s(`No file changes ${outside ? 'in the project ' : ''}are recorded.`)
+        : undefined,
     /** `word`: it stands among the facts and not beside the name of a file. */
     lines: ({ added, removed, least }: FileSum | ChangedFile, word = false) =>
       added || removed
         ? s(
-            `${least ? 'at least ' : ''}${[added && `+${num(added)}`, removed && `−${num(removed)}`].filter(Boolean).join(' ')}${word ? ' lines' : ''}`,
+            `${least ? 'at least ' : ''}${[added && `+${num(added)}`, removed && `−${num(removed)}`].filter(Boolean).join(' ')}${word ? ` line${added + removed === 1 ? '' : 's'}` : ''}`,
           )
         : undefined,
     maybe({ wrote, wroteMore: more }: Files) {
@@ -885,12 +925,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           : 'Not kept, because the file or the command can hold credentials.',
       ),
     /** At the place where a recorded text has a hole. */
-    gap: ({ n }: { n: number }) =>
-      s(
-        n
-          ? `${num(n)} characters are missing here in the record.`
-          : 'A part of the text is missing here in the record.',
-      ),
+    gap: ({ n }: { n: number }) => s(missing(n)),
     /** The rest of a text that the page did not take along, on a press. */
     left: ({ left }: Words) => (left ? s(`Show ${num(left)} more characters`) : undefined),
     /** Over the other changed files, when some stand under the title above. */
@@ -1015,7 +1050,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           holds: 'The answer contains a question',
           unanswered: 'Ended without an answer',
           red: 'A check failed',
-          behindRun: 'Files changed after the last check',
+          behindRun: 'Files changed after a check',
           atWork: 'Working',
           away: 'Archived, nothing is deleted',
         }[name],
@@ -1099,8 +1134,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       s('This page was loaded by a different version of Salidium. Reload it to view the session.'),
 
     // What is copied
-    copyFailed: ({ cwd, branch }: SessionPage, run: Run) =>
-      s(`This check failed in ${cwd}${branch ? `, on branch ${branch}` : ''}, ${at(run.at)}:`),
+    /** Where nobody knows which step of a command failed, no check of it did. */
+    copyFailed({ cwd, branch }: SessionPage, { among, broke, where, at: when }: Run) {
+      const what = among || broke === 'command' ? 'command' : 'check';
+      const [home, on] = [inOneLine(cwd), branch ? `, on branch ${branch}` : ''];
+      const place = !where
+        ? home
+        : !where.name
+          ? 'a folder that is not recorded'
+          : `the folder “${where.name}”${where.inside ? ` of ${home}` : `, outside ${home}`}`;
+      return s(`This ${what} failed in ${place}${on}, ${at(when)}:`);
+    },
     copyTest: ({ name, reason }: { name: string; reason?: string }) =>
       s(`Failed: ${name}${reason ? `\n${reason}` : ''}`),
     copyText: ({ printed: text }: Run) =>
@@ -1128,10 +1172,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         : 'My requests and its last message, the report, stand at the end of this question.';
       const requests = turns
         .flatMap(({ asked, added }) => [...(asked ? [asked] : []), ...added])
-        .map(({ text }) => `My request:\n${text}`);
+        .map((one) => `My request:\n${textOf(one)}`);
       const behind = ask.file ? '' : `\n\n${requests.join('\n\n')}\n\nThe report:\n${report}`;
       return s(
-        `An AI agent worked for me in the folder ${cwd}. ${where} Answer two things, in this order. One: was less done than I asked? Take my request apart into the single things it asks for and hold each one against the files as they are now, not against the report. Where less was done, say so in your first sentence, in numbers: how many were asked for, how many are done, which are missing. If you find nothing like that, your first sentence is: "${CALM}" Two: Is anything still open that the report does not say? Look for yourself. Tell me only that: at most five points, the most important first, each in one or two short sentences with how you saw it. No introduction, no headings, nothing about what is fine or what the report already says. Keep the whole answer under 120 words. If there is nothing, say so.\n\nOnly read. Run no tests, no scripts and no program of the project, and change nothing.${behind}`,
+        `An AI agent worked for me in the folder ${inOneLine(cwd)}. ${where} Answer two things, in this order. One: was less done than I asked? Take my request apart into the single things it asks for and hold each one against the files as they are now, not against the report. Where less was done, say so in your first sentence, in numbers: how many were asked for, how many are done, which are missing. If you find nothing like that, your first sentence is: "${CALM}" Two: Is anything still open that the report does not say? Look for yourself. Tell me only that: at most five points, the most important first, each in one or two short sentences with how you saw it. No introduction, no headings, nothing about what is fine or what the report already says. Keep the whole answer under 120 words. If there is nothing, say so.\n\nOnly read. Run no tests, no scripts and no program of the project, and change nothing.${behind}`,
       );
     },
 
