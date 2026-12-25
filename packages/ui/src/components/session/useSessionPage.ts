@@ -90,6 +90,8 @@ function placesIn(main: HTMLElement): Array<{ block: HTMLElement; top: number }>
   const side = main.querySelector('.sp-side');
   const beside = side && getComputedStyle(side).position === 'sticky' ? side : undefined;
   for (const block of main.querySelectorAll<HTMLElement>(BLOCKS)) {
+    // Its own words say where a point stands. A list inside it can reach far below them.
+    if (block.matches('li') && block.querySelector('p')) continue;
     const { height, bottom, top } = block.getBoundingClientRect();
     if (height > 0 && bottom > edge && !beside?.contains(block)) places.push({ block, top });
     if (places.length === HELD) break;

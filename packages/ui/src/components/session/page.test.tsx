@@ -18,9 +18,10 @@ import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { closePages, openPages } from '../../testing/openPages.tsx';
 import { eventBetween } from './Aloud.tsx';
-import { read, startOf } from './Answer.tsx';
+import { Parts, read, startOf } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import { AroundPages, Soft, say } from './parts.tsx';
+import { Quoting, quotesOf } from './Quoted.tsx';
 import { atNow, pace, useSessionPage } from './useSessionPage.ts';
 
 const all = Object.entries(examplePages);
@@ -217,6 +218,47 @@ describe('the last answer', () => {
       );
       expect(inside, example.page.id).toEqual({ depth: 0, folded: false });
     }
+  });
+});
+
+describe('the points of an answer', () => {
+  const { page } = examplePages.talk;
+  /** The lists of an answer, with nothing but the words in them. */
+  const listsOf = (text: string) =>
+    renderToStaticMarkup(
+      <Quoting value={quotesOf(page)}>
+        <Parts of={read({ text })} />
+      </Quoting>,
+    )
+      .replace(/<(ul|ol) role="list">/g, '<$1>')
+      .replace(/<\/?(?:div|p|span)[^>]*>/g, '');
+
+  it('are lists, and a list in a list keeps its step, up to four', () => {
+    expect(listsOf('- a\n  - b\n    - c\n      - d\n- e')).toBe(
+      '<ul><li>a<ul><li>b<ul><li>c<ul><li>d</li></ul></li></ul></li></ul></li><li>e</li></ul>',
+    );
+    const steps = (text: string) =>
+      renderToStaticMarkup(
+        <Quoting value={quotesOf(page)}>
+          <Parts of={read({ text })} />
+        </Quoting>,
+      ).match(/sp-point[^"]*/g);
+    expect(steps('- a\n    - b\n        - c\n            - d')).toEqual([
+      'sp-point',
+      'sp-point is-1',
+      'sp-point is-2',
+      'sp-point is-3',
+    ]);
+  });
+
+  it('that are counted stand in a list of their own', () => {
+    expect(listsOf('- a\n- b\n1. c\n2. d')).toBe(
+      '<ul><li>a</li><li>b</li></ul><ol><li>1.c</li><li>2.d</li></ol>',
+    );
+    // A passage between two points belongs to the first one, and the second one stands further out.
+    expect(listsOf('1. a\n\n   More.\n\n   - b\n2. c')).toBe(
+      '<ol><li>1.a</li></ol>More.<ul><li>b</li></ul><ol><li>2.c</li></ol>',
+    );
   });
 });
 
