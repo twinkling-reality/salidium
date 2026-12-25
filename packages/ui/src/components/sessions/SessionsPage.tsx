@@ -142,7 +142,7 @@ function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): vo
 
 function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> }) {
   const groups = useGroups(now);
-  const { waiting, hidden } = useList();
+  const { waiting, hidden, paused } = useList();
   const { answer, why, isRunning, isSlow, shown } = useFound();
   const listed = useAppStore((s) => s.sessionOrder.length);
   const [byProject, setByProject] = useState(isByProject);
@@ -177,8 +177,10 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
   const notes = shown
     ? [say.andMore(shown.all.more ?? 0, 'session'), isOver ? undefined : unsearched]
     : [say.newest(listed, all), say.reading(waiting)];
+  const today = say.shownAt({ at: new Date(now).toISOString() });
   return (
     <>
+      {paused && <p className="sp-note">{say.paused({ paused }, today)}</p>}
       <div className="sp-view">
         <p role="status" aria-busy={isRunning}>
           {[why, count].filter(Boolean).join(' ')}

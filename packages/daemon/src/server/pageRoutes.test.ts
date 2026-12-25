@@ -153,6 +153,18 @@ describe('the list', () => {
       expect(ask(have)?.sessions, have).toHaveLength(3);
   });
 
+  it('says since when recording is paused, and is asked for once more at both ends of it', () => {
+    add('s', 2, 60_000);
+    const first = mustAsk();
+    expect(first).not.toHaveProperty('paused');
+    registry.setPauses([], ago(1_000));
+    const second = mustAsk(first.version);
+    expect(second).toMatchObject({ paused: ago(1_000), sessions: [] });
+    expect(ask(second.version)).toBeUndefined();
+    registry.setPauses([{ from: ago(1_000), to: ago(0) }], undefined);
+    expect(mustAsk(second.version)).not.toHaveProperty('paused');
+  });
+
   it('answers an empty store', () => {
     const lines = mustAsk();
     expect(lines).toMatchObject({ total: 0, waiting: 0, ids: [], sessions: [] });
@@ -452,6 +464,8 @@ describe('over HTTP', () => {
     const back = (await heard(2))[1];
     expect(back).toMatchObject({ type: 'session', summary: { id: 's0', status: 'working' } });
     expect(back).not.toHaveProperty('summary.away');
+    registry.setPauses([], ago(0));
+    expect((await heard(3))[2]).toEqual({ type: 'paused' });
     await reader?.cancel();
   });
 

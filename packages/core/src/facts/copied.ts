@@ -227,9 +227,11 @@ function howItStands(say: Say, page: SessionPage, last: PageTurn | undefined): s
     return title ? [text ? `${title}:\n${text}` : `${title.replace(/\.$/, '')}.`] : [];
   };
   return [
-    ...quoted(say.works(page)),
+    ...quoted(say.paused(page, say.shown(page)) ?? say.works(page)),
     ...quoted(say.waits(page), waits?.words, waits?.command, waits && say.notAll(waits)),
-    ...(last ? quoted(say.ended(page, last)?.replace(/\.$/, ''), last.end?.error) : []),
+    ...(last && !page.paused
+      ? quoted(say.ended(page, last)?.replace(/\.$/, ''), last.end?.error)
+      : []),
     ...(last?.spoke ? quoted(say.spoke(last), textOf(last.spoke)) : []),
   ];
 }

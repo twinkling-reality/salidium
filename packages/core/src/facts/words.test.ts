@@ -201,6 +201,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'goesOn',
   'results',
   'notes',
+  'paused',
   'ofAll',
   'since',
   'andMore',
@@ -914,6 +915,19 @@ describe('each sentence', () => {
 const passed = examplePages.passed.page;
 const [turn] = passed.turns as [PageTurn];
 const [run] = passed.facts.runs as [Run];
+
+describe('a pause that lasts', () => {
+  it('has its day unless the reader sees it, and says nothing where there is none', () => {
+    const paused = '2026-12-24T18:20:00.000Z';
+    const AFTER = 'What happens now is not recorded.';
+    const today = say.shownAt({ at: '2026-12-24T09:41:00.000Z' });
+    expect(say.paused({ paused }, today)).toBe(`Recording has been paused since 18:20. ${AFTER}`);
+    expect(say.paused({ paused })).toBe(
+      `Recording has been paused since 24 December, 18:20. ${AFTER}`,
+    );
+    expect(say.paused({}, today)).toBeUndefined();
+  });
+});
 
 describe('times', () => {
   it('names the day only when it is another one than the page shows', () => {

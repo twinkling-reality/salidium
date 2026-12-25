@@ -99,6 +99,44 @@ function pauseThen(reason: PauseReason): void {
   resumeCollection(home, at(20));
 }
 
+describe('a pause that lasts', () => {
+  it('stands over the list and in the place of the state, until it ends', async () => {
+    const session = 'aaaaaaaa-0000-4000-8000-000000000009';
+    const now = (Date.now() - start) / MINUTE;
+    writeFileSync(file(session), says(session, now - 0.5, 'Show the price'));
+    let daemon = await run();
+    const get = async (path: string) => {
+      const headers = { authorization: `Bearer ${daemon.token}` };
+      return (
+        await fetch(`http://127.0.0.1:${daemon.port}/api/sessions/${path}`, { headers })
+      ).json();
+    };
+    const seen = async () => {
+      const { paused: list, sessions } = await get('rows');
+      const { state, paused } = await get(`claude-code:${session}/page`);
+      return { list, row: sessions[0]?.row?.state, state, paused };
+    };
+    await expect.poll(seen, WAIT).toEqual({ row: 'works', state: 'works' });
+    let told = 0;
+    daemon.registry.subscribePauses(() => (told += 1));
+
+    daemon.pauseCollection('manual');
+    const paused = daemon.registry.pausedSince;
+    expect(paused).toBeDefined();
+    const isPaused = { list: paused, row: 'ended', state: 'ended', paused };
+    await expect.poll(seen, WAIT).toEqual(isPaused);
+    // A daemon that starts meanwhile says the same.
+    await stop();
+    daemon = await run();
+    await expect.poll(seen, WAIT).toEqual(isPaused);
+
+    daemon.resumeCollection();
+    // What happened in it is not known, so the agent does not work again before its next entry.
+    await expect.poll(seen, WAIT).toEqual({ row: 'ended', state: 'ended' });
+    expect(told).toBe(1);
+  });
+});
+
 describe('work done during a pause', () => {
   it('is not recorded by the daemon that was paused, nor when the file is read again', async () => {
     const session = 'aaaaaaaa-0000-4000-8000-000000000001';

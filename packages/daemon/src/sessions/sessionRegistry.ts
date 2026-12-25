@@ -122,6 +122,7 @@ export class SessionRegistry {
   private readonly summarySubscribers = new Set<SummarySubscriber>();
   private readonly announcementSubscribers = new Set<SummarySubscriber>();
   private readonly removalSubscribers = new Set<RemovalSubscriber>();
+  private readonly pauseSubscribers = new Set<() => void>();
   private readonly allSubscribers = new Set<(sessionId: string, events: StoredEvent[]) => void>();
   private readonly listener: CoordinatorListener;
   private evictTimer: NodeJS.Timeout | undefined;
@@ -153,6 +154,8 @@ export class SessionRegistry {
   private readonly heldUpdates = new Map<string, Map<string, CanonicalEvent>>();
   /** The spans a person paused. Nothing the providers date into one is recorded. */
   pausedIntervals: readonly PausedInterval[] = [];
+  /** Since when a person has paused it now. That span has no end yet, so it is not among those. */
+  pausedSince: string | undefined;
   /** Whether the latest dated record of a session was in a pause, for the undated ones after it. */
   private readonly inPause = new Map<string, boolean>();
   /** Calls left out because they began in a pause; their results come later and are left out too. */
@@ -811,6 +814,18 @@ export class SessionRegistry {
   subscribeAnnouncements(sub: SummarySubscriber): () => void {
     this.announcementSubscribers.add(sub);
     return () => this.announcementSubscribers.delete(sub);
+  }
+
+  /** What a person has paused, before and now. Who shows a list of sessions hears of it. */
+  setPauses(before: readonly PausedInterval[], since: string | undefined): void {
+    this.pausedIntervals = before;
+    this.pausedSince = since;
+    for (const subscriber of this.pauseSubscribers) subscriber();
+  }
+
+  subscribePauses(sub: () => void): () => void {
+    this.pauseSubscribers.add(sub);
+    return () => this.pauseSubscribers.delete(sub);
   }
 
   subscribeRemovals(sub: RemovalSubscriber): () => void {

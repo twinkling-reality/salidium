@@ -20,6 +20,8 @@ interface ListState {
   waiting: number;
   /** So many older ones the list leaves out. The search reaches them. */
   hidden: number;
+  /** Since when recording is paused. */
+  paused?: string;
   /** Presses on Archive and Restore that the list does not have from the daemon yet. */
   pressed: Readonly<Record<string, boolean>>;
   /**
@@ -44,6 +46,7 @@ interface ListState {
 const EMPTY: ListState = {
   waiting: 0,
   hidden: 0,
+  paused: undefined,
   pressed: {},
   held: {},
   word: '',
@@ -201,9 +204,9 @@ export function followLines(
       told = new Map();
       order();
       take(new Map([...lines.sessions.map((one) => [one.id, one] as const), ...since]), lines.ids);
-      const { waiting, total, ids } = lines;
+      const { waiting, total, ids, paused } = lines;
       const hidden = Math.max(0, total - ids.length);
-      useList.setState({ waiting, hidden });
+      useList.setState({ waiting, hidden, paused });
       // The list leaves out only older ones. A newer one that it does not name is gone.
       const { sessions, sessionOrder } = useAppStore.getState();
       const oldest = sessions[sessionOrder.at(-1) ?? ''];
@@ -227,6 +230,7 @@ export function followLines(
         if (isOver) return;
         if (message.type === 'session') tell(message.summary.id, message.summary);
         if (message.type === 'sessionRemoved') tell(message.id, undefined);
+        if (message.type === 'paused') void ask();
       },
       (status) => {
         // That it was closed here is no lost connection.

@@ -316,10 +316,10 @@ export function wholeStep(
   state: RunState,
   events: readonly StoredEvent[],
   step: string,
-  { pauses }: Paused = {},
+  paused: Paused = {},
 ): WayStep | undefined {
   const call = ownEntry(state.activities, step);
-  return call && stepOf(call, seenIn(state, events, { ...toldIn(events), pauses }));
+  return call && stepOf(call, seenIn(state, events, { ...toldIn(events), ...paused }));
 }
 
 /** All lines of the last change of a file, out of the event of its last step. */

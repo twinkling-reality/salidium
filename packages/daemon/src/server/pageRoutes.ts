@@ -242,6 +242,7 @@ export class PageRoutes {
     const ids = sessions.map(({ id }) => id);
     const total = Math.max(this.registry.searchSessions({ limit: 0 }).total, ids.length);
     const waiting = this.registry.countUnread();
+    const { pausedSince: paused } = this.registry;
 
     const next = this.change + 1;
     const lines = new Map<string, { look: string; since: number }>();
@@ -250,7 +251,7 @@ export class PageRoutes {
       const before = this.lines.get(session.id);
       lines.set(session.id, before?.look === look ? before : { look, since: next });
     }
-    const head = digest([total, waiting, ids]);
+    const head = digest([total, waiting, paused, ids]);
     if (head !== this.head || [...lines.values()].some(({ since }) => since === next))
       this.change = next;
     this.head = head;
@@ -264,6 +265,7 @@ export class PageRoutes {
       version: `${this.run}.${this.change}`,
       total,
       waiting,
+      ...(paused ? { paused } : {}),
       ids,
       sessions: sessions.filter(({ id }) => (lines.get(id)?.since ?? next) > known),
     };

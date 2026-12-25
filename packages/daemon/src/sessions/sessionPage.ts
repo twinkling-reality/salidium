@@ -260,7 +260,11 @@ export class SessionPages {
    */
   askAgain(): void {
     for (const id of [...this.kept.keys()]) this.registry.announce(id);
-    for (const id of [...this.until.keys()]) this.renewRowLater(id);
+    // One at a time, as when their moment comes: each is read out of the store.
+    for (const id of this.until.keys()) this.until.set(id, 0);
+    clearTimeout(this.untilNext);
+    this.untilNext = undefined;
+    this.awaitNext();
   }
 
   /** Writes the rows that are due before it ends. One that is left is behind its session then. */
@@ -384,7 +388,7 @@ export class SessionPages {
     const file = recordPath(this.registry, summary);
     const around: Omit<Around, keyof Told> = {
       ask: { can: 'copy', ...(file && existsSync(file) ? { file } : {}) },
-      pauses: this.pausesOf(state),
+      ...this.pausedOf(state),
       heard: this.heardOf(sessionId),
       ...this.started(),
       ...this.compared(state),
@@ -435,15 +439,17 @@ export class SessionPages {
     );
   }
 
-  private pausesOf(state: RunState): NonNullable<Around['pauses']> {
+  private pausedOf(state: RunState): Pick<Around, 'pauses' | 'pausedSince'> {
+    const { pausedIntervals, pausedSince } = this.registry;
     const { startedAt = '', lastEventAt, status } = state;
-    if (!lastEventAt) return [];
+    if (!lastEventAt) return { pauses: [] };
     // It counts when it began while the agent could still be at work or wait, as for its state.
     const open = status === 'waiting' ? WAITS_AT_MOST_MS : WORKING_STALE_MS;
     const silent = new Date(Date.parse(lastEventAt) + open).toISOString();
-    return this.registry.pausedIntervals
+    const pauses = pausedIntervals
       .filter(({ from, to }) => to > startedAt && from < silent)
       .map(({ from, to }) => ({ from, to }));
+    return { pauses, ...(pausedSince && pausedSince < silent ? { pausedSince } : {}) };
   }
 
   private toldOf(state: RunState): Told {
@@ -616,7 +622,7 @@ export class SessionPages {
   ): PageWay | typeof GONE | undefined {
     const state = this.registry.readSession(sessionId)?.state;
     if (!state) return undefined;
-    const told = { ...this.toldOf(state), pauses: this.pausesOf(state) };
+    const told = { ...this.toldOf(state), ...this.pausedOf(state) };
     const requests = requestsOf(state, told);
     const turn = 'turn' in of ? of.turn : requestOfStep(state, told, of.step)?.id;
     const request = requests.find(({ id }) => id === turn);
@@ -651,8 +657,8 @@ export class SessionPages {
   /** One step with its whole command and all recorded output. */
   step(sessionId: string, step: string): WayStep | undefined {
     const state = this.registry.readSession(sessionId)?.state;
-    const around = state && { pauses: this.pausesOf(state) };
-    return state && wholeStep(state, this.eventsOfCall(state, step), step, around);
+    if (!state) return undefined;
+    return wholeStep(state, this.eventsOfCall(state, step), step, this.pausedOf(state));
   }
 
   /** All lines of the last change of a file. */
@@ -795,8 +801,8 @@ export class SessionPages {
 
   private bare(state: RunState): SessionPage {
     const heard = this.heardOf(state.sessionId);
-    const pauses = this.pausesOf(state);
-    const around = { heard, pauses, ...this.started(), ...this.toldOf(state) };
+    const paused = this.pausedOf(state);
+    const around = { heard, ...paused, ...this.started(), ...this.toldOf(state) };
     const { page, until } = heldPageOf(state, this.now(), around);
     this.holds(state.sessionId, until);
     return page;

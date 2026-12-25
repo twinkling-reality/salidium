@@ -130,6 +130,13 @@ export function readCollectionPause(home: string): CollectionPause | undefined {
   }
 }
 
+/** Since when a person has paused recording, while that pause lasts. */
+export function pausedSince(home: string, now = Date.now()): string | undefined {
+  const { manualFrom = null, manualUntil = null } = readCollectionPause(home) ?? {};
+  const lasts = manualFrom !== null && manualUntil !== null && now < Date.parse(manualUntil);
+  return lasts ? new Date(manualFrom).toISOString() : undefined;
+}
+
 /**
  * Ends a pause. After a stop or maintenance nothing is missing: what the agents did meanwhile is in
  * their own files and is read at the next start, so that is no gap, and `checkImportReach` finds a

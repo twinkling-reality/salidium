@@ -83,6 +83,17 @@ describe('a session as text', () => {
     expect(state).toContain(`  ${page.waits?.command}`);
   });
 
+  it('says in the place of the state that recording is paused', () => {
+    const { atWork, permission } = examplePages;
+    for (const { page } of [atWork, permission]) {
+      const paused = { ...page, state: 'ended' as const, paused: page.last ?? '' };
+      const printed = text(paused);
+      expect(printed).toContain('Recording has been paused since');
+      expect(printed).not.toContain('The agent is working');
+    }
+    expect(text(atWork.page)).not.toContain('paused');
+  });
+
   it('says how much of a long command that waits is left out', () => {
     const { page } = examplePages.permission;
     const waits = { ...page.waits, left: 1_052 } as SessionPage['waits'] & object;

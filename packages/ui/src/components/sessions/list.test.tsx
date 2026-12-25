@@ -52,6 +52,7 @@ async function open(
 ) {
   const held = new Map(sessions.map((one) => [one.id, one]));
   const daemon = {
+    paused: undefined as string | undefined,
     waiting,
     total,
     version: 1,
@@ -95,6 +96,7 @@ async function open(
         version: String(daemon.version),
         total: daemon.total ?? held.size,
         waiting: daemon.waiting,
+        ...(daemon.paused ? { paused: daemon.paused } : {}),
         ids: [...held.keys()],
         sessions: [...held.values()].filter(({ id }) => isFirst || daemon.changed.includes(id)),
       };
@@ -735,6 +737,26 @@ describe('how the list follows the daemon', () => {
     await page.until(() => !textOf(page.html()).includes(say.reading(3) ?? ''));
     expect(page.daemon.asked).toEqual(['GET rows', 'GET rows?have=1']);
     vi.useRealTimers();
+  });
+
+  it('says over the rows that recording is paused, as soon as the stream tells it', async () => {
+    const page = await open(summaries);
+    const text = () => textOf(page.html());
+    expect(text()).not.toContain('paused');
+    const pause = async (paused?: string) => {
+      page.daemon.paused = paused;
+      page.daemon.version += 1;
+      await act(async () => page.daemon.tell({ type: 'paused' }));
+    };
+    await pause(EXAMPLE_NOW);
+    const line = say.paused({ paused: EXAMPLE_NOW }, say.shownAt({ at: EXAMPLE_NOW })) ?? '';
+    expect(line).toMatch(/^Recording has been paused since \d\d:\d\d\. /);
+    await page.until(() => text().includes(line));
+    expect(text().indexOf(line)).toBeLessThan(
+      text().indexOf(say.many(summaries.length, 'session')),
+    );
+    await pause();
+    await page.until(() => !text().includes(line));
   });
 
   it('leaves out old sessions that the stream tells, when it leaves out some already', async () => {

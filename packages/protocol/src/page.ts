@@ -481,9 +481,14 @@ export interface SessionPage {
   /**
    * 'ended': the last turn gave no answer. 'works' only while the last entry is younger than 15
    * minutes, 'waits' while it is younger than three days, and both only when this computer was not
-   * started since.
+   * started since. Neither, once recording was paused after the last entry.
    */
   state: State;
+  /**
+   * Since when recording is paused, in a session that was not over then. What happens in it now is
+   * not recorded, so this is said in the place of its state.
+   */
+  paused?: string;
   waits?: Waits;
   /**
    * The command at which the agent is while it works. A check stands in `facts.started`. `called`: as

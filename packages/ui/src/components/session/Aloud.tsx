@@ -17,6 +17,7 @@ export function eventBetween(before: SessionPage, next: SessionPage): string | u
   const was = before.turns.at(-1);
   if (next.waits && waitOf(next) !== waitOf(before)) return say.waits(next);
   if (turn?.asked && turn.id !== was?.id) return say.asksNow(turn.at ?? next.last ?? '');
+  if (next.paused && !before.paused) return say.paused(next, say.shown(next));
   if (turn && isOver(next) && !isOver(before)) {
     const silent = turn.end?.how === 'silent' ? say.silent(turn) : undefined;
     return silent ?? say.ended(next, turn) ?? say.answered(turn);

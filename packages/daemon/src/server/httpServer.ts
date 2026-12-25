@@ -1159,12 +1159,16 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     if (!rows) for (const s of registry.listSessions()) tell(s.id, { type: 'session', summary: s });
     const unsub = registry.subscribeSummaries(changed);
     const unsubAnnounced = rows ? registry.subscribeAnnouncements(changed) : undefined;
+    const unsubPauses = rows
+      ? registry.subscribePauses(() => tell('', { type: 'paused' }))
+      : undefined;
     const unsubRemoved = registry.subscribeRemovals((id) =>
       tell(id, { type: 'sessionRemoved', id }),
     );
     res.on('close', () => {
       unsub();
       unsubAnnounced?.();
+      unsubPauses?.();
       unsubRemoved();
     });
     heartbeat(res);

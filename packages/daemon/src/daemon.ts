@@ -72,6 +72,7 @@ import {
   observeCollectionStatus,
   type PauseReason,
   pauseCollection,
+  pausedSince,
   readCollectionPause,
   readPausedIntervals,
   resumeCollection,
@@ -583,7 +584,11 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   });
   registry.hasReadDatabase = (path) => storeTailer.hasRead(path);
   let collectionPaused = existsSync(paths.pauseFile);
-  registry.pausedIntervals = readPausedIntervals(config.home);
+  const knowPauses = () => {
+    registry.setPauses(readPausedIntervals(config.home), pausedSince(config.home));
+    pages.askAgain();
+  };
+  knowPauses();
   if (collectionPaused) {
     tailer.pause();
     storeTailer.pause();
@@ -731,8 +736,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     });
   };
   const collectAgain = () => {
-    registry.pausedIntervals = readPausedIntervals(config.home);
-    pages.askAgain();
+    knowPauses();
     collectionPaused = false;
     tailer.resume();
     storeTailer.resume();
@@ -743,6 +747,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     collectionPaused = true;
     tailer.pause();
     storeTailer.pause();
+    knowPauses();
     return collectionStatus();
   };
   const setCollectionActive = (): CollectionStatus => {
@@ -1601,6 +1606,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         collectionPaused = true;
         tailer.pause();
         storeTailer.pause();
+        knowPauses();
         log.info('collection paused', { expiresAt: readCollectionPause(config.home)?.expiresAt });
       }
     };

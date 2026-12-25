@@ -218,6 +218,18 @@ describe('what is told aloud while a page is open', () => {
     expect(eventBetween(question.page, { ...question.page, branch: 'other' })).toBeUndefined();
   });
 
+  it('is that recording was paused, in the place of what stood there', async () => {
+    const { page } = atWork;
+    const paused: SessionPage = { ...page, state: 'ended', paused: page.last ?? '' };
+    const says = say.paused(paused, say.shown(paused)) ?? '';
+    expect(says).toMatch(/^Recording has been paused since \d\d:\d\d\. /);
+    expect(eventBetween(page, paused)).toBe(says);
+    expect(eventBetween(paused, { ...paused, branch: 'other' })).toBeUndefined();
+    const { text } = await print({ ...atWork, page: paused });
+    expect(text).toContain(says);
+    expect(text).not.toContain(say.works(page));
+  });
+
   it('is that the agent does not wait any more, and only then once', async () => {
     const ended: SessionPage = { ...permission.page, state: 'ended', version: 'ended' };
     expect(say.waits(ended)).not.toBe(say.waits(permission.page));

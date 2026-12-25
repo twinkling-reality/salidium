@@ -148,8 +148,9 @@ function stateLines(say: Say, page: SessionPage, turn: PageTurn | undefined, wid
       say.notAll(waits),
       say.andMore(waits.more ?? 0, 'question'),
       say.there(page),
+      say.paused(page, say.shown(page)),
     ];
-  const works = say.works(page);
+  const works = say.paused(page, say.shown(page)) ?? say.works(page);
   if (works) return [works];
   if (!turn?.end) return [];
   const { error } = turn.end;

@@ -96,7 +96,7 @@ function Waiting({ page }: { page: Page }) {
 
 /** Whether the agent is at work, or how it ended without an answer to the last that it did. */
 function Status({ page, turn }: { page: Page; turn: PageTurn }) {
-  const works = say.works(page);
+  const works = say.paused(page, say.shown(page)) ?? say.works(page);
   if (works) return <Who title>{works}</Who>;
   const { end } = turn;
   // What stands over a page with a wait says already that no answer is recorded.

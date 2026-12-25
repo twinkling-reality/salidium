@@ -11,6 +11,7 @@ import {
   noteReadUntil,
   observeCollectionStatus,
   pauseCollection,
+  pausedSince,
   readCollectionPause,
   resumeCollection,
 } from './collectionState.ts';
@@ -57,6 +58,22 @@ describe('collection state', () => {
         exactCount: null,
       },
     ]);
+  });
+
+  it('tells since when a person has paused it, and only while that pause lasts', () => {
+    const dir = home();
+    const at = (hour: number) => new Date(Date.UTC(2026, 8, 4, hour));
+    const since = (hour: number) => pausedSince(dir, at(hour).getTime());
+    expect(since(12)).toBeUndefined();
+    pauseCollection(dir, 'stop', at(12));
+    expect(since(13)).toBeUndefined();
+    pauseCollection(dir, 'manual', at(13));
+    // A stop meanwhile does not end what the person asked for.
+    pauseCollection(dir, 'stop', at(14));
+    expect(since(15)).toBe(at(13).toISOString());
+    expect(since(13 + 24)).toBeUndefined();
+    resumeCollection(dir, at(15));
+    expect(since(15)).toBeUndefined();
   });
 
   it('records no gap for a stop the import reaches back over', () => {

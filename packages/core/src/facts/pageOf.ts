@@ -144,16 +144,29 @@ const isBeforeStart = ({ lastEventAt = '' }: RunState, { bootedAt = '' }: Around
 const hasAsked = ({ status, waiting }: RunState): boolean =>
   status === 'waiting' && waiting !== undefined && waitingEpistemic(waiting) === 'observed';
 
-function stateOf({ state, around }: Read, clock: Clock, answered: boolean): State {
+/** Whether an agent was at work or waited at a moment behind the last entry. */
+function openAt(
+  { state, around }: Read,
+  { isOver }: Pick<Clock, 'isOver'>,
+): 'works' | 'waits' | undefined {
+  if (isBeforeStart(state, around)) return undefined;
+  const waitsUntil = Date.parse(state.lastEventAt ?? '') + WAITS_AT_MOST_MS;
+  if (hasAsked(state) && !isOver(waitsUntil)) return 'waits';
+  const isAtWork = state.status === 'working' && !awaitsProgram(state);
+  return isAtWork && !isOver(atWorkUntil(state)) ? 'works' : undefined;
+}
+
+function stateOf(from: Read, clock: Clock, answered: boolean): State {
   // In a pause that came after the last entry the agent can have ended, and the person answered it.
-  const isLost = pausedAfter(state.lastEventAt ?? '', around) !== undefined;
-  if (!isLost && !isBeforeStart(state, around)) {
-    const waitsUntil = Date.parse(state.lastEventAt ?? '') + WAITS_AT_MOST_MS;
-    if (hasAsked(state) && !clock.isOver(waitsUntil)) return 'waits';
-    const isAtWork = state.status === 'working' && !awaitsProgram(state);
-    if (isAtWork && !clock.isOver(atWorkUntil(state))) return 'works';
-  }
-  return answered ? 'answered' : 'ended';
+  const isLost = pausedAfter(from.state.lastEventAt ?? '', from.around) !== undefined;
+  return (isLost ? undefined : openAt(from, clock)) ?? (answered ? 'answered' : 'ended');
+}
+
+/** Since when recording is paused, when the session was not over then. */
+function pausedNow(from: Read): Pick<SessionPage, 'paused'> {
+  const { pausedSince: paused = '' } = from.around;
+  if (!paused || paused < (from.state.lastEventAt ?? '')) return {};
+  return openAt(from, { isOver: (moment) => Date.parse(paused) > moment }) ? { paused } : {};
 }
 
 const WAITS = { permission: 'permission', question: 'answer', input: 'person' } as const;
@@ -339,7 +352,9 @@ function backgroundOf({ state, around, runs }: Read, started: Facts['started'], 
     others.map((call) => nameOfCommand(call, around)),
     NAMED,
   );
-  const isLate = isBeforeStart(state, around) || clock.isOver(atWorkUntil(state));
+  // One that began before a pause can have ended in it.
+  const isLost = [...helpers, ...commands].some(({ startedAt }) => pausedAfter(startedAt, around));
+  const isLate = isLost || isBeforeStart(state, around) || clock.isOver(atWorkUntil(state));
   const lately = isLate ? {} : { lately: true as const };
   return { background: { helpers: helpers.length, commands: list, ...lately }, left };
 }
@@ -569,6 +584,7 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
     // Work after it is the work of a session that was opened again.
     ...(state.endedAt && state.endedAt === around.closedAt ? { closed: state.endedAt } : {}),
     state: status,
+    ...pausedNow(from),
     ...(status === 'waits' || (status === 'ended' && hasAsked(state)) ? waitsFor(from) : {}),
     ...(status === 'works' ? nowOf(from, facts) : {}),
     requests: requests.length,

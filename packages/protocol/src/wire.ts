@@ -396,6 +396,8 @@ export const SessionLinesSchema = z.object({
   total: z.number().int().nonnegative(),
   /** Sessions that are not read yet. */
   waiting: z.number().int().nonnegative(),
+  /** Since when a person has paused recording, while that pause lasts. */
+  paused: z.string().optional(),
   /** All sessions of the list, the newest first. */
   ids: z.array(z.string()),
   /** With `row`, `away` and `unreadable`. All of them at the first time, then only what changed. */
@@ -424,6 +426,8 @@ export const StreamMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('changes'), changes: z.array(SemanticChangeSchema) }),
   z.object({ type: z.literal('session'), summary: SessionSummarySchema }),
   z.object({ type: z.literal('sessionRemoved'), id: z.string() }),
+  /** Recording was paused or goes on. Only for a reader of the list, which says since when. */
+  z.object({ type: z.literal('paused') }),
   z.object({ type: z.literal('heartbeat'), at: CanonicalTimestampSchema }),
 ]);
 export type StreamMessage = z.infer<typeof StreamMessageSchema>;

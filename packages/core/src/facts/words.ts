@@ -732,6 +732,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           .join(' '),
       );
     },
+    /** While recording is paused, in the place of how it stands. Without a page: over the list. */
+    paused: ({ paused }: Pick<SessionPage, 'paused'>, shown?: Shown) =>
+      paused
+        ? s(
+            `Recording has been paused since ${moment(paused, shown)}. What happens now is not recorded.`,
+          )
+        : undefined,
     silent: ({ end, answer }: PageTurn) =>
       end && !answer ? s('No answer is recorded.') : undefined,
     /** How it ended without an answer, or after one. An error is quoted beside it. */

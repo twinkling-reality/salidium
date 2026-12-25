@@ -1289,6 +1289,46 @@ describe('the state of a session', () => {
         });
       });
 
+      it('says in the place of the state that recording is paused now, for as long as it is', () => {
+        const DAY = 24 * 60 * 60 * 1_000;
+        const PAUSED = 'Recording has been paused since 10:31. What happens now is not recorded.';
+        const now = (tell: Tell, later: number, pausedSince: string | undefined = pause.from) => {
+          const { page } = sessionFrom(tell, { pausedSince }, Date.parse(pause.from) + later);
+          return [page.state, say.paused(page, say.shown(page))];
+        };
+        const works: Tell = (b) => [b.turnStarted('Test it'), begins(b, 'c1', 'npx vitest run')];
+        for (const later of [1_000, DAY]) expect(now(works, later)).toEqual(['ended', PAUSED]);
+        const waits: Tell = (b) => [
+          ...[b.turnStarted('Test it'), began(b, 'c1', 'npx vitest run')],
+          b.permission('Bash', 'npx vitest run'),
+        ];
+        expect(now(waits, DAY)).toEqual(['ended', PAUSED]);
+        // One that was over then has nothing in the pause, and one that had been silent for long too.
+        expect(now(doing(works), 1_000)).toEqual(['answered', undefined]);
+        expect(now(works, DAY, LATER)).toEqual(['ended', undefined]);
+        // An entry behind its beginning says that the session is recorded.
+        expect(now(works, 1_000, '2026-08-16T10:29:00.000Z')).toEqual(['works', undefined]);
+
+        const { page } = sessionFrom(works, { pausedSince: pause.from });
+        const copied = copiedForAgent(say, page);
+        expect(copied).toContain(PAUSED.slice(0, -1));
+        expect(copied).not.toMatch(/The last recorded activity|The agent is working/);
+      });
+
+      it('does not say that something still runs in the background', () => {
+        const goesOn = result({ background: true });
+        const tell: Tell = (b) => [
+          ...[b.turnStarted('Serve it'), began(b, 'c1', 'npm run dev')],
+          ...[b.toolCompleted('c1', 'Bash', goesOn), b.turnEnded('It runs.')],
+        ];
+        const says = (around: Partial<Around>) =>
+          say.background(sessionFrom(tell, around, Date.parse(behind)).page.facts);
+        expect(says({})).toBe('Still running in the background: npm run dev.');
+        const lost = 'Started in the background, no completion recorded: npm run dev.';
+        expect(says({ pauses: [pause] })).toBe(lost);
+        expect(says({ pausedSince: pause.from })).toBe(lost);
+      });
+
       it('says it at an earlier request whose answer can have been in the pause', () => {
         const next: Tell = (b) => [b.turnStarted('And now?'), b.turnEnded('It is done.')];
         expect(seen((b) => [b.message('I look.')], next).top).toBe(
