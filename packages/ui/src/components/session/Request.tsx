@@ -48,17 +48,20 @@ export function Request({
   const { asked, added } = turn;
   const start = asked && beginning(asked.text);
   const last = turn.n === page.requests;
+  const [when, nth] = [say.asked(page, turn), say.nth(page, turn)];
   return (
     <>
-      <Who title>
-        {say.asked(page, turn)}
-        {page.requests > 1 && (
-          <>
-            {asked && ' · '}
-            {last ? <Go to={placeOf.earlier}>{say.nth(page, turn)}</Go> : say.nth(page, turn)}
-          </>
-        )}
-      </Who>
+      {(when || nth) && (
+        <Who title>
+          {when}
+          {nth && (
+            <>
+              {when && ' · '}
+              {last ? <Go to={placeOf.earlier}>{nth}</Go> : nth}
+            </>
+          )}
+        </Who>
+      )}
       {!asked && <p className="sp-request">{say.noRequest(asked)}</p>}
       {asked && start && (
         <Fold

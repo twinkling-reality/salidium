@@ -75,11 +75,12 @@ export function closeLast(): boolean {
   return last !== undefined;
 }
 
-/** The names of the places on the page to which a press leads. */
+/** The names of the places on the page: a press leads there, or a title names what it stands over. */
 export const placeOf = {
   part: (at: number) => `part-${at}`,
   file: (path: string) => `file-${encodeURIComponent(path)}`,
   step: (id: string) => `step-${encodeURIComponent(id)}`,
+  facts: 'recorded',
   earlier: 'earlier',
   changed: 'changed',
   way: 'way',
@@ -153,7 +154,7 @@ export function Left({ words, load }: { words?: Words; load: () => void }) {
 /** Recorded text as it stands. A long one is scrolled, with the keyboard too. */
 export function Printed({ text, className }: { text: string; className?: string }) {
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: as above.
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: a long one is scrolled.
     <pre className={className} tabIndex={0}>
       {text}
     </pre>
@@ -176,15 +177,36 @@ export function Who({ title = false, children }: { title?: boolean; children: Re
   return <Element className="sp-who">{children}</Element>;
 }
 
-/** The shaded ground. Only what Salidium recorded stands on it. */
+/**
+ * The shaded ground. Only what Salidium recorded stands on it. Those who hear the page do not see the
+ * ground, so for them it is a group with a name.
+ */
 export function Recorded({
+  as: Element = 'div',
   className = '',
+  of,
+  by,
   children,
 }: {
+  /** 'aside' for the box that stands beside the words. */
+  as?: 'div' | 'aside';
   className?: string;
+  /** What it is a record of, as the path of a file. */
+  of?: string;
+  /** The title in it that names it. */
+  by?: string;
   children: ReactNode;
 }) {
-  return <div className={`sp-recorded ${className}`.trim()}>{children}</div>;
+  return (
+    <Element
+      role={Element === 'div' ? 'group' : undefined}
+      aria-label={by ? undefined : [LABELS.recorded, of].filter(Boolean).join(': ')}
+      aria-labelledby={by}
+      className={`sp-recorded ${className}`.trim()}
+    >
+      {children}
+    </Element>
+  );
 }
 
 /** Opens on a press. Closed, it says what is inside and how much. */

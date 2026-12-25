@@ -628,9 +628,12 @@
   margin-bottom: 28px;
 }
 
+.sp-now .sp-piece {
+  margin-bottom: 8px;
+}
+
 .sp-now pre {
   max-height: 200px;
-  margin: 8px 0;
   overflow: auto;
 }
 
@@ -648,8 +651,19 @@
   color: var(--sp-faint);
 }
 
-.sp-goes {
-  display: none;
+/*
+ * Beside the facts the answer goes on where it stood. For those who hear the page it comes after them
+ * in every window, and without a title it would be heard as a part of the record.
+ */
+@media (min-width: 900px) {
+  .sp-goes {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .sp-part {
@@ -820,7 +834,7 @@
   border-radius: 10px;
 }
 
-.sp-facts > .sp-recorded {
+.sp-facts {
   padding: 14px 20px 16px;
 }
 
@@ -1096,9 +1110,6 @@
 
   .sp-facts {
     margin: 16px -8px 0;
-  }
-
-  .sp-facts > .sp-recorded {
     padding: 12px 16px 14px;
   }
 
@@ -1113,10 +1124,6 @@
   .sp-fresh {
     align-self: center;
     margin: -8px 0 -32px;
-  }
-
-  .sp-goes {
-    display: block;
   }
 
   .sp-goes + .sp-part,

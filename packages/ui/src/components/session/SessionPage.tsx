@@ -24,6 +24,7 @@ import {
   notDone,
   OfSession,
   Printed,
+  Recorded,
   Soft,
   say,
   useAround,
@@ -65,7 +66,11 @@ function Waiting({ page }: { page: Page }) {
           </p>
         </Passage>
       )}
-      {waits.command && <Printed className="sp-piece" text={near(waits.command, page)} />}
+      {waits.command && (
+        <Recorded className="sp-piece">
+          <Printed text={near(waits.command, page)} />
+        </Recorded>
+      )}
       {waits.left !== undefined && <p className="sp-note">{say.notAll(waits)}</p>}
       {waits.more !== undefined && <p className="sp-note">{say.andMore(waits.more, 'question')}</p>}
       <p className="sp-note">{say.there(page)}</p>
@@ -84,7 +89,11 @@ function Status({ page, turn }: { page: Page; turn: PageTurn }) {
     <>
       <Who title>{silent ?? ended}</Who>
       {silent && <p className="sp-note">{ended}</p>}
-      {end.error && <Printed className="sp-piece" text={near(end.error, page)} />}
+      {end.error && (
+        <Recorded className="sp-piece">
+          <Printed text={near(end.error, page)} />
+        </Recorded>
+      )}
     </>
   );
 }
@@ -134,7 +143,7 @@ function Rest({
     <div className="sp-rest" lang={turn.answer && written(turn.answer.text).lang}>
       {answer && goesOn && (
         <>
-          <p className="sp-who sp-goes">{goesOn}</p>
+          <h2 className="sp-who sp-goes">{goesOn}</h2>
           <Parts of={answer} from={from} named />
         </>
       )}
