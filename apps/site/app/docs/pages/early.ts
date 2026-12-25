@@ -1,0 +1,114 @@
+import { command, h, list, note, p, table, type RawPage } from "../types";
+
+/*
+ * The tools that read a repository instead of a session. They are released, and young: every page
+ * says first that they read the code by its structure and can miss a connection.
+ */
+export const EARLY_PAGES: RawPage[] = [
+  {
+    group: "early",
+    slug: "explorer",
+    title: "Explorer",
+    summary: "A map of a whole repository that you can click through.",
+    blocks: [
+      note("Early. Explorer reads the code by its structure and does not run it, so it can miss a connection."),
+      p(
+        "Explorer is for learning how a repository is put together. Salidium draws its main parts and the connections between them. No agent session is needed, and no model is used.",
+      ),
+      p("Open Salidium and choose Explorer above the session list. Then choose Add under Repositories and enter the full path of a repository."),
+      command("npx salidium open"),
+      list(
+        "Click a part to see its files, its code and the parts it connects to.",
+        "Pick a function and follow its calls one step at a time.",
+        "Search for a file or a function by name.",
+      ),
+      p("For a short overview in the terminal instead, run this in the repository:"),
+      command("npx salidium explore --no-open"),
+      h("What it is not"),
+      p(
+        "Project Map in a report is something else: it shows where the changes of one agent session sit. See [Commands](/docs/cli).",
+      ),
+    ],
+  },
+  {
+    group: "early",
+    slug: "change-review",
+    title: "Change review",
+    summary: "An overview of what a code change affects.",
+    blocks: [
+      note("Early. It can miss a connection, so it does not replace your tests or a person who reads the change."),
+      p(
+        "A diff shows which lines changed. Change review shows what those lines may affect. It reads the code without running it, and no model is used.",
+      ),
+      table(
+        ["Command", "What it looks at"],
+        [
+          ["`npx salidium review`", "The changes you have not committed."],
+          ["`npx salidium review --base=main`", "What is committed since `main`. Changes that are not committed yet are left out."],
+          ["`npx salidium tests`", "Which existing tests reach the change. It names them and does not run them."],
+          ["`npx salidium diagnostics`", "The whole repository, for example exports that nothing seems to use."],
+        ],
+      ),
+      h("What you see"),
+      list(
+        "A risk of low, medium or high. It comes from how much other code depends on the change, not from what the change means.",
+        "The files and the entry points the change can reach, with the way to them.",
+        "Which of your rules it breaks. See [Checks in pull requests](/docs/ci-and-automation).",
+      ),
+    ],
+  },
+  {
+    group: "early",
+    slug: "mcp",
+    title: "Tools for your agent",
+    summary: "Let a coding agent ask Salidium about its sessions and your code.",
+    blocks: [
+      p(
+        "A coding agent often reads many files to answer a simple question. These tools let it ask Salidium instead. They use MCP, a common way to add tools to an agent.",
+      ),
+      p("First see what would change, then do it:"),
+      command("npx salidium mcp install all --dry-run"),
+      command("npx salidium mcp install all"),
+      p(
+        "This adds one entry to the settings of each agent it finds: Claude Code, Codex, Cursor and Antigravity. In place of `all` you can name one of them. Your other settings stay as they are.",
+      ),
+      p("An agent can then:"),
+      list(
+        "Ask what is still open in a session, and which files no check has covered.",
+        "See whether another recorded session has changed the same files.",
+        "Ask what uses a file or a function, and which tests reach a change.",
+        "Get an overview of the repository, or only the pieces of code that match a question.",
+      ),
+      p("The tools only read. They do not change your code or your sessions. To take them out again:"),
+      command("npx salidium mcp uninstall all"),
+      note("Early. What the tools say about code comes from its structure, so it can miss a connection."),
+    ],
+  },
+  {
+    group: "early",
+    slug: "ci-and-automation",
+    title: "Checks in pull requests",
+    summary: "Let a check fail when a change breaks a rule or looks risky.",
+    blocks: [
+      note("Early. The check reads the code by its structure. It does not run your tests and does not replace them."),
+      p("First you need rules for your code. Salidium writes a file with one or two simple ones:"),
+      command("npx salidium invariants init"),
+      p(
+        "The file is `.salidium/invariants.json` in the repository. If the parts of your code do not depend on each other in a circle today, one rule says that it must stay so. See whether the code keeps the rules:",
+      ),
+      command("npx salidium invariants check"),
+      h("In a pull request"),
+      p("Commit the file with the rules. Then run this in the check, with the whole history of the repository fetched:"),
+      command("npx salidium review --base=origin/main --fail-on-invariant --fail-on-risk=high"),
+      p(
+        "The command ends with an error when a rule marked as must is broken, or when the risk is high. You can also write `medium`. Add `--format=sarif` for a file that code scanning tools can read, or `--format=markdown` for a summary.",
+      ),
+      h("Before each commit"),
+      command("npx salidium hook install pre-commit"),
+      p("A commit then stops when a rule marked as must is broken. Add `--fail-on-risk=high` to stop at a high risk too."),
+      note(
+        "This works only when the `salidium` command is installed with `npm install -g salidium`. Without it, the commit goes through unchecked. `npx salidium hook uninstall pre-commit` takes it out again.",
+      ),
+    ],
+  },
+];

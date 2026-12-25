@@ -46,7 +46,7 @@ export type Block =
     }
   | { kind: "note"; text: string };
 
-export type DocGroupId = "start" | "core" | "reference" | "coming";
+export type DocGroupId = "start" | "core" | "reference" | "early" | "coming";
 
 export type DocGroup = {
   id: DocGroupId;

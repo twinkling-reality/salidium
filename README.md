@@ -99,6 +99,10 @@ The documentation is at [salidium.com/docs](https://salidium.com/docs).
 8. [Settings and storage](https://salidium.com/docs/settings)
 9. [Commands](https://salidium.com/docs/cli)
 10. [Keyboard and limits](https://salidium.com/docs/limits)
+11. [Explorer](https://salidium.com/docs/explorer) (early)
+12. [Change review](https://salidium.com/docs/change-review) (early)
+13. [Tools for your agent](https://salidium.com/docs/mcp) (early)
+14. [Checks in pull requests](https://salidium.com/docs/ci-and-automation) (early)
 
 In this repository: [Using Salidium](docs/using-salidium.md),
 [architecture](docs/architecture.md), the

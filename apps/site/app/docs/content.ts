@@ -7,6 +7,7 @@
 import SHOTS from "./shots.json";
 import { COMING_PAGES } from "./pages/coming";
 import { CORE_PAGES } from "./pages/core";
+import { EARLY_PAGES } from "./pages/early";
 import { REFERENCE_PAGES } from "./pages/reference";
 import { START_PAGES } from "./pages/start";
 import {
@@ -40,9 +41,14 @@ export const GROUPS: readonly DocGroup[] = [
     description: "Privacy, settings, commands, shortcuts and limits.",
   },
   {
+    id: "early",
+    title: "A whole repository",
+    description: "Early tools that read your code instead of a session.",
+  },
+  {
     id: "coming",
     title: "Coming",
-    description: "Not released yet. None of this is in version 0.10.",
+    description: "Not released yet. It is not in version 0.10.",
   },
 ];
 
@@ -62,7 +68,7 @@ export const LEGACY_REDIRECTS: Record<string, string> = {
   "portfolio-and-tours": "live-overlay",
 };
 
-const RAW = [...START_PAGES, ...CORE_PAGES, ...REFERENCE_PAGES, ...COMING_PAGES];
+const RAW = [...START_PAGES, ...CORE_PAGES, ...REFERENCE_PAGES, ...EARLY_PAGES, ...COMING_PAGES];
 
 export const PAGES: Page[] = RAW.map((page, i) => ({ ...page, n: i + 1 }));
 
@@ -223,7 +229,7 @@ export function llmsTxt(origin = "https://salidium.com"): string {
     "## Notes for agents",
     "",
     "- Every documentation page is available as clean Markdown by appending `.md` (for example, `/docs/overview.md`).",
-    "- These pages describe the released npm package `salidium` version 0.10. Pages under Coming describe things that are not released.",
+    "- These pages describe the released npm package `salidium` version 0.10. Pages under A whole repository describe early tools that can miss a connection. The page under Coming describes something that is not released.",
     "- Reports are made on the reader's own machine. The optional Why and How explanations call the model provider the reader chooses, or a local Ollama model.",
     "",
   ];

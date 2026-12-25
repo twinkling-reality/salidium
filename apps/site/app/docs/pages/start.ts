@@ -35,7 +35,7 @@ export const START_PAGES: RawPage[] = [
       ),
       h("What it does not do"),
       list(
-        "It does not review your code or look for bugs. It reports what the agent did and which checks the agent ran.",
+        "A report does not review your code or look for bugs. It says what the agent did and which checks the agent ran.",
         "It does not run your tests. If the agent ran none, the report says so.",
         "It does not stop or steer the agent.",
         "It does not need an account or an API key, and it sends no usage data.",

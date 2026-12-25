@@ -24,7 +24,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         ],
       ),
       p(
-        "One more thing uses the network: `npx` downloads the package from npm. Salidium itself never looks for updates.",
+        "One more thing uses the network: `npx` downloads the package from npm. Salidium itself never looks for updates. The early command `npx salidium tour`, and the tool of the same kind for agents, download the public repository you name.",
       ),
       h("The local server"),
       p(
@@ -186,6 +186,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         [
           ["`npx salidium install-hooks [AGENT]`", "Connects your agents, or only `claude-code` or `codex`."],
           ["`npx salidium uninstall-hooks [AGENT]`", "Removes the hooks again."],
+          ["`npx salidium mcp install [AGENT]`", "Lets an agent ask Salidium about sessions and code. See [Tools for your agent](/docs/mcp)."],
           ["`npx salidium explanations [MODE]`", "Shows or sets when a model writes Why and How: `off`, `when-done` or `each-reply`."],
           ["`npx salidium config show`", "Lists the settings and where each value comes from."],
           ["`npx salidium config set KEY VALUE`", "Changes one setting. The keys are the names that `config show` prints. A wrong value changes nothing, and the message says which ones it takes."],
@@ -273,6 +274,9 @@ export const REFERENCE_PAGES: RawPage[] = [
         ],
       ),
       p("A program with a credential can also read the maps of repositories you allowed."),
+      p(
+        "The commands that read a whole repository have their own pages: [Explorer](/docs/explorer), [Change review](/docs/change-review) and [Checks in pull requests](/docs/ci-and-automation).",
+      ),
       h("Options"),
       terms([
         ["`--no-open`", "For `npx salidium`, `restart` and `open`: does not open the browser."],

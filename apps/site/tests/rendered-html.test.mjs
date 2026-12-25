@@ -108,8 +108,9 @@ const RELEASED = [
   "cli",
   "limits",
 ];
-const COMING = ["live-overlay", "explorer", "change-review", "mcp", "ci-and-automation"];
-const DOC_SLUGS = [...RELEASED, ...COMING];
+const EARLY = ["explorer", "change-review", "mcp", "ci-and-automation"];
+const COMING = ["live-overlay"];
+const DOC_SLUGS = [...RELEASED, ...EARLY, ...COMING];
 
 test("server-renders the documentation index", async () => {
   const response = await fetchSite("http://localhost/docs", { accept: "text/html" });
@@ -120,7 +121,7 @@ test("server-renders the documentation index", async () => {
   assert.match(html, /<h1>Documentation<\/h1>/);
   assert.match(html, /Copy page/);
 
-  for (const group of ["Get started", "Sessions", "Reference", "Coming"]) {
+  for (const group of ["Get started", "Sessions", "Reference", "A whole repository", "Coming"]) {
     assert.match(html, new RegExp(group), `docs index missing group ${group}`);
   }
   assert.match(html, /Search the documentation/);
@@ -182,7 +183,7 @@ const COMMANDS = new Set(
 COMMANDS.add("help");
 
 test("released pages name only what the released package has", async () => {
-  for (const slug of RELEASED) {
+  for (const slug of [...RELEASED, ...EARLY]) {
     const page = await (await fetchSite(`https://salidium.com/docs/${slug}.md`)).text();
 
     // Every command a reader can copy works from npx, which puts no `salidium` on the PATH.
@@ -199,9 +200,17 @@ test("released pages name only what the released package has", async () => {
 
     assert.doesNotMatch(
       page,
-      /Apache|TrustZone|trust zone|ndaLock|\bMCP\b|SARIF|Explorer|invariants\.json|Noru|sub-30/i,
+      /Apache|TrustZone|trust zone|ndaLock|Noru|sub-30/i,
       `${slug}: describes something that is not released`,
     );
+  }
+});
+
+test("pages about early tools say that they can miss a connection", async () => {
+  for (const slug of EARLY) {
+    const page = await (await fetchSite(`https://salidium.com/docs/${slug}.md`)).text();
+    assert.match(page, /^> Early\./m, `${slug}: does not say that it is early`);
+    assert.match(page, /miss a connection|does not run your tests/, `${slug}: hides its limit`);
   }
 });
 
