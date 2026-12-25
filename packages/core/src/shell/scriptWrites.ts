@@ -23,6 +23,11 @@ const SEARCHES = /\b(?:r?glob|globSync|walk|scandir|listdir|iterdir|readdir(?:Sy
 const MAX_SCRIPT = 200_000;
 const MAX_VALUES = 200;
 const MAX_NAME = 1000;
+const MAX_HOLE = 2000;
+/** How deep texts within the values of a text are read. */
+const MAX_DEPTH = 6;
+/** The most words and marks of a type. */
+const MAX_TYPE = 200;
 
 type Part = { text: string } | { hole: string };
 export type Token =
@@ -107,10 +112,41 @@ function regexEnd(source: string, start: number): number {
   return start + 1;
 }
 
+/** Where the curly bracket stands that ends a value in a text, which can hold texts of its own. */
+function holeEnd(
+  source: string,
+  start: number,
+  js: boolean,
+  { most, depth: around }: { most: number; depth: number },
+): number | undefined {
+  if (around > MAX_DEPTH) return undefined;
+  const limit = Math.min(most, start + MAX_HOLE);
+  let depth = 0;
+  for (let at = start; at < limit; at += 1) {
+    const char = source[at] ?? '';
+    if (char === '{') depth += 1;
+    else if (char === '}') {
+      if (depth === 0) return at;
+      depth -= 1;
+    } else if (js && /["'`]/.test(char)) {
+      const { closed, end } = readString(
+        source,
+        at,
+        { js, format: char === '`', raw: false },
+        { most: limit, depth: around + 1 },
+      );
+      if (!closed) return undefined;
+      at = end - 1;
+    }
+  }
+  return undefined;
+}
+
 function readString(
   source: string,
   start: number,
   { js, format, raw }: { js: boolean; format: boolean; raw: boolean },
+  { most, depth } = { most: source.length, depth: 0 },
 ): { parts: Part[]; from: number; to: number; closed: boolean; end: number } {
   const quote = source[start] ?? '';
   const close = !js && source.startsWith(quote.repeat(3), start) ? quote.repeat(3) : quote;
@@ -118,7 +154,7 @@ function readString(
   const parts: Part[] = [];
   let text = '';
   let at = start + close.length;
-  while (at < source.length && !source.startsWith(close, at)) {
+  while (at < most && !source.startsWith(close, at)) {
     const char = source[at] ?? '';
     if (char === '\n' && !lines) break;
     if (char === '\\' && !raw) {
@@ -134,9 +170,8 @@ function readString(
         at += 2;
         continue;
       }
-      const length = source.slice(at, at + 500).indexOf('}');
-      const end = at + length;
-      if (length < 0) break;
+      const end = holeEnd(source, at + opens.length, js, { most, depth });
+      if (end === undefined) break;
       parts.push({ text }, { hole: source.slice(at + opens.length, end).trim() });
       text = '';
       at = end + 1;
@@ -146,7 +181,7 @@ function readString(
     at += 1;
   }
   parts.push({ text });
-  const to = Math.min(source.length, at);
+  const to = Math.min(most, at);
   const closed = source.startsWith(close, to);
   const end = to + (closed ? close.length : 0);
   return { parts, from: start + close.length, to, closed, end };
@@ -532,7 +567,8 @@ export function scriptTexts(
   language: ScriptLanguage,
   options: FlowOptions,
 ): ScriptTexts {
-  const tokens = tokenize(script, language);
+  const read = tokenize(script, language);
+  const tokens = language === 'javascript' ? withoutTypes(read) : read;
   let flow: ScriptFlow | undefined;
   const asked = () => {
     flow ??= new ScriptFlow(script, tokens, language, options);
@@ -554,6 +590,80 @@ export function scriptTexts(
     } else if (token.kind === 'mark' && token.text === ',') around.nth += 1;
   }
   return { texts, inputs: () => asked().inputs() };
+}
+
+/**
+ * TypeScript without the types of its variables and of what a function takes and gives back. A type
+ * with a text in it stays.
+ */
+function withoutTypes(tokens: readonly Token[]): Token[] {
+  const mark = (i: number) => (tokens[i]?.kind === 'mark' ? tokens[i].text : undefined);
+  const name = (i: number) => (tokens[i]?.kind === 'name' ? tokens[i].text : undefined);
+  const others = new Map<number, number>();
+  const open: number[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (/^[([{]$/.test(mark(i) ?? '')) open.push(i);
+    if (!/^[)\]}]$/.test(mark(i) ?? '')) continue;
+    const from = open.pop();
+    if (from !== undefined) others.set(from, i).set(i, from);
+  }
+  const drops = new Set<number>();
+  /** The place behind a type that begins at `from`, and that one of these marks ends. */
+  const behind = (from: number, ends: RegExp): number | undefined => {
+    let depth = 0;
+    for (let i = from; i < from + MAX_TYPE; i += 1) {
+      const text = mark(i) ?? '';
+      const isArrow = text === '=' && mark(i + 1) === '>';
+      const isObject = text === '{' && (i === from || /^[|&,<]$/.test(mark(i - 1) ?? ''));
+      if (depth === 0 && i > from && !isObject && ends.test(isArrow ? '=>' : text)) return i;
+      if (tokens[i]?.kind === 'string' || /^[;)\]}]$/.test(text)) return undefined;
+      if (text === '<') depth += 1;
+      if (text === '>' && mark(i - 1) !== '=') depth -= 1;
+      if (isArrow) i += 1;
+      const close = /^[([{]$/.test(text) ? others.get(i) : i;
+      if (
+        close === undefined ||
+        close > from + MAX_TYPE ||
+        tokens.slice(i, close).some(({ kind }) => kind === 'string')
+      )
+        return undefined;
+      i = Math.max(i, close);
+    }
+    return undefined;
+  };
+  const drop = (from: number, to: number | undefined) => {
+    for (let i = from; i < (to ?? from); i += 1) drops.add(i);
+  };
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (/^(?:const|let|var|private|public|protected|readonly)$/.test(name(i) ?? '')) {
+      const last = /^[[{]$/.test(mark(i + 1) ?? '') ? (others.get(i + 1) ?? i) : i + 1;
+      if (mark(last + 1) === ':') drop(last + 1, behind(last + 2, /^=$/));
+    }
+    const close = mark(i) === '(' ? others.get(i) : undefined;
+    if (close === undefined) continue;
+    const isMethod =
+      name(i - 1) !== undefined &&
+      !/^(?:if|for|while|switch|catch|with|return|case)$/.test(name(i - 1) ?? '');
+    let end = close + 1;
+    if (mark(end) === ':' && mark(i - 1) !== '?') end = behind(end + 1, /^(?:=>|\{)$/) ?? end;
+    const isArrow = mark(end) === '=' && mark(end + 1) === '>';
+    if (!isArrow && !(mark(end) === '{' && isMethod)) continue;
+    drop(close + 1, end);
+    for (let k = i + 1; k < close; k += 1) {
+      const last = /^[[{]$/.test(mark(k) ?? '') ? (others.get(k) ?? k) : k;
+      const colon = mark(last + 1) === '?' ? last + 2 : last + 1;
+      if (mark(colon) === ':') {
+        const next = behind(colon + 1, /^[,=]$/) ?? close;
+        const type = tokens.slice(colon, Math.min(next, colon + MAX_TYPE));
+        if (type.length < MAX_TYPE && type.every(({ kind }) => kind !== 'string'))
+          drop(last + 1, next);
+      }
+      // On to the next one.
+      for (k = last; k < close && (mark(k) !== ',' || drops.has(k)); k += 1)
+        if (/^[([{]$/.test(mark(k) ?? '')) k = others.get(k) ?? k;
+    }
+  }
+  return drops.size > 0 ? tokens.filter((_, i) => !drops.has(i)) : [...tokens];
 }
 
 /** The name of a call that ends at `at`, as `os.path.join`, or `.write` behind a bracket. */

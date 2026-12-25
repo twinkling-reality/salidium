@@ -56,6 +56,20 @@ describe('the time a rule takes grows with the text and not with its square', ()
       (n) =>
         withoutSensitiveWrites(`python3 -c "open('.env', 'w').write('${'aB/'.repeat(n / 3)}')"`),
     ],
+    [
+      'texts within the values of texts',
+      (n) =>
+        withoutSensitiveWrites(
+          `node <<'A'\nfs.writeFileSync('.env', 'A');${'`${'.repeat(n / 6)}\nA`,
+        ),
+    ],
+    [
+      'a text that a function of a script collects',
+      (n) =>
+        withoutSensitiveWrites(
+          `node <<'A'\nlet a = '';\nfunction f(p, v) { ${'a += v; '.repeat(n / 60)}fs.writeFileSync(p, a); }\n${"f('.env', 'b c');\n".repeat(n / 60)}A`,
+        ),
+    ],
     ['open brackets', (n) => withoutSensitiveWrites(`${'echo "$('.repeat(n / 8)}> .env`)],
     [
       'variables made of others',
