@@ -421,6 +421,27 @@ test('the search shows where its word stands, and Esc brings everything back', a
   await expect(rows(page)).toHaveCount(2);
 });
 
+test('Esc that ends a word of an input method leaves the field as it is', async ({
+  page,
+  daemon,
+}) => {
+  await openList(page, daemon, summaries);
+  await field(page).fill('にほん');
+  for (const told of [{ isComposing: true }, { keyCode: 229 }]) {
+    await field(page).evaluate(
+      (input, more) =>
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...more }),
+        ),
+      told,
+    );
+    await expect(field(page)).toHaveValue('にほん');
+    await expect(field(page)).toBeFocused();
+  }
+  await field(page).press('Escape');
+  await expect(field(page)).toHaveValue('');
+});
+
 test('Enter opens a session only when it was found for the word in the field', async ({
   page,
   daemon,

@@ -98,6 +98,12 @@ function Field({ value, type }: { value: string; type(text: string): void }) {
       onChange={(event) => type(event.target.value)}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
+        // It only ends a word that is being put together, as in Japanese. Safari ends that word before
+        // the press, and tells it by this number alone.
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          event.stopPropagation();
+          return;
+        }
         // The first press empties the field, the next one leaves it.
         event.preventDefault();
         if (value) type('');
