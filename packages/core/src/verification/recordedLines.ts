@@ -305,7 +305,7 @@ function ranNoScript(form: string, lines: readonly string[]): boolean {
   const at = lines.findIndex((line) => begins.test(line));
   const isOnce =
     at >= 0 &&
-    !lines.some((line, i) => (i > at && begins.test(line)) || /^> \S+@\S+ post/.test(line));
+    !lines.some((line, i) => (i > at && begins.test(line)) || /^> \S+@[^\s@]+ post/.test(line));
   const text = lines[at + 1] ?? '';
   return isOnce && text.startsWith('> ') && runsNoScript(text.slice(2));
 }

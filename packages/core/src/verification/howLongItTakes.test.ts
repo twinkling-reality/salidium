@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import type { Activity } from '../state/runState.ts';
+import { concludeChecks } from './concludeChecks.ts';
+import { judgeCommand } from './judgeCommand.ts';
+import { planCommand } from './planCommand.ts';
+import { scriptTextOf } from './scriptText.ts';
+
+/**
+ * How many times as long the second takes on the processor. Both are tried in turns and the least of
+ * each counts, because what else runs on this computer only ever adds to it.
+ */
+function timesAsLong(one: () => void, two: () => void): number {
+  const spent = (run: () => void) => {
+    const from = process.cpuUsage().user;
+    run();
+    return process.cpuUsage().user - from;
+  };
+  const tries = Array.from({ length: 40 }, () => [spent(one), spent(two)] as const);
+  return Math.min(...tries.map(([, time]) => time)) / Math.min(...tries.map(([time]) => time));
+}
+
+describe('a long command', () => {
+  it.each<[string, (n: number) => string, (n: number) => string]>([
+    ['steps', (n) => 'npx tsc --noEmit && echo ok; '.repeat(n), () => 'ok'],
+    ['lines', () => 'npx tsc --noEmit && echo ok', (n) => 'some words\n'.repeat(n * 50)],
+    ['loops', (n) => 'for p in a b; do npx tsc --noEmit || break; done; '.repeat(n), () => ''],
+    [
+      'words in a line',
+      () => 'npx tsc --noEmit; echo "$a x $a x $b y"',
+      (n) => 'x '.repeat(n * 50),
+    ],
+    ['signs in a line', () => 'npx tsc --noEmit; echo "$a x"', (n) => ' '.repeat(n * 500)],
+  ])('of twice the %s takes at most two and a half times as long', (_, command, output) => {
+    const ask = (n: number) => {
+      const plan = planCommand(command(n), '/repo/shop');
+      const lines = output(n).split('\n');
+      return () => void concludeChecks(plan, { ends: 'ok', lines, complete: true });
+    };
+    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
+  });
+});
+
+it('looks once for the version in the line with which npm begins a script', () => {
+  const ask = (n: number) => () => void scriptTextOf('npm test', [`> ${'a@'.repeat(n * 20)}`]);
+  expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
+});
+
+describe('a long record', () => {
+  const judge = (command: string, output: string) => {
+    const exit = { observation: 'explicit' as const, code: 0 };
+    const activity: Activity = {
+      callId: 'c',
+      toolName: 'Bash',
+      kind: 'command',
+      title: '',
+      input: { kind: 'command', command, cwd: '/repo/shop' },
+      startedAt: '2026-12-25T10:00:00.000Z',
+      status: 'completed',
+      isError: false,
+      seqCalled: 1,
+      eventIds: [],
+      exit,
+      result: {
+        kind: 'command',
+        exit,
+        outputExcerpt: output,
+        outputChars: output.length,
+        truncated: false,
+      },
+    };
+    return judgeCommand(activity, '/repo/shop', 'claude-code');
+  };
+
+  it.each<[string, string, (n: number) => string]>([
+    [
+      'limits that were missed',
+      'npm test 2>&1 | tail -20; ls',
+      (n) => 'ERROR: Coverage for lines (1%) does not meet\n'.repeat(n),
+    ],
+    [
+      'results',
+      'cat notes.md; npm test 2>&1 | tail -200; node other.mjs',
+      (n) => ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n'.repeat(n),
+    ],
+    [
+      'lines of a file',
+      'npx vitest run; npx tsc --noEmit; echo "== $a"; cat notes.md',
+      (n) => 'error: no such account: a\n'.repeat(n),
+    ],
+  ])('with twice the %s takes at most two and a half times as long', (_, command, output) => {
+    const ask = (n: number) => {
+      const text = output(n);
+      return () => void judge(command, text);
+    };
+    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
+  });
+});

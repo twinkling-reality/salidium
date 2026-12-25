@@ -503,34 +503,3 @@ describe('what became of the steps that change files', () => {
     expect(worksOf(loopOf(change, test), 0)).toEqual(['passed after -1']);
   });
 });
-
-/**
- * How many times as long the second takes on the processor. Both are tried in turns and the least of
- * each counts, because what else runs on this computer only ever adds to it.
- */
-function timesAsLong(one: () => void, two: () => void): number {
-  const spent = (run: () => void) => {
-    const from = process.cpuUsage().user;
-    run();
-    return process.cpuUsage().user - from;
-  };
-  const tries = Array.from({ length: 40 }, () => [spent(one), spent(two)] as const);
-  return Math.min(...tries.map(([, time]) => time)) / Math.min(...tries.map(([time]) => time));
-}
-
-describe('a long command', () => {
-  it.each<[string, (n: number) => string, (n: number) => string]>([
-    ['steps', (n) => 'npx tsc --noEmit && echo ok; '.repeat(n), () => 'ok'],
-    ['lines', () => 'npx tsc --noEmit && echo ok', (n) => 'some words\n'.repeat(n * 50)],
-    ['loops', (n) => 'for p in a b; do npx tsc --noEmit || break; done; '.repeat(n), () => ''],
-    ['words in a line', () => 'npx tsc --noEmit; echo "$a x $a x $b y"', (n) => 'x '.repeat(n * 50)],
-    ['signs in a line', () => 'npx tsc --noEmit; echo "$a x"', (n) => ' '.repeat(n * 500)],
-  ])('of twice the %s takes at most two and a half times as long', (_, command, output) => {
-    const ask = (n: number) => {
-      const plan = planCommand(command(n), '/repo/shop');
-      const lines = output(n).split('\n');
-      return () => void concludeChecks(plan, { ends: 'ok', lines, complete: true });
-    };
-    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
-  });
-});

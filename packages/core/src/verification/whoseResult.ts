@@ -578,8 +578,9 @@ function readPiece(
   }
   // A limit for the coverage that was missed belongs to the run printed before it, or after it.
   const isAbove = saysAbove(summaries[0]?.runner);
-  for (const at of limits) {
-    const before = [...summariesIn(text.slice(0, at)).values()].flat().length;
+  let before = 0;
+  for (const [i, at] of (group.length === 1 ? limits.slice(0, 1) : limits).entries()) {
+    before += [...summariesIn(text.slice(limits[i - 1] ?? 0, at)).values()].flat().length;
     const index =
       group.length === 1 ? only : isEach ? group[isAbove ? before : before - 1] : undefined;
     // When the exit code shows that it passed, a test printed these words.

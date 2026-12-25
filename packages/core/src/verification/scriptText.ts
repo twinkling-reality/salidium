@@ -36,7 +36,7 @@ export function scriptTextOf(words: string, lines: readonly string[]): ScriptTex
   const { name, isSilent } = scriptIn(words) ?? {};
   if (name === undefined || isSilent === undefined) return undefined;
   const sign = name.replaceAll('.', '\\.');
-  const begins = new RegExp(`^> (?:\\S*@\\S* )?${sign}(?: /.*)?$`);
+  const begins = new RegExp(`^> (?:\\S*@[^\\s@]* )?${sign}(?: /.*)?$`);
   const inPackage = new RegExp(`^\\S+ ${sign}\\$ (.+)$`);
   const texts = lines.flatMap((line, i) => {
     if (begins.test(line)) return /^> (.+)$/.exec(lines[i + 1] ?? '')?.[1] ?? '';

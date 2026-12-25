@@ -145,13 +145,21 @@ export function judgeCommand(
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
   const exit: Exit = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = stripAnsi(result?.outputExcerpt ?? activity.errorExcerpt ?? '');
+  const open = whyOpen(activity, exit, output);
+  const before = activity.plan ?? planCommand(command, cwd, []);
+  const judged = { exit, output, ...(open ? { open } : {}) };
+  // Most commands check nothing, and their outputs are the long ones.
+  if (before.checks.length + before.works.length === 0)
+    return { runs: [], works: [], plan: before, ...judged };
   // A line that redaction took out is of nobody.
   const lines = output.split(/\r?\n/).filter((line) => !line.includes(SUPPRESSED));
   const complaints = complaintsIn(lines);
-  const plan = activity.plan
-    ? { ...activity.plan, ...(complaints.length > 0 ? { lost: true as const } : {}) }
-    : planCommand(command, cwd, complaints);
-  const open = whyOpen(activity, exit, output);
+  const plan =
+    complaints.length === 0
+      ? before
+      : activity.plan
+        ? { ...before, lost: true as const }
+        : planCommand(command, cwd, complaints);
   const isTaken = output.includes(SUPPRESSED);
   const isKnown = open === undefined && exit.observation !== 'unknown';
   const fails =
@@ -161,17 +169,17 @@ export function judgeCommand(
   const isHidden =
     plan.quiet === true && exit.answer === undefined && !fails && provider !== 'codex';
   const code = exit.answer || (exit.observation === 'explicit' && exit.code) || undefined;
+  const isKept = open === undefined && !isTaken;
+  const isCut = result?.truncated === true || CUT.test(output);
   const ending: Ending = {
     ...(isKnown && !isHidden ? { ends: fails || code ? ('bad' as const) : ('ok' as const) } : {}),
     ...(isKnown && code ? { code } : {}),
     lines,
     // What redaction took out may have been any number of lines.
-    complete: open === undefined && result?.truncated !== true && !CUT.test(output) && !isTaken,
-    ...(open || isTaken ? {} : wholeFrom(lines)),
+    complete: isKept && !isCut,
+    ...(isKept && isCut ? wholeFrom(lines) : {}),
     strict: provider === 'codex',
   };
-  const judged = { plan, exit, output, ...(open ? { open } : {}) };
-  if (plan.checks.length + plan.works.length === 0) return { runs: [], works: [], ...judged };
   const known = holdAgainst(plan, ending, output, {
     ...{ command, folder: cwd },
     isEnded: exit.observation !== 'unknown',
@@ -180,7 +188,7 @@ export function judgeCommand(
   const runs = rowsOf(known).map((row) =>
     open ? leftOpen(row, open) : isTaken ? withoutOutput(row) : row,
   );
-  return { runs, works: known.conclusion.works, ...judged };
+  return { runs, works: known.conclusion.works, plan, ...judged };
 }
 
 /** Below the last cut nothing is missing. The first line there may be half of one. */
