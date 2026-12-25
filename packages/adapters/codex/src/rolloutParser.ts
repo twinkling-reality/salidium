@@ -141,8 +141,9 @@ function isGivenTasks(source: unknown): boolean {
 
 /**
  * Parses Codex rollout JSONL (`~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<threadId>.jsonl`).
- * Every line is `{timestamp, type, payload}`. The format is Codex-internal (types live in
- * codex-rs/protocol); unknown records are ignored.
+ * Every line is `{timestamp, type, payload}`, in the newer of the two forms below with an
+ * `ordinal`. The format is Codex-internal (types live in codex-rs/protocol); unknown records are
+ * ignored.
  *
  * Codex keeps the history of a session in one of two forms. The older one (`history_mode:
  * "legacy"`) has an event of its own for each request, message and patch. The newer one
@@ -151,15 +152,16 @@ function isGivenTasks(source: unknown): boolean {
  * 0.144 write some items beside the older events. So each line is read for what it says, and both
  * forms give the same events (see `itemCompleted`).
  *
- * Command exit codes are frequently unavailable in rollouts (exec_command_end is not persisted;
- * code-mode `exec` prints script status, not shell exit), so the parser records exactly what it can
- * observe and marks the rest unknown.
+ * Since 0.149 a finished item gives the exit code of each process. Before that, codes are frequently
+ * unavailable (`exec_command_end` is not persisted; code-mode `exec` prints script status, not shell
+ * exit). The parser records exactly what it can observe and marks the rest unknown.
  *
  * Long-running commands: when an `exec` cell or `exec_command` yields with "running with cell ID
  * N" / "session ID N", the real result arrives in a later `wait` / `write_stdin` output. The
  * parser maps that handle back to the original call and emits a second `tool.completed` with the
  * id `tool:<callId>:result:final`, so the store keeps both and the reducer can upgrade the
- * provisional (still-running) result.
+ * provisional (still-running) result. A cell whose processes are items is only their script. It
+ * has one result, at its end (see `scriptPrinted`).
  */
 export class CodexRolloutParser implements RecordParser {
   private readonly ctx: RecordParserContext;
@@ -800,7 +802,7 @@ export class CodexRolloutParser implements RecordParser {
           ? this.helperNotice(outputText(p.content), base, asString(p.id) ?? lineNo)
           : [];
       default:
-        return []; // reasoning: covered by event_msg records in legacy mode
+        return []; // reasoning: what can be read of it stands in an event or an item of its own
     }
   }
 
@@ -859,7 +861,7 @@ export class CodexRolloutParser implements RecordParser {
   }
 
   /**
-   * An item Codex finished: a request, words of the agent, a plan, a patch, a process.
+   * An item Codex finished: a request, words of the agent, a plan, a patch, a process, a tool.
    *
    * It names its turn, which is not always the one that runs now: a process can end after its turn
    * did. It also has an id of its own, and that names the event. The older events have none, and
@@ -1031,9 +1033,7 @@ export class CodexRolloutParser implements RecordParser {
    * For a function tool its id is the call's, so the code waits for that call's result. Inside a
    * code-mode cell the id is `exec-<uuid>`: the code is filed under the one open cell whose script
    * names exactly this command, and nowhere when none or several do, and that cell is returned as
-   * the parent `nestedCommand` names. In a rollout from before 0.149, or with no version, the
-   * item produces no event of its own and the cell remains the command. A process without a code
-   * has no result.
+   * the parent `nestedCommand` names. A process without a code has no result.
    */
   private commandExecution(
     item: Record<string, unknown>,
@@ -1715,10 +1715,6 @@ function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
 }
 
 /**
- * The command a `CommandExecution` item ran, in the form a code cell's script names it: the
- * argument of a `sh -c` or `sh -lc` wrapper, otherwise the argument vector joined by spaces.
- */
-/**
  * Codex builds from 0.149 on, prereleases included, record every process a code cell starts as a
  * `CommandExecution` item. Builds from 0.144 already write `item_completed` records, but only for
  * file changes: their code cells run commands that no item records, so there the cell is still the
@@ -1772,6 +1768,10 @@ function patchRefusal(output: string): string | undefined {
     : undefined;
 }
 
+/**
+ * The command a `CommandExecution` item ran, in the form a code cell's script names it: the
+ * argument of a `sh -c` or `sh -lc` wrapper, otherwise the argument vector joined by spaces.
+ */
 function shellCommand(argv: unknown): string | undefined {
   if (!Array.isArray(argv) || !argv.every((a) => typeof a === 'string')) return undefined;
   const [shell, flag, script] = argv as string[];
