@@ -309,6 +309,16 @@ Only here.
     );
   });
 
+  it('tells each of two messages that differ only in what was cut out of them', async () => {
+    const said = (n: number, channel?: string) =>
+      at(`10:00:0${n}`, 'turn.started', { prompt: `It is DB_PASSWORD=[SECRET#${n}]` }, channel);
+    const { text } = await conversationText([said(1, 'hook'), said(2, 'hook'), said(1), said(2)]);
+    expect(text.match(/^It is .*$/gm)).toEqual([
+      'It is DB_PASSWORD=[SECRET#1]',
+      'It is DB_PASSWORD=[SECRET#2]',
+    ]);
+  });
+
   it('tells once what a helper reported, also when it worked in the background', async () => {
     const helper = (callId: string, result: string) => [
       at('10:00:01', 'tool.called', {
@@ -334,6 +344,9 @@ Only here.
       ends('Behind: three old calls stay in src/old.ts', 'hook'),
       ends('Behind: three old calls stay in src/old.ts'),
       ends('Then: all are gone'),
+      // The daemon started anew before it read this, and counts what it cuts out from one.
+      ends('The key is [SECRET#3]', 'hook'),
+      ends('The key is [SECRET#1]'),
     ]);
     expect(text.match(/In front: /g)).toHaveLength(1);
     expect(text).toContain(`
@@ -342,7 +355,11 @@ Behind: three old calls stay in src/old.ts
 
 [4] 10:00:03 helper reports
 Then: all are gone
+
+[5] 10:00:03 helper reports
+The key is [SECRET#3]
 `);
+    expect(text).not.toContain('[6]');
   });
 
   it('ends with the entry that the page knew, also when the session goes on', async () => {
