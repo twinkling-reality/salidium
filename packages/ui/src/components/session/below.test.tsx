@@ -361,6 +361,29 @@ describe('changed files', () => {
     expect(last.indexOf(note)).toBeLessThan(last.indexOf(line.trim().slice(1).trim()));
   });
 
+  it('that the page names after their step leave the press for its raw record where it is', async () => {
+    const [way] = failed.ways;
+    const [file] = failed.page.files.list;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || !file || step?.is !== 'step') throw new Error('no step');
+    const edit = { ...step, command: undefined, printed: undefined, runs: [], path: file.path };
+    const files = (list: ChangedFile[]) => ({ files: { ...failed.page.files, list } });
+    const shown = await open({
+      ...failed,
+      page: { ...failed.page, ...files([]) },
+      ways: [{ ...way, entries: [edit] }],
+    });
+    await shown.toggle(wayFold(shown));
+    const raw = () =>
+      shown.place(placeOf.step(step.id))?.findAll((node) => node.textContent === LABELS.raw)[0];
+    const before = raw();
+    expect(before).toBeDefined();
+    await shown.change(files([{ ...file, step: step.id }]));
+    const [line = ''] = file.hunks?.[0]?.lines ?? [];
+    expect(shown.place(placeOf.step(step.id))?.textContent).toContain(line.slice(1).trim());
+    expect(raw() === before).toBe(true);
+  });
+
   it('that one command changed alike are one line', async () => {
     const shown = await open(numbers);
     expect(shown.text()).toContain(say.batch(4));
