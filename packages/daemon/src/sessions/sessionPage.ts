@@ -35,7 +35,7 @@ import {
 } from '@salidium/protocol';
 import type { StoredRow } from '../storage/pageTables.ts';
 import type { KnownSession } from '../storage/salidiumStore.ts';
-import { isUserSession, type SessionRegistry } from './sessionRegistry.ts';
+import { isUserSession, knownOf, type SessionRegistry } from './sessionRegistry.ts';
 
 /** What stands behind "Ask another agent". Without it the question can only be copied. */
 export interface AnotherAgent {
@@ -73,23 +73,12 @@ type Place = Pick<SessionSummary, 'worktree' | 'repoRoot'> & { cwd?: string | un
 /** The top of the working tree, or the folder in which the session was started. */
 export const rootOf = ({ worktree, repoRoot, cwd }: Place) =>
   worktree?.root ?? repoRoot ?? cwd ?? '';
-const mainOf = ({
-  worktree,
-  repoRoot,
-  cwd,
-}: Omit<Place, 'worktree'> & { worktree?: { mainRoot: string } | undefined }) =>
-  worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
+const mainOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
 /** Of a path that begins at a folder when it lies in it. */
 const isOutside = (below: string) => /^(?:[\\/]|[A-Za-z]:)/.test(below);
 
 /** Another session, as far as its summary tells. */
-interface Neighbour {
-  id: string;
-  main: string;
-  last: string;
-  seq: number;
-  name?: string;
-}
+type Neighbour = Omit<KnownSession, 'at'>;
 
 /** The files that a session changed, each below the root of its working tree. None: not readable. */
 interface Changes {
@@ -239,7 +228,7 @@ export class SessionPages {
     this.clock = options.clock ?? (() => performance.now());
     this.wait = options.wait ?? rested;
     const heard = (summary: SessionSummary) => {
-      if (this.neighbours && isUserSession(summary)) this.know(summary);
+      if (isUserSession(summary)) this.neighbours?.set(summary.id, knownOf(summary));
     };
     this.unsubscribe.push(
       registry.subscribeSummaries(heard),
@@ -436,17 +425,6 @@ export class SessionPages {
 
   // ---- Other sessions of the same project
 
-  private know(summary: KnownSession): void {
-    const { id, lastEventAt, latestSeq, title, titleSource } = summary;
-    this.neighbours?.set(id, {
-      id,
-      main: mainOf(summary),
-      last: lastEventAt ?? '',
-      seq: latestSeq,
-      ...(titleSource === 'provider' && title ? { name: redactor.redact(title).text } : {}),
-    });
-  }
-
   private forget(sessionId: string): void {
     this.neighbours?.delete(sessionId);
     this.kept.delete(sessionId);
@@ -463,23 +441,25 @@ export class SessionPages {
   private compared(state: RunState): Pick<Around, 'others' | 'uncompared'> {
     const since = comparedSince(state);
     if (!since) return {};
-    if (!this.neighbours) {
-      this.neighbours = new Map();
-      for (const summary of this.registry.everySession()) this.know(summary);
-    }
+    this.neighbours ??= this.registry.everySession();
     const [main, root] = [mainOf(state), rootOf(state)];
     const later = [...this.neighbours.values()]
-      .filter((one) => one.id !== state.sessionId && one.main === main && one.last > since)
+      .map((one) => ({ ...one, last: one.lastEventAt ?? '' }))
+      .filter(
+        ({ id, mainRoot, repoRoot, cwd, last }) =>
+          last > since && id !== state.sessionId && (mainRoot ?? repoRoot ?? cwd ?? '') === main,
+      )
       .sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
     let uncompared = Math.max(0, later.length - COMPARED);
     const others: NonNullable<Around['others']> = [];
-    for (const { id, seq, name } of later.slice(0, COMPARED)) {
+    for (const { id, latestSeq: seq, title, titleSource } of later.slice(0, COMPARED)) {
       let known = this.changes.get(id);
       if (known?.seq !== seq) {
         if (this.registry.peek(id)) known = this.readChanges(id);
         else this.compareLater(id, state.sessionId);
       }
       if (!known?.files) uncompared += 1;
+      const name = titleSource === 'provider' && title ? redactor.redact(title).text : undefined;
       for (const { root: there, below, at } of known?.files ?? []) {
         if (at <= since) continue;
         others.push({
@@ -539,7 +519,7 @@ export class SessionPages {
   }
 
   private changesOf(sessionId: string): Changes {
-    const seq = this.neighbours?.get(sessionId)?.seq ?? -1;
+    const seq = this.neighbours?.get(sessionId)?.latestSeq ?? -1;
     try {
       const state = this.registry.readSession(sessionId, { keep: false })?.state;
       if (!state) return { seq };

@@ -47,6 +47,18 @@ import {
   type StoredExplainerChoice,
 } from './sessionCoordinator.ts';
 
+export const knownOf = (summary: SessionSummary): Omit<KnownSession, 'at'> => ({
+  id: summary.id,
+  providerSessionId: summary.providerSessionId,
+  title: summary.title ?? null,
+  titleSource: summary.titleSource ?? null,
+  mainRoot: summary.worktree?.mainRoot ?? null,
+  repoRoot: summary.repoRoot ?? null,
+  cwd: summary.cwd ?? null,
+  lastEventAt: summary.lastEventAt ?? null,
+  latestSeq: summary.latestSeq,
+});
+
 /** States replayed for side-effect-free reads, most recently used last. */
 const READ_CACHE_SESSIONS = 8;
 
@@ -552,29 +564,19 @@ export class SessionRegistry {
   }
 
   /** All sessions of the person, also those that the list leaves out, as they stand now. */
-  everySession(): KnownSession[] {
-    const known = new Map<string, KnownSession>(
+  everySession(): Map<string, Omit<KnownSession, 'at'>> {
+    const known = new Map<string, Omit<KnownSession, 'at'>>(
       this.store.everySession().map((session) => [session.id, session]),
     );
     for (const { summary } of this.live.values())
-      if (isUserSession(summary)) known.set(summary.id, summary);
-    return [...known.values()];
+      if (isUserSession(summary)) known.set(summary.id, knownOf(summary));
+    return known;
   }
 
   /** What the search over all sessions reads: the store alone, where their words are too. */
   toSearch(): SearchedStore {
     return {
-      sessions: () =>
-        this.store.everySession().map((session) => ({
-          id: session.id,
-          providerSessionId: session.providerSessionId,
-          title: session.title ?? null,
-          mainRoot: session.worktree?.mainRoot ?? null,
-          repoRoot: session.repoRoot ?? null,
-          cwd: session.cwd ?? null,
-          at: session.activityAt,
-          latestSeq: session.latestSeq,
-        })),
+      sessions: () => this.store.everySession(),
       withWords: () => this.pages.withWords(),
       words: (ids) => this.pages.wordsOf(ids),
       isUnreadable: (id) => this.isUnreadable(id),
