@@ -332,7 +332,7 @@ story("a finger that scrolls does not take the handle, one that goes sideways do
   await drag([[180, 500], [200, 501], [330, 502]]);
   await says(page, "all 118 tests passed, two files changed after the tests");
   const words = await page.evaluate(() => window.words);
-  assert.ok(words.every((word) => word.startsWith("after 118 tests")), `the handle went back: ${words}`);
+  assert.ok(words.every((word) => word.startsWith("all 118 tests passed")), `the handle went back: ${words}`);
 });
 
 story("the name under the lens is the file whose code is in it", {
