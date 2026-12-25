@@ -131,13 +131,17 @@ function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): vo
     // Whoever came to search has the keyboard in the field already.
     if (!keyboardIsIn('.sp-find')) (link || box).focus({ preventScroll: true });
     if (link) link.scrollIntoView({ block: 'nearest' });
+    // The browser tells later that somebody scrolled. Who leaves before that comes back here too.
+    return () => {
+      scrolled.page = box.scrollTop;
+    };
   }, [main, isReady]);
 }
 
 function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> }) {
   const groups = useGroups(now);
   const { waiting, hidden } = useList();
-  const { answer, why, isRunning, shown } = useFound();
+  const { answer, why, isRunning, isSlow, shown } = useFound();
   const listed = useAppStore((s) => s.sessionOrder.length);
   const [byProject, setByProject] = useState(isByProject);
   const choose = (to: boolean) => {
@@ -154,17 +158,22 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
     before.current = of;
   }, [main, of]);
   const all = listed + hidden;
-  const count = answer
-    ? say.found(answer)
-    : isRunning
+  // Until there is an answer, or it takes long, the page goes on to say what the rows below are.
+  const known = answer ?? (isRunning && !isSlow ? shown?.all : undefined);
+  const count = known
+    ? say.found(known)
+    : isSlow
       ? say.searching(0, all)
       : why
         ? say.unfound(listed, all)
         : say.many(all, 'session');
-  const unsearched =
-    answer && (answer.next === undefined ? say.unsearched(answer) : say.searching(answer.of, all));
+  const isWhole = answer?.next === undefined;
+  const unsearched = answer && isWhole ? say.unsearched(answer) : undefined;
+  // Over the rows stands only what explains why there are none, or why more are still to come.
+  const over = answer && !isWhole ? (why || isSlow) && say.searching(answer.of, all) : unsearched;
+  const isOver = !isWhole || answer?.hits.length === 0;
   const notes = shown
-    ? [say.andMore(shown.all.more ?? 0, 'session')]
+    ? [say.andMore(shown.all.more ?? 0, 'session'), isOver ? undefined : unsearched]
     : [say.newest(listed, all), say.reading(waiting)];
   return (
     <>
@@ -183,7 +192,7 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
           </button>
         ))}
       </div>
-      {unsearched && <p className="sp-note">{unsearched}</p>}
+      {isOver && over && <p className="sp-note">{over}</p>}
       <Rows
         box={main}
         groups={groups}

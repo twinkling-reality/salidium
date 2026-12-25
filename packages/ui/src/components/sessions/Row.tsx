@@ -39,6 +39,26 @@ function placeIn(text: string, word: string): [from: number, to: number] {
   return [0, 0];
 }
 
+/** Quoted words, and in them the one that was searched. */
+function Marked({ text, word }: { text: string; word: string }) {
+  const [at, end] = placeIn(text, word);
+  return (
+    <>
+      <Soft text={text.slice(0, at)} />
+      <mark>
+        <Soft text={text.slice(at, end)} />
+      </mark>
+      <Soft text={text.slice(end)} />
+    </>
+  );
+}
+
+/** Whether the search found its word in the title itself. Then the title shows it. */
+function isInTitle(hit: Hit, title: string, word: string): boolean {
+  const same = inOneLine(hit.text).trim() === inOneLine(title).trim();
+  return (hit.in === 'name' || same) && placeIn(title, word)[1] > 0;
+}
+
 /** The place where the search found its word. The piece begins and ends between words. */
 function HitLine({ hit, word }: { hit: Hit; word: string }) {
   const text = inOneLine(hit.text).trim();
@@ -148,8 +168,21 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
   );
 }
 
-/** So many letters of a project's name fit into a line of its column. */
-const LINE = 15;
+/** So much of a project's name fits into a line of its column, counted in small letters. */
+const LINE = 14;
+const roomOf = (sign: string) => {
+  if (sign > '\u1100' && sign !== '…') return 2;
+  return /[MWmw@]/.test(sign) ? 1.6 : /[A-Z]/.test(sign) ? 1.3 : 1;
+};
+/** So many of these signs fit into a line. */
+function fitting(signs: readonly string[]): number {
+  let room = LINE;
+  const at = signs.findIndex((sign) => {
+    room -= roomOf(sign);
+    return room < 0;
+  });
+  return at < 0 ? signs.length : at;
+}
 
 /**
  * The name of a project in two lines at most. It breaks where a word of it ends, if both lines have
@@ -158,11 +191,13 @@ const LINE = 15;
 export function twoLines(name: string): [first: string, second: string] {
   const all = [...name];
   const part = (from: number, to?: number) => all.slice(from, to).join('');
-  if (all.length <= LINE) return [name, ''];
-  if (all.length > 2 * LINE) return [`${part(0, LINE - 1)}…`, part(-LINE)];
-  for (let at = LINE; at >= all.length - LINE; at--)
+  const end = fitting(all);
+  if (end === all.length) return [name, ''];
+  const start = all.length - fitting(all.toReversed());
+  if (start > end) return [`${part(0, fitting(['…', ...all]) - 1)}…`, part(start)];
+  for (let at = end; at >= start; at--)
     if (/[-_./ ]/.test(all[at - 1] ?? '')) return [part(0, at), part(at)];
-  return [part(0, LINE), part(LINE)];
+  return [part(0, end), part(end)];
 }
 
 function Project({ name }: { name: string }) {
@@ -258,6 +293,8 @@ export const Row = memo(function Row({
   const short = (text: string) => near(text, { cwd: root, project });
   const last = (session && lastOf(session)) ?? hit?.last;
   const title = row ? (row.name ?? row.first) : (session?.title ?? hit?.title);
+  const named = title ? short(title) : (say.noRequest(title) ?? '');
+  const inTitle = hit && isInTitle(hit, named, word);
   const latest = row && say.latest(row);
   const ends = row && say.ends(row);
   return (
@@ -275,14 +312,16 @@ export const Row = memo(function Row({
           program={mixed ? session?.provider : undefined}
         />
         <div className="sp-what">
-          <Words className="sp-title" text={title ? short(title) : (say.noRequest(title) ?? '')} />
+          <p className="sp-title" {...written(named)}>
+            {inTitle ? <Marked text={named} word={word} /> : <Soft text={named} />}
+          </p>
           {row?.name && row.first && <Words className="sp-latest" text={short(row.first)} />}
           {latest && (
             <Words className="sp-latest" text={short(row.latest ?? '')} before={<>{latest} </>} />
           )}
           {row && <Needs row={row} last={last ?? ''} short={short} />}
           {ends && <Words className="sp-ends" text={ends} />}
-          {hit && <HitLine hit={hit} word={word} />}
+          {hit && !inTitle && <HitLine hit={hit} word={word} />}
         </div>
         {row ? (
           <Recorded row={row} last={last ?? ''} />

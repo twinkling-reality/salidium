@@ -7,7 +7,7 @@ import {
   unreadableSummary,
 } from '@salidium/core/testing/examplePages';
 import type { Found, SessionLines, SessionSummary, StreamMessage } from '@salidium/protocol';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiClient } from '../../api/client.ts';
 import { useAppStore } from '../../store/appStore.ts';
@@ -16,7 +16,7 @@ import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { Pages } from '../Pages.tsx';
 import { say } from '../session/parts.tsx';
 import { twoLines } from './Row.tsx';
-import { followLines, useList } from './useSessions.ts';
+import { followLines, scrolled, useList } from './useSessions.ts';
 
 vi.mock('../../store/sessionStoreHelpers.ts', async (load) => {
   const real = await load<typeof import('../../store/sessionStoreHelpers.ts')>();
@@ -47,7 +47,7 @@ async function open(
     total?: number;
     waiting?: number;
     now?: number;
-    find?: (word: string, after: string | null) => Found | undefined;
+    find?: (word: string, after: string | null) => Found | Promise<Found> | undefined;
   } = {},
 ) {
   const held = new Map(sessions.map((one) => [one.id, one]));
@@ -99,7 +99,7 @@ async function open(
       return Response.json(lines);
     }
     if (pathname === '/api/sessions/find') {
-      const found = find?.(searchParams.get('q') ?? '', searchParams.get('after'));
+      const found = await find?.(searchParams.get('q') ?? '', searchParams.get('after'));
       return found ? Response.json(found) : new Response(null, { status: 500 });
     }
     if (pathname.endsWith('/put-away')) return new Response(null, { status: daemon.putAway });
@@ -114,7 +114,13 @@ async function open(
   );
   useAppStore.setState({ api: new ApiClient('key') });
   await close?.();
-  const page = await mountWithMiniDom(<Pages hash="#/" now={now} replace={() => {}} />);
+  let go: (hash: string) => void = () => {};
+  function Shown() {
+    const [hash, setHash] = useState('#/');
+    go = setHash;
+    return <Pages hash={hash} now={now} replace={() => {}} />;
+  }
+  const page = await mountWithMiniDom(<Shown />);
   close = page.unmount;
   const until = async (isSo: () => boolean) => {
     const end = Date.now() + 4_000;
@@ -124,7 +130,7 @@ async function open(
     }
   };
   await until(() => useAppStore.getState().sessionsLoaded);
-  return { ...page, daemon, until };
+  return { ...page, daemon, until, go: (hash: string) => act(async () => go(hash)) };
 }
 
 // The small document finds no rows, so nothing here speaks of their places. A real browser does.
@@ -208,6 +214,16 @@ describe('the list of sessions', () => {
       const times = ids.map((id) => lastOf.get(id) ?? '');
       expect(times).toEqual(times.toSorted().reverse());
     }
+  });
+
+  it('keeps how far one was, also when the page goes before the browser told it', async () => {
+    const page = await open(summaries);
+    Object.assign(page.findByAttr('class', 'sp-main sp-list session-content') ?? {}, {
+      scrollTop: 300,
+    });
+    await page.go(`#/s/${encodeURIComponent(passed.page.id)}`);
+    expect(page.html()).not.toContain('sp-list');
+    expect(scrolled.page).toBe(300);
   });
 
   it('gives in each row the time as short as it can be under its title', async () => {
@@ -297,9 +313,13 @@ describe('the list of sessions', () => {
   it.each([
     ['ledger', 'ledger', ''],
     ['salidium-understanding', 'salidium-', 'understanding'],
-    ['understandinglane', 'understandingla', 'ne'],
-    ['lane-understanding-b-e32bcc', 'lane-understand', 'ing-b-e32bcc'],
-    ['a-very-long-name-of-a-project-with-an-end', 'a-very-long-na…', 'ect-with-an-end'],
+    ['understandinglane', 'understandingl', 'ane'],
+    ['lane-understanding-b-e32bcc', 'lane-understan', 'ding-b-e32bcc'],
+    ['a-very-long-name-of-a-project-with-an-end', 'a-very-long-n…', 't-with-an-end'],
+    // Large and wide letters take more room.
+    ['WWWWWWWWWWWWWWWW', 'WWWWWWWW', 'WWWWWWWW'],
+    ['W'.repeat(40), 'WWWWWWWW…', 'WWWWWWWW'],
+    ['潮汐表の週番号を計算する', '潮汐表の週番号', 'を計算する'],
   ])('gives the project %j two lines at most', (name, ...lines) => {
     expect(twoLines(name)).toEqual(lines);
   });
@@ -813,9 +833,42 @@ describe('the search in all sessions', () => {
       expect(row).toContain(part);
   });
 
+  it('marks the word in a title that holds it, and does not repeat the title', async () => {
+    const title = 'Round the tide table';
+    const line = 'Round the tide table to whole centimetres.';
+    const answer = found([
+      hit('named', { in: 'name', text: title, title }),
+      hit('told', { in: 'request', text: title, title }),
+      hit('longer', { in: 'request', text: line, title }),
+      // What the search found is in a part of the name that the row does not show.
+      hit('apart', { in: 'name', text: title, title: 'Tables' }),
+    ]);
+    const page = await open(summaries, { find: () => ({ ...answer, word: 'tide' }) });
+    await type('tide');
+    await page.until(() => page.html().includes('data-session="apart"'));
+    for (const [id, inTitle] of [
+      ['named', true],
+      ['told', true],
+      ['longer', false],
+      ['apart', false],
+    ] as const) {
+      const row = rowIn(page.html(), id);
+      expect(row.split('<mark>').length, id).toBe(2);
+      expect(row.includes('sp-hit'), id).toBe(!inTitle);
+      expect(row, id).toContain('<mark>tide</mark>');
+      if (inTitle) expect(textOf(row).split(title).length, id).toBe(2);
+    }
+  });
+
   it('goes on until all sessions are searched, and adds the numbers', async () => {
     const answers: Record<string, Found> = {
-      start: found([hit(passed.page.id)], { of: 250, next: 'x', part: 1, waiting: 4, more: 2 }),
+      start: found([hit(passed.page.id, { text: 'half a cent' })], {
+        of: 250,
+        next: 'x',
+        part: 1,
+        waiting: 4,
+        more: 2,
+      }),
       x: found([hit(failed.page.id)], { of: 50, part: 2, waiting: 4 }),
     };
     const page = await open(summaries, { find: (_, after) => answers[after ?? 'start'] });
@@ -828,8 +881,16 @@ describe('the search in all sessions', () => {
     });
     await page.until(() => textOf(page.html()).includes(say.found(whole)));
     const text = textOf(page.html());
-    expect(text).toContain(say.unsearched(whole));
-    expect(text).toContain(say.andMore(2, 'session'));
+    // What was not searched matters less than what was found, so it is the last to be said.
+    const order = [
+      say.found(whole),
+      'half a cent',
+      say.andMore(2, 'session'),
+      say.unsearched(whole),
+    ];
+    const places = order.map((one) => text.indexOf(one ?? 'none'));
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+    expect(places).not.toContain(-1);
     expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual([
       'GET find?q=cent',
       'GET find?q=cent&after=x',
@@ -860,11 +921,36 @@ describe('the search in all sessions', () => {
     await page.until(() => page.html().includes('<mark>'));
     expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual(['GET find?q=cent']);
     await type('euro');
-    // The rows of the word before stay until there are new ones, and nobody takes them for its result.
+    // The rows of the word before stay until there are new ones, and the line over them names it.
     expect(page.html()).toContain('<mark>cent</mark>');
-    expect(textOf(page.html())).not.toContain(say.found(answers.cent as Found));
-    expect(textOf(page.html())).toContain(say.searching(0, summaries.length));
+    expect(textOf(page.html())).toContain(say.found(answers.cent as Found));
+    expect(page.html()).toContain('aria-busy="true"');
     await page.until(() => textOf(page.html()).includes(say.found(answers.euro as Found)));
+  });
+
+  it('says how far a search is only when it takes long', async () => {
+    const first = found([hit(passed.page.id)], { of: 2, next: 'x' });
+    const waits: Array<(answer: Found) => void> = [];
+    const page = await open(summaries, {
+      find: () => new Promise((done) => waits.push(done)),
+    });
+    const text = () => textOf(page.html());
+    const nothing = say.searching(0, summaries.length) ?? 'none';
+    const begins = Date.now();
+    await type('cent');
+    await page.until(() => waits.length === 1);
+    expect(text()).toContain(say.many(summaries.length, 'session'));
+    expect(text()).not.toContain(nothing);
+    await page.until(() => text().includes(nothing));
+    expect(Date.now() - begins).toBeGreaterThanOrEqual(1_000);
+    // A part of the answer says how far it is at once now, because it is slow already.
+    await act(async () => waits[0]?.(first));
+    await page.until(() => waits.length === 2);
+    expect(text()).toContain(say.found(first));
+    expect(text()).toContain(say.searching(2, summaries.length));
+    await act(async () => waits[1]?.(found([], { of: 1 })));
+    await page.until(() => !page.html().includes('aria-busy="true"'));
+    expect(text()).not.toContain(say.searching(2, summaries.length));
   });
 
   it('says that the search failed, over all sessions, as long as its word stands in the field', async () => {
@@ -874,7 +960,7 @@ describe('the search in all sessions', () => {
     const rows = () => groupsOf(page.html()).flatMap(([, list]) => list).length;
     const every = rows();
     await type('euro');
-    expect(textOf(page.html())).toContain(say.searching(0, summaries.length));
+    expect(textOf(page.html())).toContain(say.many(summaries.length, 'session'));
     await page.until(() => textOf(page.html()).includes(why));
     expect(textOf(page.html())).toContain(say.unfound(summaries.length, summaries.length));
     expect(rows()).toBe(every);
