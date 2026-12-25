@@ -40,21 +40,33 @@ test('More leads into the Explorer, and Back leads to the sessions again', async
   await expect(more).toBeFocused();
 });
 
+/** What an update does to the interface: every part of it has another name, and the page names the new ones. */
+async function update(page: Page): Promise<void> {
+  const named = (text: string) => text.replace(/([\w-]+-[\w-]{8}\.(?:js|css))(?=["'`])/g, '$1?new');
+  await page.route(
+    (url) => url.pathname === '/' || (url.search === '?new' && url.pathname.endsWith('.js')),
+    async (route) => {
+      const answer = await route.fetch();
+      await route.fulfill({ response: answer, body: named(await answer.text()) });
+    },
+  );
+}
+
 for (const gone of ['program', 'styles'] as const)
   test(`an Explorer whose ${gone} an update took away says how it comes back`, async ({
     page,
     daemon,
   }) => {
-    // A new version gives this file another name. A page that stayed open asks for the old one.
-    const file = gone === 'program' ? /\/ExplorerFrame-[^/]*\.js$/ : /\/ExplorerFrame-[^/]*\.css$/;
-    await page.route(file, (route) =>
+    // A page that stayed open asks for the part by its old name.
+    const old = gone === 'program' ? /\/ExplorerFrame-[^/]*\.js$/ : /\/ExplorerFrame-[^/]*\.css$/;
+    await page.route(old, (route) =>
       route.fulfill({ status: 404, headers: { 'cache-control': 'no-store' }, body: '' }),
     );
     await openAddress(page, `${daemon.url}/#/explore?token=${daemon.token}`);
     const reload = page.getByRole('button', { name: LABELS.reload, exact: true });
     await expect(reload).toBeVisible();
     await expect(page.getByRole('link', { name: LABELS.sessions, exact: true })).toBeVisible();
-    await page.unroute(file);
+    await update(page);
     await reload.click();
     await expect(explorer(page)).toBeVisible();
   });
