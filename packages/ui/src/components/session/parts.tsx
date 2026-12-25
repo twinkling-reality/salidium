@@ -164,10 +164,10 @@ export function Raw({ id }: { id?: string }) {
 }
 
 /** A hole in a recorded text: how much is missing, and the record that still holds it. */
-export function Gap({ gap }: { gap: NonNullable<Words['gap']> }) {
+export function Gap({ gap, left }: { gap: NonNullable<Words['gap']>; left?: number }) {
   return (
     <>
-      <p className="sp-note">{say.gap(gap)}</p>
+      <p className="sp-note">{say.gap(gap, left)}</p>
       <Raw id={gap.raw} />
     </>
   );

@@ -18,7 +18,7 @@ const nothing: After = { changed: [], perhaps: [], wrote: [], others: [], pauses
 
 /** The recorded facts as text, without what stands behind a press, and the names of the presses. */
 async function shows(facts: Partial<Facts>) {
-  const shown = await openPages(`#/next/s/${encodeURIComponent(page.id)}`, [
+  const shown = await openPages(`#/s/${encodeURIComponent(page.id)}`, [
     { ...example, page: { ...page, facts: { ...page.facts, others: [], ...facts } } },
   ]);
   const html = shown
@@ -69,6 +69,28 @@ describe('what came after several groups of runs', () => {
     for (const once of ['bin/parcel.js', 'cart.ts'])
       expect(lines.filter((line) => line === once)).toHaveLength(1);
     expect(lines.filter((line) => /^Copy the .*command/.test(line))).toHaveLength(1);
+  });
+});
+
+describe('a number that was changed in a test', () => {
+  it('stands directly after the runs', async () => {
+    const lines = await shows({
+      runs: [run('npm test', 0)],
+      after: [nothing],
+      numbers: [{ path: 'test/edi.test.js', before: 'is(1353)', now: 'is(1352)' }],
+      started: [{ label: 'npx tsc --watch', at: first.at }],
+      others: [{ path: 'src/a.ts', session: 'other', name: 'Another', at: first.at, tree: 'same' }],
+      cut: 1,
+    });
+    const at = [
+      'npm test',
+      'A number in a test file was changed',
+      'npx tsc --watch',
+      'src/a.ts',
+      '1 long command is recorded only in part.',
+    ].map((line) => lines.indexOf(line));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
   });
 });
 
