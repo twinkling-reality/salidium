@@ -28,8 +28,19 @@ const COUNTED_PASS = new RegExp(
   String.raw`(?<![\d./])\d{1,6}(?:\s*(?:/|of)\s*\d{1,6})?\s+(?:(?:tests?|specs?|checks?|cases?)\s+)?(?:(?:are|is|now|still|all|have|has)\s+){0,3}${PASS_WORD}\b`,
   'i',
 );
-const COUNTED_FAIL =
-  /(?<![\d./])(\d{1,6})(?:\s*(?:\/|of)\s*\d{1,6})?\s+(?:(?:tests?|specs?|checks?|cases?)\s+)?(?:(?:are|is|now|still|have|has)\s+){0,2}(?:fails?|failed|failing|failures?|red|broken)\b/i;
+const NUMBER = String.raw`\d{1,6}|one|two|three|four|five|six|seven|eight|nine|ten`;
+const COUNTED_FAIL = new RegExp(
+  String.raw`(?<![\d./])\b(${NUMBER}|some|several)(?:\s*(?:/|of)\s*(?:${NUMBER}|them))?\s+(?:(?:tests?|specs?|checks?|cases?)\s+)?(?:(?:are|is|now|still|have|has)\s+){0,2}(?:fails?|failed|failing|failures?|red|broken)\b`,
+  'i',
+);
+/**
+ * A pass of a part, which owns that the rest did not: "3 of 4", "most", "all but one". The same
+ * number twice is all of them.
+ */
+const PARTLY = new RegExp(
+  String.raw`(?<![\d./])\b(${NUMBER})(?:\s*/\s*|\s+of\s+(?:the\s+)?)(?!\1\b)(?:${NUMBER})\b|\b(?:some|most|many)\s+(?:of\s+)?(?:the\s+)?${NOUN}|\b(?:except|apart from|all but)\b`,
+  'i',
+);
 const NEGATED =
   /\b(?:not|never|should|will|would|until|once|need to|needs to|make sure|to see if|whether|if|when|unless)\b|n't\b/i;
 /** A failure that is told as history. */
@@ -52,12 +63,12 @@ export function readCheckClaim(text: string): CheckClaim {
   // "Tests, lint and typecheck pass" says it of all three.
   let listed: string[] = [];
   for (const clause of text.split(
-    /[.!?](?:\s+|$)|[;\n]+|,\s+|\s+(?:and|but|while|though|because)\s+/i,
+    /[.!?](?:\s+|$)|[;\n]+|,\s+(?!except\b|apart\b)|\s+(?:and|(?<!\ball\s)but|while|though|because)\s+/i,
   )) {
     const spoken = ANY_NOUN.exec(clause)?.[1]?.toLowerCase();
     const pass = PASS.exec(clause) ?? COUNTED_PASS.exec(clause);
     const failed = COUNTED_FAIL.exec(clause);
-    const fail = failed && Number(failed[1]) > 0 ? failed : failed ? null : FAIL.exec(clause);
+    const fail = failed && Number(failed[1]) !== 0 ? failed : failed ? null : FAIL.exec(clause);
     const noun = spoken ?? lastNoun;
     lastNoun = noun;
     if (!noun) continue;
@@ -65,6 +76,7 @@ export function readCheckClaim(text: string): CheckClaim {
       match !== null && !NEGATED.test(clause.slice(0, match.index));
     const fails = said(fail) && fail !== null && !REPAIRED.test(clause.slice(0, fail.index));
     const passes = said(pass);
+    if (passes && PARTLY.test(clause)) claim.fails = true;
     if (!fails && !passes) {
       const alone = clause.trim().split(/\s+/).length <= 4;
       listed = alone && spoken ? [...listed, spoken] : [];
