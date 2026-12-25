@@ -45,6 +45,23 @@ describe('a value goes where it gets into the sensitive file', () => {
   });
 });
 
+describe('a value goes that a program is told to put in', () => {
+  it.each([
+    ['by jq', "jq -n --arg r mango-tango '{$r}' > credentials.json"],
+    ['by jq in quotes', 'jq -n --arg r "mango-tango" \'{$r}\' > credentials.json'],
+    ['by awk', "awk -v r=mango-tango '{sub(/A/, r)}1' .env > t && mv t .env"],
+    ['by the script of awk', 'awk \'{gsub("A","mango-tango")}1\' .env.template > .env'],
+    ['by perl', 'perl -pe "s/A/mango-tango/" .env.template > .env'],
+    [
+      'by kubectl',
+      'kubectl create secret generic app --from-literal=a=mango-tango --from-literal "b=mango x" -o yaml > secret.yaml',
+    ],
+    ['by helm', 'helm template app --set a=mango-tango > secrets.yaml'],
+  ])('%s', (_, command) => {
+    expect(withoutSensitiveWrites(command)).not.toContain('mango');
+  });
+});
+
 describe('a value stays that goes elsewhere', () => {
   const HIDDEN = '[contents suppressed: sensitive file or credential dump]';
   it.each([

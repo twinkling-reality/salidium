@@ -212,6 +212,28 @@ describe('what a script puts into a sensitive file goes', () => {
   });
 });
 
+describe('a short value of a script goes, and what is no value stays', () => {
+  it.each([
+    [
+      "env = {'NAME': 'mango', 'route': 'mango1'}\nopen('.env', 'w', encoding='utf-8').write('\\n'.join(k + v for k, v in env.items()))",
+      ["'NAME'", "'route'", "'utf-8'", "'\\n'"],
+    ],
+    [
+      "s = open('.env').read()\nPath('.env').write_text(s + 'mango', encoding='utf-8')",
+      ["'utf-8'"],
+    ],
+  ])('%j', (script, kept) => {
+    const out = withoutSensitiveWrites(`python3 - <<'END'\n${script}\nEND`);
+    expect(out).not.toContain('mango');
+    for (const text of kept) expect(out).toContain(text);
+  });
+
+  it('also one that the shell puts into the script', () => {
+    const command = 'V="mango x"; python3 - <<END\nopen(".env", "a").write("A=$V and more")\nEND';
+    expect(withoutSensitiveWrites(command)).not.toContain('mango');
+  });
+});
+
 /** Uses of the name of a sensitive file that write nothing into it. */
 const READ_IN_PYTHON = [
   "environ.Env.read_env('.env')",
