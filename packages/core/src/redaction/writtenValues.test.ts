@@ -2,7 +2,7 @@ import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { resultReader, sameEnds } from './facts.ts';
 import { redactEvent } from './redactEvent.ts';
-import { createRedactor } from './redactText.ts';
+import { createRedactor, namesCredential } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
@@ -243,6 +243,75 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(text).not.toContain('mango');
     expect(text).toContain(SUPPRESSED);
     expect(text).toContain((output.split('\n')[0] ?? '').split(/[ =:]/)[0]);
+  });
+
+  describe('by the name of its setting', () => {
+    const isHidden = (name: string, value = 'quietheron') =>
+      !said(`echo "${name}=${value}" >> .env && ./show`, `it is ${value}\n`).includes(value);
+    const both = (names: string): Array<[name: string]> =>
+      names
+        .trim()
+        .split(/\s+/)
+        .map((name) => [name]);
+
+    // The redactor of texts says the same of all of these.
+    it.each(
+      both(`
+        DB_PASS_MAIN ADMIN_PASSWORDS API_KEY_OPENAI PASSWORD_DB SECRETS SMTP_PASSWORD_LIVE TOKEN_GITHUB
+        KEYSTORE_PASSWORDS DB_PASSWORT KENNWORT MOT_DE_PASSE CONTRASENA tokenValue PGPASSWORD PGPASS
+        DBPASS_LIVE MYSQL_PWD APIKEYS SECRET_KEY_BASE JWT_SECRET_V2 AUTH_TOKEN_CI NPM_TOKEN_RO
+        ACCESS_TOKEN_SECRET VAULT_SECRET_ID HASH_SALT_2 CARD_PIN WIFI_PSK SEED_PHRASE GITHUB_PAT DB_CREDS
+        GOOGLE_CREDENTIALS_JSON GPG_PASSPHRASE PASSCODES PRIVATE_KEY_PEM SSH_PRIVATE_KEYS
+        ENCRYPTION_KEY_CURRENT REFRESH_TOKENS WEBHOOK_SECRET_EU PASSWORD_HASH AUTH_USER
+        KEY_FILE_PASSWORD PASS_2 api.key.live auth-token-prod`),
+    )('%s holds a secret', (name) => {
+      expect([isHidden(name), namesCredential(name, 'quietheron')]).toEqual([true, true]);
+    });
+
+    it.each(
+      both(`
+        KEYBOARD_LAYOUT AUTH_PROVIDER TOKEN_LIMIT MONKEY_BARS PASSENGERS COMPASS COMPASS_HEADING
+        BYPASS_CACHE TURKEY HOCKEY_LEAGUE KEYWORDS KEYCLOAK_REALM KEYSTORE_PATH AUTHOR AUTHORITY
+        AUTHOR_NAME TOKENIZER PASSIVE_MODE PINO_LEVEL SPIN PINNED_VERSION PATTERN PATH_PREFIX ERROR_CODE
+        AUTH_HEADER AUTH_URL AUTH_URI AUTH_TYPE AUTH_ISSUER TOKEN_TTL TOKEN_TTL_SECONDS TOKEN_EXPIRY
+        TOKEN_COUNT PASSWORD_POLICY PASSWORD_MIN_LENGTH PASSWORD_FILE SECRET_NAME SECRETS_PATH KEY_PREFIX
+        API_KEY_HEADER MASTER_KEY_ID`),
+    )('%s holds none', (name) => {
+      expect([isHidden(name), namesCredential(name, 'quietheron')]).toEqual([false, false]);
+    });
+
+    // In any text the name is asked only for its end, and one more word there may as well stand for
+    // the place where the secret is used. Here it is a setting, of which each part says something.
+    it.each<[name: string, isSecret: boolean, why: string]>([
+      ['TOKEN_LIMIT_MAX', false, 'a part in the middle says that it is a limit'],
+      ['PASSWORD_FILE_OLD', false, 'a part in the middle says that it is a file'],
+      ['AUTH_PROVIDER_MAIN', false, 'a part in the middle says that it is a provider'],
+      ['tokenLimit', false, 'a capital begins a part'],
+      ['passwordFile', false, 'a capital begins a part'],
+      ['apiKeyOpenai', true, 'a capital begins a part'],
+    ])('%s is read by its parts', (name, isSecret) => {
+      expect([isHidden(name), namesCredential(name, 'quietheron')]).toEqual([isSecret, !isSecret]);
+    });
+
+    it.each([
+      ['MAX_TOKENS', '200000'],
+      ['MAX_TOKENS_PER_REQUEST', '200000'],
+      ['maxTokens', '200000'],
+      ['AUTH_GUARD', 'enabled'],
+    ])('a number of tokens and a switch are none: %s=%s', (name, value) => {
+      expect(isHidden(name, value)).toBe(false);
+    });
+
+    it('a number is one behind the name of a secret', () => {
+      expect(isHidden('LOGIN_PIN_MAIN', '492817')).toBe(true);
+    });
+
+    it('the ordinary words of an address are none, and its password is', () => {
+      const command =
+        'echo "OAUTH_MAIN=https://shop:quietheron@login.example.com/callback" >> .env';
+      const output = 'the callback of login.example.com with quietheron';
+      expect(said(command, output)).toBe(`the callback of login.example.com with ${SUPPRESSED}`);
+    });
   });
 
   it.each([

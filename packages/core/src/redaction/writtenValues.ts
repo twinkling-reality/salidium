@@ -1,6 +1,6 @@
 import { spend } from '../shell/readingSteps.ts';
 
-import { createRedactor, type Redactor } from './redactText.ts';
+import { createRedactor, namesCredential, type Redactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import { sensitiveEdits, shellWords, withoutSensitiveWrites } from './sensitiveWrites.ts';
 
@@ -22,17 +22,15 @@ const NAME_BEFORE = /(?:^|[^\w.-])([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*["'`]?$
  */
 const ADDRESS =
   /:\/\/([^\s/:@]{0,300}):(?!\d{1,5}(?:[/\s]|$))([^@]{1,2000}(?:@[^\s/@"'`\\,;?&]+)*)@(?:[^\s/@"'`]*\/([\w-]+))?/g;
-/** The word stands at the end: `AUTH_PROVIDER=github` and `KEYBOARD_LAYOUT=compact` are no secrets. */
-const CREDENTIAL =
-  /(?:secret|token|pass(?:word|wd|phrase|code)?|pwd?|credentials?|key|salt|auth|pin)(?:[_-]?(?:\d+|v\d+|base|old|new|prod|dev|test|staging))?$/i;
 const IS_SETTING = /^[A-Z][A-Z0-9_]*$/;
-const PATH = /^(?:\.{0,2}|~)\//;
+/** The parts of a path and of an address are names of folders and hosts. */
+const PLACE = /^(?:(?:\.{0,2}|~)\/|[a-z][\w+.-]*:\/\/)/i;
 /** What no word holds, though a password can. */
 const BETWEEN_WORDS = /[\s"'`\\;,(){}<>=[\]|$]/;
 const VARIABLE = /\$(?:\w+|\{[^}]*\})/;
 /** Values that say nothing, also where the name of the setting is that of a credential. */
 const SAYS_NOTHING =
-  /^(?:passw(?:or)?d|secret|token|changeme|example|test(?:ing)?|admin|root|default|postgres|localhost|development|production|staging)$/i;
+  /^(?:passw(?:or)?d|secret|token|changeme|example|test(?:ing)?|admin|root|default|postgres|localhost|development|production|staging|enabled|disabled|required)$/i;
 /** A word, a number, `node20`, `4o` or `myAppName`: what a name or an address is made of. */
 const ORDINARY =
   /^(?:[A-Za-z]?[a-z]{0,20}|[A-Z]{1,20}|\d{1,11}|[a-z]{1,4}\d{1,4}|\d{1,4}[a-z]{1,2}|[a-z]+(?:[A-Z][a-z]+){1,6})$/;
@@ -53,6 +51,19 @@ function isDistinctive(word: string): boolean {
 /** Whether a part of a value is no ordinary word or number, whatever signs stand between them. */
 const isUnusual = (value: string): boolean =>
   value.split(/[^\p{L}\p{N}]+/u).some((part) => !ORDINARY.test(part));
+
+/**
+ * Whether a setting holds a secret, by its name. A word for one counts wherever it stands, as in
+ * `DB_PASS_MAIN`, unless a part behind it says that the setting is only about one, as in
+ * `TOKEN_LIMIT_MAX`. So the name is asked anew with each part from the last such word on.
+ */
+function namesSecret(name: string, value: string): boolean {
+  const parts = name.replace(/([a-z\d])(?=[A-Z])/g, '$1_').split(/[_.-]+/);
+  spend(parts.length * name.length);
+  const word = parts.findLastIndex((part) => namesCredential(part, value));
+  const starts = parts.map((_, i) => parts.slice(0, i + 1).join('_'));
+  return word >= 0 && starts.slice(word).every((start) => namesCredential(start, value));
+}
 
 /** A text in quotes, up to the next one of its kind. In YAML two single ones stand for one. */
 const IN_QUOTES =
@@ -170,9 +181,8 @@ function writtenBy(command: string): Written | undefined {
       value,
       (one) => one.length >= LEAST_OF_CREDENTIAL && (!/^[$(]/.test(one) || isUnusual(one)),
     );
-    // The parts of a path are the names of folders.
     for (const [word] of value.matchAll(WORD))
-      for (const one of [word, ...word.split('/').filter((p) => !PATH.test(word) || isUnusual(p))])
+      for (const one of [word, ...word.split('/').filter((p) => !PLACE.test(word) || isUnusual(p))])
         if (one.length >= LEAST_OF_CREDENTIAL && !SAYS_NOTHING.test(one) && !one.includes('$')) {
           known.add(one);
           secrets.add(one);
@@ -195,8 +205,9 @@ function writtenBy(command: string): Written | undefined {
         const values = names.get(name) ?? new Set();
         names.set(name, values);
         for (const value of new Set(valuesAt(line, index + whole.length))) {
-          values.add(value.replace(CLOSES, ''));
-          if (CREDENTIAL.test(name)) learnSecret(value);
+          const bare = value.replace(CLOSES, '');
+          values.add(bare);
+          if (namesSecret(name, bare)) learnSecret(value);
           else
             learn(
               value,

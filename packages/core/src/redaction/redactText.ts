@@ -191,7 +191,7 @@ const ABOUT_CREDENTIAL =
 const TOKEN_COUNT = /(?:^|[_.-])(?:max|min|num|total|input|output|context|prompt|completion)[_.-]/i;
 
 /** Whether the name of the key after an empty one says that its value is a credential. */
-function namesCredential(name: string, value: string): boolean {
+export function namesCredential(name: string, value: string): boolean {
   if (NAMES_CREDENTIAL.test(name)) return true;
   if (!CREDENTIAL_IN_NAME.test(name) || ABOUT_CREDENTIAL.test(name)) return false;
   if (/tokens$/i.test(name) && TOKEN_COUNT.test(name) && /^\d{1,7}$/.test(value)) return false;

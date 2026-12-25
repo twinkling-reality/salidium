@@ -406,12 +406,16 @@ line, without what that writes into a sensitive file.
 The output of such a command can repeat what it wrote: a script says what it set, an interpreter quotes
 the line that it could not run. So the written values are taken out of it too
 (`packages/core/src/redaction/writtenValues.ts`): a value that could be nothing else, wherever it stands,
-also within a longer word, and the value of a setting whose name ends in a word such as `PASSWORD`,
-`TOKEN` or `KEY`. An ordinary word, a word with a number, an address or a host name, such as
-`production`, `quiet-heron-52w` or `localhost:3000`, goes only behind the name of its setting. The command
-as it ran is held in memory for this and never stored. In stored history a command and its first result
-are cleaned in one write, unless more than 500 events lie between them. Where a command has two results
-and the cleaning is stopped between them, the second one keeps the value.
+also within a longer word, and the value of a setting whose name has a word such as `PASSWORD`, `TOKEN`
+or `KEY` in it (`DB_PASS_MAIN`), unless a word behind that says that the setting is only about one
+(`TOKEN_LIMIT`, `PASSWORD_FILE`). The words are those of the general redactor. An ordinary word, a word
+with a number, an address or a host name, such as `production`, `quiet-heron-52w` or `localhost:3000`,
+goes only behind the name of its setting. The general redactor and this rule both read the output as it
+was printed, and what either finds goes, because neither would know the rest of a password again of which
+the other had taken a part. The command as it ran is held in memory for this and never stored. In stored
+history a command and its first result are cleaned in one write, unless more than 500 events lie between
+them. Where a command has two results and the cleaning is stopped between them, the second one keeps the
+value.
 
 Of an output that is withheld, the lines that say how a step ended stay. Of a line that begins with
 something else, such as the last line of a file without a line end, only that part stays. In what
