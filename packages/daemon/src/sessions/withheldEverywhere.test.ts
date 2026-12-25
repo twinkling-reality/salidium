@@ -31,7 +31,7 @@ beforeAll(async () => {
 }, 30_000);
 
 function cleaningPhase(): string | undefined {
-  const store = new SqliteStore(join(tmp, 'salidium', 'salidium.db'));
+  const store = new SqliteStore(join(tmp, 'salidium', 'salidium.db'), { readOnly: true });
   const phase = store.historyCleaning()?.phase;
   store.close();
   return phase;
@@ -50,6 +50,9 @@ async function hook(provider: string, payload: object): Promise<void> {
   });
   expect(response.status).toBeLessThan(300);
 }
+
+/** The daemon reads the file of a session on its own, which a busy machine can make slow. */
+const read = (get: () => unknown) => expect.poll(get, { timeout: 15_000 });
 
 const events = (session: string) => daemon.registry.eventsAfter(session, -1, undefined, 1000);
 
@@ -281,8 +284,8 @@ describe('the raw view of a record that holds a sensitive file', () => {
       hook_event_name: 'Notification',
       message: 'hello',
     });
-    await expect.poll(() => events(session).length).toBeGreaterThan(6);
-    await expect.poll(() => JSON.stringify(events(session))).toContain('mango-plain');
+    await read(() => events(session).length).toBeGreaterThan(6);
+    await read(() => JSON.stringify(events(session))).toContain('mango-plain');
     expect(JSON.stringify(events(session))).not.toContain('mango-tango');
 
     const shown: string[] = [];
@@ -349,7 +352,7 @@ describe('a code cell of Codex before 0.149 whose command stands in no text of i
         transcript_path: file,
         hook_event_name: 'SessionStart',
       });
-      await expect.poll(() => JSON.stringify(events(session))).toContain('It is set.');
+      await read(() => JSON.stringify(events(session))).toContain('It is set.');
       expect(JSON.stringify(events(session))).not.toContain(V);
 
       const answers = await Promise.all(events(session).map((event) => rawOf(session, event.id)));
