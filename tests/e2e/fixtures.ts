@@ -4,6 +4,7 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test as base, expect } from '@playwright/test';
 import { EventBuilder } from '../../packages/core/dist/testing/eventBuilders.js';
+import { type ExamplePage, exampleSummary } from '../../packages/core/dist/testing/examplePages.js';
 import { type DaemonHandle, startDaemon } from '../../packages/daemon/dist/index.js';
 import type { CanonicalEvent } from '../../packages/protocol/dist/index.js';
 
@@ -15,9 +16,15 @@ export interface BrowserDaemon {
   salidiumHome: string;
   primarySession: string;
   appendEdit(path: string): void;
+  /** Records something new in a session, so that a page that shows it asks again. */
+  touch(session: string): void;
 }
 
-type WorkerFixtures = { daemon: BrowserDaemon };
+type WorkerFixtures = {
+  daemon: BrowserDaemon;
+  /** The program that is started as `claude`. A file of tests hands in its own with `test.use`. */
+  claude: string;
+};
 
 function titled(event: CanonicalEvent, title: string): CanonicalEvent {
   if (event.kind !== 'session.started') return event;
@@ -25,8 +32,9 @@ function titled(event: CanonicalEvent, title: string): CanonicalEvent {
 }
 
 export const test = base.extend<object, WorkerFixtures>({
+  claude: ['#!/bin/sh\nexit 0\n', { option: true, scope: 'worker' }],
   daemon: [
-    async ({ browserName: _browserName }, use) => {
+    async ({ browserName: _browserName, claude }, use) => {
       const temporary = await mkdtemp(join(tmpdir(), 'salidium-browser-e2e-'));
       const originalPath = process.env.PATH;
       let handle: DaemonHandle | undefined;
@@ -37,9 +45,12 @@ export const test = base.extend<object, WorkerFixtures>({
         await mkdir(providerBin, { recursive: true });
         // The settings surface needs both provider routes to exist on every test machine. These
         // trusted-path stand-ins are never invoked because the fixture keeps explanations Off.
-        for (const command of ['claude', 'codex']) {
+        for (const [command, program] of Object.entries({
+          claude,
+          codex: '#!/bin/sh\nexit 0\n',
+        })) {
           const path = join(providerBin, command);
-          await writeFile(path, '#!/bin/sh\nexit 0\n');
+          await writeFile(path, program);
           await chmod(path, 0o700);
         }
         process.env.PATH = [providerBin, originalPath].filter(Boolean).join(delimiter);
@@ -154,6 +165,7 @@ export const test = base.extend<object, WorkerFixtures>({
         handle.registry.flush(empty.sessionId);
 
         let nextEdit = 0;
+        const touched = new Map<string, EventBuilder>();
         await use({
           url: `http://127.0.0.1:${handle.port}`,
           token: handle.token,
@@ -166,6 +178,20 @@ export const test = base.extend<object, WorkerFixtures>({
               primary.edit(`live-edit-${nextEdit}`, path, 3, 1),
             );
             handle?.registry.flush(PRIMARY_SESSION);
+          },
+          touch(session: string) {
+            const known = touched.get(session);
+            const events = known ?? new EventBuilder(session, new Date().toISOString());
+            touched.set(session, events);
+            handle?.registry.ingest(
+              session,
+              [
+                ...(known ? [] : [events.sessionStarted('/repo/example')]),
+                events.message('Something new.'),
+              ],
+              { cwd: '/repo/example' },
+            );
+            handle?.registry.flush(session);
           },
         });
       } finally {
@@ -201,4 +227,47 @@ export async function openSalidium(
   // On a narrow viewport the session list intentionally makes the document inert/aria-hidden.
   // Its heading remains visibly painted behind the modal, but is correctly absent from role queries.
   await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
+}
+
+/**
+ * The address of the page of a session, or of the list, with the key in it. It is written here once,
+ * because it changes when the new pages take the place of today's.
+ */
+export function pageAddress(daemon: BrowserDaemon, session?: string): string {
+  const place = session ? `#/next/s/${encodeURIComponent(session)}` : '#/next';
+  return `${daemon.url}/${place}?token=${daemon.token}`;
+}
+
+/**
+ * Answers for made-up sessions in the place of the daemon: with them in the list, and with the page
+ * of each. `show` puts another answer in the place of one, and the open page hears of it as it does
+ * from the daemon.
+ */
+export async function answerWith(
+  page: import('@playwright/test').Page,
+  daemon: BrowserDaemon,
+  examples: ExamplePage[],
+): Promise<{ show(example: ExamplePage): void }> {
+  const answers = new Map(examples.map((example) => [example.page.id, example]));
+  await page.route(/\/api\/sessions$/, (route) =>
+    route.fulfill({ json: [...answers.values()].map(exampleSummary) }),
+  );
+  await page.route(/\/api\/sessions\/[^/]+\/page(?:\?|$)/, (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    const example = answers.get(decodeURIComponent(pathname.split('/')[3] ?? ''));
+    if (!example) return route.fulfill({ status: 404 });
+    if (searchParams.get('have') === example.page.version) return route.fulfill({ status: 204 });
+    return route.fulfill({ json: example.page });
+  });
+  let version = 1;
+  return {
+    show(example) {
+      version += 1;
+      answers.set(example.page.id, {
+        ...example,
+        page: { ...example.page, version: String(version) },
+      });
+      daemon.touch(example.page.id);
+    },
+  };
 }

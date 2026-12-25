@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   type AuthRealm,
   getAuthRealm,
@@ -47,9 +47,14 @@ const NARROW = '(max-width: 900px)';
  * shortcut while it is open, would arrive underneath. The list makes way first.
  */
 function toggleAppearanceSettings(): void {
-  const { settingsOpen, sidebarOpen, toggleSidebar, toggleSettings } = useAppStore.getState();
-  if (!settingsOpen && sidebarOpen && window.matchMedia(NARROW).matches) toggleSidebar();
+  const { settingsOpen, toggleSidebar, toggleSettings } = useAppStore.getState();
+  if (!settingsOpen && listIsModal()) toggleSidebar();
   toggleSettings('appearance');
+}
+
+/** The list that covers a narrow screen. Where there is none, its switch is left as it is. */
+function listIsModal(): boolean {
+  return document.querySelector('.side[aria-modal="true"]') !== null;
 }
 
 /** Ticks once a minute so relative times stay honest without re-rendering on every event. */
@@ -74,7 +79,14 @@ function useNarrowLayout(): boolean {
   return narrow;
 }
 
-export function App() {
+/** Pages at addresses of their own, beside today's. */
+export interface NextPages {
+  /** Whether an address is one of theirs. */
+  has(hash: string): boolean;
+  Page: ComponentType<{ hash: string; now: number }>;
+}
+
+export function App({ next }: { next?: NextPages }) {
   const keyHint = useKeyHint();
   const api = useAppStore((s) => s.api);
   const setToken = useAppStore((s) => s.setToken);
@@ -97,7 +109,11 @@ export function App() {
   const sideRef = useRef<HTMLElement>(null);
   const mobileSideTriggerRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowLayout();
-  const mobileSidebarOpen = narrow && sidebarOpen;
+  /** The address, while it is one of the pages beside today's. */
+  const [nextHash, setNextHash] = useState(() =>
+    next?.has(window.location.hash) ? window.location.hash : undefined,
+  );
+  const mobileSidebarOpen = narrow && sidebarOpen && nextHash === undefined;
   const now = useNow();
   const [exploreMode, setExploreMode] = useState<boolean>(() =>
     /^#\/explore(?:[?&]|$)/.test(window.location.hash),
@@ -142,6 +158,11 @@ export function App() {
   useEffect(() => {
     const apply = () => {
       const hash = window.location.hash;
+      setNextHash(next?.has(hash) ? hash : undefined);
+      if (next?.has(hash)) {
+        setExploreMode(false);
+        return;
+      }
       if (/^#\/explore(?:[?&]|$)/.test(hash)) {
         setExploreMode(true);
         return;
@@ -177,9 +198,10 @@ export function App() {
     apply();
     window.addEventListener('hashchange', apply);
     return () => window.removeEventListener('hashchange', apply);
-  }, [select, openIngest]);
+  }, [next, select, openIngest]);
   useEffect(() => {
     const hash = window.location.hash;
+    if (next?.has(hash)) return;
     if (exploreMode || /^#\/explore(?:[?&]|$)/.test(hash)) {
       if (!/^#\/explore(?:[?&]|$)/.test(hash) && !/(?:token|companion)=/.test(hash)) {
         history.replaceState(null, '', `${window.location.pathname}#/explore`);
@@ -195,11 +217,11 @@ export function App() {
     const target = selectedId ? `#/s/${encodeURIComponent(selectedId)}` : '';
     if (hash !== target && !/(?:token|companion)=/.test(hash))
       history.replaceState(null, '', `${window.location.pathname}${target}`);
-  }, [selectedId, exploreMode]);
+  }, [next, selectedId, exploreMode]);
   // Auto-select the most recent session when nothing is selected.
   useEffect(() => {
-    if (!exploreMode && !selectedId && order.length > 0) select(order[0]);
-  }, [exploreMode, selectedId, order, select]);
+    if (nextHash === undefined && !exploreMode && !selectedId && order.length > 0) select(order[0]);
+  }, [nextHash, exploreMode, selectedId, order, select]);
 
   // Cross-tab synchronization for theme and appearance preferences.
   useEffect(() => {
@@ -215,14 +237,14 @@ export function App() {
   // Global keyboard shortcuts: `[` toggles sidebar, Cmd+, / Ctrl+, toggles Settings.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { sidebarOpen, toggleSidebar, singleKeyShortcuts } = useAppStore.getState();
-      const listIsModal = sidebarOpen && window.matchMedia(NARROW).matches;
+      const { toggleSidebar, singleKeyShortcuts } = useAppStore.getState();
+      const modalList = listIsModal();
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ',') {
         e.preventDefault();
-        if (listIsModal || !modalIsOpen()) toggleAppearanceSettings();
+        if (modalList || !modalIsOpen()) toggleAppearanceSettings();
         return;
       }
-      if (e.key === 'Escape' && listIsModal) {
+      if (e.key === 'Escape' && modalList) {
         toggleSidebar();
         return;
       }
@@ -230,7 +252,7 @@ export function App() {
       // The key that opened the narrow list also closes it.
       const bare = !(e.metaKey || e.ctrlKey || e.altKey);
       const typing = e.target instanceof HTMLInputElement;
-      if (listIsModal ? singleKeyShortcuts && bare && !typing : singleKeyMayAct(e)) toggleSidebar();
+      if (modalList ? singleKeyShortcuts && bare && !typing : singleKeyMayAct(e)) toggleSidebar();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -252,6 +274,7 @@ export function App() {
   useSessionList();
 
   if (!api) return <Gate authRejected={authRejected} onToken={setToken} />;
+  if (next && nextHash !== undefined) return <next.Page hash={nextHash} now={now} />;
 
   return (
     <div className={`app ${sidebarOpen ? '' : 'no-side'}`}>

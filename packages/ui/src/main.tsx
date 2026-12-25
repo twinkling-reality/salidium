@@ -9,11 +9,13 @@ import './styles/timeline.css';
 import './styles/modals.css';
 import './styles/inspector.css';
 import './styles/canvas.css';
+// After the styles of today, because its own build on some of them.
+import { next } from './components/session/Next.tsx';
 
 const root = document.getElementById('root');
 if (root)
   createRoot(root).render(
     <StrictMode>
-      <App />
+      <App next={next} />
     </StrictMode>,
   );

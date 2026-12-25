@@ -1,0 +1,270 @@
+/*
+ * The new page of a session and the new list. Everything lies below `.sp` and has a name of its own,
+ * so nothing here reaches the rest of the program. below.css and list.css build on this file.
+ *
+ * Ground says who: what a person or an agent wrote stands on the page itself, and what Salidium
+ * recorded stands on the shaded ground with a fine edge. Weight says when: dark is for now, grey has
+ * passed. The one colour is red, and only on what a run printed as failed.
+ */
+
+/*
+ * One table of colours. Each has four values: light, dark, and both once more with higher contrast.
+ * The two percentages choose, so that no colour is written down twice.
+ */
+.sp {
+  --sp-dark: 0%;
+  --sp-high: 0%;
+  --sp-page: color-mix(
+    in srgb,
+    color-mix(in srgb, #030406 var(--sp-high), #0a0c10) var(--sp-dark),
+    #ffffff
+  );
+  --sp-record: color-mix(
+    in srgb,
+    color-mix(in srgb, #14181f var(--sp-high), #191f28) var(--sp-dark),
+    #eef0f4
+  );
+  --sp-line: color-mix(
+    in srgb,
+    color-mix(in srgb, #7a8597 var(--sp-high), #36404e) var(--sp-dark),
+    color-mix(in srgb, #6f7986 var(--sp-high), #cfd4dc)
+  );
+  --sp-text: color-mix(
+    in srgb,
+    color-mix(in srgb, #ffffff var(--sp-high), #f3f5f8) var(--sp-dark),
+    color-mix(in srgb, #060708 var(--sp-high), #111418)
+  );
+  --sp-soft: color-mix(
+    in srgb,
+    color-mix(in srgb, #d3d9e3 var(--sp-high), #b0bac8) var(--sp-dark),
+    color-mix(in srgb, #2f343b var(--sp-high), #4c5562)
+  );
+  --sp-faint: color-mix(
+    in srgb,
+    color-mix(in srgb, #c2cad6 var(--sp-high), #a0aab8) var(--sp-dark),
+    color-mix(in srgb, #3d434b var(--sp-high), #59616e)
+  );
+  --sp-stop: color-mix(
+    in srgb,
+    color-mix(in srgb, #b0bac8 var(--sp-high), #8792a1) var(--sp-dark),
+    color-mix(in srgb, #4c5562 var(--sp-high), #6f7986)
+  );
+  --sp-bad: color-mix(
+    in srgb,
+    color-mix(in srgb, #ffb3ad var(--sp-high), #f99a93) var(--sp-dark),
+    color-mix(in srgb, #8a1513 var(--sp-high), #a32220)
+  );
+  --sp-focus: color-mix(
+    in srgb,
+    color-mix(in srgb, #8ad3ff var(--sp-high), #64c4ff) var(--sp-dark),
+    color-mix(in srgb, #0b4f93 var(--sp-high), #0e64b8)
+  );
+  --sp-hair: color-mix(in srgb, var(--sp-text) calc(12% + var(--sp-high) * 0.24), transparent);
+  --sp-edge: color-mix(in srgb, var(--sp-text) calc(29% + var(--sp-high) * 0.32), transparent);
+  --sp-mark: color-mix(in srgb, var(--sp-text) calc(16% + var(--sp-high) * 0.1), transparent);
+}
+
+:root[data-contrast="high"] .sp {
+  --sp-high: 100%;
+}
+
+:root[data-theme="dark"] .sp {
+  --sp-dark: 100%;
+}
+
+@media (prefers-contrast: more) {
+  .sp {
+    --sp-high: 100%;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sp {
+    --sp-dark: 100%;
+  }
+}
+
+/* The frame: the bar, below it the list beside and the page. Only these two scroll. */
+.sp {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0)
+    env(safe-area-inset-left, 0);
+  background: var(--sp-page);
+  color: var(--sp-text);
+  font: 400 15px / 24px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.sp-frame {
+  display: grid;
+  grid-row: 2;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+.sp-main {
+  position: relative;
+  grid-row: 2;
+  min-width: 0;
+  padding: 32px 32px 48px;
+  overflow: hidden auto;
+}
+
+.sp-frame > .sp-main {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.sp-beside {
+  display: block;
+  width: 264px;
+  padding: 14px 12px 24px;
+  border: 0;
+  box-shadow: 1px 0 0 var(--sp-line);
+  background: none;
+  overflow: hidden auto;
+}
+
+/* What browsers and the rest of the program give to bare elements. */
+.sp :where(h1, h2, h3, p, ul, ol, dl, dd, pre, blockquote) {
+  margin: 0;
+  padding: 0;
+}
+
+.sp :where(h1, h2, h3, b, dt, th) {
+  font-size: inherit;
+  font-weight: 500;
+  letter-spacing: inherit;
+}
+
+.sp :where(ul, ol) {
+  list-style: none;
+}
+
+.sp :where(a) {
+  color: inherit;
+}
+
+.sp :where(p, li, dd, h2, h3) {
+  text-wrap: pretty;
+}
+
+.sp :where(:focus-visible) {
+  outline: 2px solid var(--sp-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.sp :where(main, section, [tabindex="-1"]):focus {
+  outline: 0;
+}
+
+/* Shared parts. */
+.sp-who,
+.sp-note {
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-recorded {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--sp-line);
+  background: var(--sp-record);
+}
+
+.sp-whole {
+  white-space: nowrap;
+}
+
+.sp-path > span {
+  color: var(--sp-soft);
+}
+
+.sp-path b {
+  font-weight: 400;
+}
+
+.sp time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sp-fold > summary {
+  position: relative;
+  list-style: none;
+  cursor: pointer;
+}
+
+.sp-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sp-fold > summary::before {
+  position: absolute;
+  top: 9px;
+  left: -15px;
+  width: 5px;
+  height: 5px;
+  border: solid var(--sp-faint);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  content: "";
+}
+
+.sp-fold[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.sp-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  background: var(--sp-page);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sp-btn:hover {
+  box-shadow: inset 0 0 0 1px var(--sp-text);
+}
+
+/* A press that stands in a text or under a list. */
+.sp-press {
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 20px;
+  text-align: start;
+}
+
+.sp-press:hover {
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+
+.sp-byhand {
+  margin-top: 8px;
+}
+
+.sp-byhand textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  background: var(--sp-page);
+  color: inherit;
+  font: 400 12.5px / 19px var(--font-mono);
+  resize: vertical;
+}
+
+@media (max-width: 1099px) {
+  .sp-beside {
+    display: none;
+  }
+}
