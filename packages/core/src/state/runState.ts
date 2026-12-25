@@ -307,8 +307,15 @@ export interface Verification {
   stale: boolean;
 }
 
+export interface PlanList {
+  items: PlanItem[];
+  at: Told;
+}
+
 export interface PlanState {
   items: PlanItem[];
+  /** The last lists of steps, each with the ways that told it. The newest of them is `items`. */
+  lists?: PlanList[];
   updatedAt?: string;
   updatedSeq?: number;
   explanation?: string;
