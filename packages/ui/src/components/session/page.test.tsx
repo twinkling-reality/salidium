@@ -856,6 +856,22 @@ describe('the menu', () => {
     useAppStore.setState({ theme: 'system', sidebarOpen: true, singleKeyShortcuts: true });
     await shown.unmount();
   });
+
+  it('follows the computer again when it is set to what the computer shows', async () => {
+    const shown = await openPages(address(examplePages.talk.page), [examplePages.talk]);
+    // Where the choice is written for the styles.
+    Object.assign(document.documentElement, { dataset: {} });
+    const choose = async (side: string) => {
+      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
+      await act(async () => shown.findButtonByText(side)?.dispatchClick());
+      return useAppStore.getState().theme;
+    };
+    // The computer shows light.
+    expect(useAppStore.getState().theme).toBe('system');
+    expect(await choose(LABELS.dark)).toBe('dark');
+    expect(await choose(LABELS.light)).toBe('system');
+    await shown.unmount();
+  });
 });
 
 // The list holds the newest sessions only. The search finds the older ones, too.

@@ -31,6 +31,7 @@ export function More({
   const api = useAppStore((s) => s.api);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const isDark = useResolvedPolarity(useAppStore((s) => s.theme)) === 'dark';
+  const isDarkThere = useResolvedPolarity('system') === 'dark';
   const setTheme = useAppStore((s) => s.setTheme);
   const keys = useAppStore((s) => s.singleKeyShortcuts);
   const setKeys = useAppStore((s) => s.setSingleKeyShortcuts);
@@ -140,7 +141,10 @@ export function More({
               <hr />
             </>
           )}
-          {item(isDark ? LABELS.light : LABELS.dark, () => setTheme(isDark ? 'light' : 'dark'))}
+          {item(isDark ? LABELS.light : LABELS.dark, () =>
+            // The side that the computer shows is not fixed: the page follows the computer again.
+            setTheme(isDark !== isDarkThere ? 'system' : isDark ? 'light' : 'dark'),
+          )}
           {id &&
             item(isListOpen ? LABELS.hideList : LABELS.showList, toggleList, {
               className: 'sp-wide-only',
