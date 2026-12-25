@@ -216,20 +216,27 @@ describe('a turn that went on after its end was told', () => {
 
   // There a stop had the id that the hook of an earlier end of the turn had taken.
   it.each([
-    ['is not told twice', 'ask e1 c x', stopped],
-    ['stays lost when it was lost', 'ask E1 e1 C c x', 'at work'],
-  ])('is a stop that %s in a store of version 0.9.0', (_, order, seen) => {
+    ['is not told twice', 'ask e1 c x', stopped, 0],
+    ['is told when it was lost', 'ask E1 e1 C c x', stopped, 1],
+    ['is told when it came after the update', 'ask E1 e1 C c', stopped, 1],
+  ])('is a stop that %s in a store of version 0.9.0', (_, order, seen, more) => {
     const all = claude();
     const id = `claude-code:${ID}`;
     const E1 = all.E1.map((end) => ({ ...end, id: `${id}#turn:p1:end` }));
-    expect(play(order, { ...all, E1 })).toEqual([seen]);
-    const before = store.eventsAfter(id, -1);
+    // It kept the first of two events with one id.
+    const told = order.split(' ').flatMap((name) => ({ ...all, E1 })[name as keyof Told] ?? []);
+    const known = new Set<string>();
+    take(told.filter((event) => !known.has(event.id) && known.add(event.id)));
+    const before = store.eventsAfter(id, -1).map((event) => event.id);
     registry.close();
     registry = new SessionRegistry(store);
     // The record is read again from its beginning, a hook is not.
     const [, asked] = all.ask;
-    expect(play('ask e1 c x', { ...all, ask: asked ? [asked] : [] })).toEqual([seen]);
-    expect(store.eventsAfter(id, -1)).toEqual(before);
+    const again = { ...all, ask: asked ? [asked] : [] };
+    for (let time = 0; time < 2; time++) expect(play('ask e1 c x', again)).toEqual([seen]);
+    const ids = store.eventsAfter(id, -1).map((event) => event.id);
+    expect(ids.slice(0, before.length)).toEqual(before);
+    expect(ids).toHaveLength(before.length + more);
   });
 
   it.each([

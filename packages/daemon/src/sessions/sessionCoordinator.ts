@@ -413,7 +413,8 @@ export class SessionCoordinator {
       return !(typeof envelope?.sessionId === 'string' && envelope.sessionId !== this.sessionId);
     });
     const read = routed.map((candidate) => {
-      const parsed = CanonicalEventSchema.safeParse(candidate);
+      const checked = CanonicalEventSchema.safeParse(candidate);
+      const parsed = checked.success ? { ...checked, data: this.asStop(checked.data) } : checked;
       const told = parsed.success ? parsed.data : this.warningAbout(candidate, parsed.error);
       return { parsed, told, eventId: told.id };
     });
@@ -545,6 +546,18 @@ export class SessionCoordinator {
       id: isStored ? former : warningId(this.sessionId, event.id, { ...says, ts: ts.data }),
       ts: ts.data ?? new Date().toISOString(),
     };
+  }
+
+  /**
+   * Version 0.9.0 gave the end that a hook told the id of the record. When the person stopped the
+   * agent later in that turn, the record tells the stop under the same id, and it would be left out.
+   */
+  private asStop(event: CanonicalEvent): CanonicalEvent {
+    if (event.kind !== 'turn.ended' || event.outcome === 'completed') return event;
+    const { channel, ref } = event.source;
+    if (channel === 'hook' || !ref?.recordId) return event;
+    const isOfHook = this.store.eventById(this.sessionId, event.id)?.source.channel === 'hook';
+    return isOfHook ? { ...event, id: `${event.id}:${ref.recordId}` } : event;
   }
 
   private historyEnds(): string {
