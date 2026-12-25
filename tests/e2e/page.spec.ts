@@ -430,6 +430,23 @@ test('Archive goes on to the next session, and the line after it takes it back',
   await expect.poll(() => sent).toEqual([`PUT ${id}`, `DELETE ${id}`]);
 });
 
+test('Next stays in the bar when the request of the next session begins with a long link', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [failed, examplePages.link]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await isOpen(page, failed);
+  const words = page.locator('.sp-next span');
+  await expect(words).toContainText('https://tracker.example.com/');
+  const bar = await page.locator('.sp-bar > div').first().boundingBox();
+  const line = await words.boundingBox();
+  if (!bar || !line) throw new Error('there is no bar');
+  expect(line.y).toBeGreaterThanOrEqual(bar.y);
+  expect(line.y + line.height).toBeLessThanOrEqual(bar.y + bar.height);
+});
+
 test('every stop of the keyboard has a frame', async ({ page, daemon }) => {
   const table = '| Path | Prices |\n| --- | --- |\n| src/cart.ts | 12 |\n| src/invoice.ts | 3 |';
   const wide = changed(numbers, {
