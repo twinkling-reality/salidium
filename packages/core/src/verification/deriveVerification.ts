@@ -1,6 +1,4 @@
 import type { ExitStatus } from '@salidium/protocol';
-import type { Activity, Verification, VerificationOutcome } from '../state/runState.ts';
-import { type PlannedCheck, plannedChecks } from './classifyCommand.ts';
 import {
   absentProgram,
   addSummaries,
@@ -10,6 +8,8 @@ import {
   type RunnerSummary,
   stripAnsi,
 } from '../redaction/thenParse.ts';
+import type { Activity, Verification, VerificationOutcome } from '../state/runState.ts';
+import { type PlannedCheck, plannedChecks } from './classifyCommand.ts';
 import { MAY_NAME_A_SCRIPT } from './runArguments.ts';
 
 /**
