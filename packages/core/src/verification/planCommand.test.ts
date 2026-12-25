@@ -263,6 +263,9 @@ describe('the folder in which a check runs', () => {
       planOf(`${command}; ${others}`, line).checks.map(({ folder }) => folder);
     expect(foldersOf('cd api; npm test')).toEqual([null, null]);
     expect(foldersOf('cd api && npm test')).toEqual([`${ROOT}/api`, null]);
+    // The steps of a text are not among those that the complaint is held against.
+    for (const command of ["bash -c 'cd api; npm test'", "eval 'cd api; npm test'"])
+      expect(planOf(command, line).checks).toMatchObject([{ folder: null }]);
   });
 
   it('is not known where nobody knows the folder of the session', () => {
