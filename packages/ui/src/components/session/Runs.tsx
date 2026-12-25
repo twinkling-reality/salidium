@@ -319,13 +319,16 @@ function Later({ page, group }: { page: SessionPage; group: Group }) {
   );
 }
 
+/** What makes a run the same one when its check runs again: its command and its place, not its time. */
+const runName = (run?: Run) => `${run?.command} ${run?.where?.name ?? ''}`;
+
 /** So many checks that passed stand there, and one more when it would be the only one behind a press. */
 const PASSED = 3;
 
 /** The runs of a group. Behind a press are only some that passed, with nothing that limits it. */
 function Together({ page, runs }: { page: SessionPage; runs: readonly Run[] }) {
   const print = (list: readonly Run[]) =>
-    list.map((run) => <RunFacts page={page} run={run} key={`${run.command} ${run.at}`} />);
+    keyed(list, runName).map(([key, run]) => <RunFacts page={page} run={run} key={key} />);
   const shown = say.shown(page);
   const passed = runs.filter(
     (run) => run.end === 'passed' && !say.notes(page, run).length && !say.again(run, shown),
@@ -354,8 +357,8 @@ export function Runs({ page }: { page: SessionPage }) {
   const groups = runGroups(facts);
   if (!groups.length) return null;
   const print = (list: readonly Group[]) =>
-    list.map((group) => (
-      <div className="sp-runs" key={`${group.runs[0]?.command} ${group.runs[0]?.at}`}>
+    keyed(list, ({ runs }) => runName(runs[0])).map(([key, group]) => (
+      <div className="sp-runs" key={key}>
         <Together page={page} runs={group.runs} />
         <Later page={page} group={group} />
       </div>

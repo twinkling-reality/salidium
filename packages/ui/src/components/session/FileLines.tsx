@@ -90,6 +90,7 @@ export function FileLines({ session, file }: { session: string; file: ChangedFil
         <button
           type="button"
           className="sp-press"
+          data-once
           onClick={() => {
             client.lines(session, file.path).then(
               (hunks) => setWhole({ of: last, hunks }),

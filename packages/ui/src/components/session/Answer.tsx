@@ -213,8 +213,8 @@ export function Titles({ of: { titles }, text }: { of: Read; text: string }) {
   if (!titles.length) return null;
   return (
     <p className="sp-titles" dir={written(text).dir}>
-      {titles.map((title, at) => (
-        <Fragment key={title.part}>
+      {keyed(titles, (title) => title.text).map(([key, title], at) => (
+        <Fragment key={key}>
           {at > 0 && (
             <>
               {' '}
