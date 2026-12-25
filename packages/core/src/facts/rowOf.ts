@@ -17,6 +17,7 @@ import {
   sentences,
 } from './answerText.ts';
 import { bytesOf } from './size.ts';
+import { folderAmong } from './today.ts';
 
 /** The groups of the list in their order. `day` stands for one group for each day. */
 export const ROW_GROUPS = [
@@ -118,6 +119,7 @@ function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
   const after = run && facts.after[run.after];
   if (!run || !after) return {};
   const { changed, more = 0 } = after;
+  const where = folderAmong(facts.runs, run);
   const gone = changed.filter((one) => one.gone).length;
   const order = changed.toSorted((a, b) => Number(a.kind === 'text') - Number(b.kind === 'text'));
   return {
@@ -125,6 +127,7 @@ function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
       names: order.slice(0, 2).map(({ path, kind }) => ({ name: cut(nameOf(path), 60), kind })),
       more: Math.max(0, changed.length + more - 2),
       check: cut(run.check, 60),
+      ...(where ? { where: { ...where, name: cut(where.name, 40) } } : {}),
       ...(run.again ? { again: true } : {}),
       ...(gone ? { gone: !more && gone === changed.length ? 'all' : 'some' } : {}),
     },

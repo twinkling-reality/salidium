@@ -12,6 +12,7 @@ import type {
   PageTurn,
   PageWay,
   Run,
+  RunFolder,
   Said,
   SessionPage,
   SessionRow,
@@ -353,13 +354,18 @@ type Limits = {
   readonly [name in Exclude<keyof ShortRun, Plain> | 'partly']: Limit | undefined;
 };
 
+const inFolder = ({ name, inside }: RunFolder) => {
+  if (!name) return inside ? 'in the folder of the session' : 'in a folder that is not recorded';
+  return inside ? `in the folder “${name}”` : `in another folder, “${name}”`;
+};
+/** The run of a check. Its folder stands there when its name alone could mean another one. */
+const runIn = (check: string, where?: RunFolder) =>
+  `${runOf(check)}${where ? ` ${inFolder(where)}` : ''}`;
+
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
   const { broke, part, conflict, sum, where, again, end, counts, why } = run;
   const runs = `${sum && sum > 1 ? sum : 'several'} runs`;
-  const folder =
-    where?.name &&
-    (where.inside ? `the folder “${where.name}”` : `another folder, “${where.name}”`);
   const over =
     why === 'timeout'
       ? 'The command exceeded its time limit'
@@ -379,8 +385,8 @@ const limitsOf = (run: ShortRun): Limits => {
         ? undefined
         : { page: `Combined numbers of ${runs}.`, line: `${runs} combined`, as: 'note' },
     where: where && {
-      page: folder ? `Run in ${folder}.` : 'The folder in which it ran is not recorded.',
-      line: ` in ${folder || 'a folder that is not recorded'}`,
+      page: where.name ? `Run ${inFolder(where)}.` : 'The folder in which it ran is not recorded.',
+      line: ` ${inFolder(where)}`,
       as: 'behind',
     },
     broke: broke && {
@@ -983,8 +989,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       answer && parts.length > 1
         ? s(`Full answer, ${num(countWords(answer.text))} words`)
         : undefined,
-    late: ({ late, lateAgain }: ChangedFile) =>
-      late ? s(`Changed after the last ${lateAgain ? 'completed ' : ''}${runOf(late)}`) : undefined,
+    late: ({
+      late,
+      lateAgain,
+      lateWhere,
+    }: Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere'>) =>
+      late
+        ? s(`Changed after the last ${lateAgain ? 'completed ' : ''}${runIn(late, lateWhere)}`)
+        : undefined,
     /** Words, lines or an output that Salidium did not keep, because of where they came from. */
     withheld: ({ withheld, text }: { withheld?: true; text?: string }) =>
       withheld &&
@@ -1156,7 +1168,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         late.gone ?? 'none'
       ];
       return s(
-        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runOf(late.check)}`,
+        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runIn(late.check, late.where)}`,
       );
     },
     latest: ({ requests, latest }: SessionRow) =>

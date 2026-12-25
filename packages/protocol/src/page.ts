@@ -10,7 +10,7 @@ import type { CanonicalEvent, Hunk } from './events.ts';
  */
 export const PAGE_FORMAT = 1;
 /** Rows that were made by another version count as missing and are made again. */
-export const ROW_VERSION = 2;
+export const ROW_VERSION = 3;
 
 type ExplanationEvent = Extract<CanonicalEvent, { kind: 'salidium.explanation' }>;
 
@@ -54,6 +54,12 @@ export type Why =
   | 'open'
   | 'withheld';
 
+/** Where a check ran. Without a name: in the folder of the session (`inside`), or not recorded. */
+export interface RunFolder {
+  name: string;
+  inside: boolean;
+}
+
 /**
  * One run in few words: for the row of the list, for an earlier request and for a step. It has every
  * mark that limits the result, so that none of these says more than the page says of the same run.
@@ -86,8 +92,8 @@ export interface ShortRun {
   part?: true;
   /** The numbers of so many runs are added up. 1: of several, and nobody knows how many. */
   sum?: number;
-  /** Where it ran, when that was another folder. An empty name: not recorded. */
-  where?: { name: string; inside: boolean };
+  /** Where it ran, when that was another folder. */
+  where?: RunFolder;
   /** Later runs of the same check without a known result, and the last one of them. */
   again?: { times: number; at: string; why: Why };
   /** Why no result is known. The numbers in `counts` were printed then and may not be the result. */
@@ -243,9 +249,13 @@ export interface ChangedFile {
   least?: true;
   /** Without those that only moved it. */
   changes: number;
-  /** The check after whose last run with a result it changed. `lateAgain`: a later run of it has none. */
+  /**
+   * The check after whose last run with a result it changed. `lateAgain`: a later run of it has none.
+   * `lateWhere`: where that run took place, when another run on the page has the same name.
+   */
   late?: string;
   lateAgain?: true;
+  lateWhere?: RunFolder;
   /** The person changed an edit of the agent before allowing it. */
   yours?: true;
   /** It holds credentials, so its lines were never kept. */
@@ -509,12 +519,14 @@ export interface SessionRow {
   apart?: Apart;
   /**
    * Files that changed after the last run of `check` with a result, two of them by name. `again`: a
-   * later run of it has none. `gone`: whether all of these files or some of them were deleted.
+   * later run of it has none. `where`: as in `ChangedFile`. `gone`: whether all of these files or some
+   * of them were deleted.
    */
   late?: {
     names: Array<{ name: string; kind: 'code' | 'text' }>;
     more: number;
     check: string;
+    where?: RunFolder;
     again?: true;
     gone?: 'all' | 'some';
   };

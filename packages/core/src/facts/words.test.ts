@@ -1316,6 +1316,25 @@ describe('the list', () => {
     expect(after('npx vitest run')).toBe('a.ts changed after the last npx vitest run');
   });
 
+  it('names the folder of a run too, where its name could mean another one', () => {
+    const { row } = examplePages.changedAfter;
+    const names = [{ name: 'a.ts', kind: 'code' as const }];
+    for (const [where, words] of [
+      [{ name: 'web', inside: true }, 'npm test in the folder “web”'],
+      [{ name: 'server', inside: false }, 'npm test in another folder, “server”'],
+      [{ name: '', inside: true }, 'npm test in the folder of the session'],
+      [{ name: '', inside: false }, 'npm test in a folder that is not recorded'],
+    ] as const) {
+      const late = { names, more: 0, check: 'npm test', where };
+      expect(say.changedAfter({ ...row, late })).toBe(
+        `a.ts changed after the last run of ${words}`,
+      );
+      expect(say.late({ late: 'npm test', lateWhere: where })).toBe(
+        `Changed after the last run of ${words}`,
+      );
+    }
+  });
+
   it('gives the first sentence of the other agent, and a number of points only when there is one', () => {
     const { row } = examplePages.heard;
     const asked = { first: 'Two of three are done.', points: 1 };

@@ -7,6 +7,7 @@ import type {
   FileSum,
   OtherChange,
   Run,
+  RunFolder,
   ShortRun,
   Why,
   Wrote,
@@ -860,7 +861,7 @@ function lastLines(
 }
 
 /** What a file says of the run after which it changed. */
-type Late = Pick<ChangedFile, 'late' | 'lateAgain'>;
+type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere'>;
 
 export function changedFile(
   state: RunState,
@@ -992,16 +993,42 @@ function cameAfter(
   };
 }
 
+type Named = Pick<ShortRun, 'check' | 'where'>;
+
+/** The folder of a run, when its name alone could mean another one of these too. */
+export const folderAmong = (
+  runs: readonly Named[],
+  { check, where }: Named,
+): RunFolder | undefined =>
+  runs.filter((one) => one.check === check).length > 1
+    ? (where ?? { name: '', inside: true })
+    : undefined;
+
 /**
  * The check after whose last run with a result each file changed: the first one in the order of the
  * page, which names the same files at that run.
  */
-export function lateFiles(list: readonly LastRun[], { sure }: Work): Map<string, Late> {
+export function lateFiles(
+  state: RunState,
+  list: readonly LastRun[],
+  { sure }: Work,
+): Map<string, Late> {
   const late = new Map<string, Late>();
-  for (const { run, tries } of list)
+  const runs = list.map((one) => ({
+    ...one,
+    check: nameOfRun(one.run),
+    ...whereOf(state, one.run.is),
+  }));
+  for (const one of runs) {
+    const lateWhere = folderAmong(runs, one);
     for (const file of sure)
-      if (!late.has(file.path) && !beganAfter(run.is, file))
-        late.set(file.path, { late: nameOfRun(run), ...(tries.length ? { lateAgain: true } : {}) });
+      if (!late.has(file.path) && !beganAfter(one.run.is, file))
+        late.set(file.path, {
+          late: one.check,
+          ...(one.tries.length ? { lateAgain: true } : {}),
+          ...(lateWhere ? { lateWhere } : {}),
+        });
+  }
   return late;
 }
 
