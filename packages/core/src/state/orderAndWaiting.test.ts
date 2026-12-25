@@ -361,6 +361,25 @@ describe('rule 22: waiting for you', () => {
     expect(read(both).state.waits).toMatchObject([{ callId: 'b' }]);
   });
 
+  it('takes a request for a new call when one with the same words was left running', () => {
+    const { b, start } = begin();
+    const install = (id: string) => b.toolCalled(id, 'Bash', command('npm install'));
+    const asked = (...calls: string[]) => [
+      ...start,
+      install('left'),
+      b.message('It hangs without the network.'),
+      ...calls.map(install),
+      b.permission('Bash', 'Run: npm install'),
+    ];
+    const one = asked('again');
+    expect(read([...one, b.toolCompleted('left', 'Bash', ok)]).state.waits).toMatchObject([
+      { callId: 'again' },
+    ]);
+    expect(read([...one, b.toolCompleted('again', 'Bash', ok)]).state.waits).toEqual([]);
+    // Of the new ones that began together the first asks first.
+    expect(read(asked('one', 'two', 'three')).state.waits).toMatchObject([{ callId: 'one' }]);
+  });
+
   it.each([0, 1, 2])(
     'finds the call that is read after its request, beside %d others',
     (others) => {
