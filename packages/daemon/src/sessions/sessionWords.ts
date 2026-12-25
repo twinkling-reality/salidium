@@ -66,6 +66,9 @@ export function piecesOf(words: string): Piece[] {
 export const onOneLine = (text: string): string => text.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim();
 
 const LETTERS = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
+/** A longer one can be cut. A packed file has no space for hundreds of thousands of letters. */
+const LONGEST_WORD = 50;
 
 /** The whole letter that holds a place of a text, so that no emoji and no accent is cut off. */
 export function letterAt(text: string, at: number): { index: number; end: number } {
@@ -75,19 +78,28 @@ export function letterAt(text: string, at: number): { index: number; end: number
     : { index: text.length, end: text.length };
 }
 
+/**
+ * Where a text is cut that is too long: in front of the word that holds this place, also in Chinese,
+ * which puts no space between two words. Of a very long word it is in front of a letter.
+ */
+export function cutAt(text: string, at: number): number {
+  const from = letterAt(text, Math.max(0, at - LONGEST_WORD)).index;
+  const word = WORDS.segment(text.slice(from, at + LONGEST_WORD)).containing(at - from);
+  return word && (from === 0 || word.index > 0) ? from + word.index : letterAt(text, at).index;
+}
+
 /** Salidium wrote this where it left something out. It parts two pieces and is no word of either. */
 const HOLE = /… \[\d+ chars omitted by Salidium\] …/;
 
 const inPieces = (text: string): string[] =>
   text.split(SUPPRESSED).flatMap((part) => part.split(HOLE).map(onOneLine));
 
-/** As much of the beginning of a piece as has room. It ends with a word, or else with a letter. */
+/** As much of the beginning of a piece as has room. */
 function beginning(piece: string, bytes: number): string {
   const room = Buffer.from(piece).subarray(0, Math.max(0, bytes));
   // Asked to go on, the decoder keeps back the bytes of half a letter.
   const { length } = new TextDecoder().decode(room, { stream: true });
-  const space = piece.lastIndexOf(' ', length);
-  return piece.slice(0, space > Math.max(0, length - 100) ? space : letterAt(piece, length).index);
+  return piece.slice(0, cutAt(piece, length)).trimEnd();
 }
 
 /**
