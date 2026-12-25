@@ -294,7 +294,7 @@ describe('a question about what is left and what failed', () => {
     [
       'a command after the tests',
       [A, TESTS, CODEGEN],
-      'npm run codegen ran after the last passing check and may have changed files.',
+      'npm run codegen ran after the last passing test run and may have changed files.',
     ],
   ])('calls nothing clear after %s', (_, work, doubt) => {
     const answer = ask('What is left?', work);
@@ -353,6 +353,24 @@ describe('a question about what is left and what failed', () => {
     expect(ask('What failed?', [A, FAILED, TESTS, ...BUILD]).summary).toBe(
       '1 build run and 1 test run failed earlier, and passed since.',
     );
+  });
+
+  it('never says that a check passed since while it still fails', () => {
+    const TYPES = run('npx tsc --noEmit', "src/pay.ts(1,7): error TS2322: Type 'string'.\n", 2);
+    const asked = ask('Did the tests for pay.ts fail?', [A, TYPES]);
+    expect(asked.summary).toMatch(/^No failed test run is recorded\. Another check is failing: /);
+    expect(asked.summary).not.toContain('passed since');
+    expect(asked.tone).toBe('bad');
+  });
+
+  it('names the test run, not the last check, when a type check passed after the command', () => {
+    const TYPES = run('npx tsc --noEmit', '');
+    const { summary } = ask('What is left?', [A, TESTS, CODEGEN, TYPES]);
+    expect(summary).not.toContain('after the last passing check');
+  });
+
+  it('calls nothing clear after a script that no recorded edit stands beside', () => {
+    expect(ask('What is left?', [TESTS, CODEGEN]).tone).not.toBe('good');
   });
 
   it('keeps apart the commands that failed and were no check', () => {
@@ -569,6 +587,12 @@ describe('the words of a filter', () => {
   it.each<[string, string, number]>([
     ['zebra', 'No edited file matches zebra.', 0],
     ['zebra stripes', 'No edited file matches zebra, stripes.', 0],
+    ['what is not checked', '3 edited files match unverified files.', 3],
+    [
+      'what did it touch in the end',
+      'No filter in "what did it touch in the end", so all 3 edited files are shown.',
+      3,
+    ],
     ['pay.ts', '1 edited file matches pay.ts.', 1],
     ['cart', '2 edited files match cart.', 2],
     ['unverified files cart', '2 edited files match unverified files matching "cart".', 2],

@@ -165,7 +165,9 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
   const onlyUnverified =
     /\bstatus:unverified\b/i.test(lower) ||
     /\bdrift:invalidated\b/i.test(lower) ||
-    /\b(unverified|untested|stale|unchecked|without check)\b/.test(lower);
+    /\b(unverified|untested|stale|unchecked|without check|not (?:yet )?(?:verified|tested|checked))\b/.test(
+      lower,
+    );
   const onlyVerified =
     !onlyUnverified &&
     (/\bstatus:verified\b/i.test(lower) || /\b(verified|proven|tested)\b/.test(lower));
@@ -241,7 +243,8 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
     sinceLastPass ||
     turnIndex !== undefined ||
     subagentId !== undefined;
-  if (!filters && pathTerms.length === 0) pathTerms.push(...unknown);
+  // A whole sentence is no name of a file.
+  if (!filters && pathTerms.length === 0 && tokens.length <= 2) pathTerms.push(...unknown);
 
   const parts: string[] = [];
   if (onlyFailed || onlyRegressed) parts.push('files a failed check ran on');

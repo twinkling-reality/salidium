@@ -4,6 +4,7 @@ import { computeSessionDelta, type SessionDeltaSummary } from '../canvas/compute
 import { deltaCountsText } from '../canvas/viewAlgebraAndSteering.ts';
 import { type SaidAndRecorded, saidAndRecorded } from '../claims/saidAndRecorded.ts';
 import {
+  amongChecks,
   besideChecks,
   besidePass,
   byLines,
@@ -1141,6 +1142,32 @@ export function querySession(
         looksLikeQuestion,
       };
     }
+    // Nothing the question names fails now, but another kind of check does.
+    const [open] = openFailing;
+    if (open) {
+      const { text } = failedAndFixed(
+        view.verified.runs.filter((run) => askedMethods.includes(run.method)),
+      );
+      const kinds = askedMethods.map((method) => METHOD_NAMES[method] ?? method).join(' or ');
+      return {
+        query,
+        intent: 'failure',
+        coverage: asksSynthesis ? 'partial' : 'direct',
+        epistemic: open.epistemic,
+        tone: 'bad',
+        summary: `${text ?? `No failed ${kinds} run is recorded.`} Another check is failing: ${open.label}.`,
+        evidence: dedupeEvidence([...openFailing.slice(0, 4).map(runToEvidence), ...evidence]),
+        matchedFiles: namedFiles,
+        matchedRuns: openFailing.slice(0, 4),
+        matchedReviews: openReviews.slice(0, 4),
+        matchedTurns,
+        matchedCommands: failedCmds.slice(-4).reverse(),
+        matchedClaims,
+        matchedCallers,
+        suggestedActions: [{ label: 'Open Checks', kind: 'checks' }],
+        looksLikeQuestion,
+      };
+    }
     const fixed = failedAndFixed(view.verified.runs);
     const itsCalls = new Set(fixed.runs.map((run) => run.callId));
     const others = failedCmds.filter((c) => !itsCalls.has(c.callId));
@@ -1597,8 +1624,10 @@ export function querySession(
     ];
     // Nothing is clear while a command may have changed code that no check has seen since.
     const doubt =
-      view.verified.mayHaveChanged?.replace('after this check', 'after the last passing check') ??
-      (view.verified.runs.some(isFullCodePass) ? undefined : view.changes.unread?.text);
+      amongChecks(view, view.verified.mayHaveChanged) ??
+      (view.verified.runs.some(isFullCodePass)
+        ? view.changes.unrecorded
+        : (view.changes.unread?.text ?? view.changes.unrecorded));
     const maybeOpen = besideChecks(files.filter(sourceOf));
     const parts: string[] = [];
     if (waiting)

@@ -358,6 +358,8 @@ export interface SessionView {
     uncoveredBecause?: string;
     /** Commands that may have changed files after the check that covers them, as a sentence. */
     mayHaveChanged?: string;
+    /** The check that `mayHaveChanged` calls "this check". */
+    mayHaveChangedSince?: Verification['method'];
     claims: Line[];
   };
   left: { glance: string; items: LeftRow[]; planExplanation?: string };
@@ -605,7 +607,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
         .byMethod,
       unverifiedFiles: files.filter((f) => uncovered.has(f)).map((f) => f.path),
       ...(judged.uncovered.length > 0 ? { uncoveredBecause: whyUncovered(judged) } : {}),
-      ...(mayHaveChanged ? { mayHaveChanged } : {}),
+      ...(mayHaveChanged && pass ? { mayHaveChanged, mayHaveChangedSince: pass.method } : {}),
       claims: state.claims.filter((c) => c.kind === 'verification').map((c) => claimLine(c)),
     },
     left,
@@ -1162,6 +1164,15 @@ export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined 
       : `${someNames(those)} changed later.`;
   });
   return says.length > 0 ? says.join(' ') : undefined;
+}
+
+/** A sentence about "this check" where several are spoken of, so that it would point at none. */
+export function amongChecks(
+  view: Pick<SessionView, 'verified'>,
+  text: string | undefined,
+): string | undefined {
+  const last = view.verified.mayHaveChangedSince === 'test' ? 'test run' : 'check';
+  return text?.replace('after this check', `after the last passing ${last}`);
 }
 
 /**
