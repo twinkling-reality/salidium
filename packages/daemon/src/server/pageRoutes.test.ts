@@ -580,7 +580,8 @@ describe('the search over HTTP', () => {
     const left = ids.filter((id) => id !== gone && id !== cleaned);
     expect(new Set(found.hits.map(({ id }) => id))).toEqual(new Set(left));
     // None is counted that is not there any more, and none as searched that had no words then.
-    expect(found.of - found.part).toBe(left.length);
+    expect(found).toMatchObject({ of: left.length, part: 0, waiting: 1 });
+    expect(found).not.toHaveProperty('next');
     const again = await find('seagulls');
     expect(again).toMatchObject({ of: left.length, part: 0, waiting: 1 });
     expect(again.hits[0]).toMatchObject({ id: named, in: 'name', title: 'Seagulls' });
