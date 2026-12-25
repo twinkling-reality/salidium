@@ -1202,6 +1202,46 @@ describe('the installed hook relay', () => {
     },
   );
 
+  it.each(SHELLS)(
+    'says nothing when the folder of Salidium is deleted while a hook runs, in %s',
+    async (shell) => {
+      const root = mkdtempSync(join(tmpdir(), 'salidium-relay-deleted-'));
+      try {
+        const home = join(root, 'state');
+        const bin = join(root, 'installed', 'bin');
+        mkdirSync(bin, { recursive: true });
+        // The folder goes while the hook is measured, and that one was too large to be kept.
+        const remove = `#!/bin/sh\nrm -r '${join(home, 'spool')}'\necho 99999999\n`;
+        writeFileSync(join(bin, 'wc'), remove, { mode: 0o700 });
+        const relay = writeRelayScript(join(home, 'hooks'), home, {
+          PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+        });
+        const inShell = join(root, 'in-shell.sh');
+        writeFileSync(inShell, `exec ${shell} '${relay}' codex Stop lifecycle`);
+
+        const result = await runHook([inShell], '{"own":1}');
+
+        expect(result).toEqual({ status: 0, out: '', err: '' });
+        expect(readdirSync(home)).toEqual(['hooks']);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('silences the shell before it opens a file, because the shell itself tells why it cannot', () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-silent-'));
+    try {
+      const script = readFileSync(writeRelayScript(join(root, 'hooks'), root), 'utf8');
+
+      const tooLate = script.split('\n').filter((line) => /[<>] *"\$\w+" 2>/.test(line));
+
+      expect(tooLate).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('leaves a file that cannot be moved to the drain, and tells of no full queue', () => {
     const root = mkdtempSync(join(tmpdir(), 'salidium-relay-unmoved-'));
     try {
