@@ -69,7 +69,7 @@ function Output({ of: { text, gap, left } }: { of: NonNullable<WayStep['printed'
     <>
       <Printed className="sp-out-text" text={text.slice(0, gap?.at)} />
       {gap && <Gap gap={gap} left={left} />}
-      {gap && <Printed className="sp-out-text" text={text.slice(gap.at)} />}
+      {gap && gap.at < text.length && <Printed className="sp-out-text" text={text.slice(gap.at)} />}
     </>
   );
 }

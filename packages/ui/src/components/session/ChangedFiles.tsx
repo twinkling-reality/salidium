@@ -86,6 +86,7 @@ const staysIn = ({ files }: Row) =>
 function FileRow({ page, file }: { page: SessionPage; file: ChangedFile }) {
   const what = say.newOrGone(file);
   const moved = say.movedFrom(file);
+  const [back, step] = [say.putBack(file), file.back];
   return (
     <Fold
       id={placeOf.file(file.path)}
@@ -99,6 +100,14 @@ function FileRow({ page, file }: { page: SessionPage; file: ChangedFile }) {
       }
     >
       {moved && <p className="sp-note">{moved}</p>}
+      {back && step && (
+        <p className="sp-note">
+          <button type="button" className="sp-go" onClick={() => openStep(step)}>
+            {back}
+            <Ending>{LABELS.toStep}</Ending>
+          </button>
+        </p>
+      )}
       <FileLines session={page.id} file={file} />
     </Fold>
   );

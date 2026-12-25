@@ -380,6 +380,21 @@ describe('changed files', () => {
     ranked.splice(0, 3);
   });
 
+  it('that a later command may have put back lead to that command', async () => {
+    const [first] = failed.page.files.list;
+    const step = failed.ways[0]?.entries.find((one) => one.is === 'step');
+    if (!first || !step) throw new Error('no file and no step');
+    const list = [{ ...first, back: step.id }];
+    const files = { ...failed.page.files, list };
+    const shown = await open({ ...failed, page: { ...failed.page, files } });
+    vi.stubGlobal('HTMLDetailsElement', shown.place(placeOf.way)?.constructor);
+    Object.assign(Object.getPrototypeOf(shown.place(placeOf.way)), { scrollIntoView() {} });
+    await shown.press(`${say.putBack({ ...first, back: step.id })}, ${LABELS.toStep}`);
+    await shown.settle();
+    expect(shown.daemon.asked).toContain(`request of ${step.id}`);
+    expect(shown.place(placeOf.step(step.id)) === undefined).toBe(false);
+  });
+
   it('that one name in an answer stands for open as names that lead to their lines', async () => {
     const [first] = failed.page.files.list;
     if (!first) throw new Error('no file');
@@ -760,6 +775,20 @@ describe('Activity', () => {
     await shown.press(press);
     expect(printed()).toContain(bare('all of it'));
     expect(printed()).not.toContain(bare(say.gap(gap, left)));
+  });
+
+  it('has no empty place behind an output whose end is not there', async () => {
+    const [way] = passed.ways;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || !step) throw new Error('no step');
+    const text = 'the beginning';
+    const printed = { text, of: 4_000, gap: { at: text.length, n: 3_987 } };
+    const shown = await open({ ...passed, ways: [{ ...way, entries: [{ ...step, printed }] }] });
+    await shown.toggle(wayFold(shown));
+    const at = shown.place(placeOf.step(step.id));
+    const boxes = at?.findAll((node) => node.getAttribute('class') === 'sp-out-text');
+    expect(boxes?.map(({ textContent }) => textContent)).toEqual([text]);
+    expect(at?.textContent).toContain(say.gap(printed.gap));
   });
 
   it('offers no more of an output than was kept', async () => {

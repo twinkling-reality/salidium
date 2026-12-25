@@ -82,10 +82,12 @@ export function Facts({ page }: { page: SessionPage }) {
     say.maybe(files),
     say.plan(facts),
   ];
-  const [claim, outside, uncompared] = [
+  const [claim, outside, uncompared, background, folder] = [
     say.claim(facts),
     say.outside(files),
     say.uncompared(facts),
+    say.background(facts),
+    say.folder(files),
   ];
   const git = [say.branch(page), say.commits(page), say.behind(facts), say.pushed(page)].filter(
     Boolean,
@@ -116,6 +118,7 @@ export function Facts({ page }: { page: SessionPage }) {
         </div>
       ))}
       <Absent n={facts.less?.started} what="check" />
+      {background && <p className="sp-note">{background}</p>}
       {keyed(facts.apart, (one) => one.run.at).map(([key, one]) => (
         <p className="sp-note sp-apart" key={key}>
           {say.tried(one, shown)}
@@ -142,6 +145,7 @@ export function Facts({ page }: { page: SessionPage }) {
             ) : (
               say.noFiles(page)
             )}
+            {folder && <p className="sp-note">{folder}</p>}
             {maybe && <p className="sp-note">{maybe}</p>}
             {outside && <p className="sp-note">{outside}</p>}
           </Row>

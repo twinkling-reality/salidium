@@ -85,7 +85,9 @@ describe.each(all)('the page of the example %s', (_, example) => {
       say.none(facts),
       say.cutOff(facts),
       say.numbers(facts),
+      say.background(facts),
       say.files(page.files.sum),
+      say.folder(page.files),
       say.plan(facts),
       say.agent(page),
       ...(facts.runs.length > 0 ? [say.lastRun(facts)] : []),
@@ -503,6 +505,19 @@ describe('recorded text that wants to deceive', () => {
     // A second command in the next line is not taken for a part of the first one.
     expect(textOf(html)).toContain('make [U+202E]test ⏎ rm -rf /');
     expect(html).not.toMatch(/<img|href="javascript/);
+  });
+});
+
+describe('what the copied record names too', () => {
+  it('is what went on beside the agent, and the one folder in which all changes lie', async () => {
+    const { page } = examplePages.passed;
+    const background = { helpers: 1, commands: ['npm run dev'], lately: true } as const;
+    const facts = { ...page.facts, background: { ...background, commands: ['npm run dev'] } };
+    const files = { ...page.files, folder: { name: 'packages/app', inside: false } };
+    const { text } = await print({ ...examplePages.passed, page: { ...page, facts, files } });
+    const [beside, folder] = [say.background(facts), say.folder(files)];
+    if (!beside || !folder) throw new Error('no sentence says it');
+    for (const one of [beside, folder]) expect(text).toContain(one);
   });
 });
 
