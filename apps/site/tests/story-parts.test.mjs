@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { FILES } from "../../../scripts/demo-files.mjs";
+import { demoSessions, MAIN } from "../../../scripts/demo-sessions.mjs";
 import { changesOf, filesLayout, lineHeights, lineUnder } from "../app/story/filesLayout.ts";
 import { cardAt, laneIn, lanesAt, orderAt } from "../app/story/lanesLayout.ts";
 import { slipIn } from "../app/story/numbers.ts";
@@ -30,25 +32,32 @@ import { CHANGES } from "../app/story/words.ts";
  * and what stands where at a point of the story.
  */
 
-const seeded = await readFile(new URL("../../../scripts/demo-daemon.mjs", import.meta.url), "utf8");
-
 test("the story tells the session that the hero shows", () => {
-  const edits = [...seeded.matchAll(/b\.edit\('call-\d', `\$\{CWD\}\/(\S+)`, (\d+), (\d+)\)/g)].map(
-    ([, path, added, removed]) => ({ path, added: +added, removed: +removed }),
-  );
+  const { cwd, events } = demoSessions(0).find(({ slug }) => slug === MAIN);
+  const done = events.flatMap(({ result }) => result ?? []);
+  const edits = done.filter(({ kind }) => kind === "fileChanges").flatMap(({ changes }) => changes);
   const told = CHANGED_FILES.map((file) => ({ path: `${file.folder}/${file.name}`, ...counts(file) }));
-  assert.equal(edits.length, 4, "the seeded session was not found");
-  assert.deepEqual(told, edits);
+  assert.deepEqual(
+    told,
+    edits.map(({ path, linesAdded: added, linesRemoved: removed }) => ({
+      path: path.slice(cwd.length + 1),
+      added,
+      removed,
+    })),
+  );
   assert.deepEqual(
     told.map(({ added, removed }) => `+${added} -${removed}`),
     ["+42 -12", "+3 -19", "+18 -2", "+6 -6"],
   );
+  for (const { folder, name, lines } of CHANGED_FILES)
+    assert.deepEqual(lines, FILES.checkout[`${folder}/${name}`], name);
 
-  assert.match(seeded, new RegExp(`Tests {2}${TESTS} passed \\(${TESTS}\\)`));
-  const order = [...seeded.matchAll(/b\.(edit|command)\('call-\d', [`'](?:\$\{CWD\}\/)?([^`']+)/g)];
-  const ran = order.findIndex(([, kind, what]) => kind === "command" && what.includes("vitest"));
-  assert.equal(order.slice(0, ran).filter(([, kind]) => kind === "edit").length, TESTED_AFTER);
-  assert.ok(seeded.includes(CLAIM), "the agent of the session never said this");
+  const ran = done.findIndex(({ outputExcerpt }) => outputExcerpt?.includes("Test Files"));
+  assert.match(done[ran].outputExcerpt, new RegExp(`Tests {2}${TESTS} passed \\(${TESTS}\\)`));
+  const before = done.slice(0, ran).filter(({ kind }) => kind === "fileChanges");
+  assert.equal(before.length, TESTED_AFTER);
+  const answer = events.find(({ kind }) => kind === "turn.ended").lastMessage;
+  assert.ok(answer.includes(CLAIM), "the agent of the session never said this");
 });
 
 /** The four files as they were before the session ("-") or after it ("+"). */
