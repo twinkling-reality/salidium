@@ -833,6 +833,33 @@ describe('the search in all sessions', () => {
       expect(row).toContain(part);
   });
 
+  it('marks the word in a title that holds it, and does not repeat the title', async () => {
+    const title = 'Round the tide table';
+    const line = 'Round the tide table to whole centimetres.';
+    const answer = found([
+      hit('named', { in: 'name', text: title, title }),
+      hit('told', { in: 'request', text: title, title }),
+      hit('longer', { in: 'request', text: line, title }),
+      // What the search found is in a part of the name that the row does not show.
+      hit('apart', { in: 'name', text: title, title: 'Tables' }),
+    ]);
+    const page = await open(summaries, { find: () => ({ ...answer, word: 'tide' }) });
+    await type('tide');
+    await page.until(() => page.html().includes('data-session="apart"'));
+    for (const [id, inTitle] of [
+      ['named', true],
+      ['told', true],
+      ['longer', false],
+      ['apart', false],
+    ] as const) {
+      const row = rowIn(page.html(), id);
+      expect(row.split('<mark>').length, id).toBe(2);
+      expect(row.includes('sp-hit'), id).toBe(!inTitle);
+      expect(row, id).toContain('<mark>tide</mark>');
+      if (inTitle) expect(textOf(row).split(title).length, id).toBe(2);
+    }
+  });
+
   it('goes on until all sessions are searched, and adds the numbers', async () => {
     const answers: Record<string, Found> = {
       start: found([hit(passed.page.id)], { of: 250, next: 'x', part: 1, waiting: 4, more: 2 }),

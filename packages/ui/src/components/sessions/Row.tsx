@@ -39,6 +39,26 @@ function placeIn(text: string, word: string): [from: number, to: number] {
   return [0, 0];
 }
 
+/** Quoted words, and in them the one that was searched. */
+function Marked({ text, word }: { text: string; word: string }) {
+  const [at, end] = placeIn(text, word);
+  return (
+    <>
+      <Soft text={text.slice(0, at)} />
+      <mark>
+        <Soft text={text.slice(at, end)} />
+      </mark>
+      <Soft text={text.slice(end)} />
+    </>
+  );
+}
+
+/** Whether the search found its word in the title itself. Then the title shows it. */
+function isInTitle(hit: Hit, title: string, word: string): boolean {
+  const same = inOneLine(hit.text).trim() === inOneLine(title).trim();
+  return (hit.in === 'name' || same) && placeIn(title, word)[1] > 0;
+}
+
 /** The place where the search found its word. The piece begins and ends between words. */
 function HitLine({ hit, word }: { hit: Hit; word: string }) {
   const text = inOneLine(hit.text).trim();
@@ -273,6 +293,8 @@ export const Row = memo(function Row({
   const short = (text: string) => near(text, { cwd: root, project });
   const last = (session && lastOf(session)) ?? hit?.last;
   const title = row ? (row.name ?? row.first) : (session?.title ?? hit?.title);
+  const named = title ? short(title) : (say.noRequest(title) ?? '');
+  const inTitle = hit && isInTitle(hit, named, word);
   const latest = row && say.latest(row);
   const ends = row && say.ends(row);
   return (
@@ -290,14 +312,16 @@ export const Row = memo(function Row({
           program={mixed ? session?.provider : undefined}
         />
         <div className="sp-what">
-          <Words className="sp-title" text={title ? short(title) : (say.noRequest(title) ?? '')} />
+          <p className="sp-title" {...written(named)}>
+            {inTitle ? <Marked text={named} word={word} /> : <Soft text={named} />}
+          </p>
           {row?.name && row.first && <Words className="sp-latest" text={short(row.first)} />}
           {latest && (
             <Words className="sp-latest" text={short(row.latest ?? '')} before={<>{latest} </>} />
           )}
           {row && <Needs row={row} last={last ?? ''} short={short} />}
           {ends && <Words className="sp-ends" text={ends} />}
-          {hit && <HitLine hit={hit} word={word} />}
+          {hit && !inTitle && <HitLine hit={hit} word={word} />}
         </div>
         {row ? (
           <Recorded row={row} last={last ?? ''} />
