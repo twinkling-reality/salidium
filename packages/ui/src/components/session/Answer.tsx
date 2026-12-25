@@ -14,7 +14,7 @@ import type { ChangedFile, Hunk, Said, SessionPage, Words } from '@salidium/prot
 import { Fragment, type ReactNode, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Lines } from './FileLines.tsx';
-import { Gap, Go, keyed, Path, Printed, placeOf, Recorded, say } from './parts.tsx';
+import { Gap, Go, keyed, Path, Printed, placeOf, Recorded, say, useTitles } from './parts.tsx';
 import { Passage, Quoted, written } from './Quoted.tsx';
 
 /** The changed lines that belong under a passage: it names what was and what is now. */
@@ -240,6 +240,7 @@ export function Parts({
   to?: number;
   named?: boolean;
 }) {
+  const { inside: Title } = useTitles();
   const print = (block: AnswerBlock): ReactNode => {
     const lines = under.get(block);
     return (
@@ -263,9 +264,9 @@ export function Parts({
     return (
       <div className="sp-part" key={n} id={named ? placeOf.part(n) : undefined}>
         {part.head && (
-          <h3 {...written(part.head)}>
+          <Title {...written(part.head)}>
             <Quoted text={part.head} />
-          </h3>
+          </Title>
         )}
         {rows(part.body).map((row, line) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: the blocks of one answer have no name but their place.

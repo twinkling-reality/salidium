@@ -8,6 +8,7 @@ import {
   Fold,
   Left,
   notDone,
+  OneLower,
   Printed,
   placeOf,
   Recorded,
@@ -200,33 +201,35 @@ export function Earlier({ page, requests }: { page: SessionPage; requests: Reque
   return (
     <section id={placeOf.earlier}>
       <h2>{LABELS.earlier}</h2>
-      {behind.length + requests.older > 0 && (
-        <Fold className="sp-older" summary={say.older(behind.length + requests.older)}>
-          {requests.older > 0 && (
-            <button type="button" className="sp-press" onClick={requests.load}>
-              {say.older(requests.older)}
-            </button>
-          )}
-          {behind.map((turn) => (
-            <Fold
-              key={turn.id}
-              className="sp-older"
-              summary={
-                turn.asked ? (
-                  <Soft text={near(plain(opening(turn.asked.text)), page)} />
-                ) : (
-                  say.noRequest(turn.asked)
-                )
-              }
-            >
-              <EarlierRequest page={page} turn={turn} />
-            </Fold>
-          ))}
-        </Fold>
-      )}
-      {past.slice(behind.length).map((turn) => (
-        <EarlierRequest key={turn.id} page={page} turn={turn} />
-      ))}
+      <OneLower>
+        {behind.length + requests.older > 0 && (
+          <Fold className="sp-older" summary={say.older(behind.length + requests.older)}>
+            {requests.older > 0 && (
+              <button type="button" className="sp-press" onClick={requests.load}>
+                {say.older(requests.older)}
+              </button>
+            )}
+            {behind.map((turn) => (
+              <Fold
+                key={turn.id}
+                className="sp-older"
+                summary={
+                  turn.asked ? (
+                    <Soft text={near(plain(opening(turn.asked.text)), page)} />
+                  ) : (
+                    say.noRequest(turn.asked)
+                  )
+                }
+              >
+                <EarlierRequest page={page} turn={turn} />
+              </Fold>
+            ))}
+          </Fold>
+        )}
+        {past.slice(behind.length).map((turn) => (
+          <EarlierRequest key={turn.id} page={page} turn={turn} />
+        ))}
+      </OneLower>
     </section>
   );
 }
