@@ -75,7 +75,7 @@ export class HistoryWarmup {
   private running: Promise<void> | undefined;
   private total = 0;
   private remaining = 0;
-  private paused = false;
+  private diskWasFull = false;
   private finished = false;
 
   constructor(options: HistoryWarmupOptions) {
@@ -113,7 +113,7 @@ export class HistoryWarmup {
   progress(): HistoryWarmupProgress | null {
     if (!this.running || this.finished || this.remaining === 0) return null;
     return {
-      state: this.paused ? 'paused' : 'running',
+      state: this.diskWasFull || this.opts.isPaused() ? 'paused' : 'running',
       updated: Math.max(0, this.total - this.remaining),
       total: this.total,
       reducerVersion: this.opts.reducerVersion,
@@ -133,11 +133,10 @@ export class HistoryWarmup {
     let sessions = 0;
     while (!this.stopped) {
       if (this.opts.isPaused()) {
-        this.paused = true;
         await this.rest(this.opts.pausePollMs);
         continue;
       }
-      this.paused = false;
+      this.diskWasFull = false;
       const next = this.next();
       // Nothing left but sessions a coordinator holds, which write their own checkpoints, and
       // ones that failed here, which their first open will replay as before.
@@ -230,7 +229,7 @@ export class HistoryWarmup {
       if (this.stopped || this.opts.isPaused() || this.opts.isLive(session.sessionId)) return;
     }
     while (!this.save(session, state, changes)) {
-      this.paused = true;
+      this.diskWasFull = true;
       await this.rest(this.opts.fullPollMs);
       if (this.stopped) return;
     }
