@@ -1,7 +1,7 @@
 /*
  * Salidium control primitives.
  *
- * This file is the only place a button, chip, option list or popover is described. Component
+ * This file is the only place a button, chip or popover is described. Component
  * stylesheets compose these classes; they do not redeclare a height, a corner radius, a hover fill
  * or a transition of their own. That rule is the whole point of the file — the previous build had
  * four button-ish things (`.btn`, `.icon-btn`, `.btn-quiet`, `.chip`) each with its own padding
@@ -14,69 +14,6 @@
  * Adding a control means adding it here. If a component needs a one-off, that is a signal the
  * primitive is missing a variant, not that the component should grow its own.
  */
-
-/* ------------------------------------------------------------------ scroll fade */
-
-/*
- * The edge a scroller can still travel toward is faded, so a cut-off row reads as continuing
- * rather than as ending. Driven by `useScrollState`, which sets `data-fade` to the edges that have
- * content beyond them — a fade painted at both ends unconditionally dims the first row of a list
- * already at its top, and keeps dimming the last row after you have reached the bottom.
- *
- * `mask-image` rather than an overlay: an overlay has to know the colour behind it, and these
- * three panes sit on two different grounds across two themes.
- */
-/*
- * The two edges are lengths rather than four whole gradients, so that reaching an edge is a
- * change the mask can travel through instead of a swap between pictures.
- *
- * `mask-image` is not interpolable: measured at the midpoint of a transition it is already
- * holding the value it is going to, because its animation type is discrete. So the four states
- * this had — `none`, `top`, `bottom`, `both` — could only ever cut. Registering the two distances
- * moves the change into something that does interpolate, and one gradient with both distances in
- * it covers all four states by setting either to zero.
- *
- * `fast`, because this answers the reader's own scrolling. It is not as frequent as it looks:
- * `useScrollState` writes `data-fade` on every frame of a scroll, but writes the same value nearly
- * every time, and only a crossing at an actual edge changes the computed style and starts anything.
- */
-@property --fade-top {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --fade-bottom {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-.scroll-fade {
-  --fade: 24px;
-  --fade-top: 0px;
-  --fade-bottom: 0px;
-  mask-image: linear-gradient(
-    to bottom,
-    transparent,
-    #000 var(--fade-top),
-    #000 calc(100% - var(--fade-bottom)),
-    transparent
-  );
-  transition:
-    --fade-top var(--motion-fast) var(--ease),
-    --fade-bottom var(--motion-fast) var(--ease);
-}
-
-.scroll-fade[data-fade="top"],
-.scroll-fade[data-fade="both"] {
-  --fade-top: var(--fade);
-}
-
-.scroll-fade[data-fade="bottom"],
-.scroll-fade[data-fade="both"] {
-  --fade-bottom: var(--fade);
-}
 
 /* ---------------------------------------------------------------------- fields */
 
@@ -114,7 +51,6 @@
  * One button. Variants change its colour, never its box, so any two sit level on a toolbar.
  *  (default)   quiet chrome: no border, fill on hover
  *  .is-on      currently active, e.g. a panel this button opened
- *  .btn-accent the one affirmative action in a dialog
  *  .btn-icon   square, glyph only — for controls whose meaning is carried by the icon
  */
 .btn {
@@ -206,17 +142,6 @@
 .theme-toggle[data-theme-state="dark"] .theme-glyph--moon {
   opacity: 1;
   transform: rotate(0deg) scale(1);
-}
-
-.btn-accent {
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-
-.btn-accent:hover {
-  background: var(--accent);
-  color: var(--accent-fg);
-  filter: brightness(1.08);
 }
 
 /* The icon slot. Sized once here so no component picks its own glyph size. */
@@ -365,33 +290,8 @@
   --lang-hue: var(--lang-script);
 }
 
-/* ----------------------------------------------------------------------- links */
-
-.link {
-  color: var(--text-tertiary);
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  text-underline-offset: 2px;
-  transition: color var(--motion-fast) var(--ease);
-}
-
-.link:hover {
-  color: var(--accent-text);
-}
-
 /* -------------------------------------------------------------------- popovers */
 
-/*
- * A panel anchored under the control that opened it. Positioned by the wrapper so the trigger and
- * the panel cannot drift apart, and raised on its own ground rather than the page's, because it
- * floats above content that is already using the page's.
- */
-.pop {
-  position: relative;
-  display: inline-flex;
-}
-
-/* Fits its content; a filter of seven short words does not need the width of a paragraph. */
 /*
  * Opens upward, for a popover whose trigger is docked to the bottom of the window. Dropping the
  * usual way puts the whole panel below the viewport, where it is not a panel at all.
@@ -408,8 +308,6 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  /* The record drawer's rung, by name. This file's own header says components must not redeclare
-     what the scale declares, and this was the one place in it that did. */
   z-index: var(--z-drawer);
   width: max-content;
   max-width: 320px;
@@ -427,15 +325,6 @@
   /* Hangs under its trigger, so it comes down from it and goes back up into it. `.arrives`
      (scale.css) carries both directions; this states only which direction is which. */
   --rise: -4px;
-}
-
-/* ------------------------------------------------------------------ between controls */
-
-.toolbar-sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 var(--space-2);
-  background: var(--border);
 }
 
 /* ------------------------------------------------------------------ waiting */
@@ -471,110 +360,5 @@
   .shimmer {
     background: none;
     color: var(--text-secondary);
-  }
-}
-
-/* ------------------------------------------------------------------ modal boxes */
-
-/* One box over a dimmed page: a question that has to be answered first. */
-.session-cmdk-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--z-drawer) + 10);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: min(14vh, 112px) 16px 24px;
-  background: color-mix(in oklch, var(--bg) 52%, rgba(0, 0, 0, 0.56));
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-  animation: cmdkFadeIn 120ms var(--ease);
-}
-
-@keyframes cmdkFadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.session-cmdk-modal {
-  display: flex;
-  flex-direction: column;
-  width: min(540px, 100%);
-  max-height: min(68vh, 520px);
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-float);
-  color: var(--text);
-  animation: cmdkModalIn 140ms var(--ease-out-expo);
-}
-
-@keyframes cmdkModalIn {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@media (max-width: 680px) {
-  .session-cmdk-backdrop {
-    padding: 12px;
-  }
-}
-
-/* A question asked over the page. It stands in the box of the command menu. */
-.confirm-dialog {
-  gap: var(--space-3);
-  width: min(420px, 100%);
-  padding: var(--space-4);
-  overflow-y: auto;
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
-.confirm-dialog p {
-  margin: 0;
-  color: var(--text-secondary);
-}
-
-.confirm-dialog p.confirm-dialog-error {
-  color: var(--danger);
-}
-
-.confirm-dialog-title {
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 560;
-}
-
-.confirm-dialog-acts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-.confirm-dialog .btn {
-  border: 1px solid var(--border-strong);
-}
-
-.confirm-dialog .btn.is-confirm {
-  border-color: var(--danger-border);
-  color: var(--danger);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .session-cmdk-backdrop,
-  .session-cmdk-modal {
-    animation: none;
   }
 }

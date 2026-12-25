@@ -166,7 +166,7 @@ function Points({
       if (one.depth > first.depth) own.at(-1)?.push(one);
       else own.push([one]);
     return (
-      // biome-ignore lint/a11y/noRedundantRoles: Safari takes a list without its own signs for none.
+      // Safari takes a list without its own signs for none.
       <List role="list" key={nth}>
         {own.map(([point, ...inside], at) => (
           <li key={at}>

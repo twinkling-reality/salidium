@@ -9,60 +9,38 @@
  */
 
 export type IconName =
-  | 'commit'
   | 'terminal'
-  | 'plan'
   | 'panel'
   | 'history'
   | 'sliders'
-  | 'sun'
-  | 'moon'
   | 'auto'
   | 'record'
   | 'search'
   | 'reset'
   | 'table'
   | 'close'
-  | 'prev'
-  | 'next'
   | 'save'
   | 'copy'
   | 'check'
   | 'edit'
-  | 'trash'
   | 'storage'
-  | 'where'
   | 'claude'
   | 'codex'
   | 'opencode'
   | 'folder'
-  | 'branch'
   | 'model'
-  | 'mcp'
   | 'diff'
   | 'pulse'
   | 'flow'
   | 'live'
   | 'map'
   | 'more'
-  | 'chevron-down'
   | 'settings';
 
 const PATHS: Record<IconName, React.ReactNode> = {
-  commit: (
-    <>
-      <path d="M1.5 8h3M11.5 8h3" />
-      <circle cx="8" cy="8" r="3.5" />
-    </>
-  ),
   terminal: (
     <>
       <path d="m3 4.5 3.5 3.5L3 11.5M8.5 11.5H13" />
-    </>
-  ),
-  plan: (
-    <>
-      <path d="M6.5 4H13M6.5 8H13M6.5 12H13M3 4h.5M3 8h.5M3 12h.5" />
     </>
   ),
   /* One sheet laid over another: take this text. */
@@ -79,13 +57,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <path d="m3 11.8.6-2.8 6.8-6.8 2.4 2.4L6 11.4Z" />
       <path d="m9.2 3.4 2.4 2.4M3 13h10" />
-    </>
-  ),
-  /* Remove a saved preference. */
-  trash: (
-    <>
-      <path d="M3.5 4.5h9M6 4.5V3h4v1.5M5 6.5l.5 6h5l.5-6" />
-      <path d="M7 7v3.5M9 7v3.5" />
     </>
   ),
   /* A page with its side panel: the control that folds the session list. */
@@ -108,13 +79,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <circle cx="5.5" cy="11" r="1.5" />
     </>
   ),
-  sun: (
-    <>
-      <circle cx="8" cy="8" r="3" />
-      <path d="M8 1.5v1.2M8 13.3v1.2M2.4 2.4l.9.9M12.7 12.7l.9.9M1.5 8h1.2M13.3 8h1.2M2.4 13.6l.9-.9M12.7 3.3l.9-.9" />
-    </>
-  ),
-  moon: <path d="M13 9.6A5.6 5.6 0 0 1 6.4 3a5.6 5.6 0 1 0 6.6 6.6Z" />,
   /* Half light, half dark: following the system. */
   auto: (
     <>
@@ -159,25 +123,12 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   close: <path d="M4 4l8 8M12 4l-8 8" />,
-  /* One step back and one step on, through the log in the order it was stored. */
-  prev: <path d="M10 3.5 5.5 8l4.5 4.5" />,
-  next: <path d="M6 3.5 10.5 8 6 12.5" />,
   /* Down onto a shelf: take this record away as a file. */
   save: (
     <>
       <path d="M8 2.5v7.5" />
       <path d="M4.8 7.2 8 10.4l3.2-3.2" />
       <path d="M3 12.5h10" />
-    </>
-  ),
-  /* One filled node joined to its neighbours: the changed file, placed among the files it touches. */
-  where: (
-    <>
-      <circle cx="8" cy="8" r="2" fill="currentColor" />
-      <circle cx="3" cy="3.5" r="1.3" />
-      <circle cx="13" cy="4.5" r="1.3" />
-      <circle cx="4.5" cy="13" r="1.3" />
-      <path d="M4 4.4 6.6 6.8M12 5.2 9.7 7M5.3 11.9 6.9 9.6" />
     </>
   ),
   /* Geometric starburst for Claude Code sessions. */
@@ -206,26 +157,11 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M2.2 4.5a1.3 1.3 0 0 1 1.3-1.3h3l1.4 1.6h4.6a1.3 1.3 0 0 1 1.3 1.3v5.4a1.3 1.3 0 0 1-1.3 1.3H3.5a1.3 1.3 0 0 1-1.3-1.3Z" />
     </>
   ),
-  /* Git branch ref. */
-  branch: (
-    <>
-      <circle cx="5" cy="4.2" r="1.6" />
-      <circle cx="5" cy="11.8" r="1.6" />
-      <circle cx="11.5" cy="6.2" r="1.6" />
-      <path d="M5 5.8v4.4M11.5 7.8c0 2-1.5 2.5-4 2.5H5" />
-    </>
-  ),
   /* Model compute core. */
   model: (
     <>
       <rect x="4.5" y="4.5" width="7" height="7" rx="1.3" />
       <path d="M6.5 2.2v2.3M9.5 2.2v2.3M6.5 11.5v2.3M9.5 11.5v2.3M2.2 6.5h2.3M2.2 9.5h2.3M11.5 6.5h2.3M11.5 9.5h2.3" />
-    </>
-  ),
-  /* MCP server tool call. */
-  mcp: (
-    <>
-      <path d="M5.5 6V3.5M10.5 6V3.5M4 6h8v2.5a4 4 0 0 1-8 0ZM8 12.5v2" />
     </>
   ),
   /* Local diff / change review: calm plus and minus delta lines. */
@@ -271,7 +207,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <circle cx="12.2" cy="8" r="1.15" fill="currentColor" stroke="none" />
     </>
   ),
-  'chevron-down': <path d="m4.5 6.2 3.5 3.6 3.5-3.6" />,
   settings: (
     <>
       <circle cx="8" cy="8" r="2.2" />

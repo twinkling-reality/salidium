@@ -17,13 +17,3 @@ export async function copyText(text: string): Promise<'copied' | 'refused'> {
     return 'refused';
   }
 }
-
-/** Selects an element's text, so a refused copy still leaves the reader one keystroke away. */
-export function selectNode(el: HTMLElement | null): void {
-  if (!el) return;
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  const sel = window.getSelection();
-  sel?.removeAllRanges();
-  sel?.addRange(range);
-}

@@ -14,24 +14,6 @@ export function relativeTime(iso: string | undefined, now = Date.now()): string 
 }
 
 /**
- * How long something ran, rolled up the way `relativeTime` above already rolls up.
- *
- * It stopped at minutes, so long sessions printed values a reader had to divide by hand. Two
- * units, never three: `2h 14m` says everything
- * `2h 14m 8s` does at the scale where the seconds no longer decide anything.
- */
-export function durationMs(ms: number | undefined): string {
-  if (ms === undefined) return '';
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
-  const totalMinutes = Math.floor(ms / 60_000);
-  if (totalMinutes < 60) return `${totalMinutes}m ${Math.round((ms % 60_000) / 1000)}s`;
-  const totalHours = Math.floor(totalMinutes / 60);
-  if (totalHours < 24) return `${totalHours}h ${totalMinutes % 60}m`;
-  return `${Math.floor(totalHours / 24)}d ${totalHours % 24}h`;
-}
-
-/**
  * Home-relative every path *inside* a line of shell, not just one at its head.
  *
  * A home prefix repeated in a 300 px column is most of the column: `rm -rf /Users/someone/dev/sample-app/.cache-tool` wraps
@@ -49,12 +31,6 @@ export function basename(path: string): string {
   const normalized = normalizePath(path);
   const i = normalized.lastIndexOf('/');
   return i >= 0 ? normalized.slice(i + 1) : normalized;
-}
-
-export function dirname(path: string): string {
-  const normalized = normalizePath(path);
-  const i = normalized.lastIndexOf('/');
-  return i > 0 ? normalized.slice(0, i) : '';
 }
 
 function normalizePath(path: string): string {

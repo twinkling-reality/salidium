@@ -1,0 +1,223 @@
+/*
+ * The gate: a page, not a dialog. It is the whole application until a token arrives, so nothing is
+ * laid over anything. It is centred in the height that it has, and `safe`, so a short window pushes
+ * the block back to the top edge instead of cropping its head. This is the only thing that can
+ * scroll: `html`, `body` and `#root` are all `overflow: hidden`.
+ */
+.gate {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: center;
+  height: 100%;
+  padding: var(--space-8) var(--space-6) clamp(48px, 10vh, 108px);
+  overflow-y: auto;
+}
+
+.gate-inner {
+  width: 100%;
+  max-width: 344px;
+}
+
+.gate-brand {
+  margin: 0 0 var(--space-5);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.014em;
+  color: var(--text);
+}
+
+.gate-title {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 560;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.gate-copy {
+  margin: 0 0 var(--space-5);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+
+.gate-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Shared 40px pill shell so the terminal command and manual paste field read as one system. */
+.gate-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 6px 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  transition:
+    border-color var(--motion-fast) var(--ease),
+    background var(--motion-fast) var(--ease),
+    box-shadow var(--motion-fast) var(--ease);
+}
+
+.gate-control:hover {
+  border-color: var(--border-strong);
+}
+
+.gate-cmd-prompt {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  user-select: none;
+}
+
+.gate-cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text);
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.gate-cmd code::-webkit-scrollbar {
+  display: none;
+}
+
+.gate-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  transition:
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.gate-icon-btn:hover {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+.gate-icon-btn.is-copied {
+  color: var(--ok);
+}
+
+.gate-icon-btn .ico {
+  width: 14px;
+  height: 14px;
+}
+
+.gate-hint {
+  margin: -2px 0 2px;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.gate-agent-row {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: -2px;
+}
+
+.gate-paste {
+  margin: 0;
+}
+
+.gate-input-shell:focus-within {
+  border-color: var(--accent);
+  background: var(--bg);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.gate-input-shell.is-invalid {
+  border-color: var(--danger);
+}
+
+.gate-field {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.gate-field:focus {
+  outline: none;
+}
+
+.gate-field::placeholder {
+  color: var(--text-tertiary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+.gate-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 520;
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.gate-submit:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 11%, transparent);
+}
+
+.gate-submit.is-ready {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.gate-submit.is-ready:hover {
+  filter: brightness(1.06);
+}
+
+.gate-bad {
+  margin: var(--space-2) 0 0;
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.gate-bad code {
+  font-family: var(--font-mono);
+}
+
+/* -------------------------------------------------------------- drawer */
+
+/*
+ * Narrow enough that a label column costs more than it aligns: the drawer is the whole window
+ * here, and 8.5 em of it is a third of the room the values have to wrap in. They stack, which is
+ * what a long value does in this drawer already.
+ */
+
+/* -------------------------------------------------------- project map & repo grant */
