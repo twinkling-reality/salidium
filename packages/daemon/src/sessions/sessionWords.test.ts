@@ -55,6 +55,7 @@ describe('the words of a session', () => {
       'command: Run tests',
       'command: sum',
       'command: /repo/app/src',
+      'command: Look for other sums',
       'line: Totals are rounded.',
       'line: return sum;',
       'line: done;',
@@ -105,6 +106,7 @@ describe('the words of a session', () => {
       'request: Go',
       'answer: Done.',
       'command: ls',
+      'command: Look',
       'answer: Its size is wrong.',
       'answer: I rebuilt it.',
       `answer: ${first}`,
@@ -186,6 +188,70 @@ describe('the words of a session', () => {
       'line: const a = 1;',
     ]);
     expect(isOnlyAPart(words)).toBe(false);
+  });
+
+  it('hold what else the page shows: branch, plan, tools, helpers and commits', () => {
+    const git = { commit: { sha: 'abcdef1234567', kind: 'committed' } } as const;
+    const exit = { code: 0, observation: 'explicit' } as const;
+    const words = wordsOf((b) => [
+      b.raw({ id: 'branch', kind: 'session.updated', gitBranch: 'fix/mango' }),
+      b.turnStarted('Go'),
+      b.plan([
+        { id: '1', text: 'Peel the *mango*', status: 'completed' },
+        { id: '2', text: 'Eat it', status: 'pending' },
+      ]),
+      b.toolCalled('o1', 'Skill', { kind: 'other', summary: 'Skill mango' }, 'Use skill mango'),
+      b.toolCompleted('o1', 'Skill', { kind: 'generic' }),
+      b.subagentStarted('a1', 'Explore', 'Look for mango'),
+      b.raw({ id: 'a2', kind: 'subagent.started', subagentId: 'a2', agentType: 'Plan' }),
+      b.toolCalled('c1', 'Bash', { kind: 'command', command: 'git commit -qm x' }),
+      b.toolCompleted('c1', 'Bash', {
+        kind: 'command',
+        exit,
+        outputExcerpt: '',
+        outputChars: 0,
+        truncated: false,
+        gitOperation: git,
+      }),
+      b.turnEnded('Done.'),
+    ]);
+    expect(listed(words)).toEqual([
+      'project: fix/mango',
+      'request: Go',
+      'answer: Done.',
+      'command: git commit -qm x',
+      'command: Use skill mango',
+      'command: Plan',
+      'command: Look for mango',
+      'answer: Peel the mango',
+      'answer: Eat it',
+      'printed: abcdef1234567',
+    ]);
+    expect(isOnlyAPart(words)).toBe(false);
+  });
+
+  it('hold what an agent waits for, as long as no step has it', () => {
+    const asked = (id: string, summary: string) =>
+      ({ id, kind: 'permission.requested', toolName: 'Bash', summary }) as const;
+    const alone = wordsOf((b) => [b.turnStarted('Go'), b.raw(asked('p', 'Run: rm -rf mango'))]);
+    expect(listed(alone)).toEqual(['request: Go', 'command: rm -rf mango']);
+    expect(isOnlyAPart(alone)).toBe(false);
+
+    const long = `echo ${'mango '.repeat(50)}`;
+    const known = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.toolCalled('c', 'Bash', { kind: 'command', command: long }),
+      b.raw(asked('p', `Run: ${long}`.slice(0, 199).concat('…'))),
+    ]);
+    expect(listed(known)).toEqual(['request: Go', `command: ${long.trim()}`]);
+    expect(isOnlyAPart(known)).toBe(false);
+
+    const message = 'Claude needs your input: which mango?';
+    const input = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.raw({ id: 'n', kind: 'notification', notificationType: 'agent_needs_input', message }),
+    ]);
+    expect(listed(input)).toEqual(['request: Go', `answer: ${message}`]);
   });
 
   it('hold both names of a file that was moved', () => {
@@ -398,6 +464,17 @@ describe('what Salidium withholds', () => {
   const long = `${'echo step; '.repeat(150)}cat .env`;
 
   const SCRIPT = { kind: 'other', summary: 'code cell' } as const;
+  const branch = (gitBranch: string) => ({ id: 'b', kind: 'session.updated', gitBranch }) as const;
+  const why = (explanation: string) => ({
+    id: 'p',
+    kind: 'plan.updated' as const,
+    mode: 'replace' as const,
+    items: [],
+    explanation,
+  });
+  const asks = (summary: string) =>
+    ({ id: 'a', kind: 'permission.requested', toolName: 'Bash', summary }) as const;
+  const idle = { id: 'i', kind: 'notification', notificationType: 'idle_prompt' } as const;
   function moved(b: EventBuilder, movedFrom: string, path: string, lines?: string[]) {
     const hunks = lines && [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 0, lines }];
     const counts = { linesAdded: 0, linesRemoved: lines?.length ?? 0 };
@@ -413,6 +490,22 @@ describe('what Salidium withholds', () => {
     ['in an answer', KEY, (b) => [b.turnStarted('Go'), b.turnEnded(`I used ${KEY} for it`)]],
     ['between marks', KEY, (b) => [b.turnStarted(MARKED), b.turnEnded(MARKED)]],
     ['in a command', KEY, (b) => [b.command('c', `curl -H "x-api-key: ${KEY}" a.test`, '')]],
+    ['in the name of a branch', KEY, (b) => [b.raw(branch(`fix/${KEY}`))]],
+    ['in a plan', KEY, (b) => [b.plan([{ id: '1', text: `Try ${KEY}`, status: 'pending' }])]],
+    ['in the reason for a plan', KEY, (b) => [b.raw(why(`Try ${KEY}`))]],
+    ['in the task of a helper', KEY, (b) => [b.subagentStarted('a', 'Explore', `Try ${KEY}`)]],
+    ['in the title of a step', KEY, (b) => [b.toolCalled('o', 'Skill', SCRIPT, `Use ${KEY}`)]],
+    ['in what waits for a yes', KEY, (b) => [b.turnStarted('Go'), b.raw(asks(`Run: a ${KEY}`))]],
+    [
+      'written into such a file after a yes',
+      'mango',
+      (b) => [b.turnStarted('Go'), b.raw(asks("Run: echo 'mango' > .env"))],
+    ],
+    [
+      'in what waits for an answer',
+      KEY,
+      (b) => [b.turnStarted('Go'), b.raw({ ...idle, message: `Is it ${KEY} or not?` })],
+    ],
     ['in what it is for', KEY, (b) => [b.command('c', 'ls', '', { description: `Try ${KEY}` })]],
     ['in an output', KEY, (b) => [b.command('c', 'node a.js', `key: ${KEY}`)]],
     ['in an error', KEY, (b) => [b.turnStarted('Go'), b.turnEnded('', 'failed', `Bad ${KEY}`)]],
@@ -551,7 +644,9 @@ describe('what Salidium withholds', () => {
     expect(listed(words)).toEqual([
       'file: /r/b.ts',
       'file: /r/a.ts',
+      'command: apply_patch',
       'command: cat .env',
+      'command: other',
       'command: ls',
       'line: total',
       'printed: a.ts',
