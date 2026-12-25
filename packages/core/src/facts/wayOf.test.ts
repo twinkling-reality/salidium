@@ -71,6 +71,35 @@ describe('the steps of a request', () => {
     expect([requestOfStep(state, 'c2')?.id, requestOfStep(state, 'x')]).toEqual(['p2', undefined]);
   });
 
+  it('have no script beside the commands and changes that ran in it', () => {
+    const script = (b: EventBuilder, id: string, inside?: (b: EventBuilder) => StoredEvent[]) => [
+      b.toolCalled(id, 'exec', { kind: 'other', summary: 'code cell' }),
+      ...(inside?.(b) ?? []),
+      b.toolCompleted(id, 'exec', { kind: 'generic', excerpt: 'done' }),
+    ];
+    const run = (b: EventBuilder) => b.command('exec-1', 'npx vitest run', FAILED, { exitCode: 1 });
+    const { state, events, page } = sessionFrom((b) => [
+      b.turnStarted('Run the tests'),
+      script(b, 'call-1', run),
+      script(b, 'call-2', () => b.edit('exec-2', '/repo/app/src/a.ts', 1, 1)),
+      b.turnEnded('Two fail.'),
+    ]);
+    const ids = stepsIn(wayOf(state, events, 'p1')?.entries).map(({ id }) => id);
+    expect(ids).toEqual(['exec-1', 'exec-2']);
+    expect([page.way.steps, page.turns[0]?.did.steps]).toEqual([2, 2]);
+    expect(page.facts.after).toMatchObject([{ changed: [{ path: 'src/a.ts' }], wrote: [] }]);
+
+    // What happened in one without a step of its own is not known.
+    const alone = sessionFrom((b) => [
+      b.turnStarted('Run the tests'),
+      run(b),
+      script(b, 'call-3'),
+      b.turnEnded('Two fail.'),
+    ]).page;
+    expect(alone.way.steps).toBe(2);
+    expect(alone.facts.after).toMatchObject([{ wrote: [{ what: 'exec', tool: true }] }]);
+  });
+
   it('do not repeat the report, which stands on the page', () => {
     const report = `The limit is 10 MB now. ${'It stops there. '.repeat(40)}`.trim();
     const entries = way((b) => [

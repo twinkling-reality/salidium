@@ -11,7 +11,7 @@ import {
 } from '@salidium/protocol';
 import { readCheckClaim } from '../claims/checkClaims.ts';
 import { effectiveStatus } from '../projections/summarizeSession.ts';
-import type { FileState, RunState } from '../state/runState.ts';
+import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, opening, plain, replaced, sentences } from './answerText.ts';
 import { bytesOf, lessOf, most, room } from './size.ts';
@@ -33,7 +33,7 @@ import {
   workOf,
   writers,
 } from './today.ts';
-import { isCut, readable, wordsOf } from './told.ts';
+import { isCut, isOutput, isWithheld, readable, wordsOf } from './told.ts';
 import {
   type Around as AroundTurns,
   type Request,
@@ -190,9 +190,18 @@ function planOf({ plan }: RunState): Pick<Facts, 'plan'> {
   };
 }
 
+/** Whether the record does not hold what a command printed. It may have been a run that passed. */
+function isUnseen({ input, result, errorExcerpt = '' }: Activity): boolean {
+  if (input.kind !== 'command') return false;
+  const printed = result?.kind === 'command' ? result.outputExcerpt : errorExcerpt;
+  return !isOutput(printed) || isWithheld(printed) || !(result || errorExcerpt);
+}
+
 /** The sentence with which the agent reports passing tests, when no run in the record may have. */
 function claimOf(state: RunState, runs: readonly Checked[]): Pick<Facts, 'claim'> {
-  if (runs.some(({ end, counts }) => end === 'passed' || (end === 'unknown' && counts))) return {};
+  const mayHavePassed = ({ end, counts, why }: Checked) =>
+    end === 'passed' || (end === 'unknown' && (counts || why === 'unread'));
+  if (runs.some(mayHavePassed) || Object.values(state.activities).some(isUnseen)) return {};
   const open = state.review.find(
     ({ rule, resolvedSeq }) => rule === 'claim-without-evidence' && resolvedSeq === undefined,
   );
@@ -274,7 +283,7 @@ function listed({ state, work, late, ranked }: Read, from: number, size: Size): 
   let free = size.lines;
   const shown = new Map(
     ranked.slice(from, from + size.files).map((file) => {
-      const { hunks, ...one } = changedFile(state, file, late.get(file.path));
+      const { hunks, ...one } = changedFile(state, file, work, late.get(file.path));
       const bytes = (hunks ?? []).reduce(
         (sum, { lines }) => sum + bytesOf(lines.join('\n')) + 60,
         0,

@@ -6,10 +6,10 @@ import {
   type Around as AroundRuns,
   byTime,
   type Checked,
-  changesOf,
   lastRuns,
   linesOf,
   pathIn,
+  scriptsWithSteps,
   shortRun,
   sumOf,
   type Work,
@@ -45,15 +45,17 @@ export function requestsOf({ turns }: Pick<RunState, 'turns'>): Request[] {
 
 /**
  * The steps among some calls, those of other agents too. The call that started another agent is no
- * step beside it: that agent stands on the page itself, with its report and its steps.
+ * step beside it: that agent stands on the page itself, with its report and its steps. Nor is a
+ * script beside the steps that ran in it.
  */
-export const stepsOf = ({ activities, subagents }: RunState, ids: readonly string[]): Activity[] =>
-  ids.flatMap((id) => {
-    const call = activities[id];
-    const { result } = call ?? {};
+export function stepsOf({ activities, subagents }: RunState, ids: readonly string[]): Activity[] {
+  const calls = ids.flatMap((id) => activities[id] ?? []);
+  const scripts = scriptsWithSteps(calls);
+  return calls.filter(({ callId, result }) => {
     const isKnown = result?.kind === 'subagent' && ownEntry(subagents, result.agentId ?? '');
-    return call && !isKnown ? [call] : [];
+    return !isKnown && !scripts.has(callId);
   });
+}
 
 export const callsOf = (state: RunState, { turns }: Request): Activity[] =>
   stepsOf(state, turns.length ? turns.flatMap((turn) => turn.activityIds) : state.activityOrder);
@@ -81,7 +83,7 @@ function endOf(last: Turn | undefined): PageTurn['end'] {
 }
 
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
-function changedIn(state: RunState, request: Request, { sure, perhaps }: Work): FileSum {
+function changedIn(state: RunState, request: Request, { sure, perhaps, changes }: Work): FileSum {
   const own = new Set(request.turns.map((turn) => turn.id));
   const isMine = (file: FileState) => !own.size || file.turnIds.some((id) => own.has(id));
   const guessed = perhaps.filter(isMine).length;
@@ -90,17 +92,10 @@ function changedIn(state: RunState, request: Request, { sure, perhaps }: Work): 
       sure.map((file) => ({ ...file, ...linesOf(file) })),
       guessed,
     );
-  const mine = sure.filter(isMine);
-  const shared = mine.filter((file) => !file.turnIds.every((id) => own.has(id)));
-  const changes = new Map(
-    shared.map((file) => [pathIn(state, file.path), [] as ReturnType<typeof changesOf>]),
-  );
-  if (shared.length)
-    for (const call of callsOf(state, request))
-      for (const change of changesOf(call)) changes.get(pathIn(state, change.path))?.push(change);
-  const lines = mine.map((file) => {
-    const list = changes.get(pathIn(state, file.path));
-    if (!list) return { ...file, ...linesOf(file) };
+  const lines = sure.filter(isMine).map((file) => {
+    if (file.turnIds.every((id) => own.has(id))) return { ...file, ...linesOf(file) };
+    const all = changes.get(pathIn(state, file.path)) ?? [];
+    const list = all.flatMap(({ turnId, change }) => (own.has(turnId ?? '') ? [change] : []));
     const total = (of: 'linesAdded' | 'linesRemoved') =>
       list.reduce((sum, one) => sum + one[of], 0);
     const [added, removed] = [total('linesAdded'), total('linesRemoved')];

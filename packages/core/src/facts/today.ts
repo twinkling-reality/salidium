@@ -46,6 +46,29 @@ export const nameOf = (path: string): string => path.split(/[\\/]/).findLast(Boo
 /** Earlier first. Times are texts of one form, so they compare as such. */
 export const byTime = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+// ---- Steps
+
+const isScript = ({ toolName, input }: Activity) => toolName === 'exec' && input.kind === 'other';
+
+/**
+ * The scripts in which other steps of these ran. Codex starts its commands and changes from a script
+ * and records each of them on its own, so the script is no step beside them. One without such a step
+ * stays, because something may have happened in it.
+ */
+export function scriptsWithSteps(calls: readonly Activity[]): ReadonlySet<string> {
+  const [out, open] = [new Set<string>(), new Map<string | undefined, Activity>()];
+  if (!calls.some(isScript)) return out;
+  const inOrder = calls.toSorted(
+    (a, b) => byTime(a.startedAt, b.startedAt) || Number(isScript(b)) - Number(isScript(a)),
+  );
+  for (const call of inOrder) {
+    const around = open.get(call.agentId);
+    if (isScript(call)) open.set(call.agentId, call);
+    else if (around && call.startedAt <= (around.endedAt ?? call.startedAt)) out.add(around.callId);
+  }
+  return out;
+}
+
 // ---- Runs
 
 const WHY: Array<[caveat: string, why: Why]> = [
@@ -123,11 +146,13 @@ function placesOf(state: RunState, { is }: Checked, around: Told) {
 /**
  * The piece of a command that holds a run, as it was typed. The judge says where a check begins and
  * names it without its wrappers, so the piece goes on to the last of his words. He has to find the
- * same checks in the piece alone, else the whole command stands there.
+ * same checks in the piece alone, else the whole command stands there. Of a check behind the end of
+ * what is recorded only its name is known.
  */
 function pieceOf({ whole, own }: { whole: string; own: readonly PlannedCheck[] }): string {
   const [first, last] = [own[0], own.at(-1)];
   if (!first || !last) return whole;
+  if (first.place >= whole.length) return `${own.map(({ check }) => check).join(' … ')}…`;
   let end = last.place;
   for (const word of last.check.split(/\s+/)) {
     const at = whole.indexOf(word, end);
@@ -403,6 +428,82 @@ export interface Work {
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
   >;
+  /** By the path that a file has now: its changes, and the path that it had first. */
+  changes: Map<string, Listed[]>;
+  from: Map<string, string>;
+}
+
+/** One change of a file, by the record of the call that made it. The state keeps no lines here. */
+export interface Listed {
+  callId: string;
+  turnId: string | undefined;
+  change: FileChange;
+}
+
+/**
+ * What a call changed, as far as its record lists it. A file that Git moved stands there twice, as a
+ * new one and as a deleted one, and is not new. That it moved may stand in the words alone.
+ */
+function changesOf({ result, writes, status }: Activity): FileChange[] {
+  const all =
+    result?.kind === 'fileChanges'
+      ? result.changes.filter((change) => change.applied)
+      : result?.kind === 'command'
+        ? (result.changed?.files ?? [])
+        : [];
+  const moves = new Map<string, string>();
+  for (const { path, movedFrom } of writes?.files ?? []) if (movedFrom) moves.set(path, movedFrom);
+  const gone = new Map(all.flatMap((one) => (one.change === 'delete' ? [[one.path, one]] : [])));
+  const listed = all.map((change): FileChange => {
+    const from = change.change === 'add' ? moves.get(change.path) : undefined;
+    const old = from && gone.get(from);
+    moves.delete(change.path);
+    if (!old) return change;
+    gone.delete(from);
+    const more = change.linesAdded - old.linesRemoved;
+    return {
+      ...change,
+      ...{ change: 'move', movedFrom: from },
+      ...{ linesAdded: Math.max(0, more), linesRemoved: Math.max(0, -more) },
+      ...(more || old.linesUnknown ? { linesUnknown: true } : {}),
+    };
+  });
+  const onlyTold = status === 'completed' ? [...moves] : [];
+  return [
+    ...listed.filter((one) => one.change !== 'delete' || gone.has(one.path)),
+    ...onlyTold.map(
+      ([path, movedFrom]): FileChange => ({
+        ...{ path, movedFrom, change: 'move', applied: true },
+        ...{ linesAdded: 0, linesRemoved: 0 },
+      }),
+    ),
+  ];
+}
+
+const hasOnlyMoved = ({ change }: Listed) =>
+  change.movedFrom !== undefined &&
+  !(change.linesAdded || change.linesRemoved || change.linesUnknown);
+
+/** Follows each file through its changes and moves. */
+function historyOf(state: RunState): Pick<Work, 'changes' | 'from'> {
+  const [changes, from] = [new Map<string, Listed[]>(), new Map<string, string>()];
+  for (const id of state.activityOrder) {
+    const call = state.activities[id];
+    for (const change of call ? changesOf(call) : []) {
+      const path = pathIn(state, change.path);
+      const old = change.movedFrom && pathIn(state, change.movedFrom);
+      const list = changes.get(path) ?? changes.get(old ?? path) ?? [];
+      if (old) {
+        const first = from.get(old) ?? old;
+        for (const name of [old, path]) from.delete(name);
+        if (first !== path) from.set(path, first);
+        changes.delete(old);
+      }
+      changes.set(path, list);
+      list.push({ callId: id, turnId: call?.turnId, change });
+    }
+  }
+  return { changes, from };
 }
 
 export function workOf(state: RunState): Work {
@@ -418,9 +519,10 @@ export function workOf(state: RunState): Work {
   const known = new Set(unread.map(({ callId }) => callId));
   // That no code changed is said of all that ran, so there each command counts that may write.
   const noCode = sure.every((file) => kindOf(state, file) === 'text');
+  const scripts = scriptsWithSteps(Object.values(state.activities));
   const unseen = unseenChanges(state).flatMap(({ what, callId, tool }) => {
     const call = state.activities[callId];
-    if (!call || known.has(callId) || !(tool || noCode)) return [];
+    if (!call || known.has(callId) || scripts.has(callId) || !(tool || noCode)) return [];
     const [at, seq] = [call.endedAt ?? call.startedAt, call.seqCompleted ?? call.seqCalled];
     return [{ what, callId, at, seq, place: 0, ...(tool ? { tool } : {}) }];
   });
@@ -433,6 +535,7 @@ export function workOf(state: RunState): Work {
       paths: beyond.map((file) => file.path),
     },
     unread: [...unread, ...unseen],
+    ...historyOf(state),
   };
 }
 
@@ -469,26 +572,21 @@ export function sumOf(
 const kindOf = (state: RunState, file: FileState) =>
   groupOf(state, file) === 'document' ? ('text' as const) : ('code' as const);
 
-/** What a call changed, as far as its record lists it. The state keeps no lines here. */
-export const changesOf = ({ result }: Activity): FileChange[] => {
-  if (result?.kind === 'fileChanges') return result.changes.filter((change) => change.applied);
-  return result?.kind === 'command' ? (result.changed?.files ?? []) : [];
-};
-
 /** The state keeps so many pieces of the last change of a file. */
 const PIECES = 20;
 
 /**
- * The lines of the last change. The state keeps those of an earlier one when the last came without
- * lines, so their number has to be the one that the last change has.
+ * The lines of the last change that was more than a move. The state keeps those of an earlier one
+ * when the last came without lines, so their number has to be the one that the last change has.
  */
 function lastLines(
-  file: FileState,
-  call: Activity | undefined,
+  { lastHunks: hunks = [], lastCallId }: FileState,
+  changes: readonly Listed[],
 ): Pick<ChangedFile, 'hunks' | 'left'> {
-  const { lastHunks: hunks = [], path } = file;
-  const last = call && changesOf(call).findLast((change) => change.path === path);
-  if (!hunks.length || !last || last.linesUnknown) return {};
+  if (changes.at(-1)?.callId !== lastCallId) return {};
+  const last = changes.findLast((one) => !hasOnlyMoved(one))?.change;
+  if (!last) return { hunks: [] };
+  if (!hunks.length || last.linesUnknown) return {};
   const lines = hunks.flatMap((hunk) => hunk.lines);
   const missing = (sign: '+' | '-', of: number) =>
     of - lines.filter((one) => one[0] === sign).length;
@@ -499,40 +597,46 @@ function lastLines(
   return isCut ? { hunks, left: 1 } : {};
 }
 
-export function changedFile(state: RunState, file: FileState, late?: string): ChangedFile {
-  const call = state.activities[file.lastCallId];
-  const raw = call?.eventIds.at(-1);
-  const isFile = ({ path }: { path: string }) => path === file.path;
-  const from =
-    (call && changesOf(call).find(isFile)?.movedFrom) ??
-    call?.writes?.files.find(isFile)?.movedFrom;
+export function changedFile(
+  state: RunState,
+  file: FileState,
+  work: Pick<Work, 'changes' | 'from'>,
+  late?: string,
+): ChangedFile {
+  const raw = state.activities[file.lastCallId]?.eventIds.at(-1);
+  const path = pathIn(state, file.path);
+  const changes = work.changes.get(path) ?? [];
+  // A new file has no earlier place, and one that another file replaced did not come from there.
+  const from = file.kinds.includes('move') && !file.made ? work.from.get(path) : undefined;
   const isSecret = isSensitivePath(file.path);
   return {
-    path: pathIn(state, file.path),
+    path,
     at: file.lastChangedAt,
     kind: kindOf(state, file),
     step: file.lastCallId,
     ...(raw ? { raw } : {}),
     ...(file.made && !file.gone ? { made: true } : {}),
     ...(file.gone ? { gone: true } : {}),
-    ...(from ? { from: pathIn(state, from) } : {}),
+    ...(from ? { from } : {}),
     ...linesOf(file),
-    changes: file.changeCount,
+    changes: Math.max(1, file.changeCount - changes.filter(hasOnlyMoved).length),
     ...(late ? { late } : {}),
     ...(file.userModifiedBefore ? { yours: true } : {}),
     ...(isSecret ? { withheld: true } : {}),
-    ...(isSecret ? {} : lastLines(file, call)),
+    ...(isSecret ? {} : lastLines(file, changes)),
   };
 }
 
 /** Commands and tools that may have written files that nobody listed, each once. */
 export function writers(state: RunState, list: Work['unread'], around: Told): Wrote[] {
   const out = new Map<string, Wrote>();
-  for (const { what, callId, path, tool } of list) {
+  for (const { what, callId, path, place, tool } of list) {
     if (path !== undefined) continue;
-    // Where core has no name for the program it says "a script". Then the command stands for itself.
+    // Where core has no name for the program it says "a script". Then the command stands for itself,
+    // from the place on where it may write.
     const call = what.startsWith('a ') ? state.activities[callId] : undefined;
-    const name = cut(readable((call && commandOf(call, around)) ?? what), 80);
+    const typed = call && commandOf(call, around);
+    const name = cut(readable(typed?.slice(place) || typed || what).replace(/\s+/g, ' '), 80);
     const times = (out.get(name)?.times ?? 0) + 1;
     out.set(name, { what: name, times, step: callId, ...(tool ? { tool } : {}) });
   }

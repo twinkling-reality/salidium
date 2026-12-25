@@ -200,6 +200,7 @@ export interface ChangedFile {
   added: number;
   removed: number;
   least?: true;
+  /** Without those that only moved it. */
   changes: number;
   /** The check after whose last run it changed. */
   late?: string;
@@ -207,7 +208,10 @@ export interface ChangedFile {
   yours?: true;
   /** It holds credentials, so its lines were never kept. */
   withheld?: true;
-  /** The lines of the last change. Absent: not recorded. `left`: at least so many pieces come on a press. */
+  /**
+   * The lines of the last change. Absent: not recorded. Empty: the file only moved. `left`: at least
+   * so many pieces come on a press.
+   */
   hunks?: Hunk[];
   left?: number;
 }

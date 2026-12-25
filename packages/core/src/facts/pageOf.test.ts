@@ -1,4 +1,4 @@
-import type { SessionPage, StoredEvent, ToolResult } from '@salidium/protocol';
+import type { FileChange, SessionPage, StoredEvent, ToolResult } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
@@ -152,6 +152,12 @@ describe('what the judges of today say', () => {
     expect(page.facts.runs[0]?.command).toMatch(/src\/a\.test\.ts … src\/b\.test\.ts$/);
     // Without the events only the beginning is known.
     expect(pageOf(state, JUST_NOW).facts.runs).toMatchObject([{ half: true }]);
+    // Of a check behind that beginning only the name is.
+    const behind = checks([`cat > notes.txt <<'E'\n${'note\n'.repeat(300)}E\nnpm test`, PASSED]);
+    expect(behind.page.facts.runs[0]).toMatchObject({ command: 'npm test' });
+    expect(pageOf(behind.state, JUST_NOW).facts.runs).toMatchObject([
+      { check: 'npm test', command: 'npm test…', half: true },
+    ]);
     // A password is not in the record, so the command cannot run again as it stands here.
     const run = (typed: string) => checks([typed, FAILED, 1]).page.facts.runs[0];
     expect(run('npm test -- --token=[SECRET#1]')).toMatchObject({
@@ -412,6 +418,17 @@ describe('after the last run', () => {
     expect(files.wrote).toEqual(wrote);
   });
 
+  it('names a command without a program of its own from the place on where it may write', () => {
+    const { wrote } = checks(
+      [`cd /repo/app/${'packages/'.repeat(9)}web && node -e "fs.writeFileSync(name, 1)"`],
+      ['cat a.txt &&\n  echo a \\\n > "$OUT"'],
+    ).page.files;
+    expect(wrote).toMatchObject([
+      { what: 'node -e "fs.writeFileSync(name, 1)"', times: 1, step: 'c1' },
+      { what: 'echo a \\ > "$OUT"', times: 1, step: 'c2' },
+    ]);
+  });
+
   it('gives runs with the same later changes one entry', () => {
     const { runs, after } = pageFrom(
       doing((b) => [
@@ -660,6 +677,80 @@ describe('the changed files', () => {
     expect(list).toMatchObject([{ path: 'lib/a.ts', from: 'src/a.ts', added: 0, removed: 0 }]);
   });
 
+  /** Git lists a moved file as a new one and as one that is gone. */
+  const moving = (id: string, lines: number, more: Partial<FileChange> = {}) => {
+    const change = { applied: true, linesAdded: 0, linesRemoved: 0 };
+    const files: FileChange[] = [
+      { ...change, path: a, change: 'delete', linesRemoved: lines },
+      { ...change, path: '/repo/app/lib/a.ts', change: 'add', linesAdded: lines, ...more },
+    ];
+    return (b: EventBuilder) => [
+      began(b, id, 'git mv src/a.ts lib/a.ts'),
+      b.toolCompleted(
+        id,
+        'Bash',
+        result({
+          exit: { code: 0, observation: 'explicit' },
+          changed: { files, complete: true },
+        }),
+      ),
+    ];
+  };
+
+  it('have no new lines when Git moved them, and keep the name from which they came', () => {
+    const moved = pageFrom(doing((b) => [moving('c1', 40)(b)]));
+    const [file] = moved.files.list;
+    expect(file).toMatchObject({ path: 'lib/a.ts', from: 'src/a.ts', added: 0, removed: 0 });
+    // That it has no changed lines is known, so nothing is missing.
+    expect([file?.hunks, file && say.noLines(file)]).toEqual([[], undefined]);
+    expect(moved.files.sum).toMatchObject({ files: 1, added: 0, removed: 0 });
+    expect(moved.turns[0]?.did.files).toMatchObject({ files: 1, added: 0, removed: 0 });
+
+    const changed = pageFrom((b) => [
+      b.turnStarted('Correct it'),
+      b.edit('e1', a, 2, 1),
+      moving('c1', 41)(b),
+      b.turnEnded('Corrected and moved.'),
+      b.turnStarted('Once more'),
+      b.edit('e2', '/repo/app/lib/a.ts', 5, 3),
+      b.turnEnded('Done.'),
+    ]);
+    expect(changed.files.list).toMatchObject([
+      { path: 'lib/a.ts', from: 'src/a.ts', added: 7, removed: 4, changes: 2 },
+    ]);
+    expect(changed.turns.map(({ did }) => [did.files.added, did.files.removed])).toEqual([
+      [2, 1],
+      [5, 3],
+    ]);
+    // The lines of the edit before the move are still those of the last change.
+    const [last] = pageFrom(
+      doing((b) => [b.edit('e1', a, 1, 1, ['-one', '+two']), moving('c1', 41)(b)]),
+    ).files.list;
+    expect(last).toMatchObject({ changes: 1, hunks: [{ lines: ['-one', '+two'] }] });
+    expect(last && [say.noLines(last), say.lastOf(last)]).toEqual([undefined, undefined]);
+    // Changed on its way: then the numbers are the least that it can be.
+    const other = pageFrom(doing((b) => [moving('c1', 40, { linesAdded: 44 })(b)])).files.list;
+    expect(other).toMatchObject([{ from: 'src/a.ts', added: 4, least: true }]);
+  });
+
+  it('come from the place that they had first, and from none when they are back or were replaced', () => {
+    const fromOf = (...commands: string[]) =>
+      pageFrom(
+        doing((b) => [
+          b.edit('e1', a, 2, 1),
+          ...commands.map((command, at) => b.command(`c${at}`, command, '', { exitCode: 0 })),
+        ]),
+      ).files.list.map(({ path, from }) => [path, from]);
+    const once = 'git mv src/a.ts lib/a.ts';
+    expect(fromOf(once)).toEqual([['lib/a.ts', 'src/a.ts']]);
+    expect(fromOf(once, 'git mv lib/a.ts lib/b.ts')).toEqual([['lib/b.ts', 'src/a.ts']]);
+    expect(fromOf(once, 'git mv lib/a.ts src/a.ts')).toEqual([['src/a.ts', undefined]]);
+    // Written beside it and put in its place: that is a change of the file.
+    expect(fromOf("sed 's/a/b/' src/a.ts > src/tmp && mv src/tmp src/a.ts")).toEqual([
+      ['src/a.ts', undefined],
+    ]);
+  });
+
   it('keep the lines of a file with secrets to themselves, and say so', () => {
     const { list } = pageFrom(
       doing((b) => [b.edit('e1', '/repo/app/.env', 1, 0, ['+TOKEN=abc'])]),
@@ -734,12 +825,22 @@ describe('what the agent reports', () => {
       undefined,
     );
     // The numbers were printed, only the end is not known. That says nothing against the agent.
+    const ending = (command: string, more: Parameters<typeof result>[0]) =>
+      says((b) => [began(b, 'c1', command), b.toolCompleted('c1', 'Bash', result(more))]);
+    const isOver = { exit: { code: 0, observation: 'explicit' as const } };
     expect(
-      says((b) => [
-        began(b, 'c1', 'npx vitest run | head -40'),
-        b.toolCompleted('c1', 'Bash', result({ outputExcerpt: PASSED, truncated: true })),
-      ]),
-    ).toBe(undefined);
+      ending('npx vitest run | head -40', { outputExcerpt: PASSED, truncated: true }),
+    ).toBeUndefined();
+    // Nor does a run that printed nothing that Salidium can read, or a command with an output that
+    // is not recorded: in the background, still open, or not kept.
+    expect(ending('npx vitest run | tail -1', { ...isOver, outputExcerpt: 'ok' })).toBeUndefined();
+    const behind = 'Command running in background with ID: b1';
+    expect(ending('npm run watch', { ...isOver, outputExcerpt: behind })).toBeUndefined();
+    expect(ending('cat .env', { ...isOver, outputExcerpt: SUPPRESSED })).toBeUndefined();
+    expect(says((b) => [began(b, 'c1', 'npm run watch')])).toBeUndefined();
+    // One that printed something else, or nothing, is no such run.
+    expect(ending('ls', { ...isOver, outputExcerpt: 'a.ts' })).toMatch(/all tests pass\.$/);
+    expect(ending('mkdir out', isOver)).toMatch(/all tests pass\.$/);
   });
 
   it('is its plan, as far as it is still open', () => {
