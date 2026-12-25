@@ -1,4 +1,4 @@
-import { copiedFailure, cut, LABELS, near, runGroups } from '@salidium/core/facts';
+import { copiedCommands, copiedFailure, cut, LABELS, near, runGroups } from '@salidium/core/facts';
 import type { OtherChange, Run, SessionPage } from '@salidium/protocol';
 import type { ReactNode } from 'react';
 import { useAppStore } from '../../store/appStore.ts';
@@ -228,12 +228,11 @@ function Changed({ list, more }: { list: Group['after']['changed']; more: number
 }
 
 /** What came after runs that share it. */
-function Later({ page, group: { after, runs } }: { page: SessionPage; group: Group }) {
+function Later({ page, group }: { page: SessionPage; group: Group }) {
+  const { after, runs } = group;
   const { changed, perhaps, wrote, others, more = 0 } = after;
   const gone = changed.some((one) => one.gone);
-  const repeat = say.repeat(after);
-  // Half a command and the name of a tool cannot be run again.
-  const whole = runs.filter((run) => !run.half && !run.tool).map((run) => run.command);
+  const repeat = copiedCommands(say, group);
   const held = say.held(after);
   if (!(changed.length + perhaps.length + wrote.length + others.length) && !held) return null;
   return (
@@ -306,9 +305,9 @@ function Later({ page, group: { after, runs } }: { page: SessionPage; group: Gro
       )}
       <Theirs page={page} list={others} less={after.less?.others} />
       {held && <p className="sp-note">{held}</p>}
-      {repeat && whole.length > 0 && (
-        <CopyPress className="sp-press" text={whole.join('\n')}>
-          {repeat}
+      {repeat && (
+        <CopyPress className="sp-press" text={repeat.text}>
+          {repeat.label}
         </CopyPress>
       )}
     </div>

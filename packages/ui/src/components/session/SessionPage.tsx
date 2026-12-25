@@ -73,10 +73,11 @@ function Status({ page, turn }: { page: Page; turn: PageTurn }) {
   if (works) return <Who title>{works}</Who>;
   const { end } = turn;
   if (!end || page.state === 'waits') return null;
+  const [silent, ended] = [say.silent(turn), say.ended(page, turn)];
   return (
     <>
-      <Who title>{say.silent(turn)}</Who>
-      <p className="sp-note">{say.ended(page, turn)}</p>
+      <Who title>{silent ?? ended}</Who>
+      {silent && <p className="sp-note">{ended}</p>}
       {end.error && <Printed className="sp-piece" text={near(end.error, page)} />}
     </>
   );
@@ -105,7 +106,7 @@ function Start({ page, turn, answer }: { page: Page; turn: PageTurn; answer?: Re
   );
 }
 
-/** The rest of the answer, and what the agent added to it later. */
+/** The rest of the answer, what the agent added to it, and its last words when it went on after it. */
 function Rest({
   page,
   turn,
@@ -119,9 +120,10 @@ function Rest({
 }) {
   const from = answer ? startOf(answer) : 0;
   const goesOn = answer && say.goesOn(answer.parts.length - from);
-  const left = [turn.answer ?? turn.spoke, ...turn.later].find((one) => one?.left);
+  const left = [turn.answer, ...turn.later, turn.spoke].find((one) => one?.left);
   const less = turn.less?.later;
-  if (!goesOn && !turn.later.length && !left && !less) return null;
+  const spoke = turn.answer && turn.spoke;
+  if (!goesOn && !turn.later.length && !left && !less && !spoke) return null;
   return (
     <div className="sp-rest" lang={turn.answer && written(turn.answer.text).lang}>
       {answer && goesOn && (
@@ -137,6 +139,12 @@ function Rest({
         </div>
       ))}
       <Absent n={less} what="message" />
+      {spoke && (
+        <div className="sp-added">
+          <Who>{say.spoke(turn)}</Who>
+          <Told words={spoke} page={page} />
+        </div>
+      )}
       <Left words={left} load={load} />
     </div>
   );
@@ -247,6 +255,11 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const main = useRef<HTMLElement>(null);
   const { page: recorded, fresh, error, show, again } = useSessionPage(id, main);
   const page = useMemo(() => recorded && atNow(recorded, now), [recorded, now]);
+  // By the clock the agent is not at work any more. The daemon knows more of how that ended.
+  const isOver = page !== recorded;
+  useEffect(() => {
+    if (isOver) again();
+  }, [isOver, again]);
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const toggleList = useAppStore((s) => s.toggleSidebar);
