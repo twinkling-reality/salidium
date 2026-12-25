@@ -3,7 +3,8 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { claimHistory } from '@salidium/daemon';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /** Answers as Salidium, and after SIGTERM only ends when this test ends it. */
 const STAND_IN = `
@@ -16,22 +17,21 @@ process.on('SIGTERM', () => {
 });
 setInterval(() => {}, 1000);`;
 
-const home = mkdtempSync(join(tmpdir(), 'salidium-stop-'));
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'salidium-stop-'));
+});
 let standIn: ChildProcess | undefined;
 
 afterEach(() => {
   standIn?.kill('SIGKILL');
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.resetModules();
   rmSync(home, { recursive: true, force: true });
 });
 
-it('still knows the daemon it asked to end, after that has stopped answering', async () => {
-  const child = spawn(process.execPath, ['-e', STAND_IN], { stdio: ['ignore', 'pipe', 'ignore'] });
-  standIn = child;
-  const port = Number((await once(child.stdout, 'data'))[0]);
-  const closed = once(child.stdout, 'data');
-  const { pid } = child;
+function record(pid: number | undefined, port: number): void {
   writeFileSync(
     join(home, 'daemon.json'),
     JSON.stringify({ port, pid, token: 'x'.repeat(64), version: '0.9.0', startedAt: '' }),
@@ -39,6 +39,15 @@ it('still knows the daemon it asked to end, after that has stopped answering', a
   );
   vi.stubEnv('SALIDIUM_HOME', home);
   vi.resetModules();
+}
+
+it('still knows the daemon it asked to end, after that has stopped answering', async () => {
+  const child = spawn(process.execPath, ['-e', STAND_IN], { stdio: ['ignore', 'pipe', 'ignore'] });
+  standIn = child;
+  const port = Number((await once(child.stdout, 'data'))[0]);
+  const closed = once(child.stdout, 'data');
+  const { pid } = child;
+  record(pid, port);
   const { stopDaemon } = await import('./shared.ts');
   const { daemonLeft } = await import('./uninstall.ts');
 
@@ -57,3 +66,31 @@ it('still knows the daemon it asked to end, after that has stopped answering', a
   expect(left).toContain('did not answer as Salidium');
   expect(left).toContain('still ending');
 }, 30_000);
+
+it('waits a minute for the process that writes the history, and then says that it is busy', async () => {
+  record(process.pid, 1);
+  const release = claimHistory(home);
+  const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const began = Date.now();
+  let looks = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => began + 10_000 * looks++);
+  const { stopDaemon } = await import('./shared.ts');
+  const left = await stopDaemon();
+  release?.();
+  expect(left).toEqual({ pid: process.pid, exited: false, signaled: false, busy: true });
+  expect(looks).toBeGreaterThan(6);
+  expect(said).toHaveBeenCalledWith(expect.stringContaining('Waiting for its answer'));
+});
+
+it('does not take a silent program for Salidium because another process writes the history', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  standIn = child;
+  record(child.pid, 1);
+  const release = claimHistory(home);
+  const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const { stopDaemon } = await import('./shared.ts');
+  const left = await stopDaemon();
+  release?.();
+  expect(left).toEqual({ pid: child.pid, exited: false, signaled: false });
+  expect(said).not.toHaveBeenCalled();
+});

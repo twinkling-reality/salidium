@@ -241,7 +241,12 @@ export {
 export { effectiveCadence } from './sessions/sessionCoordinator.ts';
 export { compactionShortage } from './storage/compactionRoom.ts';
 export { type ErasedOutside, eraseOutsideStore } from './storage/eraseOutside.ts';
-export { claimHistory, HistoryInUseError, historyIsClaimed } from './storage/historyClaim.ts';
+export {
+  claimHistory,
+  HistoryInUseError,
+  historyHolder,
+  historyIsClaimed,
+} from './storage/historyClaim.ts';
 export type {
   StoreLayoutInspection,
   StoreOptimizationOptions,

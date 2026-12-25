@@ -16,6 +16,7 @@ import {
   endStop,
   evaluateLocalAlerts,
   getExplainerStatus,
+  historyHolder,
   historyIsClaimed,
   inspectBuiltInHooks,
   inspectQueue,
@@ -672,6 +673,33 @@ export async function storeHasWriter(d: DaemonJson | undefined): Promise<boolean
   return (await presenceOf(d)) !== 'absent' || historyIsClaimed(salidiumHome);
 }
 
+/** Writing the store file anew after an upgrade takes the daemon some 20 seconds on a busy computer. */
+const BUSY_WAIT_MS = 60_000;
+
+/**
+ * Waits for a silent daemon that is known to be one, because it has the claim on the history: its
+ * silence is no stale file, and a second daemon could only fail beside it. `busy` is one that kept
+ * silent all the time. Any other silent process stays `unresponsive`, without a wait.
+ */
+async function answerOfBusyDaemon(
+  silent: DaemonJson,
+): Promise<{ daemon: DaemonJson | undefined; presence: Presence } | { presence: 'busy' }> {
+  if (historyHolder(salidiumHome) !== silent.pid)
+    return { daemon: silent, presence: 'unresponsive' };
+  process.stderr.write('Salidium is running and busy at the moment. Waiting for its answer.\n');
+  const until = Date.now() + BUSY_WAIT_MS;
+  while (Date.now() < until) {
+    await sleep(300);
+    const daemon = readDaemonJson(salidiumHome);
+    const presence = await presenceOf(daemon);
+    if (presence !== 'unresponsive') return { daemon, presence };
+  }
+  return { presence: 'busy' };
+}
+
+export const stillBusy = (pid: number): string =>
+  `Salidium (process ${pid}) is running but has not answered for a minute. Try again in a few minutes; if it still does not answer then, end that process and run this command again`;
+
 /** The process that this command asked to end. It closes its port first, so it no longer answers. */
 let asked: number | undefined;
 
@@ -680,16 +708,26 @@ let asked: number | undefined;
  *
  * `undefined` if there was nothing running. Otherwise the pid, whether it was safely signaled, and
  * whether it left. A PID is not identity: it is signaled only after the tokened endpoint confirms
- * that the same PID belongs to the daemon described by daemon.json.
+ * that the same PID belongs to the daemon described by daemon.json. One that is busy gets the time
+ * to confirm it, and `busy` says that it did not.
  */
 export async function stopDaemon(
   waitMs = 5_000,
-): Promise<{ pid: number; exited: boolean; signaled: boolean } | undefined> {
-  const d = readDaemonJson(salidiumHome);
+): Promise<{ pid: number; exited: boolean; signaled: boolean; busy?: true } | undefined> {
+  let d = readDaemonJson(salidiumHome);
   if (!d || gone(d.pid)) return undefined;
   // A stale daemon.json must never turn an arbitrary live PID into a signal target. The tokened
   // endpoint identifies both the daemon secret and its PID; if either check fails, fail closed.
-  if (await alive(d)) {
+  let answers = await alive(d);
+  if (!answers && asked !== d.pid) {
+    const after = await answerOfBusyDaemon(d);
+    if (after.presence === 'busy')
+      return { pid: d.pid, exited: false, signaled: false, busy: true };
+    if (!after.daemon || after.presence === 'absent') return undefined;
+    d = after.daemon;
+    answers = after.presence === 'reachable';
+  }
+  if (answers) {
     process.kill(d.pid, 'SIGTERM');
     asked = d.pid;
   } else if (asked !== d.pid) return { pid: d.pid, exited: false, signaled: false };
@@ -719,9 +757,6 @@ export async function liveStoreWriteBlocked(action: string): Promise<boolean> {
   return true;
 }
 
-/** Writing the store file anew after an upgrade takes the daemon some 20 seconds on a busy computer. */
-const BUSY_WAIT_MS = 60_000;
-
 export async function ensureDaemon(): Promise<DaemonJson> {
   let existing = readDaemonJson(salidiumHome);
   let presence = await presenceOf(existing);
@@ -739,19 +774,10 @@ export async function ensureDaemon(): Promise<DaemonJson> {
     existing = readDaemonJson(salidiumHome);
     presence = await presenceOf(existing);
   }
-  // With the history in use the silence is no stale file. A second daemon could only fail beside it.
-  if (presence === 'unresponsive' && historyIsClaimed(salidiumHome)) {
-    process.stderr.write('Salidium is running and busy at the moment. Waiting for its answer.\n');
-    const until = Date.now() + BUSY_WAIT_MS;
-    while (presence === 'unresponsive' && Date.now() < until) {
-      await sleep(300);
-      existing = readDaemonJson(salidiumHome);
-      presence = await presenceOf(existing);
-    }
-    if (existing && presence === 'unresponsive')
-      throw new Error(
-        `Salidium (process ${existing.pid}) is running but has not answered for a minute. Try again in a few minutes; if it still does not answer then, end that process and run this command again`,
-      );
+  if (existing && presence === 'unresponsive') {
+    const after = await answerOfBusyDaemon(existing);
+    if (after.presence === 'busy') throw new Error(stillBusy(existing.pid));
+    ({ daemon: existing, presence } = after);
   }
   if (existing && presence === 'reachable') {
     const runtimeCompatible =

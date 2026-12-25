@@ -721,13 +721,18 @@ describe('detached daemon launch failures', () => {
     }
   });
 
-  it('waits for a daemon that is busy with its history instead of failing beside it', async () => {
+  it.each([
+    ['start', []],
+    ['stop', []],
+    ['restart', ['--no-open']],
+  ])('waits for a daemon that is busy with its history: %s', async (name, options) => {
     const home = temporaryHome();
     expect(start(home, '0').status).toBe(0);
-    const { pid } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
+    const recorded = () => JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid;
+    const pid = recorded();
     process.kill(pid, 'SIGSTOP');
-    const command = spawn(process.execPath, [...cli, 'start'], {
-      stdio: ['ignore', 'ignore', 'pipe'],
+    const command = spawn(process.execPath, [...cli, name, ...options], {
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: providers(home).environment({
         SALIDIUM_HOME: home,
         SALIDIUM_PORT: '0',
@@ -736,7 +741,11 @@ describe('detached daemon launch failures', () => {
       }),
     });
     const ended = new Promise((resolve) => command.once('exit', resolve));
+    let printed = '';
     let said = '';
+    command.stdout?.on('data', (chunk: Buffer) => {
+      printed += chunk.toString();
+    });
     try {
       await new Promise<void>((resolve) => {
         command.once('exit', () => resolve());
@@ -746,9 +755,13 @@ describe('detached daemon launch failures', () => {
         });
       });
       expect(said).toBe('Salidium is running and busy at the moment. Waiting for its answer.\n');
+      expect(printed).toBe('');
       process.kill(pid, 'SIGCONT');
       expect(await ended).toBe(0);
-      expect(JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid).toBe(pid);
+      if (name === 'start') expect(recorded()).toBe(pid);
+      else expect(printed).toContain(`stopped daemon (pid ${pid})\n`);
+      expect(processExists(pid)).toBe(name === 'start');
+      if (name === 'restart') expect(processExists(recorded())).toBe(true);
     } finally {
       if (processExists(pid)) process.kill(pid, 'SIGCONT');
       await dispose(command);
