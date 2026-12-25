@@ -90,6 +90,8 @@ export function More({
       className={className || undefined}
       onClick={() => {
         setOpen(false);
+        // The item goes. What it opens gives the keyboard back to where it was then.
+        button.current?.focus();
         void Promise.resolve(run()).catch((error) => tell({ text: notDone('part', error) }));
       }}
     >
