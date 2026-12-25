@@ -136,10 +136,6 @@ describe('a command that failed, with another step behind its check', () => {
   const NOBODY_KNOWS = /^The command failed\. The record does not show whether .+ failed\.$/;
 
   it.each<[command: string, output: string]>([
-    ['npm run build', 'Failed to compile.\n\n./app/page.tsx:3:10\nType error: No.\n'],
-    ['npx vite build', 'error during build:\nCould not resolve "./x" from "src/main.ts"\n'],
-    ['npx vite build', '✗ Build failed in 310ms\n'],
-    ['npm run build', 'webpack 5.99.0 compiled with 1 error in 300 ms\n'],
     ['npx jest', 'FAIL src/a.test.ts\nTest Suites: 1 failed, 1 total\nTests:       0 total\n'],
     ['npx jest --silent', 'npm ERR! Test failed.  See above for more details.\n'],
     ['pytest -q', 'F...\n=== FAILURES ===\n1 failed, 3 passed in 0.10s\n'],
@@ -176,6 +172,19 @@ describe('a command that failed, with another step behind its check', () => {
     ['mypy .', 'Found 1 error\n', 'python manage.py check'],
     ['npm run build', 'Uploaded 12 files with 2 errors\n', 'npm run deploy'],
     ['npm test', 'Assertions: 3 failed\n', 'npx lighthouse-ci'],
+    // What stands behind a build is often built once more.
+    [
+      'npm run build',
+      'Failed to compile.\n\n./app/page.tsx:3:10\nType error: No.\n',
+      'npm run deploy',
+    ],
+    [
+      'npx vite build',
+      'error during build:\nCould not resolve "./x"\n',
+      'npm run build:docs -- --out docs',
+    ],
+    ['npx vite build', '✗ Build failed in 310ms\n', 'docker compose up -d'],
+    ['npm run build', 'webpack 5.99.0 compiled with 1 error in 300 ms\n', 'npx storybook dev'],
   ])(
     'is not blamed on %s for words that the program behind it prints too',
     (check, output, other) => {

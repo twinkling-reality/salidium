@@ -111,17 +111,18 @@ export function withoutOthers(whole: string, place: number): string {
 /**
  * What a check of each kind prints when it fails, in forms that are no result for the judge.
  * `own`: only programs of this kind print it, so it says whose error it was. `common`: others print
- * it too, so it says that only when none of them ran behind the check.
+ * it too, so it says that only when none of them ran behind the check. A build has no words of its
+ * own, because what is deployed or documented behind it is often built once more.
  */
-const SIGNS: Partial<Record<Verification['method'], { own: RegExp; common: RegExp }>> = {
+const SIGNS: Partial<Record<Verification['method'], { own?: RegExp; common: RegExp }>> = {
   test: {
     own: /^[ \t]*(?:Test Suites|Tests): .*\b[1-9]\d* failed\b|\b[1-9]\d* failed, \d+ passed\b|\btests? completed, [1-9]\d* failed\b|\bTest failed\. +See above/im,
     common:
       /(?:^|[=,:(|])[ \t]*[1-9]\d* (?:tests? |suites? )?(?:failed|failing|failures?)\b|\b[1-9]\d* errors? in [\d.]+ ?s/im,
   },
   build: {
-    own: /\bFailed to compile\b|\berror during build\b|^[^\w\n]{0,20}build fail(?:ed|ure)\b|\bcompiled with [1-9]\d* errors?\b|\berror TS\d+:/im,
-    common: /\bwith [1-9]\d* errors?\b|^\S+\.go:\d+:\d+: /im,
+    common:
+      /\bFailed to compile\b|\berror during build\b|^[^\w\n]{0,20}build fail(?:ed|ure)\b|\bwith [1-9]\d* errors?\b|\berror TS\d+:|^\S+\.go:\d+:\d+: /im,
   },
   typecheck: {
     own: /\berror TS\d+:|\bFound [1-9]\d* errors? in [1-9]\d* files? \(checked /i,
