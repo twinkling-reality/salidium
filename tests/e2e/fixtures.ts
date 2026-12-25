@@ -154,6 +154,7 @@ export const test = base.extend<object, WorkerFixtures>({
           [
             titled(fanout.sessionStarted('/repo/api'), 'Find the unbounded queries'),
             fanout.turnStarted('Find the unbounded queries'),
+            ...fanout.command('look', 'ls src', 'orders\nreports', { exitCode: 0 }),
             fanout.subagentStarted('orders', 'explore', 'Read the orders endpoints'),
             fanout.subagentStarted('reports', 'explore', 'Read the reporting endpoints'),
             fanout.subagentEnded(
