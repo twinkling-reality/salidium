@@ -1,5 +1,9 @@
-/** The story moves when the reader has not asked for less motion and the window has the height. */
-export const MOVES = "(prefers-reduced-motion: no-preference) and (min-height: 480px)";
+/**
+ * The story moves when the reader has not asked for less motion, the window has the height, and the
+ * colours are ours: what is painted on a canvas does not follow the colours a reader has set.
+ */
+export const MOVES =
+  "(prefers-reduced-motion: no-preference) and (min-height: 480px) and (forced-colors: none)";
 
 /** What the stage is built with. A browser without it shows the still pictures. */
 export const canMove = () =>

@@ -96,3 +96,16 @@
     font-size: clamp(3.25rem, 21vw, 7rem);
   }
 }
+
+/* Colours of the reader's own: lines cut out of the word would leave nothing of it, so it is struck through. */
+@media (forced-colors: active) {
+  .still-claim span {
+    -webkit-mask-image: none;
+    mask-image: none;
+    text-decoration: line-through 0.04em;
+  }
+
+  .still-strokes .is-ink {
+    stroke: CanvasText;
+  }
+}

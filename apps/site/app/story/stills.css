@@ -195,3 +195,9 @@
     font-size: 0.6875rem;
   }
 }
+
+@media (forced-colors: active) {
+  .still-bars path {
+    stroke: CanvasText;
+  }
+}
