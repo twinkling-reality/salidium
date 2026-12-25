@@ -6,12 +6,6 @@ import { useModalFocus } from '../lib/useModalFocus.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { formatDeletionRange } from './StorageComposition.tsx';
 
-/** The next session in the list, or the page itself when the list is not on the screen. */
-function focusAfterDeletion(): void {
-  const row = document.querySelector<HTMLElement>('.side.is-open [aria-current="true"]');
-  (row ?? document.querySelector<HTMLElement>('main'))?.focus();
-}
-
 /**
  * Asks before a session is deleted for good. It is modal, so the question is on the screen
  * wherever the report was scrolled to, and the keyboard starts on the answer that keeps the session.
@@ -21,7 +15,7 @@ export function DeleteSessionDialog({
   onClose,
   sessionId,
   openerRef,
-  onDeleted = () => requestAnimationFrame(focusAfterDeletion),
+  onDeleted,
 }: {
   open: boolean;
   onClose: () => void;
@@ -29,7 +23,7 @@ export function DeleteSessionDialog({
   /** Gets the keyboard back when the session stays. */
   openerRef: RefObject<HTMLElement | null>;
   /** Goes on once the session is deleted. */
-  onDeleted?: () => void;
+  onDeleted: () => void;
 }) {
   const api = useAppStore((s) => s.api);
   const forgetSession = useAppStore((s) => s.forgetSession);
