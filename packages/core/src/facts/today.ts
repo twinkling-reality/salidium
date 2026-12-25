@@ -21,7 +21,6 @@ import type {
   Activity,
   FileState,
   RunState,
-  SubagentState,
   UnreadChange,
   Verification,
 } from '../state/runState.ts';
@@ -34,11 +33,12 @@ import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folder
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
+import { stoppedIn } from './background.ts';
 import { PRINTED } from './outputs.ts';
 import { putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
-import { isCut, isWhole, keptOf, lastPrinted, readable, type Told, wentOn } from './told.ts';
+import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import { type Trees, treesOf } from './trees.ts';
 import {
   complained,
@@ -151,6 +151,7 @@ function keptNothing(call: Activity | undefined): boolean {
 }
 
 export function allRuns(state: RunState, told: Told): Checked[] {
+  const stopped = stoppedIn(state);
   return state.verifications.flatMap((known): Checked[] => {
     const call = state.activities[known.callId];
     if (call && isRefused(call)) return [];
@@ -167,7 +168,9 @@ export function allRuns(state: RunState, told: Told): Checked[] {
         is,
         end,
         ...(counts ? { counts } : {}),
-        ...(end === 'unknown' ? { why: whyOf(is, call, counts) } : {}),
+        ...(end === 'unknown'
+          ? { why: stopped.has(is.callId) ? 'broken' : whyOf(is, call, counts) }
+          : {}),
         ...errorOf(state, is, told),
       },
     ];
@@ -752,24 +755,6 @@ function startedChecks(state: RunState, runs: readonly Checked[]): Facts['starte
     return label ? [{ label: named(label), at: startedAt, step: callId }] : [];
   });
   return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));
-}
-
-/** Helpers and commands that went on beside the agent. Neither their end is recorded nor that of the session. */
-export function inBackground(
-  { subagents, activities, endedAt }: RunState,
-  { begunAt = '' }: Told,
-): { helpers: SubagentState[]; commands: Activity[] } {
-  if (endedAt) return { helpers: [], commands: [] };
-  const isOf = ({ startedAt }: { startedAt: string }) => startedAt >= begunAt;
-  return {
-    helpers: Object.values(subagents).filter(
-      (one) => isOf(one) && one.background === true && !one.endedAt,
-    ),
-    commands: Object.values(activities).filter(({ result, agentId, ...call }) => {
-      if (!isOf(call) || agentId || result?.kind !== 'command' || !wentOn(result)) return false;
-      return result.exit.observation === 'unknown' && !result.interrupted;
-    }),
-  };
 }
 
 // ---- Files

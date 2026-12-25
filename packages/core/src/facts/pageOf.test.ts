@@ -1793,6 +1793,66 @@ describe('what goes on in the background', () => {
     expect(line(both, 1, again('compact'))).toMatch(/^Still running/);
   });
 
+  /** The agent stops something, with the answer of Claude Code or of an older one. */
+  const stop =
+    (id: string, answer: object | string, tool = 'TaskStop'): Tell =>
+    (b) => [
+      b.toolCalled(id, tool, { kind: 'other', summary: tool }),
+      typeof answer === 'string'
+        ? b.toolFailed(id, tool, answer)
+        : b.toolCompleted(id, tool, { kind: 'generic', excerpt: JSON.stringify(answer) }),
+    ];
+  const stopped = (command: string, mark = 'b1') => ({
+    message: `Successfully stopped task: ${mark} (${command})`,
+    ...{ task_id: mark, task_type: 'local_bash', command },
+  });
+
+  it('is over when the agent stopped it itself', () => {
+    const [dev, docs] = [behind('c1', 'npm run dev'), behind('c2', 'npm run dev:docs')];
+    expect(line([dev, stop('s1', stopped('npm run dev'))])).toBeUndefined();
+    const older = { message: 'Successfully killed shell: b1 (npm run dev)', shell_id: 'b1' };
+    expect(line([dev, stop('s1', older, 'KillShell')])).toBeUndefined();
+    // Of two commands that begin alike it is the one that it names.
+    const left = 'Still running in the background: npm run dev';
+    expect(line([dev, docs, stop('s1', stopped('npm run dev:docs'))])).toBe(`${left}.`);
+    expect(line([dev, docs, stop('s1', stopped('npm run dev'))])).toBe(`${left}:docs.`);
+    // Begun once more, or twice and stopped once, it still runs.
+    const again = behind('c3', 'npm run dev');
+    expect(line([dev, stop('s1', stopped('npm run dev')), again])).toBe(`${left}.`);
+    expect(line([dev, again, stop('s1', stopped('npm run dev'))])).toBe(`${left}.`);
+    expect(line([dev, stop('s1', 'No task found with ID: b1')])).toBe(`${left}.`);
+  });
+
+  it('is over with a helper that the agent stopped, and with a command too long to be told whole', () => {
+    const report = { ...stopped('Look for it', 'h1'), task_type: 'local_agent' };
+    expect(line([helper('h1'), helper('h2'), stop('s1', report)])).toBe(
+      'Still running in the background: 1 subagent.',
+    );
+    const long = `PORT=3000 node -e "require('http')\n${'// a server\n'.repeat(60)}"`;
+    expect(line([behind('c1', 'top'), behind('c2', long), stop('s1', stopped(long))])).toBe(
+      'Still running in the background: top.',
+    );
+  });
+
+  it('is not said to run on when nobody knows what the agent stopped', () => {
+    const both = [helper('h1'), behind('c1', 'npm run dev')];
+    expect(line([...both, stop('s1', { message: 'Stopped.' })])).toBeUndefined();
+    expect(line([...both, stop('s1', {}), behind('c2', 'top')])).toMatch(/background: top\.$/);
+  });
+
+  it('is a check without a result when the agent stopped it', () => {
+    const { page } = sessionFrom((b) => [
+      b.turnStarted('Watch the tests'),
+      ...behind('c1', 'npx vitest --watch')(b),
+      ...behind('c2', 'npm test')(b),
+      ...stop('s1', stopped('npm test'))(b),
+    ]);
+    expect(page.facts.started).toEqual([]);
+    expect(page.facts.runs).toMatchObject([{ check: 'npm test', end: 'unknown', why: 'broken' }]);
+    const [run] = page.facts.runs;
+    expect(run && say.why(page, run)).toBe('The command was interrupted before it finished.');
+  });
+
   it('is named short, and what stands elsewhere is not named twice', () => {
     const long = `npm run watch -- --folder ${'src/part '.repeat(20)}`.trim();
     const names = ['npm run dev', long, 'node server.js\n  --port 1', 'npm run docs', 'top'];

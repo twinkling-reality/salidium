@@ -15,6 +15,7 @@ import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
+import { inBackground } from './background.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
@@ -24,7 +25,6 @@ import {
   checkIn,
   commandOf,
   hereOf,
-  inBackground,
   isRefused,
   type LastRun,
   lastRuns,
