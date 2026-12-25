@@ -40,10 +40,12 @@ import {
   observeProviders,
   type Presence,
   type ProviderObservation,
+  personalPauseUntil,
   presenceOf,
   readOperationsOverview,
   retentionLabel,
   salidiumHome,
+  sayPauseGoesOn,
   setCollectionState,
   stopDaemon,
   storeDamageAdvice,
@@ -420,7 +422,9 @@ async function whileStopped(
   } finally {
     try {
       await ensureDaemon();
-      if (resume) await setCollectionState('resume');
+      // A person may have set a pause meanwhile. Only the hold of this work ends here.
+      if (resume && personalPauseUntil() === undefined) await setCollectionState('resume');
+      else if (resume && !options.quiet) sayPauseGoesOn();
     } catch (error) {
       process.stderr.write(`maintenance finished, but daemon restart failed: ${String(error)}\n`);
       exitCode = 2;

@@ -1,8 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isolateProviders, type ProviderIsolation } from '@salidium/adapter-kit/testing';
+import { pauseCollection } from '@salidium/daemon';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const entry = join(import.meta.dirname, 'main.ts');
@@ -104,4 +106,25 @@ describe('a pause a person set', () => {
     },
     90_000,
   );
+
+  it('stays when it was set while storage was made smaller, and that is said', async () => {
+    expect(run('start').status).toBe(0);
+    const work = spawn(
+      process.execPath,
+      ['--conditions=development', entry, 'storage', 'compact', '--yes'],
+      { env: environment(), stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+    let said = '';
+    work.stderr.on('data', (chunk) => {
+      said += String(chunk);
+    });
+    const ended = once(work, 'exit');
+    await expect.poll(paused, { timeout: 20_000, interval: 5 }).toBe(true);
+    const { manualUntil } = pauseCollection(home);
+    await ended;
+    expect(paused()).toBe(true);
+    expect(said).toBe(
+      `Your pause goes on until ${manualUntil}. End it with \`npx salidium resume\`.\n`,
+    );
+  }, 90_000);
 });
