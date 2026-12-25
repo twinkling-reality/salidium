@@ -4,11 +4,12 @@ import {
   addSummaries,
   isClosing,
   isOfOneRun,
-  parseRunnerSummaries,
   RUNNER_METHOD,
   type RunnerSummary,
   ranNothing,
   scriptFailed,
+  summariesOf,
+  withoutPackagePrefix,
   withoutWords,
 } from './parseRunnerOutput.ts';
 import type { CommandPlan } from './planCommand.ts';
@@ -87,6 +88,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   const { checks } = plan;
   const { checks: can, own, trust } = conclusion;
   const { lines } = ending;
+  const bare = withoutPackagePrefix(lines.join('\n')).split('\n');
   const out: Printed = {
     results: new Map(),
     perhaps: new Map(),
@@ -139,7 +141,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     for (const { span, group } of apart(alike, spanOf)) {
       const [first, last] = span;
       const from = first > 0 ? (own[first - 1] ?? -1) + 1 : 0;
-      const part = lines.slice(from, own[last]);
+      const part = bare.slice(from, own[last]);
       const here = common(onward(behindLines(first)), backward(behindLines(last)));
       const isHere = (at: Places = NOWHERE) => common(at, here) !== NOWHERE;
       const tellers = beside.tellers.filter(({ at }) => isHere(at));
@@ -449,6 +451,8 @@ interface Around {
 }
 
 type ByRunner = ReadonlyMap<string, RunnerSummary[]>;
+/** Whether a result stands in a part of the output. */
+type Reads = (part: string) => boolean;
 
 /** Gives the results in a piece of the output to the checks that ran there. */
 function readPiece(
@@ -462,26 +466,29 @@ function readPiece(
 ): void {
   const { isAlone, not, isLast } = around;
   const isBeside = around.others() !== undefined;
+  const mayBeIts = (one: RunnerSummary) => (!isBeside || isClosing(one)) && !not?.(one);
   const summariesIn = (part: string): ByRunner => {
     const byRunner = new Map<string, RunnerSummary[]>();
     const kinds = Map.groupBy(all, (index) => `${checks[index]?.runner} ${checks[index]?.method}`);
     for (const [index = 0] of kinds.values()) {
       const { runner = '', method = '' } = checks[index] ?? {};
-      const found = parseRunnerSummaries(runner, part, method).filter(
-        (one) =>
-          (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) &&
-          (!isBeside || isClosing(one)) &&
-          !not?.(one),
+      const found = summariesOf(runner, part, method).filter(
+        (one) => (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) && mayBeIts(one),
       );
       if (found[0]) byRunner.set(found[0].runner, found);
     }
     return byRunner;
   };
-  /** The same without the lines that say that no test ran: they are words of a run that broke. */
-  const resultsIn = (part: string): ByRunner =>
-    new Map([...summariesIn(part)].filter(([, all]) => !all.every(ranNothing)));
   const byRunner = summariesIn(text);
   let summaries = [...byRunner.values()].flat();
+  /**
+   * Whether one of these runners printed a result in a part of it. That of another one below them is a
+   * later step of the script. A line that says that no test ran is a word of a run that broke.
+   */
+  const hasResult: Reads = (part) =>
+    [...byRunner.keys()].some((name) =>
+      summariesOf(name, part, RUNNER_METHOD[name]).some((one) => mayBeIts(one) && !ranNothing(one)),
+    );
   const [runner = ''] = byRunner.size === 1 ? byRunner.keys() : [];
   const others = around.others(runner);
   const group = all.filter((index) => !cutsAway(runner, checks[index]?.through));
@@ -493,19 +500,16 @@ function readPiece(
   if (others && summaries.length > 0) {
     const mine = byOrder(summaries, group.length, byRunner.size === 1, others);
     const read = { checks, can, group, text };
-    if (!mine || !isOwn(mine, others, resultsIn, read, ending, around)) {
+    if (!mine || !isOwn(mine, others, hasResult, read, ending, around)) {
       leaveOpen(out, checks, group, summaries, mine, text, others, around);
       return;
     }
     summaries = [...mine];
   }
-  /** Only the results of these runners: that of another one below them is a later part. */
-  const onlyOf = (part: string): ByRunner =>
-    new Map([...resultsIn(part)].filter(([runner]) => byRunner.has(runner)));
   for (const index of group) {
     const check = checks[index];
     if (!check || isDirect(check) || summaries.length === 0) continue;
-    if (!restEndsWell(behindLast(text, onlyOf), !isLast(group))) out.goesOn.add(index);
+    if (!restEndsWell(behindLast(text, hasResult), !isLast(group))) out.goesOn.add(index);
   }
 
   const summary = addSummaries(summaries);
@@ -588,7 +592,7 @@ function lastOf(
 function isOwn(
   mine: readonly RunnerSummary[],
   others: Others,
-  resultsIn: (part: string) => ByRunner,
+  hasResult: Reads,
   {
     checks,
     can,
@@ -612,10 +616,10 @@ function isOwn(
   if (!isPassShown) return false;
   const isShared = mayRunTests?.(runner) === true;
   if ((hasText || isShared) && group.some((index) => can[index]?.skip)) return false;
-  if (isShared && !isOnTop(text, others, group, checks, resultsIn))
+  if (isShared && !isOnTop(text, others, group, checks, hasResult))
     if (group.some((index) => !isDirect(checks[index] as PlannedCheck))) return false;
   if (mine[0]?.outcome === 'fail' && mine.length === 1) return true;
-  return !saysItBroke(whereItWouldSay(text, others, resultsIn));
+  return !saysItBroke(whereItWouldSay(text, others, hasResult));
 }
 
 /**
@@ -627,15 +631,15 @@ function isOnTop(
   others: Others,
   [only = 0, another]: readonly number[],
   checks: readonly PlannedCheck[],
-  read: (part: string) => ByRunner,
+  hasResult: Reads,
 ): boolean {
   const { shown, through = [] } = checks[only] ?? {};
   const isLast = shown === 'all' || through.every(({ program }) => program === 'tail');
   if (others !== 'after' || another !== undefined || !isLast) return false;
   const lines = text.split('\n');
   const first = lines.findIndex((line) => /\w/.test(line));
-  const end = aboveFirst(text, read).split('\n').length + 1;
-  return read(lines.slice(first + 1, end).join('\n')).size === 0;
+  const end = aboveFirst(text, hasResult).split('\n').length + 1;
+  return !hasResult(lines.slice(first + 1, end).join('\n'));
 }
 
 /** The results of so many checks by their number and their order. */
@@ -653,8 +657,12 @@ function byOrder(
 }
 
 /** What stands where a check that broke would say so: before its result, behind it, or anywhere. */
-const whereItWouldSay = (text: string, others: Others, read: (part: string) => ByRunner) =>
-  others === 'after' ? aboveFirst(text, read) : others === 'before' ? behindLast(text, read) : text;
+const whereItWouldSay = (text: string, others: Others, hasResult: Reads) =>
+  others === 'after'
+    ? aboveFirst(text, hasResult)
+    : others === 'before'
+      ? behindLast(text, hasResult)
+      : text;
 
 /** Shows numbers at one of several checks, where they can be those of a run of it. */
 function showAt(
@@ -721,35 +729,32 @@ export const isSureToShow = (
 function restEndsWell(text: string, others: boolean): boolean {
   let rest = text;
   for (let round = 0; round < 5; round += 1) {
-    const [one, ...more] = parseRunnerSummaries('npm-script', rest, 'test');
+    const [one, ...more] = summariesOf('npm-script', rest, 'test');
     if (!one) return endsWell(rest, others);
     if ([one, ...more].some(({ outcome }) => outcome !== 'pass') || hasFailures(rest)) return false;
     const { runner } = one;
-    rest = behindLast(rest, (part) => {
-      const found = parseRunnerSummaries('npm-script', part, 'test');
-      return new Map(found[0]?.runner === runner ? [[runner, found]] : []);
-    });
+    rest = behindLast(rest, (part) => summariesOf(runner, part, 'test').length > 0);
   }
   return false;
 }
 
 /** What stands below the last result. */
-function behindLast(text: string, read: (part: string) => ByRunner): string {
+function behindLast(text: string, hasResult: Reads): string {
   const lines = text.split('\n');
   let [yes, no] = [0, lines.length];
   while (no - yes > 1) {
     const middle = (no + yes) >> 1;
-    if (read(lines.slice(middle).join('\n')).size > 0) yes = middle;
+    if (hasResult(lines.slice(middle).join('\n'))) yes = middle;
     else no = middle;
   }
   const last = lines.slice(yes);
-  return last.slice(aboveFirst(last.join('\n'), read).split('\n').length + 1).join('\n');
+  return last.slice(aboveFirst(last.join('\n'), hasResult).split('\n').length + 1).join('\n');
 }
 
 /** What stands above the first result. */
-function aboveFirst(text: string, read: (part: string) => ByRunner): string {
+function aboveFirst(text: string, hasResult: Reads): string {
   const lines = text.split('\n');
-  const isIn = (n: number) => read(lines.slice(0, n).join('\n')).size > 0;
+  const isIn = (n: number) => hasResult(lines.slice(0, n).join('\n'));
   let [no, yes] = [0, lines.length];
   while (yes - no > 1) {
     const middle = (no + yes) >> 1;

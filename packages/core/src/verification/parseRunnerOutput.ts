@@ -683,12 +683,15 @@ export function parseRunnerOutput(
   rawOutput: string,
   method?: string,
 ): RunnerSummary | undefined {
-  const found = summaryOf(runner, rawOutput, method);
-  return found && withTrouble(found, stripAnsi(rawOutput));
+  return summaryOf(runner, stripAnsi(rawOutput), method);
 }
 
-function summaryOf(runner: string, rawOutput: string, method?: string): RunnerSummary | undefined {
-  const text = stripAnsi(rawOutput);
+function summaryOf(runner: string, text: string, method?: string): RunnerSummary | undefined {
+  const found = firstOf(runner, text, method);
+  return found && withTrouble(found, text);
+}
+
+function firstOf(runner: string, text: string, method?: string): RunnerSummary | undefined {
   const direct = parsers[runner]?.(text);
   // `gradle build` builds also where there is no test.
   if (direct && !(runner === 'gradle' && method !== 'test' && ranNothing(direct))) return direct;
@@ -743,7 +746,7 @@ export const isOfOneRun = ({ runner, rule }: RunnerSummary) =>
   SUMMARY_END[runner] !== undefined && rule !== 'tsc.errors';
 
 /** `packages/api test: ` in front of every line is the package manager's, not the runner's. */
-function withoutPackagePrefix(text: string): string {
+export function withoutPackagePrefix(text: string): string {
   const times = new Map<string, number>();
   for (const [prefix] of text.matchAll(/^[\w@./-]+ [\w:-]+: /gm))
     times.set(prefix, (times.get(prefix) ?? 0) + 1);
@@ -755,13 +758,15 @@ function withoutPackagePrefix(text: string): string {
 }
 
 /** Every summary in the output, in order. One for a runner that adds its suites up itself. */
-export function parseRunnerSummaries(
+export const parseRunnerSummaries = (
   runner: string,
   rawOutput: string,
   method?: string,
-): RunnerSummary[] {
-  const text = withoutPackagePrefix(stripAnsi(rawOutput));
-  const first = parseRunnerOutput(runner, text, method);
+): RunnerSummary[] => summariesOf(runner, withoutPackagePrefix(stripAnsi(rawOutput)), method);
+
+/** The same, of a text that has no colours and no names of packages before its lines. */
+export function summariesOf(runner: string, text: string, method?: string): RunnerSummary[] {
+  const first = summaryOf(runner, text, method);
   if (!first) return [];
   const end = SUMMARY_END[first.runner];
   const parser = parsers[first.runner];
