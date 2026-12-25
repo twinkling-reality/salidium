@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { LABELS } from '../../packages/core/dist/facts/index.js';
 import { type DaemonHandle, SqliteStore, startDaemon } from '../../packages/daemon/dist/index.js';
 import { openAddress } from './fixtures.ts';
 
@@ -705,4 +706,79 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
       );
     }
   });
+});
+
+test('opened from a session it shows the repository of the session, also when another one has its name', async ({
+  page,
+}) => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'salidium-explorer-from-')));
+  const home = join(folder, 'home');
+  const repos = ['first', 'second'].map((one) => join(folder, one, 'ledger'));
+  for (const repo of repos) initGitRepo(repo, { 'src/sum.ts': 'export const sum = 1;\n' });
+  const daemon = await startDaemon({
+    home,
+    userHome: folder,
+    port: 0,
+    historyDays: 0,
+    gitEnrichment: false,
+    providers: [],
+    logLevel: 'silent',
+    uiDist: fileURLToPath(new URL('../../packages/ui/dist', import.meta.url)),
+  });
+  try {
+    const store = new SqliteStore(join(home, 'salidium.db'));
+    repos.forEach((repoRoot, at) => {
+      const ts = new Date(Date.now() - 60_000 * (repos.length - at)).toISOString();
+      const id = `claude-code:in-${at}`;
+      const none = { turns: 1, toolCalls: 0, filesChanged: 0, linesAdded: 0, linesRemoved: 0 };
+      store.upsertSession({
+        id,
+        provider: 'claude-code',
+        providerSessionId: `in-${at}`,
+        cwd: repoRoot,
+        repoRoot,
+        title: `Sum up ${at}`,
+        status: 'ended',
+        startedAt: ts,
+        lastEventAt: ts,
+        counts: { ...none, reviewOpen: 0, remaining: 0 },
+        latestSeq: 1,
+      });
+      store.insertEvents([
+        {
+          seq: 1,
+          id: `begin-${at}`,
+          sessionId: id,
+          ts,
+          tsSource: 'provider',
+          source: { channel: 'transcript', provider: 'claude-code' },
+          kind: 'turn.started',
+          prompt: `Sum up ${at}`,
+        },
+      ]);
+    });
+    store.close();
+    const url = `http://127.0.0.1:${daemon.port}`;
+    const answer = await fetch(`${url}/api/explorer/repos`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+    });
+    const known: Array<{ repoId: string; displayName: string }> = (await answer.json()).repos;
+    expect(known.map(({ displayName }) => displayName)).toEqual(['ledger', 'ledger']);
+    const [newest, older] = known.map(({ repoId }) => `sidebar-repo-${repoId}`);
+
+    const chosen = page.getByTestId('explorer-sidebar').locator('[aria-current="true"]');
+    for (const [address, repo] of [
+      ['#/s/claude-code%3Ain-0', older],
+      ['#/s/claude-code%3Ain-1', newest],
+      ['#/', newest],
+    ]) {
+      await openAddress(page, `${url}/${address}?token=${daemon.token}`);
+      await page.getByRole('button', { name: LABELS.more, exact: true }).click();
+      await page.getByRole('menuitem', { name: LABELS.explorer, exact: true }).click();
+      await expect(chosen).toHaveAttribute('data-testid', repo ?? 'none');
+    }
+  } finally {
+    await daemon.stop();
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

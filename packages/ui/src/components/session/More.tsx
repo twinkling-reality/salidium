@@ -40,6 +40,7 @@ export function More({
   const openPanel = useAppStore((s) => s.openPanel);
   const openRaw = useAppStore((s) => s.openRaw);
   const entries = useAppStore((s) => (id ? s.sessions[id]?.latestSeq : undefined));
+  const folder = useAppStore((s) => (id ? s.sessions[id]?.repoRoot : undefined)) ?? page?.cwd;
 
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -143,7 +144,7 @@ export function More({
               className: 'sp-wide-only',
             })}
           {item(LABELS.keys, () => setKeys(!keys), { on: keys })}
-          {!paired && item(LABELS.explorer, openExplorer)}
+          {!paired && item(LABELS.explorer, () => openExplorer(folder))}
           {item(
             <>
               {LABELS.settings} <kbd>{SETTINGS_KEY}</kbd>
