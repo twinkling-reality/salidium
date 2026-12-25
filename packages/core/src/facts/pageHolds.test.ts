@@ -1,5 +1,6 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { type ExampleName, examplePages } from '../testing/examplePages.ts';
 import { sessionFrom, stateOf, toldOf } from '../testing/examplePagesBuilder.ts';
 import { exampleEvents } from '../testing/examplePagesEvents.ts';
@@ -10,7 +11,12 @@ import { rowOf } from './rowOf.ts';
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** So long after the last entry somebody looks. */
-const LATER = [1, 10 * MINUTE, 14 * MINUTE, 16 * MINUTE, 61 * MINUTE, DAY, 8 * DAY, 400 * DAY];
+const LATER = [
+  ...[1, 10 * MINUTE, 14 * MINUTE, 16 * MINUTE, 61 * MINUTE],
+  ...[DAY, 3 * DAY - 1, 3 * DAY, 3 * DAY + 1, 8 * DAY, 400 * DAY],
+];
+/** Because of time a page changes at most so often: first the background, then the wait. */
+const MOMENTS = 2;
 
 /** Of the page and the row out of these events: every moment at which time alone changes them. */
 function told(events: readonly StoredEvent[], of: Parameters<typeof stateOf>[1]) {
@@ -18,23 +24,26 @@ function told(events: readonly StoredEvent[], of: Parameters<typeof stateOf>[1])
   const around = toldOf(state, events);
   const last = Date.parse(state.lastEventAt ?? '');
   const at = (now: number) => heldPageOf(state, now, around);
-  const { page, until } = at(last + 1);
-  for (const after of LATER) {
-    const other = at(last + after);
-    if (until === undefined || last + after <= until) {
-      expect(other).toEqual({ page, ...(until === undefined ? {} : { until }) });
-      continue;
-    }
-    // Later there is nothing more to wait for.
-    expect(other.until).toBeUndefined();
-    expect(other.page).toEqual(at(until + 1).page);
-    expect(other.page).not.toEqual(page);
-    // This is how the daemon finds the stored rows that no longer hold.
-    if (page.state !== 'works' && page.state !== 'waits')
-      expect(rowOf(other.page)).toEqual(rowOf(page));
+  // From one moment to the next, as the daemon makes a page again when it no longer holds.
+  const held = [at(last + 1)];
+  for (let next = held[0]?.until; next !== undefined; next = held.at(-1)?.until) {
+    held.push(at(next + 1));
+    expect(held.length).toBeLessThanOrEqual(MOMENTS + 1);
   }
-  if (until !== undefined) expect(at(until).page).toEqual(page);
-  return { page, until, last };
+  for (const now of [
+    ...LATER.map((after) => last + after),
+    ...held.flatMap((one) => one.until ?? []),
+  ])
+    expect(at(now)).toEqual(held.find(({ until }) => until === undefined || now <= until));
+  held.slice(1).forEach(({ page }, index) => {
+    const before = held[index]?.page;
+    expect(page).not.toEqual(before);
+    // This is how the daemon finds the stored rows that no longer hold.
+    if (before && before.state !== 'works' && before.state !== 'waits')
+      expect(rowOf(page)).toEqual(rowOf(before));
+  });
+  const [first = at(last + 1)] = held;
+  return { ...first, last, held };
 }
 
 describe('until when a page holds', () => {
@@ -58,22 +67,54 @@ describe('until when a page holds', () => {
     expect([page.state, until]).toEqual(['works', last + 15 * MINUTE]);
   });
 
+  /** A server that was begun in the background, and has no end in the record. */
+  const server = (b: EventBuilder): StoredEvent[] => [
+    b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run dev', background: true }),
+    b.toolCompleted('c1', 'Bash', {
+      kind: 'command',
+      exit: { observation: 'unknown' },
+      outputExcerpt: '',
+      outputChars: 0,
+      truncated: false,
+      background: true,
+    }),
+  ];
+
   it('ends as well when only something in the background goes on', () => {
     const { events, page: of } = sessionFrom((b) => [
       b.turnStarted('Start the server'),
-      b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run dev', background: true }),
-      b.toolCompleted('c1', 'Bash', {
-        kind: 'command',
-        exit: { observation: 'unknown' },
-        outputExcerpt: '',
-        outputChars: 0,
-        truncated: false,
-        background: true,
-      }),
+      server(b),
       b.turnEnded('It runs on port 3000.'),
     ]);
     const { page, until, last } = told(events, of);
     expect([page.facts.background?.lately, until]).toEqual([true, last + 15 * MINUTE]);
+  });
+
+  it('ends three days after the last entry while the agent waits for the person', () => {
+    const { events, page: of } = sessionFrom((b) => [
+      b.turnStarted('Test it'),
+      b.permission('Bash', 'Run the tests'),
+    ]);
+    const { held, last } = told(events, of);
+    expect(held.map(({ page, until }) => [page.state, until])).toEqual([
+      ['waits', last + 3 * DAY],
+      ['ended', undefined],
+    ]);
+  });
+
+  it('ends twice when something in the background goes on beside the wait', () => {
+    const { events, page: of } = sessionFrom((b) => [
+      b.turnStarted('Test it'),
+      server(b),
+      b.permission('Bash', 'Run the tests'),
+    ]);
+    const { held, last } = told(events, of);
+    const seen = held.map(({ page, until }) => [page.state, page.facts.background?.lately, until]);
+    expect(seen).toEqual([
+      ['waits', true, last + 15 * MINUTE],
+      ['waits', undefined, last + 3 * DAY],
+      ['ended', undefined, undefined],
+    ]);
   });
 
   it('has no end when the agent has answered', () => {
