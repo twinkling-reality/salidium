@@ -699,6 +699,10 @@ html {
   white-space: nowrap;
 }
 
+.doc-main code wbr {
+  display: none;
+}
+
 /* A command inside a step is already in its own box. */
 .doc-main li .doc-command code {
   padding: 0;
@@ -1585,6 +1589,15 @@ kbd {
 }
 
 @media (max-width: 480px) {
+  .doc-table th,
+  .doc-table td {
+    padding-inline: 10px;
+  }
+
+  .doc-table td code wbr {
+    display: inline;
+  }
+
   .site-head-inner,
   .site-head-actions {
     gap: 6px;

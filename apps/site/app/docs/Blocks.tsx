@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { CodeBlock, CodeTabsBlock } from "./CodeBlocks";
 import { CopyCommand } from "./DocsChrome";
 import { headingId, type Block } from "./content";
@@ -8,6 +8,16 @@ type Shot = { width: number; height: number; light: string; dark: string };
 
 const TOKEN = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
 const LINK = /^\[([^\]]+)\]\(([^)]+)\)$/;
+
+/** Where a long name such as SALIDIUM_HISTORY_DAYS may break in the narrow table of a phone. */
+function breakable(text: string): ReactNode {
+  return text.split(/(?<=_)/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+}
 
 /** A command keeps its options whole: a line may break at a space, not after a hyphen. */
 function InlineCode({ text }: { text: string }): ReactNode {
@@ -19,7 +29,7 @@ function InlineCode({ text }: { text: string }): ReactNode {
             {part}
           </span>
         ) : (
-          part
+          <Fragment key={i}>{breakable(part)}</Fragment>
         ),
       )}
     </code>

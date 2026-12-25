@@ -139,3 +139,37 @@ for (const width of WIDTHS) {
     }
   });
 }
+
+test("a phone shows every table of the docs without scrolling sideways", { skip }, async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 900 }, reducedMotion: "reduce" });
+  try {
+    await page.goto(`${base}/docs`, { waitUntil: "load" });
+    await page.waitForSelector("h1");
+    const paths = await page.evaluate(() => [
+      ...new Set(
+        [...document.querySelectorAll("a[href^='/docs']")].map((a) => new URL(a.href).pathname),
+      ),
+    ]);
+    assert.ok(paths.length > 5, "the links to the pages were not found");
+    let tables = 0;
+    const wide = [];
+    for (const path of paths) {
+      const answer = await page.goto(base + path, { waitUntil: "load" });
+      if (!answer?.headers()["content-type"]?.includes("html")) continue;
+      await page.waitForSelector("h1");
+      await page.evaluate(() => document.fonts.ready);
+      const found = await page.evaluate(() =>
+        [...document.querySelectorAll(".doc-table-wrap")].map((wrap) => ({
+          name: wrap.getAttribute("aria-label"),
+          over: wrap.scrollWidth - wrap.clientWidth,
+        })),
+      );
+      tables += found.length;
+      for (const table of found) if (table.over > 0) wide.push(`${path} ${table.name}: ${table.over}px`);
+    }
+    assert.ok(tables > 5, "the tables were not found");
+    assert.deepEqual(wide, []);
+  } finally {
+    await page.close();
+  }
+});
