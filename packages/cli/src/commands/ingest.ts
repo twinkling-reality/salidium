@@ -504,6 +504,30 @@ function sayLeftBehind(what: readonly string[] = []): void {
   if (what.length > 0) process.stderr.write(`Not removed: ${what.join('; ')}.\n`);
 }
 
+/**
+ * The daemon answers when nothing of the sessions is left, which takes a while in a large store,
+ * and Node waits five minutes for it. Null when no answer came, which does not say that the daemon
+ * did nothing.
+ */
+async function askToForget(
+  daemon: { port: number; token: string },
+  path: string,
+  init: { method: string; body?: string },
+): Promise<{ status: number; body?: unknown } | null> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${daemon.token}`,
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+    });
+    return { status: response.status, ...(response.ok ? { body: await response.json() } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 export async function runStorageCommand(
   arg: string | undefined,
   args: string[],
@@ -611,24 +635,21 @@ export async function runStorageCommand(
       return 0;
     }
     if (daemon && presence === 'reachable') {
-      const response = await fetch(
-        `http://127.0.0.1:${daemon.port}/api/operations/storage/delete`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${daemon.token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ scope }),
-          // It answers when nothing of the sessions is left, which takes a while in a large store.
-          signal: AbortSignal.timeout(10 * 60_000),
-        },
-      );
-      if (!response.ok) {
-        process.stderr.write(`daemon refused storage deletion (${response.status})\n`);
+      const answer = await askToForget(daemon, '/api/operations/storage/delete', {
+        method: 'POST',
+        body: JSON.stringify({ scope }),
+      });
+      if (!answer) {
+        process.stderr.write(
+          'Salidium did not confirm that it forgot the sessions, and may still be at work. `npx salidium storage` shows what is stored now.\n',
+        );
         return 1;
       }
-      const result = StorageDeletionResultSchema.parse(await response.json());
+      if (!answer.body) {
+        process.stderr.write(`daemon refused storage deletion (${answer.status})\n`);
+        return 1;
+      }
+      const result = StorageDeletionResultSchema.parse(answer.body);
       sayLeftBehind(result.leftBehind);
       if (!options.quiet) {
         if (options.json) process.stdout.write(`${JSON.stringify(result)}\n`);
@@ -849,20 +870,20 @@ export async function runForgetCommand(
     store.close();
   }
   if (running) {
-    const response = await fetch(
-      `http://127.0.0.1:${running.port}/api/sessions/${encodeURIComponent(id)}`,
-      {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${running.token}` },
-        // It answers when nothing of the session is left, which takes a while in a large store.
-        signal: AbortSignal.timeout(10 * 60_000),
-      },
-    );
-    if (!response.ok) {
-      process.stderr.write(`daemon refused to forget the session (${response.status})\n`);
+    const answer = await askToForget(running, `/api/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!answer) {
+      process.stderr.write(
+        `Salidium did not confirm that it forgot ${id}, and may still be at work. Run the same command again: when it finds no such session, the session is gone.\n`,
+      );
       return 1;
     }
-    sayLeftBehind(((await response.json()) as { leftBehind?: string[] }).leftBehind);
+    if (!answer.body) {
+      process.stderr.write(`daemon refused to forget the session (${answer.status})\n`);
+      return 1;
+    }
+    sayLeftBehind((answer.body as { leftBehind?: string[] }).leftBehind);
   }
   process.stdout.write(
     `Forgot ${id}. If the session is continued, Salidium does not record the new work either.\n`,

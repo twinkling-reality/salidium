@@ -209,6 +209,65 @@ describe('one session, by its id', () => {
   });
 });
 
+describe('a deletion whose answer does not arrive', () => {
+  it.each(['one session', 'all'])('says that it is not confirmed, %s', async (what) => {
+    await startOnce();
+    const id = 'claude-code:one';
+    const before = new SqliteStore(db);
+    before.upsertSession({
+      id,
+      provider: 'claude-code',
+      providerSessionId: 'one',
+      cwd: '/repo',
+      title: 'Rotate the keys',
+      status: 'ended',
+      lastEventAt: '2026-08-18T00:00:00.000Z',
+      latestSeq: 0,
+      counts: {},
+    } as never);
+    before.close();
+    let errors = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors += String(chunk);
+      return true;
+    });
+    const daemon = await startDaemon({
+      home,
+      userHome,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const response = await real(url, init);
+      if (init?.method !== 'DELETE' && !String(url).endsWith('/storage/delete')) return response;
+      expect(response.status).toBe(200);
+      throw new TypeError('fetch failed');
+    });
+    try {
+      if (what === 'all') {
+        const options = { assumeYes: true, json: false, quiet: false };
+        expect(await runStorageCommand('forget', ['--all'], options)).toBe(1);
+        expect(errors).toMatch(/^Salidium did not confirm that it forgot the sessions/);
+        expect(errors).toContain('`npx salidium storage` shows what is stored now');
+      } else {
+        expect(await runForgetCommand(id, true)).toBe(1);
+        expect(errors).toMatch(/^Salidium did not confirm that it forgot claude-code:one/);
+        // The advice that it gives has to be true.
+        errors = '';
+        expect(await runForgetCommand(id, true)).toBe(1);
+        expect(errors).toContain('no session');
+      }
+      expect(output).not.toContain('Forgot');
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
 describe('a deletion while another process works on the history', () => {
   it('is refused, and works after that', async () => {
     await startOnce();
