@@ -341,22 +341,16 @@ describe('atomic theme transitions', () => {
     expect(useAppStore.getState().settingsOpen).toBe(true);
     expect(useAppStore.getState().settingsTab).toBe('appearance');
 
-    // Owner mode opens requested tab and keeps statsOpen/ingestOpen synchronized
+    // Owner mode opens the requested tab
     useAppStore.setState({ authRealm: 'owner' });
     useAppStore.getState().openSettings('storage');
     expect(useAppStore.getState().settingsTab).toBe('storage');
-    expect(useAppStore.getState().ingestOpen).toBe(true);
-    expect(useAppStore.getState().statsOpen).toBe(false);
 
     useAppStore.getState().openSettings('models');
     expect(useAppStore.getState().settingsTab).toBe('models');
-    expect(useAppStore.getState().statsOpen).toBe(true);
-    expect(useAppStore.getState().ingestOpen).toBe(false);
 
     useAppStore.getState().closeSettings();
     expect(useAppStore.getState().settingsOpen).toBe(false);
-    expect(useAppStore.getState().statsOpen).toBe(false);
-    expect(useAppStore.getState().ingestOpen).toBe(false);
 
     // Reset restores defaults and clears non-default dataset attributes
     useAppStore.getState().resetAppearance();

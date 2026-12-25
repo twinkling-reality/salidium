@@ -454,10 +454,6 @@
   --rise: 4px;
 }
 
-.pop-panel.is-narrow {
-  min-width: 0;
-}
-
 .pop-panel {
   position: absolute;
   top: calc(100% + 6px);
@@ -481,17 +477,6 @@
   /* Hangs under its trigger, so it comes down from it and goes back up into it. `.arrives`
      (scale.css) carries both directions; this states only which direction is which. */
   --rise: -4px;
-}
-
-/* Title row, tight to the top: a popover this small has no room for a margin above its heading. */
-.pop-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 2px var(--space-2) var(--space-2);
-  font-size: var(--text-xs);
-  font-weight: 540;
-  color: var(--text-secondary);
 }
 
 /* ------------------------------------------------------------------ toolbars */
