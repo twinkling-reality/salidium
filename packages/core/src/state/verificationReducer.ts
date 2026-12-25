@@ -1,12 +1,13 @@
 import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { detectGitWork } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { closes, isAnswered } from '../verification/judgeRuns.ts';
+import { closes } from '../verification/judgeRuns.ts';
+import { takeInRuns } from '../verification/judgeSession.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { applyCommandWrites } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
 import { msBetween } from './fidelity.ts';
-import type { Activity, RunState, Turn, Verification } from './runState.ts';
+import type { Activity, Issue, RunState, Turn, Verification } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
 
 const READ_ONLY_COMMAND =
@@ -107,10 +108,11 @@ export function recordVerification(
       caveats: verification.caveats,
     });
   }
+  const known = takeInRuns(state);
   if (verification.outcome === 'fail' || verification.outcome === 'partial') {
     // Its pass can have been read before it.
-    const answered = isAnswered(state.verifications, verification);
-    state.issues.push({
+    const answered = known.failures.isAnswered(verification);
+    const issue: Issue = {
       id: `verification:${verification.id}`,
       kind: 'commandFailed',
       summary: describeVerification(verification),
@@ -118,27 +120,19 @@ export function recordVerification(
       ts: e.ts,
       callId: a.callId,
       ...(answered ? { resolvedSeq: e.seq } : {}),
-    });
-  } else if (
-    verification.outcome === 'pass' &&
-    state.issues.some(
-      (issue) => issue.resolvedSeq === undefined && issue.id.startsWith('verification:'),
-    )
-  ) {
-    // Only against the new pass: the ones before it were compared when they came.
-    const open = state.issues.filter(
-      (issue) => issue.resolvedSeq === undefined && issue.id.startsWith('verification:'),
-    );
-    const failed = new Set(open.map((issue) => issue.id.slice('verification:'.length)));
-    const failures = new Map<string, Verification>();
-    for (const run of state.verifications)
-      if (failed.has(run.id)) failures.set(`verification:${run.id}`, run);
-    for (const issue of open) {
-      const failure = failures.get(issue.id);
+    };
+    state.issues.push(issue);
+    if (!answered) known.unanswered.set(issue, verification.id);
+  } else if (verification.outcome === 'pass') {
+    for (const [issue, id] of known.unanswered) {
+      const failure = known.byId.get(id);
+      // Only against the new pass: the ones before it were compared when they came.
       const answered =
         !failure ||
-        (failure.others ? isAnswered(state.verifications, failure) : closes(verification, failure));
-      if (answered) issue.resolvedSeq = e.seq;
+        (failure.others ? known.failures.isAnswered(failure) : closes(verification, failure));
+      if (!answered) continue;
+      issue.resolvedSeq = e.seq;
+      known.unanswered.delete(issue);
     }
   }
 }

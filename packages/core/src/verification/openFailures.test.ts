@@ -1,0 +1,347 @@
+import type { StoredEvent } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { ChangeLog } from '../state/changeLog.ts';
+import { createInitialState, reviveState } from '../state/createInitialState.ts';
+import { applyEvent } from '../state/reducer.ts';
+import type { Activity, RunState, Verification } from '../state/runState.ts';
+import { recordVerification } from '../state/verificationReducer.ts';
+import { EventBuilder } from '../testing/eventBuilders.ts';
+import { plannedChecks } from './classifyCommand.ts';
+import { isWithinFolder } from './folders.ts';
+import { type JudgedRun, openFailures } from './judgeRuns.ts';
+import { judgeSession, sessionFailures } from './judgeSession.ts';
+import { isSamePart, runsAllOf } from './sameCheck.ts';
+
+const newState = (): RunState =>
+  createInitialState({
+    sessionId: 'claude-code:t',
+    provider: 'claude-code',
+    providerSessionId: 't',
+    cwd: '/repo/app',
+  });
+
+/** The same numbers in every run. */
+function numbers(seed: number): (below: number) => number {
+  let last = seed * 7919 + 13;
+  return (below) => {
+    last = (last * 1664525 + 1013904223) % 4294967296;
+    return Math.floor((last / 4294967296) * below);
+  };
+}
+
+/**
+ * How it was worked out before each run was taken in by itself: every failure against every pass
+ * and against every newer failure. Too slow for a long session, and short enough to be believed.
+ */
+const plain = {
+  repeats(later: JudgedRun, earlier: JudgedRun): boolean {
+    const [a, b] = [later.folder, earlier.folder];
+    const samePlace = a === b || a === undefined || b === undefined;
+    const check = earlier.check ?? earlier.command;
+    if (samePlace && check !== undefined && check === (later.check ?? later.command)) return true;
+    if (later.method !== earlier.method) return false;
+    if (later.scope === 'partial')
+      return earlier.scope === 'partial' && samePlace && isSamePart(later, earlier);
+    return runsAllOf(later, earlier) && (samePlace || Boolean(a && b && isWithinFolder(a, b)));
+  },
+  order(a: JudgedRun, b: JudgedRun): number {
+    if (a.at !== b.at) return a.at < b.at ? -1 : 1;
+    return (a.seq ?? 0) - (b.seq ?? 0) || (a.place ?? 0) - (b.place ?? 0);
+  },
+  isAnswered(runs: readonly JudgedRun[], failure: JudgedRun): boolean {
+    const suspects = [failure, ...(failure.others ?? []).map((one) => ({ ...failure, ...one }))];
+    const passes = runs.filter((run) => run.outcome === 'pass' && plain.order(run, failure) > 0);
+    return suspects.every((one) => passes.some((pass) => plain.repeats(pass, one)));
+  },
+  isAgain(run: JudgedRun, newer: JudgedRun): boolean {
+    if (run.others) return newer.command === run.command && plain.repeats(newer, run);
+    return plain.repeats(newer, run) || plain.repeats(run, newer);
+  },
+  openFailures<T extends JudgedRun>(runs: readonly T[]): T[] {
+    const open: T[] = [];
+    const failures = runs.filter((run) => run.outcome === 'fail' || run.outcome === 'partial');
+    for (const run of failures.sort((a, b) => plain.order(b, a)))
+      if (!open.some((newer) => plain.isAgain(run, newer)) && !plain.isAnswered(runs, run))
+        open.push(run);
+    return open;
+  },
+};
+
+/** Checks that hold one another, repeat one another with other words, or have nothing in common. */
+const CHECKS = [
+  'npx vitest run',
+  'npx vitest run --coverage',
+  'npx vitest run --config other.config.ts',
+  'npx vitest run a.test.ts',
+  'npx vitest run a.test.ts --reporter=dot',
+  'npx vitest run b.test.ts',
+  'npm test',
+  'npm run test:e2e',
+  'npx playwright test',
+  'npx tsc --noEmit',
+  'npx tsc -b',
+  'npx tsc -p tsconfig.a.json',
+  'npm run typecheck',
+  'npx eslint . --max-warnings 0',
+  'npx eslint . --max-warnings 9',
+  'go test ./...',
+  'go test .',
+  'mvn test',
+  'mvn verify',
+  'make test',
+].flatMap((command) => plannedChecks(command));
+const FOLDERS = [
+  '/repo/app',
+  '/repo/app/packages/a',
+  '/repo/app/packages/a/src',
+  '/repo/app/.worktrees/x',
+  '/elsewhere',
+  null,
+  undefined,
+];
+
+const SCOPES = ['full', 'partial', 'unknown'] as const;
+
+/** Runs as a session brings them: few checks in few places, so that they meet. */
+function runsOf(next: (below: number) => number) {
+  const pick = <T>(from: readonly T[]) => from[next(from.length)] as T;
+  const checks = Array.from({ length: 2 + next(5) }, () => pick(CHECKS));
+  const folders = Array.from({ length: 1 + next(3) }, () => pick(FOLDERS));
+  const checked = () => {
+    const [{ method, runner, scope, check }, folder] = [pick(checks), pick(folders)];
+    const words = { method, runner, scope: next(15) === 0 ? pick(SCOPES) : scope };
+    const joined = next(9) === 0 ? { check: `${check} + ${pick(checks).check}` } : { check };
+    return { ...words, ...joined, ...(folder === undefined ? {} : { folder }) };
+  };
+  let count = 0;
+  let moment = 0;
+  /** `back`: it is read late and belongs before others. */
+  return (back = 0): Verification => {
+    count += 1;
+    moment += next(3);
+    const outcome = pick(['pass', 'pass', 'fail', 'fail', 'fail', 'partial', 'unknown']);
+    const others = Array.from(
+      { length: outcome === 'fail' ? Math.max(0, next(6) - 3) : 0 },
+      checked,
+    );
+    return {
+      id: `r${count}`,
+      ...checked(),
+      outcome,
+      command: `command ${next(3)}`,
+      at: new Date(Date.UTC(2026, 7, 16) + Math.max(0, moment - back) * 1000).toISOString(),
+      seq: next(2),
+      ...(next(2) ? { place: next(3) } : {}),
+      ...(others.length > 0 ? { others } : {}),
+    } as Verification;
+  };
+}
+
+const named = (runs: readonly JudgedRun[]) =>
+  (runs as Verification[]).map(({ id }) => id).join(' ');
+
+describe('open failures, kept from run to run', () => {
+  it('are those that comparing all runs with all others gives, after every step of 2,000 sessions', () => {
+    const different: string[] = [];
+    let open = 0;
+    for (let seed = 1; seed <= 2_000; seed += 1) {
+      const next = numbers(seed);
+      const made = runsOf(next);
+      let state = newState();
+      const takeOut = () => {
+        const [run] = state.verifications.slice(-1 - next(4));
+        state.verifications = state.verifications.filter((one) => one !== run);
+        return run;
+      };
+      const steps = [
+        () => state.verifications.push(made()),
+        () => state.verifications.push(made()),
+        () => state.verifications.push(made(), made()),
+        () => state.verifications.push(made(1 + next(20))),
+        // A better record of the same run: another result, another moment, now and then other words.
+        () => {
+          const [run, better] = [takeOut(), made(next(4))];
+          if (run) state.verifications.push(next(3) ? { ...run, outcome: better.outcome } : better);
+        },
+        takeOut,
+        // The daemon starts again, and the session is read from the store.
+        () => {
+          state = reviveState(JSON.parse(JSON.stringify(state)));
+        },
+      ];
+      for (let step = 5 + next(20); step > 0; step -= 1) {
+        steps[next(steps.length)]?.();
+        const runs = state.verifications;
+        const [right, kept, list] = [
+          plain.openFailures(runs),
+          sessionFailures(state),
+          openFailures(runs),
+        ].map(named);
+        open += right === '' ? 0 : 1;
+        if (right === kept && right === list) continue;
+        different.push(`session ${seed}: ${right} | kept ${kept} | list ${list}`);
+        break;
+      }
+    }
+    expect(different).toEqual([]);
+    // They say something only when failures stay open in most of them.
+    expect(open).toBeGreaterThan(10_000);
+  }, 120_000);
+
+  it('are the same list until one of them changes, because files are held against that list', () => {
+    const state = newState();
+    const made = runsOf(numbers(3));
+    const run = (words: Partial<Verification>) => {
+      state.verifications.push({ ...made(), others: undefined, folder: '/repo/app', ...words });
+      return sessionFailures(state);
+    };
+    const tests = {
+      check: 'npx vitest run',
+      method: 'test',
+      scope: 'full',
+      runner: 'vitest',
+    } as const;
+    const types = { check: 'npx tsc', method: 'typecheck', scope: 'full', runner: 'tsc' } as const;
+    const open = run({ ...tests, outcome: 'fail' });
+    expect(open).toHaveLength(1);
+    expect(run({ ...types, outcome: 'pass' })).toBe(open);
+    expect(run({ ...tests, outcome: 'unknown' })).toBe(open);
+    expect(run({ ...tests, outcome: 'fail', at: '2026-08-15T00:00:00.000Z' })).toBe(open);
+    const more = run({ ...types, outcome: 'fail' });
+    expect(more).toHaveLength(2);
+    expect(open).toHaveLength(1);
+  });
+});
+
+it('the newest run is that of the latest moment, however late or how often it was recorded', () => {
+  const state = newState();
+  const made = runsOf(numbers(5));
+  const record = (id: string, second: number, outcome: Verification['outcome']) => {
+    const at = `2026-08-16T00:00:${second}.000Z`;
+    state.verifications.push({ ...made(), id, at, outcome, scope: 'partial' });
+  };
+  const newest = () => {
+    const { unseen, subsetPass } = judgeSession(state);
+    return [unseen?.id, subsetPass?.id];
+  };
+  record('first', 10, 'pass');
+  record('last', 30, 'unknown');
+  record('late', 20, 'unknown');
+  record('earlier', 15, 'pass');
+  expect(newest()).toEqual(['last', 'earlier']);
+  state.verifications = state.verifications.filter(({ id }) => id !== 'last');
+  expect(newest()).toEqual(['late', 'earlier']);
+  record('last', 30, 'pass');
+  expect(newest()).toEqual([undefined, 'last']);
+});
+
+describe('the failures in the state', () => {
+  function newSession() {
+    const b = new EventBuilder('claude-code:t');
+    let state = newState();
+    return {
+      b,
+      read(events: readonly StoredEvent[]) {
+        for (const event of events) applyEvent(state, event);
+        return events.at(-1)?.seq;
+      },
+      run: (id: string, command: string, exitCode: number) =>
+        b.command(id, command, '', { exitCode }),
+      restart() {
+        state = reviveState(JSON.parse(JSON.stringify(state)));
+      },
+      /** The number of the event that answered each of them. */
+      answeredAt: () =>
+        Object.fromEntries(
+          state.issues.map(({ id, resolvedSeq }) => [id.replace('verification:', ''), resolvedSeq]),
+        ),
+    };
+  }
+
+  it('name the pass that answered them, also when it was read before them or after a restart', () => {
+    const { read, run, restart, answeredAt } = newSession();
+    read(run('tests', 'npx vitest run', 1));
+    // Either of the two may be the one that failed.
+    read(run('both', 'npm run lint && npx vitest run', 1));
+    read(run('types', 'npx tsc -b', 0));
+    expect(answeredAt()).toEqual({ tests: undefined, both: undefined });
+
+    restart();
+    read(run('lint', 'npm run lint', 0));
+    expect(answeredAt()).toEqual({ tests: undefined, both: undefined });
+    const passed = read(run('tests again', 'npx vitest run', 0));
+    expect(answeredAt()).toEqual({ tests: passed, both: passed });
+
+    // It ended before the pass and is read after it.
+    const [called, done] = run('late', 'npx vitest run', 1);
+    const seen = read([
+      called as StoredEvent,
+      { ...done, ts: '2026-08-16T10:30:12.000Z' } as StoredEvent,
+    ]);
+    expect(answeredAt()).toEqual({ tests: passed, both: passed, late: seen });
+  });
+
+  it('wait for nothing more when a better record of the command no longer names them', () => {
+    const { b, read, run, answeredAt } = newSession();
+    const command = 'npx vitest run && npx tsc -b';
+    const output = 'Tests  12 passed (12)\nsrc/a.ts(3,1): error TS2322: Type A is not B.\n';
+    read(b.command('both', command, output, { observation: 'inferred-failure', isError: true }));
+    expect(answeredAt()).toEqual({ 'both#2': undefined });
+    // Without the output either step may be the one that failed, and that is one row.
+    read(run('both', command, 1).slice(1));
+    expect(answeredAt()).toEqual({ both: undefined, 'both#2': undefined });
+    const next = read(run('lint', 'npm run lint', 0));
+    expect(answeredAt()).toEqual({ both: undefined, 'both#2': next });
+  });
+});
+
+/** What an agent runs in a day: a few whole checks, and many files and packages by themselves. */
+function dayOf(length: number): Verification[] {
+  return Array.from({ length }, (_, n) => {
+    const next = numbers(n);
+    const file = `src/f${next(20)}.test.ts`;
+    const commands = [
+      `npx vitest run ${file}`,
+      `npx vitest run ${file} --reporter=dot`,
+      `npx eslint ${file}`,
+      `cd packages/p${next(5)} && npx vitest run`,
+      `cd packages/p${next(5)} && npx tsc --noEmit`,
+      `npm run test:s${next(5)}`,
+      'npx vitest run',
+      'npx tsc -b',
+    ];
+    const command = commands[next(commands.length)] ?? '';
+    const [check] = plannedChecks(command, '/repo/app');
+    const at = new Date(Date.UTC(2026, 7, 16) + n * 1000).toISOString();
+    const outcome = next(3) === 0 ? 'fail' : 'pass';
+    const told = { id: `r${n}`, callId: `r${n}`, command, outcome, at, seq: n, caveats: [] };
+    return { ...check, ...told } as unknown as Verification;
+  });
+}
+
+/** Processor time of recording runs one by one: other programs have no part in it. */
+function costOf(runs: readonly Verification[]): number {
+  const state = newState();
+  const from = process.cpuUsage();
+  for (const run of runs) {
+    const event = { id: run.id, seq: run.seq, ts: run.at } as StoredEvent;
+    const log = new ChangeLog(state.sessionId, event);
+    recordVerification(state, { callId: run.callId } as Activity, run, event, log, undefined);
+    sessionFailures(state);
+  }
+  const { user, system } = process.cpuUsage(from);
+  return user + system;
+}
+
+it('takes about twice as long for a session of twice the runs', () => {
+  const day = dayOf(4_000);
+  const half = day.slice(0, 2_000);
+  let [once, twice] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+  // A busy computer can only slow a round down, so the least of them counts. The short session is
+  // read two times in each, because what takes longer is slowed down more often.
+  for (let round = 0; round < 5 || (round < 12 && twice > 2.5 * once); round += 1) {
+    once = Math.min(once, (costOf(half) + costOf(half)) / 2);
+    twice = Math.min(twice, costOf(day));
+  }
+  expect(twice / once).toBeLessThan(2.5);
+}, 120_000);

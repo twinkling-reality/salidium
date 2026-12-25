@@ -1,14 +1,13 @@
 import { groupOf, scratchFiles } from '../state/fileGroups.ts';
-import type { FileState, RunState, Verification } from '../state/runState.ts';
+import type { FileState, Issue, RunState, Verification } from '../state/runState.ts';
 import {
-  canChangeOpenFailures,
   compareRuns,
   contradictingRun,
   coveringRun,
   coversFile,
+  Failures,
+  insert,
   isFullCodePass,
-  newestRun,
-  openFailures,
 } from './judgeRuns.ts';
 
 export interface SessionJudgment {
@@ -46,13 +45,14 @@ interface Kept {
   /** The list the runs were read from, and how many of them. Runs join at its end. */
   list: readonly Verification[];
   runs: Verification[];
+  byId: Map<string, Verification>;
+  /** The issues of failures that no pass has answered yet, with the id of the run. */
+  unanswered: Map<Issue, string>;
   /** Full passes of code, newest first. */
   passes: Verification[];
-  /** The newest run of a kind that is not about looks, and the newest pass of a part. */
-  newest: Verification | undefined;
-  subset: Verification | undefined;
-  /** Undefined after a change, until somebody asks. */
-  failures: Verification[] | undefined;
+  /** The runs that are not about looks, the oldest first. */
+  inOrder: Verification[];
+  failures: Failures<Verification>;
   /** What the files were not held against yet. */
   added: Verification[];
   removed: Set<Verification>;
@@ -87,17 +87,18 @@ interface KeptFile {
 const kept = new WeakMap<RunState, Kept>();
 
 /** Brings what is known of the runs up to date. A run is replaced or taken out, never rewritten. */
-function takeInRuns(state: RunState): Kept {
+export function takeInRuns(state: RunState): Kept {
   const { verifications } = state;
   let known = kept.get(state);
   if (!known) {
     known = {
       list: [],
       runs: [],
+      byId: new Map(),
+      unanswered: new Map(),
       passes: [],
-      newest: undefined,
-      subset: undefined,
-      failures: undefined,
+      inOrder: [],
+      failures: new Failures(),
       added: [],
       removed: new Set(),
       cwd: state.cwd,
@@ -105,6 +106,9 @@ function takeInRuns(state: RunState): Kept {
       against: undefined,
       judgment: undefined,
     };
+    for (const issue of state.issues)
+      if (issue.resolvedSeq === undefined && issue.id.startsWith('verification:'))
+        known.unanswered.set(issue, issue.id.slice('verification:'.length));
     kept.set(state, known);
   }
   const { runs } = known;
@@ -120,52 +124,46 @@ function takeInRuns(state: RunState): Kept {
 }
 
 function replaceRuns(known: Kept, now: readonly Verification[]): void {
-  const removed = new Set<Verification>();
-  const stay: Verification[] = [];
-  for (const run of known.runs) {
-    if (now[stay.length] === run) stay.push(run);
-    else removed.add(run);
-  }
-  const added = now.slice(stay.length);
-  if (removed.size > 0) {
+  const { runs } = known;
+  // A better record mostly comes soon after the first, so long lists differ only near their end.
+  let same = 0;
+  while (same < runs.length && runs[same] === now[same]) same += 1;
+  for (const run of runs.splice(same)) {
+    if (now[runs.length] === run) {
+      runs.push(run);
+      continue;
+    }
     known.judgment = undefined;
-    known.runs = stay;
-    known.passes = known.passes.filter((run) => !removed.has(run));
-    known.added = known.added.filter((run) => !removed.has(run));
-    for (const run of removed) known.removed.add(run);
-    const codeRuns = stay.filter(isAboutCode);
-    known.newest = newestRun(codeRuns);
-    known.subset = newestRun(codeRuns.filter(isPassOfPart));
-    known.failures = undefined;
+    known.removed.add(run);
+    known.byId.delete(run.id);
+    known.failures.remove(run);
+    for (const list of [known.passes, known.inOrder, known.added]) {
+      const at = list.lastIndexOf(run);
+      if (at >= 0) list.splice(at, 1);
+    }
   }
-  addRuns(known, added);
+  addRuns(known, now.slice(runs.length));
 }
 
 function addRuns(known: Kept, added: readonly Verification[]): void {
   if (added.length === 0) return;
   known.judgment = undefined;
+  known.failures.add(added);
   for (const run of added) {
     known.runs.push(run);
+    known.byId.set(run.id, run);
     if (isFullCodePass(run)) {
       const older = known.passes.findIndex((pass) => compareRuns(pass, run) < 0);
       known.passes.splice(older < 0 ? known.passes.length : older, 0, run);
       known.added.push(run);
     }
-    if (!isAboutCode(run)) continue;
-    known.newest = newestRun(known.newest ? [known.newest, run] : [run]);
-    if (isPassOfPart(run)) known.subset = newestRun(known.subset ? [known.subset, run] : [run]);
+    if (run.method !== 'design') insert(known.inOrder, run, compareRuns);
   }
-  if (known.failures && canChangeOpenFailures(known.failures, added)) known.failures = undefined;
 }
-
-const isAboutCode = (run: Verification) => run.method !== 'design';
-const isPassOfPart = (run: Verification) => run.outcome === 'pass' && run.scope === 'partial';
 
 /** The checks of a session that still fail, newest first. */
 export function sessionFailures(state: RunState): Verification[] {
-  const known = takeInRuns(state);
-  known.failures ??= openFailures(known.runs);
-  return known.failures;
+  return takeInRuns(state).failures.open;
 }
 
 /** What the checks of a session show, for everything that states a verdict. */
@@ -231,7 +229,8 @@ export function judgeSession(state: RunState): SessionJudgment {
   known.added = [];
   known.removed.clear();
   const [lastPass] = known.passes;
-  const { subset, newest } = known;
+  const newest = known.inOrder.at(-1);
+  const subset = known.inOrder.findLast((run) => run.outcome === 'pass' && run.scope === 'partial');
   known.judgment = {
     failures,
     covered,
