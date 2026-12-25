@@ -193,6 +193,53 @@ Listed.
     );
   });
 
+  it('tells once what a helper reported, also when it worked in the background', async () => {
+    const helper = (callId: string, result: string) => [
+      at('10:00:01', 'tool.called', {
+        callId,
+        toolName: 'Agent',
+        title: 'Delegate: Look',
+        input: { kind: 'subagent', description: 'Look' },
+      }),
+      at('10:00:02', 'tool.completed', {
+        callId,
+        toolName: 'Agent',
+        isError: false,
+        result: { kind: 'subagent', status: 'completed', summaryExcerpt: result },
+      }),
+    ];
+    const ends = (lastMessage: string, channel?: string) =>
+      at('10:00:03', 'subagent.ended', { subagentId: 'a1', lastMessage }, channel);
+    const long = `In front: ${'one old call stays. '.repeat(90)}`;
+    const { text } = await conversationText([
+      ends(long, 'hook'),
+      ...helper('c1', excerpt(`${long}\nagentId: a1, 9000 tokens`.repeat(2), 1500, 500).text),
+      ...helper('c2', 'Async agent launched successfully.'),
+      ends('Behind: three old calls stay in src/old.ts', 'hook'),
+      ends('Behind: three old calls stay in src/old.ts'),
+      ends('Then: all are gone'),
+    ]);
+    expect(text.match(/In front: /g)).toHaveLength(1);
+    expect(text).toContain(`
+[3] 10:00:03 helper reports
+Behind: three old calls stay in src/old.ts
+
+[4] 10:00:03 helper reports
+Then: all are gone
+`);
+  });
+
+  it('counts a step of a helper once that a hook and its record tell', async () => {
+    const { text } = await conversationText([
+      at('10:00:01', 'subagent.started', { subagentId: 'a1' }, 'hook'),
+      ...['c1', 'c1', 'c2', 'c2'].map((id) => ({
+        ...command('10:00:02', id, 'ls'),
+        agentId: 'a1',
+      })),
+    ]);
+    expect(text).toContain('(2 steps of this helper, not part of this text)');
+  });
+
   it('lets no output pass for words of the person', async () => {
     const { text } = await conversationText([
       command('10:00:01', 'c1', 'cat notes'),

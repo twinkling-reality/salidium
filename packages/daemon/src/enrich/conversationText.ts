@@ -48,10 +48,14 @@ interface Item {
   result?: string;
   /** The words at the end of a turn, when they do not stand there as a message already. */
   ends?: string;
+  /** What a helper told the agent. */
+  isReport?: true;
 }
 
 /** What stands in a cut text where its middle was, see `excerpt` of the adapters. */
 const GAP = /\n… \[(\d+) chars omitted by Salidium\] …\n/;
+/** So much of a report tells whether it is the same one. It is never cut before that. */
+const REPORT_BEGIN = 1_000;
 /** The first line of an item. A command can print one, and it would pass for words of the person. */
 const ITEM_LINE = /^(?=\[\d+\] \d\d:\d\d:\d\d )/gm;
 
@@ -181,7 +185,9 @@ export async function conversationText(
   const calls = new Map<string, Item>();
   /** Calls that asked the person: what they approved or answered belongs to the request. */
   const askedPerson = new Set<string>();
-  const helpers = new Map<string, { item: Item; steps: number }>();
+  const helpers = new Map<string, { item: Item; steps: Set<string> }>();
+  /** Reports that stand there already, most of them as the result of the call. */
+  const reports: string[] = [];
   let seq = 0;
   /** A turn's end repeats its last message, and only the message leads to the record. */
   const spoken = new Set<string>();
@@ -197,7 +203,7 @@ export async function conversationText(
   const take = async (event: StoredEvent) => {
     if (event.agentId) {
       const helper = helpers.get(event.agentId);
-      if (helper && event.kind === 'tool.called') helper.steps++;
+      if (event.kind === 'tool.called') helper?.steps.add(event.callId);
       return;
     }
     switch (event.kind) {
@@ -232,6 +238,7 @@ export async function conversationText(
         const item = calls.get(event.callId);
         if (!item || (item.result && event.source.channel === 'hook')) break;
         const kept = resultText(event.result);
+        if (event.result.kind === 'subagent') reports.push(kept);
         const text = askedPerson.has(event.callId) ? await whole(event, kept) : kept;
         item.result = `--- result${isError(event) ? ' (error)' : ''}\n${text || '(nothing)'}`;
         break;
@@ -245,10 +252,19 @@ export async function conversationText(
       case 'subagent.started': {
         if (helpers.has(event.subagentId)) break;
         const item = { ts: event.ts, kind: 'helper started', text: event.description ?? '' };
-        helpers.set(event.subagentId, { item, steps: 0 });
+        helpers.set(event.subagentId, { item, steps: new Set() });
         items.push(item);
         break;
       }
+      case 'subagent.ended':
+        if (event.lastMessage)
+          items.push({
+            ts: event.ts,
+            kind: 'helper reports',
+            text: event.lastMessage.trim(),
+            isReport: true,
+          });
+        break;
       case 'compaction':
         items.push({
           ts: event.ts,
@@ -268,10 +284,20 @@ export async function conversationText(
     if (events.length < EVENTS_AT_ONCE) break;
     await othersFirst();
   }
-  for (const { item, steps } of helpers.values())
-    item.result = `(${steps} ${steps === 1 ? 'step' : 'steps'} of this helper, not part of this text)`;
+  for (const {
+    item,
+    steps: { size },
+  } of helpers.values())
+    item.result = `(${size} ${size === 1 ? 'step' : 'steps'} of this helper, not part of this text)`;
+  const isNew = ({ ends, isReport, text }: Item) => {
+    if (!isReport) return !ends || !spoken.has(ends);
+    const begin = text.slice(0, REPORT_BEGIN);
+    if (reports.some((report) => report.includes(begin))) return false;
+    reports.push(begin);
+    return true;
+  };
   const told = items
-    .filter(({ ends }) => !ends || !spoken.has(ends))
+    .filter(isNew)
     // What a hook tells comes in earlier than what stands in the provider's record.
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   let part = '';
