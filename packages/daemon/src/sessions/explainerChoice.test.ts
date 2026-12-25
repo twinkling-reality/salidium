@@ -69,7 +69,7 @@ function event(sessionId: string, kind: 'turn.started' | 'turn.ended', n: number
   };
   return (
     kind === 'turn.started'
-      ? { ...base, kind, prompt: 'Fix the stale total' }
+      ? { ...base, kind, prompt: `Fix the stale total ${n}` }
       : { ...base, kind, outcome: 'completed' }
   ) as CanonicalEvent;
 }

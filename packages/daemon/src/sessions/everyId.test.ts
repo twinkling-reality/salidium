@@ -163,7 +163,7 @@ adapters/opencode/src/storeSource.ts
   <ctx.session.id>:revert:<position>:<previousCount>:<remaining> | revert   | alone
 
 daemon/src/enrich/explainer.ts
-  explanation:<basedOnSeq>                                       | event    | alone
+  explanation:<latestSeq>                                        | event    | alone
 
 daemon/src/enrichers/fileLocation.ts
   located:<trigger.seq>:<i / FILES_PER_EVENT>                    | event    | alone

@@ -255,7 +255,13 @@ describe('explanation runtime status', () => {
       const start = turnStarted(sessionId);
       const at = (second: number) => `2026-08-18T00:0${n}:0${second}.000Z`;
       return [
-        { ...start, id: `${sessionId}#turn:${n}:start`, turnId: `t${n}`, ts: at(0) },
+        {
+          ...start,
+          id: `${sessionId}#turn:${n}:start`,
+          turnId: `t${n}`,
+          ts: at(0),
+          prompt: `Request ${n}`,
+        } as CanonicalEvent,
         {
           ...start,
           id: `${sessionId}#turn:${n}:end`,

@@ -1,3 +1,4 @@
+import { claudeCodeAdapter } from '@salidium/adapter-claude-code';
 import { applyEvent, createInitialState, projectSession } from '@salidium/core';
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
@@ -51,6 +52,19 @@ function stateWithWork() {
   ];
   for (const e of events) applyEvent(state, e);
   return state;
+}
+
+/** Goes on with that session as the hooks of Claude Code tell it. */
+function tellBy(state: ReturnType<typeof stateWithWork>) {
+  return (hook_event_name: string, prompt_id: string, second: number, payload: object) => {
+    const receivedAt = new Date(Date.UTC(2026, 0, 1, 0, 1, second)).toISOString();
+    const events = claudeCodeAdapter.parseHookPayload(
+      { session_id: 'explain-test', cwd: '/w', hook_event_name, prompt_id, ...payload },
+      { receivedAt, run: `1-${second}-aa` },
+    );
+    for (const event of events)
+      applyEvent(state, { ...event, seq: state.latestSeq + 1 } as StoredEvent);
+  };
 }
 
 const VALID = JSON.stringify({
@@ -190,6 +204,76 @@ describe('the evidence handed to the model', () => {
     // No file contents, no diffs, no paths outside what the session already recorded.
     expect(evidence).not.toContain('node_modules');
     expect(JSON.parse(evidence)).toHaveProperty('ask');
+  });
+
+  it('is about the request that is over, and not about the one that came after it', async () => {
+    const state = stateWithWork();
+    const tell = tellBy(state);
+    const edit = (turn: string, second: number, file: string) => {
+      const filePath = `/w/src/${file}`;
+      const tool_input = { file_path: filePath, old_string: 'one', new_string: 'two' };
+      const change = { tool_name: 'Edit', tool_use_id: `${turn}-${file}`, tool_input };
+      tell('PreToolUse', turn, second, change);
+      tell('PostToolUse', turn, second + 1, { ...change, tool_response: { filePath } });
+    };
+    const run = (turn: string, second: number, command: string) => {
+      const check = { tool_name: 'Bash', tool_use_id: `${turn}-run`, tool_input: { command } };
+      tell('PreToolUse', turn, second, check);
+      tell('PostToolUse', turn, second + 1, { ...check, tool_response: { stdout: 'ok' } });
+    };
+    edit('t1', 0, 'session.ts');
+    edit('t1', 2, 'token.ts');
+    run('t1', 4, 'npm test');
+    tell('Stop', 't1', 10, { last_assistant_message: 'The token has one owner now.' });
+    const first = buildEvidence(state);
+    expect(JSON.parse(first)).toMatchObject({
+      files: ['~ src/token.ts', '~ src/session.ts'],
+      checks: ['test pass'],
+    });
+    const over = state.latestSeq;
+
+    // It changes one of the same files, and that is not in what is said about the one before.
+    tell('UserPromptSubmit', 't2', 20, { prompt: 'Now the logout' });
+    edit('t2', 21, 'session.ts');
+    edit('t2', 23, 'logout.ts');
+    run('t2', 25, 'npm run lint');
+    expect(buildEvidence(state)).toBe(first);
+    const { latestSeq } = state;
+    const about = await explain(state, { backend: backend(() => Promise.resolve(VALID)) });
+    expect(about).toMatchObject({ basedOnSeq: over });
+    // Two calls about one request would else have one id, and the second answer would be dropped.
+    expect(about?.id).toBe(`${state.sessionId}#explanation:${latestSeq}`);
+
+    tell('Stop', 't2', 30, { last_assistant_message: 'The logout forgets the token.' });
+    expect(JSON.parse(buildEvidence(state))).toMatchObject({
+      ask: 'Now the logout',
+      files: ['~ src/logout.ts', '~ src/session.ts', '~ src/token.ts'],
+      checks: ['test pass', 'lint pass'],
+    });
+  });
+
+  it('covers what the record told of a request after the next one had begun', async () => {
+    const state = stateWithWork();
+    const tell = tellBy(state);
+    tell('UserPromptSubmit', 't2', 20, { prompt: 'Now the logout' });
+    tell('Stop', 't1', 10, { last_assistant_message: 'The token has one owner now.' });
+    const told = state.latestSeq;
+    tell('PreToolUse', 't2', 21, {
+      tool_name: 'Bash',
+      tool_use_id: 'ls',
+      tool_input: { command: 'ls' },
+    });
+    const about = await explain(state, { backend: backend(() => Promise.resolve(VALID)) });
+    expect(about).toMatchObject({ basedOnSeq: told });
+  });
+
+  it('is about the request that was at work when the session ended', () => {
+    const state = stateWithWork();
+    const tell = tellBy(state);
+    tell('Stop', 't1', 10, {});
+    tell('UserPromptSubmit', 't2', 20, { prompt: 'Now the logout' });
+    tell('SessionEnd', 't2', 30, { reason: 'other' });
+    expect(JSON.parse(buildEvidence(state)).ask).toBe('Now the logout');
   });
 
   it('is explicitly framed as untrusted data that cannot request tools or file reads', async () => {

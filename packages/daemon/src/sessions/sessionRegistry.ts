@@ -320,10 +320,13 @@ export class SessionRegistry {
   }
 
   /**
-   * A hosted explainer will not run for OpenCode. Say so on every read, including a session whose
-   * stored row never recorded an attempt.
+   * An explanation that will not come. A call ends with the daemon that made it, so a session that
+   * is not loaded has none under way. A hosted explainer will not run for OpenCode. Say so on every
+   * read, including a session whose stored row never recorded an attempt.
    */
   private withRefusedExplanation(summary: SessionSummary): SessionSummary {
+    if (summary.explanationStatus === 'generating' && !this.live.has(summary.id))
+      return { ...summary, explanationStatus: 'failed' };
     if (summary.explanationStatus || this.explainerCadence === 'off' || !this.explainerChoice)
       return summary;
     return hostedExplanationRefused(summary.provider, this.explainerChoice())
