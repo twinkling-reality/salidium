@@ -122,6 +122,8 @@ export interface JudgedCommand {
 /** What stands in an output where the program of the agent, or Salidium, cut it. */
 const CUT =
   /^<persisted-output>|^\.\.\. \[[\d,]+ (?:characters|chars|lines) truncated\] \.\.\.$|^… \[\d+ chars omitted by Salidium\] …$/m;
+/** Salidium and Codex cut out the middle and keep the end. Others may have kept only the beginning. */
+const CUT_IN_TWO = /^… \[\d+ chars omitted by Salidium\] …$|…\s*[\d,]+ tokens truncated\s*…/;
 /** What Claude Code says beside an end of 1 that is an answer: 1 it was one, 0 it was none. */
 type Exit = ExitStatus & { answer?: 0 | 1 };
 
@@ -165,6 +167,7 @@ export function judgeCommand(
     lines,
     // What redaction took out may have been any number of lines.
     complete: open === undefined && result?.truncated !== true && !CUT.test(output) && !isTaken,
+    ...(open || isTaken ? {} : wholeFrom(lines)),
     strict: provider === 'codex',
   };
   const judged = { plan, exit, output, ...(open ? { open } : {}) };
@@ -178,6 +181,12 @@ export function judgeCommand(
     open ? leftOpen(row, open) : isTaken ? withoutOutput(row) : row,
   );
   return { runs, works: known.conclusion.works, ...judged };
+}
+
+/** Below the last cut nothing is missing. The first line there may be half of one. */
+function wholeFrom(lines: readonly string[]): Pick<Ending, 'whole'> {
+  const cut = lines.findLastIndex((line) => CUT.test(line) || CUT_IN_TWO.test(line));
+  return CUT_IN_TWO.test(lines[cut] ?? '') ? { whole: cut + 2 } : {};
 }
 
 /** Why nobody saw the command come to its own end. */
@@ -460,7 +469,7 @@ function byItsResult(
   open: Open,
   { sum, ...summary }: RunnerSummary & { sum?: number },
 ): Row {
-  const { ending, first, printed, missing } = known;
+  const { first, printed, missing } = known;
   const row = (end: VerificationOutcome, ...caveats: Caveat[]): Row => ({
     ...{ end, caveats, summary },
     ...(sum ? { sum } : {}),
@@ -484,7 +493,7 @@ function byItsResult(
   // Its end is hidden, so its results stand alone. A failure may have been printed where a part is
   // missing: by another package, by an earlier round, or in a line that did not come through.
   const isPart =
-    !ending.complete ||
+    !printed.whole.has(index) ||
     (check.again === true && check.shown !== 'all') ||
     (!summary.addsUp && !printed.sure.has(index));
   if (isPart) return row('unknown', 'part-hidden');

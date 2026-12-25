@@ -95,6 +95,8 @@ const vitest = (passed: number, failed = 0) =>
   ].join('\n');
 const TSC = "src/a.ts(3,1): error TS2322: Type 'x' is not a 'y'.";
 const lines = (...all: string[]) => all.join('\n');
+const CUT = '… [9000 chars omitted by Salidium] …';
+const PAGE = 'a line of a page\n'.repeat(12);
 const jest = (passed: number) =>
   lines(
     'Test Suites: 2 passed, 2 total',
@@ -934,6 +936,22 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B3: a script may have printed each of the results, so a failure above its last one is a doubt',
+    [
+      'cat notes.md; npm test 2>&1 | tail -40; ls',
+      0,
+      { output: vitest(2, 1) + vitest(4) },
+      'npm test: unknown (result-shared) 4/0',
+    ],
+    // One run of a runner prints one.
+    [
+      'cat notes.md; npx vitest run 2>&1 | tail -40; ls',
+      0,
+      { output: vitest(2, 1) + vitest(4) },
+      'vitest run: pass (exit-hidden) 4/0',
+    ],
+  ],
+  [
     'B4: a result that another step may have printed keeps its numbers, and only where it can stand',
     [
       'npm test | tail -30; npx vitest run | tail -30; node scripts/other.mjs',
@@ -1139,6 +1157,48 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'vitest run: unknown (failure-shared) 2/1',
     ],
     ['cat .env; npx vitest run', 0, { output: SUPPRESSED }, 'vitest run: pass'],
+  ],
+  [
+    'F: below a cut in the middle nothing is missing, but for the line that was cut in two',
+    [
+      'cat docs/*.md; npm test 2>&1 | tail -12',
+      0,
+      { output: lines('# Pay', CUT, 'he end', PAGE, vitest(4)), cut: true },
+      'npm test: pass (exit-hidden) 4/0',
+    ],
+    [
+      'cat docs/*.md; npm test 2>&1 | tail -12',
+      0,
+      { output: lines('# Pay', CUT, 'he end', PAGE, vitest(2, 1)), cut: true },
+      'npm test: fail 2/1',
+    ],
+    // The script may have printed more above, and that one failed.
+    [
+      'cat docs/*.md; npm test 2>&1 | tail -60',
+      0,
+      { output: lines('# Pay', CUT, 'he end', 'of a page', '', vitest(4)), cut: true },
+      'npm test: unknown (result-shared) 4/0',
+    ],
+    [
+      'cat docs/*.md; python3 -m pytest -q | tail -3',
+      0,
+      { output: lines('# Pay', CUT, '19 passed in 0.31s'), cut: true },
+      'pytest -q: unknown (result-shared) 19/0',
+    ],
+    [
+      'cat docs/*.md; echo "== a"; npx vitest run a | tail -20; echo "== b"; npx vitest run b | tail -20; ls',
+      0,
+      { output: lines('# Pay', CUT, 'he end', '== a', vitest(2, 1), '== b', vitest(4)), cut: true },
+      'vitest run a: fail 2/1',
+      'vitest run b: pass (exit-hidden) 4/0',
+    ],
+    // Nothing says where it was cut.
+    [
+      'cat docs/*.md; npx vitest run | tail -6',
+      0,
+      { output: lines('# Pay', vitest(4)), cut: true },
+      'vitest run: unknown (result-shared) 4/0',
+    ],
   ],
   [
     'G: a pass is proven by the end, by a result of its own, or by a line that only a pass prints',

@@ -91,6 +91,8 @@ export interface Ending {
   lines: readonly string[];
   /** Nothing of it is missing. */
   complete: boolean;
+  /** The first line from which on nothing is missing, where only the middle was cut out. */
+  whole?: number;
   /** `set -e` ends it. Claude Code starts zsh in a way that makes it do nothing. */
   strict?: boolean;
 }

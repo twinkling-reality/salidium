@@ -25,7 +25,7 @@ import {
 } from './recordedLines.ts';
 import { saysItFailed } from './signsOfFailure.ts';
 import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
-import { cutsAway, mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
+import { cutsAway, linesLeft, mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
 
 /*
  * Which check of a command printed which result.
@@ -57,6 +57,8 @@ export interface Printed {
   worded: Set<number>;
   /** Checks that printed a result, and where they had failed that would stand there too. */
   sure: Set<number>;
+  /** Checks that printed a result, and nothing is missing of what they printed. */
+  whole: Set<number>;
   /** What follows from all that for the walk through the command. */
   said: Map<number, Said>;
 }
@@ -98,6 +100,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     managed: [],
     worded: new Set(),
     sure: new Set(),
+    whole: new Set(),
     said: new Map(),
   };
   const ran = checks.flatMap(({ shown }, index) =>
@@ -142,6 +145,9 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
       const [first, last] = span;
       const from = first > 0 ? (own[first - 1] ?? -1) + 1 : 0;
       const part = bare.slice(from, own[last]);
+      const below = ending.complete
+        ? part
+        : bare.slice(Math.max(from, ending.whole ?? lines.length), own[last]);
       const here = common(onward(behindLines(first)), backward(behindLines(last)));
       const isHere = (at: Places = NOWHERE) => common(at, here) !== NOWHERE;
       const tellers = beside.tellers.filter(({ at }) => isHere(at));
@@ -180,6 +186,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
             }),
         ...(tellers.length === 0 && !isScripts ? { scripts: mayRunTests('') } : {}),
         isLast,
+        below: below.join('\n'),
       });
       if (out.results.size === before) continue;
       for (const index of group) {
@@ -448,6 +455,8 @@ interface Around {
   not?: (one: RunnerSummary) => boolean;
   /** No step stands behind them, so what is printed below their results is their own. */
   isLast: (group: readonly number[]) => boolean;
+  /** What stands there below the last cut. Of that nothing is missing. */
+  below: string;
 }
 
 type ByRunner = ReadonlyMap<string, RunnerSummary[]>;
@@ -464,7 +473,7 @@ function readPiece(
   ending: Ending,
   around: Around,
 ): void {
-  const { isAlone, not, isLast } = around;
+  const { isAlone, not, isLast, below } = around;
   const isBeside = around.others() !== undefined;
   const mayBeIts = (one: RunnerSummary) => (!isBeside || isClosing(one)) && !not?.(one);
   const summariesIn = (part: string): ByRunner => {
@@ -497,10 +506,22 @@ function readPiece(
   const [only = 0] = group;
   if (can[only]?.untilPassed && group.length === 1)
     summaries = lastOf(summaries, checks[only], can[only]);
+  /**
+   * Whether nothing is missing of what these checks printed. What stands last in the output does so
+   * below a cut as well, but a script may have printed more than its last result.
+   */
+  const isAllThere = (mine: readonly RunnerSummary[]) =>
+    below === text ||
+    ((others ?? 'before') === 'before' &&
+      group.every((index) => {
+        const check = checks[index];
+        return check && (isDirect(check) || linesLeft(check.through) <= below.split('\n').length);
+      }) &&
+      summariesOf(runner, below).length >= mine.length);
   if (others && summaries.length > 0) {
     const mine = byOrder(summaries, group.length, byRunner.size === 1, others);
-    const read = { checks, can, group, text };
-    if (!mine || !isOwn(mine, others, hasResult, read, ending, around)) {
+    const read = { checks, can, group, text, summaries };
+    if (!mine || !isAllThere(mine) || !isOwn(mine, others, hasResult, read, ending, around)) {
       leaveOpen(out, checks, group, summaries, mine, text, others, around);
       return;
     }
@@ -512,6 +533,7 @@ function readPiece(
     if (!restEndsWell(behindLast(text, hasResult), !isLast(group))) out.goesOn.add(index);
   }
 
+  if (isAllThere(summaries)) for (const index of group) out.whole.add(index);
   const summary = addSummaries(summaries);
   const isEach =
     group.length === 1 ||
@@ -551,7 +573,7 @@ function readPiece(
     const { outcome, byWords, stopped } = out.results.get(index) ?? {};
     const isBad = (outcome === 'fail' && !byWords) || (stopped && can[index]?.fail);
     if (isBad) out.said.set(index, { end: 'bad' });
-    const isWhole = check?.shown === 'all' && ending.complete && limits.length === 0;
+    const isWhole = check?.shown === 'all' && below === text && limits.length === 0;
     if (outcome === 'pass' && isWhole && isDirect(check)) out.said.set(index, { end: 'ok' });
   }
   // A limit for the coverage that was missed belongs to the run printed before it, or after it.
@@ -598,17 +620,22 @@ function isOwn(
     can,
     group,
     text,
+    summaries,
   }: {
     checks: readonly PlannedCheck[];
     can: readonly Open[];
     group: readonly number[];
     text: string;
+    summaries: readonly RunnerSummary[];
   },
-  { lines, complete }: Ending,
+  { lines }: Ending,
   { hasText, mayRunTests }: Around,
 ): boolean {
-  if (!complete) return false;
   const [{ runner } = { runner: '' }] = mine;
+  const scripts = group.filter((index) => !isDirect(checks[index] as PlannedCheck));
+  // One run of a runner prints one result. A script may have printed the others too.
+  if (scripts.length > 0 && summaries.some((one) => one.outcome === 'fail' && !mine.includes(one)))
+    return false;
   const isPassShown = group.every((index) => {
     const check = checks[index];
     return check && isSureToShow(check, runner, lines, true, 'pass');
@@ -616,8 +643,8 @@ function isOwn(
   if (!isPassShown) return false;
   const isShared = mayRunTests?.(runner) === true;
   if ((hasText || isShared) && group.some((index) => can[index]?.skip)) return false;
-  if (isShared && !isOnTop(text, others, group, checks, hasResult))
-    if (group.some((index) => !isDirect(checks[index] as PlannedCheck))) return false;
+  if (isShared && scripts.length > 0 && !isOnTop(text, others, group, checks, hasResult))
+    return false;
   if (mine[0]?.outcome === 'fail' && mine.length === 1) return true;
   return !saysItBroke(whereItWouldSay(text, others, hasResult));
 }

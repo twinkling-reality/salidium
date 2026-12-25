@@ -78,6 +78,7 @@ const FAILURES: ReadonlyArray<readonly [runner: string, passed: string, line: st
     'error: could not write the report',
   ],
   ['swift', 'Test run with 3 tests passed after 0.5 seconds.\n', 'error: Exited with signal 11'],
+  ['deno', 'ok | 12 passed | 0 failed (30ms)\n', 'error: Leaks detected'],
   ['go', 'ok  \tshop/pay\t0.31s\n', 'FAIL'],
   ['go', 'ok  \tshop/pay\t0.31s\n', 'FAIL\tshop/web [build failed]'],
   ['go', 'ok  \tshop/pay\t0.31s\n', 'FAIL\tshop/web [setup failed]'],

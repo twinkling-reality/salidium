@@ -31,12 +31,18 @@ const LINES_FROM_RESULT: Readonly<Record<string, number>> = {
   vitest: 3,
   unittest: 3,
 };
+/** So many lines come through at most, where a `tail` stands behind it. */
+export const linesLeft = (through: PlannedCheck['through'] = []): number =>
+  Math.min(
+    ...through.map(({ program, words }) => {
+      const kept = /^(?:-|-n ?|--lines[= ])(\d+)$/.exec(words.join(' '))?.[1];
+      return program === 'tail' && kept !== undefined ? +kept : Number.POSITIVE_INFINITY;
+    }),
+  );
+
 /** Whether a `tail` of few lines cuts the result of this runner away. */
-export const cutsAway = (runner: string, through: PlannedCheck['through'] = []): boolean =>
-  through.some(({ program, words }) => {
-    const kept = /^(?:-|-n ?|--lines[= ])(\d+)$/.exec(words.join(' '))?.[1];
-    return program === 'tail' && kept !== undefined && +kept < (LINES_FROM_RESULT[runner] ?? 0);
-  });
+export const cutsAway = (runner: string, through: PlannedCheck['through']): boolean =>
+  linesLeft(through) < (LINES_FROM_RESULT[runner] ?? 0);
 
 const either = (...forms: readonly RegExp[]) => forms.map(({ source }) => source).join('|');
 
@@ -80,6 +86,7 @@ const COMPLAINS: Readonly<Record<string, RegExp>> = {
   cargo: /^error(?:\[E\d+\])?: /m,
   xcodebuild: /^error: /m,
   swift: /^error: /m,
+  deno: /^error: (?!No test modules found)/m,
 };
 
 /**
