@@ -9,11 +9,9 @@ import {
   hunksFromUnifiedDiff,
   normalizeProviderTimestamp,
   parseMarkdownPlan,
-  pathArgumentMetadata,
   safeJson,
 } from '@salidium/adapter-kit';
 import {
-  givesSensitiveCommand,
   isSensitivePath,
   patchesSensitiveFile,
   SUPPRESSED,
@@ -36,6 +34,7 @@ import {
   extractCodeCellCommands,
   extractCodeCellPlanUpdates,
   goesOnIn,
+  imageView,
   leftRunning,
   onlyAsks,
   type ParsedExecOutput,
@@ -46,6 +45,9 @@ import {
   type RunningHandle,
   runningHandleFromArgs,
   runningHandleKey,
+  serverTool,
+  type ToolCall,
+  webSearch,
 } from './toolMapping.ts';
 
 interface RememberedCall {
@@ -82,6 +84,12 @@ interface PendingCommand {
 
 /** Envelope builder for one record: id in, everything but `kind` out. */
 type BaseFn = (id: string) => Omit<CanonicalEvent, 'kind'> & { turnId?: string };
+
+/** When an item began, and how long it took. */
+interface Times {
+  started?: string;
+  durationMs?: number;
+}
 
 /** A path out of a record, where it can stand as an address. */
 function asPath(value: unknown): string | undefined {
@@ -420,66 +428,14 @@ export class CodexRolloutParser implements RecordParser {
         const callId = asString(p.call_id) ?? `mcp-${lineNo}`;
         const inv = asObject(p.invocation);
         const server = asString(inv?.server) ?? 'mcp';
-        const tool = asString(inv?.tool) ?? 'tool';
-        const invocationArgs = inv?.arguments ?? {};
-        const pathMetadata = pathArgumentMetadata(invocationArgs);
+        const call = serverTool(server, asString(inv?.tool) ?? 'tool', inv?.arguments ?? {});
         const result = asObject(p.result);
         const isError = result?.Err !== undefined || asObject(result?.Ok)?.isError === true;
-        const events: CanonicalEvent[] = [];
-        if (!this.calls.has(callId))
-          events.push({
-            ...base(makeEventId(sid, 'tool', callId, 'call')),
-            kind: 'tool.called',
-            callId,
-            toolName: `mcp__${server}__${tool}`,
-            input: {
-              kind: 'mcp',
-              server,
-              tool,
-              pathArgs: pathMetadata.paths.length ? pathMetadata.paths : undefined,
-              pathArgsTruncated: pathMetadata.truncated || undefined,
-              pathArgsUndecodable: pathMetadata.undecodable || undefined,
-              argsExcerpt: givesSensitiveCommand(invocationArgs)
-                ? SUPPRESSED
-                : excerpt(JSON.stringify(invocationArgs), 300, 0).text,
-            },
-            title: `${server}: ${tool}`,
-          });
-        events.push({
-          ...base(makeEventId(sid, 'tool', callId, 'result')),
-          kind: 'tool.completed',
-          callId,
-          toolName: `mcp__${server}__${tool}`,
-          result: {
-            kind: 'generic',
-            excerpt: excerpt(JSON.stringify(result ?? {}), 600, 200).text,
-          },
-          isError,
-        });
-        this.calls.delete(callId);
-        return events;
+        return this.returned(callId, call, JSON.stringify(result ?? {}), isError, base);
       }
       case 'web_search_end': {
         const callId = asString(p.call_id) ?? `web-${lineNo}`;
-        const query = asString(p.query) ?? '';
-        return [
-          {
-            ...base(makeEventId(sid, 'tool', callId, 'call')),
-            kind: 'tool.called',
-            callId,
-            toolName: 'web_search',
-            input: { kind: 'webSearch', target: query },
-            title: `Web search: ${query}`,
-          },
-          {
-            ...base(makeEventId(sid, 'tool', callId, 'result')),
-            kind: 'tool.completed',
-            callId,
-            toolName: 'web_search',
-            result: { kind: 'generic' },
-            isError: false,
-          },
-        ];
+        return this.returned(callId, webSearch(asString(p.query) ?? ''), undefined, false, base);
       }
       case 'exec_command_end': {
         const callId = asString(p.call_id) ?? `exec-${lineNo}`;
@@ -629,6 +585,8 @@ export class CodexRolloutParser implements RecordParser {
         const callId = asString(p.call_id) ?? `fc-${lineNo}`;
         const name = asString(p.name) ?? 'function';
         const args = asObject(safeJson(asString(p.arguments) ?? '{}')) ?? {};
+        const server = /^mcp__(.+)$/.exec(asString(p.namespace) ?? '')?.[1];
+        if (server) return this.called(callId, serverTool(server, name, args), base);
         return this.functionCall(callId, name, args, base);
       }
       case 'function_call_output': {
@@ -948,7 +906,42 @@ export class CodexRolloutParser implements RecordParser {
       case 'FileChange':
         return this.fileChange(item, base);
       default:
-        return [];
+        return id ? this.toolItem(id, item, p, base) : [];
+    }
+  }
+
+  /**
+   * A tool that is no command: of another server, a picture, a search. Of a direct call this is only
+   * the result, and the output that the model gets for it does not say whether the tool failed.
+   */
+  private toolItem(
+    callId: string,
+    item: Record<string, unknown>,
+    p: Record<string, unknown>,
+    base: BaseFn,
+  ): CanonicalEvent[] {
+    const tool = asString(item.tool) ?? asString(item.type) ?? 'tool';
+    const result = asObject(item.result);
+    const isError = item.status === 'failed' || result?.isError === true;
+    const times = timesOf(item, p, base);
+    const tell = (call: ToolCall, printed?: string) =>
+      this.returned(callId, call, printed, isError, base, times);
+    switch (item.type) {
+      case 'McpToolCall': {
+        const call = serverTool(asString(item.server) ?? 'mcp', tool, item.arguments ?? {});
+        return tell(call, outputText(result?.content) || asString(asObject(item.error)?.message));
+      }
+      case 'ImageView': {
+        // The output of a direct call says as much.
+        if (this.calls.has(callId)) return [];
+        return tell(imageView(asPath(item.path) ?? ''));
+      }
+      case 'WebSearch':
+        return tell(webSearch(asString(item.query) || asString(asObject(item.action)?.url) || ''));
+      default:
+        // Nothing else tells a call in a cell, so one of a tool that is not known here has its name.
+        if (!callId.startsWith('exec-')) return [];
+        return tell({ toolName: tool, input: { kind: 'other', summary: tool }, title: tool });
     }
   }
 
@@ -1158,25 +1151,13 @@ export class CodexRolloutParser implements RecordParser {
     const command = shellCommand(item.command);
     if (!callId?.startsWith('exec-') || !command) return [];
     const sid = this.ctx.sessionId;
-    // The record's own time bounds the item's: a start or end after it, or one no date can hold,
-    // is not used, so an item cannot date a session into the future or fail the record.
-    const recorded = Date.parse(base('').ts);
-    const at = (field: unknown) =>
-      typeof field === 'number' && Number.isFinite(field) && field >= 0 && field <= recorded
-        ? new Date(field).toISOString()
-        : undefined;
-    const started = at(p.started_at_ms);
-    const completed = at(p.completed_at_ms);
+    const { started, durationMs } = timesOf(item, p, base);
     const exit =
       code === undefined
         ? { observation: 'unknown' as const }
         : { code, observation: 'explicit' as const };
     const output = outputOf(item);
     const ex = excerpt(output);
-    const durationMs =
-      started && completed
-        ? Date.parse(completed) - Date.parse(started)
-        : durationOf(item.duration);
     return [
       {
         ...base(makeEventId(sid, 'tool', callId, 'call', 'item')),
@@ -1201,7 +1182,7 @@ export class CodexRolloutParser implements RecordParser {
           truncated: ex.truncated,
         },
         isError: exit.observation === 'explicit' && exit.code !== 0,
-        ...(durationMs !== undefined && durationMs >= 0 ? { durationMs } : {}),
+        durationMs,
       },
     ];
   }
@@ -1436,37 +1417,68 @@ export class CodexRolloutParser implements RecordParser {
     return posix.join(this.folder, named);
   }
 
+  /** A direct call, whose result comes later. */
+  private called(
+    callId: string,
+    { toolName, input, title }: ToolCall,
+    base: BaseFn,
+    started?: string,
+  ): CanonicalEvent[] {
+    this.calls.set(callId, { toolName, input, turnId: this.currentTurnId });
+    return [
+      {
+        ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'call')),
+        ...(started ? { ts: started } : {}),
+        kind: 'tool.called',
+        callId,
+        toolName,
+        input,
+        title,
+      },
+    ];
+  }
+
+  /** The result of a call that a record of its own tells, with the call when nothing told it yet. */
+  private returned(
+    callId: string,
+    call: ToolCall,
+    printed: string | undefined,
+    isError: boolean,
+    base: BaseFn,
+    { started, durationMs }: Times = {},
+  ): CanonicalEvent[] {
+    const called = this.calls.has(callId) ? [] : this.called(callId, call, base, started);
+    this.calls.delete(callId);
+    return [
+      ...called,
+      {
+        ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'result')),
+        kind: 'tool.completed',
+        callId,
+        toolName: call.toolName,
+        result: { kind: 'generic', excerpt: printed && excerpt(printed, 600, 200).text },
+        isError,
+        durationMs,
+      },
+    ];
+  }
+
   private functionCall(
     callId: string,
     name: string,
     args: Record<string, unknown>,
     base: BaseFn,
   ): CanonicalEvent[] {
-    const sid = this.ctx.sessionId;
-    const remember = (toolName: string, input: ToolInput) =>
-      this.calls.set(callId, { toolName, input, turnId: this.currentTurnId });
     switch (name) {
       case 'shell':
       case 'shell_command':
       case 'exec_command':
       case 'container.exec': {
         const command = parseShellFunctionArgs(args);
-        const input: ToolInput = {
-          kind: 'command',
-          command,
-          cwd: this.wholeFolder(asString(args.workdir) ?? asString(args.cwd)),
-        };
-        remember(name, input);
-        return [
-          {
-            ...base(makeEventId(sid, 'tool', callId, 'call')),
-            kind: 'tool.called',
-            callId,
-            toolName: name,
-            input,
-            title: `Run: ${excerpt(command.split('\n')[0] ?? '', 120, 0).text}`,
-          },
-        ];
+        const cwd = this.wholeFolder(asString(args.workdir) ?? asString(args.cwd));
+        const title = `Run: ${excerpt(command.split('\n')[0] ?? '', 120, 0).text}`;
+        const input: ToolInput = { kind: 'command', command, cwd };
+        return this.called(callId, { toolName: name, input, title }, base);
       }
       case 'wait':
       case 'write_stdin':
@@ -1483,11 +1495,15 @@ export class CodexRolloutParser implements RecordParser {
         const explanation = asString(args.explanation);
         const items = codexPlanItemsFromRaw(args.plan);
         this.lastProposedPlanSignature = undefined;
-        remember(name, { kind: 'plan' });
+        this.calls.set(callId, {
+          toolName: name,
+          input: { kind: 'plan' },
+          turnId: this.currentTurnId,
+        });
         if (items.length === 0) return [];
         return [
           {
-            ...base(makeEventId(sid, 'plan', callId)),
+            ...base(makeEventId(this.ctx.sessionId, 'plan', callId)),
             kind: 'plan.updated',
             mode: 'replace',
             items,
@@ -1501,59 +1517,17 @@ export class CodexRolloutParser implements RecordParser {
           description: asString(args.task_name) ?? asString(args.name),
           agentType: asString(args.agent_type),
         };
-        remember(name, input);
-        return [
-          {
-            ...base(makeEventId(sid, 'tool', callId, 'call')),
-            kind: 'tool.called',
-            callId,
-            toolName: name,
-            input,
-            title: `Delegate: ${input.description ?? 'agent'}`,
-          },
-        ];
+        const title = `Delegate: ${input.description ?? 'agent'}`;
+        return this.called(callId, { toolName: name, input, title }, base);
       }
-      case 'view_image': {
-        const input: ToolInput = { kind: 'fileRead', path: asString(args.path) ?? '' };
-        remember(name, input);
-        return [
-          {
-            ...base(makeEventId(sid, 'tool', callId, 'call')),
-            kind: 'tool.called',
-            callId,
-            toolName: name,
-            input,
-            title: `View ${input.path}`,
-          },
-        ];
-      }
+      case 'view_image':
+        return this.called(callId, imageView(asString(args.path) ?? ''), base);
       default: {
         const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
-        const pathMetadata = mcp ? pathArgumentMetadata(args) : undefined;
-        const input: ToolInput = mcp
-          ? {
-              kind: 'mcp',
-              server: mcp[1] ?? '',
-              tool: mcp[2] ?? '',
-              pathArgs: pathMetadata?.paths.length ? pathMetadata.paths : undefined,
-              pathArgsTruncated: pathMetadata?.truncated || undefined,
-              pathArgsUndecodable: pathMetadata?.undecodable || undefined,
-              argsExcerpt: givesSensitiveCommand(args)
-                ? SUPPRESSED
-                : excerpt(JSON.stringify(args), 300, 0).text,
-            }
-          : { kind: 'other', summary: name };
-        remember(name, input);
-        return [
-          {
-            ...base(makeEventId(sid, 'tool', callId, 'call')),
-            kind: 'tool.called',
-            callId,
-            toolName: name,
-            input,
-            title: mcp ? `${mcp[1]}: ${mcp[2]}` : name,
-          },
-        ];
+        const call = mcp
+          ? serverTool(mcp[1] ?? '', mcp[2] ?? '', args)
+          : { toolName: name, input: { kind: 'other' as const, summary: name }, title: name };
+        return this.called(callId, call, base);
       }
     }
   }
@@ -1729,6 +1703,26 @@ export function writesCommandItems(version: unknown): boolean {
   if (!match) return false;
   const major = Number(match[1]);
   return major > 0 || Number(match[2]) >= 149;
+}
+
+/**
+ * The record's own time bounds the item's: a start or end after it, or one no date can hold, is not
+ * used, so an item cannot date a session into the future or fail the record.
+ */
+function timesOf(item: Record<string, unknown>, p: Record<string, unknown>, base: BaseFn): Times {
+  const recorded = Date.parse(base('').ts);
+  const at = (field: unknown) =>
+    typeof field === 'number' && Number.isFinite(field) && field >= 0 && field <= recorded
+      ? new Date(field).toISOString()
+      : undefined;
+  const started = at(p.started_at_ms);
+  const completed = at(p.completed_at_ms);
+  const durationMs =
+    started && completed ? Date.parse(completed) - Date.parse(started) : durationOf(item.duration);
+  return {
+    started,
+    durationMs: durationMs === undefined || durationMs < 0 ? undefined : durationMs,
+  };
 }
 
 const outputOf = (item: Record<string, unknown>) =>

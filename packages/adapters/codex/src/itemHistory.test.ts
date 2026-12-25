@@ -407,6 +407,110 @@ describe('the script of a code cell', () => {
   });
 });
 
+describe('the tools that are no command', () => {
+  /** Each step in the order of its end: its name, its kind, how it ended and what it printed. */
+  const steps = (...batches: CanonicalEvent[][]) => {
+    const inputs = new Map<string, [title: string, kind: string]>();
+    return batches.flat().flatMap((e) => {
+      if (e.kind === 'tool.called') inputs.set(e.callId, [e.title, e.input.kind]);
+      if (e.kind !== 'tool.completed' || e.result.kind !== 'generic') return [];
+      return [[...(inputs.get(e.callId) ?? []), e.isError ? 'failed' : 'ended', e.result.excerpt]];
+    });
+  };
+  const [cells, direct] = ['codex-0.151-tools-in-cells', 'codex-0.151-tools-direct'].map(recorded);
+
+  it('are told by their items, with the server and whether they failed, in a cell or alone', () => {
+    const store = [
+      ['store: stock', 'mcp', 'ended', '12 pear'],
+      ['store: broken', 'mcp', 'failed', 'the store is closed'],
+    ];
+    const picture = ['View /Users/me/shop/leaf.png', 'fileRead', 'ended'];
+    const inCells = steps(parse(cells ?? [])).filter(([title]) => title !== 'Code cell');
+    expect(inCells).toEqual([...store, [...picture, undefined]]);
+    expect(steps(parse(direct ?? []))).toEqual([...store, [...picture, '']]);
+  });
+
+  it('lie in the time of their cell, with their own beginning', () => {
+    const times = parse(cells ?? []).flatMap((e) => (e.kind === 'tool.called' ? [e.ts] : []));
+    expect(times.slice(0, 2).map((ts) => ts.slice(17, 23))).toEqual(['01.546', '01.749']);
+  });
+
+  it('are one step with what a hook told before, and a failure is no longer at work', () => {
+    const failing = 'exec-f50df374-c497-4cea-b462-d35ce0f0f9d2';
+    const session_id = JSON.parse(cells?.[0] ?? '').payload.id;
+    const hook = parseCodexHookPayload(
+      {
+        hook_event_name: 'PreToolUse',
+        session_id,
+        turn_id: '01a2ace0-285c-7992-a255-6a833a63bd87',
+        cwd: '/Users/me/shop',
+        tool_name: 'mcp__store__broken',
+        tool_use_id: failing,
+        tool_input: {},
+      },
+      { receivedAt: '2026-12-25T11:05:01.920Z' },
+    );
+    const sessionId = makeSessionId('codex', session_id);
+    const state = createInitialState({
+      sessionId,
+      provider: 'codex',
+      providerSessionId: session_id,
+    });
+    let seq = 0;
+    for (const event of [...hook, ...parse(cells ?? [])])
+      applyEvent(state, { ...event, seq: ++seq } as StoredEvent);
+    expect(state.activityOrder.filter((id) => id === failing)).toHaveLength(1);
+    expect(state.activities[failing]).toMatchObject({ status: 'failed', kind: 'mcp' });
+  });
+
+  it('name the server by the namespace of the call, whatever its name holds', () => {
+    const [, called] = parse(
+      written({
+        type: 'function_call',
+        call_id: 'call_1',
+        name: 'stock__of',
+        namespace: 'mcp__my__store',
+        arguments: '{"fruit":"pear"}',
+      }),
+    );
+    expect(called).toMatchObject({
+      toolName: 'mcp__my__store__stock__of',
+      input: {
+        kind: 'mcp',
+        server: 'my__store',
+        tool: 'stock__of',
+        argsExcerpt: '{"fruit":"pear"}',
+      },
+    });
+  });
+
+  it('withhold a command for a sensitive file here too', () => {
+    const command = `ROUTE=mango; npm run ${'x'.repeat(400)}; echo "ROUTE=$ROUTE" >> .env`;
+    const call = { server: 'shell', tool: 'run_command', arguments: { command } };
+    const [, called] = parse(
+      written(item('t1', { type: 'McpToolCall', id: 'exec-1', ...call, status: 'completed' })),
+    );
+    expect(called?.kind).toBe('tool.called');
+    expect(JSON.stringify(called)).not.toContain('mango');
+  });
+
+  it('are searches as well, and in a cell those of which nothing else is known here', () => {
+    const search = (id: string, query: string, action: object) =>
+      item('t1', { type: 'WebSearch', id, query, action });
+    const lines = written(
+      search('ws_1', 'how to sum prices', { type: 'search', query: 'how to sum prices' }),
+      search('ws_2', '', { type: 'open_page', url: 'https://example.com/sum' }),
+      item('t1', { type: 'DynamicToolCall', id: 'exec-3', tool: 'save_note', status: 'failed' }),
+      item('t1', { type: 'HookPrompt', id: 'hook-4', fragments: [] }),
+    );
+    expect(steps(parse(lines))).toEqual([
+      ['Web search: how to sum prices', 'webSearch', 'ended', undefined],
+      ['Web search: https://example.com/sum', 'webSearch', 'ended', undefined],
+      ['save_note', 'other', 'failed', undefined],
+    ]);
+  });
+});
+
 describe('a process that still ran when Codex ended', () => {
   const results = (lines: string[]) =>
     parse(lines).flatMap((e) =>

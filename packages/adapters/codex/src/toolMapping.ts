@@ -1,6 +1,51 @@
-import { asObject, asString, excerpt } from '@salidium/adapter-kit';
-import { literalValue, scriptTexts, TEXT_LITERAL } from '@salidium/core';
-import type { ExitStatus, PlanItem } from '@salidium/protocol';
+import { asObject, asString, excerpt, pathArgumentMetadata } from '@salidium/adapter-kit';
+import {
+  givesSensitiveCommand,
+  literalValue,
+  SUPPRESSED,
+  scriptTexts,
+  TEXT_LITERAL,
+} from '@salidium/core';
+import type { ExitStatus, PlanItem, ToolInput } from '@salidium/protocol';
+
+/** How a call is told. */
+export interface ToolCall {
+  toolName: string;
+  input: ToolInput;
+  title: string;
+}
+
+/** A call of a tool that another server offers. */
+export function serverTool(server: string, tool: string, args: unknown): ToolCall {
+  const { paths, truncated, undecodable } = pathArgumentMetadata(args);
+  return {
+    toolName: `mcp__${server}__${tool}`,
+    input: {
+      kind: 'mcp',
+      server,
+      tool,
+      pathArgs: paths.length ? paths : undefined,
+      pathArgsTruncated: truncated || undefined,
+      pathArgsUndecodable: undecodable || undefined,
+      argsExcerpt: givesSensitiveCommand(args)
+        ? SUPPRESSED
+        : excerpt(JSON.stringify(args), 300, 0).text,
+    },
+    title: `${server}: ${tool}`,
+  };
+}
+
+export const webSearch = (target: string): ToolCall => ({
+  toolName: 'web_search',
+  input: { kind: 'webSearch', target },
+  title: `Web search: ${target}`,
+});
+
+export const imageView = (path: string): ToolCall => ({
+  toolName: 'view_image',
+  input: { kind: 'fileRead', path },
+  title: `View ${path}`,
+});
 
 /**
  * A command that is still running when the tool call yielded. Codex hands the model a handle

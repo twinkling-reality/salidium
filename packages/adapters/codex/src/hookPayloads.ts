@@ -1,14 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
-import {
-  asObject,
-  asString,
-  excerpt,
-  inputMark,
-  pathArgumentMetadata,
-} from '@salidium/adapter-kit';
-import { givesSensitiveCommand, SUPPRESSED } from '@salidium/core';
+import { asObject, asString, excerpt, inputMark } from '@salidium/adapter-kit';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -17,7 +10,7 @@ import {
   type PlanItem,
   type ToolInput,
 } from '@salidium/protocol';
-import { codexPlanItemsFromRaw, patchPaths } from './toolMapping.ts';
+import { codexPlanItemsFromRaw, imageView, patchPaths, serverTool } from './toolMapping.ts';
 
 /** Codex hook events Salidium subscribes to (config in ~/.codex/hooks.json). */
 export const CODEX_HOOK_EVENTS = [
@@ -327,29 +320,9 @@ export function mapCodexToolInput(
       input: { kind: 'subagent', description: asString(input.task_name) },
       title: `Delegate: ${asString(input.task_name) ?? 'agent'}`,
     };
-  if (toolName === 'view_image')
-    return {
-      input: { kind: 'fileRead', path: asString(input.path) ?? '' },
-      title: `View ${asString(input.path) ?? ''}`,
-    };
+  if (toolName === 'view_image') return imageView(asString(input.path) ?? '');
   const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName);
-  if (mcp) {
-    const pathMetadata = pathArgumentMetadata(input);
-    return {
-      input: {
-        kind: 'mcp',
-        server: mcp[1] ?? '',
-        tool: mcp[2] ?? '',
-        pathArgs: pathMetadata.paths.length ? pathMetadata.paths : undefined,
-        pathArgsTruncated: pathMetadata.truncated || undefined,
-        pathArgsUndecodable: pathMetadata.undecodable || undefined,
-        argsExcerpt: givesSensitiveCommand(input)
-          ? SUPPRESSED
-          : excerpt(JSON.stringify(input), 300, 0).text,
-      },
-      title: `${mcp[1]}: ${mcp[2]}`,
-    };
-  }
+  if (mcp) return serverTool(mcp[1] ?? '', mcp[2] ?? '', input);
   return { input: { kind: 'other', summary: toolName }, title: toolName };
 }
 
