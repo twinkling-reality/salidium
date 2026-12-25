@@ -169,6 +169,12 @@ $ ./gradlew :api:test [0]
 BUILD SUCCESSFUL in 1s
 = unknown inferred: gradlew :api:test (test gradle, partial), scope-partial, no-tests-ran
 
+$ ./gradlew test [0]
+> Task [contents suppressed] NO-SOURCE
+
+BUILD SUCCESSFUL in 1s
+= unknown inferred: gradlew test (test gradle, full), no-tests-ran
+
 $ npx vitest run; npx tsc --noEmit; echo "tsc $?" [0]
  Test Files  1 passed (1)
       Tests  12 passed (12)
