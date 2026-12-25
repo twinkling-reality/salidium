@@ -18,7 +18,7 @@ const INDENT = 13;
 /** The width of code that the lens shows, in letters. */
 const HALF_LINE = 27;
 /** Seconds after the reader's last move until the stream stands still. */
-const FLOWS = 4;
+const FLOWS = 3.5;
 
 const SOURCES = code.map(({ path, lines }) => ({
   path,
@@ -103,10 +103,10 @@ export function createStream(scene: Scene) {
         startOf(clamp(Math.floor(at / columnWidth), 0, columns.length - 1)) + HALF_LINE * LETTER;
       if (lens.fresh) Object.assign(lens, { x, y, column: middle(x), fresh: false });
       const haste = pointer.inside ? 12 : 3 + 6 * pull;
-      lens.x = motion.approach(lens.x, x, haste);
-      lens.y = motion.approach(lens.y, y, haste);
-      lens.r = motion.approach(lens.r, Math.min(214, width * 0.4, height * 0.38), 5);
-      lens.column = motion.approach(lens.column, middle(lens.x), 9);
+      lens.x = motion.approach(lens.x, x, haste, 0.1);
+      lens.y = motion.approach(lens.y, y, haste, 0.1);
+      lens.r = motion.approach(lens.r, Math.min(214, width * 0.4, height * 0.38), 5, 0.1);
+      lens.column = motion.approach(lens.column, middle(lens.x), 9, 0.1);
 
       const reading = 1 - smooth((gathered - 0.37) / 0.1);
       const reach = lens.r / ZOOM + 40;

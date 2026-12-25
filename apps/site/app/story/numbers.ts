@@ -28,9 +28,9 @@ export const between = (value: number, a: number, b: number, c: number, d: numbe
   smooth((value - a) / (b - a)) * (1 - smooth((value - c) / (d - c)));
 
 /** Moves a value towards its goal, the same way at every frame rate. Close enough is there. */
-export const approach = (now: number, goal: number, seconds: number, rate: number) => {
+export const approach = (now: number, goal: number, seconds: number, rate: number, enough = 0.0005) => {
   const next = mix(now, goal, 1 - Math.exp(-seconds * rate));
-  return Math.abs(goal - next) < 0.0005 ? goal : next;
+  return Math.abs(goal - next) < enough ? goal : next;
 };
 
 /** The same scattered number, 0 to 1, for the same index every time. */

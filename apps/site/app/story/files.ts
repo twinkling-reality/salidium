@@ -80,9 +80,9 @@ export function createFiles(scene: Scene, stream: Stream) {
           : mine && poured === 0 && stop.file === n
             ? stop.at
             : middleOf(n);
-      file.at = motion.approach(file.at, goal, byHand ? 18 : 5.5);
+      file.at = motion.approach(file.at, goal, byHand ? 18 : 5.5, 0.01);
       const aim = byHand ? down / room : clamp((file.at / file.lines.length - 0.12) / 0.76);
-      file.up = motion.approach(file.up, file.over * aim, byHand ? 18 : 6.5);
+      file.up = motion.approach(file.up, file.over * aim, byHand ? 18 : 6.5, 0.1);
     });
   }
 

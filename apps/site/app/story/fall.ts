@@ -114,9 +114,9 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
       }
       if (!pieces.length) pair();
       const { motion, ink } = scene;
-      const left = Math.max(1, document.documentElement.scrollHeight - innerHeight - scrollY);
-      fallen = motion.approach(fallen, clamp(past / (past + left)), 9);
-      if (left <= 1.5 && fallen > 0.999) fallen = 1;
+      // The foot of the page is reached when less than two pixels are left of it.
+      const left = document.documentElement.scrollHeight - innerHeight - scrollY;
+      fallen = motion.approach(fallen, left < 2 ? 1 : past / (past + left), 9);
 
       // The canvas goes along in steps, so that between two frames it moves with the page itself.
       const top = page.getBoundingClientRect().top;

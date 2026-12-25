@@ -14,8 +14,9 @@ export class Motion {
   quiet = 0;
   busy = false;
 
-  approach(now: number, goal: number, rate: number): number {
-    const next = approach(now, goal, this.seconds, rate);
+  /** Within `enough` of the goal it is there. For pixels that is more than for shares. */
+  approach(now: number, goal: number, rate: number, enough = 0.0005): number {
+    const next = approach(now, goal, this.seconds, rate, enough);
     if (next !== goal) this.busy = true;
     return next;
   }

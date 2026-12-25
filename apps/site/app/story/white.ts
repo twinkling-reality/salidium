@@ -31,7 +31,7 @@ export function createWhite(scene: Scene, stream: Stream, files: Files, orders: 
     const { card } = orders;
     const { line, status, labelTop, x } = record;
     labelFont();
-    labelWidth = motion.approach(labelWidth, g.measureText(status.text).width + (low ? 30 : 40), 16);
+    labelWidth = motion.approach(labelWidth, g.measureText(status.text).width + (low ? 30 : 40), 16, 0.1);
     g.letterSpacing = "0px";
     const half = labelWidth / 2;
     const tall = low ? 38 : 46;
