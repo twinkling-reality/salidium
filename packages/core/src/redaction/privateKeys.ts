@@ -38,7 +38,9 @@ function linePrefix(text: string, mark: number): RegExp | undefined {
   const prefix = LINE_START.exec(text.slice(Math.max(0, mark - 302), mark))?.[1];
   if (!prefix || !/[A-Za-z0-9]/.test(prefix)) return undefined;
   const [, before = '', number = '', after = ''] = /^(.*?)(\d{0,7})(\D*)$/s.exec(prefix) ?? [];
-  const literal = (part: string) => part.replace(/[^A-Za-z0-9\s]/g, '\\$&');
+  // `grep` writes `:` behind the number of a line that it found, and `-` on the ones around it.
+  const literal = (part: string) =>
+    part.replace(/[^A-Za-z0-9\s]/g, '\\$&').replace(/\\[:-]$/, '[:-]');
   const name = literal(before.trimStart());
   return new RegExp(`[ \\t]*${name}${number && '[ \\t]*\\d{1,7}'}${literal(after)}`, 'y');
 }
