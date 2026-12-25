@@ -639,6 +639,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           err: String(err),
         });
       }
+    },
+    onCleaned: (sessionId) => {
       try {
         // An open page asks again, and gets the cleaned texts.
         registry.announce(sessionId);

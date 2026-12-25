@@ -34,6 +34,8 @@ export interface HistoryCleaningOptions {
   isQuiet: () => boolean;
   /** Text of the session outside the store can go too. */
   onChanged?: (sessionId: string) => void;
+  /** Nothing in the store holds the old text of the session any more. */
+  onCleaned?: (sessionId: string) => void;
   /** The time one slice may take before the event loop runs. */
   sliceMs?: number;
   pageEvents?: number;
@@ -104,8 +106,10 @@ const lostText = (
  * from before deleted bytes were overwritten is written anew once, when nothing is recorded.
  */
 export class HistoryCleaning {
-  private readonly opts: Required<Omit<HistoryCleaningOptions, 'onChanged' | 'yieldToLoop'>> &
-    Pick<HistoryCleaningOptions, 'onChanged' | 'yieldToLoop'>;
+  private readonly opts: Required<
+    Omit<HistoryCleaningOptions, 'onChanged' | 'onCleaned' | 'yieldToLoop'>
+  > &
+    Pick<HistoryCleaningOptions, 'onChanged' | 'onCleaned' | 'yieldToLoop'>;
   private redactor: Redactor = createRedactor();
   private stopped = false;
   private running: Promise<void> | undefined;
@@ -403,19 +407,19 @@ export class HistoryCleaning {
   ): Promise<HistoryCleaningRecord | undefined> {
     const changed = record.session === sessionId && record.sessionChanged;
     if (changed) {
-      while (!this.opts.release(sessionId)) {
-        if (this.stopped) return undefined;
-        await this.rest(this.opts.pausePollMs);
-      }
       record.changedSessions += 1;
       this.opts.onChanged?.(sessionId);
     }
     const after = { ...withoutPlace(record), afterSession: sessionId };
     const saved = await this.whenFree(() => {
+      // While a write has to wait, somebody can read the session again, still with its old text.
+      if (changed && !this.opts.release(sessionId)) return false;
       const current = changed ? store.getSession(sessionId) : undefined;
       if (current) store.rewriteSessionText(sessionId, this.cleanedSummary(current, own), after);
       else store.saveHistoryCleaning(after);
+      return true;
     });
+    if (saved && changed) this.opts.onCleaned?.(sessionId);
     return saved ? after : undefined;
   }
 
@@ -527,12 +531,13 @@ export class HistoryCleaning {
   }
 
   /** Runs a write, again while another process holds the store or the disk is full. False when stopped. */
-  private async whenFree(write: () => void): Promise<boolean> {
+  private async whenFree(write: () => unknown): Promise<boolean> {
     while (!this.stopped) {
       try {
-        write();
+        const isDone = write() !== false;
         this.diskWasFull = false;
-        return true;
+        if (isDone) return true;
+        await this.rest(this.opts.pausePollMs);
       } catch (error) {
         this.diskWasFull = diskIsFull(error);
         if (this.diskWasFull) await this.rest(this.opts.fullPollMs);

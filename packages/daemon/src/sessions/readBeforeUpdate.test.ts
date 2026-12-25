@@ -156,31 +156,51 @@ describe('what today’s rules withhold', () => {
     expect(await page()).toContain(WORD);
     // An open page asks again when it hears of its session.
     const asked: Promise<string>[] = [];
+    const happened: string[] = [];
     daemon?.registry.subscribeAnnouncements(({ id }) => {
-      if (id === ID) asked.push(page());
+      if (id !== ID) return;
+      happened.push('told');
+      if (happened.includes('cleaned')) asked.push(page());
     });
-    const [events, session] = [
-      vi.spyOn(store(), 'rewriteEvents'),
-      vi.spyOn(store(), 'rewriteSessionText'),
-    ];
-    const heard: number[] = [];
-    for (const [spy, write] of [
-      [events, SqliteStore.prototype.rewriteEvents],
-      [session, SqliteStore.prototype.rewriteSessionText],
-    ] as const)
-      spy.mockImplementation((...of: unknown[]) => {
-        heard.push(asked.length);
-        (write as (...of: unknown[]) => void).apply(store(), of);
-      });
+    const { rewriteSessionText, saveReplayedSession } = SqliteStore.prototype;
+    vi.spyOn(store(), 'rewriteSessionText').mockImplementation((...of) => {
+      rewriteSessionText.apply(store(), of);
+      happened.push('cleaned');
+    });
+    vi.spyOn(store(), 'saveReplayedSession').mockImplementation((...of) => {
+      saveReplayedSession.apply(store(), of);
+      happened.push('renewed');
+    });
     hasRead();
     await isGone();
-    // It hears of it at the cleaning and not only when the session is renewed after all others.
-    const [before = 0, after = 0] = [heard[0], heard.at(-1)];
-    expect(after).toBe(before + 1);
-    for (const shown of await Promise.all(asked.slice(before))) {
+    // It hears of it at once, and not only when the session is renewed after all others.
+    const cleaned = happened.indexOf('cleaned');
+    expect(happened.slice(cleaned, cleaned + 3)).toEqual(['cleaned', 'told', 'renewed']);
+    for (const shown of await Promise.all(asked)) {
       expect(shown).toContain('Tests');
       expect(shown).not.toContain(WORD);
     }
+  }, 20_000);
+
+  it('is gone from an open page also when another program held the store meanwhile', async () => {
+    planted();
+    const hasRead = await start();
+    expect(await page()).toContain(WORD);
+    const { rewriteSessionText } = SqliteStore.prototype;
+    let tries = 0;
+    const held = vi.spyOn(store(), 'rewriteSessionText').mockImplementation((...of) => {
+      tries += 1;
+      if (tries === 1) throw Object.assign(new Error('database is locked'), { errcode: 5 });
+      rewriteSessionText.apply(store(), of);
+    });
+    daemon?.registry.subscribeAnnouncements(({ id }) => {
+      if (id === ID) void page();
+    });
+    hasRead();
+    await expect.poll(() => tries, { timeout: 10_000 }).toBe(1);
+    await page();
+    await isGone();
+    expect(held).toHaveBeenCalledTimes(2);
   }, 20_000);
 
   it('is gone after a stop before the cleaning began', async () => {
