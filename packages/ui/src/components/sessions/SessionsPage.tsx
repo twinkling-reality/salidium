@@ -157,7 +157,9 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
     ? say.found(answer)
     : isRunning
       ? say.searching(0, all)
-      : say.many(all, 'session');
+      : why
+        ? say.unfound(listed, all)
+        : say.many(all, 'session');
   const unsearched =
     answer && (answer.next === undefined ? say.unsearched(answer) : say.searching(answer.of, all));
   const notes = shown

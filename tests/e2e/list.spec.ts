@@ -393,7 +393,10 @@ test('Enter opens a session only when it was found for the word in the field', a
 
   // The search fails: these are all sessions, and none of them was found.
   await searchFor('euro');
-  await expect(status).toContainText(say.notDone('search', 'error'));
+  const { length } = summaries;
+  await expect(status).toHaveText(
+    `${say.notDone('search', 'error')} ${say.unfound(length, length)}`,
+  );
   await expect(rows(page)).toHaveCount(all);
   await nothingOpened();
 

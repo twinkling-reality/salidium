@@ -839,6 +839,7 @@ describe('the search in all sessions', () => {
     await type('euro');
     expect(textOf(page.html())).toContain(say.searching(0, summaries.length));
     await page.until(() => textOf(page.html()).includes(why));
+    expect(textOf(page.html())).toContain(say.unfound(summaries.length, summaries.length));
     expect(rows()).toBe(every);
     await type('cent');
     expect(textOf(page.html())).not.toContain(why);
