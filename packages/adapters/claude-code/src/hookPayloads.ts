@@ -246,7 +246,8 @@ export function parseClaudeCodeHookPayload(
           ...base(makeEventId(sessionId, 'plan', 'hook', 'created', id, run)),
           kind: 'plan.updated',
           mode: 'merge',
-          items: [{ id, text, status: 'pending' }],
+          // The hook can be read after the record of how the task went on.
+          items: [{ id, text, status: 'pending', statusKnown: false }],
         },
       ];
     }

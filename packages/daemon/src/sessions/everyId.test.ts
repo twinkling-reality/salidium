@@ -33,6 +33,7 @@ const NO_OTHER_GETS_IT = {
 
 const BOTH_ARE_ONE = {
   same: 'The hook and the record make the same id.',
+  steps: 'The same id, except for a call that a script makes. Then the state keeps the newer list.',
   call: 'The state joins them by the name of the call.',
   words: 'The state joins them by the turn and the words.',
   helper: 'The state joins them by the helper, the words and the time.',
@@ -100,7 +101,7 @@ adapters/codex/src/hookPayloads.ts
   turn:<turnId>:end:hook:<run>                                   | run      | words
   tool:<callId>:call:hook                                        | call     | call
   tool:<callId>:result:hook                                      | call     | call
-  plan:<callId>                                                  | call     | same
+  plan:<callId>                                                  | call     | steps
   perm:<run>                                                     | run      | alone
   subagent:<agentId>:start:hook:<run>                            | run      | helper
   subagent:<agentId>:end:hook:<run>                              | run      | helper
@@ -120,8 +121,8 @@ adapters/codex/src/rolloutParser.ts
   tool:<callId>:result                                           | call     | call
   tool:<callId>:failed                                           | call     | call
   tool:<callId>:result:final                                     | call     | call
-  plan:<callId>                                                  | call     | same
-  plan:<callId>:<i>                                              | call     | alone
+  plan:<callId>                                                  | call     | steps
+  plan:<callId>:<i>                                              | call     | steps
   plan:<planId>                                                  | first    | alone
   plan:proposed:<idTag>                                          | record   | alone
   plan:proposed:<idTag>:<idx>                                    | record   | alone

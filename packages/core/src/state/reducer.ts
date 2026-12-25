@@ -1296,6 +1296,9 @@ export function planState(items: readonly PlanItem[]): string {
 }
 
 function onPlanUpdated(state: RunState, e: StoredEventOf<'plan.updated'>, log: ChangeLog) {
+  // Where a script of Codex sets them, the hook and the record have no name in common, and both tell
+  // each list. An older one that is told later must not come back.
+  if (e.mode === 'replace' && e.ts < (state.plan.updatedAt ?? '')) return;
   const before = state.plan.items;
   let items: PlanItem[];
   if (e.mode === 'replace') {
