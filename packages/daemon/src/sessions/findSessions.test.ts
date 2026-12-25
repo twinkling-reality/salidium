@@ -540,14 +540,16 @@ describe('the place that is named', () => {
         { id: 'one', at, title: 'Cents', ...places, texts },
         { id: 'two', at: '', ...places, mainRoot: null, texts },
         { id: 'three', at, cwd: '/tmp/', texts },
+        { id: 'four', at, texts },
       ],
       'mango',
     );
     const hit = { in: 'request', text: 'mango' };
     expect(hits).toEqual([
-      { id: 'one', ...hit, title: 'Cents', project: 'shop', last: at },
-      { id: 'two', ...hit, project: 'cents' },
-      { id: 'three', ...hit, project: '', last: at },
+      { id: 'one', ...hit, title: 'Cents', project: 'shop', root: '/dev/shop', last: at },
+      { id: 'two', ...hit, project: 'cents', root: '/trees/cents' },
+      { id: 'three', ...hit, project: '', root: '/tmp/', last: at },
+      { id: 'four', ...hit, project: '', last: at },
     ]);
   });
 });

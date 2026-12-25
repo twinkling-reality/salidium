@@ -584,13 +584,17 @@ export interface Found {
   word: string;
   /** So many sessions were searched. */
   of: number;
-  /** With what the list may not hold: its title, its project and the time of its last entry. */
+  /**
+   * With what the list may not hold: its title, the name and the folder of its project, and the time
+   * of its last entry.
+   */
   hits: Array<{
     id: string;
     in: 'name' | 'project' | 'id' | 'request' | 'answer' | 'command' | 'file' | 'line' | 'printed';
     text: string;
     title?: string;
     project: string;
+    root?: string;
     last?: string;
   }>;
   /** So many more sessions hold the word than are listed. */

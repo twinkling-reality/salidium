@@ -2,8 +2,8 @@ import { ROW_GROUPS, type RowGroup } from '@salidium/core/facts';
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Component, type ReactNode, type RefObject, type SyntheticEvent, useEffect } from 'react';
 import { Path, say } from '../session/parts.tsx';
-import { type Hit, Row } from './Row.tsx';
-import { type Group, type Placed, projectOf, rowIn, scrolled, useList } from './useSessions.ts';
+import { type Hit, projectIn, Row } from './Row.tsx';
+import { type Group, type Placed, rowIn, scrolled, useList } from './useSessions.ts';
 
 /** So many rows of a day or a project and so many days are in sight. The rest is one press away. */
 const ROWS = 10;
@@ -76,14 +76,10 @@ function inProjects(sections: Section[]): Section[] {
   const apart = sections.filter(({ key }) => key === 'blank' || key === 'away');
   const projects = new Map<string, { name: string; root: string; list: Shown[] }>();
   for (const one of sections.filter((section) => !apart.includes(section)).flatMap((s) => s.list)) {
-    const { name, root } = one.session
-      ? projectOf(one.session)
-      : { name: one.hit?.project ?? '', root: '' };
-    const here = root
-      ? projects.get(root)
-      : [...projects.values()].find((project) => project.name === name);
+    const { name, root } = projectIn(one);
+    const here = projects.get(root);
     if (here) here.list.push(one);
-    else projects.set(root || name, { name, root, list: [one] });
+    else projects.set(root, { name, root, list: [one] });
   }
   const all = [...projects];
   return [

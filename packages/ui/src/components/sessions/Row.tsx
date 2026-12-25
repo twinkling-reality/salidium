@@ -251,6 +251,16 @@ function When({
   );
 }
 
+/** The project of a session, also of one that only the search knows. */
+export const projectIn = ({
+  session,
+  hit,
+}: {
+  session?: SessionSummary;
+  hit?: Hit;
+}): ReturnType<typeof projectOf> =>
+  session ? projectOf(session) : { name: hit?.project ?? '', root: hit?.root ?? '' };
+
 /** The groups whose sessions wait for the person. */
 const NEEDS: ReadonlySet<Placed['group']> = new Set([
   'waiting',
@@ -291,9 +301,7 @@ export const Row = memo(function Row({
   isCurrent: boolean;
 }) {
   const { to } = useAround();
-  const { name: project, root } = session
-    ? projectOf(session)
-    : { name: hit?.project ?? '', root: '' };
+  const { name: project, root } = projectIn({ session, hit });
   const short = (text: string) => near(text, { cwd: root, project });
   const last = (session && lastOf(session)) ?? hit?.last;
   const title = row ? (row.name ?? row.first) : (session?.title ?? hit?.title);

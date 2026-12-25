@@ -908,6 +908,26 @@ describe('the search in all sessions', () => {
       expect(row).toContain(part);
   });
 
+  it('puts what the list leaves out under its own project when two have the same name', async () => {
+    const at = (root: string) => ({ cwd: root, repoRoot: root });
+    const [mine, theirs] = ['/Users/sam/dev/shop', '/Users/sam/work/shop'];
+    const older = { project: 'shop', last: '2025-03-04T09:00:00.000Z' };
+    const page = await open([example('a', at(mine)), example('b', at(theirs))], {
+      total: 900,
+      find: () =>
+        found([
+          hit('a'),
+          hit('b'),
+          hit('c', { ...older, root: theirs }),
+          hit('d', { ...older, root: '/Users/sam/old/shop' }),
+        ]),
+    });
+    await act(async () => page.findButtonByText('By project')?.dispatchClick());
+    await type('cent');
+    await page.until(() => page.html().includes('data-session="d"'));
+    expect(groupsOf(page.html()).map(([, ids]) => ids)).toEqual([['a'], ['b', 'c'], ['d']]);
+  });
+
   it('shows no session any more that was deleted since it was found', async () => {
     const [one, two] = [passed.page.id, failed.page.id];
     const older = { title: 'Round the tide table', last: '2025-03-04T09:00:00.000Z' };

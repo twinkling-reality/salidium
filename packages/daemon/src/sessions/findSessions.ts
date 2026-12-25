@@ -204,11 +204,16 @@ function compare(session: SearchedSession, ways: Typed[][]): Compared {
 const hasSameNames = (one: SearchedSession, other: SearchedSession): boolean =>
   (['title', 'mainRoot', 'repoRoot', 'cwd'] as const).every((name) => one[name] === other[name]);
 
-const shownOf = ({ title, mainRoot, repoRoot, cwd, at }: SearchedSession) => ({
-  ...(title ? { title: cleanTitle(title) } : {}),
-  project: basename(mainRoot ?? repoRoot ?? cwd ?? ''),
-  ...(at ? { last: at } : {}),
-});
+const shownOf = ({ title, mainRoot, repoRoot, cwd, at }: SearchedSession) => {
+  const root = mainRoot ?? repoRoot ?? cwd ?? '';
+  return {
+    ...(title ? { title: cleanTitle(title) } : {}),
+    project: basename(root),
+    // Two projects can have one name.
+    ...(root ? { root } : {}),
+    ...(at ? { last: at } : {}),
+  };
+};
 
 /**
  * Where most of the words stand close together, at best all in one phrase, and the text around them.
