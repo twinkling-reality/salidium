@@ -68,10 +68,7 @@ export class RawRecords {
     const asked = registry.eventById(sessionId, eventId);
     if (!asked) return undefined;
     // A hook has no record to show. What it saw first may since have been read from the session file.
-    const recorded = eventId.endsWith(':hook')
-      ? registry.eventById(sessionId, eventId.slice(0, -':hook'.length))
-      : undefined;
-    const event = recorded ?? asked;
+    const event = this.recorded(asked) ?? asked;
     const without = (reason: string | undefined): RawRecord => ({ event, raw: null, reason });
     if (isSuppressedRecord(asked) || isSuppressedRecord(event)) return without(WITHHELD);
     const { provider, ref } = event.source;
@@ -142,6 +139,18 @@ export class RawRecords {
     };
   }
 
+  /**
+   * What the session file tells of the same happening, for an event of a hook. A turn and a helper
+   * can end more than once. There the id also names the hook, and the words say which end it is.
+   */
+  private recorded(asked: StoredEvent): StoredEvent | undefined {
+    const [, name, hook] = /^(.*):hook(:[\w-]+)?$/.exec(asked.id) ?? [];
+    const found = name ? this.deps.registry.eventById(asked.sessionId, name) : undefined;
+    if (!found || !hook) return found;
+    const words = lastWords(asked);
+    return words && lastWords(found) === words ? found : undefined;
+  }
+
   private cleaned(record: string): unknown {
     const { text } = this.redactor.redact(record);
     try {
@@ -181,6 +190,10 @@ export class RawRecords {
     });
   }
 }
+
+/** The report of an end, without the numbers of what was cut out. Each account can have others. */
+const lastWords = (event: StoredEvent) =>
+  'lastMessage' in event ? event.lastMessage?.replace(/#\d+\]/g, ']') : undefined;
 
 function recordHash(line: string): string {
   return `sha256:${createHash('sha256').update(line).digest('hex')}`;

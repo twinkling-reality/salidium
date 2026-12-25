@@ -101,9 +101,10 @@ named after the envelope of the hook, which the relay sends along with the paylo
 arrive within one millisecond therefore stay two events, and a hook that is delivered over HTTP and
 again from the spool stays one.
 
-A subagent that gets more work after its report ends more than once, and no identifier that a hook
-and the record share tells one end from another. Each account keeps an identifier of its own, and the
-reducer matches the two by the words of the report.
+A turn that a stop hook sends back ends more than once, and so does a subagent that gets more work
+after its report. No identifier that a hook and the record share tells one end from another. Each
+account therefore keeps an identifier of its own, and the reducer sees by the words and the time that
+two of them tell the same end.
 
 `applyEvent(state, event)` is deterministic and produces semantic changes as well as the next run
 state. Checkpoints carry a reducer version. When reducer semantics change, persisted events can be

@@ -263,7 +263,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       const last = asString(p.last_assistant_message);
       return [
         {
-          ...base(makeEventId(sessionId, 'turn', turnId, 'end', 'hook')),
+          ...base(makeEventId(sessionId, 'turn', turnId, 'end', 'hook', run)),
           kind: 'turn.ended',
           outcome: 'completed',
           lastMessage: last ? excerpt(last, 6000, 2000).text : undefined,

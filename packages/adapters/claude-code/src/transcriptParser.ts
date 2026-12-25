@@ -64,8 +64,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   >();
   /** The helpers that a call of this file started or sent on, each with the turn of the last one. */
   private readonly helpers = new Map<string, string | undefined>();
-  /** Helpers whose first notice was read. */
-  private readonly noticed = new Set<string>();
+  /** The ends that got the short id. */
+  private readonly ended = new Set<string>();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -356,7 +356,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (/^\[Request interrupted by user/.test(text.trim())) {
       if (turnId) {
         events.push({
-          ...this.base(makeEventId(this.ctx.sessionId, 'turn', turnId, 'end'), ts, source),
+          ...this.base(this.endId('turn', turnId, source.ref?.recordId ?? lineNo), ts, source),
           turnId,
           kind: 'turn.ended',
           outcome: 'interrupted',
@@ -659,6 +659,17 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     ];
   }
 
+  /**
+   * The id of an end, which a turn or a helper can have more than one of. The first keeps the short
+   * one, by which older stores know it, and the others are named after their own record.
+   */
+  private endId(of: 'turn' | 'subagent', id: string, record: string | number): string {
+    const short = makeEventId(this.ctx.sessionId, of, id, 'end');
+    if (this.ended.has(short)) return `${short}:${record}`;
+    this.ended.add(short);
+    return short;
+  }
+
   /** What a notice says about work that went on after its call came back. */
   private noticeEvents(
     text: string,
@@ -670,21 +681,18 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const { callId, taskId } = notice;
     const call = callId ? this.inBackground.get(callId) : undefined;
     const sid = this.ctx.sessionId;
-    const base = (...id: Array<string | number>) => ({
-      ...this.base(makeEventId(sid, ...id), ts, source),
-      turnId: call ? call.turnId : this.helpers.get(taskId ?? ''),
-    });
     const isLaunch = call?.toolName === 'Agent' || call?.toolName === 'Task';
+    // One that was sent on reports again, under the call that did it or under the one before.
     if (taskId && (isLaunch || this.helpers.has(taskId))) {
       if (!notice.over) return [];
-      // One that was sent on reports again, under the call that did it or the one before. Older
-      // stores know the end that the call of its start brought by the short id, so that keeps it.
-      const isFirst = isLaunch && !this.noticed.has(taskId);
-      if (isFirst) this.noticed.add(taskId);
-      const which = isFirst ? [] : [source.ref?.recordId ?? lineNo];
+      const record = source.ref?.recordId ?? lineNo;
+      const id = isLaunch
+        ? this.endId('subagent', taskId, record)
+        : makeEventId(sid, 'subagent', taskId, 'end', record);
       return [
         {
-          ...base('subagent', taskId, 'end', ...which),
+          ...this.base(id, ts, source),
+          turnId: call ? call.turnId : this.helpers.get(taskId),
           kind: 'subagent.ended',
           subagentId: taskId,
           lastMessage: notice.result ? excerpt(notice.result, 1500, 500).text : undefined,
@@ -692,6 +700,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       ];
     }
     if (!callId || !call || notice.exitCode === undefined) return [];
+    const base = (...id: [string, ...string[]]) => ({
+      ...this.base(makeEventId(sid, ...id), ts, source),
+      turnId: call.turnId,
+    });
     this.inBackground.delete(callId);
     // The notice shows nothing of the output, and its own words can repeat the whole command.
     const { printed } = call;

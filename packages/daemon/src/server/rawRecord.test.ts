@@ -144,6 +144,46 @@ describe('the record of a long request that a hook delivered', () => {
   });
 });
 
+it('gives the record of the end that a hook told, and none of another end', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const tell = (provider: keyof typeof adapters, words: string[], line: string) => {
+    const hooks = words.flatMap((last_assistant_message, i) =>
+      adapters[provider].parseHookPayload(
+        {
+          hook_event_name: 'Stop',
+          session_id: 's',
+          cwd: '/made-up',
+          prompt_id: 'p1',
+          turn_id: 'p1',
+          last_assistant_message,
+        },
+        { receivedAt: minutes(i), run: `run-${i}` },
+      ),
+    );
+    const path = file(`${provider}.jsonl`, [line]);
+    const sessionId = `${provider}:s`;
+    const parser = adapters[provider].createRecordParser({
+      sessionId,
+      providerSessionId: 's',
+      path,
+      observedAt: AT,
+    });
+    registry.ingest(sessionId, [...hooks, ...parser.parseRecord(line, 0)]);
+    registry.flush(sessionId);
+    return Promise.all(hooks.map(async ({ id }) => (await records.read(sessionId, id))?.raw));
+  };
+  const payload = { type: 'task_complete', turn_id: 'p1', last_agent_message: 'Done.' };
+  const done = { timestamp: minutes(1), type: 'event_msg', payload };
+  expect(await tell('codex', ['Not yet.', 'Done.'], JSON.stringify(done))).toEqual([null, done]);
+  // The person stopped the agent later. That is the end which has the short name here.
+  const stopped = claude('[Request interrupted by user]', 'p1', 2);
+  expect(await tell('claude-code', ['Done.'], stopped)).toEqual([null]);
+  registry.close();
+  store.close();
+});
+
 it('gives the whole record of such a request, cleaned, and none that is not of this session', async () => {
   const store = new SqliteStore(join(dir, 'salidium.db'));
   const registry = new SessionRegistry(store);
