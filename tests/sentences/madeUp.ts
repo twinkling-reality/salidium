@@ -135,8 +135,12 @@ export function madeUp(seed: number): Session {
   /** One that can stand in the middle of a command, because it stays in the folder of the project. */
   const simple = () => pick<CheckName>(['test', 'test', 'part', 'types', 'build']);
   /** Several steps in one command or one after the other, with a check among them. */
-  const around = (before: readonly Part[], after: readonly Part[], odds?: number) => {
-    const checked = simple();
+  const around = (
+    before: readonly Part[],
+    after: readonly Part[],
+    checked = simple(),
+    odds?: number,
+  ) => {
     if (chance(0.5)) grow(together(...before, check(checked, { before, odds }), ...after));
     else {
       for (const one of before) grow(one);
@@ -193,18 +197,24 @@ export function madeUp(seed: number): Session {
       grow(edit(file));
       grow(check(simple(), { odds: 0.2 }));
       grow(undo(file));
-    } else around(before, after, 0.2);
+    } else around(before, after, simple(), 0.2);
   };
+  /** It wants to know whether a check fails without its change too. */
   const putAside = () => {
     if (chance(0.7)) grow(edit(code()));
-    if (chance(0.5)) grow(check(simple()));
+    const checked = simple();
+    if (chance(0.6)) grow(check(checked, { odds: 0.4 }));
     around(
       [stash(pick([undefined, undefined, 'new', code()]))],
       chance(0.9) ? [chance(0.9) ? pop : apply] : [],
+      checked,
     );
   };
-  const elsewhere = () =>
-    around([goTo(pick(['next', 'before']))], chance(0.9) ? [goTo('main')] : []);
+  const elsewhere = () => {
+    const checked = simple();
+    if (chance(0.4)) grow(check(checked));
+    around([goTo(pick(['next', 'before']))], chance(0.9) ? [goTo('main')] : [], checked);
+  };
   const inCopy = () => {
     const place = pick<Place>(['copy', 'tree']);
     const before = copy(place, chance(0.4) ? code() : undefined);
