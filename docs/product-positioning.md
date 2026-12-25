@@ -30,13 +30,12 @@ first.
 Salidium turns Claude Code and Codex sessions into a clear, evidence-linked report: what changed,
 why, what was verified, and what it flagged for a human.
 
-"What it flagged for a human" replaced "what needs you" on 2026-08-20. "Needs you" is the label on
-the sessions list and it is right there: a heading with a count beside it, read by someone already
-looking at the product. Lifted into a sentence it becomes a noun phrase nobody says out loud, and a
-reader who has never seen the group stops on it. The replacement is not new wording. It is the
-product's own gloss of the same bucket, from the tooltip on the review badge in
-`packages/ui/src/components/Report.tsx`, which is where the product already had to explain the
-label to a person. The label itself is unchanged.
+"What it flagged for a human" replaced "what needs you" on 2026-08-20. "Needs you" was a label on
+the sessions list then and it was right there: a heading with a count beside it, read by someone
+already looking at the product. Lifted into a sentence it becomes a noun phrase nobody says out loud,
+and a reader who has never seen the group stops on it. The replacement was the product's own gloss of
+the same bucket, from the tooltip on the review badge of the report. The list has since dropped the
+label and filters by **Unchecked** and **Verified** instead.
 
 Use this promise consistently in the README, website hero, npm description, GitHub description, and
 social metadata. Channel constraints may change the grammar, but not the product claim.
