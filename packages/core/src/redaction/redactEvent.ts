@@ -1,11 +1,14 @@
 import type { CanonicalEvent, FileChange, ToolInput } from '@salidium/protocol';
-import { ENDS_IN_PLACEHOLDER, type RedactionResult, type Redactor } from './redactText.ts';
+import { factsOfCommand, mostThatKeeps, resultReader, sameFacts } from './facts.ts';
+import type { Redactor } from './redactText.ts';
 import {
   isCredentialDumpCommand,
   isSensitiveMcpFileRead,
   isSensitivePath,
   namesSensitiveMcpFile,
   SUPPRESSED,
+  withoutTeedValues,
+  withoutValues,
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
 
@@ -14,6 +17,8 @@ export interface RedactionContext {
   commandForCall?: (callId: string) => string | undefined;
   /** Resolves the original input when a generic result needs call-aware structural suppression. */
   inputForCall?: (callId: string) => ToolInput | undefined;
+  /** Whether a call shows what another one printed that reads a sensitive file. */
+  isWithheld?: (callId: string) => boolean;
 }
 
 /**
@@ -32,19 +37,6 @@ function touchesSensitiveFile(input: ToolInput | undefined): boolean {
   )
     return input.path !== undefined && isSensitivePath(input.path);
   return false;
-}
-
-/**
- * The title of a command is the start of its first line, which can hold a text without the file it
- * is written into. So it is made again from the whole command, where that is known.
- */
-function commandTitle(title: string, command?: string): string {
-  const shown = /^Run: (.*)$/s.exec(title)?.[1];
-  if (shown === undefined) return title;
-  const kept = withoutSensitiveWrites(command ?? shown);
-  if (kept === (command ?? shown)) return title;
-  const line = kept.split('\n')[0] ?? '';
-  return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}`;
 }
 
 const ESCAPED = { apos: "'", lt: '<', gt: '>', quot: '"', amp: '&' };
@@ -66,33 +58,59 @@ function withoutNotedWrites(prompt: string): string {
   );
 }
 
-const MAX_ENDS = 20;
+const MAX_SPLITS = 20;
 
 /**
- * A command as it is stored. What it printed is judged by this text, also later, so a secret in it
- * must not take the next command with it, as in `TOKEN=abc&&cat .env`. Then what stands after the
- * end of a command for the shell is put back, and nothing else: a key has lines, and a password may
- * hold a `;`.
+ * Redacts each command of a text alone where a secret would take the start of the next one with it,
+ * as in `TOKEN=abc&&npm test`. A key has lines, so nothing else is read apart.
  */
-function storedCommand(command: string, redactor: Redactor): RedactionResult {
-  const kept = withoutSensitiveWrites(command);
-  const stored = redactor.redact(kept);
-  const { text, findings } = stored;
-  if (text === kept || isCredentialDumpCommand(text) || !isCredentialDumpCommand(kept))
-    return stored;
-  for (const at of commandEnds(kept).slice(-MAX_ENDS).reverse()) {
-    const found = findings.find(({ from, to }) => from < at && at < to);
-    if (!found) continue;
-    const { start, end, from, to } = found;
-    // What was redacted before stays as it is.
-    const before = kept.slice(from, at);
-    const known = ENDS_IN_PLACEHOLDER.test(before);
-    const hidden = known ? before : text.slice(start, end);
-    const whole = `${text.slice(0, start)}${hidden}${kept.slice(at, to)}${text.slice(end)}`;
-    if (isCredentialDumpCommand(whole))
-      return { text: whole, findings: known ? findings.filter((one) => one !== found) : findings };
-  }
-  return { text: `cat '${SUPPRESSED}/.env'; ${text}`, findings };
+function redactApart(text: string, ends: number[], redactor: Redactor, depth = 0): string {
+  const { text: hidden, findings } = redactor.redact(text);
+  const cuts = findings.flatMap(({ from, to }) => ends.find((at) => from < at && at < to) ?? []);
+  if (cuts.length === 0 || depth > MAX_SPLITS) return hidden;
+  return [0, ...cuts]
+    .map((from, i) => {
+      const to = cuts[i] ?? text.length;
+      const inside = ends.filter((at) => from < at && at < to).map((at) => at - from);
+      return redactApart(text.slice(from, to), inside, redactor, depth + 1);
+    })
+    .join('');
+}
+
+/**
+ * A command as it is stored. What it did and what it printed is judged by this text, also later, so
+ * a secret in it must not take the next command with it.
+ */
+function storedCommand(whole: string, redactor: Redactor): { text: string; findings: number } {
+  const command = withoutSensitiveWrites(whole);
+  const stored = redactor.redact(command);
+  const { text } = stored;
+  const findings = stored.findings.length;
+  if (text === command) return { text, findings };
+  const prints = isCredentialDumpCommand(command);
+  const facts = factsOfCommand(command);
+  const isTrue = (one: string) =>
+    (!prints || isCredentialDumpCommand(one)) && sameFacts(facts, factsOfCommand(one));
+  if (isTrue(text)) return { text, findings };
+  const apart = redactApart(command, commandEnds(command), redactor);
+  if (isTrue(apart)) return { text: apart, findings };
+  return {
+    text: prints && !isCredentialDumpCommand(apart) ? `cat '${SUPPRESSED}/.env'; ${apart}` : apart,
+    findings,
+  };
+}
+
+/**
+ * The title of a command is the start of its first line, which can hold a text without the file it
+ * is written into. So it is made again from the whole command, where that is known.
+ */
+function commandTitle(title: string, command?: string): string {
+  const shown = /^Run: (.*)$/s.exec(title)?.[1];
+  if (shown === undefined) return title;
+  const kept = withoutSensitiveWrites(command ?? shown);
+  if (kept === (command ?? shown)) return title;
+  const line = kept.split('\n')[0] ?? '';
+  return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}`;
 }
 
 /**
@@ -103,6 +121,38 @@ function lostItsReader(command: string): boolean {
   return [...command.matchAll(/\w=\S*\[[A-Z_]+#\d+\]['"]?[ \t]+([^\s;&|]+)/g)].some(([, file]) =>
     isSensitivePath(file ?? ''),
   );
+}
+
+/**
+ * An output that is withheld. The lines stay that say how a check or a change of the command ended,
+ * as few as it takes, or a failed test would be one whose result nobody knows.
+ */
+function withheld(
+  output: string,
+  keepsFacts: (output: string) => boolean,
+  redact: (text: string) => string,
+): string {
+  if (keepsFacts(SUPPRESSED)) return SUPPRESSED;
+  const text = redact(output.replace(SUPPRESSED, ''));
+  for (const lines of [withoutValues(text).split('\n'), text.split('\n')]) {
+    const without = (hidden: readonly number[]) => {
+      const left = new Set(hidden);
+      return [SUPPRESSED, ...lines.filter((line, i) => line !== '' && !left.has(i))].join('\n');
+    };
+    if (!keepsFacts(without([]))) continue;
+    let hidden: number[] = [];
+    for (let before = -1; before < hidden.length; ) {
+      before = hidden.length;
+      const taken = hidden;
+      const shown = [...lines.keys()].filter((i) => !taken.includes(i));
+      hidden = [
+        ...taken,
+        ...mostThatKeeps(shown, (some) => keepsFacts(without([...taken, ...some])), 1000),
+      ];
+    }
+    return without(hidden);
+  }
+  return SUPPRESSED;
 }
 
 /** Ids that versions up to 0.9.0 made of the words of an item, often lowercased. */
@@ -154,6 +204,24 @@ export function redactEvent(
           : c,
     );
   const opt = (s: string | undefined): string | undefined => (s === undefined ? undefined : r(s));
+  /** What a command printed. `ended` is this event with another output. */
+  const printed = (
+    command: string | undefined,
+    dump: boolean,
+    output: string,
+    ended: (output: string) => Parameters<ReturnType<typeof resultReader>>[0],
+  ): string => {
+    if (command === undefined) return dump ? SUPPRESSED : r(output);
+    const text = dump ? undefined : r(withoutTeedValues(command, output));
+    if (text === output) return output;
+    const input = context.inputForCall?.(ended(output).callId);
+    const cwd = input?.kind === 'command' ? input.cwd : undefined;
+    const read = resultReader(command, cwd);
+    const facts = read(ended(output));
+    const keepsFacts = (one: string) => sameFacts(facts, read(ended(one)));
+    if (text !== undefined && keepsFacts(text)) return text;
+    return withheld(output, keepsFacts, r);
+  };
 
   switch (event.kind) {
     case 'turn.started':
@@ -167,13 +235,13 @@ export function redactEvent(
       return { event: { ...event, text: r(event.text) }, findings };
     case 'tool.called': {
       const input = event.input;
+      const stored = input.kind === 'command' ? storedCommand(input.command, redactor) : undefined;
+      findings += stored?.findings ?? 0;
       const title = r(
         commandTitle(event.title, input.kind === 'command' ? input.command : undefined),
       );
       switch (input.kind) {
         case 'command': {
-          const stored = storedCommand(input.command, redactor);
-          findings += stored.findings.length;
           const description = opt(input.description);
           return {
             event: {
@@ -181,7 +249,7 @@ export function redactEvent(
               title,
               input: {
                 ...input,
-                command: stored.text,
+                command: stored?.text ?? '',
                 description,
               },
             },
@@ -245,10 +313,14 @@ export function redactEvent(
           // A result can be delivered before, or without, the call it belongs to. Then nobody can
           // say what the command printed.
           const dump =
-            command === undefined
+            context.isWithheld?.(event.callId) ||
+            (command === undefined
               ? event.source.channel === 'hook'
-              : isCredentialDumpCommand(command) || lostItsReader(command);
-          const outputExcerpt = dump ? SUPPRESSED : r(result.outputExcerpt);
+              : isCredentialDumpCommand(command) || lostItsReader(command));
+          const outputExcerpt = printed(command, dump, result.outputExcerpt, (outputExcerpt) => ({
+            ...event,
+            result: { ...result, outputExcerpt },
+          }));
           const { changed } = result;
           const kept = changed && {
             changed: {
@@ -284,7 +356,7 @@ export function redactEvent(
           };
         case 'generic': {
           const input = context.inputForCall?.(event.callId);
-          if (touchesSensitiveFile(input)) {
+          if (context.isWithheld?.(event.callId) || touchesSensitiveFile(input)) {
             return {
               event: { ...event, result: { ...result, excerpt: SUPPRESSED } },
               findings,
@@ -303,13 +375,16 @@ export function redactEvent(
       // A failure keeps the output before it: `cat .env; exit 1` fails with the file in it.
       const command = context.commandForCall?.(event.callId);
       const input = context.inputForCall?.(event.callId);
-      if (
-        (command !== undefined && (isCredentialDumpCommand(command) || lostItsReader(command))) ||
-        touchesSensitiveFile(input) ||
-        (command === undefined && input === undefined && event.source.channel === 'hook')
-      )
-        return { event: { ...event, errorExcerpt: SUPPRESSED }, findings };
-      return { event: { ...event, errorExcerpt: r(event.errorExcerpt) }, findings };
+      const dump =
+        context.isWithheld?.(event.callId) ||
+        (command === undefined
+          ? touchesSensitiveFile(input) || (!input && event.source.channel === 'hook')
+          : isCredentialDumpCommand(command) || lostItsReader(command));
+      const errorExcerpt = printed(command, dump, event.errorExcerpt, (errorExcerpt) => ({
+        ...event,
+        errorExcerpt,
+      }));
+      return { event: { ...event, errorExcerpt }, findings };
     }
     case 'subagent.started':
       return { event: { ...event, description: opt(event.description) }, findings };

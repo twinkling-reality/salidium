@@ -4,6 +4,7 @@ import {
   type ScriptText,
   scriptTexts,
 } from '../shell/scriptWrites.ts';
+import { factsOfCommand, isInAName, mostThatKeeps, sameFacts } from './facts.ts';
 import {
   invocation,
   isCredentialDumpCommand,
@@ -24,6 +25,8 @@ interface Edit {
   to: number;
   /** What stands there afterwards, if not the usual mark. */
   text?: string;
+  /** One text of a script among others, which can also be a part of a file name or a command. */
+  inScript?: true;
 }
 
 /** A part of a word that may hold a command of its own: in quotes, `$(...)` or backquotes. */
@@ -453,7 +456,7 @@ function literals(script: string, from: number, executable: string): Edit[] {
     if (!one.closed && one.to < script.length) continue;
     const into = one.written?.into;
     if (into !== undefined && !moved && !isSensitivePath(into)) continue;
-    out.push({ from: from + one.from, to: from + one.to });
+    out.push({ from: from + one.from, to: from + one.to, inScript: true });
   }
   return out;
 }
@@ -645,11 +648,26 @@ export function commandEnds(text: string): number[] {
   return leftOpen ? [] : ends;
 }
 
-/** A command without the text it writes into a sensitive file. */
+/** How often a long command is read again to find what may be hidden in it. */
+const triesFor = (command: string): number => Math.max(8, Math.min(200, 400_000 / command.length));
+
+/**
+ * A command without the text it writes into a sensitive file. A word of a script stays when a file
+ * or a check would go with it, as in `for name in ["storefront"]: open(name + "/.env", "w")`.
+ */
 export function withoutSensitiveWrites(command: string): string {
   if (!MAY_WRITE.test(command)) return command;
   const kept = withoutPatchedLines(command);
-  return apply(kept, edits(kept).edits);
+  const all = edits(kept).edits;
+  const inScripts = all.filter((edit) => edit.inScript);
+  if (inScripts.length === 0) return apply(kept, all);
+  const others = all.filter((edit) => !edit.inScript);
+  const without = (some: Edit[]) => apply(kept, [...others, ...some]);
+  const facts = factsOfCommand(without([]));
+  const keepsFacts = (some: Edit[]) => sameFacts(facts, factsOfCommand(without(some)));
+  if (keepsFacts(inScripts)) return without(inScripts);
+  const texts = inScripts.filter(({ from, to }) => !isInAName(kept.slice(from, to), facts));
+  return without(mostThatKeeps(texts, keepsFacts, triesFor(command)));
 }
 
 /** The rule for paths takes a longer one for sensitive, but a longer text in a script is none. */

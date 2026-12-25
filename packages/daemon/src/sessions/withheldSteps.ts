@@ -6,9 +6,6 @@ const FETCHES_OUTPUT = new Set(['BashOutput', 'TaskOutput']);
 /** The file in which Claude Code keeps that output: `<temporary folder>/tasks/<id>.output`. */
 const OUTPUT_FILE = /[\\/]tasks[\\/][^\\/\s'"]+\.output\b/;
 
-/** A command that prints a sensitive file, for a step that prints what such a command printed. */
-export const PRINTS_A_SECRET = 'cat .env';
-
 /**
  * The steps that print what a command printed, where that read a sensitive file: the code cell
  * around the command, and a later step that fetches the output of one in the background. The record
@@ -28,7 +25,7 @@ export class WithheldSteps {
     for (const cell of open) this.openCells.add(cell.callId);
     for (const { callId, input, result, seqCalled, seqCompleted, status } of calls) {
       if (input.kind !== 'command' || result?.kind !== 'command') continue;
-      if (result.outputExcerpt !== SUPPRESSED) continue;
+      if (!result.outputExcerpt.startsWith(SUPPRESSED)) continue;
       const wentOn =
         status === 'completed' && !result.interrupted && result.exit.observation === 'unknown';
       if (input.background || wentOn) this.inBackground = true;
@@ -65,7 +62,7 @@ export class WithheldSteps {
       this.openCells.delete(event.callId);
       // A command can also go to the background while it runs.
       const result = event.kind === 'tool.completed' ? event.result : undefined;
-      const withheld = result?.kind === 'command' && result.outputExcerpt === SUPPRESSED;
+      const withheld = result?.kind === 'command' && result.outputExcerpt.startsWith(SUPPRESSED);
       // Its call can have been read before the cell was, or before a restart.
       if (this.running.delete(event.callId) || (withheld && ranInACell(event.callId)))
         for (const cell of this.openCells) this.around.add(cell);

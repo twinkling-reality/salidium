@@ -83,6 +83,9 @@ const SMALL =
 const SAYS =
   /^(?:ls|cat|head|tail|wc|sort|uniq|cut|tr|tee|sed|gsed|pwd|git (?:apply|status|log|show|branch|ls-files))$/;
 const NEVER_FAILS = /^(?:=|:|true|echo|print|printf|set|setopt|shopt|unset|trap|for|case|select)$/;
+/** Whether the words of a step are names of files and folders that the output can be about. */
+export const namesFiles = ({ program }: Pick<CommandStep, 'program'>) =>
+  SMALL.test(program) || /^(?:test|\[)$/.test(program);
 /** Of any other program nothing is known: what it prints, how long it runs, whether it says why. */
 const isKnown = (program: string) =>
   [SMALL, SAYS, NEVER_FAILS, /^(?:|test|\[)$/].some((kind) => kind.test(program));
