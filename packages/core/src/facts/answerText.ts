@@ -287,6 +287,9 @@ export function beginning(text: string): string | undefined {
 export const cut = (text: string, most: number): string =>
   text.length > most + 4 ? `${text.slice(0, most).replace(/[\s,;(]+\S*$/, '')}…` : text;
 
+/** On the page only a file outside of the project has the whole of its path. */
+export const isAbsolute = (path: string): boolean => /^(?:[\\/]|[A-Za-z]:)/.test(path);
+
 /** Where a session took place, so that its own folder can be left out of the paths. */
 export type Here = Pick<SessionPage, 'cwd' | 'home' | 'project'>;
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');

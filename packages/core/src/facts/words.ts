@@ -16,6 +16,7 @@ import type {
   SessionPage,
   SessionRow,
   ShortRun,
+  Waits,
   WayHelper,
   WaySaid,
   WayStep,
@@ -32,6 +33,7 @@ import {
   visible,
 } from './answerText.ts';
 import type { RowGroup } from './rowOf.ts';
+import { sumOfOthers } from './theirs.ts';
 
 declare const made: unique symbol;
 /**
@@ -606,6 +608,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         }[page.waits.for],
       );
     },
+    /** Under a long command that waits: somebody may say yes to what stands in the middle too. */
+    notAll: ({ left }: Pick<Waits, 'left'>) =>
+      left
+        ? s(
+            `${many(left, 'character')} in the middle of this command ${left === 1 ? 'is' : 'are'} left out here.`,
+          )
+        : undefined,
     /** In the program where the agent runs, by the name of its window when that is known. */
     there: ({ waits, program, app }: SessionPage) =>
       waits && s(`Respond in ${appName(app) ?? programName(program)}.`),
@@ -744,20 +753,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       length
         ? s(later ? 'Executed later and may have modified files.' : 'May have modified files.')
         : undefined,
-    other(list: readonly OtherChange[], shown?: Shown) {
-      const last = list
-        .map((one) => one.at)
-        .toSorted()
-        .at(-1);
-      if (!last) return undefined;
-      const [here, there] = [
-        list.some((one) => one.tree === 'same') && 'in this folder',
-        list.some((one) => one.tree === 'other') && 'in another working tree of this repository',
-      ];
-      const where = [here, there].filter(Boolean).join(' and ');
-      const by = new Set(list.map((one) => one.session)).size;
+    /** Over the files that other sessions changed. `sum`: of all changes, when some are left out. */
+    other(list: readonly OtherChange[], shown?: Shown, sum = sumOfOthers(list)) {
+      if (!list.length) return undefined;
+      const { sessions: by, trees } = sum;
+      const where = trees.map((tree) =>
+        tree === 'same' ? 'in this folder' : 'in another working tree of this repository',
+      );
       return s(
-        `Changed later by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where}, most recently ${at(last, shown)}.`,
+        `Changed later by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
       );
     },
     /**

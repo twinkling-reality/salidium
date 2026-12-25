@@ -1,4 +1,10 @@
-import type { FileChange, SessionPage, StoredEvent, ToolResult } from '@salidium/protocol';
+import type {
+  FileChange,
+  OtherChange,
+  SessionPage,
+  StoredEvent,
+  ToolResult,
+} from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
@@ -420,9 +426,21 @@ describe('a check that did not run', () => {
         {},
         JUST_NOW,
       ).waits;
-    expect(waits('echo it')?.command).toBe('echo it');
-    const long = `echo ${'a'.repeat(6_000)}`;
-    expect(waits(long)?.command).toBe(`${long.slice(0, 4_000)}…`);
+    expect(waits('echo it')).toMatchObject({ command: 'echo it' });
+    const short = `echo ${'a'.repeat(3_995)}`;
+    expect(waits(short)).toMatchObject({ command: short });
+    expect(waits(short)).not.toHaveProperty('left');
+    // What it does at last is what somebody has to see before the yes.
+    const long = `cat > notes.txt <<'E'\n${'one more note\n'.repeat(500)}E\nrm -rf ~/Documents`;
+    const { command = '', left } = waits(long) ?? {};
+    const [start = '', dots, end = ''] = command.split(/\n(…)\n/);
+    expect([dots, left]).toEqual(['…', long.length - start.length - end.length]);
+    expect([long.startsWith(start), long.endsWith(end)]).toEqual([true, true]);
+    expect([start.length, end.length]).toEqual([3_000, 1_000]);
+    expect(command).toMatch(/\nrm -rf ~\/Documents$/);
+    // Half of a sign is none.
+    const signs = waits(`echo a${'😀'.repeat(3_000)}`)?.command ?? '';
+    expect(signs.isWellFormed()).toBe(true);
   });
 
   it('is not named when one ran', () => {
@@ -825,7 +843,63 @@ describe('after the last run', () => {
           })),
         },
       ).facts.after[0] ?? {};
-    expect(others?.map(({ path }) => path)).toEqual(['src/at-13.ts', 'src/at-16.ts']);
+    expect(others?.map(({ path }) => path)).toEqual(['src/at-16.ts', 'src/at-13.ts']);
+  });
+
+  describe('when many other sessions changed much', () => {
+    const minute = (n: number) => `2026-08-16T11:${String(n).padStart(2, '0')}:00.000Z`;
+    const theirs = (path: string, n: number): OtherChange => ({
+      ...{ path, at: minute(n), session: `claude-code:other-${n}` },
+      tree: n % 2 ? 'other' : 'same',
+    });
+    // Each of twenty changes the same list of packages, and two files of its own.
+    const others = Array.from({ length: 20 }, (_, n) => [
+      theirs('package.json', n),
+      ...['a', 'b'].map((name) => theirs(`src/other-${n}/${name}.ts`, n)),
+    ]).flat();
+    const mine = (b: EventBuilder) => [
+      b.edit('e1', '/repo/app/src/mine.ts', 1, 1),
+      b.edit('e2', '/repo/app/package.json', 1, 1),
+    ];
+    const all = { sessions: 20, at: minute(19), trees: ['same', 'other'] };
+
+    it('names each file once with its newest time, first those of this session, and five', () => {
+      const list = [theirs('src/mine.ts', 3), ...others];
+      const { after } = pageFrom(
+        doing((b) => [...mine(b), passes(b)]),
+        { others: list },
+      ).facts;
+      expect(after).toHaveLength(1);
+      expect(after[0]?.others.map(({ path, at }) => [path, at])).toEqual([
+        ['package.json', minute(19)],
+        ['src/mine.ts', minute(3)],
+        ['src/other-19/a.ts', minute(19)],
+        ['src/other-19/b.ts', minute(19)],
+        ['src/other-18/a.ts', minute(18)],
+      ]);
+      // Of the others stand the number of the files, and what the sentence over them says of all.
+      expect(after[0]).toMatchObject({ less: { others: 42 - 5 }, otherSum: all });
+    });
+
+    it('does so without any run too, there only for the files of this session', () => {
+      const { facts } = pageFrom(doing(mine), { others });
+      expect(facts.others.map(({ path, at }) => [path, at])).toEqual([
+        ['package.json', minute(19)],
+      ]);
+      expect([facts.less, facts.otherSum]).toEqual([undefined, all]);
+    });
+
+    it('says nothing more when all of it is named', () => {
+      const { after } = pageFrom(
+        doing((b) => [...mine(b), passes(b)]),
+        {
+          others: others.slice(0, 3),
+        },
+      ).facts;
+      expect(after[0]?.others).toHaveLength(3);
+      expect(after[0]).not.toHaveProperty('otherSum');
+      expect(after[0]).not.toHaveProperty('less');
+    });
   });
 
   it('is no news in the list when only documents changed', () => {

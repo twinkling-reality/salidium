@@ -25,8 +25,9 @@ import { type PlannedCheck, plannedChecks } from '../verification/classifyComman
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
-import { cut, visible } from './answerText.ts';
+import { cut, isAbsolute, visible } from './answerText.ts';
 import { lessOf, most } from './size.ts';
+import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import {
   hasBothEnds,
@@ -669,6 +670,8 @@ export interface Work {
   perhaps: FileState[];
   /** These changed while another command or session worked here too. */
   shared: FileState[];
+  /** The paths of all that this session changed, or of which that is not sure. */
+  own: Set<string>;
   /** Changed outside of the project, `scratch` of them in folders for temporary files. */
   beyond: { files: number; scratch: number; paths: string[] };
   /** Commands and tools that may have written more. With a path: that file. */
@@ -757,7 +760,7 @@ export function workOf(state: RunState): Work {
   const scratch = scratchFiles(state);
   const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
   const isInside = ({ path }: FileState) =>
-    !root || isWithinFolder(root, path) || !/^(?:[\\/]|[A-Za-z]:)/.test(path);
+    !root || isWithinFolder(root, path) || !isAbsolute(path);
   const all = Object.values(state.files).sort((a, b) => byTime(a.firstChangedAt, b.firstChangedAt));
   const kept = all.filter((file) => isInside(file) && !scratch.has(file.path));
   const sure = kept.filter((file) => !file.inferred);
@@ -775,6 +778,7 @@ export function workOf(state: RunState): Work {
   });
   return {
     sure,
+    own: new Set(kept.map((file) => pathIn(state, file.path))),
     perhaps: kept.filter((file) => file.inferred && !file.shared),
     shared: kept.filter((file) => file.shared),
     beyond: {
@@ -916,9 +920,10 @@ function cameAfter(
   { is }: Checked,
   work: Work,
   around: Around,
+  others: ReturnType<typeof theirsOf>,
   size: Size,
 ): After {
-  const { pauses = [], others = [] } = around;
+  const { pauses = [] } = around;
   const later = work.sure.filter((file) => !beganAfter(is, file));
   const unread = work.unread.filter((one) =>
     one.callId === is.callId
@@ -948,10 +953,7 @@ function cameAfter(
   );
   const shown = new Set(changed.list);
   const wrote = most(writers(state, unread, around), size.list);
-  const theirs = most(
-    others.filter((one) => one.at > (is.startedAt ?? is.at)),
-    size.list,
-  );
+  const theirs = others(size.list, (one) => one.at > (is.startedAt ?? is.at));
   return {
     changed: later
       .filter((file) => shown.has(file))
@@ -966,6 +968,7 @@ function cameAfter(
     ...(shared.list.length ? { shared: shared.list.map((file) => pathIn(state, file.path)) } : {}),
     wrote: wrote.list,
     others: theirs.list,
+    ...(theirs.sum ? { otherSum: theirs.sum } : {}),
     ...lessOf({
       perhaps: guessed.left,
       shared: shared.left,
@@ -1001,8 +1004,9 @@ export function runFacts(
   const shown = most(last, size.runs);
   const after: After[] = [];
   const places = new Map<string, number>();
+  const others = theirsOf(around.others ?? [], work.own);
   const placeOf = (run: Checked) => {
-    const came = cameAfter(state, run, work, around, size);
+    const came = cameAfter(state, run, work, around, others, size);
     const key = JSON.stringify(came);
     const place = places.get(key) ?? after.push(came) - 1;
     places.set(key, place);

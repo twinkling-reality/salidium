@@ -138,6 +138,14 @@ export interface OtherChange {
   tree: 'same' | 'other';
 }
 
+/** What all changes of other sessions have in common. */
+export interface OtherSum {
+  sessions: number;
+  /** The time of the newest one. */
+  at: string;
+  trees: Array<OtherChange['tree']>;
+}
+
 /** A command that may have written files that nobody listed. */
 export interface Wrote {
   /** The name of its program, as `npm run build`, or how the command begins. */
@@ -158,7 +166,10 @@ export interface After {
   /** As in `Files`, when they changed after the run. */
   shared?: string[];
   wrote: Wrote[];
+  /** Each file once, those of this session first, and five at most. */
   others: OtherChange[];
+  /** When not all changes of other sessions stand in `others`: over all of them. */
+  otherSum?: OtherSum;
   less?: Less<'perhaps' | 'shared' | 'wrote' | 'others'>;
   pauses: number;
   /** Nothing changed after it: read from the steps, or seen by a look at the files. */
@@ -184,8 +195,9 @@ export interface Facts {
   /** Checks that were started and have no end in the record. */
   started: Array<{ label: string; at: string; step?: string }>;
   apart: Apart[];
-  /** Without any run: files of this session that another one changed later. */
+  /** Without any run: files of this session that another one changed later. As in `After`. */
   others: OtherChange[];
+  otherSum?: OtherSum;
   /** So many later sessions of this project were not compared. */
   uncompared?: number;
   /** Long commands of which only the beginning is recorded, when another run could stand in the rest. */
@@ -350,7 +362,10 @@ export interface Waits {
   for: 'permission' | 'answer' | 'person';
   since: string;
   words?: string;
+  /** Of a long one the beginning and the end, with a line of three dots between them. */
   command?: string;
+  /** So many characters are left out there. */
+  left?: number;
   /** So many more questions were asked together with this one. */
   more?: number;
 }

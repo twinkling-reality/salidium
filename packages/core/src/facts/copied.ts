@@ -1,5 +1,5 @@
-import type { After, OtherChange, PageTurn, Run, SessionPage } from '@salidium/protocol';
-import { inOneLine, near, visible } from './answerText.ts';
+import type { After, OtherChange, OtherSum, PageTurn, Run, SessionPage } from '@salidium/protocol';
+import { inOneLine, isAbsolute, near, visible } from './answerText.ts';
 import {
   isOfCommand,
   LABELS,
@@ -72,6 +72,13 @@ export function copiedCommands(
   return { label, text: text.join('\n') };
 }
 
+/** What stands of other sessions after a run, or without any. */
+interface Theirs {
+  others: readonly OtherChange[];
+  otherSum?: OtherSum;
+  less?: { others?: number };
+}
+
 /** The recorded facts as lines, in the order in which they stand on the page. */
 export function recordedLines(say: Say, page: SessionPage): string[] {
   const { facts, files } = page;
@@ -84,12 +91,16 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
         ]
       : [];
   const ended = (text: string | undefined) => text && `${text}.`;
-  const theirs = (list: readonly OtherChange[], more = 0) =>
-    named(
-      say.other(list, shown),
-      list.map((one) => one.path),
-      say.andMore(more, 'file'),
+  // Another agent gets these lines too. Of other work it learns no name, and only files of this folder.
+  const theirs = ({ others, otherSum, less }: Theirs) => {
+    const inside = others.map((one) => one.path).filter((path) => !isAbsolute(path));
+    const more = (less?.others ?? 0) + others.length - inside.length;
+    return named(
+      say.other(others, shown, otherSum),
+      inside,
+      inside.length ? say.andMore(more, 'file') : say.many(more, 'file'),
     );
+  };
   const andMore = (...rest: Parameters<Say['andMore']>) =>
     [say.andMore(...rest)].flatMap((text) => text ?? []);
   const run = (one: Run) => [
@@ -129,7 +140,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       after.wrote.map((one) => near(one.what, page)),
       say.andMore(after.less?.wrote ?? 0, after.wrote.some((one) => one.tool) ? 'step' : 'command'),
     ),
-    ...theirs(after.others, after.less?.others),
+    ...theirs(after),
     ...[say.held(after)].flatMap((text) => text ?? []),
   ];
   const row = (label: string, ...values: Array<string | undefined>) => {
@@ -150,7 +161,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     ...andMore(facts.less?.started ?? 0, 'check'),
     ...facts.apart.map((one) => say.tried(one, shown)),
     ...andMore(facts.less?.apart ?? 0, 'check'),
-    ...theirs(facts.others, facts.less?.others),
+    ...theirs(facts),
     ...[say.uncompared(facts)].flatMap((text) => text ?? []),
     ...[say.cutOff(facts)].flatMap((text) => text ?? []),
     ...facts.numbers.flatMap((one, index) => [
@@ -198,7 +209,7 @@ function howItStands(say: Say, page: SessionPage, last: PageTurn | undefined): s
   };
   return [
     ...quoted(say.works(page)),
-    ...quoted(say.waits(page), waits?.words, waits?.command),
+    ...quoted(say.waits(page), waits?.words, waits?.command, waits && say.notAll(waits)),
     ...(last ? quoted(say.ended(page, last)?.replace(/\.$/, ''), last.end?.error) : []),
     ...(last?.spoke ? quoted(say.spoke(last), textOf(last.spoke)) : []),
   ];

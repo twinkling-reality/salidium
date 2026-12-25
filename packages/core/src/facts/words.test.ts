@@ -1,6 +1,7 @@
 import type {
   After,
   ChangedFile,
+  OtherChange,
   PageTurn,
   Run,
   SessionPage,
@@ -217,6 +218,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'offline',
   'restart',
   'shared',
+  'notAll',
   'deleted',
   'outdated',
 ];
@@ -1134,6 +1136,19 @@ describe('after a run', () => {
     );
   });
 
+  it('counts all changes of other sessions, also those whose files are not named', () => {
+    const one: OtherChange = { path: 'a.ts', at, session: 'x', tree: 'same' };
+    const day = say.shownAt({ at });
+    expect(say.other([], day)).toBeUndefined();
+    expect(say.other([one, { ...one, at: '2026-12-24T09:55:00.000Z' }], day)).toBe(
+      'Changed later by another session in this folder, most recently at 09:55.',
+    );
+    const sum = { sessions: 20, at: '2026-12-24T10:40:00.000Z', trees: ['same', 'other'] } as const;
+    expect(say.other([one], day, { ...sum, trees: [...sum.trees] })).toBe(
+      'Changed later by 20 other sessions in this folder and in another working tree of this repository, most recently at 10:40.',
+    );
+  });
+
   it('offers no command to repeat when only texts for people changed', () => {
     const text: After = { ...nothing, changed: [{ path: 'README.md', at, kind: 'text' }] };
     expect(say.repeat(text)).toBeUndefined();
@@ -1153,6 +1168,16 @@ it('counts one of a thing as one', () => {
   ).toBe('Another agent answered after 1 second, claude-opus-5');
   expect(say.left({ text: '', left: 1 })).toBe('Show 1 more character');
   expect(say.gap({ n: 1 })).toBe('1 character is missing here in the record.');
+  expect(say.notAll({ left: 1 })).toBe(
+    '1 character in the middle of this command is left out here.',
+  );
+});
+
+it('says how much of a long command that waits is left out', () => {
+  expect(say.notAll({ left: 1_052 })).toBe(
+    '1,052 characters in the middle of this command are left out here.',
+  );
+  expect(say.notAll({})).toBeUndefined();
 });
 
 it('calls a request whole only when nothing of it is missing', () => {

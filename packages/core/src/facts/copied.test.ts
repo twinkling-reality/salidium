@@ -512,6 +512,37 @@ describe('lists in what was recorded', () => {
     expect(line(scripts(60))).toMatch(/ tools\/rewrite-59\.py, and 10 more commands$/);
   });
 
+  it('name of other sessions no file outside of the folder of this one', () => {
+    const at = '2026-08-16T11:40:00.000Z';
+    const others = ['/repo/server/src/a.ts', 'src/b.ts', '/repo/lib/c.ts'].map(
+      (path, n): OtherChange => ({
+        ...{ path, at, session: `claude-code:secret-${n}`, name: 'Buy the shares' },
+        tree: 'same',
+      }),
+    );
+    const text = (list: OtherChange[]) =>
+      recordedLines(
+        say,
+        sessionFrom(
+          (b) => [
+            b.turnStarted('Do it'),
+            b.command('c0', 'npx vitest run', PASSED, { exitCode: 0 }),
+            b.turnEnded('Done.'),
+          ],
+          { others: list },
+        ).page,
+      ).join('\n');
+    const said = (more: string) =>
+      new RegExp(
+        `Changed later by 3 other sessions in this folder, most recently at 11:40: ${more}\n`,
+      );
+    expect(text(others)).toMatch(said('src/b\\.ts, and 2 more files'));
+    expect(text(others.map((one) => ({ ...one, path: `/repo${one.path}` })))).toMatch(
+      said('3 files'),
+    );
+    expect(text(others)).not.toMatch(/server|lib|secret|shares/);
+  });
+
   it('count every rest that the page left out', () => {
     const { page } = examplePages.changedAfter;
     const { facts } = page;

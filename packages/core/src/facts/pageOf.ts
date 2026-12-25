@@ -15,6 +15,7 @@ import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, opening, plain, replaced, sentences } from './answerText.ts';
 import { bytesOf, lessOf, most, room } from './size.ts';
+import { theirsOf } from './theirs.ts';
 import {
   allRuns,
   type Checked,
@@ -112,6 +113,20 @@ const WAITS = { permission: 'permission', question: 'answer', input: 'person' } 
 /** What Claude Code writes in the place of a model at the messages that it made itself. */
 const NO_MODEL = '<synthetic>';
 
+/** So much of a command that waits stands on the page: its beginning, and what it does at last. */
+const SHOWN = { start: 3_000, end: 1_000 } as const;
+
+function shownOf(command: string): Pick<Waits, 'command' | 'left'> {
+  if (command.length <= SHOWN.start + SHOWN.end) return { command };
+  // Half of a pair is no sign.
+  const start = command.slice(0, SHOWN.start).replace(/[\uD800-\uDBFF]$/, '');
+  const end = command.slice(-SHOWN.end).replace(/^[\uDC00-\uDFFF]/, '');
+  return {
+    command: `${start}\n…\n${end}`,
+    left: command.length - start.length - end.length,
+  };
+}
+
 /** What the agent waits for. The question itself is answered in the program where it runs. */
 function waitsFor({ state, around }: Read): Pick<SessionPage, 'waits'> {
   const { waiting } = state;
@@ -123,9 +138,7 @@ function waitsFor({ state, around }: Read): Pick<SessionPage, 'waits'> {
     for: WAITS[waiting.kind],
     since: waiting.since,
     ...(waiting.summary ? { words: waiting.summary } : {}),
-    ...(command
-      ? { command: command.length > 4_000 ? `${command.slice(0, 4_000)}…` : command }
-      : {}),
+    ...(command ? shownOf(command) : {}),
     ...(more > 0 ? { more } : {}),
   };
   return { waits };
@@ -258,20 +271,17 @@ function factsOf(from: Read, size: Size): Facts {
   });
   const hasRun = last.length > 0;
   const changed = new Map(sure.map((file) => [pathIn(state, file.path), file.lastChangedAt]));
-  const others = hasRun
-    ? []
-    : (around.others ?? []).filter(({ path, at }) => (changed.get(path) ?? at) < at);
+  const taken = theirsOf(hasRun ? [] : (around.others ?? []), work.own)(
+    n,
+    ({ path, at }) => (changed.get(path) ?? at) < at,
+  );
   const all = changedNumbers(state, sure);
   // A line that does not fit is counted and not cut, because the number may stand in the rest.
   const numbers = most(
     all.filter(({ before, now }) => before.length + now.length <= 600),
     n,
   );
-  const [started, taken, pauses] = [
-    most(facts.started, n),
-    most(others, n),
-    most(around.pauses ?? [], n),
-  ];
+  const [started, pauses] = [most(facts.started, n), most(around.pauses ?? [], n)];
   return {
     known:
       hasRun || facts.started.length
@@ -290,6 +300,7 @@ function factsOf(from: Read, size: Size): Facts {
     // Trials and runs beside `git stash` wait for the new judges.
     apart: [],
     others: taken.list,
+    ...(taken.sum ? { otherSum: taken.sum } : {}),
     ...(around.uncompared ? { uncompared: around.uncompared } : {}),
     cut: hasRun ? 0 : commands.filter((one) => one.isCut).length,
     numbers: numbers.list,
