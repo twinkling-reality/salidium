@@ -6,6 +6,7 @@ import { clamp, glide, mix, part, scatter, settle, smooth } from "./numbers.ts";
 import { restOf, statusAt, type Status, type Stroke, strokes, track, type Track } from "./recordLayout.ts";
 import { SANS, type Scene } from "./scene.ts";
 import { CLAIM, TESTS } from "./session.ts";
+import { spacedWidth } from "./spaced.ts";
 import { handleAt, RISE } from "./timeline.ts";
 
 /*
@@ -30,12 +31,11 @@ const SPACING = -0.042;
 /** One, two or three rows of words: whichever makes the letters largest. */
 function setClaim(g: CanvasRenderingContext2D, width: number, room: number) {
   g.font = `520 100px ${SANS}`;
-  g.letterSpacing = `${SPACING * 100}px`;
   const [all, tests, pass] = [`\u201c${WORDS[0]}`, WORDS[1], `${WORDS[2]}\u201d`];
   const ways = [[`${all} ${tests} ${pass}`], [`${all} ${tests}`, pass], [all, tests, pass]].map((lines) => {
     const wide = Math.max(...lines.map((text) => {
       const box = g.measureText(text);
-      return box.actualBoundingBoxLeft + box.actualBoundingBoxRight;
+      return box.actualBoundingBoxLeft + box.actualBoundingBoxRight + (text.length - 1) * SPACING * 100;
     }));
     return { lines, size: Math.min(230, (width / wide) * 100, room / (lines.length * 0.98 + 0.04)) };
   });
@@ -79,18 +79,18 @@ export function createRecord(scene: Scene) {
       const room = base - (low ? 100 : 154) - (low ? 44 : 76);
       const { lines, size } = setClaim(g, line.end - line.start, room);
       g.font = `520 ${size}px ${SANS}`;
-      g.letterSpacing = `${SPACING * size}px`;
+      const spacing = SPACING * size;
       const top = clamp(height * 0.11, low ? 24 : 40, Math.max(24, room + 40 - lines.length * size)) + size * 0.76;
       const texts = lines.map((text, n) => ({
         text,
         x: line.start + g.measureText(text).actualBoundingBoxLeft,
         y: top + n * size * 0.98,
       }));
-      const before = lines.length > 1 ? 0 : texts[0].x + g.measureText(lines[0].slice(0, lines[0].lastIndexOf(" ") + 1)).width - 6;
+      const before = lines.length > 1 ? 0 : texts[0].x + spacedWidth(g, lines[0].slice(0, lines[0].lastIndexOf(" ") + 1), spacing) - 6;
       g.restore();
       const last = texts[texts.length - 1].y;
       type = {
-        ...cutType(texts, width, last + size * 0.3, Math.max(small ? 2 : 3, Math.round(size / 34)), `520 ${size}px ${SANS}`, `${SPACING * size}px`, ink.ink),
+        ...cutType(texts, width, last + size * 0.3, Math.max(small ? 2 : 3, Math.round(size / 34)), `520 ${size}px ${SANS}`, spacing, ink.ink),
         size,
       };
       rows = type.rows.map((row, n) => ({

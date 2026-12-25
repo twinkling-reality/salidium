@@ -164,6 +164,14 @@ for (const viewport of [DESKTOP, PHONE, { width: 320, height: 640 }]) {
 // 1440 by 900 at 200 percent is 720 by 450.
 story("at 200 percent zoom three pictures tell the story", { viewport: { width: 720, height: 450 } }, still);
 
+story("a browser that cannot paint the stage shows three pictures", {
+  prepare: (page) => page.addInitScript(() => delete CanvasRenderingContext2D.prototype.roundRect),
+}, async (page) => {
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await still(page);
+  assert.deepEqual(await scripts(page), [], "the moving story was fetched");
+});
+
 story("the pictures come back when the moving story cannot be had", {
   prepare: (page) => page.route(/\/play[-.][^/]*\.js/, (route) => route.abort()),
 }, async (page) => {

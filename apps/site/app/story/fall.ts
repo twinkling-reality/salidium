@@ -102,12 +102,13 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
       const box = word.getBoundingClientRect();
       g.font = font;
       const measured = g.measureText("salidium");
-      const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measured;
+      // What the font itself says, for browsers that do not pass it on.
+      const { fontBoundingBoxAscent: ascent = size * 0.97, fontBoundingBoxDescent: descent = size * 0.25 } = measured;
       const middle = box.top - name.getBoundingClientRect().top + box.height / 2;
       // Where the browser puts it: it rounds what the font says about its height.
       const base = middle + (Math.round(ascent) - Math.round(descent)) / 2;
       const line = [{ text: "salidium", x: parseFloat(style.marginLeft), y: base }];
-      type = cutType(line, width, base + size * 0.02, Math.max(3, Math.round(size / 46)), font, style.letterSpacing, scene.ink.ink);
+      type = cutType(line, width, base + size * 0.02, Math.max(3, Math.round(size / 46)), font, parseFloat(style.letterSpacing), scene.ink.ink);
       pieces = [];
     },
 

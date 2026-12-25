@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useRef } from "react";
-import { MOVES } from "./moves";
+import { canMove, MOVES } from "./moves";
 
 /**
  * Decides whether the story moves. What moves it is another file, and it is fetched when the reader
@@ -11,6 +11,7 @@ export function StoryStage({ children }: { children: ReactNode }) {
   const pin = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!canMove()) return;
     const root = document.documentElement;
     const track = pin.current!.parentElement!;
     const moves = matchMedia(MOVES);

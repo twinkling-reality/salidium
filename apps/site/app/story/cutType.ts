@@ -1,6 +1,7 @@
 import { type Colour, paint, pill } from "./ink.ts";
 import { type Spring, spring } from "./motion.ts";
 import { clamp, mix, scatter, smooth } from "./numbers.ts";
+import { writeSpaced } from "./spaced.ts";
 
 /*
  * Letters made of lines. The text is drawn once and cut into rows. A row in its place is a part of
@@ -24,16 +25,15 @@ export type TextLine = { text: string; x: number; y: number };
 
 export const density = () => Math.min(2, devicePixelRatio || 1);
 
-function draw(lines: TextLine[], w: number, h: number, scale: number, font: string, spacing: string, ink: Colour) {
+function draw(lines: TextLine[], w: number, h: number, scale: number, font: string, spacing: number, ink: Colour) {
   const image = document.createElement("canvas");
   image.width = Math.ceil(w * scale);
   image.height = Math.ceil(h * scale);
   const g = image.getContext("2d", { willReadFrequently: scale === 1 })!;
   g.scale(scale, scale);
   g.font = font;
-  g.letterSpacing = spacing;
   g.fillStyle = paint(ink, 1);
-  for (const { text, x, y } of lines) g.fillText(text, x, y);
+  for (const { text, x, y } of lines) writeSpaced(g, text, x, y, spacing);
   return { image, g };
 }
 
@@ -43,7 +43,7 @@ export function cutType(
   h: number,
   pitch: number,
   font: string,
-  spacing: string,
+  spacing: number,
   ink: Colour,
 ): CutType {
   // The rows are found on a small copy. Reading back a large one would hold a slow phone up.

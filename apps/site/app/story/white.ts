@@ -7,6 +7,7 @@ import type { Orders } from "./orders.ts";
 import type { Record } from "./record.ts";
 import { SANS, type Scene } from "./scene.ts";
 import { type Shape, shapeAt, turnsAt } from "./shape.ts";
+import { spacedWidth, writeSpaced } from "./spaced.ts";
 import type { Stream } from "./stream.ts";
 import { POUR, RISE } from "./timeline.ts";
 import { writeLines } from "./written.ts";
@@ -19,20 +20,20 @@ const KEY_INDENT = KEY_LINES[0].words[0].at;
 export function createWhite(scene: Scene, stream: Stream, files: Files, orders: Orders, record: Record) {
   let labelWidth = 160;
 
-  function labelFont() {
+  /** Sets the font of the label and says how wide these words are. */
+  function labelOf(text: string) {
     const size = scene.low ? 16 : 20;
     scene.g.font = `480 ${size}px ${SANS}`;
-    scene.g.letterSpacing = `${size * -0.02}px`;
+    const spacing = size * -0.02;
+    return { spacing, width: spacedWidth(scene.g, text, spacing) };
   }
 
   function shapeNow(): Shape {
-    const { g, height, low, motion, point } = scene;
+    const { height, low, motion, point } = scene;
     const { lens } = stream;
     const { card } = orders;
     const { line, status, labelTop, x } = record;
-    labelFont();
-    labelWidth = motion.approach(labelWidth, g.measureText(status.text).width + (low ? 30 : 40), 16, 0.1);
-    g.letterSpacing = "0px";
+    labelWidth = motion.approach(labelWidth, labelOf(status.text).width + (low ? 30 : 40), 16, 0.1);
     const half = labelWidth / 2;
     const tall = low ? 38 : 46;
     const shape = shapeAt(point, {
@@ -141,12 +142,12 @@ export function createWhite(scene: Scene, stream: Stream, files: Files, orders: 
       if (point > POUR[0] && point < RISE[1]) drawKey(shape);
       const label = smooth((turnsAt(point).label - 0.8) / 0.2);
       if (label > 0) {
-        labelFont();
-        g.textAlign = "center";
+        const { text, tone } = record.status;
+        const { spacing, width } = labelOf(text);
+        g.textAlign = "left";
         g.textBaseline = "middle";
-        g.fillStyle = paint(ink[record.status.tone], label);
-        g.fillText(record.status.text, shape.x + shape.w / 2, shape.y + shape.h / 2 + 0.5);
-        g.letterSpacing = "0px";
+        g.fillStyle = paint(ink[tone], label);
+        writeSpaced(g, text, shape.x + (shape.w - width) / 2, shape.y + shape.h / 2 + 0.5, spacing);
       }
       g.restore();
     },
