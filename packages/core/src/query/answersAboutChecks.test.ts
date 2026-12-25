@@ -458,6 +458,20 @@ describe('the brief', () => {
       expect(brief(work)).toContain(says);
   });
 
+  it('says of a script that ran tests that what it covers is not known', () => {
+    const SCRIPT = run('sh scripts/check.sh', PASS);
+    const why = ', but what it covers is not known, so no recorded check is sure to cover ';
+    expect(brief([A, SCRIPT])).toContain(`${why}pay.ts.`);
+    expect(brief([A, edit('src/tax.ts'), edit('src/cart.ts'), SCRIPT])).toMatch(
+      new RegExp(`${why}\\w+\\.ts and 2 other edited files\\.`),
+    );
+  });
+
+  it('counts no document as verified that changed after the last check', () => {
+    expect(brief([A, TESTS, edit('README.md'), A])).toContain('(0/1 files verified)');
+    expect(brief([edit('README.md'), TESTS, A])).toContain('(1/2 files verified)');
+  });
+
   it('speaks of callers only when somebody looked for them', () => {
     expect(brief([A, TESTS])).toContain('No open review items remain; start diff review at');
   });

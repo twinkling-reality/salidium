@@ -1173,10 +1173,10 @@ export function composeCanvasBrief(
   const unneeded = nothingToCheck(files, view.changes);
   const claimConflictGroup = view.review.groups.find((g) => g.rule === 'claim-without-evidence');
   const verSegs: CanvasBriefSegment[] = [];
-  const coversNo = (file: FileRow) => {
+  const coversNo = (file: FileRow, why = ', so no recorded check covers ') => {
     const more = unverifiedFiles.length - 1;
     verSegs.push(
-      { kind: 'text', text: ', so no recorded check covers ' },
+      { kind: 'text', text: why },
       makeFileToken(file, { includeDelta: false, tone: 'warn' }),
     );
     if (more > 0)
@@ -1260,6 +1260,12 @@ export function composeCanvasBrief(
       if (unseen) {
         coversNo(topUnver);
         verSegs.push({ kind: 'text', text: '.' });
+      } else if (latestRun.outcome === 'pass' && latestRun.caveats.includes('scope-unknown')) {
+        coversNo(
+          topUnver,
+          ', but what it covers is not known, so no recorded check is sure to cover ',
+        );
+        verSegs.push({ kind: 'text', text: '.' });
       } else {
         verSegs.push(
           { kind: 'text', text: ' ran, but ' },
@@ -1269,7 +1275,7 @@ export function composeCanvasBrief(
             text:
               unverifiedFiles.length > 1
                 ? ` and +${unverifiedFiles.length - 1} more (${countedCount - unverifiedFiles.length}/${countedCount} files verified) lack a recorded full-scope passing check after their latest edit.`
-                : ` has no recorded full-scope check after its last edit that covers it (${files.length - 1}/${files.length} files verified).`,
+                : ` has no recorded full-scope check after its last edit that covers it (${countedCount - 1}/${countedCount} files verified).`,
           },
         );
       }
