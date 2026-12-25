@@ -21,6 +21,8 @@ export interface Told {
   ends: Map<string, Said[]> | undefined;
   /** The last words of the agent in a turn, whether it had ended or not. */
   spoke?: Map<string, Said & { id: string }>;
+  /** How the first words of the agent in a turn begin. */
+  opens?: Map<string, Said & { id: string }>;
   /** Commands that are too long for the state, whole, by the id of their call. */
   commands?: Map<string, string>;
   /** The entry that holds a request, or what was added to it, by its words. Only for cut ones. */
@@ -137,6 +139,9 @@ export function lastPrinted(output: string, cut: boolean): { text: string; tail?
   };
 }
 
+/** So much of a message tells whether it is the account at an end, or a piece of it. */
+export const OPENS = 200;
+
 /** What was recorded before the first turn has none. Its entries stand under this name. */
 export const NO_TURN = '';
 
@@ -166,6 +171,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
   told.ends ??= new Map();
   told.wordless ??= new Set();
   told.spoke ??= new Map();
+  told.opens ??= new Map();
   told.commands ??= new Map();
   told.requests ??= new Map();
   told.branches ??= [];
@@ -206,9 +212,11 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     const turn = event.turnId ?? told.turn ?? NO_TURN;
     const said = { at: event.ts };
     if (event.kind === 'agent.message' && event.text.trim()) {
-      const last = told.spoke.get(turn);
-      if (!last || last.at <= event.ts)
-        told.spoke.set(turn, { ...said, id: event.id, ...wordsOf(event.text.trim(), event.id) });
+      const words = { ...said, id: event.id, ...wordsOf(event.text.trim(), event.id) };
+      const [first, last] = [told.opens.get(turn), told.spoke.get(turn)];
+      if (!first || first.at > event.ts)
+        told.opens.set(turn, { ...said, id: event.id, text: words.text.slice(0, OPENS) });
+      if (!last || last.at <= event.ts) told.spoke.set(turn, words);
     }
     if (event.kind !== 'turn.ended' || event.outcome !== 'completed') continue;
     const text = event.lastMessage?.trim();

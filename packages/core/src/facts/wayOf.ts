@@ -19,6 +19,7 @@ import {
   eventsOf,
   isWithheld,
   keptOf,
+  OPENS,
   outputOf,
   readable,
   type Told,
@@ -161,7 +162,7 @@ function saidIn(events: readonly StoredEvent[], ends: readonly Words[]): Array<W
     // A long account is written down in pieces, each at the moment at which the request ends.
     const isEnd = ends.some(
       ({ text }) =>
-        text === words.text || (over.has(event.ts) && text.includes(words.text.slice(0, 200))),
+        text === words.text || (over.has(event.ts) && text.includes(words.text.slice(0, OPENS))),
     );
     return isEnd ? [] : [{ is: 'said', id: event.id, at: event.ts, ...words, seq: event.seq }];
   });
@@ -229,7 +230,12 @@ export function wayOf(
   const upTo = (index: number) => STEPS * Math.max(1, Math.ceil((index + 1) / STEPS));
   const helpers = Object.values(state.subagents).flatMap((lane): Array<Placed & HelperToBe> => {
     const steps = calls.filter((call) => call.agentId === lane.id);
-    const start = own.find((one) => one.kind === 'subagent.started' && one.subagentId === lane.id);
+    // Its start can be missing in a record that was read from its middle on.
+    const start = own.find(
+      (one) =>
+        (one.kind === 'subagent.started' || one.kind === 'subagent.ended') &&
+        one.subagentId === lane.id,
+    );
     if (!steps.length && !start) return [];
     return [{ lane, steps, at: lane.startedAt, seq: start?.seq ?? steps[0]?.seqCalled ?? 0 }];
   });

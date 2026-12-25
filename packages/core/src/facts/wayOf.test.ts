@@ -6,6 +6,7 @@ import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
 import { toldIn } from './told.ts';
 import { allLines, requestOfStep, wayOf as wayWith, wholeStep } from './wayOf.ts';
+import { wordsIn } from './words.ts';
 
 // Short lists of events, and the steps that a press on the page gives.
 
@@ -403,6 +404,65 @@ describe('another agent', () => {
     expect(way(tell, 'p1', { after: 'h1' })?.entries).toMatchObject([{ id: 'e1' }]);
     // A run or a file leads to its own step, however far down it stands.
     expect(helperIn(way(tell, 'p1', { step: 's420' }))?.steps).toHaveLength(450);
+  });
+});
+
+describe('a session without a step', () => {
+  const say = wordsIn('UTC');
+  const heading = (tell: Tell) => {
+    const { page } = sessionFrom(tell);
+    expect(page.way.steps).toBe(0);
+    return [say.way(page), say.whose(page)];
+  };
+
+  it('has an activity when other agents reported, because their words stand nowhere else', () => {
+    const report = 'Three ports are open.';
+    const tell: Tell = (b) => [
+      b.turnStarted('Check the ports'),
+      b.toolCalled('t1', 'Task', { kind: 'subagent', description: 'List them' }),
+      b.subagentStarted('h1', 'Explore', 'List them'),
+      b.subagentEnded('h1', report),
+      b.toolCompleted('t1', 'Task', { kind: 'subagent', status: 'completed', agentId: 'h1' }),
+      b.turnEnded('Three of them.'),
+    ];
+    expect(heading(tell)).toEqual([
+      '1 subagent',
+      'Comments and the reports of subagents are the agents’ own words.',
+    ]);
+    // The start of one can be missing, as in a session that was read from its middle on.
+    const late: Tell = (b) => [b.turnStarted('Check the ports'), b.subagentEnded('h1', report)];
+    expect(heading(late)[0]).toBe('1 subagent');
+    for (const one of [tell, late])
+      expect(helperIn(way(one))).toMatchObject({ report: { text: report }, steps: [] });
+  });
+
+  it('has an activity when the agent said something before its answer', () => {
+    const answer = `It is done. ${'And here is why. '.repeat(30)}`.trim();
+    const tell: Tell = (b) => [
+      b.turnStarted('Explain it'),
+      b.message('I think about it first.'),
+      b.message(answer),
+      b.turnEnded(answer),
+    ];
+    expect(heading(tell)).toEqual(['comments of the agent', 'Comments are the agent’s own words.']);
+    expect(way(tell)?.entries).toMatchObject([{ is: 'said', text: 'I think about it first.' }]);
+  });
+
+  it('has none when all that the agent said stands at the top already', () => {
+    const answer = `It is done. ${'And here is why. '.repeat(30)}`.trim();
+    const tells: Tell[] = [
+      (b) => [b.turnStarted('Explain it'), b.message(answer), b.turnEnded(answer)],
+      (b) => [b.turnStarted('Explain it'), b.message('OK'), b.turnEnded('OK')],
+      // A long account is written down in pieces at the moment of its end.
+      (b) => {
+        const [piece, end] = [b.message(answer.slice(0, 300)), b.turnEnded(answer)];
+        return [b.turnStarted('Explain it'), { ...piece, ts: end.ts }, end];
+      },
+      // It was stopped, and its last message stands there instead of an answer.
+      (b) => [b.turnStarted('Explain it'), b.message('I think about it.')],
+      (b) => [b.turnStarted('Explain it')],
+    ];
+    for (const tell of tells) expect(heading(tell)).toEqual([undefined, undefined]);
   });
 });
 
