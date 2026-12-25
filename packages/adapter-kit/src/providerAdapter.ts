@@ -31,6 +31,12 @@ export interface RecordParser {
 export interface HookParseContext {
   /** Exact UTC millisecond time the daemon received the payload (hooks carry no timestamps). */
   receivedAt: CanonicalTimestamp;
+  /**
+   * The name of this one run of the hook. No other run has it, and it is the same when the same run
+   * reaches the daemon twice. Absent for a hook that came without one: an id is then made up, because
+   * the time does not tell two apart that arrive together.
+   */
+  run?: string;
 }
 
 /** The call a result hook reports on. */
