@@ -593,7 +593,10 @@ export interface Found {
   more?: number;
   /** Where the next answer goes on. Absent: all sessions were searched. */
   next?: string;
-  /** Sessions of which only a part is searched, and sessions that are not read yet. */
+  /**
+   * Sessions of which a request, an answer, the name of a file or a command is searched only in part,
+   * and sessions that are not read yet.
+   */
   part: number;
   waiting: number;
 }

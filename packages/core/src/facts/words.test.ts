@@ -1516,13 +1516,20 @@ describe('small texts', () => {
     ]);
     const found = { word: 'limit', of: 8, part: 0, waiting: 0 };
     const hit = { id: 'a', in: 'answer' as const, text: 'the limit', project: 'atlas' };
-    expect(say.found({ ...found, hits: [hit] })).toBe('“limit” occurs in 1 of 8 sessions.');
+    expect(say.found({ ...found, hits: [hit] })).toBe('“limit” was found in 1 of 8 sessions.');
     expect(say.found({ ...found, hits: [hit], more: 4 })).toBe(
-      '“limit” occurs in 5 of 8 sessions.',
+      '“limit” was found in 5 of 8 sessions.',
     );
     expect(say.found({ ...found, hits: [] })).toBe(
-      '“limit” occurs in none of 8 sessions. The search covered names, projects, requests, answers, steps, commands, results, files and changed lines.',
+      '“limit” was not found in any of 8 sessions. The search covers names, projects, requests, answers, steps, commands, results, files and changed lines. Of long results and of earlier changes to a file only a part is kept.',
     );
+    expect([
+      say.found({ ...found, of: 1, hits: [hit] }),
+      say.found({ ...found, of: 1, hits: [] })?.split('. ')[0],
+    ]).toEqual([
+      '“limit” was found in the only session.',
+      '“limit” was not found in the only session',
+    ]);
     expect([say.unfound(28, 28), say.unfound(1, 1), say.unfound(500, 5_000)]).toEqual([
       'The list shows all 28 sessions.',
       'The list shows the only session.',

@@ -60,10 +60,16 @@ const ORDER = Object.keys(SECTIONS) as Section[];
 
 /*
  * The form in which they are kept: a form feed between two sections, a line end between two pieces,
- * and in front a vertical tab when only a part of the session is here. No piece holds one of these
- * signs and no typed word can, so the search never takes the form for the text.
+ * and in front a vertical tab when something is missing that a person would look for. No piece holds
+ * one of these signs and no typed word can, so the search never takes the form for the text.
  */
 const [NEXT_SECTION, NEXT_PIECE, ONLY_A_PART] = ['\f', '\n', '\v'];
+
+/**
+ * Only what is missing of these counts. Of long results, of earlier changes and of what the agent said
+ * on the way something is missing in nearly every session, so that would tell nobody anything.
+ */
+const COUNTED: ReadonlySet<Section> = new Set(['request', 'answer', 'file', 'command']);
 
 export const isOnlyAPart = (words: string): boolean => words.startsWith(ONLY_A_PART);
 
@@ -254,19 +260,23 @@ function beginning(piece: string, bytes: number): string {
  */
 export function sessionWords(state: RunState): StoredWords {
   let isPart = false;
-  const texts = textsOf(state, () => {
-    isPart = true;
-  });
+  let now: Section = 'branch';
+  const isMissing = (): void => {
+    isPart ||= COUNTED.has(now);
+  };
+  // The texts of a section are made while it is read.
+  const texts = textsOf(state, isMissing);
   const home = homeOf(state.cwd, state.repoRoot, state.worktree?.mainRoot);
   // Without the signs between the sections and the one in front.
   let left = MOST_BYTES - ORDER.length;
   // What stands in an earlier section is found there, so it is not kept a second time.
   const kept = new Set<string>();
   const sections = ORDER.map((section) => {
+    now = section;
     const out: string[] = [];
     for (const text of texts[section]()) {
       const pieces = inPieces(shortHome(text, home));
-      if (pieces.length > 1) isPart = true;
+      if (pieces.length > 1) isMissing();
       for (const piece of pieces) {
         if (!piece || kept.has(piece)) continue;
         kept.add(piece);
@@ -274,7 +284,7 @@ export function sessionWords(state: RunState): StoredWords {
         if (bytes > left) {
           out.push(beginning(piece, left - 1));
           left = 0;
-          isPart = true;
+          isMissing();
           return out.join(NEXT_PIECE);
         }
         out.push(piece);
@@ -417,7 +427,7 @@ const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}\p{So}]+/g
  */
 function textsOf(
   state: RunState,
-  /** Something is recorded that is not among the texts. */
+  /** Of what is read now, something is recorded that is not among the texts. */
   isMissing: () => void,
 ): Record<Section, () => Iterable<string>> {
   const clean = cleanerOf(state);
@@ -445,9 +455,7 @@ function textsOf(
     cut(state.provider === 'codex' && text.length > 480 && !isCut(text) ? `${text}${CUT}` : text);
   const printedBy = (step: Activity | undefined, text = ''): string => {
     if (!text) return '';
-    if (clean.canPrint(step)) return cut(text, (whole) => clean.output(step, whole));
-    isMissing();
-    return '';
+    return clean.canPrint(step) ? cleanCut(text, (whole) => clean.output(step, whole)) : '';
   };
   /** The end of what a failed check printed. The end of a long output begins inside of a word too. */
   const lastPrinted = ({ callId, failureExcerpt = '' }: Verification): string => {
@@ -486,10 +494,7 @@ function textsOf(
     for (const hunk of lastHunks) {
       const lines: string[] = [];
       for (const line of hunk.lines) {
-        if (read > MOST_READ) {
-          isMissing();
-          break;
-        }
+        if (read > MOST_READ) break;
         // Cut far behind what is kept of it, so that no secret in there is cut before it is known.
         const most = line.slice(0, 5 * LONGEST_LINE);
         lines.push(most);
@@ -499,7 +504,6 @@ function textsOf(
         const sign = lines[i]?.charAt(0) ?? '';
         // A line can also be a note that the file has no line end.
         if (!/[-+ ]/.test(sign)) continue;
-        if (line.length > LONGEST_LINE) isMissing();
         yield [sign, line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)}${CUT}` : line];
       }
     }
@@ -520,7 +524,10 @@ function textsOf(
         state.claims.filter(({ phase, agentId }) => phase === 'final' && !agentId),
         ({ turnId }) => turnId,
       );
-      for (const { id, lastMessage, latest, activityIds } of turns) {
+      for (const { id, lastMessage, latest, activityIds, endedAt, endInferred } of turns) {
+        // Without a recorded end the newest message stands for the answer, and the state holds its
+        // first line. Of a request that was stopped or that failed it was said on the way.
+        if (!lastMessage && latest && (!endedAt || endInferred)) isMissing();
         yield* lastMessage ? answer(lastMessage) : [cut(latest)];
         // The program can end a request twice. The state keeps the later account, and of the one
         // before it the sentences.
@@ -546,12 +553,13 @@ function textsOf(
         const { input, reading, title } = step;
         if (input.kind === 'command') {
           yield reading ? cut(input.command, clean.command) : clean.command(input.command);
-          yield cut(input.description);
+          yield cleanCut(input.description ?? '', clean.text);
         } else if (input.kind === 'other')
-          yield cut(title, (whole) => clean.call(step, whole).title);
+          yield cleanCut(title, (whole) => clean.call(step, whole).title);
         else for (const text of givenTo(clean.call(step, title).input)) yield text ?? '';
       }
-      for (const { description, agentType } of helpers) yield cut(description ?? agentType);
+      for (const { description, agentType } of helpers)
+        yield cleanCut(description ?? agentType ?? '', clean.text);
     },
     *said() {
       for (const { text } of state.plan.items) yield* answer(text);
@@ -567,9 +575,7 @@ function textsOf(
       for (const { id, headline, latest } of turns) {
         const kept = lettersOf((sentences.get(id) ?? []).map(({ text }) => text).join(' '));
         for (const line of [latest, headline]) {
-          if (!line || isInAccount(line, id)) continue;
-          isMissing();
-          if (!kept.includes(lettersOf(line))) yield cut(line);
+          if (line && !isInAccount(line, id) && !kept.includes(lettersOf(line))) yield cut(line);
         }
       }
     },
@@ -577,18 +583,10 @@ function textsOf(
       // The page shows them too, but a person rather remembers what was changed.
       const unchanged: string[] = [];
       for (const file of files) {
-        let count = 0;
         for (const [sign, line] of linesOf(file)) {
-          if (sign === ' ') {
-            unchanged.push(line);
-            continue;
-          }
-          count += 1;
-          yield line;
+          if (sign === ' ') unchanged.push(line);
+          else yield line;
         }
-        // The state holds the lines of the last change of a file, and often none of one that a command
-        // changed or that was written whole.
-        if (file.linesUnknown || count < file.linesAdded + file.linesRemoved) isMissing();
       }
       yield* unchanged;
     },

@@ -129,7 +129,7 @@ describe('the words of a session', () => {
       'printed: Two sums are off by one.',
       'printed: a.ts',
     ]);
-    expect(isOnlyAPart(words)).toBe(true);
+    expect(isOnlyAPart(words)).toBe(false);
   });
 
   it('hold the first and the newest message of a request by their first lines', () => {
@@ -146,10 +146,10 @@ describe('the words of a session', () => {
       'answer: Weighing it',
       'answer: Looking for the mango',
     ]);
-    expect(isOnlyAPart(words)).toBe(true);
+    expect(isOnlyAPart(words)).toBe(false);
   });
 
-  it('are a part when one message between two others does not stand in the account', () => {
+  it('hold a message between two others that does not stand in the account', () => {
     const words = wordsOf((b) => [
       b.turnStarted('Go'),
       b.message('The tax is added.'),
@@ -162,7 +162,7 @@ describe('the words of a session', () => {
       'answer: The tax is added. The build is ✅ now. All tests pass.',
       'answer: The build is ❌ now.',
     ]);
-    expect(isOnlyAPart(words)).toBe(true);
+    expect(isOnlyAPart(words)).toBe(false);
   });
 
   it('are the whole session when the agent said nothing beside its account', () => {
@@ -419,7 +419,7 @@ describe('the words of a session', () => {
     expect(listed(words)).toEqual(['command: ls', 'printed: Installing…']);
   });
 
-  it('are a part when they hold a long report of Codex, which has no sign where it was cut', () => {
+  it('mark where a long report of Codex was cut, which has no sign there', () => {
     const b = new EventBuilder('codex:test');
     const report = `Two sums are off by one. ${'word '.repeat(140)}`.slice(0, 600);
     const events = [
@@ -429,7 +429,6 @@ describe('the words of a session', () => {
     ];
     const own = { sessionId: b.sessionId, provider: 'codex' as const, providerSessionId: 'test' };
     const { words } = sessionWords(replayEvents(createInitialState(own), events).state);
-    expect(isOnlyAPart(words)).toBe(true);
     expect(listed(words).at(-1)).toMatch(/^printed: Two sums .* word…$/);
   });
 
@@ -573,7 +572,7 @@ describe('the words of an answer', () => {
   });
 });
 
-describe('a session of which only a part is kept', () => {
+describe('a session is searched only in part when a gap is where a person would look', () => {
   const LEFT_OUT = '… [812 chars omitted by Salidium] …';
   const lines = ['-a', '+b'];
   const DOTS = `${'Wait and '.repeat(20)}wait…`;
@@ -589,28 +588,69 @@ describe('a session of which only a part is kept', () => {
     ],
     [
       'a message on the way is a sign in front of code',
-      true,
+      false,
       (b) => [b.turnStarted('Go'), b.message('...\n\n```\ncode\n```'), b.turnEnded('Done.')],
     ],
     ['the middle of a request is left out', true, (b) => [b.turnStarted(`a\n${LEFT_OUT}\nb`)]],
-    ['something is withheld', true, (b) => [b.command('c', 'cat .env', 'W=1')]],
-    ['a result came without its call', true, (b) => b.command('c', 'ls', 'a.ts').slice(1)],
-    ['an output is longer', true, (b) => [b.command('c', 'ls', 'word '.repeat(100))]],
+    ['something is withheld', false, (b) => [b.command('c', 'cat .env', 'W=1')]],
+    ['a result came without its call', false, (b) => b.command('c', 'ls', 'a.ts').slice(1)],
+    ['an output is longer', false, (b) => [b.command('c', 'ls', 'word '.repeat(100))]],
     [
       'an output is longer, and a secret stands where it was cut',
-      true,
+      false,
       (b) => [b.command('c', 'ls', `${'word '.repeat(42)}API_KEY=production-value-of-the-server.`)],
     ],
+    [
+      'the agent said something on the way',
+      false,
+      (b) => [b.turnStarted('Go'), b.message('I look at the tax.'), b.turnEnded('Done.')],
+    ],
+    [
+      'the agent spoke, and the person stopped it',
+      false,
+      (b) => [
+        b.turnStarted('Go'),
+        b.message('I look at the tax.\nThen at the total.'),
+        b.raw({ id: 'end', kind: 'turn.ended', outcome: 'interrupted' }),
+      ],
+    ],
+    [
+      'the agent spoke, and no end of the request is recorded',
+      true,
+      (b) => [
+        b.turnStarted('Go'),
+        b.message('The tax is in.\nSo is the total.'),
+        b.turnStarted('And?'),
+      ],
+    ],
+    [
+      'there is too much of what was printed',
+      false,
+      (b) =>
+        Array.from({ length: 600 }, (_, i) =>
+          b.command(`c${i}`, 'ls', `${i} ${'word '.repeat(45)}`),
+        ).flat(),
+    ],
+    [
+      'an answer was replaced',
+      true,
+      (b) => [
+        b.turnStarted('Go'),
+        b.message('The tax is rounded.'),
+        b.turnEnded('The tax is rounded.'),
+        b.raw({ id: 'end', kind: 'turn.ended', outcome: 'completed', lastMessage: 'Ended.' }),
+      ],
+    ],
     ['a command is longer', true, (b) => [b.command('c', 'echo '.repeat(400), '')]],
-    ['a line is longer', true, (b) => [b.edit('e', '/a.ts', 1, 0, [`+${'word '.repeat(300)}`])]],
+    ['a line is longer', false, (b) => [b.edit('e', '/a.ts', 1, 0, [`+${'word '.repeat(300)}`])]],
     [
       'a file was changed twice',
-      true,
+      false,
       (b) => [b.edit('e', '/a.ts', 1, 1, lines), b.edit('f', '/a.ts', 1, 0, ['+c'])],
     ],
     [
       'it was, and lines beside the last change are held',
-      true,
+      false,
       (b) => [
         b.edit('e', '/a.ts', 1, 1, lines),
         b.edit('f', '/a.ts', 1, 0, [' x', '+c', ' y', ' z']),
@@ -618,7 +658,7 @@ describe('a session of which only a part is kept', () => {
     ],
     [
       'a file was written whole',
-      true,
+      false,
       (b) => [
         b.toolCalled('w', 'Write', { kind: 'fileWrite', path: '/a.ts' }),
         b.toolCompleted('w', 'Write', {
@@ -629,7 +669,7 @@ describe('a session of which only a part is kept', () => {
         }),
       ],
     ],
-    ['a command changed a file', true, (b) => [b.command('c', "sed -i '' s/a/b/ a.ts", '')]],
+    ['a command changed a file', false, (b) => [b.command('c', "sed -i '' s/a/b/ a.ts", '')]],
     ['there is too much', true, (b) => [b.turnStarted('word '.repeat(20_000)), b.turnEnded('ok')]],
   ];
   it.each(cases)('%s: %s', (_, only, happened) => {
@@ -694,12 +734,6 @@ describe('the room for the words of a session', () => {
     if (hunk) hunk.lines = lines;
     expect(listed(sessionWords(state).words)).toEqual(['file: /repo/app/a.csv', 'line: 0,0']);
     expect(read).toBeLessThan(100_000);
-  });
-
-  it('says so when it leaves out lines beside a change', () => {
-    const many = Array<string>(60_000).fill(' 0,0');
-    const words = wordsOf((b) => [b.edit('e1', '/repo/app/a.csv', 1, 0, ['+1,1', ...many])]);
-    expect(isOnlyAPart(words)).toBe(true);
   });
 });
 
@@ -922,7 +956,6 @@ describe('what Salidium withholds', () => {
     const { words } = sessionWords(state);
     expect(words).toContain('word');
     expect(words).not.toContain(half.slice(0, 13));
-    expect(isOnlyAPart(words)).toBe(true);
   });
 
   it('is no more than that: another script and another moved file are words', () => {

@@ -28,10 +28,10 @@ test('the daemon finds a word, says that one is nowhere, and what it cannot sear
 
   await findsLater('orders endpoints take', 'claude-code:e2e-fanout', 'take a cursor now');
   await expect(rows(page)).toHaveCount(1);
-  await expect(page.locator('.sp-view')).toContainText('occurs in 1 of');
+  await expect(page.locator('.sp-view')).toContainText('was found in 1 of');
 
   await field(page).fill('rhubarb');
-  await expect(page.locator('.sp-view')).toContainText('“rhubarb” occurs in none of');
+  await expect(page.locator('.sp-view')).toContainText('“rhubarb” was not found in any of');
   await expect(rows(page)).toHaveCount(0);
 
   // Its agent is at work. So its names are searched and what it says is not.
@@ -39,7 +39,7 @@ test('the daemon finds a word, says that one is nowhere, and what it cannot sear
   await expect(rowOf(page, SESSION)).toBeVisible();
   await field(page).fill('scale is broken');
   daemon.record(SESSION, (agent) => agent.message('The scale is broken.'));
-  await expect(page.locator('.sp-view')).toContainText('occurs in none of');
+  await expect(page.locator('.sp-view')).toContainText('was not found in any of');
   await expect(page.locator('.sp-note').first()).toContainText('not searchable yet');
   daemon.record(SESSION, (agent) => agent.turnEnded('It weighs 3 kg.'));
   await findsLater('scale is broken', SESSION, 'The scale is broken.');

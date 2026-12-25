@@ -722,16 +722,17 @@ describe('a title that an older Salidium stored', () => {
 });
 
 describe('the numbers of an answer', () => {
-  const long = { printed: 'word '.repeat(100) };
+  const LONG = 'word '.repeat(500);
 
   it('tell apart what was searched, only in part, and not yet', async () => {
     const { store } = storeOf(
       [
         { id: 'found', texts: { request: 'mango' } },
-        { id: 'found in a part', texts: { request: 'mango', ...long } },
+        { id: 'found in a part', texts: { request: 'mango', command: LONG } },
         { id: 'found by name, not read yet', title: 'Mango' },
         { id: 'whole', texts: { request: 'apple' } },
-        { id: 'in part', texts: long },
+        { id: 'in part', texts: { command: LONG } },
+        { id: 'whole, with a long result', texts: { printed: LONG } },
         { id: 'at work', latestSeq: 10, texts: { request: 'apple' } },
         { id: 'not read yet' },
         { id: 'unreadable' },
@@ -746,7 +747,7 @@ describe('the numbers of an answer', () => {
       'found',
       'found in a part',
     ]);
-    expect({ ...found, hits: 3 }).toEqual({ word: 'mango', of: 9, hits: 3, part: 3, waiting: 1 });
+    expect({ ...found, hits: 3 }).toEqual({ word: 'mango', of: 10, hits: 3, part: 3, waiting: 1 });
   });
 
   it('count what is found and not listed', async () => {

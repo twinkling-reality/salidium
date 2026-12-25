@@ -1445,11 +1445,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       s(
         'If a session does not appear, the agent may not be connected to Salidium. This request asks it to check the setup.',
       ),
+    /** "Found" and not "occurs": of a long result only a part is kept, so it can be in more of them. */
     found: ({ word, of, hits: { length }, more }: Found) =>
       s(
         length
-          ? `“${word}” occurs in ${num(length + (more ?? 0))} of ${num(of)} sessions.`
-          : `“${word}” occurs in none of ${num(of)} sessions. The search covered names, projects, requests, answers, steps, commands, results, files and changed lines.`,
+          ? `“${word}” was found in ${of === 1 ? 'the only session' : `${num(length + (more ?? 0))} of ${num(of)} sessions`}.`
+          : `“${word}” was not found in ${of === 1 ? 'the only session' : `any of ${num(of)} sessions`}. The search covers names, projects, requests, answers, steps, commands, results, files and changed lines. Of long results and of earlier changes to a file only a part is kept.`,
       ),
     /** While a search over many sessions goes on. */
     searching: (done: number, all: number) =>
@@ -1463,7 +1464,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
             ? 'The list shows the only session.'
             : `The list shows all ${many(all, 'session')}.`,
       ),
-    /** What the search did not reach. */
+    /**
+     * What the search did not reach. `part` counts the sessions with a gap in a request, an answer, the
+     * name of a file or a command.
+     */
     unsearched: ({ part, waiting }: Found) =>
       maybe(
         [
