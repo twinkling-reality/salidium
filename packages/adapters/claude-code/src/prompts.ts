@@ -1,4 +1,5 @@
 import { asObject, asString } from '@salidium/adapter-kit';
+import { typedCommand, withoutProgramValues } from '@salidium/core';
 
 const NOTICE_OPENS =
   /^\s*(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\]|<(?:task-notification|bash-input|bash-stdout|bash-stderr)>)/;
@@ -26,6 +27,28 @@ export function isMachineNotice(text: string, origin: unknown): boolean {
   return /^\s*(?:Read the output file to retrieve [^\n]*\s*)?$/.test(text.slice(end));
 }
 
+/** The program escapes these three signs in what it puts between tags of its own. */
+const unescaped = (text: string) =>
+  text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+
+/**
+ * A command that the person ran with `!`, or what it printed. The program writes them as two records
+ * in the person's place, and in neither how the command ended. `words`: the command without a value
+ * that it puts into a sensitive file, because a request stands on the page as it is.
+ */
+export function typedLine(
+  text: string,
+): { command: string; words: string } | { printed: string } | undefined {
+  const command = typedCommand(text);
+  if (command !== undefined)
+    return { command, words: `!${typedCommand(withoutProgramValues(text))}` };
+  const [, out, err] =
+    /^<bash-stdout>([\s\S]*)<\/bash-stdout><bash-stderr>([\s\S]*)<\/bash-stderr>$/.exec(text) ?? [];
+  if (out === undefined || err === undefined) return undefined;
+  const said = [out === '(Bash completed with no output)' ? '' : out, err];
+  return { printed: unescaped(said.filter(Boolean).join('\n')) };
+}
+
 export function readTaskNotice(text: string): {
   callId?: string;
   taskId?: string;
@@ -47,8 +70,7 @@ export function readTaskNotice(text: string): {
   return {
     callId: tag('tool-use-id'),
     taskId: tag('task-id'),
-    // The program writes the report into the notice with these three signs escaped.
-    result: tag('result')?.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'),
+    result: tag('result') && unescaped(tag('result') ?? ''),
     exitCode: code === undefined ? undefined : Number(code),
     over: status !== undefined && status !== 'running',
   };

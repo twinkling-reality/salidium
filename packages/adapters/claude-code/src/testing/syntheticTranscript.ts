@@ -419,3 +419,59 @@ export function buildSyntheticTranscript(opts: SyntheticOptions = {}): {
   push({ type: 'unknown-future-record', foo: 1, sessionId });
   return { sessionId, lines: [...lines.map((l) => JSON.stringify(l)), '{not json', ''], ids };
 }
+
+/**
+ * Single lines of a record in the forms of versions 2.1.300 and 2.1.346, for a test that needs a few
+ * of them. From 2.1.300 on a line that begins a turn counts it, and from 2.1.346 on it names it too.
+ */
+export function syntheticLines({
+  sessionId = '11111111-2222-4333-8444-555555555555',
+  cwd = '/repo/app',
+  version = '2.1.346',
+}: SyntheticOptions = {}) {
+  const patch = Number(version.split('.')[2]);
+  let [n, turns] = [0, 0];
+  const line = (fields: Record<string, unknown>) => {
+    n += 1;
+    const timestamp = new Date(Date.parse('2026-12-25T10:00:00.000Z') + n * 1000).toISOString();
+    const parentUuid = n > 1 ? `r${n - 1}` : null;
+    const session = { cwd, sessionId, version, gitBranch: 'main' };
+    return JSON.stringify({ parentUuid, ...fields, uuid: `r${n}`, timestamp, ...session });
+  };
+  const user = (content: unknown, fields: object = {}) =>
+    line({ type: 'user', promptId: `p${turns}`, message: { role: 'user', content }, ...fields });
+  const turn = () => ({
+    ...(patch >= 346 ? { turnPromptId: `p${turns}` } : {}),
+    ...(patch >= 300 ? { turnPosition: { promptIndex: turns, turnIndex: turns } } : {}),
+  });
+  return {
+    asked(text: string) {
+      turns += 1;
+      return user(text, { origin: { kind: 'human' }, ...turn() });
+    },
+    said: (text: string, stop_reason = 'end_turn') =>
+      line({
+        type: 'assistant',
+        message: {
+          ...{ id: `m${n}`, role: 'assistant', model: 'claude-opus-5', stop_reason },
+          content: [{ type: 'text', text }],
+        },
+      }),
+    stopped: () => user([{ type: 'text', text: '[Request interrupted by user]' }]),
+    /** A command typed after `!`, and what it printed. `begins`: the agent is asked about it. */
+    typed(command: string, printed = '', begins = true) {
+      turns += 1;
+      const escaped = printed
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+      return [
+        user(`<bash-input>${command}</bash-input>`),
+        user(
+          `<bash-stdout>${escaped || '(Bash completed with no output)'}</bash-stdout><bash-stderr></bash-stderr>`,
+          begins ? turn() : {},
+        ),
+      ];
+    },
+  };
+}

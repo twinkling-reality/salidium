@@ -2,7 +2,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { applyEvent, createInitialState } from '@salidium/core';
 import { pageOf, rowOf, toldIn, wayOf, wordsIn } from '@salidium/core/facts';
-import { CanonicalEventSchema, makeSessionId, type StoredEvent } from '@salidium/protocol';
+import {
+  type CanonicalEvent,
+  CanonicalEventSchema,
+  makeSessionId,
+  type StoredEvent,
+} from '@salidium/protocol';
 import { claudeCodeAdapter } from '../claudeCodeAdapter.ts';
 
 /*
@@ -26,19 +31,58 @@ export type Way = 'import' | 'live' | 'hooks first' | 'hooks last';
 export const LIVE: readonly Way[] = ['live', 'hooks first', 'hooks last'];
 export const WAYS: readonly Way[] = ['import', ...LIVE];
 
-/** What Salidium stores and shows of one of these sessions. */
+/** What Salidium stores and shows of a session whose events come in this order. */
+function shownOf(id: string, events: readonly CanonicalEvent[]) {
+  const sessionId = makeSessionId('claude-code', id);
+  const state = createInitialState({ sessionId, provider: 'claude-code', providerSessionId: id });
+  const stored: StoredEvent[] = [];
+  const ids = new Set<string>();
+  for (const event of events) {
+    if (ids.has(event.id)) continue; // the store keeps the first event of an id
+    ids.add(event.id);
+    const one = { ...CanonicalEventSchema.parse(event), seq: ids.size };
+    stored.push(one);
+    applyEvent(state, one);
+  }
+  const now = Date.parse(state.lastEventAt ?? '') + 3_600_000;
+  const told = toldIn(stored);
+  const page = pageOf(state, now, told);
+  const entries = page.turns.flatMap(({ id }) => wayOf(state, stored, told, id)?.entries ?? []);
+  return {
+    ...{ state, events: stored, page, row: rowOf(page), say: wordsIn('UTC', now) },
+    steps: entries.flatMap((one) => (one.is === 'step' ? [one] : [])),
+    helpers: entries.flatMap((one) => (one.is === 'helper' ? [one] : [])),
+  };
+}
+
+const sessionOf = (line = '{}') => String(JSON.parse(line).sessionId);
+
+function parserOf(id: string, path: string, agentId?: string) {
+  return claudeCodeAdapter.createRecordParser({
+    ...{ sessionId: makeSessionId('claude-code', id), providerSessionId: id },
+    ...{ path, observedAt: '2026-12-25T00:00:00.000Z', ...(agentId ? { agentId } : {}) },
+  });
+}
+
+/** The same of a record that a test writes itself. */
+export function imported(lines: readonly string[]) {
+  const id = sessionOf(lines[0]);
+  const parser = parserOf(id, '/made-up');
+  return shownOf(
+    id,
+    lines.flatMap((line, index) => parser.parseRecord(line, index + 1)),
+  );
+}
+
+/** The same of one of these recordings. */
 export function replay(name: string, way: Way) {
   const records = readdirSync(FIXTURES)
     .filter((file) => file === `${name}.jsonl` || file.startsWith(`${name}.agent-`))
     .sort((a, b) => a.length - b.length)
     .map((file) => ({ lines: linesOf(file), agentId: /\.agent-(.+)\.jsonl$/.exec(file)?.[1] }));
-  const id = String(JSON.parse(records[0]?.lines[0] ?? '{}').sessionId);
-  const sessionId = makeSessionId('claude-code', id);
+  const id = sessionOf(records[0]?.lines[0]);
   const read = records.flatMap(({ lines, agentId }) => {
-    const parser = claudeCodeAdapter.createRecordParser({
-      ...{ sessionId, providerSessionId: id, ...(agentId ? { agentId } : {}) },
-      ...{ path: `/${name}`, observedAt: '2026-12-25T00:00:00.000Z' },
-    });
+    const parser = parserOf(id, `/${name}`, agentId);
     let at = '';
     return lines.map((line, index) => {
       at = String(JSON.parse(line).timestamp ?? at);
@@ -57,23 +101,8 @@ export function replay(name: string, way: Way) {
     if (way !== 'live' && a.hooked !== b.hooked) return a.hooked ? first : -first;
     return a.at < b.at ? -1 : a.at > b.at ? 1 : 0;
   });
-  const state = createInitialState({ sessionId, provider: 'claude-code', providerSessionId: id });
-  const stored: StoredEvent[] = [];
-  const ids = new Set<string>();
-  for (const event of inOrder.flatMap(({ events }) => events())) {
-    if (ids.has(event.id)) continue; // the store keeps the first event of an id
-    ids.add(event.id);
-    const one = { ...CanonicalEventSchema.parse(event), seq: ids.size };
-    stored.push(one);
-    applyEvent(state, one);
-  }
-  const now = Date.parse(state.lastEventAt ?? '') + 3_600_000;
-  const told = toldIn(stored);
-  const page = pageOf(state, now, told);
-  const entries = page.turns.flatMap(({ id }) => wayOf(state, stored, told, id)?.entries ?? []);
-  return {
-    ...{ state, events: stored, page, row: rowOf(page), say: wordsIn('UTC', now) },
-    steps: entries.flatMap((one) => (one.is === 'step' ? [one] : [])),
-    helpers: entries.flatMap((one) => (one.is === 'helper' ? [one] : [])),
-  };
+  return shownOf(
+    id,
+    inOrder.flatMap(({ events }) => events()),
+  );
 }

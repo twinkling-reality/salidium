@@ -1,0 +1,105 @@
+import { createRedactor, redactEvent } from '@salidium/core';
+import { describe, expect, it } from 'vitest';
+import { imported, replay, WAYS } from './testing/recording.ts';
+import { syntheticLines } from './testing/syntheticTranscript.ts';
+
+/*
+ * What a person runs with `!` stands in the record as two lines in their place: the command, and
+ * what it printed. No hook tells of it, and nothing says how it ended.
+ */
+
+/** What the page says of each request, and of each step who ran it and what came out of it. */
+function said({ page, say, steps }: ReturnType<typeof imported>) {
+  return {
+    requests: page.turns.map(({ asked, answer, end, did }) => [
+      ...[asked?.text, answer?.text ?? end?.how, did.steps],
+    ]),
+    steps: steps.map((step) => [
+      ...[step.command, say.how(step, false)],
+      ...say.seen(step).map(({ text }) => text),
+    ]),
+    runs: page.facts.runs.map((run) => [run.check, say.result(run), ...say.notes(page, run)]),
+  };
+}
+const YOURS = 'You ran this, not the agent.';
+const PASSED = ' Test Files  1 passed (1)\n      Tests  3 passed (3)';
+
+describe('a command that the person ran', () => {
+  it.each(WAYS)('is a request where the agent answers it, and the one before stays (%s)', (way) => {
+    const session = replay('2.1.346-typed-after-a-stop', way);
+    const echoed = 'echo to stdout; echo to stderr >&2; exit 3';
+    expect(said(session)).toEqual({
+      requests: [
+        ['Count to 50.', 'stopped', 1],
+        ['!npm test', 'Your test is red: 1 is not 2.', 1],
+        [`!${echoed}`, 'It ended with 3.', 1],
+        ['!rm data/items.json', 'The file is gone.', 1],
+      ],
+      steps: [
+        ['node scripts/slow.mjs 50', 'interrupted'],
+        ['npm test', undefined, 'run by you', '4\u00a0passed', '1\u00a0failed'],
+        [echoed, undefined, 'run by you'],
+        ['rm data/items.json', undefined, 'run by you'],
+      ],
+      runs: [['npm test', '4\u00a0passed, 1\u00a0failed', YOURS]],
+    });
+    expect(session.page.files.perhaps).toEqual(['data/items.json']);
+  });
+
+  it.each(WAYS)('is one in the older version too, whose lines do not name it (%s)', (way) => {
+    expect(said(replay('2.1.300-typed', way))).toMatchObject({
+      requests: [
+        ['Hello, I am going to run something myself first.', 'Good. What should I do?', 0],
+        ['!npm test', 'The tests of the person pass, nothing is to do.', 1],
+        ['!echo "Open on Sundays" >> README.md', 'More words.', 1],
+        ['What do you say to that?', 'Nothing is left to do.', 0],
+      ],
+      runs: [['npm test', '4\u00a0passed', YOURS]],
+    });
+  });
+
+  it.each(['2.1.233', '2.1.346'])('is a step where nobody answers it (%s)', (version) => {
+    const { asked, said: says, stopped, typed } = syntheticLines({ version });
+    const session = imported([
+      ...[asked('Fix it'), stopped()],
+      ...typed('npx vitest run', PASSED, false),
+      ...[asked('Go on'), says('Fixed.')],
+    ]);
+    expect(said(session)).toEqual({
+      requests: [
+        ['Fix it', 'stopped', 1],
+        ['Go on', 'Fixed.', 0],
+      ],
+      steps: [['npx vitest run', undefined, 'run by you', '3\u00a0passed']],
+      runs: [['vitest run', '3\u00a0passed', YOURS]],
+    });
+  });
+
+  it('is told by the answer in a version that does not count its turns', () => {
+    const { asked, said: says, typed } = syntheticLines({ version: '2.1.233' });
+    const session = imported([
+      ...[asked('Fix it'), says('Fixed.')],
+      ...typed('ls && echo "<b>"', '<b>'),
+      says('I see.'),
+    ]);
+    expect(said(session).requests).toEqual([
+      ['Fix it', 'Fixed.', 0],
+      ['!ls && echo "<b>"', 'I see.', 1],
+    ]);
+    expect(session.steps[0]?.printed?.text).toBe('<b>');
+  });
+
+  it('leaves no value that it wrote into a sensitive file', () => {
+    const { asked, said: says, typed } = syntheticLines();
+    const command = 'echo "ROUTE=mango" >> .env && cat .env';
+    const lines = [asked('Set it up'), says('Done.'), ...typed(command, 'ROUTE=mango'), says('OK')];
+    const redactor = createRedactor();
+    const stored = JSON.stringify(
+      imported(lines).events.map((event) =>
+        redactEvent(event, redactor, { commandForCall: () => command }),
+      ),
+    );
+    expect(stored).toContain('!echo [contents suppressed');
+    expect(stored).not.toContain('mango');
+  });
+});

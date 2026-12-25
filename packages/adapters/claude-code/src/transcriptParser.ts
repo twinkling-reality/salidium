@@ -14,7 +14,7 @@ import {
   type PlanItem,
   type ToolResult,
 } from '@salidium/protocol';
-import { isMachineNotice, promptIn, readTaskNotice } from './prompts.ts';
+import { isMachineNotice, promptIn, readTaskNotice, typedLine } from './prompts.ts';
 import {
   mapPlanUpdate,
   mapToolInput,
@@ -25,6 +25,20 @@ import {
   ranIn,
   wentOn,
 } from './toolMapping.ts';
+
+/** A command that the person ran with `!`, as its two lines tell it. */
+interface Typed {
+  recordId: string | number;
+  command: string;
+  words: string;
+  /** The ids that it has as a request. */
+  promptId: string;
+  turnId: string | undefined;
+  cwd: string | undefined;
+  ts: string;
+  source: EventSource;
+  printed?: { text: string; ts: string; source: EventSource };
+}
 
 /**
  * Parses Claude Code session transcript JSONL (`~/.claude/projects/<slug>/<sessionId>.jsonl` and
@@ -71,6 +85,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private readonly shortIds = new Set<string>();
   /** The requests before which the files were kept, as far as they have not come yet. */
   private snapshotsOf: string[] = [];
+  /** What the person ran last, as long as nobody knows whether the agent was asked about it. */
+  private typed: Typed | undefined;
+  /** Whether a line of this record that begins a turn counts it. */
+  private countsTurns = false;
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -253,16 +271,19 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (!message) return [];
     const content = message.content;
     const promptId = asString(record.promptId);
-    // A session that goes on in a copy has one prompt id in all that was copied. A request names its
-    // turn beside it, and what follows up to the next request belongs to that one.
-    const named =
-      asString(record.turnPromptId) ??
-      this.turnInCopy(asString(record.uuid), promptId) ??
-      (promptId === this.currentPromptId ? undefined : promptId);
+    this.countsTurns ||= record.turnPosition !== undefined;
+    const typed =
+      typeof content === 'string' && !agentId && isMachineNotice(content, record.origin)
+        ? typedLine(content.trim())
+        : undefined;
+    if (typed) return this.parseTyped(typed, record, ts, source, lineNo);
+    const isStop = /^\[Request interrupted by user/.test(contentText(content).trim());
+    // Only an answer can be stopped. Before anything else that a person does there was none.
+    const events = agentId || record.isMeta === true ? [] : this.typedEvents(isStop);
+    const named = this.turnNamedBy(record, promptId);
     if (named) this.currentTurnId = named;
     if (promptId) this.currentPromptId = promptId;
     const turnId = this.currentTurnId;
-    const events: CanonicalEvent[] = [];
 
     // Tool results.
     if (Array.isArray(content)) {
@@ -364,7 +385,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     // The "prompts" of a subagent are the parent's delegation, not user turns.
     if (agentId || record.isSidechain === true) return events;
     const recordId = asString(record.uuid) ?? lineNo;
-    if (/^\[Request interrupted by user/.test(text.trim())) {
+    if (isStop) {
       if (this.currentPromptId) {
         events.push({
           ...this.base(this.ownId(recordId, 'turn', this.currentPromptId, 'end'), ts, source),
@@ -393,6 +414,91 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     return events;
   }
 
+  /**
+   * One of the two lines of a command that the person ran with `!`. Newer versions ask the agent about
+   * it at once, and then a turn begins with the line of its output. Older ones do not count turns:
+   * there only what comes next tells it.
+   */
+  private parseTyped(
+    typed: NonNullable<ReturnType<typeof typedLine>>,
+    record: Record<string, unknown>,
+    ts: string,
+    source: EventSource,
+    lineNo: number,
+  ): CanonicalEvent[] {
+    if ('command' in typed) {
+      const before = this.typedEvents(false);
+      const promptId = asString(record.promptId);
+      const line = `line${lineNo}`;
+      this.typed = {
+        ...typed,
+        ...{ recordId: asString(record.uuid) ?? lineNo, cwd: this.cwd, ts, source },
+        promptId: promptId ?? line,
+        turnId: promptId ? this.turnNamedBy(record, promptId) : line,
+      };
+      return before;
+    }
+    // Without the line before it nobody knows which command printed this.
+    if (!this.typed) return [];
+    this.typed.printed = { text: typed.printed, ts, source };
+    this.typed.turnId = asString(record.turnPromptId) ?? this.typed.turnId;
+    if (record.turnPosition !== undefined) return this.typedEvents(true);
+    return this.countsTurns ? this.typedEvents(false) : [];
+  }
+
+  /**
+   * What the person ran last. When the agent was asked about it, it is a request of its own. Else it is
+   * a step behind the request before.
+   */
+  private typedEvents(isRequest: boolean): CanonicalEvent[] {
+    const { typed } = this;
+    if (!typed) return [];
+    this.typed = undefined;
+    if (isRequest) {
+      this.currentPromptId = typed.promptId;
+      this.currentTurnId = typed.turnId ?? this.currentTurnId;
+    }
+    const { recordId, ts, source, printed = { text: '', ts, source } } = typed;
+    const callId = `typed:${recordId}`;
+    const sid = this.ctx.sessionId;
+    const call = { turnId: this.currentTurnId, callId, toolName: 'Bash' };
+    const { input, title } = mapToolInput('Bash', { command: typed.command });
+    const words = excerpt(typed.words, 4000, 1000);
+    const output = excerpt(printed.text);
+    const events: CanonicalEvent[] = [
+      {
+        ...this.base(makeEventId(sid, 'tool', callId, 'call'), ts, source),
+        ...call,
+        kind: 'tool.called',
+        input: ranIn(input, typed.cwd),
+        title,
+        byPerson: true,
+      },
+      {
+        ...this.base(makeEventId(sid, 'tool', callId, 'result'), printed.ts, printed.source),
+        ...call,
+        kind: 'tool.completed',
+        result: {
+          kind: 'command',
+          exit: { observation: 'unknown' },
+          outputExcerpt: output.text,
+          outputChars: printed.text.length,
+          truncated: output.truncated,
+        },
+        isError: false,
+      },
+    ];
+    if (isRequest)
+      events.unshift({
+        ...this.base(this.ownId(recordId, 'turn', typed.promptId, 'start'), ts, source),
+        turnId: this.currentTurnId,
+        kind: 'turn.started',
+        prompt: words.text,
+        promptTruncated: words.truncated || undefined,
+      });
+    return events;
+  }
+
   private parseAssistant(
     record: Record<string, unknown>,
     ts: string,
@@ -401,7 +507,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   ): CanonicalEvent[] {
     const message = asObject(record.message);
     if (!message) return [];
-    const events: CanonicalEvent[] = [];
+    const events = agentId || record.isSidechain === true ? [] : this.typedEvents(true);
     const uuid = asString(record.uuid) ?? `l${source.ref?.line ?? 0}`;
     const promptId = this.currentPromptId;
     const turnId = this.currentTurnId;
@@ -411,6 +517,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (record.isApiErrorMessage === true) {
       if (agentId || !promptId) return events;
       return [
+        ...events,
         {
           // An id of its own: the agent may go on, and then the turn ends once more.
           ...this.base(
@@ -682,6 +789,19 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (this.shortIds.has(short)) return makeEventId(this.ctx.sessionId, ...parts, recordId);
     this.shortIds.add(short);
     return short;
+  }
+
+  /**
+   * The turn of a line in the person's place, when it is another one than before. A session that goes
+   * on in a copy has one prompt id in all that was copied. A request names its turn beside it, and
+   * what follows up to the next request belongs to that one.
+   */
+  private turnNamedBy(record: Record<string, unknown>, promptId: string | undefined) {
+    return (
+      asString(record.turnPromptId) ??
+      this.turnInCopy(asString(record.uuid), promptId) ??
+      (promptId === this.currentPromptId ? undefined : promptId)
+    );
   }
 
   /**
