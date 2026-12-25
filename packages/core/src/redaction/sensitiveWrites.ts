@@ -653,9 +653,17 @@ interface Source {
   takes?: 'input' | 'text';
   /** `NAME=value command` counts for that command alone. */
   once?: boolean;
+  /** `NAME+=value` and `NAME[a]=value` leave the rest as it was. */
+  adds?: boolean;
 }
 
-function sourcesOf(stages: Stage[], calls: Array<Call | undefined>): Map<string, Source[]> {
+const isInQuotes = (word: Word) => word.inner[0]?.from === word.from + 1;
+
+function sourcesOf(
+  command: string,
+  stages: Stage[],
+  calls: Array<Call | undefined>,
+): Map<string, Source[]> {
   const out = new Map<string, Source[]>();
   const add = (name: string, source: Source) => {
     const list = out.get(name);
@@ -674,11 +682,18 @@ function sourcesOf(stages: Stage[], calls: Array<Call | undefined>): Map<string,
     if (executable === 'printf' && args[0]?.text === '-v')
       add(args[1]?.text ?? '', { at, words: [], takes: 'text' });
     // Also behind the program, as in `ssh host NAME=value 'sh -s'`.
-    const once = !/^(?:|export|local|declare|typeset|readonly|\w+\[.*=.*)$/s.test(executable);
+    const once = !/^(?:|export|local|declare|typeset|readonly|\w+(?:\[.*)?\+?=.*)$/s.test(
+      executable,
+    );
     for (const word of stage.list ? [] : stage.words) {
-      if (once && word.inner[0]?.from === word.from + 1) continue;
-      const [start = '', name] = /^(\w+)(?:\[[^\]]*\])?\+?=/.exec(word.text.slice(0, 200)) ?? [];
-      if (name) add(name, { at, words: [{ word, from: start.length }], once });
+      // `ssh host "NAME=value; echo $NAME"` is a script, `docker exec -e "NAME=value"` is none.
+      if (once && isInQuotes(word) && /[;&|\n]/.test(word.text)) continue;
+      const [start = '', name] =
+        /^(?:--env=|-e)?(\w+)(?:\[[^\]]*\])?\+?=/.exec(word.text.slice(0, 200)) ?? [];
+      if (!name) continue;
+      const isPlain = command.startsWith(start, word.from);
+      const adds = /[\]+]=$/.test(start);
+      add(name, { at, words: [{ word, from: isPlain ? start.length : 0 }], once, adds });
     }
   }
   return out;
@@ -713,8 +728,11 @@ function lastCalls(
       const from = stages[k]?.within.findLast((line) => out.has(line) && line !== body);
       out.set(body, Math.max(out.get(body) ?? 0, k, out.get(from ?? -1) ?? 0));
     }
-  // One that nobody calls can be called by its name in a text.
-  for (const body of functions.values()) if (!out.has(body)) out.set(body, stages.length);
+  // One that nobody calls can be called by its name in a text, and one for `trap` at the end.
+  const traps = calls.flatMap((call) => (call?.executable === 'trap' ? call.args : []));
+  for (const [name, body] of functions)
+    if (!out.has(body) || traps.some(({ text }) => text.split(/[^\w-]+/).includes(name)))
+      out.set(body, stages.length);
   return out;
 }
 
@@ -723,7 +741,16 @@ function* reaching(
   sources: readonly Source[],
   at: number,
   stages: readonly Stage[],
-  { calledAt, loops }: { calledAt: ReadonlyMap<number, number>; loops: ReadonlySet<number> },
+  {
+    calledAt,
+    loops,
+    bodyOf,
+  }: {
+    calledAt: ReadonlyMap<number, number>;
+    loops: ReadonlySet<number>;
+    /** The body of the function that a command calls. */
+    bodyOf: (at: number) => number | undefined;
+  },
 ): Generator<Source> {
   const { within = [] } = stages[at] ?? {};
   const body = within.findLast((line) => calledAt.has(line));
@@ -737,7 +764,8 @@ function* reaching(
     const source = sources[i] as Source;
     const stage = stages[source.at];
     if (source.once) {
-      if (source.at === at) yield source;
+      const isForBody = body !== undefined && bodyOf(source.at) === body;
+      if (source.at === at || isForBody) yield source;
     } else if (!isInBody(source)) {
       // A function is called later than it is written.
       if (!isSet && source.at < (calledAt.get(body ?? -1) ?? 0)) later.push(source);
@@ -745,7 +773,8 @@ function* reaching(
       if (sharesLoop(source)) later.push(source);
     } else if (!isSet && source.at < at) {
       yield source;
-      isSet = !stage?.maybe && !!stage?.within.every((line) => within.includes(line));
+      isSet =
+        !source.adds && !stage?.maybe && !!stage?.within.every((line) => within.includes(line));
       // What a loop sets behind the use is there in its next turn, if it is not set again before.
       if (isSet) later = later.filter((one) => isInBody(one) && !sharesLoop(source));
     }
@@ -769,7 +798,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
   const out: Edit[] = [];
   /** Where each function is called for the last time, by the pipeline of its body. */
   const calledAt = lastCalls(stages, calls, functions);
-  const sources = sourcesOf(stages, calls);
+  const sources = sourcesOf(command, stages, calls);
   const isExported = exportsOf(calls);
   /** The functions that move their arguments on. */
   const shifts = new Set(
@@ -811,12 +840,12 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
         ? textsOf(command, calls[k], stage, mark, (word) => partsOf(k, word) ?? [])
         : []),
     ];
-    for (const { runs } of stage.words) if (own) followRuns(runs);
     for (const { from, to } of list) {
       // A here-document without an end goes over all that follows, which is looked at once.
       const isOpen = to === command.length;
       for (const name of namesIn(command.slice(isOpen ? Math.max(from, seen) : from, to)))
         use(name, k);
+      if (own) followCalls(from, to);
       if (isOpen) seen = to;
     }
     return list;
@@ -833,9 +862,15 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
     if (!isIn(stage)) continue;
     // `NAME=value envsubst < draft > .env`, and all that is exported or that it names.
     const isGivenAll = /^(?:envsubst|env|printenv)$/.test(executable);
+    if (executable === 'printenv') for (const { text } of args) use(text, k);
     const asked = isGivenAll ? args.flatMap(({ text }) => [text, ...namesIn(text)]) : [];
     for (const [name, list] of sources)
-      if (list.some(({ at, once }) => once && at === k)) use(name, k);
+      if (
+        list.some(
+          ({ at, once, words }) => once && at === k && !words.some((one) => isInQuotes(one.word)),
+        )
+      )
+        use(name, k);
       else if (isGivenAll && isExported(name) && (args.length === 0 || asked.includes(name)))
         use(name, k);
   }
@@ -854,9 +889,10 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
       );
   }
 
-  function followRuns(runs: Word['runs']): void {
-    for (const { from, to } of runs) {
-      const body = functions.get(/^\s*([\w-]+)/.exec(command.slice(from, to))?.[1] ?? '');
+  function followCalls(from: number, to: number): void {
+    if (functions.size === 0) return;
+    for (const [, name = ''] of command.slice(from, to).matchAll(/(?:\$\(|`)\s*([\w-]+)/g)) {
+      const body = functions.get(name);
       if (body !== undefined) called.add(body);
     }
   }
@@ -868,7 +904,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
       const from = word.from + start;
       for (const name of namesIn(command.slice(from, word.to))) use(name, at);
       if (word.runs.length > 0) {
-        followRuns(word.runs);
+        followCalls(from, word.to);
         out.push(...aroundItsCommands(command, [{ ...word, from }]), ...(partsOf(at, word) ?? []));
         continue;
       }
@@ -891,6 +927,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
       for (const source of reaching(sources.get(next.name) ?? [], next.at, stages, {
         calledAt,
         loops,
+        bodyOf: (k) => functions.get(calls[k]?.executable ?? ''),
       }))
         once(source, () => {
           const { line, within } = stages[source.at] as Stage;
@@ -995,7 +1032,8 @@ function canBeValue({ text, from, to }: ScriptText, script: string): boolean {
   if (/[\s=:]|^\S{8,}$/.test(text)) return /[^\W_]/.test(text.replace(/\\[nrt0]/g, ''));
   if (IS_SETTING.test(text) || SAYS_LITTLE.test(text) || ENCODING.test(text)) return false;
   const isKey =
-    /^\s*:/.test(script.slice(to + 1, to + 10)) ||
+    (/^\s*:/.test(script.slice(to + 1, to + 10)) &&
+      /[{,(]\s*$/.test(script.slice(Math.max(0, from - 40), from - 1))) ||
     /[\w)\]]\[$/.test(script.slice(from - 3, from - 1));
   return text.length > 3 && /[^\W\d_]/.test(text) && !isKey;
 }

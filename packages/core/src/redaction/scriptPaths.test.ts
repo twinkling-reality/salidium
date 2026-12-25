@@ -64,6 +64,26 @@ describe('what goes into the sensitive file goes', () => {
       'through a function that another one calls',
       'def write(path):\n    open(path, "w").write("A=mango12345")\nlist(map(write, [".env"]))',
     ],
+    [
+      'as a part that a function finds',
+      'd = json.load(open("credentials.json"))\ndef find_user(name):\n    for u in d["users"]:\n        if u["name"] == name:\n            return u\nuser = find_user("db")\nuser["password"] = "mango12345"\nprint(user["name"])\njson.dump(d, open("credentials.json", "w"))',
+    ],
+    [
+      'also where the old value is asked for',
+      'd = json.load(open("credentials.json"))\nif d["password"] == "mango12345":\n    d["password"] = "mango67890"\njson.dump(d, open("credentials.json", "w"))',
+    ],
+    [
+      'where one of two texts is taken by the name',
+      'for p in Path(".").rglob("*"):\n    text = "other" if p.name != ".env" else "A=mango12345"\n    p.write_text(text)',
+    ],
+    [
+      'where others are counted before they are left out',
+      'n = 0\nfor p in Path(".").rglob("*"):\n    if p.name != ".env":\n        n += 1\n        continue\n    p.write_text("A=mango12345")',
+    ],
+    [
+      'given back for that name',
+      'def content(p):\n    if p.name == ".env":\n        return "A=mango12345"\n    return "other"\nfor p in Path("tpl").iterdir():\n    p.write_text(content(p))',
+    ],
   ])('in Python %s', (_, script) => {
     expect(withoutSensitiveWrites(python(script))).not.toContain('mango');
   });
@@ -101,6 +121,30 @@ describe('what goes into the sensitive file goes', () => {
       'through a function with the name of a method',
       'const replace = (p, a, b) => fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace(a, b));\nreplace(".env", "A=old", "A=mango67890");',
     ],
+    [
+      'as a part that a function finds',
+      'const c = JSON.parse(fs.readFileSync("credentials.json"));\nconst part = (name) => c[name];\nconst db = part("db");\ndb.password = "mango12345";\nconsole.log(db.host);\nfs.writeFileSync("credentials.json", JSON.stringify(c));',
+    ],
+    [
+      'through a list that is spread',
+      'const all = new Map([["A", "mango12345"]]);\nall.set("B", "mango67890");\nfs.writeFileSync(".env", [...all].map(([k, v]) => `${k}=${v}`).join("\\n"));',
+    ],
+    [
+      'set by a tool that is not known',
+      'const _ = require("lodash");\nconst c = JSON.parse(fs.readFileSync("credentials.json"));\n_.set(c, "db.password", "mango12345");\nfs.writeFileSync("credentials.json", JSON.stringify(c));',
+    ],
+    [
+      'where the file is written on the way out',
+      'fs.readdirSync(".").forEach((f) => {\n  if (f === ".env") return fs.appendFileSync(f, "A=mango12345");\n});',
+    ],
+    [
+      'given back in a case',
+      'function content(name) {\n  switch (name) {\n    case ".env": return "A=mango12345";\n    default: return "other";\n  }\n}\nfor (const f of fs.readdirSync("tpl")) fs.writeFileSync(f, content(f));',
+    ],
+    [
+      'as one of two short values',
+      'fs.writeFileSync(".env", "A=" + (isProd ? "mango7" : "mango9"));',
+    ],
   ])('in JavaScript %s', (_, script) => {
     expect(withoutSensitiveWrites(node(script))).not.toContain('mango');
   });
@@ -117,6 +161,18 @@ describe('what goes into the sensitive file goes', () => {
     [
       'a file that an argument names',
       'cat <<\'END\' | python3 - .env\nopen(sys.argv[1], "w").write("A=mango12345")\nEND',
+    ],
+    [
+      'the file from a variable in a text',
+      `export KEY=mango12345\n${node('fs.writeFileSync(".env", `KEY=${process.env.KEY}`);')}`,
+    ],
+    [
+      'the file from a variable of that command alone',
+      `KEY=mango12345 ${python('open(".env", "w").write(f"KEY={os.environ[\'KEY\']}")')}`,
+    ],
+    [
+      'the file from an argument in a text',
+      'python3 - mango12345 <<\'END\'\nopen(".env", "w").write(f"KEY={sys.argv[1]}")\nEND',
     ],
   ])('from a script into %s', (_, command) => {
     expect(withoutSensitiveWrites(command)).not.toContain('mango');
@@ -138,6 +194,22 @@ describe('what goes into the sensitive file goes', () => {
       'given on the way to a host',
       "ssh host KEY=mango12345 'sh -s' <<'END'\necho \"KEY=$KEY\" > .env\nEND",
     ],
+    ['added to a text', 'ALL="A=mango12345"\nALL+=" B=mango67890"\necho "$ALL" >> .env'],
+    ['set in a list with others', 'E[KEY]=mango12345\nE[PORT]=3000\necho "KEY=${E[KEY]}" > .env'],
+    ['set for one call of a function', 'put() { echo "KEY=$KEY" > .env; }\nKEY=mango12345 put'],
+    [
+      'given to a container',
+      'docker exec -e "KEY=mango12345" web sh -c \'echo "KEY=$KEY" > .env\'',
+    ],
+    ['printed in a container', "docker run --env=KEY=mango12345 app sh -c 'printenv KEY > .env'"],
+    [
+      'set before a trap runs',
+      'put() { echo "KEY=$KEY" > .env; }\nput\nKEY=mango12345\ntrap put EXIT',
+    ],
+    [
+      'printed by a function in a here-document',
+      'make_key() { echo mango12345; }\ncat > .env <<END\nKEY=$(make_key)\nEND',
+    ],
   ])('in a shell %s', (_, command) => {
     expect(withoutSensitiveWrites(command)).not.toContain('mango');
   });
@@ -152,6 +224,14 @@ describe('what goes into another file stays', () => {
     [
       'as a part of what is written',
       'd = json.load(open("package.json"))\nscripts = d["scripts"]\nscripts["start"] = "plum start"\njson.dump(d, open("package.json", "w"))\nopen(".env", "w").write("A=mango12345")',
+    ],
+    [
+      'as a part that a function finds',
+      'd = json.load(open("package.json"))\ndef part(name):\n    return d[name]\nscripts = part("scripts")\nscripts["start"] = "plum start"\njson.dump(d, open("package.json", "w"))\nopen(".env", "w").write("A=mango12345")',
+    ],
+    [
+      'where the sensitive file is left out',
+      'for p in Path(".").rglob("*"):\n    if p.name == ".env":\n        print("left out")\n        continue\n    Path("all.txt").write_text("plum list")\nopen(".env", "w").write("A=mango12345")',
     ],
   ])('in Python %s', (_, script) => {
     const kept = withoutSensitiveWrites(python(script));

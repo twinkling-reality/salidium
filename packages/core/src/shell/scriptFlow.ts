@@ -48,6 +48,13 @@ const MAKES_NEW =
 const BY_NAME = /^(?:globals|locals|vars|getattr|eval|exec)$/;
 /** The name of a setting with a value behind it. */
 const SAYS_A_VALUE = /\w["']?\s*[=:]\s*["']?[^\s"'=:]{3}/;
+/** What a script is given, in the text of one of its strings. */
+const INPUT_IN_TEXT =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: it stands for a backslash of the shell.
+  /\b(?:argv|(?:environ|getenv|env|server)(?:\.(?:get|fetch))?(?:[[({][\\'"\u0001]*(\w+)|\.(\w+)))/gi;
+/** Makes a list or an object that is nothing but that. */
+const CONTAINERS =
+  /^(?:Array|Object|create|defaultdict|OrderedDict|Counter|deque|Headers|FormData|URLSearchParams|SimpleNamespace)$/;
 /** Before the bracket of a condition or a loop, and not of a function. */
 const CONTROLS = /^(?:if|for|while|switch|catch|with|function|return|await|of|in)$/;
 /** Asked of a value, what has nothing more of it. */
@@ -121,6 +128,21 @@ export interface FlowOptions {
   prints: boolean;
 }
 
+/** The three points of `[...values]` stand for one part of a value, as `*` does in Python. */
+function withSpreads(tokens: readonly Token[]): Token[] {
+  const isPoint = (i: number) => {
+    const token = tokens[i];
+    return token?.kind === 'mark' && token.text === '.';
+  };
+  const out = [...tokens];
+  for (let i = 0; i < tokens.length; i += 1)
+    if (isPoint(i) && isPoint(i + 1) && isPoint(i + 2)) {
+      for (const k of [i, i + 1, i + 2]) out[k] = { ...(tokens[k] as Token), text: '*' } as Token;
+      i += 2;
+    }
+  return out;
+}
+
 export class ScriptFlow {
   readonly #tokens: readonly Token[];
   readonly #js: boolean;
@@ -166,8 +188,8 @@ export class ScriptFlow {
     language: ScriptLanguage,
     options: FlowOptions,
   ) {
-    this.#tokens = tokens;
     this.#js = language === 'javascript';
+    this.#tokens = this.#js ? withSpreads(tokens) : tokens;
     this.#isOther = language === 'other';
     this.#options = options;
     this.#readBrackets();
@@ -203,6 +225,16 @@ export class ScriptFlow {
       else if (!isAsked && this.#mark(i + 1) === '.') [name, to] = [this.#name(i + 2), i + 2];
       if (!name || out.has(name)) continue;
       if (this.#isOther || !this.#ask(this.#valueFrom(i), 'text', to).ok) out.add(name);
+    }
+    // As in `${process.env.NAME}` and `{os.environ["NAME"]}` inside a text.
+    for (const [i, token] of this.#tokens.entries()) {
+      if (token.kind !== 'string') continue;
+      const holes = token.parts.map((part) => ('hole' in part ? part.hole : '')).join(' ');
+      const names = [...holes.matchAll(INPUT_IN_TEXT)].map(([said, a, b]) =>
+        /^argv/i.test(said) ? '@' : (a ?? b),
+      );
+      if (names.length > 0 && (this.#isOther || !this.#ask(i, 'text').ok))
+        for (const name of names) if (name) out.add(name);
     }
     return [...out];
   }
@@ -955,6 +987,7 @@ export class ScriptFlow {
         // It can be a part of another one, as in `users = data["users"]`.
         const wholes = this.#wholesOf(def);
         ends.ok =
+          wholes !== undefined &&
           (wholes.length > 0 || !this.#usesOf(def).next().done) &&
           this.#endsOfName(def, aim, depth + 1, ends.files) &&
           this.#within(def.call === undefined ? this.#call : undefined, () =>
@@ -966,16 +999,31 @@ export class ScriptFlow {
     );
   }
 
-  /** The names in the value of another one that this can be a part of. */
-  #wholesOf({ from, to }: Def): number[] {
+  /** The names in the value of another one that this can be a part of, if it is known what made it. */
+  #wholesOf({ from, to }: { from: number; to: number }, depth = 0): number[] | undefined {
     const out: number[] = [];
     for (let i = from; i <= to; i += 1) {
       this.#work += 1;
+      // What stands in `users[name]` only says which one.
+      if (this.#mark(i) === '[' && i > from && this.#isValueEnd(i - 1)) i = this.#closes(i);
       const name = this.#name(i);
       if (name === undefined || CONSTANT.test(name)) continue;
       const made = this.#madeNew(i);
-      if (made > i || this.#mark(i + 1) === '(') {
+      if (made > i) {
         i = made;
+        continue;
+      }
+      if (this.#mark(i + 1) === '(') {
+        if (KEEPS.test(name) || HANDS_OVER.test(name) || CONTAINERS.test(name)) continue;
+        // `user = find_user("a")` can be a part of what that function looks through.
+        const results = this.#mark(i - 1) === '.' ? undefined : this.#resultsOf(name);
+        if (!results || depth > 4) return undefined;
+        for (const [start, stop] of results) {
+          const wholes = this.#wholesOf({ from: start, to: stop }, depth + 1);
+          if (!wholes) return undefined;
+          out.push(...wholes);
+        }
+        i = this.#closes(i + 1);
         continue;
       }
       if (this.#mark(i - 1) === '.' || this.#setting.has(i)) continue;
@@ -983,6 +1031,23 @@ export class ScriptFlow {
       if (isField || this.#defs.has(name)) out.push(i);
     }
     return out;
+  }
+
+  /** From where to where each value stands that a function of the script gives back. */
+  #resultsOf(name: string): Array<[from: number, to: number]> | undefined {
+    const names = this.#functions.get(name);
+    if (names === undefined || this.#unclear.has(name)) return undefined;
+    const close = this.#closes(names);
+    const body = this.#isArrow(close + 1) ? close + 3 : close + 1;
+    if (this.#isArrow(close + 1) && this.#mark(body) !== '{') return [[body, this.#end(body)]];
+    const last = this.#js ? this.#closes(body) : (this.#last.get(this.#first[names] ?? 0) ?? 0);
+    const out: Array<[number, number]> = [];
+    for (let i = body; i < last; i += 1) {
+      this.#work += 1;
+      if (!/^(?:return|yield)$/.test(this.#name(i) ?? '')) continue;
+      if (this.#functionAround(i + 1)?.names === names) out.push([i + 1, this.#end(i + 1)]);
+    }
+    return out.length > 0 ? out : undefined;
   }
 
   /** The end of a chain of calls that begins at `i` and makes something new, as `fs.readFile(a)`. */
@@ -1074,7 +1139,7 @@ export class ScriptFlow {
       if (names.length > 0) return this.#endsOfAll(names, aim, depth, files);
       if (word === 'in')
         return !this.#isInLoopHead(from - 1) && this.#compares(from, to, aim, files);
-      if (word === 'case' && !SKIPS.test(this.#name(to + 2) ?? '')) files.add(COMPARED);
+      if (word === 'case' && !this.#skipsAt(to + 2)) files.add(COMPARED);
       if (WORDS_BEFORE.test(word)) return true;
       // `lambda name: value`.
       const lambda = before === ':' ? this.#lambdaBefore(from - 1) : undefined;
@@ -1199,16 +1264,17 @@ export class ScriptFlow {
     return true;
   }
 
-  /** A setting with its value is looked for in another file, and not in the sensitive one. */
+  /** A text is looked for in another file, and not in the sensitive one. */
   #looksElsewhere(from: number, start: number, stop: number, to = from): boolean {
     let said = '';
     for (let i = from; i <= to; i += 1) said += this.#text(i) ?? '';
-    if (!SAYS_A_VALUE.test(said)) return true;
+    const saysAValue = SAYS_A_VALUE.test(said);
     for (let i = start; i <= stop; i += 1) {
       if (i >= from && i <= to) continue;
-      if (this.#options.isSensitive(this.#text(i) ?? '')) return false;
-      const isAsked = this.#mark(i - 1) === '.' || !this.#defs.has(this.#name(i) ?? '');
-      if (!isAsked && this.#fileOf(i, i, 0, new Set()) !== true) return false;
+      if (this.#options.isSensitive(this.#text(i) ?? '')) return !saysAValue;
+      if (this.#mark(i - 1) === '.' || !this.#defs.has(this.#name(i) ?? '')) continue;
+      const file = this.#fileOf(i, i, 0, new Set());
+      if (file === false || (saysAValue && !file)) return false;
     }
     return true;
   }
@@ -1229,7 +1295,14 @@ export class ScriptFlow {
       ? /^(?:if|while)$/.test(this.#name(start) ?? '')
       : this.#first[start] === start && /^(?:if|elif|while)$/.test(this.#name(start) ?? '');
     // `[name for name in names if name != ".env"]` and `names.filter((name) => name !== ".env")`.
-    if (!isStatement) return isNot;
+    if (!isStatement) {
+      // `"a" if name != ".env" else "b"` takes one of two values, and leaves nothing out.
+      const last = this.#end(from);
+      for (let i = to + 1; i <= last; i = this.#closes(i) + 1)
+        if (this.#name(i) === 'else' || (this.#mark(i) === '?' && this.#mark(i + 1) !== '.'))
+          return false;
+      return isNot;
+    }
 
     let stop = this.#js ? this.#closes(start + 1) : start;
     if (!this.#js)
@@ -1238,14 +1311,32 @@ export class ScriptFlow {
     const next = isBlock ? stop + 2 : stop + 1;
     const end = this.#endOfBlock(start, stop, isBlock);
     const hasOther = /^(?:else|elif)$/.test(this.#name(isBlock ? end + 2 : end + 1) ?? '');
+    if (isNot) {
+      // What stands behind `if name != ".env": continue` is for that file.
+      for (let i = next; i <= end; i += 1) {
+        const isLeft = /^(?:continue|return|break|raise|throw|exit)$/.test(this.#name(i) ?? '');
+        if (isLeft && this.#mark(i + 1) !== ':') return false;
+      }
+      return !hasOther;
+    }
+    let isSkipped = false;
     for (let i = next; i <= end; ) {
-      const word = this.#name(i) ?? '';
-      if (SKIPS.test(word)) return !isNot;
-      if (!IS_IDLE.test(word)) return isNot && !hasOther;
+      isSkipped = this.#skipsAt(i);
+      if (!isSkipped && !IS_IDLE.test(this.#name(i) ?? '')) return false;
       do i = this.#closes(i) + 1;
       while (i <= end && this.#first[i] !== i && this.#mark(i - 1) !== ';');
     }
-    return isNot !== hasOther;
+    return isSkipped || hasOther;
+  }
+
+  /** Whether nothing more is done from here, and nothing is given back or done on the way out. */
+  #skipsAt(i: number): boolean {
+    const word = this.#name(i) ?? '';
+    if (/^(?:sys|process)$/.test(word)) return this.#name(i + 2) === 'exit';
+    if (word !== 'return') return SKIPS.test(word);
+    const isLast = i + 1 >= this.#tokens.length || this.#first[i + 1] === i + 1;
+    if (isLast || /^[;}]$/.test(this.#mark(i + 1) ?? '')) return true;
+    return /^(?:None|null|undefined|[Tt]rue|[Ff]alse)$/.test(this.#name(i + 1) ?? '');
   }
 
   /** The last place of what is done for a condition that begins at `start` and ends at `stop`. */
