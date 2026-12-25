@@ -853,6 +853,15 @@ test('over a long answer stand six titles, each on one line, and a press brings 
         const lineHeight = Number.parseFloat(getComputedStyle(line).lineHeight);
         return [
           ...dots.filter((dot) => dot.getBoundingClientRect().left - left < 4).map(() => 'a sign'),
+          ...dots
+            .filter((dot) => {
+              const name = dot.parentElement?.querySelector('.sp-go');
+              if (!name) return false;
+              const words = name.getBoundingClientRect().top;
+              const above = Number.parseFloat(getComputedStyle(name).paddingTop);
+              return Math.abs(dot.getBoundingClientRect().top - words - above) > 1;
+            })
+            .map(() => 'a sign higher than its title'),
           ...names
             .filter((one) => {
               const { paddingTop, paddingBottom } = getComputedStyle(one);

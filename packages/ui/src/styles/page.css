@@ -667,6 +667,7 @@
 
 .sp-titles > span {
   display: inline-flex;
+  align-items: baseline;
   max-width: calc(100% - 3px);
   margin-inline-end: 3px;
 }
