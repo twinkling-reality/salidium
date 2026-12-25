@@ -112,6 +112,11 @@
   color: var(--sp-text);
 }
 
+/* A name has its two lines already. Evened out by the browser it could get a third. */
+.sp-meta {
+  text-wrap: wrap;
+}
+
 .sp-meta b {
   overflow-wrap: anywhere;
 }
@@ -300,6 +305,10 @@
 }
 
 @media (min-width: 900px) {
+  .sp-list .sp-meta b span {
+    white-space: nowrap;
+  }
+
   .sp-list .sp-meta b::after,
   .sp-list .sp-by::before {
     content: none;

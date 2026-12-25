@@ -317,9 +317,9 @@ describe('the list of sessions', () => {
     ['lane-understanding-b-e32bcc', 'lane-understan', 'ding-b-e32bcc'],
     ['a-very-long-name-of-a-project-with-an-end', 'a-very-long-n…', 't-with-an-end'],
     // Large and wide letters take more room.
-    ['WWWWWWWWWWWWWWWW', 'WWWWWWWW', 'WWWWWWWW'],
-    ['W'.repeat(40), 'WWWWWWWW…', 'WWWWWWWW'],
-    ['潮汐表の週番号を計算する', '潮汐表の週番号', 'を計算する'],
+    ['WWWWWWWWWWWW', 'WWWWWWW', 'WWWWW'],
+    ['W'.repeat(40), 'WWWWWW…', 'WWWWWWW'],
+    ['潮汐表の週番号を計算する', '潮汐表の週番号を', '計算する'],
   ])('gives the project %j two lines at most', (name, ...lines) => {
     expect(twoLines(name)).toEqual(lines);
   });

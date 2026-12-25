@@ -171,8 +171,10 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
 /** So much of a project's name fits into a line of its column, counted in small letters. */
 const LINE = 14;
 const roomOf = (sign: string) => {
-  if (sign > '\u1100' && sign !== '…') return 2;
-  return /[MWmw@]/.test(sign) ? 1.6 : /[A-Z]/.test(sign) ? 1.3 : 1;
+  if (sign === 'W') return 1.9;
+  if (sign > '\u1100' && sign !== '…') return 1.7;
+  if (/[Mm@]/.test(sign)) return 1.6;
+  return /[A-Zw\u0370-\u1100]/.test(sign) ? 1.4 : 1;
 };
 /** So many of these signs fit into a line. */
 function fitting(signs: readonly string[]): number {
@@ -204,12 +206,14 @@ function Project({ name }: { name: string }) {
   const [first, second] = twoLines(inOneLine(name));
   return (
     <b title={first + second === name ? undefined : name}>
-      {first}
-      {second && (
+      {second ? (
         <>
+          <span>{first}</span>
           <wbr />
-          {second}
+          <span>{second}</span>
         </>
+      ) : (
+        first
       )}
     </b>
   );

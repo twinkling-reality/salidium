@@ -197,12 +197,12 @@ test('a long project name takes two lines, and the frame of the keyboard keeps o
     if (!one) throw new Error('no row');
     const fits = await one.evaluate((box) => box.scrollWidth <= box.clientWidth);
     expect(fits).toBe(true);
+    // One line can have several boxes.
+    const lines = await one
+      .locator('b')
+      .evaluate((name) => new Set(Array.from(name.getClientRects(), ({ top }) => top)).size);
+    expect(lines).toBe(2);
   }
-  // One line can have several boxes.
-  const lines = await plain
-    ?.locator('b')
-    .evaluate((name) => new Set(Array.from(name.getClientRects(), ({ top }) => top)).size);
-  expect(lines).toBe(2);
   await page.keyboard.press('j');
   const [row, name] = [link(page, names[0] ?? ''), plain?.locator('b')];
   await expect(row).toBeFocused();
