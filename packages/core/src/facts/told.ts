@@ -184,10 +184,13 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     // At its start a session names the model that is set, and that one may never answer. A program
     // that names only a change has answered with it when there are words before the first change.
     if (event.kind === 'session.started') told.modelSet ??= event.model;
-    if (event.kind === 'session.updated' && event.model && event.model !== NO_MODEL) {
+    if (event.kind === 'session.updated' && event.model) {
       if (!told.models.size && told.modelSet && told.spoke.size) told.models.add(told.modelSet);
-      told.models.add(event.model);
-      told.model = event.model;
+      delete told.modelSet;
+      if (event.model !== NO_MODEL) {
+        told.models.add(event.model);
+        told.model = event.model;
+      }
     }
     if (event.kind === 'turn.started') {
       told.turn = event.turnId ?? told.turn;

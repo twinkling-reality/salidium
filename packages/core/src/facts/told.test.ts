@@ -179,6 +179,9 @@ describe('what the events tell beyond the state', () => {
     expect([[...(told.models ?? [])], told.model]).toEqual([['small', 'large'], 'large']);
     // Without words of the agent nobody knows that.
     expect([...(toldIn([...begins, now('2', 'large')]).models ?? [])]).toEqual(['large']);
+    // Words that the program wrote itself are of no model.
+    const itself = [...begins, now('3', '<synthetic>'), b.message('No answer.'), now('4', 'large')];
+    expect([...(toldIn(itself).models ?? [])]).toEqual(['large']);
   });
 
   it('keeps commands that are too long for the state, and no others', () => {
