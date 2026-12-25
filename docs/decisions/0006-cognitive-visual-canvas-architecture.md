@@ -1,6 +1,7 @@
 # ADR 0006: Cognitive and perceptual architecture for the adaptive session canvas
 
-- Status: accepted and implemented
+- Status: accepted and implemented. [ADR 0008](0008-one-page-for-a-session.md) replaced the views of a
+  session that it describes.
 - Date: 2026-11-02
 
 ## Context

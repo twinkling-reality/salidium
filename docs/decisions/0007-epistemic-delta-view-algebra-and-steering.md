@@ -1,6 +1,7 @@
 # ADR 0007: Epistemic delta comprehension, grounded view algebra, and counterfactual steering
 
-- Status: accepted and implemented
+- Status: accepted and implemented. [ADR 0008](0008-one-page-for-a-session.md) replaced the views of a
+  session that it describes.
 - Date: 2026-11-02
 
 ## Context
