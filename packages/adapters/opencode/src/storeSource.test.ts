@@ -9,6 +9,7 @@ import {
   isSensitiveMcpFileRead,
   isSensitiveUri,
   projectSession,
+  SUPPRESSED,
 } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -836,6 +837,28 @@ describe('OpenCode raw records', () => {
     expect(
       source.readRawRecord(path, { path, recordId: `${id}/${row.id}`, recordHash: ref.recordHash }),
     ).toMatchObject({ raw: undefined });
+  });
+
+  it.each([
+    `echo "REGION=mango-1" >> .env`,
+    `cat > .env <<'EOF'\nREGION=mango-1\nEOF`,
+    `printf 'REGION=mango-1\nA=1\n' >> .env`,
+    `${'echo a long way; '.repeat(20)}echo "REGION=mango-1" >> .env`,
+  ])('keeps no value that a person wrote into a sensitive file: %j', (command) => {
+    const id = store.session({ directory: PROJECT });
+    store.message(id, 'shell', {
+      time: { created: T0 + 1, completed: T0 + 2 },
+      shellID: 'sh_typed',
+      command,
+      status: 'exited',
+      exit: 0,
+    });
+    const [typed] = of(harness().poll(), 'notification');
+    expect(typed?.message).toMatch(
+      /^The person ran a command: (?:echo|cat|printf) [\s\S]*\(exit 0\)$/,
+    );
+    expect(typed?.message).toContain(SUPPRESSED);
+    expect(typed?.message).not.toContain('mango');
   });
 
   it('shows only the part an event stands for, and names its paths and commands', () => {

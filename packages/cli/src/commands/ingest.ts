@@ -44,6 +44,7 @@ import {
   presenceSoon,
   salidiumHome,
   settingsFileProblem,
+  silentDaemon,
   storeHasWriter,
 } from './shared.ts';
 import { maintenanceCommand } from './status.ts';
@@ -54,7 +55,7 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
   if (!d || presence !== 'reachable') {
     process.stderr.write(
       d && presence === 'unresponsive'
-        ? `daemon pid ${d.pid} is running but did not answer; try again once it has caught up\n`
+        ? silentDaemon(d)
         : 'daemon is not running; start it with `npx salidium start`\n',
     );
     return 1;

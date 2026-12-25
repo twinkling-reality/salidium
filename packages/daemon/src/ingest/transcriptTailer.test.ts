@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -158,6 +159,11 @@ describe('TranscriptTailer', () => {
       registry,
       store,
       log: createLogger('silent'),
+      // It would report the files that were written a moment ago once more, each in a turn of its own.
+      watchRoot: (() =>
+        Object.assign(new EventEmitter(), {
+          close() {},
+        })) as unknown as typeof import('node:fs').watch,
     });
     for (let n = 0; n < 40; n++) writeFileSync(join(tmp, 'root', `small${n}.jsonl`), '{"n":1}\n');
     let isRead = false;

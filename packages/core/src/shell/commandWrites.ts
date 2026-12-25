@@ -745,7 +745,10 @@ class Reading {
         // The other branch begins in the folder from before, and which one ran is not known.
         else if (first.startsWith('el') && this.#here !== groups.at(-1)?.here) this.#here = null;
         isFunction = first === 'function';
-        if (begins) words = words.slice(1);
+        if (begins) {
+          spend(words.length);
+          words = words.slice(1);
+        }
       }
       replaced = words[0]?.text === 'exec' ? groups.length : -1;
       if (joint === '|' && this.steps.at(-1)?.not) noted.not = true;
@@ -1226,7 +1229,8 @@ class Reading {
             to === '.' ||
             to === '..' ||
             words.length > 2 ||
-            (!looksLikeFile(to.replaceAll('*', 'x')) &&
+            (!isShorterName(to, from) &&
+              !looksLikeFile(to.replaceAll('*', 'x')) &&
               // `pay.log` and `pay.ts.bak` are files, `conf.d` and `Shop.app` folders.
               !/[^/.]\.(?!(?:d|app|bundle|framework|xcodeproj)$)[a-z]\w{0,7}$/i.test(to) &&
               from !== undefined &&
@@ -1378,4 +1382,16 @@ function withoutValues(args: readonly Word[], valued: string): Word[] {
     else if (!/^-./.test(text)) out.push(args[i] as Word);
   }
   return out;
+}
+
+/** `.env` for `.env.example`: the new name is the old one without its ending, so it is no folder. */
+function isShorterName(to: string, from = ''): boolean {
+  const last = (path: string) => path.replace(/^.*\//, '');
+  const name = last(to);
+  if (name === '' || !last(from).startsWith(`${name}.`)) return false;
+  // `cp config.json config` copies into a folder of that name.
+  return (
+    name.startsWith('.') ||
+    /\.(?:example|sample|template|tmpl|dist|default|bak|backup|orig|old|new|tmp)$/.test(from)
+  );
 }

@@ -301,6 +301,8 @@ jobs:
 
       - run: npm run lint
 
+      - run: npm run typecheck
+
       # Some of the tests open the built site in the repository's own Playwright, so they need the
       # root dependencies, but none of the packages.
       - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8

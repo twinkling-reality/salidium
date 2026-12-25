@@ -1718,7 +1718,8 @@ export function touchesSensitiveText(given: string | readonly string[]): boolean
     isCredentialDumpCommand(text) ||
     (text.length <= MAX_PATH_CHARS && isSensitivePathInText(text)) ||
     patchesSensitiveFile(text) ||
-    withoutSensitiveWrites(text) !== text;
+    // Also one that was stored before, without what it wrote.
+    sensitiveEdits(text).length > 0;
   try {
     return withinSteps(
       texts.reduce((sum, { length }) => sum + length, 0),

@@ -12,7 +12,7 @@ import { SessionCoordinator } from './sessionCoordinator.ts';
 type Call = [id: string, tool: string, input: ToolInput];
 type Step =
   | { call: Call; parent?: string }
-  | { ends: Call; unknown?: true; failed?: true; stopped?: true };
+  | { ends: Call; unknown?: true; failed?: true; stopped?: true; says?: string };
 
 const run = (
   id: string,
@@ -111,6 +111,31 @@ const SESSIONS: [string, Step[], withheld: string[], more?: string[]][] = [
   ],
 ];
 
+const WRITES = 'V=mango-Wq8821k; echo "A=$V" >> .env; echo "$V is set"';
+const SAYS_VALUE = 'mango-Wq8821k is set';
+SESSIONS.push(
+  [
+    'a command in a code cell that wrote a sensitive file',
+    [
+      { call: cell('around') },
+      { call: item('write', WRITES), parent: 'around' },
+      { ends: item('write', WRITES) },
+      { ends: cell('around') },
+      ...whole(cell('after')),
+    ],
+    ['around'],
+  ],
+  [
+    'a command that said what it wrote and went to the background, which hides no other output',
+    [
+      { call: run('dev', `${WRITES}; npm run dev`) },
+      { ends: run('dev', `${WRITES}; npm run dev`), unknown: true, says: SAYS_VALUE },
+      ...FETCHES,
+    ],
+    [],
+  ],
+);
+
 const ID = 'claude-code:steps';
 function eventsOf(steps: Step[]): CanonicalEvent[] {
   let n = 0;
@@ -129,7 +154,7 @@ function eventsOf(steps: Step[]): CanonicalEvent[] {
       const parent = step.parent ? { parentCallId: step.parent } : {};
       return { ...base(id, tool), kind: 'tool.called', input, title: tool, ...parent };
     }
-    const text = `printed by ${id}.`;
+    const text = `${step.says ?? ''}\nprinted by ${id}.`.trimStart();
     if (step.failed)
       return { ...base(id, tool), kind: 'tool.failed', errorExcerpt: text, cause: 'error' };
     const exit = { observation: step.unknown ? 'unknown' : 'inferred-success' };
@@ -206,7 +231,8 @@ async function clean(steps: Step[], stopped: boolean): Promise<string[]> {
       ...(stopped ? { sliceMs: -1 } : {}),
       yieldToLoop: async () => {
         slices += 1;
-        if (stopped && slices === 6) void cleaning.stop();
+        // A command and its result are written together, which takes more than the shortest run.
+        if (stopped && slices === 6 + (runs % 8)) void cleaning.stop();
       },
     });
     cleaning.start();

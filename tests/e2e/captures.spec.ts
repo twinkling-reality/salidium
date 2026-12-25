@@ -14,7 +14,17 @@ for (const [name, pictures] of [
   ['demo', ['card', 'report-dark', 'report-light']],
   [
     'docs',
-    ['evidence', 'gate', 'history', 'masthead', 'models-usage', 'record', 'rewind', 'sessions'],
+    [
+      'activity',
+      'explanation',
+      'failed',
+      'files',
+      'gate',
+      'models-usage',
+      'record',
+      'session',
+      'sessions',
+    ],
   ],
 ] as const)
   test(`the ${name} pictures can still be taken from the page`, async ({

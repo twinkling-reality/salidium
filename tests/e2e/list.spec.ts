@@ -428,6 +428,18 @@ test('2,000 sessions come in at once, and the list goes on answering', async ({ 
 test.describe('beside a session', () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 1100, 'there is no room for it');
 
+  /** What stands cut off at the beginning of the list, unless the open row is its last and it goes no further. */
+  const cutOff = (page: Page) =>
+    page.locator('.sp-beside').evaluate((nav) => {
+      if (Array.from(nav.querySelectorAll('.sp-row')).at(-1)?.querySelector('[aria-current]'))
+        return [];
+      const { top } = nav.getBoundingClientRect();
+      return Array.from(nav.querySelectorAll('h2, .sp-row'))
+        .map((part) => ({ place: part.getBoundingClientRect(), text: part.textContent }))
+        .filter(({ place }) => place.top < top && place.bottom > top + 8)
+        .map(({ text }) => text);
+    });
+
   test('the open session stands there whole, and the list begins with a whole row', async ({
     page,
     daemon,
@@ -440,18 +452,31 @@ test.describe('beside a session', () => {
       await page.setViewportSize({ width: 1440, height });
       await openList(page, daemon, summaries, { at: one.page.id });
       const list = page.locator('.sp-beside');
-      const current = list.locator('[aria-current="true"]');
       await expect(rowOf(list, one.page.id).locator('[aria-current]')).toHaveCount(1);
-      await expect(current).toBeInViewport({ ratio: 1 });
-      const cut = await list.evaluate((nav) => {
-        const { top } = nav.getBoundingClientRect();
-        return Array.from(nav.querySelectorAll('h2, .sp-row'))
-          .map((part) => ({ place: part.getBoundingClientRect(), text: part.textContent }))
-          .filter(({ place }) => place.top < top && place.bottom > top + 8)
-          .map(({ text }) => text);
-      });
-      expect(cut, `${one.page.id} in a window ${height} high`).toEqual([]);
+      await expect(list.locator('[aria-current="true"]')).toBeInViewport({ ratio: 1 });
+      expect(await cutOff(page), `${one.page.id} in a window ${height} high`).toEqual([]);
     }
+  });
+
+  test('the list begins with a whole row also when late letters make it shorter', async ({
+    page,
+    daemon,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openList(page, daemon, summaries, { at: noCheck.page.id });
+    const current = page.locator('.sp-beside [aria-current="true"]');
+    await expect(current).toBeInViewport({ ratio: 1 });
+    const before = await page.locator('.sp-beside').evaluate((nav) => nav.scrollTop);
+    // Lower rows, as other letters give them. The browser then moves the list to its new end.
+    await page.addStyleTag({ content: '.sp-beside .sp-row > a { padding-block: 0 }' });
+    const moved = await page.locator('.sp-beside').evaluate(async (nav) => {
+      for (const _ of [1, 2]) await new Promise(requestAnimationFrame);
+      return nav.scrollTop;
+    });
+    expect(moved).toBeLessThan(before);
+    await page.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone')));
+    await expect(current).toBeInViewport({ ratio: 1 });
+    expect(await cutOff(page)).toEqual([]);
   });
 
   test('the open session stays in sight when what is known of it comes after the list', async ({

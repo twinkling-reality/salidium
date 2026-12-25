@@ -690,6 +690,10 @@ export async function alive(d: DaemonJson): Promise<boolean> {
  */
 export type Presence = 'reachable' | 'unresponsive' | 'absent';
 
+/** What a command says that needs an answer of a daemon that is there and silent. */
+export const silentDaemon = ({ pid }: DaemonJson): string =>
+  `daemon pid ${pid} is running but did not answer; try again once it has caught up\n`;
+
 export async function presenceOf(d: DaemonJson | undefined): Promise<Presence> {
   if (!d) return 'absent';
   if (await alive(d)) return 'reachable';

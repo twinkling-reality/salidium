@@ -138,12 +138,26 @@ describe('why the exit code is what it is', () => {
     expect(text(found({ unverifiedFiles }))).toContain('src/f5.ts, and 3 more files');
   });
 
-  it('names a whole script by its beginning, and still says what failed', () => {
+  it('names a long command by its beginning and its end, where the check of a chain stands', () => {
+    const before =
+      'cd /made-up/shop && export NODE_ENV=test && echo "starting the checks of the shop" && ';
+    const checks = ['npm run lint', 'npm run typecheck', 'npx vitest run --config vitest.unit.ts'];
+    const alone = `npx vitest run --reporter=verbose packages/${'orders-and-returns/'.repeat(6)}total.test.ts`;
+    const failed = [...checks.map((check) => before + check), alone];
+    const lines = text(found({ openFailures: failed.map((one) => `${one}: failed (made-up)`) }))
+      .split('\n')
+      .filter((one) => one.startsWith('- This check failed'));
+    for (const [i, end] of [...checks, 'total.test.ts'].entries())
+      expect(lines[i]).toMatch(new RegExp(`since: (cd|npx) .*….*${end}: failed \\(made-up\\)$`));
+    for (const line of lines) expect(line.length).toBeLessThan(170);
+  });
+
+  it('names a whole script in one line, and still says what failed', () => {
     const script = `cd /made-up/shop && cat > check.py <<'EOF'\n${'print("a line")\n'.repeat(80)}EOF\npytest`;
     const [line = ''] = text(found({ openFailures: [`${script}: Tests 2 failed (pytest)`] }))
       .split('\n')
       .filter((one) => one.startsWith('- This check failed'));
-    expect(line).toMatch(/passed since: .*cat > check\.py <<'EOF' .*…: Tests 2 failed \(pytest\)$/);
+    expect(line).toMatch(/passed since: .*cat.*… .*EOF ⏎ pytest: Tests 2 failed \(pytest\)$/);
     expect(line.length).toBeLessThan(170);
   });
 

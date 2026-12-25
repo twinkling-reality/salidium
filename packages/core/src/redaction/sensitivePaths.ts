@@ -530,7 +530,7 @@ function readerFiles(executable: string, args: string[]): string[] {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? '';
     if (arg === '--') {
-      operands.push(...args.slice(i + 1));
+      for (const one of args.slice(i + 1)) operands.push(one);
       break;
     }
     if (arg.startsWith('--')) {
@@ -1519,6 +1519,7 @@ function globLiterals(glob: string): string {
   return glob.replace(/\[([^\]!^])\]/g, '$1').replace(/\[[^\]]*\]|[*?]/g, '\0');
 }
 
+const MAX_ALTERNATIVES = 1000;
 /** `{a,b}` alternatives, innermost first and bounded; ranges are left as written. */
 function braceExpansions(word: string): string[] {
   let out = [word];
@@ -1536,9 +1537,11 @@ function braceExpansions(word: string): string[] {
         ]
       );
     });
-    if (!changed || out.length > 64) break;
+    if (!changed || out.length > MAX_ALTERNATIVES) break;
   }
-  return out.slice(0, 64);
+  // Of a command with more of them nobody can say that no sensitive file is among them.
+  spend(out.length > MAX_ALTERNATIVES ? Number.POSITIVE_INFINITY : out.length);
+  return out.slice(0, MAX_ALTERNATIVES);
 }
 
 /**
@@ -1931,7 +1934,7 @@ function dumps(command: string, depth: number): boolean {
   // A backquote in quotes begins no script, so what looks like one is read where it stands as well.
   const segments = shellSegments(outer);
   const again = segments.length;
-  if (inner.length > 0) segments.push(...shellSegments(command));
+  if (inner.length > 0) for (const one of shellSegments(command)) segments.push(one);
   // `cd ~/.aws && cat config`: a name is read as it stands and from where the command went.
   let place: Place = { folder: '' };
   let shells: Before | undefined;

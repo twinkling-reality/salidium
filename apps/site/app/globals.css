@@ -1665,33 +1665,6 @@ kbd {
   animation: skel-shimmer 1.8s linear infinite;
 }
 
-.skel--stage {
-  width: min(820px, 86%);
-  height: min(460px, 78%);
-  border-radius: 12px;
-}
-
-.skel-stack {
-  display: grid;
-  gap: 10px;
-}
-
-.skel--title {
-  width: 280px;
-  height: 26px;
-}
-
-.skel--subtitle {
-  width: 220px;
-  height: 20px;
-}
-
-.skel--pill {
-  width: 152px;
-  height: 40px;
-  border-radius: 9999px;
-}
-
 .skel--doc-h1 {
   width: 18rem;
   max-width: 72%;

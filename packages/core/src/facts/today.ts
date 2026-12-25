@@ -7,6 +7,7 @@ import type {
   FileSum,
   OtherChange,
   Run,
+  RunFolder,
   ShortRun,
   Why,
   Wrote,
@@ -25,17 +26,21 @@ import { type PlannedCheck, plannedChecks } from '../verification/classifyComman
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
-import { cut, isAbsolute, visible } from './answerText.ts';
-import { lessOf, most } from './size.ts';
+import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
+import { PRINTED } from './outputs.ts';
+import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import {
+  goesToFolder,
   hasBothEnds,
   isEndless,
   PROBE,
+  STEP,
   type Step,
   saysItFailed,
   standsAlone,
+  stepAt,
   stepsBehind,
   wentNowhere,
   withoutOthers,
@@ -56,6 +61,14 @@ export interface Around extends Told {
 export const pathIn = ({ cwd }: Pick<RunState, 'cwd'>, path: string): string =>
   cwd && isWithinFolder(cwd, path) ? pathBelow(cwd, path) : path;
 export const nameOf = (path: string): string => path.split(/[\\/]/).findLast(Boolean) ?? path;
+/** Where the session took place, for texts in which its folders are left out. */
+export function hereOf({ cwd, repoRoot, worktree }: RunState): Here {
+  const home = /^\/(?:Users|home)\/[^/]+/.exec(cwd)?.[0];
+  return {
+    ...{ cwd, project: nameOf(worktree?.mainRoot ?? repoRoot ?? cwd) },
+    ...(home ? { home } : {}),
+  };
+}
 /** Earlier first. Times are texts of one form, so they compare as such. */
 export const byTime = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -258,7 +271,8 @@ function pieceOf({ whole, own }: Pick<Places, 'whole' | 'own'>): string {
     own.length === 1 ||
     isCut(piece) ||
     (standsAlone(piece) && !doesMore({ whole: piece, all: found }));
-  return isOnly && hasBothEnds(piece) ? piece : names;
+  if (isOnly && hasBothEnds(piece)) return piece;
+  return hasBothEnds(names) ? names : whole;
 }
 
 /** The judge says that the command failed, and that he cannot say whether this check did. */
@@ -295,10 +309,13 @@ function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, '
   const printed = `${printedText(state.activities[callId])}\n${is.failureExcerpt ?? ''}`;
   const { all, whole } = places;
   // A script of the check itself can go to a folder too.
-  if (/\b(?:cd|pushd)\b/.test(whole) && wentNowhere(printed))
+  if (/\b(?:cd|pushd|popd)\b/.test(whole) && wentNowhere(printed))
     return { among: { checks, step: true } };
-  const behind = stepsBehind(whole, place);
-  const others = behind.filter(({ runs, endsWell }) => runs === 'then' && !endsWell);
+  // When it could not go to a folder, the last lines say so.
+  const others = stepsBehind(whole, place).filter(
+    ({ runs, endsWell, from, to }) =>
+      runs === 'then' && !endsWell && !goesToFolder(whole.slice(from, to)),
+  );
   const after = others.map(({ from, to }) => whole.slice(from, to));
   if (!caveats.includes('failure-not-attributed') && saysItFailed(is, printed, after)) return {};
   // What stands before a check that passed has passed.
@@ -434,10 +451,11 @@ function beganIn(state: RunState, places: Places | undefined): Pick<Run, 'began'
   return where ? { began: where } : {};
 }
 
-/** What a failed run printed: the last 800 characters, which is what the judge keeps. */
+/** What a failed run printed: up to its result, or the end of it, which is what the judge keeps. */
 function printedBy(
   state: RunState,
   { is }: Checked,
+  told: Told,
   places: Places | undefined,
 ): Pick<Run, 'printed'> {
   if (is.outcome !== 'fail') return {};
@@ -453,11 +471,9 @@ function printedBy(
         : doesMore({ whole, all }) || (later !== undefined && later !== 'negation')));
   const { withheld } = keptOf(printedText(state.activities[is.callId]));
   const { failureExcerpt: end = '' } = is;
-  const { text, tail } = lastPrinted(keptOf(end).text, end.length >= 800);
-  if (!text.trim() && !withheld) return {};
-  return {
-    printed: { text, more, ...(tail ? { tail } : {}), ...(withheld ? { withheld } : {}) },
-  };
+  const printed = told.outputs?.get(is.id) ?? lastPrinted(keptOf(end).text, end.length >= PRINTED);
+  if (!printed.text.trim() && !withheld) return {};
+  return { printed: { ...printed, more, ...(withheld ? { withheld } : {}) } };
 }
 
 function wholeRun(
@@ -475,7 +491,7 @@ function wholeRun(
     step: is.callId,
     ...(raw ? { raw } : {}),
     ...rerunOf(state, run, places, longest),
-    ...printedBy(state, run, places),
+    ...printedBy(state, run, told, places),
   };
 }
 
@@ -673,13 +689,18 @@ export interface Work {
   sure: FileState[];
   /** Of these only the words of a command tell. */
   perhaps: FileState[];
+  /**
+   * Those of them that stand among the changed files. Where the program lists what its commands
+   * change, one that it does not list stands at its step alone. Here it was read as a doubt.
+   */
+  named: FileState[];
   /** These changed while another command or session worked here too. */
   shared: FileState[];
   /** The paths of all that this session changed, or of which that is not sure. */
   own: Set<string>;
   /** Changed outside of the project, `scratch` of them in folders for temporary files. */
   beyond: { files: number; scratch: number; paths: string[] };
-  /** Commands and tools that may have written more. With a path: that file. */
+  /** Commands and tools that may have written more, as the page names them. With a path: that file. */
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
   >;
@@ -761,7 +782,37 @@ function historyOf(state: RunState): Pick<Work, 'changes' | 'from'> {
   return { changes, from };
 }
 
-export function workOf(state: RunState): Work {
+/** So many characters of what a command was given. */
+const GIVEN = 80;
+
+/**
+ * How a command that may have written is named. Its script or its target says enough. A program alone,
+ * as `cp`, says nothing, so its step stands there as it was typed. Where core has no name for it and
+ * says "a script", the command does, from the place on where it may write.
+ */
+function writerOf(
+  state: RunState,
+  { what, callId, place }: Pick<UnreadChange, 'what' | 'callId' | 'place'>,
+  told: Told,
+): string {
+  const call = state.activities[callId];
+  const typed = (call && commandOf(call, told)) || '';
+  const inLine = (text: string) => readable(text).replace(/\s+/g, ' ');
+  const from = Math.max(0, place);
+  if (what.startsWith('a '))
+    return cut(inLine(typed.slice(from, from + STEP) || typed || what), GIVEN);
+  if (/[./]/.test(what)) return what;
+  const { text, more } = stepAt(typed, from);
+  // Without a known place it is that step only when there is no other.
+  if (!text.includes(what.split(' ')[0] ?? what) || (place < 0 && text !== typed.trim()))
+    return what;
+  const step = near(inLine(text), hereOf(state));
+  if (more || step.length <= GIVEN + 4) return cut(step, GIVEN);
+  const [start, end] = endsOf(step, GIVEN, GIVEN / 2);
+  return `${start.trimEnd()} … ${end.trimStart()}`;
+}
+
+export function workOf(state: RunState, told: Told): Work {
   const scratch = scratchFiles(state);
   const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
   const isInside = ({ path }: FileState) =>
@@ -770,7 +821,10 @@ export function workOf(state: RunState): Work {
   const kept = all.filter((file) => isInside(file) && !scratch.has(file.path));
   const sure = kept.filter((file) => !file.inferred);
   const beyond = all.filter((file) => !isInside(file) && !file.inferred);
-  const unread = state.unreadChanges ?? [];
+  const unread = (state.unreadChanges ?? []).map((one) => ({
+    ...one,
+    what: writerOf(state, one, told),
+  }));
   const known = new Set(unread.map(({ callId }) => callId));
   // That no code changed is said of all that ran, so there each command counts that may write.
   const noCode = sure.every((file) => kindOf(state, file) === 'text');
@@ -779,12 +833,16 @@ export function workOf(state: RunState): Work {
     const call = state.activities[callId];
     if (!call || known.has(callId) || scripts.has(callId) || !(tool || noCode)) return [];
     const [at, seq] = [call.endedAt ?? call.startedAt, call.seqCompleted ?? call.seqCalled];
-    return [{ what, callId, at, seq, place: 0, ...(tool ? { tool } : {}) }];
+    // At which place it stands is not known.
+    const name = writerOf(state, { what, callId, place: -1 }, told);
+    return [{ what: name, callId, at, seq, place: 0, ...(tool ? { tool } : {}) }];
   });
+  const perhaps = kept.filter((file) => file.inferred && !file.shared);
   return {
     sure,
     own: new Set(kept.map((file) => pathIn(state, file.path))),
-    perhaps: kept.filter((file) => file.inferred && !file.shared),
+    perhaps,
+    named: state.listsChanges ? [] : perhaps,
     shared: kept.filter((file) => file.shared),
     beyond: {
       files: beyond.length,
@@ -855,7 +913,7 @@ function lastLines(
 }
 
 /** What a file says of the run after which it changed. */
-type Late = Pick<ChangedFile, 'late' | 'lateAgain'>;
+type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere'>;
 
 export function changedFile(
   state: RunState,
@@ -894,17 +952,12 @@ export function changedFile(
 }
 
 /** Commands and tools that may have written files that nobody listed, each once. */
-export function writers(state: RunState, list: Work['unread'], told: Told): Wrote[] {
+export function writers(list: Work['unread']): Wrote[] {
   const out = new Map<string, Wrote>();
-  for (const { what, callId, path, place, tool } of list) {
+  for (const { what, callId, path, tool } of list) {
     if (path !== undefined) continue;
-    // Where core has no name for the program it says "a script". Then the command stands for itself,
-    // from the place on where it may write.
-    const call = what.startsWith('a ') ? state.activities[callId] : undefined;
-    const typed = call && commandOf(call, told);
-    const name = cut(readable(typed?.slice(place) || typed || what).replace(/\s+/g, ' '), 80);
-    const times = (out.get(name)?.times ?? 0) + 1;
-    out.set(name, { what: name, times, step: callId, ...(tool ? { tool } : {}) });
+    const times = (out.get(what)?.times ?? 0) + 1;
+    out.set(what, { what, times, step: callId, ...(tool ? { tool } : {}) });
   }
   return [...out.values()];
 }
@@ -922,17 +975,20 @@ export interface Size {
 
 function cameAfter(
   state: RunState,
-  { is }: Checked,
+  run: Checked,
   work: Work,
   around: Around,
   others: ReturnType<typeof theirsOf>,
   size: Size,
 ): After {
+  const { is } = run;
   const { pauses = [] } = around;
+  // Where nobody knows which step failed, the run is all of the command, and none came later.
+  const ends = run.among ? Number.POSITIVE_INFINITY : (is.place ?? 0);
   const later = work.sure.filter((file) => !beganAfter(is, file));
   const unread = work.unread.filter((one) =>
     one.callId === is.callId
-      ? one.place > (is.place ?? 0)
+      ? one.place > ends
       : one.at > is.at || (one.at === is.at && one.seq > is.seq),
   );
   const told = new Set(unread.map((one) => one.path));
@@ -957,7 +1013,7 @@ function cameAfter(
     size.list,
   );
   const shown = new Set(changed.list);
-  const wrote = most(writers(state, unread, around), size.list);
+  const wrote = most(writers(unread), size.list);
   const theirs = others(size.list, (one) => one.at > (is.startedAt ?? is.at));
   return {
     changed: later
@@ -984,16 +1040,42 @@ function cameAfter(
   };
 }
 
+type Named = Pick<ShortRun, 'check' | 'where'>;
+
+/** The folder of a run, when its name alone could mean another one of these too. */
+export const folderAmong = (
+  runs: readonly Named[],
+  { check, where }: Named,
+): RunFolder | undefined =>
+  runs.filter((one) => one.check === check).length > 1
+    ? (where ?? { name: '', inside: true })
+    : undefined;
+
 /**
  * The check after whose last run with a result each file changed: the first one in the order of the
  * page, which names the same files at that run.
  */
-export function lateFiles(list: readonly LastRun[], { sure }: Work): Map<string, Late> {
+export function lateFiles(
+  state: RunState,
+  list: readonly LastRun[],
+  { sure }: Work,
+): Map<string, Late> {
   const late = new Map<string, Late>();
-  for (const { run, tries } of list)
+  const runs = list.map((one) => ({
+    ...one,
+    check: nameOfRun(one.run),
+    ...whereOf(state, one.run.is),
+  }));
+  for (const one of runs) {
+    const lateWhere = folderAmong(runs, one);
     for (const file of sure)
-      if (!late.has(file.path) && !beganAfter(run.is, file))
-        late.set(file.path, { late: nameOfRun(run), ...(tries.length ? { lateAgain: true } : {}) });
+      if (!late.has(file.path) && !beganAfter(one.run.is, file))
+        late.set(file.path, {
+          late: one.check,
+          ...(one.tries.length ? { lateAgain: true } : {}),
+          ...(lateWhere ? { lateWhere } : {}),
+        });
+  }
   return late;
 }
 

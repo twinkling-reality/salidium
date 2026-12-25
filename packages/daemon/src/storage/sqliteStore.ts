@@ -103,6 +103,13 @@ export const SESSION_PAGE = 500;
  * paths. `instr` matches the literal-substring behavior the UI defines.
  */
 const REAL_SESSION = `internal = 0`;
+/** What `KnownSession` holds. */
+const KNOWN = `SELECT id, provider_session_id AS providerSessionId, title,
+       json_extract(summary_json, '$.titleSource') AS titleSource,
+       json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot,
+       repo_root AS repoRoot, cwd, last_event_at AS lastEventAt, latest_seq AS latestSeq,
+       activity_at AS at
+  FROM sessions`;
 
 /*
  * Salidium's own helpers run in a folder called explainer. An older version also took a person's
@@ -427,6 +434,13 @@ export class SqliteStore implements SalidiumStore {
           WHERE ${REAL_SESSION}
           ORDER BY activity_at DESC, id DESC
           LIMIT ?`,
+      ),
+      everySession: this.db.prepare(
+        `${KNOWN} WHERE ${REAL_SESSION} ORDER BY activity_at DESC, id DESC`,
+      ),
+      // The plus keeps SQLite from going through all sessions of the person along the other index.
+      knownSessions: this.db.prepare(
+        `${KNOWN} WHERE id IN (SELECT value FROM json_each(?)) AND +${REAL_SESSION}`,
       ),
       /** The same search predicate, counted rather than windowed: what the list is a window of. */
       countSearchSessions: this.db.prepare(
@@ -1197,19 +1211,11 @@ export class SqliteStore implements SalidiumStore {
   }
 
   everySession(): KnownSession[] {
-    const rows = this.db
-      .prepare(
-        `SELECT id, provider_session_id AS providerSessionId, title, cwd, repo_root AS repoRoot,
-                started_at AS startedAt, last_event_at AS lastEventAt, latest_seq AS latestSeq,
-                json_extract(summary_json, '$.titleSource') AS titleSource,
-                json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot
-           FROM sessions WHERE ${REAL_SESSION} ORDER BY activity_at DESC, id DESC`,
-      )
-      .all() as Array<Record<string, string | number | null>>;
-    return rows.map(({ mainRoot, ...row }) => {
-      const known = Object.entries(row).filter(([, value]) => value !== null);
-      return { ...Object.fromEntries(known), ...(mainRoot ? { worktree: { mainRoot } } : {}) };
-    }) as KnownSession[];
+    return this.stmts.everySession.all() as unknown as KnownSession[];
+  }
+
+  knownSessions(ids: readonly string[]): KnownSession[] {
+    return this.stmts.knownSessions.all(JSON.stringify(ids)) as unknown as KnownSession[];
   }
 
   listSessions(limit = SESSION_PAGE): SessionSummary[] {
@@ -2105,6 +2111,11 @@ export class SqliteStore implements SalidiumStore {
   sessionsUpTo(id: string): { upTo: number; total: number } {
     const row = this.stmts.sessionsUpTo.get(id) as { upTo: number; total: number };
     return { upTo: row.upTo, total: row.total };
+  }
+
+  isEmpty(): boolean {
+    if (this.sessionToClean('')) return false;
+    return !this.db.prepare('SELECT 1 AS yes FROM events LIMIT 1').get();
   }
 
   sessionToClean(

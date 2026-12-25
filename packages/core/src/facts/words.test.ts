@@ -19,7 +19,9 @@ import {
   unreadableSummary,
 } from '../testing/examplePages.ts';
 import { blocks, parts } from './answerText.ts';
-import { LABELS, type Mark, runGroups, type Say, wordsIn } from './words.ts';
+import { copiedCommands } from './copied.ts';
+import { runGroups } from './runGroups.ts';
+import { LABELS, type Mark, type Say, wordsIn } from './words.ts';
 
 // The only test that writes the sentences out. Every other one asks words.ts for them.
 
@@ -41,8 +43,11 @@ const turns = (f: (page: SessionPage, turn: PageTurn) => Said | Said[]) =>
   page((x) => x.turns.flatMap((turn) => f(x, turn)));
 const runs = (f: (run: Run, page: SessionPage) => Said | Said[]) =>
   page((x) => x.facts.runs.flatMap((run) => f(run, x)));
-const later = (f: (after: After, runs: number) => Said) =>
-  page((x) => runGroups(x.facts).map((group) => f(group.after, group.runs.length)));
+const later = (f: (after: After, since?: string) => Said) =>
+  page((x) => {
+    const { shown, rest, all } = runGroups(say, x);
+    return [...shown, ...rest, ...(all ? [all] : [])].map((one) => f(one.after, one.since));
+  });
 const files = (f: (file: ChangedFile) => Said) => page((x) => x.files.list.map(f));
 const entries =
   (f: (entry: WayEntry, turn: PageTurn, page: SessionPage) => Said | Said[]): Place =>
@@ -99,20 +104,23 @@ const places = {
   started: page((x) => x.facts.started.map((one) => say.started(x, one))),
   after: later(say.after),
   gone: later(say.gone),
-  perhaps: page((x) => [
-    ...runGroups(x.facts).map(({ after }) => say.perhaps(after.perhaps, true)),
-    say.perhaps(x.files.perhaps, false),
-  ]),
-  wrote: page((x) => [
-    ...runGroups(x.facts).map(({ after }) => say.wrote(after.wrote, true)),
-    say.wrote(x.files.wrote, false),
-  ]),
-  other: page((x) => [
-    ...runGroups(x.facts).map(({ after }) => say.other(after.others, shown(x))),
-    say.other(x.facts.others, shown(x)),
-  ]),
+  perhaps: (example) => [
+    ...later((after, since) => say.perhaps(after.perhaps, true, since))(example),
+    say.perhaps(example.page.files.perhaps, false),
+  ],
+  wrote: (example) => [
+    ...later((after, since) => say.wrote(after.wrote, true, since))(example),
+    say.wrote(example.page.files.wrote, false),
+  ],
+  other: (example) => {
+    const day = shown(example.page);
+    return [
+      ...later((after, since) => say.other(after.others, day, undefined, since))(example),
+      say.other(example.page.facts.others, day),
+    ];
+  },
   uncompared: page((x) => say.uncompared(x.facts)),
-  repeat: later((after) => say.repeat(after)),
+  repeat: page((x) => copiedCommands(say, x.facts)?.label),
   held: later(say.held),
   numbers: page((x) => say.numbers(x.facts)),
   files: page((x) => say.files(x.files.sum)),
@@ -192,6 +200,8 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'goesOn',
   'results',
   'notes',
+  'ofAll',
+  'since',
   'andMore',
   'document',
   'line',
@@ -373,14 +383,14 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     whichFailed:
       'A program that the command needs was not found. The result of the check is not known.',
     blind: [
-      'Salidium could not determine the result of this run, npm test at 08:44. The result above is not affected.',
+      'Salidium could not determine the result of this run, npm test at 08:44.',
       'No tests ran.',
       'The command exceeded its time limit.',
       'The command was interrupted before it finished.',
       'The output was not kept, because the command read a file that can hold credentials.',
       'The check did not start. Its script or program was not found.',
     ],
-    odd: 'Salidium could not determine the result of this run, go test ./... at 08:53. The results above are not affected.',
+    odd: 'Salidium could not determine the result of this run, go test ./... at 08:53.',
     withheld: 'The output was not kept, because the command read a file that can hold credentials.',
   },
   whyShort: {
@@ -435,7 +445,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   after: {
     changedAfter: 'Changed after this run',
     atWorkLater: 'Changed after this run',
-    long: 'Changed after these runs',
+    long: 'Changed after these 40 runs',
   },
   gone: { changedAfter: 'Deleted after this run' },
   perhaps: {
@@ -460,7 +470,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   repeat: {
     changedAfter: 'Copy the command to run it again',
     atWorkLater: 'Copy the command to run it again',
-    long: 'Copy the command to run it again',
+    long: 'Copy the 40 commands to run them again',
   },
   held: Object.fromEntries(
     [
@@ -717,7 +727,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   helper: { long: ['Subagent: Find every use of the old client', 'Subagent'] },
   noReport: { long: 'no report is recorded' },
   cutReport: { long: 'Only a part of this report is recorded.' },
-  printed: { long: 'the first 44 of 48,210 characters' },
+  printed: { long: '63 of 48,210 characters' },
   writing: {
     not: names.filter(
       (name) =>
@@ -846,14 +856,15 @@ it('calls a step failed only when it is a check, or gave an error in the place o
 it('names all models that answered, or how many they were', () => {
   const agent = (models?: string[]) =>
     say.agent({ ...examplePages.passed.page, app: undefined, model: 'd', models });
-  expect([agent(), agent(['c', 'd']), agent(['b', 'c', 'd']), agent(['a', 'b', 'c', 'd'])]).toEqual(
-    [
-      'Claude Code, d',
-      'Claude Code, c, then d',
-      'Claude Code, b, then c, then d',
-      'Claude Code, 4 models, last d',
-    ],
-  );
+  const lists = [undefined, ['c', 'd'], ['b', 'c', 'd'], ['d', 'c'], ['b', 'd', 'c']];
+  expect([...lists, ['a', 'b', 'c', 'd']].map(agent)).toEqual([
+    'Claude Code, d',
+    'Claude Code, c, then d',
+    'Claude Code, b, then c, then d',
+    'Claude Code, d and c, last d',
+    'Claude Code, b, d and c, last d',
+    'Claude Code, 4 models, last d',
+  ]);
 });
 
 /** With an ordinary space between a number and its word. */
@@ -1013,24 +1024,15 @@ describe('a run', () => {
     expect(notes('empty', { skipped: 3 })).toEqual(['No tests ran.']);
   });
 
-  it('counts only results above a run without one', () => {
+  it('says of a run without a result only that, and names it', () => {
     const { page } = examplePages.passed;
     const [run] = page.facts.runs;
     if (!run) throw new Error('A run');
     const unread = { ...run, end: 'unknown' as const, why: 'unread' as const, counts: undefined };
-    const told = (above: number) => {
-      const runs = [...Array.from({ length: above }, () => ({ ...run })), unread, { ...unread }];
-      const last = runs.at(-1) as Run;
-      return say
-        .why({ ...page, facts: { ...page.facts, runs } }, last)
-        ?.split('. ')
-        .slice(1);
-    };
-    expect([0, 1, 2].map(told)).toEqual([
-      [],
-      ['The result above is not affected.'],
-      ['The results above are not affected.'],
-    ]);
+    const runs = [run, unread];
+    expect(say.why({ ...page, facts: { ...page.facts, runs } }, unread)).toMatch(
+      /^Salidium could not determine the result of this run, [^.]+\.$/,
+    );
   });
 
   it('calls no run the last one when a later one has no result', () => {
@@ -1114,6 +1116,22 @@ describe('a run', () => {
     expect(labels(true)[0]).toBe('End of the output of the command');
   });
 
+  it('says of an output that it ends with the result, when more was printed after that', () => {
+    const printed = { text: 'FAIL', more: true, rest: true as const };
+    expect([say.output({ ...run, printed }), say.copyText({ ...run, printed })]).toEqual([
+      'Output up to this result',
+      'Output up to this result, as far as it was recorded:',
+    ]);
+    const last = { ...printed, tail: true as const };
+    expect([
+      say.output({ ...run, printed: last }),
+      say.copyText({ ...run, printed: last }),
+    ]).toEqual([
+      'Last lines of the output up to this result',
+      'Last lines of the output up to this result:',
+    ]);
+  });
+
   it('copies no command and no printed text that was not kept', () => {
     const printed = { text: '', more: false, withheld: true as const };
     expect([say.output({ ...run, printed }), say.copyText({ ...run, printed })]).toEqual([
@@ -1149,11 +1167,28 @@ describe('after a run', () => {
         { path: 'b.ts', at, kind: 'code', gone: true },
       ],
     };
-    expect(say.after(after, 3)).toBe('Changed after these runs');
-    expect(say.gone(after, 3)).toBe('Deleted after these runs');
-    expect(say.perhaps(['a.ts', 'b.ts'], true)).toBe(
+    const run = { at };
+    const since = say.since([run, run, run]);
+    expect(say.after(after, since)).toBe('Changed after these 3 runs');
+    expect(say.gone(after, since)).toBe('Deleted after these 3 runs');
+    const names = ['a.ts', 'b.ts'];
+    expect([undefined, since].map((one) => say.perhaps(names, true, one))).toEqual([
       'Referenced by a later command. Whether they were changed is not recorded.',
+      'Referenced by a command after these 3 runs. Whether they were changed is not recorded.',
+    ]);
+    expect(say.shared(names, true, since)).toMatch(
+      /^Changed after these 3 runs, while another command/,
     );
+    expect(say.wrote([{ what: 'make', times: 1 }], true, since)).toBe(
+      'Executed after these 3 runs and may have modified files.',
+    );
+    // One run needs a name only where somebody could take it for the newest.
+    const [day, isOld] = [say.shownAt(run), true];
+    expect([say.since([run]), say.since([run], isOld, day), say.since([run], isOld)]).toEqual([
+      undefined,
+      'after the run at 09:50',
+      'after the run on 24 December, 09:50',
+    ]);
   });
 
   it('counts all changes of other sessions, also those whose files are not named', () => {
@@ -1167,11 +1202,12 @@ describe('after a run', () => {
     expect(say.other([one], day, { ...sum, trees: [...sum.trees] })).toBe(
       'Changed later by 20 other sessions in this folder and in another working tree of this repository, most recently at 10:40.',
     );
+    expect(say.other([one], day, undefined, say.since([one, one, one]))).toBe(
+      'Changed after these 3 runs by another session in this folder, most recently at 09:50.',
+    );
   });
 
-  it('offers no command to repeat when only texts for people changed', () => {
-    const text: After = { ...nothing, changed: [{ path: 'README.md', at, kind: 'text' }] };
-    expect(say.repeat(text)).toBeUndefined();
+  it('names the documents apart', () => {
     expect([say.document(0), say.document(1), say.document(2)]).toEqual([
       undefined,
       'the document',
@@ -1272,6 +1308,12 @@ describe('what was done', () => {
       '4 of 1,204 characters',
     );
     expect(say.printed({ ...step, printed: { text: 'abcd', of: 4 } })).toBeUndefined();
+    // What the answer left out is not missing in the record.
+    expect([say.gap(gap), say.gap(gap, 200), say.gap({ n: 1 }, 1)]).toEqual([
+      '1,200 characters are missing here in the record.',
+      '1,200 characters are left out here.',
+      '1 character is left out here.',
+    ]);
   });
 
   it('puts files of one command together from four on', () => {
@@ -1320,6 +1362,25 @@ describe('the list', () => {
       `a.ts changed after the last run of ./scripts/check-${'x'.repeat(44)}…`,
     );
     expect(after('npx vitest run')).toBe('a.ts changed after the last npx vitest run');
+  });
+
+  it('names the folder of a run too, where its name could mean another one', () => {
+    const { row } = examplePages.changedAfter;
+    const names = [{ name: 'a.ts', kind: 'code' as const }];
+    for (const [where, words] of [
+      [{ name: 'web', inside: true }, 'npm test in the folder “web”'],
+      [{ name: 'server', inside: false }, 'npm test in another folder, “server”'],
+      [{ name: '', inside: true }, 'npm test in the folder of the session'],
+      [{ name: '', inside: false }, 'npm test in a folder that is not recorded'],
+    ] as const) {
+      const late = { names, more: 0, check: 'npm test', where };
+      expect(say.changedAfter({ ...row, late })).toBe(
+        `a.ts changed after the last run of ${words}`,
+      );
+      expect(say.late({ late: 'npm test', lateWhere: where })).toBe(
+        `Changed after the last run of ${words}`,
+      );
+    }
   });
 
   it('gives the first sentence of the other agent, and a number of points only when there is one', () => {

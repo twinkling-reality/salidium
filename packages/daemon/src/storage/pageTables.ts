@@ -1,6 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { StoredEvent } from '@salidium/protocol';
 import { decodeEventJson, type EncodedJson } from './sqliteEncoding.ts';
+import { storeIsLocked, writeFailure } from './writeFailure.ts';
 
 /** What the person put away, and the last entry it had then: a newer one brings it back. */
 export interface PutAway {
@@ -78,6 +79,11 @@ export const PAGE_BYTES = `
   UNION ALL SELECT session_id, octet_length(text) FROM session_answers
   UNION ALL SELECT session_id, octet_length(words) FROM session_words`;
 
+/** The entry in `meta` that says of which version all kept words are. */
+const WORDS_KEY = 'words_version';
+/** So many are dropped in one transaction. Each can be 60 KB, and is written over with zeros. */
+const DROPPED_AT_ONCE = 20;
+
 const STILL_THERE = 'WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?1)';
 const ANSWER = 'turn_id, seq, at, seconds, program, model, text, rules';
 
@@ -90,6 +96,8 @@ export class PageTables {
   private readonly db: DatabaseSync;
   private readonly there = new Set<PageTable>();
   private readonly prepared = new Map<string, StatementSync>();
+  /** The version of the words to come, while the store can still hold some of another one. */
+  private wordsToCome: number | undefined;
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -160,15 +168,31 @@ export class PageTables {
    * newest first. Only those that the present reducer has read, and none of Salidium's own.
    */
   withoutRow(version: number, reducerVersion: string, limit: number, since = ''): string[] {
+    const older = `r.v <> ${Math.trunc(version)}`;
+    return this.lacking('session_rows', older, reducerVersion, limit, since);
+  }
+
+  /** The same for the words. */
+  withoutWords(reducerVersion: string, limit: number, since = ''): string[] {
+    return this.lacking('session_words', '0', reducerVersion, limit, since);
+  }
+
+  private lacking(
+    table: 'session_rows' | 'session_words',
+    older: string,
+    reducerVersion: string,
+    limit: number,
+    since: string,
+  ): string[] {
     const rows = this.on(
-      'session_rows',
-      `SELECT s.id FROM sessions s LEFT JOIN session_rows r ON r.session_id = s.id
+      table,
+      `SELECT s.id FROM sessions s LEFT JOIN ${table} r ON r.session_id = s.id
        WHERE s.internal = 0 AND s.latest_seq >= 0 AND ifnull(s.last_event_at, '') >= ?
-         AND (r.v IS NULL OR r.v <> ? OR r.seq < s.latest_seq)
+         AND (r.seq IS NULL OR r.seq < s.latest_seq OR ${older})
          AND EXISTS (SELECT 1 FROM checkpoints c
                      WHERE c.session_id = s.id AND c.reducer_version = ?)
        ORDER BY s.last_event_at DESC, s.id LIMIT ?`,
-    )?.all(since, version, reducerVersion, limit) as Array<{ id: string }> | undefined;
+    )?.all(since, reducerVersion, limit) as Array<{ id: string }> | undefined;
     return rows?.map(({ id }) => id) ?? [];
   }
 
@@ -291,10 +315,49 @@ export class PageTables {
     );
   }
 
+  /**
+   * Says of which version the words have to be. A number for each session would need another column,
+   * so one entry speaks for all. When it names another version, or is not there, the kept words count
+   * as missing and none are written beside them, until `dropOtherWords` has dropped the last one.
+   */
+  expectWords(version: number): void {
+    const kept = this.statement('SELECT value FROM meta WHERE key = ?').get(WORDS_KEY);
+    this.wordsToCome = kept?.value === String(version) ? undefined : version;
+    if (this.wordsToCome === undefined) return;
+    if (this.on('session_words', 'SELECT 1 FROM session_words LIMIT 1')?.get()) return;
+    try {
+      this.dropOtherWords();
+    } catch (error) {
+      // It is tried again with the others, which wait for the store.
+      if (!writeFailure(error) && !storeIsLocked(error)) throw error;
+    }
+  }
+
+  /** Drops a few of them, so that other work has its turn. True when none is left. */
+  dropOtherWords(): boolean {
+    if (this.wordsToCome === undefined) return true;
+    const dropped = this.on(
+      'session_words',
+      `DELETE FROM session_words
+        WHERE session_id IN (SELECT session_id FROM session_words LIMIT ${DROPPED_AT_ONCE})`,
+    )?.run().changes;
+    if (Number(dropped ?? 0) >= DROPPED_AT_ONCE) return false;
+    this.statement(
+      `INSERT INTO meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    ).run(WORDS_KEY, String(this.wordsToCome));
+    this.wordsToCome = undefined;
+    return true;
+  }
+
+  /** The words, as far as they are of the version that is expected. */
+  private onWords(sql: string): StatementSync | undefined {
+    return this.wordsToCome === undefined ? this.on('session_words', sql) : undefined;
+  }
+
   /** As with a row: false for a session that is gone, or when the stored words know more entries. */
   writeWords(sessionId: string, words: StoredWords): boolean {
-    const written = this.on(
-      'session_words',
+    const written = this.onWords(
       `INSERT INTO session_words (session_id, seq, words)
        SELECT ?1, ?2, ?3 ${STILL_THERE}
        ON CONFLICT(session_id) DO UPDATE SET seq = excluded.seq, words = excluded.words
@@ -304,11 +367,26 @@ export class PageTables {
   }
 
   words(sessionId: string): StoredWords | undefined {
-    const row = this.on(
-      'session_words',
-      'SELECT seq, words FROM session_words WHERE session_id = ?',
-    )?.get(sessionId) as StoredWords | undefined;
+    const row = this.onWords('SELECT seq, words FROM session_words WHERE session_id = ?')?.get(
+      sessionId,
+    ) as StoredWords | undefined;
     return row && { seq: row.seq, words: row.words };
+  }
+
+  /** The sessions whose words are kept. */
+  withWords(): Set<string> {
+    const rows = this.onWords('SELECT session_id AS id FROM session_words')?.all();
+    return new Set(rows?.map(({ id }) => String(id)));
+  }
+
+  /** The words of some sessions. One that has none or is deleted is not among them. */
+  wordsOf(sessionIds: readonly string[]): Array<StoredWords & { id: string }> {
+    const rows = this.onWords(
+      `SELECT session_id AS id, seq, words FROM session_words
+        WHERE session_id IN (SELECT value FROM json_each(?))
+          AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = session_id)`,
+    )?.all(JSON.stringify(sessionIds)) as Array<StoredWords & { id: string }> | undefined;
+    return rows ?? [];
   }
 
   bytesOf(sessionId: string): number {

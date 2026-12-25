@@ -5,6 +5,7 @@ import {
   PAGE_FORMAT,
   type PageMore,
   type PageTurn,
+  type Run,
   type SessionPage,
   type State,
   type Waits,
@@ -14,7 +15,7 @@ import { effectiveStatus } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, opening, plain, replaced, sentences } from './answerText.ts';
-import { bytesOf, lessOf, most, room } from './size.ts';
+import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
   allRuns,
@@ -22,12 +23,12 @@ import {
   changedFile,
   checkIn,
   commandOf,
+  hereOf,
   isRefused,
   type LastRun,
   lastRuns,
   lateFiles,
   linesOf,
-  nameOf,
   pathIn,
   runFacts,
   type Size as SizeOfRuns,
@@ -94,8 +95,8 @@ interface Read {
 function read(state: RunState, around: Around): Read {
   const runs = allRuns(state, around);
   const last = lastRuns(runs);
-  const work = workOf(state);
-  const late = lateFiles(last.slice(0, SIZES[0]?.runs), work);
+  const work = workOf(state, around);
+  const late = lateFiles(state, last.slice(0, SIZES[0]?.runs), work);
   const ranked = work.sure.toSorted((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   return { state, around, runs, last, work, requests: requestsOf(state, around), late, ranked };
 }
@@ -111,14 +112,12 @@ function stateOf(state: RunState, now: number, answered: boolean): State {
 
 const WAITS = { permission: 'permission', question: 'answer', input: 'person' } as const;
 
-/** So much of a command that waits stands on the page: its beginning, and what it does at last. */
-const SHOWN = { start: 3_000, end: 1_000 } as const;
+/** So many characters of a command that waits stand on the page. */
+const SHOWN = 4_000;
 
 function shownOf(command: string): Pick<Waits, 'command' | 'left'> {
-  if (command.length <= SHOWN.start + SHOWN.end) return { command };
-  // Half of a pair is no sign.
-  const start = command.slice(0, SHOWN.start).replace(/[\uD800-\uDBFF]$/, '');
-  const end = command.slice(-SHOWN.end).replace(/^[\uDC00-\uDFFF]/, '');
+  if (command.length <= SHOWN) return { command };
+  const [start, end] = endsOf(command, SHOWN);
   return {
     command: `${start}\n…\n${end}`,
     left: command.length - start.length - end.length,
@@ -315,22 +314,39 @@ function factsOf(from: Read, size: Size): Facts {
   };
 }
 
-/** The branch at the end. When the session was on several, each run gets the one on which it began. */
+/** A command that goes to another branch itself. Before a file, `.` or `-- <file>` it takes only files. */
+const GOES_TO_BRANCH =
+  /\bgit(?:\s+-\S+(?:\s+[^\s-]\S*)?){0,8}\s+(?:switch|checkout(?!\s+(?:\.|\S+\.[a-z]\w{0,4})(?:\s|$))(?!\s(?:[^;&|\n]{0,200}\s)?--\s+[^\s;&|]))\s|\bgh\s+pr\s+checkout\s/i;
+
+/**
+ * The branch at the end. When the session was on several, each run gets the one on which it began.
+ * Not when it was changed in that time: nobody knows whether that was before the check.
+ */
 function onBranches(
-  { state, around: { branches = [] } }: Read,
+  { state, around }: Read,
   facts: Facts,
 ): Pick<SessionPage, 'branch' | 'switched' | 'facts'> {
+  const { branches = [] } = around;
   const last = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
   // So Claude Code names a detached head, which is on no branch.
   const on = (name?: string) => (name && name !== 'HEAD' ? { branch: name } : {});
   const others = [...branches.map(({ name }) => name), state.git.atStart?.branch];
-  if (!others.some((name) => name && name !== last)) return { ...on(last), facts };
+  const callOf = ({ step = '' }: Run) => state.activities[step];
+  // One that comes back in the same command leaves no other name in the record.
+  const went = facts.runs.filter((run) => {
+    const call = callOf(run);
+    return call && GOES_TO_BRANCH.test(commandOf(call, around) ?? '');
+  });
+  if (!went.length && !others.some((name) => name && name !== last)) return { ...on(last), facts };
   const runs = facts.runs.map((run) => {
-    const call = state.activities[run.step ?? ''];
+    const call = callOf(run);
     const one = call && branches.findLast(({ from }) => from <= call.startedAt);
     const isKnown = one?.left || (one === branches.at(-1) && one?.name === last);
+    const wentOn =
+      went.includes(run) ||
+      branches.some(({ from }) => call && from > call.startedAt && from <= (call.endedAt ?? from));
     // To which one another agent went by itself does not stand in the entries of this one.
-    return isKnown && !call?.agentId ? { ...run, ...on(one?.name) } : run;
+    return isKnown && !wentOn && !call?.agentId ? { ...run, ...on(one?.name) } : run;
   });
   return { ...on(last), switched: true, facts: { ...facts, runs } };
 }
@@ -359,14 +375,14 @@ function listed({ state, work, late, ranked }: Read, from: number, size: Size): 
 
 function filesOf(from: Read, size: Size): Files {
   const { state, work, ranked, around } = from;
-  const { sure, perhaps, shared, beyond } = work;
+  const { sure, named: perhaps, shared, beyond } = work;
   const namesOf = (files: Work['sure']) =>
     most(
       files.map((file) => pathIn(state, file.path)),
       size.list,
     );
   const [named, both] = [namesOf(perhaps), namesOf(shared)];
-  const wrote = most(writers(state, work.unread, around), size.list);
+  const wrote = most(writers(work.unread), size.list);
   const isMore = (state.counters.unreadChanges ?? 0) > (state.unreadChanges?.length ?? 0);
   return {
     sum: sumOf(
@@ -425,8 +441,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     return endedAt > end ? endedAt : end;
   }, '');
   const models = [...(from.around.models ?? [])];
-  const model = models.at(-1) ?? state.model;
-  const home = /^\/(?:Users|home)\/[^/]+/.exec(state.cwd)?.[0];
+  const model = from.around.model ?? state.model;
   return {
     format: PAGE_FORMAT,
     version: String(state.revision),
@@ -435,9 +450,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
       ? { name: cut(given, 300) }
       : {}),
     ...(first ? { first: cut(plain(opening(wordsOf(first).text)), 300) } : {}),
-    project: nameOf(state.worktree?.mainRoot ?? state.repoRoot ?? state.cwd),
-    cwd: state.cwd,
-    ...(home ? { home } : {}),
+    ...hereOf(state),
     program: state.provider,
     ...(state.entrypoint ? { app: state.entrypoint } : {}),
     ...(model && model !== NO_MODEL ? { model } : {}),

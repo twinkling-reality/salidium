@@ -15,6 +15,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import { PageRoutes } from '../server/pageRoutes.ts';
 import { PageTables } from '../storage/pageTables.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { type AnotherAgent, pauseAfter, SessionPages, storedRow } from './sessionPage.ts';
@@ -713,6 +714,34 @@ describe('other sessions of the same project', () => {
   });
 });
 
+describe('the output of a failed run', () => {
+  it('ends with its result, also when the state holds only what was printed after it', () => {
+    const result = [
+      ' FAIL  src/total.test.ts > adds the tax',
+      'AssertionError: expected 3 to be 4',
+      '',
+      ' Test Files  1 failed (1)',
+      '      Tests  1 failed | 10 passed (11)',
+    ].join('\n');
+    const later = Array.from({ length: 90 }, (_, n) => `  const line${n} = ${n};`).join('\n');
+    const read = vi.spyOn(registry, 'eventsAfter');
+    registry.ingest(A, [
+      ...[starts(A, 0, HOME), asks(A, 1, 't1')],
+      ...runs(A, 2, 't1', 'c1', `${result}\n${later}`, {}, 'npx vitest run; cat src/total.ts'),
+    ]);
+    const printed = () => must(must(pages.page(A)).facts.runs[0]).printed;
+    expect(printed()?.text).toContain('AssertionError: expected 3 to be 4');
+    expect(printed()?.text).toMatch(/1 failed \| 10 passed \(11\)$/);
+    expect(printed()?.rest).toBe(true);
+    // One entry was read for it. With the next page it is known.
+    const alone = () => read.mock.calls.filter(([, from, to]) => to === from + 1);
+    expect(alone()).toHaveLength(1);
+    registry.ingest(A, [says(A, 3, 't1', 'I look at it.'), says(A, 4, 't1', 'I found it.')]);
+    expect(printed()?.text).toMatch(/1 failed \| 10 passed \(11\)$/);
+    expect(alone()).toHaveLength(1);
+  });
+});
+
 describe('what comes on a press', () => {
   const idsIn = (way: unknown) => (way as PageWay).entries.map(({ id }) => id);
 
@@ -893,6 +922,76 @@ describe('the row', () => {
       expect(rowOf(A).seq).toBeLessThan(must(registry.readSession(A)).state.latestSeq);
       vi.advanceTimersByTime(1_500);
       expect(rowOf(A).seq).toBe(must(registry.readSession(A)).state.latestSeq);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['held by another program', { errcode: 5 }],
+    ['full', { errcode: 13 }],
+  ])('is made once more without a new entry after the store was %s', (_, code) => {
+    vi.useFakeTimers();
+    try {
+      const own = new SessionPages(registry, { now: () => NOW, clock: () => Date.now() });
+      own.follow();
+      registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+      vi.advanceTimersByTime(5_000);
+      const isBehind = () => rowOf(A)?.seq !== registry.readSession(A)?.state.latestSeq;
+      expect(isBehind()).toBe(false);
+      const refuse = () => {
+        throw Object.assign(new Error('the store takes nothing'), code);
+      };
+      const taken = [
+        vi.spyOn(store, 'transaction').mockImplementation(refuse),
+        vi.spyOn(store, 'insertEvents').mockImplementation(refuse),
+      ];
+      registry.ingest(A, [asks(A, 3, 't2'), ends(A, 4, 't2', 'One test fails.')]);
+      vi.advanceTimersByTime(20_000);
+      // The older row says nothing of now, and nobody can say when the next one comes.
+      expect([isBehind(), own.isRowDue(A)]).toEqual([true, false]);
+      for (const one of taken) one.mockRestore();
+      vi.advanceTimersByTime(60_000);
+      expect(isBehind()).toBe(false);
+      expect(vi.getTimerCount()).toBeLessThan(5);
+      own.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is told again to an open list after the store refused it, also when it says the same', () => {
+    vi.useFakeTimers();
+    try {
+      const own = new SessionPages(registry, { now: () => NOW, clock: () => Date.now() });
+      own.follow();
+      const routes = new PageRoutes(registry, () => NOW, own);
+      const lines = new Map<string, unknown>();
+      const tell = (one: SessionSummary) => void lines.set(one.id, routes.line(one).row);
+      registry.subscribeSummaries(tell);
+      registry.subscribeAnnouncements(tell);
+      registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+      vi.advanceTimersByTime(5_000);
+      const row = lines.get(A);
+      expect(row).toBeDefined();
+      const refuse = () => {
+        throw Object.assign(new Error('the store takes nothing'), { errcode: 13 });
+      };
+      const taken = [
+        vi.spyOn(store, 'transaction').mockImplementation(refuse),
+        vi.spyOn(store, 'insertEvents').mockImplementation(refuse),
+      ];
+      // An entry of which the row says nothing.
+      const name = { kind: 'session.updated', cwd: HOME };
+      registry.ingest(A, [event(A, minute(3), name)]);
+      vi.advanceTimersByTime(1_000);
+      registry.ingest(A, [event(A, minute(4), name)]);
+      vi.advanceTimersByTime(20_000);
+      expect(lines.get(A)).toBeUndefined();
+      for (const one of taken) one.mockRestore();
+      vi.advanceTimersByTime(60_000);
+      expect(lines.get(A)).toEqual(row);
+      own.close();
     } finally {
       vi.useRealTimers();
     }

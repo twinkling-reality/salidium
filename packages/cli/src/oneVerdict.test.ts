@@ -379,9 +379,26 @@ describe('check-session', () => {
     const lines = (await ask(id)).split('\n');
     expect(lines.slice(0, 2)).toEqual([
       `Session ${id}`,
-      'What is recorded of this session could not be read.',
+      'The recorded lines are missing here: an entry of this session is damaged. What follows comes from its last saved state.',
     ]);
     expect(lines).toContainEqual(expect.stringContaining('This check failed and has not passed'));
+  });
+
+  it.each(READERS)('answers beside a session that is damaged: %s', async (name, ask) => {
+    const beside = `claude-code:damaged beside ${name}`;
+    const b = new EventBuilder(beside);
+    record(beside, [b.sessionStarted(root), b.turnStarted('Add it'), ...A(b)]);
+    const db = new DatabaseSync(daemonPaths(home).db);
+    db.prepare("UPDATE events SET json = '{broken' WHERE session_id = ? AND seq = 1").run(beside);
+    db.close();
+    try {
+      const id = `claude-code:whole ${name}`;
+      const c = new EventBuilder(id);
+      record(id, [c.sessionStarted(root), c.turnStarted('Add it'), ...A(c), ...FAILED(c)]);
+      expect(await ask(id)).toContain('This check failed and has not passed since');
+    } finally {
+      store.forgetSession(beside);
+    }
   });
 
   it('prints no control and no direction character of a session', async () => {

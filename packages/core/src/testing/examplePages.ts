@@ -1585,7 +1585,14 @@ const long: Sketch = {
           { command: 'npm test' },
           {
             runs: [short(longTests)],
-            ...printed('▶ sync\n  ✔ keeps one connection open (1.2ms)', 48_210),
+            printed: {
+              ...cutWords(
+                '▶ sync\n  ✔ keeps one connection open (1.2ms)',
+                'ℹ pass 310\nℹ fail 0',
+                48_147,
+              ),
+              of: 48_210,
+            },
           },
         ),
         ...longLints

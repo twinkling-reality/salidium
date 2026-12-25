@@ -1,6 +1,6 @@
 /*
  * Salidium landing hero.
- * Non-scrollable 100dvh studio viewport: real Salidium animated preview and native macOS
+ * One screen of studio viewport: real Salidium animated preview and native macOS
  * Smoked Liquid Glass corner dock, choreographed stage swap, whisper-quiet theme switch,
  * and machined CTA pills.
  */
@@ -224,16 +224,24 @@
 }
 
 .home {
-  height: 100dvh;
+  min-height: 100vh;
+  min-height: 100svh;
   background: var(--site-bg);
   color: var(--site-ink);
-  overflow: hidden;
+  overflow-x: clip;
+}
+
+/* The page goes on below the first screen, and its header leaves with it. */
+.home .site-head {
+  position: static;
 }
 
 .hero-viewport {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  /* The small viewport, so nothing below moves when a phone hides its address bar. */
+  height: 100vh;
+  height: 100svh;
   width: 100%;
   background: var(--site-bg);
 }
@@ -894,16 +902,10 @@
 }
 
 @media (max-width: 820px) {
-  .home {
-    height: auto;
-    min-height: 100dvh;
-    overflow-x: clip;
-    overflow-y: auto;
-  }
-
   .hero-viewport {
     height: auto;
-    min-height: 100dvh;
+    min-height: 100vh;
+    min-height: 100svh;
   }
 
   .hero-canvas {

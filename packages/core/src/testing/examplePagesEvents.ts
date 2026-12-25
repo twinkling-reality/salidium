@@ -11,9 +11,9 @@ import type {
   Words,
 } from '@salidium/protocol';
 import type { Around } from '../facts/pageOf.ts';
-import { toldIn } from '../facts/told.ts';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import { type ExampleName, type ExamplePage, examplePages, at as timeOf } from './examplePages.ts';
+import { stateOf, toldOf } from './examplePagesBuilder.ts';
 
 // The example sessions as short lists of events, and what only the daemon knows about them. What a
 // page quotes, as a command and what it printed, is taken from it, so that it stands in one place.
@@ -32,9 +32,8 @@ type CommandResult = Extract<ToolResult, { kind: 'command' }>;
 interface Outcome extends Partial<Omit<CommandResult, 'exit' | 'changed'>> {
   /** `null`: the record does not say. */
   code?: number | null;
-  /** What it printed, when the page does not show all of it. `behind`: after the hole. */
+  /** What it printed, when the page does not show all of it. */
   out?: string;
-  behind?: string;
   changed?: Changed[];
   /** Nothing else in the project changed with it. */
   complete?: true;
@@ -235,16 +234,15 @@ class Tape {
   /** The end of a command that began before. */
   returns(id: string, at: string, outcome: Outcome = {}): this {
     const { exit, printed } = this.#step(id);
-    const { code = exit ?? 0, changed, complete, entry, behind = '', out, ...rest } = outcome;
+    const { code = exit ?? 0, changed, complete, entry, out, ...rest } = outcome;
     const text = out ?? (printed?.withheld ? SUPPRESSED : (printed?.text ?? ''));
-    const chars = printed?.of ?? text.length;
-    const hole = behind ? mark(chars - text.length - behind.length) : '';
+    const { gap } = printed ?? {};
     const result: CommandResult = {
       kind: 'command',
       exit: code === null ? { observation: 'unknown' } : { code, observation: 'explicit' },
-      outputExcerpt: text + hole + behind,
-      outputChars: chars,
-      truncated: Boolean(hole),
+      outputExcerpt: gap ? text.slice(0, gap.at) + mark(gap.n) + text.slice(gap.at) : text,
+      outputChars: printed?.of ?? text.length,
+      truncated: Boolean(gap),
       ...(changed ? { changed: { files: changed.map((one) => this.#change(one)), complete } } : {}),
       ...rest,
     };
@@ -487,7 +485,7 @@ const stories: Record<ExampleName, Story> = {
       .adds('23 09:20')
       .fails('sync-1', '23 09:22', 'rejected')
       .fails('sync-2', '23 09:26', 'error')
-      .runs('sync-5', '23 09:40', { behind: 'ℹ pass 310\nℹ fail 0' });
+      .runs('sync-5', '23 09:40');
     for (let n = 1; n <= 44; n += 1) tape.runs(`lint-${n}`, '23 09:41');
     return tape.changesAll('sync-3', '23 09:44').runs('sync-4', '23 09:46').answers('23 09:58');
   },
@@ -538,9 +536,11 @@ export const exampleEvents = (name: ExampleName): StoredEvent[] =>
 
 /** What the daemon knows of an example beside its state. */
 export function exampleAround(name: ExampleName): Around {
-  const { facts, files, ask, turns } = examplePages[name].page;
+  const { page } = examplePages[name];
+  const { facts, files, ask, turns } = page;
+  const events = exampleEvents(name);
   return {
-    ...toldIn(exampleEvents(name)),
+    ...toldOf(stateOf(events, page), events),
     ask,
     heard: new Map(turns.flatMap(({ id, heard }) => (heard ? [[id, heard]] : []))),
     others: [...facts.others, ...facts.after.flatMap((after) => after.others)],

@@ -1,0 +1,81 @@
+import type { SessionPage } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { examplePages } from '../testing/examplePages.ts';
+import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
+import { contradictionsOf } from '../testing/examplePagesRules.ts';
+import { wordsIn } from './words.ts';
+
+// Of one run a page never says in one place that a file changed after it, and in another place that
+// the file did not.
+
+const say = wordsIn('UTC');
+const PASSED = ' Test Files  1 passed (1)\n      Tests  11 passed (11)\n';
+const ends = { exitCode: 0 };
+
+const sessions: Record<string, Tell> = {
+  'the same check in two folders': (b) => [
+    b.command('c1', 'cd web && npm test', PASSED, ends),
+    b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+    b.command('c2', 'cd api && npm test', PASSED, ends),
+  ],
+  'the same check in two folders, and a change after both': (b) => [
+    b.command('c1', 'cd web && npm test', PASSED, ends),
+    b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+    b.command('c2', 'cd api && npm test', PASSED, ends),
+    b.edit('e2', '/repo/app/src/b.ts', 1, 1),
+  ],
+  'the same check in the folder of the session and in one that nobody knows': (b) => [
+    b.command('c1', 'npm test', PASSED, ends),
+    b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+    b.command('c2', 'cd "$X" && npm test', PASSED, ends),
+  ],
+  'a later run without a result': (b) => [
+    b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+    b.command('c1', 'npm test', PASSED, ends),
+    b.edit('e2', '/repo/app/src/b.ts', 1, 1),
+    b.command('c2', 'npm test', '', ends),
+    b.edit('e3', '/repo/app/src/c.ts', 1, 1),
+  ],
+  'two checks with a change after each': (b) => [
+    b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+    b.command('c1', 'npm test', PASSED, ends),
+    b.edit('e2', '/repo/app/src/b.ts', 1, 1),
+    b.command('c2', 'npx tsc --noEmit', '', ends),
+    b.edit('e3', '/repo/app/README.md', 1, 1),
+  ],
+  'a file that changed before a run and again after it': (b) => [
+    b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+    b.command('c1', 'npm test', PASSED, ends),
+    b.edit('e2', '/repo/app/src/a.ts', 1, 1),
+    b.edit('e3', '/repo/app/src/a.ts', 1, 1),
+  ],
+};
+
+describe('a page and its row say one thing of a file and a run', () => {
+  it.each(Object.entries(examplePages))('in the example %s', (_, { page, row }) => {
+    expect(contradictionsOf(say, page, row)).toEqual([]);
+  });
+
+  it.each(Object.entries(sessions))('after %s', (_, tell) => {
+    const { page, row } = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      ...tell(b),
+      b.turnEnded('Done.'),
+    ]);
+    expect(page.facts.runs.length).toBeGreaterThan(0);
+    expect(contradictionsOf(say, page, row)).toEqual([]);
+  });
+
+  it('and the rule finds a page that does not', () => {
+    const { page, row } = examplePages.changedAfter;
+    const wrong = (change: (copy: SessionPage) => void) => {
+      const copy = structuredClone(page);
+      change(copy);
+      return contradictionsOf(say, copy, row);
+    };
+    expect(wrong(() => {})).toEqual([]);
+    expect(wrong(({ files }) => delete files.list.find((one) => one.late)?.late)).toHaveLength(1);
+    expect(wrong(({ facts }) => facts.after[0]?.changed.shift())).not.toEqual([]);
+    expect(wrong(({ facts }) => facts.runs.push(...facts.runs))).not.toEqual([]);
+  });
+});

@@ -12,6 +12,7 @@ import type {
   PageTurn,
   PageWay,
   Run,
+  RunFolder,
   Said,
   SessionPage,
   SessionRow,
@@ -33,6 +34,7 @@ import {
   visible,
 } from './answerText.ts';
 import type { RowGroup } from './rowOf.ts';
+import { cameLater } from './runGroups.ts';
 import { sumOfOthers } from './theirs.ts';
 
 declare const made: unique symbol;
@@ -291,17 +293,6 @@ const because = ({ because, file }: SessionPage['ask']): string => {
 export const isOfCommand = ({ among, broke }: Pick<Run, 'among' | 'broke'>): boolean =>
   among !== undefined || broke === 'command';
 
-/** Runs that share what came after them stand together: once each, then once what came after. */
-export function runGroups({ runs, after }: Facts): Array<{ runs: Run[]; after: After }> {
-  const out: Array<{ runs: Run[]; after: After; at: number }> = [];
-  for (const run of runs) {
-    const [last, later] = [out.at(-1), after[run.after]];
-    if (last?.at === run.after) last.runs.push(run);
-    else if (later) out.push({ runs: [run], after: later, at: run.after });
-  }
-  return out.map(({ runs, after }) => ({ runs, after }));
-}
-
 const missing = (n: number) =>
   n
     ? `${many(n, 'character')} ${n === 1 ? 'is' : 'are'} missing here in the record.`
@@ -353,13 +344,18 @@ type Limits = {
   readonly [name in Exclude<keyof ShortRun, Plain> | 'partly']: Limit | undefined;
 };
 
+const inFolder = ({ name, inside }: RunFolder) => {
+  if (!name) return inside ? 'in the folder of the session' : 'in a folder that is not recorded';
+  return inside ? `in the folder “${name}”` : `in another folder, “${name}”`;
+};
+/** The run of a check. Its folder stands there when its name alone could mean another one. */
+const runIn = (check: string, where?: RunFolder) =>
+  `${runOf(check)}${where ? ` ${inFolder(where)}` : ''}`;
+
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
   const { broke, part, conflict, sum, where, again, end, counts, why } = run;
   const runs = `${sum && sum > 1 ? sum : 'several'} runs`;
-  const folder =
-    where?.name &&
-    (where.inside ? `the folder “${where.name}”` : `another folder, “${where.name}”`);
   const over =
     why === 'timeout'
       ? 'The command exceeded its time limit'
@@ -379,8 +375,8 @@ const limitsOf = (run: ShortRun): Limits => {
         ? undefined
         : { page: `Combined numbers of ${runs}.`, line: `${runs} combined`, as: 'note' },
     where: where && {
-      page: folder ? `Run in ${folder}.` : 'The folder in which it ran is not recorded.',
-      line: ` in ${folder || 'a folder that is not recorded'}`,
+      page: where.name ? `Run ${inFolder(where)}.` : 'The folder in which it ran is not recorded.',
+      line: ` ${inFolder(where)}`,
       as: 'behind',
     },
     broke: broke && {
@@ -492,11 +488,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   };
   const lastEntry = (last: string, shown?: Shown) =>
     `The last recorded activity was ${at(last, shown)}.`;
-  /** `tail`: more was printed before it. */
-  const printed = ({ more, tail }: Pick<NonNullable<Run['printed']>, 'more' | 'tail'>) =>
-    tail
+  /** `tail`: more was printed before it. `rest`: and more after it. */
+  const printed = ({ more, tail, rest }: Omit<NonNullable<Run['printed']>, 'text'>) => {
+    if (rest) return `${tail ? 'Last lines of the output' : 'Output'} up to this result`;
+    return tail
       ? `End of the output of ${more ? 'the command' : 'this run'}`
       : `Output of ${more ? 'the entire command' : 'this run'}`;
+  };
   const maybe = (text: string | undefined) => (text ? s(text) : undefined);
 
   const among = ({ check, among: others, amongMore: more, amongStep }: ShortRun) => {
@@ -557,11 +555,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     const shown = shownOn(page);
     const text = why(run, page.state === 'works', shown);
     if (!text || run.why !== 'unread') return maybe(text);
-    const known = page.facts.runs
-      .slice(0, page.facts.runs.indexOf(run))
-      .filter((one) => !one.why).length;
     return s(
-      `Salidium could not determine the result of this run, ${cut(run.command, 40)} ${at(run.at, shown)}.${known ? ` The ${known === 1 ? 'result above is' : 'results above are'} not affected.` : ''}`,
+      `Salidium could not determine the result of this run, ${cut(run.command, 40)} ${at(run.at, shown)}.`,
     );
   };
 
@@ -641,8 +636,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     },
     agent: ({ program, model, models = [], app }: SessionPage) => {
       const name = appName(app);
-      const used =
-        models.length > 3 ? `${models.length} models, last ${model}` : models.join(', then ');
+      // One that came back stands where it was used first.
+      const used = !models.length
+        ? ''
+        : models.length > 3
+          ? `${models.length} models, last ${model}`
+          : models.at(-1) === model
+            ? models.join(', then ')
+            : `${both(models)}, last ${model}`;
       const parts = [programName(program), used || model, name && `in ${name}`];
       return s(parts.filter(Boolean).join(', '));
     },
@@ -673,6 +674,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         .map((note) => note(run))
         .concat(whyHere(page, run))
         .filter((one) => one !== undefined),
+    /** What limits several runs that passed, once for all. `mixed`: others stand among them. */
+    ofAll(runs: readonly Run[], mixed = false): Sentence[] {
+      const [run] = runs;
+      const these = `These ${num(runs.length)} ${mixed ? 'passed ' : ''}runs`;
+      return [
+        run?.part && `${these} covered only a part of the tests.`,
+        run?.where && `${these} took place ${inFolder(run.where)}.`,
+      ].flatMap((one) => (one ? s(one) : []));
+    },
     /** The same at a step. */
     whyShort: (run: ShortRun, working: boolean, shown?: Shown) => maybe(why(run, working, shown)),
     /** A run at an earlier request or at a step, to print one piece after the other. */
@@ -727,67 +737,76 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ? s(`${many(n, 'later session')} of this project ${n === 1 ? 'was' : 'were'} not compared.`)
         : undefined,
 
-    // After the last run. `runs`: so many share these lines.
-    after: ({ changed }: After, runs: number) =>
-      changed.some((one) => !one.gone)
-        ? s(`Changed after ${runs > 1 ? 'these runs' : 'this run'}`)
-        : undefined,
-    gone: ({ changed }: After, runs: number) =>
-      changed.some((one) => one.gone)
-        ? s(`Deleted after ${runs > 1 ? 'these runs' : 'this run'}`)
-        : undefined,
+    // What came after a run, or with `since` after those that it names
+    /** `isOld`: somebody could take the one run for the newest on the page. */
+    since(runs: readonly Pick<Run, 'at'>[], isOld = false, shown?: Shown) {
+      const [run] = runs;
+      if (runs.length > 1) return s(`after these ${num(runs.length)} runs`);
+      return isOld && run ? s(`after the run ${at(run.at, shown)}`) : undefined;
+    },
+    after: ({ changed }: After, since = 'after this run') =>
+      changed.some((one) => !one.gone) ? s(`Changed ${since}`) : undefined,
+    gone: ({ changed }: After, since = 'after this run') =>
+      changed.some((one) => one.gone) ? s(`Deleted ${since}`) : undefined,
     /** Before the names of texts for people. */
     document: (n: number) => (n ? s(n > 1 ? 'the documents' : 'the document') : undefined),
     /** Only the words of a command name these files. After a run, or `later` false for the session. */
-    perhaps: ({ length }: readonly string[], later: boolean) =>
-      length
-        ? s(
-            `Referenced by ${later ? 'a later command' : 'commands'}. Whether ${length === 1 ? 'it was' : 'they were'} changed is not recorded.`,
-          )
-        : undefined,
+    perhaps({ length }: readonly string[], later: boolean, since?: string) {
+      if (!length) return undefined;
+      const by = since ? `a command ${since}` : later ? 'a later command' : 'commands';
+      const was = length === 1 ? 'it was' : 'they were';
+      return s(`Referenced by ${by}. Whether ${was} changed is not recorded.`);
+    },
     /** Files whose change is recorded, and not who made it. After a run, or for the session. */
-    shared: ({ length }: readonly string[] = [], later: boolean) =>
+    shared: ({ length }: readonly string[] = [], later: boolean, since = 'later') =>
       length
         ? s(
-            `Changed ${later ? 'later, ' : ''}while another command or session was also at work. Which of them changed ${length === 1 ? 'it' : 'them'} is not recorded.`,
+            `Changed ${later ? `${since}, ` : ''}while another command or session was also at work. Which of them changed ${length === 1 ? 'it' : 'them'} is not recorded.`,
           )
         : undefined,
-    wrote: ({ length }: readonly Wrote[], later: boolean) =>
-      length
-        ? s(later ? 'Executed later and may have modified files.' : 'May have modified files.')
-        : undefined,
+    wrote: ({ length }: readonly Wrote[], later: boolean, since = 'later') =>
+      length ? s(`${later ? `Executed ${since} and may` : 'May'} have modified files.`) : undefined,
     /** Over the files that other sessions changed. `sum`: of all changes, when some are left out. */
-    other(list: readonly OtherChange[], shown?: Shown, sum = sumOfOthers(list)) {
+    other(list: readonly OtherChange[], shown?: Shown, sum = sumOfOthers(list), since = 'later') {
       if (!list.length) return undefined;
       const { sessions: by, trees } = sum;
       const where = trees.map((tree) =>
         tree === 'same' ? 'in this folder' : 'in another working tree of this repository',
       );
       return s(
-        `Changed later by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
+        `Changed ${since} by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
       );
     },
     /**
-     * On the press that copies what runs the checks of one group again. `entire`: more than the piece
-     * that stands on the page. `some` of its `checks` have a command that is known.
+     * On the press that copies what runs checks again: so many commands for so many checks. `entire`:
+     * the command is more than the piece that stands on the page. `some`: the commands of so many of
+     * the checks are known. `oldest`: nothing changed after the other runs.
      */
-    repeat(
-      { changed, perhaps, shared = [], wrote }: After,
-      {
-        entire = false,
-        some = 1,
-        checks = some,
-      }: { entire?: boolean; some?: number; checks?: number } = {},
-    ) {
-      const doubts = perhaps.length + shared.length + wrote.length;
-      if (!(doubts || changed.some((one) => one.kind === 'code'))) return undefined;
-      const what = `Copy the ${entire ? 'entire ' : ''}command`;
-      if (checks === 1) return s(`${what} to run it again`);
-      const these = `${some < checks ? `${num(some)} of ` : ''}these ${num(checks)} checks`;
-      return s(`${what}${some > 1 ? 's' : ''} to run ${these} again`);
+    repeat({
+      commands,
+      checks,
+      some = checks,
+      entire = false,
+      oldest = false,
+    }: {
+      commands: number;
+      checks: number;
+      some?: number;
+      entire?: boolean;
+      oldest?: boolean;
+    }) {
+      const one = commands === 1;
+      const old = oldest ? 'oldest ' : '';
+      const what = (name: string) =>
+        `Copy the ${one ? '' : `${num(commands)} `}${name}command${one ? '' : 's'} to run`;
+      const whole = one && entire ? 'entire ' : '';
+      if (some === checks && commands === checks)
+        return s(`${what(old + whole)} ${one ? 'it' : 'them'} again`);
+      const these = `${old ? 'the' : 'these'} ${num(checks)} ${old}checks`;
+      return s(`${what(whole)} ${some < checks ? `${num(some)} of ` : ''}${these} again`);
     },
-    held: ({ held, changed, perhaps, shared = [], wrote, others, pauses }: After) =>
-      held && ![changed, perhaps, shared, wrote, others].some((list) => list.length) && !pauses
+    held: (after: After) =>
+      after.held && !cameLater(after) && !after.pauses
         ? s('No later changes are recorded in this session.')
         : undefined,
 
@@ -977,8 +996,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       answer && parts.length > 1
         ? s(`Full answer, ${num(countWords(answer.text))} words`)
         : undefined,
-    late: ({ late, lateAgain }: ChangedFile) =>
-      late ? s(`Changed after the last ${lateAgain ? 'completed ' : ''}${runOf(late)}`) : undefined,
+    late: ({
+      late,
+      lateAgain,
+      lateWhere,
+    }: Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere'>) =>
+      late
+        ? s(`Changed after the last ${lateAgain ? 'completed ' : ''}${runIn(late, lateWhere)}`)
+        : undefined,
     /** Words, lines or an output that Salidium did not keep, because of where they came from. */
     withheld: ({ withheld, text }: { withheld?: true; text?: string }) =>
       withheld &&
@@ -987,8 +1012,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           ? 'Only the result was kept, because the command read a file that can hold credentials.'
           : 'Not kept, because the file or the command can hold credentials.',
       ),
-    /** At the place where a recorded text has a hole. */
-    gap: ({ n }: { n: number }) => s(missing(n)),
+    /** At the place where a recorded text has a hole. `left`: some of it comes on a press. */
+    gap: ({ n }: { n: number }, left?: number) =>
+      s(left ? `${many(n, 'character')} ${n === 1 ? 'is' : 'are'} left out here.` : missing(n)),
     /** The rest of a text that the page did not take along, on a press. */
     left: ({ left }: Words) => (left ? s(`Show ${many(left, 'more character')}`) : undefined),
     /** Over the other changed files, when some stand under the title above. */
@@ -1150,7 +1176,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         late.gone ?? 'none'
       ];
       return s(
-        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runOf(late.check)}`,
+        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runIn(late.check, late.where)}`,
       );
     },
     latest: ({ requests, latest }: SessionRow) =>

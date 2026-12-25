@@ -1,10 +1,10 @@
 import {
   createRedactor,
-  isCredentialDumpCommand,
   OWN_SESSION_TITLE,
   REDACTION_VERSION,
   type Redactor,
   redactEvent,
+  touchesSensitiveText,
   typedCommand,
   withoutOwnText,
   withoutProgramValues,
@@ -23,7 +23,7 @@ import { WithheldSteps } from './withheldSteps.ts';
 export interface HistoryCleaningOptions {
   store: SalidiumStore;
   log: Logger;
-  /** Collection pause or maintenance: no work until it ends. */
+  /** Maintenance, or the first reading after the start: no work until it ends. */
   isPaused: () => boolean;
   /**
    * Unloads a session that is held in memory with its old text, so its next use reads the cleaned
@@ -271,8 +271,8 @@ export class HistoryCleaning {
     const now = new Date(this.opts.now()).toISOString();
     const fresh = freshRecord(this.opts.redactionVersion);
     if (saved?.redactionVersion !== this.opts.redactionVersion)
-      // Older rules wrote nothing into a store without a session, and what comes now has these.
-      return { ...fresh, phase: store.sessionToClean('') ? 'sessions' : 'pages', ownUntil: now };
+      // Older rules wrote nothing into an empty store, and what comes now has these.
+      return { ...fresh, phase: store.isEmpty?.() ? 'pages' : 'sessions', ownUntil: now };
     const since = saved.ownUntil ?? '';
     const retry = saved.failed ?? [];
     if (saved.phase === 'done')
@@ -465,7 +465,7 @@ export class HistoryCleaning {
         const known = inputs.get(callId);
         if (known?.kind !== 'other' || !known.sensitive) inputs.set(callId, input);
         // The step around a command prints what the command printed.
-        if (parentCallId && input.kind === 'command' && isCredentialDumpCommand(input.command))
+        if (parentCallId && input.kind === 'command' && touchesSensitiveText(input.command))
           inputs.set(parentCallId, { kind: 'other', sensitive: true });
       }
     }

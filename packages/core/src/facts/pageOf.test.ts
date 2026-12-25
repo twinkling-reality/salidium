@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
-import { recordedLines } from './copied.ts';
+import { copiedCommands, recordedLines } from './copied.ts';
 import { type Around, moreFiles, moreTurns, pageOf, wholeTurn } from './pageOf.ts';
 import { rowGroup, rowOf } from './rowOf.ts';
 import { bytesOf } from './size.ts';
@@ -776,6 +776,58 @@ describe('after the last run', () => {
     expect(files).toMatchObject({ list: [], perhaps: ['config/tax.json'], sum: { perhaps: 1 } });
   });
 
+  it('leaves such a file to its step when the program lists what its commands change', () => {
+    const add = { path: '/repo/app/docs/tax.md', change: 'add', applied: true } as const;
+    const files: FileChange[] = [{ ...add, linesAdded: 3, linesRemoved: 0 }];
+    const { files: changed, turns } = pageFrom(
+      doing((b) => [
+        // It was put back at the end, so nothing of it is in the list.
+        b.command('c1', 'jq .tax config/all.json > config/tax.json', '', { exitCode: 0 }),
+        began(b, 'c2', 'node docs.mjs'),
+        b.toolCompleted(
+          'c2',
+          'Bash',
+          result({
+            exit: { code: 0, observation: 'explicit' },
+            changed: { files, complete: true },
+          }),
+        ),
+      ]),
+    );
+    expect(changed).toMatchObject({ perhaps: [], wrote: [], sum: { files: 1, perhaps: 0 } });
+    expect(turns[0]?.did.files).toMatchObject({ files: 1, perhaps: 0 });
+    expect(say.files(changed.sum)).toBe('1 file, new');
+  });
+
+  it('says what a program was given that has no name of a file in its own', () => {
+    const wrote = (...commands: string[]) =>
+      checks(...commands.map((command): [string] => [command])).page.files.wrote.map(
+        ({ what, times }) => [what, times],
+      );
+    expect(wrote('cd web && cp /repo/app/a.json $OUT/b.json && echo done')).toEqual([
+      ['cp a.json $OUT/b.json', 1],
+    ]);
+    expect(wrote('tar xf a.tgz', 'tar xf b.tgz', 'tar xf a.tgz', '(patch -p1 < a.diff)')).toEqual([
+      ['tar xf a.tgz', 2],
+      ['tar xf b.tgz', 1],
+      ['patch -p1 < a.diff', 1],
+    ]);
+    // The name of a script or a target says it alone.
+    expect(wrote('node bin/parcel.js 12 --json', 'make report')).toEqual([
+      ['bin/parcel.js', 1],
+      ['make report', 1],
+    ]);
+    // Core knows no place for these, so what was typed stands there when it is one step.
+    expect(wrote('docker compose exec app ./init', 'cd web && docker compose up -d')).toEqual([
+      ['docker compose exec app ./init', 1],
+      ['docker compose', 1],
+    ]);
+    const long = (name: string) => `src/${'very/'.repeat(20)}${name}.json`;
+    const [[given = ''] = []] = wrote(`cp ${long('from')} $OUT/${long('to')}`) as [string][];
+    expect(given).toMatch(/^cp src\/very\/.+ … .+\/to\.json$/);
+    expect(given.length).toBeLessThan(90);
+  });
+
   it('names Git commands that may have moved files, and commands that may have written some', () => {
     const { facts, files } = checks(
       ['npx vitest run', PASSED],
@@ -810,7 +862,7 @@ describe('after the last run', () => {
       pageFrom(doing((b) => [b.edit('e1', '/repo/app/src/a.ts', 1, 1), passes(b, command)])).facts
         .after[0]?.wrote;
     expect(wrote('npx vitest run && npx prettier --write .')).toMatchObject([
-      { what: 'prettier --write' },
+      { what: 'npx prettier --write .' },
     ]);
     expect(wrote('npx prettier --write . && npx vitest run')).toEqual([]);
   });
@@ -863,7 +915,7 @@ describe('after the last run', () => {
     ];
     const all = { sessions: 20, at: minute(19), trees: ['same', 'other'] };
 
-    it('names each file once with its newest time, first those of this session, and five', () => {
+    it('names each file once with its newest time here, first those of this session, and five', () => {
       const list = [theirs('src/mine.ts', 3), ...others];
       const { after } = pageFrom(
         doing((b) => [...mine(b), passes(b)]),
@@ -871,7 +923,7 @@ describe('after the last run', () => {
       ).facts;
       expect(after).toHaveLength(1);
       expect(after[0]?.others.map(({ path, at }) => [path, at])).toEqual([
-        ['package.json', minute(19)],
+        ['package.json', minute(18)],
         ['src/mine.ts', minute(3)],
         ['src/other-19/a.ts', minute(19)],
         ['src/other-19/b.ts', minute(19)],
@@ -881,10 +933,23 @@ describe('after the last run', () => {
       expect(after[0]).toMatchObject({ less: { others: 42 - 5 }, otherSum: all });
     });
 
+    it('names the change in the same folder before a later one in another working tree', () => {
+      // The one at minute 5 was made in another tree.
+      const list = [theirs('src/mine.ts', 4), theirs('src/mine.ts', 5)];
+      const [after] = pageFrom(
+        doing((b) => [...mine(b), passes(b)]),
+        { others: list },
+      ).facts.after;
+      expect(after?.others.map(({ session, tree }) => [session, tree])).toEqual([
+        ['claude-code:other-4', 'same'],
+      ]);
+      expect(after?.otherSum).toEqual({ sessions: 2, at: minute(5), trees: ['same', 'other'] });
+    });
+
     it('does so without any run too, there only for the files of this session', () => {
       const { facts } = pageFrom(doing(mine), { others });
       expect(facts.others.map(({ path, at }) => [path, at])).toEqual([
-        ['package.json', minute(19)],
+        ['package.json', minute(18)],
       ]);
       expect([facts.less, facts.otherSum]).toEqual([undefined, all]);
     });
@@ -956,11 +1021,11 @@ describe('files that changed while something else worked here too', () => {
   it('make the run before them doubtful, and offer it again', () => {
     const [after] = page.facts.after;
     expect(row.perhaps).toBe(true);
+    expect(copiedCommands(say, page.facts)?.label).toBe('Copy the 2 commands to run them again');
     expect(say.fact(row, page.last ?? '')).toBe('11\u00a0passed. Files may have changed since.');
-    expect(after && say.repeat(after)).toBe('Copy the command to run it again');
     expect(after && say.held({ ...after, wrote: [], held: 'record' })).toBeUndefined();
     expect(recordedLines(say, page)).toContain(
-      'Changed later, while another command or session was also at work. Which of them changed it is not recorded: src/a.ts',
+      'Changed after these 2 runs, while another command or session was also at work. Which of them changed it is not recorded: src/a.ts',
     );
   });
 });
@@ -1564,6 +1629,55 @@ describe('the branch', () => {
     expect(found.facts.runs.map(({ branch }) => branch)).toEqual([undefined]);
   });
 
+  it('is not told of a run whose command went to another one', () => {
+    // The record names the new one with what came back of the command.
+    const started = (b: EventBuilder, id: string, command: string) =>
+      b.toolCalled(id, 'Bash', { kind: 'command', command });
+    const ended = (b: EventBuilder, id: string) =>
+      b.toolCompleted(id, 'Bash', {
+        ...{ kind: 'command', exit: { code: 0, observation: 'explicit' } },
+        ...{ outputExcerpt: PASSED, outputChars: PASSED.length, truncated: false },
+      });
+    const { runs } = branches((b) => [
+      ...[now(b, '1', 'main'), started(b, 'c1', first), now(b, '2', 'later'), ended(b, 'c1')],
+      ...[now(b, '3', 'main'), started(b, 'c2', `gh pr checkout 12 && ${second}`), ended(b, 'c2')],
+      ...[now(b, '4', 'pr-12'), test(b, 'c3', `git switch main && ${third}; git switch -`)],
+      test(b, 'c4', 'git checkout main -- src/a.ts && npm run typecheck'),
+    ]);
+    expect(runs).toEqual({
+      [first]: undefined,
+      [second]: undefined,
+      [third]: undefined,
+      'npm run typecheck': 'pr-12',
+    });
+  });
+
+  it('is not told of a run whose command came back to the only one that the record names', () => {
+    const there = `git checkout main && ${first}; git checkout fix`;
+    const long = `cat > notes.txt <<'END'\n${'a line\n'.repeat(250)}END\n`;
+    for (const command of [there, `${long}${there}`]) {
+      const found = branches((b) => [now(b, '1', 'fix'), test(b, 'c1', command)]);
+      expect(found).toEqual({ branch: 'fix', switched: true, runs: { [first]: undefined } });
+    }
+  });
+
+  it.each<[before: string, goes: boolean]>([
+    ...[
+      ...['git checkout main', 'git checkout -b fix/a.b', 'git -C . checkout -q v1.0'],
+      ...['git checkout main --', 'git --no-pager switch release/0.10', 'gh pr checkout 12'],
+    ].map((before): [string, boolean] => [before, true]),
+    ...[
+      ...['git checkout .', 'git checkout src/a.ts', 'git checkout HEAD -- src/a.ts'],
+      ...['git log --grep checkout', 'git commit -am "Now switch to it"', 'git restore a.ts'],
+    ].map((before): [string, boolean] => [before, false]),
+  ])('is told of a run behind a command that takes only files: %s', (before, goes) => {
+    const { runs } = branches((b) => [
+      ...[now(b, '1', 'main'), test(b, 'c1', second), now(b, '2', 'fix')],
+      test(b, 'c2', `${before} && ${first}`),
+    ]);
+    expect(runs).toEqual({ [first]: goes ? undefined : 'fix', [second]: 'main' });
+  });
+
   it('is not told of a run by another agent, which may have gone to one of its own', () => {
     const { runs } = branches((b) => [
       ...[now(b, '1', 'main'), now(b, '2', 'later')],
@@ -1581,6 +1695,10 @@ describe('the model', () => {
     expect([one.model, one.models]).toEqual(['opus', undefined]);
     const two = pageFrom(doing((b) => [now(b, '1', 'opus'), now(b, '2', 'haiku')]));
     expect([two.model, two.models]).toEqual(['haiku', ['opus', 'haiku']]);
+    const back = pageFrom(
+      doing((b) => [now(b, '1', 'opus'), now(b, '2', 'haiku'), now(b, '3', 'opus')]),
+    );
+    expect([back.model, back.models]).toEqual(['opus', ['opus', 'haiku']]);
     // The last message was one of Claude Code itself.
     const own = pageFrom(doing((b) => [now(b, '1', 'opus'), now(b, '2', '<synthetic>')]));
     expect([own.model, own.models]).toEqual(['opus', undefined]);

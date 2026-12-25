@@ -4,6 +4,8 @@ import { resultReader, sameFacts } from './facts.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
+import { withoutSensitiveWrites } from './sensitiveWrites.ts';
+import { withoutWrittenValues } from './writtenValues.ts';
 
 const base = {
   sessionId: 'claude-code:s',
@@ -64,6 +66,116 @@ const said = (command: string, output: string, code = 0) => {
 
 const python = `python3 - <<'PY'\ntext = "ROUTE=mango12345"\nopen(".env","a").write(text)\nprint("added", text)\nPY`;
 
+/** One row for each condition of the rule, so that none can go without a red test. */
+describe('what is taken out of an output', () => {
+  const heredoc = (...lines: string[]) => `cat > .env <<'E'\n${lines.join('\n')}\nE`;
+  it.each<[name: string, command: string, output: string, kept: string]>([
+    [
+      'the known part of another address',
+      'echo "DB=postgres://app:mango12345@db:5432/app" >> .env && npm run migrate',
+      'error at redis://x:mango12345@cache:6379',
+      `error at redis://x:${SUPPRESSED}@cache:6379`,
+    ],
+    [
+      'the parts of a password at a slash',
+      'echo "DB_PASSWORD=ab12cd/mangotree" >> .env && ./show',
+      'saw mangotree here',
+      `saw ${SUPPRESSED} here`,
+    ],
+    [
+      'the longest of several phrases with the same start',
+      heredoc('A=four mango', 'B=four mango trees'),
+      'it is four mango trees',
+      `it is ${SUPPRESSED}`,
+    ],
+    [
+      'a phrase behind a second name',
+      heredoc('A=b=two words here'),
+      'b=two words here',
+      `b=${SUPPRESSED}`,
+    ],
+    [
+      'the new value of a replacement, up to its slash',
+      "sed -i '' 's/BANNER=.*/BANNER=two words here/' .env",
+      'two words here',
+      SUPPRESSED,
+    ],
+    [
+      'a password of six letters',
+      'echo "DB_PASSWORD=mangos" >> .env && ./show',
+      'with mangos',
+      `with ${SUPPRESSED}`,
+    ],
+    [
+      'a password whose name goes on behind that word',
+      'echo "DB_PASSWORD_OLD=mangotree" >> .env && ./show',
+      'was mangotree',
+      `was ${SUPPRESSED}`,
+    ],
+    [
+      'a password with the sign at its end',
+      'echo "DB_PASSWORD=mangos" >> .env && ./show',
+      'with mangos!',
+      `with ${SUPPRESSED}!`,
+    ],
+    [
+      'a password of an ordinary word within an address',
+      'echo "DB_PASSWORD=mangotree" >> .env && ./show',
+      'at postgres://app:mangotree@db/x',
+      `at postgres://app:${SUPPRESSED}@db/x`,
+    ],
+    [
+      'a secret made of small letters and a number, also in a longer word',
+      'echo "API_TOKEN=mango-local1" >> .env && ./show',
+      'x-mango-local1-y',
+      `x-${SUPPRESSED}-y`,
+    ],
+    [
+      'an ordinary word behind the name of its setting only',
+      'echo "STAGE=mango" >> .env && ./show',
+      'STAGE: mango, OTHER: mango',
+      `STAGE: ${SUPPRESSED}, OTHER: mango`,
+    ],
+  ])('%s', (_name, command, output, kept) => {
+    expect(withoutWrittenValues(command, output)).toBe(kept);
+  });
+
+  it.each<[name: string, command: string, output: string]>([
+    ['a word that says nothing', 'echo "DB_PASSWORD=changeme" >> .env', 'please changeme now'],
+    [
+      'the name of a variable',
+      'echo "DB_PASSWORD=$OTHER_VAR" >> .env',
+      'missing $OTHER_VAR and ${OTHER_VAR}',
+    ],
+    ['a word with a variable in it', 'echo "ROUTE=x$OTHER-91a" >> .env', 'missing x$OTHER-91a'],
+    [
+      'what a command makes',
+      'echo "DB_PASSWORD=$(openssl rand -hex 4)" >> .env',
+      'ran $(openssl rand -hex 4)',
+    ],
+    ['the name of a setting', heredoc('MY_SETTING1=x'), 'MY_SETTING1 is unset'],
+    [
+      'a word of the command that goes nowhere',
+      'NOTE="two plain words"; echo "ROUTE=mango12345" > .env',
+      'two plain words',
+    ],
+    [
+      'a word that the command still says',
+      'echo "SUITE=mango12345" >> .env && npx vitest run mango12345',
+      'ran mango12345',
+    ],
+    [
+      'the words of the mark, for a command that was stored before',
+      withoutSensitiveWrites('echo "ROUTE=mango12345" >> .env'),
+      `it is ${SUPPRESSED}, a sensitive file or credential dump`,
+    ],
+    ['a short word with a number', 'echo "SITE=mango12" >> .env', 'at mango12'],
+    ['an ordinary word', 'echo "SITE=mangotrees" >> .env', 'at mangotrees'],
+  ])('but not %s', (_name, command, output) => {
+    expect(withoutWrittenValues(command, output)).toBe(output);
+  });
+});
+
 describe('what a command wrote into a sensitive file goes from its own output', () => {
   it.each([
     ['a script that says what it added', python, 'added ROUTE=mango12345\n'],
@@ -103,6 +215,88 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(text).not.toContain('mango');
     expect(text).toContain(SUPPRESSED);
     expect(text).toContain((output.split('\n')[0] ?? '').split(/[ =:]/)[0]);
+  });
+
+  it.each([
+    ['PGPASSWORD=mango12345XY ./migrate', 'login with mango12345XY ok'],
+    ['curl -H "Authorization: Bearer mango12345XY" localhost:3000', 'token mango12345XY ok'],
+    ['psql "postgres://app:mango12345XY@db/x" -c "select 1"', 'password mango12345XY ok'],
+  ])('a password that the same command uses a second time: %s', (use, output) => {
+    const command = `echo "DB_PASSWORD=mango12345XY" >> .env && ${use}`;
+    expect(stored(command, ended(output)).command).not.toContain('mango');
+    expect(said(command, output)).not.toContain('mango');
+  });
+
+  it.each([
+    'xK9#mango$vL5!',
+    'mango3;kL9q',
+    'pa(mango)Wq71',
+    'k9{mango}77x',
+    'Tr0ub4dor|mango',
+    'a,b,mango',
+    'x<y>mango',
+  ])('a password with signs that no word holds: %s', (password) => {
+    for (const command of [
+      `cat > .env <<'EOF'\nDB_PASSWORD=${password}\nEOF\n./bin/show`,
+      `echo 'DB_PASSWORD=${password}' >> .env; ./bin/show`,
+      `python3 -c "open('.env', 'a').write('DB_PASSWORD=${password}')"`,
+    ])
+      expect(said(command, `now using ${password}\n`)).toBe(`now using ${SUPPRESSED}\n`);
+  });
+
+  it('a password of which the shell replaced a part', () => {
+    const command = 'echo "DB_PASSWORD=xK9#mango27$vL5!" >> .env; ./bin/show';
+    expect(said(command, 'now using xK9#mango27!\n')).not.toContain('mango');
+  });
+
+  it.each([
+    '\u001b[32mmango7x0001Lark\u001b[0m',
+    '**mango7x0001Lark**',
+    '\u201cmango7x0001Lark\u201d',
+    'mango7x0001Lark\u2026',
+    'mango7x0001Lark%',
+    'mango7x0001Lark.log',
+    'app-mango7x0001Lark-latest',
+    'x_mango7x0001Lark',
+    'set mango7x0001Larkdone',
+  ])('a value with a sign or a colour right beside it: %j', (output) => {
+    const command = 'R="mango7x0001Lark"; echo "REGION=$R" >> .env; ./bin/show';
+    expect(said(command, output)).not.toContain('mango');
+  });
+
+  it.each([
+    ['AUTH_PROVIDER=google', 'src/auth/google/login.test.ts > google login'],
+    ['REDIS_KEY_PREFIX=orders', 'src/orders/list.test.ts > orders'],
+    ['SSL_KEY_PATH=./certs/server/local.pem', 'src/server/certs.test.ts > server'],
+    ['JWT_KEY=./config/keys/jwt-public.pem', 'src/config/load.test.ts > config'],
+    ['KEYBOARD_THEME=compact', 'src/compact/menu.test.ts > compact menu'],
+    ['AUTHOR_NAME=glenda', 'src/glenda.test.ts > glenda'],
+  ])('but not an ordinary word whose setting is no secret: %s', (setting, name) => {
+    const output = ` FAIL  ${name}\n      Tests  1 failed | 8 passed (9)\n`;
+    expect(said(`echo "${setting}" >> .env && npx vitest run`, output, 1)).toBe(output);
+  });
+
+  it('nor a name that other names are made of', () => {
+    const output = ' Container shop-local1-db-1   Started  0.4s\n';
+    expect(
+      said('echo "COMPOSE_PROJECT_NAME=shop-local1" > .env && docker compose up', output),
+    ).toBe(output);
+  });
+
+  it('however many values are written', () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => `TEXT_${i}=the mango tree number ${i}`);
+    const command = `cat > .env <<'EOF'\n${lines.join('\n')}\nEOF\n./bin/show`;
+    expect(said(command, 'first the mango tree number 77, then done\n')).toBe(
+      `first ${SUPPRESSED}, then done\n`,
+    );
+  });
+
+  it('in a time that grows with its length, also with many signs at the end of a word', () => {
+    const command = 'echo "DB_PASSWORD=mango12345XY" >> .env; ./bin/show';
+    const from = process.threadCpuUsage();
+    withoutWrittenValues(command, `${'.'.repeat(60_000)}a`);
+    const { user, system } = process.threadCpuUsage(from);
+    expect((user + system) / 1000).toBeLessThan(500);
   });
 
   it.each([

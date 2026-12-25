@@ -1,4 +1,4 @@
-import type { Said, StoredEvent, ToolResult, Words } from '@salidium/protocol';
+import type { Run, Said, StoredEvent, ToolResult, Words } from '@salidium/protocol';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
@@ -29,8 +29,16 @@ export interface Told {
   wordless?: Set<string>;
   /** The branches that the record names, in their order. */
   branches?: Named[];
-  /** The models that answered, in the order of their last use. */
+  /** The models that answered, in the order of their first use, and the one that did so last. */
   models?: Set<string>;
+  model?: string;
+  /** The one that was set at the start. */
+  modelSet?: string;
+  /**
+   * What failed runs printed up to their results, by the id of the run, where the output is longer
+   * than what the state keeps of it. `readOutputs` fills it.
+   */
+  outputs?: ReadonlyMap<string, Omit<NonNullable<Run['printed']>, 'more' | 'withheld'>>;
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }
@@ -178,10 +186,16 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
         told.branches.push({ name, from: event.ts });
       }
     }
-    // At its start a session names the model that is set, and that one may never answer.
-    if (event.kind === 'session.updated' && event.model && event.model !== NO_MODEL) {
-      told.models.delete(event.model);
-      told.models.add(event.model);
+    // At its start a session names the model that is set, and that one may never answer. A program
+    // that names only a change has answered with it when there are words before the first change.
+    if (event.kind === 'session.started') told.modelSet ??= event.model;
+    if (event.kind === 'session.updated' && event.model) {
+      if (!told.models.size && told.modelSet && told.spoke.size) told.models.add(told.modelSet);
+      delete told.modelSet;
+      if (event.model !== NO_MODEL) {
+        told.models.add(event.model);
+        told.model = event.model;
+      }
     }
     if (event.kind === 'turn.started') {
       told.turn = event.turnId ?? told.turn;

@@ -10,7 +10,7 @@ import type { CanonicalEvent, Hunk } from './events.ts';
  */
 export const PAGE_FORMAT = 1;
 /** Rows that were made by another version count as missing and are made again. */
-export const ROW_VERSION = 2;
+export const ROW_VERSION = 3;
 
 type ExplanationEvent = Extract<CanonicalEvent, { kind: 'salidium.explanation' }>;
 
@@ -54,6 +54,12 @@ export type Why =
   | 'open'
   | 'withheld';
 
+/** Where a check ran. Without a name: in the folder of the session (`inside`), or not recorded. */
+export interface RunFolder {
+  name: string;
+  inside: boolean;
+}
+
 /**
  * One run in few words: for the row of the list, for an earlier request and for a step. It has every
  * mark that limits the result, so that none of these says more than the page says of the same run.
@@ -86,8 +92,8 @@ export interface ShortRun {
   part?: true;
   /** The numbers of so many runs are added up. 1: of several, and nobody knows how many. */
   sum?: number;
-  /** Where it ran, when that was another folder. An empty name: not recorded. */
-  where?: { name: string; inside: boolean };
+  /** Where it ran, when that was another folder. */
+  where?: RunFolder;
   /** Later runs of the same check without a known result, and the last one of them. */
   again?: { times: number; at: string; why: Why };
   /** Why no result is known. The numbers in `counts` were printed then and may not be the result. */
@@ -120,10 +126,11 @@ export interface Run extends ShortRun {
   failed?: Array<{ name: string; reason?: string; at?: string; step?: string }>;
   /**
    * What a failed run printed. `more`: the command line did more than this check. `tail`: only the
-   * end stands here, and more is recorded before it. `withheld`: the rest of it was not kept, and
-   * without a text nothing was.
+   * end stands here, and more is recorded before it. `rest`: it ends with the result of the run, and
+   * more was printed after that. `withheld`: the rest of it was not kept, and without a text nothing
+   * was.
    */
-  printed?: { text: string; more: boolean; tail?: true; withheld?: true };
+  printed?: { text: string; more: boolean; tail?: true; rest?: true; withheld?: true };
   /** Its place in `Facts.after`. Runs with the same later changes share one. */
   after: number;
 }
@@ -243,9 +250,13 @@ export interface ChangedFile {
   least?: true;
   /** Without those that only moved it. */
   changes: number;
-  /** The check after whose last run with a result it changed. `lateAgain`: a later run of it has none. */
+  /**
+   * The check after whose last run with a result it changed. `lateAgain`: a later run of it has none.
+   * `lateWhere`: where that run took place, when another run on the page has the same name.
+   */
   late?: string;
   lateAgain?: true;
+  lateWhere?: RunFolder;
   /** The person changed an edit of the agent before allowing it. */
   yours?: true;
   /** It holds credentials, so its lines were never kept. */
@@ -390,7 +401,7 @@ export interface SessionPage {
   app?: string;
   /** The last one. */
   model?: string;
-  /** When more than one answered: each once, in the order of its last use. */
+  /** When more than one answered: each once, in the order of its first use. */
   models?: string[];
   /** When the record begins, how far it goes, and the time of the last entry. */
   from?: string;
@@ -467,8 +478,9 @@ export interface WayStep {
   files: number;
   commit?: { sha?: string };
   /**
-   * `of`: so many characters were printed. `withheld`: the rest of it was not kept, and without a
-   * text nothing was.
+   * `of`: so many characters were printed. In a list a long output has its beginning and its end:
+   * then `gap` counts all that is missing between them, and `left` of that comes with the step alone.
+   * `withheld`: the rest of it was not kept, and without a text nothing was.
    */
   printed?: Words & { of: number; withheld?: true };
 }
@@ -509,12 +521,14 @@ export interface SessionRow {
   apart?: Apart;
   /**
    * Files that changed after the last run of `check` with a result, two of them by name. `again`: a
-   * later run of it has none. `gone`: whether all of these files or some of them were deleted.
+   * later run of it has none. `where`: as in `ChangedFile`. `gone`: whether all of these files or some
+   * of them were deleted.
    */
   late?: {
     names: Array<{ name: string; kind: 'code' | 'text' }>;
     more: number;
     check: string;
+    where?: RunFolder;
     again?: true;
     gone?: 'all' | 'some';
   };

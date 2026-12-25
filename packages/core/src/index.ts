@@ -112,6 +112,7 @@ export type { RedactionContext } from './redaction/redactEvent.ts';
 export { redactEvent } from './redaction/redactEvent.ts';
 export type { RedactionFinding, RedactionResult, Redactor } from './redaction/redactText.ts';
 export { createRedactor, redactAlways, shannonEntropy } from './redaction/redactText.ts';
+export { literalValue, scriptTexts, TEXT_LITERAL } from './redaction/scriptTexts.ts';
 export {
   isCredentialDumpCommand,
   isRefusedRead,
@@ -121,7 +122,11 @@ export {
   refusedReads,
   SUPPRESSED,
 } from './redaction/sensitivePaths.ts';
-export { patchesSensitiveFile, touchesSensitiveText } from './redaction/sensitiveWrites.ts';
+export {
+  patchesSensitiveFile,
+  touchesSensitiveText,
+  withoutSensitiveWrites,
+} from './redaction/sensitiveWrites.ts';
 export {
   recordsSensitiveCommand,
   typedCommand,

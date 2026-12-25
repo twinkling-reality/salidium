@@ -14,23 +14,26 @@ export const sumOfOthers = (changes: readonly OtherChange[]): OtherSum => ({
 });
 
 /**
- * Each file once, with its newest change. Those that this session changed too come first, because of
- * the others most have nothing to do with it. `isLate`: only these changes count.
+ * Each file once, with its newest change. One in the same folder goes before any in another working
+ * tree, which has a file of its own. Those that this session changed too come first, because of the
+ * others most have nothing to do with it. `isLate`: only these changes count.
  */
 export function theirsOf(changes: readonly OtherChange[], own: ReadonlySet<string>) {
-  const newest = new Map<string, OtherChange>();
-  for (const one of changes) {
-    const known = newest.get(one.path);
-    if (!known || known.at < one.at) newest.set(one.path, one);
-  }
-  const files = [...newest.values()].sort((a, b) => {
+  const inOrder = (a: OtherChange, b: OtherChange) => {
     const [mine, yours] = [own.has(a.path), own.has(b.path)];
     if (mine !== yours) return mine ? -1 : 1;
     return a.at === b.at ? 0 : a.at < b.at ? 1 : -1;
-  });
+  };
   return (longest: number, isLate: (one: OtherChange) => boolean) => {
-    const { list, left } = most(files.filter(isLate), Math.min(NAMED, longest));
     const all = changes.filter(isLate);
+    const files = new Map<string, OtherChange>();
+    for (const one of all) {
+      const known = files.get(one.path);
+      const isNewer = !known || known.at < one.at;
+      if (known?.tree === one.tree ? isNewer : !known || one.tree === 'same')
+        files.set(one.path, one);
+    }
+    const { list, left } = most([...files.values()].sort(inOrder), Math.min(NAMED, longest));
     return { list, left, ...(all.length > list.length ? { sum: sumOfOthers(all) } : {}) };
   };
 }

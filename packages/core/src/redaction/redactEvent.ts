@@ -12,7 +12,7 @@ import {
   withoutTeedValues,
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
-import { withoutProgramValues } from './typedCommands.ts';
+import { withoutProgramValues, withoutTypedCommand } from './typedCommands.ts';
 import { withheld } from './withheldOutput.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
 
@@ -440,7 +440,7 @@ export function redactEvent(
       };
     }
     case 'notification':
-      return { event: { ...event, message: r(event.message) }, findings };
+      return { event: { ...event, message: r(withoutTypedCommand(event)) }, findings };
     case 'salidium.explanation':
       return {
         event: {

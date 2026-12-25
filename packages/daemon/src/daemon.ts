@@ -144,6 +144,7 @@ import { FULL_DISK_POLL_MS } from './sessions/rest.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionPages } from './sessions/sessionPage.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
+import { WordKeeper } from './sessions/wordKeeper.ts';
 import { compactionShortage } from './storage/compactionRoom.ts';
 import {
   eraseExplorerRecord,
@@ -457,6 +458,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   });
   const pages = new SessionPages(registry, overrides.now ? { now: overrides.now } : {});
   pages.follow();
+  const words = new WordKeeper(registry);
   const askingEnds = new AbortController();
   /** Where another agent is started. */
   const computer = {
@@ -619,8 +621,15 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     store,
     log,
     isLive: (sessionId) => registry.peek(sessionId) !== undefined,
-    makeRow: (state) => pages.renewRow(state),
-    makeLiveRow: (sessionId) => pages.renewRowLater(sessionId),
+    row: {
+      make: (state) => pages.renewRow(state),
+      makeLive: (sessionId) => pages.renewRowLater(sessionId),
+    },
+    words: {
+      make: (state) => void words.write(state),
+      makeLive: (sessionId) => words.writeLater(sessionId),
+      dropOther: () => words.dropOther(),
+    },
     onUnreadable: (sessionId) => registry.setUnreadable(sessionId),
     isPaused: updateHasToWait,
   });
@@ -1437,6 +1446,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     server.closeAllConnections();
     await closed;
     pages.close();
+    words.close();
     registry.close();
     // Whatever Salidium started ends with it.
     await endHelpers();

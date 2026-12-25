@@ -183,19 +183,22 @@ export interface SessionToClean {
   own: boolean;
 }
 
-/** A session as far as its names, its place and its last entry go. */
-export type KnownSession = Pick<
-  SessionSummary,
-  | 'id'
-  | 'providerSessionId'
-  | 'title'
-  | 'titleSource'
-  | 'cwd'
-  | 'repoRoot'
-  | 'startedAt'
-  | 'lastEventAt'
-  | 'latestSeq'
-> & { worktree?: { mainRoot: string } | undefined };
+/** A session as far as its names, its place and its last entry go. Null is what it does not have. */
+export interface KnownSession {
+  id: string;
+  /** The id that its own program knows it by. */
+  providerSessionId: string;
+  title: string | null;
+  titleSource: SessionSummary['titleSource'] | null;
+  /** The main folder of a worktree, the top of its repository, and the folder in which it runs. */
+  mainRoot: string | null;
+  repoRoot: string | null;
+  cwd: string | null;
+  lastEventAt: string | null;
+  latestSeq: number;
+  /** The time by which the list is ordered, or an empty text. */
+  at: string;
+}
 
 export interface SalidiumStore {
   /** What the page of a session and the list keep beside its events. */
@@ -247,6 +250,8 @@ export interface SalidiumStore {
   listSessions(limit?: number): SessionSummary[];
   /** What names each session of the person, the newest first. No summary is read whole for it. */
   everySession(): KnownSession[];
+  /** The same of those that have one of these ids, in no order. */
+  knownSessions(ids: readonly string[]): KnownSession[];
   getSession(id: string): SessionSummary | undefined;
   usageTotals(internal: boolean): UsageTotals | undefined;
   /** Optional for injected stores; SQLite reconstructs old usage cooperatively after startup. */
@@ -275,6 +280,8 @@ export interface SalidiumStore {
   ): void;
   historyCleaning?(): HistoryCleaningRecord | undefined;
   saveHistoryCleaning?(record: HistoryCleaningRecord): void;
+  /** Whether nothing is recorded, not even entries without their session. */
+  isEmpty?(): boolean;
   /** How many sessions there are up to this id, and in all. */
   sessionsUpTo?(id: string): { upTo: number; total: number };
   /** The next session in id order, of all or of those written since a time or named in a list. */

@@ -407,6 +407,8 @@ Not every secret can be recognized. These stay readable in your history:
 - a file that is read by a script (`python3 -c`, `node -e`) or by a name in a variable
   (`f=.env; cat "$f"`)
 - a line of such a file that a search through a whole folder finds (`grep -r KEY .`)
+- a password that a command creates and prints itself, or that a later command prints
+- what a command in the background printed of a value that it wrote, in the step that fetches it
 
 If a secret got in, change the secret first, then delete the session. The agent's own file of the
 session still holds it.

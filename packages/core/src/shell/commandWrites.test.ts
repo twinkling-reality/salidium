@@ -34,6 +34,13 @@ describe('files a command changes, read from its words', () => {
     ['mv a.js src/', ['src/a.js']],
     ['cp a.js b.js', ['b.js']],
     ['cp a.js b.js src', ['src/a.js', 'src/b.js']],
+    ['cp .env.example .env && npm ci', ['.env']],
+    ['cp web/.env.example web/.env; cp .prettierrc.json .prettierrc', ['web/.env', '.prettierrc']],
+    ['cp config.example config; mv .env.local.tmp .env.local', ['config', '.env.local']],
+    [
+      'cp config.json config; cp .env.example deploy',
+      ['config/config.json', 'deploy/.env.example'],
+    ],
     ['rm -f a.js && touch b.js', ['a.js', 'b.js']],
     [
       'git mv a.js b.js; git rm c.js; git checkout -- d.js; git restore e.js',

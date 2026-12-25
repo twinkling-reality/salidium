@@ -10,6 +10,7 @@ import {
   pageOf,
   pathIn,
   type Request,
+  readOutputs,
   requestOfStep,
   requestsOf,
   rowOf,
@@ -35,7 +36,8 @@ import {
 } from '@salidium/protocol';
 import type { StoredRow } from '../storage/pageTables.ts';
 import type { KnownSession } from '../storage/salidiumStore.ts';
-import { isUserSession, type SessionRegistry } from './sessionRegistry.ts';
+import { storeIsLocked, writeFailure } from '../storage/writeFailure.ts';
+import { isUserSession, knownOf, type SessionRegistry } from './sessionRegistry.ts';
 
 /** What stands behind "Ask another agent". Without it the question can only be copied. */
 export interface AnotherAgent {
@@ -60,6 +62,8 @@ const SILENT_MS = 15 * 60_000;
 /** So long a row waits while the agent works, and so many times what the last one cost. */
 const ROW_MS = 10_000;
 const ROW_COSTS = 50;
+/** The longest pause before a row is tried again that the store refused. */
+const REFUSED_MS = 60_000;
 /** A stop does not wait longer than this for the rows that are still due. */
 const LAST_ROWS_MS = 1_000;
 
@@ -73,23 +77,12 @@ type Place = Pick<SessionSummary, 'worktree' | 'repoRoot'> & { cwd?: string | un
 /** The top of the working tree, or the folder in which the session was started. */
 export const rootOf = ({ worktree, repoRoot, cwd }: Place) =>
   worktree?.root ?? repoRoot ?? cwd ?? '';
-const mainOf = ({
-  worktree,
-  repoRoot,
-  cwd,
-}: Omit<Place, 'worktree'> & { worktree?: { mainRoot: string } | undefined }) =>
-  worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
+const mainOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
 /** Of a path that begins at a folder when it lies in it. */
 const isOutside = (below: string) => /^(?:[\\/]|[A-Za-z]:)/.test(below);
 
 /** Another session, as far as its summary tells. */
-interface Neighbour {
-  id: string;
-  main: string;
-  last: string;
-  seq: number;
-  name?: string;
-}
+type Neighbour = Omit<KnownSession, 'at'>;
 
 /** The files that a session changed, each below the root of its working tree. None: not readable. */
 interface Changes {
@@ -126,6 +119,8 @@ interface RowKept {
   status?: string;
   due?: number;
   timer?: NodeJS.Timeout;
+  /** So many times in a row the store did not take it. */
+  refused?: number;
 }
 
 /** The file of the program with the conversation itself, not with that of a subagent. */
@@ -239,7 +234,7 @@ export class SessionPages {
     this.clock = options.clock ?? (() => performance.now());
     this.wait = options.wait ?? rested;
     const heard = (summary: SessionSummary) => {
-      if (this.neighbours && isUserSession(summary)) this.know(summary);
+      if (isUserSession(summary)) this.neighbours?.set(summary.id, knownOf(summary));
     };
     this.unsubscribe.push(
       registry.subscribeSummaries(heard),
@@ -429,23 +424,14 @@ export class SessionPages {
     const told = kept
       ? toldIn(this.registry.eventsAfter(sessionId, kept.seq, latestSeq), kept.told)
       : toldIn(this.registry.pages.said(sessionId, latestSeq));
+    // The state has only the end of a long output, and the result can stand before it.
+    readOutputs(state, told, (seq) => this.registry.eventsAfter(sessionId, seq - 1, seq));
     // While the disk is full the store lacks the last entries, so they are read again next time.
     if (isStored) this.told.set(state, { told, seq: latestSeq });
     return told;
   }
 
   // ---- Other sessions of the same project
-
-  private know(summary: KnownSession): void {
-    const { id, lastEventAt, latestSeq, title, titleSource } = summary;
-    this.neighbours?.set(id, {
-      id,
-      main: mainOf(summary),
-      last: lastEventAt ?? '',
-      seq: latestSeq,
-      ...(titleSource === 'provider' && title ? { name: redactor.redact(title).text } : {}),
-    });
-  }
 
   private forget(sessionId: string): void {
     this.neighbours?.delete(sessionId);
@@ -463,23 +449,25 @@ export class SessionPages {
   private compared(state: RunState): Pick<Around, 'others' | 'uncompared'> {
     const since = comparedSince(state);
     if (!since) return {};
-    if (!this.neighbours) {
-      this.neighbours = new Map();
-      for (const summary of this.registry.everySession()) this.know(summary);
-    }
+    this.neighbours ??= this.registry.everySession();
     const [main, root] = [mainOf(state), rootOf(state)];
     const later = [...this.neighbours.values()]
-      .filter((one) => one.id !== state.sessionId && one.main === main && one.last > since)
+      .map((one) => ({ ...one, last: one.lastEventAt ?? '' }))
+      .filter(
+        ({ id, mainRoot, repoRoot, cwd, last }) =>
+          last > since && id !== state.sessionId && (mainRoot ?? repoRoot ?? cwd ?? '') === main,
+      )
       .sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
     let uncompared = Math.max(0, later.length - COMPARED);
     const others: NonNullable<Around['others']> = [];
-    for (const { id, seq, name } of later.slice(0, COMPARED)) {
+    for (const { id, latestSeq: seq, title, titleSource } of later.slice(0, COMPARED)) {
       let known = this.changes.get(id);
       if (known?.seq !== seq) {
         if (this.registry.peek(id)) known = this.readChanges(id);
         else this.compareLater(id, state.sessionId);
       }
       if (!known?.files) uncompared += 1;
+      const name = titleSource === 'provider' && title ? redactor.redact(title).text : undefined;
       for (const { root: there, below, at } of known?.files ?? []) {
         if (at <= since) continue;
         others.push({
@@ -539,7 +527,7 @@ export class SessionPages {
   }
 
   private changesOf(sessionId: string): Changes {
-    const seq = this.neighbours?.get(sessionId)?.seq ?? -1;
+    const seq = this.neighbours?.get(sessionId)?.latestSeq ?? -1;
     try {
       const state = this.registry.readSession(sessionId, { keep: false })?.state;
       if (!state) return { seq };
@@ -672,9 +660,10 @@ export class SessionPages {
     );
   }
 
-  /** Whether the row of a session is made anew in a moment. */
+  /** Whether the row of a session is made anew in a moment. When the store refused it, nobody knows. */
   isRowDue(sessionId: string): boolean {
-    return this.rows.get(sessionId)?.timer !== undefined;
+    const own = this.rows.get(sessionId);
+    return own?.timer !== undefined && !own.refused;
   }
 
   /** After a change that brings no entry, as the answer of another agent. */
@@ -701,19 +690,25 @@ export class SessionPages {
     const own = this.rows.get(sessionId) ?? { madeAt: 0, cost: 0 };
     delete own.timer;
     const began = this.clock();
+    let isStored = true;
     try {
       const read = this.registry.readSession(sessionId);
       if (this.closed || !read) return;
       own.status = read.summary.status;
       // A page that somebody looks at is made anyway. A row needs less, no other session above all.
       const seen = this.kept.has(sessionId) ? this.lookAt(sessionId) : undefined;
-      this.storeRow(read.state, seen ? this.made(seen) : this.bare(read.state));
-    } catch {
-      // A full disk or a record that cannot be read. The next entry tries again, or the next start.
+      isStored = this.storeRow(read.state, seen ? this.made(seen) : this.bare(read.state));
+    } catch (error) {
+      // A record that cannot be read is tried again with its next entry, or at the next start.
+      isStored = !storeIsLocked(error) && !writeFailure(error);
     } finally {
       own.madeAt = this.clock();
       own.cost = own.madeAt - began;
     }
+    own.refused = isStored ? 0 : (own.refused ?? 0) + 1;
+    // Perhaps no entry comes any more, so it does not wait for one.
+    const summary = own.refused ? this.registry.summaryOf(sessionId) : undefined;
+    if (summary) this.rowLater(summary, Math.min(REFUSED_MS, 500 * 2 ** own.refused));
   }
 
   /** The row of a session that is not loaded. No result of a call is read for it. */
@@ -726,18 +721,23 @@ export class SessionPages {
     return pageOf(state, this.now(), { heard, ...this.toldOf(state) });
   }
 
-  /** Announced only when the row says something else. */
-  private storeRow(state: RunState, page: SessionPage): void {
+  /**
+   * Announced when the row says something else, and when the store had refused it, because the list
+   * then heard of the session without a row. False when the store did not take it.
+   */
+  private storeRow(state: RunState, page: SessionPage): boolean {
     const { sessionId, latestSeq } = state;
     const { pages } = this.registry;
     const before = pages.row(sessionId);
     const isSame = (row: StoredRow) => before?.v === row.v && before.json === row.json;
     let row = storedRow(page, latestSeq);
-    if (isSame(row) && before?.seq === row.seq) return;
+    if (isSame(row) && before?.seq === row.seq) return true;
     // The row goes with its session, so that one has to be in the store first.
-    if (!this.registry.flush(sessionId)) return;
+    if (!this.registry.flush(sessionId)) return false;
     // The page lacks the last words when they could not be stored a moment ago. Now they are there.
     if (this.told.get(state)?.seq !== latestSeq) row = storedRow(this.bare(state), latestSeq);
-    if (pages.writeRow(sessionId, row) && !isSame(row)) this.registry.announce(sessionId);
+    const isNews = !isSame(row) || this.rows.get(sessionId)?.refused;
+    if (pages.writeRow(sessionId, row) && isNews) this.registry.announce(sessionId);
+    return true;
   }
 }

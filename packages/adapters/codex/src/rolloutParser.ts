@@ -38,6 +38,7 @@ import {
   parseShellFunctionArgs,
   patchPaths,
   polledHandles,
+  putsCommandTogether,
   type RunningHandle,
   runningHandleFromArgs,
   runningHandleKey,
@@ -612,7 +613,9 @@ export class CodexRolloutParser implements RecordParser {
             return [];
           }
           // A script can put a value into a name first and build its command from that.
-          const isWithheld = cmds.length === 0 && touchesSensitiveText(codeCellTexts(input));
+          const isWithheld =
+            (cmds.length === 0 || putsCommandTogether(input)) &&
+            touchesSensitiveText(codeCellTexts(input));
           if (isWithheld) this.withheldCells.add(callId);
           // The mark says that a file may have changed, and the original line is withheld by it.
           const command = cmds.length

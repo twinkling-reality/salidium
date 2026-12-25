@@ -1,5 +1,15 @@
-import { copiedCommands, copiedFailure, cut, LABELS, near, runGroups } from '@salidium/core/facts';
-import type { OtherChange, OtherSum, Run, SessionPage } from '@salidium/protocol';
+import {
+  cameLater,
+  copiedCommands,
+  copiedFailure,
+  cut,
+  LABELS,
+  near,
+  type RunGroup,
+  type RunSet,
+  runGroups,
+} from '@salidium/core/facts';
+import type { After, OtherChange, OtherSum, Run, SessionPage } from '@salidium/protocol';
 import { Fragment, type ReactNode } from 'react';
 import { useAppStore } from '../../store/appStore.ts';
 import {
@@ -20,7 +30,6 @@ import {
 } from './parts.tsx';
 import { openStep } from './Way.tsx';
 
-type Group = ReturnType<typeof runGroups>[number];
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -53,7 +62,8 @@ export function Step({
   );
 }
 
-function RunFacts({ page, run }: { page: SessionPage; run: Run }) {
+/** `quiet`: what limits it stands once below it and others. */
+function RunFacts({ page, run, quiet }: { page: SessionPage; run: Run; quiet: boolean }) {
   const shown = say.shown(page);
   // Numbers and failures stand large. A run that passed without numbers is one small line, and so
   // is one without a result.
@@ -79,11 +89,7 @@ function RunFacts({ page, run }: { page: SessionPage; run: Run }) {
         )}
         <Time at={run.at}>{say.moment(run.at, shown)}</Time>
       </p>
-      {say.notes(page, run).map((note) => (
-        <p className="sp-note" key={note}>
-          {note}
-        </p>
-      ))}
+      {!quiet && <Notes list={say.notes(page, run)} />}
       {run.failed && (
         <Some list={run.failed} most={3} more={(n) => say.andMore(n, 'test')}>
           {(list) =>
@@ -127,6 +133,13 @@ function RunFacts({ page, run }: { page: SessionPage; run: Run }) {
   );
 }
 
+const Notes = ({ list }: { list: readonly string[] }) =>
+  list.map((note) => (
+    <p className="sp-note" key={note}>
+      {note}
+    </p>
+  ));
+
 const Names = ({ children }: { children: ReactNode }) => <div className="sp-names">{children}</div>;
 
 /** What another session changed. A press on a name leads to that session. */
@@ -135,17 +148,19 @@ export function Theirs({
   list,
   less,
   sum,
+  since,
 }: {
   page: SessionPage;
   list: readonly OtherChange[];
   less?: number;
   sum?: OtherSum;
+  since?: string;
 }) {
   const { to } = useAround();
   if (!list.length) return null;
   return (
     <>
-      <p className="sp-label">{say.other(list, say.shown(page), sum)}</p>
+      <p className="sp-label">{say.other(list, say.shown(page), sum, since)}</p>
       <Some list={list} most={3} less={less} more={(n) => say.andMore(n, 'file')}>
         {(some) => (
           <Names>
@@ -171,7 +186,7 @@ const FileName = ({ path, children }: { path: string; children: ReactNode }) => 
  * Three files stand large, texts for people small and named as such. What is more than fits is one
  * line for both. `more`: so many further ones stand only among the changed files.
  */
-function Changed({ list, more }: { list: Group['after']['changed']; more: number }) {
+function Changed({ list, more }: { list: After['changed']; more: number }) {
   const code = list.filter((one) => one.kind === 'code');
   const texts = list.filter((one) => one.kind === 'text');
   const small = code.length > 3 ? [] : texts.slice(0, 4);
@@ -230,25 +245,30 @@ function Changed({ list, more }: { list: Group['after']['changed']; more: number
   );
 }
 
-/** What came after runs that share it. */
-function Later({ page, group }: { page: SessionPage; group: Group }) {
-  const { after, runs } = group;
+/** What came after some runs. */
+function Later({
+  page,
+  of: { after, since },
+  children,
+}: {
+  page: SessionPage;
+  of: Pick<RunGroup, 'after' | 'since'>;
+  children?: ReactNode;
+}) {
   const { changed, perhaps, shared = [], wrote, others, more = 0 } = after;
   const gone = changed.some((one) => one.gone);
-  const repeat = copiedCommands(say, group);
   const held = say.held(after);
-  const isOpen = [changed, perhaps, shared, wrote, others].some((list) => list.length);
-  if (!isOpen && !held) return null;
+  if (!cameLater(after) && !held && !children) return null;
   return (
     <div className="sp-after">
       {[
         {
-          title: say.after(after, runs.length),
+          title: say.after(after, since),
           list: changed.filter((one) => !one.gone),
           further: gone ? 0 : more,
         },
         {
-          title: say.gone(after, runs.length),
+          title: say.gone(after, since),
           list: changed.filter((one) => one.gone),
           further: more,
         },
@@ -262,8 +282,8 @@ function Later({ page, group }: { page: SessionPage; group: Group }) {
           ),
       )}
       {[
-        { title: say.shared(shared, true), list: shared, less: after.less?.shared },
-        { title: say.perhaps(perhaps, true), list: perhaps, less: after.less?.perhaps },
+        { title: say.shared(shared, true, since), list: shared, less: after.less?.shared },
+        { title: say.perhaps(perhaps, true, since), list: perhaps, less: after.less?.perhaps },
       ].map(
         ({ title, list, less }) =>
           title && (
@@ -287,7 +307,7 @@ function Later({ page, group }: { page: SessionPage; group: Group }) {
       )}
       {wrote.length > 0 && (
         <>
-          <p className="sp-label">{say.wrote(wrote, true)}</p>
+          <p className="sp-label">{say.wrote(wrote, true, since)}</p>
           <Some
             list={wrote}
             most={2}
@@ -308,13 +328,15 @@ function Later({ page, group }: { page: SessionPage; group: Group }) {
           </Some>
         </>
       )}
-      <Theirs page={page} list={others} less={after.less?.others} sum={after.otherSum} />
+      <Theirs
+        page={page}
+        list={others}
+        less={after.less?.others}
+        sum={after.otherSum}
+        since={since}
+      />
       {held && <p className="sp-note">{held}</p>}
-      {repeat && (
-        <CopyPress className="sp-press" text={repeat.text}>
-          {repeat.label}
-        </CopyPress>
-      )}
+      {children}
     </div>
   );
 }
@@ -325,52 +347,65 @@ const runName = (run?: Run) => `${run?.command} ${run?.where?.name ?? ''}`;
 /** So many checks that passed stand there, and one more when it would be the only one behind a press. */
 const PASSED = 3;
 
-/** The runs of a group. Behind a press are only some that passed, with nothing that limits it. */
-function Together({ page, runs }: { page: SessionPage; runs: readonly Run[] }) {
+/** Runs of which the same is said. Behind a press are only some that passed. */
+function Together({ page, set: { runs, notes, quiet } }: { page: SessionPage; set: RunSet }) {
   const print = (list: readonly Run[]) =>
-    keyed(list, runName).map(([key, run]) => <RunFacts page={page} run={run} key={key} />);
-  const shown = say.shown(page);
-  const passed = runs.filter(
-    (run) => run.end === 'passed' && !say.notes(page, run).length && !say.again(run, shown),
-  );
-  const rest = passed.length > PASSED + 1 ? passed.slice(PASSED) : [];
+    keyed(list, runName).map(([key, run]) => (
+      <RunFacts page={page} run={run} quiet={quiet} key={key} />
+    ));
+  const open = quiet && runs.length > PASSED + 1 ? PASSED : runs.length;
   return (
     <>
-      {print(runs.filter((run) => !rest.includes(run)))}
-      {rest.length > 0 && (
-        <Fold className="sp-others sp-checks" summary={say.andMore(rest.length, 'check')}>
-          {print(rest)}
+      {print(runs.slice(0, open))}
+      {open < runs.length && (
+        <Fold className="sp-others sp-checks" summary={say.andMore(runs.length - open, 'check')}>
+          {print(runs.slice(open))}
         </Fold>
       )}
+      <Notes list={notes} />
     </>
   );
 }
 
-const GROUPS = 3;
-
 /**
- * The last run of each check, failed ones first. Runs with the same later changes stand together.
- * Three such groups stand there, and each further one in which a check failed.
+ * The last run of each check, failed ones first. Runs with the same later changes stand together, and
+ * what is true of all of them stands once below the last, with one press for all their commands.
  */
 export function Runs({ page }: { page: SessionPage }) {
   const { facts } = page;
-  const groups = runGroups(facts);
-  if (!groups.length) return null;
-  const print = (list: readonly Group[]) =>
+  const { shown, rest, all } = runGroups(say, page);
+  if (!shown.length) return null;
+  const repeat = copiedCommands(say, facts);
+  const press = repeat && (
+    <CopyPress className="sp-press" text={repeat.text}>
+      {repeat.label}
+    </CopyPress>
+  );
+  const last = !all && shown.at(-1);
+  const print = (list: readonly RunGroup[]) =>
     keyed(list, ({ runs }) => runName(runs[0])).map(([key, group]) => (
       <div className="sp-runs" key={key}>
-        <Together page={page} runs={group.runs} />
-        <Later page={page} group={group} />
+        {keyed(group.sets, (set) => runName(set.runs[0])).map(([name, set]) => (
+          <Together page={page} set={set} key={name} />
+        ))}
+        <Later page={page} of={group}>
+          {group === last && press}
+        </Later>
       </div>
     ));
-  const isOpen = ({ runs }: Group, at: number) =>
-    at < GROUPS || runs.some((run) => run.end === 'failed');
-  const rest = groups.filter((group, at) => !isOpen(group, at));
-  const hidden = rest.reduce((sum, group) => sum + group.runs.length, 0);
+  const hidden = rest.reduce((sum, { runs }) => sum + runs.length, 0);
   return (
     <>
       <p className="sp-label">{say.lastRun(facts)}</p>
-      {print(groups.filter(isOpen))}
+      {print(shown)}
+      {all && (
+        <div className="sp-runs">
+          <Notes list={all.notes} />
+          <Later page={page} of={all}>
+            {press}
+          </Later>
+        </div>
+      )}
       {rest.length > 0 && (
         <Fold className="sp-others sp-checks" summary={say.andMore(hidden, 'check')}>
           {print(rest)}

@@ -6,6 +6,7 @@ import {
   type Strayed,
   stopsOnError,
 } from '../shell/commandWrites.ts';
+import { spend } from '../shell/readingSteps.ts';
 
 /**
  * Whether a command took a file away. `yes` and `no` are proven, and after a `no` the file is as it
@@ -30,6 +31,7 @@ export function judgeCommand(
   strayed: Strayed;
 } {
   const end = endOf(e, steps);
+  spend(WEIGHT * (steps.length + end.lines.length));
   const judged = judgeSteps(steps, end);
   const at = new Map(judged.filter(({ program }) => program).map((step) => [step.place, step]));
   const asks = (place: number, isIt: (step: Judged, isGood: boolean) => boolean) =>
@@ -102,6 +104,9 @@ export const isEarly = (e: StoredEvent) =>
   e.source?.channel === 'hook' &&
   e.result.kind === 'command' &&
   e.result.exit.observation === 'unknown';
+
+/** One step of the command costs here as much as so many letters where a command is read. */
+const WEIGHT = 3;
 
 interface End {
   lines: string[];
@@ -399,6 +404,7 @@ function follow(
   did: (step: Judged, isGood: boolean) => DidWrite,
   isStrict = true,
 ): DidWrite {
+  spend(WEIGHT * steps.length);
   let ways = new Set([RAN]);
   const each = (next: (way: number) => number[]) => {
     const all = new Set<number>();

@@ -1,0 +1,203 @@
+/*
+ * The three still pictures. They take the height they need and are the whole story without
+ * JavaScript, without motion, and in a low window.
+ */
+
+.stills {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 112px;
+}
+
+.still {
+  margin: 0;
+}
+
+.still .story-line {
+  padding-top: 22px;
+}
+
+/* While the story is on its way, its first picture stands where the stage will be. */
+:root[data-motion] .stills {
+  position: absolute;
+  inset: 0 var(--frame-gutter);
+  display: block;
+}
+
+:root[data-motion] .still {
+  position: sticky;
+  top: var(--story-top);
+}
+
+:root[data-motion] .still ~ .still,
+.story[data-ready] .stills {
+  display: none;
+}
+
+.still-stage {
+  overflow: hidden;
+  border: 1px solid var(--stage-border);
+  border-radius: 16px;
+  corner-shape: round;
+  background: var(--stage-bg);
+}
+
+.still-file {
+  margin: 0;
+  font: 400 0.8125rem/1.45 var(--font-mono);
+  letter-spacing: -0.01em;
+}
+
+.still-file span {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.still-code {
+  margin: 0;
+  overflow-x: auto;
+  color: var(--text-secondary);
+  font: 400 0.875rem/1.75 var(--font-mono);
+  text-align: left;
+}
+
+.still-code code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding-inline: 28px;
+  font: inherit;
+}
+
+.still-code .is-added {
+  background: var(--border);
+  color: var(--site-ink);
+}
+
+.still-code .is-removed span {
+  text-decoration: line-through;
+}
+
+.still-senders,
+.still-results,
+.still-groups {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* See what changed: the open file as a page, the other three from afar. */
+.still-files {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) repeat(3, minmax(0, 1.4fr));
+  gap: 36px;
+  padding: 0 36px 0 0;
+}
+
+.still-page {
+  padding: 36px 0;
+  background: var(--story-paper);
+  box-shadow: var(--window-shadow);
+}
+
+.still-page .still-file {
+  padding: 0 28px 20px;
+}
+
+.still-column {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 20px;
+  padding: 36px 0;
+}
+
+.still-bars {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  overflow: visible;
+}
+
+.still-bars path {
+  fill: none;
+  stroke: var(--site-ink);
+  stroke-width: 1;
+}
+
+.still-bars .is-kept {
+  stroke-opacity: 0.18;
+}
+
+.still-bars .is-removed {
+  stroke-opacity: 0.4;
+  stroke-width: 0.35;
+}
+
+@media (max-width: 1100px) {
+  .still-files {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 0 0 28px;
+  }
+
+  .still-page {
+    grid-column: 1 / -1;
+  }
+
+  .still-column {
+    padding: 0 0 0 24px;
+  }
+
+  .still-column:last-child {
+    padding-right: 24px;
+  }
+
+  .still-bars {
+    height: 200px;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 820px) {
+  .stills {
+    gap: 80px;
+  }
+
+  .still-stage {
+    border-radius: 14px;
+  }
+
+  .still-files {
+    gap: 16px;
+  }
+
+  .still-code {
+    font-size: 0.75rem;
+  }
+
+  .still-code code {
+    padding-inline: 16px;
+  }
+
+  .still-page {
+    padding: 24px 0;
+  }
+
+  .still-page .still-file {
+    padding: 0 16px 16px;
+  }
+
+  .still-column {
+    padding-left: 16px;
+  }
+
+  .still-column .still-file {
+    font-size: 0.6875rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .still-bars path {
+    stroke: CanvasText;
+  }
+}

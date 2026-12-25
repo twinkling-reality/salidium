@@ -202,28 +202,57 @@ describe('what a step printed', () => {
   const printing = (output: string, command = 'ls') =>
     sessionFrom((b) => [b.turnStarted('x'), b.command('c1', command, output, { exitCode: 0 })]);
 
-  it('begins in the list, and is whole for one step', () => {
-    const { state, events } = printing('line\n'.repeat(3_000));
-    const [listed] = stepsIn(wayOf(state, events, 'p1')?.entries);
-    expect([listed?.printed?.text.length, listed?.printed?.of]).toEqual([4_000, 15_000]);
-    expect(wholeStep(state, events, 'c1')?.printed).toEqual({
-      text: 'line\n'.repeat(3_000),
-      of: 15_000,
+  const listed = (output: string) => {
+    const { state, events } = printing(output);
+    const [step] = stepsIn(wayOf(state, events, 'p1')?.entries);
+    return { listed: step?.printed, whole: wholeStep(state, events, 'c1')?.printed };
+  };
+
+  it('has its beginning and its end in the list, and is whole for one step', () => {
+    const [start, end] = ['a'.repeat(3_000), `${'z'.repeat(979)}\n      1 failed (12)\n`];
+    const output = `${start}${'m'.repeat(92)}${end}`;
+    expect(listed(output)).toEqual({
+      listed: { text: start + end, of: output.length, gap: { at: 3_000, n: 92 }, left: 92 },
+      whole: { text: output, of: output.length },
     });
+    const { state, events } = printing('x');
     expect(wholeStep(state, events, 'c9')).toBeUndefined();
   });
 
-  it('has its hole as a number', () => {
-    const { state, events } = printing(`one${mark(1_000)}two`);
-    expect(stepsIn(wayOf(state, events, 'p1')?.entries)[0]?.printed).toEqual({
-      text: 'one',
-      of: 1_006,
+  it('has the hole of its record as a number', () => {
+    const short = { text: 'onetwo', of: 1_006, gap: { at: 3, n: 1_000 } };
+    expect(listed(`one${mark(1_000)}two`)).toEqual({ listed: short, whole: short });
+  });
+
+  it('counts what the record lacks beside what comes on a press', () => {
+    const long = listed(`${'a'.repeat(6_000)}${mark(9_000)}${'z'.repeat(6_000)}`);
+    expect(long.listed).toEqual({
+      text: 'a'.repeat(3_000) + 'z'.repeat(1_000),
+      of: 21_000,
+      gap: { at: 3_000, n: 17_000 },
+      left: 8_000,
     });
-    expect(wholeStep(state, events, 'c1')?.printed).toEqual({
-      text: 'onetwo',
-      of: 1_006,
-      gap: { at: 3, n: 1_000 },
+    expect(long.whole).toMatchObject({ of: 21_000, gap: { at: 6_000, n: 9_000 } });
+    // A hole near the beginning or the end takes no words from its other side.
+    const early = listed(`${'a'.repeat(10)}${mark(9_000)}${'z'.repeat(6_000)}`).listed;
+    expect(early).toMatchObject({
+      text: 'a'.repeat(10) + 'z'.repeat(1_000),
+      gap: { at: 10, n: 14_000 },
+      left: 5_000,
     });
+    const late = listed(`${'a'.repeat(6_000)}${mark(9_000)}${'z'.repeat(10)}`).listed;
+    expect(late).toMatchObject({
+      text: 'a'.repeat(3_000) + 'z'.repeat(10),
+      gap: { at: 3_000, n: 12_000 },
+      left: 3_000,
+    });
+  });
+
+  it('is cut between whole signs', () => {
+    const pair = String.fromCodePoint(0x1f642);
+    const { text = '', gap, left } = listed(`a${pair.repeat(3_000)}b`).listed ?? {};
+    expect([text.length, gap, left]).toEqual([3_998, { at: 2_999, n: 2_004 }, 2_004]);
+    expect(text).toBe(`a${pair.repeat(1_499)}${pair.repeat(499)}b`);
   });
 
   it('is said to be withheld, and the mark of Salidium stands nowhere', () => {
@@ -284,7 +313,7 @@ describe('what a step printed', () => {
     expect(step?.printed?.text).toBe('building...');
   });
 
-  it('is cut short when all together are too long, and each keeps its beginning', () => {
+  it('is cut short when all together are too long, and each keeps its beginning and its end', () => {
     const { state, events } = sessionFrom((b) => [
       b.turnStarted('x'),
       ...Array.from({ length: 120 }, (_, index) =>
