@@ -579,6 +579,17 @@ describe('the checks of any command', () => {
       expect(JSON.parse(JSON.stringify(plan))).toStrictEqual(plan);
     }
   });
+
+  it('take no more room than thirty times the command', () => {
+    const long = [
+      `echo ${'$('.repeat(9000)}npm test${')'.repeat(9000)}`,
+      Array.from({ length: 1500 }, (_, i) => `npm run a${i}; `).join(''),
+      `${Array.from({ length: 700 }, (_, i) => `npm t > a${i}; `).join('')}cat a*`,
+      `npm test${' | a'.repeat(500)}`,
+    ];
+    for (const command of long)
+      expect(JSON.stringify(planOf(command)).length).toBeLessThan(command.length * 30);
+  });
 });
 
 it('takes at most two and a half times as long for a command that is twice as long', () => {

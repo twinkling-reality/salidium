@@ -207,6 +207,8 @@ const MAX_SCRIPTS = 50;
 const MAX_NAMES = 100;
 /** A longer value is no path, and a longer line of `echo` a text. */
 const MAX_VALUE = 500;
+/** So much of the name of a program is kept. */
+const MAX_NAME = 80;
 
 const nameIn = (program: string) => program.slice(program.lastIndexOf('/') + 1);
 const textOf = ({ text }: Word) => plain(text);
@@ -729,7 +731,7 @@ class Planner {
       const script = this.changes.textRunBy(name, args, document, this.shell.here);
       const { reports } = this.where;
       const tells = mayTell(started, node, { reports, taken: this.shell.taken, script });
-      if (tells) this.tellers.push({ step, tells, by: program, into: words.into });
+      if (tells) this.tellers.push({ step, tells, by: name.slice(0, MAX_NAME), into: words.into });
       this.told = both(this.told, tells);
       mayStart = tells === 'program' || (tells !== undefined && script !== undefined);
     }
