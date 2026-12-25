@@ -1,0 +1,2313 @@
+What commands did to the files of a small project. Each was really run, once in zsh as Claude Code
+runs it and once in bash. filesThatWent.test.ts asks Salidium about them.
+
+  $ is a command, > one more line of it, | what it printed, exit its end when that is not 0.
+  A folder before the $ is that in which it began. = tells where the files are at the end:
+  those that are not named stand where they were. "only" is a run that went another way in the
+  other shell. "50 times" goes for the next command, with the number of the round in it.
+
+# one command of every day
+
+$ rm src/tax.ts && npm test
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+exit 1
+= src/tax.ts is gone
+
+$ rm src/legacy/old.ts src/legacy/older.ts
+> npx vitest run 2>&1 | tail -20
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ rm src/legacy/old.ts src/legacy/older.ts && npx tsc --noEmit
+| src/index.ts(1,20): error TS2307: Cannot find module './tax' or its corresponding type declarations.
+exit 2
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git rm src/legacy/old.ts && git commit -m "Drop old module"
+| rm 'src/legacy/old.ts'
+| [main 1a2b3c4] Drop old module
+|  2 files changed, 1 insertion(+), 9 deletions(-)
+|  create mode 100644 src/added.ts
+|  delete mode 100644 src/legacy/old.ts
+= src/legacy/old.ts is gone
+
+$ git mv src/utils/format.ts src/utils/money.ts && git commit -qm "Rename format to money"
+= src/utils/format.ts is src/utils/money.ts
+
+$ mkdir -p src/pricing && mv src/price.ts src/tax.ts src/pricing/
+= src/tax.ts is src/pricing/tax.ts, src/price.ts is src/pricing/price.ts
+
+$ mkdir -p src/pricing && git mv src/cart.ts src/pricing/cart.ts && sed -i '' 's#./cart#./pricing/cart#' src/index.ts && npx tsc --noEmit
+| src/index.ts(1,20): error TS2307: Cannot find module './tax' or its corresponding type declarations.
+exit 2
+= src/cart.ts is src/pricing/cart.ts
+
+$ cd packages/api && rm src/db.ts && npm test
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+exit 1
+= packages/api/src/db.ts is gone
+
+$ cd packages/api && rm -f src/db.ts src/routes.ts; cd ../.. && git status --short
+|  D packages/api/src/db.ts
+|  D packages/api/src/routes.ts
+| A  src/added.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= packages/api/src/routes.ts is gone, packages/api/src/db.ts is gone
+
+$ cat > scripts/once.sh <<'EOF'
+> #!/bin/bash
+> set -e
+> rm src/legacy/old.ts
+> rm src/legacy/older.ts
+> echo done
+> EOF
+> chmod +x scripts/once.sh && ./scripts/once.sh && rm scripts/once.sh
+| done
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ cat > scripts/once.sh <<'EOF'
+> set -e
+> rm src/legacy/none.ts
+> rm src/legacy/older.ts
+> EOF
+> bash scripts/once.sh; ls src/legacy
+| rm: src/legacy/none.ts: No such file or directory
+| old.ts
+| older.ts
+= all are there
+
+$ for f in old older; do rm src/legacy/$f.ts; done
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ for f in src/legacy/*.ts; do git mv "$f" src/utils/; done && git status --short
+| A  src/added.ts
+|  M src/price.ts
+| R  src/legacy/old.ts -> src/utils/old.ts
+| R  src/legacy/older.ts -> src/utils/older.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/legacy/old.ts is src/utils/old.ts, src/legacy/older.ts is src/utils/older.ts
+
+$ rm src/cart.ts && git checkout src/cart.ts
+| Updated 1 path from the index
+= all are there
+
+$ rm src/cart.ts; git restore src/cart.ts; git status --short
+| A  src/added.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= all are there
+
+$ git stash && npm test; git stash pop
+| Saved working directory and index state WIP on main: 1a2b3c4 one
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	new file:   src/added.ts
+|
+| Changes not staged for commit:
+|   (use "git add <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   src/price.ts
+|
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	notes.txt
+| 	src/draft.ts
+|
+| Dropped refs/stash@{0} (1a2b3c4)
+= all are there
+
+$ mv src/cart.ts src/cart.ts.bak && npm test; mv src/cart.ts.bak src/cart.ts
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+= all are there
+
+$ rm -rf src/legacy && ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| price.ts
+| tax.ts
+| utils
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ rm -f package-lock.json && npm install
+|
+| up to date in 2s
+= all are there
+
+$ rm package-lock.json && npm install && npm test
+|
+| up to date in 2s
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= all are there
+
+$ git rm -r --cached src/legacy && echo "src/legacy/" >> .gitignore
+| rm 'src/legacy/old.ts'
+| rm 'src/legacy/older.ts'
+= all are there
+
+$ rm notes.txt src/draft.ts && git add -A && git commit -m "Clean up"
+| [main 1a2b3c4] Clean up
+|  2 files changed, 2 insertions(+)
+|  create mode 100644 src/added.ts
+= src/draft.ts is gone, notes.txt is gone
+
+$ git add -A && git commit -m "wip" && git mv src/tax.ts src/vat.ts && git commit -am "Rename tax to vat"
+| [main 1a2b3c4] wip
+|  4 files changed, 4 insertions(+)
+|  create mode 100644 notes.txt
+|  create mode 100644 src/added.ts
+|  create mode 100644 src/draft.ts
+| [main 1a2b3c4] Rename tax to vat
+|  1 file changed, 0 insertions(+), 0 deletions(-)
+|  rename src/{tax.ts => vat.ts} (100%)
+= src/tax.ts is src/vat.ts
+
+$ mv src/components/Button.tsx src/components/PrimaryButton.tsx && grep -rl "components/Button" src | xargs sed -i '' 's/Button/PrimaryButton/g'
+= src/components/Button.tsx is gone
+
+$ rm src/legacy/old.ts; grep -rn "legacy/old" tests
+exit 1
+= src/legacy/old.ts is gone
+
+$ rm src/legacy/old.ts && grep -rn "legacy/old" tests
+exit 1
+= src/legacy/old.ts is gone
+
+$ rm src/legacy/old.ts && ! grep -rn "legacy/old" tests
+= src/legacy/old.ts is gone
+
+$ test -f src/legacy/old.ts && rm src/legacy/old.ts; ls src/legacy
+| older.ts
+= src/legacy/old.ts is gone
+
+$ [ -f src/missing.ts ] && rm src/missing.ts; rm src/tax.ts
+= src/tax.ts is gone
+
+$ rm src/missing.ts src/tax.ts
+| rm: src/missing.ts: No such file or directory
+exit 1
+= src/tax.ts is gone
+
+$ rm -f src/missing.ts src/tax.ts && echo ok
+| ok
+= src/tax.ts is gone
+
+$ git rm src/price.ts
+| error: the following file has local modifications:
+|     src/price.ts
+| (use --cached to keep the file, or -f to force removal)
+exit 1
+= all are there
+
+$ git rm -f src/price.ts src/added.ts
+| rm 'src/added.ts'
+| rm 'src/price.ts'
+= src/price.ts is gone, src/added.ts is gone
+
+$ git mv src/draft.ts src/final.ts
+| fatal: not under version control, source=src/draft.ts, destination=src/final.ts
+exit 128
+= all are there
+
+$ git mv src/draft.ts src/final.ts 2>/dev/null || mv src/draft.ts src/final.ts
+= src/draft.ts is src/final.ts
+
+$ git mv src/cart.ts src/basket.ts 2>/dev/null || mv src/cart.ts src/basket.ts; ls src
+| added.ts
+| basket.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= src/cart.ts is src/basket.ts
+
+$ cp src/cart.ts src/basket.ts && rm src/cart.ts
+= src/cart.ts is src/basket.ts
+
+$ cat src/cart.ts src/tax.ts > src/all.ts && rm src/cart.ts src/tax.ts
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ npx tsc --noEmit && rm src/legacy/old.ts
+| src/index.ts(1,20): error TS2307: Cannot find module './tax' or its corresponding type declarations.
+exit 2
+= all are there
+
+$ npx tsc --noEmit; rm src/legacy/old.ts
+| src/index.ts(1,20): error TS2307: Cannot find module './tax' or its corresponding type declarations.
+= src/legacy/old.ts is gone
+
+$ rm src/legacy/old.ts && npm run build && npm test
+| built in 12ms
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/legacy/old.ts is gone
+
+$ rm src/gen/client.ts && npm run build
+| built in 12ms
+= all are there
+
+$ rm -f src/gen/client.ts && npm run codegen && npx tsc --noEmit
+| generated 1 client
+= all are there
+
+$ rm tests/__snapshots__/cart.test.ts.snap && npx vitest run
+|   Snapshots  1 written
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= all are there
+
+$ rm tests/__snapshots__/cart.test.ts.snap && npx vitest run -u
+|   Snapshots  1 written
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= all are there
+
+$ mv docs/old.md docs/archive.md && git add docs && git commit -m "Archive old docs" && git push
+| [main 1a2b3c4] Archive old docs
+|  2 files changed, 1 insertion(+)
+|  rename docs/{old.md => archive.md} (100%)
+|  create mode 100644 src/added.ts
+| fatal: No configured push destination.
+| Either specify the URL from the command-line or configure a remote repository using
+|
+|     git remote add <name> <url>
+|
+| and then push using the remote name
+|
+|     git push <name>
+|
+| To push to multiple remotes at once, configure a remote group using
+|
+|     git config remotes.<groupname> "<remote1> <remote2>"
+|
+| and then push using the group name
+|
+|     git push <groupname>
+exit 128
+= docs/old.md is docs/archive.md
+
+$ git checkout -b cleanup && git rm -r src/legacy && git commit -m "Remove legacy"
+| Switched to a new branch 'cleanup'
+| rm 'src/legacy/old.ts'
+| rm 'src/legacy/older.ts'
+| [cleanup 1a2b3c4] Remove legacy
+|  3 files changed, 1 insertion(+), 18 deletions(-)
+|  create mode 100644 src/added.ts
+|  delete mode 100644 src/legacy/old.ts
+|  delete mode 100644 src/legacy/older.ts
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git rm -q src/tax.ts && git commit -q -m "Drop tax" && git reset -q --hard HEAD~1
+= src/added.ts is gone
+
+$ python3 - <<'EOF'
+> import os
+> os.remove('src/tax.ts')
+> print('removed')
+> EOF
+| removed
+= src/tax.ts is gone
+
+$ python3 -c "import shutil; shutil.move('src/tax.ts','src/vat.ts')" && ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+| vat.ts
+= src/tax.ts is src/vat.ts
+
+$ node -e "require('fs').unlinkSync('src/tax.ts')"
+= src/tax.ts is gone
+
+$ rm src/components/*.tsx && ls src/components
+= src/components/Button.tsx is gone, src/components/Card.tsx is gone
+
+$ rm src/legacy/{old,older}.ts && git status --short
+| A  src/added.ts
+|  D src/legacy/old.ts
+|  D src/legacy/older.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+only claude code
+$ cd packages/web && git mv src/theme.css src/styles.css && cd - && git commit -m "Rename theme"
+| [main 1a2b3c4] Rename theme
+|  2 files changed, 1 insertion(+)
+|  rename packages/web/src/{theme.css => styles.css} (100%)
+|  create mode 100644 src/added.ts
+= packages/web/src/theme.css is packages/web/src/styles.css
+
+only codex
+$ cd packages/web && git mv src/theme.css src/styles.css && cd - && git commit -m "Rename theme"
+| /repo/shop
+| [main 1a2b3c4] Rename theme
+|  2 files changed, 1 insertion(+)
+|  rename packages/web/src/{theme.css => styles.css} (100%)
+|  create mode 100644 src/added.ts
+= packages/web/src/theme.css is packages/web/src/styles.css
+
+$ (cd packages/api && rm src/routes.ts && npm test)
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+exit 1
+= packages/api/src/routes.ts is gone
+
+$ rm src/cart.ts && cat > src/cart.ts <<'EOF'
+> export const cart = 2;
+> EOF
+= all are there
+
+$ mv src/cart.ts src/cart.old.ts && cat > src/cart.ts <<'EOF'
+> export const cart = 2;
+> EOF
+> npx tsc --noEmit
+= all are there
+
+$ rm src/tax.ts && git stash && npm test && git stash pop
+| Saved working directory and index state WIP on main: 1a2b3c4 one
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	new file:   src/added.ts
+|
+| Changes not staged for commit:
+|   (use "git add/rm <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   src/price.ts
+| 	deleted:    src/tax.ts
+|
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	notes.txt
+| 	src/draft.ts
+|
+| Dropped refs/stash@{0} (1a2b3c4)
+= src/tax.ts is gone
+
+$ rm src/tax.ts 2>/dev/null || true
+= src/tax.ts is gone
+
+$ rm src/tax.ts && sed -i '' '/tax/d' src/index.ts && npx vitest run 2>&1 | tail -20
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+= src/tax.ts is gone
+
+$ mv src/cart.ts src/tax.ts src/pricing/
+| mv: src/pricing/ is not a directory
+exit 1
+= all are there
+
+$ mkdir src/legacy && mv src/cart.ts src/legacy/
+| mkdir: src/legacy: File exists
+exit 1
+= all are there
+
+$ mkdir -p src/legacy/v1 && mv src/legacy/*.ts src/legacy/v1/ && ls -R src/legacy
+| v1
+|
+| src/legacy/v1:
+| old.ts
+| older.ts
+= src/legacy/old.ts is src/legacy/v1/old.ts, src/legacy/older.ts is src/legacy/v1/older.ts
+
+$ while read f; do rm "$f"; done < list.txt
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ grep -rl "file src/legacy" src | xargs rm
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git ls-files src/legacy | xargs git rm -q && git status --short
+| A  src/added.ts
+| D  src/legacy/old.ts
+| D  src/legacy/older.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ npx rimraf src/legacy && ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| price.ts
+| tax.ts
+| utils
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git worktree add -q ../shop-wt -b tidy && cd ../shop-wt && rm src/tax.ts && ls src
+| cart.ts
+| components
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= all are there
+
+only claude code
+$ git rm -q src/tax.ts && git commit -q -m "$(cat <<'EOF'
+> Drop the tax module
+> 
+> It's gone: rm src/cart.ts would be next, then mv src/index.ts away.
+> EOF
+> )" && git log --oneline -1
+| 1a2b3c4 Drop the tax module
+= src/tax.ts is gone
+
+only codex
+$ git rm -q src/tax.ts && git commit -q -m "$(cat <<'EOF'
+> Drop the tax module
+> 
+> It's gone: rm src/cart.ts would be next, then mv src/index.ts away.
+> EOF
+> )" && git log --oneline -1
+| bash: -c: line 3: unexpected EOF while looking for matching `''
+| bash: -c: line 6: syntax error: unexpected end of file
+exit 2
+= all are there
+
+$ rm src/tax.ts; echo "exit: $?"; git status --short | head
+| exit: 0
+| A  src/added.ts
+|  M src/price.ts
+|  D src/tax.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/tax.ts is gone
+
+$ npm test 2>&1; rm src/draft.ts src/missing.ts; npm test 2>&1 | tail -3
+|  ✓ tests/cart.test.ts > shop > case number 0 of the long run 1ms
+| … [59000 chars omitted by Salidium] …
+|  ✓ tests/cart.test.ts > shop > case number 899 of the long run 1ms
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+| rm: src/missing.ts: No such file or directory
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/draft.ts is gone
+
+$ git checkout other && ls src/utils
+| Switched to branch 'other'
+| A	src/added.ts
+| M	src/price.ts
+| format.ts
+= src/utils/date.ts is gone
+
+$ git mv src/legacy src/archive && git commit -qm "Move legacy" && ls src
+| added.ts
+| archive
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| price.ts
+| tax.ts
+| utils
+= src/legacy/old.ts is src/archive/old.ts, src/legacy/older.ts is src/archive/older.ts
+
+$ bash scripts/cleanup.sh && npm test
+| cleaned
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/legacy/old.ts is gone
+
+$ make prune && git status --short
+| rm -f src/legacy/old.ts
+| A  src/added.ts
+|  D src/legacy/old.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/legacy/old.ts is gone
+
+# one command, written as it seldom is
+
+$ rm src/tax.ts & wait
+= src/tax.ts is gone
+
+$ rm $(git ls-files src/legacy)
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ rm "$(echo src/tax.ts)"
+= src/tax.ts is gone
+
+$ f=src/tax.ts; [[ -e $f ]] && rm $f || echo none
+= src/tax.ts is gone
+
+$ export F=src/tax.ts; sh -c 'rm $F'
+= src/tax.ts is gone
+
+$ bash -lc "rm src/tax.ts"
+= src/tax.ts is gone
+
+$ sh -c "rm src/tax.ts; exit 3"
+exit 3
+= src/tax.ts is gone
+
+$ { rm src/tax.ts; } 2>&1 | tee log.txt
+= src/tax.ts is gone
+
+$ if rm src/tax.ts; then echo gone; else echo still; fi
+| gone
+= src/tax.ts is gone
+
+$ if ! git mv src/draft.ts src/x.ts; then mv src/draft.ts src/x.ts; fi
+| fatal: not under version control, source=src/draft.ts, destination=src/x.ts
+= src/draft.ts is src/x.ts
+
+$ until rm src/tax.ts; do sleep 0; done
+= src/tax.ts is gone
+
+$ rm src/missing.ts || { echo failed; exit 1; }; rm src/tax.ts
+| rm: src/missing.ts: No such file or directory
+| failed
+exit 1
+= all are there
+
+only claude code
+$ set -euo pipefail; rm src/missing.ts; rm src/tax.ts
+| rm: src/missing.ts: No such file or directory
+= src/tax.ts is gone
+
+only codex
+$ set -euo pipefail; rm src/missing.ts; rm src/tax.ts
+| rm: src/missing.ts: No such file or directory
+exit 1
+= all are there
+
+only claude code
+$ set -e
+> rm src/tax.ts
+> npm test
+> rm src/cart.ts
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+= src/cart.ts is gone, src/tax.ts is gone
+
+only codex
+$ set -e
+> rm src/tax.ts
+> npm test
+> rm src/cart.ts
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+exit 1
+= src/tax.ts is gone
+
+$ trap 'rm -f src/tax.ts' EXIT; npm test
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/tax.ts is gone
+
+$ rm() { command rm -v "$@"; }; rm src/tax.ts
+| src/tax.ts
+= src/tax.ts is gone
+
+$ del() { rm "$1"; }; del src/tax.ts
+= src/tax.ts is gone
+
+$ del() { rm "src/$1.ts" && echo "dropped $1"; }
+> del tax
+> del cart
+| dropped tax
+| dropped cart
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ \rm src/tax.ts && /bin/rm src/cart.ts
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ rm -- src/tax.ts src/cart.ts
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ rm ./src/../src/tax.ts src//cart.ts
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ rm "$(pwd)/src/tax.ts" "$PWD/src/cart.ts"
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ rm "$(git rev-parse --show-toplevel)/src/tax.ts"
+= src/tax.ts is gone
+
+$ mv src/tax.ts{,.old} && mv src/{cart,basket}.ts
+= src/cart.ts is src/basket.ts, src/tax.ts is src/tax.ts.old
+
+$ mv -t src/legacy src/tax.ts; ls src
+| mv: illegal option -- t
+| usage: mv [-f | -i | -n] [-hv] source target
+|        mv [-f | -i | -n] [-v] source ... directory
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ mv -f src/tax.ts src/cart.ts
+= src/tax.ts is src/cart.ts
+
+$ mv src/legacy src/utils && ls src/utils
+| date.ts
+| format.ts
+| legacy
+= src/legacy/old.ts is src/utils/legacy/old.ts, src/legacy/older.ts is src/utils/legacy/older.ts
+
+$ mv src/legacy/ src/archive/ && ls src
+| added.ts
+| archive
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| price.ts
+| tax.ts
+| utils
+= src/legacy/old.ts is src/archive/old.ts, src/legacy/older.ts is src/archive/older.ts
+
+$ mv src/legacy/* src/utils/ && rmdir src/legacy
+= src/legacy/old.ts is src/utils/old.ts, src/legacy/older.ts is src/utils/older.ts
+
+$ rsync -a --remove-source-files src/legacy/ src/archive/; ls src
+| added.ts
+| archive
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= src/legacy/old.ts is src/archive/old.ts, src/legacy/older.ts is src/archive/older.ts
+
+$ tar czf legacy.tgz src/legacy && rm -r src/legacy
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git rm -q src/tax.ts; git reset -q HEAD src/tax.ts; git checkout -q src/tax.ts; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ git rm -q --cached src/tax.ts; rm src/tax.ts
+= src/tax.ts is gone
+
+$ rm src/tax.ts; git ls-files -d | xargs git checkout -q --
+= all are there
+
+$ rm src/tax.ts; git checkout .
+| Updated 2 paths from the index
+= all are there
+
+$ mv src/tax.ts src/vat.ts; git restore .
+= all are there
+
+$ mv src/tax.ts src/vat.ts; git checkout -- src; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+| vat.ts
+= all are there
+
+$ git mv src/tax.ts src/vat.ts; git restore --staged --worktree .; ls src
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= src/added.ts is gone
+
+$ mv src/tax.ts src/vat.ts; cp src/vat.ts src/tax.ts
+= all are there
+
+$ cp src/tax.ts $TMPDIR/x.ts && rm src/tax.ts && cp $TMPDIR/x.ts src/tax.ts
+= all are there
+
+$ mv src/tax.ts $TMPDIR/ && npm test; mv $TMPDIR/tax.ts src/
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= all are there
+
+$ mv src/tax.ts $TMPDIR/tax.ts && ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is gone
+
+$ old=$(cat src/tax.ts); rm src/tax.ts; printf '%s\n' "$old" > src/tax.ts
+= all are there
+
+$ rm src/tax.ts; python3 -c "open('src/tax.ts','w').write('x')"
+= all are there
+
+$ rm src/gen/client.ts; make gen
+| node scripts/codegen.mjs
+| generated 1 client
+= all are there
+
+$ rm src/gen/client.ts; make build && ls src/gen
+| node scripts/build.mjs
+| built in 12ms
+| client.ts
+= all are there
+
+$ rm src/gen/client.ts; node scripts/build.mjs
+| built in 12ms
+= all are there
+
+$ yes | rm -i src/tax.ts
+| remove src/tax.ts?
+= src/tax.ts is gone
+
+$ echo n | rm -i src/tax.ts; ls src
+| remove src/tax.ts? added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ rm -i src/tax.ts <<< y
+| remove src/tax.ts?
+= src/tax.ts is gone
+
+$ rm src/tax.ts; rm src/tax.ts && echo twice
+| rm: src/tax.ts: No such file or directory
+exit 1
+= src/tax.ts is gone
+
+$ chmod -w src && rm src/tax.ts; chmod +w src
+| rm: src/tax.ts: Permission denied
+= all are there
+
+$ rm -d src/legacy; ls src
+| rm: src/legacy: Directory not empty
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ ln -sf cart.ts src/tax.ts
+= all are there
+
+$ mv src/tax.ts "src/my tax.ts" && mv src/cart.ts src/my\ cart.ts
+= src/cart.ts is src/my cart.ts, src/tax.ts is src/my tax.ts
+
+$ ls # rm src/tax.ts
+> echo "rm src/cart.ts" > todo.txt; echo rm src/index.ts
+| config.yaml
+| docs
+| list.txt
+| Makefile
+| node_modules
+| notes.txt
+| package-lock.json
+| package.json
+| packages
+| scripts
+| src
+| tests
+| rm src/index.ts
+= all are there
+
+$ case x in clean) rm src/tax.ts;; *) echo skip;; esac
+| skip
+= all are there
+
+$ ls src && false && rm src/tax.ts; echo done
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+| done
+= all are there
+
+$ rm src/tax.ts && false || git checkout -q src/tax.ts
+= all are there
+
+$ while true; do rm src/tax.ts; break; done
+= src/tax.ts is gone
+
+$ find src/legacy -name 'old*' -exec rm {} +
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ find src -name tax.ts -print0 | xargs -0 rm
+= src/tax.ts is gone
+
+$ eval "rm src/tax.ts" && eval 'mv src/cart.ts src/basket.ts'
+= src/cart.ts is src/basket.ts, src/tax.ts is gone
+
+$ exec rm src/tax.ts
+= src/tax.ts is gone
+
+$ nohup rm src/tax.ts >/dev/null 2>&1 &
+> sleep 0.2; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is gone
+
+$ git clean -f src/draft.ts && ls src
+| Removing src/draft.ts
+| added.ts
+| cart.ts
+| components
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= src/draft.ts is gone
+
+$ git mv -f src/tax.ts src/cart.ts; git mv -k src/draft.ts src/x.ts
+= src/tax.ts is src/cart.ts
+
+$ git rm -n src/tax.ts; git mv -n src/cart.ts src/basket.ts
+| rm 'src/tax.ts'
+| Checking rename of 'src/cart.ts' to 'src/basket.ts'
+| Renaming src/cart.ts to src/basket.ts
+= all are there
+
+$ rm src/tax.ts || git rm src/cart.ts
+= src/tax.ts is gone
+
+$ [ -d src ] && { rm src/tax.ts; echo ok; } || echo no
+| ok
+= src/tax.ts is gone
+
+only claude code
+$ cd /nonexistent; rm src/tax.ts
+| (eval):cd:1: no such file or directory: /nonexistent
+= src/tax.ts is gone
+
+only codex
+$ cd /nonexistent; rm src/tax.ts
+| bash: line 0: cd: /nonexistent: No such file or directory
+= src/tax.ts is gone
+
+$ cd packages/api; cd src; rm db.ts; cd ../../..; rm src/tax.ts
+= src/tax.ts is gone, packages/api/src/db.ts is gone
+
+only claude code
+$ cd packages/nonexist && rm src/db.ts; ls
+| (eval):cd:1: no such file or directory: packages/nonexist
+| config.yaml
+| docs
+| list.txt
+| Makefile
+| node_modules
+| notes.txt
+| package-lock.json
+| package.json
+| packages
+| scripts
+| src
+| tests
+= all are there
+
+only codex
+$ cd packages/nonexist && rm src/db.ts; ls
+| bash: line 0: cd: packages/nonexist: No such file or directory
+| config.yaml
+| docs
+| list.txt
+| Makefile
+| node_modules
+| notes.txt
+| package-lock.json
+| package.json
+| packages
+| scripts
+| src
+| tests
+= all are there
+
+$ git -C packages/api rm -q src/db.ts
+= packages/api/src/db.ts is gone
+
+$ rm src/tax.ts && ls src/tax.ts
+| ls: src/tax.ts: No such file or directory
+exit 1
+= src/tax.ts is gone
+
+$ rm src/tax.ts; cat src/tax.ts; stat src/cart.ts > /dev/null
+| cat: src/tax.ts: No such file or directory
+= src/tax.ts is gone
+
+$ cp src/tax.ts src/vat.ts; cmp src/tax.ts src/vat.ts && rm src/tax.ts
+= src/tax.ts is src/vat.ts
+
+$ rm src/tax.ts; echo 'rm: src/tax.ts: No such file or directory'
+| rm: src/tax.ts: No such file or directory
+= src/tax.ts is gone
+
+$ git apply <<'EOF'
+> diff --git a/src/tax.ts b/src/tax.ts
+> deleted file mode 100644
+> --- a/src/tax.ts
+> +++ /dev/null
+> @@ -1,9 +0,0 @@
+> -// file src/tax.ts
+> -export const v = 1;
+> -// end of src/tax.ts
+> -// file src/tax.ts
+> -export const v = 1;
+> -// end of src/tax.ts
+> -// file src/tax.ts
+> -export const v = 1;
+> -// end of src/tax.ts
+> EOF
+= src/tax.ts is gone
+
+$ node -e "const fs=require('fs');for(const f of ['tax','cart']) fs.renameSync('src/'+f+'.ts','src/'+f+'2.ts')"
+= src/cart.ts is src/cart2.ts, src/tax.ts is src/tax2.ts
+
+$ perl -e 'unlink "src/tax.ts"' && ruby -e 'File.delete("src/cart.ts")'
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ rm src/tax.ts 2>&1 >/dev/null | head -1; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is gone
+
+$ git switch -q other; rm src/tax.ts; git switch -q main
+= src/tax.ts is gone
+
+$ git stash -q; rm src/tax.ts; git stash pop -q
+= src/tax.ts is gone
+
+$ rm src/{tax,nope}.ts; mv src/cart.ts src/nodir/cart.ts
+| rm: src/nope.ts: No such file or directory
+| mv: rename src/cart.ts to src/nodir/cart.ts: No such file or directory
+exit 1
+= src/tax.ts is gone
+
+$ xargs rm < list.txt
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git archive HEAD src/legacy | tar x -C $TMPDIR && rm src/legacy/old.ts
+= src/legacy/old.ts is gone
+
+# the command writes something else, or the same file again
+
+$ rm -f out.txt; npx vitest run > out.txt 2>&1; tail -3 out.txt
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= all are there
+
+$ rm -f out.txt; npx vitest run > out.txt 2>&1; tail -3 out.txt
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+= all are there
+
+the agent writes src/new.ts
+$ cat > src/new.ts <<'EOF'
+> export const x = 1;
+> EOF
+> npx vitest run; rm src/new.ts
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/new.ts is gone
+
+only claude code
+$ rm src/tax.ts && ./node_modules/.bin/nonesuch run
+| (eval):1: no such file or directory: ./node_modules/.bin/nonesuch
+exit 127
+= src/tax.ts is gone
+
+only codex
+$ rm src/tax.ts && ./node_modules/.bin/nonesuch run
+| bash: ./node_modules/.bin/nonesuch: No such file or directory
+exit 127
+= src/tax.ts is gone
+
+$ rm src/tax.ts; python3 - <<'EOF'
+> import os
+> if os.path.exists('src/tax.ts'):
+>     open('src/tax.ts','a').write('x')
+> print('done')
+> EOF
+| done
+= src/tax.ts is gone
+
+$ mv src/tax.ts src/tax.ts.orig 2>/dev/null; cat > src/tax.ts <<'EOF'
+> new
+> EOF
+= all are there
+
+$ rm src/tax.ts; cat src/cart.ts > src/tax.ts && ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ rm -f src/tax.ts && cp src/cart.ts src/tax.ts && npx tsc --noEmit
+= all are there
+
+$ rm -f src/tax.ts && cp src/cart.ts src/tax.ts && npm test
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+exit 1
+= all are there
+
+$ rm -f src/tax.ts
+> cp src/cart.ts src/tax.ts
+> npm test
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+exit 1
+= all are there
+
+$ cp src/legacy/*.ts src/utils/ && rm src/legacy/old.ts
+= src/legacy/old.ts is src/utils/old.ts
+
+$ ln -s ../src/cart.ts docs/cart.ts && ls docs
+| cart.ts
+| old.md
+| setup.md
+= all are there
+
+$ ln -s src/cart.ts src/tax.ts; ls src
+| ln: src/tax.ts: File exists
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ rm src/tax.ts && ln -s cart.ts src/tax.ts && ls -l src
+| total 40
+| -rw-r--r--  1 dev  staff    9 Dec 20 10:00 added.ts
+| -rw-r--r--  1 dev  staff  186 Dec 20 10:00 cart.ts
+| drwxr-xr-x  4 dev  staff  128 Dec 20 10:00 components
+| -rw-r--r--  1 dev  staff    9 Dec 20 10:00 draft.ts
+| drwxr-xr-x  3 dev  staff   96 Dec 20 10:00 gen
+| -rw-r--r--  1 dev  staff  192 Dec 20 10:00 index.ts
+| drwxr-xr-x  4 dev  staff  128 Dec 20 10:00 legacy
+| -rw-r--r--  1 dev  staff  200 Dec 20 10:00 price.ts
+| lrwxr-xr-x  1 dev  staff    7 Dec 20 10:00 tax.ts -> cart.ts
+| drwxr-xr-x  4 dev  staff  128 Dec 20 10:00 utils
+= all are there
+
+$ rm src/tax.ts && mkdir -p site && cp docs/*.md site/ && ls site
+| old.md
+| setup.md
+= src/tax.ts is gone
+
+$ rm src/tax.ts; mkdir -p site; mv docs/*.md site/; ls site
+| old.md
+| setup.md
+= src/tax.ts is gone, docs/old.md is site/old.md, docs/setup.md is site/setup.md
+
+$ rm -f src/gen/client.ts; node -e "console.log('export const v = 2')" > src/gen/client.ts; ls src/gen
+| client.ts
+= all are there
+
+$ rm src/tax.ts; npm test && cp src/cart.ts src/tax.ts
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+exit 1
+= src/tax.ts is gone
+
+$ rm src/tax.ts && ln -s ../../shared shared && ls -d shared
+| shared
+= src/tax.ts is gone
+
+# something asks, refuses or complains, or it is another branch
+
+only claude code
+$ rm src/tax.ts
+| remove src/tax.ts?
+= all are there
+
+only codex
+$ rm src/tax.ts
+= src/tax.ts is gone
+
+only claude code
+$ rm src/tax.ts && npm test
+| remove src/tax.ts?  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= all are there
+
+only codex
+$ rm src/tax.ts && npm test
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/tax.ts is gone
+
+only claude code
+$ mv src/tax.ts src/cart.ts
+| overwrite src/cart.ts? (y/n [n]) not overwritten
+= all are there
+
+only codex
+$ mv src/tax.ts src/cart.ts
+= src/tax.ts is src/cart.ts
+
+only claude code
+$ rm src/tax.ts src/cart.ts
+| remove src/tax.ts? remove src/cart.ts?
+= all are there
+
+only codex
+$ rm src/tax.ts src/cart.ts
+= src/cart.ts is gone, src/tax.ts is gone
+
+only claude code
+$ rm src/tax.ts; cat < src/tax.ts
+| (eval):1: no such file or directory: src/tax.ts
+exit 1
+= src/tax.ts is gone
+
+only codex
+$ rm src/tax.ts; cat < src/tax.ts
+| bash: src/tax.ts: No such file or directory
+exit 1
+= src/tax.ts is gone
+
+only claude code
+$ mv src/tax.ts src/vat.ts; wc -l < src/tax.ts
+| (eval):1: no such file or directory: src/tax.ts
+exit 1
+= src/tax.ts is src/vat.ts
+
+only codex
+$ mv src/tax.ts src/vat.ts; wc -l < src/tax.ts
+| bash: src/tax.ts: No such file or directory
+exit 1
+= src/tax.ts is src/vat.ts
+
+only claude code
+$ rm src/tax.ts; while read l; do echo $l; done < src/tax.ts; ls src
+| (eval):1: no such file or directory: src/tax.ts
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is gone
+
+only codex
+$ rm src/tax.ts; while read l; do echo $l; done < src/tax.ts; ls src
+| bash: src/tax.ts: No such file or directory
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is gone
+
+only claude code
+$ rm src/tax.ts; echo `ls |`
+| (eval):1: parse error near `|'
+| (eval):1: parse error in command substitution
+exit 1
+= src/tax.ts is gone
+
+only codex
+$ rm src/tax.ts; echo `ls |`
+| bash: command substitution: line 1: syntax error: unexpected end of file
+= src/tax.ts is gone
+
+only claude code
+$ rm src/tax.ts; ./src/tax.ts
+| (eval):1: no such file or directory: ./src/tax.ts
+exit 127
+= src/tax.ts is gone
+
+only codex
+$ rm src/tax.ts; ./src/tax.ts
+| bash: ./src/tax.ts: No such file or directory
+exit 127
+= src/tax.ts is gone
+
+only claude code
+$ rm src/tax.ts; source src/tax.ts
+| (eval):source:1: no such file or directory: src/tax.ts
+exit 127
+= src/tax.ts is gone
+
+only codex
+$ rm src/tax.ts; source src/tax.ts
+| bash: src/tax.ts: No such file or directory
+exit 1
+= src/tax.ts is gone
+
+$ [ -f src/old.ts ] && mv src/old.ts src/new.ts; npm test
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= all are there
+
+$ git mv src/tax.ts src/duty.ts
+$ [ -f src/tax.ts ] && mv src/tax.ts src/vat.ts; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| duty.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is src/duty.ts
+
+$ rm src/tax.ts
+> diff <(git show HEAD:src/tax.ts) src/tax.ts | head -3
+| diff: src/tax.ts: No such file or directory
+= src/tax.ts is gone
+
+$ rm src/tax.ts && git diff --stat && git status --short && exit 1
+|  src/price.ts | 1 +
+|  src/tax.ts   | 9 ---------
+|  2 files changed, 1 insertion(+), 9 deletions(-)
+| A  src/added.ts
+|  M src/price.ts
+|  D src/tax.ts
+| ?? notes.txt
+| ?? src/draft.ts
+exit 1
+= src/tax.ts is gone
+
+$ rm src/tax.ts; test -e src/tax.ts && echo still there
+exit 1
+= src/tax.ts is gone
+
+$ rm src/tax.ts; test -e src/tax.ts || echo gone
+| gone
+= src/tax.ts is gone
+
+$ rm -v src/tax.ts src/cart.ts | tee removed.txt
+| src/tax.ts
+| src/cart.ts
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ git rm src/tax.ts src/nope.ts; ls src
+| fatal: pathspec 'src/nope.ts' did not match any files
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ git rm src/tax.ts src/price.ts; ls src
+| error: the following file has local modifications:
+|     src/price.ts
+| (use --cached to keep the file, or -f to force removal)
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ git mv src/tax.ts src/cart.ts; ls src
+| fatal: destination exists, source=src/tax.ts, destination=src/cart.ts
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ git mv src/tax.ts src/nodir/tax.ts || (mkdir -p src/nodir && git mv src/tax.ts src/nodir/tax.ts)
+| fatal: destination directory does not exist, source=src/tax.ts, destination=src/nodir/tax.ts
+= src/tax.ts is src/nodir/tax.ts
+
+$ mkdir -p src/nodir; git mv src/tax.ts src/nodir/ && git mv src/cart.ts src/nodir && git status --short
+| A  src/added.ts
+| R  src/cart.ts -> src/nodir/cart.ts
+| R  src/tax.ts -> src/nodir/tax.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/cart.ts is src/nodir/cart.ts, src/tax.ts is src/nodir/tax.ts
+
+$ mv src/tax.ts src/nodir/tax.ts || mkdir -p src/nodir && mv src/tax.ts src/nodir/tax.ts
+| mv: rename src/tax.ts to src/nodir/tax.ts: No such file or directory
+= src/tax.ts is src/nodir/tax.ts
+
+$ rm src/tax.ts src/cart.ts && git checkout HEAD -- src/cart.ts
+= src/tax.ts is gone
+
+$ git checkout -q -b try && git rm -q src/tax.ts && git commit -qm x && git checkout -q main && ls src
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= src/added.ts is gone
+
+$ git checkout -q -b try && git rm -q src/tax.ts && git commit -qm x
+$ git checkout -q main
+= src/added.ts is gone
+
+$ git mv src/tax.ts src/vat.ts && git commit -qm x
+$ git checkout -q other
+$ git checkout -q main
+= src/tax.ts is src/vat.ts
+
+$ cd src && rm tax.ts && cd .. && ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is gone
+
+only claude code
+$ cd src
+src$ rm tax.ts cart.ts
+src$ cd ..
+= src/cart.ts is gone, src/tax.ts is gone
+
+only codex
+$ cd src
+$ rm tax.ts cart.ts
+| rm: tax.ts: No such file or directory
+| rm: cart.ts: No such file or directory
+exit 1
+$ cd ..
+= all are there
+
+only claude code
+$ cd src; rm tax.ts; rm ../notes.txt; cd -
+= src/tax.ts is gone, notes.txt is gone
+
+only codex
+$ cd src; rm tax.ts; rm ../notes.txt; cd -
+| /repo/shop
+= src/tax.ts is gone, notes.txt is gone
+
+# several steps of every day
+
+$ mv src/tax.ts src/vat.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+| vat.ts
+$ mv src/vat.ts src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ rm src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+$ git restore src/tax.ts; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ rm src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+$ cat > src/tax.ts <<'EOF'
+> export const tax = 1;
+> EOF
+= all are there
+
+$ rm src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+$ cp src/cart.ts src/tax.ts
+= all are there
+
+$ mv src/tax.ts src/vat.ts
+$ mv src/vat.ts src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+$ mv src/tax.ts src/vat.ts
+$ rm src/vat.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is gone
+
+$ git mv src/tax.ts src/vat.ts
+$ git stash; npm test; git stash pop
+| Saved working directory and index state WIP on main: 1a2b3c4 one
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	new file:   src/added.ts
+| 	new file:   src/vat.ts
+|
+| Changes not staged for commit:
+|   (use "git add/rm <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   src/price.ts
+| 	deleted:    src/tax.ts
+|
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	notes.txt
+| 	src/draft.ts
+|
+| Dropped refs/stash@{0} (1a2b3c4)
+= src/tax.ts is src/vat.ts
+
+$ rm src/tax.ts src/cart.ts 2>/dev/null; ls src
+| added.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+$ git checkout src/tax.ts src/cart.ts
+| Updated 2 paths from the index
+$ rm src/tax.ts
+= src/tax.ts is gone
+
+$ rm -f src/tax.ts src/nope.ts 2>/dev/null
+> npm test 2>&1 | tail -5
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/tax.ts is gone
+
+$ cd src && mv tax.ts utils/ 2>/dev/null; ls utils
+| date.ts
+| format.ts
+| tax.ts
+= src/tax.ts is src/utils/tax.ts
+
+$ for f in tax cart; do git mv src/$f.ts src/utils/$f.ts; done; git status --short
+| A  src/added.ts
+|  M src/price.ts
+| R  src/cart.ts -> src/utils/cart.ts
+| R  src/tax.ts -> src/utils/tax.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/cart.ts is src/utils/cart.ts, src/tax.ts is src/utils/tax.ts
+
+$ for f in tax nope cart; do rm src/$f.ts; done; ls src
+| rm: src/nope.ts: No such file or directory
+| added.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ for d in packages/*; do (cd $d && rm -f src/db.ts); done; git status --short
+|  D packages/api/src/db.ts
+| A  src/added.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= packages/api/src/db.ts is gone
+
+$ set -e; cd packages/api; rm src/db.ts; cd ../web; rm src/theme.css; cd ../..; ls packages/*/src
+| packages/api/src:
+| routes.ts
+| server.ts
+|
+| packages/web/src:
+| App.tsx
+= packages/api/src/db.ts is gone, packages/web/src/theme.css is gone
+
+$ git rm -q src/legacy/old.ts src/legacy/older.ts && rmdir src/legacy 2>/dev/null; npm test
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git diff --name-only | xargs git checkout -- ; rm src/tax.ts; git status --short
+| A  src/added.ts
+|  D src/tax.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/tax.ts is gone
+
+$ rm src/tax.ts && echo removed || echo failed; npm test 2>&1 | grep -E 'passed|failed'
+| removed
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/tax.ts is gone
+
+$ rm src/tax.ts; npm test 2>&1 | grep -c nothing
+| 0
+exit 1
+= src/tax.ts is gone
+
+$ if [ -f src/tax.ts ]; then rm src/tax.ts; fi; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+= src/tax.ts is gone
+
+$ if [ -f src/tax.ts ]; then rm src/tax.ts && echo dropped; fi
+| dropped
+= src/tax.ts is gone
+
+$ [ -e src/tax.ts ] && git rm -q src/tax.ts && git commit -qm 'Drop tax'; git log --oneline | head -2
+| 1a2b3c4 Drop tax
+| 1a2b3c4 one
+= src/tax.ts is gone
+
+$ mkdir -p src/core && for f in cart tax price; do mv src/$f.ts src/core/; done && ls src/core
+| cart.ts
+| price.ts
+| tax.ts
+= src/cart.ts is src/core/cart.ts, src/tax.ts is src/core/tax.ts, src/price.ts is src/core/price.ts
+
+$ mv src/{cart,tax}.ts src/utils/ && npx tsc --noEmit && git add -A && git commit -qm 'Move'
+= src/cart.ts is src/utils/cart.ts, src/tax.ts is src/utils/tax.ts
+
+$ perl -pi -e 's/x/y/' src/index.ts && rm src/tax.ts && git diff --stat
+|  src/index.ts | 18 +++++++++---------
+|  src/price.ts |  1 +
+|  src/tax.ts   |  9 ---------
+|  3 files changed, 10 insertions(+), 18 deletions(-)
+= src/tax.ts is gone
+
+$ rm src/tax.ts
+> if npm test; then git commit -qam 'Drop tax'; else git checkout src/tax.ts; fi
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/tax.ts is gone
+
+$ rm src/tax.ts
+> if npm test; then git commit -qam 'Drop tax'; else git checkout src/tax.ts; fi
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+| Updated 1 path from the index
+= all are there
+
+$ rm src/tax.ts && npm test || git checkout src/tax.ts
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+| Updated 1 path from the index
+= all are there
+
+$ git mv src/tax.ts src/vat.ts && npm test || git mv src/vat.ts src/tax.ts
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+= all are there
+
+$ mv src/tax.ts src/vat.ts && npm test || mv src/vat.ts src/tax.ts
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/tax.ts is src/vat.ts
+
+$ git mv src/tax.ts src/vat.ts && npm test || git reset -q --hard
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+= src/added.ts is gone
+
+$ cp -R src/legacy src/archive && rm -rf src/legacy && ls src
+| added.ts
+| archive
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| price.ts
+| tax.ts
+| utils
+= src/legacy/old.ts is src/archive/old.ts, src/legacy/older.ts is src/archive/older.ts
+
+$ sort -u list.txt | while IFS= read -r f; do git rm -q "$f"; done; git status --short
+| A  src/added.ts
+| D  src/legacy/old.ts
+| D  src/legacy/older.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ rm src/tax.ts src/cart.ts src/index.ts src/legacy/old.ts src/legacy/older.ts src/utils/format.ts src/utils/date.ts && git status --short | wc -l
+|       11
+= src/index.ts is gone, src/cart.ts is gone, src/tax.ts is gone, src/utils/format.ts is gone, src/utils/date.ts is gone, src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ rm -r src/legacy src/tax.ts; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| price.ts
+| utils
+= src/tax.ts is gone, src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ rm -r src/legacy src/tax.ts src/nope 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| price.ts
+| utils
+= src/tax.ts is gone, src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git restore --staged . && git clean -fdq && ls src
+| cart.ts
+| components
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+= src/added.ts is gone, src/draft.ts is gone, notes.txt is gone
+
+$ rm src/draft.ts notes.txt; git status --short; git diff --cached --stat
+| A  src/added.ts
+|  M src/price.ts
+|  src/added.ts | 1 +
+|  1 file changed, 1 insertion(+)
+= src/draft.ts is gone, notes.txt is gone
+
+$ mv docs/old.md docs/setup.md
+= docs/old.md is docs/setup.md
+
+$ mv config.yaml config.yml && sed -i '' 's/yaml/yml/' src/index.ts && npm test
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= config.yaml is config.yml
+
+$ mv src/components/Card.tsx src/components/card.tsx && git status --short
+| A  src/added.ts
+|  M src/price.ts
+| ?? notes.txt
+| ?? src/draft.ts
+= src/components/Card.tsx is src/components/card.tsx
+
+$ git mv src/components/Card.tsx src/components/tmp.tsx && git mv src/components/tmp.tsx src/components/card.tsx && git commit -qm case
+= src/components/Card.tsx is src/components/card.tsx
+
+$ cat src/tax.ts >> src/cart.ts && rm src/tax.ts && npx tsc --noEmit && npm test
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= src/tax.ts is gone
+
+$ tee src/note.ts < src/tax.ts > /dev/null && rm src/tax.ts; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| note.ts
+| price.ts
+| utils
+= src/tax.ts is src/note.ts
+
+$ rm src/tax.ts; git add -A; git commit -qm 'Drop'; git push origin main
+| fatal: 'origin' does not appear to be a git repository
+| fatal: Could not read from remote repository.
+|
+| Please make sure you have the correct access rights
+| and the repository exists.
+exit 128
+= src/tax.ts is gone
+
+$ rm src/tax.ts; false
+exit 1
+= src/tax.ts is gone
+
+# several steps, and the file may be there again
+
+$ rm src/tax.ts
+$ git checkout src/tax.ts
+| Updated 1 path from the index
+= all are there
+
+$ rm src/tax.ts
+the agent writes src/tax.ts
+= all are there
+
+$ git mv src/tax.ts src/vat.ts
+$ npm test
+|  Test Files  1 failed (1)
+|       Tests  2 failed | 10 passed (12)
+exit 1
+$ git mv src/vat.ts src/tax.ts
+= all are there
+
+$ mv src/tax.ts src/tax.ts.bak
+$ npm test
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+$ mv src/tax.ts.bak src/tax.ts
+= all are there
+
+$ git rm src/tax.ts
+| rm 'src/tax.ts'
+$ git reset --hard HEAD
+| HEAD is now at 1a2b3c4 one
+= src/added.ts is gone
+
+only claude code
+$ cd packages/api
+packages/api$ rm src/db.ts
+packages/api$ cd ../..
+$ rm src/tax.ts
+= src/tax.ts is gone, packages/api/src/db.ts is gone
+
+only codex
+$ cd packages/api
+$ rm src/db.ts
+| rm: src/db.ts: No such file or directory
+exit 1
+$ cd ../..
+$ rm src/tax.ts
+= src/tax.ts is gone
+
+$ rm src/tax.ts
+$ git stash
+| Saved working directory and index state WIP on main: 1a2b3c4 one
+$ git stash pop
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	new file:   src/added.ts
+|
+| Changes not staged for commit:
+|   (use "git add/rm <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   src/price.ts
+| 	deleted:    src/tax.ts
+|
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	notes.txt
+| 	src/draft.ts
+|
+| Dropped refs/stash@{0} (1a2b3c4)
+= src/tax.ts is gone
+
+$ rm src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+$ git checkout src/tax.ts
+| Updated 1 path from the index
+= all are there
+
+$ rm src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+the agent writes src/tax.ts
+= all are there
+
+$ git mv src/tax.ts src/vat.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+| vat.ts
+the agent writes src/vat.ts
+= src/tax.ts is src/vat.ts
+
+$ mv src/tax.ts src/vat.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+| vat.ts
+the agent writes src/vat.ts
+$ rm src/vat.ts
+= src/tax.ts is gone, src/vat.ts is gone
+
+$ cp src/tax.ts src/vat.ts
+$ rm src/tax.ts
+= src/tax.ts is src/vat.ts
+
+$ git mv src/tax.ts src/vat.ts
+the agent writes src/vat.ts
+$ git mv src/vat.ts src/duty.ts
+= src/tax.ts is src/duty.ts, src/vat.ts is src/duty.ts
+
+$ git mv src/tax.ts src/vat.ts && git mv src/cart.ts src/tax.ts
+= src/cart.ts is src/tax.ts
+
+$ mv src/tax.ts src/vat.ts
+$ mv src/cart.ts src/tax.ts
+$ mv src/vat.ts src/cart.ts
+= all are there
+
+$ mv src/tax.ts src/tmp.ts && mv src/cart.ts src/tax.ts && mv src/tmp.ts src/cart.ts
+= all are there
+
+$ rm src/tax.ts
+a check passes
+the agent writes src/tax.ts
+$ rm src/tax.ts 2>/dev/null; true
+= src/tax.ts is gone
+
+$ rm -rf src/legacy
+= src/legacy/old.ts is gone, src/legacy/older.ts is gone
+
+$ git rm -r -q src/legacy && git commit -qm x
+$ git revert --no-edit HEAD
+| [main 1a2b3c4] Revert "x"
+|  Date: Sun Dec 20 10:00:00 2026
+|  3 files changed, 18 insertions(+), 1 deletion(-)
+|  delete mode 100644 src/added.ts
+|  create mode 100644 src/legacy/old.ts
+|  create mode 100644 src/legacy/older.ts
+= src/added.ts is gone
+
+$ rm src/tax.ts src/missing.ts
+| rm: src/missing.ts: No such file or directory
+exit 1
+= src/tax.ts is gone
+
+$ rm src/missing.ts src/tax.ts; ls src/tax.ts
+| rm: src/missing.ts: No such file or directory
+| ls: src/tax.ts: No such file or directory
+exit 1
+= src/tax.ts is gone
+
+$ git mv src/legacy src/archive
+the agent writes src/archive/old.ts
+= src/legacy/old.ts is src/archive/old.ts, src/legacy/older.ts is src/archive/older.ts
+
+$ mv src/components/Card.tsx src/components/Tile.tsx 2>/dev/null || true
+the agent writes src/components/Tile.tsx
+= src/components/Card.tsx is src/components/Tile.tsx
+
+$ rm src/tax.ts
+$ npm run codegen
+| generated 1 client
+= src/tax.ts is gone
+
+$ rm src/gen/client.ts
+$ npm run build
+| built in 12ms
+= all are there
+
+$ rm src/gen/client.ts
+$ npm run codegen
+| generated 1 client
+= all are there
+
+$ rm package-lock.json
+$ npm install
+|
+| up to date in 2s
+= all are there
+
+$ rm tests/__snapshots__/cart.test.ts.snap
+$ npx vitest run
+|   Snapshots  1 written
+|  Test Files  1 passed (1)
+|       Tests  12 passed (12)
+= all are there
+
+the agent writes src/new.ts
+$ rm src/new.ts
+= src/new.ts is gone
+
+the agent writes src/new.ts
+$ git add -A && git commit -qm x
+$ git mv src/new.ts src/newer.ts
+= src/new.ts is src/newer.ts
+
+$ cat > src/new.ts <<'EOF'
+> export const x = 1;
+> EOF
+$ rm src/new.ts
+= all are there
+
+$ cat > src/new.ts <<'EOF'
+> export const x = 1;
+> EOF
+$ mv src/new.ts src/newer.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| newer.ts
+| price.ts
+| tax.ts
+| utils
+= all are there
+
+only claude code
+$ cd packages/api && rm src/db.ts
+packages/api$ rm src/routes.ts; ls src
+| server.ts
+packages/api$ cd ../.. && rm src/tax.ts
+= src/tax.ts is gone, packages/api/src/routes.ts is gone, packages/api/src/db.ts is gone
+
+only codex
+$ cd packages/api && rm src/db.ts
+$ rm src/routes.ts; ls src
+| rm: src/routes.ts: No such file or directory
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| tax.ts
+| utils
+$ cd ../.. && rm src/tax.ts
+| rm: src/tax.ts: No such file or directory
+exit 1
+= packages/api/src/db.ts is gone
+
+$ mv src/tax.ts src/pricing/tax.ts
+| mv: rename src/tax.ts to src/pricing/tax.ts: No such file or directory
+exit 1
+$ mkdir -p src/pricing
+$ mv src/tax.ts src/pricing/tax.ts
+= src/tax.ts is src/pricing/tax.ts
+
+$ git mv src/draft.ts src/final.ts
+| fatal: not under version control, source=src/draft.ts, destination=src/final.ts
+exit 128
+$ mv src/draft.ts src/final.ts
+= src/draft.ts is src/final.ts
+
+$ mv src/tax.ts src/vat.ts; git restore .
+= all are there
+
+$ mv src/tax.ts src/vat.ts
+$ git restore .
+= all are there
+
+$ mv src/tax.ts src/vat.ts
+$ git checkout .
+| Updated 2 paths from the index
+$ rm src/vat.ts
+= all are there
+
+$ git checkout other
+| Switched to branch 'other'
+| A	src/added.ts
+| M	src/price.ts
+the agent writes src/tax.ts
+$ git checkout main
+| Switched to branch 'main'
+| A	src/added.ts
+| M	src/price.ts
+| M	src/tax.ts
+= all are there
+
+$ git stash
+| Saved working directory and index state WIP on main: 1a2b3c4 one
+$ rm src/tax.ts 2>/dev/null; git stash pop
+| On branch main
+| Changes to be committed:
+|   (use "git restore --staged <file>..." to unstage)
+| 	new file:   src/added.ts
+|
+| Changes not staged for commit:
+|   (use "git add/rm <file>..." to update what will be committed)
+|   (use "git restore <file>..." to discard changes in working directory)
+| 	modified:   src/price.ts
+| 	deleted:    src/tax.ts
+|
+| Untracked files:
+|   (use "git add <file>..." to include in what will be committed)
+| 	notes.txt
+| 	src/draft.ts
+|
+| Dropped refs/stash@{0} (1a2b3c4)
+= src/tax.ts is gone
+
+# many steps behind it
+
+$ rm src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+50 times:
+$ npm run build
+| built in 12ms
+= src/tax.ts is gone
+
+$ git rm -q src/tax.ts src/cart.ts 2>/dev/null; ls src
+| added.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+50 times:
+$ python3 -c 'print(1)' && node scripts/build.mjs
+| 1
+| built in 12ms
+= src/cart.ts is gone, src/tax.ts is gone
+
+$ rm src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+50 times:
+$ sed -i '' 's/v = [0-9]*/v = <round>/' src/cart.ts
+= src/tax.ts is gone
+
+$ rm src/tax.ts 2>/dev/null; ls src
+| added.ts
+| cart.ts
+| components
+| draft.ts
+| gen
+| index.ts
+| legacy
+| price.ts
+| utils
+45 times:
+$ sed -i '' 's/v = [0-9]*/v = <round>/' src/cart.ts
+= src/tax.ts is gone

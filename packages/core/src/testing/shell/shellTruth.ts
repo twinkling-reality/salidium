@@ -93,6 +93,37 @@ export interface Judged {
   findings: Finding[];
 }
 
+/** A command as the agent records it. */
+export function recorded(
+  b: EventBuilder,
+  callId: string,
+  input: { command: string; cwd?: string },
+  form: Form,
+  { exit, output, names }: Seen,
+): StoredEvent[] {
+  const call = b.toolCalled(callId, 'Bash', { kind: 'command', ...input });
+  if (exit && form.startsWith('claude'))
+    return [call, b.toolFailed(callId, 'Bash', `Exit code ${exit}\n${output}`, exit)];
+  const told = form === 'codex' ? 'explicit' : 'inferred-success';
+  const end = b.toolCompleted(
+    callId,
+    'Bash',
+    {
+      kind: 'command',
+      exit:
+        exit === undefined
+          ? { observation: 'unknown' }
+          : { observation: told, ...(form === 'codex' ? { code: exit } : {}) },
+      outputExcerpt: output,
+      outputChars: output.length,
+      truncated: output.includes('omitted by Salidium'),
+      ...(names.length > 0 ? { changed: { files: names.map(changed), complete: true } } : {}),
+    },
+    Boolean(exit),
+  );
+  return [call, end];
+}
+
 function eventsOf(command: string, form: Form, seen: Seen, earlier?: Call): StoredEvent[] {
   const b = new EventBuilder(form.startsWith('claude') ? 'claude-code:shell' : 'codex:shell');
   const events = [
@@ -104,26 +135,7 @@ function eventsOf(command: string, form: Form, seen: Seen, earlier?: Call): Stor
     const { out = '', err = '' } = earlier.program.ends.pass ?? {};
     events.push(...b.command('earlier', earlier.text, out + err, { exitCode: 0 }));
   }
-  const { exit, output, names } = seen;
-  if (form === 'codex') events.push(...b.command('run', command, output, { exitCode: exit }));
-  else if (exit === undefined)
-    events.push(...b.command('run', command, output, { observation: 'unknown' }));
-  else {
-    events.push(b.toolCalled('run', 'Bash', { kind: 'command', command }));
-    if (exit !== 0) events.push(b.toolFailed('run', 'Bash', `Exit code ${exit}\n${output}`, exit));
-    else
-      events.push(
-        b.toolCompleted('run', 'Bash', {
-          kind: 'command',
-          exit: { observation: 'inferred-success' },
-          outputExcerpt: output,
-          outputChars: output.length,
-          truncated: false,
-          ...(names.length > 0 ? { changed: { files: names.map(changed), complete: true } } : {}),
-        }),
-      );
-  }
-  events.push(b.turnEnded('Done.'));
+  events.push(...recorded(b, 'run', { command }, form, seen), b.turnEnded('Done.'));
   return events;
 }
 
