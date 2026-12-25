@@ -108,6 +108,17 @@ function requestInItem({ content }: Record<string, unknown>): string | undefined
 }
 
 /**
+ * Whether a session is one of a helper whose requests are the tasks that the agent gave it, or
+ * Codex itself, as for a review. A helper with a path gets its tasks as messages between agents, so
+ * there a request is one that the person typed.
+ */
+function isGivenTasks(source: unknown): boolean {
+  const helper = asObject(source)?.subagent;
+  if (!helper) return false;
+  return !asString(asObject(asObject(helper)?.thread_spawn)?.agent_path);
+}
+
+/**
  * Parses Codex rollout JSONL (`~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<threadId>.jsonl`).
  * Every line is `{timestamp, type, payload}`. The format is Codex-internal (types live in
  * codex-rs/protocol); unknown records are ignored.
@@ -145,6 +156,12 @@ export class CodexRolloutParser implements RecordParser {
   private readonly ahead = new Map<string, number>();
   /** Whether a review goes on. Its work stands here as items of another thread. */
   private isReviewing = false;
+  /** Whether the requests in this rollout are the tasks that an agent gave its helper. */
+  private isGivenTasks = false;
+  /** The state in which the calls of the main agent last saw a helper of the older kind. */
+  private readonly helperStates = new Map<string, string>();
+  /** Helpers of the older kind of which an end was told. A later end has an id of its own. */
+  private readonly endedHelpers = new Set<string>();
   /** The turn in which a review ended, and what was told there of its result. */
   private reviewedIn: string | undefined;
   private review: string | undefined;
@@ -247,6 +264,9 @@ export class CodexRolloutParser implements RecordParser {
       case 'session_meta': {
         const git = asObject(payload.git);
         this.itemBased = writesCommandItems(payload.cli_version);
+        // A helper that begins with the history of another session has the header of that one too.
+        if (payload.id === this.ctx.providerSessionId)
+          this.isGivenTasks = isGivenTasks(payload.source);
         return [
           {
             ...base(makeEventId(sid, 'session', 'start', 'rollout')),
@@ -480,33 +500,8 @@ export class CodexRolloutParser implements RecordParser {
       }
       case 'context_compacted':
         return [{ ...base(makeEventId(sid, 'compact', lineNo)), kind: 'compaction' }];
-      case 'sub_agent_activity': {
-        const agentId = asString(p.agent_thread_id);
-        if (!agentId) return [];
-        const path = asString(p.agent_path);
-        if (path) this.agentThreadByPath.set(path, agentId);
-        const kind = asString(p.kind);
-        if (kind === 'started')
-          return [
-            {
-              ...base(makeEventId(sid, 'subagent', agentId, 'start')),
-              kind: 'subagent.started',
-              subagentId: agentId,
-              description: asString(p.agent_path),
-            },
-          ];
-        // An interrupted lane is finished, and saying so is the difference between a subagent that
-        // is still working and one that stopped. `interacted` is neither and is not an event.
-        if (kind === 'interrupted')
-          return [
-            {
-              ...base(this.ownId(lineNo, 'subagent', agentId, 'end')),
-              kind: 'subagent.ended',
-              subagentId: agentId,
-            },
-          ];
-        return [];
-      }
+      case 'sub_agent_activity':
+        return this.helperActivity(p, base, lineNo);
       default:
         return [];
     }
@@ -524,7 +519,7 @@ export class CodexRolloutParser implements RecordParser {
     base: BaseFn,
     name: LineName,
   ): CanonicalEvent[] {
-    if (!message || this.isToldAlready('asked', message, form)) return [];
+    if (!message || this.isGivenTasks || this.isToldAlready('asked', message, form)) return [];
     const sid = this.ctx.sessionId;
     const turnId = ofTurn ?? `line${name}`;
     this.currentTurnId = turnId;
@@ -803,7 +798,9 @@ export class CodexRolloutParser implements RecordParser {
           return [
             { ...base(makeEventId(sid, 'session', 'used', lineNo)), kind: 'session.updated' },
           ];
-        return [];
+        return asString(p.role) === 'user'
+          ? this.helperNotice(outputText(p.content), base, asString(p.id) ?? lineNo)
+          : [];
       default:
         return []; // reasoning: covered by event_msg records in legacy mode
     }
@@ -899,6 +896,10 @@ export class CodexRolloutParser implements RecordParser {
         );
       case 'Reasoning':
         return each(textsOf(item.summary_text), (text, as) => this.thought(text, ITEM, base, as));
+      case 'SubAgentActivity':
+        return this.helperActivity(item, base, name);
+      case 'CollabAgentToolCall':
+        return this.helperCall(item, base, name);
       case 'ContextCompaction':
         return [{ ...base(makeEventId(this.ctx.sessionId, 'compact', name)), kind: 'compaction' }];
       case 'EnteredReviewMode':
@@ -1197,6 +1198,97 @@ export class CodexRolloutParser implements RecordParser {
     return events;
   }
 
+  /** What Codex tells of a helper that has a path. An item has the same fields as the event. */
+  private helperActivity(
+    p: Record<string, unknown>,
+    base: BaseFn,
+    name: LineName,
+  ): CanonicalEvent[] {
+    const sid = this.ctx.sessionId;
+    const agentId = asString(p.agent_thread_id);
+    if (!agentId) return [];
+    const path = asString(p.agent_path);
+    if (path) this.agentThreadByPath.set(path, agentId);
+    if (p.kind === 'started')
+      return [
+        {
+          ...base(makeEventId(sid, 'subagent', agentId, 'start')),
+          kind: 'subagent.started',
+          subagentId: agentId,
+          description: path,
+        },
+      ];
+    // An interrupted lane is finished, and saying so is the difference between a subagent that is
+    // still working and one that stopped. `interacted` is neither and is not an event.
+    if (p.kind !== 'interrupted' && p.kind !== 'completed') return [];
+    // Only an item tells that a helper is done. The message with its report comes later or never,
+    // and has the id of the first end, so this one is named by its item.
+    const id =
+      p.kind === 'completed'
+        ? makeEventId(sid, 'subagent', agentId, 'end', name)
+        : this.ownId(name, 'subagent', agentId, 'end');
+    return [
+      {
+        ...base(id),
+        kind: 'subagent.ended',
+        subagentId: agentId,
+      },
+    ];
+  }
+
+  /**
+   * A call of the main agent for its helpers: to begin one, to wait for it, to close it. Helpers
+   * of the older kind, which have no path, are told by nothing else.
+   */
+  private helperCall(item: Record<string, unknown>, base: BaseFn, name: LineName) {
+    const events: CanonicalEvent[] = [];
+    const task = excerpt((asString(item.prompt) ?? '').trim().split('\n')[0] ?? '', 120, 0).text;
+    const agents = Array.isArray(item.receiver_agents) ? item.receiver_agents : [];
+    for (const agent of item.tool === 'spawn_agent' ? agents.map(asObject) : []) {
+      const id = asString(agent?.thread_id);
+      if (!id) continue;
+      this.helperStates.set(id, '');
+      events.push({
+        ...base(makeEventId(this.ctx.sessionId, 'subagent', id, 'start')),
+        kind: 'subagent.started',
+        subagentId: id,
+        agentType: asString(agent?.agent_role),
+        description: task || asString(agent?.agent_nickname),
+      });
+    }
+    for (const [id, state] of Object.entries(asObject(item.agents_states) ?? {}))
+      events.push(...this.helperIs(id, state, base, name));
+    return events;
+  }
+
+  /** Codex tells the main agent that a helper of the older kind ended, when it does not wait. */
+  private helperNotice(text: string, base: BaseFn, name: LineName): CanonicalEvent[] {
+    const notice = /^\s*<subagent_notification>([\s\S]*)<\/subagent_notification>/.exec(text);
+    const said = notice && asObject(safeJson(notice[1] ?? ''));
+    const id = asString(said?.agent_path);
+    // Only of one whose start is known. Older rollouts tell no start, and there it stays unsaid.
+    return id && this.helperStates.has(id) ? this.helperIs(id, said?.status, base, name) : [];
+  }
+
+  /** Every call and notice names the whole state again, so the same one is no other end. */
+  private helperIs(id: string, state: unknown, base: BaseFn, name: LineName): CanonicalEvent[] {
+    const now = JSON.stringify(state) ?? '';
+    if (this.helperStates.get(id) === now) return [];
+    this.helperStates.set(id, now);
+    if (!state || state === 'pending_init' || state === 'running') return [];
+    const which = this.endedHelpers.has(id) ? [name] : [];
+    this.endedHelpers.add(id);
+    const report = asString(asObject(state)?.completed);
+    return [
+      {
+        ...base(makeEventId(this.ctx.sessionId, 'subagent', id, 'end', ...which)),
+        kind: 'subagent.ended',
+        subagentId: id,
+        lastMessage: report && excerpt(report, 600, 0).text,
+      },
+    ];
+  }
+
   /**
    * A message from one agent to another, in Codex's multi-agent mode.
    *
@@ -1248,8 +1340,9 @@ export class CodexRolloutParser implements RecordParser {
       phase: final ? 'final' : 'commentary',
     };
     if (!final) return [message];
-    // A final answer is the only completion signal Codex gives: `sub_agent_activity` has
-    // `started`, `interacted` and `interrupted`, and nothing that means "done".
+    // In the older form a final answer is the only completion signal Codex gives:
+    // `sub_agent_activity` has `started`, `interacted` and `interrupted`, and nothing that means
+    // "done".
     return [
       message,
       {

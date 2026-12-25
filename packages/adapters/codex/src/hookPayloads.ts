@@ -93,6 +93,8 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
         },
       ];
     case 'UserPromptSubmit': {
+      // The task that the agent gave a helper is no request of the person.
+      if (agentId) return [];
       const prompt = asString(p.prompt) ?? '';
       const id = turnId ?? `h${run}`;
       const ex = excerpt(prompt, 4000, 1000);

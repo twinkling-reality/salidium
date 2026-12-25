@@ -23,19 +23,22 @@ const recorded = (name: string) =>
     .split('\n')
     .filter(Boolean);
 
+type Payload = Record<string, unknown>;
+
 /** Lines of a paginated rollout, one a second, each with the payload that is given. */
-const written = (...payloads: Array<Record<string, unknown>>) => {
-  const meta = { id: THREAD, cwd: '/Users/me/shop', cli_version: '0.151.0' };
-  return [{ ...meta, history_mode: 'paginated' }, ...payloads].map((payload, i) =>
+const writtenWith = (meta: Payload, ...payloads: Payload[]) => {
+  const header = { id: THREAD, cwd: '/Users/me/shop', cli_version: '0.151.0' };
+  return [{ ...header, history_mode: 'paginated', ...meta }, ...payloads].map((payload, i) =>
     JSON.stringify({
       timestamp: new Date(Date.UTC(2026, 11, 25, 12, 0, i)).toISOString(),
-      type: i === 0 ? 'session_meta' : 'event_msg',
+      type: i === 0 ? 'session_meta' : payload.role ? 'response_item' : 'event_msg',
       payload,
     }),
   );
 };
+const written = (...payloads: Payload[]) => writtenWith({}, ...payloads);
 const begin = (turn_id: string) => ({ type: 'task_started', turn_id });
-const item = (turn_id: string, body: Record<string, unknown>, thread_id = THREAD) => ({
+const item = (turn_id: string, body: Payload, thread_id = THREAD) => ({
   type: 'item_completed',
   thread_id,
   turn_id,
@@ -231,11 +234,129 @@ describe('a history kept as items', () => {
   it('names the words by their items, for lines move when a history is migrated', () => {
     const words = [item('t1', says('m1', 'One.')), item('t1', says('m2', 'Two.'))];
     const ids = (...before: object[]) =>
-      parse(written(begin('t1'), ...(before as Array<Record<string, unknown>>), ...words))
+      parse(written(begin('t1'), ...(before as Payload[]), ...words))
         .filter((e) => e.kind === 'agent.message')
         .map((e) => e.id);
     expect(ids()).toEqual(ids({ type: 'token_count' }));
     expect(new Set(ids()).size).toBe(2);
+  });
+});
+
+describe('helpers in a history of items', () => {
+  const HELPER = '01a00002-0000-7000-8000-000000000002';
+  /** When helpers began and ended, with the end of their thread's name. */
+  const helpers = (events: CanonicalEvent[]) =>
+    events.flatMap((e) => {
+      if (e.kind === 'subagent.started')
+        return [[e.subagentId.slice(-4), 'began', e.agentType, e.description]];
+      return e.kind === 'subagent.ended' ? [[e.subagentId.slice(-4), 'ended', e.lastMessage]] : [];
+    });
+
+  it('begin and stop as in the older form', () => {
+    const [older, newer] = [
+      (body: Payload) => ({ type: 'sub_agent_activity', ...body }),
+      (body: Payload) => item('t1', { type: 'SubAgentActivity', id: 'call_1', ...body }),
+    ].map((as) => {
+      const helper = { agent_thread_id: HELPER, agent_path: '/root/label' };
+      const kinds = ['started', 'interacted', 'interrupted'];
+      return parse(written(begin('t1'), ...kinds.map((kind) => as({ ...helper, kind })))).map(
+        ({ source, ...event }) => event,
+      );
+    });
+    expect(helpers(newer as CanonicalEvent[])).toEqual([
+      ['0002', 'began', undefined, '/root/label'],
+      ['0002', 'ended', undefined],
+    ]);
+    expect(newer).toEqual(older);
+  });
+
+  it('have their reports at their own thread, also when they are sent on', () => {
+    const events = parse(recorded('codex-0.151-helper-sent-on'));
+    const reports = ['The label says euro now.', 'The tests ran: one of the label fails.'];
+    expect(helpers(events)).toEqual([
+      ['d9b4', 'began', undefined, '/root/label'],
+      ['d9b4', 'ended', undefined],
+      ['d9b4', 'ended', reports[0]],
+      ['d9b4', 'ended', undefined],
+      ['d9b4', 'ended', reports[1]],
+    ]);
+    const own = events.filter((e) => e.kind === 'agent.message' && e.agentId?.endsWith('d9b4'));
+    expect(own.map((e) => (e as { text: string }).text)).toEqual(reports);
+  });
+
+  it('of the older kind are told by the calls that begin them and wait for them', () => {
+    const events = parse(recorded('codex-0.151-helper-older-kind'));
+    expect(helpers(events)).toEqual([
+      ['a3fc', 'began', 'worker', 'Write euro on the label and run the tests.'],
+      ['a3fc', 'ended', 'The label says euro. One test fails.'],
+    ]);
+  });
+
+  it('of the older kind end by their own notice when nobody waits, and again after more work', () => {
+    const call = (tool: string, state: unknown) =>
+      item('t1', {
+        type: 'CollabAgentToolCall',
+        id: `call_${tool}`,
+        tool,
+        receiver_agents: [{ thread_id: HELPER, agent_nickname: 'Rawls', agent_role: 'worker' }],
+        agents_states: { [HELPER]: state },
+      });
+    const notice = (status: unknown) => ({
+      type: 'message',
+      id: `msg_${JSON.stringify(status).length}`,
+      role: 'user',
+      content: [
+        {
+          type: 'input_text',
+          text: `<subagent_notification>\n${JSON.stringify({ agent_path: HELPER, status })}\n</subagent_notification>`,
+        },
+      ],
+    });
+    const lines = written(
+      begin('t1'),
+      call('spawn_agent', 'pending_init'),
+      notice({ completed: 'Done.' }),
+      call('wait', { completed: 'Done.' }),
+      call('send_input', 'running'),
+      notice({ errored: 'The model is overloaded.' }),
+      call('close_agent', { errored: 'The model is overloaded.' }),
+    );
+    const events = parse(lines);
+    expect(helpers(events)).toEqual([
+      ['0002', 'began', 'worker', 'Rawls'],
+      ['0002', 'ended', 'Done.'],
+      ['0002', 'ended', undefined],
+    ]);
+    expect(new Set(events.map((e) => e.id)).size).toBe(events.length);
+    // What an older rollout holds of them stays as it was read before.
+    expect(helpers(parse(written(begin('t1'), notice({ completed: 'Done.' }))))).toEqual([]);
+  });
+
+  it('have no request of the person where it is the task that an agent gave them', () => {
+    const asked = [
+      { type: 'user_message', message: 'Write euro on the label.' },
+      item('t1', asks('u1', text('Write euro on the label.'))),
+    ];
+    const spawned = (agent_path: string | null) => ({
+      source: { subagent: { thread_spawn: { parent_thread_id: THREAD, agent_path } } },
+    });
+    const told = (meta: Payload) =>
+      asked.map((line) => said(parse(writtenWith(meta, begin('t1'), line))).length);
+    expect(told(spawned(null))).toEqual([0, 0]);
+    expect(told({ source: { subagent: 'review' } })).toEqual([0, 0]);
+    // One with a path gets its tasks as messages between agents. Only the person asks it like this.
+    expect(told(spawned('/root/label'))).toEqual([1, 1]);
+    expect(told({ source: 'exec' })).toEqual([1, 1]);
+
+    const hook = {
+      hook_event_name: 'UserPromptSubmit',
+      session_id: THREAD,
+      turn_id: 't2',
+      agent_id: HELPER,
+      agent_type: 'worker',
+      prompt: 'Write euro on the label.',
+    };
+    expect(parseCodexHookPayload(hook, { receivedAt: '2026-12-25T12:00:00.000Z' })).toEqual([]);
   });
 });
 
