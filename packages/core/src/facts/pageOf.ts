@@ -84,9 +84,9 @@ interface Read {
   last: LastRun[];
   work: Work;
   requests: Request[];
-  /** The check after whose last run a file changed. */
-  late: Map<string, string>;
-  /** The files as they are left out from the end: late ones first, then the newest. */
+  /** The check after whose last result a file changed. */
+  late: ReturnType<typeof lateFiles>;
+  /** The files as they are left out from the end: the newest first. */
   ranked: FileState[];
 }
 
@@ -95,10 +95,7 @@ function read(state: RunState, around: Around): Read {
   const last = lastRuns(runs);
   const work = workOf(state);
   const late = lateFiles(last.slice(0, SIZES[0]?.runs), work);
-  const ranked = work.sure.toSorted(
-    (a, b) =>
-      Number(late.has(b.path)) - Number(late.has(a.path)) || b.lastChangeSeq - a.lastChangeSeq,
-  );
+  const ranked = work.sure.toSorted((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   return { state, around, runs, last, work, requests: requestsOf(state), late, ranked };
 }
 

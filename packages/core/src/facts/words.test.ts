@@ -974,6 +974,26 @@ describe('a run', () => {
     expect(notes('empty', { skipped: 3 })).toEqual(['No tests ran.']);
   });
 
+  it('counts only results above a run without one', () => {
+    const { page } = examplePages.passed;
+    const [run] = page.facts.runs;
+    if (!run) throw new Error('A run');
+    const unread = { ...run, end: 'unknown' as const, why: 'unread' as const, counts: undefined };
+    const told = (above: number) => {
+      const runs = [...Array.from({ length: above }, () => ({ ...run })), unread, { ...unread }];
+      const last = runs.at(-1) as Run;
+      return say
+        .why({ ...page, facts: { ...page.facts, runs } }, last)
+        ?.split('. ')
+        .slice(1);
+    };
+    expect([0, 1, 2].map(told)).toEqual([
+      [],
+      ['The result above is not affected.'],
+      ['The results above are not affected.'],
+    ]);
+  });
+
   it('calls no run the last one when a later one has no result', () => {
     const again = { times: 1, at: '2026-12-24T09:50:00.000Z', why: 'timeout' as const };
     const over = (...list: Run[]) => say.lastRun({ ...passed.facts, runs: list });

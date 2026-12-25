@@ -51,6 +51,21 @@ const began = (b: EventBuilder, id: string, command: string) =>
   b.toolCalled(id, 'Bash', { kind: 'command', command });
 const mark = (n: number) => `\n… [${n} chars omitted by Salidium] …\n`;
 
+describe('the name of a session', () => {
+  it('stands only where it says something else than the first request', () => {
+    const named = (title: string) =>
+      pageFrom((b) => [
+        b.raw({ id: 'named', kind: 'session.updated', title }),
+        b.turnStarted('Add a limit to the upload'),
+      ]).name;
+    expect(named('Upload limit')).toBe('Upload limit');
+    expect([named('Add a limit…'), named('add a limit to  the upload')]).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+});
+
 describe('a command that the program answers itself', () => {
   const work: Tell = (b) => [
     b.turnStarted('Add a limit'),
@@ -307,6 +322,21 @@ describe('what the judges of today say', () => {
   });
 });
 
+describe('the last commit', () => {
+  it('has the files behind it that changed at the same moment, but later', () => {
+    const { git } = pageFrom((b) => {
+      const start = b.turnStarted('Do it');
+      const steps = [
+        b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+        b.command('c1', 'git commit -m x', '[main 4f1c2aa] x', { exitCode: 0 }),
+        b.edit('e2', '/repo/app/src/b.ts', 1, 1),
+      ].flat();
+      return [start, steps.map((one) => ({ ...one, ts: '2026-08-16T10:30:20.000Z' }))];
+    }).facts;
+    expect(git).toMatchObject({ commits: 1, last: { sha: '4f1c2aa', changedAfter: 1 } });
+  });
+});
+
 describe('a check that did not run', () => {
   const calls = (b: EventBuilder) => [
     b.edit('e1', '/repo/app/a.ts', 1, 1),
@@ -346,6 +376,22 @@ describe('a check that did not run', () => {
     );
     expect(page).toMatchObject({ state: 'waits', facts: { known: 'waits', started: [] } });
     expect(say.fact(row, LATER)).toBe('A check is waiting for your permission. None has run yet.');
+  });
+
+  it('has the command that waits, up to a limit', () => {
+    const waits = (command: string) =>
+      pageFrom(
+        (b) => [
+          b.turnStarted('Do it'),
+          b.toolCalled('c1', 'Bash', { kind: 'command', command }, 'Echo it'),
+          b.permission('Bash', 'Echo it'),
+        ],
+        {},
+        JUST_NOW,
+      ).waits;
+    expect(waits('echo it')?.command).toBe('echo it');
+    const long = `echo ${'a'.repeat(6_000)}`;
+    expect(waits(long)?.command).toBe(`${long.slice(0, 4_000)}…`);
   });
 
   it('is not named when one ran', () => {
@@ -457,6 +503,11 @@ describe('the last run of each check', () => {
     expect(say.changedAfter(session.row)).toBe(
       'cart.ts changed after the last completed vitest run',
     );
+    // The list of the changed files names the same ones as the box of that run.
+    expect(session.page.facts.after[0]?.changed).toMatchObject([{ path: 'src/cart.ts' }]);
+    expect(session.page.files.list.map(say.late)).toEqual([
+      'Changed after the last completed vitest run',
+    ]);
   });
 
   it('takes a larger run without a result for no other try of a smaller one', () => {
@@ -640,7 +691,7 @@ describe('after the last run', () => {
       { path: 'src/tax.ts', kind: 'code' },
       { path: 'README.md', kind: 'text' },
     ]);
-    expect(page.files.list.map((file) => file.late)).toEqual([run?.check, run?.check]);
+    expect(page.files.list.map((file) => file.late?.check)).toEqual([run?.check, run?.check]);
     expect(row.late).toMatchObject({
       names: [
         { name: 'tax.ts', kind: 'code' },
@@ -700,6 +751,58 @@ describe('after the last run', () => {
       { what: 'node -e "fs.writeFileSync(name, 1)"', times: 1, step: 'c1' },
       { what: 'echo a \\ > "$OUT"', times: 1, step: 'c2' },
     ]);
+  });
+
+  const passes = (b: EventBuilder, command = 'npx vitest run') =>
+    b.command('c1', command, PASSED, { exitCode: 0 });
+
+  it('names what may have written in the same command only when it stands behind the check', () => {
+    const wrote = (command: string) =>
+      pageFrom(doing((b) => [b.edit('e1', '/repo/app/src/a.ts', 1, 1), passes(b, command)])).facts
+        .after[0]?.wrote;
+    expect(wrote('npx vitest run && npx prettier --write .')).toMatchObject([
+      { what: 'prettier --write' },
+    ]);
+    expect(wrote('npx prettier --write . && npx vitest run')).toEqual([]);
+  });
+
+  it('names a changed file again when a later command may have changed it once more', () => {
+    const { facts, files } = pageFrom(
+      doing((b) => [
+        b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+        b.edit('e2', '/repo/app/src/b.ts', 1, 1),
+        passes(b),
+        b.command('c2', "sed -i '' s/one/two/ src/a.ts", '', { exitCode: 0 }),
+      ]),
+    );
+    expect(facts.after).toMatchObject([{ changed: [], perhaps: ['src/a.ts'] }]);
+    // It stands among the changed files already, so no line there says it a second time.
+    expect(files.perhaps).toEqual([]);
+  });
+
+  it('names what another session changed since the run began', () => {
+    const { others } =
+      pageFrom(
+        doing((b) => [b.edit('e1', '/repo/app/src/a.ts', 1, 1), passes(b)]),
+        // The run takes from 10:30:12 to 10:30:15.
+        {
+          others: ['11', '13', '16'].map((second) => ({
+            path: `src/at-${second}.ts`,
+            at: `2026-08-16T10:30:${second}.000Z`,
+            session: 'claude-code:other',
+            tree: 'same' as const,
+          })),
+        },
+      ).facts.after[0] ?? {};
+    expect(others?.map(({ path }) => path)).toEqual(['src/at-13.ts', 'src/at-16.ts']);
+  });
+
+  it('is no news in the list when only documents changed', () => {
+    const session = sessionFrom(
+      doing((b) => [passes(b), b.edit('e1', '/repo/app/README.md', 1, 1)]),
+    );
+    expect(session.page.facts.after).toMatchObject([{ changed: [{ kind: 'text' }] }]);
+    expect([session.row.late, groupOf(session)]).toEqual([undefined, 'day']);
   });
 
   it('gives runs with the same later changes one entry', () => {
@@ -960,6 +1063,26 @@ describe('requests', () => {
     expect(page.files.sum).toMatchObject({ files: 2, added: 10, removed: 3 });
   });
 
+  it('count a file at the request that deleted or moved it, also without a list of the changes', () => {
+    const later = (command: string) =>
+      pageFrom((b) => [
+        b.turnStarted('One'),
+        b.edit('e1', '/repo/app/src/a.ts', 5, 2),
+        b.turnEnded('Done.'),
+        b.turnStarted('Two'),
+        b.command('c1', command, '', { exitCode: 0 }),
+        b.turnEnded('Done.'),
+      ]).turns.map(({ did }) => did.files);
+    const [none, first] = [
+      { made: 0, perhaps: 0, added: 0, removed: 0 },
+      { files: 1, made: 0, gone: 0, perhaps: 0, added: 5, removed: 2 },
+    ];
+    // How many lines went with it is not recorded.
+    expect(later('rm src/a.ts')).toEqual([first, { ...none, files: 1, gone: 1, least: true }]);
+    expect(later('git mv src/a.ts src/b.ts')).toEqual([first, { ...none, files: 1, gone: 0 }]);
+    expect(later('cat src/a.ts')).toEqual([first, { ...none, files: 0, gone: 0 }]);
+  });
+
   it('are whole for the last four, short before that, and 20 of them are listed', () => {
     const long = 'word '.repeat(100).trim();
     const { page, state, around } = sessionFrom((b) =>
@@ -1185,6 +1308,21 @@ describe('calls of one message', () => {
   });
 });
 
+describe('commands that may have written files', () => {
+  it('are more than those listed when the state could not keep them all', () => {
+    const files = (n: number) =>
+      pageFrom(
+        doing((b) =>
+          Array.from({ length: n }, (_, at) =>
+            b.command(`c${at}`, `npx prettier --write packages/p${at}`, '', { exitCode: 0 }),
+          ),
+        ),
+      ).files;
+    expect(files(3).wroteMore).toBeUndefined();
+    expect(files(60).wroteMore).toBe(true);
+  });
+});
+
 describe('a number that was changed in a test', () => {
   const numbers = (lines: string[], path = '/repo/app/test/price.test.ts') =>
     pageFrom(doing((b) => [b.edit('e1', path, 1, 1, lines)])).facts.numbers;
@@ -1209,6 +1347,18 @@ describe('a number that was changed in a test', () => {
     expect(numbers(["-it('takes 2 files', () => {", "+it('takes 3 files', () => {"])).toEqual([]);
     expect(numbers([before, now], '/repo/app/src/price.ts')).toEqual([]);
     expect(numbers([before, '+  expect(sum).toBe(13);'])).toEqual([]);
+  });
+
+  it('is counted and not cut when its line is very long, because the number may stand in the rest', () => {
+    const rest = ` // ${'x'.repeat(300)}`;
+    const { facts } = pageFrom(
+      doing((b) => [
+        b.edit('e1', '/repo/app/test/a.test.ts', 1, 1, [before + rest, now + rest]),
+        b.edit('e2', '/repo/app/test/b.test.ts', 1, 1, [before, now]),
+      ]),
+    );
+    expect(facts.numbers).toMatchObject([{ path: 'test/b.test.ts' }]);
+    expect(facts.less).toEqual({ numbers: 1 });
   });
 
   it('is only one in a program that its folder or its own name calls a test', () => {
@@ -1282,6 +1432,14 @@ describe('what the agent reports', () => {
     expect(ending('make verify', { ...inBackground, ...isOver })).toMatch(/all tests pass\.$/);
   });
 
+  it('is quoted with the sentence before it when only the two together say it', () => {
+    const { claim } = pageFrom((b) => [
+      b.turnStarted('Do it'),
+      b.turnEnded('The limit is 10 MB. I ran npm test. All 12 pass.'),
+    ]).facts;
+    expect(claim?.quote).toBe('I ran npm test. All 12 pass.');
+  });
+
   it('is not held against a record with a gap in which the tests may have run', () => {
     const says = (tell: Tell, around: Partial<Around> = {}) =>
       pageFrom(
@@ -1306,6 +1464,10 @@ describe('what the agent reports', () => {
     }));
     const { plan } = pageFrom((b) => [b.turnStarted('Do it'), b.plan(items)]).facts;
     expect(plan).toEqual({ done: 1, all: 5, open: ['Change', 'Test', 'Write'] });
+    // One that the agent has taken back is no step that it left open.
+    const taken = items.map((one, index) => (index > 1 ? { ...one, status: 'cancelled' } : one));
+    const less = pageFrom((b) => [b.turnStarted('Do it'), b.plan(taken as typeof items)]).facts;
+    expect(less.plan).toEqual({ done: 1, all: 2, open: ['Change'] });
     // The steps of a plan that waits for a yes are no such list. Nothing marks them as complete.
     const shown = items.map((one) => ({ ...one, id: `plan:${one.id}` }));
     expect(pageFrom((b) => [b.turnStarted('Do it'), b.plan(shown)]).facts.plan).toBeUndefined();

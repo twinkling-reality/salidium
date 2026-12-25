@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import { EXAMPLE_NOW, type ExampleName, examplePages } from '../testing/examplePages.ts';
+import { sessionFrom } from '../testing/examplePagesBuilder.ts';
 import { ROW_GROUPS, type RowGroup, rowGroup, rowOf } from './rowOf.ts';
+import { bytesOf } from './size.ts';
 
 const now = Date.parse(EXAMPLE_NOW);
 
@@ -31,6 +33,43 @@ describe('the group of a row', () => {
     const last = Date.parse(page.last ?? '');
     expect(rowGroup(row, page.last, last + WORKING_STALE_MS)).toBe('atWork');
     expect(rowGroup(row, page.last, last + WORKING_STALE_MS + 1)).toBe('behindRun');
+  });
+});
+
+describe('the words in a row', () => {
+  const PASSED = ' Test Files  2 passed (2)\n      Tests  11 passed (11)\n';
+  const running = (files: number) => `npx vitest run ${'src/a.test.ts '.repeat(files)}`.trim();
+
+  it('get shorter until the row has no more bytes than it may have', () => {
+    // Of these letters each has two bytes.
+    const words = 'слово за словом '.repeat(30).trim();
+    const { row } = sessionFrom((b) => [
+      b.raw({ id: 'named', kind: 'session.updated', title: `Name ${words}` }),
+      b.turnStarted(`Eins ${words}`),
+      b.turnEnded('Done.'),
+      b.turnStarted(`Zwei ${words}`),
+      b.command('c1', running(20), PASSED, { exitCode: 0 }),
+      b.turnEnded(`Is it ${words}? Or ${words}?`),
+    ]);
+    expect(bytesOf(JSON.stringify(row))).toBeLessThanOrEqual(1_536);
+    const texts = [row.name, row.first, row.latest, ...(row.questions?.list ?? [])];
+    expect(texts).toHaveLength(5);
+    // Each is cut at a word, and none is dropped for another one.
+    for (const text of texts) expect(text).toMatch(/^(?:Name|Eins|Zwei|Is it|Or) .{40,75}…$/);
+  });
+
+  it('are the whole command, or say that a part of it is missing', () => {
+    const [short, long] = [1, 14].map((files) =>
+      sessionFrom((b) => [
+        b.turnStarted('Run them'),
+        b.command('c1', running(files), PASSED, { exitCode: 0 }),
+      ]),
+    );
+    expect(short?.row.run).toMatchObject({ command: running(1) });
+    expect(short?.row.run?.half).toBeUndefined();
+    // The page has room for all of it, the row has not.
+    expect(long?.page.facts.runs[0]?.half).toBeUndefined();
+    expect(long?.row.run).toMatchObject({ command: expect.stringMatching(/…$/), half: true });
   });
 });
 

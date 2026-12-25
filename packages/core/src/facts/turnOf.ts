@@ -157,10 +157,15 @@ function brokenOff(
 function changedIn(state: RunState, request: Request, { sure, perhaps, changes }: Work): FileSum {
   const own = idsOf(request);
   const allOf = (file: FileState) => changes.get(pathIn(state, file.path)) ?? [];
-  // The state names only turns.
+  // The state names neither what came before all turns, nor the turn whose command moved or deleted
+  // a file without a list of its changes.
+  const lastOf = (file: FileState) => {
+    const call = state.activities[file.lastCallId];
+    return call ? [call.turnId ?? NO_TURN] : [];
+  };
   const turnsOf = (file: FileState) => {
     const isEarly = !file.turnIds.length || allOf(file).some(({ turnId }) => !turnId);
-    return isEarly ? [NO_TURN, ...file.turnIds] : file.turnIds;
+    return [...(isEarly ? [NO_TURN] : []), ...file.turnIds, ...lastOf(file)];
   };
   const isMine = (file: FileState) => turnsOf(file).some((id) => own.has(id));
   const guessed = perhaps.filter(isMine).length;
@@ -176,7 +181,9 @@ function changedIn(state: RunState, request: Request, { sure, perhaps, changes }
     const isFloor = !list.length || list.some((one) => one.linesUnknown || one.linesRemovedUnknown);
     return {
       made,
-      gone: list.at(-1)?.change === 'delete',
+      gone:
+        list.at(-1)?.change === 'delete' ||
+        (file.gone === true && lastOf(file).some((id) => own.has(id))),
       ...(made && !isFloor
         ? { added: Math.max(0, added - removed), removed: 0 }
         : { added, removed }),

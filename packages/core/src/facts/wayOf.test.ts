@@ -100,6 +100,54 @@ describe('the steps of a request', () => {
     expect(alone.facts.after).toMatchObject([{ wrote: [{ what: 'exec', tool: true }] }]);
   });
 
+  it('have a script in which nothing ran while another agent was at work beside it', () => {
+    const { state, events, page } = sessionFrom((b) => [
+      b.turnStarted('List them'),
+      b.subagentStarted('h1', 'Explore', 'List them'),
+      b.toolCalled('call-1', 'exec', { kind: 'other', summary: 'code cell' }),
+      b.command('c1', 'ls', 'x', { exitCode: 0 }).map((one) => ({ ...one, agentId: 'h1' })),
+      b.toolCompleted('call-1', 'exec', { kind: 'generic', excerpt: 'done' }),
+    ]);
+    const entries = wayOf(state, events, 'p1')?.entries;
+    expect(entries).toMatchObject([{ is: 'helper', steps: [{ id: 'c1' }] }, { id: 'call-1' }]);
+    expect(page.way.steps).toBe(2);
+  });
+
+  it('name as many files as the record of a command counts, listed or not', () => {
+    const file = { path: '/repo/app/a.ts', change: 'update' as const, applied: true };
+    const changed = { files: [{ ...file, linesAdded: 1, linesRemoved: 1 }], more: 3 };
+    const step = onlyStep((b) => [
+      b.turnStarted('Generate them'),
+      b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run generate' }),
+      b.toolCompleted('c1', 'Bash', {
+        kind: 'command',
+        exit: { code: 0, observation: 'explicit' },
+        outputExcerpt: '',
+        outputChars: 0,
+        truncated: false,
+        changed,
+      }),
+    ]);
+    expect(step?.files).toBe(4);
+  });
+
+  it('do not repeat a report that was written down in pieces when the request ended', () => {
+    const { state, events } = sessionFrom((b) => {
+      const start = b.turnStarted('Add a limit');
+      const early = b.message('The limit is 10 MB.');
+      const pieces = ['The limit is 10 MB.', 'All tests pass.', 'One more word.'].map((one) =>
+        b.message(one),
+      );
+      const end = b.turnEnded('The limit is 10 MB.\n\nAll tests pass.');
+      return [start, early, pieces.map((one) => ({ ...one, ts: end.ts })), end];
+    });
+    // What the agent said before the end stays, with whatever words, and what the report has not.
+    expect(wayOf(state, events, 'p1')?.entries).toMatchObject([
+      { text: 'The limit is 10 MB.' },
+      { text: 'One more word.' },
+    ]);
+  });
+
   it('do not repeat the report, which stands on the page', () => {
     const report = `The limit is 10 MB now. ${'It stops there. '.repeat(40)}`.trim();
     const entries = way((b) => [
@@ -178,6 +226,24 @@ describe('what a step printed', () => {
       { command: 'echo … >> .env && cat .env', printed: { text: '', withheld: true } },
     ]);
     expect(JSON.stringify([found, wholeStep(state, events, 'c1')])).not.toContain(SUPPRESSED);
+  });
+
+  it('is what one of two records holds when the other one was withheld', () => {
+    const twice = (...outputs: string[]) => {
+      const { state, events } = sessionFrom((b) => [
+        b.turnStarted('x'),
+        outputs.flatMap((output, at) =>
+          b
+            .command('c1', 'cat a.txt', output, { exitCode: 0 })
+            .slice(at ? 1 : 0)
+            .map((one) => ({ ...one, id: `${one.id}:${at}` })),
+        ),
+      ]);
+      return stepsIn(wayOf(state, events, 'p1')?.entries)[0]?.printed?.text;
+    };
+    expect(twice(SUPPRESSED, 'ok')).toBe('ok');
+    expect(twice('A text that is longer than that mark.'.repeat(3), SUPPRESSED)).toMatch(/^A text/);
+    expect([twice('ab', 'abc'), twice('abc', 'ab')]).toEqual(['abc', 'abc']);
   });
 
   it('is said to be withheld beside the lines that were kept', () => {
@@ -268,6 +334,17 @@ describe('another agent', () => {
       { is: 'step', id: 'e1' },
     ]);
     expect(entries).toHaveLength(2);
+  });
+
+  it('has its last words as its report, and not the longest thing that it said', () => {
+    const found = way((b) => [
+      b.turnStarted('Look for it'),
+      b.subagentStarted('h1', 'Explore', 'Look for it'),
+      { ...b.message(`I look at all of it. ${'And at more. '.repeat(20)}`), agentId: 'h1' },
+      { ...b.message('Two files hold it.'), agentId: 'h1' },
+      b.subagentEnded('h1', 'Two files hold it.'),
+    ]);
+    expect(helperIn(found)?.report).toMatchObject({ text: 'Two files hold it.' });
   });
 
   it('has the hole of its report as a number', () => {

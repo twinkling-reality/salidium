@@ -487,12 +487,16 @@ const cartFiles = [
       '   { idempotencyKey: order.id },',
       ' );',
     ]),
-    { step: 'cart-2', late: 'vitest run', changes: 3, added: 6, removed: 4 },
+    { step: 'cart-2', late: { check: 'vitest run' }, changes: 3, added: 6, removed: 4 },
   ),
-  file('src/old/charge.ts', '11:20', [0, 44], { step: 'cart-3', gone: true, late: 'vitest run' }),
+  file('src/old/charge.ts', '11:20', [0, 44], {
+    step: 'cart-3',
+    gone: true,
+    late: { check: 'vitest run' },
+  }),
   file('README.md', '11:24', hunk(3, [' # Checkout', '+', '+Charges need a currency.']), {
     step: 'cart-4',
-    late: 'vitest run',
+    late: { check: 'vitest run' },
   }),
 ];
 const changedAfter: Sketch = {
@@ -878,7 +882,7 @@ const atWorkLater: Sketch = {
       file('jobs/check.ts', '15:59', hunk(1, ['+export const checkRow = (row: Row) => row;']), {
         step: 'atlas-3',
         made: true,
-        late: 'npm test',
+        late: { check: 'npm test' },
       }),
     ],
   },
@@ -1502,7 +1506,10 @@ const longTests = run('npm test', '23 09:40', 'passed', {
 });
 const part = (index: number) => `src/sync/part-${String(index + 1).padStart(3, '0')}.ts`;
 const longFiles = Array.from({ length: 324 }, (_, index) =>
-  file(part(index), '23 09:44', [3 + (index % 5), index % 4], { step: 'sync-3', late: 'npm test' }),
+  file(part(index), '23 09:44', [3 + (index % 5), index % 4], {
+    step: 'sync-3',
+    late: { check: 'npm test' },
+  }),
 );
 /** One for each of the first files. The newest stands first. */
 const longLints = Array.from({ length: 44 }, (_, index) =>

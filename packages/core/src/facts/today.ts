@@ -757,7 +757,7 @@ export function changedFile(
   state: RunState,
   file: FileState,
   work: Pick<Work, 'changes' | 'from'>,
-  late?: string,
+  late?: ChangedFile['late'],
 ): ChangedFile {
   const raw = state.activities[file.lastCallId]?.eventIds.at(-1);
   const path = pathIn(state, file.path);
@@ -865,13 +865,19 @@ function cameAfter(
   };
 }
 
-/** The check after whose last run each file changed: the first one in the order of the page. */
-export function lateFiles(list: readonly LastRun[], { sure }: Work): Map<string, string> {
-  const late = new Map<string, string>();
+/**
+ * The check after whose last run with a result each file changed: the first one in the order of the
+ * page, which names the same files at that run.
+ */
+export function lateFiles(
+  list: readonly LastRun[],
+  { sure }: Work,
+): Map<string, NonNullable<ChangedFile['late']>> {
+  const late = new Map<string, NonNullable<ChangedFile['late']>>();
   for (const { run, tries } of list)
     for (const file of sure)
-      if (!late.has(file.path) && !beganAfter((tries[0] ?? run).is, file))
-        late.set(file.path, nameOfRun(run));
+      if (!late.has(file.path) && !beganAfter(run.is, file))
+        late.set(file.path, { check: nameOfRun(run), ...(tries.length ? { again: true } : {}) });
   return late;
 }
 
