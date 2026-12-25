@@ -15,9 +15,6 @@ import { fileURLToPath } from 'node:url';
 import { startDaemon } from '../packages/daemon/dist/index.js';
 import { demoSessions, MAIN } from './demo-sessions.mjs';
 
-/** Where the pages are. Everything that opens one takes its address from here. */
-const PAGES = '#/next';
-
 /*
  * The instant that a picture calls now, a Thursday afternoon. The times of the sessions are measured
  * back from it and the browser reads it too (`capture-context.mjs`), so that the same code gives the
@@ -55,7 +52,7 @@ export async function startDemo({ at = Date.now() } = {}) {
   }
 
   const origin = `http://127.0.0.1:${handle.port}`;
-  const open = (page) => `${origin}/${PAGES}${page}?token=${handle.token}`;
+  const open = (page) => `${origin}/#/${page}?token=${handle.token}`;
   return {
     now: at,
     /** The list of the sessions. */
@@ -64,10 +61,10 @@ export async function startDemo({ at = Date.now() } = {}) {
     page(slug = MAIN) {
       const id = sessions.get(slug);
       if (!id) throw new Error(`the demo has no session "${slug}"`);
-      return open(`/s/${encodeURIComponent(id)}`);
+      return open(`s/${encodeURIComponent(id)}`);
     },
     /** What a browser sees that has no key. */
-    withoutKey: `${origin}/${PAGES}`,
+    withoutKey: `${origin}/`,
     async stop() {
       await handle.stop();
       await rm(temporary, { recursive: true, force: true });
