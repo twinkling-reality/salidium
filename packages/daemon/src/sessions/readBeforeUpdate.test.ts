@@ -23,8 +23,8 @@ afterEach(async () => {
 
 const IDS = ['a', 'b', 'c', 'd'].map((name) => `claude-code:${name}`);
 
-/** A store as version 0.9.0 leaves it. Returns its path. */
-function oldStore(): string {
+/** A store as version 0.9.0 leaves it, with some sessions of yesterday. Returns its path. */
+function oldStore(ofYesterday: string[] = []): string {
   tmp = mkdtempSync(join(tmpdir(), 'salidium-read-first-'));
   mkdirSync(join(tmp, 'home'));
   mkdirSync(join(tmp, 'salidium'));
@@ -32,7 +32,11 @@ function oldStore(): string {
   const store = new SqliteStore(path);
   const registry = new SessionRegistry(store);
   for (const id of IDS) {
-    const b = new EventBuilder(id, '2026-09-01T10:00:00.000Z');
+    const yesterday = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+    const b = new EventBuilder(
+      id,
+      ofYesterday.includes(id) ? yesterday : '2026-09-01T10:00:00.000Z',
+    );
     registry.ingest(id, [b.sessionStarted(), b.turnStarted('Work'), b.turnEnded('Done.')]);
   }
   registry.close();
@@ -92,6 +96,31 @@ it('reads the new work of the agents before it works through the stored history'
   hasRead();
   await isUpToDate();
   expect(store().historyCleaning()?.afterSession).toBe(IDS.at(-1));
+}, 20_000);
+
+it('makes the rows of the last days before it cleans a session, and never counts back', async () => {
+  const recent = IDS.slice(2);
+  oldStore(recent);
+  const hasRead = await start();
+  const counts: number[] = [];
+  const count = () => counts.push(update()?.sessionsUpdated ?? IDS.length);
+  /** Which sessions had a row when the first one was cleaned. */
+  let withRow: string[] | undefined;
+  const { saveHistoryCleaning, saveReplayedSession } = SqliteStore.prototype;
+  vi.spyOn(store(), 'saveReplayedSession').mockImplementation((...of) => {
+    saveReplayedSession.apply(store(), of);
+    count();
+  });
+  vi.spyOn(store(), 'saveHistoryCleaning').mockImplementation((record) => {
+    saveHistoryCleaning.call(store(), record);
+    if (record.afterSession) withRow ??= IDS.filter((id) => store().pages.row(id));
+    count();
+  });
+  hasRead();
+  await isUpToDate();
+  expect(withRow).toEqual(recent);
+  expect(counts).toEqual(counts.toSorted((a, b) => a - b));
+  expect(counts[0]).toBeLessThan(IDS.length);
 }, 20_000);
 
 it('reads it first also when only the sessions are left to renew', async () => {

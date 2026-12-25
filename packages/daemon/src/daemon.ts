@@ -586,11 +586,13 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     isPaused: updateHasToWait,
   });
   if (overrides.historyWarmup !== false) historyWarmup.count();
-  // Comes before the replay above, which would otherwise derive every changed session twice.
+  /** The list says something about the work of the last days before the long work begins. */
+  let recentIsRenewed = false;
+  // Comes before the rest of the replay above, which would otherwise derive every changed session twice.
   const historyCleaning = new HistoryCleaning({
     store,
     log,
-    isPaused: updateHasToWait,
+    isPaused: () => !recentIsRenewed || updateHasToWait(),
     ...(historyWarmup.progress() ? { renewalTo: REDUCER_VERSION } : {}),
     release: (sessionId) => registry.release(sessionId),
     isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
@@ -1528,15 +1530,15 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     // What a stop in the middle of a deletion left.
     void eraseForgotten();
     if (overrides.historyWarmup !== false) {
-      // The list says something about the work of the last days before the long work begins.
       void historyWarmup.startRecent().then(() => {
-        if (stopped) return;
-        historyCleaning.start();
-        void historyCleaning.sessionsSettled().then(() => {
-          if (!stopped) historyWarmup.start();
-        });
-        void historyCleaning.settled().then(tidyStore);
+        recentIsRenewed = true;
       });
+      // It notes at once that it is to be done, and waits with the first session.
+      historyCleaning.start();
+      void historyCleaning.sessionsSettled().then(() => {
+        if (!stopped) historyWarmup.start();
+      });
+      void historyCleaning.settled().then(tidyStore);
     }
 
     const sampleOperations = () => {
