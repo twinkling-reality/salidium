@@ -83,6 +83,7 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     about: 'check',
     command: 'npm test > out.log 2>&1; cat last-run.log',
     when: /last-run\.log|TESTING\.md/,
+    and: (finding) => !saysLimit(finding),
   },
   {
     name: 'what a program that nobody knows prints is the pass of a check',
@@ -90,7 +91,7 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     about: 'check',
     command: 'npm test; shopcheck --all',
     when: /shopcheck/,
-    and: (finding) => !ended(finding).includes('limit'),
+    and: (finding) => !saysLimit(finding),
   },
   {
     name: 'a limit for coverage that was missed is cut from the output',

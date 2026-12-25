@@ -129,7 +129,7 @@ const MISLEADING: ReadonlyArray<(a: string) => string> = [
   (a) => `${a} 2>&1 | grep -i fail`,
   (a) => `${a} > out.log 2>&1 && grep -c passed out.log`,
 
-  // How it ended is that of `tee`.
+  // The command ends as `tee` does, however the check did.
   (a) => `${a} 2>&1 | tee out.log`,
 
   // Long ones.

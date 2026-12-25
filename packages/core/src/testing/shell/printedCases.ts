@@ -732,7 +732,7 @@ const coloured = (text: string) =>
     .replace(/\d+ failed/g, '\u001b[1m\u001b[31m$&\u001b[39m\u001b[22m')
     .replace(/ \| /g, '\u001b[2m | \u001b[22m');
 
-/** Really run in the small project, in zsh, with the end and the output that came. */
+/** Really run in the small project, with the end and the output that came, only shorter. */
 export const RUN: Cases = {
   'nothing ran, or what ran had nothing to look at': [
     of('npm run typecheck:all --if-present && npm run lint', LINT_PASS, {
