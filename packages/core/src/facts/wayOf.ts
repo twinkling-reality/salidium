@@ -187,17 +187,19 @@ interface Placed {
 
 /**
  * The steps of one request with what the agent said between them, in their order. `events`: those of
- * the request, others do no harm. The steps of another agent stand together, with its report. `skip`:
- * so many entries are there already. `step`: the answer goes on as far as this step stands.
+ * the request, others do no harm. The steps of another agent stand together, with its report.
+ * `step`: the answer goes on as far as this step stands. `after`: only what stands behind this entry.
+ * Behind a step of another agent that is one entry, with the next steps of that agent. Undefined when
+ * there is no such request or entry.
  */
 export function wayOf(
   state: RunState,
   events: readonly StoredEvent[],
   request: string,
-  { skip = 0, step }: { skip?: number; step?: string } = {},
-): PageWay {
+  { after, step }: { after?: string; step?: string } = {},
+): PageWay | undefined {
   const asked = requestsOf(state).find(({ id }) => id === request);
-  if (!asked) return { turn: request, entries: [], more: 0 };
+  if (!asked) return undefined;
   const own = eventsOf(events, new Set(asked.turns.map(({ id }) => id)));
   const seen = seenIn(state, events);
   const calls = callsOf(state, asked);
@@ -222,11 +224,20 @@ export function wayOf(
       .filter((call) => !known.has(call.agentId ?? ''))
       .map((call) => ({ call, at: call.startedAt, seq: call.seqCalled })),
   ].sort((a, b) => byTime(a.at, b.at) || a.seq - b.seq);
-  const wanted = all.findIndex((one) => {
-    if ('call' in one) return one.call.callId === step;
-    return 'lane' in one && one.steps.some(({ callId }) => callId === step);
+  const has = (steps: readonly Activity[], id?: string) =>
+    steps.some(({ callId }) => callId === id);
+  const place = all.findIndex((one) => {
+    if ('call' in one) return one.call.callId === after;
+    return ('lane' in one ? one.lane.id : one.id) === after;
   });
-  const shown = most(all.slice(skip), upTo(wanted - skip));
+  const inside = place < 0 ? helpers.find(({ steps }) => has(steps, after)) : undefined;
+  if (after !== undefined && place < 0 && !inside) return undefined;
+  const rest = inside ? [inside] : all.slice(place + 1);
+  const wanted = rest.findIndex((one) => {
+    if ('call' in one) return one.call.callId === step;
+    return 'lane' in one && has(one.steps, step);
+  });
+  const shown = most(rest, upTo(wanted));
   const entries = shown.list.map((one): WayEntry => {
     if ('call' in one) return listed(one.call);
     if (!('lane' in one)) {
@@ -234,7 +245,8 @@ export function wayOf(
       return said;
     }
     const { lane } = one;
-    const steps = most(one.steps, upTo(one.steps.findIndex(({ callId }) => callId === step)));
+    const next = one.steps.slice(one.steps.findIndex(({ callId }) => callId === after) + 1);
+    const steps = most(next, upTo(next.findIndex(({ callId }) => callId === step)));
     const what = lane.description ?? lane.agentType;
     const helper: WayHelper = {
       is: 'helper',

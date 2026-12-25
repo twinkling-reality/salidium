@@ -357,6 +357,7 @@ export interface PageMore {
 export interface PageWay {
   turn: string;
   entries: WayEntry[];
+  /** So many entries of the request follow. Behind a step of another agent only `WayHelper.more` counts. */
   more: number;
 }
 

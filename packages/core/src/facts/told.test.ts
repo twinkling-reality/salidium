@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
+import { EventBuilder } from '../testing/eventBuilders.ts';
+import {
+  allPrinted,
+  eventsOf,
+  firstPrinted,
+  isCut,
+  isOutput,
+  isWhole,
+  isWithheld,
+  lastPrinted,
+  readable,
+  toldIn,
+  wordsOf,
+} from './told.ts';
+
+const mark = (n: number) => `\n… [${n} chars omitted by Salidium] …\n`;
+
+describe('recorded words', () => {
+  it('have their hole as a number and not as a mark in the text', () => {
+    expect(wordsOf(`Begin${mark(1_200)}end`, 'raw-1')).toEqual({
+      text: 'Beginend',
+      gap: { at: 5, n: 1_200, raw: 'raw-1' },
+    });
+    expect(wordsOf('Whole', 'raw-1')).toEqual({ text: 'Whole' });
+  });
+});
+
+describe('a recorded command', () => {
+  it('is whole when nothing was cut out of it, withheld or masked', () => {
+    const texts = ['npm test', `npm${mark(9)}test`, 'npm te…', `echo ${SUPPRESSED} > .env`];
+    expect(texts.map(isWhole)).toEqual([true, false, false, false]);
+    expect(texts.map(isCut)).toEqual([false, true, true, false]);
+    expect(isWhole('TOKEN=[SECRET#1] npm test')).toBe(false);
+    expect(texts.map(readable)).toEqual(['npm test', 'npm … test', 'npm te…', 'echo … > .env']);
+  });
+});
+
+describe('what was printed', () => {
+  const colour = String.fromCharCode(27);
+
+  it('has no colours, and not the line that the program of the agent puts over it', () => {
+    expect(allPrinted(`Exit code 1\n${colour}[31m2 failed${colour}[39m`)).toEqual({
+      text: '2 failed',
+    });
+    expect(allPrinted('The code 1 failed')).toEqual({ text: 'The code 1 failed' });
+  });
+
+  it('is read from its beginning up to the hole, and from its end back to it', () => {
+    const text = `one\ntwo${mark(500)}three\nfour`;
+    expect(firstPrinted(text)).toBe('one\ntwo');
+    expect(lastPrinted(text, true)).toBe('three\nfour');
+    // Cut without a mark, it begins in the middle of a line.
+    expect(lastPrinted('ne\ntwo\nthree', true)).toBe('two\nthree');
+    expect(lastPrinted('one\ntwo', false)).toBe('one\ntwo');
+    expect(lastPrinted(`one${mark(500)}`, true)).toBe('one');
+  });
+
+  it('is not what stands there while a command goes on, or in the place of secrets', () => {
+    expect(isOutput('Command running in background with ID: b1')).toBe(false);
+    expect(isOutput('3 files')).toBe(true);
+    expect([SUPPRESSED, `${SUPPRESSED}\n`, 'x', undefined].map(isWithheld)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+});
+
+describe('what the events tell beyond the state', () => {
+  it('has every account with which the agent ended a turn, the first one first', () => {
+    const b = new EventBuilder();
+    const events = [b.turnStarted('Do it'), b.turnEnded('Done.'), b.turnEnded('The tests ended.')];
+    expect(toldIn(events).ends?.get('p1')).toMatchObject([
+      { text: 'Done.' },
+      { text: 'The tests ended.' },
+    ]);
+    expect(toldIn(events.toReversed()).ends?.get('p1')?.[0]?.text).toBe('Done.');
+  });
+
+  it('takes one account that came in twice as one, as whole as it came', () => {
+    const b = new EventBuilder();
+    const long = `The limit is 10 MB. ${'It stops there. '.repeat(20)}`.trim();
+    const told = toldIn([
+      b.turnStarted('Do it'),
+      b.turnEnded(long.slice(0, 100)),
+      b.turnEnded(long.replaceAll(' ', '\n')),
+      b.turnEnded(long.slice(0, 60)),
+    ]);
+    expect(told.ends?.get('p1')?.map(({ text }) => text.length)).toEqual([long.length]);
+  });
+
+  it('has the last words of an agent, but not those of its helpers', () => {
+    const b = new EventBuilder();
+    const [first, last] = [b.message('I look at it.'), b.message('I found it.')];
+    const helper = { ...b.message('I helped.'), agentId: 'h1' };
+    const told = toldIn([b.turnStarted('Do it'), last, first, helper]);
+    expect(told.spoke?.get('p1')).toMatchObject({ id: last.id, text: 'I found it.' });
+    // Of an agent that was stopped these are no answer.
+    expect(toldIn([b.turnEnded('I begin', 'interrupted')]).ends?.size).toBe(0);
+  });
+
+  it('gives an entry without a turn to the turn that began last', () => {
+    const b = new EventBuilder();
+    const { turnId: _, ...bare } = [b.turnStarted('Do it'), b.message('I look.')][1] ?? {};
+    const start = b.raw({ id: 'x', kind: 'turn.started', turnId: 'p9', prompt: 'Go' });
+    const told = toldIn([start, bare as ReturnType<typeof b.message>]);
+    expect([...(told.spoke?.keys() ?? [])]).toEqual(['p9']);
+  });
+
+  it('keeps commands that are too long for the state, and no others', () => {
+    const b = new EventBuilder();
+    const long = `npm test ${'a'.repeat(1_300)}`;
+    const events = [...b.command('c1', long, ''), ...b.command('c2', 'npm test', '')];
+    expect([...(toldIn(events).commands ?? [])]).toEqual([['c1', long]]);
+  });
+});
+
+describe('the events of some turns', () => {
+  it('are those that name one of them, and those without a turn that follow its beginning', () => {
+    const b = new EventBuilder();
+    const one = [b.turnStarted('One'), b.message('First.')];
+    const two = [b.turnStarted('Two'), b.message('Second.')];
+    const { turnId: _, ...bare } = b.message('Bare.');
+    const events = [...one, ...two, bare as (typeof one)[number]];
+    expect(eventsOf(events, new Set(['p1']))).toEqual(one);
+    expect(eventsOf(events, new Set(['p2']))).toEqual([...two, bare]);
+  });
+});
