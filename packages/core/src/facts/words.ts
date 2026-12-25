@@ -155,11 +155,26 @@ const labels = {
   recorded: 'Recorded',
   table: 'Table',
   toCopy: 'The text to copy',
+  // Behind the words of a press: where it leads. It is heard and not seen.
+  toStep: 'go to this step',
+  toWay: 'go to Activity',
+  toFile: 'go to its changed lines',
+  toFiles: 'go to Changed files',
+  toPart: 'go to this part of the answer',
+  toEarlier: 'go to Earlier requests',
+  toRaw: 'show the raw record',
+  // Behind "Do not show this again"
+  ofHelp: 'the note about shaded boxes',
+  ofWords: 'the explained terms',
   // Behind More
   more: 'More',
-  light: 'Switch between light and dark',
-  list: 'Show or hide the list',
-  keys: 'Turn keyboard shortcuts on or off',
+  // Each says what a press does now
+  light: 'Light',
+  dark: 'Dark',
+  showList: 'Show the list',
+  hideList: 'Hide the list',
+  /** With a mark while they are on. */
+  keys: 'Keyboard shortcuts',
   copyRecord: 'Copy the recorded facts',
   copyForAgent: 'Copy for an agent',
   raw: 'Raw record',
@@ -170,8 +185,8 @@ const labels = {
   explorer: 'Explorer',
   documentation: 'Documentation',
   // Keys
-  keyMove: 'next and previous session',
-  keyList: 'show or hide the list',
+  keyMove: 'next, previous',
+  keyList: 'list',
   keyAway: 'archive',
   keyOpenAll: 'expand all',
   keyClose: 'close',
@@ -718,6 +733,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         | 'pause'
         | 'session'
         | 'question'
+        /** Of the parts of an answer. */
+        | 'title'
         /** What the person added to a request, or the agent to its answer. */
         | 'message',
     ) => (n > 0 ? s(`and ${many(n, `more ${what}`)}`) : undefined),

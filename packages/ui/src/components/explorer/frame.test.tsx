@@ -15,7 +15,8 @@ afterEach(closePages);
 async function behindMore(): Promise<string[]> {
   const shown = await openPages('', [passed]);
   await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
-  const names = [LABELS.keys, LABELS.explorer].filter((name) => shown.findButtonByText(name));
+  const [menu = ''] = /<div class="sp-menu.*?<\/div>/s.exec(shown.html()) ?? [];
+  const names = [LABELS.keys, LABELS.explorer].filter((name) => menu.includes(name));
   await shown.unmount();
   return names;
 }

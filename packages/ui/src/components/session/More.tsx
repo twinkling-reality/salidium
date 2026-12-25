@@ -5,14 +5,11 @@ import { copyText } from '../../lib/copy.ts';
 import { downloadSessionExport } from '../../lib/sessionExport.ts';
 import { SETTINGS_KEY } from '../../lib/shortcuts.ts';
 import { useAppStore } from '../../store/appStore.ts';
+import { useResolvedPolarity } from '../AppearanceSettings.tsx';
 import { DOCS, useDismiss } from '../Controls.tsx';
 import { DeleteSessionDialog } from '../DeleteSessionDialog.tsx';
 import { openExplorer } from '../explorer/place.ts';
 import { ByHand, notDone, say, useAround, useEscape } from './parts.tsx';
-
-const isDark = (theme: string) =>
-  theme === 'dark' ||
-  (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 
 /** The address of the page on which an item was chosen last, until the next page comes. */
 let leftAt: string | undefined;
@@ -33,10 +30,11 @@ export function More({
   const { client, tell } = useAround();
   const api = useAppStore((s) => s.api);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
-  const theme = useAppStore((s) => s.theme);
+  const isDark = useResolvedPolarity(useAppStore((s) => s.theme)) === 'dark';
   const setTheme = useAppStore((s) => s.setTheme);
   const keys = useAppStore((s) => s.singleKeyShortcuts);
   const setKeys = useAppStore((s) => s.setSingleKeyShortcuts);
+  const isListOpen = useAppStore((s) => s.sidebarOpen);
   const toggleList = useAppStore((s) => s.toggleSidebar);
   const toggleSettings = useAppStore((s) => s.toggleSettings);
   const openPanel = useAppStore((s) => s.openPanel);
@@ -92,11 +90,18 @@ export function More({
     const [newest] = await api.events(session, seq - 1, seq, 1);
     if (newest) openRaw(session, newest.id);
   };
-  const item = (label: ReactNode, run: () => unknown, className = '') => (
+  const item = (
+    label: ReactNode,
+    run: () => unknown,
+    { className, on }: { className?: string; on?: boolean } = {},
+  ) => (
     <button
       type="button"
-      role="menuitem"
-      className={className || undefined}
+      // What is on or off says so. The others only act.
+      {...(on === undefined
+        ? { role: 'menuitem' }
+        : { role: 'menuitemcheckbox', 'aria-checked': on })}
+      className={className}
       onClick={() => {
         setOpen(false);
         // The item goes. What it opens gives the keyboard back to where it was then.
@@ -106,6 +111,7 @@ export function More({
       }}
     >
       {label}
+      {on && <i aria-hidden="true">✓</i>}
     </button>
   );
   return (
@@ -131,9 +137,12 @@ export function More({
               <hr />
             </>
           )}
-          {item(LABELS.light, () => setTheme(isDark(theme) ? 'light' : 'dark'))}
-          {id && item(LABELS.list, toggleList, 'sp-wide-only')}
-          {item(LABELS.keys, () => setKeys(!keys))}
+          {item(isDark ? LABELS.light : LABELS.dark, () => setTheme(isDark ? 'light' : 'dark'))}
+          {id &&
+            item(isListOpen ? LABELS.hideList : LABELS.showList, toggleList, {
+              className: 'sp-wide-only',
+            })}
+          {item(LABELS.keys, () => setKeys(!keys), { on: keys })}
           {!paired && item(LABELS.explorer, openExplorer)}
           {item(
             <>
