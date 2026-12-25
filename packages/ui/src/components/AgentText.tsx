@@ -39,7 +39,16 @@ function Block({ block }: { block: Exclude<TextBlock, Item> }) {
         </h3>
       );
     case 'code':
-      return <pre>{block.text}</pre>;
+      return (
+        <>
+          {block.name && (
+            <p>
+              <code>{block.name}</code>
+            </p>
+          )}
+          <pre>{block.text}</pre>
+        </>
+      );
     case 'rule':
       return <hr />;
     case 'quote':

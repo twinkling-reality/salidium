@@ -5,12 +5,12 @@
 export type TextBlock =
   | { kind: 'heading' | 'text' | 'quote'; text: string }
   | { kind: 'item'; mark: string; depth: number; text: string }
-  | { kind: 'code'; text: string }
+  | { kind: 'code'; text: string; name?: string }
   | { kind: 'table'; head?: string[]; rows: string[][] }
   | { kind: 'rule' };
 
 /** Three marks that close on the same line are code inside a sentence. */
-const FENCE = /^(\s*)(`{3,}(?!.*`)|~{3,})/;
+const FENCE = /^(\s*)(`{3,}(?!.*`)|~{3,})(.*)$/;
 const HEADING = /^\s{0,3}#{1,6}\s+(\S.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
@@ -38,7 +38,7 @@ export function textBlocks(text: string): TextBlock[] {
     const quote = QUOTE.exec(line);
     const heading = HEADING.exec(line)?.[1];
     if (fence) {
-      const [, indent = '', mark = ''] = fence;
+      const [, indent = '', mark = '', behind = ''] = fence;
       const code: string[] = [];
       const end = (at: string) => {
         const words = at.trim();
@@ -48,7 +48,9 @@ export function textBlocks(text: string): TextBlock[] {
         const inside = lines[i] ?? '';
         code.push(inside.startsWith(indent) ? inside.slice(indent.length) : inside);
       }
-      blocks.push({ kind: 'code', text: code.join('\n') });
+      // The name of a language alone says nothing to a reader. More than that is mostly a file.
+      const name = /[^\w+#-]/.test(behind.trim()) ? { name: behind.trim() } : {};
+      blocks.push({ kind: 'code', text: code.join('\n'), ...name });
       open = undefined;
     } else if (!line.trim()) {
       open = undefined;
