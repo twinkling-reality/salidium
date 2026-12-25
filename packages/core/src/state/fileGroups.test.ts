@@ -177,6 +177,41 @@ describe('a file whose place or owner changes later', () => {
     again(state);
     expect(projectSession(state, 0).changes.atLeast).toBeUndefined();
   });
+
+  /** The mark of a file that another session changed comes when the turn is over. */
+  const afterTheEnd = (says: string, ...steps: Step[]) => {
+    const list = `${ROOT}/src/list.ts`;
+    const call = steps.findIndex((step) => typeof step === 'object' && step.records);
+    const { state } = read(steps, { says });
+    const open = () => state.review.filter((item) => item.resolvedSeq === undefined);
+    const before = open().map((item) => item.label);
+    const shared = { callId: `c${call}`, paths: [list] };
+    const mark = { id: 'mark', kind: 'file.located', files: [], shared } as never;
+    const ts = state.lastEventAt ?? '';
+    applyEvent(state, { ...new EventBuilder(state.sessionId).raw(mark), ts, seq: 100 });
+    again(state);
+    return { before, after: open().map((item) => item.label), state };
+  };
+  const theirs: Step = { run: 'npm run gen', records: ['src/list.ts'] };
+
+  it.each(['Done.', 'All tests pass.'])('asks for nothing more after "%s"', (says) => {
+    const { before, after, state } = afterTheEnd(says, PAY, TESTS, theirs);
+    expect(before[0]).toBe('1 file changed since the last passing check');
+    expect(before).toHaveLength(says === 'Done.' ? 1 : 2);
+    expect(after).toEqual([]);
+    expect(summarizeSession(state, 0).trust?.state).toBe('verified');
+  });
+
+  it('still asks for the files of this session', () => {
+    const { before, after } = afterTheEnd('All tests pass.', PAY, TESTS, 'src/tax.ts', theirs);
+    expect(before[0]).toBe('2 files changed since the last passing check');
+    expect(after).toEqual(['1 file changed since the last passing check', before[1]]);
+  });
+
+  it('opens nothing for a turn that asked for nothing', () => {
+    const { before, after } = afterTheEnd('Done.', PAY, theirs, TESTS);
+    expect([before, after]).toEqual([[], []]);
+  });
 });
 
 describe('what the work leaves behind', () => {
