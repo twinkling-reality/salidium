@@ -77,7 +77,7 @@
   color: var(--site-muted);
   font-size: 0.875rem;
   line-height: 1.5;
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 
 :root:not([data-motion]) .products-note .is-moving,
