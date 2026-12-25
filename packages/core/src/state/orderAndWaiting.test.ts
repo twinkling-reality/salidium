@@ -717,6 +717,37 @@ describe('rule 23: ended, and gone on', () => {
     const seen = Date.parse(events[4]?.ts ?? '') - Date.parse(events[1]?.ts ?? '');
     expect(view.report.runtimeMs).toBe(seen + 5_000);
   });
+
+  it('counts what a turn that was cut off wrote, and not what its helper did after the cut', () => {
+    const b = new EventBuilder(ID);
+    const zero = b.sessionStarted(ROOT);
+    const at = (seconds: number, event: StoredEvent) => ({
+      ...event,
+      ts: new Date(Date.parse(zero.ts) + seconds * 1000).toISOString(),
+    });
+    const seconds = (...events: StoredEvent[]) =>
+      (read([zero, ...events]).view.report.runtimeMs ?? 0) / 1000;
+    const [call, result] = b.command('h', 'npm test', PASS).map((event) => by('h', event));
+    if (!call || !result) throw new Error('no events');
+    expect(
+      seconds(
+        at(0, b.turnStarted('One')),
+        at(300, b.message('First I look.')),
+        at(600, b.message('Then I plan.')),
+        at(5000, b.turnStarted('Two')),
+        at(5010, b.turnEnded('b')),
+      ),
+    ).toBe(610);
+    expect(
+      seconds(
+        at(0, b.turnStarted('One')),
+        at(5, call),
+        at(60, b.turnStarted('Two')),
+        at(3600, result),
+        at(3600, b.turnEnded('b')),
+      ),
+    ).toBe(3600);
+  });
 });
 
 describe('subagents', () => {
