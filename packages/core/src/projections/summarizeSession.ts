@@ -148,7 +148,7 @@ export function summarizeSession(state: RunState, now: number = Date.now()): Ses
 }
 
 /** Stands for a request without a word, only a picture or a recording. It names no session. */
-const NO_WORDS = /^\[(?:image|audio)\]$/;
+const NO_WORDS = /^\s*(?:\[(?:image|audio)(?: ?#?\d+)?\]\s*)+$/i;
 
 function firstPromptTitle(state: RunState): string | undefined {
   const prompts = state.turns.map((t) => t.prompt).filter(Boolean);
