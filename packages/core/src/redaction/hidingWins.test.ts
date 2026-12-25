@@ -156,3 +156,30 @@ it('gives a check no pass by its exit code when its output takes too many steps 
     exit: { observation: 'explicit', code: 1 },
   });
 }, 30_000);
+
+describe('the word that a shell quotes from a sensitive file', () => {
+  const line = '.env: line 3: quiet-herons: command not found';
+  const hidden = `.env: line 3: ${PART} command not found`;
+  const event = (rest: object) =>
+    ({
+      id: 'a',
+      sessionId: 'codex:a',
+      provider: 'codex',
+      ts: '2026-01-01T00:00:00.000Z',
+      source: { channel: 'transcript' },
+      callId: 'c',
+      toolName: 'exec',
+      ...rest,
+    }) as unknown as CanonicalEvent;
+
+  it('is hidden too in the step around the command, and where the command is not known', () => {
+    const redact = (rest: object) => redactEvent(event(rest), createRedactor()).event;
+    const around = { kind: 'tool.completed', isError: false };
+    expect(redact({ ...around, result: { kind: 'generic', excerpt: line } })).toMatchObject({
+      result: { excerpt: hidden },
+    });
+    expect(redact({ kind: 'tool.failed', errorExcerpt: line, cause: 'error' })).toMatchObject({
+      errorExcerpt: hidden,
+    });
+  });
+});
