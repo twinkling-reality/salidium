@@ -518,6 +518,12 @@ describe('Activity', () => {
     await shown.toggle(shown.place(placeOf.step('look-1')));
     await shown.change({});
     expect(shown.text()).toContain(together);
+    // Opened in that line, a step stays there, and so do the others.
+    await shown.toggle(shown.place(placeOf.step('look-2')));
+    shown.daemon.ways = [{ ...way, entries: [look(1), look(2), look(3), look(4)] }];
+    await shown.change({});
+    expect(shown.text()).toContain(`${say.many(4, 'step')}: `);
+    expect(shown.place(placeOf.step('look-2'))?.hasAttribute('open')).toBe(true);
   });
 
   it('says that the daemon did not answer, and tries it again with the next page', async () => {

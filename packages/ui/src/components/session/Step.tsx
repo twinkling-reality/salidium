@@ -1,6 +1,6 @@
 import { cut, type Mark, near } from '@salidium/core/facts';
 import type { SessionPage, ShortRun, WayHelper, WayStep } from '@salidium/protocol';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { Line } from '../sessions/Row.tsx';
 import { Parts, read } from './Answer.tsx';
@@ -205,7 +205,10 @@ const shortened = (marks: readonly Mark[][]): Mark[][] => {
   return marks.filter((_, at) => texts.indexOf(texts[at] ?? '') === at).slice(0, 4);
 };
 
-/** Steps that only looked, in one line. */
+/** The step on whose line the keyboard is, as the page stands before this change. */
+const stepWithKeyboard = () => document.activeElement?.closest('.sp-step')?.id;
+
+/** Steps that only looked, in one line. It takes the keyboard along from a step that it joins. */
 export function Quiet({
   page,
   steps,
@@ -215,6 +218,15 @@ export function Quiet({
   steps: readonly WayStep[];
   working: boolean;
 }) {
+  const line = useRef<HTMLSpanElement>(null);
+  const before = stepWithKeyboard();
+  const hadIt = steps.find(({ id }) => placeOf.step(id) === before)?.id;
+  useLayoutEffect(() => {
+    if (!hadIt || stepWithKeyboard()) return;
+    const fold = line.current?.closest('details');
+    const own = fold?.open ? document.getElementById(placeOf.step(hadIt)) : fold;
+    own?.querySelector('summary')?.focus({ preventScroll: true });
+  });
   const [first] = steps;
   if (!first) return null;
   return (
@@ -223,7 +235,7 @@ export function Quiet({
       summary={
         <>
           <Time at={first.at}>{say.clock(first.at)}</Time>
-          <span className="sp-what">
+          <span className="sp-what" ref={line}>
             {say.many(steps.length, 'step')}:{' '}
             <Soft text={steps.map((step) => titleOf(step, page)).join(' · ')} />
           </span>
