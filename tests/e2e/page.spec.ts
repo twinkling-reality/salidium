@@ -13,6 +13,14 @@ const main = (page: Page) => page.locator('main');
 /** The lines of a file that a press on its name opens in the answer. The changed files below have theirs. */
 const linesInAnswer = (page: Page) => main(page).locator(':is(.sp-start, .sp-rest) .sp-lines');
 
+/** The words of a press as they are seen, without the unseen ending that says where it leads. */
+const seenWords = (line: Locator) =>
+  line.evaluate((one) => {
+    const copy = one.cloneNode(true) as HTMLElement;
+    for (const unseen of copy.querySelectorAll('.sp-unseen')) unseen.remove();
+    return copy.textContent ?? '';
+  });
+
 /** The words of the last request. */
 const request = ({ page }: ExamplePage) => page.turns.at(-1)?.asked?.text ?? '';
 
@@ -230,7 +238,7 @@ test('the keyboard stays on the same thing when a new page takes its place', asy
   await openAddress(page, pageAddress(daemon, numbers.page.id));
   await isOpen(page, numbers);
   const titles = main(page).locator('.sp-titles button');
-  const last = (await titles.last().textContent()) ?? '';
+  const last = await seenWords(titles.last());
   await titles.last().focus();
   const answers = (change: (text: string) => string) =>
     changed(numbers, {
@@ -243,7 +251,7 @@ test('the keyboard stays on the same thing when a new page takes its place', asy
     answers((text) => text.replace(`**${last}**`, `**More**\n\nIt is.\n\n**${last}**`)),
   );
   await expect(titles.filter({ hasText: 'More' })).toBeVisible();
-  await expect(titles.last()).toHaveText(last);
+  expect(await seenWords(titles.last())).toBe(last);
   await expect(titles.last()).toBeFocused();
   daemonAnswers.show(answers(() => 'All prices are whole cents now.'));
   await expect(titles).toHaveCount(0);
@@ -805,7 +813,7 @@ test('a title over the answer leads to its part and takes the keyboard along', a
   await answerWith(page, daemon, [numbers]);
   await openAddress(page, pageAddress(daemon, numbers.page.id));
   const last = main(page).locator('.sp-titles button').last();
-  const title = (await last.textContent()) ?? '';
+  const title = await seenWords(last);
   await last.click();
   const part = main(page).locator('.sp-part:focus');
   await expect(part.locator('h3, p').first()).toHaveText(title);
