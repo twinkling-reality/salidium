@@ -24,7 +24,7 @@ import {
   stripAnsi,
 } from './parseRunnerOutput.ts';
 import { type CommandPlan, planCommand, type Work } from './planCommand.ts';
-import { saysItFailed } from '../facts/whoseError.ts';
+import { saysItFailed } from './signsOfFailure.ts';
 import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
 
 /** A file that a command changed, by its words. */
@@ -90,8 +90,8 @@ export function judgeCommand(
       : exit.code === OUT_OF_TIME && /\bg?timeout\s/.test(command)
         ? 'timed-out'
         : STOPPED.has(exit.code ?? 0)
-        ? 'interrupted'
-        : undefined;
+          ? 'interrupted'
+          : undefined;
   // An exit code of its own means the command came to its end, wherever it ran.
   const inBackground =
     exit.observation !== 'explicit' &&
@@ -331,7 +331,11 @@ function runsOf(
     isPrintedByNobody(plan, first, output)
   )
     return runsOf(plan, { ...ending, ends: undefined, code: undefined }, output, true);
-  const { results, perhaps, unowned, goesOn, shared, said, managed } = printedBy(plan, first, ending);
+  const { results, perhaps, unowned, goesOn, shared, said, managed } = printedBy(
+    plan,
+    first,
+    ending,
+  );
   // `sh: esbuild: command not found` is said by the shell of a script. Of one such step it is that.
   if (absent && missing < 0) {
     const [script, another] = checks.flatMap(({ runner, script: isOwn }, index) =>
@@ -380,11 +384,16 @@ function runsOf(
   const isSureOf = (index: number) => can[index]?.fail && !can[index]?.pass && !can[index]?.skip;
   for (const { indices, scripts } of unowned) {
     const possible = indices.filter((index) => can[index]?.fail);
-    if (scripts && possible.length > 0 && !possible.some((index) => told.has(index) || isSureOf(index))) {
+    if (
+      scripts &&
+      possible.length > 0 &&
+      !possible.some((index) => told.has(index) || isSureOf(index))
+    ) {
       joint([...possible, ...scripts.filter((index) => can[index]?.fail)].sort((a, b) => a - b));
       continue;
     }
-    if (possible.length === 0 || indices.some((index) => told.has(index) || isSureOf(index))) continue;
+    if (possible.length === 0 || indices.some((index) => told.has(index) || isSureOf(index)))
+      continue;
     const likely = possible.length === 1 ? perhaps.get(possible[0] ?? -1) : undefined;
     out.push({
       checks: possible.flatMap((index) => checks[index] ?? []),
@@ -442,13 +451,14 @@ function runsOf(
       }
     } else if (!pass && !fail) continue;
     else if (group?.summary.outcome === 'fail' && fail) end = 'fail';
-    else if (pass && !fail && !skip && isLeftOut(check, ending.lines)) caveats.push('maybe-skipped');
+    else if (pass && !fail && !skip && isLeftOut(check, ending.lines))
+      caveats.push('maybe-skipped');
     else if (pass && !fail && !skip) {
       // In an output that is not whole, a failure that nobody can place is a doubt about a good end.
-      if (!ending.complete && (likely ?? group?.summary)?.outcome === 'fail') caveats.push('result-shared');
+      if (!ending.complete && (likely ?? group?.summary)?.outcome === 'fail')
+        caveats.push('result-shared');
       else end = 'pass';
-    }
-    else if (absent && fail) caveats.push('program-absent');
+    } else if (absent && fail) caveats.push('program-absent');
     else if (fail && ((!pass && !skip) || (someFailed && candidates.length === 1))) {
       end = 'fail';
       if (said.get(index)?.end === 'bad') caveats.push('failure-printed');
@@ -459,7 +469,8 @@ function runsOf(
     else if (ending.ends !== undefined && why) caveats.push('exit-hidden', `hidden-by-${why}`);
     // Numbers that this check or another step printed. How it ended says only the command.
     if (likely && !caveats.includes('result-shared')) caveats.push('result-shared');
-    const shownNumbers = summary ?? (likely && (end === 'unknown' || end === likely.outcome) ? likely : undefined);
+    const shownNumbers =
+      summary ?? (likely && (end === 'unknown' || end === likely.outcome) ? likely : undefined);
     out.push({
       checks: [check],
       ...(shownNumbers ? { summary: shownNumbers } : {}),
@@ -477,7 +488,8 @@ function isPrintedByNobody({ checks }: CommandPlan, { checks: can }: Conclusion,
     checks.flatMap(({ runner }, index) => (can[index]?.pass || can[index]?.fail ? [runner] : [])),
   );
   return checks.some((check, index) => {
-    if (can[index]?.pass || can[index]?.fail || !isDirect(check) || ran.has(check.runner)) return false;
+    if (can[index]?.pass || can[index]?.fail || !isDirect(check) || ran.has(check.runner))
+      return false;
     return parseRunnerSummaries(check.runner, output, check.method).some(
       ({ runner }) => runner === check.runner,
     );
@@ -486,7 +498,8 @@ function isPrintedByNobody({ checks }: CommandPlan, { checks: can }: Conclusion,
 
 /** Its words let it end well where there is nothing to run. */
 const isLeftOut = ({ check, shown }: PlannedCheck, lines: readonly string[]) =>
-  (/ --if-present\b/.test(check) && !(shown === 'all' && lines.some((line) => /^> \S+@\S+ /.test(line)))) ||
+  (/ --if-present\b/.test(check) &&
+    !(shown === 'all' && lines.some((line) => /^> \S+@\S+ /.test(line)))) ||
   (/ (?:--filter|-F|-r|--recursive)\b/.test(check) &&
     (shown !== 'all' || lines.some((line) => /^No projects matched the filters/.test(line))));
 
@@ -553,7 +566,10 @@ function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: Ending): P
     return check !== undefined && isDirect(check) && RUNNER_METHOD[check.runner] !== undefined;
   });
   const kindOf = (index: number) => checks[index]?.[hasOwnForm ? 'runner' : 'method'];
-  const families = [...Map.groupBy(known, kindOf).values(), ...(scripts.length > 0 ? [scripts] : [])];
+  const families = [
+    ...Map.groupBy(known, kindOf).values(),
+    ...(scripts.length > 0 ? [scripts] : []),
+  ];
   /** Whether a check whose kind is known may have printed this result. */
   const isOfKnown = ({ runner }: RunnerSummary) =>
     known.some((index) => {
@@ -597,7 +613,10 @@ function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: Ending): P
           : lines.slice(piece > 0 ? (own[piece - 1] ?? -1) + 1 : 0, own[piece]).join('\n');
       const before = out.results.size;
       const places = group.map((index) => order.get(index) ?? 0);
-      const beside = [...tellers, ...(isScripts ? [] : scripts.map((index) => order.get(index) ?? 0))];
+      const beside = [
+        ...tellers,
+        ...(isScripts ? [] : scripts.map((index) => order.get(index) ?? 0)),
+      ];
       const isLoop = group.some((index) => checks[index]?.again);
       const others: Others | undefined =
         beside.length === 0
@@ -653,12 +672,21 @@ function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: Ending): P
 }
 
 /** A file of code that a program runs, and no script of the shell. */
-const CODE_FILE = /^(?:\w+=\S* )*(?:npx )?(?:node|tsx|ts-node|bun|deno|python[\d.]*|ruby|perl|php)\s/;
+const CODE_FILE =
+  /^(?:\w+=\S* )*(?:npx )?(?:node|tsx|ts-node|bun|deno|python[\d.]*|ruby|perl|php)\s/;
 /** Where steps stand that may have printed a result which is none of these checks. */
 type Others = 'after' | 'before' | 'any' | 'loop';
 /** What stands where a check that broke would say so: before its result, behind it, or anywhere. */
-const beside = (text: string, others: Others, read: (part: string) => ReadonlyMap<string, unknown>) =>
-  others === 'after' ? beforeFirst(text, read) : others === 'before' ? behindLast(text, read) : text;
+const beside = (
+  text: string,
+  others: Others,
+  read: (part: string) => ReadonlyMap<string, unknown>,
+) =>
+  others === 'after'
+    ? beforeFirst(text, read)
+    : others === 'before'
+      ? behindLast(text, read)
+      : text;
 
 /** The results of these checks among those of other steps, by their number and their order. */
 function ownOf(
@@ -752,8 +780,7 @@ function readPiece(
     for (const [index = 0] of kinds.values()) {
       const { runner = '', method = '' } = checks[index] ?? {};
       const found = parseRunnerSummaries(runner, part, method).filter(
-        (one) =>
-          (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) && !not?.(one),
+        (one) => (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) && !not?.(one),
       );
       if (found[0]) byRunner.set(found[0].runner, found);
     }

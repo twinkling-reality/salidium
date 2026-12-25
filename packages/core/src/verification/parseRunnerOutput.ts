@@ -318,8 +318,13 @@ const parsers: Record<string, Parser> = {
     if (!new RegExp(`^${sign} pass \\d`, 'm').test(t) && failed === 0)
       return { runner: 'node-test', outcome: 'pass', rule: 'node-test.part' };
     let skipped = 0;
-    for (const [, n] of t.matchAll(new RegExp(`^${sign} skipped (\\d+)$`, 'gm'))) skipped += Number(n);
-    const counts: VerificationCounts = { passed: hit.pass, failed, ...(skipped > 0 ? { skipped } : {}) };
+    for (const [, n] of t.matchAll(new RegExp(`^${sign} skipped (\\d+)$`, 'gm')))
+      skipped += Number(n);
+    const counts: VerificationCounts = {
+      passed: hit.pass,
+      failed,
+      ...(skipped > 0 ? { skipped } : {}),
+    };
     counts.total = hit.pass + failed + skipped;
     let all = 0;
     for (const [, n] of t.matchAll(new RegExp(`^${sign} tests (\\d+)$`, 'gm'))) all += Number(n);
@@ -571,7 +576,8 @@ export const RUNNER_METHOD: Record<string, string> = {
 const TROUBLE: Readonly<Record<string, RegExp>> = {
   vitest: /^\s*(?:Type )?Errors\s+[1-9]\d* errors?/m,
   cargo: /^error(?:\[E\d+\])?: /m,
-  playwright: /^\s+[1-9]\d* (?:interrupted|did not run|errors? (?:was|were) not a part of any test)/m,
+  playwright:
+    /^\s+[1-9]\d* (?:interrupted|did not run|errors? (?:was|were) not a part of any test)/m,
   'node-test': /^(?:ℹ|#) Error: .* coverage does not meet threshold/m,
   xcodebuild: /^error: /m,
   swift: /^error: /m,
@@ -587,11 +593,7 @@ export function parseRunnerOutput(
   return found && isBad ? { ...found, outcome: 'fail' } : found;
 }
 
-function summaryOf(
-  runner: string,
-  rawOutput: string,
-  method?: string,
-): RunnerSummary | undefined {
+function summaryOf(runner: string, rawOutput: string, method?: string): RunnerSummary | undefined {
   const text = stripAnsi(rawOutput);
   const direct = parsers[runner];
   // `gradle build` builds also where there is no test.
@@ -666,7 +668,8 @@ export function parseRunnerSummaries(
     const stop = newline < 0 ? text.length : newline;
     const isLast = match === ends.at(-1);
     const summary = parser(text.slice(start, stop));
-    const isBad = isLast && summary?.outcome === 'pass' && TROUBLE[first.runner]?.test(text.slice(start));
+    const isBad =
+      isLast && summary?.outcome === 'pass' && TROUBLE[first.runner]?.test(text.slice(start));
     if (summary) out.push(isBad ? { ...summary, outcome: 'fail' } : summary);
     start = stop;
   }
