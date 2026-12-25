@@ -328,6 +328,17 @@ describe('built-in backend invocations', () => {
         '--output-schema',
       ]),
     );
+    const settings = invocation.args.filter((_, i) => invocation.args[i - 1] === '-c');
+    expect(settings).toEqual([
+      'tools.web_search=false',
+      'web_search="disabled"',
+      'tools.view_image=false',
+      'features.view_image=false',
+      'analytics.enabled=false',
+      'feedback.enabled=false',
+      'check_for_update_on_startup=false',
+      'otel.exporter="none"',
+    ]);
     expect(invocation.args.filter((arg) => arg === '--disable').length).toBeGreaterThan(10);
     expect(invocation.args.at(-1)).toBe('-');
     expect(invocation.input).toContain(request.evidence);
