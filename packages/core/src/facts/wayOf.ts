@@ -43,7 +43,7 @@ interface Seen {
   runs: Map<string, Checked[]>;
 }
 
-function seenIn(state: RunState, events: readonly StoredEvent[]): Seen {
+function seenIn(state: RunState, events: readonly StoredEvent[], told: Told): Seen {
   const printed = new Map<string, string>();
   for (const event of events) {
     if (event.kind !== 'tool.completed' && event.kind !== 'tool.failed') continue;
@@ -59,7 +59,7 @@ function seenIn(state: RunState, events: readonly StoredEvent[]): Seen {
     )
       printed.set(event.callId, text);
   }
-  const [told, runs] = [toldIn(events), new Map<string, Checked[]>()];
+  const runs = new Map<string, Checked[]>();
   for (const run of allRuns(state, told).sort((a, b) => compareRuns(a.is, b.is)))
     runs.set(run.is.callId, [...(runs.get(run.is.callId) ?? []), run]);
   return { state, told, printed, runs };
@@ -190,7 +190,8 @@ interface Placed {
 
 /**
  * The steps of one request with what the agent said between them, in their order. `events`: those of
- * the request, others do no harm. The steps of another agent stand together, with its report.
+ * the request, others do no harm. `told`: what all events of the session tell, because its requests
+ * are counted from the first. The steps of another agent stand together, with its report.
  * `step`: the answer goes on as far as this step stands. `after`: only what stands behind this entry.
  * Behind a step of another agent that is one entry, with the next steps of that agent. Undefined when
  * there is no such request or entry.
@@ -198,13 +199,14 @@ interface Placed {
 export function wayOf(
   state: RunState,
   events: readonly StoredEvent[],
+  told: Told,
   request: string,
   { after, step }: { after?: string; step?: string } = {},
 ): PageWay | undefined {
-  const asked = requestsOf(state).find(({ id }) => id === request);
+  const asked = requestsOf(state, told).find(({ id }) => id === request);
   if (!asked) return undefined;
   const own = eventsOf(events, idsOf(asked));
-  const seen = seenIn(state, events);
+  const seen = seenIn(state, events, told);
   const calls = callsOf(state, asked);
   let free: number = LISTED.together;
   const listed = (call: Activity) => {
@@ -271,8 +273,8 @@ interface HelperToBe {
 }
 
 /** The request that holds a step. A run or a file knows only its step. */
-export function requestOfStep(state: RunState, step: string): Request | undefined {
-  const requests = requestsOf(state);
+export function requestOfStep(state: RunState, told: Told, step: string): Request | undefined {
+  const requests = requestsOf(state, told);
   return requests.find((one) => callsOf(state, one).some(({ callId }) => callId === step));
 }
 
@@ -283,7 +285,7 @@ export function wholeStep(
   step: string,
 ): WayStep | undefined {
   const call = ownEntry(state.activities, step);
-  return call && stepOf(call, seenIn(state, events));
+  return call && stepOf(call, seenIn(state, events, toldIn(events)));
 }
 
 /** All lines of the last change of a file, out of the event of its last step. */

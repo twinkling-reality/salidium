@@ -7,14 +7,19 @@ import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
 /** What the events tell beyond the state. The daemon reads them once and then only the new ones. */
 export interface Told {
-  /** Each account with which the agent ended a turn, in their order. The state has only the last. */
-  ends?: Map<string, Said[]> | undefined;
+  /**
+   * Each account with which the agent ended a turn, in their order. The state has only the last, and
+   * that can be a word about a command in the background. So a caller without them has to say so.
+   */
+  ends: Map<string, Said[]> | undefined;
   /** The last words of the agent in a turn, whether it had ended or not. */
   spoke?: Map<string, Said & { id: string }>;
   /** Commands that are too long for the state, whole, by the id of their call. */
   commands?: Map<string, string>;
   /** The entry that holds a request, or what was added to it, by its words. Only for cut ones. */
   requests?: Map<string, string>;
+  /** Requests without words, as one that is only a picture. A turn that a notice opened is none. */
+  wordless?: Set<string>;
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }
@@ -135,8 +140,9 @@ export function isSameAccount(a: Words, b: Words): boolean {
  * Reads events into what is told already. Only the ends of turns, the words of the agent, cut
  * requests and long commands count. The words of an agent that was stopped are no answer.
  */
-export function toldIn(events: Iterable<StoredEvent>, told: Told = {}): Told {
+export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undefined }): Told {
   told.ends ??= new Map();
+  told.wordless ??= new Set();
   told.spoke ??= new Map();
   told.commands ??= new Map();
   told.requests ??= new Map();
@@ -151,6 +157,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = {}): Told {
       told.turn = event.turnId ?? told.turn;
       const asked = event.prompt.trim();
       if (HOLE.test(asked)) told.requests.set(asked, event.id);
+      if (!asked && event.turnId) told.wordless.add(event.turnId);
     }
     const turn = event.turnId ?? told.turn ?? NO_TURN;
     const said = { at: event.ts };

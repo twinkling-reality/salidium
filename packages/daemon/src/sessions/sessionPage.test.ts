@@ -660,6 +660,19 @@ describe('what comes on a press', () => {
     expect(idsIn(pages.steps(A, { step: 'c420' }))).toContain('c420');
   });
 
+  it('knows a request without words, such as a picture alone, as the page does', () => {
+    registry.ingest(A, [
+      ...[starts(A, 0, HOME), asks(A, 1, 't1'), ...runs(A, 2, 't1', 'c1'), ends(A, 3, 't1')],
+      ...[asks(A, 4, 't2', ''), ...runs(A, 5, 't2', 'c2'), ends(A, 6, 't2')],
+      ...[asks(A, 7, 't3'), ...runs(A, 8, 't3', 'c3'), ends(A, 9, 't3')],
+    ]);
+    expect(must(pages.page(A)).turns.map(({ id }) => id)).toEqual(['t1', 't2', 't3']);
+    const steps = ['t1', 't2', 't3'].map((turn) => idsIn(pages.steps(A, { turn })));
+    expect(steps).toEqual([['c1'], ['c2'], ['c3']]);
+    expect(pages.steps(A, { step: 'c2' })).toMatchObject({ turn: 't2' });
+    expect(pages.more(A, 'turns', 't3')).toMatchObject({ turns: [{ id: 't1' }, { id: 't2' }] });
+  });
+
   it('goes on inside another agent', () => {
     const agentId = 'helper';
     const calls = Array.from({ length: 250 }, (_, n) =>

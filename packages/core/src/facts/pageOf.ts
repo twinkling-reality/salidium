@@ -96,7 +96,7 @@ function read(state: RunState, around: Around): Read {
   const work = workOf(state);
   const late = lateFiles(last.slice(0, SIZES[0]?.runs), work);
   const ranked = work.sure.toSorted((a, b) => b.lastChangeSeq - a.lastChangeSeq);
-  return { state, around, runs, last, work, requests: requestsOf(state), late, ranked };
+  return { state, around, runs, last, work, requests: requestsOf(state, around), late, ranked };
 }
 
 function stateOf(state: RunState, now: number, answered: boolean): State {

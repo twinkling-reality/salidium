@@ -92,7 +92,7 @@ interface Changes {
 interface Seen {
   state: RunState;
   summary: SessionSummary;
-  around: Around;
+  around: Omit<Around, keyof Told>;
   /** How it stands with the explanation, as long as there is none. */
   written: SessionPage['written']['state'];
   away?: string | undefined;
@@ -339,7 +339,7 @@ export class SessionPages {
     const { state, summary } = read;
     const away = this.awayOf(summary);
     const file = recordPath(this.registry, summary);
-    const around: Around = {
+    const around: Omit<Around, keyof Told> = {
       ask: { can: 'copy', ...(file && existsSync(file) ? { file } : {}) },
       pauses: this.pausesOf(state),
       heard: this.heardOf(sessionId),
@@ -551,7 +551,7 @@ export class SessionPages {
     const { state } = seen;
     const around: Around = { ...seen.around, ...this.toldOf(state) };
     if (of === 'turns') {
-      const last = requestsOf(state).find(({ id }) => id === after);
+      const last = requestsOf(state, around).find(({ id }) => id === after);
       return last ? moreTurns(state, last.n, around) : GONE;
     }
     for (let skip = 0; ; ) {
@@ -576,13 +576,14 @@ export class SessionPages {
   ): PageWay | typeof GONE | undefined {
     const state = this.registry.readSession(sessionId)?.state;
     if (!state) return undefined;
-    const requests = requestsOf(state);
-    const turn = 'turn' in of ? of.turn : requestOfStep(state, of.step)?.id;
+    const told = this.toldOf(state);
+    const requests = requestsOf(state, told);
+    const turn = 'turn' in of ? of.turn : requestOfStep(state, told, of.step)?.id;
     const request = requests.find(({ id }) => id === turn);
     if (!request) return undefined;
     const next = requests.find(({ n }) => n === request.n + 1);
     const events = this.eventsOf(state, request, next);
-    return wayOf(state, events, request.id, 'step' in of ? { step: of.step } : of) ?? GONE;
+    return wayOf(state, events, told, request.id, 'step' in of ? { step: of.step } : of) ?? GONE;
   }
 
   /**

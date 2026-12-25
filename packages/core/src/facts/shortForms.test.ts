@@ -33,8 +33,8 @@ const sessions: Array<[name: string, session: Session]> = [
     { ...one, now: Date.parse(EXAMPLE_NOW) },
   ]),
   ...Object.entries(exampleScenes).map(([name, tell]): [string, Session] => {
-    const { page, row, state, events } = sessionFrom(tell);
-    const ways = page.turns.flatMap(({ id }) => wayOf(state, events, id) ?? []);
+    const { page, row, state, events, around } = sessionFrom(tell);
+    const ways = page.turns.flatMap(({ id }) => wayOf(state, events, around, id) ?? []);
     return [name, { page, row, ways, now: Date.parse('2026-08-16T12:00:00.000Z') }];
   }),
 ];

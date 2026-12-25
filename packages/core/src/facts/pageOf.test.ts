@@ -998,11 +998,17 @@ describe('requests', () => {
   const adding = (b: EventBuilder, prompt: string) =>
     b.raw({ id: 'added', kind: 'turn.started', turnId: 'p1', prompt });
 
+  /** The program begins a turn by itself. No entry tells its start. */
+  const notice = (b: EventBuilder) => {
+    b.turnStarted('');
+    return [];
+  };
+
   it('are the words of the person: a notice of the program belongs to the one before', () => {
     const { page } = sessionFrom((b) => [
       b.turnStarted('Build it'),
       b.turnEnded('The build runs.'),
-      b.turnStarted(''),
+      ...notice(b),
       b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
       b.turnEnded('The build has ended, and the tests pass.'),
       b.turnStarted('Thanks. Commit it.'),
@@ -1020,6 +1026,30 @@ describe('requests', () => {
         { n: 2, answer: { text: 'Committed.' }, did: { steps: 0, runs: [] } },
       ],
     });
+  });
+
+  it('are also those without words, such as a picture alone', () => {
+    const { page, state, events, around } = sessionFrom((b) => [
+      ...[b.turnStarted('Make it blue'), b.edit('e1', '/repo/app/src/a.ts', 3, 1)],
+      b.turnEnded('It is blue.'),
+      ...[b.turnStarted(''), b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 })],
+      b.turnEnded('The picture shows the old header. The new one is tested.'),
+      ...notice(b),
+      b.turnEnded('The build has ended.'),
+    ]);
+    expect(page.turns).toMatchObject([
+      { id: 'p1', n: 1, answer: { text: 'It is blue.' }, later: [], did: { steps: 1, runs: [] } },
+      {
+        ...{ id: 'p2', n: 2, answer: { text: expect.stringMatching(/^The picture/) } },
+        ...{ later: [{ text: 'The build has ended.' }], did: { steps: 1, runs: [{}] } },
+      },
+    ]);
+    expect(page.turns[1]?.asked).toBeUndefined();
+    expect(requestOfStep(state, around, 'c1')?.id).toBe('p2');
+    const steps = ['p1', 'p2'].map((id) =>
+      wayOf(state, events, around, id)?.entries.flatMap((one) => (one.is === 'step' ? one.id : [])),
+    );
+    expect(steps).toEqual([['e1'], ['c1']]);
   });
 
   it('have what was added while the agent worked', () => {
@@ -1484,7 +1514,7 @@ describe('a record that is not whole', () => {
   });
 
   it('has its first steps at a request of their own, where the words are missing', () => {
-    const { page, row, state, events } = sessionFrom((b) => [
+    const { page, row, state, events, around } = sessionFrom((b) => [
       b.message('I go on.'),
       b.edit('e1', '/repo/app/src/a.ts', 1, 0),
       b.edit('e2', '/repo/app/src/b.ts', 2, 0),
@@ -1513,8 +1543,9 @@ describe('a record that is not whole', () => {
       'Now the other one',
       'Now the other one',
     ]);
-    expect(requestOfStep(state, 'c1')?.id).toBe('start');
-    const ids = (request: string) => wayOf(state, events, request)?.entries.map(({ id }) => id);
+    expect(requestOfStep(state, around, 'c1')?.id).toBe('start');
+    const ids = (request: string) =>
+      wayOf(state, events, around, request)?.entries.map(({ id }) => id);
     expect(ids('start')).toEqual([expect.stringMatching(/#msg:/), 'e1', 'e2', 'c1']);
     expect(ids('p1')).toEqual(['e3', 'c2']);
   });

@@ -46,7 +46,7 @@ export function awaitsProgram({ turns, running }: Pick<RunState, 'turns' | 'runn
 }
 
 /**
- * A request of the person. A turn without their words is none: the program of the agent told it
+ * A request of the person. A turn that they did not begin is none: the program of the agent told it
  * something, as a rule that a command in the background has ended. It belongs to the request before.
  * One without turns stands for what was recorded before the first of them: its beginning is missing.
  */
@@ -56,11 +56,10 @@ export interface Request {
   turns: Turn[];
 }
 
-export function requestsOf({
-  turns,
-  activityOrder,
-  activities,
-}: Pick<RunState, 'turns' | 'activityOrder' | 'activities'>): Request[] {
+export function requestsOf(
+  { turns, activityOrder, activities }: Pick<RunState, 'turns' | 'activityOrder' | 'activities'>,
+  { wordless }: Told,
+): Request[] {
   const out: Request[] = [];
   const asked = turns.filter((turn) => !isForProgram(turn));
   if (!turns.length || activityOrder.some((id) => activities[id]?.turnId === undefined))
@@ -68,7 +67,8 @@ export function requestsOf({
   // Where nothing else was asked, such a command is all that there is to show.
   for (const turn of asked.length ? asked : turns) {
     const last = out.at(-1);
-    if (last?.turns.length && !turn.prompt.trim() && !turn.added?.length) last.turns.push(turn);
+    const isRequest = turn.prompt.trim() || turn.added?.length || wordless?.has(turn.id);
+    if (last?.turns.length && !isRequest) last.turns.push(turn);
     else out.push({ id: turn.id, n: out.length + 1, turns: [turn] });
   }
   return out;

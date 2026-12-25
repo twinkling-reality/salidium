@@ -1,16 +1,22 @@
 import type { PageWay, StoredEvent, WayEntry, WayHelper, WayStep } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
+import type { RunState } from '../state/runState.ts';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
-import { allLines, requestOfStep, wayOf, wholeStep } from './wayOf.ts';
+import { toldIn } from './told.ts';
+import { allLines, requestOfStep, wayOf as wayWith, wholeStep } from './wayOf.ts';
 
 // Short lists of events, and the steps that a press on the page gives.
 
 const FAILED = ' Test Files  1 failed | 1 passed (2)\n      Tests  2 failed | 9 passed (11)\n';
 const mark = (n: number) => `\n… [${n} chars omitted by Salidium] …\n`;
 
-const way = (tell: Tell, request = 'p1', of?: Parameters<typeof wayOf>[3]) => {
+type Of = Parameters<typeof wayWith>[4];
+/** The steps with all that the events of the session tell. */
+const wayOf = (state: RunState, events: readonly StoredEvent[], request: string, of?: Of) =>
+  wayWith(state, events, toldIn(events), request, of);
+const way = (tell: Tell, request = 'p1', of?: Of) => {
   const { state, events } = sessionFrom(tell);
   return wayOf(state, events, request, of);
 };
@@ -67,8 +73,9 @@ describe('the steps of a request', () => {
   });
 
   it('are found by a step, because a run and a file know nothing else', () => {
-    const { state } = sessionFrom(tell);
-    expect([requestOfStep(state, 'c2')?.id, requestOfStep(state, 'x')]).toEqual(['p2', undefined]);
+    const { state, around } = sessionFrom(tell);
+    const found = ['c2', 'x'].map((step) => requestOfStep(state, around, step)?.id);
+    expect(found).toEqual(['p2', undefined]);
   });
 
   it('have no script beside the commands and changes that ran in it', () => {

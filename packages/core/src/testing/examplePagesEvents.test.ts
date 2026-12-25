@@ -52,7 +52,7 @@ function made(name: ExampleName) {
   return {
     page,
     row: rowOf(page),
-    ways: turns.map((turn) => wayOf(state, events, turn.id)),
+    ways: turns.map((turn) => wayOf(state, events, around, turn.id)),
     more: {
       turns: () => moreTurns(state, turns[0]?.n ?? 0, around),
       files: () => moreFiles(state, files.list.length, around),
