@@ -272,7 +272,17 @@ describe('beside a daemon', () => {
       historyDays: 0,
       logLevel: 'silent',
     });
-  }, 60_000);
+    // Until it has caught up, it can need longer for an answer than the command waits.
+    const linesWithout = async () => {
+      const answer = await fetch(`http://127.0.0.1:${daemon.port}/api/sessions/rows`, {
+        headers: { Authorization: `Bearer ${daemon.token}` },
+      });
+      const { sessions } = (await answer.json()) as SessionLines;
+      return ALL.filter(([, id]) => !sessions.find((one) => one.id === id)?.row).length;
+    };
+    const caughtUp = async () => expect(await linesWithout()).toBe(0);
+    await vi.waitFor(caughtUp, { timeout: 60_000, interval: 200 });
+  }, 90_000);
   afterAll(() => daemon.stop());
 
   async function show(id: string) {
