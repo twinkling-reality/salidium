@@ -73,20 +73,37 @@ export function piecesOf(words: string): Piece[] {
   );
 }
 
+/**
+ * No letter has more marks than the 30 that Unicode allows for a text that is read piece by piece.
+ * To bring thousands into their order, as each comparison does, takes time that grows by the square.
+ */
+const TOO_MANY =
+  /([\p{M}\p{Default_Ignorable_Code_Point}]{30})[\p{M}\p{Default_Ignorable_Code_Point}]+/gu;
+
 /** Kept and typed texts stand on one line, so that a phrase is found over the end of a line. */
-export const onOneLine = (text: string): string => text.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim();
+export const onOneLine = (text: string): string =>
+  text
+    .replace(TOO_MANY, '$1')
+    .replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ')
+    .trim();
 
 const LETTERS = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
+/** More signs than that are no letter of any language, though a chain of emoji can go on forever. */
+const LONGEST_LETTER = 64;
 /** A longer one can be cut. A packed file has no space for hundreds of thousands of letters. */
 const LONGEST_WORD = 50;
 
 /** The whole letter that holds a place of a text, so that no emoji and no accent is cut off. */
 export function letterAt(text: string, at: number): { index: number; end: number } {
-  const letter = LETTERS.segment(text).containing(at);
-  return letter
-    ? { index: letter.index, end: letter.index + letter.segment.length }
-    : { index: text.length, end: text.length };
+  const { index, segment } = LETTERS.segment(text).containing(at) ?? {
+    index: text.length,
+    segment: '',
+  };
+  if (segment.length <= LONGEST_LETTER) return { index, end: index + segment.length };
+  const isInPair = /^[\ud800-\udbff][\udc00-\udfff]/.test(text.slice(at - 1, at + 1));
+  const from = isInPair ? at - 1 : at;
+  return { index: from, end: from + ((text.codePointAt(from) ?? 0) > 0xffff ? 2 : 1) };
 }
 
 /**

@@ -23,6 +23,8 @@ const MOST_TYPED = 200;
 /** About so many letters of a text are shown before a hit, and from its beginning on. */
 const BEFORE = 40;
 const AFTER = 100;
+/** So many letters of a text are compared at once when a hit is looked up in it. */
+const STRETCH = 1_000;
 
 /** A session as the search knows it before it reads its words. */
 export interface SearchedSession {
@@ -156,7 +158,7 @@ interface Place {
 function* namesOf(session: SearchedSession): Generator<Place> {
   if (session.title) yield { in: 'name', text: onOneLine(session.title) };
   for (const folder of [session.mainRoot, session.repoRoot, session.cwd])
-    if (folder) yield { in: 'project', text: folder };
+    if (folder) yield { in: 'project', text: onOneLine(folder) };
   yield { in: 'id', text: session.providerSessionId };
 }
 
@@ -198,12 +200,20 @@ function bestOf(places: Iterable<Place>, typed: readonly Typed[]): Place | undef
 
 /** The letter of a text that became this sign of the compared text, which can be longer or shorter. */
 function letterOf(text: string, sign: number): { index: number; end: number } {
-  let [from, to] = [0, text.length - 1];
+  // First the stretch that holds it, so that a long text is not compared anew at each step.
+  let [begin, left] = [0, sign];
+  for (let end = begin; ; begin = end) {
+    end = letterAt(text, begin + STRETCH).index;
+    const { length } = fold(text.slice(begin, end));
+    if (end >= text.length || length > left) break;
+    left -= length;
+  }
+  let [from, to] = [begin, Math.min(begin + STRETCH, text.length) - 1];
   while (from < to) {
     const middle = Math.floor((from + to) / 2);
     // Half of a pair would count as a sign, also where the whole pair is one that nobody sees.
-    const before = text.slice(0, middle + 1).replace(/[\ud800-\udbff]$/, '');
-    if (fold(before).length > sign) to = middle;
+    const before = text.slice(begin, middle + 1).replace(/[\ud800-\udbff]$/, '');
+    if (fold(before).length > left) to = middle;
     else from = middle + 1;
   }
   return letterAt(text, from);
