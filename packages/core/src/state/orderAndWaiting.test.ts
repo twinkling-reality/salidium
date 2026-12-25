@@ -381,6 +381,22 @@ describe('rule 22: waiting for you', () => {
     },
   );
 
+  it('holds a request that is read before its call also when one with the same words has ended', () => {
+    const { b, start } = begin();
+    const asked = [
+      ...start,
+      ...b.command('before', 'git push', 'Everything up-to-date'),
+      b.toolCalled('dev', 'Bash', command('npm run dev')),
+      b.toolCalled('list', 'Bash', command('ls')),
+      b.permission('Bash', 'Run: git push'),
+      b.toolCompleted('list', 'Bash', ok),
+    ];
+    expect(read(asked).state.waits).toMatchObject([{ among: ['dev'] }]);
+    const found = [...asked, b.toolCalled('push', 'Bash', command('git push'))];
+    expect(read(found).state.waits).toMatchObject([{ callId: 'push' }]);
+    expect(read([...found, b.toolCompleted('push', 'Bash', ok)]).state.waits).toEqual([]);
+  });
+
   it('does not wait on a request that is read after its result', () => {
     const { b, start } = begin();
     const call = b.toolCalled('push', 'Bash', command('git push'), 'Run: git push');

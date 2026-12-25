@@ -70,8 +70,8 @@ const isAskedTool = (a: Activity, toolName: string) =>
   a.toolName === toolName || (a.input.kind === 'command' && COMMAND_TOOL.test(toolName));
 
 /**
- * A permission request names a tool and not its call, so the call is looked up by its title, first
- * among those that run. A request that is read after its call or its turn ended was answered long ago.
+ * A permission request names a tool and not its call, so the call is looked up by its title among
+ * those that run. A request that is read after its call or its turn ended was answered long ago.
  */
 export function onPermissionRequested(
   state: RunState,
@@ -89,12 +89,10 @@ export function onPermissionRequested(
     const same = some.filter((a) => isAskedBy(a, e.summary));
     return same.findLast((a) => !held.has(a.callId)) ?? same[0];
   };
-  const call =
-    next(running) ??
-    // The request of a subagent does not always say whose it is. Its words do.
-    (e.agentId ? undefined : next(calls)) ??
-    asked.find((a) => a.title === clip(e.summary, 200));
-  if (call?.endedAt !== undefined && call.endedAt >= e.ts) return;
+  // The request of a subagent does not always say whose it is. Its words do.
+  const call = next(running) ?? (e.agentId ? undefined : next(calls));
+  const over = (a: Activity) => a.title === clip(e.summary, 200) && (a.endedAt ?? '') >= e.ts;
+  if (!call && asked.some(over)) return;
   const agentId = call?.agentId ?? e.agentId;
   if (turnIsOver(state, agentId, e.ts)) return;
   startWaiting(state, {
@@ -104,7 +102,7 @@ export function onPermissionRequested(
     seq: e.seq,
     epistemic: 'observed',
     ...(agentId ? { agentId } : {}),
-    ...(call && call.endedAt === undefined ? { callId: call.callId } : {}),
+    ...(call ? { callId: call.callId } : {}),
     ...(!call && running.length > 0 ? { among: running.map((a) => a.callId) } : {}),
   });
 }
