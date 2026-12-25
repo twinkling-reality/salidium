@@ -534,6 +534,28 @@ describe('other sessions of the same project', () => {
     expect(program.pages.page(A)).toEqual(page);
   });
 
+  it('counts them however many newer sessions other projects have', async () => {
+    for (let n = 1; n <= 45; n += 1) changesIn(other(n), 40, HOME, mail);
+    registry.flushAll();
+    store.transaction(() => {
+      const like = must(store.getSession(other(1)));
+      for (let n = 0; n < 600; n += 1)
+        store.upsertSession({
+          ...like,
+          id: `claude-code:far-${n}`,
+          cwd: '/made-up/elsewhere',
+          repoRoot: undefined,
+          worktree: undefined,
+          lastEventAt: minute(60),
+        });
+    });
+    const late = open(true);
+    late.pages.page(A);
+    await late.pages.settled();
+    const { after, uncompared } = must(late.pages.page(A)).facts;
+    expect([after[0]?.others.length, uncompared]).toEqual([40, 5]);
+  });
+
   it('looks behind the last run of a check in each folder', async () => {
     // The same check ran in one folder before the other session worked, and in another one after.
     registry.ingest(A, [

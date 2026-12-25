@@ -31,6 +31,7 @@ import { storePathOf } from '../ingest/storeCursors.ts';
 import type { PageTables } from '../storage/pageTables.ts';
 import type {
   AppliedStorageDeletion,
+  KnownSession,
   RetentionDays,
   RetentionPreview,
   SalidiumStore,
@@ -539,6 +540,16 @@ export class SessionRegistry {
         .map((summary) => this.withRefusedExplanation(summary))
         .sort(byRecency)
     );
+  }
+
+  /** All sessions of the person, also those that the list leaves out, as they stand now. */
+  everySession(): KnownSession[] {
+    const known = new Map<string, KnownSession>(
+      this.store.everySession().map((session) => [session.id, session]),
+    );
+    for (const { summary } of this.live.values())
+      if (isUserSession(summary)) known.set(summary.id, summary);
+    return [...known.values()];
   }
 
   /**

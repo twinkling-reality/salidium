@@ -33,6 +33,7 @@ import {
   type StoredEvent,
   type WayStep,
 } from '@salidium/protocol';
+import type { KnownSession } from '../storage/salidiumStore.ts';
 import { isUserSession, type SessionRegistry } from './sessionRegistry.ts';
 
 /** What stands behind "Ask another agent". Without it the question can only be copied. */
@@ -71,7 +72,12 @@ type Place = Pick<SessionSummary, 'worktree' | 'repoRoot'> & { cwd?: string | un
 /** The top of the working tree, or the folder in which the session was started. */
 export const rootOf = ({ worktree, repoRoot, cwd }: Place) =>
   worktree?.root ?? repoRoot ?? cwd ?? '';
-const mainOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
+const mainOf = ({
+  worktree,
+  repoRoot,
+  cwd,
+}: Omit<Place, 'worktree'> & { worktree?: { mainRoot: string } | undefined }) =>
+  worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
 /** Of a path that begins at a folder when it lies in it. */
 const isOutside = (below: string) => /^(?:[\\/]|[A-Za-z]:)/.test(below);
 
@@ -415,7 +421,7 @@ export class SessionPages {
 
   // ---- Other sessions of the same project
 
-  private know(summary: SessionSummary): void {
+  private know(summary: KnownSession): void {
     const { id, lastEventAt, latestSeq, title, titleSource } = summary;
     this.neighbours?.set(id, {
       id,
@@ -444,7 +450,7 @@ export class SessionPages {
     if (!since) return {};
     if (!this.neighbours) {
       this.neighbours = new Map();
-      for (const summary of this.registry.listSessions()) this.know(summary);
+      for (const summary of this.registry.everySession()) this.know(summary);
     }
     const [main, root] = [mainOf(state), rootOf(state)];
     const later = [...this.neighbours.values()]

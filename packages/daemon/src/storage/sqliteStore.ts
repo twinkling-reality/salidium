@@ -22,6 +22,7 @@ import type {
   CheckpointRow,
   HealthHistorySample,
   HistoryCleaningRecord,
+  KnownSession,
   RawRecordFingerprint,
   ReingestJob,
   RetentionDays,
@@ -1191,6 +1192,22 @@ export class SqliteStore implements SalidiumStore {
       ? total
       : (this.stmts.countSearchSessions.get(bound) as { n: number }).n;
     return { sessions, matched, total };
+  }
+
+  everySession(): KnownSession[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, provider_session_id AS providerSessionId, title, cwd, repo_root AS repoRoot,
+                started_at AS startedAt, last_event_at AS lastEventAt, latest_seq AS latestSeq,
+                json_extract(summary_json, '$.titleSource') AS titleSource,
+                json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot
+           FROM sessions WHERE ${REAL_SESSION} ORDER BY activity_at DESC, id DESC`,
+      )
+      .all() as Array<Record<string, string | number | null>>;
+    return rows.map(({ mainRoot, ...row }) => {
+      const known = Object.entries(row).filter(([, value]) => value !== null);
+      return { ...Object.fromEntries(known), ...(mainRoot ? { worktree: { mainRoot } } : {}) };
+    }) as KnownSession[];
   }
 
   listSessions(limit = SESSION_PAGE): SessionSummary[] {

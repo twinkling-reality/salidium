@@ -183,6 +183,20 @@ export interface SessionToClean {
   own: boolean;
 }
 
+/** A session as far as its names, its place and its last entry go. */
+export type KnownSession = Pick<
+  SessionSummary,
+  | 'id'
+  | 'providerSessionId'
+  | 'title'
+  | 'titleSource'
+  | 'cwd'
+  | 'repoRoot'
+  | 'startedAt'
+  | 'lastEventAt'
+  | 'latestSeq'
+> & { worktree?: { mainRoot: string } | undefined };
+
 export interface SalidiumStore {
   /** What the page of a session and the list keep beside its events. */
   readonly pages: PageTables;
@@ -231,6 +245,8 @@ export interface SalidiumStore {
   changesRange(sessionId: string, afterSeq: number, untilSeq: number): SemanticChange[];
   searchSessions(terms: string[], limit?: number): SessionSearchResult;
   listSessions(limit?: number): SessionSummary[];
+  /** What names each session of the person, the newest first. No summary is read whole for it. */
+  everySession(): KnownSession[];
   getSession(id: string): SessionSummary | undefined;
   usageTotals(internal: boolean): UsageTotals | undefined;
   /** Optional for injected stores; SQLite reconstructs old usage cooperatively after startup. */
