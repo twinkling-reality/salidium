@@ -124,6 +124,9 @@ export function runsForWords(command: string): boolean {
   return /\$\((?!\()|`/.test(asked);
 }
 
+/** Whether a text in quotes goes on behind a piece of a command. */
+export const goesOnInQuotes = (piece: string): boolean => /["']/.test(piece.replace(QUOTED, ''));
+
 /** Whether a piece of a command holds both ends of each of its brackets. */
 export function hasBothEnds(piece: string): boolean {
   const open: string[] = [];

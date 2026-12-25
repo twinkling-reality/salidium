@@ -83,7 +83,11 @@ const grouped = new Intl.NumberFormat('en-GB');
 /** A number of things, as it is read: 5,000. */
 const num = (n: number) => grouped.format(n);
 /** `vitest run` says itself that it is a run. */
-const runOf = (check: string) => `${check.endsWith(' run') ? '' : 'run of '}${cut(check, 60)}`;
+const runOf = (check: string, runs = 1) => {
+  const [name, more] = [cut(check, 60), runs > 1];
+  if (check.endsWith(' run')) return more ? `${num(runs)} ${name}s` : name;
+  return `${more ? `${num(runs)} runs` : 'run'} of ${name}`;
+};
 const many = (n: number, one: string) => `${num(n)} ${n === 1 ? one : `${one}s`}`;
 const both = (list: readonly string[]) =>
   list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list.join('');
@@ -368,18 +372,24 @@ type Limits = {
   readonly [name in Exclude<keyof ShortRun, Plain> | 'partly']: Limit | undefined;
 };
 
-const inFolder = ({ name, inside }: RunFolder) => {
+const inFolder = ({ name, inside, several }: RunFolder) => {
+  if (several) return 'in several folders';
   if (!name) return inside ? 'in the folder of the session' : 'in a folder that is not recorded';
   return inside ? `in the folder “${name}”` : `in another folder, “${name}”`;
 };
 /** The run of a check. Its folder stands there when its name alone could mean another one. */
-const runIn = (check: string, where?: RunFolder) =>
-  `${runOf(check)}${where ? ` ${inFolder(where)}` : ''}`;
+const runIn = (check: string, where?: RunFolder, runs?: number) =>
+  `${runOf(check, runs)}${where ? ` ${inFolder(where)}` : ''}`;
+
+type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere' | 'lateRuns'>;
+/** The run with a result after which a file changed, or those that nobody can tell apart. */
+const lastRun = ({ late = '', lateAgain, lateWhere, lateRuns }: Late) =>
+  `last ${lateAgain ? 'completed ' : ''}${runIn(late, lateWhere, lateRuns)}`;
 
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
   const { broke, part, conflict, sum, where, again, end, counts, why } = run;
-  const runs = `${sum && sum > 1 ? sum : 'several'} runs`;
+  const summed = `${sum && sum > 1 ? sum : 'several'} runs`;
   const over =
     why === 'timeout'
       ? 'The command exceeded its time limit'
@@ -397,9 +407,20 @@ const limitsOf = (run: ShortRun): Limits => {
     sum:
       sum === undefined
         ? undefined
-        : { page: `Combined numbers of ${runs}.`, line: `${runs} combined`, as: 'note' },
+        : { page: `Combined numbers of ${summed}.`, line: `${summed} combined`, as: 'note' },
+    runs:
+      run.runs && counts
+        ? {
+            page: `Salidium could not separate the numbers of these ${num(run.runs)} runs.`,
+            line: `${num(run.runs)} runs`,
+            as: 'note',
+          }
+        : undefined,
     where: where && {
-      page: where.name ? `Run ${inFolder(where)}.` : 'The folder in which it ran is not recorded.',
+      page:
+        where.name || where.several
+          ? `Run ${inFolder(where)}.`
+          : 'The folder in which it ran is not recorded.',
       line: ` ${inFolder(where)}`,
       as: 'behind',
     },
@@ -524,7 +545,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
 
   const among = ({ check, among: others, amongMore: more, amongStep }: ShortRun) => {
     if (!others) return undefined;
-    const names = [check, ...others, ...(more ? [`${num(more)} more`] : [])];
+    const all = [check, ...others];
+    const runs = (name: string) => all.filter((one) => one === name).length;
+    const once = [...new Set(all)];
+    if (once.length === 1 && others.length && !more && !amongStep)
+      return s(
+        `One of the ${num(all.length)} runs of ${check} failed. The record does not show which one.`,
+      );
+    const names = [
+      ...once.map((name) => (runs(name) > 1 ? `${name} (${num(runs(name))} runs)` : name)),
+      ...(more ? [`${num(more)} more`] : []),
+    ];
     return s(
       amongStep || !others.length
         ? `The command failed. The record does not show whether ${names.join(', ')} or another step of it failed.`
@@ -532,9 +563,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     );
   };
   const noted = (name: keyof Limits) => (run: ShortRun) => maybe(limitsOf(run)[name]?.page);
-  const [partly, sum, part, broke, conflict, place] = [
+  const [partly, sum, joined, part, broke, conflict, place] = [
     noted('partly'),
     noted('sum'),
+    noted('runs'),
     noted('part'),
     noted('broke'),
     noted('conflict'),
@@ -702,7 +734,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     why: whyHere,
     /** All that a run needs beside its numbers, in this order. */
     notes: (page: SessionPage, run: Run): Sentence[] =>
-      [among, sum, partly, part, broke, conflict, place]
+      [among, sum, joined, partly, part, broke, conflict, place]
         .map((note) => note(run))
         .concat(whyHere(page, run))
         .filter((one) => one !== undefined),
@@ -1030,14 +1062,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       answer && parts.length > 1
         ? s(`Full answer, ${num(countWords(answer.text))} words`)
         : undefined,
-    late: ({
-      late,
-      lateAgain,
-      lateWhere,
-    }: Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere'>) =>
-      late
-        ? s(`Changed after the last ${lateAgain ? 'completed ' : ''}${runIn(late, lateWhere)}`)
-        : undefined,
+    late: (file: Late) => (file.late ? s(`Changed after the ${lastRun(file)}`) : undefined),
     /** Words, lines or an output that Salidium did not keep, because of where they came from. */
     withheld: ({ withheld, text }: { withheld?: true; text?: string }) =>
       withheld &&
@@ -1221,7 +1246,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         late.gone ?? 'none'
       ];
       return s(
-        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runIn(late.check, late.where)}`,
+        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runIn(late.check, late.where, late.runs)}`,
       );
     },
     latest: ({ requests, latest }: SessionRow) =>

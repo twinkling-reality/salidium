@@ -128,6 +128,7 @@ function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
       more: Math.max(0, changed.length + more - 2),
       check: cut(run.check, 60),
       ...(where ? { where: { ...where, name: cut(where.name, 40) } } : {}),
+      ...(run.runs ? { runs: run.runs } : {}),
       ...(run.again ? { again: true } : {}),
       ...(gone ? { gone: !more && gone === changed.length ? 'all' : 'some' } : {}),
     },

@@ -54,10 +54,14 @@ export type Why =
   | 'open'
   | 'withheld';
 
-/** Where a check ran. Without a name: in the folder of the session (`inside`), or not recorded. */
+/**
+ * Where a check ran. Without a name: in the folder of the session (`inside`), in several folders, or
+ * not recorded.
+ */
 export interface RunFolder {
   name: string;
   inside: boolean;
+  several?: true;
 }
 
 /**
@@ -67,6 +71,8 @@ export interface RunFolder {
 export interface ShortRun {
   /** Core's name of the check, without folder and wrappers. */
   check: string;
+  /** Its command ran it so many times, and nobody can tell their results apart. */
+  runs?: number;
   /** The piece of the command line as it was typed, to show. What runs it again is `Run.rerun`. */
   command: string;
   at: string;
@@ -253,10 +259,12 @@ export interface ChangedFile {
   /**
    * The check after whose last run with a result it changed. `lateAgain`: a later run of it has none.
    * `lateWhere`: where that run took place, when another run on the page has the same name.
+   * `lateRuns`: as `ShortRun.runs`.
    */
   late?: string;
   lateAgain?: true;
   lateWhere?: RunFolder;
+  lateRuns?: number;
   /** The person changed an edit of the agent before allowing it. */
   yours?: true;
   /** It holds credentials, so its lines were never kept. */
@@ -525,14 +533,15 @@ export interface SessionRow {
   apart?: Apart;
   /**
    * Files that changed after the last run of `check` with a result, two of them by name. `again`: a
-   * later run of it has none. `where`: as in `ChangedFile`. `gone`: whether all of these files or some
-   * of them were deleted.
+   * later run of it has none. `where`, `runs`: as in `ChangedFile`. `gone`: whether all of these files
+   * or some of them were deleted.
    */
   late?: {
     names: Array<{ name: string; kind: 'code' | 'text' }>;
     more: number;
     check: string;
     where?: RunFolder;
+    runs?: number;
     again?: true;
     gone?: 'all' | 'some';
   };

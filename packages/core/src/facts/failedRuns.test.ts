@@ -250,9 +250,7 @@ describe('a command that failed, with another step behind its check', () => {
 
   it('names no folder when nobody knows in which of them a check failed', () => {
     const { line } = ran('cd web && npm test && cd ../api && npm test', '');
-    expect(line).toBe(
-      'One of these checks failed: npm test and npm test. The record does not show which one.',
-    );
+    expect(line).toBe('One of the 2 runs of npm test failed. The record does not show which one.');
     const same = ran('cd web && npm run lint && npm test', '').line;
     expect(same).toContain('Run in the folder “web”.');
   });
@@ -358,7 +356,7 @@ describe('what stands behind a check and cannot have failed in its place', () =>
     const { group, line } = ran('(cd web && npm run lint) && (cd api && npm run lint)', 'No\n');
     expect(group).toBe('red');
     expect(line).toBe(
-      'One of these checks failed: npm run lint and npm run lint. The record does not show which one.',
+      'One of the 2 runs of npm run lint failed. The record does not show which one.',
     );
   });
 
@@ -405,6 +403,70 @@ describe('a command with thousands of steps', () => {
     expect(ran(`npm test${';'.repeat(3_000)}`, 'some words\n').line).not.toMatch(/^failed/);
     // What it printed itself says so also there.
     expect(ran(`npm test${many}`, 'Tests: 2 failed\n').group).toBe('red');
+  });
+});
+
+describe('a check that ran more than once in one command', () => {
+  // The judge cannot tell these apart and joins their names.
+  const node = (passed: number) => `# tests ${passed}\n# pass ${passed}\n# fail 0\n`;
+  const after = (command: string, output: string, exitCode = 0) => {
+    const { page, row } = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      b.command('c1', command, output, { exitCode }),
+      b.edit('e1', '/repo/app/src/size.ts', 1, 1),
+    ]);
+    return {
+      check: page.facts.runs.map(({ check }) => check),
+      said: [say.changedAfter(row), ...page.files.list.map(say.late)],
+    };
+  };
+
+  it('has its name once, with the number of its runs', () => {
+    expect(after('npm test; npm test', node(3) + node(4))).toEqual({
+      check: ['npm test'],
+      said: [
+        'size.ts changed after the last 2 runs of npm test',
+        'Changed after the last 2 runs of npm test',
+      ],
+    });
+    // Two different ones both stand there.
+    expect(after('npm test; npm run test:unit; npm test', node(3))).toEqual({
+      check: ['npm test and npm run test:unit'],
+      said: [
+        'size.ts changed after the last run of npm test and npm run test:unit',
+        'Changed after the last run of npm test and npm run test:unit',
+      ],
+    });
+  });
+
+  it('is named once where one of its runs failed, and nobody knows which', () => {
+    expect(ran('npm test && npm test', '').line).toBe(
+      'One of the 2 runs of npm test failed. The record does not show which one.',
+    );
+    expect(ran('npm test && npm run lint && npm test', '').line).toBe(
+      'One of these checks failed: npm test (2 runs) and npm run lint. The record does not show which one.',
+    );
+    expect(ran('npm test && npm test && npm run deploy', '').line).toBe(
+      'The command failed. The record does not show whether npm test (2 runs) or another step of it failed.',
+    );
+  });
+
+  it('names no folder as not recorded when its runs were in several', () => {
+    const { line, page } = ran('cd a && npm test && cd ../b && npm test', node(3) + node(4), 0);
+    expect(line).toBe('7 passed (2 runs) in several folders');
+    expect(page.facts.runs.map((run) => say.notes(page, run))).toEqual([
+      ['Salidium could not separate the numbers of these 2 runs.', 'Run in several folders.'],
+    ]);
+    const unknown = ran('cd $A && npm test && npm test', node(3) + node(4), 0);
+    expect(unknown.line).toBe('7 passed (2 runs) in a folder that is not recorded');
+  });
+
+  it('keeps the sign that joins names where it stands in its own words', () => {
+    const part = 'npx vitest run -t "a + b"';
+    expect(after(part, PASSED).check).toEqual(['vitest run -t "a + b"']);
+    expect(after(`${part}; npm test`, node(3)).check).toEqual([
+      'vitest run -t "a + b" and npm test',
+    ]);
   });
 });
 

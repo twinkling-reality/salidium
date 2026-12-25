@@ -38,6 +38,7 @@ import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import {
   complained,
+  goesOnInQuotes,
   goesToFolder,
   hasBothEnds,
   isEndless,
@@ -180,11 +181,29 @@ function whyOf(is: Verification, call: Activity | undefined, counts?: Counts): W
   return keptNothing(call) ? 'withheld' : 'unread';
 }
 
-/** The judge joins the names of runs that he cannot tell apart. */
-const partsOf = ({ check, command }: Verification) => (check ?? command).split(' + ');
+/** The judge joins the names of runs that he cannot tell apart. In quotes his sign is a part of a name. */
+function partsOf({ check, command }: Verification): string[] {
+  const parts: string[] = [];
+  for (const piece of (check ?? command).split(' + ')) {
+    const last = parts.at(-1);
+    if (last !== undefined && goesOnInQuotes(last)) parts[parts.length - 1] = `${last} + ${piece}`;
+    else parts.push(piece);
+  }
+  return parts;
+}
 /** What a check is called on the page. Some name a hundred files. */
 const named = (check: string) => cut(check, 200);
-const nameOfRun = ({ is }: Checked) => named(is.check ?? is.command);
+/** Each check of a run once. */
+function nameOfRun({ is }: Checked): string {
+  const names = [...new Set(partsOf(is))];
+  const last = names.pop() ?? '';
+  return named(names.length ? `${names.join(', ')} and ${last}` : last);
+}
+/** One command ran the same check so many times, and nobody can tell their results apart. */
+function timesOf({ is }: Checked): number | undefined {
+  const parts = partsOf(is);
+  return parts.length > 1 && new Set(parts).size === 1 ? parts.length : undefined;
+}
 
 /** A command as far as it is recorded: from its event when it is too long for the state. */
 export function commandOf({ input, callId }: Activity, { commands }: Told): string | undefined {
@@ -395,10 +414,12 @@ export function shortRun(
   const places = placesOf(state, is, told);
   const command = isShared(one) ? places?.whole : places && pieceOf(places);
   const [again] = tries;
+  const runs = timesOf(one);
   // Of checks in several folders nobody knows in which one it failed.
   const isApart = among && is.others?.some(({ folder }) => folder !== is.folder);
   return {
     check: nameOfRun(one),
+    ...(runs ? { runs } : {}),
     ...shownCommand(command ?? is.command, longest),
     at: is.at,
     end,
@@ -410,7 +431,7 @@ export function shortRun(
     ...(isContrary(is) ? { conflict: true } : {}),
     // Of a run without any result nobody knows what it covered.
     ...(is.scope === 'partial' && is.method === 'test' && (counts || !why) ? { part: true } : {}),
-    ...(isApart ? {} : whereOf(state, is)),
+    ...(isApart ? {} : whereOf(state, is, places)),
     ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
@@ -475,9 +496,18 @@ function rerunOf(
 }
 
 /** Where a run took place, when that was not the folder of the session. */
-function whereOf({ cwd }: RunState, { folder }: Pick<Verification, 'folder'>): Pick<Run, 'where'> {
+function whereOf(
+  { cwd }: RunState,
+  { folder }: Pick<Verification, 'folder'>,
+  places?: Places,
+): Pick<Run, 'where'> {
   if (folder === undefined || folder === cwd) return {};
-  if (folder === null) return { where: { name: '', inside: false } };
+  if (folder === null) {
+    // Of runs in several folders the judge names none.
+    const all = new Set(places?.own.map((one) => one.folder));
+    const several = all.size > 1 && !all.has(null) ? { several: true as const } : {};
+    return { where: { name: '', inside: false, ...several } };
+  }
   if (!cwd || !isWithinFolder(cwd, folder))
     return { where: { name: nameOf(folder), inside: false } };
   const name = pathBelow(cwd, folder);
@@ -952,7 +982,7 @@ function lastLines(
 }
 
 /** What a file says of the run after which it changed. */
-type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere'>;
+type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere' | 'lateRuns'>;
 
 export function changedFile(
   state: RunState,
@@ -1098,21 +1128,23 @@ export function lateFiles(
   state: RunState,
   list: readonly LastRun[],
   { sure }: Work,
+  told: Told,
 ): Map<string, Late> {
   const late = new Map<string, Late>();
   const runs = list.map((one) => ({
     ...one,
     check: nameOfRun(one.run),
-    ...whereOf(state, one.run.is),
+    ...whereOf(state, one.run.is, placesOf(state, one.run.is, told)),
   }));
   for (const one of runs) {
-    const lateWhere = folderAmong(runs, one);
+    const [lateWhere, lateRuns] = [folderAmong(runs, one), timesOf(one.run)];
     for (const file of sure)
       if (!late.has(file.path) && !beganAfter(one.run.is, file))
         late.set(file.path, {
           late: one.check,
           ...(one.tries.length ? { lateAgain: true } : {}),
           ...(lateWhere ? { lateWhere } : {}),
+          ...(lateRuns ? { lateRuns } : {}),
         });
   }
   return late;
