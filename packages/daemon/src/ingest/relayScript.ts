@@ -63,6 +63,12 @@ PATH='${shellQuote(relayPath)}'; export PATH
 # The variable is set only by the explainer.
 [ -n "$SALIDIUM_INTERNAL" ] && exit 0
 HOME_DIR='${shellQuote(home)}'
+# Nothing can be made or seen inside a folder without its rights, so the outer one gets them first.
+make_pending() {
+  chmod 700 "$HOME_DIR/spool" 2>/dev/null
+  mkdir -p "$PENDING" 2>/dev/null
+  chmod 700 "$PENDING" 2>/dev/null
+}
 # A pause is one marker test before stdin is read. Its JSON lease is cleared by a running daemon or
 # any later CLI command; the relay itself stays fork-free on this path and does not pretend to own a clock.
 [ -e "$HOME_DIR/${HOOK_PAUSE_FILE}" ] && exit 0
@@ -98,7 +104,7 @@ if [ "$1" = "--send" ]; then
       printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
     fi
   fi
-  DAEMON_JSON="$HOME_DIR/daemon.json"; SPOOL_DIR="$HOME_DIR/spool"; PENDING="$SPOOL_DIR/pending"
+  DAEMON_JSON="$HOME_DIR/daemon.json"; PENDING="$HOME_DIR/spool/pending"
   if [ -r "$DAEMON_JSON" ]; then
     # Port and token from one reading of the file, so they always belong to the same daemon. The
     # first of each counts. Only digits and only a whole hexadecimal token go on to curl.
@@ -123,7 +129,7 @@ if [ "$1" = "--send" ]; then
         && rm -f "$FILE" && exit 0
     fi
   fi
-  mkdir -p "$PENDING" 2>/dev/null && chmod 700 "$SPOOL_DIR" "$PENDING" 2>/dev/null
+  make_pending
   # Every sender owns one file. Publishing it with a same-directory rename is atomic, so a drain
   # can never observe interleaved or partially-written envelopes from concurrent hooks.
   READY="\${FILE%.json}.ready.json"
@@ -253,8 +259,7 @@ case "$PROVIDER" in
   *) PROVIDER_FILE="$PROVIDER";;
 esac
 PENDING="$HOME_DIR/spool/pending"
-[ -d "$PENDING" ] && [ -w "$PENDING" ] && [ -x "$PENDING" ] ||
-  { mkdir -p "$PENDING" 2>/dev/null && chmod 700 "$HOME_DIR/spool" "$PENDING" 2>/dev/null; }
+[ -d "$PENDING" ] && [ -w "$PENDING" ] && [ -x "$PENDING" ] || make_pending
 # On one computer the second and the process number already tell two hooks apart, but containers
 # that share this folder count their processes on their own. Linux hands out random numbers as a
 # file, and the shell of macOS has them as a variable.
