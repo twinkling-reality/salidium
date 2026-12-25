@@ -150,4 +150,28 @@ describe('the styles of the pages', () => {
       for (const [, name = ''] of read(`styles/${file}.css`).matchAll(/var\((--[\w-]+)\)/g))
         expect(set, `${name} in ${file}.css`).toContain(name);
   });
+
+  it('leave the page and the list alone in the sheet of the panels, which is loaded beside them', () => {
+    const ui = new URL('../', import.meta.url).pathname;
+    const read = (path: string) => readFileSync(join(ui, path), 'utf8');
+    const classes = (text: string) => text.match(/\b(?:sp|is)-[\w-]+/g) ?? [];
+    const ofPages = new Set(
+      ['session', 'sessions'].flatMap((folder) =>
+        readdirSync(join(ui, 'components', folder))
+          .filter((path) => path.endsWith('.tsx') && !path.endsWith('.test.tsx'))
+          .flatMap((path) => classes(read(`components/${folder}/${path}`))),
+      ),
+    );
+    // A page asks whether one is open, and has none in it.
+    ofPages.delete('sp-panel');
+    const sheet = read('styles/panels.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    const reaching = Array.from(sheet.matchAll(/([^{}]+)\{/g), ([, selector = '']) =>
+      // A comma inside of `:is()` begins no selector of its own.
+      selector.replace(/\([^()]*\)/g, (all) => all.replaceAll(',', ' ')).split(','),
+    )
+      .flat()
+      .filter((selector) => classes(selector).length > 0)
+      .filter((selector) => classes(selector).every((name) => ofPages.has(name)));
+    expect(reaching).toEqual([]);
+  });
 });

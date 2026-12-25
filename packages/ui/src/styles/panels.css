@@ -337,7 +337,7 @@
   margin-top: 0;
 }
 
-.sp-ends {
+.sp-phase {
   display: flex;
   justify-content: space-between;
 }

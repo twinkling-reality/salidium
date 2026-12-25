@@ -757,6 +757,20 @@ test.describe('beside a session', () => {
     expect(heights.filter((of) => of > 1.5)).toEqual([]);
   });
 
+  test('a line in it that is too long ends in dots', async ({ page, daemon }) => {
+    const ends = { title: 'Before the office gets the two files of this month', points: 2 };
+    const row = { ...passed.row, ends };
+    await openList(page, daemon, [session('long', 1, { row })], { at: 'long' });
+    const line = page.locator('.sp-beside .sp-ends').first();
+    await expect(line).toContainText(ends.title);
+    // Only the text of a block gets them, and nothing says so when another sheet lays the line out.
+    const [display, dots, tooLong] = await line.evaluate((one) => {
+      const { display, textOverflow } = getComputedStyle(one);
+      return [display, textOverflow, one.scrollWidth > one.clientWidth];
+    });
+    expect([display, dots, tooLong]).toEqual(['block', 'ellipsis', true]);
+  });
+
   test('a session that is folded away stands there opened', async ({ page, daemon }) => {
     const many = Array.from({ length: 40 }, (_, at) => session(`s${at}`, at));
     await openList(page, daemon, many, { at: 's30' });

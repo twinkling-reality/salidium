@@ -258,7 +258,7 @@ function Maintenance({ at }: { at: NonNullable<Health['maintenance']> }) {
       role={isFailure ? 'alert' : 'status'}
       aria-live={isFailure ? 'assertive' : 'polite'}
     >
-      <p className="sp-ends">
+      <p className="sp-phase">
         <b>{PHASES[at.phase] ?? 'Running'}</b>
         {at.progress !== null && <span>{Math.round(at.progress * 100)}%</span>}
       </p>
