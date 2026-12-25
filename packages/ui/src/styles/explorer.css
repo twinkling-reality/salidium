@@ -2980,7 +2980,6 @@
    Flush-Docked Right Inspector + 1-Click Live Code Pane
    ========================================================================== */
 .ex-inspector-pane {
-  --hover-row: var(--ex-surface-2);
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -3474,7 +3473,6 @@
    Expandable Right Studio Drawer (Local edits, Repo health, History, Compare)
    ========================================================================== */
 .ex-studio-drawer {
-  --hover-row: var(--ex-surface-2);
   min-width: 0;
   min-height: 0;
   display: flex;

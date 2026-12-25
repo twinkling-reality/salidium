@@ -25,7 +25,7 @@ export function FirstRun() {
   const publishToolbar = usePublishedHeight('--topbar-space');
   const ingestTriggerRef = useRef<HTMLButtonElement>(null);
   return (
-    <div className={`first-run ${settingsOpen || statsOpen || ingestOpen ? 'has-inspector' : ''}`}>
+    <div className="first-run">
       <div className="main-empty first-run-main">
         <div className="toolbar topbar first-run-actions topbar-right" ref={publishToolbar}>
           <TopbarStatusPills />
