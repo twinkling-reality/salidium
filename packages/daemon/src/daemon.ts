@@ -107,6 +107,7 @@ import {
   retentionInForce,
   updateOperationalConfig,
 } from './operations/configuration.ts';
+import { shortOfRoom } from './operations/diskRoom.ts';
 import { writePrivateJsonAtomic } from './operations/files.ts';
 import {
   createHealthSnapshot,
@@ -813,13 +814,18 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       now,
     });
   };
-  const operationsOverview = (): OperationsOverview => ({
-    contractVersion: 1,
-    config: operationalConfig(),
-    health: operationsSnapshot(),
-    alerts: readLocalAlerts(config.home),
-  });
   let refreshHealthSampling: (() => void) | undefined;
+  let saidShortOfRoom = false;
+  const operationsOverview = (): OperationsOverview => {
+    // The alerts are judged with each sample. A disk that filled up since then is said now, too.
+    if (saidShortOfRoom !== (shortOfRoom(config.home) !== undefined)) refreshHealthSampling?.();
+    return {
+      contractVersion: 1,
+      config: operationalConfig(),
+      health: operationsSnapshot(),
+      alerts: readLocalAlerts(config.home),
+    };
+  };
   const applyOperationalConfig = (): EffectiveOperationalConfig => {
     // Before the limit: should the file change in between, the next cleanup compares the two again.
     const stamp = configurationStamp(configBackend.read().stored);
@@ -1554,6 +1560,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         }
         const failure = storeWriteFailure();
         saidUnwritable = failure !== undefined;
+        saidShortOfRoom = shortOfRoom(config.home) !== undefined;
         void evaluateLocalAlerts(config.home, snapshot, effective, {
           writeFailure: failure,
           ...(effective.values.alerts.nativeNotifications.value ? { sink: alertSink } : {}),

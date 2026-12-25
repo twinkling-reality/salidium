@@ -16,9 +16,13 @@ import { reusableBytes } from '../storage/compactionRoom.ts';
 import { historyHolder } from '../storage/historyClaim.ts';
 import { STORAGE_LAYOUT_VERSION } from '../storage/sqliteEncoding.ts';
 import type { WriteFailure } from '../storage/writeFailure.ts';
+import { roomAdvice, shortOfRoom } from './diskRoom.ts';
 import { readJsonFile, writePrivateJsonAtomic } from './files.ts';
 
-/** The key of the alert that says that nothing can be stored. */
+/**
+ * The key of the alert that says that nothing can be stored, or soon may not be. With a key for each,
+ * the one about little room would end with an all-clear when the disk is full.
+ */
 const STORE_WRITE_ALERT = 'store-writes';
 
 const MAX_RETAINED_ALERTS = 100;
@@ -149,6 +153,7 @@ function conditions(
 ): Condition[] {
   const values = config.values;
   const out: Condition[] = [];
+  const room = shortOfRoom(home);
   if (writeFailure) {
     const later =
       'It keeps trying, and reads what it misses from the files of your agents later, as far as those could be written.';
@@ -168,7 +173,16 @@ function conditions(
       recoveryTitle: 'Salidium can store again',
       recoveryDetail: 'What was waiting is stored. No action is needed.',
     });
-  }
+  } else if (room !== undefined)
+    out.push({
+      key: STORE_WRITE_ALERT,
+      kind: 'daemon-health',
+      severity: 'warning',
+      title: 'The disk is almost full',
+      detail: roomAdvice(room),
+      recoveryTitle: 'There is room on the disk again',
+      recoveryDetail: 'Salidium records as before. No action is needed.',
+    });
   const lastGap = snapshot.gaps.recoveredEpisodes
     .filter((episode) => episode.reason !== REQUESTED_PAUSE)
     .at(-1);

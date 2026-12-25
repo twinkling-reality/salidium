@@ -7,6 +7,8 @@ import {
   diagnosticManifest,
   readDaemonJson,
   readSettings,
+  roomAdvice,
+  shortOfRoom,
 } from '@salidium/daemon';
 import { PROTOCOL_VERSION } from '@salidium/protocol';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
@@ -170,6 +172,9 @@ export async function doctorCommand(options: {
   lines.push(`store ${store.charAt(0).toLowerCase()}${store.slice(1)}`);
   const storeProblem = storeProblemNow();
   if (storeProblem) lines.push(`${storeProblem}. ${storeDamageAdvice()}`);
+  const room = shortOfRoom(salidiumHome);
+  const diskProblem = room === undefined ? null : roomAdvice(room);
+  if (diskProblem) lines.push(`the disk is almost full. ${diskProblem}`);
   lines.push(...gapLines(collection.gaps));
   if (collection.state === 'paused' && !collection.pause)
     lines.push(
@@ -180,7 +185,9 @@ export async function doctorCommand(options: {
       ? 4
       : problems
         ? 1
-        : collection.health === 'attention' || (collection.state === 'paused' && !collection.pause)
+        : diskProblem ||
+            collection.health === 'attention' ||
+            (collection.state === 'paused' && !collection.pause)
           ? 3
           : 0;
   let bundle:
@@ -231,6 +238,7 @@ export async function doctorCommand(options: {
         validations,
         settingsProblem: settingsProblem ?? null,
         serviceProblem: serviceProblem ?? null,
+        diskProblem,
         providers: providerResults,
         stores: storeResults,
         collection,
