@@ -727,16 +727,23 @@ describe('reducer: a code of -1 as 0.9.0 stored it for Codex', () => {
 });
 
 describe('reducer: the task of a helper as 0.9.0 stored it for Codex', () => {
-  it('is no request of the person, and ends none', () => {
+  const requests = (provider: string) => {
     const b = new EventBuilder();
+    const byHelper = { agentId: 'h1', source: { provider, channel: 'hook' } } as const;
     const { state } = run([
       b.sessionStarted(),
       b.turnStarted('Let a helper write euro on the label'),
-      { ...b.turnStarted('Write euro on the label'), agentId: 'h1' },
+      { ...b.turnStarted('Write euro on the label'), ...byHelper },
     ]);
-    expect(state.turns.map(({ prompt, endedAt }) => [prompt, endedAt])).toEqual([
-      ['Let a helper write euro on the label', undefined],
-    ]);
+    return state.turns.map(({ prompt, endedAt }) => [prompt, endedAt]);
+  };
+
+  it('is no request of the person, and ends none', () => {
+    expect(requests('codex')).toEqual([['Let a helper write euro on the label', undefined]]);
+  });
+
+  it('is not said of another program, where nothing is known of such an entry', () => {
+    expect(requests('claude-code')).toHaveLength(2);
   });
 });
 
