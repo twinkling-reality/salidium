@@ -18,11 +18,12 @@ import { refusedReads } from '@salidium/core';
 import type { Heard, SessionPage, StoredEvent } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  type AnotherAgent,
   type AskHands,
   askArguments,
   askEnvironment,
   askQuestion,
-  createAsker,
+  createAnotherAgent,
   emptyAsked,
   notOffered,
   readAnswer,
@@ -81,7 +82,10 @@ modes[process.env.STAND_IN]();
 let root: string;
 let folder: string;
 let hands: AskHands & {
-  answers: Array<[string, string, Heard]>;
+  answers: Array<[string, Heard & { turnId: string }]>;
+  /** Deletes a session, and ends the daemon. */
+  remove(id: string): void;
+  end(): void;
   helpers: string[];
   warned: string[];
 };
@@ -129,15 +133,19 @@ const kept = () => readdirSync(join(root, 'home', '.salidium', 'asked'));
 /** Asks once and gives what the page of the session says then. */
 async function ask(mode: string) {
   hands.computer.environment.STAND_IN = mode;
-  const asker = createAsker(hands);
+  const asker = createAnotherAgent(hands);
   expect(await asker.start('s1')).toBeUndefined();
   expect(asker.ask(page()).state).toBe('looking');
-  await vi.waitFor(() => expect(asker.ask(page()).state).not.toBe('looking'), 20_000);
-  const { file, since, ...shown } = asker.ask(page());
+  const { file, since, ...shown } = await over(asker);
   expect(file).toBe('/the/original.jsonl');
   return shown;
 }
-const answer = () => hands.answers[0]?.[2];
+/** Waits until the page says that nobody looks any more, and gives what it says then. */
+async function over(agent: AnotherAgent, id = 's1') {
+  await vi.waitFor(() => expect(agent.ask(page(id)).state).not.toBe('looking'), 20_000);
+  return agent.ask(page(id));
+}
+const answer = () => hands.answers[0]?.[1];
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'salidium-ask-')));
@@ -146,7 +154,9 @@ beforeEach(() => {
     mkdirSync(dir, { recursive: true });
   writeFileSync(join(root, 'bin', 'claude'), STAND_IN);
   chmodSync(join(root, 'bin', 'claude'), 0o700);
-  const answers: Array<[string, string, Heard]> = [];
+  const answers: Array<[string, Heard & { turnId: string }]> = [];
+  const ending = new AbortController();
+  const removals: Array<(id: string) => void> = [];
   const helpers: string[] = [];
   const warned: string[] = [];
   hands = {
@@ -167,8 +177,14 @@ beforeEach(() => {
       event('turn.started', { seq: 4, prompt: 'Rename all keys' }),
       event('agent.message', { seq: 5, text: 'Done.' }),
     ],
-    answered: (...all) => answers.push(all),
-    changed: vi.fn(),
+    writeAnswer: (...all) => answers.push(all),
+    announce: vi.fn(),
+    subscribeRemovals: (removed) => removals.push(removed),
+    ending: ending.signal,
+    remove: (id) => {
+      for (const removed of removals) removed(id);
+    },
+    end: () => ending.abort(),
     warn: (what) => warned.push(what),
   };
 });
@@ -247,8 +263,8 @@ describe('asking', () => {
     expect(hands.answers).toEqual([
       [
         's1',
-        't1',
         {
+          turnId: 't1',
           at: expect.any(String),
           seq: 5,
           seconds: expect.any(Number),
@@ -258,7 +274,7 @@ describe('asking', () => {
         },
       ],
     ]);
-    expect(hands.changed).toHaveBeenCalledTimes(2);
+    expect(hands.announce).toHaveBeenCalledTimes(2);
     expect(kept()).toEqual([]);
   });
 
@@ -295,7 +311,7 @@ describe('asking', () => {
       state: 'failed',
       failed: 'ended',
     });
-    const asker = createAsker(hands);
+    const asker = createAnotherAgent(hands);
     expect(asker.ask(page())).toMatchObject({ can: 'copy', because: 'no-lock' });
     expect(await asker.start('s1')).toBe('no-lock');
     appendFileSync(join(root, 'bin', 'claude'), '\n// A later version.\n');
@@ -317,10 +333,11 @@ describe('asking', () => {
 
   it.each(['slow', 'deaf'])('ends a %s program when the person presses Stop', async (mode) => {
     hands.computer.environment.STAND_IN = mode;
-    const asker = createAsker(hands);
+    const asker = createAnotherAgent(hands);
     await asker.start('s1');
     await waits();
-    await asker.stop('s1');
+    asker.stop('s1');
+    await over(asker);
     expect(notes().map(([what]) => what)).toContain('term');
     expect(runs(noted('call').pid)).toBe(false);
     expect(asker.ask(page())).toMatchObject({ can: 'start', state: 'failed', failed: 'stopped' });
@@ -330,7 +347,7 @@ describe('asking', () => {
 
   it('answers one question at a time, and tells every page that waited for the place', async () => {
     hands.computer.environment.STAND_IN = 'slow';
-    const asker = createAsker(hands);
+    const asker = createAnotherAgent(hands);
     expect(await Promise.all([asker.start('s1'), asker.start('s1'), asker.start('s2')])).toEqual([
       undefined,
       'busy',
@@ -338,32 +355,36 @@ describe('asking', () => {
     ]);
     expect(asker.ask(page('s2'))).toMatchObject({ can: 'start', because: 'busy' });
     await waits();
-    await asker.stop('s2');
+    asker.stop('s2');
     expect(asker.ask(page()).state).toBe('looking');
-    expect(hands.changed).toHaveBeenCalledTimes(1);
-    await asker.stop('s1');
-    expect(vi.mocked(hands.changed).mock.calls).toEqual([['s1'], ['s1'], ['s2']]);
+    expect(hands.announce).toHaveBeenCalledTimes(1);
+    asker.stop('s1');
+    await over(asker);
+    expect(vi.mocked(hands.announce).mock.calls).toEqual([['s1'], ['s1'], ['s2']]);
     expect(asker.ask(page('s2')).because).toBeUndefined();
     expect(hands.helpers).toHaveLength(1);
     expect(await asker.start('s2')).toBeUndefined();
-    await asker.close();
+    hands.end();
+    await over(asker, 's2');
+    expect(await asker.start('s1')).toBe('busy');
   });
 
-  it.each(['drop', 'close'] as const)('says and keeps nothing after %s', async (how) => {
+  it.each(['remove', 'end'] as const)('says and keeps nothing after %s', async (how) => {
     hands.computer.environment.STAND_IN = 'slow';
-    const asker = createAsker(hands);
+    const asker = createAnotherAgent(hands);
     await asker.start('s1');
     await waits();
-    await asker[how]('s1');
+    hands[how]('s1');
+    await over(asker);
     expect(runs(noted('call').pid)).toBe(false);
     expect(asker.ask(page())).toEqual({ can: 'start', file: '/the/original.jsonl' });
-    expect(hands.changed).toHaveBeenCalledTimes(1);
+    expect(hands.announce).toHaveBeenCalledTimes(1);
     expect(hands.answers).toEqual([]);
     expect(kept()).toEqual([]);
   });
 
   it('starts nothing for a request that is answered, stopped at once, gone or not readable', async () => {
-    const asker = createAsker(hands);
+    const asker = createAnotherAgent(hands);
     const { material } = hands;
     hands.material = () => {
       const answered = page();
@@ -373,7 +394,7 @@ describe('asking', () => {
     expect(await asker.start('s1')).toBeUndefined();
     hands.material = material;
     const started = asker.start('s1');
-    await asker.stop('s1');
+    asker.stop('s1');
     expect(await started).toBeUndefined();
     hands.material = () => Promise.reject(new TypeError('/a/path'));
     expect(await asker.start('s1')).toBe('no-file');
@@ -386,7 +407,7 @@ describe('asking', () => {
 
   it('says what the page cannot offer, and leaves a page without an answer alone', () => {
     hands.localOnly = () => true;
-    const asker = createAsker(hands);
+    const asker = createAnotherAgent(hands);
     expect(asker.ask(page())).toEqual({
       can: 'copy',
       because: 'local-only',
@@ -409,13 +430,14 @@ describe('asking', () => {
     const script = join(root, 'daemon.mts');
     writeFileSync(
       script,
-      `import { createAsker } from ${JSON.stringify(new URL('./askAnother.ts', import.meta.url).href)};
+      `import { createAnotherAgent } from ${JSON.stringify(new URL('./askAnother.ts', import.meta.url).href)};
       const given = ${JSON.stringify({ computer: hands.computer, session: SESSION(), page: page() })};
       given.computer.environment.STAND_IN = 'slow';
       const none = () => {};
-      await createAsker({ computer: given.computer, localOnly: () => false, session: () => given.session,
+      await createAnotherAgent({ computer: given.computer, localOnly: () => false, session: () => given.session,
         material: () => ({ page: given.page, changedFiles: [] }), markHelper: none, events: () => [],
-        answered: none, changed: none }).start('s1');`,
+        writeAnswer: none, announce: none,
+        subscribeRemovals: none, ending: new AbortController().signal }).start('s1');`,
     );
     const daemon = spawn(process.execPath, ['--conditions=development', script], {
       stdio: 'inherit',
@@ -428,7 +450,10 @@ describe('asking', () => {
     await ended;
     emptyAsked(hands.computer.home);
     expect(existsSync(asked)).toBe(false);
-    expect(createAsker(hands).ask(page())).toEqual({ can: 'start', file: '/the/original.jsonl' });
+    expect(createAnotherAgent(hands).ask(page())).toEqual({
+      can: 'start',
+      file: '/the/original.jsonl',
+    });
     emptyAsked(hands.computer.home);
   });
 });

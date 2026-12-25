@@ -336,10 +336,14 @@ export interface AskHands {
    * It must be on disk when this returns: the program starts right after it.
    */
   markHelper(helperId: string): void;
-  /** Keeps the answer beside its request. Never called for a session that was given up. */
-  answered(sessionId: string, turnId: string, heard: Heard): void;
+  /** Keeps the answer beside its request, only while its session is still there. */
+  writeAnswer(sessionId: string, answer: Heard & { turnId: string }): void;
   /** The page of this session says something else now. */
-  changed(sessionId: string): void;
+  announce(sessionId: string): void;
+  /** Tells of each session that is deleted: its question ends, and nothing of it is kept. */
+  subscribeRemovals(removed: (sessionId: string) => void): void;
+  /** Aborted when the daemon ends. */
+  ending: AbortSignal;
   /** Fixed words about what went wrong, for the log. */
   warn?(what: string): void;
   timeoutMs?: number;
@@ -351,18 +355,14 @@ export type AskShown = Omit<Ask, 'because' | 'failed'> & {
   failed?: AskFailure;
 };
 
-/** What stands behind "Ask another agent". */
-export interface Asker {
+/** What stands behind "Ask another agent", in the form in which the routes of the page use it. */
+export interface AnotherAgent {
   /** Whether it can be asked about the last request of this page, or why not, and what goes on. */
   ask(page: SessionPage): AskShown;
   /** Begins, or says why not. The answer comes later, through the hands. */
   start(sessionId: string): Promise<NotOffered | undefined>;
-  /** The person pressed Stop. It is over when the program and its folder are gone. */
-  stop(sessionId: string): Promise<void>;
-  /** The session is deleted: its question ends, and nothing of it is kept. */
-  drop(sessionId: string): Promise<void>;
-  /** The daemon ends. */
-  close(): Promise<void>;
+  /** Ends the one that looks at this session. Nothing happens when none does. */
+  stop(sessionId: string): void;
 }
 
 interface Run {
@@ -371,10 +371,9 @@ interface Run {
   /** Nobody waits for it any more, so nothing is kept or told. */
   givenUp?: true;
   halt: AbortController;
-  done: Promise<void>;
 }
 
-export function createAsker(hands: AskHands): Asker {
+export function createAnotherAgent(hands: AskHands): AnotherAgent {
   const { computer } = hands;
   const failures = new Map<string, { turnId: string; since: string; failed: AskFailure }>();
   /** Sessions whose page says that another question is being answered. */
@@ -423,7 +422,8 @@ export function createAsker(hands: AskHands): Asker {
         return reading.failed;
       }
       signal.throwIfAborted();
-      hands.answered(sessionId, turnId, {
+      hands.writeAnswer(sessionId, {
+        turnId,
         at: new Date().toISOString(),
         seq,
         seconds: Math.max(1, Math.round((performance.now() - from) / 1000)),
@@ -442,7 +442,7 @@ export function createAsker(hands: AskHands): Asker {
     const told = [...waiting];
     waiting.clear();
     for (const sessionId of mine.givenUp ? told : [mine.sessionId, ...told])
-      hands.changed(sessionId);
+      hands.announce(sessionId);
   }
 
   async function run(mine: Run, folder: string, material: AskMaterial, turnId: string) {
@@ -474,20 +474,26 @@ export function createAsker(hands: AskHands): Asker {
       return turn ? undefined : 'no-file';
     }
     failures.delete(mine.sessionId);
-    mine.done = run(mine, realPath(session.folder), material, turn.id).catch((error) =>
+    void run(mine, realPath(session.folder), material, turn.id).catch((error) =>
       warn('the end of a question to another agent was not told', error),
     );
-    hands.changed(mine.sessionId);
+    hands.announce(mine.sessionId);
     return undefined;
   }
 
-  async function end(which: Run | undefined, givenUp?: true): Promise<void> {
-    if (!which) return;
-    which.givenUp ??= givenUp;
-    which.halt.abort();
-    await which.done;
-  }
   const of = (sessionId: string) => (current?.sessionId === sessionId ? current : undefined);
+
+  const giveUp = (which: Run | undefined) => {
+    if (!which) return;
+    which.givenUp = true;
+    which.halt.abort();
+  };
+  hands.ending.addEventListener('abort', () => giveUp(current), { once: true });
+  hands.subscribeRemovals((sessionId) => {
+    failures.delete(sessionId);
+    waiting.delete(sessionId);
+    giveUp(of(sessionId));
+  });
 
   return {
     ask({ id, turns, ask: { can, file } }) {
@@ -508,7 +514,7 @@ export function createAsker(hands: AskHands): Asker {
       return { can: 'start', because: 'busy', ...shown };
     },
     async start(sessionId) {
-      if (current) return 'busy';
+      if (current || hands.ending.aborted) return 'busy';
       const session = hands.session(sessionId);
       const reason = session ? reasonFor(session) : 'no-file';
       if (!session || reason) return reason;
@@ -516,17 +522,10 @@ export function createAsker(hands: AskHands): Asker {
         sessionId,
         since: new Date().toISOString(),
         halt: new AbortController(),
-        done: Promise.resolve(),
       };
       current = mine;
       return begin(mine, session);
     },
-    stop: (sessionId) => end(of(sessionId)),
-    async drop(sessionId) {
-      failures.delete(sessionId);
-      waiting.delete(sessionId);
-      await end(of(sessionId), true);
-    },
-    close: () => end(current, true),
+    stop: (sessionId) => of(sessionId)?.halt.abort(),
   };
 }
