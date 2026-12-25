@@ -13,6 +13,11 @@
       "types": "./src/testing/eventBuilders.ts",
       "development": "./src/testing/eventBuilders.ts",
       "default": "./dist/testing/eventBuilders.js"
+    },
+    "./testing/examplePages": {
+      "types": "./src/testing/examplePages.ts",
+      "development": "./src/testing/examplePages.ts",
+      "default": "./dist/testing/examplePages.js"
     }
   },
   "files": [
