@@ -58,6 +58,7 @@ describe('the words of a session', () => {
       'line: Totals are rounded.',
       'line: return sum;',
       'line: done;',
+      'line: const sum = 3;',
       'printed: 1 failed: total',
       'printed: Two more sums in cart.ts.',
       'printed: The changelog.',
@@ -169,6 +170,22 @@ describe('the words of a session', () => {
       'printed: a.ts',
     ]);
     expect(isOnlyAPart(words)).toBe(true);
+  });
+
+  it('hold the unchanged lines of a change behind the changed ones of all files', () => {
+    const [NOTE, only] = ['\\ No newline at end of file', 'const only = 1;'];
+    const words = wordsOf((b) => [
+      b.edit('e1', '/a.ts', 1, 0, [' const a = 1;', '+a;', '', NOTE]),
+      b.edit('e2', '/b.ts', 1, 1, [` ${only}`, '-b;', '+c;', ` ${only}`]),
+    ]);
+    expect(listed(words).slice(2)).toEqual([
+      'line: b;',
+      'line: c;',
+      'line: a;',
+      `line: ${only}`,
+      'line: const a = 1;',
+    ]);
+    expect(isOnlyAPart(words)).toBe(false);
   });
 
   it('hold both names of a file that was moved', () => {
@@ -366,6 +383,12 @@ describe('the room for the words of a session', () => {
     expect(listed(sessionWords(state).words)).toEqual(['file: /repo/app/a.csv', 'line: 0,0']);
     expect(read).toBeLessThan(100_000);
   });
+
+  it('says so when it leaves out lines beside a change', () => {
+    const many = Array<string>(60_000).fill(' 0,0');
+    const words = wordsOf((b) => [b.edit('e1', '/repo/app/a.csv', 1, 0, ['+1,1', ...many])]);
+    expect(isOnlyAPart(words)).toBe(true);
+  });
 });
 
 describe('what Salidium withholds', () => {
@@ -403,6 +426,8 @@ describe('what Salidium withholds', () => {
       ],
     ],
     ['in a file that holds secrets', 'mango', (b) => [b.edit('e', '/r/.env', 1, 0, ['+W=mango'])]],
+    ['beside a change', KEY, (b) => [b.edit('e', '/repo/app/a.ts', 1, 0, [` "${KEY}"`, '+x'])]],
+    ['beside one in it', 'mango', (b) => [b.edit('e', '/r/.env', 1, 0, [' W=mango', '+V=1'])]],
     ['written into such a file', 'mango', (b) => [b.command('c', "echo 'mango' > .env", '')]],
     ['printed from such a file', 'mango', (b) => [b.command('c', 'cat .env', 'W=mango')]],
     [
