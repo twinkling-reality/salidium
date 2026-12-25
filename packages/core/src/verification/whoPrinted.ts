@@ -1,0 +1,526 @@
+import { givenFiles, withoutValues } from '../shell/changes.ts';
+import { onlyLooks, scriptOnlyReads } from '../shell/programsThatLook.ts';
+import {
+  blanked,
+  isToldWhole,
+  literally,
+  type Node,
+  plain,
+  type Word,
+} from '../shell/readShell.ts';
+import { type Filter, gitWords, type Started, startedBy } from './checkTable.ts';
+
+/*
+ * Who can have printed what stands in an output, and what of it would not have come through.
+ *
+ * `mayTell` finds the steps that may print a result which is none of this command's checks. An old
+ * log that says "12 passed" is no run of today.
+ * `showsEnd` asks whether a failure would stand in the record although `grep`, `tail` and the like
+ * stand behind the check. Where it would not, a failure that nobody sees proves nothing.
+ * The rest are words: of a program that broke, of a failure, of a run that ended well.
+ *
+ * Every pattern here takes a time that grows with the line and no faster: an output may hold a line
+ * of a million signs.
+ */
+
+/** What may print a result that is none of a check of this command. */
+export type Teller =
+  /** It shows what was written before: a file, an address, the history. */
+  | 'text'
+  /** Nobody knows what it runs, and whatever that is runs now. */
+  | 'program';
+
+/** What the steps before have left to a step. */
+export interface Left {
+  /** Files into which the checks of this command print. What stands there is their own result. */
+  reports: ReadonlySet<string>;
+  /** Variables that took what such a step printed. */
+  taken: ReadonlyMap<string, Teller>;
+  /** The text of the script that the step runs, where the command holds it. */
+  script?: string | undefined;
+}
+
+/**
+ * Whatever their words are, they print nothing that looks like the result of a check. Most say
+ * nothing at all, and the others numbers and names.
+ */
+const SILENT = new Set(
+  `cd pushd popd pwd export unset local declare typeset readonly shift umask set alias let trap
+  true false : test [ [[ read wait jobs kill pkill pgrep type which command sleep
+  break continue exit return
+  mkdir rmdir touch cp mv rm ln chmod chown mktemp tar unzip open
+  ls wc date basename dirname realpath readlink stat file du df ps lsof uname whoami id seq cmp
+  uptime shasum sha1sum sha256sum md5 md5sum cksum xxd od hexdump`.split(/\s+/),
+);
+const ONLY_ABOUT_ITSELF = /^(?:-v|-V|--version|version|--help|help)$/;
+
+/** They show a text from elsewhere. */
+const SHOWS_TEXT = /^(?:curl|wget|http|gh|glab|docker|podman|kubectl|journalctl|ssh)$/;
+
+/**
+ * They show files, or what the step before them in a pipe printed. How many words stand before the
+ * files, as the pattern of `grep` does, and which options take a value.
+ */
+const SHOWS_FILES: Readonly<Record<string, readonly [before: number, valued: string]>> = {
+  cat: [0, ''],
+  tac: [0, ''],
+  bat: [0, ''],
+  less: [0, ''],
+  more: [0, ''],
+  nl: [0, ''],
+  strings: [0, ''],
+  head: [0, '-n -c'],
+  tail: [0, '-n -c'],
+  sort: [0, '-k -t -S -T -o'],
+  uniq: [0, '-f -s -w'],
+  cut: [0, '-f -d -c -b'],
+  column: [0, '-s -c'],
+  paste: [0, '-d'],
+  join: [0, '-t -j -o -a -e -v'],
+  comm: [0, ''],
+  sed: [1, '-e -f'],
+  awk: [1, '-F -v -f'],
+  grep: [1, '-e -f -A -B -C -m'],
+  rg: [1, '-e -f -A -B -C -m -g -t'],
+  jq: [1, ''],
+  // What they are given is no file that they show.
+  tr: [2, ''],
+  tee: [Number.POSITIVE_INFINITY, ''],
+};
+
+const INTERPRETER = /^(?:node|bun|deno|tsx|ts-node|python[\d.]*|perl|ruby|php)$/;
+/** In the text of a script: it reads a file or an address. */
+const OPENS =
+  /\bopen\(|readFile|createReadStream|\bread_(?:text|bytes|csv)\b|urlopen|\brequests\.get|\bfetch\(|\brequire\([^()]*\.json/;
+const PRINTS = /print|console\.|stdout|\becho\b|\bputs\b/;
+/** A text in a script of Python, which often holds the code of a file that it changes. */
+const PYTHON_TEXT =
+  /("{3}|'{3})[\s\S]*?\1|"[^"\\\n]*(?:\\[\s\S][^"\\\n]*)*"|'[^'\\\n]*(?:\\[\s\S][^'\\\n]*)*'/g;
+
+/** `sed -i` and `perl -pi` write into the file and print nothing. */
+const IN_PLACE = /^-[a-zA-Z0-9]*?i|^--in-place/;
+const STARTS_FOR_FILES = /^(?:find|fd|xargs)$/;
+
+const has = (words: readonly string[], form: RegExp) => words.some((word) => form.test(word));
+
+/** Whether a step may print a result that is none of a check of this command, and of which kind. */
+export function mayTell(
+  { program, args }: Started,
+  given: Pick<Node, 'input' | 'documents'>,
+  { reports, taken, script }: Left,
+): Teller | undefined {
+  const name = program
+    .slice(program.lastIndexOf('/') + 1)
+    .replace(/^(?:g(?=(?:sed|awk)$)|[efz](?=grep$))/, '');
+  const words = args.map(({ text }) => plain(text));
+  if (SILENT.has(name) || (words.length === 1 && has(words, ONLY_ABOUT_ITSELF))) return undefined;
+  if (SHOWS_TEXT.test(name)) return 'text';
+  if (Object.hasOwn(SHOWS_FILES, name))
+    return showsFiles(name, args, given, reports) ? 'text' : undefined;
+  if (INTERPRETER.test(name)) {
+    if (name === 'perl' && has(words, IN_PLACE)) return undefined;
+    if (script === undefined) return 'program';
+    const code = name.startsWith('python') ? script.replace(PYTHON_TEXT, "''") : script;
+    const prints = PRINTS.test(code) || has(words, /^(?:-pe?|--print)$/);
+    if (prints && OPENS.test(code)) return 'text';
+    return scriptOnlyReads(`${name} - <<\n${code}`) ? undefined : 'program';
+  }
+  switch (name) {
+    case 'echo':
+    case 'printf':
+    case 'print': {
+      // What it says stands in the command, but for the values of its variables.
+      const values = args
+        .map(({ raw }) => raw)
+        .join(' ')
+        .matchAll(/\$\{?(\w+)/g);
+      return [...values].map(([, variable = '']) => taken.get(variable)).find(Boolean);
+    }
+    case 'git':
+      return gitTells(words);
+    case 'diff':
+      // A plain one puts a sign before each line.
+      return has(words, /^-[a-zA-Z]*?[uUcCy]|^--(?:unified|context|side-by-side)/)
+        ? 'text'
+        : undefined;
+    case 'find':
+    case 'fd':
+    case 'xargs': {
+      const started = startedBy(givenFiles(name, args));
+      if (!started) return undefined;
+      return STARTS_FOR_FILES.test(started.program)
+        ? 'program'
+        : mayTell(started, { documents: [] }, { reports, taken });
+    }
+    case 'source':
+    case '.':
+      // What sets up a shell, as `source .venv/bin/activate`, prints nothing.
+      return onlyLooks(`${name} ${blanked(args)}`) ? undefined : 'program';
+  }
+  // `heroku logs` and the like.
+  return has(words.slice(0, 2), /^logs?$/) ? 'text' : 'program';
+}
+
+/** `grep` puts a number before each line, or prints none of them. */
+const NUMBERS_LINES = /^-[a-zA-Z]*?[nclLq]|^--(?:line-number|count|files-with|quiet)/;
+/** It puts the name of the file before each line, and with the second it does not. */
+const NAMES_LINES = /^-[a-zA-Z]*?[rRH]|^--(?:recursive|with-filename)/;
+const NAMES_NOTHING = /^-[a-zA-Z]*?h|^--no-filename/;
+/** With these the pattern or the script stands behind an option, and every other word is a file. */
+const GIVES_ITS_SCRIPT = /^(?:-[a-zA-Z]*[ef]|--(?:expression|regexp|file|from-file)(?:=.*)?)$/;
+
+/** Whether one of the programs above shows lines of a text that no check of the command printed. */
+function showsFiles(
+  name: string,
+  args: readonly Word[],
+  { input, documents }: Pick<Node, 'input' | 'documents'>,
+  reports: ReadonlySet<string>,
+): boolean {
+  const words = args.map(({ text }) => plain(text));
+  if (name === 'sed' && has(words, IN_PLACE)) return false;
+  if (/^(?:grep|rg)$/.test(name)) {
+    // Then no line begins as a runner writes it.
+    const isMarked = has(words, NAMES_LINES) && !has(words, NAMES_NOTHING);
+    if (isMarked || has(words, NUMBERS_LINES)) return false;
+  }
+  const [before, valued] = SHOWS_FILES[name] ?? [0, ''];
+  const files = withoutValues(args, valued)
+    .slice(has(words, GIVES_ITS_SCRIPT) ? 0 : before)
+    // `-` is what comes before it in the pipe, and `+5` a line.
+    .filter(({ text }) => !/^(?:-|\+\d+)$/.test(text));
+  if (input) files.push(input);
+  return documents.length > 0 || files.some(({ text }) => !reports.has(nameOfReport(text)));
+}
+
+/** A file as it is named: `./a.log` and `a.log` are one. */
+export const nameOfReport = (name: string): string => name.replace(/^(?:\.\/)+/, '');
+
+/** Those that print no line of a text: numbers, names, or what Git does. */
+const GIT_SILENT =
+  /^(?:add|am|apply|archive|blame|branch|check-ignore|checkout|cherry-pick|clean|clone|config|count-objects|describe|fetch|for-each-ref|gc|init|ls-files|ls-remote|ls-tree|merge|merge-base|mv|pull|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|status|switch|symbolic-ref|tag|worktree)$/;
+
+function gitTells(words: readonly string[]): Teller | undefined {
+  const [command = '', ...rest] = gitWords(words);
+  const showsLines = has(rest, /^(?:-p|-u|--patch)$/);
+  switch (command) {
+    case 'show':
+    case 'cat-file':
+      return 'text';
+    case 'log':
+      // A hash stands before the first line of each message.
+      return has(rest, /^--oneline$/) && !showsLines ? undefined : 'text';
+    case 'diff':
+      return has(rest, /^--(?:(?:short|num)?stat|name-only|name-status|quiet|check)\b/) &&
+        !showsLines
+        ? undefined
+        : 'text';
+    case 'stash':
+      return rest[0] === 'show' && showsLines ? 'text' : undefined;
+    case 'grep':
+      // It names the file before each line.
+      return has(rest, NAMES_NOTHING) ? 'text' : undefined;
+  }
+  // The hooks of `commit` and `push` may run anything, and so may `bisect run`.
+  return GIT_SILENT.test(command) ? undefined : 'program';
+}
+
+/** What a runner prints at its end, in lines of its own. */
+interface Ending {
+  /** When all went well. None: it then says nothing. */
+  pass: readonly string[];
+  /** When something failed, one line for each way. */
+  fail: readonly string[];
+  /** So many lines at the end hold the result, whether it passed or failed. */
+  last?: number;
+  /** The lines in which a failure would stand. Where all of them are there, none was cut away. */
+  decides?: readonly RegExp[];
+}
+
+const ENDINGS: Readonly<Record<string, Ending>> = {
+  vitest: {
+    pass: [' Test Files  4 passed (4)', '      Tests  12 passed (12)'],
+    fail: [
+      ' Test Files  1 failed | 3 passed (4)',
+      '      Tests  2 failed | 10 passed (12)',
+      'ERROR: Coverage for lines (71.2%) does not meet global threshold (80%)',
+    ],
+    last: 7,
+    decides: [/^\s*Test Files\s/, /^\s*Tests\s/],
+  },
+  jest: {
+    pass: ['Tests:       12 passed, 12 total'],
+    fail: [
+      'Tests:       2 failed, 10 passed, 12 total',
+      'Test Suites: 1 failed, 3 passed, 4 total',
+      'Jest: "global" coverage threshold for lines (80%) not met: 71.2%',
+    ],
+    last: 7,
+    decides: [/^Test Suites:/, /^Tests:/],
+  },
+  pytest: {
+    pass: ['============ 12 passed in 0.31s ============'],
+    fail: [
+      '============ 2 failed, 10 passed in 0.31s ============',
+      '=== 12 passed, 1 error in 0.31s ===',
+      'FAIL Required test coverage of 80% not reached. Total coverage: 71.20%',
+    ],
+    last: 1,
+  },
+  unittest: {
+    pass: ['Ran 12 tests in 0.3s', 'OK'],
+    fail: ['FAILED (failures=2)'],
+    last: 3,
+    decides: [/^(?:OK|FAILED)\b/],
+  },
+  'node-test': {
+    pass: ['ℹ pass 12', 'ℹ fail 0'],
+    fail: ['ℹ fail 2', 'ℹ cancelled 1'],
+    last: 5,
+    decides: [/^(?:ℹ|#) fail \d/, /^(?:ℹ|#) cancelled \d/],
+  },
+  playwright: {
+    pass: ['  12 passed (3.1s)'],
+    fail: ['  2 failed', '  1 interrupted', '  2 did not run'],
+  },
+  mocha: { pass: ['  12 passing (31ms)'], fail: ['  2 failing'], last: 4 },
+  cargo: {
+    pass: [
+      'test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s',
+    ],
+    fail: [
+      'test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s',
+      'error: test failed, to rerun pass `--lib`',
+      'error: could not compile `shop` (lib) due to 1 previous error',
+    ],
+    last: 8,
+  },
+  go: {
+    pass: ['ok  \tshop/pay\t0.31s'],
+    fail: ['FAIL\tshop/pay\t0.31s', 'FAIL\tshop/pay [build failed]'],
+    last: 1,
+  },
+  rspec: { pass: ['12 examples, 0 failures'], fail: ['12 examples, 2 failures'], last: 1 },
+  phpunit: {
+    pass: ['OK (12 tests, 31 assertions)'],
+    fail: ['Tests: 12, Assertions: 31, Failures: 2.'],
+    last: 4,
+  },
+  tsc: { pass: [], fail: ["src/a.ts(3,7): error TS2322: Type 'string' is not assignable"] },
+  eslint: { pass: [], fail: ['✖ 3 problems (1 error, 2 warnings)'] },
+  biome: {
+    pass: ['Checked 12 files in 5ms. No fixes applied.'],
+    fail: ['Found 2 errors.'],
+    last: 4,
+    decides: [/^Checked \d+ files? in/],
+  },
+  mypy: {
+    pass: ['Success: no issues found in 3 source files'],
+    fail: ['Found 1 error in 1 file (checked 12 source files)'],
+    last: 1,
+  },
+};
+
+/** They end every run that began with a result. */
+export const ALWAYS_SAYS =
+  /^(?:vitest|jest|pytest|unittest|playwright|node-test|cargo|go|mocha|rspec|phpunit|xcodebuild|dotnet|mix|swift|maven)$/;
+/** They say it on the stream for complaints, so `> /dev/null` does not hide it. */
+export const SAYS_BESIDE = /^(?:jest|unittest)$/;
+
+/** Whether a program lets every line through as it is, though perhaps in another order. */
+export const letsAllThrough = ({ program, words }: Pick<Filter, 'program' | 'words'>): boolean =>
+  /^(?:tee|sort|less|more)$/.test(program) ||
+  // With an option they number the lines, or leave some out.
+  (/^(?:cat|uniq)$/.test(program) && !words.some((word) => /^-./.test(word)));
+
+/**
+ * Whether the end of a check can be read for sure although these programs stand behind it: that it
+ * passed and that it failed, or for `pass` only the first.
+ * `lines`: what the record holds. `others`: another step may have printed some of them.
+ */
+export function showsEnd(
+  runner: string,
+  through: readonly Filter[],
+  lines: readonly string[],
+  others: boolean,
+  of: 'any' | 'pass' = 'any',
+): boolean {
+  const { pass = [], fail = [], last = Number.POSITIVE_INFINITY, decides } = ENDINGS[runner] ?? {};
+  const isDecided =
+    !others && decides?.every((form) => lines.some((line) => form.test(line))) === true;
+  return through.every((filter) => {
+    if (letsAllThrough(filter)) return true;
+    const { program, words, alone } = filter;
+    if (/^(?:tail|head)$/.test(program)) {
+      const kept = linesKept(program, words);
+      if (kept === undefined) return false;
+      return lines.length < kept || (program === 'tail' && alone && (isDecided || kept >= last));
+    }
+    const lets = letsThrough(program, words);
+    if (!lets) return false;
+    return of === 'pass' ? pass.some(lets) : fail.length > 0 && [...pass, ...fail].every(lets);
+  });
+}
+
+/** How many lines `tail` or `head` lets through. Undefined: it counts letters, or from the other end. */
+function linesKept(program: string, words: readonly string[]): number | undefined {
+  const text = words.filter((word) => !/^-[qv]$/.test(word)).join(' ');
+  if (text === '') return 10;
+  // `head -n -5` leaves out the last five.
+  const form =
+    program === 'tail' ? /^(?:-|-n ?-?|--lines[= ]-?)(\d+)$/ : /^(?:-|-n ?|--lines[= ])(\d+)$/;
+  const count = form.exec(text)?.[1];
+  return count === undefined ? undefined : Number(count);
+}
+
+/** JavaScript refuses a very long pattern, and only when it is asked. */
+const MAX_PATTERN = 500;
+
+/** Which lines `grep` lets through whole. Undefined: another program, or nobody can tell. */
+function letsThrough(
+  program: string,
+  words: readonly string[],
+): ((line: string) => boolean) | undefined {
+  if (!/^(?:[ef]?grep|rg)$/.test(program)) return undefined;
+  const given: string[] = [];
+  const others: string[] = [];
+  let flags = '';
+  for (let at = 0; at < words.length; at += 1) {
+    const word = words[at] ?? '';
+    // Lines around those that fit, and colours.
+    if (/^-[ABC]?\d+$|^--(?:colou?r|line-buffered)/.test(word)) continue;
+    if (/^-[ABC]$/.test(word)) at += 1;
+    else if (/^-[a-zA-Z]+$/.test(word)) {
+      flags += word.slice(1);
+      if (!word.endsWith('e')) continue;
+      at += 1;
+      given.push(words[at] ?? '');
+    } else if (/^-./.test(word)) return undefined;
+    else others.push(word);
+  }
+  // With other options it prints a part of a line, puts a number before it, or only counts.
+  if (/[^EFGPaehisvwxy]/.test(flags)) return undefined;
+  const patterns = given.length > 0 ? given : others.splice(0, 1);
+  // With a file it does not read what the check prints.
+  if (patterns.length === 0 || others.length > 0) return undefined;
+  const isBasic = program === 'grep' && !/[EP]/.test(flags);
+  const isFixed = program === 'fgrep' || flags.includes('F');
+  const forms = patterns.flatMap((text) => {
+    if (!isToldWhole(text) || text.length > MAX_PATTERN) return [];
+    const form = isFixed ? literally(text) : patternOf(text, isBasic);
+    return form === undefined ? [] : (compiled(form, flags) ?? []);
+  });
+  if (forms.length < patterns.length) return undefined;
+  const isOut = flags.includes('v');
+  return (line) => forms.some((form) => form.test(line)) !== isOut;
+}
+
+function compiled(form: string, flags: string): RegExp | undefined {
+  const whole = flags.includes('x') ? `^(?:${form})$` : form;
+  try {
+    return new RegExp(
+      flags.includes('w') ? `\\b(?:${whole})\\b` : whole,
+      /[iy]/.test(flags) ? 'i' : '',
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+const CLASSES: Readonly<Record<string, string | undefined>> = {
+  '[:space:]': '\\s',
+  '[:blank:]': '\\s',
+  '[:digit:]': '\\d',
+  '[:alpha:]': 'a-zA-Z',
+  '[:alnum:]': 'a-zA-Z0-9',
+  '[:upper:]': 'A-Z',
+  '[:lower:]': 'a-z',
+};
+
+/** A pattern of `grep` as JavaScript writes it. Undefined: it is not read here. */
+function patternOf(text: string, isBasic: boolean): string | undefined {
+  let form = text.replace(/\\[<>]/g, '\\b').replace(/\[:\w+:\]/g, (name) => CLASSES[name] ?? name);
+  // Without -E these are letters, and with a backslash they are signs.
+  if (isBasic)
+    form = form.replace(/\\?[|+?(){}]/g, (sign) =>
+      sign.length === 2 ? sign.slice(1) : `\\${sign}`,
+    );
+  return form.includes('[:') || mayTakeLong(form) ? undefined : form;
+}
+
+/**
+ * Whether a pattern out of the command could keep Salidium busy over a single line. Each choice that
+ * it leaves open doubles the ways through it, and each `*` allows as many as the line has signs.
+ */
+function mayTakeLong(form: string): boolean {
+  const bare = form.replace(/\\[\s\S]|\[(?:\\[\s\S]|[^\]\\])*\]/g, 'x');
+  let [depth, choices, most] = [0, 0, 0];
+  for (const sign of bare) {
+    if (sign === '(') depth += 1;
+    else if (sign === ')') depth -= 1;
+    else if (sign === '|' && depth === 0) choices = 0;
+    else if (/[|?]/.test(sign)) choices += 1;
+    else if (/[*+{]/.test(sign)) choices += 7;
+    most = Math.max(most, choices);
+  }
+  return most > 16 || /\)[*+{]/.test(bare);
+}
+
+/** How a runner, its package manager or its shell says that it ended before it had a result. */
+const BREAKS: readonly RegExp[] = [
+  /^\s*(?:[\w./()[\]-]+: ){0,2}(?:error|fatal|panic|traceback|usage|abort(?:ed)?|abort trap|killed|segmentation fault|bus error|[\w.]*(?:error|exception))\b/i,
+  /\bno tests? (?:files? )?(?:found|ran|to run)\b|\bnothing to test\b/i,
+  /\b(?:command not found|not found: |cannot find|can't (?:find|open|resolve)|could not (?:find|resolve|load|read|open|determine)|failed to (?:load|start|resolve|parse|run)|no such file or directory|permission denied|is not recognized|module_not_found|ERR_[A-Z_]{3,})\b/i,
+  /\bnpm (?:ERR!|error)|ELIFECYCLE|\bexited with (?:code|status)\b|\bexit code:? [1-9]/,
+];
+/** The name of a test may hold any word. */
+const NAMES_A_TEST =
+  /^\s*(?:[✔✓√✖✗×○↓◯⎯▶•]|ok\b|not ok\b|PASS\b|FAIL\b|# Subtest|test \S+ \.\.\. |\w+ \([\w.]+\) \.\.\. |(?=\S+ )\S*?::\S)/;
+/** They complain of something else. */
+const NOT_OF_A_RUNNER =
+  /^(?:ls|cat|cp|mv|rm|rmdir|mkdir|touch|ln|chmod|[efu]?grep|rg|jq|diff|cmp|find|sed|g?awk|wc|head|tail|sort|stat|file|curl|kill|pkill|lsof|du|tar|unzip)(?::| \()/;
+
+/** Whether a text says that a program broke. */
+export const saysItBroke = (text: string): boolean =>
+  text
+    .split('\n')
+    .some(
+      (line) =>
+        BREAKS.some((form) => form.test(line)) &&
+        !NAMES_A_TEST.test(line) &&
+        !NOT_OF_A_RUNNER.test(line),
+    );
+
+/** Words of a failure. */
+const FAILS =
+  /✖ \d+ problems?|\berror TS\d+|\b[1-9]\d* (?:errors?|failed|failures?|failing|problems?)\b|\b(?:FAIL|FAILED|BUILD FAILURE)\b|\*\*\* \[|^(?:ℹ|#) (?:fail|cancelled) [1-9]/;
+const PASSED_BY_NAME = /^\s*(?:[✔✓√○↓•]|ok\b)/;
+
+/** Whether a line holds the words of a failure, and is not the name of a test that passed. */
+export const hasFailures = (text: string): boolean =>
+  text.split('\n').some((line) => FAILS.test(line) && !PASSED_BY_NAME.test(line));
+
+/** What may stand below the last result of a script in which nothing failed. */
+const CLOSES: readonly RegExp[] = [
+  // Nothing, or a rule of a table.
+  /^[\s%=|-]*$/,
+  /^(?:ℹ|#) /,
+  /^\s*(?:Start at|Duration|Time:|Snapshots?\b|Tests?\b|Test (?:Suites|Files)|Ran all test suites|Ran \d+ tests?|OK\b|All tests passed|Done in|Finished|Doc-tests|running \d+ tests?|test result: ok|Slowest|To open last HTML report|Serving HTML report)/,
+  /^\s*(?:ok|\?|PASS)\s/,
+  /^\s*[✔✓√○↓] /,
+  /^\s*npm (?:notice|warn|WARN)\b|^\s*WARN\b|^\s*\(node:\d+\)|^\(Use `node --trace/,
+  /^> /,
+  // The table of a coverage.
+  /\|.*\|.*\||^\s*(?:% Coverage|=+ Coverage|Statements|Branches|Functions|Lines)\b/,
+  /^\s*(?:Checked \d+ files? in|All (?:files|matched files) (?:pass|use)|No (?:fixes applied|issues found|errors?)|Success: no issues|All checks passed|Found 0 errors|\d+ files? (?:already formatted|left unchanged))/i,
+  /^\s*(?:Tasks|Cached|Packages):|^\s*g?make(?:\[\d+\])?: (?:Entering|Leaving|Nothing)|report (?:is )?(?:written|generated)/i,
+];
+
+/**
+ * Whether nothing below the last result of a script says that a later part of it failed. `others`:
+ * other steps may have printed there too, so a line that no runner prints says nothing.
+ */
+export const endsWell = (text: string, others: boolean): boolean =>
+  !hasFailures(text) &&
+  (others
+    ? !saysItBroke(text)
+    : text.split('\n').every((line) => CLOSES.some((form) => form.test(line))));
