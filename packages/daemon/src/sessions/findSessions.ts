@@ -1,0 +1,246 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { basename } from '@salidium/core';
+import type { Found } from '@salidium/protocol';
+import type { StoredWords } from '../storage/pageTables.ts';
+import { cutAt, isOnlyAPart, letterAt, onOneLine, piecesOf } from './sessionWords.ts';
+
+/** So many sessions one answer looks into, besides comparing the names of all. */
+const MOST_SESSIONS = 250;
+const MOST_HITS = 50;
+/** So many are looked into before other work has its turn, as the hooks of an agent that is at work. */
+const AT_ONCE = 5;
+/** A longer text is looked for by its beginning, and the answer names no more than that. */
+const MOST_TYPED = 200;
+/** About so many letters of a text are shown before a hit, and from its beginning on. */
+const BEFORE = 40;
+const AFTER = 100;
+
+/** A session as the search knows it before it reads its words. */
+export interface SearchedSession {
+  id: string;
+  /** The id that its own program knows it by. */
+  providerSessionId: string;
+  title: string | null;
+  /** The main folder of a worktree, the top of its repository, and the folder in which it runs. */
+  mainRoot: string | null;
+  repoRoot: string | null;
+  cwd: string | null;
+  /** When it held something new for the last time, or an empty text. The list stands in this order. */
+  at: string;
+  /** The number of its last entry, and -1 before the first one. */
+  latestSeq: number;
+  /** 1 when its words are kept. */
+  hasWords: number;
+}
+
+/** What the search asks for. */
+export interface SearchedStore {
+  /** All sessions of the person, the newest first. */
+  sessions(): SearchedSession[];
+  /** The kept words of some sessions. One that has none is not among them. */
+  words(ids: readonly string[]): Array<StoredWords & { id: string }>;
+  /** Whether the record of a session could not be read. Then its words will never come. */
+  isUnreadable(id: string): boolean;
+}
+
+/*
+ * Proposed for the store, which reads names only with the whole summaries, and words of one session
+ * at a time. The first statement is for sqliteStore.ts, the second one for pageTables.ts.
+ */
+export const ALL_SESSIONS = `
+SELECT id, provider_session_id AS providerSessionId, title,
+       json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot, repo_root AS repoRoot, cwd,
+       activity_at AS at, latest_seq AS latestSeq,
+       EXISTS (SELECT 1 FROM session_words WHERE session_id = sessions.id) AS hasWords
+  FROM sessions
+ WHERE internal = 0
+ ORDER BY activity_at DESC, id DESC`;
+export const WORDS_OF_SESSIONS = `
+SELECT session_id AS id, seq, words FROM session_words
+ WHERE session_id IN (SELECT value FROM json_each(?))`;
+
+export function storeToSearch(
+  db: DatabaseSync,
+  isUnreadable: SearchedStore['isUnreadable'] = () => false,
+): SearchedStore {
+  const sessions = db.prepare(ALL_SESSIONS);
+  const words = db.prepare(WORDS_OF_SESSIONS);
+  return {
+    sessions: () => sessions.all() as unknown as SearchedSession[],
+    words: (ids) =>
+      words.all(JSON.stringify(ids)) as unknown as Array<StoredWords & { id: string }>,
+    isUnreadable,
+  };
+}
+
+/** The accents of Latin, Greek and Cyrillic letters, and signs that nobody sees. */
+const UNTYPED = /[\u0300-\u036f\p{Default_Ignorable_Code_Point}]/gu;
+/** Hyphens, dashes and quotation marks as they are printed. A keyboard has one sign for each kind. */
+const PRINTED = /[\u2010-\u2015\u2212]|([\u2018-\u201b])|([\u201c-\u201f])/g;
+
+/**
+ * A text as it is compared. A person types "uber" and means "Über": the keyboard may lack the letter,
+ * and a session too many is passed over while one that is missing is given up. So capitals, accents
+ * and the form of a letter do not count: "strasse" finds "Straße" and "istanbul" finds "İstanbul".
+ * The marks of other scripts, as in が beside か, make another letter and stay.
+ */
+const fold = (text: string): string =>
+  text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(UNTYPED, '')
+    .replace(PRINTED, (_, single, double) => (single ? "'" : double ? '"' : '-'))
+    .toUpperCase();
+
+/** The page and a terminal write a folder in short: ~/dev, …/shop, ./src. The whole path is recorded. */
+const SHORT = /^[~.…]\/(?=.)/;
+
+/**
+ * The words that were typed. All of them have to stand in a session, in any order and in any part, as
+ * a project and something about it. A word may be one letter, which in Chinese is often a whole one,
+ * and it is looked for with all its signs, also inside a longer one.
+ */
+const wordsIn = (typed: string): string[] =>
+  typed.split(' ').flatMap((word) => fold(word.replace(SHORT, '')) || []);
+
+interface Place {
+  in: Found['hits'][number]['in'];
+  text: string;
+}
+
+function* namesOf(session: SearchedSession): Generator<Place> {
+  if (session.title) yield { in: 'name', text: onOneLine(session.title) };
+  for (const folder of [session.mainRoot, session.repoRoot, session.cwd])
+    if (folder) yield { in: 'project', text: folder };
+  yield { in: 'id', text: session.providerSessionId };
+}
+
+const shownOf = ({ title, mainRoot, repoRoot, cwd, at }: SearchedSession) => ({
+  ...(title ? { title } : {}),
+  project: basename(mainRoot ?? repoRoot ?? cwd ?? ''),
+  ...(at ? { last: at } : {}),
+});
+
+/**
+ * Where most of the words stand close together, at best all in one phrase, and the text around them.
+ * Of places that hold the same number the first one counts.
+ */
+function bestOf(places: Iterable<Place>, words: readonly string[]): Place | undefined {
+  const phrase = words.join(' ');
+  // Looked at in stretches of twice this length, so that each word is whole in one of them.
+  const step = Math.max(AFTER / 2, ...words.map((word) => word.length));
+  let best: { place: Place; at: number; length: number } | undefined;
+  let most = 0;
+  for (const place of places) {
+    const folded = fold(place.text);
+    const whole = folded.indexOf(phrase);
+    if (whole >= 0) {
+      best = { place, at: whole, length: phrase.length };
+      break;
+    }
+    for (let from = 0; from < folded.length && most < words.length; from += step) {
+      const near = folded.slice(from, from + 2 * step);
+      const here = words.filter((word) => near.includes(word));
+      if (here.length <= most) continue;
+      most = here.length;
+      const first = here.reduce((a, b) => (near.indexOf(b) < near.indexOf(a) ? b : a));
+      best = { place, at: from + near.indexOf(first), length: first.length };
+    }
+  }
+  return best && { ...best.place, text: around(best.place.text, best.at, best.length) };
+}
+
+/** The letter of a text that became this sign of the compared text, which can be longer or shorter. */
+function letterOf(text: string, sign: number): { index: number; end: number } {
+  let [from, to] = [0, text.length - 1];
+  while (from < to) {
+    const middle = Math.floor((from + to) / 2);
+    // Half of a pair would count as a sign, also where the whole pair is one that nobody sees.
+    const before = text.slice(0, middle + 1).replace(/[\ud800-\udbff]$/, '');
+    if (fold(before).length > sign) to = middle;
+    else from = middle + 1;
+  }
+  return letterAt(text, from);
+}
+
+/** The text around a hit, which is always inside as a whole. It begins and ends between two words. */
+function around(text: string, at: number, length: number): string {
+  const start = letterOf(text, at).index;
+  const { end } = letterOf(text, at + length - 1);
+  const from = start > BEFORE ? cutAt(text, start - BEFORE) : 0;
+  const to = Math.max(end, cutAt(text, start + AFTER));
+  return `${from > 0 ? '…' : ''}${text.slice(from, to).trim()}${to < text.length ? '…' : ''}`;
+}
+
+/**
+ * The place of a session in the list, as `next` names it. The sign between comes before each sign of a
+ * time, so the places have the order of the list, also where two sessions have the same time.
+ */
+const placeOf = ({ at, id }: SearchedSession): string => `${at}!${id}`;
+/** The place before the newest one. */
+const BEFORE_ALL = '~';
+
+const otherWork = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/**
+ * Looks for what was typed in all sessions. The first answer compares the names of all of them, which
+ * works also before any words are kept. Each answer then looks into the words of the next 250.
+ *
+ * Each session counts in one answer only, so `of`, `more` and `part` of all answers add up. `waiting`
+ * is the number for all sessions in each of them. Undefined: the search was stopped.
+ */
+export async function findSessions(
+  store: SearchedStore,
+  typed: string,
+  { after, signal }: { after?: string; signal?: AbortSignal } = {},
+): Promise<Found | undefined> {
+  const line = onOneLine(typed);
+  const word = line.slice(0, letterAt(line, MOST_TYPED).index);
+  const words = wordsIn(word);
+  const found: Found = { word, of: 0, hits: [], part: 0, waiting: 0 };
+  if (words.length === 0) return found;
+  const count = (session: SearchedSession, place: () => Place | undefined): void => {
+    const best = found.hits.length < MOST_HITS ? place() : undefined;
+    if (best) found.hits.push({ id: session.id, ...best, ...shownOf(session) });
+    else found.more = (found.more ?? 0) + 1;
+  };
+
+  /** What is not found by its names, with the words that these do not hold. */
+  const rest: Array<{ session: SearchedSession; missing: string[] }> = [];
+  for (const session of store.sessions()) {
+    const names = fold(Array.from(namesOf(session), ({ text }) => text).join('\n'));
+    const missing = words.filter((one) => !names.includes(one));
+    if (missing.length === 0) {
+      if (after) continue;
+      found.of += 1;
+      count(session, () => bestOf(namesOf(session), words));
+    } else if (!session.hasWords && session.latestSeq >= 0 && !store.isUnreadable(session.id)) {
+      found.waiting += 1;
+    } else if (placeOf(session) < (after || BEFORE_ALL)) {
+      rest.push({ session, missing });
+    }
+  }
+
+  // Names alone can fill an answer. Then the words begin in the next one, or their newest hits would
+  // only be counted while older ones are listed.
+  const now = found.hits.length < MOST_HITS ? rest.slice(0, MOST_SESSIONS) : [];
+  for (let i = 0; i < now.length; i += AT_ONCE) {
+    await otherWork();
+    if (signal?.aborted) return undefined;
+    const some = now.slice(i, i + AT_ONCE);
+    const read = store.words(some.map(({ session }) => session.id));
+    const kept = new Map(read.map((one) => [one.id, one] as const));
+    for (const { session, missing } of some) {
+      const { words: text = '', seq = -1 } = kept.get(session.id) ?? {};
+      const folded = fold(text);
+      found.of += 1;
+      if (missing.every((one) => folded.includes(one)))
+        count(session, () => bestOf(piecesOf(text), missing));
+      // Entries that came after its words were made are not searched yet either.
+      else if (isOnlyAPart(text) || seq < session.latestSeq) found.part += 1;
+    }
+  }
+  const last = now.at(-1)?.session;
+  if (now.length < rest.length) found.next = last ? placeOf(last) : BEFORE_ALL;
+  return found;
+}
