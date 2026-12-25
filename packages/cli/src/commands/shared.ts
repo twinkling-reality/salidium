@@ -562,8 +562,12 @@ export function configuredHookPresent(): boolean {
   );
 }
 
-export function uiUrl(d: DaemonJson, target?: 'storage' | 'operations'): string {
-  const prefix = target ? `/${target}&` : '';
+export function uiUrl(
+  d: DaemonJson,
+  target?: 'storage' | 'operations' | 'explore',
+  repoId?: string,
+): string {
+  const prefix = target ? `/${target}${repoId ? `?repoId=${repoId}` : ''}&` : '';
   return `http://127.0.0.1:${d.port}/#${prefix}token=${d.token}`;
 }
 

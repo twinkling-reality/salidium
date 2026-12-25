@@ -911,15 +911,22 @@ export async function runExploreCommand(
   const json = options.json ?? argv.includes('--json');
   const noOpen = options.noOpen ?? argv.includes('--no-open');
   const wantOpen = argv.includes('--open') || (!json && !noOpen && process.stdout.isTTY);
+  const pos = positionalArgs(argv);
   if (wantOpen && !options.io) {
     const running = await ensureDaemon();
-    const base = uiUrl(running);
-    const exploreUrl = base.includes('#') ? base.replace(/#.*$/, '#/explore') : `${base}#/explore`;
-    openBrowser(exploreUrl);
-    process.stdout.write(`Opened Salidium Explorer at ${exploreUrl}\n`);
+    let repoId: string | undefined;
+    try {
+      const target = resolve(options.cwd ?? process.cwd(), pos[1] ?? '.');
+      repoId = folderId(resolveVerifiedRepoRoot(target, []));
+    } catch {
+      // Without a repository here, the page chooses one of those it knows.
+    }
+    openBrowser(uiUrl(running, 'explore', repoId));
+    // Without the token, so that it stays out of what a script or an agent keeps of this.
+    const address = `http://127.0.0.1:${running.port}/#/explore${repoId ? `?repoId=${repoId}` : ''}`;
+    process.stdout.write(`Opened Salidium Explorer at ${address}\n`);
     return 0;
   }
-  const pos = positionalArgs(argv);
   const rewritten = [
     'graph',
     'overview',
