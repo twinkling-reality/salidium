@@ -117,6 +117,24 @@ describe('changes in another working tree of the project', () => {
     }
   });
 
+  it('lie in no other folder when the session took place in a part of the same one', () => {
+    const cwd = `${COPY}/lab/cart`;
+    const outside = (path: string, ...before: Tell[]) =>
+      say.outside(session(cwd, ...before, edited(`${cwd}/a.ts`), edited(path)).page.files);
+    const ofItsOwn: Tell = (b) => [
+      b.raw({ id: 'g', kind: 'git.snapshot', branch: 'main', head: '0a1b2c3', repoRoot: cwd }),
+    ];
+    for (const before of [[], [ofItsOwn]])
+      expect(outside(`${COPY}/lab/notes.md`, ...before)).toBe('1 file outside the project');
+    expect(outside(`${MAIN}/a.ts`)).toBe('1 file in another folder, “app”');
+    // A repository of its own there has nothing to do with the one around it.
+    expect(outside(`${MAIN}/a.ts`, ofItsOwn)).toBe('1 file outside the project');
+    for (const before of [[], [ofItsOwn]])
+      expect(outside(`${cwd}/.claude/worktrees/second/a.ts`, ...before)).toBe(
+        '1 file in another folder, “second”',
+      );
+  });
+
   it('are known by their place when a person made that folder', () => {
     const path = '/repo/app-second/a.ts';
     const outside = (...tells: Tell[]) =>

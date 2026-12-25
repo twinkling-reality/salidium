@@ -35,28 +35,35 @@ export function treesOf({ cwd, repoRoot, worktree, files, fileLocations }: RunSt
   // The state takes the last changed file for the place of the session, also when a helper changed it.
   const isOwn = worktree && (!cwd || isWithinFolder(worktree.root, cwd));
   const folder = repoRoot ?? cwd;
-  const own: Tree = isOwn
+  // A session can take place in a part of such a folder, or in a repository of its own inside it.
+  const around = madeIn(folder);
+  const isPart = around && (!repoRoot || isSame(around.root, repoRoot));
+  const own = isOwn
     ? { root: worktree.root, main: worktree.mainRoot }
-    : { root: folder, main: madeIn(folder)?.main ?? folder };
+    : isPart
+      ? around
+      : undefined;
+  const here = isOwn ? worktree.root : folder;
+  const main = own?.main ?? folder;
 
   const treeOf = (path: string): Tree | undefined => {
     const at = ownEntry(fileLocations, path);
     if (at) return { root: at.root, main: at.mainRoot ?? at.root };
-    const isInMain = own.main !== '' && isWithinFolder(own.main, path);
-    return madeIn(path) ?? (isInMain ? { root: own.main, main: own.main } : undefined);
+    return main && isWithinFolder(main, path) ? { root: main, main } : madeIn(path);
   };
   const besides = (root: string) => (path: string) => {
     const tree = isAbsolute(path) ? treeOf(path) : undefined;
-    return tree && isSame(tree.main, own.main) && !isSame(tree.root, root) ? tree.root : undefined;
+    const isOurs = tree && (isSame(tree.main, main) || isSame(tree.main, here));
+    return isOurs && !isSame(tree.root, root) ? tree.root : undefined;
   };
 
   const sure = Object.values(files).filter(({ inferred }) => !inferred);
-  const isHere = sure.some(({ path }) => !isAbsolute(path) || isWithinFolder(own.root, path));
+  const isHere = sure.some(({ path }) => !isAbsolute(path) || isWithinFolder(here, path));
+  const tree = own?.root ?? folder;
   const [last] = isHere
     ? []
     : sure
         .toSorted((a, b) => b.lastChangeSeq - a.lastChangeSeq)
-        .flatMap(({ path }) => besides(own.root)(path) ?? []);
-  const root = last ?? own.root;
-  return { root, isOther: last !== undefined, otherOf: besides(root) };
+        .flatMap(({ path }) => besides(tree)(path) ?? []);
+  return { root: last ?? here, isOther: last !== undefined, otherOf: besides(last ?? tree) };
 }
