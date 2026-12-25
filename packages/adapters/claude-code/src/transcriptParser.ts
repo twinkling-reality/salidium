@@ -99,6 +99,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private typed: Typed | undefined;
   /** Whether a line of this record that begins a turn counts it. */
   private countsTurns = false;
+  /** The requests that were not taken back, each with the line from which it went on. */
+  private readonly asked: Array<{ from: string; turnId: string }> = [];
+  /** The place of each of them, by that line. */
+  private readonly askedFrom = new Map<string, number>();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -429,8 +433,24 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       kind: 'turn.started',
       prompt: ex.text,
       promptTruncated: ex.truncated || undefined,
+      takesBack: this.takenBackBy(record.parentUuid, this.currentTurnId ?? id),
     });
     return events;
+  }
+
+  /**
+   * The turns that a request takes back: it goes on from the same line as an earlier one did, and so
+   * from before that one and all that came after it.
+   */
+  private takenBackBy(line: unknown, turnId: string): string[] | undefined {
+    // The first request goes on from none, and a record without this field tells nothing.
+    const from = line === null ? '' : asString(line);
+    if (from === undefined) return undefined;
+    const back = this.asked.splice(this.askedFrom.get(from) ?? this.asked.length);
+    for (const one of back) this.askedFrom.delete(one.from);
+    this.askedFrom.set(from, this.asked.length);
+    this.asked.push({ from, turnId });
+    return back.length ? back.map((one) => one.turnId) : undefined;
   }
 
   /**
