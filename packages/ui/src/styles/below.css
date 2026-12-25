@@ -286,7 +286,6 @@ p.sp-file code {
   flex: none;
   min-width: 64px;
   text-align: end;
-  white-space: nowrap;
 }
 
 p.sp-file {
