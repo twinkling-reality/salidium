@@ -9,6 +9,11 @@
       "development": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./facts": {
+      "types": "./src/facts/index.ts",
+      "development": "./src/facts/index.ts",
+      "default": "./dist/facts/index.js"
+    },
     "./testing": {
       "types": "./src/testing/eventBuilders.ts",
       "development": "./src/testing/eventBuilders.ts",
