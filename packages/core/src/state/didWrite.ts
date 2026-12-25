@@ -23,6 +23,8 @@ export function judgeCommand(
   e: StoredEvent,
 ): {
   did: (write: CommandWrite) => DidWrite;
+  /** Whether the step at this place can have done anything. */
+  mayWrite: (place: number) => boolean;
   strayed: Strayed;
 } {
   const end = endOf(e, steps);
@@ -32,6 +34,11 @@ export function judgeCommand(
     follow(judged, end, [at.get(place)], (step, isGood) =>
       step.place === place && isIt(step, isGood) ? 'yes' : 'no',
     );
+  const didNothing = (step: Judged) => wasRefused(step) || IS_WHOLE.test(step.program);
+  const mayWrite = (place: number) =>
+    end.ran === 'open' ||
+    !at.has(place) ||
+    (end.ran === 'yes' && asks(place, (step, isGood) => isGood || !didNothing(step)) !== 'no');
   const strayed = new Map<number, 'no' | 'open'>();
   for (const { program, place } of judged) {
     const went = GOES.test(program) ? asks(place, (_, isGood) => isGood) : 'yes';
@@ -59,7 +66,7 @@ export function judgeCommand(
     if (end.ran === 'yes') return answer;
     return answer === 'yes' ? 'open' : answer === 'no' ? 'missing' : answer;
   };
-  return { did, strayed };
+  return { did, mayWrite, strayed };
 }
 
 const isTestFor = ({ program, words: [, option, of = ''], not }: CommandStep, name: string) =>
@@ -320,6 +327,9 @@ function readComplaint(line: string) {
   const alike = [GOES, /^(?:rm|unlink)$/].find((kind) => kind.test(program));
   return say(alike ?? new RegExp(`^${program}$`), text);
 }
+
+/** Git does all of such a step or nothing. */
+const IS_WHOLE = /^git (?:rm|mv|checkout|restore|switch|reset)$/;
 
 /** The shell did not start it. */
 const wasRefused = ({ inBlock, denied }: Judged) =>

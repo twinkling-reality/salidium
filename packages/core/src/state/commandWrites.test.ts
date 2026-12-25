@@ -373,16 +373,16 @@ describe('a file of the session that a command moves or removes', () => {
     [`(cd app || exit 1; rm a.ts); ${REMOVE}; ls`, `bash: line 0: cd: app: ${NO_FILE}`, 0, 'gone'],
     [`command -v pdm || exit 1; ${REMOVE}; ls`, '/bin/pdm', 0, 'gone'],
     // A pattern that fits nothing is told with its braces, its variables and its `~` replaced.
-    [`rm -f ${TOTAL} src/*.{bak,orig}`, '(eval):1: no matches found: src/*.bak', 1, 'open'],
-    [`rm -f ${TOTAL} src/*.{bak,orig}; echo ok`, 'zsh:1: no matches found: src/*.bak', 0, 'open'],
+    [`rm -f ${TOTAL} src/*.{bak,orig}`, '(eval):1: no matches found: src/*.bak', 1, 'there'],
+    [`rm -f ${TOTAL} src/*.{bak,orig}; echo ok`, 'zsh:1: no matches found: src/*.bak', 0, 'there'],
     [
       `D=src; rm -f $D/pay/total.ts $D/*.bak; ls`,
       '(eval):1: no matches found: src/*.bak',
       0,
-      'open',
+      'there',
     ],
-    [`rm ${TOTAL} src/none?.ts`, '(eval):1: no matches found: src/none?.ts', 1, 'open'],
-    [`rm -f ~/x/*.map ${TOTAL}`, '(eval):1: no matches found: /Users/ada/x/*.map', 1, 'open'],
+    [`rm ${TOTAL} src/none?.ts`, '(eval):1: no matches found: src/none?.ts', 1, 'there'],
+    [`rm -f ~/x/*.map ${TOTAL}`, '(eval):1: no matches found: /Users/ada/x/*.map', 1, 'there'],
     // The words of a long command are read before it is cut.
     [`${NOTE}mkdir lib && ${MOVE} && git add -A`, 'mkdir: lib: File exists', 1, 'there'],
     [`${NOTE}rm src/no.ts && ${REMOVE} && ls`, `rm: src/no.ts: ${NO_FILE}`, 1, 'there'],

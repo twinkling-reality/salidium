@@ -1049,7 +1049,7 @@ function upgradeCompletedActivity(
       recordVerification(state, a, verification, e, log, turn, changed);
     }
     // The better record can be the first with a list of the changed files, or with an exit code.
-    if ((e.result.changed && !a.result.changed) || a.openWrites?.length)
+    if ((e.result.changed && !a.result.changed) || a.openWrites)
       applyCommandWrites(state, a, e, log, turn);
     a.result = trimResultForState(e.result);
     return;

@@ -83,15 +83,14 @@ export function applyCommandWrites(
   const judged = a.writes?.steps && judgeCommand(a.writes.steps, e);
   if (judged && !openWrites) followStrayed(state, a, judged.strayed);
   const writes = openWrites ? { files: openWrites, unread: [] } : a.writes;
-  if (!changed && (!writes || openWrites?.length === 0)) return;
-  if (writes) a.openWrites = [];
-  if (openWrites && openWrites.length > 0) {
+  const mayWrite = ({ place }: { place: number }) => judged?.mayWrite(place) !== false;
+  if (openWrites) {
     const names = openWrites.flatMap(({ path, movedFrom = path }) => [path, movedFrom]);
     const told = new Set(names.map((name) => knownName(state, name)));
-    state.unreadChanges = state.unreadChanges?.filter(
-      (one) => one.callId !== a.callId || one.path === undefined || !told.has(one.path),
-    );
+    takeBack(state, a.callId, (one) => (one.path ? told.has(one.path) : !mayWrite(one)));
   }
+  if (!changed && (!writes || openWrites?.length === 0)) return;
+  if (writes) a.openWrites = [];
   judgeTurnsAgain(state);
   // What waits for a check that failed did not run.
   const failed = runs
@@ -117,7 +116,7 @@ export function applyCommandWrites(
       (one) => one.movedFrom && one.path === path && one.place > place && one.did !== 'missing',
     );
   named = named.filter((write) => !isTaken(write));
-  let open = (writes?.unread ?? []).filter(ran);
+  let open = (writes?.unread ?? []).filter(ran).filter(mayWrite);
   named = named.flatMap((write) => {
     const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
     if (inside.length > 0 || !mayBeFolder(write)) return inside.length > 0 ? inside : write;
@@ -348,6 +347,17 @@ function insideOfFolder(
   }));
 }
 
+/** Forgets what was said of a command, and that anything was when nothing is left of it. */
+function takeBack(state: RunState, callId: string, isWrong: (one: UnreadChange) => boolean): void {
+  const all = state.unreadChanges ?? [];
+  const kept = all.filter((one) => one.callId !== callId || !isWrong(one));
+  if (kept.length === all.length) return;
+  state.unreadChanges = kept;
+  const isOpen = (one: UnreadChange) => one.callId === callId && one.path === undefined;
+  if (all.some(isOpen) && !kept.some(isOpen))
+    state.counters.unreadChanges = Math.max(0, (state.counters.unreadChanges ?? 0) - 1);
+}
+
 /**
  * With the first list it is known that this tool gives one. The commands of the same turn before it
  * had none, so what was guessed of them did not happen, as it is for those that come later.
@@ -355,7 +365,6 @@ function insideOfFolder(
 function takeBackGuesses(state: RunState, a: Activity): void {
   const all = state.unreadChanges ?? [];
   const calls = new Set(all.flatMap(({ callId, guess }) => (guess ? [callId] : [])));
-  let kept = all;
   for (const callId of calls) {
     const before = ownEntry(state.activities, callId);
     const open = all.filter((one) => one.callId === callId && one.path === undefined);
@@ -363,11 +372,8 @@ function takeBackGuesses(state: RunState, a: Activity): void {
       continue;
     if (before.turnId !== a.turnId || goesOnElsewhere(state, before)) continue;
     if (open.some(({ what }) => BY_GIT.test(what))) continue;
-    kept = kept.filter((one) => one.callId !== callId || !one.guess);
-    if (open.every(({ guess }) => guess))
-      state.counters.unreadChanges = Math.max(0, (state.counters.unreadChanges ?? 0) - 1);
+    takeBack(state, callId, ({ guess }) => guess === true);
   }
-  if (kept !== all) state.unreadChanges = kept;
 }
 
 /**
