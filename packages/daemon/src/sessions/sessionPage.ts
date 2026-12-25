@@ -16,6 +16,7 @@ import {
   rowOf,
   type Told,
   toldIn,
+  treesOf,
   wayOf,
   wholeStep,
   wholeTurn,
@@ -74,11 +75,10 @@ export const pauseAfter = (cost: number): number => Math.min(5_000, Math.max(1_0
 const digest = (value: unknown): string =>
   createHash('sha1').update(JSON.stringify(value)).digest('base64url');
 
-type Place = Pick<SessionSummary, 'worktree' | 'repoRoot'> & { cwd?: string | undefined };
-/** The top of the working tree, or the folder in which the session was started. */
-export const rootOf = ({ worktree, repoRoot, cwd }: Place) =>
-  worktree?.root ?? repoRoot ?? cwd ?? '';
-const mainOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
+/** The top of the working tree of which the page tells, or the folder in which the session was started. */
+export const rootOf = (state: RunState) => treesOf(state).root;
+/** The first working tree of the same project. The one that the state names can be that of a helper. */
+const mainOf = ({ worktree, repoRoot, cwd }: RunState) => worktree?.mainRoot ?? repoRoot ?? cwd;
 /** Of a path that begins at a folder when it lies in it. */
 const isOutside = (below: string) => /^(?:[\\/]|[A-Za-z]:)/.test(below);
 
