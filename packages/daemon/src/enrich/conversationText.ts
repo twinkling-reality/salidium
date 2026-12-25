@@ -135,7 +135,16 @@ function resultText(result: ToolResult): string {
     case 'command':
       return [
         result.outputExcerpt,
+        // One that went on in the background, above all: only what came before that is known.
+        result.truncated &&
+          !GAP.test(result.outputExcerpt) &&
+          '(not all that it printed is recorded)',
         ...(result.changed?.files.map(changeText) ?? []),
+        result.changed?.more && `(and ${result.changed.more} more files that are not named)`,
+        result.changed?.shared &&
+          '(another command ran at the same time, some of these changes may be its work)',
+        result.timedOut && '(ended by its time limit)',
+        result.interrupted && '(interrupted)',
         result.background && '(it still ran in the background)',
       ]
         .filter(Boolean)
@@ -147,9 +156,9 @@ function resultText(result: ToolResult): string {
         ? '(read, its content is withheld)'
         : '(read, its content is not recorded)';
     case 'subagent':
-      return result.summaryExcerpt ?? '';
+      return result.summaryExcerpt ?? '(not recorded)';
     default:
-      return result.excerpt ?? '';
+      return result.excerpt ?? '(not recorded)';
   }
 }
 

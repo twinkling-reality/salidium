@@ -202,6 +202,43 @@ Listed.
     expect(text).not.toMatch(/^\[\d+\] \S+ person says/m);
   });
 
+  it.each([
+    ['', { truncated: true }, '(not all that it printed is recorded)'],
+    ['a', { truncated: true }, 'a\n(not all that it printed is recorded)'],
+    [excerpt('b'.repeat(99), 9, 9).text, { truncated: true }, excerpt('b'.repeat(99), 9, 9).text],
+    ['a', { timedOut: true }, 'a\n(ended by its time limit)'],
+    ['', { interrupted: true }, '(interrupted)'],
+    ['', { interrupted: false, timedOut: false }, '(nothing)'],
+    [
+      'a',
+      { changed: { files: [], more: 7, shared: true } },
+      'a\n(and 7 more files that are not named)\n(another command ran at the same time, some of these changes may be its work)',
+    ],
+  ])('says what is not known of a command that printed "%s" with %o', async (out, more, told) => {
+    const done = printed('10:00:02', 'c1', out) as StoredEvent & { result: object };
+    Object.assign(done.result, more);
+    const { text } = await conversationText([command('10:00:01', 'c1', 'npm test'), done]);
+    expect(text).toBe(`[1] 10:00:01 Bash\n$ npm test\n--- result\n${told}\n`);
+  });
+
+  it('does not say that nothing came back when only the record does not know', async () => {
+    const back = (callId: string, result: object) => [
+      at('10:00:01', 'tool.called', {
+        callId,
+        toolName: 'WebSearch',
+        title: 'Search',
+        input: { kind: 'webSearch', query: 'q' },
+      }),
+      at('10:00:02', 'tool.completed', { callId, toolName: 'x', isError: false, result }),
+    ];
+    const { text } = await conversationText([
+      ...back('c1', { kind: 'generic' }),
+      ...back('c2', { kind: 'subagent', status: 'completed' }),
+      ...back('c3', { kind: 'generic', excerpt: '' }),
+    ]);
+    expect(text.match(/\(.*\)$/gm)).toEqual(['(not recorded)', '(not recorded)', '(nothing)']);
+  });
+
   it('gives the rest of the daemon a turn between small pieces, also in a long session', async () => {
     const events = Array.from({ length: 24_000 }, (_, i) =>
       i % 2
