@@ -457,6 +457,16 @@ describe('how a turn ended', () => {
     expect(parse([user(stop, P1)], 'abc').some((e) => e.kind === 'turn.ended')).toBe(false);
     expect(parse([user('go', P1), user(stop)]).at(-1)).toMatchObject({ outcome: 'interrupted' });
   });
+
+  it('is told each time the person stops the same turn', () => {
+    const stop = () => user('[Request interrupted by user for tool use]');
+    const [first, second] = [stop(), stop()];
+    const ends = parse([user('go', P1), first, second]).filter((e) => e.kind === 'turn.ended');
+    const { uuid } = JSON.parse(second) as { uuid: string };
+    // Older versions knew the first one by this id.
+    const id = `${SID}#turn:p1:end`;
+    expect(ends.map((e) => e.id)).toEqual([id, `${id}:${uuid}`]);
+  });
 });
 
 describe('what a session is called and runs on', () => {

@@ -401,6 +401,12 @@ function sameAccount(a: string, b: string): boolean {
   return x !== undefined && y !== undefined && (x.startsWith(y) || y.startsWith(x));
 }
 
+const workedAfter = (state: RunState, turn: Turn, ts: string) =>
+  turn.activityIds.some((callId) => {
+    const a = ownEntry(state.activities, callId);
+    return a !== undefined && !a.agentId && a.startedAt > ts;
+  });
+
 function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: ChangeLog) {
   let turn = e.turnId ? state.turns.find((t) => t.id === e.turnId) : currentTurn(state);
   if (!turn && e.turnId) {
@@ -408,17 +414,22 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   }
   if (!turn) return;
   const { id } = turn;
+  // The agent went back to work after this end, and that was read first.
+  if (!turn.endedAt && e.outcome === 'completed' && workedAfter(state, turn, e.ts)) return;
+  // Without new work it does not end well after that. A hook that says so arrived late.
+  const wasStopped = turn.outcome === 'interrupted' && !turn.endInferred;
   // The agent went on after the first end: after an error, or sent back by a stop hook.
   const wentOn =
     turn.endedAt !== undefined &&
     e.outcome !== turn.outcome &&
+    !wasStopped &&
     (e.ts > turn.endedAt || (e.ts === turn.endedAt && e.outcome === 'completed'));
   if (wentOn) state.issues = state.issues.filter((issue) => issue.id !== `turn-failed:${id}`);
   if (turn.endedAt && !turn.endInferred && !wentOn) {
     const before = turn.lastMessage;
     const same = !e.lastMessage || !before || sameAccount(e.lastMessage, before);
     // A stop hook can send the agent back to work: the last account counts, not the first.
-    if (same || e.ts <= turn.endedAt) {
+    if (same || wasStopped || e.ts <= turn.endedAt) {
       if (same && (e.lastMessage?.length ?? 0) > (before?.length ?? 0) && e.lastMessage) {
         turn.lastMessage = e.lastMessage;
         recordClaim(state, e, e.lastMessage, 'final', log, turn);
