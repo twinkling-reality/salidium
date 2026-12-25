@@ -109,6 +109,11 @@ export interface OpenWork {
 export interface Conclusion {
   checks: Open[];
   works: OpenWork[];
+  /**
+   * Between which of the recorded lines a step printed that may print a result which is none of these
+   * checks. One that never ran is not in here.
+   */
+  told: ReadonlyMap<Step, Places>;
   whoFailed: () => Failures;
   /** The numbers of the lines that steps of the command printed themselves. */
   own: readonly number[];
@@ -231,7 +236,7 @@ function whoFailed(
 }
 
 type Budget = { left: number };
-type Found = Pick<Conclusion, 'checks' | 'works'>;
+type Found = Pick<Conclusion, 'checks' | 'works' | 'told'>;
 
 /** Walks through the command for each status that a shell can have handed on at its end. */
 function follow(
@@ -254,10 +259,12 @@ function follow(
   for (const statuses of worlds) {
     const walk = new Walk(plan, signs, statuses, budget);
     if (!walk.follow(plan.body, ending)) continue;
-    const { checks, works } = walk;
+    const { checks, works, told } = walk;
+    for (const [step, at] of out?.told ?? []) told.set(step, union(at, told.get(step) ?? NOWHERE));
     out = {
       checks: out?.checks.map((one, i) => joinCheck(one, checks[i] ?? one)) ?? checks,
       works: out?.works.map((one, i) => joinWork(one, works[i] ?? one)) ?? works,
+      told,
     };
   }
   return out;
@@ -303,6 +310,7 @@ type Missed = false | 'outside' | 'inside';
 class Walk {
   readonly checks: Open[];
   readonly works: OpenWork[];
+  readonly told = new Map<Step, Places>();
   private readonly lates: ReadonlyArray<true | undefined>;
   private readonly signs: Signs;
   private readonly statuses: ReadonlyMap<number, Fits>;
@@ -652,6 +660,7 @@ class Walk {
       to = this.signs.free.has(plan) ? union(over, at) : over;
     } else if (plan.tells && this.signs.trust !== 'none') to = onward(at);
     const ends = both(behind, all(to));
+    if (plan.tells) this.noteTold(plan, common(onward(at), backward(some(ends))));
     if (plan.waits) {
       for (const work of this.running) work.ends = this.tick();
       this.running.clear();
@@ -671,6 +680,10 @@ class Walk {
     }
     if (plan.work !== undefined && isLate) this.noteWork(plan.work, ends, missed);
     return ends;
+  }
+
+  private noteTold(step: Step, at: Places): void {
+    if (at) this.told.set(step, union(at, this.told.get(step) ?? NOWHERE));
   }
 
   private noteWork(index: number, ends: Fits, missed: Missed): void {
@@ -766,7 +779,15 @@ class Walk {
       const from = this.done.length;
       const isOpen = some(goesPast) !== NOWHERE || this.isLeft();
       let out = this.comesTo(item.plan, comes, isOpen ? 'inside' : missed);
-      if (item.joint === '&') for (const work of this.done.slice(from)) this.running.add(work);
+      if (item.joint === '&') {
+        for (const work of this.done.slice(from)) this.running.add(work);
+        // What it prints comes among the lines of all that follows.
+        for (const step of stepsIn(item.plan)) {
+          const check = step.check === undefined ? undefined : this.checks[step.check];
+          if (check) check.at = onward(check.at);
+          this.noteTold(step, onward(this.told.get(step) ?? NOWHERE));
+        }
+      }
       if (item.stops) {
         this.left.shell = either(this.left.shell, both(out, both(exits.shell, BAD)));
         if (this.isStrict) out = both(out, OK);

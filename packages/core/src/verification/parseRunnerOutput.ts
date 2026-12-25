@@ -204,7 +204,8 @@ const parsers: Record<string, Parser> = {
     };
   },
   go: (t) => {
-    const pkgs = [...t.matchAll(/^(ok|FAIL|\?)[ \t]+(\S+)/gm)];
+    // A package has its time behind it, or why it has none. Others print `ok` before their tests too.
+    const pkgs = [...t.matchAll(/^(ok|FAIL|\?)[ \t]+\S+[ \t]+(?:[\d.]+s\b|\(cached\)|\[).*$/gm)];
     // It stands alone below all packages when one of them failed.
     const hasFailed = /^FAIL\s*$/m.test(t);
     if (pkgs.length === 0 && !hasFailed) return undefined;
@@ -217,7 +218,9 @@ const parsers: Record<string, Parser> = {
       counts.total = tests.length;
     }
     // `ok` with no tests to run and `?` with no test files checked nothing.
-    const anyRan = /^ok\s+(?!.*\[no tests to run\])/m.test(t);
+    const anyRan = pkgs.some(
+      ([line, word]) => word === 'ok' && !line.includes('[no tests to run]'),
+    );
     const anyFail = hasFailed || pkgs.some((m) => m[1] === 'FAIL') || /\[build failed\]/.test(t);
     return {
       runner: 'go',
@@ -877,10 +880,7 @@ export function printedFailure(rawOutput: string): { at: number; coverage: boole
   return script ? { at: script.index, coverage: false } : undefined;
 }
 
-const MAKE_FAILED = /^g?make: \*\*\* \[[^\]]*\] Error \d+/gm;
-/** How often the output says that a script failed. Make says it once for each time it was started. */
-export const failuresOf = (output: string, runner: string): number =>
-  runner === 'make' ? count(output, MAKE_FAILED) : SCRIPT_FAILED.test(output) ? 1 : 0;
-const count = (text: string, form: RegExp) => text.match(form)?.length ?? 0;
+/** Whether a package manager says that a script of it failed. */
+export const scriptFailed = (output: string): boolean => SCRIPT_FAILED.test(output);
 
 export const KNOWN_RUNNER_PARSERS = Object.keys(parsers);

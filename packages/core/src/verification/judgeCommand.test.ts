@@ -251,6 +251,27 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: 'make: *** [lint] Error 1' },
       'make lint: fail (failure-printed)',
     ],
+    // It names what failed, and says it once for each time that it was started.
+    [
+      'make test 2>&1 | tail -15; make docs; git status --short',
+      0,
+      { output: 'make: *** [test] Error 1' },
+      'make test: fail (failure-printed)',
+    ],
+    [
+      'make lint; make test; git status --short',
+      0,
+      { output: 'make: *** [Makefile:7: lint] Error 1' },
+      'make lint: fail (failure-printed)',
+      'make test: pass',
+    ],
+    [
+      'make lint; make test; git status --short',
+      0,
+      { output: lines('make: *** [lint] Error 1', 'make: *** [lint] Error 1') },
+      'make lint: fail (failure-printed)',
+      'make test: fail (failure-printed)',
+    ],
     // It may have failed in what the other one needs too.
     [
       'make lint; make test; git status --short',
@@ -276,6 +297,12 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'make lint; git status --short',
       0,
       { output: 'zsh:1: command not found: make' },
+      'make lint: unknown (exit-hidden)',
+    ],
+    [
+      'make lint; git status --short',
+      0,
+      { output: "make: *** No rule to make target `lint'.  Stop." },
       'make lint: unknown (exit-hidden)',
     ],
     ['npm run lint; git status --short', 0, {}, 'npm run lint: unknown (exit-hidden)'],
@@ -857,6 +884,43 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       0,
       { output: vitest(1, 1) + vitest(3) },
       'vitest run: unknown (failure-shared) or a step',
+    ],
+  ],
+  [
+    'B3: a step can have printed a result only where it ran, between the lines around it',
+    [
+      'for i in 1 2; do npx vitest run $i | tail -20; done; echo "== old"; cat old.log',
+      0,
+      { output: `${vitest(3)}${vitest(2, 1)}== old\n${vitest(4)}` },
+      'vitest run $i: fail 5/1 in 2 runs',
+    ],
+    [
+      'for i in 1 2; do npx vitest run $i | tail -20; done; cat old.log',
+      0,
+      { output: vitest(3) + vitest(2, 1) + vitest(4) },
+      'vitest run $i: unknown (result-shared) 9/1',
+    ],
+    // It goes on beside what follows.
+    [
+      'node serve.mjs & echo "== tests"; for i in 1 2; do npx vitest run $i | tail -20; done; ls',
+      0,
+      { output: `== tests\n${vitest(3)}${vitest(2, 1)}` },
+      'vitest run $i: unknown (failure-shared) 5/1 or a step',
+    ],
+    // The same where a line of its own would tell a failure, and another run printed one like it.
+    [
+      'npx vitest run a | tail -5; echo "== b"; npx vitest run b | tail -4',
+      0,
+      { output: `${vitest(3)}== b\n${vitest(4).split('\n').slice(1).join('\n')}` },
+      'vitest run a: pass (exit-hidden) 3/0',
+      'vitest run b: unknown (part-hidden) 4/0',
+    ],
+    [
+      'npx vitest run a | tail -5; npx vitest run b | tail -4',
+      0,
+      { output: vitest(3) + vitest(4).split('\n').slice(1).join('\n') },
+      'vitest run a: unknown (part-hidden) 3/0',
+      'vitest run b: unknown (part-hidden) 4/0',
     ],
   ],
   [

@@ -22,7 +22,7 @@ import {
 import { type CommandPlan, planCommand } from './planCommand.ts';
 import { ANYWHERE, type Hider, stepsIn } from './recordedLines.ts';
 import { hidesFailure, onlySays, scriptTextOf } from './scriptText.ts';
-import { isSureToShow, mayPrint, type Printed, printedBy } from './whoseResult.ts';
+import { type Printed, printedBy } from './whoseResult.ts';
 
 /*
  * One judgment of a command: how each of its checks went.
@@ -301,9 +301,10 @@ function whatFollows(
 
 const UNKNOWN = { pass: true, fail: true, skip: true };
 
-const nothingFollows = ({ checks, works }: CommandPlan): Conclusion => ({
+const nothingFollows = ({ checks, works, body }: CommandPlan): Conclusion => ({
   checks: checks.map(() => ({ ...UNKNOWN, at: ANYWHERE, begins: 0 })),
   works: works.map(() => ({ ...UNKNOWN, ends: 0, after: checks.length - 1 })),
+  told: new Map([...stepsIn(body)].flatMap((step) => (step.tells ? [[step, ANYWHERE]] : []))),
   whoFailed: () => NOBODY,
   own: [],
   trust: 'none',
@@ -356,7 +357,6 @@ function rowsOf(known: Known): CheckedRun[] {
   /** Checks that may have failed, or another step of the command did. */
   const maybe: number[] = [];
   const isFailed = failures.someFailed && candidates.length === 1;
-  const tells = [...stepsIn(plan.body)].some((step) => step.tells);
   for (const [index, check] of checks.entries()) {
     const open = conclusion.checks[index];
     if (!open || told.has(index)) continue;
@@ -364,7 +364,7 @@ function rowsOf(known: Known): CheckedRun[] {
     // Only what it prints shows that a script checks something.
     if (check.script && !summary && !printed.perhaps.has(index)) continue;
     const row = summary
-      ? byItsResult(known, index, check, open, summary, tells)
+      ? byItsResult(known, index, check, open, summary)
       : byTheEnd(known, index, open, isFailed, suspects);
     if (row === 'maybe failed') maybe.push(index);
     else if (row) {
@@ -459,9 +459,8 @@ function byItsResult(
   check: PlannedCheck,
   open: Open,
   { sum, ...summary }: RunnerSummary & { sum?: number },
-  tells: boolean,
 ): Row {
-  const { plan, ending, first, printed, missing } = known;
+  const { ending, first, printed, missing } = known;
   const row = (end: VerificationOutcome, ...caveats: Caveat[]): Row => ({
     ...{ end, caveats, summary },
     ...(sum ? { sum } : {}),
@@ -482,18 +481,12 @@ function byItsResult(
   if (!open.fail) return row('pass');
   // Only the end tells what the warnings beside its passed tests mean.
   if (summary.outcome === 'unknown') return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
-  /** Another step or check may have printed a line that looks like one of its result. */
-  const others =
-    tells ||
-    first.checks.some(
-      ({ pass, fail }, i) => i !== index && (pass || fail) && mayPrint(plan.checks[i], summary),
-    );
   // Its end is hidden, so its results stand alone. A failure may have been printed where a part is
   // missing: by another package, by an earlier round, or in a line that did not come through.
   const isPart =
     !ending.complete ||
     (check.again === true && check.shown !== 'all') ||
-    (!summary.addsUp && !isSureToShow(check, summary.runner, ending.lines, others));
+    (!summary.addsUp && !printed.sure.has(index));
   if (isPart) return row('unknown', 'part-hidden');
   if (printed.goesOn.has(index)) return row('unknown', 'script-goes-on');
   return row('pass', 'exit-hidden', ...hiddenBy(open.why));

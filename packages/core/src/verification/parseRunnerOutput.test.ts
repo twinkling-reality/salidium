@@ -3,12 +3,12 @@ import { classifyCommand, detectDestructiveCommand, detectGitWork } from './clas
 import {
   absentProgram,
   addSummaries,
-  failuresOf,
   isOfOneRun,
   parseRunnerOutput,
   parseRunnerSummaries,
   RUNNER_METHOD,
   ranNothing,
+  scriptFailed,
   stripAnsi,
 } from './parseRunnerOutput.ts';
 
@@ -115,6 +115,14 @@ describe('parseRunnerOutput', () => {
       ),
     ).toMatchObject({ outcome: 'fail', counts: { passed: 1, failed: 1 } });
     expect(parseRunnerOutput('go', 'ok  \tgithub.com/x/y\t0.02s')?.outcome).toBe('pass');
+  });
+
+  it('takes no other line that begins with ok for a package of go', () => {
+    // As bats and tape number their tests, and as a script names its files.
+    for (const line of ['ok 1 adds\nnot ok 2 subtracts', 'ok   tests/import.sh\n1 of 2 failed'])
+      expect(parseRunnerOutput('make', line, 'test')).toBeUndefined();
+    for (const line of ['ok  \tshop/pay\t(cached)', 'ok  \tshop/pay\t0.3s\tcoverage: 80.0%'])
+      expect(parseRunnerOutput('make', line, 'test')?.outcome).toBe('pass');
   });
   it('xcodebuild / swift', () => {
     expect(
@@ -377,21 +385,10 @@ it('tells the numbers of one run from those that are counted over all that is th
   expect(isOne('go', '--- PASS: TestA (0.00s)\nok  \tapp/a\t0.3s')).toBe(false);
 });
 
-describe('who says that a script failed', () => {
-  const NPM = 'npm error Lifecycle script `test` failed with error:\nnpm error code 1\n';
-
-  it('is npm, once for all that it ran', () => {
-    expect(failuresOf(NPM, 'npm-script')).toBe(1);
-    expect(failuresOf('npm warn deprecated glob@7.2.3', 'npm-script')).toBe(0);
-  });
-
-  it('is make, once for each time it was started', () => {
-    expect(failuresOf('make: *** [Makefile:3: test] Error 1\n', 'make')).toBe(1);
-    expect(
-      failuresOf('make: *** [test] Error 1\nok\nmake: *** [Makefile:9: lint] Error 2\n', 'make'),
-    ).toBe(2);
-    expect(failuresOf('make: *** No rule to make target `tset`.  Stop.\n', 'make')).toBe(0);
-  });
+it('knows when a package manager says that a script of it failed', () => {
+  const npm = 'npm error Lifecycle script `test` failed with error:\nnpm error code 1\n';
+  expect(scriptFailed(npm)).toBe(true);
+  expect(scriptFailed('npm warn deprecated glob@7.2.3')).toBe(false);
 });
 
 it('names npm as what is missing where there is no project', () => {
