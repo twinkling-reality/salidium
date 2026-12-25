@@ -75,6 +75,7 @@ export function ExplorerAppearance({ isDark }: { isDark: boolean }) {
     <>
       <h4>{name}</h4>
       <Choice<AppearancePreferences[P]>
+        arrows
         name={name}
         value={appearance[part]}
         testId={`appearance-${part}`}

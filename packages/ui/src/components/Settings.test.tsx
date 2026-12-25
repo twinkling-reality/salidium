@@ -1,8 +1,10 @@
+import type { ExplainerSettings } from '@salidium/protocol';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { SavedTerms } from './Settings.tsx';
+import { SettingsPanel } from './SettingsPanel.tsx';
 
 const untouched = useAppStore.getState();
 
@@ -52,6 +54,54 @@ describe('the terms that a person once saved', () => {
   it('are not mentioned to a person who has none', async () => {
     const { page } = await open('none');
     expect(page.html()).toBe('<div></div>');
+    await page.unmount();
+  });
+});
+
+describe('an arrow key in Settings', () => {
+  const route = { backend: 'codex', model: 'gpt-5.6-terra' };
+  const explainer = {
+    cadence: 'session',
+    backend: 'codex',
+    activeBackend: 'codex',
+    model: 'gpt-5.6-terra',
+    activeModel: 'gpt-5.6-terra',
+    routes: { claudeCode: route, codex: route },
+    usage: {
+      messages: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+  } as unknown as ExplainerSettings;
+
+  it.each([
+    ['when summaries are written', 'When done'],
+    ['who writes them', 'Codex'],
+    ['the part that is shown', 'Models'],
+  ])('is left to scrolling and never chooses %s', async (_, chosen) => {
+    const store = vi.fn();
+    const show = vi.fn();
+    useAppStore.setState({
+      explainer,
+      setExplainerSettings: store,
+      openSettings: show,
+      settingsOpen: true,
+      settingsTab: 'models',
+    });
+    const page = await mountWithMiniDom(<SettingsPanel />);
+    const press = page.findButtonByText(chosen);
+    expect(press?.getAttribute('aria-pressed')).toBe('true');
+    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {
+      let isTaken = true;
+      await act(async () => {
+        isTaken = press?.dispatchKey(key) ?? true;
+      });
+      expect(isTaken, key).toBe(false);
+    }
+    expect(store).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
     await page.unmount();
   });
 });

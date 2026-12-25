@@ -8,8 +8,10 @@ import { vi } from 'vitest';
  * Whoever mounts here calls `vi.unstubAllGlobals()` after each test.
  */
 
+type Listen = (event: unknown) => void;
+
 interface MiniListener {
-  fn: (event: unknown) => void;
+  fn: Listen;
   capture: boolean;
 }
 
@@ -152,7 +154,20 @@ class MiniDomNode {
     );
   }
 
-  dispatchClick(): void {
+  /** `detail` counts the clicks that follow each other fast, as a browser does. */
+  dispatchClick(detail = 1): void {
+    this.dispatch('click', { detail });
+  }
+
+  /** Whether somebody took the key, so that the browser does nothing with it. */
+  dispatchKey(key: string, more: { repeat?: boolean; altKey?: boolean } = {}): boolean {
+    const event = this.dispatch('keydown', { key, ...more });
+    const { defaultView } = this.ownerDocument as { defaultView: { keys: Set<Listen> } };
+    for (const listen of defaultView.keys) listen(event);
+    return event.defaultPrevented;
+  }
+
+  private dispatch(type: string, more: object) {
     const path: MiniDomNode[] = [];
     let cur: MiniDomNode | null = this;
     while (cur) {
@@ -160,7 +175,7 @@ class MiniDomNode {
       cur = cur.parentNode;
     }
     const ev = {
-      type: 'click',
+      type,
       bubbles: true,
       cancelable: true,
       target: this,
@@ -169,19 +184,23 @@ class MiniDomNode {
       defaultPrevented: false,
       metaKey: false,
       ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
       preventDefault() {
         this.defaultPrevented = true;
       },
       stopPropagation() {},
+      ...more,
     };
     for (const node of [...path].reverse()) {
       ev.currentTarget = node;
-      for (const l of (node.listeners.click ?? []).filter((x) => x.capture)) l.fn(ev);
+      for (const l of (node.listeners[type] ?? []).filter((x) => x.capture)) l.fn(ev);
     }
     for (const node of path) {
       ev.currentTarget = node;
-      for (const l of (node.listeners.click ?? []).filter((x) => !x.capture)) l.fn(ev);
+      for (const l of (node.listeners[type] ?? []).filter((x) => !x.capture)) l.fn(ev);
     }
+    return ev;
   }
 
   findAll(predicate: (node: MiniDomNode) => boolean, acc: MiniDomNode[] = []): MiniDomNode[] {
@@ -258,14 +277,21 @@ export async function mountWithMiniDom(element: ReactElement) {
   doc.documentElement.ownerDocument = doc;
   doc.body.ownerDocument = doc;
 
+  const keys = new Set<Listen>();
   const win = {
     document: doc,
     navigator: { userAgent: 'node' },
     location: { hash: '' },
     HTMLElement: MiniDomNode,
     HTMLIFrameElement: MiniIFrameElement,
-    addEventListener() {},
-    removeEventListener() {},
+    /** Of all that reaches a window it hears only the keys. */
+    keys,
+    addEventListener(type: string, listen: Listen) {
+      if (type === 'keydown') keys.add(listen);
+    },
+    removeEventListener(_: string, listen: Listen) {
+      keys.delete(listen);
+    },
   };
   doc.defaultView = win;
 

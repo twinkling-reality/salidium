@@ -1,6 +1,8 @@
+import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_APPEARANCE, useAppStore } from '../store/appStore.ts';
+import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { AppearanceSettings } from './AppearanceSettings.tsx';
 
 function memoryStorage() {
@@ -55,6 +57,28 @@ describe('AppearanceSettings', () => {
     expect(html).toContain('Claude Code');
     expect(html).toContain('App');
     expect(html).toMatch(/aria-disabled="true"[^>]*data-testid="appearance-reset-btn"/);
+  });
+
+  it('goes to the look beside it by Left and Right, and is scrolled by Up and Down', async () => {
+    const page = await mountWithMiniDom(<AppearanceSettings />);
+    Object.assign(document.documentElement, { dataset: {} });
+    const key = async (name: string, more = {}) => {
+      const { theme } = useAppStore.getState();
+      let isTaken = false;
+      await act(async () => {
+        isTaken = Boolean(
+          page.findByAttr('data-testid', `appearance-mode-${theme}`)?.dispatchKey(name, more),
+        );
+      });
+      return [useAppStore.getState().theme, isTaken];
+    };
+    expect(await key('ArrowRight')).toEqual(['light', true]);
+    expect(await key('ArrowDown')).toEqual(['light', false]);
+    expect(await key('ArrowUp')).toEqual(['light', false]);
+    // With another key it belongs to the browser: it leads to the page before.
+    expect(await key('ArrowLeft', { altKey: true })).toEqual(['light', false]);
+    expect(await key('ArrowLeft')).toEqual(['system', true]);
+    await page.unmount();
   });
 
   it('syncs appearance mutations cleanly', () => {

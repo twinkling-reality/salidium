@@ -71,6 +71,24 @@ describe('the raw record', () => {
     await record.unmount();
   });
 
+  it('leads to the entry before and after by the arrows, also once a side was chosen', async () => {
+    vi.stubGlobal('HTMLTextAreaElement', class {});
+    const record = await opened('e2');
+    await record.answer(2, 'Make it round');
+    const written = 'As the agent wrote it';
+    await record.press(written);
+    const arrow = (key: string) =>
+      act(async () => void record.findButtonByText(written)?.dispatchKey(key));
+    await arrow('ArrowLeft');
+    expect(useAppStore.getState().rawOpen?.eventId).toBe('e1');
+    await record.answer(1, 'And test it');
+    // The side stays, so one record after the other can be read there.
+    expect(record.html()).toContain('written: And test it');
+    await arrow('ArrowRight');
+    expect(useAppStore.getState().rawOpen?.eventId).toBe('e2');
+    await record.unmount();
+  });
+
   it.each([
     ['no provider record (hook or derived event)', 'No file of the agent holds this entry.'],
     ['suppressed: sensitive file contents or credential dump', 'it may hold passwords or keys.'],

@@ -34,6 +34,7 @@ export function AppearanceSettings() {
     <>
       <Section title="Mode">
         <Choice
+          arrows
           name="Mode"
           value={theme}
           options={MODES}

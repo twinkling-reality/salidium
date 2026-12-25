@@ -127,14 +127,15 @@ export const asSentence = (why: string) => (/[.!?]$/.test(why) ? why : `${why}.`
 /** Why something cannot be changed here. */
 export const SET_BY_ENVIRONMENT = 'Set by an environment variable on this computer.';
 
-const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+const STEPS: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
 
-/** One of several, in a line. The arrows go to the next one and choose it. */
+/** One of several, in a line. */
 export function Choice<T extends string>({
   name,
   value,
   options,
   disabled,
+  arrows,
   testId,
   choose,
 }: {
@@ -144,12 +145,19 @@ export function Choice<T extends string>({
   options: ReadonlyArray<{ value: T; label: ReactNode }>;
   /** It is set elsewhere. */
   disabled?: boolean;
+  /**
+   * Left and Right go to the next one and choose it at once. That is only for the look: whoever wants
+   * to scroll must not store anything by it, and Up and Down scroll everywhere.
+   */
+  arrows?: boolean;
   testId?: string;
   choose(value: NoInfer<T>): void;
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const step = STEPS[event.key];
     const at = options.findIndex((one) => one.value === value);
+    // With another key an arrow belongs to the browser.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (!step || at < 0) return;
     event.preventDefault();
     const to = (at + step + options.length) % options.length;
@@ -159,7 +167,12 @@ export function Choice<T extends string>({
     event.currentTarget.querySelectorAll('button')[to]?.focus();
   };
   return (
-    <fieldset className="sp-view" aria-label={name} disabled={disabled} onKeyDown={onKeyDown}>
+    <fieldset
+      className="sp-view"
+      aria-label={name}
+      disabled={disabled}
+      onKeyDown={arrows ? onKeyDown : undefined}
+    >
       {options.map((one) => (
         <button
           key={one.value}
