@@ -161,6 +161,43 @@ test.describe('what the person opened last keeps its place', () => {
     });
 });
 
+test('a opens everything in one go, also the steps that come only then, and closes everything', async ({
+  page,
+  daemon,
+}) => {
+  const id = 'claude-code:live-all';
+  const work = (request: string) =>
+    daemon.record(id, (agent) => [
+      agent.turnStarted(request),
+      ...agent.edit(`${request} edit`, '/repo/example/src/round.ts', 1, 1, ROUNDED),
+      ...agent.command(`${request} test`, 'npm test', 'Tests  12 passed (12)', { exitCode: 0 }),
+    ]);
+  work('Round every price.');
+  daemon.record(id, (agent) => agent.turnEnded('Every price is rounded.'));
+  work('And the invoices.');
+  await openAddress(page, pageAddress(daemon, id));
+  await expect(main(page)).toContainText('And the invoices.');
+  const steps = main(page).locator('#way .sp-step');
+  await expect(steps).toHaveCount(0);
+  const count = (await answerOf(daemon, id)).way.steps;
+  expect(count).toBeGreaterThan(1);
+  await page.keyboard.press('a');
+  await expect(steps).toHaveCount(count);
+  await expect(main(page).locator('details:not([open])')).toHaveCount(0);
+  await page.keyboard.press('a');
+  await expect(main(page).locator('details[open]')).toHaveCount(0);
+
+  // One that the person closes stays closed, whatever comes.
+  await page.keyboard.press('a');
+  await expect(main(page).locator('details:not([open])')).toHaveCount(0);
+  await steps.first().locator('summary').click();
+  daemon.record(id, (agent) =>
+    agent.command('late', 'npm run lint', '0 problems', { exitCode: 0 }),
+  );
+  await expect(steps).toHaveCount(count + 1);
+  await expect(main(page).locator('#way .sp-step:not([open])')).toHaveCount(2);
+});
+
 test('the four things that count are told aloud, and nothing of what the agent does', async ({
   page,
   daemon,
