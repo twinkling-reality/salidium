@@ -1185,7 +1185,7 @@ export function querySession(
       summary:
         view.verified.runs.length > 0
           ? `No failing checks or failed commands were observed across ${view.verified.runs.length} check ${view.verified.runs.length === 1 ? 'run' : 'runs'}.${unseen > 0 ? ` The result of ${unseen} is not known.` : ''}`
-          : 'No failing checks were observed, though no verification checks ran in this session.',
+          : 'No failing checks were observed, though no check is recorded in this session.',
       evidence: dedupeEvidence([
         ...view.verified.runs.slice(0, 3).map(runToEvidence),
         ...unverifiedFiles.slice(0, 3).map((f) => fileToEvidence(f, options.cwd)),
@@ -1433,7 +1433,7 @@ export function querySession(
       summary =
         passingRuns.length > 0
           ? `No edits were recorded; ${passingRuns.length} ${passingRuns.length === 1 ? 'check' : 'checks'} ran and passed.`
-          : 'No edits were recorded and no verification checks ran.';
+          : 'No edits were recorded, and no check is recorded.';
       tone = passingRuns.length > 0 ? 'good' : 'neutral';
     } else if (unverifiedFiles.length > 0 && passingRuns.length > 0) {
       summary = `${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no recorded passing check that covers the last edit.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
@@ -1456,7 +1456,7 @@ export function querySession(
           ? `The edited file${verb && ' was'}`
           : `All ${counted.length}${known} edited files${verb && ' were'}`;
       summary = staticOnly
-        ? `${which('')} passed static checks only; no behavioral test suite ran after the last edit.`
+        ? `${which('')} passed static checks only; no test run is recorded after the last edit.`
         : `${which('was')} verified by passing checks after the last edit.${
             ofStatic > 0
               ? ` ${ofStatic} of them only by a type check or a build, not by a test.`

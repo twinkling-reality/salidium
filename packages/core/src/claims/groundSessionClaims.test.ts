@@ -54,7 +54,7 @@ describe('groundSessionClaimsAndPlan', () => {
 
     // Note: c1 was a partial test command, so auth.ts is implemented-unverified until full check runs
     expect(p1?.grounding).toBe('implemented-unverified');
-    expect(p1?.reason).toBe('Modified, but no covering check ran after edit');
+    expect(p1?.reason).toBe('Modified, but no recorded check covers its last edit');
     expect(p1?.matchedFiles).toEqual(['/repo/salidium/packages/core/src/auth.ts']);
 
     // p2 was marked completed by the agent, yet ghost.ts was never modified!

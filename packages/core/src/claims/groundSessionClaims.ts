@@ -260,7 +260,7 @@ function closureForMatchedFiles(matched: ReadonlyArray<FileRow>): {
   }
   return {
     grounding: 'implemented-unverified',
-    reason: 'Modified, but no covering check ran after edit',
+    reason: 'Modified, but no recorded check covers its last edit',
   };
 }
 

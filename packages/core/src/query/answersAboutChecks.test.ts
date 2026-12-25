@@ -302,6 +302,18 @@ describe('a question about what is left and what failed', () => {
     expect(answer.tone).toBe('neutral');
   });
 
+  it('says that no check is recorded, not that none ran', () => {
+    expect(ask('What failed?', [A]).summary).toBe(
+      'No failing checks were observed, though no check is recorded in this session.',
+    );
+    expect(ask('Is everything verified?', []).summary).toBe(
+      'No edits were recorded, and no check is recorded.',
+    );
+    expect(ask('Is everything verified?', [A, run('npx tsc --noEmit')]).summary).toBe(
+      'The edited file passed static checks only; no test run is recorded after the last edit.',
+    );
+  });
+
   it('says so when nothing is left', () => {
     for (const work of [[A, TESTS], [A, CODEGEN, TESTS], [README]])
       expect(ask('What is left?', work)).toMatchObject({
