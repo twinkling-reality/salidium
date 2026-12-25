@@ -659,6 +659,21 @@ describe('private keys, whole and cut', () => {
     expect(createRedactor().redact(log.join('\n')).text).toBe(log.join('\n'));
   });
 
+  it.each([
+    ['grep -n', ''],
+    ['grep -rn', 'deploy/certs/server-2.txt'],
+  ])('hides the lines around a mark that %s -A or -B prints', (_name, file) => {
+    const body = lines(3);
+    const of = (sign: string, n: number, text: string) =>
+      `${file && `${file}${sign}`}${n}${sign}${text}`;
+    const after = [of(':', 2, begin), ...body.map((l, i) => of('-', i + 3, l))];
+    const before = [...body.map((l, i) => of('-', i + 3, l)), of(':', 6, end)];
+    for (const text of [after, before].map((rows) => rows.join('\n')))
+      none(createRedactor().redact(text).text, body);
+    const log = [of(':', 2, begin), of('-', 3, 'was not found'), of('-', 4, 'in this file')];
+    expect(createRedactor().redact(log.join('\n')).text).toBe(log.join('\n'));
+  });
+
   it('hides what is left of a key when either end was cut off', () => {
     const body = lines(12);
     const mark = '… [900 chars omitted by Salidium] …';
