@@ -1,5 +1,4 @@
-import { type ComponentProps, useEffect, useMemo, useState } from 'react';
-import type { NextPages } from '../App.tsx';
+import { useEffect, useMemo, useState } from 'react';
 import { PageClient } from '../api/pageClient.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Explorer } from './explorer/Explorer.tsx';
@@ -11,16 +10,11 @@ import { SessionPage } from './session/SessionPage.tsx';
 import { SessionsPage } from './sessions/SessionsPage.tsx';
 import { useFollowedSessions } from './sessions/useSessions.ts';
 
-/**
- * Where the new page of a session and the new list stand until they take the place of today's.
- * Nothing in the program leads there. The address is written here and nowhere else, and only
- * `main.tsx` hands this file to the program: without that line the new pages and their styles are
- * not in the build.
- */
-const HOME = '#/next';
-const ADDRESS = /^#\/next(?:\/s\/([^/?&]+))?(?=[/?&]|$)/;
-
-const to = (session?: string) => (session ? `${HOME}/s/${encodeURIComponent(session)}` : HOME);
+/** The address of the page of a session, and without one that of the list. */
+const to = (session?: string) => `#/${session ? `s/${encodeURIComponent(session)}` : ''}`;
+const PAGE = /^#\/s\/([^/?&]+)/;
+/** Addresses that open a part of Settings over the list. */
+const STORAGE = /^#\/(storage|operations)(?=[/?&]|$)/;
 
 /** A name that is not a whole one, such as a link that was cut off, is taken as it stands. */
 function named(part: string): string {
@@ -32,7 +26,7 @@ function named(part: string): string {
 }
 
 const sessionIn = (hash: string) => {
-  const session = ADDRESS.exec(hash)?.[1];
+  const session = PAGE.exec(hash)?.[1];
   return session && named(session);
 };
 const at = () => sessionIn(window.location.hash);
@@ -62,13 +56,22 @@ function Told({ notice, close }: { notice?: Notice; close: () => void }) {
   );
 }
 
+interface Address {
+  hash: string;
+  /** Puts another address in its place, without a step in the history of the browser. */
+  replace(hash: string): void;
+}
+
 /** The list, or the page of the session that the address names. What else stands in it goes. */
-function Sessions({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
+function Sessions({ hash, now, replace }: Address & { now: number }) {
+  const openIngest = useAppStore((s) => s.openIngest);
   const session = sessionIn(hash);
   const address = to(session);
   useEffect(() => {
+    const part = STORAGE.exec(hash)?.[1];
+    if (part) openIngest(part === 'storage' ? 'storage' : 'operations');
     if (hash !== address) replace(address);
-  }, [hash, address, replace]);
+  }, [hash, address, replace, openIngest]);
   return session ? (
     <SessionPage key={session} id={session} now={now} />
   ) : (
@@ -76,8 +79,8 @@ function Sessions({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
   );
 }
 
-/** What stands around each of them. */
-function Pages({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
+/** The program behind the gate: what the address names, with Settings and the raw record over it. */
+export function Pages({ hash, now, replace }: Address & { now: number }) {
   useFollowedSessions();
   const api = useAppStore((s) => s.api);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
@@ -110,5 +113,3 @@ function Pages({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
     </AroundPages>
   );
 }
-
-export const next: NextPages = { has: (hash) => ADDRESS.test(hash), Page: Pages };
