@@ -1,24 +1,14 @@
 /*
- * Salidium UI.
+ * Salidium UI: the frame of the Explorer, the first start, the shared states and what the project
+ * map shows. The list and the page of a session have their own: list.css, page.css, below.css.
  *
- * The session page is a written document, not a dashboard: a mark, a title, a rule, a description,
- * then the diagram that carries the meaning — with sections separated by space and hairlines
- * rather than boxed into cards. Four rules hold everywhere:
- *  1. The explanation is the canvas. Supporting facts sit beside it in one shared inspector.
- *  2. Typeface encodes provenance — mono for measured values, sans for prose.
- *  3. Generated content is held apart in one region and attributed at its foot; observed content
- *     carries a gutter rule: solid = observed, long dash = derived.
- *  4. Status colour is reserved for verdicts. Inside the explicitly generated canvas, Why and
- *     How may use their own drafting inks; observed evidence stays on the grey scale.
- *
- * Every session renders the same skeleton in the same order, so the reader learns the shape once
- * and afterwards only reads what moved. Empty sections are removed, never printed as "none".
+ * Typeface encodes provenance: mono for measured values, sans for prose. Status colour is reserved
+ * for verdicts.
  */
 
 /* ---------------------------------------------------------------- shell */
 
-.app,
-.shell {
+.app {
   display: grid;
   grid-template-columns: 304px minmax(0, 1fr);
   height: 100%;
@@ -30,15 +20,11 @@
 }
 
 /* Folded away, the list gives its whole width to the page rather than leaving a gutter. */
-.app.no-side,
-.shell.no-side {
+.app.no-side {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.side,
-.rail {
-  /* This panel's own ground is one step up already, so its rows hover one step above that. */
-  --hover-row: var(--bg-muted);
+.side {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -86,7 +72,6 @@
   display: none;
 }
 
-.raw-layer,
 .side-head > [data-modal-initial] {
   display: contents;
 }
@@ -173,334 +158,8 @@
   color: var(--warn);
   font-size: var(--text-xs);
 }
-/*
- * Find-as-you-type over the panel, on the panel rather than behind a control.
- *
- * The four groups can be very uneven: folding a head recovers space, but a long Recent group can
- * still require several screens of scrolling when you are looking for one session. A fold answers
- * "I do not want to see this"; only a find answers
- * "where is that one", which is the question the panel is actually being asked.
- *
- * It sits outside the scroller, like the pane's own toolbar does, because a filter that scrolls
- * away is one you have to go back for to clear.
- */
-.side-find {
-  display: flex;
-  align-items: center;
-  padding: 0 var(--space-2) 6px;
-}
-
-.side-bar-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  column-gap: 4px;
-  row-gap: 4px;
-  padding: 0 var(--space-2) var(--space-2);
-  border-bottom: 1px solid var(--border);
-  margin-bottom: var(--space-2);
-}
-
-.side-filter-pills {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.side-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 5px;
-  border-radius: 6px;
-  color: var(--text-tertiary);
-  font-size: 11px;
-  font-weight: 400;
-  white-space: nowrap;
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.side-pill:hover {
-  background: var(--hover-row);
-  color: var(--text-secondary);
-}
-
-.side-pill.is-on {
-  background: color-mix(in oklch, var(--accent) var(--expr-active-bg), var(--bg-muted));
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklch, var(--accent) var(--expr-active-border), transparent);
-  color: var(--accent-text);
-  font-weight: 480;
-}
-
-.side-pill[data-filter="active"].is-on,
-.side-pill[data-filter="verified"].is-on {
-  background: color-mix(in oklch, var(--ok) var(--expr-active-bg), var(--bg-muted));
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ok) var(--expr-active-border), transparent);
-  color: var(--ok);
-}
-
-.side-pill[data-filter="unchecked"].is-on {
-  background: color-mix(in oklch, var(--warn) var(--expr-active-bg), var(--bg-muted));
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklch, var(--warn) var(--expr-active-border), transparent);
-  color: var(--warn);
-}
-
-.side-pill-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--text-tertiary);
-}
-
-.side-pill-dot.is-live,
-.side-pill-dot.is-ok {
-  background: var(--ok);
-}
-
-.side-pill-dot.is-warn {
-  background: var(--warn);
-}
-
-.side-pill-num {
-  font-size: 10.5px;
-  color: var(--text-tertiary);
-}
-
-.side-group-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  margin-left: auto;
-  height: 24px;
-  padding: 0 5px;
-  border-radius: 6px;
-  color: var(--text-tertiary);
-  font-size: 11px;
-  font-weight: 400;
-  white-space: nowrap;
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.side-group-toggle:hover {
-  background: var(--hover-row);
-  color: var(--text);
-}
-
-.side-group-toggle .ico {
-  width: 11.5px;
-  height: 11.5px;
-}
-
-/*
- * Inside the field's box rather than beside it: the mark is part of the control, not a label. It
- * is pulled back under the field by a negative margin, and has to be lifted over it as well —
- * the field carries an opaque ground, and painted in document order that ground covers the glyph
- * the field is sitting on top of. `pointer-events: none` keeps the click going through to the
- * field it is standing in.
- */
-.side-find-mark {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: var(--control-h);
-  height: var(--control-h);
-  margin-right: calc(var(--control-h) * -1);
-  color: var(--text-tertiary);
-  pointer-events: none;
-}
-
-.side-find-field {
-  flex: 1;
-  padding-left: var(--control-h);
-}
-
-/* Only drawn once there is something to clear, so the resting field is a field and nothing else. */
-.side-find-clear {
-  flex-shrink: 0;
-  margin-left: var(--space-1);
-}
-
-.side-scroll {
-  flex: 1;
-  min-height: 0;
-  padding: 0 var(--space-2) var(--space-4);
-  overflow-y: auto;
-}
-
-/*
- * What the filter is not showing. A panel that has dropped 157 of 169 rows may not do it silently,
- * and the count is the whole of the message: the reader typed the filter and knows why they cannot
- * see those rows — what they cannot see is how many of them there are.
- */
-.side-none,
-.side-hidden {
-  margin: var(--space-3) 0 0;
-  padding: 0 var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
-.side-none {
-  color: var(--text-secondary);
-}
 
 /* --- groups --- */
-
-/*
- * Sentence case at small size, not tracked-out capitals: these are labels for the run of rows
- * beneath them, and they should be the quietest thing that can still be found.
- */
-.side-section + .side-section {
-  margin-top: 14px;
-}
-
-/* The heading is the label; the button inside it is the fold. Neither may add a box of its own. */
-.side-section-h {
-  margin: 0;
-  font-size: inherit;
-  font-weight: inherit;
-  letter-spacing: normal;
-}
-
-.side-section-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  margin: 0;
-  padding: 5px 8px;
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 480;
-  letter-spacing: -0.008em;
-  color: var(--text);
-  text-align: left;
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.side-chev {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-  font-size: 13px;
-  line-height: 1;
-  transform: rotate(0deg);
-  transition: transform 150ms var(--ease-out-expo);
-}
-
-.side-chev.is-open {
-  transform: rotate(90deg);
-}
-
-.side-section-head .ico {
-  width: 13px;
-  height: 13px;
-  color: var(--text-tertiary);
-  flex-shrink: 0;
-}
-
-.side-section-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.side-section-count {
-  margin-left: auto;
-  font-size: 11px;
-  font-weight: 460;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.side-group-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--ok);
-}
-
-.side-section-head.is-toggle:hover {
-  background: color-mix(in srgb, var(--text) 4%, transparent);
-}
-
-.session-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--side-row-gap);
-  margin: 4px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* Genuine tree indentation + hairline guide rail for sessions inside a project folder. */
-.side-section.is-group-project .session-list {
-  margin: 4px 0 2px 14px;
-  padding: 2px 0 2px 10px;
-  border-left: 1px solid var(--border);
-}
-
-.session-more-row {
-  padding-top: 2px;
-}
-
-.session-more-btn {
-  display: inline-flex;
-  align-items: center;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 6px;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  font-weight: 400;
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.session-more-btn:hover {
-  background: var(--hover-row);
-  color: var(--text);
-}
-
-.session-list.is-quiet .session-title {
-  font-family: var(--font-mono);
-  color: var(--text-tertiary);
-}
-
-.side-empty {
-  padding: var(--space-4);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.side-empty p {
-  margin: 0 0 var(--space-2);
-}
 
 .side-error {
   margin: var(--space-2);
@@ -531,7 +190,6 @@
 
 /* Only a script puts focus here, when what had it is gone. */
 .main:focus,
-.htab-title:focus,
 .is-composition:focus {
   outline: none;
 }
@@ -545,7 +203,7 @@
 
 /*
  * The stack the first screen holds: what this pane is, what puts something in it, and the way to
- * the documentation. Narrower than `--measure` because it is centred rather than set in a column,
+ * the documentation. It is narrow because it is centred rather than set in a column,
  * and centred prose past about forty characters stops being one shape and becomes a paragraph a
  * reader has to track back across.
  */
@@ -611,144 +269,12 @@
   flex-shrink: 0;
 }
 
-/* Canonical session "Copy for agent" split button (modeled on docs AgentMenu) */
-.agent-copy-split {
-  display: inline-flex;
-  align-items: stretch;
-  height: var(--control-h);
-  border: 1px solid var(--border);
-  border-radius: var(--control-radius);
-  background: var(--bg);
-  transition: border-color var(--motion-fast) var(--ease);
-}
-
-.agent-copy-split:hover {
-  border-color: var(--border-strong);
-}
-
-.agent-copy-split.is-copied {
-  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
-}
-
-.agent-copy-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 9px;
-  border-radius: calc(var(--control-radius) - 1px) 0 0 calc(var(--control-radius) - 1px);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 460;
-  white-space: nowrap;
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.agent-copy-main:hover {
-  background: var(--bg-subtle);
-  color: var(--text);
-}
-
-.agent-copy-split.is-copied .agent-copy-main {
-  color: var(--ok);
-}
-
-.agent-copy-main .ico {
-  width: 13px;
-  height: 13px;
-}
-
-.agent-copy-more {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  border-left: 1px solid var(--border);
-  border-radius: 0 calc(var(--control-radius) - 1px) calc(var(--control-radius) - 1px) 0;
-  color: var(--text-tertiary);
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.agent-copy-more:hover,
-.agent-copy-more.is-on {
-  background: var(--bg-subtle);
-  color: var(--text);
-}
-
-.agent-copy-more .ico {
-  width: 12px;
-  height: 12px;
-}
-
-.agent-copy-menu {
-  right: 0;
-  left: auto;
-  min-width: 244px;
-  padding: 6px;
-}
-
-/* Its button is in the middle of a wrapped toolbar here, with less room to the left of it than the
-   menu is wide. */
-@media (max-width: 680px) {
-  .agent-copy-split {
-    position: static;
-  }
-
-  .agent-copy-menu {
-    right: var(--space-4);
-  }
-}
-
-.agent-copy-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  padding: 7px 9px;
-  border-radius: 7px;
-  text-align: left;
-  transition: background var(--motion-fast) var(--ease);
-}
-
-.agent-copy-item:hover {
-  background: var(--bg-muted);
-}
-
-.agent-copy-item-title {
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 460;
-  line-height: 1.3;
-}
-
-.agent-copy-item-sub {
-  color: var(--text-tertiary);
-  font-size: 11px;
-  line-height: 1.3;
-}
-
-.agent-copy-foot {
-  margin-top: 4px;
-  padding: 6px 9px 3px;
-  border-top: 1px solid var(--border);
-  color: var(--text-tertiary);
-  font-size: 11px;
-}
-
 .first-run {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
-}
-
-.first-run.has-inspector {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 .first-run-main {
@@ -767,181 +293,6 @@
 
 /* ------------------------------------------------------- session rows */
 
-/*
- * One line, one row height, a rounded fill on hover and selection. Colour is carried only by the
- * status dot and the attention badge — the selected row is a neutral fill and a heavier title,
- * because a coloured row would compete with the two marks that actually mean something.
- */
-/* Calm 2-line session row: sleek tonal selection (no loud box/shadow), plain-English labels. */
-.session-row {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: var(--side-row-gap);
-  width: 100%;
-  min-height: 30px;
-  padding: var(--side-row-py) var(--side-row-px);
-  border: 0;
-  border-radius: 8px;
-  color: var(--text-secondary);
-  text-align: left;
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.session-row.has-sub {
-  padding: var(--side-row-py) var(--side-row-px);
-}
-
-.session-row-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-
-/* Fixed 14px leading trust column so eyes scan 50+ rows vertically on one coordinate. */
-.session-trust-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
-.session-trust-glyph .ico {
-  width: 12px;
-  height: 12px;
-}
-
-.session-trust-glyph.is-verified {
-  color: var(--ok);
-}
-
-.session-trust-glyph.is-failed {
-  color: var(--danger);
-}
-
-.trust-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
-.trust-dot.is-live {
-  background: var(--ok);
-  box-shadow: 0 0 0 2px var(--ok-soft);
-}
-
-.trust-dot.is-waiting {
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.session-trust-glyph.is-unchecked {
-  color: color-mix(in oklch, var(--warn) 78%, var(--text-tertiary));
-}
-
-.session-trust-glyph.is-readonly {
-  color: var(--text-tertiary);
-  opacity: 0.48;
-}
-
-.trust-ring-svg,
-.trust-dot-svg {
-  display: block;
-}
-
-.session-row-sub {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-  padding-left: 22px;
-  font-size: 11px;
-  line-height: 1.3;
-  color: var(--text-tertiary);
-}
-
-.session-provider-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
-  color: var(--provider-fg, var(--text-tertiary));
-  opacity: 0.85;
-  transition: opacity var(--motion-fast) var(--ease);
-}
-
-.session-provider-mark .ico {
-  width: 11px;
-  height: 11px;
-}
-
-.session-row:hover .session-provider-mark,
-.session-row.is-selected .session-provider-mark {
-  opacity: 1;
-}
-
-.session-sub-context {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-tertiary);
-}
-
-/* Diff numbers stay hidden at rest to prevent green/red noise across rows; reveal on hover/active. */
-.session-sub-diff {
-  flex-shrink: 0;
-  font-size: 10.5px;
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease);
-}
-
-.session-row:hover .session-sub-diff,
-.session-row.is-selected .session-sub-diff {
-  opacity: 1;
-}
-
-.session-sub-diff .add {
-  color: var(--ok);
-}
-
-.session-sub-diff .del {
-  color: var(--danger);
-}
-
-.session-row.is-selected .session-sub-diff .add {
-  color: color-mix(in oklch, var(--ok) 76%, var(--text));
-}
-
-.session-row.is-selected .session-sub-diff .del {
-  color: color-mix(in oklch, var(--danger) 82%, var(--text));
-}
-
-.session-row:hover {
-  background: var(--hover-row-bg);
-  color: var(--text);
-}
-
-.session-row.is-selected {
-  background: color-mix(in oklch, var(--accent) var(--expr-active-bg), var(--selected-row-bg));
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklch, var(--accent) var(--expr-active-border), transparent);
-  color: var(--text);
-}
-
-.session-row.is-selected .session-when,
-.session-row.is-selected .session-sub-context,
 .side-foot-btn.is-on .side-foot-kbd {
   color: var(--text-secondary);
 }
@@ -998,145 +349,16 @@
   font-size: 11px;
   color: var(--text-tertiary);
 }
-
-.session-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 12.5px;
-  font-weight: 400;
-  line-height: 1.3;
-  letter-spacing: -0.008em;
-  color: var(--text);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.is-selected .session-title {
-  font-weight: 480;
-}
-
-.session-when {
-  flex-shrink: 0;
-  font-size: 10.5px;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.status-dot {
-  font-size: 9px;
-  line-height: 1;
-}
-
-/*
- * On the dot itself. Carried on an ancestor it competed with `.tag`'s own colour at equal
- * specificity, and lost — which left every masthead status dot the same dead grey whatever the
- * session was doing. A directly applied declaration always beats an inherited one.
- */
-.status-dot.st-working {
-  color: var(--ok);
-}
-.status-dot.st-waiting {
-  color: var(--accent);
-}
-.status-dot.st-idle,
-.status-dot.st-ended,
-.status-dot.st-unknown {
-  color: var(--text-tertiary);
-}
 /* --------------------------------------------------------- session view */
-
-/*
- * Content and one supporting inspector sit side by side. History and Models & usage replace one
- * another in the stable 320 px slot, so the page never grows a competing third column.
- *
- * The single row is `minmax(0, 1fr)` rather than left implicit: the content pane has to be free to
- * shrink to whatever is left, which is what keeps it a fixed-height box with its own scroller. Left
- * to `auto` it sizes to its content, and where the two panes stack under 900 px the document ends
- * up sharing the window with the change log instead of leading it.
- */
-.session {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  height: 100%;
-  overflow: hidden;
-}
-
-/* Studio sheets float over the right edge so the Brief never compresses or wraps. */
-.session.has-inspector {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-/* Rewind is the ground beneath the report. Its measured height determines how far the
-   foreground's lower edge rises; the toolbar and reading position stay anchored. */
-.session-main {
-  --page-gutter: var(--space-6);
-  --rewind-ground: var(--bg-subtle);
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: var(--rewind-ground);
-}
-
-.session-surface {
-  position: relative;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  /* Not hidden: that can still be scrolled by focus, and there is no way back for the reader. */
-  overflow: clip;
-  background: var(--bg);
-  border-radius: 0;
-  margin-bottom: 0;
-}
-
-.session-dock-host {
-  flex-shrink: 0;
-  width: 100%;
-  transition: padding-right var(--motion-base) var(--ease-out-expo);
-}
-
-.session-dock-host:empty,
-.session-dock-host[hidden] {
-  display: none;
-}
-
-@media (min-width: 1120px) {
-  .session.has-sheet .session-dock-host:not(:empty),
-  body:has(.studio-sheet:not(.is-leaving)) .session-dock-host:not(:empty) {
-    padding-right: 440px;
-  }
-
-  body:has(.studio-sheet.is-settings:not(.is-leaving)) .session-dock-host:not(:empty) {
-    padding-right: 472px;
-  }
-
-  body:has(.studio-sheet.is-wide:not(.is-leaving)) .session-dock-host:not(:empty) {
-    padding-right: 492px;
-  }
-}
-
-@media (min-width: 1360px) {
-  body:has(.studio-sheet.is-settings-wide:not(.is-leaving)) .session-dock-host:not(:empty) {
-    padding-right: 532px;
-  }
-}
 
 .session-content {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding: 0 var(--page-gutter) var(--space-10);
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
 }
 
-.session-actions,
 .topbar {
   position: sticky;
   top: 0;
@@ -1151,20 +373,17 @@
   background: var(--bg);
 }
 
-.session-actions .btn,
 .topbar .btn {
   padding: 0 7px;
   gap: 5px;
   font-size: 12px;
 }
 
-.session-actions .btn-icon,
 .topbar .btn-icon {
   padding: 0;
 }
 
-.companion-realm-badge,
-.triad-vitals-pill {
+.companion-realm-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1185,52 +404,7 @@
   color: var(--text-secondary);
 }
 
-/*
- * The run of controls, pinned to the pane's trailing edge and allowed to be more than one line
- * high.
- *
- * It was a single non-wrapping line, and the auto margin is the only thing holding it against
- * that edge: once the controls are wider than the space, there is no free space for the margin to
- * take, the whole group slides back to the leading edge, and both ends are wrong at once. At
- * 390 px the five controls measure 386 px against 366 px of room, so Evidence started at x=12
- * underneath the fixed recovery control and the theme toggle ran 8 px past the window, inside an
- * `.app` that hides its overflow rather than scrolling it. Neither end could be reached.
- *
- * Wrapping is what the row does about it, rather than scrolling or dropping the labels: a control
- * that has moved to a second line is still legible and still one tap away, and a label is the
- * only thing naming these four on a touch device, where the `title` that would otherwise stand in
- * is never shown. The lines stay trailing-aligned, so the group reads as one object wherever it
- * breaks.
- */
-.session-actions-end {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  margin-left: auto;
-}
-
 /* ------------------------------------------------------------ the page */
-
-/* Left-aligned editorial masthead: two quiet tiers instead of stacked centered pill rows. */
-.page {
-  max-width: var(--page-w);
-  margin: 0 auto;
-  padding-top: var(--page-pad-y);
-  container: page / inline-size;
-}
-
-.masthead {
-  text-align: left;
-  padding-bottom: var(--page-pad-y);
-  border-bottom: 1px solid var(--border);
-}
-
-.masthead-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-4);
-}
 
 .brand-lockup {
   display: inline-flex;
@@ -1246,28 +420,6 @@
 
 .brand-lockup-name {
   line-height: 1;
-}
-
-.masthead-title {
-  flex: 1 1 320px;
-  min-width: 0;
-  margin: 0;
-  font-size: 24px;
-  font-weight: 580;
-  line-height: 1.2;
-  letter-spacing: -0.024em;
-  color: var(--text);
-  text-wrap: balance;
-}
-
-.masthead-verdict {
-  display: flex;
-  max-width: 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  padding-top: 2px;
 }
 
 .verdict-pill {
@@ -1342,241 +494,6 @@
   background: var(--pill-tone);
 }
 
-.verdict-pill-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.verdict-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 460;
-  transition:
-    background var(--motion-fast) var(--ease),
-    border-color var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.verdict-count:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-muted);
-  color: var(--text);
-}
-
-.verdict-count[data-tone="attention"] {
-  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.verdict-count .ico {
-  width: 11px;
-  height: 11px;
-  opacity: 0.75;
-}
-
-.masthead-warnings-pop {
-  min-width: 280px;
-  max-width: 340px;
-  padding: 6px;
-  border-color: var(--border-strong);
-  background: var(--bg);
-  box-shadow: var(--shadow-float);
-}
-
-/* The button is at the left of a narrow report, so the list opens from the row's own edge. */
-@container page (max-width: 680px) {
-  .masthead-verdict {
-    position: relative;
-  }
-
-  .masthead-verdict > .pop {
-    position: static;
-  }
-
-  .masthead-warnings-pop {
-    right: auto;
-    left: 0;
-    max-width: min(340px, 100cqw);
-  }
-}
-
-.masthead-warnings-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 2px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.masthead-warning-btn {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 8px;
-  border-radius: var(--control-radius);
-  color: var(--text);
-  text-align: left;
-  transition: background var(--motion-fast) var(--ease);
-}
-
-.masthead-warning-btn:not(.is-static):hover {
-  background: var(--bg-muted);
-}
-
-.masthead-warning-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.masthead-warning-title {
-  font-size: 12.5px;
-  font-weight: 460;
-  color: var(--text);
-  line-height: 1.3;
-}
-
-.masthead-warning-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-
-.masthead-warning-count {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: 10.5px;
-  font-weight: 400;
-}
-
-.masthead-warnings-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 7px 8px 2px;
-  border-top: 1px solid var(--border);
-}
-
-.masthead-warnings-foot-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.masthead-warnings-link {
-  font-size: 11.5px;
-  font-weight: 450;
-  color: var(--text-secondary);
-}
-
-.masthead-warnings-link:hover {
-  color: var(--text);
-  text-decoration: underline;
-}
-
-.masthead-warnings-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 450;
-  white-space: nowrap;
-  transition:
-    background var(--motion-fast) var(--ease),
-    border-color var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.masthead-warnings-copy:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-muted);
-  color: var(--text);
-}
-
-.masthead-warnings-copy.is-copied {
-  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
-  color: var(--ok);
-}
-
-.masthead-warnings-copy .ico {
-  width: 12px;
-  height: 12px;
-}
-
-.masthead-rail {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 0;
-  margin-top: var(--space-3);
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.masthead-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  max-width: 100%;
-  white-space: nowrap;
-}
-
-.masthead-item + .masthead-item::before,
-.masthead-item + .masthead-impact-wrap::before {
-  content: "·";
-  margin-inline: 9px;
-  color: var(--text-tertiary);
-  opacity: 0.65;
-}
-
-.masthead-item .ico {
-  width: 12px;
-  height: 12px;
-  color: var(--text-tertiary);
-}
-
-.masthead-item.is-status {
-  color: var(--text);
-  font-weight: 480;
-}
-
-.masthead-item.is-muted {
-  color: var(--text-tertiary);
-}
-
-.masthead-workspace:not(.is-muted) > .ico {
-  color: var(--tone-folder);
-}
-
 .masthead-branch-pill {
   display: inline-flex;
   align-items: center;
@@ -1608,222 +525,6 @@
   color: color-mix(in oklch, var(--tone-branch) 78%, var(--text-tertiary));
 }
 
-.masthead-provider {
-  gap: 6px;
-}
-
-.masthead-model {
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 400;
-}
-
-.masthead-model::before {
-  content: "·";
-  margin-right: 5px;
-  color: var(--text-tertiary);
-  opacity: 0.65;
-}
-
-.masthead-surface {
-  --surface-hue: var(--tone-surface);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px 2px 6px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in oklch, var(--surface-hue) var(--expr-tint-border), var(--border));
-  background: color-mix(in oklch, var(--surface-hue) var(--expr-tint-bg), transparent);
-  color: color-mix(in oklch, var(--surface-hue) var(--expr-pill-text-mix), var(--text));
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.masthead-surface .ico {
-  width: 11px;
-  height: 11px;
-  color: var(--surface-hue);
-}
-
-.masthead-surface[data-tint-role="provider"] {
-  --surface-hue: var(--provider-fg, var(--tone-surface));
-}
-
-.masthead-surface[data-tint-role="neutral"] {
-  --surface-hue: var(--text-tertiary);
-  background: var(--bg-subtle);
-  border-color: var(--border);
-  color: var(--text-secondary);
-}
-
-.masthead-impact-wrap {
-  display: inline-flex;
-  align-items: center;
-}
-
-.masthead-impact-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: 11px;
-  transition:
-    background var(--motion-fast) var(--ease),
-    border-color var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.masthead-impact-btn:hover,
-.masthead-impact-btn.is-on {
-  border-color: var(--border-strong);
-  background: var(--bg-muted);
-  color: var(--text);
-}
-
-.masthead-impact-pop {
-  min-width: 240px;
-  border-color: var(--border-strong);
-  background: var(--bg);
-  box-shadow: var(--shadow-float);
-}
-
-.masthead-impact-list {
-  display: grid;
-  gap: 5px;
-  margin: 0;
-  padding: 2px var(--space-2) var(--space-2);
-  font-size: 11.5px;
-}
-
-.masthead-impact-list > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.masthead-impact-list dt {
-  color: var(--text-tertiary);
-}
-
-.masthead-impact-list dd {
-  margin: 0;
-  color: var(--text);
-}
-
-.masthead-impact-link {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px var(--space-2);
-  border-top: 1px solid var(--border);
-  color: var(--text);
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-
-.masthead-impact-link:hover {
-  color: var(--accent);
-}
-
-.pop-panel.is-narrow.session-more-menu,
-.session-more-menu {
-  width: max-content;
-  min-width: 196px;
-  padding: 4px;
-  border-color: var(--border-strong);
-  background: var(--bg);
-  box-shadow: var(--shadow-float);
-}
-
-.scrub-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: var(--space-3) 0 var(--space-2);
-  padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
-  font-size: 12.5px;
-  color: var(--text);
-}
-
-.scrub-note-btn {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-size: 11.5px;
-  font-weight: 480;
-  transition: filter var(--motion-fast) var(--ease);
-}
-
-.scrub-note-btn:hover {
-  filter: brightness(1.06);
-}
-
-.session-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: var(--control-radius);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  text-align: left;
-  transition:
-    background var(--motion-fast) var(--ease),
-    color var(--motion-fast) var(--ease);
-}
-
-.session-menu-item:hover,
-.session-menu-item.is-on {
-  background: var(--bg-muted);
-  color: var(--text);
-}
-
-.session-menu-item.is-danger:hover {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.session-menu-item .ico {
-  width: 13px;
-  height: 13px;
-  color: var(--text-tertiary);
-}
-
-.session-menu-item.is-danger:hover .ico {
-  color: var(--danger);
-}
-
-.session-menu-kbd {
-  margin-left: auto;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text-tertiary);
-}
-
-.session-menu-sep {
-  height: 1px;
-  border: 0;
-  margin: 4px 6px;
-  background: var(--border);
-}
-
 .triad-trigger {
   gap: 5px;
 }
@@ -1845,24 +546,6 @@
   border-color: var(--border-strong);
   background: var(--bg);
   box-shadow: var(--shadow-float);
-}
-
-@container page (max-width: 600px) {
-  .masthead-rail {
-    gap: 6px 14px;
-  }
-
-  .masthead-item + .masthead-item::before,
-  .masthead-item + .masthead-impact-wrap::before {
-    display: none;
-  }
-}
-
-@media (max-width: 680px) {
-  .session-actions {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
 }
 
 .triad-list {
@@ -1894,282 +577,13 @@
   font-size: 11px;
 }
 
-.fresh {
-  display: inline-flex;
-  align-items: center;
-  height: var(--control-h);
-  margin-right: var(--space-2);
-  padding: 0 var(--control-px);
-  border-radius: var(--control-radius);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  transition: background var(--motion-fast) var(--ease);
-}
-
-.fresh:hover {
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-
 /* -------------------------------------------------------------- visuals */
-
-/*
- * The charts. Salidium exists because these sessions produce more prose than anyone reads, so
- * anything a shape can carry is a shape: churn is bar length, outcome is colour and position,
- * coverage is a filled proportion. Text inside a chart is a label or an exact value, never a
- * sentence.
- */
-.viz-title {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-  font-size: var(--text-xs);
-  font-weight: 540;
-  color: var(--text-tertiary);
-}
-
-.viz-count {
-  font-family: var(--font-mono);
-  letter-spacing: 0;
-  color: var(--text-secondary);
-}
 
 .viz-foot {
   margin: var(--space-2) 0 0;
   font-size: var(--text-xs);
   color: var(--text-tertiary);
 }
-
-/* --- flow: what happened, in order --- */
-
-/*
- * A spine with a node per step. The spine is a border on the list and the nodes sit on top of
- * it, so the connection is drawn once and never gets out of step with the rows.
- */
-.flow {
-  --flow-marker: 18px;
-  --flow-indent: calc(var(--flow-marker) / 2);
-  --flow-gutter: var(--space-5);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.flow-turn + .flow-turn {
-  margin-top: var(--space-4);
-}
-
-/* The whole row opens the turn, so the target is the line rather than a glyph on the end of it. */
-.flow-ask {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  width: 100%;
-  margin: 0 0 var(--space-2);
-  padding: 2px var(--space-2) 2px 0;
-  border-radius: var(--radius-sm);
-  text-align: left;
-  transition: background var(--motion-fast) var(--ease);
-}
-
-.flow-ask:hover {
-  background: var(--hover-row);
-}
-
-/*
- * The turn number and a step's node are the same object at two depths, so they are one size, and
- * the rule the steps hang from is the line through both of their centres. All of it derives from
- * `--flow-marker`: the indent is half a marker, the rule sits on that indent, and a node is pulled
- * back by the padding plus half a marker so its centre lands exactly on the rule.
- *
- * It was four independent guesses — an 18px badge, a 17px node, an 8px indent and a -9px pull —
- * which very nearly lined up until anything was added to the row, and then did not line up at all.
- */
-.flow-ask-n {
-  flex-shrink: 0;
-  width: var(--flow-marker);
-  height: var(--flow-marker);
-  border-radius: 50%;
-  background: var(--bg-muted);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--flow-marker);
-  text-align: center;
-}
-
-.flow-ask-text {
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.flow-steps {
-  /* The rule lands on the centre of the turn number above it, by construction. */
-  margin: 0 0 0 var(--flow-indent);
-  padding: var(--space-1) 0 var(--space-1) var(--flow-gutter);
-  border-left: 1px solid var(--border);
-  list-style: none;
-}
-
-.flow-step {
-  position: relative;
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  padding: 2px 0;
-}
-
-.flow-node {
-  position: absolute;
-  /* Centre on the rule: back out the list's padding, then half this marker. */
-  left: calc((var(--flow-gutter) + var(--flow-indent)) * -1);
-  box-sizing: border-box;
-  width: var(--flow-marker);
-  height: var(--flow-marker);
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--bg);
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: calc(var(--flow-marker) - 2px);
-  text-align: center;
-}
-
-.flow-label {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  text-align: left;
-}
-
-/*
- * A step whose label opens the record behind it lights its row, which is what every other row in
- * this app does — the turn above it (`.flow-ask`), the activity rows, the history table. It is on
- * `:has()` because only the label is the button: the row lights when the thing you would press is
- * under the pointer, and a row with no button never lights at all.
- *
- * Two treatments were tried here and both were wrong. A colour shift to `--text` was a no-op on
- * the rows that matter most, since `is-edit` already sets its label to `--text` at rest, so
- * hovering "edited LICENSE" changed nothing. An underline fixed that and introduced a third hover
- * language to an app that already had two, which is the thing `primitives.css` exists to prevent;
- * it was also not even novel — `.rp-group-head` had got there first.
- */
-.flow-step:has(.flow-label.as-button:hover),
-.flow-step:has(.flow-label.as-button:focus-visible) {
-  background: var(--hover-row);
-}
-
-.flow-label.as-button:focus-visible {
-  outline: none;
-}
-
-.flow-detail {
-  margin-left: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
-.flow-at {
-  margin-left: auto;
-  padding-left: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
-.flow-derived {
-  margin-left: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  border-bottom: 1px dashed var(--border-strong);
-}
-
-/* Edits, checks and commits are the load-bearing steps; reading and lookups stay quiet. */
-.flow-step.is-check .flow-label {
-  color: var(--text);
-}
-
-.flow-step.is-check.v-pass .flow-node {
-  border-color: var(--ok);
-  color: var(--ok);
-}
-
-.flow-step.is-check.v-fail .flow-node {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-.flow-step.is-check.v-unknown .flow-node,
-.flow-step.is-check.v-partial .flow-node {
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
-.flow-step.is-commit .flow-node {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.flow-step.is-gap .flow-node {
-  border-style: dashed;
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
-.flow-step.is-gap .flow-label {
-  color: var(--warn);
-}
-
-.flow-step.is-quiet .flow-label,
-.flow-step.is-quiet .flow-node {
-  color: var(--text-tertiary);
-  border-color: var(--border);
-}
-
-.flow-more {
-  margin-bottom: var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-/* --- churn --- */
-
-.churn {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* ---------------------------------------------------------------- rows */
-
-.rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.row {
-  display: flex;
-  gap: var(--space-2);
-  padding: var(--space-2) 0 var(--space-2) var(--space-3);
-  border-left: 2px solid var(--border);
-}
-
-.row + .row {
-  border-top: 1px solid var(--bg-muted);
-}
-
-/* --------------------------------------------------------- disclosure */
 
 /* -------------------------------------------------------------- utility */
 
@@ -2208,9 +622,8 @@
   }
 
   /*
-   * The session list becomes a drawer instead of disappearing. A stored open state now gives a
-   * touch user the list, and a stored closed state remains recoverable through the pane's existing
-   * panel button (or the empty-state button below). Selecting a session closes the drawer in App.
+   * The panel becomes a drawer instead of disappearing. When it is closed, the button below
+   * brings it back.
    */
   .side {
     position: fixed;
@@ -2237,235 +650,42 @@
     cursor: default;
   }
 
-  /* With no selected session there is no SessionView toolbar to supply its usual panel button. */
   .mobile-side-trigger {
     position: fixed;
     top: var(--space-2);
     left: var(--space-2);
-    /* The session toolbar is sticky, opaque and later in the DOM, so at the toolbar's own layer
+    /* The toolbar is sticky, opaque and later in the DOM, so at the toolbar's own layer
        this control would be painted out of sight rather than merely behind something. The rule
        below keeps the two out of each other's way; this keeps the recovery control visible. */
     z-index: calc(var(--z-topbar) + 1);
     display: block;
   }
 
-  /* App owns the always-present mobile trigger, including while a session is loading or failed. */
-  .app.no-side .session-actions > .btn:first-child,
-  .app.no-side .session-topbar-start > .btn:first-child,
+  /* The trigger stands there instead. */
   .app.no-side .ex-topbar-left > .btn:first-child {
     display: none;
   }
 
   /*
    * The trigger above is fixed, so it costs the row no width, and the row was laid out straight
-   * underneath it: at 390 px the Evidence button began at x=12 and the icon it paints at 21→35
-   * sat wholly inside the trigger's 8→36 box, so a tap on the icon a reader can see opened the
-   * session list. The stacking order settled which control won that tap; it could not stop the
-   * two being in the same place. The row starts clear of the trigger instead, which also makes
+   * underneath it: at 390 px the icon of the first button, painted at 21 to 35, sat wholly inside
+   * the trigger's box from 8 to 36, so a tap on the icon a reader can see opened the panel. The
+   * stacking order settled which control won that tap; it could not stop the two being in the same
+   * place. The row starts clear of the trigger instead, which also makes
    * the one control drawn there read as the head of the row rather than as a mark laid over it.
    */
-  .app.no-side .session-actions,
   .app.no-side .first-run-actions,
   .app.no-side .ex-topbar {
     padding-left: calc(var(--space-2) + var(--control-h) + var(--space-2));
   }
-
-  /*
-   * Too narrow for two columns, so the rail becomes a second pane under the document — and it has
-   * to be given a share, not left to ask for one. Its natural height is its whole list, and an
-   * `auto` row takes that before the `1fr` row above it gets anything: the measured result was the
-   * document pane at 0 px and the change log holding the entire window, with the session it belongs
-   * to nowhere on screen. It keeps the 320 px it has as a column, bounded so it cannot take half a
-   * short window, and the document keeps the rest.
-   */
-  .session.has-inspector {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
-
-  .first-run.has-inspector {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
-
-  .session.has-inspector.has-models {
-    grid-template-rows: minmax(0, 1fr);
-  }
-
-  .inspector {
-    border-top: 1px solid var(--border);
-    border-left: 0;
-  }
-
-  /* On the pane, not the scroller, so the floating bar narrows its inset with the document. */
-  .session-main {
-    --page-gutter: var(--space-4);
-  }
-
-  .page {
-    padding-top: var(--space-6);
-  }
-
-  .masthead-title {
-    font-size: var(--text-xl);
-  }
 }
 
-/* The session list needs its drawer at 900px; the 320px inspector does not. Keeping those two
-   breakpoints coupled turned an 886px desktop window into a full-width bottom sheet. The report
-   and its diagrams already respond to their own container, so the inspector remains beside them
-   until the window is genuinely too narrow for two useful columns. */
-@media (min-width: 761px) and (max-width: 900px) {
-  .session.has-inspector,
-  .first-run.has-inspector {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
+/* ------------------------------------------------ where the files sit */
 
-  .session.has-inspector.has-models {
-    grid-template-rows: minmax(0, 1fr);
-  }
-
-  .inspector {
-    border-top: 0;
-    border-left: 1px solid var(--border);
-  }
-}
-
-/* --------------------------------------------------------------- report */
-
-/*
- * What was observed, beneath what was explained. Plain and tight: columns separated by space and
- * hairlines rather than boxed, monospace reserved for measured values and paths, connectors drawn
- * by CSS rather than typed. This is the web rendering of the structure `salidium show` prints as
- * text, so a fact missing in one is missing in the other.
- */
-
-.rp-cols {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-6) var(--space-8);
-  align-items: start;
-}
-
-/* Long absolute paths must clip inside their column, never spill into the next. */
-.rp-cols > * {
-  min-width: 0;
-}
-
-.rp-title {
-  margin-bottom: var(--space-3);
-  font-size: var(--text-xs);
-  font-weight: 540;
-  color: var(--text-tertiary);
-}
-
-/*
- * This one stays instant in both directions, deliberately.
- *
- * Every other state in the application animates from nothing to something, and a grid track from
- * `0fr` to `1fr` reaches the content's own height without anyone writing that height down. This
- * one is different in kind: it goes from *at most* four lines to however many the statement runs
- * to, and the collapsed size is already `min(four lines, the whole thing)` because the clamp is a
- * maximum. There is no from-value to animate out of that a stylesheet can name.
- *
- * The three ways to force it were each tried and each is worse than the snap. A guessed
- * `max-height` lands the easing wrong by exactly however much the guess exceeded the text, so a
- * short statement finishes opening early and then waits. A grid track cannot interpolate a length
- * into a flex, which `minmax(4lh, 0fr)` to `minmax(4lh, 1fr)` was measured doing: it holds at
- * 40px throughout. And `interpolate-size` with a fixed `height: 4lh` does animate, but 4lh is an
- * exact height where the clamp was a ceiling, so a two-line report was measured rendering 84px
- * tall instead of 42px, padded with two lines of nothing.
- *
- * The fourth way has now been tried, and it is the one the note above used to say was left for
- * want of a fixture. `scripts/demo-daemon.mjs` has a delegated agent in it since 2026-08-20, so
- * `DelegatedRow` can be driven against a running daemon, and `useClamped` already knows whether a
- * given statement is overflowing: an `is-clamped` class applies `height: 4lh` only where the clamp
- * is really a ceiling, which answers the two-line-report fault exactly. Measured against that
- * fixture, opening the one clamped statement in it, 75px collapsed to 113px open:
- *
- *   Chromium 151   75 87 102 108 111 112 113, with a `height` transition running
- *   Firefox 153    113 on the first frame, nothing running
- *   WebKit 26      113 on the first frame, nothing running
- *
- * `interpolate-size: allow-keywords` is what animates a length to `auto`, and `CSS.supports`
- * answers false for it in both of the other two. So the fourth way works in one engine of three,
- * and a rule that reads unconditionally while delivering in one engine is the fault `.arrives` in
- * `scale.css` was just repaired for. Reverted.
- *
- * A fifth way exists and was not taken: `useClamped` measures `scrollHeight`, so it could publish
- * the open height as a length and both ends of the transition would be lengths, which every engine
- * interpolates. It needs the measurement to keep up while the statement is open, and the hook
- * deliberately holds its last collapsed answer instead, so that the toggle stays reversible. The
- * alternative, releasing the height on `transitionend`, does not survive reduced motion: with
- * transitions off the event never fires and the element keeps a height that no longer fits.
- *
- * What is left is symmetrical, which is the thing that matters here: this is not a state that
- * arrives over time and then vanishes in a frame, which is the rule `scale.css` states. It simply
- * does not move, and says so.
- */
-.rp-ev {
-  margin-left: var(--space-2);
-  font-size: var(--text-xs);
-}
-/*
- * A path truncated at its *head*, because the tail is the part that identifies a file. `direction:
- * rtl` is what moves the ellipsis to the front, and on its own it also reorders the string: `/` and
- * `~` are bidi-neutral, so a leading `~/` gets resolved to the trailing edge and the path renders
- * as `…cope/packages/schema/src/graph.ts/~` — a path that does not exist, ending in a character it
- * started with.
- *
- * It takes both properties, on two elements. `unicode-bidi: plaintext` on this one alone fixes the
- * order and moves the ellipsis back to the tail, which throws away the filename — the one part of
- * a path that identifies it. So the box stays right-to-left to hold the ellipsis at the head, and
- * the text sits inside a `bdi`, an isolated run whose own direction comes from its first strong
- * character and is therefore left-to-right.
- */
-/*
- * The key never gives up width. It is a flex item beside a path set `nowrap`, so the path claimed
- * the row and the key was squeezed to its narrowest possible box — which for an unbreakable word
- * is one character, and `EDITING` came out as seven stacked letters down the side of the column.
- * The path is the thing with an ellipsis; the label is four to eight characters and always fits.
- */
 .rp-none {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-tertiary);
-}
-
-/* --- plan, files, status --- */
-
-.rp-status {
-  margin: 0 0 var(--space-3);
-  padding: 0;
-  list-style: none;
-  font-size: var(--text-sm);
-}
-
-.rp-status li {
-  display: flex;
-  /* A row carries a scope tag and a caveat sentence as well as its method, so it wraps rather
-     than pushing the last of them off the panel. */
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: baseline;
-  padding: 2px 0;
-}
-.rp-mark {
-  flex-shrink: 0;
-  width: 1em;
-  font-family: var(--font-mono);
-  color: var(--text-tertiary);
-  text-align: center;
-}
-.rp-status .v-pass .rp-mark {
-  color: var(--ok);
-}
-.rp-status .v-fail .rp-mark {
-  color: var(--danger);
-}
-.rp-status .is-attn .rp-mark {
-  color: var(--warn);
 }
 
 .rp-derived {
@@ -2482,148 +702,6 @@
 .rp-caveat {
   font-size: var(--text-xs);
   color: var(--text-tertiary);
-}
-
-/* What limits the result of a check: one line under the result, in the voice of a remark. */
-.check-note {
-  display: block;
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.coverage-alert {
-  margin: 0;
-  font-size: 12px;
-  color: var(--danger);
-}
-
-.file-source {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-/* --- a review rule that fired more than once --- */
-
-/* The row is a column, so the occurrences open underneath the heading rather than beside it. */
-.rp-group {
-  align-items: start;
-}
-
-.rp-group-body {
-  min-width: 0;
-  flex: 1;
-}
-
-/*
- * The heading holds its count against the right edge, which is what makes a stack of rules
- * scannable as quantities — the eye runs down the numbers without reading the labels first.
- */
-.rp-group-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  width: 100%;
-  text-align: left;
-  color: inherit;
-}
-
-.rp-group-label {
-  min-width: 0;
-}
-
-.rp-group-count {
-  margin-left: auto;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-
-.rp-group-distinct {
-  font-family: var(--font-sans);
-}
-
-/* The same row tint, for the same reason: this is a row you can press, not a link. */
-.rp-group-head:hover {
-  background: var(--hover-row);
-}
-
-/* The occurrences: measured values, so monospace, and indented under the heading they belong to. */
-.rp-group-items {
-  margin: var(--space-1) 0 0;
-  padding: 0 0 0 var(--space-1);
-  border-left: 1px solid var(--border);
-  list-style: none;
-}
-
-.rp-group-items li {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  padding: 2px 0 2px var(--space-3);
-  color: var(--text-secondary);
-}
-
-.rp-group-items .mono {
-  min-width: 0;
-  overflow-wrap: break-word;
-}
-
-.rp-group-repeats {
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-}
-
-/* Opened alone, a column has the panel to itself and should not sit in a third of it. */
-.rp-cols.is-single {
-  display: block;
-}
-
-/* The panel already names the section in its head; the column must not say it again. */
-.rp-cols.is-single > .rp-block > .rp-title {
-  display: none;
-}
-
-/* ---------------------------------------------------------------------------
- * Coverage: one square per changed file.
- * ------------------------------------------------------------------------ */
-
-/* ---------------------------------------------------------------------------
- * Checks: what each kind says now, and the run behind it.
- * ------------------------------------------------------------------------ */
-
-/* ---------------------------------------------------------------------------
- * What happened: the row has to look like the control it is.
- * ------------------------------------------------------------------------ */
-.flow-ask-caret {
-  flex-shrink: 0;
-  width: 1em;
-  color: var(--text-tertiary);
-  text-align: center;
-  transition: transform var(--motion-fast) var(--ease);
-}
-
-.flow-turn.is-open .flow-ask-caret {
-  transform: rotate(90deg);
-}
-
-.flow-sum {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  justify-content: flex-end;
-  margin-left: auto;
-}
-
-/* Each reading is its own chip with the word it means, rather than a glyph beside a number. */
-.flow-chip {
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-xs);
-  background: var(--bg-muted);
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-  white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------------------
@@ -2704,7 +782,7 @@
   }
 }
 
-/* Sidebar Sessions / Explorer mode switch shared in App.tsx */
+/* The switch between the sessions and the Explorer. */
 .side-mode-switch {
   display: flex;
   gap: 2px;
