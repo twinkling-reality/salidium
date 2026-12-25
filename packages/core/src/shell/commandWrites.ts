@@ -26,6 +26,8 @@ export interface CommandWrite {
   maybe?: true;
   /** The command holds all of its text, so the agent made it. */
   whole?: true;
+  /** What goes is called `src/[ab].ts` without quotes: other files, unless one has that name. */
+  pattern?: true;
 }
 
 export interface UnreadWrite {
@@ -830,6 +832,7 @@ class Reading {
       place: this.#place,
       ...(from ? { movedFrom: from } : {}),
       ...(goes !== undefined && goes !== plain(named) ? { named: plain(named) } : {}),
+      ...(goes !== undefined && named.includes(SET) ? { pattern: true as const } : {}),
       ...(tries.length > 0 ? { tries } : {}),
       ...(maybe ? { maybe: true as const } : {}),
       ...(again?.whole ? { whole: true as const } : {}),
@@ -1201,7 +1204,7 @@ class Reading {
             program,
             gone ? old : undefined,
             gone && (kept || this.#maybe),
-            from,
+            source,
           );
           // What the command made itself and moved on was never there for anybody.
           const made = gone && old !== undefined ? this.files.get(old) : undefined;

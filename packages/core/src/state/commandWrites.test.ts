@@ -588,6 +588,14 @@ describe('a file of the session that a command moves or removes', () => {
     expect(verdict.because).toMatch(/^A command that moved a folder ran after this check/);
   });
 
+  it('is another one when its name is a pattern, unless a file has just that name', () => {
+    const page = 'src/[id].ts';
+    const seen = (edit: string) => view({ edit }, { run: `rm ${page}` }).changes;
+    expect(seen(page).files).toMatchObject([{ kinds: ['update', 'delete'] }]);
+    expect(seen('src/i.ts').files).toMatchObject([{ kinds: ['update'] }]);
+    expect(seen('src/i.ts').unread?.text).toMatch(`: a command on ${page}.`);
+  });
+
   it('is one file in a list that has it as one removed and one added', () => {
     const one = (
       path: string,

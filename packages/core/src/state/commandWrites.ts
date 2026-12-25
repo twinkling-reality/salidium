@@ -127,9 +127,15 @@ export function applyCommandWrites(
   }
   named = named.flatMap((write) => {
     const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
-    if (inside.length > 0 || !mayBeFolder(write)) return inside.length > 0 ? inside : write;
-    // Neither its files nor whether it is a folder is known.
-    open.push({ what: 'a command that moved a folder', place: write.place });
+    if (inside.length > 0) return inside;
+    const goes = write.movedFrom ?? write.path;
+    const isPattern = write.pattern && !ownEntry(state.files, knownName(state, goes));
+    if (!isPattern && !mayBeFolder(write)) return write;
+    // Which files it stands for, or whether it is a folder, is not known.
+    const what = isPattern
+      ? `a command on ${write.named ?? goes}`
+      : 'a command that moved a folder';
+    open.push({ what, place: write.place });
     return [];
   });
   if (e.agentId === undefined && e.kind === 'tool.completed') {
