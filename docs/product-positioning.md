@@ -17,12 +17,13 @@ output is a familiar object a reader can picture rather than an abstract functio
 "Evidence you can check" replaced "plain explanations" on 2026-08-21. That clause named the one
 part of a report a model writes, and `SALIDIUM_EXPLAINER=off` removes it: every flow diagram on the
 page reads from the explanation, so the promise emptied for anyone who took the advice the
-documentation itself gives. The word that stays is "diagrams", because the coverage grid, the check
-lanes, the churn bars, the session flow and the timeline are drawn whether or not a model is ever
-called. Why and How are the explainer's diagrams and they are the top of a report rather than the
-whole of it, which is what [Explanations](https://salidium.com/docs/explanations) already says:
-most of a report is what Salidium observed, and one part of it is prose. Evidence is the panel that
-holds the working behind the verdict, and it is there in either configuration.
+documentation itself gives. The word that stayed was "diagrams", because at that time a report drew
+the coverage of its checks, the session flow and a timeline whether or not a model was ever called.
+
+Version 0.10 replaced those drawings with one page of recorded facts, for the reasons in
+[ADR 0008](decisions/0008-one-page-for-a-session.md). "Evidence you can check" describes that page.
+"Diagrams" now describes only the project map and the Explorer. Changing the line is a separate
+decision. Until it is made, do not repeat the word "diagrams" in new text about the page of a session.
 
 The line is also the GitHub repository description verbatim, which is the surface a stranger meets
 first.
@@ -34,8 +35,9 @@ why, what was verified, and what it flagged for a human.
 the sessions list then and it was right there: a heading with a count beside it, read by someone
 already looking at the product. Lifted into a sentence it becomes a noun phrase nobody says out loud,
 and a reader who has never seen the group stops on it. The replacement was the product's own gloss of
-the same bucket, from the tooltip on the review badge of the report. The list has since dropped the
-label and filters by **Unchecked** and **Verified** instead.
+the same bucket, from the tooltip on the review badge of the report. The interface has since dropped
+the label, the badge and the verdict. The list groups sessions by what is recorded, such as "Waiting for
+you" and "A check failed".
 
 Use this promise consistently in the README, website hero, npm description, GitHub description, and
 social metadata. Channel constraints may change the grammar, but not the product claim.
@@ -49,24 +51,25 @@ npm serves the description of the last published version, so between releases th
 be ahead of what npm shows. That is release lag rather than drift, the next publish resolves it,
 and it is not to be corrected by changing the packages back.
 
-## Core product framing: intelligent and personal
+## What the product is
 
-Salidium is the most intelligent and personal surface to understand agentic work:
+Salidium shows each session of a coding agent on one page and all sessions in one list. Three
+properties distinguish it, and public text can rely on them:
 
-1. **Intelligent**: Grounded in deterministic session telemetry (`@salidium/core`) and static AST
-   dependency and blast-radius analysis (`@salidium/project-map`), automatically adapting layout
-   hierarchy and column structure to observed session state (`salidium.canvas-spec/v1`).
-2. **Personal**: Every developer controls both cognitive granularity (the tabs `Brief`, `Overview`,
-   `Steps`, and `Checks`, three levels of detail, and which sections show) and visual presentation
-   (`salidium.canvas-style/v1`) without gimmick preset names or raw parser jargon.
+1. **It states what is recorded.** The last run of each test and check, its result, what limits that
+   result, and which files changed afterwards. No model takes part in this.
+2. **It gives no verdict.** Neither the recorded facts nor passing tests show whether a request was
+   completed. The page says so and gives the person a question for another agent.
+3. **It puts the sessions that need a person first.** A permission request, a question, a missing answer
+   or a failed check stands above everything else.
 
 ## Communication order
 
 Lead public entry points in this order:
 
 1. The problem: coding-agent sessions are verbose and difficult to audit quickly.
-2. The outcome: a clear report of changes, reasons, verification, and human attention,
-   updating while the agent is still working rather than only once it has stopped.
+2. The outcome: one page with the request, the agent's answer and the recorded facts, updating while
+   the agent is still working rather than only once it has stopped.
 3. The trial: `npx salidium`.
 4. The trust model: MIT-licensed, open source, local-first, raw transcripts local, no Salidium
    telemetry.
