@@ -111,6 +111,9 @@ if [ "$1" = "--send" ]; then
       printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
     fi
   fi
+  # The daemon takes a file that has been here for ten seconds. Where this sender was halted for so
+  # long, as when the lid was closed, its file is gone and nothing is lost.
+  [ "$6" = stdin ] || [ -e "$FILE" ] || exit 0
   DAEMON_JSON="$HOME_DIR/daemon.json"; PENDING="$HOME_DIR/spool/pending"
   if [ -r "$DAEMON_JSON" ]; then
     # Port and token from one reading of the file, so they always belong to the same daemon. The
@@ -217,15 +220,15 @@ if [ "$1" = "--send" ]; then
   set -- "$PENDING"/*.ready.json.processing
   [ -e "$1" ] || shift $#
   PENDING_COUNT=$((PENDING_COUNT + $#))
-  write_pressure_marker() {
-    MARKER="$1"; REASON="$2"
-    if [ ! -e "$MARKER" ]; then
-      MARKED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
-      set -C
-      printf '{"reason":"%s","provider":"%s","event":"%s","pressure":"%s","firstDroppedAt":"%s","exactCount":null}\\n' \\
-        "$REASON" "$PROVIDER" "$EVENT" "$PRESSURE" "$MARKED_AT" > "$MARKER" 2>/dev/null
-      set +C
-    fi
+  # Gives the hook up and leaves word of it, unless the daemon has taken its file meanwhile. Once the
+  # file is gone no other program is needed, so a full process table cannot swallow the word.
+  give_up() {
+    MARKED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+    rm "$FILE" 2>/dev/null || exit 0
+    set -C
+    printf '{"reason":"%s","provider":"%s","event":"%s","pressure":"%s","firstDroppedAt":"%s","exactCount":null}\\n' \\
+      "$2" "$PROVIDER" "$EVENT" "$PRESSURE" "$MARKED_AT" 2>/dev/null > "$1"
+    exit 0
   }
   # Someone who no longer uses Salidium must not keep a growing copy of their prompts. The file
   # names carry the time, so the oldest of this provider is the first one the glob finds.
@@ -238,37 +241,30 @@ if [ "$1" = "--send" ]; then
       if [ $((NOW - OLDEST)) -gt ${HOOK_ABANDONED_AFTER_SECONDS} ]; then
         DAEMON_PID=$(sed -n 's/.*"pid": *\\([0-9]*\\).*/\\1/p' "$DAEMON_JSON" 2>/dev/null | head -n1)
         if [ -z "$DAEMON_PID" ] || ! kill -0 "$DAEMON_PID" 2>/dev/null; then
-          write_pressure_marker "$HOME_DIR/${HOOK_BREAKER_FILE}" "not-running"
-          rm -f "$FILE"
-          exit 0
+          give_up "$HOME_DIR/${HOOK_BREAKER_FILE}" "not-running"
         fi
       fi;;
   esac
   case "$PRESSURE" in
     shed-first)
       if [ "$PENDING_COUNT" -ge ${MAX_HOOK_SHED_FIRST_PENDING_FILES} ]; then
-        write_pressure_marker "$HOME_DIR/${HOOK_SHED_FIRST_FILE}" "pressure"
-        rm -f "$FILE"
-        exit 0
+        give_up "$HOME_DIR/${HOOK_SHED_FIRST_FILE}" "pressure"
       fi;;
     shed-second)
       if [ "$PENDING_COUNT" -ge ${MAX_HOOK_SHED_SECOND_PENDING_FILES} ]; then
-        write_pressure_marker "$HOME_DIR/${HOOK_SHED_SECOND_FILE}" "pressure"
-        rm -f "$FILE"
-        exit 0
+        give_up "$HOME_DIR/${HOOK_SHED_SECOND_FILE}" "pressure"
       fi;;
   esac
   if [ "$PENDING_COUNT" -lt ${MAX_HOOK_PENDING_FILES} ] || \\
     { [ "$PRESSURE" = "lifecycle" ] && [ "$PENDING_COUNT" -lt ${MAX_HOOK_ABSOLUTE_PENDING_FILES} ]; }; then
-    mv "$FILE" "$READY" 2>/dev/null && exit 0
+    # Where this fails, the daemon has taken the file, or the drain finds it here as it is.
+    mv "$FILE" "$READY" 2>/dev/null
+    exit 0
   fi
   if [ "$PRESSURE" = "lifecycle" ]; then
-    write_pressure_marker "$HOME_DIR/${HOOK_BREAKER_FILE}" "lifecycle-reserve-full"
-  else
-    write_pressure_marker "$HOME_DIR/${HOOK_SHED_RETAIN_FILE}" "ordinary-capacity-full"
+    give_up "$HOME_DIR/${HOOK_BREAKER_FILE}" "lifecycle-reserve-full"
   fi
-  rm -f "$FILE"
-  exit 0
+  give_up "$HOME_DIR/${HOOK_SHED_RETAIN_FILE}" "ordinary-capacity-full"
 fi
 PROVIDER="\${1:-claude-code}"
 # Provider ids can contain the namespacing slash, but a slash in FILE creates an unintended

@@ -1123,6 +1123,76 @@ describe('the installed hook relay', () => {
     }
   });
 
+  /*
+   * The daemon takes a file that has been there for ten seconds. A sender that was halted for so long,
+   * as when the lid is closed, finds its own gone. Then nothing is lost, and a marker for a full queue
+   * would throw away every hook until the next drain.
+   */
+  it.each([
+    ['before it begins', 'lifecycle', 'an empty'],
+    ['before it begins', 'retain', 'an empty'],
+    ['while it asks the daemon', 'lifecycle', 'an empty'],
+    ['while it asks the daemon', 'retain', 'an empty'],
+    ['while it asks the daemon', 'shed-first', 'a full'],
+    ['while it asks the daemon', 'lifecycle', 'an abandoned'],
+  ])('ends well when its file is taken %s (%s, %s queue)', (when, pressure, queue) => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-taken-'));
+    try {
+      const home = join(root, 'state');
+      const pendingDir = join(home, 'spool', 'pending');
+      const bin = join(root, 'installed', 'bin');
+      const asked = join(root, 'asked');
+      mkdirSync(bin, { recursive: true });
+      mkdirSync(pendingDir, { recursive: true });
+      const now = Math.floor(Date.now() / 1000);
+      const waits = queue === 'a full' ? MAX_HOOK_SHED_FIRST_PENDING_FILES : 1;
+      const since = queue === 'an abandoned' ? now - HOOK_ABANDONED_AFTER_SECONDS - 60 : now;
+      for (let i = 0; i < waits; i++)
+        writeFileSync(join(pendingDir, `codex_${since}-1-${i}.ready.json`), '{}');
+      const waiting = readdirSync(pendingDir);
+      const hook = join(pendingDir, `codex_${now}-2-cc.json`);
+      if (when !== 'before it begins') writeFileSync(hook, '{"own":1}');
+      // The daemon takes the file while curl waits for its answer.
+      const take = `#!/bin/sh\n: > '${asked}'\nmv '${hook}' '${root}/taken'\nexit 28\n`;
+      writeFileSync(join(bin, 'curl'), take, { mode: 0o700 });
+      writeFileSync(join(home, 'daemon.json'), '{"port": 1, "token": "a"}');
+      const relay = writeRelayScript(join(home, 'hooks'), home, {
+        PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+      });
+
+      const args = [relay, '--send', 'codex', 'Unknown', pressure, hook];
+      expect(spawnSync('/bin/sh', args, { env: {} }).status).toBe(0);
+
+      expect(existsSync(asked)).toBe(when !== 'before it begins');
+      expect(readdirSync(home).sort()).toEqual(['daemon.json', 'hooks', 'spool']);
+      expect(readdirSync(pendingDir).sort()).toEqual(waiting.sort());
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves a file that cannot be moved to the drain, and tells of no full queue', () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-unmoved-'));
+    try {
+      const pendingDir = join(root, 'spool', 'pending');
+      const bin = join(root, 'installed', 'bin');
+      mkdirSync(bin, { recursive: true });
+      mkdirSync(pendingDir, { recursive: true });
+      writeFileSync(join(bin, 'mv'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+      const hook = join(pendingDir, 'codex_1700000000-2-cc.json');
+      writeFileSync(hook, '{"own":1}');
+      const relay = writeRelayScript(join(root, 'hooks'), root, {
+        PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+      });
+      const args = [relay, '--send', 'codex', 'Stop', 'lifecycle', hook];
+      expect(spawnSync('/bin/sh', args, { env: {} }).status).toBe(0);
+      expect(readdirSync(pendingDir)).toEqual(['codex_1700000000-2-cc.json']);
+      expect(readdirSync(root).sort()).toEqual(['hooks', 'installed', 'spool']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('sheds tool observations in order while preserving lifecycle capacity', async () => {
     const root = mkdtempSync(join(tmpdir(), 'salidium-relay-ceiling-'));
     try {
