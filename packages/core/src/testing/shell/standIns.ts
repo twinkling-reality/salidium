@@ -345,6 +345,10 @@ const endings = STAND_INS.flatMap(({ ends }, index) =>
 /**
  * The program, for any `sh`. It starts no other program, because it runs thousands of times. Its log
  * and its orders lie in the folder that STAND_INS names, with the project below `work`.
+ *
+ * STAND_INS_LATE: a program that no shell waits for ends after the shell, which the file `over`
+ * tells. It finds INT ignored: a shell without a terminal does that for what it leaves behind. Where
+ * the shell waits all the same, for what it prints, it goes on after some tries.
  */
 export const PROGRAM = `set -f
 trap '' PIPE
@@ -396,7 +400,16 @@ ${endings.join('\n')}
 esac
 sources
 printf '%s\\n' "begin$tab$$$tab$index$tab$call$tab$nth$tab$PWD$tab$end$seen" >> "$STAND_INS/log"
-if [ -n "$STAND_INS_SLOW" ]; then sleep "$STAND_INS_SLOW"; fi
+if [ -n "$STAND_INS_LATE" ]; then
+  front=
+  trap 'front=yes' INT
+  kill -INT $$
+  tries=0
+  while [ -z "$front" ] && [ ! -f "$STAND_INS/over" ] && [ $tries -lt 100 ]; do
+    sleep 0.02
+    tries=$((tries + 1))
+  done
+fi
 if [ -n "$writes" ]; then printf '// by %s\\n' "$1" >> "$STAND_INS/work/$writes"; fi
 if [ -n "$out" ]; then printf %s "$out" 2>/dev/null; fi
 if [ -n "$err" ]; then printf %s "$err" >&2 2>/dev/null; fi

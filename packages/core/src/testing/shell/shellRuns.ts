@@ -1,12 +1,14 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   closeSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -113,6 +115,8 @@ export class Machine {
   private readonly top = realpathSync(mkdtempSync(join(tmpdir(), 'stand-ins-')));
   private readonly work = join(this.top, 'work');
   private readonly sandbox: readonly string[];
+  /** The reading end of a pipe that everything a command starts holds open for as long as it runs. */
+  private readonly held: number;
   runs = 0;
 
   /** With a sandbox, for commands of others: they write only here and reach no network. */
@@ -124,10 +128,23 @@ export class Machine {
     const small = existsSync('/bin/dash') ? '/bin/dash' : '/bin/sh';
     writeFileSync(program, `#!${small}\n${PROGRAM}`, { mode: 0o755 });
     for (const name of NAMES) symlinkSync(program, join(this.top, 'bin', name));
+    execFileSync('/usr/bin/mkfifo', [this.path('held')]);
+    this.held = openSync(this.path('held'), constants.O_RDONLY | constants.O_NONBLOCK);
   }
 
   close(): void {
+    closeSync(this.held);
     rmSync(this.top, { recursive: true, force: true, maxRetries: 3 });
+  }
+
+  /** Whether something that a command started still runs, also when it has not come to its program. */
+  private goesOn(): boolean {
+    try {
+      return readSync(this.held, Buffer.alloc(1)) > 0;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EAGAIN') return true;
+      throw error;
+    }
   }
 
   private path = (name: string) => join(this.top, name);
@@ -145,6 +162,7 @@ export class Machine {
     }
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(this.work, name), text);
     writeFileSync(this.path('log'), '');
+    rmSync(this.path('over'), { force: true });
   }
 
   private add(name: string): void {
@@ -171,14 +189,14 @@ export class Machine {
     if (this.sandbox.length > 0)
       for (const [name] of command.replaceAll(`${PROJECT}/`, '').matchAll(NAMED))
         if (!SOURCES.some((source) => source === name)) this.add(name.replaceAll('*', 'x'));
-    const goesOn = goesOnIn(command);
     const text = command.replaceAll(PROJECT, this.work);
     const words = [...this.sandbox, ...WAYS[way], ...(way.startsWith('claude') ? [] : [text])];
     const out = openSync(this.path('out'), 'w');
+    const held = openSync(this.path('held'), 'w');
     const { status, signal } = spawnSync(words[0] ?? '', words.slice(1), {
       cwd: this.work,
-      stdio: ['ignore', out, out],
-      timeout: 10_000,
+      stdio: ['ignore', out, out, held],
+      timeout: 60_000,
       env: {
         PATH: `${this.path('bin')}:/usr/bin:/bin`,
         HOME: this.top,
@@ -189,19 +207,19 @@ export class Machine {
         COMMAND: text,
         STAND_INS: this.top,
         // A check takes longer than the shell that does not wait for it.
-        STAND_INS_SLOW: BEHIND.test(command) && !/\bwait\b/.test(command) ? '0.4' : '',
+        STAND_INS_LATE: BEHIND.test(command) && !/\bwait\b/.test(command) ? 'yes' : '',
       },
     });
     closeSync(out);
+    closeSync(held);
     const output = readFileSync(this.path('out'), 'utf8')
       .replaceAll(this.work, PROJECT)
       .replace(MEASURED, (text) => text.replace(/\d+/g, '0'));
-    if (goesOn) pause(80);
-    let log = this.log();
-    const isOpen = () => log.filter(([what]) => what === 'begin').length * 2 > log.length;
-    for (let tries = 0; isOpen() && tries < 60; tries += 1) {
-      pause(50);
-      log = this.log();
+    // What goes on behind the shell may end now. The next run must not find anything of it.
+    writeFileSync(this.path('over'), '');
+    for (let tries = 0; this.goesOn(); tries += 1) {
+      if (tries > 10_000) throw new Error(`Something in this does not end: ${command}`);
+      pause(5);
     }
     if (signal || status === null || /(?:syntax|parse) error/.test(output)) return undefined;
     const before = { 'src/a.ts': 'one/', 'src/b.ts': 'two/', 'src/new.ts': '' };
@@ -210,7 +228,7 @@ export class Machine {
       orders,
       exit: status,
       output,
-      calls: this.calls(log),
+      calls: this.calls(this.log()),
       before,
       after: this.sources(),
     };

@@ -49,6 +49,21 @@ describe.skipIf(process.platform !== 'darwin')(
     const tell = (command: string, { group, about, what, says, run }: Finding) =>
       `${group}: ${about} ${what} ${says}, exit ${run.exit} of ${JSON.stringify(command)} (${run.calls.map(({ text, ending }) => `${text}: ${ending}`).join(', ')})`;
 
+    it('waits for what a command leaves behind the shell, so that the next one runs alone', () => {
+      const orders = new Map([['python3 scripts/gen.py#1', 'changes']]);
+      /** What src/a.ts held when each program ended, and in the end. */
+      const run = (command: string) => {
+        const { calls = [], after } = machine.run(command, 'claude in zsh', orders) ?? {};
+        const ends = calls.map(({ text, after: files }) => [text, files?.['src/a.ts']]);
+        return { ...Object.fromEntries(ends), end: after?.['src/a.ts'] };
+      };
+      const changed = 'one/// by python3/';
+      const late = { 'npm test': 'one/', 'python3 scripts/gen.py': changed, end: changed };
+      expect(run('python3 scripts/gen.py &\nnpm test')).toEqual(late);
+      expect(run('(sleep 0.5; python3 scripts/gen.py) &\nnpm test')).toEqual(late);
+      expect(run('npx vitest run')).toEqual({ 'vitest run': 'one/', end: 'one/' });
+    });
+
     it('finds nothing wrong where the record leaves no doubt', () => {
       const found = OBVIOUS.flatMap((command) =>
         findingsOf(command, 'claude in zsh').map((finding) => tell(command, finding)),
@@ -56,8 +71,7 @@ describe.skipIf(process.platform !== 'darwin')(
       expect(found).toEqual([]);
     });
 
-    // What goes on behind a shell comes in another order now and then, on a Mac with much to do.
-    it('says nothing false that is new, and nothing more often than it did', { retry: 2 }, () => {
+    it('says nothing false that is new, and nothing more often than it did', () => {
       const others = [...everyForm(), ...makeCommands(1, 60), ...misleading()];
       const list: Array<readonly [string, Way]> = [
         ...KNOWN_FAULTS.map(({ command, way }) => [command, way ?? 'claude in zsh'] as const),
