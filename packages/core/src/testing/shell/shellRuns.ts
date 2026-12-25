@@ -280,12 +280,15 @@ export class Machine {
       if (!run) return { runs, complete: false };
       runs.push(run);
       const fixed = new Map(orders);
-      for (const { key, program, ending } of run.calls) {
-        if (fixed.has(key)) continue;
-        for (const other of Object.keys(program.ends))
-          if (other !== ending) waiting.push(new Map(fixed).set(key, other));
+      const others = run.calls.map(({ key, program, ending }) => {
+        if (fixed.has(key)) return [];
+        const before = new Map(fixed);
         fixed.set(key, ending);
-      }
+        const names = Object.keys(program.ends).filter((name) => name !== ending);
+        return names.map((name) => new Map(before).set(key, name));
+      });
+      // The last call first: of a long loop not every round has its turn.
+      waiting.push(...others.slice(-1).flat(), ...others.slice(0, -1).flat());
     }
     return { runs, complete: !goesOnIn(command) };
   }

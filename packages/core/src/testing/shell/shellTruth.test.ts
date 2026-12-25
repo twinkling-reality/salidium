@@ -6,12 +6,15 @@ import { Machine, type Way } from './shellRuns.ts';
 import { type Finding, judge } from './shellTruth.ts';
 
 /*
- * `ceilings.json` has how many of the commands here show each fault that is known. A repair lowers it:
+ * `ceilings.json` holds every wrong statement by itself: the command, what was recorded of it, what
+ * Salidium says, and how the programs really ended. So a new one shows, whatever else was repaired.
+ * Where Salidium is only too careful, it holds how often it is so for each known reason. A repair
+ * lowers it:
  *
  *   LOWER=1 npx vitest run packages/core/src/testing/shell
  */
 
-/** Commands whose record leaves no doubt, or a doubt that Salidium has to name. */
+/** Commands whose record leaves no doubt when it holds the end, or a doubt that Salidium has to name. */
 const OBVIOUS = [
   'npm test',
   'npx vitest run',
@@ -32,10 +35,17 @@ const OBVIOUS = [
   'cat package.json',
 ];
 
+/** Every command is asked for both agents, because Claude Code does not tell every end. */
+const WAYS = ['claude in zsh', 'codex in bash'] as const;
+
+/** Some commands are long on purpose. */
+const short = (command: string) =>
+  command.length > 200 ? `${command.slice(0, 60)} ... ${command.slice(-60)}` : command;
+
 // The shells of a Mac: what they do with `set -e` and `return` belongs to what is known below.
 describe.skipIf(process.platform !== 'darwin')(
   'what Salidium says about commands that ran',
-  { timeout: 180_000 },
+  { timeout: 600_000 },
   () => {
     let machine: Machine;
     beforeAll(() => {
@@ -44,10 +54,17 @@ describe.skipIf(process.platform !== 'darwin')(
     afterAll(() => machine.close());
     const findingsOf = (command: string, way: Way) => {
       const { runs, complete } = machine.explore(command, way, 8);
-      return judge(command, runs, complete).findings;
+      expect(runs.length, `runs of ${command}`).toBeGreaterThan(0);
+      return judge(command, runs, complete).findings.filter(({ group }) => group !== 'lucky');
     };
-    const tell = (command: string, { group, about, what, says, run }: Finding) =>
-      `${group}: ${about} ${what} ${says}, exit ${run.exit} of ${JSON.stringify(command)} (${run.calls.map(({ text, ending }) => `${text}: ${ending}`).join(', ')})`;
+    const tell = (command: string, { group, about, what, says, form, run }: Finding) => {
+      // In the order of their names, because what runs side by side begins in any order.
+      const ends = run.calls
+        .map(({ key, ending }) => `${key.replace(/#1$/, '')}: ${ending}`)
+        .sort();
+      const end = [`exit ${run.exit}`, ...ends].join(', ');
+      return `${group}, ${form}: ${short(command)} | ${about} ${what}: ${says} | ${end}`;
+    };
 
     it('waits for what a command leaves behind the shell, so that the next one runs alone', () => {
       const orders = new Map([['python3 scripts/gen.py#1', 'changes']]);
@@ -66,33 +83,35 @@ describe.skipIf(process.platform !== 'darwin')(
 
     it('finds nothing wrong where the record leaves no doubt', () => {
       const found = OBVIOUS.flatMap((command) =>
-        findingsOf(command, 'claude in zsh').map((finding) => tell(command, finding)),
+        WAYS.flatMap((way) =>
+          findingsOf(command, way)
+            .filter(({ form }) => form !== 'codex without a code')
+            .map((finding) => tell(command, finding)),
+        ),
       );
       expect(found).toEqual([]);
     });
 
-    it('says nothing false that is new, and nothing more often than it did', () => {
-      const others = [...everyForm(), ...makeCommands(1, 60), ...misleading()];
-      const list: Array<readonly [string, Way]> = [
-        ...KNOWN_FAULTS.map(({ command, way }) => [command, way ?? 'claude in zsh'] as const),
-        ...others.map(
-          (command, index) => [command, index % 2 ? 'codex in bash' : 'claude in zsh'] as const,
-        ),
-      ];
-      /** The commands that show a fault, by its name, or by what is said when it has none. */
-      const shown = new Map<string, Set<string>>();
-      for (const [command, way] of list)
-        for (const finding of findingsOf(command, way)) {
-          if (finding.group === 'lucky') continue;
-          const fault = knownFaultOf(command, finding);
-          const name = fault ? `${fault.group}: ${fault.name}` : tell(command, finding);
-          shown.set(name, (shown.get(name) ?? new Set()).add(command));
-        }
-      const counts = new Map([...shown].map(([name, commands]) => [name, commands.size]));
+    it('says nothing false that is new, and is not too careful more often than it was', () => {
+      const known = [...OBVIOUS, ...KNOWN_FAULTS.map(({ command }) => command)];
+      const commands = [...known, ...everyForm(), ...makeCommands(1, 60), ...misleading()];
+      const counts = new Map<string, number>();
+      /** Beside each name of a wrong statement its fault, and beside each reason its commands. */
+      const beside = new Map<string, Set<string>>();
+      for (const command of new Set(commands))
+        for (const way of WAYS)
+          for (const finding of findingsOf(command, way)) {
+            const fault = knownFaultOf(command, finding)?.name;
+            const isReason = finding.group === 'tooCareful' && fault !== undefined;
+            const name = isReason ? `tooCareful: ${fault}` : tell(command, finding);
+            counts.set(name, (counts.get(name) ?? 0) + 1);
+            const more = isReason ? command : (fault ?? 'a fault without a name');
+            beside.set(name, (beside.get(name) ?? new Set()).add(more));
+          }
       const { above, below } = holdToCeilings(new URL('./ceilings.json', import.meta.url), counts);
-      const news = above.map((name) => [name, counts.get(name), ...(shown.get(name) ?? [])]);
-      expect(news, 'new or shown by more commands, with these commands').toEqual([]);
-      expect(below, 'shown by fewer commands: write that down with LOWER=1').toEqual([]);
+      const news = above.map((name) => [name, counts.get(name), ...(beside.get(name) ?? [])]);
+      expect(news, 'new or more often, each with its fault or its commands').toEqual([]);
+      expect(below, 'less often: write that down with LOWER=1').toEqual([]);
     });
   },
 );
