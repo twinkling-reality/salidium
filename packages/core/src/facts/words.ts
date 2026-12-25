@@ -9,6 +9,7 @@ import type {
   Found,
   Hunk,
   OtherChange,
+  PageCommit,
   PageTurn,
   PageWay,
   Run,
@@ -510,6 +511,21 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     (turn?.asked ? turn.at : undefined) as Shown | undefined;
   /** The page shows the day of its last request. */
   const shownOn = (page: SessionPage) => dayOf(page.turns.at(-1));
+
+  const placeOf = ({ branch, where }: PageCommit) =>
+    where ? ` ${inFolder(where)}` : branch ? ` on branch ${branch}` : '';
+  const oneCommit = (one: PageCommit, shown?: Shown) =>
+    `${one.sha ? `Commit ${one.sha}` : 'A commit'}${placeOf(one)}, ${moment(one.at, shown)}.`;
+  /** Commits outside of the project. */
+  const away = (
+    { n, folders, last }: NonNullable<Facts['git']['elsewhere']>,
+    shown?: Shown,
+  ): string => {
+    if (n === 1) return oneCommit(last, shown);
+    const named = last.where?.name ? ` in “${last.where.name}”` : '';
+    const [where, name] = folders > 1 ? [' in other folders', named] : [placeOf(last), ''];
+    return `${num(n)} commits${where}, the last${name} ${at(last.at, shown)}.`;
+  };
 
   /** Commits or pushes of which nobody knows whether they were made. */
   const unsure = (page: SessionPage, what: 'commits' | 'pushes') => {
@@ -1072,24 +1088,23 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** Beside a command or a tool that may have written files. */
     times: ({ times, tool }: Wrote) =>
       times > 1 ? s(`${tool ? 'used' : 'ran'} ${many(times, 'time')}`) : undefined,
-    branch: ({ branch }: SessionPage) => (branch ? s(`Branch ${branch}.`) : undefined),
+    /** One among several says nothing of the branch on which something was done. */
+    branch: ({ branch, switched }: SessionPage) =>
+      branch ? s(`${switched ? 'Most recently on branch' : 'Branch'} ${branch}.`) : undefined,
     commits(page: SessionPage) {
-      const { commits, last } = page.facts.git;
-      const open = unsure(page, 'commits');
-      if (!last && !open)
-        return page.files.sum.files ? s('No commit is recorded in this session.') : undefined;
-      if (!last) return open;
-      const when = moment(last.at, shownOn(page));
-      const known =
-        commits > 1
-          ? `${num(commits)} commits, the last${last.sha ? ` ${last.sha}` : ''}, ${when}.`
-          : `${last.sha ? `Commit ${last.sha}` : 'A commit'}, ${when}.`;
-      // The known one stands last, because `behind` goes on from there.
-      return s(open ? `${open} ${known}` : known);
+      const { commits, last, elsewhere } = page.facts.git;
+      const told = [unsure(page, 'commits'), elsewhere && away(elsewhere, shownOn(page))];
+      // It stands last, because `behind` goes on from there.
+      if (last && commits > 1) {
+        const which = `the last${last.sha ? ` ${last.sha}` : ''}${placeOf(last)}`;
+        told.push(`${num(commits)} commits, ${which}, ${moment(last.at, shownOn(page))}.`);
+      } else if (last) told.push(oneCommit(last, shownOn(page)));
+      const all = told.filter(Boolean).join(' ');
+      if (all) return s(all);
+      return page.files.sum.files ? s('No commit is recorded in this session.') : undefined;
     },
     /** One commit, at an earlier request. */
-    commit: ({ sha, at: when }: { sha?: string; at: string }, shown?: Shown) =>
-      s(`${sha ? `Commit ${sha}` : 'A commit'}, ${moment(when, shown)}.`),
+    commit: (one: PageCommit, shown?: Shown) => s(oneCommit(one, shown)),
     behind: ({ git: { last, commits } }: Facts) =>
       last?.changedAfter
         ? s(
@@ -1097,10 +1112,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           )
         : undefined,
     pushed(page: SessionPage) {
-      const { pushed } = page.facts.git;
+      const { pushed, pushedBranch: other } = page.facts.git;
       const open = unsure(page, 'pushes');
       if (!pushed) return open;
-      const known = `Pushed ${at(pushed, shownOn(page))}.`;
+      const known = `Pushed ${other ? `branch ${other} ` : ''}${at(pushed, shownOn(page))}.`;
       return s(open ? `${known} ${open}` : known);
     },
     hole: (page: SessionPage, { from, to }: { from: string; to: string }) =>

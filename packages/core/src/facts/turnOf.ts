@@ -1,7 +1,8 @@
-import type { FileSum, Heard, PageTurn, Said } from '@salidium/protocol';
+import type { FileSum, Heard, PageCommit, PageTurn, Said } from '@salidium/protocol';
 import { unnumbered } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
+import { isElsewhere } from '../verification/folders.ts';
 import { type Paused, pausedAfter } from './pauses.ts';
 import { lessOf, most, type room } from './size.ts';
 import {
@@ -10,6 +11,7 @@ import {
   type Checked,
   lastRuns,
   linesOf,
+  nameOf,
   pathIn,
   scriptsBesideSteps,
   shortRun,
@@ -292,6 +294,27 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
   return sumOf(lines, guessed);
 }
 
+/** The branch at the end. */
+export const branchOf = (state: RunState): string | undefined =>
+  state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+
+/** A commit with its folder or its branch, where the page would let one think of another. */
+export function commitOf(
+  state: RunState,
+  { sha, at, branch, folder }: RunState['git']['commits'][number],
+): PageCommit {
+  const where = { name: nameOf(folder ?? ''), inside: false };
+  return {
+    ...(sha ? { sha: sha.slice(0, 7) } : {}),
+    at,
+    ...(isElsewhere(state, folder)
+      ? { where }
+      : branch && branch !== branchOf(state)
+        ? { branch }
+        : {}),
+  };
+}
+
 /** So many entries of a list stand at a request. The rest is counted. */
 const MOST = 50;
 
@@ -345,10 +368,7 @@ export function turnOf(
       runs: checks.slice(0, 3).map(({ run, tries }) => shortRun(state, run, around, { tries })),
       more: Math.max(0, checks.length - 3),
       files: changedIn(state, request, work),
-      commits: commits.list.map(({ sha, at }) => ({
-        ...(sha ? { sha: sha.slice(0, 7) } : {}),
-        at,
-      })),
+      commits: commits.list.map((one) => commitOf(state, one)),
     },
     ...lessOf({ added: added.left, later: later.left, commits: commits.left }),
   };

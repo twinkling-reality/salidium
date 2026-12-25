@@ -14,6 +14,7 @@ import { readCheckClaim } from '../claims/checkClaims.ts';
 import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
+import { isElsewhere } from '../verification/folders.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
 import { brokenOffIn, inBackground, onlyCalled, runningNow } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
@@ -47,6 +48,8 @@ import { treesOf } from './trees.ts';
 import {
   type Around as AroundTurns,
   awaitsProgram,
+  branchOf,
+  commitOf,
   type Request,
   requestsOf,
   saidOnTheWay,
@@ -242,12 +245,26 @@ function changedNumbers(state: RunState, files: readonly FileState[]): Facts['nu
 }
 
 function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
-  const { commits, pushes } = state.git;
-  const last = commits.at(-1);
-  const pushed = pushes.at(-1)?.at;
-  const more = { ...(pushed ? { pushed } : {}), ...unsureOf(state, pushed) };
+  const isAway = ({ folder }: { folder?: string | null }) => isElsewhere(state, folder);
+  const commits = state.git.commits.filter((one) => !isAway(one));
+  const away = state.git.commits.filter(isAway);
+  const pushes = state.git.pushes.filter((one) => !isAway(one));
+  const page = branchOf(state);
+  const isOther = ({ branch }: { branch?: string }) => page && branch && branch !== page;
+  // A push of another branch says nothing of the one that the page names.
+  const push = pushes.findLast((one) => !isOther(one)) ?? pushes.at(-1);
+  const [last, lastAway] = [commits.at(-1), away.at(-1)];
+  const folders = new Set(away.map(({ folder }) => folder)).size;
+  const more = {
+    ...(push ? { pushed: push.at } : {}),
+    ...(push && isOther(push) ? { pushedBranch: push.branch } : {}),
+    ...(lastAway
+      ? { elsewhere: { n: away.length, folders, last: commitOf(state, lastAway) } }
+      : {}),
+    ...unsureOf(state, push?.at),
+  };
   if (!last) return { commits: 0, ...more };
-  const { sha, at, callId } = last;
+  const { at, callId } = last;
   const seq = state.activities[callId ?? '']?.seqCompleted ?? 0;
   const later = files.filter(
     ({ lastChangedAt, lastChangeSeq }) =>
@@ -255,7 +272,7 @@ function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
   );
   return {
     commits: commits.length,
-    last: { ...(sha ? { sha: sha.slice(0, 7) } : {}), at, changedAfter: later.length },
+    last: { ...commitOf(state, last), changedAfter: later.length },
     ...more,
   };
 }
@@ -467,7 +484,7 @@ const movesOf = ({ state, around }: Read, branch: string | undefined): string[] 
 function onBranches(from: Read, facts: Facts): Pick<SessionPage, 'branch' | 'switched' | 'facts'> {
   const { state, around } = from;
   const { branches = [] } = around;
-  const named = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+  const named = branchOf(state);
   const moves = movesOf(from, named);
   const hasLeft = (named = '', until = '~') => moves.some((at) => at >= named && at < until);
   // A look with git at the end of a request finds the new one.

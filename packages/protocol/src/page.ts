@@ -270,9 +270,14 @@ export interface Facts {
   /** Lines in test files in which only a number changed. */
   numbers: Array<{ path: string; test?: string; before: string; now: string }>;
   git: {
+    /** Of the project in which the session took place. */
     commits: number;
-    last?: { sha?: string; at: string; changedAfter: number };
+    last?: PageCommit & { changedAfter: number };
     pushed?: string;
+    /** What was pushed then, when it was only another branch than that of the page. */
+    pushedBranch?: string;
+    /** Commits outside of the project, in so many folders. */
+    elsewhere?: { n: number; folders: number; last: PageCommit };
     /** Of these the record does not show whether they were made. `at`: that of the last one. */
     unsure?: { commits?: { n: number; at: string }; pushes?: { n: number; at: string } };
   };
@@ -400,6 +405,15 @@ export interface Heard {
   text: string;
 }
 
+export interface PageCommit {
+  sha?: string;
+  at: string;
+  /** Where it was made, when that was outside of the project. */
+  where?: RunFolder;
+  /** In the project: the branch that Git named with it, when that is not the one of the page. */
+  branch?: string;
+}
+
 export interface PageTurn {
   id: string;
   n: number;
@@ -422,7 +436,7 @@ export interface PageTurn {
     runs: ShortRun[];
     more: number;
     files: FileSum;
-    commits: Array<{ sha?: string; at: string }>;
+    commits: PageCommit[];
   };
   less?: Less<'added' | 'later' | 'commits'>;
 }

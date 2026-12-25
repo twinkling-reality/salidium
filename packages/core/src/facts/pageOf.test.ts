@@ -406,9 +406,11 @@ describe('a commit or a push that may never have been made', () => {
 
   it('is told by the own line of Git, however the command ended', () => {
     const [made, sent] = ['[main 4f1c2aa] x\n 1 file changed', '   1a2b3c4..4f1c2aa  main -> main'];
-    expect(said(['git commit -m x; git status', made])[0]).toBe('Commit 4f1c2aa, 10:30.');
+    expect(said(['git commit -m x; git status', made])[0]).toBe(
+      'Commit 4f1c2aa on branch main, 10:30.',
+    );
     expect(said(['git commit -m x && npm test', `${made}\n${FAILED}`, 1])[0]).toBe(
-      'Commit 4f1c2aa, 10:30.',
+      'Commit 4f1c2aa on branch main, 10:30.',
     );
     expect(said(['git push | tail -1', sent])[1]).toBe('Pushed at 10:30.');
     // A fetch prints the same, with the name of the other side before the branch.
@@ -461,7 +463,7 @@ describe('a commit or a push that may never have been made', () => {
       ['git commit -qm x; git push -q; ls'],
       ['git commit -m y && git push', '[main 4f1c2aa] y'],
     );
-    expect(all).toEqual([`${UNSURE} Commit 4f1c2aa, 10:30.`, 'Pushed at 10:30.']);
+    expect(all).toEqual([`${UNSURE} Commit 4f1c2aa on branch main, 10:30.`, 'Pushed at 10:30.']);
   });
 
   it('is open for a command that was stopped, and none for one that was refused', () => {
@@ -471,6 +473,98 @@ describe('a commit or a push that may never have been made', () => {
     ];
     expect(edited(ended('interrupted'))).toBe(UNSURE);
     expect(edited(ended('rejected'))).toBe('No commit is recorded in this session.');
+  });
+});
+
+describe('a commit or a push that is not of the branch or the folder of the page', () => {
+  const exit = { code: 0, observation: 'explicit' } as const;
+  const ran = (command: string, output = '', cwd?: string) => ({ command, output, cwd });
+  type Told = Array<string | ReturnType<typeof ran>>;
+  /** A text alone is the branch that the record names next. */
+  const after = (...told: Told) =>
+    doing((b) => [
+      b.edit('e1', '/repo/app/a.ts', 1, 1),
+      ...told.flatMap((one, index) => {
+        if (typeof one === 'string')
+          return [b.raw({ id: `b${index}`, kind: 'session.updated', gitBranch: one })];
+        const { output, ...input } = one;
+        return [
+          b.toolCalled(`c${index}`, 'Bash', { kind: 'command', ...input }),
+          b.toolCompleted(`c${index}`, 'Bash', result({ exit, outputExcerpt: output })),
+        ];
+      }),
+    ]);
+  /** The line about Git after these commands. */
+  const line = (...told: Told) => {
+    const page = pageFrom(after(...told));
+    return [say.branch, say.commits, say.pushed].flatMap((tell) => tell(page) ?? []).join(' ');
+  };
+  const commit = (name: string, id = '4f1c2aa') => ran('git commit -m x', `[${name} ${id}] x`);
+  const push = (name: string) => ran('git push', `   1a2b3c4..4f1c2aa  ${name} -> ${name}`);
+  const quiet = 'git commit -qm x';
+
+  it('has its own branch beside it', () => {
+    expect(line('main', commit('main'), push('main'))).toBe(
+      'Branch main. Commit 4f1c2aa, 10:30. Pushed at 10:30.',
+    );
+    expect(line('main', 'fix', commit('fix'), push('fix'), 'main')).toBe(
+      'Most recently on branch main. Commit 4f1c2aa on branch fix, 10:30. Pushed branch fix at 10:30.',
+    );
+    expect(line('main', commit('main', '1a2b3c4'), commit('fix'))).toBe(
+      'Branch main. 2 commits, the last 4f1c2aa on branch fix, 10:30.',
+    );
+    // This one was pushed too, whatever came after it.
+    expect(line('main', push('main'), push('fix'))).toMatch(/ Pushed at 10:30\.$/);
+  });
+
+  it('is on no branch for certain when it was made quietly and there were several', () => {
+    expect(line('fix', ran(quiet), 'main')).toBe('Most recently on branch main. A commit, 10:30.');
+  });
+
+  it('belongs to the folder in which it was made', () => {
+    const depot = ran('cd ../depot && git commit -m x && git push -q', '[main 7654321] x');
+    expect(line('main', depot)).toBe(
+      'Branch main. Commit 7654321 in another folder, “depot”, 10:30.',
+    );
+    expect(line('main', commit('main'), depot, push('main'))).toBe(
+      'Branch main. Commit 7654321 in another folder, “depot”, 10:30. Commit 4f1c2aa, 10:30. Pushed at 10:30.',
+    );
+    expect(line('main', depot, depot)).toBe(
+      'Branch main. 2 commits in another folder, “depot”, the last at 10:30.',
+    );
+    const worktree = ran(quiet, '', '/repo/app/.claude/worktrees/apart');
+    expect(line('main', depot, worktree)).toBe(
+      'Branch main. 2 commits in other folders, the last in “apart” at 10:30.',
+    );
+  });
+
+  it('has its folder beside it at an earlier request too', () => {
+    const depot = ran(`cd ../depot && ${quiet}`);
+    const told = after('main', commit('main'), depot);
+    const { turns } = pageFrom((b) => [...told(b), b.turnStarted('And?')]);
+    expect(turns[0]?.did.commits.map((one) => say.commit(one, say.shownOver(turns[0])))).toEqual([
+      'Commit 4f1c2aa, 10:30.',
+      'A commit in another folder, “depot”, 10:30.',
+    ]);
+  });
+
+  it('is in no known folder when the command does not tell which', () => {
+    expect(line('main', ran(`cd "$(mktemp -d)" && git init -q && ${quiet}`))).toBe(
+      'Branch main. A commit in a folder that is not recorded, 10:30.',
+    );
+  });
+
+  it('is of the project in every folder of it and above it', () => {
+    for (const folder of ['/repo/app/src', '/repo'])
+      expect(line('main', ran(quiet, '', folder))).toBe('Branch main. A commit, 10:30.');
+  });
+
+  it('is of the project beside the folder of the session when both lie in one repository', () => {
+    const core = after('main', ran(quiet, '', '/repo/core'));
+    const snapshot = { id: 'g', kind: 'git.snapshot', repoRoot: '/repo' } as const;
+    expect(say.commits(pageFrom(core))).toBe('A commit in another folder, “core”, 10:30.');
+    const known = pageFrom((b) => [b.raw(snapshot), ...core(b)]);
+    expect(say.commits(known)).toBe('A commit, 10:30.');
   });
 });
 
