@@ -299,7 +299,11 @@ function openTurn(state: RunState, id: string, prompt: string, ts: string, seq: 
     return open;
   }
   // A turn that is read late belongs before the ones that began after it, and ends none of them.
-  if (open && open.id !== id && ts >= open.startedAt) closeTurn(open, ts, seq, 'interrupted', true);
+  if (open && open.id !== id && ts >= open.startedAt) {
+    closeTurn(open, ts, seq, 'interrupted', true);
+    // As at an end that is told: a call of the agent itself does not outlive its request.
+    endRunningCalls(state, ts, (a) => a.turnId === open.id && !a.agentId);
+  }
   const turn: Turn = {
     id,
     index: state.turns.length,
