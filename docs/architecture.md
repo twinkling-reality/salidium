@@ -670,7 +670,9 @@ manifests declare, and the import edges between JavaScript, TypeScript, Python a
 its rule and bounded evidence; C# at assembly level only. An import that names no tracked file stays
 unresolved. `salidium_file_impact` answers `incomplete`, with the reasons, whenever files were not
 read or imports stayed unresolved. It never answers that a file has no users or no tests: when it found
-none it gives null rather than an empty list, because code can name a file in ways no import shows. The record behind it is
+none it gives null rather than an empty list, because code can name a file in ways no import shows. When
+the stored record of a session at work there is damaged, `unreadSessions` names that session, because its
+changes are missing in the answer. The record behind the map is
 [project-map-validation.md](project-map-validation.md).
 
 - **Consent.** A repository is mapped only after `salidium map allow`, stored owner-only in

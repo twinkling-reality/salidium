@@ -179,9 +179,12 @@ export const REFERENCE_PAGES: RawPage[] = [
           ["`npx salidium doctor`", "Checks the setup and prints what it finds."],
           ["`npx salidium doctor --bundle`", "Writes a diagnostic file into the current folder, without prompts or output. Add `--dry-run` to write nothing."],
           ["`npx salidium show [SESSION]`", "Prints the page of a session as text, by default the newest. Salidium must be running."],
-          ["`npx salidium check-session [SESSION]`", "Says what is still open in a session, by default the newest of this folder, and what to do next. Add `--fail-on-drift` and it ends with code 2 when something is open."],
+          ["`npx salidium check-session [SESSION]`", "Prints what is recorded of a session, by default the newest of this folder, and below it what is still open, such as a failed check. Add `--fail-on-drift` and it ends with code 2 when something is open."],
           ["`npx salidium audit-claims`", "For people who work on Salidium: shows how it sorted the sentences your agents wrote."],
         ],
+      ),
+      p(
+        "`check-session` also names other sessions at work on the same files. If the record of another session at work in the project is damaged, nobody knows what that session changed, and the answer says so. With `--json` this is the field `unreadSessions`, with the ids of these sessions and a note. The field is absent when there are none.",
       ),
       h("Agents and settings"),
       table(
