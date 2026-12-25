@@ -675,6 +675,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
     ...keptInput(e.input, state.cwd),
     inputMark: e.inputMark,
     startedAt: e.ts,
+    ...(e.source.channel === 'hook' ? { beganAt: e.ts } : {}),
     status: 'running',
     isError: false,
     seqCalled: e.seq,
@@ -725,6 +726,7 @@ function upgradeLateToolCall(
   const candidateFidelity = callFidelity(e);
   rememberEventId(a, e.id);
   if (a.status === 'running') a.inputMark ??= e.inputMark;
+  if (e.source.channel === 'hook') a.beganAt ??= e.ts;
   if (a.input.kind !== 'other' && candidateFidelity <= (a.callFidelity ?? -1)) return;
   const previousInputKind = a.input.kind;
   const previousTurn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
@@ -837,17 +839,28 @@ function onSubagentStarted(
   );
 }
 
+/** A call whose hook is missing, where those of others were read, was written and never began. */
+const hasBegun = (state: RunState, a: Activity) =>
+  a.beganAt !== undefined || !Object.values(state.activities).some((other) => other.beganAt);
+
 const isStopped = (a: Activity) => a.isError || a.failureCause !== undefined;
 
+/** Hooks that began together are read in any order. */
+const TOGETHER_MS = 200;
+
 function startedDuring(lane: SubagentState, call: Activity): boolean {
+  const began = call.beganAt ? Date.parse(call.beganAt) - TOGETHER_MS : Date.parse(call.startedAt);
+  const type = call.input.kind === 'subagent' ? call.input.agentType : undefined;
   return (
-    lane.startedAt >= call.startedAt &&
+    (!type || !lane.agentType || lane.agentType === type) &&
+    Date.parse(lane.startedAt) >= began &&
     (call.endedAt === undefined || lane.startedAt <= call.endedAt)
   );
 }
 
 /** A subagent call that failed or was stopped names no subagent. One that began during it is it. */
 function onSubagentStopped(state: RunState, a: Activity): void {
+  if (!hasBegun(state, a)) return;
   const during = Object.values(state.subagents).filter(
     (lane) => !lane.endedAt && !lane.returned && startedDuring(lane, a),
   );
@@ -864,7 +877,7 @@ function waitedFor(state: RunState): Set<string | undefined> {
     .filter((lane) => !lane.returned)
     .sort(byStart);
   const calls = Object.values(state.activities).filter(
-    (a) => a.kind === 'subagent' && (!a.endedAt || isStopped(a)),
+    (a) => a.kind === 'subagent' && (!a.endedAt || isStopped(a)) && hasBegun(state, a),
   );
   for (const call of calls.sort(byStart)) {
     const at = lanes.findIndex((lane) => startedDuring(lane, call));

@@ -311,6 +311,97 @@ describe('rule 22: waiting for you', () => {
       },
     );
 
+    describe('and a subagent call was written beside an edit that the person refuses', () => {
+      const hook = (event: StoredEvent, seconds = 0) =>
+        ({
+          ...later(event, seconds),
+          source: { provider: 'claude-code', channel: 'hook' },
+        }) as StoredEvent;
+      const ofType = (b: EventBuilder, id: string, agentType: string) =>
+        b.toolCalled(id, 'Agent', { kind: 'subagent', description: 'Fix it', agentType });
+      const lane = (b: EventBuilder, subagentId: string, agentType: string) =>
+        b.raw({ id: `began:${subagentId}`, kind: 'subagent.started', subagentId, agentType });
+      const edits = (b: EventBuilder) =>
+        b.toolCalled('e', 'Edit', { kind: 'fileEdit', path: `${ROOT}/a.ts` });
+      const refused = (b: EventBuilder) => [
+        b.toolFailed('e', 'Edit', 'rejected', undefined, true),
+        b.toolFailed('g', 'Agent', 'rejected', undefined, true),
+        b.turnEnded(undefined, 'interrupted'),
+      ];
+
+      it('keeps the request of a workflow helper that began meanwhile', () => {
+        const { b, start } = begin();
+        const { state } = read([
+          ...start,
+          edits(b),
+          ofType(b, 'g', 'general-purpose'),
+          lane(b, 'w', 'workflow-subagent'),
+          ...asks(b, 'w'),
+          ...refused(b),
+        ]);
+        expect(state.waits).toMatchObject([{ agentId: 'w', callId: 'rm-w' }]);
+        expect(state.subagents.w?.endedAt).toBeUndefined();
+      });
+
+      it('keeps the request of another agent of the same type when the call never began', () => {
+        const { b, start } = begin();
+        const { state } = read([
+          ...start,
+          calls(b, 'd', true),
+          began(b, 'other'),
+          cameBack(b, 'd', 'other', 'launched'),
+          edits(b),
+          ofType(b, 'g', 'general-purpose'),
+          hook(edits(b)),
+          by('other', hook(ofType(b, 'in', 'general-purpose'))),
+          lane(b, 'a', 'general-purpose'),
+          ...asks(b, 'a'),
+          ...refused(b),
+        ]);
+        expect(state.waits).toMatchObject([{ agentId: 'a', callId: 'rm-a' }]);
+        expect(state.subagents.a?.endedAt).toBeUndefined();
+      });
+
+      it('ends the one that the call started later, and not one that began before that', () => {
+        const { b, start } = begin();
+        const { state } = read([
+          ...start,
+          calls(b, 'd', true),
+          began(b, 'other'),
+          cameBack(b, 'd', 'other', 'launched'),
+          edits(b),
+          ofType(b, 'g', 'general-purpose'),
+          hook(edits(b)),
+          by('other', hook(ofType(b, 'in', 'general-purpose'))),
+          lane(b, 'a', 'general-purpose'),
+          b.toolCompleted('e', 'Edit', ok),
+          hook(ofType(b, 'g', 'general-purpose')),
+          lane(b, 'c', 'general-purpose'),
+          ...asks(b, 'a'),
+          ...asks(b, 'c'),
+          b.toolFailed('g', 'Agent', 'interrupted', undefined, true),
+          b.turnEnded(undefined, 'interrupted'),
+        ]);
+        expect(state.waits).toMatchObject([{ agentId: 'a', callId: 'rm-a' }]);
+        expect(state.subagents.a?.endedAt).toBeUndefined();
+        expect(state.subagents.c?.endedAt).toBeDefined();
+      });
+
+      it('knows the one it started also when the start is read some milliseconds before the call', () => {
+        const { b, start } = begin();
+        const { state } = read([
+          ...start,
+          lane(b, 'c', 'general-purpose'),
+          hook(ofType(b, 'g', 'general-purpose'), -4.95),
+          ...asks(b, 'c'),
+          b.toolFailed('g', 'Agent', 'interrupted', undefined, true),
+          b.turnEnded(undefined, 'interrupted'),
+        ]);
+        expect(state.waits).toEqual([]);
+        expect(state.subagents.c?.endedAt).toBeDefined();
+      });
+    });
+
     it('takes one that was sent on for done with the turn in which it asks no more', () => {
       const { b, start } = begin();
       const asked = [

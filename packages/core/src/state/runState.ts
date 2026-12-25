@@ -149,6 +149,8 @@ export interface Activity {
   /** Kept while the call runs, for a permission request with the same mark. */
   inputMark?: string;
   startedAt: string;
+  /** When the program began it, which its hook tells. An answer can hold calls that wait for others. */
+  beganAt?: string;
   endedAt?: string;
   durationMs?: number;
   /** Set for a command too long to keep whole. Nothing may be read from what is left of its text. */
