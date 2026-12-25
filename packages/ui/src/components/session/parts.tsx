@@ -240,35 +240,44 @@ export function Fold({
   );
 }
 
+/** A longer word may break. Any other goes to the next line as a whole. */
+const LONG = 24;
+
+/** Behind these signs a browser breaks also a word that would fit into the next line. */
+const LOOSE = /[/-]\w/;
+
 /** Where a long name may break: behind / : and . and, in what is still long, behind _ - and before a capital letter. */
 const pieces = (name: string): string[] =>
   name
     .split(/(?<=\w\/)|(?<=\w:)(?=\w)|(?<=\w\.)(?=\w{6})/)
     .flatMap((piece) =>
-      piece.length < 23
-        ? piece
-        : piece.split(/(?<=\w[_-])(?=[\w.[({])|(?<=[a-z0-9])(?=[A-Z][a-z])/),
+      piece.length > LONG
+        ? piece.split(/(?<=\w[_-])(?=[\w.[({])|(?<=[a-z0-9])(?=[A-Z][a-z])/)
+        : piece,
     );
 
 /**
  * One line of text in which a long name breaks at its joints, and a short one stays in one piece.
- * Hidden signs are shown, and a line break in a command or in a name too.
+ * Plain words are one text, because some readers of the screen stop at each piece. Hidden signs are
+ * shown, and a line break in a command or in a name too.
  */
 export function Soft({ text }: { text: string }) {
-  return inOneLine(text)
-    .split(/(\s+)/)
-    .flatMap((word) => {
-      if (word.length > 22)
-        return pieces(word).map((piece, at) => ({ piece, breaks: at > 0, name: /\w/.test(piece) }));
-      return { piece: word, breaks: false, name: /\w[/_-]|[a-z][A-Z]/.test(word) };
-    })
-    .map(({ piece, breaks, name }, at) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text have no name but their place.
-      <Fragment key={at}>
-        {breaks && <wbr />}
-        {name && piece.length < 23 ? <span className="sp-whole">{piece}</span> : piece}
-      </Fragment>
-    ));
+  const out: ReactNode[] = [];
+  const add = (piece: string) => {
+    if (piece.length <= LONG && LOOSE.test(piece))
+      out.push(
+        <span className="sp-whole" key={out.length}>
+          {piece}
+        </span>,
+      );
+    else out.push(typeof out.at(-1) === 'string' ? `${out.pop()}${piece}` : piece);
+  };
+  for (const word of inOneLine(text).split(/(\s+)/))
+    (word.length > LONG ? pieces(word) : [word]).forEach((piece, at) => {
+      if (at > 0) out.push(<wbr key={out.length} />);
+      add(piece);
+    });
+  return out;
 }
 
 /** A file: its name first, then its folder. */
