@@ -1120,7 +1120,7 @@ const isFileName = ({ text, call, nth }: ScriptText) =>
 const languageOf = (executable: string): ScriptLanguage =>
   executable.startsWith('python')
     ? 'python'
-    : /^(?:node|bun|deno|tsx)$/.test(executable)
+    : /^(?:node|bun|deno|tsx|ts-node)$/.test(executable)
       ? 'javascript'
       : 'other';
 

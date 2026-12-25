@@ -318,6 +318,16 @@ describe('a text for one file stays when another text goes into a sensitive file
     expect(withoutSensitiveWrites(command)).not.toContain('mango');
   });
 
+  it.each(['node', 'bun', 'deno run', 'npx tsx', 'npx ts-node'])(
+    'in a script for %s',
+    (program) => {
+      const script = `fs.writeFileSync('a.md', 'plum x');\nfs.writeFileSync('.env', 'ROUTE=mango x');`;
+      const kept = withoutSensitiveWrites(`${program} - <<'END'\n${script}\nEND`);
+      expect(kept).toContain('plum x');
+      expect(kept).not.toContain('mango');
+    },
+  );
+
   it('with names that JavaScript gives their values in one line', () => {
     const script = `const a = 'plum x', b = 'ROUTE=mango x';\nfs.writeFileSync('a.md', a);\nfs.writeFileSync('.env', b);`;
     const kept = withoutSensitiveWrites(`node <<'END'\n${script}\nEND`);
