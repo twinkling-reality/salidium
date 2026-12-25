@@ -157,10 +157,15 @@ const must = <T>(value: T | undefined): T => {
 };
 
 /** What only the judges to come can say, and what this test does not play. */
+const withoutSum = <One extends { sum?: number }>({ sum: _, ...run }: One) => run;
 function comparable(page: SessionPage): SessionPage {
-  const { facts } = page;
+  const { facts, turns } = page;
   return {
     ...page,
+    turns: turns.map((turn) => ({
+      ...turn,
+      did: { ...turn.did, runs: turn.did.runs.map(withoutSum) },
+    })),
     version: '',
     ask: { can: 'none' },
     written: page.written.state === 'ready' ? page.written : { state: 'none' },
@@ -170,10 +175,17 @@ function comparable(page: SessionPage): SessionPage {
       apart: [],
       others: [],
       after: facts.after.map(({ held: _, ...after }) => ({ ...after, others: [] })),
-      runs: facts.runs.map(({ sum: _, failed: __, ...run }) => run),
+      runs: facts.runs.map(({ failed: _, ...run }) => withoutSum(run)),
     },
   } as SessionPage;
 }
+const comparableSteps = (way: PageWay | undefined) =>
+  way && {
+    ...way,
+    entries: way.entries.map((entry) =>
+      entry.is === 'step' ? { ...entry, runs: entry.runs.map(withoutSum) } : entry,
+    ),
+  };
 const { trial: _, ...examples } = examplePages;
 const names = Object.keys(examples) as ExampleName[];
 
@@ -206,7 +218,9 @@ describe('the page of a session', () => {
     const page = must(pages.page(id));
     expect(comparable(page)).toEqual(comparable(examplePages[name].page));
     for (const [index, turn] of page.turns.entries())
-      expect(pages.steps(id, { turn: turn.id })).toEqual(examplePages[name].ways[index]);
+      expect(pages.steps(id, { turn: turn.id })).toEqual(
+        comparableSteps(examplePages[name].ways[index]),
+      );
 
     // A program that only opens the store, while the daemon still has the session in memory.
     const other = open(true);
