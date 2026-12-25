@@ -1,11 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { OperationsOverview } from '@salidium/protocol';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { daemonPaths } from '../config/daemonConfig.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import type { SqliteStore } from '../storage/sqliteStore.ts';
 
 let tmp: string;
 let daemon: DaemonHandle;
@@ -111,3 +113,17 @@ it('finds out also while no agent works, and goes on judging the other alerts', 
     alerts: { active: [] },
   });
 });
+
+it('ends as always while another program holds the store', async () => {
+  const { db, daemonJson } = daemonPaths(join(tmp, 'salidium'));
+  const { store } = daemon.registry as unknown as { store: SqliteStore };
+  await expect.poll(() => store.historyCleaning()?.phase).toBe('done');
+  const other = new DatabaseSync(db);
+  other.exec('BEGIN IMMEDIATE');
+  try {
+    await daemon.stop();
+  } finally {
+    other.close();
+  }
+  expect(existsSync(daemonJson)).toBe(false);
+}, 30_000);

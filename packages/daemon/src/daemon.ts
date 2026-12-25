@@ -1441,7 +1441,12 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     // Whatever Salidium started ends with it.
     await endHelpers();
     removeAsked();
-    historyCleaning.leave();
+    try {
+      historyCleaning.leave();
+    } catch (err) {
+      // The next start then looks once more at the sessions that were written since the last one.
+      log.warn('the time of the last write was not kept', { err: String(err) });
+    }
     store.close();
     forgetToken();
     try {
