@@ -249,6 +249,34 @@ describe('what a step printed', () => {
     });
   });
 
+  it('says how many are missing when its event is not stored, and promises none of them', () => {
+    const only = (tell: Tell) => {
+      const { state, events } = sessionFrom((b) => [b.turnStarted('x'), ...tell(b)]);
+      const rest = events.filter(({ kind }) => !/^tool\.(?:completed|failed)$/.test(kind));
+      const [step] = stepsIn(wayOf(state, rest, 'p1')?.entries);
+      expect(step && wholeStep(state, rest, step.id)?.printed).toEqual(step?.printed);
+      return step;
+    };
+    const long = 'a'.repeat(5_000);
+    for (const exitCode of [0, 1]) {
+      const step = only((b) => [b.command('c1', 'ls', long, { exitCode })]);
+      const gap = { at: 239, n: 4_761 };
+      expect(step?.printed).toEqual({ text: long.slice(0, 239), of: 5_000, gap });
+      expect(step && wordsIn('UTC').printed(step)).toBe('the first 239 of 5,000 characters');
+    }
+    // How long the message of a tool was is not known then.
+    const failed = only((b) => [
+      b.toolCalled('e1', 'Edit', { kind: 'fileEdit', path: '/repo/app/a.ts' }),
+      b.toolFailed('e1', 'Edit', long),
+    ]);
+    expect(failed?.printed).toMatchObject({ of: 399, gap: { at: 399, n: 0 } });
+    // A short one is whole in the state too, also when it ends with that sign itself.
+    for (const text of ['ok', 'Working…']) {
+      const short = only((b) => [b.command('c1', 'ls', text, { exitCode: 0 })]);
+      expect(short?.printed).toEqual({ text, of: text.length });
+    }
+  });
+
   it('is cut between whole signs', () => {
     const pair = String.fromCodePoint(0x1f642);
     const { text = '', gap, left } = listed(`a${pair.repeat(3_000)}b`).listed ?? {};

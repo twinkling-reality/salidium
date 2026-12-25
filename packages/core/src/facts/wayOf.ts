@@ -86,21 +86,21 @@ function howOf(call: Activity): WayStep['how'] {
  */
 function printedBy(call: Activity, seen: Seen, longest?: number): Pick<WayStep, 'printed'> {
   const { result, errorExcerpt } = call;
-  const kept = outputOf(result) ?? errorExcerpt;
-  const whole = seen.printed.get(call.callId) ?? kept;
+  const whole = seen.printed.get(call.callId) ?? outputOf(result) ?? errorExcerpt;
   if (!whole) return {};
   const chars = result?.kind === 'command' ? result.outputChars : 0;
   const { text, withheld } = keptOf(whole);
   // Without its event only the beginning is known, with the sign that the state puts behind it.
-  const isCut = !seen.printed.has(call.callId) && text.endsWith('…');
-  const words = allPrinted(isCut ? text.slice(0, -1) : text);
-  const of = Math.max(words.text.length + (words.gap?.n ?? 0), isCut || withheld ? chars : 0);
+  const isCut = !seen.printed.has(call.callId) && text.endsWith('…') && chars !== text.length;
+  const kept = allPrinted(isCut ? text.slice(0, -1) : text);
+  const of = Math.max(kept.text.length + (kept.gap?.n ?? 0), isCut || withheld ? chars : 0);
+  const { length } = kept.text;
+  // The events of a request are all here, so the rest of it is not stored any more.
+  const words = isCut ? { ...kept, gap: { at: length, n: of - length } } : kept;
   const rest = withheld ? { of, withheld } : { of };
   if (longest === undefined) return { printed: { ...words, ...rest } };
   if (!words.text.trim() && !withheld) return {};
-  const { length } = words.text;
-  if (length <= longest)
-    return { printed: { ...words, ...(isCut ? { left: of - length } : {}), ...rest } };
+  if (length <= longest) return { printed: { ...words, ...rest } };
   const [start, end] = endsOf(words.text, longest);
   // What stands behind a hole of the record is not its beginning.
   const at = Math.min(start.length, words.gap?.at ?? length);

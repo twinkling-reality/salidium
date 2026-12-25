@@ -1217,7 +1217,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       report?.gap ? s('Only a part of this report is recorded.') : undefined,
     printed: ({ printed: text }: WayStep) =>
       text && !text.withheld && text.of > text.text.length
-        ? s(`${text.gap ? '' : 'the first '}${num(text.text.length)} of ${num(text.of)} characters`)
+        ? s(
+            `${text.gap && text.gap.at < text.text.length ? '' : 'the first '}${num(text.text.length)} of ${num(text.of)} characters`,
+          )
         : undefined,
     explained(page: SessionPage) {
       const { state, at: when, model, why, how } = page.written;
