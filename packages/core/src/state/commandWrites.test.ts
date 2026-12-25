@@ -588,6 +588,10 @@ describe('a file of the session that a command moves or removes', () => {
     const { changes, verdict } = view({ edit: 'src/cart.ts' }, TESTS, moved);
     expect(changes.files.map((file) => file.path)).toEqual([`${ROOT}/src/cart.ts`]);
     expect(verdict.because).toMatch(/^A command that moved a folder ran after this check/);
+    // It lies in the other folder, if that is still there.
+    const into = view(PAY, { edit: 'src/bill/tax.ts' }, moved);
+    expect(paths(into)).toEqual(['src/bill/tax.ts', 'src/pay/total.ts']);
+    expect(into.changes.unread?.text).toMatch(/: a command that moved a folder\.$/);
   });
 
   it('is another one when its name is a pattern, unless a file has just that name', () => {

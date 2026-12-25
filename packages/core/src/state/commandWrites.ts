@@ -350,15 +350,20 @@ function insideOfFolder(
 ): Judged[] {
   const from = write.movedFrom ?? '';
   if (ownEntry(state.files, knownName(state, from))) return [];
-  const known = Object.keys(state.files)
-    .map((name) => (state.cwd && !name.startsWith('/') ? `${state.cwd}/${name}` : name))
-    .filter((name) => name !== from && isWithinFolder(from, name))
-    .map((name) => pathBelow(from, name));
+  const names = Object.keys(state.files).map((name) =>
+    state.cwd && !name.startsWith('/') ? `${state.cwd}/${name}` : name,
+  );
+  const below = (folder: string) =>
+    names
+      .filter((name) => name !== folder && isWithinFolder(folder, name))
+      .map((name) => pathBelow(folder, name));
+  // A folder of the new name takes it in, when it is still there.
+  if (below(write.path).length > 0) return [];
   const listed = (changed?.files ?? [])
     .filter(({ path, change }) => change === 'add' && isWithinFolder(write.path, path))
     .map(({ path }) => pathBelow(write.path, path))
     .filter((name) => name !== '');
-  return [...new Set([...known, ...listed])].map((name) => ({
+  return [...new Set([...below(from), ...listed])].map((name) => ({
     ...write,
     path: `${write.path}/${name}`,
     movedFrom: `${from}/${name}`,
