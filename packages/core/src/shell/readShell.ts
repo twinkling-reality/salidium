@@ -661,6 +661,6 @@ export function* stepsOf(script: Script): Generator<Node> {
   for (const node of nodesOf(script)) if (node.kind === 'step') yield node;
 }
 
-/** The words of a step with what stands in quotes blank, for rules that look for words. */
-export const blanked = ({ words }: Node): string =>
+/** Words with what stands in quotes blank, for rules that look for words. */
+export const blanked = (words: readonly Word[]): string =>
   words.map(({ raw }) => raw.replace(QUOTED, (text) => ' '.repeat(text.length))).join(' ');

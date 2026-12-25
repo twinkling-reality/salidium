@@ -184,7 +184,7 @@ const STARTERS: Readonly<Record<string, { words: number; valued: string }>> = {
 /** Nobody writes more of them before one program. */
 const MAX_STARTERS = 8;
 
-const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
 /** Variables that change what a run prints or where it finds its programs, not what it checks. */
 const HARMLESS_VARIABLE =
   /^(?:CI|NO_COLOR|FORCE_COLOR|CLICOLOR\w*|TERM|COLUMNS|LINES|LANG|LC_\w+|PATH|HOME|TMPDIR|NODE_ENV=test$|NODE_OPTIONS=["']?(?:\s*--(?:max-old-space-size|max-semi-space-size|stack-size|no-warnings|trace-warnings|no-deprecation|enable-source-maps|experimental-vm-modules)(?:=\d+)?)+["']?$|PYTHONPATH|npm_config_\w+|PYTHONUNBUFFERED|PYTHONDONTWRITEBYTECODE|RUST_BACKTRACE|DEBUG|NODE_NO_WARNINGS|PAGER|GIT_PAGER)(?:=|$)/;
@@ -227,7 +227,7 @@ export function startedBy(words: readonly Word[]): Started | undefined {
           const option = take();
           if (!starter.valued.split(' ').includes(option)) continue;
           const value = take();
-          if (/^(?:-C|--chdir)$/.test(option)) folders.push(value);
+          if (/^(?:-C|--chdir)$/.test(option)) folders.push(withoutQuotes(value));
         } else if (ASSIGNMENT.test(at(0))) set();
         else if (plain > 0) {
           plain -= 1;
@@ -257,7 +257,7 @@ export function startedBy(words: readonly Word[]): Started | undefined {
       if (module < 0) break;
       left.splice(0, module);
     } else if (/^(?:g?make|go|cargo)$/.test(program) && word === '-C') {
-      folders.push(at(2));
+      folders.push(withoutQuotes(at(2)));
       left.splice(1, 2);
     } else break;
   }
@@ -304,7 +304,7 @@ function withoutPlaces(words: readonly Word[], folders: string[], packages: stri
       if (inline === undefined) i += 1;
       return inline ?? rest[i]?.raw ?? '';
     };
-    if (/^(?:--prefix|--dir|--cwd|-C)$/.test(name)) folders.push(value());
+    if (/^(?:--prefix|--dir|--cwd|-C)$/.test(name)) folders.push(withoutQuotes(value()));
     else if (
       /^(?:--filter|--filter-prod|-F|--workspace)$/.test(name) ||
       (word.raw === '-w' && manager === 'npm')
@@ -396,7 +396,7 @@ export function checkOf(
   const project = projectFolder(runner, text);
   let folder = here;
   for (const step of project ? [...folders, project] : folders)
-    folder = resolveFolder(folder, withoutQuotes(step));
+    folder = resolveFolder(folder, step);
   const isManaged = /^(?:npm|pnpm|yarn|bun) /.test(text);
   const name = !packages
     ? text
@@ -447,7 +447,7 @@ export function gitWorkOf(node: Node): GitWork | undefined {
   while (args[at]?.raw.startsWith('-'))
     at += /^(?:-[cC]|--git-dir|--work-tree|--namespace)$/.test(args[at]?.raw ?? '') ? 2 : 1;
   const sub = args[at]?.raw;
-  const text = blanked(node);
+  const text = blanked(node.words);
   if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(text)) return undefined;
   if (sub === 'commit') return { commit: { amend: /\s--amend(?=\s|$)/.test(text) } };
   return sub === 'push' && !/\s-n(?=\s|$)/.test(text) ? { push: true } : undefined;
