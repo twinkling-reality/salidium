@@ -524,24 +524,47 @@ function textsOf(
         : undefined;
       out.push({ from: words[0]?.from ?? word.from, to: word.to, sure: true, fixed: true, parts });
     }
-  } else if (call && (editsInPlace(call) || /^g?sed$/.test(call.executable))) {
+  } else if (call && (editsInPlace(call) || printsEdited(call))) {
     for (const { text, from, to } of editScripts(call))
       if (!ONLY_DELETES.test(text) || HAS_VALUE.test(text))
         out.push({ from, to, text: mark, sure: true, fixed: true });
-  } else if (!call || !OF_FILES_ONLY.test(call.executable))
+  } else if (!call || !OF_FILES_ONLY.test(call.executable)) {
+    const prints = PRINTS_ITS_TEXT.test(call?.executable ?? '');
+    const options = optionValues(call?.args ?? []);
+    for (const { from, to } of options) out.push({ from, to, text: mark, sure: true });
     for (const word of stage.words)
       if (
         word.quoted &&
-        /[\s=:]/.test(word.text) &&
+        !options.some(({ to }) => to === word.to) &&
+        (/[\s=:]/.test(word.text) || (prints && /["'][^"']+["']/.test(word.text))) &&
         !isSensitiveShellWord(word.text) &&
         !namesFiles(word.text) &&
         !(call && onlyPicks(call, word))
       ) {
         const { from, to } = word;
-        const sure = PRINTS_ITS_TEXT.test(call?.executable ?? '') || undefined;
-        out.push({ from, to, text: mark, sure, parts: () => partsOf(word) });
+        out.push({ from, to, text: mark, sure: prints || undefined, parts: () => partsOf(word) });
       }
+  }
   return out;
+}
+
+/** `sed` and `perl -p` print the file they are given with their changes. */
+const printsEdited = ({ executable, args }: Call): boolean =>
+  /^g?sed$/.test(executable) ||
+  (executable === 'perl' && args.some(({ text }) => /^-\w*p\w*$/.test(text)));
+
+/** What a program is told to put in for a name, as in `jq --arg name value` and `awk -v name=value`. */
+function optionValues(args: Word[]): Array<{ from: number; to: number }> {
+  return args.flatMap(({ text, from, to, quoted }, i) => {
+    const before = args[i - 1]?.text ?? '';
+    if (ONLY_NAMES.test(text)) return [];
+    if (/^--arg(?:json)?$/.test(args[i - 2]?.text ?? '')) return [{ from, to }];
+    const isNamed = /^(?:-v|--var|--set|--set-string|--from-literal)$/.test(before);
+    const own = isNamed
+      ? /^[\w.-]+=/.exec(text)
+      : /^(?:-v|--(?:var|set|set-string|from-literal)=)[\w.-]+=/.exec(text);
+    return own ? [{ from: quoted ? from : from + own[0].length, to }] : [];
+  });
 }
 
 /** What stands around the commands in the words of an `echo`, as in `echo "A=$(npm test)"`. */
@@ -867,6 +890,18 @@ const PERL_MODE = /^\+?>{1,2} ?/;
 const isSensitiveInScript = (name: string): boolean =>
   isSensitivePath(name.replaceAll(ESCAPED, '').replace(PERL_MODE, ''));
 
+const ENCODING = /^(?:utf-?(?:8|16)|ascii|latin-?1|ignore|strict)$/i;
+
+/** Whether a text of a script says enough to be what it sets, and is no key such as `route: "a"`. */
+function canBeValue({ text, from, to }: ScriptText, script: string): boolean {
+  if (/[\s=:]|^\S{8,}$/.test(text)) return /[^\W_]/.test(text.replace(/\\[nrt0]/g, ''));
+  if (IS_SETTING.test(text) || SAYS_LITTLE.test(text) || ENCODING.test(text)) return false;
+  const isKey =
+    /^\s*:/.test(script.slice(to + 1, to + 10)) ||
+    /[\w)\]]\[$/.test(script.slice(from - 3, from - 1));
+  return text.length > 3 && /[^\W\d_]/.test(text) && !isKey;
+}
+
 /** What a script sets in a sensitive file that it names, or prints into one, among its texts. */
 function literals(
   script: string,
@@ -883,7 +918,7 @@ function literals(
   const isMoved = isInCommand || uses.includes('unknown') || MOVES.test(script);
   const out: Edit[] = [];
   for (const one of texts) {
-    if (!/[\s=:]|^\S{8,}$/.test(one.text) || sensitive.has(one) || isFileName(one)) continue;
+    if (!canBeValue(one, script) || sensitive.has(one) || isFileName(one)) continue;
     if (commandNamesTarget(one)) continue;
     // An open quote is the end of a script that was cut, or none at all.
     if (!one.closed && one.to < script.length) continue;
@@ -911,7 +946,9 @@ function given(
     one.text.endsWith(ESCAPED) ? { ...one, text: one.text.slice(0, -1), to: one.to - 1 } : one,
   );
   const { edits: out, writes } = literals(script, from, whole, into);
-  const found = { edits: out, uses: writes ? inputs() : [], writes };
+  // In double quotes the shell puts its own variables into the script.
+  const own = out.flatMap((edit) => namesIn(script.slice(edit.from - from, edit.to - from)));
+  const found = { edits: out, uses: writes ? [...inputs(), ...own] : [], writes };
   if (depth >= MAX_NESTED || !MAY_WRITE.test(script)) return found;
   for (const one of texts) {
     if (!/\s/.test(one.text) || !MAY_WRITE.test(one.text)) continue;
