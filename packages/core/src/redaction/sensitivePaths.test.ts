@@ -727,6 +727,29 @@ describe('a credential behind a pipe', () => {
   });
 });
 
+describe('a tee into a sensitive file', () => {
+  it.each([
+    'echo "ROUTE=x" | tee -a .env',
+    'echo "ROUTE=x" | sudo tee /etc/app/.env',
+    'npm run build && echo "ROUTE=x" | tee .env.local',
+    'cat <<EOF | tee -a .env\nROUTE=x\nEOF',
+    "sudo tee /etc/app/.env <<'EOF'\nROUTE=x\nB=2\nEOF\n",
+  ])('prints what it writes: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'echo "ROUTE=x" | tee -a .env > /dev/null',
+    'echo "ROUTE=x" | tee -a .env | wc -l',
+    'echo "ROUTE=x" | tee -a .env && npm test',
+    'cat <<EOF | tee .env\nROUTE=x\nEOF\nnpm test',
+    "cat > setup.sh <<'EOF'\necho x | tee .env\nEOF",
+    'npm test 2>&1 | tee test.log',
+  ])('says nothing of the output of %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+});
+
 describe('a comment in a command', () => {
   it.each([
     ["# don't change anything yet\ncat .env"],
@@ -809,6 +832,7 @@ describe('a command after a change of folder', () => {
     '(cd /tmp && ls); (cd ~/.aws && (cd sso && ls); cat config)',
     'cd ~/.aws && pushd /tmp && ls && popd && cat config',
     'cd ~/.aws && cd /tmp && ls && cd - && cat config',
+    'cd /tmp; ls; cd; cd .aws; cat config',
     `cd ~/.aws && head -1 ${Array.from({ length: 600 }, (_, i) => `f${i}.ts`).join(' ')} config`,
   ])('prints a sensitive file by its bare name: %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(true);
@@ -824,6 +848,7 @@ describe('a command after a change of folder', () => {
     'cat <(cd ~/.aws && ls) config',
     'pushd ~/.ssh >/dev/null; ls; popd >/dev/null; cat config',
     'cd ~/.aws && ls; cd - >/dev/null; cat config',
+    'cd ~/.aws; ls; cd; cat config',
     `cd src && head -1 ${Array.from({ length: 600 }, (_, i) => `f${i}.ts`).join(' ')}`,
   ])('does not in %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(false);

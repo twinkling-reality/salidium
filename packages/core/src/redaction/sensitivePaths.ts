@@ -1864,8 +1864,9 @@ function goTo({ folder, last, pushed }: Place, executable: string, args: string[
     return { folder: pushed?.folder ?? '', last: folder, pushed: pushed?.before };
   const to = args.find((arg) => !arg.startsWith('-')) ?? '';
   const next = /^[/~$]/.test(to) || !folder ? to : `${folder}/${to}`;
+  const home = executable === 'cd' && args.length === 0;
   return {
-    folder: args.includes('-') ? (last ?? '') : next.slice(-300),
+    folder: args.includes('-') ? (last ?? '') : home ? '~' : next.slice(-300),
     last: folder,
     pushed: executable === 'pushd' ? { folder, before: pushed } : pushed,
   };
@@ -1936,6 +1937,21 @@ function dumps(command: string, depth: number): boolean {
   return false;
 }
 
+/**
+ * Whether the last command is a `tee` into a sensitive file, which prints what it writes. One before
+ * other commands stays, or the result of a test run after it would be withheld.
+ */
+function teesSensitive(command: string): boolean {
+  if (!/\btee\b/.test(command)) return false;
+  // The lines of a here-document that ends the command are no commands.
+  const text = command.trimEnd();
+  const mark = /\n[ \t]*([\w.-]{1,60})$/.exec(text.slice(-100))?.[1]?.replace(/[.-]/g, '\\$&');
+  const opens = mark ? text.search(new RegExp(`<<-?[ \\t]*(['"]?)${mark}\\1(?![\\w.-])`)) : -1;
+  const last = shellSegments(opens < 0 ? text : text.slice(0, text.indexOf('\n', opens))).at(-1);
+  const call = last && !last.taken ? invocation(last.words) : undefined;
+  return call?.executable === 'tee' && call.args.some(isSensitiveShellWord);
+}
+
 /** Whether a shell that reads only this line still waits for the end of a quote. */
 function leavesQuoteOpen(line: string): boolean {
   let quote = '';
@@ -1958,7 +1974,7 @@ function leavesQuoteOpen(line: string): boolean {
  * name to missing it.
  */
 export function isCredentialDumpCommand(command: string): boolean {
-  if (dumps(command, 0)) return true;
+  if (dumps(command, 0) || teesSensitive(command)) return true;
   // A quote in a text that is only written, or in a comment, would hide all that comes after it. So
   // each line is read alone as well. One that leaves a quote open may end a text that began before
   // it, so what stands behind its first quote is read too; in `rg "env"` that is only a word.
