@@ -36,6 +36,7 @@ import { namesOne, Passage, Quoted, Quoting, quotesOf, written } from './Quoted.
 import { Request } from './Request.tsx';
 import { useKeyboardStays } from './useKeyboardStays.ts';
 import { useNeighbours } from './useNeighbours.ts';
+import { useOpenAll } from './useOpenAll.ts';
 import { KEYS, usePageKeys } from './usePageKeys.ts';
 import { useSessionPage } from './useSessionPage.ts';
 
@@ -322,7 +323,9 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
     });
   };
   const press = () => void putAway().catch(failed(away ? 'restore' : 'archive'));
-  usePageKeys(main, {
+  const openAll = useOpenAll(main, page?.turns.at(-1)?.id);
+  usePageKeys({
+    openAll,
     // The next key can come before the page of the last one stands. It goes on from the address,
     // and nothing is put away that is not shown yet.
     step: (by) => {

@@ -1,5 +1,5 @@
 import { LABELS } from '@salidium/core/facts';
-import { type RefObject, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
 import { closeLast } from './parts.tsx';
 
@@ -22,21 +22,14 @@ function closeNearest(): void {
   fold.querySelector('summary')?.focus({ preventScroll: true });
 }
 
-function openAll(main: HTMLElement | null): void {
-  const folds = Array.from(main?.querySelectorAll('details') ?? []);
-  const open = folds.some((one) => !one.open);
-  for (const one of folds) one.open = open;
-  if (open) return;
-  // The keyboard goes to the line behind which it would be hidden now.
-  const outer = folds.find((one) => one.contains(document.activeElement));
-  outer?.querySelector('summary')?.focus({ preventScroll: true });
-}
-
 /** Runs what belongs to a key. Esc and the keys with Cmd or Ctrl cannot be switched off. */
-export function usePageKeys(
-  main: RefObject<HTMLElement | null>,
-  acts: { step(by: 1 | -1): void; list(): void; putAway(): void; find(): void },
-): void {
+export function usePageKeys(acts: {
+  step(by: 1 | -1): void;
+  list(): void;
+  putAway(): void;
+  openAll(): void;
+  find(): void;
+}): void {
   const latest = useRef(acts);
   latest.current = acts;
   useEffect(() => {
@@ -49,7 +42,7 @@ export function usePageKeys(
         return;
       }
       if (event.repeat || !singleKeyMayAct(event)) return;
-      const { step, list, putAway, find } = latest.current;
+      const { step, list, putAway, openAll, find } = latest.current;
       const act = {
         j: () => step(1),
         k: () => step(-1),
@@ -57,7 +50,7 @@ export function usePageKeys(
         // Its name until 0.10. It stands in no list of keys.
         '[': list,
         e: putAway,
-        a: () => openAll(main.current),
+        a: openAll,
         '/': find,
       }[event.key];
       if (!act) return;
@@ -66,5 +59,5 @@ export function usePageKeys(
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [main]);
+  }, []);
 }

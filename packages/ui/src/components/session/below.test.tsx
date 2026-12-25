@@ -467,6 +467,31 @@ describe('Activity', () => {
     expect(wayFold(shown)?.hasAttribute('open')).toBe(true);
   });
 
+  it('asks again only for the last request, and for the one before it once more', async () => {
+    const shown = await open(requests);
+    await shown.toggle(wayFold(shown));
+    const [before, last] = requests.page.turns.slice(-2).map(({ id }) => id);
+    const ofRequest = shown
+      .place(placeOf.way)
+      ?.findAll((node) => /\bsp-turn\b/.test(node.getAttribute('class') ?? ''))
+      .at(-2);
+    await shown.toggle(ofRequest);
+    expect(shown.daemon.asked).toEqual([`steps of ${last}`, `steps of ${before}`]);
+    /** What is asked for when this page comes. */
+    const askedBy = async (page: Partial<SessionPage>) => {
+      shown.daemon.asked.length = 0;
+      await shown.change(page);
+      return shown.daemon.asked;
+    };
+    expect(await askedBy({})).toEqual([`steps of ${last}`]);
+    // Its last steps may have come together with the next request.
+    const n = requests.page.requests + 1;
+    const [turn] = requests.page.turns.slice(-1);
+    const turns = [...requests.page.turns, { ...(turn as PageTurn), id: 'next', n }];
+    expect(await askedBy({ turns, requests: n })).toContain(`steps of ${last}`);
+    expect(await askedBy({})).not.toContain(`steps of ${last}`);
+  });
+
   it('puts three steps that only looked into one line, and leaves an open one alone', async () => {
     const [way] = passed.ways;
     const step = way?.entries.find((one) => one.is === 'step');
