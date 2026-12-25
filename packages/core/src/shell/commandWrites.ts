@@ -115,6 +115,8 @@ interface Step {
   opened: number;
   closed: number;
   isMute: boolean;
+  /** What stands in `$(...)` and moves or removes something. */
+  inner: string[];
 }
 
 const TEMPORARY = '/tmp/_';
@@ -169,6 +171,7 @@ function steps(command: string): Step[] {
   let closed = 0;
   let prints: 'out' | 'away' = 'out';
   let complains: 'out' | 'along' | 'away' = 'out';
+  let inner: string[] = [];
   const begin = (at: number) => {
     if (begun < 0) begun = at;
     if (start < 0) start = at;
@@ -190,18 +193,23 @@ function steps(command: string): Step[] {
       const isMute = complains === 'away' || isPiped;
       const isBare = words.length + outputs.length === 0;
       const place = (isBare ? out.at(-1)?.place : undefined) ?? start;
-      out.push({ words, outputs, place, joint, opened, closed, isMute });
+      out.push({ words, outputs, place, joint, opened, closed, isMute, inner });
       joint = next === '|&' ? '|' : next;
       opened = 0;
       closed = 0;
     } else if (next && next !== '\n') joint = next;
     words = [];
     outputs = [];
+    inner = [];
     start = -1;
     prints = 'out';
     complains = 'out';
   };
   let at = 0;
+  const ofScript = (script: string) => {
+    if (/\b(?:rm|mv|unlink)\b/.test(script)) inner.push(script);
+    return substituted(script);
+  };
   /** `$name`, `${name}`, `$(...)` and what the shell puts there, or nothing when it is a plain `$`. */
   const variable = (sign = VAR): boolean => {
     const rest = /\$(?:([A-Za-z_]\w*|[0-9@*#?])|\{([A-Za-z_]\w*)\}|(\{))/y;
@@ -220,7 +228,7 @@ function steps(command: string): Step[] {
     }
     if (command[at + 1] === '(') {
       const end = closing(command, at + 1);
-      text += substituted(command.slice(at + 2, end));
+      text += ofScript(command.slice(at + 2, end));
       at = end + 1;
       return true;
     }
@@ -273,7 +281,7 @@ function steps(command: string): Step[] {
     } else if (char === '`') {
       begin(at);
       const end = command.indexOf('`', at + 1);
-      text += substituted(command.slice(at + 1, end < 0 ? command.length : end));
+      text += ofScript(command.slice(at + 1, end < 0 ? command.length : end));
       at = end < 0 ? command.length : end + 1;
     } else if (char === '#' && begun < 0) {
       const end = command.indexOf('\n', at);
@@ -363,7 +371,7 @@ function steps(command: string): Step[] {
   // The code of the command is not that of what goes on behind it.
   if (joint === '&') {
     const place = out.at(-1)?.place ?? 0;
-    out.push({ words: [], outputs: [], place, joint, opened, closed, isMute: false });
+    out.push({ words: [], outputs: [], place, joint, opened, closed, isMute: false, inner });
   }
   return out;
 }
@@ -877,6 +885,7 @@ class Reading {
   }
 
   #step(step: Step, body: string, depth: number): void {
+    for (const script of step.inner) this.#inside(script, depth);
     const noted = this.#noted;
     let words = step.words;
     let guard = 0;
