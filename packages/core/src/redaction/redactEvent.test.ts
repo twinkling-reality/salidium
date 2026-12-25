@@ -541,6 +541,16 @@ describe('calls that touch a sensitive file', () => {
     expect(printed('TOKEN=[SECRET#1] npm start', WORDS)).toBe(WORDS);
   });
 
+  it('shows no more of a command in its title than is stored of it', () => {
+    const command = `export DB_PASSWORD=hunter-Horse9Kw3\nnpm test`;
+    expect(
+      called({ kind: 'command', command }, 'Run: export DB_PASSWORD=hunter-Ho…'),
+    ).not.toContain('hunter');
+    expect(called({ kind: 'command', command: 'npm test' }, 'Run: npm test (+2 more)')).toContain(
+      'Run: npm test (+2 more)',
+    );
+  });
+
   it('is not taken by a secret before it, and takes no secret apart', () => {
     const body = 'MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun';
     const key = `-----BEGIN RSA PRIVATE KEY-----\n${body}\n${body}\n-----END RSA PRIVATE KEY-----`;

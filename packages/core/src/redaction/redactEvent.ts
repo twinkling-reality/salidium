@@ -102,15 +102,13 @@ function storedCommand(whole: string, redactor: Redactor): { text: string; findi
 
 /**
  * The title of a command is the start of its first line, which can hold a text without the file it
- * is written into. So it is made again from the whole command, where that is known.
+ * is written into, or half a secret. So it is made again from the whole command as it is stored.
  */
-function commandTitle(title: string, command?: string): string {
-  const shown = /^Run: (.*)$/s.exec(title)?.[1];
-  if (shown === undefined) return title;
-  const kept = withoutSensitiveWrites(command ?? shown);
-  if (kept === (command ?? shown)) return title;
-  const line = kept.split('\n')[0] ?? '';
-  return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}`;
+function commandTitle(title: string, command: string, stored: string): string {
+  if (command === stored || !title.startsWith('Run: ')) return title;
+  const line = stored.split('\n')[0] ?? '';
+  const more = / \(\+\d+ more\)$/.exec(title)?.[0] ?? '';
+  return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}${more}`;
 }
 
 /**
@@ -248,7 +246,9 @@ export function redactEvent(
       const stored = input.kind === 'command' ? storedCommand(input.command, redactor) : undefined;
       findings += stored?.findings ?? 0;
       const title = r(
-        commandTitle(event.title, input.kind === 'command' ? input.command : undefined),
+        stored && input.kind === 'command'
+          ? commandTitle(event.title, input.command, stored.text)
+          : event.title,
       );
       switch (input.kind) {
         case 'command': {
@@ -430,7 +430,13 @@ export function redactEvent(
       return { event: { ...event, summaryExcerpt: opt(event.summaryExcerpt) }, findings };
     case 'permission.requested': {
       const { command, ...kept } = event;
-      return { event: { ...kept, summary: r(commandTitle(kept.summary, command)) }, findings };
+      const whole = command ?? /^Run: (.*)$/s.exec(kept.summary)?.[1] ?? '';
+      const stored = storedCommand(whole, redactor);
+      findings += stored.findings;
+      return {
+        event: { ...kept, summary: r(commandTitle(kept.summary, whole, stored.text)) },
+        findings,
+      };
     }
     case 'notification':
       return { event: { ...event, message: r(event.message) }, findings };
