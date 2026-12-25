@@ -1,3 +1,5 @@
+import type { SessionView } from '@salidium/core';
+import { visible } from '@salidium/core/facts';
 import {
   type Ask,
   type Found,
@@ -6,8 +8,10 @@ import {
   type PageMore,
   type PageTurn,
   type PageWay,
+  type SessionLines,
   type SessionPage,
   type WayStep,
+  type Words,
 } from '@salidium/protocol';
 import { ApiError } from './client.ts';
 
@@ -24,29 +28,43 @@ type Query = Record<string, string | number | undefined>;
 export class PageClient {
   private readonly token: string;
   private readonly onUnauthorized: () => void;
+  /** Files with hidden signs in their names, as the daemon knows them. */
+  private readonly paths = new Map<string, string>();
 
   constructor(token: string, onUnauthorized: () => void) {
     this.token = token;
     this.onUnauthorized = onUnauthorized;
   }
 
+  /** The sessions of the list, after the first time only those that changed. Undefined: none did. */
+  async rows(have?: string, signal?: AbortSignal): Promise<SessionLines | undefined> {
+    const res = await this.ask('GET', 'rows', { have }, signal);
+    return res.status === 204 ? undefined : this.read<SessionLines>(res);
+  }
+
   /** The page. Undefined when it is still the one with the version `have`. */
   async page(id: string, have?: string, signal?: AbortSignal): Promise<SessionPage | undefined> {
     const res = await this.ask('GET', `${encodeURIComponent(id)}/page`, { have }, signal);
     if (res.status === 204) return undefined;
-    const page = (await res.json()) as SessionPage;
+    const page = await this.read<SessionPage>(res);
     if (page.format !== PAGE_FORMAT) throw new OtherFormat();
     return page;
   }
 
   /** Older requests or further files. `after` is the last one that is there already. */
   more(id: string, of: 'turns' | 'files', after: string): Promise<PageMore> {
-    return this.json(`${encodeURIComponent(id)}/page/more`, { of, after });
+    return this.json(`${encodeURIComponent(id)}/page/more`, { of, after: this.real(after) });
   }
 
   /** One request with its whole texts. */
   turn(id: string, turn: string): Promise<PageTurn> {
     return this.json(`${encodeURIComponent(id)}/page/turn`, { id: turn });
+  }
+
+  /** The same request, asked for only when some of its texts were left out. */
+  async whole(id: string, turn: PageTurn): Promise<PageTurn> {
+    const texts = [turn.asked, turn.answer, ...turn.added, ...turn.later];
+    return texts.some((one) => one?.left) ? this.turn(id, turn.id) : turn;
   }
 
   /**
@@ -64,7 +82,12 @@ export class PageClient {
 
   /** All lines of the last change of a file. */
   lines(id: string, path: string): Promise<Hunk[]> {
-    return this.json(`${encodeURIComponent(id)}/page/lines`, { path });
+    return this.json(`${encodeURIComponent(id)}/page/lines`, { path: this.real(path) });
+  }
+
+  /** The whole report, for the file in which a person keeps it. */
+  async view(id: string): Promise<SessionView> {
+    return (await (await this.ask('GET', `${encodeURIComponent(id)}/view`)).json()) as SessionView;
   }
 
   /** Searches all sessions. `after` goes on where an answer before ended. */
@@ -87,8 +110,37 @@ export class PageClient {
     await this.ask('DELETE', `${encodeURIComponent(id)}/another-agent`);
   }
 
+  private real(path: string): string {
+    return this.paths.get(path) ?? path;
+  }
+
+  /**
+   * An answer with its hidden signs shown. All of it can come out of a folder that somebody else
+   * filled: commands, names, printed text, the words of an agent.
+   */
+  private async read<T>(res: Response): Promise<T> {
+    return this.shown(await res.json()) as T;
+  }
+
+  private shown(value: unknown, name?: string): unknown {
+    if (typeof value === 'string') {
+      const text = visible(value);
+      if (name === 'path' && text !== value) this.paths.set(text, value);
+      return text;
+    }
+    if (Array.isArray(value)) return value.map((one) => this.shown(one, name));
+    if (!value || typeof value !== 'object') return value;
+    const all = Object.fromEntries(
+      Object.entries(value).map(([key, one]) => [key, this.shown(one, key)]),
+    );
+    // A sign that is shown takes more room, so the place of a hole behind it moves.
+    const { text, gap } = value as Partial<Words>;
+    if (text && gap) all.gap = { ...gap, at: visible(text.slice(0, gap.at)).length };
+    return all;
+  }
+
   private async json<T>(path: string, query: Query, signal?: AbortSignal): Promise<T> {
-    return (await (await this.ask('GET', path, query, signal)).json()) as T;
+    return this.read<T>(await this.ask('GET', path, query, signal));
   }
 
   private async ask(
