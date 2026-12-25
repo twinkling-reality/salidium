@@ -80,12 +80,49 @@ export function stepsBehind(whole: string, place: number): Step[] {
   return [...known, ...rest];
 }
 
+/**
+ * The steps that had to end well before the check at this place ran, back to the one at `after`,
+ * which did.
+ */
+export function stepsBefore(whole: string, place: number, after?: number): string[] {
+  const behind = stepsBehind(whole, after ?? -1);
+  const steps = [{ joint: 0, from: 0 }, ...behind].filter(({ from }) => from <= place);
+  const needs = steps.findLastIndex(
+    ({ joint, from }, n) => n === 0 || whole.slice(joint, from).trim() !== '&&',
+  );
+  const texts = steps.map(({ from }, n) => whole.slice(from, steps[n + 1]?.joint));
+  return texts.slice(Math.max(needs, after === undefined ? 0 : 1), -1);
+}
+
 /** What begins a block or a text that goes on behind it, and a step that runs beside the next. */
 const GOES_ON =
   /<<|`|(?<![&<>|])&(?![&>])|(?:^|[;&|({\n])\s*(?:if|for|while|until|case|select|function)\s/;
 const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
 
 const withoutTexts = (command: string) => command.replace(QUOTED, '""');
+
+/** Where a step begins to print into a file. */
+const PRINTS_INTO = /(?:(?<=\s)\d|&)?>/;
+
+/** One step as far as it says what is run, without the file that it prints into. */
+export function withoutTarget(step: string): string {
+  const at = step.replace(QUOTED, (text) => 'x'.repeat(text.length)).search(PRINTS_INTO);
+  return withoutEnds((at < 0 ? step : step.slice(0, at)).trimEnd());
+}
+
+/** A question whose answer a command puts into its own words. */
+const ONLY_ASKS =
+  /^\s*(?:git (?:rev-parse|diff|ls-files)|pwd|date|dirname|cat|ls|find|grep)(?=\s|$)[^;&|<>]*$/;
+
+/** Whether a command puts into its own words what others print that may do more than to answer. */
+export function runsForWords(command: string): boolean {
+  // Between single quotes nothing is run.
+  const text = command.replace(QUOTED, (quoted) => (quoted.startsWith("'") ? '' : quoted));
+  const asked = text.replace(/\$\(([^()`$]*)\)/g, (whole, inner) =>
+    ONLY_ASKS.test(inner) ? '' : whole,
+  );
+  return /\$\((?!\()|`/.test(asked);
+}
 
 /** Whether a piece of a command holds both ends of each of its brackets. */
 export function hasBothEnds(piece: string): boolean {
@@ -110,12 +147,19 @@ export const STEP = 2_000;
 export function stepAt(whole: string, place: number): { text: string; more: boolean } {
   const read = whole.slice(place, place + STEP);
   const [next] = stepsBehind(read, 0);
-  let text = read.slice(0, next?.joint).trim();
-  text = text.replace(/^(?:[\s({]|(?:do|then|else)\s)+/, '');
-  // Brackets that end the block of this step stand behind it. More than a few are no block.
+  const text = read.slice(0, next?.joint).trim();
+  return {
+    text: withoutEnds(text.replace(/^(?:[\s({]|(?:do|then|else)\s)+/, '')),
+    more: !next && whole.length > place + STEP,
+  };
+}
+
+/** A step without the brackets behind it that end its block. More than a few are no block. */
+function withoutEnds(step: string): string {
+  let text = step;
   for (let n = 0; n < 9 && /[)}]$/.test(text) && !hasBothEnds(text); n += 1)
     text = text.slice(0, -1).trimEnd();
-  return { text, more: !next && whole.length > place + STEP };
+  return text;
 }
 
 /** A command without the steps behind a check that cannot have failed in its place. */
@@ -183,6 +227,32 @@ export function saysItFailed(
   const others = behind.filter((step) => !QUIET.test(step));
   if (!others.length && any?.test(text)) return true;
   return (others.every((step) => GIT.test(step)) && common?.test(text)) || false;
+}
+
+/** Steps that ask whether something is there. When it is not, they can end without a word. */
+const ASKS = /^[\s({]*(?:ls|which|type|command|hash)\s/;
+/** What the shell says of a file or a program, and what small programs say. */
+const MISSES = /^(?:no such file or directory|not found|file exists|permission denied)\b/i;
+
+/**
+ * Whether an output shows that this step ended with an error and that nothing ran behind it: its
+ * last line is the complaint of this step, or it is empty and the step asked for something.
+ */
+export function complained(step: string, output: string): boolean {
+  const lines = stripAnsi(output.slice(-2_000)).trim().split('\n');
+  const last = lines.at(-1)?.trim() ?? '';
+  if (!last || /^Exit code \d+$/.test(last)) return ASKS.test(step);
+  const [program = '', ...words] = step
+    .trim()
+    .replace(/^[\s({]+/, '')
+    .split(/\s+/);
+  // `ls: a: No such file`, `bash: line 1: a: No such file`, `zsh:source:1: no such file: a`
+  const said = last.split(':').map((part) => part.trim());
+  if (said.slice(0, 3).includes(program)) return true;
+  return words.some((word) => {
+    const at = said.indexOf(word);
+    return last === `${word} not found` || (at >= 0 && MISSES.test(said[at + 1] ?? ''));
+  });
 }
 
 /** A step that only goes to a folder. The shell says so when it is not there. */
