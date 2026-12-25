@@ -373,6 +373,22 @@ describe('asking', () => {
     expect(await asker.start('s1')).toBe('busy');
   });
 
+  it('says at the next request of the session that another one is being answered', async () => {
+    hands.computer.environment.STAND_IN = 'slow';
+    const asker = createAnotherAgent(hands);
+    await asker.start('s1');
+    await waits();
+    const next = page('s1', 't2');
+    expect(asker.ask(next)).toMatchObject({ can: 'start', because: 'busy' });
+    expect(asker.ask(next).state).toBeUndefined();
+    expect(asker.ask(page()).state).toBe('looking');
+    // Stop at the page ends it all the same, and the page is told once.
+    asker.stop('s1');
+    await over(asker);
+    expect(vi.mocked(hands.announce).mock.calls).toEqual([['s1'], ['s1']]);
+    expect(asker.ask(next)).toEqual({ can: 'start', file: '/the/original.jsonl' });
+  });
+
   it.each(['remove', 'end'] as const)('says and keeps nothing after %s', async (how) => {
     hands.computer.environment.STAND_IN = 'slow';
     const asker = createAnotherAgent(hands);
@@ -396,6 +412,10 @@ describe('asking', () => {
       return { page: answered, changedFiles: [] };
     };
     expect(await asker.start('s1')).toBeUndefined();
+    // The next request began right before the press.
+    hands.material = () => ({ page: { ...page(), ask: { can: 'none' } }, changedFiles: [] });
+    expect(await asker.start('s1')).toBeUndefined();
+    expect(asker.ask(page()).state).toBeUndefined();
     hands.material = material;
     const started = asker.start('s1');
     asker.stop('s1');

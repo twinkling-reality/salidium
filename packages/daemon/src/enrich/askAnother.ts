@@ -469,6 +469,8 @@ export interface AnotherAgent {
 interface Run {
   sessionId: string;
   since: string;
+  /** The request it is about, known when it is gathered. */
+  turnId?: string;
   /** Nobody waits for it any more, so nothing is kept or told. */
   givenUp?: true;
   halt: AbortController;
@@ -555,10 +557,9 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
   /** The place is free again. Every page that waited for it is told. */
   function free(mine: Run): void {
     current = undefined;
-    const told = [...waiting];
+    const told = new Set(mine.givenUp ? waiting : [mine.sessionId, ...waiting]);
     waiting.clear();
-    for (const sessionId of mine.givenUp ? told : [mine.sessionId, ...told])
-      hands.announce(sessionId);
+    for (const sessionId of told) hands.announce(sessionId);
   }
 
   async function run(mine: Run, folder: string, material: AskMaterial, turnId: string) {
@@ -583,12 +584,15 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       free(mine);
       return 'no-file';
     }
-    const turn = (material.turns ?? material.page.turns).at(-1);
-    // One that is answered already has its answer on the page.
-    if (mine.halt.signal.aborted || !turn || turn.heard || !session.folder) {
+    const { page, turns = page.turns } = material;
+    const turn = turns.at(-1);
+    // One that was asked about has its answer on the page, and one that goes on has nothing to compare.
+    const isDone = turn?.heard || page.ask.can === 'none';
+    if (mine.halt.signal.aborted || !turn || isDone || !session.folder) {
       free(mine);
       return turn ? undefined : 'no-file';
     }
+    mine.turnId = turn.id;
     failures.delete(mine.sessionId);
     void run(mine, realPath(session.folder), material, turn.id).catch((error) =>
       warn('the end of a question to another agent was not told', error),
@@ -617,7 +621,9 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       const turn = turns.at(-1);
       if (can === 'none' || !session || !turn) return { can: 'none' };
       const looking = of(id);
-      if (looking) return { can: 'start', file, state: 'looking', since: looking.since };
+      // Of the next request nobody asked yet. For that one the place is taken.
+      if (looking && (looking.turnId ?? turn.id) === turn.id)
+        return { can: 'start', file, state: 'looking', since: looking.since };
       const failure = failures.get(id);
       const shown =
         failure?.turnId === turn.id
