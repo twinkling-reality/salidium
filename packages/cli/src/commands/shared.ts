@@ -697,6 +697,21 @@ export async function presenceOf(d: DaemonJson | undefined): Promise<Presence> {
 }
 
 /**
+ * The same for a command that prints a page. Right after its start a daemon can be busy for some
+ * seconds, so one that is there and silent is asked again. Who may write into the store is asked
+ * with `presenceOf`.
+ */
+export async function presenceSoon(d: DaemonJson | undefined, forMs = 5_000): Promise<Presence> {
+  const until = Date.now() + forMs;
+  let presence = await presenceOf(d);
+  while (presence === 'unresponsive' && Date.now() < until) {
+    await sleep(200);
+    presence = await presenceOf(d);
+  }
+  return presence;
+}
+
+/**
  * Whether the store already has a writer that offline maintenance must not join.
  *
  * Silence counts. The question here is not who is there, it is whether this process may take the

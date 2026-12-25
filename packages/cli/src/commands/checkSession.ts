@@ -73,7 +73,7 @@ import {
   sessionSearchQuery,
 } from '../showSession.ts';
 import { checkText, collisionLines, driftReasons } from './checkText.ts';
-import { presenceOf, salidiumHome } from './shared.ts';
+import { presenceSoon, salidiumHome } from './shared.ts';
 
 export const CHECK_SESSION_HELP = `Usage:
   salidium check-session [SESSION_ID] [--since=last-pass|prev-turn|baseline|<seq>] [--fail-on-drift] [--json]
@@ -1169,7 +1169,7 @@ export async function runCheckSessionCommand(
   // Fallback to live daemon snapshot if not yet flushed to SQLite.
   if (!state) {
     const d = readDaemonJson(home);
-    const presence = await presenceOf(d);
+    const presence = await presenceSoon(d);
     if (d && presence === 'reachable') {
       try {
         let sessionId = requestedId;

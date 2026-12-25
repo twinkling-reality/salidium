@@ -41,6 +41,7 @@ import {
   changeLiveConfig,
   liveStoreWriteBlocked,
   presenceOf,
+  presenceSoon,
   salidiumHome,
   settingsFileProblem,
   storeHasWriter,
@@ -49,7 +50,7 @@ import { maintenanceCommand } from './status.ts';
 
 export async function runShowCommand(arg: string | undefined, argv: string[]): Promise<number> {
   const d = readDaemonJson(salidiumHome);
-  const presence = await presenceOf(d);
+  const presence = await presenceSoon(d);
   if (!d || presence !== 'reachable') {
     process.stderr.write(
       d && presence === 'unresponsive'
