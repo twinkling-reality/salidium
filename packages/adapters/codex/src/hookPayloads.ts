@@ -237,7 +237,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       return agentId
         ? [
             {
-              ...base(makeEventId(sessionId, 'subagent', agentId, 'start')),
+              ...base(makeEventId(sessionId, 'subagent', agentId, 'start', 'hook', run)),
               agentId: undefined,
               kind: 'subagent.started',
               subagentId: agentId,
@@ -250,7 +250,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       const last = asString(p.last_assistant_message);
       return [
         {
-          ...base(makeEventId(sessionId, 'subagent', agentId, 'end')),
+          ...base(makeEventId(sessionId, 'subagent', agentId, 'end', 'hook', run)),
           agentId: undefined,
           kind: 'subagent.ended',
           subagentId: agentId,

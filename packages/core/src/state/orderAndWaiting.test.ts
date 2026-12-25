@@ -332,7 +332,9 @@ describe('rule 22: waiting for you', () => {
         later(b.turnStarted('More'), 50),
         later(b.turnEnded('Two.'), 60),
       ];
-      expect(read([...over, ...after]).state.subagents.a?.endedAt).toBeDefined();
+      expect(read([...over, ...after]).state.subagents.a?.endedAt).toBeUndefined();
+      const end = later(b.raw({ id: 'twice', kind: 'subagent.ended', subagentId: 'a' }), 70);
+      expect(read([...over, ...after, end]).state.subagents.a?.endedAt).toBe(end.ts);
     });
 
     describe('and a subagent call was written beside an edit that the person refuses', () => {

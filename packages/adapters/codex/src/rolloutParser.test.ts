@@ -329,6 +329,13 @@ describe('CodexRolloutParser: multi-agent traffic', () => {
     expect((ended[0] as { lastMessage?: string }).lastMessage).toContain('every invoice line');
   });
 
+  it('names each end of a lane that is given more work', () => {
+    const lines = [STARTED, FINAL_ANSWER, INTERACTED, FINAL_ANSWER, INTERRUPTED];
+    const ends = parseAll(lines, sessionId, 'thread-1').filter((e) => e.kind === 'subagent.ended');
+    const first = `${sessionId}#subagent:00000000-0000-7000:end`;
+    expect(ends.map((e) => e.id)).toEqual([first, `${first}:3`, `${first}:4`]);
+  });
+
   it('falls back to the path when a report arrives with no matching start', () => {
     const orphan = parseAll([FINAL_ANSWER], sessionId, 'thread-1');
     expect(orphan.find((e) => e.kind === 'agent.message')?.agentId).toBe('/root/invoice_rounding');

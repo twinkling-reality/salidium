@@ -124,6 +124,8 @@ export class CodexRolloutParser implements RecordParser {
    * that did the work stays "running" forever with no result against it.
    */
   private readonly agentThreadByPath = new Map<string, string>();
+  /** Subagents whose first end was read. */
+  private readonly ended = new Set<string>();
   /**
    * Code cells whose result has not arrived, with the commands their script names and the exit
    * codes Codex recorded for each (see `commandExecution`).
@@ -481,7 +483,7 @@ export class CodexRolloutParser implements RecordParser {
         if (kind === 'interrupted')
           return [
             {
-              ...base(makeEventId(sid, 'subagent', agentId, 'end')),
+              ...base(this.endId(agentId, lineNo)),
               kind: 'subagent.ended',
               subagentId: agentId,
             },
@@ -1111,12 +1113,19 @@ export class CodexRolloutParser implements RecordParser {
     return [
       message,
       {
-        ...base(makeEventId(sid, 'subagent', lane, 'end')),
+        ...base(this.endId(lane, lineNo)),
         kind: 'subagent.ended',
         subagentId: lane,
         lastMessage: ex.text.slice(0, 600),
       },
     ];
+  }
+
+  /** One that gets more work ends again. The first end keeps the id that older stores know. */
+  private endId(lane: string, lineNo: number): string {
+    const which = this.ended.has(lane) ? [lineNo] : [];
+    this.ended.add(lane);
+    return makeEventId(this.ctx.sessionId, 'subagent', lane, 'end', ...which);
   }
 
   private functionCall(
