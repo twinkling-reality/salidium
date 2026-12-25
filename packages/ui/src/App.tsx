@@ -474,7 +474,7 @@ export function App({ next }: { next?: NextPages }) {
           <FirstRun />
         ) : null}
       </main>
-      <SettingsSheet now={now} canInspectCanvas={!exploreMode && Boolean(selectedId)} />
+      <SettingsSheet />
       <div
         className="raw-layer"
         inert={mobileSidebarOpen}

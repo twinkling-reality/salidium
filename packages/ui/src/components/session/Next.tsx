@@ -83,7 +83,7 @@ function Page({ hash, now }: { hash: string; now: number }) {
   return (
     <AroundPages value={around}>
       {session ? <SessionPage key={session} id={session} now={now} /> : <SessionsPage now={now} />}
-      <SettingsSheet now={now} canInspectCanvas={false} />
+      <SettingsSheet />
       <RawDrawer />
       <Told notice={notice} close={() => setNotice(undefined)} />
     </AroundPages>
