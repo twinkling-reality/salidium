@@ -15,6 +15,8 @@ const say = wordsIn(undefined, Date.now());
 const press = (page: Page | Locator, name: string) =>
   page.getByRole('button', { name, exact: true });
 const main = (page: Page) => page.locator('main');
+/** The lines of a file that a press on its name opens in the answer. The changed files below have theirs. */
+const linesInAnswer = (page: Page) => main(page).locator(':is(.sp-start, .sp-rest) .sp-lines');
 
 /** What the daemon answers for the page at this moment. */
 async function answerOf(daemon: BrowserDaemon, session: string): Promise<SessionPage> {
@@ -76,7 +78,7 @@ test('what is read and what is open stays while the agent goes on', async ({ pag
   ]);
   await openAddress(page, pageAddress(daemon, id));
   await press(main(page), 'src/round.ts').click();
-  const lines = main(page).locator('.sp-lines');
+  const lines = linesInAnswer(page);
   await expect(lines).toHaveCount(1);
   const read = main(page).getByText('Passage 20 says what was done.');
   await read.evaluate((passage) => passage.scrollIntoView({ block: 'center' }));
@@ -157,7 +159,7 @@ test('a paired device reads the page while it grows, and nothing that it asks is
     const address = pageAddress({ ...daemon, ...device }, id).replace('token=', 'companion=');
     await openAddress(page, address);
     await press(main(page), 'src/round.ts').click();
-    await expect(main(page).locator('.sp-lines')).toHaveCount(1);
+    await expect(linesInAnswer(page)).toHaveCount(1);
     daemon.record(id, (agent) => agent.turnEnded('Every price is rounded to whole cents now.'));
     await expect(main(page)).toContainText('Every price is rounded to whole cents now.');
 
