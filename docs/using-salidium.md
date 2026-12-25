@@ -501,7 +501,8 @@ phase after completion, failure, or crash recovery.
 
 Local alerts are visible in `salidium status` and in **Storage** in **Settings**. They cover an aging or growing queue, database
 size, new collection gaps, daemon health, failed maintenance, and hook-trust changes. A disk that
-takes no writes, for example because it is full, is said as soon as a write fails. The one about the
+takes no writes, for example because it is full, is said as soon as a write fails. Less than 100 MB of
+free room on it, or less than a tenth of a small disk, is said before that. The one about the
 database size says what can be freed and names one command for it: `storage optimize` for a store
 first made before version 0.4.0, `storage compact` when a tenth of it is free space, and otherwise
 `retention 90`, or, when a limit is already set, `storage composition`, which shows the projects that

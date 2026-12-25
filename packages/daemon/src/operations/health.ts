@@ -13,6 +13,7 @@ import { OperationsHealthSnapshotSchema, QueueInspectionSchema } from '@salidium
 import { REQUESTED_PAUSE } from '../ingest/collectionGaps.ts';
 import { MAX_HOOK_ABSOLUTE_PENDING_FILES, UNATTRIBUTED_SUFFIX } from '../ingest/limits.ts';
 import type { HealthHistorySample, SalidiumStore } from '../storage/salidiumStore.ts';
+import { shortOfRoom } from './diskRoom.ts';
 import { storeFileSizes } from './files.ts';
 
 type DerivedEstimate = NonNullable<OperationsHealthSnapshot['estimates']['queueVelocity']>;
@@ -299,6 +300,7 @@ export function createHealthSnapshot(input: HealthSnapshotInput): OperationsHeal
     activeGaps > 0 ||
     maintenanceNeedsRecovery ||
     hookProblem ||
+    shortOfRoom(input.home) !== undefined ||
     queueAgeMs >= input.config.values.alerts.queueAgeMinutes.value * 60_000 ||
     (totalBytes !== null && totalBytes >= input.config.values.alerts.databaseSizeBytes.value);
 

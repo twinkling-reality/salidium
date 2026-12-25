@@ -304,13 +304,17 @@ estimates.
 Local alerts cover queue age and growth, database size, new gap fingerprints, daemon health,
 maintenance failure, and hook-trust change. A store that takes no writes is critical in health and
 in an alert from the first failed write until what waited is stored, and the ledger stays in memory
-while it cannot be written either. A bounded owner-only ledger records active, acknowledged, and
-recovered episodes. Only state transitions are notification-eligible;
-deduplication, cooldown, and acknowledgement prevent repeated polling from becoming repeated
-notification. The shipped native sink is opt-in and launches only a trusted operating-system
-notification helper with minimized title/detail arguments. It introduces no telemetry or resident
-process of its own. When disabled or unavailable, the same ledger remains visible through the API,
-UI, and CLI.
+while it cannot be written either. A failed write comes late, because SQLite goes on in the pages
+that it has while no hook can make a file any more. So the room that is left for the home is asked
+for with every health snapshot, and with less than 100 MB, or less than a tenth of a small disk,
+health needs attention and the same alert says so. Zero would be too late, because a large APFS
+volume that takes no more still tells of 38 MB. A file system that gives no numbers is not judged. A
+bounded owner-only ledger records active, acknowledged, and recovered episodes. Only state
+transitions are notification-eligible; deduplication, cooldown, and acknowledgement prevent repeated
+polling from becoming repeated notification. The shipped native sink is opt-in and launches only a
+trusted operating-system notification helper with minimized title/detail arguments. It introduces no
+telemetry or resident process of its own. When disabled or unavailable, the same ledger remains
+visible through the API, UI, and CLI.
 
 The optional macOS always-on layer is a separate supervision boundary. Two owner-scoped
 LaunchAgents run a stable copied CLI runtime and a small AppKit status item. Both restart only after
