@@ -440,6 +440,10 @@ export function syntheticLines({
   };
   const user = (content: unknown, fields: object = {}) =>
     line({ type: 'user', promptId: `p${turns}`, message: { role: 'user', content }, ...fields });
+  const agent = (content: object, stop_reason: string, id = `m${n}`) => {
+    const message = { id, role: 'assistant', model: 'claude-opus-5', stop_reason };
+    return line({ type: 'assistant', message: { ...message, content: [content] } });
+  };
   const turn = () => ({
     ...(patch >= 346 ? { turnPromptId: `p${turns}` } : {}),
     ...(patch >= 300 ? { turnPosition: { promptIndex: turns, turnIndex: turns } } : {}),
@@ -449,14 +453,17 @@ export function syntheticLines({
       turns += 1;
       return user(text, { origin: { kind: 'human' }, ...turn() });
     },
-    said: (text: string, stop_reason = 'end_turn') =>
-      line({
-        type: 'assistant',
-        message: {
-          ...{ id: `m${n}`, role: 'assistant', model: 'claude-opus-5', stop_reason },
-          content: [{ type: 'text', text }],
-        },
-      }),
+    /** Several blocks of one message have the same `id`. */
+    said: (text: string, stop_reason = 'end_turn', id?: string) =>
+      agent({ type: 'text', text }, stop_reason, id),
+    called: (id: string, name: string, input: object) =>
+      agent({ type: 'tool_use', id, name, input }, 'tool_use'),
+    /** What came back of a call, with what the program says of it beside: of a failed one its words. */
+    result: (id: string, content: string, toolUseResult: unknown, fields: object = {}) => {
+      const is_error = typeof toolUseResult === 'string';
+      const block = { type: 'tool_result', tool_use_id: id, content, is_error };
+      return user([block], { toolUseResult, ...fields });
+    },
     stopped: () => user([{ type: 'text', text: '[Request interrupted by user]' }]),
     /** A command typed after `!`, and what it printed. `begins`: the agent is asked about it. */
     typed(command: string, printed = '', begins = true) {

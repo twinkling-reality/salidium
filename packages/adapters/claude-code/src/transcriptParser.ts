@@ -40,6 +40,13 @@ interface Typed {
   printed?: { text: string; ts: string; source: EventSource };
 }
 
+/** A message of an answer, as far as it is read, and the ids of its events. */
+interface AnswerPart {
+  id: string | undefined;
+  texts: string[];
+  events: string[];
+}
+
 /**
  * Parses Claude Code session transcript JSONL (`~/.claude/projects/<slug>/<sessionId>.jsonl` and
  * subagent files under `<sessionId>/subagents/`). The format is internal to Claude Code and may
@@ -72,8 +79,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   /** The person's own name for the session. A generated one does not replace it. */
   private named = false;
   private lastTs: string | undefined;
-  /** What the message that ended the turn last has said so far. */
-  private finalMessage: { id: string; texts: string[] } | undefined;
+  /** The messages of the newest answer: more than one when it was cut at its limit and went on. */
+  private answer: AnswerPart[] = [];
+  /** The turn whose answer was cut last, as long as nothing else followed. */
+  private cutIn: string | undefined;
   /** Calls that came back before their work was done, by call id. */
   private readonly inBackground = new Map<
     string,
@@ -545,6 +554,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     events.push(...this.usageEvents(message, ts, source, agentId, uuid, model));
     const content = Array.isArray(message.content) ? message.content : [];
     const texts: string[] = [];
+    const said: string[] = [];
     content.forEach((block, i) => {
       const b = asObject(block);
       if (!b) return;
@@ -553,9 +563,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           const text = asString(b.text) ?? '';
           if (!text.trim()) return;
           texts.push(text);
+          const id = makeEventId(this.ctx.sessionId, 'msg', uuid, i);
+          said.push(id);
           const ex = excerpt(text, 6000, 2000);
           events.push({
-            ...this.base(makeEventId(this.ctx.sessionId, 'msg', uuid, i), ts, source),
+            ...this.base(id, ts, source),
             agentId,
             turnId,
             kind: 'agent.message',
@@ -570,6 +582,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           const callId = asString(b.id);
           const toolName = asString(b.name) ?? 'unknown';
           if (!callId) return;
+          // What was said before a step is no part of the answer.
+          if (!agentId) this.cutIn = undefined;
           const mapped = mapToolInput(toolName, b.input);
           this.calls.set(callId, { toolName, input: b.input, agentId, turnId });
           events.push({
@@ -588,15 +602,24 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           return; // thinking, redacted_thinking, server_tool_use, ...
       }
     });
-    if (message.stop_reason === 'end_turn' && !agentId && promptId) {
+    const isCut = message.stop_reason === 'max_tokens';
+    if ((isCut || message.stop_reason === 'end_turn') && !agentId && promptId) {
       // Claude Code writes each content block of the final message as its own record, all
       // stamped end_turn, and each gets its own event id. The reducer ends the turn on the first
       // and keeps the longest account, so each brings all that the message has said so far.
       const id = asString(message.id);
-      const said = id !== undefined && id === this.finalMessage?.id ? this.finalMessage.texts : [];
-      said.push(...texts);
-      if (id !== undefined) this.finalMessage = { id, texts: said };
-      const last = said.join('\n\n');
+      let part = this.answer.at(-1);
+      if (!part || id === undefined || id !== part.id) {
+        if (this.cutIn === undefined || this.cutIn !== turnId) this.answer = [];
+        part = { id, texts: [], events: [] };
+        this.answer.push(part);
+      }
+      part.texts.push(...texts);
+      part.events.push(...said);
+      this.cutIn = isCut ? turnId : undefined;
+      if (isCut) return events;
+      // One that was cut goes on in the middle of a word.
+      const last = this.answer.map(({ texts }) => texts.join('\n\n')).join('');
       const ex = excerpt(last, 6000, 2000);
       events.push({
         ...this.base(makeEventId(this.ctx.sessionId, 'turn', promptId, 'end', uuid), ts, source),
@@ -604,6 +627,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         kind: 'turn.ended',
         outcome: 'completed',
         lastMessage: last ? ex.text : undefined,
+        parts: this.answer.length > 1 ? this.answer.flatMap(({ events }) => events) : undefined,
       });
     }
     return events;

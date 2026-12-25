@@ -51,6 +51,7 @@ function shownOf(id: string, events: readonly CanonicalEvent[]) {
   return {
     ...{ state, events: stored, page, row: rowOf(page), say: wordsIn('UTC', now) },
     steps: entries.flatMap((one) => (one.is === 'step' ? [one] : [])),
+    said: entries.flatMap((one) => (one.is === 'said' ? [one.text] : [])),
     helpers: entries.flatMap((one) => (one.is === 'helper' ? [one] : [])),
   };
 }
