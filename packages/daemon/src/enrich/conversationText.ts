@@ -1,4 +1,5 @@
 import { setImmediate as othersFirst } from 'node:timers/promises';
+import { contentText, promptIn } from '@salidium/adapter-claude-code';
 import type {
   FileChange,
   StoredEvent,
@@ -54,26 +55,35 @@ const GAP = /\n… \[(\d+) chars omitted by Salidium\] …\n/;
 /** The first line of an item. A command can print one, and it would pass for words of the person. */
 const ITEM_LINE = /^(?=\[\d+\] \d\d:\d\d:\d\d )/gm;
 
-/** Every text inside a record, however deep it lies. */
+/** Every text inside a record, however deep it lies, and the parts of one message together. */
 function* textsIn(value: unknown): Generator<string> {
   const open = [value];
   while (open.length > 0) {
     const next = open.pop();
     if (typeof next === 'string') yield next;
-    else if (next && typeof next === 'object')
+    else if (next && typeof next === 'object') {
+      if (Array.isArray(next)) yield contentText(next);
       for (const part of Object.values(next)) open.push(part);
+    }
   }
 }
 
-/** The one text of a record that begins and ends like the kept one. Two different ones prove nothing. */
-export function wholeText(record: unknown, kept: string): string | undefined {
+/**
+ * The one text of a record that begins and ends like the kept one. Two different ones prove nothing.
+ * A request was kept without what the program put around it, and is compared like that.
+ */
+export function wholeText(
+  record: unknown,
+  kept: string,
+  wordsOf: (text: string) => string = String,
+): string | undefined {
   const gap = GAP.exec(kept);
   if (!gap) return undefined;
   const head = kept.slice(0, gap.index).trimStart();
   const tail = kept.slice(gap.index + gap[0].length).trimEnd();
   const found = new Set<string>();
   for (const candidate of textsIn(record)) {
-    const text = candidate.trim();
+    const text = wordsOf(candidate).trim();
     if (text.length > head.length + tail.length && text.startsWith(head) && text.endsWith(tail))
       found.add(text);
   }
@@ -168,7 +178,9 @@ export async function conversationText(
   const spoken = new Set<string>();
   const words = (event: StoredEvent, kept: string) => `${event.turnId}\n${kept.trim()}`;
   const whole = async (event: StoredEvent, kept: string) =>
-    (GAP.test(kept) && recordOf ? wholeText(await recordOf(event), kept) : undefined) ?? kept;
+    (GAP.test(kept) && recordOf
+      ? wholeText(await recordOf(event), kept, event.kind === 'turn.started' ? promptIn : undefined)
+      : undefined) ?? kept;
   const say = async (event: StoredEvent, kind: string, kept: string, ends?: string) => {
     if (kept.trim())
       items.push({ ts: event.ts, kind, text: (await whole(event, kept)).trim(), ends });

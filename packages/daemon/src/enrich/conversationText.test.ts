@@ -296,6 +296,31 @@ describe('a request that was cut', () => {
     );
   });
 
+  it.each([
+    [
+      'with a picture before it',
+      `[image]\n${long}`,
+      [{ type: 'image' }, { type: 'text', text: long }],
+    ],
+    ['in two parts', `${long}\n${long}`, [long, long].map((text) => ({ type: 'text', text }))],
+    [
+      'behind a slash command',
+      `/do ${long}`,
+      `<command-message>do</command-message>\n<command-name>/do</command-name>\n<command-args>${long}</command-args>`,
+    ],
+    [
+      'without the words that the program put into it',
+      `${long}\n${long}`,
+      `${long}\n<system-reminder>Words of the program</system-reminder>${long}`,
+    ],
+  ])('comes whole %s', async (_, asked, content) => {
+    const { text } = await conversationText(
+      [at('10:00:01', 'turn.started', { prompt: excerpt(asked, 4000, 1000).text })],
+      async () => ({ message: { content }, uuid: 'x' }),
+    );
+    expect(text).toBe(`[1] 10:00:01 person says\n${asked}\n`);
+  });
+
   it('stays cut, with how much is missing, when no text or more than one fits', async () => {
     const cut = `[1] 10:00:01 person says\n${kept}\n`;
     expect(await read(undefined)).toBe(cut);

@@ -13,5 +13,6 @@ export {
   parseClaudeCodeHookPayload,
   transcriptPathFromClaudeCodeHook,
 } from './hookPayloads.ts';
+export { promptIn } from './prompts.ts';
 export { mapPlanUpdate, mapToolInput, mapToolResult, parseFailure } from './toolMapping.ts';
-export { ClaudeCodeTranscriptParser } from './transcriptParser.ts';
+export { ClaudeCodeTranscriptParser, contentText } from './transcriptParser.ts';

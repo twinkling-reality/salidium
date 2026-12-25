@@ -728,7 +728,8 @@ function recordHash(line: string): string {
   return `sha256:${createHash('sha256').update(line).digest('hex')}`;
 }
 
-function contentText(content: unknown): string {
+/** The words of a message, in the form in which they are stored. */
+export function contentText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content
