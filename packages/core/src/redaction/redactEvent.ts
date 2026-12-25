@@ -236,7 +236,7 @@ export function redactEvent(
     output: string,
     ended: (output: string) => Parameters<ReturnType<typeof resultReader>>[0],
   ): string => {
-    if (command === undefined) return dump ? SUPPRESSED : r(output);
+    if (command === undefined) return dump ? SUPPRESSED : r(withoutQuotedLines('', output));
     const { callId } = ended(output);
     const original = context.originalForCall?.(callId) ?? command;
     const unwritten = (text: string) =>
@@ -405,8 +405,11 @@ export function redactEvent(
               findings,
             };
           }
+          // The step around a command, or the output of one in the background.
+          const quoted = (text?: string) =>
+            text === undefined ? undefined : withoutQuotedLines('', text);
           return {
-            event: { ...event, result: { ...result, excerpt: opt(result.excerpt) } },
+            event: { ...event, result: { ...result, excerpt: opt(quoted(result.excerpt)) } },
             findings,
           };
         }
