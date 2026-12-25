@@ -279,6 +279,26 @@ describe('built-in backend invocations', () => {
     });
   });
 
+  it('waits for the program that a wrapper started behind itself', async () => {
+    // It says its first word later than the last words of an ended program are waited for.
+    const script = '#!/bin/sh\n(/bin/sleep 1.5; printf "the answer") &\n';
+    await withCodex(script, async (root) => {
+      await expect(codexIn(root)?.generate(request)).resolves.toMatchObject({
+        output: 'the answer',
+      });
+    });
+  });
+
+  it('does not wait for what a program that failed left in the background', async () => {
+    const script =
+      '#!/bin/sh\n/bin/sleep 30 &\nprintf %s "$!" > "$SALIDIUM_HOME/child"\necho "usage limit reached" >&2\nexit 1\n';
+    await withCodex(script, async (root) => {
+      await expect(codexIn(root)?.generate(request)).rejects.toThrow('limit reached');
+      const child = Number(readFileSync(join(root, 'state', 'child'), 'utf8'));
+      await expect.poll(() => state(child)).toBe('gone');
+    });
+  });
+
   it('asks a helper to end, and takes no letter apart that comes in two pieces', async () => {
     const script =
       '#!/bin/sh\ntrap \'printf "\\254"; exit 0\' TERM\nprintf "\\342\\202"\n: > "ready.$$"\nwhile :; do /bin/sleep 0.05; done\n';

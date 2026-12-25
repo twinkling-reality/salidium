@@ -185,8 +185,11 @@ export function startHelper(call: HelperCall): Helper {
       err = (err + data).slice(-MAX_FAILURE_TEXT);
     });
     child.on('error', (error) => settle({ how: 'not started', error }));
-    // What it left in the background belongs to nobody, and can hold its output open.
-    child.on('exit', () => setTimeout(stop, LAST_WORDS_MS).unref());
+    // What it left in the background belongs to nobody, and can hold its output open. When it ended
+    // well without a word, that is the program itself: this was only a wrapper that started it.
+    child.on('exit', (code) => {
+      if (code !== 0 || outBytes > 0) setTimeout(stop, LAST_WORDS_MS).unref();
+    });
     child.on('close', (code) => settle({ how: 'exit', code, out, err }));
     // A helper that ends before it has read everything says why with its exit code.
     child.stdin.on('error', () => {});
