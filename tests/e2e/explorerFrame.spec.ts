@@ -37,6 +37,7 @@ test('More leads into the Explorer, and Back leads to the sessions again', async
   await page.goBack();
   await expect(more).toBeVisible();
   await expect(explorer(page)).toHaveCount(0);
+  await expect(more).toBeFocused();
 });
 
 test('the list of the Explorer leads to a session and to all of them', async ({ page, daemon }) => {

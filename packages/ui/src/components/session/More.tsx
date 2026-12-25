@@ -14,6 +14,9 @@ const isDark = (theme: string) =>
   theme === 'dark' ||
   (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 
+/** The address of the page on which an item was chosen last, until the next page comes. */
+let leftAt: string | undefined;
+
 /** What is needed now and then. Without a page it holds what works in the whole program. */
 export function More({
   id,
@@ -53,6 +56,12 @@ export function More({
     setByHand(undefined);
     button.current?.focus();
   });
+  // An item can lead to a page that has no More. Whoever comes back from there stands at it again.
+  useEffect(() => {
+    const isBack = leftAt === window.location.hash;
+    leftAt = undefined;
+    if (isBack) button.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2_000);
@@ -92,6 +101,7 @@ export function More({
         setOpen(false);
         // The item goes. What it opens gives the keyboard back to where it was then.
         button.current?.focus();
+        leftAt = window.location.hash;
         void Promise.resolve(run()).catch((error) => tell({ text: notDone('part', error) }));
       }}
     >
