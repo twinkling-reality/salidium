@@ -95,7 +95,7 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
     </CopyPress>
   );
   return (
-    <section className="sp-ask" aria-live="polite" aria-label={LABELS.another}>
+    <section className="sp-ask" aria-label={LABELS.another}>
       {turn.heard ? (
         <Heard page={page} turn={turn} />
       ) : looking || still ? (

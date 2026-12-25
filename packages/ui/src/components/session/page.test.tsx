@@ -228,6 +228,24 @@ describe('what is told aloud while a page is open', () => {
     }
   });
 
+  it('is that another agent was asked, that it answered, or why it did not, and no word of it', async () => {
+    const { looking, heard, askFailed } = examplePages;
+    const beforeOf = ({ page }: ExamplePage): SessionPage => ({
+      ...page,
+      ask: { can: 'start' },
+      turns: page.turns.map((turn) => ({ ...turn, heard: undefined })),
+    });
+    expect(eventBetween(beforeOf(looking), looking.page)).toBe(say.looking(looking.page));
+    expect(eventBetween(beforeOf(askFailed), askFailed.page)).toBe(say.failure(askFailed.page));
+    const turn = last(heard.page);
+    expect(turn && say.came(turn)).toMatch(/\w/);
+    expect(eventBetween(beforeOf(heard), heard.page)).toBe(turn && say.came(turn));
+    // Its answer does not stand in a place that is read out by itself when it comes.
+    const { html } = await print(heard);
+    expect(html).toContain('sp-heard');
+    expect(html.match(/<section[^>]*class="sp-ask"[^>]*>/)?.[0]).not.toContain('aria-live');
+  });
+
   it('is never a step, a run or a word of the agent', () => {
     expect(eventBetween(atWork.page, atWorkLater.page)).toBeUndefined();
     expect(eventBetween(passed.page, { ...passed.page, version: 'another' })).toBeUndefined();
