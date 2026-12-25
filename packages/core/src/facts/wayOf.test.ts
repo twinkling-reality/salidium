@@ -35,6 +35,47 @@ const onlyStep = (tell: Tell) => stepsIn(way(tell)?.entries)[0];
 const helperIn = (found: PageWay | undefined) =>
   found?.entries.find((one): one is WayHelper => one.is === 'helper');
 
+describe('an answer that was cut at its limit and went on', () => {
+  const [a, z] = ['a'.repeat(2_000), 'z'.repeat(2_000)];
+  const from = (first: string, last: string, lastMessage: string) =>
+    way((b) => {
+      const before = b.message('dle');
+      const parts = [b.message(first), b.message(last)];
+      const more = {
+        turnId: 'p1',
+        outcome: 'completed',
+        parts: parts.map(({ id }) => id),
+      } as const;
+      const end = b.raw({ id: 'end', kind: 'turn.ended', ...more, lastMessage });
+      return [b.turnStarted('Do it'), before, ...parts, end];
+    })?.entries.map((one) => (one.is === 'said' ? one.text : one.is));
+
+  it('stands on the page as one, so its parts are not among the steps', () => {
+    // The same words, said before, are no part of it.
+    expect(from('Cut in the mid', 'dle.', 'Cut in the middle.')).toEqual(['dle']);
+  });
+
+  it('gives the page nothing to open where all that was said is that answer', () => {
+    const hasSaid = (...said: string[]) => {
+      const { page } = sessionFrom((b) => {
+        const before = said.map((text) => b.message(text));
+        const [first, last] = [b.message('Cut in the mid'), b.message('dle.')];
+        const parts = [first.id, last.id];
+        const end = { ...b.turnEnded('Cut in the middle.'), parts } as StoredEvent;
+        return [b.turnStarted('Do it'), ...before, first, last, end];
+      });
+      return page.way.said;
+    };
+    expect(hasSaid()).toBeUndefined();
+    expect(hasSaid('I look first.')).toBe(true);
+  });
+
+  it('has a part among the steps as far as the answer does not show it whole', () => {
+    const cut = `${a}${mark(9)}${z}`;
+    expect(from(cut, 'dle.', `${a}${mark(9_000)}dle.`)).toEqual(['dle', a + z]);
+  });
+});
+
 describe('the steps of a request', () => {
   const tell: Tell = (b) => [
     b.turnStarted('Add a limit'),

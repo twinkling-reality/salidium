@@ -299,6 +299,11 @@ export const TurnStartedEventSchema = Base.extend({
 export const TurnEndedEventSchema = Base.extend({
   kind: z.literal('turn.ended'),
   lastMessage: z.string().optional(),
+  /**
+   * The events of the messages that make up `lastMessage`, where it was cut at its limit and went on
+   * in another one. Only a record tells that: a hook knows the last message alone.
+   */
+  parts: z.array(z.string()).optional(),
   outcome: z.enum(['completed', 'interrupted', 'failed']),
   error: z.string().optional(),
 });

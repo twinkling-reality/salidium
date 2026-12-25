@@ -124,6 +124,29 @@ describe('what the events tell beyond the state', () => {
     expect(told.ends?.get('p1')?.map(({ text }) => text.length)).toEqual([long.length]);
   });
 
+  it('takes an answer that was cut at its limit and its last part for one', () => {
+    const b = new EventBuilder();
+    const start = [b.turnStarted('Do it'), b.message('Cut in the mid'), b.message('dle. Done.')];
+    const parts = start.slice(1).map(({ id }) => id);
+    const ended = { kind: 'turn.ended', turnId: 'p1', outcome: 'completed' } as const;
+    const lastMessage = `Cut in the mid${mark(90_000)}dle. Done.`;
+    const whole = b.raw({ ...ended, id: 'whole', lastMessage, parts });
+    const [part, again] = [b.turnEnded('dle. Done.'), b.turnEnded('Repaired too.')];
+    for (const ends of [
+      [whole, part, again],
+      [part, whole, again],
+      [again, part, whole],
+    ])
+      expect(toldIn([...start, ...ends]).ends?.get('p1')).toMatchObject([
+        // Most of what is missing stands in the first part, which was as long as its limit.
+        { text: 'Cut in the middle. Done.', gap: { at: 14, n: 90_000, raw: parts[0] } },
+        { text: 'Repaired too.' },
+      ]);
+    // Without such a cut the same words at the end of an answer are an account of their own.
+    const [first, second] = [b.turnEnded('I ran them. Done.'), b.turnEnded('Done.')];
+    expect(toldIn([first, second]).ends?.get('p1')).toHaveLength(2);
+  });
+
   it('has the last words of an agent, but not those of its helpers', () => {
     const b = new EventBuilder();
     const [first, last] = [b.message('I look at it.'), b.message('I found it.')];

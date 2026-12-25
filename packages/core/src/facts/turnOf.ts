@@ -1,4 +1,5 @@
 import type { FileSum, Heard, PageCommit, PageTurn, Said } from '@salidium/protocol';
+import { isSameAccount } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
@@ -19,7 +20,7 @@ import {
   timesChanged,
   type Work,
 } from './today.ts';
-import { cutAsked, isSameAccount, NO_TURN, OPENS, type Told, wordsOf } from './told.ts';
+import { cutAsked, NO_TURN, OPENS, type Told, wordsOf } from './told.ts';
 
 /** What the page of a session needs beside its state. The daemon hands it in. */
 export interface Around extends AroundRuns {
@@ -145,7 +146,7 @@ export const saidAtEnd = ({ turns }: Request, { ends }: Told): Said[] =>
   turns.length
     ? turns.flatMap(({ id, lastMessage, endedAt, outcome }) => {
         const told = ends?.get(id);
-        if (told) return told;
+        if (told) return told.map(({ parts: _, ...said }) => said);
         const text = lastMessage?.trim();
         const isOver = endedAt && (outcome ?? 'completed') === 'completed';
         return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];
@@ -163,7 +164,7 @@ export function saidOnTheWay(request: Request, around: Told): boolean {
     if (!first || (!ends.length && first.id === last?.id)) return false;
     const words = unnumbered(first.text);
     return !ends.some(({ at, text }) =>
-      at === first.at || first.text.length >= OPENS
+      at === first.at || first.text.length >= OPENS || around.pieces?.has(first.id)
         ? unnumbered(text).includes(words)
         : unnumbered(text) === words,
     );

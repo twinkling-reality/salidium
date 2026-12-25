@@ -195,7 +195,11 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
 }
 
 /** What the agent said on the way. The account at the end stands on the page already. */
-function saidIn(events: readonly StoredEvent[], ends: readonly Words[]): Array<WaySaid & Placed> {
+function saidIn(
+  events: readonly StoredEvent[],
+  ends: readonly Words[],
+  { pieces }: Told,
+): Array<WaySaid & Placed> {
   const over = new Set(
     events.flatMap((event) => (event.kind === 'turn.ended' && !event.agentId ? [event.ts] : [])),
   );
@@ -206,6 +210,7 @@ function saidIn(events: readonly StoredEvent[], ends: readonly Words[]): Array<W
     const isEnd = ends.some(
       (one) =>
         isSameText(one, words) ||
+        (pieces?.has(event.id) && one.text.includes(words.text)) ||
         (over.has(event.ts) && one.text.includes(words.text.slice(0, OPENS))),
     );
     return isEnd ? [] : [{ is: 'said', id: event.id, at: event.ts, ...words, seq: event.seq }];
@@ -291,7 +296,7 @@ export function wayOf(
   });
   const known = new Set(helpers.map(({ lane }) => lane.id));
   const all = [
-    ...saidIn(own, saidAtEnd(asked, seen.told)),
+    ...saidIn(own, saidAtEnd(asked, seen.told), seen.told),
     ...helpers,
     ...calls
       .filter((call) => !known.has(call.agentId ?? ''))

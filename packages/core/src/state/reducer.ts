@@ -12,6 +12,7 @@ import { commandWrites } from '../shell/commandWrites.ts';
 import { wholePath } from '../shell/nativePath.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
+import { isSameAccount, tellsMore } from './accounts.ts';
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
 import { applyCommandWrites, markShared, ranInOtherFolder } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
@@ -540,12 +541,6 @@ function goOn(state: RunState, turn: Turn, ts: string): void {
   turn.outcome = undefined;
 }
 
-/** The same account through two channels, or one that goes on where the other stopped. */
-function sameAccount(a: string, b: string): boolean {
-  const [x, y] = [a, b].map((text) => unnumbered(text).replace(/\s+/g, ' ').trim().slice(0, 1000));
-  return x !== undefined && y !== undefined && (x.startsWith(y) || y.startsWith(x));
-}
-
 const workedAfter = (state: RunState, turn: Turn, ts: string) =>
   turn.activityIds.some((callId) => {
     const a = ownEntry(state.activities, callId);
@@ -576,13 +571,15 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
       (!staysSo && (e.ts > turn.endedAt || (e.ts === turn.endedAt && e.outcome === 'completed'))));
   if (wentOn) state.issues = state.issues.filter((issue) => issue.id !== `turn-failed:${id}`);
   if (turn.endedAt && !turn.endInferred && !wentOn) {
-    const before = turn.lastMessage;
-    const same = !e.lastMessage || !before || sameAccount(e.lastMessage, before);
+    const before = { text: turn.lastMessage ?? '', parts: turn.parts };
+    const now = { text: e.lastMessage ?? '', parts: e.parts?.length };
+    const same = !now.text || !before.text || isSameAccount(now, before);
     // A stop hook can send the agent back to work: the last account counts, not the first.
     if (same || staysSo || (!isLast && e.ts <= turn.endedAt)) {
-      if (same && (e.lastMessage?.length ?? 0) > (before?.length ?? 0) && e.lastMessage) {
-        turn.lastMessage = e.lastMessage;
-        recordClaim(state, e, e.lastMessage, 'final', log, turn);
+      if (same && now.text && tellsMore(now, before)) {
+        turn.lastMessage = now.text;
+        turn.parts = now.parts;
+        recordClaim(state, e, now.text, 'final', log, turn);
       }
       const { endedAt } = turn;
       stopWaiting(
@@ -597,6 +594,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   turn.endSeq = e.seq;
   turn.outcome = e.outcome;
   turn.lastMessage = e.lastMessage ?? turn.lastMessage;
+  if (e.lastMessage) turn.parts = e.parts?.length;
   turn.error = e.error;
   // While the main agent waits for a subagent it can be stopped, but it cannot end well.
   const stopped = e.outcome === 'completed' ? new Set([undefined]) : waitedFor(state);

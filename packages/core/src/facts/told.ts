@@ -1,5 +1,6 @@
 import type { Run, Said, StoredEvent, StoredEventOf, ToolResult, Words } from '@salidium/protocol';
 import { SUPPRESSED, UNTOLD } from '../redaction/sensitivePaths.ts';
+import { type Account, isSameAccount, tellsMore } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
 import { maxTs } from '../state/fidelity.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
@@ -37,7 +38,9 @@ export interface Told {
    * Each account with which the agent ended a turn, in their order. The state has only the last, and
    * that can be a word about a command in the background. So a caller without them has to say so.
    */
-  ends: Map<string, Said[]> | undefined;
+  ends: Map<string, Array<Said & Account>> | undefined;
+  /** The messages of the accounts that were cut at their limit and went on. */
+  pieces?: Set<string>;
   /** The last words of the agent in a turn, whether it had ended or not. */
   spoke?: Map<string, Said & { id: string }>;
   /** How the first words of the agent in a turn begin. */
@@ -199,17 +202,6 @@ export function eventsOf(events: readonly StoredEvent[], turns: ReadonlySet<stri
 }
 
 /**
- * The same account that came in twice: the program and its record both tell the end, and a long
- * message is written down in pieces, each with all that was said so far.
- */
-export function isSameAccount(a: Words, b: Words): boolean {
-  const [x = '', y = ''] = [a, b].map(({ text }) =>
-    unnumbered(text).replace(/\s+/g, ' ').slice(0, 1_000),
-  );
-  return x.startsWith(y) || y.startsWith(x);
-}
-
-/**
  * The same words in two entries that different versions stored, or that were read before and after a
  * start: the numbers of what was cut out differ then, and the place at which a long text was cut.
  */
@@ -226,6 +218,7 @@ export function isSameText(a: Words, b: Words): boolean {
  */
 export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undefined }): Told {
   told.ends ??= new Map();
+  told.pieces ??= new Set();
   told.wordless ??= new Set();
   told.spoke ??= new Map();
   told.opens ??= new Map();
@@ -294,13 +287,16 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
       if (!last || last.at <= event.ts) told.spoke.set(turn, words);
     }
     if (event.kind !== 'turn.ended' || event.outcome !== 'completed') continue;
+    for (const id of event.parts ?? []) told.pieces.add(id);
     const text = event.lastMessage?.trim();
     if (!text) continue;
-    const words = wordsOf(text, event.id);
+    const { parts, id } = event;
+    // Of several messages the first one was as long as its limit, so most of a hole lies in it.
+    const words = { ...wordsOf(text, parts?.[0] ?? id), ...(parts ? { parts: parts.length } : {}) };
     const ends = told.ends.get(turn) ?? [];
     const before = ends.find((one) => isSameAccount(one, words));
     if (!before) ends.push({ ...said, ...words });
-    else if (before.text.length < words.text.length) Object.assign(before, words);
+    else if (tellsMore(words, before)) Object.assign(before, words);
     const { provider, channel } = event.source;
     if (provider === 'codex' && channel !== 'hook') told.over.set(turn, { ...said, ...words });
     // What a hook tells before the end that Codex writes was sent back by a hook of the person. The

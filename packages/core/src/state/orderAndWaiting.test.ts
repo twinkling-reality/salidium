@@ -34,6 +34,8 @@ const later = (event: StoredEvent, seconds: number): StoredEvent => ({
   ts: new Date(Date.parse(event.ts) + seconds * 1000).toISOString(),
 });
 const command = (text: string) => ({ kind: 'command' as const, command: text });
+const HOLE = '\n… [90000 chars omitted by Salidium] …\n';
+const ENDED = { kind: 'turn.ended', turnId: 'p1', outcome: 'completed' } as const;
 
 function begin() {
   const b = new EventBuilder(ID);
@@ -735,6 +737,23 @@ describe('rule 23: ended, and gone on', () => {
       lastMessage: 'Fixed the lint errors as well.',
     });
     expect(view.report.whatNow?.text).toBe('Fixed the lint errors as well.');
+  });
+
+  it.each([
+    ['short', 'Cut in the mid', 'dle. Done.'],
+    ['long', `${'a'.repeat(6_000)}${HOLE}`, `${'b'.repeat(1_995)}Done.`],
+  ])('puts a %s answer that was cut at its limit together, in any order', (_, a, z) => {
+    const { b, start } = begin();
+    const whole = b.raw({ ...ENDED, id: 'whole', lastMessage: a + z, parts: ['m1', 'm2'] });
+    // The hook knows the last part alone. Shortened, it is as long as all of them.
+    const part = b.turnEnded(a.length > 1_000 ? `${'b'.repeat(6_000)}${HOLE}${z}` : z);
+    // What the agent says after it was sent back is another account, and the last one counts.
+    const again = b.raw({ ...ENDED, id: 'again', lastMessage: 'Repaired too.' });
+    const lastOf = (...ends: StoredEvent[]) =>
+      read([...start, ...ends]).state.turns[0]?.lastMessage;
+    expect([lastOf(whole, part), lastOf(part, whole)]).toEqual([a + z, a + z]);
+    expect(lastOf(whole, part, again)).toBe('Repaired too.');
+    expect(lastOf(again, whole, part)).toBe('Repaired too.');
   });
 
   it('takes a result that arrives after its turn was over', () => {

@@ -131,6 +131,8 @@ export interface Turn {
   endedAt?: string;
   outcome?: 'completed' | 'interrupted' | 'failed';
   lastMessage?: string;
+  /** So many messages make up the last one, because it was cut at its limit and went on. */
+  parts?: number;
   /** Which ways told what the person asked. */
   askedBy?: Way[];
   /** What the person added while the agent was working on this turn, in the order of its time. */
