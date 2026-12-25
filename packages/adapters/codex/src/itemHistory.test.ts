@@ -25,13 +25,18 @@ const recorded = (name: string) =>
 
 type Payload = Record<string, unknown>;
 
+const typeOf = ({ type }: Payload) =>
+  /^(?:message|(?:custom_tool|function)_call(?:_output)?)$/.test(String(type))
+    ? 'response_item'
+    : 'event_msg';
+
 /** Lines of a paginated rollout, one a second, each with the payload that is given. */
 const writtenWith = (meta: Payload, ...payloads: Payload[]) => {
   const header = { id: THREAD, cwd: '/Users/me/shop', cli_version: '0.151.0' };
   return [{ ...header, history_mode: 'paginated', ...meta }, ...payloads].map((payload, i) =>
     JSON.stringify({
       timestamp: new Date(Date.UTC(2026, 11, 25, 12, 0, i)).toISOString(),
-      type: i === 0 ? 'session_meta' : payload.role ? 'response_item' : 'event_msg',
+      type: i === 0 ? 'session_meta' : typeOf(payload),
       payload,
     }),
   );
@@ -239,6 +244,76 @@ describe('a history kept as items', () => {
         .map((e) => e.id);
     expect(ids()).toEqual(ids({ type: 'token_count' }));
     expect(new Set(ids()).size).toBe(2);
+  });
+});
+
+describe('the processes of a code cell', () => {
+  const cell = (call_id: string, command: string, ...items: Payload[]) => [
+    {
+      type: 'custom_tool_call',
+      call_id,
+      name: 'exec',
+      input: `const r = await tools.exec_command({ cmd: '${command}' });\ntext(r);`,
+    },
+    ...items,
+    {
+      type: 'custom_tool_call_output',
+      call_id,
+      output: 'Script completed\nWall time 0.1 seconds\nOutput:\n{"exit_code":0,"output":"ok"}',
+    },
+  ];
+  const process = (id: string, command: string, more: Payload = {}) =>
+    item('t1', {
+      type: 'CommandExecution',
+      id,
+      command: ['/bin/zsh', '-lc', command],
+      cwd: '/Users/me/shop',
+      status: 'completed',
+      exit_code: 0,
+      aggregated_output: 'ok',
+      ...more,
+    });
+  const calls = (lines: string[]) =>
+    parse(lines).flatMap((e) =>
+      e.kind === 'tool.called'
+        ? [[e.callId, e.input.kind === 'command' ? e.input.command : e.title, e.parentCallId]]
+        : [],
+    );
+
+  it('are read from its script where none stands as an item, also from the newest version', () => {
+    expect(calls(recorded('codex-0.151-reviewer'))).toEqual([
+      [expect.stringMatching(/^call_/), 'git diff', undefined],
+    ]);
+  });
+
+  it('are read from the items as soon as a history that was migrated goes on', () => {
+    const lines = writtenWith(
+      { cli_version: '0.148.0' },
+      item('t1', asks('item-1', text('Run the tests.'))),
+      ...cell('call_1', 'npm test'),
+      item('t1', asks('01a2acfe-1b72-7da3-9ca1-9b96de69ea97', text('Run them again.'))),
+      ...cell('call_2', 'npm test', process('exec-2', 'npm test')),
+    );
+    expect(calls(lines)).toEqual([
+      ['call_1', 'npm test', undefined],
+      ['call_2', 'Code cell', undefined],
+      ['exec-2', 'npm test', 'call_2'],
+    ]);
+  });
+
+  it('are read from the items from the first one on where nothing before it promises them', () => {
+    const lines = writtenWith(
+      { history_mode: 'legacy' },
+      begin('t1'),
+      ...cell('call_1', 'npm test', process('exec-1', 'npm test')),
+      ...cell('call_2', 'npm run lint', process('exec-2', 'npm run lint')),
+    );
+    expect(calls(lines)).toEqual([
+      ['call_1', 'npm test', undefined],
+      ['exec-1', 'npm test', 'call_1'],
+      ['call_2', 'Code cell', undefined],
+      ['exec-2', 'npm run lint', 'call_2'],
+    ]);
   });
 });
 

@@ -1104,11 +1104,16 @@ describe('CodexRolloutParser: the command inside a code cell (D8)', () => {
     });
   });
 
-  it('documents the exception: an unversioned rollout with items and hooks shows the cell and the hook', () => {
-    // No version means the behaviour for rollouts without process items: the cell is the command,
-    // the items only lend it their codes, and the hook's nested commands stay beside it.
+  it('reads a rollout without a version by its items, and the cell before the first one as the command', () => {
     const legacy = parseAll(unversioned, sessionId, THREAD);
-    expect(legacy.some((e) => 'callId' in e && e.callId.startsWith('exec-'))).toBe(false);
+    const calls = legacy.filter((e) => e.kind === 'tool.called');
+    expect(calls.map((e) => e.kind === 'tool.called' && [e.callId, e.input.kind])).toEqual([
+      [CELL, 'command'],
+      [TEST, 'command'],
+      [LINT, 'command'],
+    ]);
+    // Its items are parts of that command. Only where hooks came first they stay beside it.
+    expect(shape(legacy).commands).toBe(1);
     expect(shape(store(hooks, legacy)).commands).toBe(3);
   });
 

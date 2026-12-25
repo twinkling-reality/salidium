@@ -199,8 +199,8 @@ export class CodexRolloutParser implements RecordParser {
   private readonly callExits = new Map<string, number[]>();
   /**
    * Whether this rollout records every process as a `CommandExecution` item (see `nestedCommand`).
-   * Read from `session_meta.cli_version`; a missing or unreadable version keeps the behaviour for
-   * older rollouts.
+   * If not, the script of a code cell is the only record of its commands. The header gives the
+   * first guess, and the first line that shows it settles it (see `itemCompleted`).
    */
   private itemBased = false;
 
@@ -263,7 +263,9 @@ export class CodexRolloutParser implements RecordParser {
     switch (type) {
       case 'session_meta': {
         const git = asObject(payload.git);
-        this.itemBased = writesCommandItems(payload.cli_version);
+        // An older session stays in the older form, also when a new version copies it or goes on.
+        this.itemBased =
+          payload.history_mode !== 'legacy' && writesCommandItems(payload.cli_version);
         // A helper that begins with the history of another session has the header of that one too.
         if (payload.id === this.ctx.providerSessionId)
           this.isGivenTasks = isGivenTasks(payload.source);
@@ -888,6 +890,9 @@ export class CodexRolloutParser implements RecordParser {
       texts.flatMap((text, i) => tell(text, i === 0 ? name : `${name}:${i}`));
     switch (item.type) {
       case 'UserMessage':
+        // A migrated history has requests as items, numbered like this, but no processes. Where
+        // Codex itself wrote the item, it also writes one for each process.
+        if (id && !/^item-\d+$/.test(id)) this.itemBased = true;
         return this.asked(requestInItem(item), turnId ?? this.currentTurnId, ITEM, base, name);
       case 'AgentMessage':
         if (turnId && turnId === this.reviewedIn) this.review = outputText(item.content);
@@ -912,10 +917,9 @@ export class CodexRolloutParser implements RecordParser {
       case 'Plan':
       case 'plan':
         return this.planItem(item, base, id ?? `item-${lineNo}`, lineNo);
-      case 'CommandExecution': {
-        const parent = this.commandExecution(item);
-        return this.itemBased ? this.nestedCommand(item, p, parent, base) : [];
-      }
+      case 'CommandExecution':
+        if (id?.startsWith('exec-')) this.itemBased = true;
+        return this.nestedCommand(item, p, this.commandExecution(item), base);
       case 'FileChange':
         return this.fileChange(item, base);
       default:
