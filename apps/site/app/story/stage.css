@@ -43,6 +43,12 @@
   height: 100%;
 }
 
+/* Painted letters stand at counted places. Those the reader sets wider would run into each other. */
+.story-page canvas {
+  letter-spacing: 0 !important;
+  word-spacing: 0 !important;
+}
+
 /* What stands on the stage as a real element is moved by the script and rests at its corner. */
 .story-stage :is(button, span, div) {
   position: absolute;
@@ -133,7 +139,16 @@
 .story-stage .story-group {
   opacity: 0;
   pointer-events: none;
+}
+
+.story-stage .story-sender,
+.story-stage .story-group {
   white-space: nowrap;
+}
+
+/* The script gives a result the room there is, so letters that are set wider take a second line. */
+.story-stage .story-result {
+  width: max-content;
 }
 
 .story-sender {

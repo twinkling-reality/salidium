@@ -90,6 +90,8 @@ export function placeProps(props: Props, scene: Scene, files: Files, orders: Ord
     say(element, text);
     element.className = `story-result${tone && ` is-${tone}`}`;
     show(element, there);
+    // Letters set wider by the reader need a second line sooner than the edge of the stage.
+    element.style.maxWidth = `${Math.round(small ? 2 * Math.min(lanes.apart, x) : width - x) - 8}px`;
     move(element, x, y, `${small ? " translateX(-50%)" : " translateY(-50%)"} scale(${size.toFixed(3)})`);
   });
 
