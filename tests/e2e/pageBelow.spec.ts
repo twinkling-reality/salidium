@@ -116,6 +116,31 @@ for (const [name, example] of Object.entries({
     }
   });
 
+test('with the wide spacing of a reader no word stands over what is beside it', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  for (const example of [long, odd]) {
+    await openPage(page, daemon, example);
+    await openAll(page);
+    // The spacing that a page has to bear, by WCAG 1.4.12.
+    await page.addStyleTag({
+      content: '.sp * { letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }',
+    });
+    const over = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.sp-main :is(summary, .sp-cmd) > :not(time)'))
+        .filter((one) => {
+          const { display, overflowX } = getComputedStyle(one);
+          const isBox = display !== 'inline' && display !== 'none' && overflowX === 'visible';
+          return isBox && one.scrollWidth > one.clientWidth + 1;
+        })
+        .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+    );
+    expect(over, example.page.id).toEqual([]);
+  }
+});
+
 test('on a phone everything below that is pressed is at least 36 high', async ({
   page,
   daemon,

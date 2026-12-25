@@ -1216,6 +1216,13 @@
     margin-top: 16px;
   }
 
+  /* It goes to the next line as a whole, and breaks only when it alone is wider than that. */
+  .sp-whole {
+    display: inline-block;
+    text-decoration: inherit;
+    white-space: inherit;
+  }
+
   .sp-name,
   .sp-out {
     margin-block: -10px;
