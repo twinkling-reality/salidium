@@ -225,14 +225,12 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
     if (r.kind === 'fileRead' && (r.suppressed || isSensitivePath(r.path))) return true;
     if (r.kind === 'command' && r.outputExcerpt.startsWith('[contents suppressed')) return true;
     if (r.kind === 'generic' && r.excerpt?.startsWith('[contents suppressed')) return true;
-    if (
-      r.kind === 'fileChanges' &&
-      r.changes.some(
-        (c) =>
-          isSensitivePath(c.path) || (c.movedFrom !== undefined && isSensitivePath(c.movedFrom)),
-      )
-    )
-      return true;
+    // The record of a command also holds the lines that it changed.
+    const changes =
+      r.kind === 'fileChanges' ? r.changes : r.kind === 'command' ? r.changed?.files : undefined;
+    return (changes ?? []).some(
+      (c) => isSensitivePath(c.path) || (c.movedFrom !== undefined && isSensitivePath(c.movedFrom)),
+    );
   }
   return false;
 }
