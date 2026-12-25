@@ -102,8 +102,8 @@ export function Facts({ page }: { page: SessionPage }) {
       {none && <p>{none}</p>}
       {claim && <p className="sp-note">{claim}</p>}
       <Runs page={page} />
-      {facts.started.map((one) => (
-        <div className="sp-run" key={`${one.label} ${one.at}`}>
+      {keyed(facts.started, (one) => one.label).map(([key, one]) => (
+        <div className="sp-run" key={key}>
           <p className="sp-cmd">
             <Step page={page} step={one.step}>
               <code>

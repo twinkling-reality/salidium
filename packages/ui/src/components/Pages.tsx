@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PageClient } from '../api/pageClient.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Explorer } from './explorer/Explorer.tsx';
@@ -33,7 +33,14 @@ const at = () => sessionIn(window.location.hash);
 
 /** A word at the edge of the window after a press, with one press beside it. */
 function Told({ notice, close }: { notice?: Notice; close: () => void }) {
-  useEscape(notice !== undefined, close);
+  const press = useRef<HTMLButtonElement>(null);
+  const end = () => {
+    // The press goes with the line, and the keyboard goes on at the page.
+    if (press.current && document.activeElement === press.current)
+      document.querySelector<HTMLElement>('.sp-main')?.focus({ preventScroll: true });
+    close();
+  };
+  useEscape(notice !== undefined, end);
   return (
     <div className="sp-notice" role="status">
       {notice && (
@@ -41,10 +48,11 @@ function Told({ notice, close }: { notice?: Notice; close: () => void }) {
           {notice.text}{' '}
           {notice.act && (
             <button
+              ref={press}
               type="button"
               onClick={() => {
                 notice.act?.run();
-                close();
+                end();
               }}
             >
               {notice.act.label}

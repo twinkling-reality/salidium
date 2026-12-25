@@ -34,6 +34,7 @@ import {
 } from './parts.tsx';
 import { namesOne, Passage, Quoted, Quoting, quotesOf, written } from './Quoted.tsx';
 import { Request } from './Request.tsx';
+import { useKeyboardStays } from './useKeyboardStays.ts';
 import { useNeighbours } from './useNeighbours.ts';
 import { KEYS, usePageKeys } from './usePageKeys.ts';
 import { useSessionPage } from './useSessionPage.ts';
@@ -175,7 +176,7 @@ function Help({ names }: { names: boolean }) {
   return (
     <p className="sp-help">
       {say.help(names, !paired).join(' ')}{' '}
-      <button type="button" className="sp-press" onClick={closeHelp}>
+      <button type="button" className="sp-press" onClick={closeHelp} data-once>
         {LABELS.close}
       </button>
     </p>
@@ -288,6 +289,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const canPutAway = !paired && !isGone;
 
   useAsOpenPage(page);
+  useKeyboardStays(main);
   // The keyboard scrolls the page from the start, and a reader of the screen begins at its title.
   useEffect(() => main.current?.focus({ preventScroll: true }), []);
   const tab = head && `${head.name} · ${head.project}`;
