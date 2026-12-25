@@ -87,11 +87,14 @@ test('what is read and what is open stays while the agent goes on', async ({ pag
 
   // Something in the background has ended, so the agent goes on after its answer. The run is a new
   // fact, which on a phone stands over the words that are read.
-  daemon.record(id, (agent) => [
-    agent.turnStarted(''),
-    ...agent.command('later', 'npm test', 'Tests  12 passed (12)', { exitCode: 0 }),
-    agent.turnEnded('The tests have ended: all pass.'),
-  ]);
+  daemon.record(id, (agent) => {
+    // The program begins this turn by itself, and no entry tells its start.
+    agent.turnStarted('');
+    return [
+      ...agent.command('later', 'npm test', 'Tests  12 passed (12)', { exitCode: 0 }),
+      agent.turnEnded('The tests have ended: all pass.'),
+    ];
+  });
   await expect(main(page)).toContainText('The tests have ended: all pass.');
   await expect(lines).toHaveCount(1);
   expect(Math.abs((await place()) - before)).toBeLessThan(2);
