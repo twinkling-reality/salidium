@@ -731,7 +731,8 @@ describe('a tee into a sensitive file', () => {
   it.each([
     'echo "ROUTE=x" | tee -a .env',
     'echo "ROUTE=x" | sudo tee /etc/app/.env',
-    'npm run build && echo "ROUTE=x" | tee .env.local',
+    'mkdir -p app && echo "ROUTE=x" | tee app/.env.local',
+    'npm test; echo "ROUTE=x" | tee secrets.yml',
     'cat <<EOF | tee -a .env\nROUTE=x\nEOF',
     "sudo tee /etc/app/.env <<'EOF'\nROUTE=x\nB=2\nEOF\n",
   ])('prints what it writes: %s', (command) => {
@@ -742,6 +743,8 @@ describe('a tee into a sensitive file', () => {
     'echo "ROUTE=x" | tee -a .env > /dev/null',
     'echo "ROUTE=x" | tee -a .env | wc -l',
     'echo "ROUTE=x" | tee -a .env && npm test',
+    'npm run build && echo "ROUTE=x" | tee .env.local',
+    'npm test | tee .env.test.log',
     'cat <<EOF | tee .env\nROUTE=x\nEOF\nnpm test',
     "cat > setup.sh <<'EOF'\necho x | tee .env\nEOF",
     'npm test 2>&1 | tee test.log',

@@ -511,6 +511,30 @@ describe('calls that touch a sensitive file', () => {
     return (stored as unknown as { result: { outputExcerpt: string } }).result.outputExcerpt;
   };
 
+  it('keeps the lines that say how a test ended in an output that it withholds', () => {
+    const summary = 'Tests  1 failed | 4 passed (5)';
+    const output = `NOTE=${WORDS}\n${WORDS}\n\n Test Files  1 failed (1)\n      ${summary}\n`;
+    for (const command of ['cat .env; npx vitest run', 'npx vitest run; cat .env']) {
+      const kept = printed(command, output);
+      expect(kept).toMatch(/^\[contents suppressed/);
+      expect(kept).toContain(summary);
+      expect(kept).not.toContain(WORDS);
+    }
+    expect(printed('cat .env; ls', output)).toMatch(/^\[contents suppressed[^\n]*\]$/);
+  });
+
+  it('keeps what others print beside a tee into it, without the values', () => {
+    const report = ' FAIL  src/a.test.ts > adds\n\n      Tests  1 failed | 4 passed (5)\n';
+    for (const command of [
+      'npx vitest run; echo "NOTE=x" | tee -a .env',
+      'echo "NOTE=x" | tee -a .env; npx vitest run',
+    ]) {
+      const kept = printed(command, `${report}NOTE=${WORDS}\nB="two\n${WORDS}"\n`);
+      expect(kept.startsWith(`${report}NOTE=[contents suppressed`), kept).toBe(true);
+      expect(kept).not.toContain(WORDS);
+    }
+  });
+
   it('withholds what a reader printed that 0.9.0 took out of the command with a secret', () => {
     for (const command of ['TOKEN=[SECRET#1] .env', "export KEY='sk-[OPENAI_KEY#2]' app/.env; ls"])
       expect(printed(command, WORDS)).not.toContain(WORDS);

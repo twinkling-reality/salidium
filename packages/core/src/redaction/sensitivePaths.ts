@@ -1,4 +1,5 @@
 import type { ToolInput } from '@salidium/protocol';
+import { maskHeredocs } from '../heredocs.ts';
 
 /** Stands where the contents of a sensitive file, or a credential dump, would have been. */
 export const SUPPRESSED = '[contents suppressed: sensitive file or credential dump]';
@@ -1948,20 +1949,48 @@ function dumps(command: string, depth: number): boolean {
   return false;
 }
 
+/** Commands that print nothing when all goes well. */
+const SAYS_NOTHING =
+  /^(?:cd|mkdir|touch|cp|mv|rm|ln|chmod|chown|export|set|unset|source|\.|true|:|sleep|test|\[|if|then|fi)$/;
+
+/** Files that hold a setting on each line, so that what is secret in them can be told line by line. */
+const HOLDS_SETTINGS = /(?:^|\/)(?:\.env[\w.-]*|[\w.-]+\.env|\.npmrc|credentials)$/i;
+
 /**
- * Whether the last command is a `tee` into a sensitive file, which prints what it writes. One before
- * other commands stays, or the result of a test run after it would be withheld.
+ * Whether a `tee` prints what it writes into a sensitive file: `alone`, or among the output of other
+ * commands, as in `npm test; echo KEY=x | tee -a .env`. That output stays, without the values in it.
  */
-function teesSensitive(command: string): boolean {
-  if (!/\btee\b/.test(command)) return false;
-  // The lines of a here-document that ends the command are no commands.
-  const text = command.trimEnd();
-  const mark = /\n[ \t]*([\w.-]{1,60})$/.exec(text.slice(-100))?.[1]?.replace(/[.-]/g, '\\$&');
-  const opens = mark ? text.search(new RegExp(`<<-?[ \\t]*(['"]?)${mark}\\1(?![\\w.-])`)) : -1;
-  const last = shellSegments(opens < 0 ? text : text.slice(0, text.indexOf('\n', opens))).at(-1);
-  const call = last && !last.taken ? invocation(last.words) : undefined;
-  return call?.executable === 'tee' && call.args.some(isSensitiveShellWord);
+function teesSensitive(command: string): 'alone' | 'among others' | undefined {
+  if (!/\btee\b/.test(command)) return undefined;
+  // The lines of a here-document are no commands.
+  const segments = shellSegments(maskHeredocs(command, (text) => text.split('\n')[0] ?? '', true));
+  let others = false;
+  let into: string[] = [];
+  for (const { words, taken } of segments) {
+    if (taken) continue;
+    const call = invocation(words);
+    if (!call) continue;
+    const files =
+      call.executable === 'tee'
+        ? call.args.filter((arg) => !/\.log$/i.test(arg) && isSensitiveShellWord(arg))
+        : [];
+    if (files.length > 0) into = [...into, ...files];
+    else if (!SAYS_NOTHING.test(call.executable)) others = true;
+  }
+  if (into.length === 0) return undefined;
+  return others && into.every((file) => HOLDS_SETTINGS.test(file)) ? 'among others' : 'alone';
 }
+
+/** A text without what stands behind the name of a setting, `NAME=`, also over several lines. */
+export const withoutValues = (text: string): string =>
+  text.replace(
+    /^([ \t]*(?:export[ \t]+)?[\w.-]{1,200}[ \t]*=)(?:"[^"]*"|'[^']*')?[^\n]*/gm,
+    (whole, name: string) => (whole === name ? whole : `${name}${SUPPRESSED}`),
+  );
+
+/** An output without the values that such a `tee` printed among other lines. */
+export const withoutTeedValues = (command: string, output: string): string =>
+  teesSensitive(command) === 'among others' ? withoutValues(output) : output;
 
 /** Whether a shell that reads only this line still waits for the end of a quote. */
 function leavesQuoteOpen(line: string): boolean {
@@ -1985,7 +2014,7 @@ function leavesQuoteOpen(line: string): boolean {
  * name to missing it.
  */
 export function isCredentialDumpCommand(command: string): boolean {
-  if (dumps(command, 0) || teesSensitive(command)) return true;
+  if (dumps(command, 0) || teesSensitive(command) === 'alone') return true;
   // A quote in a text that is only written, or in a comment, would hide all that comes after it. So
   // each line is read alone as well. One that leaves a quote open may end a text that began before
   // it, so what stands behind its first quote is read too; in `rg "env"` that is only a word.

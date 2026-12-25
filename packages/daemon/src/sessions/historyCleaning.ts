@@ -16,7 +16,7 @@ import type {
 } from '../storage/salidiumStore.ts';
 import { diskIsFull } from '../storage/writeFailure.ts';
 import { FULL_DISK_POLL_MS, rest } from './rest.ts';
-import { PRINTS_A_SECRET, WithheldSteps } from './withheldSteps.ts';
+import { WithheldSteps } from './withheldSteps.ts';
 
 export interface HistoryCleaningOptions {
   store: SalidiumStore;
@@ -450,9 +450,9 @@ export class HistoryCleaning {
     const isWithheld = (id: string) =>
       'toolName' in kept && withheld.has(id, kept.toolName, calls.get(id));
     const { event, findings } = redactEvent(kept as CanonicalEvent, this.redactor, {
-      inputForCall: (id) => (isWithheld(id) ? { kind: 'other', sensitive: true } : calls.get(id)),
+      isWithheld,
+      inputForCall: (id) => calls.get(id),
       commandForCall: (id) => {
-        if (isWithheld(id)) return PRINTS_A_SECRET;
         const input = calls.get(id);
         return input?.kind === 'command' ? input.command : undefined;
       },
