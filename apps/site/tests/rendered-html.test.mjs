@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const workerUrl = new URL("../dist/server/index.js", import.meta.url);
@@ -169,12 +170,16 @@ test("server-renders every documentation page, and none of them is a stub", asyn
   }
 });
 
-/** The commands `salidium help` prints in the version these pages describe. */
-const COMMANDS_0_9_1 = new Set(
-  ("start daemon stop pause resume restart status service config maintenance explanations open show " +
-    "install-hooks uninstall-hooks doctor reingest retention storage pin unpin forget consumer map " +
-    "audit-claims help").split(" "),
+/** The commands `salidium help` prints, read out of the program itself so that no list grows old here. */
+const COMMANDS = new Set(
+  [
+    ...(await readFile(new URL("../../../packages/cli/src/main.ts", import.meta.url), "utf8")).matchAll(
+      /^ {2}salidium ([a-z][a-z-]*)/gm,
+    ),
+  ].map((match) => match[1]),
 );
+// The help does not list itself.
+COMMANDS.add("help");
 
 test("released pages name only what the released package has", async () => {
   for (const slug of RELEASED) {
@@ -189,13 +194,13 @@ test("released pages name only what the released package has", async () => {
       if (before === undefined || before.endsWith("/") || before.endsWith(".")) continue;
       if (line === "salidium" || /install -g/.test(line)) continue;
       assert.match(before, /npx $/, `${slug}: "${line}" does not start with npx`);
-      if (command) assert.ok(COMMANDS_0_9_1.has(command), `${slug}: 0.9.1 has no "${command}"`);
+      if (command) assert.ok(COMMANDS.has(command), `${slug}: the program has no "${command}"`);
     }
 
     assert.doesNotMatch(
       page,
       /Apache|TrustZone|trust zone|ndaLock|\bMCP\b|SARIF|Explorer|invariants\.json|Noru|sub-30/i,
-      `${slug}: describes something 0.9.1 does not have`,
+      `${slug}: describes something that is not released`,
     );
   }
 });
