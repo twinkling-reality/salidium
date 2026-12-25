@@ -339,7 +339,9 @@ another one. `--detail=summary` quotes less, `--detail=source` quotes everything
 
 `salidium check-session` is for scripts and agents. It prints what is recorded, and below it what is
 unresolved: checks that failed and have not passed since, and files that no later check covers. With
-`--fail-on-drift` it then exits with 2.
+`--fail-on-drift` it then exits with 2. When the record of another session at work in the project is
+damaged, the answer says that what it changed is not known. With `--json` this is the field
+`unreadSessions`, with the ids of these sessions and a note. The field is absent when there are none.
 
 `salidium show --brief` and the files of **Save as a file** keep the older words of version 0.9.0, such
 as "unverified", because other tools read them.
@@ -854,6 +856,10 @@ registration and Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail ho
 `salidium hook install` to enable opt-in pre-commit / pre-push invariant and risk gates, and
 [`docs/ci/salidium-review.yml`](ci/salidium-review.yml) for zero-API-key GitHub Actions SARIF 2.1.0
 CI scanning.
+
+The answers of `salidium_check_session`, `salidium_file_impact` and `salidium_repo_coordination` have the
+field `unreadSessions` when the record of another session is damaged and could not be read. The first two
+name the sessions that were at work in the last 15 minutes, the third names all of the project.
 
 The server speaks MCP 2024-11-05, 2025-06-18 and 2025-11-25, which begin with `initialize`, and
 2026-07-28, which has no handshake.

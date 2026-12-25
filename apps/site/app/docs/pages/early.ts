@@ -79,6 +79,9 @@ export const EARLY_PAGES: RawPage[] = [
         "Ask what uses a file or a function, and which tests reach a change.",
         "Get an overview of the repository, or only the pieces of code that match a question.",
       ),
+      p(
+        "If the record of another session is damaged, Salidium cannot tell which files that session changed. The field `unreadSessions` in the answer then holds the ids of these sessions and a note. `salidium_check_session` and `salidium_file_impact` name only sessions that were at work in the last 15 minutes, and `salidium_repo_coordination` names all of the project.",
+      ),
       p("The tools only read. They do not change your code or your sessions. To take them out again:"),
       command("npx salidium mcp uninstall all"),
       note("Early. What the tools say about code comes from its structure, so it can miss a connection."),
