@@ -198,10 +198,10 @@ between sessions. Each finished session is written as its first load would write
 checkpoint and the rewritten change log, and its checkpoints from other reducer versions are
 dropped in the same transaction, as every checkpoint write now does. The pass creates no
 coordinator, so it neither marks a session loaded for retention nor schedules an explanation; it
-skips sessions a coordinator holds, pauses during collection pause and maintenance, and resumes
-after a restart from what remains, since a current checkpoint marks a session done. Its progress
-is the operations snapshot's `historyUpdate`, together with that of the pass over the stored text
-when new redaction rules need one: then a session counts half after the first of the two. Both
+skips sessions a coordinator holds, waits during maintenance but not during a collection pause, and
+resumes after a restart from what remains, since a current checkpoint marks a session done. Its
+progress is the operations snapshot's `historyUpdate`, together with that of the pass over the stored
+text when new redaction rules need one: then a session counts half after the first of the two. Both
 passes wait until the transcripts were read once after the start, for at most ten minutes, because
 each file that is looked at would otherwise wait for one of their slices.
 
