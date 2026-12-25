@@ -89,7 +89,6 @@ export class HistoryCleaning {
   private readonly opts: Required<Omit<HistoryCleaningOptions, 'onChanged' | 'yieldToLoop'>> &
     Pick<HistoryCleaningOptions, 'onChanged' | 'yieldToLoop'>;
   private redactor: Redactor = createRedactor();
-  private secretsBefore = 0;
   private stopped = false;
   private running: Promise<void> | undefined;
   private sliceStart = 0;
@@ -160,8 +159,6 @@ export class HistoryCleaning {
     const begun = this.withRenewal(this.begin(store), saved);
     if (!begun || !(await this.whenFree(() => store.saveHistoryCleaning(begun)))) return;
     let record = begun;
-    this.secretsBefore = record.secrets ?? 0;
-    this.redactor = createRedactor(this.secretsBefore);
     this.sliceStart = this.opts.now();
     if (record.phase === 'sessions') {
       for (;;) {
@@ -250,7 +247,7 @@ export class HistoryCleaning {
   private begin(store: CleaningStore): HistoryCleaningRecord | undefined {
     const saved = store.historyCleaning();
     const now = new Date(this.opts.now()).toISOString();
-    const fresh = { ...freshRecord(this.opts.redactionVersion), secrets: saved?.secrets };
+    const fresh = freshRecord(this.opts.redactionVersion);
     if (saved?.redactionVersion !== this.opts.redactionVersion) return { ...fresh, ownUntil: now };
     const since = saved.ownUntil ?? '';
     const retry = saved.failed ?? [];
@@ -311,7 +308,12 @@ export class HistoryCleaning {
       session: sessionId,
       afterSeq: resumed ? before.afterSeq : -1,
       sessionChanged: resumed ? before.sessionChanged : false,
+      number: resumed ? before.number : 0,
+      numberedTo: resumed ? before.numberedTo : -1,
     };
+    if (!session.own && !(await this.readNumbers(store, record))) return undefined;
+    const numbers = record.number ?? 0;
+    this.redactor = createRedactor(numbers);
     const calls = await this.toolInputs(store, session);
     const withheld =
       calls && (await this.stepsBefore(store, session, record.afterSeq ?? -1, calls));
@@ -335,7 +337,7 @@ export class HistoryCleaning {
         withheld.read(cleaned ?? event);
         if (cleaned !== undefined) rows.push({ seq: event.seq, event: cleaned });
         record.afterSeq = event.seq;
-        record.secrets = this.secretsBefore + this.redactor.findingsCount;
+        record.number = numbers + this.redactor.findingsCount;
         if (this.opts.now() - this.sliceStart > this.opts.sliceMs) break;
       }
       if (rows.length > 0) {
@@ -369,6 +371,28 @@ export class HistoryCleaning {
       else store.saveHistoryCleaning(after);
     });
     return saved ? after : undefined;
+  }
+
+  /**
+   * Finds the highest number that a hidden secret of the session has, so that one found now gets a
+   * number of its own. The place is saved, or a session that is long would be read from its start
+   * after every stop. False when stopped.
+   */
+  private async readNumbers(store: CleaningStore, record: HistoryCleaningRecord): Promise<boolean> {
+    const { session = '', number = 0 } = record;
+    const seen = createRedactor(number);
+    for (;;) {
+      const after = record.numberedTo ?? -1;
+      const page = store.eventsAfter(session, after, undefined, this.opts.pageEvents);
+      if (page.length === 0) return true;
+      for (const event of page) {
+        record.number = Math.max(record.number ?? 0, seen.reserve(JSON.stringify(event)));
+        record.numberedTo = event.seq;
+      }
+      if (await this.breathe()) continue;
+      store.saveHistoryCleaning(record);
+      return false;
+    }
   }
 
   /** What each call of the session was, since a result does not say which file or command it is. */
@@ -508,7 +532,8 @@ function nextRound(record: HistoryCleaningRecord): HistoryCleaningRecord {
 }
 
 function withoutPlace(record: HistoryCleaningRecord): HistoryCleaningRecord {
-  const { session: _session, afterSeq: _seq, sessionChanged: _changed, ...rest } = record;
+  const { session: _session, afterSeq: _seq, sessionChanged: _changed, ...others } = record;
+  const { number: _number, numberedTo: _to, ...rest } = others;
   return rest;
 }
 
