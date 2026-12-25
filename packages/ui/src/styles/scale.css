@@ -9,7 +9,7 @@
   --z-toolbar: 5;
   --z-float: 6;
   /* The inspector sheets stand over the page and under the application toolbar, whose menus open
-     over them. Both stay under the narrow session list, which is modal. */
+     over them. Both stay under the panel of a narrow window, which is modal. */
   --z-sheet: 26;
   --z-topbar: 27;
   --z-sidebar: 30;
@@ -50,20 +50,10 @@
   --control-gap: 6px;
   --icon: 14px;
   --topbar-h: 44px;
-  --side-row-py: 7px;
-  --side-row-px: 10px;
-  --side-row-gap: 2px;
-  --page-pad-y: 16px;
-  --brief-gap: 32px;
-  --brief-card-pad: 16px;
-  --brief-card-gap: 10px;
   --sheet-section-gap: 18px;
 
-  --page-w: 1060px;
-  --float-blur: blur(12px) saturate(1.6);
   --scroll-thumb: color-mix(in oklch, var(--text) 16%, transparent);
   --scroll-thumb-hover: color-mix(in oklch, var(--text) 30%, transparent);
-  --measure: 68ch;
 
   /* Default accent: Glacier blue (light) */
   --accent: #0e64b8;
@@ -87,8 +77,6 @@
 
   /* Raw calibrated workspace landmarks (light, iso-lightness band L 0.446-0.459) */
   --raw-tone-branch: #5e498d;
-  --raw-tone-surface: #30548a;
-  --raw-tone-folder: #3f5877;
 
   /* Raw calibrated file language cues (light, iso-lightness band L 0.455-0.470) */
   --raw-lang-ts: #1d5996;
@@ -150,18 +138,6 @@
     var(--text-secondary)
   );
 
-  --tone-surface: color-mix(
-    in oklch,
-    var(--raw-tone-surface) var(--expr-landmark-mix),
-    var(--text-secondary)
-  );
-
-  --tone-folder: color-mix(
-    in oklch,
-    var(--raw-tone-folder) var(--expr-landmark-mix),
-    var(--text-secondary)
-  );
-
   --lang-ts: color-mix(
     in oklch,
     var(--raw-lang-ts) var(--expr-landmark-mix),
@@ -199,10 +175,6 @@
   );
   --lang-other: var(--border-strong);
 
-  --facet-why: var(--tone-branch);
-  --facet-how: var(--lang-markup);
-
-  --shadow: 0 1px 2px rgba(17, 20, 24, 0.06);
   --shadow-float: 0 14px 36px -14px rgba(17, 20, 24, 0.16), 0 2px 6px -2px rgba(17, 20, 24, 0.06);
   --shadow-float-sm: 0 4px 14px -4px rgba(17, 20, 24, 0.1), 0 1px 3px rgba(17, 20, 24, 0.05);
 }
@@ -288,8 +260,6 @@
     --raw-brand-other: #9fb0c6;
 
     --raw-tone-branch: #baa5e6;
-    --raw-tone-surface: #8ab0e6;
-    --raw-tone-folder: #97b0cf;
 
     --raw-lang-ts: #7cb4e8;
     --raw-lang-js: #d9b86c;
@@ -304,7 +274,6 @@
     --expr-tint-border: 28%;
     --expr-active-bg: 12%;
     --expr-active-border: 28%;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
     --shadow-float:
       inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px -10px rgba(0, 0, 0, 0.72),
       0 2px 8px rgba(0, 0, 0, 0.48);
@@ -380,8 +349,6 @@
   --raw-brand-other: #9fb0c6;
 
   --raw-tone-branch: #baa5e6;
-  --raw-tone-surface: #8ab0e6;
-  --raw-tone-folder: #97b0cf;
 
   --raw-lang-ts: #7cb4e8;
   --raw-lang-js: #d9b86c;
@@ -396,7 +363,6 @@
   --expr-tint-border: 28%;
   --expr-active-bg: 12%;
   --expr-active-border: 28%;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
   --shadow-float:
     inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px -10px rgba(0, 0, 0, 0.72),
     0 2px 8px rgba(0, 0, 0, 0.48);
@@ -458,8 +424,6 @@
     --brand-codex: oklch(from var(--raw-brand-codex) l calc(c * var(--expr-chroma-scale)) h);
     --brand-opencode: oklch(from var(--raw-brand-opencode) l calc(c * var(--expr-chroma-scale)) h);
     --tone-branch: oklch(from var(--raw-tone-branch) l calc(c * var(--expr-chroma-scale)) h);
-    --tone-surface: oklch(from var(--raw-tone-surface) l calc(c * var(--expr-chroma-scale)) h);
-    --tone-folder: oklch(from var(--raw-tone-folder) l calc(c * var(--expr-chroma-scale)) h);
     --lang-ts: oklch(from var(--raw-lang-ts) l calc(c * var(--expr-chroma-scale)) h);
     --lang-js: oklch(from var(--raw-lang-js) l calc(c * var(--expr-chroma-scale)) h);
     --lang-style: oklch(from var(--raw-lang-style) l calc(c * var(--expr-chroma-scale)) h);
@@ -474,13 +438,6 @@
   --control-h: 26px;
   --control-px: 7px;
   --topbar-h: 40px;
-  --side-row-py: 4px;
-  --side-row-px: 8px;
-  --side-row-gap: 1px;
-  --page-pad-y: 12px;
-  --brief-gap: 20px;
-  --brief-card-pad: 12px;
-  --brief-card-gap: 6px;
   --sheet-section-gap: 14px;
 }
 
@@ -488,13 +445,6 @@
   --control-h: 32px;
   --control-px: 11px;
   --topbar-h: 48px;
-  --side-row-py: 10px;
-  --side-row-px: 12px;
-  --side-row-gap: 3px;
-  --page-pad-y: 22px;
-  --brief-gap: 40px;
-  --brief-card-pad: 20px;
-  --brief-card-gap: 14px;
   --sheet-section-gap: 22px;
 }
 
@@ -520,7 +470,6 @@
   [class*="mark"],
   [class*="pulse"],
   .theme-toggle,
-  .pop-help,
   .appearance-swatch,
   .file-lang-mark {
     corner-shape: round;
@@ -600,11 +549,6 @@
     --control-px: 12px;
   }
 
-  .canvas-delta-pill,
-  .canvas-mode-btn,
-  .canvas-query-chip,
-  .canvas-footprint-row,
-  .canvas-topology-node,
   .topbar-btn {
     min-height: 36px;
     padding-top: 6px;
@@ -613,10 +557,7 @@
     padding-right: 12px;
   }
 
-  .hist-act-btn,
-  .hist-pill,
-  .studio-sheet-tab,
-  .ev-brief-inline-link {
+  .studio-sheet-tab {
     display: inline-flex;
     align-items: center;
     min-height: 36px;
@@ -625,27 +566,5 @@
   .studio-sheet-icon-btn {
     min-width: 36px;
     min-height: 36px;
-  }
-
-  .agent-copy-split {
-    min-height: 38px;
-  }
-
-  /* Reaches over the empty end of its neighbour: a wider box would break the toolbar's row. */
-  .agent-copy-more {
-    position: relative;
-  }
-
-  .agent-copy-more::after {
-    position: absolute;
-    inset: 0 0 0 -12px;
-    content: "";
-  }
-
-  /* The mark keeps its size inside a box a finger can hit. */
-  .ev-check-tick {
-    box-sizing: content-box;
-    padding: 10px 14px;
-    background-clip: content-box;
   }
 }
