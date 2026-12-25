@@ -25,8 +25,8 @@ const LONGEST_LINE = 1_000;
 /** Twice the room is read of changed lines at most, however large the files are. */
 const MOST_READ = 2 * MOST_BYTES;
 
-/** The part of a session in which a word stands, when it stands in none of its names. */
-export type WordPart = Exclude<Found['hits'][number]['in'], 'name' | 'project' | 'id'>;
+/** The part of a session in which a kept word stands. Its name and its id are not among them. */
+export type WordPart = Exclude<Found['hits'][number]['in'], 'name' | 'id'>;
 
 /** One text of a session, on one line. */
 export interface Piece {
@@ -37,10 +37,11 @@ export interface Piece {
 /**
  * What is kept, and the part to which each belongs. When there is too much, what a person remembers
  * goes first. The search reads in the same order: of three places that hold a word it names the one
- * that a person would look for. What the agent said on the way comes behind the files and commands,
- * because a long session has hundreds of such sentences.
+ * that a person would look for. The plan and what the agent said on the way come behind the files and
+ * commands, because a long session has hundreds of such sentences.
  */
 const SECTIONS = {
+  branch: 'project',
   request: 'request',
   answer: 'answer',
   file: 'file',
@@ -247,7 +248,7 @@ export function sessionWords(state: RunState): StoredWords {
 
 /**
  * What a step was given that is no command. Its title is worded by Salidium, so its words are not the
- * session's.
+ * session's. Of a step of an unknown kind the title is all that there is.
  */
 function givenTo(input: ToolInput): Array<string | undefined> {
   switch (input.kind) {
@@ -332,8 +333,8 @@ function cleanerOf(state: RunState) {
     lines: (lines: string[]): string[] => redactor.redactLines(lines).lines,
     request: (prompt: string): string =>
       cleaned({ ...envelope, kind: 'turn.started', prompt }).prompt,
-    input: ({ callId, toolName, title, input }: Activity): ToolInput =>
-      cleaned({ ...envelope, kind: 'tool.called', callId, toolName, title, input }).input,
+    call: ({ callId, toolName, input }: Activity, title: string) =>
+      cleaned({ ...envelope, kind: 'tool.called', callId, toolName, title, input }),
     command: (command: string): string => {
       const input = { kind: 'command', command } as const;
       const own = { callId: '', toolName: '', title: '' };
@@ -380,7 +381,12 @@ function textsOf(
   const turns = state.turns.toReversed();
   const files = Object.values(state.files).sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   const steps = stepsOf(state).toReversed();
+  const helpers = Object.values(state.subagents).reverse();
   const stepOf = (callId: string) => ownEntry(state.activities, callId);
+  // A state of an older Salidium knows only the newest one. What a step waits for is what it was given.
+  const waits = (state.waits ?? (state.waiting ? [state.waiting] : [])).filter(
+    ({ callId = '' }) => !stepOf(callId),
+  );
   const turnById = new Map(turns.map((turn) => [turn.id, turn] as const));
 
   // Once more behind the marks: one in the middle of a secret keeps the rules from knowing it.
@@ -454,6 +460,9 @@ function textsOf(
   }
 
   return {
+    *branch() {
+      yield clean.text(state.worktree?.branch ?? state.gitBranch ?? state.git.branch);
+    },
     *request() {
       for (const { prompt, added = [] } of turns) {
         for (const { text } of added.toReversed()) yield* request(text);
@@ -487,15 +496,25 @@ function textsOf(
       }
     },
     *command() {
+      for (const { kind, summary } of waits)
+        if (kind === 'permission') yield cut(summary.replace(/^Run: /, ''), clean.command);
       for (const step of steps) {
-        const { input, reading } = step;
+        const { input, reading, title } = step;
         if (input.kind === 'command') {
           yield reading ? cut(input.command, clean.command) : clean.command(input.command);
           yield clean.text(input.description);
-        } else for (const text of givenTo(clean.input(step))) yield text ?? '';
+        } else if (input.kind === 'other')
+          yield cut(title, (whole) => clean.call(step, whole).title);
+        else for (const text of givenTo(clean.call(step, title).input)) yield text ?? '';
       }
+      for (const { description, agentType } of helpers) yield clean.text(description ?? agentType);
     },
     *said() {
+      for (const { text } of state.plan.items) yield* answer(text);
+      yield* answer(state.plan.explanation ?? '');
+      for (const { kind, summary, agentId } of waits)
+        if (kind !== 'permission' && !isInAccount(summary, turns[0]?.id, agentId))
+          yield cut(summary);
       const messages = Map.groupBy(state.claims, ({ eventId, id }) => eventId ?? id);
       for (const claims of [...messages.values()].reverse()) yield* saidBeside(claims);
       // No sentence is held of a message that is only a title, a table or code. Of the first and the
@@ -533,8 +552,8 @@ function textsOf(
       // What went wrong first, then what other agents reported, then all the rest.
       for (const { error } of turns) yield clean.text(error);
       for (const check of state.verifications.toReversed()) yield lastPrinted(check);
-      for (const { lastMessage } of Object.values(state.subagents).reverse())
-        yield cut(lastMessage);
+      for (const { lastMessage } of helpers) yield cut(lastMessage);
+      for (const { sha } of state.git.commits.toReversed()) yield sha;
       for (const step of steps) yield printedBy(step, step.errorExcerpt ?? printedIn(step.result));
     },
   };
