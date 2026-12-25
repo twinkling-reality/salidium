@@ -49,8 +49,19 @@ import {
   writeConsumerDiscovery,
 } from './consumer/discovery.ts';
 import { createConsumerRoutes } from './consumer/routes.ts';
+import { emptyAsked } from './enrich/askAnother.ts';
 import { type AskSessionAttempt, askSessionWithBackend } from './enrich/askSession.ts';
-import { explainedConfiguration } from './enrich/explainerBackends.ts';
+import {
+  type AnotherAgentDeps,
+  ASKS_ANOTHER_AGENT,
+  cleanOlderAnswers,
+  connectAnotherAgent,
+} from './enrich/connectAnother.ts';
+import {
+  effectiveExplainerMode,
+  endHelpers,
+  explainedConfiguration,
+} from './enrich/explainerBackends.ts';
 import { listOllamaModels } from './enrich/ollamaBackend.ts';
 import { personalizeExplanation } from './enrich/personalizeExplanation.ts';
 import { structuralFindingsAllowed } from './enrich/structuralScope.ts';
@@ -126,6 +137,7 @@ import { allowRepository, listOptedInRepositories, revokeRepository } from './pr
 import { createProjectMapRoutes } from './projectMap/routes.ts';
 import { DaemonProjectMapService } from './projectMap/service.ts';
 import { createHttpServer, type HttpServerDeps } from './server/httpServer.ts';
+import { RawRecords } from './server/rawRecord.ts';
 import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
 import { FULL_DISK_POLL_MS } from './sessions/rest.ts';
@@ -203,6 +215,8 @@ export type StartDaemonOptions = Partial<DaemonConfig> & {
   historyUpdateWaitMs?: number;
   /** Test/fixture seam for the one derivation that reads the wall clock; see `CoordinatorOptions.now`. */
   now?: () => number;
+  /** Test seam: lets another agent be asked, on this system and in this environment. */
+  askAnother?: Partial<Pick<AnotherAgentDeps['computer'], 'environment' | 'platform'>>;
 };
 
 /*
@@ -368,6 +382,11 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   let logRetryTimer: NodeJS.Timeout | undefined;
   let eraseRetryTimer: NodeJS.Timeout | undefined;
   try {
+    emptyAsked(config.home);
+  } catch (err) {
+    log.warn('a conversation written for another agent was not removed', { err: String(err) });
+  }
+  try {
     const copies = removeStaleStoreCopies(paths.db);
     if (copies > 0)
       log.info('removed store copies left by an interrupted optimization', { copies });
@@ -434,6 +453,19 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   });
   const pages = new SessionPages(registry, overrides.now ? { now: overrides.now } : {});
   pages.follow();
+  const askingEnds = new AbortController();
+  /** Where another agent is started. */
+  const computer = {
+    userHome: config.userHome,
+    home: config.home,
+    environment: process.env,
+    platform: process.platform,
+    ...overrides.askAnother,
+  };
+  /** The mode of that name makes no call to a model, and one on this computer cannot read files. */
+  const localOnly = () =>
+    effectiveCadence(stored.explainerCadence, computer.environment) === 'off' ||
+    effectiveExplainerMode(stored.explainerBackend, computer.environment) === 'ollama';
   const explainerSettings = (): ExplainerSettings => {
     const active = activeExplainer();
     const usage = registry.explainerUsage();
@@ -518,6 +550,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     return erased.problems;
   };
   registry.onForgottenActivity = (sessionId, since) => {
+    if (store.sessionTombstone(sessionId)?.helper) return;
     log.warn('a forgotten session is in use again; its new work is not recorded', { sessionId });
     try {
       recordCollectionGap(join(config.home, COLLECTION_GAP_LEDGER_FILE), {
@@ -777,6 +810,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     store.agreeRetentionPolicy(effective.values.retention.days.value, stamp);
     const nextSettings = readSettings(config.home);
     Object.assign(stored, nextSettings);
+    if (localOnly()) pages.another?.stop();
     registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));
     pages.askAgain();
     // A timer already waiting on the old cadence cannot observe a shorter live interval until it
@@ -1191,6 +1225,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           abortAskCalls();
           abortPersonalization();
         }
+        if (localOnly()) pages.another?.stop();
         // The environment still outranks the choice; it is the choice that was stored, not the
         // effect. A reader who unsets the variable and restarts gets the stop they picked.
         registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));
@@ -1297,6 +1332,18 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     explorer: scopedExplorer,
     log,
   };
+  const records = new RawRecords(serverDeps);
+  if (ASKS_ANOTHER_AGENT || overrides.askAnother)
+    pages.another = connectAnotherAgent({
+      registry,
+      pages,
+      store,
+      computer,
+      localOnly,
+      recordOf: (event) => records.recordOf(event),
+      ending: askingEnds.signal,
+      warn: (what) => log.warn(what),
+    });
   const companion = createCompanionListener({
     config: companionConfig,
     defaultPort: () => (config.port === 0 ? 0 : port + 1),
@@ -1340,6 +1387,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   const end = async () => {
     noteRead();
     stopped = true;
+    askingEnds.abort();
     abortPersonalization();
     abortAskCalls();
     if (retentionTimer) clearInterval(retentionTimer);
@@ -1373,6 +1421,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     await closed;
     pages.close();
     registry.close();
+    // Whatever Salidium started ends with it.
+    await endHelpers();
     historyCleaning.leave();
     store.close();
     forgetToken();
@@ -1529,6 +1579,11 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     startUsageBackfillWorker();
     // What a stop in the middle of a deletion left.
     void eraseForgotten();
+    void cleanOlderAnswers(registry, pages, () => stopped).catch((err) =>
+      log.warn('answers of other agents were not cleaned; it is tried at the next start', {
+        err: String(err),
+      }),
+    );
     if (overrides.historyWarmup !== false) {
       void historyWarmup.startRecent().then(() => {
         recentIsRenewed = true;
