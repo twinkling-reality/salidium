@@ -76,8 +76,30 @@ export function readTaskNotice(text: string): {
   };
 }
 
+/** What Claude Code puts before and behind words that were pasted. Both marks have the same id. */
+const PASTE_MARK = /<pasted_content id="(\w+)">\n?|\n?<\/pasted_content id="(\w+)">/g;
+
+/** A prompt without these marks. Those that stand inside of a paste are words of it. */
+function withoutPasteMarks(text: string): string {
+  const marks = [...text.matchAll(PASTE_MARK)];
+  /** How many ends of each id are still to come. */
+  const ends = new Map<string, number>();
+  for (const [, , end] of marks) if (end) ends.set(end, (ends.get(end) ?? 0) + 1);
+  let [out, from] = ['', 0];
+  let open: string | undefined;
+  for (const { 0: mark, 1: start = '', 2: end, index } of marks) {
+    if (end) ends.set(end, (ends.get(end) ?? 0) - 1);
+    if (end ? end !== open : open || !ends.get(start)) continue;
+    open = end ? undefined : start;
+    out += text.slice(from, index);
+    from = index + mark.length;
+  }
+  return out + text.slice(from);
+}
+
 /** The person's words in a prompt record. For a slash command, its name and what follows it. */
-export function promptIn(text: string): string {
+export function promptIn(prompt: string): string {
+  const text = withoutPasteMarks(prompt);
   const name = /<command-name>([^<]+)<\/command-name>/.exec(text)?.[1];
   if (!name) return stripPromptWrappers(text);
   const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim();
