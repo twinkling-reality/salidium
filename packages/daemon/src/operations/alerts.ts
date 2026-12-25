@@ -17,7 +17,7 @@ import type { WriteFailure } from '../storage/writeFailure.ts';
 import { readJsonFile, writePrivateJsonAtomic } from './files.ts';
 
 /** The key of the alert that says that nothing can be stored. */
-export const STORE_WRITE_ALERT = 'store-writes';
+const STORE_WRITE_ALERT = 'store-writes';
 
 const MAX_RETAINED_ALERTS = 100;
 const MAX_RETAINED_NOTIFICATION_KEYS = 200;

@@ -17,7 +17,6 @@ import {
   runRetentionCompactionMaintenance,
   runStorageOptimizationMaintenance,
   SqliteStore,
-  STORE_WRITE_ALERT,
   storageOptimizationPreflight,
 } from '@salidium/daemon';
 import type {
@@ -87,11 +86,20 @@ export function maintenancePhaseLabel(phase: string): string {
   return phase;
 }
 
-/** What the alerts say about the store: that nothing can be stored, and how it gets smaller. */
-export function storeAlertLines(alerts: LocalAlertState): string[] {
-  return alerts.active
-    .filter((one) => one.deduplicationKey === STORE_WRITE_ALERT || one.kind === 'database-size')
-    .map((one) => `${one.title}. ${one.detail}`);
+/** Each alert in words. Its id is said nowhere else, and `acknowledge` asks for it. */
+export function alertLines({ active }: LocalAlertState): string[] {
+  if (active.length === 0) return ['Alerts: none'];
+  return [
+    `Alerts: ${active.length} active`,
+    ...active.flatMap(({ id, state, title, detail }) =>
+      state === 'acknowledged'
+        ? [`  ${title}. ${detail} (acknowledged)`]
+        : [
+            `  ${title}. ${detail}`,
+            `    Put it aside until it is over: npx salidium maintenance acknowledge ${id}`,
+          ],
+    ),
+  ];
 }
 
 /**
@@ -281,7 +289,6 @@ export async function statusCommand(options: {
         );
         if (health.store.integrity === 'failed')
           process.stdout.write(`${storeDamageAdvice(health.daemon.state === 'running')}\n`);
-        for (const line of storeAlertLines(operations.alerts)) process.stdout.write(`${line}\n`);
         process.stdout.write(`Explanations: ${explanationStateLabel(explanations)}\n`);
         process.stdout.write(
           `Maintenance: ${health.maintenance ? `${maintenancePhaseLabel(health.maintenance.phase)} · ${health.maintenance.message}` : 'Idle'}\n`,
@@ -290,9 +297,7 @@ export async function statusCommand(options: {
           process.stdout.write(
             `Updating session history: ${health.historyUpdate.sessionsUpdated} of ${health.historyUpdate.sessionsTotal}${health.historyUpdate.state === 'paused' ? ' (paused)' : ''}\n`,
           );
-        process.stdout.write(
-          `Alerts: ${operations.alerts.active.length} active${operations.alerts.active.some((alert) => alert.state === 'acknowledged') ? ' (some acknowledged)' : ''}\n`,
-        );
+        for (const line of alertLines(operations.alerts)) process.stdout.write(`${line}\n`);
         process.stdout.write(
           `Desktop notifications: ${operations.config.values.alerts.nativeNotifications.value ? 'On' : 'Off'}\n`,
         );
@@ -634,7 +639,12 @@ export async function maintenanceCommand(
           signal: AbortSignal.timeout(2_000),
         },
       );
-      if (!response.ok) throw new Error(`alert acknowledgement failed (${response.status})`);
+      if (!response.ok)
+        throw new Error(
+          response.status === 404
+            ? `unknown alert: ${id}`
+            : `alert acknowledgement failed (${response.status})`,
+        );
       alerts = (await response.json()) as LocalAlertState;
     } else alerts = acknowledgeLocalAlert(salidiumHome, id);
     if (!options.quiet)
