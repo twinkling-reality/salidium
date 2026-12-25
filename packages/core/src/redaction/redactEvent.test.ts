@@ -546,6 +546,11 @@ describe('calls that touch a sensitive file', () => {
     expect(
       called({ kind: 'command', command }, 'Run: export DB_PASSWORD=hunter-Ho…'),
     ).not.toContain('hunter');
+    // Half a token looks like any word: only the whole command shows what it is.
+    const token = `ghp_${'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'}`;
+    const long = `curl -s 'https://api.example.org/v1/things?with=many&words=here' -H 'Accept: json' -H 'X-It: ${token}'`;
+    const title = `Run: ${long.slice(0, long.indexOf(token) + 12)}…`;
+    expect(called({ kind: 'command', command: long }, title)).not.toContain(token.slice(0, 12));
     expect(called({ kind: 'command', command: 'npm test' }, 'Run: npm test (+2 more)')).toContain(
       'Run: npm test (+2 more)',
     );
