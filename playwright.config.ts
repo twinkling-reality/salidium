@@ -30,7 +30,17 @@ export default defineConfig({
     },
     ...(fullBrowsers
       ? [
-          { name: 'firefox-desktop', use: { ...devices['Desktop Firefox'] } },
+          {
+            name: 'firefox-desktop',
+            use: {
+              ...devices['Desktop Firefox'],
+              // The page asks for a window group of its own. Playwright then loses about one opening in
+              // five in Firefox and waits for it forever, while the page itself is there.
+              launchOptions: {
+                firefoxUserPrefs: { 'browser.tabs.remote.useCrossOriginOpenerPolicy': false },
+              },
+            },
+          },
           { name: 'webkit-desktop', use: { ...devices['Desktop Safari'] } },
         ]
       : []),
