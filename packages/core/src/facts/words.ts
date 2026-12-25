@@ -158,7 +158,7 @@ const labels = {
   // Said to those who hear the page instead of seeing it
   bar: 'This page',
   another: 'Another agent',
-  recorded: 'Recorded',
+  recorded: 'Recorded by Salidium',
   table: 'Table',
   output: 'Output',
   command: 'Command',
