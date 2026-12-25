@@ -155,6 +155,13 @@ describe('the step that a complaint is about', () => {
     // Zsh runs these itself, and ends.
     ['echo *.zzz; npm test', '(eval):1: no matches found: *.zzz', ['echo *.zzz: ends']],
     ['[ -f *.zzz ]; npm test', '(eval):1: no matches found: *.zzz', ['[ -f *.zzz ]: ends']],
+    // Zsh takes `=name` for the place of a program, and ends whatever the step is.
+    ['npm test; echo === end', '(eval):1: == not found', ['echo === end: ends']],
+    ['ls ===; npm test', '(eval):1: == not found', ['ls ===: ends']],
+    ['[ $A == b ] && npm test', '(eval):1: = not found', ['[ $A == b ]: ends']],
+    // Of several it came to the first one, and to no other.
+    ['echo === a ===; ls; echo === b ===', '(eval):1: == not found', ['echo === a ===: ends']],
+    ['ls && echo *.zzz; echo *.zzz', '(eval):1: no matches found: *.zzz', []],
     ['for f in *.zzz; do rm $f; done', '(eval):1: no matches found: *.zzz', ['f in *.zzz: ends']],
     [
       'run() { npx eslint $1; }; run *.zzz; ls',
@@ -164,7 +171,7 @@ describe('the step that a complaint is about', () => {
   ])('%s', (command, line, steps) => {
     const { lost, ...found } = blamed(command, line);
     expect(found.steps).toEqual(steps);
-    expect(lost).toBe(false);
+    expect(lost).toBe(steps.length === 0);
   });
 
   it.each([

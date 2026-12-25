@@ -20,7 +20,7 @@ export interface Complaint {
   /**
    * What did not happen.
    * syntax: the shell could not read the command. Zsh then runs nothing of it, bash the lines before.
-   * pattern: no file fits a pattern, so the step with it never ran.
+   * pattern: no file fits a pattern, or no program `=name`, so the step with it never ran.
    * into: the shell could not open a file. The step that prints into it, reads or runs it never started.
    * program: a step ran and failed, or there is no such program or script.
    */
@@ -105,6 +105,9 @@ function ofShell(line: string): Found | undefined {
   if (pattern) return { about: 'pattern', program: '', names: [pattern] };
   const [, absent, unknown] = NOT_FOUND.exec(said) ?? [];
   if (absent ?? unknown) return failed(absent ?? unknown ?? '');
+  // `echo ===`: zsh takes a word that begins with `=` for the place of a program.
+  const place = /^(\S+) not found$/.exec(said)?.[1];
+  if (place) return { about: 'pattern', program: '', names: [`=${place}`] };
   return file === undefined ? undefined : { about: 'into', program: '', names: [file] };
 }
 
@@ -184,8 +187,16 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
       node.kind === 'function' ? [plain(node.words[0]?.text ?? '')] : [],
     ),
   );
+  /** Steps that run whatever became of those before them. */
+  const always = new Set(
+    tree.items.flatMap(({ node }, i) =>
+      /^[;&]?$/.test(tree.items[i - 1]?.joint ?? '') ? node : [],
+    ),
+  );
   for (const { about, program, names, times } of complaints) {
     const [name = ''] = names;
+    const endsZsh = ({ node, program: own }: (typeof nodes)[number]) =>
+      name.startsWith('=') || node.kind !== 'step' || RUN_BY_ZSH.test(own) || functions.has(own);
     const isNamed = ({ words }: (typeof nodes)[number]) => words.has(name);
     let found: typeof nodes = [];
     if (about === 'program') {
@@ -194,8 +205,12 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
       // After `cd a; cd a` it is the second that found nothing.
       if (program === 'cd') found = found.slice(-times);
       if (found.length === 0) found = own.filter(({ node }) => mayName(node.words, name));
-    } else if (about === 'pattern') found = nodes.filter(isNamed);
-    else if (about === 'into')
+    } else if (about === 'pattern') {
+      found = nodes.filter(isNamed);
+      const [first] = found;
+      // It came to the first of them, and to no other.
+      if (first && always.has(first.node) && endsZsh(first)) found = [first];
+    } else if (about === 'into')
       found = nodes.filter(
         ({ node, words, program: own }) =>
           isOpenedFor(node, name) ||
@@ -207,9 +222,9 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
       told.delete(program);
       continue;
     }
-    for (const { node, program: own } of found) {
-      const isOfShell = node.kind !== 'step' || RUN_BY_ZSH.test(own) || functions.has(own);
-      if (about === 'pattern') fates.set(node, isOfShell ? 'ends' : 'never');
+    for (const one of found) {
+      const { node } = one;
+      if (about === 'pattern') fates.set(node, endsZsh(one) ? 'ends' : 'never');
       else fates.set(node, about === 'into' && isOpenedFor(node, name) ? 'never' : 'failed');
     }
   }
