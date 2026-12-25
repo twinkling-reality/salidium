@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAMPLE_NOW, type ExampleName, examplePages } from '@salidium/core/testing/examplePages';
@@ -8,9 +8,11 @@ import {
   type PageMore,
   type PageWay,
   type SessionPage,
+  type SessionSummary,
 } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
+import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { pauseAfter, SessionPages } from './sessionPage.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
@@ -624,4 +626,190 @@ describe('a page that lies open', () => {
     late.applyRetention(new Date(now + day));
     expect(late.summaryOf(A)).toBeUndefined();
   });
+});
+
+describe('in a running daemon', () => {
+  let daemon: DaemonHandle;
+  afterEach(async () => daemon.stop());
+
+  it('says of a session that comes in what the example says, and follows it', async () => {
+    const { page: example } = examplePages.passed;
+    const [turn] = example.turns;
+    const userHome = join(dir, 'home');
+    const cwd = join(userHome, 'harbor');
+    const project = join(userHome, '.claude', 'projects', '-home-harbor');
+    mkdirSync(project, { recursive: true });
+    const session = '11111111-2222-4333-8444-555555555555';
+    const id = `claude-code:${session}`;
+    const file = join(project, `${session}.jsonl`);
+
+    // Now, because a session at work is one whose last entry is not long ago.
+    let time = Date.now() - 60_000;
+    let line = 0;
+    const record = (more: object) => {
+      time += 1_000;
+      line += 1;
+      return `${JSON.stringify({
+        cwd,
+        sessionId: session,
+        version: '2.1.233',
+        gitBranch: 'main',
+        userType: 'external',
+        entrypoint: 'cli',
+        isSidechain: false,
+        uuid: `u${line}`,
+        parentUuid: line > 1 ? `u${line - 1}` : null,
+        timestamp: new Date(time).toISOString(),
+        promptId: 'p1',
+        ...more,
+      })}\n`;
+    };
+    const agent = (content: object, stop = 'tool_use') =>
+      record({
+        type: 'assistant',
+        requestId: `r${line}`,
+        message: {
+          model: 'claude-opus-5',
+          id: `m${line}`,
+          type: 'message',
+          role: 'assistant',
+          content: [content],
+          stop_reason: stop,
+          usage: { input_tokens: 2, output_tokens: 10 },
+        },
+      });
+    const bash = (call: string, command: string, stdout: string) =>
+      agent({ type: 'tool_use', id: call, name: 'Bash', input: { command } }) +
+      record({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: call, content: stdout }],
+        },
+        toolUseResult: { stdout, stderr: '', interrupted: false, isImage: false },
+      });
+    const edit = (call: string, path: string) => {
+      const filePath = join(cwd, path);
+      const patch = { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] };
+      return (
+        agent({
+          type: 'tool_use',
+          id: call,
+          name: 'Edit',
+          input: { file_path: filePath, old_string: 'old', new_string: 'new' },
+        }) +
+        record({
+          type: 'user',
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: call, content: 'ok' }],
+          },
+          toolUseResult: { filePath, oldString: 'old', newString: 'new', structuredPatch: [patch] },
+        })
+      );
+    };
+    const asked = must(turn?.asked).text;
+    const answer = must(turn?.answer).text;
+    writeFileSync(
+      file,
+      record({ type: 'user', message: { role: 'user', content: asked } }) +
+        agent({ type: 'text', text: 'I look at how the mail gets its date first.' }),
+    );
+
+    daemon = await startDaemon({
+      home: join(dir, 'salidium'),
+      userHome,
+      port: 0,
+      providers: ['claude-code'],
+      gitEnrichment: false,
+      historyDays: 30,
+      logLevel: 'silent',
+    });
+    const get = (path: string, more: RequestInit = {}) =>
+      fetch(`http://127.0.0.1:${daemon.port}/api/sessions/${encodeURIComponent(id)}/${path}`, {
+        ...more,
+        headers: { Authorization: `Bearer ${daemon.token}` },
+      });
+    let page: SessionPage | undefined;
+    let answers = 0;
+    /** Asks as an open page does: with the version that it has, again and again. */
+    const until = (isThere: (is: SessionPage) => boolean) =>
+      vi.waitFor(
+        async () => {
+          const res = await get(`page?have=${encodeURIComponent(page?.version ?? '')}`);
+          if (res.status === 200) {
+            page = (await res.json()) as SessionPage;
+            answers += 1;
+          }
+          expect(page && isThere(page)).toBe(true);
+          return must(page);
+        },
+        { timeout: 20_000, interval: 20 },
+      );
+
+    expect(await until((is) => Boolean(is.turns[0]?.spoke))).toMatchObject({
+      state: 'works',
+      project: 'harbor',
+      facts: { known: 'nothing' },
+    });
+    appendFileSync(
+      file,
+      edit('mail-2', 'src/mail/arrival.ts') + edit('mail-3', 'test/arrival.test.ts'),
+    );
+    await until((is) => is.files.sum.files === 2);
+    // The end comes right after another entry.
+    appendFileSync(
+      file,
+      bash('mail-4', 'npm test', 'ℹ tests 48\nℹ pass 48\nℹ fail 0') +
+        bash('mail-5', "git commit -am 'Show the date'", '[main 4f2c1ab] Show the date'),
+    );
+    appendFileSync(file, agent({ type: 'text', text: answer }, 'end_turn'));
+    const hook = { session_id: session, transcript_path: file, cwd, hook_event_name: 'Stop' };
+    await fetch(`http://127.0.0.1:${daemon.port}/hooks/claude-code`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${daemon.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...hook, prompt_id: 'p1', last_assistant_message: answer }),
+    });
+    const last = await until((is) => is.state === 'answered');
+    const [run] = example.facts.runs;
+    expect(last).toMatchObject({
+      first: example.first,
+      program: 'claude-code',
+      requests: 1,
+      turns: [{ asked: { text: asked }, answer: { text: answer }, later: [] }],
+      facts: {
+        known: 'runs',
+        runs: [{ check: run?.check, command: run?.command, end: run?.end, counts: run?.counts }],
+        after: [{ changed: [], perhaps: [], wrote: [], others: [] }],
+        git: { commits: 1, last: { sha: example.facts.git.last?.sha, changedAfter: 0 } },
+      },
+      files: { sum: { files: example.files.sum.files } },
+    });
+    expect(last.files.list.map(({ path }) => path).sort()).toEqual(
+      example.files.list.map(({ path }) => path).sort(),
+    );
+    // An open page is not sent again for nothing.
+    expect(answers).toBeLessThanOrEqual(8);
+    expect((await get(`page?have=${encodeURIComponent(last.version)}`)).status).toBe(204);
+
+    const way = (await (await get('page/steps?turn=p1')).json()) as PageWay;
+    expect(way.entries.map((one) => (one.is === 'step' ? one.id : one.is))).toEqual([
+      'said',
+      'mail-2',
+      'mail-3',
+      'mail-4',
+      'mail-5',
+    ]);
+    const summaries = async () => {
+      const res = await fetch(`http://127.0.0.1:${daemon.port}/api/sessions/rows`, {
+        headers: { Authorization: `Bearer ${daemon.token}` },
+      });
+      return ((await res.json()) as { sessions: SessionSummary[] }).sessions;
+    };
+    await vi.waitFor(
+      async () =>
+        expect((await summaries())[0]?.row).toMatchObject({ state: 'answered', known: 'runs' }),
+      { timeout: 20_000, interval: 20 },
+    );
+  }, 60_000);
 });

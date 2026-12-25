@@ -2,9 +2,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   ROW_VERSION,
   type SessionLines,
+  type SessionPage,
   type SessionRow,
   type SessionSummary,
 } from '@salidium/protocol';
+import { GONE, SessionPages } from '../sessions/sessionPage.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 
 /** The list holds this many of the newest sessions, */
@@ -20,6 +22,32 @@ export interface PageAnswer {
   body?: unknown;
 }
 
+/** Who asks. A paired device reads and starts nothing. `gone` ends a question that is kept open. */
+export interface Reader {
+  paired?: boolean;
+  gone?: AbortSignal;
+}
+
+const OF_SESSION =
+  /^\/api\/sessions\/([^/]+)\/(put-away|another-agent|page(?:\/(?:more|turn|steps|step|lines))?)$/;
+
+const refused = (status: number, error: string): PageAnswer => ({ status, body: { error } });
+/** What was asked for, or that it is not there. */
+const found = (body: unknown, what: string): PageAnswer => {
+  // The page changed since the reader got its part. It asks for that part from the beginning.
+  if (body === GONE) return refused(409, `${what} is not where it was`);
+  return body === undefined ? refused(404, `unknown ${what}`) : { status: 200, body };
+};
+
+/** The page for a paired device: nothing that only the computer with Salidium on it can do. */
+const forPaired = (page: SessionPage): SessionPage => ({
+  ...page,
+  ask: { can: 'none', because: 'paired' },
+  ...(page.written.state === 'none' || page.written.state === 'off'
+    ? { written: { state: 'not-here' as const } }
+    : {}),
+});
+
 const digest = (value: unknown): string =>
   createHash('sha1').update(JSON.stringify(value)).digest('base64');
 
@@ -27,6 +55,7 @@ const digest = (value: unknown): string =>
 export class PageRoutes {
   private readonly registry: SessionRegistry;
   private readonly now: () => number;
+  private readonly pages: SessionPages;
   private readonly run = randomBytes(8).toString('hex');
   /** Rises with each change that a question finds. */
   private change = 0;
@@ -34,36 +63,104 @@ export class PageRoutes {
   /** What each session of the list looked like, and the change with which it began to. */
   private lines = new Map<string, { look: string; since: number }>();
 
-  constructor(registry: SessionRegistry, now: () => number = Date.now) {
+  constructor(
+    registry: SessionRegistry,
+    now: () => number = Date.now,
+    pages: SessionPages = new SessionPages(registry, { now }),
+  ) {
     this.registry = registry;
     this.now = now;
+    this.pages = pages;
   }
 
   /** Undefined when the way is not one of these. */
-  answer(method: string | undefined, url: URL): PageAnswer | undefined {
+  answer(
+    method: string | undefined,
+    url: URL,
+    reader: Reader = {},
+  ): PageAnswer | Promise<PageAnswer> | undefined {
     if (url.pathname === '/api/sessions/rows' && method === 'GET') {
       const lines = this.changedSince(url.searchParams.get('have') ?? '');
       return lines ? { status: 200, body: lines } : { status: 204 };
     }
-    const putAway = /^\/api\/sessions\/([^/]+)\/put-away$/.exec(url.pathname)?.[1];
-    if (putAway && (method === 'PUT' || method === 'DELETE')) {
-      let sessionId: string;
-      try {
-        sessionId = decodeURIComponent(putAway);
-      } catch {
-        return { status: 400, body: { error: 'invalid percent-encoding in path' } };
-      }
+    const [, name = '', what = ''] = OF_SESSION.exec(url.pathname) ?? [];
+    if (!what) return undefined;
+    let sessionId: string;
+    try {
+      sessionId = decodeURIComponent(name);
+    } catch {
+      return refused(400, 'invalid percent-encoding in path');
+    }
+    if (what === 'put-away' && (method === 'PUT' || method === 'DELETE'))
       return this.putAway(sessionId, method === 'PUT')
         ? { status: 204 }
-        : { status: 404, body: { error: 'unknown session' } };
+        : refused(404, 'unknown session');
+    if (what === 'another-agent' && (method === 'POST' || method === 'DELETE'))
+      return this.askAnother(method, sessionId, reader);
+    if (!what.startsWith('page') || method !== 'GET') return undefined;
+    if (what === 'page') return this.page(sessionId, url.searchParams.get('have'), reader);
+    if (!this.registry.summaryOf(sessionId)) return refused(404, 'unknown session');
+    return this.pressed(sessionId, what.slice('page/'.length), url.searchParams);
+  }
+
+  private async page(
+    sessionId: string,
+    have: string | null,
+    { paired, gone }: Reader,
+  ): Promise<PageAnswer> {
+    const page = await this.pages.answer(sessionId, have ?? undefined, gone);
+    if (page === 'same') return { status: 204 };
+    return found(page && paired ? forPaired(page) : page, 'session');
+  }
+
+  /** What a press on the page asks for. */
+  private pressed(sessionId: string, what: string, query: URLSearchParams): PageAnswer {
+    const { pages } = this;
+    const [id, after, step] = ['id', 'after', 'step'].map((name) => query.get(name) ?? '');
+    if (what === 'more') {
+      const of = query.get('of');
+      if (!after || (of !== 'turns' && of !== 'files'))
+        return refused(400, 'expected of=turns or of=files, and after');
+      return found(pages.more(sessionId, of, after), of === 'turns' ? 'request' : 'file');
     }
-    return undefined;
+    if (what === 'steps') {
+      const turn = query.get('turn');
+      if (step) return found(pages.steps(sessionId, { step }), 'step');
+      if (!turn) return refused(400, 'expected turn or step');
+      const way = pages.steps(sessionId, { turn, ...(after ? { after } : {}) });
+      return found(way, way === GONE ? 'entry' : 'request');
+    }
+    if (what === 'lines') {
+      const path = query.get('path');
+      return path ? found(pages.lines(sessionId, path), 'file') : refused(400, 'expected path');
+    }
+    if (!id) return refused(400, 'expected id');
+    return what === 'turn'
+      ? found(pages.turn(sessionId, id), 'request')
+      : found(pages.step(sessionId, id), 'step');
+  }
+
+  private async askAnother(
+    method: 'POST' | 'DELETE',
+    sessionId: string,
+    { paired }: Reader,
+  ): Promise<PageAnswer> {
+    if (paired) return refused(403, 'a paired device can only read');
+    if (!this.registry.summaryOf(sessionId)) return refused(404, 'unknown session');
+    const { another } = this.pages;
+    if (method === 'DELETE') {
+      another?.stop(sessionId);
+      return { status: 204 };
+    }
+    if (!another) return refused(409, 'no other agent can be started from here');
+    const because = await another.start(sessionId);
+    return because ? { status: 409, body: { because } } : { status: 202 };
   }
 
   /** A summary with what the new list shows beside it, where there is something. */
   line(summary: SessionSummary): SessionSummary {
     const row = this.rowOf(summary.id);
-    const away = this.awayOf(summary);
+    const away = this.pages.awayOf(summary);
     return {
       ...summary,
       ...(row ? { row } : {}),
@@ -84,12 +181,6 @@ export class PageRoutes {
     } else pages.restore(sessionId);
     this.registry.announce(sessionId);
     return true;
-  }
-
-  /** Work brings a session back. What Salidium itself records does not move `lastEventAt`. */
-  private awayOf({ id, lastEventAt = '' }: SessionSummary): string | undefined {
-    const away = this.registry.pages.putAwayOf(id);
-    return away && lastEventAt <= (away.lastEventAt ?? '') ? away.at : undefined;
   }
 
   private rowOf(sessionId: string): SessionRow | undefined {

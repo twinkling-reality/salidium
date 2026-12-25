@@ -77,6 +77,7 @@ import { MAX_INGEST_PAYLOAD_BYTES } from '../ingest/limits.ts';
 import { TriadBridge } from '../integrations/triadBridge.ts';
 import type { Logger } from '../logging/logger.ts';
 import { type createProjectMapRoutes, isProjectMapPath } from '../projectMap/routes.ts';
+import type { SessionPages } from '../sessions/sessionPage.ts';
 import { isUserSession, type SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { REST_IS_ERASED_LATER } from '../storage/eraseOutside.ts';
 import type { AppliedStorageDeletion } from '../storage/salidiumStore.ts';
@@ -87,6 +88,8 @@ export type AuthRealm = 'owner' | 'companion-readonly';
 
 export interface HttpServerDeps {
   registry: SessionRegistry;
+  /** The pages of the sessions, one for both listeners. */
+  pages?: SessionPages;
   hooks: HookIngress;
   token: string;
   /** Actual bound port (known only after listen when an ephemeral port is used). */
@@ -481,7 +484,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
   const { registry, hooks, token, log, companion } = deps;
   const tokenBuf = Buffer.from(token);
   const redactor = createRedactor();
-  const pageRoutes = new PageRoutes(registry);
+  const pageRoutes = new PageRoutes(registry, undefined, deps.pages);
   const fallbackTriadBridge = deps.triadBridge ?? new TriadBridge();
 
   const requestHandler = (req: IncomingMessage, res: ServerResponse) => {
@@ -1040,7 +1043,13 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     if (req.method === 'GET' && url.pathname === '/api/stream')
       return streamSummaries(res, url.searchParams.get('rows') === '1');
 
-    const page = pageRoutes.answer(req.method, url);
+    const gone = new AbortController();
+    res.once('close', () => gone.abort());
+    const page = await pageRoutes.answer(req.method, url, {
+      paired: authRealm === 'companion-readonly',
+      gone: gone.signal,
+    });
+    if (gone.signal.aborted) return;
     if (page) {
       if (page.body !== undefined) return json(res, page.status, page.body);
       res.writeHead(page.status).end();
@@ -1663,6 +1672,8 @@ function isAllowedCompanionApiPath(pathname: string): boolean {
     rest === 'changes' ||
     rest === 'state' ||
     rest === 'stream' ||
+    rest === 'page' ||
+    rest.startsWith('page/') ||
     rest.startsWith('raw/')
   ) {
     return true;

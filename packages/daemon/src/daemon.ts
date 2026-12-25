@@ -130,6 +130,7 @@ import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
 import { FULL_DISK_POLL_MS } from './sessions/rest.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
+import { SessionPages } from './sessions/sessionPage.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
 import { compactionShortage } from './storage/compactionRoom.ts';
 import {
@@ -431,6 +432,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     explainerChoice: () => ({ backend: stored.explainerBackend, model: stored.explainerModel }),
     ...(overrides.now ? { now: overrides.now } : {}),
   });
+  const pages = new SessionPages(registry, overrides.now ? { now: overrides.now } : {});
+  pages.follow();
   const explainerSettings = (): ExplainerSettings => {
     const active = activeExplainer();
     const usage = registry.explainerUsage();
@@ -578,6 +581,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     store,
     log,
     isLive: (sessionId) => registry.peek(sessionId) !== undefined,
+    makeRow: (state) => pages.renewRow(state),
+    onUnreadable: (sessionId) => registry.setUnreadable(sessionId),
     isPaused: updateHasToWait,
   });
   if (overrides.historyWarmup !== false) historyWarmup.count();
@@ -674,6 +679,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   };
   const collectAgain = () => {
     registry.pausedIntervals = readPausedIntervals(config.home);
+    pages.pausesChanged();
     collectionPaused = false;
     tailer.resume();
     storeTailer.resume();
@@ -957,6 +963,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     },
   };
   const serverDeps: HttpServerDeps = {
+    pages,
     companionAuth,
     triadBridge,
     storeRecords: {
@@ -1360,6 +1367,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     // still open. Stop accepting first, then terminate the authenticated loopback connections.
     server.closeAllConnections();
     await closed;
+    pages.close();
     registry.close();
     historyCleaning.leave();
     store.close();
@@ -1518,11 +1526,15 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     // What a stop in the middle of a deletion left.
     void eraseForgotten();
     if (overrides.historyWarmup !== false) {
-      historyCleaning.start();
-      void historyCleaning.sessionsSettled().then(() => {
-        if (!stopped) historyWarmup.start();
+      // The list says something about the work of the last days before the long work begins.
+      void historyWarmup.startRecent().then(() => {
+        if (stopped) return;
+        historyCleaning.start();
+        void historyCleaning.sessionsSettled().then(() => {
+          if (!stopped) historyWarmup.start();
+        });
+        void historyCleaning.settled().then(tidyStore);
       });
-      void historyCleaning.settled().then(tidyStore);
     }
 
     const sampleOperations = () => {

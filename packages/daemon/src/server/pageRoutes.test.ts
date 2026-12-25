@@ -9,16 +9,18 @@ import {
   ROW_VERSION,
   type SessionLines,
   SessionLinesSchema,
+  type SessionPage,
   type SessionSummary,
   SessionSummarySchema,
   type StreamMessage,
 } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
+import { type AnotherAgent, SessionPages } from '../sessions/sessionPage.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { createHttpServer, type HttpServerDeps } from './httpServer.ts';
-import { PageRoutes } from './pageRoutes.ts';
+import { type PageAnswer, PageRoutes } from './pageRoutes.ts';
 
 const NOW = Date.parse('2026-08-20T12:00:00.000Z');
 const DAY = 24 * 60 * 60_000;
@@ -94,10 +96,16 @@ function work(sessionId: string, ts = ago(0)): void {
   ]);
 }
 
+/** The list and the archive are answered at once. */
+const atOnce = (answer: ReturnType<PageRoutes['answer']>): PageAnswer | undefined => {
+  if (answer instanceof Promise) throw new Error('this answer comes later');
+  return answer;
+};
+
 function ask(have?: string, of = routes): SessionLines | undefined {
   const url = new URL('http://127.0.0.1/api/sessions/rows');
   if (have !== undefined) url.searchParams.set('have', have);
-  const answer = of.answer('GET', url);
+  const answer = atOnce(of.answer('GET', url));
   expect(answer?.status).toBe(answer?.body ? 200 : 204);
   return answer?.body as SessionLines | undefined;
 }
@@ -110,7 +118,7 @@ function mustAsk(have?: string): SessionLines {
 }
 
 const press = (method: string, id: string) =>
-  routes.answer(method, new URL(`http://127.0.0.1/api/sessions/${id}/put-away`))?.status;
+  atOnce(routes.answer(method, new URL(`http://127.0.0.1/api/sessions/${id}/put-away`)))?.status;
 
 const lineOf = (id: string) => mustAsk().sessions.find((session) => session.id === id);
 const idsOf = (lines: SessionLines) => lines.sessions.map(({ id }) => id);
@@ -296,6 +304,15 @@ const as = (token: string, method = 'GET') => ({
   headers: { Authorization: `Bearer ${token}` },
 });
 
+/** The listener for paired devices. */
+const WITH_DEVICE = {
+  companion: { config: () => ({ enabled: true, port: 0, allowedHosts: [] }) },
+  companionAuth: {
+    verify: (token: string) => (token === DEVICE ? { id: 'd1' } : undefined),
+    stillValid: () => true,
+  },
+} as unknown as Partial<HttpServerDeps>;
+
 describe('over HTTP', () => {
   it('answers with the list, and with nothing when nothing is new', async () => {
     add('s', 2, 60_000);
@@ -340,13 +357,7 @@ describe('over HTTP', () => {
 
   it('lets a paired device read the list and nothing else', async () => {
     add('s', 1, 60_000);
-    const base = await serve({
-      companion: { config: () => ({ enabled: true, port: 0, allowedHosts: [] }) },
-      companionAuth: {
-        verify: (token: string) => (token === DEVICE ? { id: 'd1' } : undefined),
-        stillValid: () => true,
-      },
-    } as unknown as Partial<HttpServerDeps>);
+    const base = await serve(WITH_DEVICE);
     const lines = await fetch(`${base}/api/sessions/rows`, as(DEVICE));
     expect(lines.status).toBe(200);
     expect(((await lines.json()) as SessionLines).ids).toEqual(['s0']);
@@ -359,5 +370,186 @@ describe('over HTTP', () => {
         method,
       ).toBe(403);
     expect(lineOf('s0')).not.toHaveProperty('away');
+  });
+});
+
+describe('the page over HTTP', () => {
+  const S = 'claude-code:s';
+  const of = (base: string, path: string) =>
+    `${base}/api/sessions/${encodeURIComponent(S)}/${path}`;
+  const command = { toolName: 'Bash', callId: 'c1', turnId: 't1' };
+
+  beforeEach(() => {
+    registry.ingest(S, [
+      event(S, ago(9_000), { kind: 'session.started', cwd: '/made-up/shop' }),
+      event(S, ago(8_000), { kind: 'turn.started', turnId: 't1', prompt: 'Show the price' }),
+      event(S, ago(7_000), {
+        kind: 'tool.called',
+        ...command,
+        title: 'Run the tests',
+        input: { kind: 'command', command: 'npm test' },
+      }),
+      event(S, ago(6_000), {
+        kind: 'tool.completed',
+        ...command,
+        isError: false,
+        result: {
+          kind: 'command',
+          exit: { code: 0, observation: 'explicit' },
+          outputExcerpt: 'all is well',
+          outputChars: 11,
+          truncated: false,
+        },
+      }),
+      event(S, ago(5_000), {
+        kind: 'turn.ended',
+        turnId: 't1',
+        outcome: 'completed',
+        lastMessage: 'The price is shown.',
+      }),
+    ]);
+  });
+
+  it('answers with the page, and with nothing when the reader has it', async () => {
+    const base = await serve();
+    const res = await fetch(of(base, 'page'), as(TOKEN));
+    expect(res.status).toBe(200);
+    const page = (await res.json()) as SessionPage;
+    expect(page).toMatchObject({ id: S, turns: [{ answer: { text: 'The price is shown.' } }] });
+    const again = await fetch(of(base, `page?have=${page.version}`), as(TOKEN));
+    expect([again.status, await again.text()]).toEqual([204, '']);
+    expect((await fetch(of(base, 'page'))).status).toBe(401);
+  });
+
+  it.each([
+    ['page/steps?turn=t1', { turn: 't1', entries: [{ id: 'c1' }], more: 0 }],
+    ['page/steps?step=c1', { turn: 't1', entries: [{ id: 'c1' }] }],
+    ['page/step?id=c1', { id: 'c1', printed: { text: 'all is well' } }],
+    ['page/turn?id=t1', { id: 't1', asked: { text: 'Show the price' } }],
+    ['page/more?of=turns&after=t1', { turns: [], more: 0 }],
+  ])('answers a press: %s', async (path, expected) => {
+    const res = await fetch(of(await serve(), path), as(TOKEN));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject(expected);
+  });
+
+  it.each([
+    ['page/steps', 400],
+    ['page/step', 400],
+    ['page/turn', 400],
+    ['page/lines', 400],
+    ['page/more?of=turns', 400],
+    ['page/more?of=commands&after=t1', 400],
+    ['page/steps?turn=t9', 404],
+    ['page/steps?step=c9', 404],
+    ['page/step?id=c9', 404],
+    ['page/turn?id=t9', 404],
+    ['page/lines?path=src/price.ts', 404],
+    // What stands behind an entry that is gone has to be asked for from the beginning.
+    ['page/steps?turn=t1&after=c9', 409],
+    ['page/more?of=turns&after=t9', 409],
+    ['page/more?of=files&after=src/price.ts', 409],
+    ['page/nothing', 404],
+  ])('says why there is no answer: %s, %i', async (path, status) => {
+    const base = await serve();
+    expect((await fetch(of(base, path), as(TOKEN))).status).toBe(status);
+    const unknown = `${base}/api/sessions/claude-code%3Anobody/${path}`;
+    expect((await fetch(unknown, as(TOKEN))).status).toBe(404);
+  });
+
+  it('knows no page of a session that is not there', async () => {
+    const base = await serve();
+    const unknown = `${base}/api/sessions/claude-code%3Anobody/page`;
+    expect((await fetch(unknown, as(TOKEN))).status).toBe(404);
+    expect((await fetch(`${base}/api/sessions/%E0%A4%A/page`, as(TOKEN))).status).toBe(400);
+  });
+
+  it('closes an open question when its reader goes', async () => {
+    let gone = () => {};
+    let begun = () => {};
+    const waits = new Promise<void>((resolve) => (begun = resolve));
+    const hasGone = new Promise<void>((resolve) => (gone = resolve));
+    const pages = new SessionPages(registry, {
+      clock: () => 0,
+      wait: (_, reader) =>
+        new Promise((resolve) => {
+          begun();
+          reader?.addEventListener('abort', () => {
+            gone();
+            resolve();
+          });
+        }),
+    });
+    const base = await serve({ pages });
+    const { version } = (await (await fetch(of(base, 'page'), as(TOKEN))).json()) as SessionPage;
+    work(S);
+    const reader = new AbortController();
+    const question = fetch(of(base, `page?have=${version}`), {
+      ...as(TOKEN),
+      signal: reader.signal,
+    });
+    await waits;
+    reader.abort();
+    await expect(question).rejects.toThrow();
+    await hasGone;
+    pages.close();
+  });
+
+  it('lets a paired device read all of it, and start and stop nothing', async () => {
+    const pressed: string[] = [];
+    const another: AnotherAgent = {
+      ask: () => ({ can: 'start', file: '/made-up/s.jsonl' }),
+      start: async (id) => void pressed.push(id),
+      stop: (id) => void pressed.push(id),
+    };
+    const pages = new SessionPages(registry);
+    pages.another = another;
+    const base = await serve({ ...WITH_DEVICE, pages });
+    const res = await fetch(of(base, 'page'), as(DEVICE));
+    expect(res.status).toBe(200);
+    const page = (await res.json()) as SessionPage;
+    expect(page.ask).toEqual({ can: 'none', because: 'paired' });
+    expect(page.written).toEqual({ state: 'not-here' });
+    for (const path of ['page/steps?turn=t1', 'page/step?id=c1', 'page/turn?id=t1'])
+      expect((await fetch(of(base, path), as(DEVICE))).status, path).toBe(200);
+    for (const method of ['POST', 'DELETE'])
+      expect((await fetch(of(base, 'another-agent'), as(DEVICE, method))).status, method).toBe(403);
+    expect(pressed).toEqual([]);
+    pages.close();
+  });
+
+  it('has a place for another agent', async () => {
+    const pages = new SessionPages(registry);
+    const base = await serve({ pages });
+    const press = async (method: string, path = of(base, 'another-agent')) => {
+      const res = await fetch(path, as(TOKEN, method));
+      return [res.status, res.status === 409 ? await res.json() : undefined];
+    };
+    const askIn = async () =>
+      ((await (await fetch(of(base, 'page'), as(TOKEN))).json()) as SessionPage).ask;
+    expect(await askIn()).toEqual({ can: 'none' });
+    expect((await press('POST'))[0]).toBe(409);
+    expect((await press('DELETE'))[0]).toBe(204);
+
+    const calls: string[] = [];
+    let because: 'busy' | undefined;
+    pages.another = {
+      ask: ({ id }) => ({ can: 'start', file: `/made-up/${id}.jsonl` }),
+      start: async (id) => {
+        calls.push(`start ${id}`);
+        return because;
+      },
+      stop: (id) => void calls.push(`stop ${id}`),
+    };
+    expect(await askIn()).toEqual({ can: 'start', file: `/made-up/${S}.jsonl` });
+    expect(await press('POST')).toEqual([202, undefined]);
+    because = 'busy';
+    expect(await press('POST')).toEqual([409, { because: 'busy' }]);
+    expect(await press('DELETE')).toEqual([204, undefined]);
+    expect(calls).toEqual([`start ${S}`, `start ${S}`, `stop ${S}`]);
+    const unknown = `${base}/api/sessions/claude-code%3Anobody/another-agent`;
+    expect((await press('POST', unknown))[0]).toBe(404);
+    expect((await press('GET'))[0]).toBe(404);
+    pages.close();
   });
 });
