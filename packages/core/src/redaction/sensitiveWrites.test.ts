@@ -139,6 +139,66 @@ describe('text on its way into a sensitive file', () => {
     expect(withoutSensitiveWrites(command)).toBe(command);
   });
 
+  const group = `cat > app/src/server.ts <<'E'\nexport const port = 80; // the "default"\nE
+python3 - <<'E'\nopen('app/config.py', 'w').write('PORT = 3000')\nE
+git commit -m "Set the port"`;
+  it.each([
+    ['if [ ! -d app ]; then', 'fi'],
+    ['if [ -d app ]; then\nnpm test -- -t "adds an item"\nelse', 'fi'],
+    ['for app in web admin; do', 'done'],
+    ['while true; do', 'done'],
+    ['setup() {', '}\nsetup "a b"'],
+    ['function setup {', '}\nsetup "a b"'],
+    ['(cd app', ')'],
+    ['{ cd app', '}'],
+    ['{ (cd app', '); }'],
+    ['case "$1 x" in\na) echo "it is a" ;;\nb)', ';;\nesac'],
+    ['npm ci && {', '} | tee "the log.txt"'],
+  ])('is left out in %j, and the text of nothing else there', (open, close) => {
+    const text = (line: string) =>
+      `${open}\n${group}\necho ${line} > .env\ncat >> .env <<'E'\n${line}\nE\n${group}\n${close}\necho "it is done"`;
+    const kept = withoutSensitiveWrites(text(`"${LINE}"`));
+    expect(kept).toBe(text(SUPPRESSED));
+  });
+
+  it.each([
+    [
+      `for app in web admin; do echo "${LINE}"; done | tee .env; echo "it is done"`,
+      'for app in web admin; do echo [-]; done | tee .env; echo "it is done"',
+    ],
+    [
+      `if true; then { echo "${LINE}"; } > .env; echo "it is done"; fi`,
+      'if true; then { echo [-]; } > .env; echo "it is done"; fi',
+    ],
+    [
+      `if true; then echo "it is so"; while read -r line; do echo "$line" >> .env; done <<'E'\n${LINE}\nE\nfi`,
+      `if true; then echo "it is so"; while read -r line; do echo [-] >> .env; done <<'E'\n[-]\nE\nfi`,
+    ],
+    [
+      `echo "${LINE}" | while read -r line; do echo "$line" >> .env; done`,
+      'echo [-] | while read -r line; do echo [-] >> .env; done',
+    ],
+    [`{ cat > .env; } <<'E'\n${LINE}\nE`, "{ cat > .env; } <<'E'\n[-]\nE"],
+    [
+      `for line in "${LINE}" B; do echo "$line" >> .env; done`,
+      `for line in '[-]' B; do echo [-] >> .env; done`,
+    ],
+    [
+      `body='${LINE}'; other='a b c'; printf '%s' "$body" > .env`,
+      `body='[-]'; other='a b c'; printf [-] > .env`,
+    ],
+    [
+      `put() { echo "$1" >> .env; }\nput "${LINE}"; echo "it is done"`,
+      `put() { echo [-] >> .env; }\nput '[-]'; echo "it is done"`,
+    ],
+    [
+      `lines() { echo "${LINE}"; }\nlines > .env; echo "it is done"`,
+      'lines() { echo [-]; }\nlines > .env; echo "it is done"',
+    ],
+  ])('is left out where it comes in from around it: %j', (command, kept) => {
+    expect(shown(command)).toBe(kept);
+  });
+
   it('hides each text for such a file and no other, in commands made of many parts', () => {
     let state = 7;
     const below = (n: number) => {
