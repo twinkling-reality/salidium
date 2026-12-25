@@ -11,6 +11,7 @@ import type {
 import { LocalAlertSchema, LocalAlertStateSchema } from '@salidium/protocol';
 import { daemonPaths } from '../config/daemonConfig.ts';
 import { REQUESTED_PAUSE } from '../ingest/collectionGaps.ts';
+import { readCollectionPause } from '../ingest/collectionState.ts';
 import { reusableBytes } from '../storage/compactionRoom.ts';
 import { STORAGE_LAYOUT_VERSION } from '../storage/sqliteEncoding.ts';
 import type { WriteFailure } from '../storage/writeFailure.ts';
@@ -250,7 +251,7 @@ function conditions(
       detail:
         snapshot.daemon.state === 'unresponsive'
           ? 'Salidium is running but not answering. What your agents do meanwhile is recorded once it answers again.'
-          : `Salidium is not running. ${laterReading(values.history.days.value)}`,
+          : `Salidium is not running. ${laterReading(values.history.days.value, home, now)}`,
       recoveryTitle: 'Salidium is running again',
       recoveryDetail: 'Recording has resumed. No action is needed.',
     });
@@ -268,7 +269,10 @@ function conditions(
 }
 
 /** What becomes of work done while Salidium is not running, given how far back a start reads. */
-export function laterReading(historyDays: number): string {
+function laterReading(historyDays: number, home: string, now: Date): string {
+  const until = readCollectionPause(home)?.manualUntil;
+  if (until && Date.parse(until) > now.getTime())
+    return `Your pause goes on: work done until ${until}, or until \`npx salidium resume\`, is not recorded, also not later.`;
   if (historyDays <= 0)
     return 'What your agents do meanwhile is not recorded, because reading earlier work is off (history.days is 0).';
   const days = historyDays === 1 ? 'a day' : `${historyDays} days`;
