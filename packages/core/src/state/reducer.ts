@@ -356,6 +356,8 @@ function closeTurn(
 }
 
 function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: ChangeLog) {
+  // Up to 0.9.0 the task that a Codex agent gave a helper was stored as a request.
+  if (e.agentId) return;
   if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt))
     state.internal = !state.ranElsewhere;
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;

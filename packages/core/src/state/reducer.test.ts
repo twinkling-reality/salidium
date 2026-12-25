@@ -726,6 +726,20 @@ describe('reducer: a code of -1 as 0.9.0 stored it for Codex', () => {
   });
 });
 
+describe('reducer: the task of a helper as 0.9.0 stored it for Codex', () => {
+  it('is no request of the person, and ends none', () => {
+    const b = new EventBuilder();
+    const { state } = run([
+      b.sessionStarted(),
+      b.turnStarted('Let a helper write euro on the label'),
+      { ...b.turnStarted('Write euro on the label'), agentId: 'h1' },
+    ]);
+    expect(state.turns.map(({ prompt, endedAt }) => [prompt, endedAt])).toEqual([
+      ['Let a helper write euro on the label', undefined],
+    ]);
+  });
+});
+
 describe('reducer: a removed line count that is unknown', () => {
   it('marks the file and the session for good, and never treats the count as exact again', () => {
     const b = new EventBuilder();
