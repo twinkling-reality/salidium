@@ -12,8 +12,8 @@ Salidium is built around five rules:
 2. **Evidence remains attributable.** Derived facts retain provider, session, record, and source
    references so a reader can inspect the supporting record when it is still available.
 3. **Unknown is a valid result.** Missing or ambiguous evidence is not converted into success.
-4. **The deterministic report works locally.** Storage, reduction, HTTP serving, and the interface
-   do not require a Salidium account or hosted service.
+4. **The local product is complete.** Storage, reduction, HTTP serving, and the interface do not
+   require a model, a Salidium account or a hosted service.
 5. **Provider-specific input stops at the adapter boundary.** The rest of the product consumes a
    canonical event protocol.
 
@@ -48,9 +48,9 @@ or changes OpenCode's configuration.
 - `packages/consumer-contract` owns the versioned read-only contract for other local tools. It
   depends on nothing else in the workspace; see [Consumer contract](#consumer-contract).
 - `packages/core` owns pure reduction (`state/reducer.ts`, `state/fidelity.ts`,
-  `state/fileChanges.ts`, `state/verificationReducer.ts`), adaptive canvas specification composition
-  (`canvas/composeCanvasSpec.ts`), projections, verification parsing, review rules, replay, and
-  redaction.
+  `state/fileChanges.ts`, `state/verificationReducer.ts`), the facts and the sentences of a session's
+  page (`facts/`), projections, verification parsing, review rules, replay, and redaction. The short
+  report for agents is composed in `canvas/composeCanvasSpec.ts`.
 - `packages/project-map` owns deterministic import scanning, module manifest resolution, and
   Ring 1 / Ring 2 blast-radius link extraction (`ExecutionLinks`).
 - `packages/adapter-kit` defines adapter-facing contracts.
@@ -59,13 +59,11 @@ or changes OpenCode's configuration.
   `ingest/tailer.ts`, `ingest/storeTailer.ts`), SQLite persistence (`storage/sqliteStore.ts`,
   `storage/sqliteSchema.ts`, `storage/sqliteEncoding.ts`), paced repository mapping
   (`projectMap/build.ts`), explanation scheduling, and the authenticated loopback server.
-- `packages/ui` renders the report and folds live changes from the daemon through modular canvas
-  lenses (`components/canvas/SessionCanvas.tsx`, `SystemArchitectureLens.tsx`,
-  `ProjectMapTopologySection.tsx`, `ExecutionSequenceLens.tsx`, `VerificationMatrixLens.tsx`,
-  `NarrativeLens.tsx`, `CanvasDesignInspector.tsx`), store slices (`store/appStore.ts`,
-  `store/storagePreferences.ts`, `store/sessionStoreHelpers.ts`), perceptual contrast guardrails
-  (`lib/visualPresets.ts`), and domain stylesheets (`styles/tokens.css`, `primitives.css`,
-  `app.css`, `canvas.css`, `inspector.css`, `timeline.css`, `modals.css`).
+- `packages/ui` renders the list of sessions (`components/sessions/`), the page of one session
+  (`components/session/`), Settings, the project map and the Explorer (`components/explorer/`). It
+  prints what the daemon sends and derives no fact of its own. `api/pageClient.ts` reads the list and
+  the page, `store/` holds what the browser remembers, and `styles/` holds one stylesheet for each of
+  these parts.
 - `packages/cli` owns setup, recovery commands, text output, and the single published bundle,
   organized into domain command handlers (`commands/service.ts`, `commands/ingest.ts`,
   `commands/projectMap.ts`, `commands/status.ts`, `commands/doctor.ts`, `commands/shared.ts`)
@@ -503,7 +501,7 @@ own local sessions without sending the corpus elsewhere.
 
 ## Optional generated explanation
 
-The deterministic report does not require a model. The optional explainer invokes the user's chosen
+The recorded facts do not require a model. The optional explainer invokes the user's chosen
 installed Claude Code or Codex CLI with a bounded, redacted evidence packet and a runtime-validated
 output schema. The invocation disables tools and treats session content as untrusted data.
 
@@ -530,12 +528,9 @@ runtime validation is unchanged, and the explanation's generator label names the
 `ollama` is chosen only explicitly: `auto` never selects it, and selecting it never falls back to
 a CLI when it cannot run.
 
-Personalization is a separate presentation layer. One bounded reader-authored note is kept in an
-owner-only local file. An explicit Personalize action saves the note and sends it with the
-already-generated technical Why/How diagram to the selected explanation agent. The returned
-wording is held in browser memory only: it is not appended to session events, checkpoints, exports,
-or a sync outbox. The original technical wording remains available, and clearing the profile removes
-the local preference file and cancels work in flight.
+Version 0.9.0 could rewrite an explanation in terms that the person had saved. The interface does not
+offer this any more. The saved terms stay in the owner-only file `personalization.json` until the
+person deletes them in Settings.
 
 ## Local security boundary
 
@@ -710,29 +705,33 @@ none it gives null rather than an empty list, because code can name a file in wa
 - **Cache.** Built maps are kept owner-only under `project-map/cache`, keyed by the opt-in record
   itself, bounded in entries and bytes, and deleted on revocation.
 
-### Adaptive session canvas and cognitive architecture
+### The page of a session and the list
 
-`@salidium/core` (`composeCanvasSpec.ts`) composes a `salidium.canvas-spec/v1` specification from
-observed session telemetry, `@salidium/project-map` `ExecutionLinks`, and optional model-generated
-explanations, binding every block reference against `collectValidCanvasRefs` so unverified references
-are stripped before rendering. `@salidium/ui` (`components/canvas/SessionCanvas.tsx` and its lens
-modules) renders the session overview and code map under the cognitive and perceptual invariants
-documented in [ADR 0006](decisions/0006-cognitive-visual-canvas-architecture.md):
+[ADR 0008](decisions/0008-one-page-for-a-session.md) records why a session has one page and no
+verdict.
 
-- **Strict 1:1 spatial node identity ($U \cap E = \emptyset, E \cap D = \emptyset$)**: Each touched
-  file appears once in `Edited Files`, never cloned into upstream `Imports` or downstream
-  `Dependents & Tests`. Internal edges between edited files are shown inline as linked edits.
-- **Unobstructed left-to-right causal flow**: Curves route from `Imports` -> `Edited Files` ->
-  `Dependents & Tests` with barycenter row ordering and no mid-gutter `L##` import line-number pills.
-- **Data-driven dynamic columns and progressive disclosure**: Column presence and titles (`Imports`,
-  `Imported Files`, `Imported Packages`, `Edited Files`, `Dependents & Tests`, `Related Tests`,
-  `Dependents`) adapt dynamically to the session's observed dependency graph. The person picks one of
-  four tabs (Brief, Overview, Steps, Checks) and, from the command menu, how much detail Overview
-  shows (summary, standard, full).
-- **Perceptual contrast guardrails (`salidium.canvas-style/v1`)**: `visualPresets.ts`
-  (`canvasStyleToInlineVars`) enforces OKLab lightness separation and WCAG relative luminance
-  contrast across the 3 elevation tiers (Canvas Backdrop, Section Container, and Inner Node Card) so
-  custom user fills, borders, and glass blur settings remain legible.
+- **Facts.** `packages/core/src/facts/pageOf.ts` derives a `SessionPage` from the reduced state of a
+  session. The page holds the requests and answers as they were written, the last run of each check
+  with what limits its result, what changed after that run, the changed files, and the number of steps.
+  A field that is absent means that the fact is not known, never that there was nothing.
+- **Sentences.** `packages/core/src/facts/words.ts` holds every sentence about a session. Each one
+  tests its own condition and returns nothing when the record does not support it. Its return type is
+  made only in that file, so a sentence written elsewhere does not compile where the interface or the
+  terminal prints one. `salidium show`, `salidium check-session` and the MCP tool
+  `salidium_check_session` print the same sentences.
+- **Rows.** `rowOf.ts` derives the row of the list from the page and from nothing else. `rowGroup`
+  assigns the group. The first fact in a fixed order that needs the person decides.
+- **Routes.** The daemon serves `GET /api/sessions/rows`, `/api/sessions/find` and
+  `/api/sessions/:id/page`. A reader sends the version it has and gets an empty answer when nothing
+  changed. Long texts, further files and steps are requested when the person opens them. A paired
+  device gets the same page without what only the computer can do.
+- **Storage.** Four tables hold the rows, the words for the search, the archived sessions and the
+  answers of another agent. They can be made again from the events, except the last two. The version of
+  the store did not change with them, so version 0.9.0 can open it again.
+- **Older outputs.** `salidium show --brief`, the MCP tool `salidium_get_brief` and the saved file of a
+  session keep their earlier fields and words, because other programs read them. The short report is a
+  `salidium.canvas-spec/v1` document from `composeCanvasSpec`, which drops every reference that names
+  nothing in the record.
 
 ### Intelligence sync foundation
 
@@ -803,4 +802,4 @@ do not.
   value. Cross-device recall remains gated on a released contract and an evaluated hosted consumer.
 
 These limitations are product constraints, not reasons to weaken the evidence model. Until a case
-can be supported, the report should say less or say unknown.
+can be supported, the page should say less or say unknown.
