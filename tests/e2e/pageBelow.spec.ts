@@ -12,7 +12,7 @@ import {
   test,
 } from './fixtures.ts';
 
-const { changedAfter, failed, long, numbers, passed, requests, withheld } = examplePages;
+const { changedAfter, failed, long, numbers, odd, passed, requests, withheld } = examplePages;
 const say = wordsIn(undefined);
 const main = (page: Page) => page.locator('main');
 const at = (page: Page, place: string) => page.locator(`[id="${place}"]`);
@@ -77,7 +77,14 @@ async function faults(page: Page) {
   return violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`);
 }
 
-for (const [name, example] of Object.entries({ long, numbers, requests, withheld, changedAfter }))
+for (const [name, example] of Object.entries({
+  long,
+  numbers,
+  odd,
+  requests,
+  withheld,
+  changedAfter,
+}))
   test(`below the answer, ${name} fits at every width with everything open, in every light`, async ({
     page,
     daemon,

@@ -449,7 +449,7 @@ p.sp-file .sp-go {
   }
 
   /* What came of a step or a request stands under it, because beside it there is no room. */
-  :is(.sp-step, .sp-turn) > summary {
+  :is(.sp-record .sp-step, .sp-turn) > summary {
     display: grid;
     grid-template-columns: 36px minmax(0, 1fr);
     gap: 0 12px;
