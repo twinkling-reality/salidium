@@ -151,7 +151,8 @@ test('after a new start one window gets the new key, and the others go on where 
     await word.fill('cents');
     await expect(list.locator('mark')).toHaveText(['cents']);
     const session = await open(`#/s/${encodeURIComponent(id)}`);
-    const main = session.locator('main');
+    // The gate is a `main` of its own, in front of the page that rests.
+    const main = session.locator('main.sp-session');
     await expect(main).toContainText('is rounded to whole cents now');
     await main.locator('summary').first().click();
     await main.evaluate((one) => one.scrollTo(0, 120));
