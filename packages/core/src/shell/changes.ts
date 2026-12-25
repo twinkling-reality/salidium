@@ -8,6 +8,7 @@ import {
   CLOSE,
   COMMA,
   END,
+  isOnlyValues,
   LOST,
   type Node,
   OPEN,
@@ -253,7 +254,10 @@ export class Changes {
     const isCheck = ruleFor(textOf(started)) !== undefined;
     if (!isCheck && isInstalled(program)) {
       if (this.namesItsFiles(nameIn(program), args, body)) return;
-    } else if (this.scriptIn({ text: program, raw: program, place: 0 }, this.here)) return;
+    } else {
+      const own = this.scriptIn({ text: program, raw: program, place: 0 }, this.here);
+      if (own !== undefined && isOfShell(own)) return;
+    }
     const unread = this.worksAside(args) ? undefined : unreadBy(started);
     if (unread) this.note(unread.what, unread.open);
   }
@@ -272,9 +276,10 @@ export class Changes {
     const has = (form: RegExp) => args.some((arg) => isOption(arg) && form.test(arg.raw));
     if (has(/^--dry-run$/)) return true;
     switch (name) {
+      // The text of a script that stands in the command is read as steps of their own.
       case 'eval':
+        return !args.every(({ text }) => isOnlyValues(text));
       case 'trap':
-        // Their text is read as steps of its own.
         return true;
       case 'read':
         for (const { text } of names) this.variables.set(plain(text), undefined);
@@ -365,9 +370,10 @@ export class Changes {
     }
     if (PYTHON.test(name)) return this.script(name, 'python', args, body);
     if (!SHELL.test(name)) return false;
-    // The text of a script that stands in the command is read as steps of their own.
+    const at = args.findIndex(({ raw }) => /^-[a-z]*c$/.test(raw));
+    if (at >= 0) return !isOnlyValues(args[at + 1]?.text ?? '');
     const [file] = names;
-    if (body || !file || args.some(({ raw }) => /^-[a-z]*c$/.test(raw))) return true;
+    if (body || !file) return true;
     const script = this.scriptIn(file, this.here)
       ? undefined
       : scriptName(names.map(({ text }) => plain(text)));
@@ -529,6 +535,9 @@ export class Changes {
 
 const PATCHED =
   /^(?:\*\*\* (Update|Add|Delete) File: (.+)|\*\*\* Move to: (.+)|--- (\S+)[^\n]*|\+\+\+ (\S+)[^\n]*)$/gm;
+
+/** Whether a script is one of the shell. Without a first line that says otherwise it is. */
+export const isOfShell = (script: string): boolean => !/^#!(?!.*\b(?:ba|z|da|k)?sh\b)/.test(script);
 
 /** `a.{js,ts}` is two words. */
 function spelledOut(word: Word): Word[] {

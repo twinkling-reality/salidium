@@ -95,8 +95,11 @@ export interface Node {
   noErrors?: true;
   /** What it complains of goes where its words go. */
   joined?: true;
-  /** Its here-documents, and what stands behind `<<<`. */
-  documents: Array<{ text: string; place: number }>;
+  /**
+   * Its here-documents, and what stands behind `<<<`. `isFilled`: the shell writes the values of
+   * variables into it before the step reads it.
+   */
+  documents: Array<{ text: string; place: number; isFilled?: true }>;
   /** What runs in `$( )`, backquotes and `<( )` of its words. */
   inside: Script[];
   parts: Script[];
@@ -246,7 +249,7 @@ class Reader {
       const last = this.match(new RegExp(`^${tabs ? '\\t*' : ''}${literally(end)}\\r?$`, 'gm'));
       const place = this.base + this.at;
       const text = this.text.slice(this.at, last?.index);
-      node.documents.push({ text, place });
+      node.documents.push({ text, place, ...(isText ? {} : { isFilled: true }) });
       if (!isText) node.inside.push(...this.scriptsIn(text, place));
       if (last) {
         this.at = last.index + last[0].length;
@@ -654,6 +657,10 @@ export const plain = (text: string): string =>
 
 /** Whether all of a word stands in the command: it holds no variable and no value of `$( )`. */
 export const isToldWhole = (text: string): boolean => !text.includes(VAR) && !text.includes(LOST);
+
+const VALUES = new RegExp(`${VAR}[^${END}]*${END}|${LOST}`, 'g');
+/** Whether nothing of a text stands in the command: it is one value, or several. */
+export const isOnlyValues = (text: string): boolean => text.replace(VALUES, '').trim() === '';
 
 /** All steps and blocks of a command, also those in functions and in `$( )`. */
 export function* nodesOf({ items }: Script): Generator<Node> {

@@ -203,7 +203,10 @@ const LOOKS = [
   './gradlew test',
   'cargo build',
   'node --test src/pay.js',
-  'eval "$(cat a)"',
+  "eval 'rm a.ts'",
+  "bash -c 'rm a.ts'",
+  // It is read as steps of its own where it runs.
+  "cat > /tmp/a.sh <<'E'\nrm a.ts\nE\n/tmp/a.sh",
 ];
 
 describe('a program that may change any file', () => {
@@ -228,6 +231,10 @@ describe('a program that may change any file', () => {
     ['npm run codegen', 'npm run codegen?'],
     ['bun run codegen', 'bun run codegen?'],
     ['sh scripts/gen.sh', 'scripts/gen.sh?'],
+    // Nobody knows the text that the shell reads.
+    ['eval "$(cat a)"', 'eval?'],
+    ['bash -c "$CMD"', 'bash?'],
+    ["cat > /tmp/a.py <<'E'\n#!/usr/bin/env python3\nmain()\nE\n/tmp/a.py", '/tmp/a.py?'],
     // What stands behind it is no script, but what the script reads.
     ["python3 gen.py <<'E'\n1,2\nE", 'gen.py?'],
   ])('is called by its name: %s', (command, name) => {

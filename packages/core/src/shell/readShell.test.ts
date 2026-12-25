@@ -189,6 +189,11 @@ describe('a here-document', () => {
     expect(found.map(({ text }) => text)).toEqual(texts);
     expect(reading.damaged).toBe(false);
   });
+
+  it('is filled by the shell unless its last word stands in quotes', () => {
+    const [cat] = stepsOf(readShell(`cat <<A <<'B' <<\\C\n$a\nA\n$b\nB\n$c\nC\n`));
+    expect(cat?.documents.map(({ isFilled }) => isFilled)).toEqual([true, undefined, undefined]);
+  });
 });
 
 describe('what cannot be read', () => {
