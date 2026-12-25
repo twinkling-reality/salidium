@@ -273,6 +273,8 @@ export interface Facts {
     commits: number;
     last?: { sha?: string; at: string; changedAfter: number };
     pushed?: string;
+    /** Of these the record does not show whether they were made. `at`: that of the last one. */
+    unsure?: { commits?: { n: number; at: string }; pushes?: { n: number; at: string } };
   };
   pauses: Array<{ from: string; to: string }>;
   /** The agent's own list. `open`: three at most. */

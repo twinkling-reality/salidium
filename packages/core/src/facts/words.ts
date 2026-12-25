@@ -511,6 +511,20 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   /** The page shows the day of its last request. */
   const shownOn = (page: SessionPage) => dayOf(page.turns.at(-1));
 
+  /** Commits or pushes of which nobody knows whether they were made. */
+  const unsure = (page: SessionPage, what: 'commits' | 'pushes') => {
+    const open = page.facts.git.unsure?.[what];
+    if (!open) return undefined;
+    const isPush = what === 'pushes';
+    const made = isPush ? 'went through' : open.n > 1 ? 'were made' : 'was made';
+    const when = at(open.at, shownOn(page));
+    const which =
+      open.n > 1
+        ? `${num(open.n)} ${what} ${made}, the last ${when}`
+        : `the ${isPush ? 'push' : 'commit'} ${when} ${made}`;
+    return s(`The record does not show whether ${which}.`);
+  };
+
   /** Of one that was only called nobody knows whether it began, or waits for a yes. */
   const openSince = (from: string, shown?: Shown, called?: true) =>
     `${called ? 'No result' : 'Running'} since ${moment(from, shown)}`;
@@ -1061,12 +1075,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     branch: ({ branch }: SessionPage) => (branch ? s(`Branch ${branch}.`) : undefined),
     commits(page: SessionPage) {
       const { commits, last } = page.facts.git;
-      if (!last)
+      const open = unsure(page, 'commits');
+      if (!last && !open)
         return page.files.sum.files ? s('No commit is recorded in this session.') : undefined;
+      if (!last) return open;
       const when = moment(last.at, shownOn(page));
-      if (commits > 1)
-        return s(`${num(commits)} commits, the last${last.sha ? ` ${last.sha}` : ''}, ${when}.`);
-      return s(`${last.sha ? `Commit ${last.sha}` : 'A commit'}, ${when}.`);
+      const known =
+        commits > 1
+          ? `${num(commits)} commits, the last${last.sha ? ` ${last.sha}` : ''}, ${when}.`
+          : `${last.sha ? `Commit ${last.sha}` : 'A commit'}, ${when}.`;
+      // The known one stands last, because `behind` goes on from there.
+      return s(open ? `${open} ${known}` : known);
     },
     /** One commit, at an earlier request. */
     commit: ({ sha, at: when }: { sha?: string; at: string }, shown?: Shown) =>
@@ -1077,8 +1096,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
             `${many(last.changedAfter, 'file')} changed after ${commits > 1 ? 'the last' : 'this'} commit.`,
           )
         : undefined,
-    pushed: (page: SessionPage) =>
-      page.facts.git.pushed ? s(`Pushed ${at(page.facts.git.pushed, shownOn(page))}.`) : undefined,
+    pushed(page: SessionPage) {
+      const { pushed } = page.facts.git;
+      const open = unsure(page, 'pushes');
+      if (!pushed) return open;
+      const known = `Pushed ${at(pushed, shownOn(page))}.`;
+      return s(open ? `${known} ${open}` : known);
+    },
     hole: (page: SessionPage, { from, to }: { from: string; to: string }) =>
       s(`You paused recording: ${span(from, to, shownOn(page))}.`),
     plan({ plan }: Facts) {

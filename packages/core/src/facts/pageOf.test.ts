@@ -381,6 +381,99 @@ describe('the last commit', () => {
   });
 });
 
+describe('a commit or a push that may never have been made', () => {
+  type Ran = [command: string, output?: string, exitCode?: number];
+  const saidOn = (page: SessionPage) => [say.commits(page), say.pushed(page)];
+  const said = (...commands: Ran[]) => saidOn(checks(...commands).page);
+  const edited = (tell: Tell) =>
+    say.commits(pageFrom(doing((b) => [b.edit('e1', '/repo/app/a.ts', 1, 1), ...tell(b)])));
+  const UNSURE = 'The record does not show whether the commit at 10:30 was made.';
+
+  it('is neither told nor denied where the end of the command hides it', () => {
+    expect(
+      edited((b) => [b.command('c1', 'git commit -qm x; git status --short', ' M a.ts')]),
+    ).toBe(UNSURE);
+    expect(said(['git commit -qm x || true'])).toEqual([UNSURE, undefined]);
+    expect(said(['git push -q; git status'])).toEqual([
+      undefined,
+      'The record does not show whether the push at 10:30 went through.',
+    ]);
+    const twice: Ran[] = [['git commit -qm x; ls'], ['git commit -qm y; ls']];
+    expect(said(...twice)[0]).toBe(
+      'The record does not show whether 2 commits were made, the last at 10:30.',
+    );
+  });
+
+  it('is told by the own line of Git, however the command ended', () => {
+    const [made, sent] = ['[main 4f1c2aa] x\n 1 file changed', '   1a2b3c4..4f1c2aa  main -> main'];
+    expect(said(['git commit -m x; git status', made])[0]).toBe('Commit 4f1c2aa, 10:30.');
+    expect(said(['git commit -m x && npm test', `${made}\n${FAILED}`, 1])[0]).toBe(
+      'Commit 4f1c2aa, 10:30.',
+    );
+    expect(said(['git push | tail -1', sent])[1]).toBe('Pushed at 10:30.');
+    // A fetch prints the same, with the name of the other side before the branch.
+    const fetched = '   1a2b3c4..4f1c2aa  main       -> origin/main';
+    expect(said(['git pull; git push -q; ls', fetched])[1]).toContain('does not show whether');
+  });
+
+  it('is open when a step behind it may have failed instead', () => {
+    expect(said(['git commit -qm x && npm test', FAILED, 1])[0]).toBe(UNSURE);
+    expect(said(['npm test && git commit -qm x', FAILED, 1])[0]).toBeUndefined();
+    expect(said(['git push', ' ! [rejected]  main -> main (fetch first)', 1])[1]).toBeUndefined();
+  });
+
+  const REFUSED = " ! [rejected]  main -> main\nerror: failed to push some refs to '../r.git'";
+
+  it('was not made where Git itself says so', () => {
+    const none = 'No commit is recorded in this session.';
+    for (const output of ['nothing to commit, working tree clean', 'fatal: not a git repository'])
+      expect(edited((b) => [b.command('c1', 'git commit -m x; ls', output)])).toBe(none);
+    expect(said(['git push; ls', REFUSED])[1]).toBeUndefined();
+  });
+
+  it('is not denied by the error of another step', () => {
+    expect(said(['git commit -qm x; git push', REFUSED, 1])).toEqual([UNSURE, undefined]);
+    expect(said(['git commit -qm x; cargo build', 'error: could not compile `a`', 1])[0]).toBe(
+      UNSURE,
+    );
+    expect(said(['git push -q; cargo build', 'error: could not compile `a`', 1])[1]).toContain(
+      'does not show whether',
+    );
+  });
+
+  it('is told as soon as the end of a command in the background is known', () => {
+    const ran = (...ends: Array<Parameters<typeof result>[0]>) =>
+      saidOn(
+        pageFrom(
+          doing((b) => [
+            began(b, 'c1', 'git commit -qm x && git push -q'),
+            ...ends.map((end) => b.toolCompleted('c1', 'Bash', result(end))),
+          ]),
+        ),
+      );
+    expect(ran({ background: true })).toEqual([UNSURE, expect.stringContaining('whether')]);
+    const over = { exit: { code: 0, observation: 'explicit' } } as const;
+    expect(ran({ background: true }, over)).toEqual(['A commit, 10:30.', 'Pushed at 10:30.']);
+  });
+
+  it('stands before the last commit that is known, and not after a later push', () => {
+    const all = said(
+      ['git commit -qm x; git push -q; ls'],
+      ['git commit -m y && git push', '[main 4f1c2aa] y'],
+    );
+    expect(all).toEqual([`${UNSURE} Commit 4f1c2aa, 10:30.`, 'Pushed at 10:30.']);
+  });
+
+  it('is open for a command that was stopped, and none for one that was refused', () => {
+    const ended = (cause: 'interrupted' | 'rejected') => (b: EventBuilder) => [
+      began(b, 'c1', 'npm test && git commit -qm x'),
+      { ...b.toolFailed('c1', 'Bash', '', undefined, true), cause },
+    ];
+    expect(edited(ended('interrupted'))).toBe(UNSURE);
+    expect(edited(ended('rejected'))).toBe('No commit is recorded in this session.');
+  });
+});
+
 describe('a check that did not run', () => {
   const calls = (b: EventBuilder) => [
     b.edit('e1', '/repo/app/a.ts', 1, 1),

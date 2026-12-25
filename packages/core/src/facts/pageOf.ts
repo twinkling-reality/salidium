@@ -245,7 +245,8 @@ function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
   const { commits, pushes } = state.git;
   const last = commits.at(-1);
   const pushed = pushes.at(-1)?.at;
-  if (!last) return { commits: 0, ...(pushed ? { pushed } : {}) };
+  const more = { ...(pushed ? { pushed } : {}), ...unsureOf(state, pushed) };
+  if (!last) return { commits: 0, ...more };
   const { sha, at, callId } = last;
   const seq = state.activities[callId ?? '']?.seqCompleted ?? 0;
   const later = files.filter(
@@ -255,8 +256,20 @@ function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
   return {
     commits: commits.length,
     last: { ...(sha ? { sha: sha.slice(0, 7) } : {}), at, changedAfter: later.length },
-    ...(pushed ? { pushed } : {}),
+    ...more,
   };
+}
+
+function unsureOf({ git }: RunState, pushed = ''): Pick<Facts['git'], 'unsure'> {
+  // What an earlier push did not send, a later one did.
+  const open = (git.unsure ?? []).filter(({ what, at }) => what === 'commit' || at > pushed);
+  const of = (kind: 'commit' | 'push') => {
+    const those = open.filter(({ what }) => what === kind);
+    return { n: those.length, at: those.at(-1)?.at ?? '' };
+  };
+  const [commits, pushes] = [of('commit'), of('push')];
+  if (!open.length) return {};
+  return { unsure: { ...(commits.n ? { commits } : {}), ...(pushes.n ? { pushes } : {}) } };
 }
 
 function planOf({ plan }: RunState): Pick<Facts, 'plan'> {
