@@ -205,6 +205,16 @@ function ask(core: Core, events: readonly StoredEvent[], command: string): Claim
   };
 }
 
+/** What Salidium says of each check of a command that an agent ran, and of nothing before it. */
+export function saidOf(
+  command: string,
+  { agent, end, output }: { agent: 'claude code' | 'codex'; end: number; output: string },
+  core: Core = CORE,
+): Claims['checks'] {
+  const exit = agent === 'codex' ? end : toldByClaude(command, end);
+  return ask(core, eventsOf(command, agent, { exit, output, names: [] }), command).checks;
+}
+
 /** Checks of another language. Whether they cover a file of TypeScript is open. */
 const ELSEWHERE = /^(?:pytest|unittest|mypy|go|cargo) /;
 const passed = ({ end, after }: Call) => end.exit === 0 && after !== undefined;
