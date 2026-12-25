@@ -174,6 +174,18 @@ test('a changed file in the facts leads to its lines and takes the keyboard alon
   await expect(file(page, path)).not.toHaveAttribute('open', '');
 });
 
+test('a run in the facts leads to its step, whose request is loaded first', async ({
+  page,
+  daemon,
+}) => {
+  const { answers } = await openPage(page, daemon, passed);
+  const id = passed.page.facts.runs[0]?.step ?? '';
+  await main(page).locator('.sp-facts .sp-cmd .sp-go').first().click();
+  await isOpen(step(page, id));
+  await expect(step(page, id).locator('> summary')).toBeFocused();
+  expect(answers.asked).toContain(`steps?step=${id}`);
+});
+
 test('older requests come on a press and stand before the others', async ({ page, daemon }) => {
   await openPage(page, daemon, requests);
   await page.locator('#earlier .sp-older > summary').first().click();

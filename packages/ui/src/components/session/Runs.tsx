@@ -18,6 +18,7 @@ import {
   Time,
   useAround,
 } from './parts.tsx';
+import { openStep } from './Way.tsx';
 
 type Group = ReturnType<typeof runGroups>[number];
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
@@ -42,8 +43,8 @@ export function Step({
       type="button"
       className="sp-go"
       onClick={() => {
-        if (step && goTo(placeOf.step(step))) return;
-        if (raw) openRaw(page.id, raw);
+        if (step) openStep(step);
+        else if (raw) openRaw(page.id, raw);
         else goTo(placeOf.way);
       }}
     >
