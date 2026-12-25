@@ -151,7 +151,9 @@ it.each([
   ['Exit code 137\n[Request interrupted by user for tool use]', 'interrupted'],
   ['Error: Permission for this action was denied by the Claude Code auto mode', 'denied'],
   ['Error: Permission to use Bash with command rm a has been denied.', 'denied'],
-])('takes no word that a command printed for a refusal of the command: %s', (text, cause) => {
+  ['Error: Permission to use Bash with command cd a\nrm b has been denied.', 'denied'],
+  ["Error: EACCES: permission denied, open '/srv/shop/prices.json'", 'error'],
+])('takes no word of a command or of the system for a refusal of the call: %s', (text, cause) => {
   expect(parseFailure(text, 'Bash').cause).toBe(cause);
 });
 

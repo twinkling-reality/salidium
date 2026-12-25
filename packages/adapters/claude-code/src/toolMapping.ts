@@ -492,7 +492,7 @@ function unfinishedIn(body: string): Unfinished | undefined {
   if (/^PreToolUse:\S+ hook error: |hook blocked|blocked by hook/i.test(body))
     return { cause: 'denied', byHook: true };
   if (
-    /^This command requires approval$|Permission (for this action was |to use .* )?denied|denied by the Claude Code|Blocked by classifier/i.test(
+    /^This command requires approval$|^Permission (?:for this action was |to use [\s\S]* )?denied|denied by the Claude Code|Blocked by classifier/i.test(
       body,
     )
   )
