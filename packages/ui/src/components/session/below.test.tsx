@@ -407,6 +407,31 @@ describe('Activity', () => {
     expect(shown.text()).not.toContain(say.andMore(half.more, 'step'));
   });
 
+  it('reads every part anew when the request has ended, with what was recorded late', async () => {
+    const last = long.page.turns.at(-1);
+    // Nothing in them is still at work.
+    const entries = (long.ways[0]?.entries ?? []).filter((one) => one.is === 'step');
+    const [step] = entries;
+    if (!last || !step) throw new Error('no steps');
+    const way = { turn: last.id, entries, more: 0 };
+    const half = { ...way, entries: way.entries.slice(0, 4), more: way.entries.length - 4 };
+    const others = long.page.turns.slice(0, -1);
+    const atWork = { ...last, answer: undefined, end: undefined };
+    const page = { ...long.page, turns: [...others, atWork] };
+    const shown = await open({ ...long, page, ways: [half] });
+    await shown.toggle(wayFold(shown));
+    shown.daemon.ways = [way];
+    await shown.press(say.andMore(half.more, 'step') ?? '');
+    const late = { ...step, id: 'late' };
+    shown.daemon.ways = [{ ...way, entries: [late, ...way.entries] }];
+    await shown.change({});
+    expect(shown.place(placeOf.step('late')) === undefined).toBe(true);
+    await shown.change({ turns: long.page.turns });
+    expect(shown.place(placeOf.step('late')) === undefined).toBe(false);
+    for (const { id } of entries.slice(0, 6))
+      expect(shown.place(placeOf.step(id)) !== undefined, id).toBe(true);
+  });
+
   it('begins a part anew when the entry before it is gone', async () => {
     const [way] = long.ways;
     if (!way) throw new Error('no steps');

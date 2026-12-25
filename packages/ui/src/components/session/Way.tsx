@@ -72,15 +72,26 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
     [client, id, turn.id],
   );
 
+  const isOver = turn.answer !== undefined || turn.end !== undefined;
+  const wasOver = useRef(isOver);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new version may hold new steps.
   useEffect(() => {
     if (!wanted) return;
     const known = latest.current;
     if (!known.length) void ask(0);
+    const isOverNow = isOver && !wasOver.current;
+    wasOver.current = isOver;
+    if (isOverNow && known.length > 1) {
+      // What was recorded late stands at its time, also in a part that seemed complete.
+      void (async () => {
+        for (const at of known.keys()) await ask(at);
+      })();
+      return;
+    }
     known.forEach((chunk, at) => {
       if (at === known.length - 1 || chunk.entries.some(isRunning)) void ask(at);
     });
-  }, [wanted, ask, version]);
+  }, [wanted, ask, version, isOver]);
 
   const seen = new Set<string>();
   const entries = chunks
