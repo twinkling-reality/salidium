@@ -52,6 +52,8 @@ export const REASONS = [
   'background',
   /** Its output was taken out, because it may hold a secret. */
   'withheld',
+  /** A script that is named after a check ended well, and no line tells what it checked. */
+  'script',
   /** Something behind it decided how the command ended. */
   'exit-hidden',
   /** Its results came through, and the line of a failure would not have. */
@@ -362,9 +364,7 @@ function cutOff({ command }: Known, { fail, code }: Open): Reason | undefined {
 function rowsOf(known: Known): CheckedRun[] {
   const { plan, conclusion, printed } = known;
   const { checks } = plan;
-  const candidates = checks.flatMap(({ script }, index) =>
-    conclusion.checks[index]?.fail && !script ? [index] : [],
-  );
+  const candidates = [...checks.keys()].filter((index) => conclusion.checks[index]?.fail);
   // An answer is no failure of anything, and neither is an end from outside.
   const isAsked = !known.isAnswer && !conclusion.checks.some((open) => cutOff(known, open));
   const { someFailed, suspects } =
@@ -378,14 +378,14 @@ function rowsOf(known: Known): CheckedRun[] {
     const open = conclusion.checks[index];
     if (!open || told.has(index)) continue;
     const summary = printed.results.get(index);
-    // Only what it prints shows that a script checks something.
-    if (check.script && !summary && !printed.perhaps.has(index)) continue;
     const row = summary
       ? byItsResult(known, index, check, open, summary)
       : byTheEnd(known, index, open, isFailed, suspects);
     if (row === 'maybe failed') maybe.push(index);
     else if (row) {
-      const reason = whyNothing(known, check, row);
+      // Only what it prints shows that a script checks something.
+      const isScript = check.script && !summary && row.end === 'pass';
+      const reason = isScript ? 'script' : whyNothing(known, check, row);
       if (reason) Object.assign(row, { end: 'unknown', caveats: [reason] });
       rows.push({ checks: [check], place: index, ...row });
     }

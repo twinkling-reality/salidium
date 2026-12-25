@@ -223,8 +223,7 @@ function whoFailed(
   const fits = (changed: Partial<Signs>) =>
     follow(plan, ending, { ...signs, ...changed }, budget) !== undefined;
   const ends = new Map(signs.ends);
-  // Of a script nobody knows whether it checks anything.
-  for (const [index, { script }] of plan.checks.entries()) if (!script) ends.set(index, 'ok');
+  for (const index of plan.checks.keys()) ends.set(index, 'ok');
   const someFailed = !fits({ ends });
   /** Whether it fits when all ended well, but for this one. */
   const isAlone = (bad?: number) =>

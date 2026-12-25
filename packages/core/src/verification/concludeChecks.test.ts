@@ -300,7 +300,7 @@ const IN_ZSH: readonly Command[] = [
     [0, '(eval):cd:1: no such file or directory: nowhere', 'passed'],
     [1, '(eval):cd:1: no such file or directory: nowhere', 'failed'],
   ],
-  ['npx tsc --noEmit nowhere/*.ts', [1, '(eval):1: no matches found: nowhere/*.ts', '']],
+  ['npx tsc --noEmit nowhere/*.ts', [1, '(eval):1: no matches found: nowhere/*.ts', 'left out']],
   ['set -euo pipefail; npx tsc --noEmit | tail -3; echo DONE', [0, 'DONE', 'passed or failed']],
 ];
 
@@ -308,8 +308,8 @@ const IN_BASH: readonly Command[] = [
   [
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a variable of the shell is the subject.
     'npx tsc --noEmit | tail -5; echo "${PIPESTATUS[0]}"',
-    [0, '0', 'passed or failed', 'passed'],
-    [0, '1', 'passed or failed', 'failed'],
+    [0, '0', 'passed'],
+    [0, '1', 'failed'],
   ],
   ['set -e\nnpx tsc --noEmit\necho DONE', [0, 'DONE', 'passed'], [1, '', 'failed']],
   [

@@ -310,6 +310,21 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['npm run lint; git status --short', 0, {}, 'npm run lint: unknown (exit-hidden)'],
   ],
   [
+    'B9: a script named after a check failed when it ended with an error, and else only its lines tell',
+    ['tests/run.sh', 1, { output: 'case 3: expected 4, got 5' }, 'tests/run.sh: fail'],
+    ['sh scripts/test.sh', 0, { output: 'all good' }, 'sh scripts/test.sh: unknown (script)'],
+    ['sh scripts/test.sh; ls', 0, {}, 'sh scripts/test.sh: unknown (exit-hidden)'],
+    ['sh scripts/test.sh', 0, { output: vitest(3) }, 'sh scripts/test.sh: pass 3/0'],
+    [
+      'sh scripts/test.sh && npx tsc --noEmit',
+      1,
+      { output: TSC },
+      'sh scripts/test.sh or tsc --noEmit: fail (failure-not-attributed)',
+    ],
+    // A script of another name is no check.
+    ['sh scripts/pack.sh', 1, {}],
+  ],
+  [
     'B12: make goes on behind an error that it was told to ignore, and the check failed all the same',
     ['make lint', 0, { output: 'make: [lint] Error 1 (ignored)' }, 'make lint: fail (exit-masked)'],
     [
@@ -1027,13 +1042,15 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'make test 2>&1 | tail -4; bin/check.sh 2026-12',
       0,
       { output: lines('-'.repeat(70), 'Ran 12 tests in 0.011s', '', 'OK', 'nothing odd') },
-      'make test: pass (exit-hidden) 12/0',
+      'make test: pass 12/0',
+      'bin/check.sh 2026-12: unknown (script)',
     ],
     [
       'make test 2>&1 | tail -4; bin/check.sh 2026-12',
       0,
       { output: lines('no such month', '', 'Ran 12 tests in 0.011s', '', 'OK') },
-      'make test: unknown (result-shared) 12/0',
+      'make test: pass (result-shared) 12/0',
+      'bin/check.sh 2026-12: unknown (script)',
     ],
   ],
   [
