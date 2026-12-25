@@ -85,6 +85,7 @@ export const placeOf = {
   earlier: 'earlier',
   changed: 'changed',
   way: 'way',
+  notice: 'notice',
 };
 
 /** Opens everything around a place and goes there. False: it is not on the page. */
@@ -102,19 +103,36 @@ export function goTo(place: string): boolean {
   return true;
 }
 
-/** A press that leads to another place on the page. */
+/** For those who hear the page. Nobody sees it, and who marks the words around it does not copy it. */
+export const Unseen = ({ children }: { children: string }) => (
+  <span className="sr-only sp-unseen">{children}</span>
+);
+
+/** Behind the words of a press: where it leads, or what it closes. */
+export const Ending = ({ children }: { children: string }) => <Unseen>{`, ${children}`}</Unseen>;
+
+function endingOf(place: string): string {
+  if (place === placeOf.way) return LABELS.toWay;
+  if (place === placeOf.changed) return LABELS.toFiles;
+  if (place === placeOf.earlier) return LABELS.toEarlier;
+  return place.startsWith(placeOf.file('')) ? LABELS.toFile : LABELS.toPart;
+}
+
+/** A press that leads to another place on the page. `down`: an arrow shows that it stands below. */
 export function Go({
   to,
-  className = '',
+  down = false,
   children,
 }: {
   to: string;
-  className?: string;
+  down?: boolean;
   children: ReactNode;
 }) {
   return (
-    <button type="button" className={`sp-go ${className}`.trim()} onClick={() => goTo(to)}>
+    <button type="button" className="sp-go" onClick={() => goTo(to)}>
       {children}
+      {down && <i aria-hidden="true">{'\u00a0↓'}</i>}
+      <Ending>{endingOf(to)}</Ending>
     </button>
   );
 }

@@ -1,7 +1,7 @@
 import { cut, LABELS } from '@salidium/core/facts';
 import type { Facts as Recordings, SessionPage } from '@salidium/protocol';
 import { Fragment, type ReactNode } from 'react';
-import { Absent, Go, keyed, placeOf, Recorded, Soft, Some, say } from './parts.tsx';
+import { Absent, Go, keyed, placeOf, Recorded, Soft, Some, say, Unseen } from './parts.tsx';
 import { Runs, Step, Theirs } from './Runs.tsx';
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -134,7 +134,7 @@ export function Facts({ page }: { page: SessionPage }) {
           <Row label={LABELS.changed}>
             {sum ? (
               <>
-                <Go to={placeOf.changed} className="is-down">
+                <Go to={placeOf.changed} down>
                   {sum}
                 </Go>{' '}
                 <span className="sp-count">{say.lines(files.sum, true)}</span>
@@ -158,8 +158,9 @@ export function Facts({ page }: { page: SessionPage }) {
         )}
         {way.steps > 0 && (
           <Row label={LABELS.steps}>
-            <Go to={placeOf.way} className="is-down">
-              {way.steps}
+            <Go to={placeOf.way} down>
+              <span aria-hidden="true">{way.steps}</span>
+              <Unseen>{say.many(way.steps, 'step')}</Unseen>
             </Go>
           </Row>
         )}

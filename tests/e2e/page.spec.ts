@@ -286,7 +286,7 @@ test('what a press takes away hands the keyboard on', async ({ page, daemon }) =
   await expect(main(page)).toContainText(PARAGRAPHS[39] ?? '');
   await expect(main(page).getByText(PARAGRAPHS[11] ?? '')).toBeFocused();
 
-  await press(main(page), LABELS.close).press('Enter');
+  await main(page).locator('.sp-help button').press('Enter');
   await expect(main(page).locator('.sp-help')).toHaveCount(0);
   await expect(main(page).locator('.sp-rest')).toBeFocused();
 
@@ -441,11 +441,19 @@ test('Archive goes on to the next session, and the line after it takes it back',
   await press(page, LABELS.putAway).click();
   await expect(main(page)).toContainText(request(numbers));
   const line = page.locator('.sp-notice');
-  await expect(line).toContainText(say.putAway(first.replace(/\.$/, '')));
+  const words = say.putAway(first.replace(/\.$/, ''));
+  await expect(line).toContainText(words);
+  await expect(page.getByRole('status').filter({ hasText: words })).toBeAttached();
   const { violations } = await new AxeBuilder({ page }).include('.sp-notice').analyze();
   expect(violations.flatMap((one) => one.nodes.map((n) => `${one.id} ${n.html}`))).toEqual([]);
-  await press(line, LABELS.takeBack).press('Enter');
-  await expect(line).toBeEmpty();
+  // From the page one step back leads to it.
+  await expect(main(page)).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  const back = press(line, LABELS.takeBack);
+  await expect(back).toBeFocused();
+  await expect(back).toHaveAccessibleDescription(words);
+  await page.keyboard.press('Enter');
+  await expect(line).toHaveCount(0);
   await expect(main(page)).toBeFocused();
   await expect.poll(() => sent).toEqual([`PUT ${id}`, `DELETE ${id}`]);
 });

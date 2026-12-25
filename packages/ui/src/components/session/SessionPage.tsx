@@ -18,9 +18,11 @@ import { Bar } from './Bar.tsx';
 import { Below } from './Below.tsx';
 import { Facts } from './Facts.tsx';
 import { More } from './More.tsx';
+import { NoticeLine } from './NoticeLine.tsx';
 import { useAsOpenPage } from './openPage.ts';
 import {
   Absent,
+  Ending,
   keyed,
   Left,
   notDone,
@@ -179,6 +181,7 @@ function Help({ names }: { names: boolean }) {
       {say.help(names, !paired).join(' ')}{' '}
       <button type="button" className="sp-press" onClick={closeHelp} data-once>
         {LABELS.close}
+        <Ending>{LABELS.ofHelp}</Ending>
       </button>
     </p>
   );
@@ -381,6 +384,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
         </Bar>
         <div className="sp-frame">
           <SessionsBeside current={id} now={now} />
+          <NoticeLine />
           <main
             className="sp-main sp-session session-content"
             tabIndex={-1}

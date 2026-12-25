@@ -57,7 +57,13 @@ export function Request({
           {nth && (
             <>
               {when && ' · '}
-              {last ? <Go to={placeOf.earlier}>{nth}</Go> : nth}
+              {last ? (
+                <Go to={placeOf.earlier} down>
+                  {nth}
+                </Go>
+              ) : (
+                nth
+              )}
             </>
           )}
         </Who>
