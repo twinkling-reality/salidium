@@ -329,7 +329,7 @@ function read(command: string): Reading {
 
 const WRITERS = new Set(['echo', 'printf', 'print']);
 const STREAM_EDITORS = /^(?:g?sed|perl|ruby|g?awk)$/;
-const IN_PLACE = /^(?:-[a-zA-Z]*i|--in-place|inplace$)/;
+const IN_PLACE = /^(?:-[a-zA-Z0-9]*i|--in-place|inplace$)/;
 /** An address and `d`, `p` or `q`, which sets nothing. */
 const ONLY_DELETES = /^(?:[\d$,]*|\/[^/=]*\/)[dpq]$/;
 /** Programs that write the file they are given. */
@@ -429,15 +429,17 @@ const isFileName = ({ text, call, nth }: ScriptText) =>
   namesFiles(text) ||
   (!text.includes('\n') && ((nth === 0 && OF_A_FILE.test(call.name)) || OF_FILES.test(call.name)));
 
-/** What a script sets in a sensitive file that it names, among the texts it holds. */
-function literals(script: string, from: number, executable: string): Edit[] {
-  if (!SCRIPT_WRITES.test(script)) return [];
-  const language: ScriptLanguage = executable.startsWith('python')
+const languageOf = (executable: string): ScriptLanguage =>
+  executable.startsWith('python')
     ? 'python'
     : /^(?:node|bun|deno|tsx)$/.test(executable)
       ? 'javascript'
       : 'other';
-  const texts = scriptTexts(script, language).map((one) =>
+
+/** What a script sets in a sensitive file that it names, among the texts it holds. */
+function literals(script: string, from: number, executable: string): Edit[] {
+  if (!SCRIPT_WRITES.test(script)) return [];
+  const texts = scriptTexts(script, languageOf(executable)).map((one) =>
     one.text.endsWith(ESCAPED) ? { ...one, text: one.text.slice(0, -1), to: one.to - 1 } : one,
   );
   const sensitive = new Set(texts.filter((one) => isSensitivePath(one.text)));
@@ -452,6 +454,18 @@ function literals(script: string, from: number, executable: string): Edit[] {
     const into = one.written?.into;
     if (into !== undefined && !moved && !isSensitivePath(into)) continue;
     out.push({ from: from + one.from, to: from + one.to });
+  }
+  return out;
+}
+
+/** What a script sets in a sensitive file itself, and what a command does that it holds as a text. */
+function given(script: string, from: number, executable: string, depth: number): Edit[] {
+  const out = literals(script, from, executable);
+  if (depth >= MAX_NESTED || !MAY_WRITE.test(script)) return out;
+  for (const one of scriptTexts(script, languageOf(executable))) {
+    if (!/\s/.test(one.text)) continue;
+    for (const edit of edits(one.text, depth + 1, '').edits)
+      out.push({ ...edit, from: edit.from + from + one.from, to: edit.to + from + one.from });
   }
   return out;
 }
@@ -508,7 +522,7 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
         stage.outputs.some(isTarget) || (call !== undefined && writesNamed(call, isTarget));
       const scripts = call && INTERPRETERS.test(call.executable) ? stage.given : [];
       for (const { from, to } of scripts)
-        out.push(...literals(command.slice(from, to), from, call?.executable ?? ''));
+        out.push(...given(command.slice(from, to), from, call?.executable ?? '', depth));
       // The text of a here-document can be a script itself, whatever it is given to.
       for (const { from, to, ended } of depth < MAX_NESTED ? stage.given : []) {
         if (!ended) continue;
@@ -540,7 +554,7 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
           const written = command.slice(part.from, part.to);
           const raw = part.kind === '"' ? written.replace(/\\(?=["\\$`])/g, ESCAPED) : written;
           if (call && part.kind !== '(' && INTERPRETERS.test(call.executable))
-            out.push(...literals(raw, part.from, call.executable));
+            out.push(...given(raw, part.from, call.executable, depth));
           const inner = edits(raw, depth + 1, quotes.replace(part.kind, ''));
           goesOn(inner.writes);
           for (const edit of inner.edits)
