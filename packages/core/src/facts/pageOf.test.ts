@@ -836,6 +836,7 @@ describe('what the agent reports', () => {
     expect(ending('npx vitest run | tail -1', { ...isOver, outputExcerpt: 'ok' })).toBeUndefined();
     const behind = 'Command running in background with ID: b1';
     expect(ending('npm run watch', { ...isOver, outputExcerpt: behind })).toBeUndefined();
+    expect(ending('npm run watch', { exit: { observation: 'unknown' } })).toBeUndefined();
     expect(ending('cat .env', { ...isOver, outputExcerpt: SUPPRESSED })).toBeUndefined();
     expect(says((b) => [began(b, 'c1', 'npm run watch')])).toBeUndefined();
     // One that printed something else, or nothing, is no such run.

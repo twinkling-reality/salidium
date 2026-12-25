@@ -722,7 +722,7 @@ export function wordsIn(zone: string | undefined) {
         ? s('Changed before that run')
         : undefined,
     yours: ({ yours }: ChangedFile) =>
-      yours && s('You had edited this file before the agent changed it.'),
+      yours && s('You changed the agent’s edit before you allowed it.'),
     outside({ outside }: Files) {
       if (!outside) return undefined;
       const { files, scratch } = outside;

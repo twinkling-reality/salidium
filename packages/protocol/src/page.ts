@@ -204,7 +204,7 @@ export interface ChangedFile {
   changes: number;
   /** The check after whose last run it changed. */
   late?: string;
-  /** The person had changed it before the agent did. */
+  /** The person changed an edit of the agent before allowing it. */
   yours?: true;
   /** It holds credentials, so its lines were never kept. */
   withheld?: true;

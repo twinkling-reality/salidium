@@ -1356,7 +1356,7 @@ const parcelFiles = [
 ];
 const numbers: Sketch = {
   shows:
-    'Numbers in a test file were changed, files outside the project, and a file the person had edited.',
+    'Numbers in a test file were changed, files outside the project, and an edit that the person changed.',
   id: 'numbers',
   project: 'parcel',
   span: ['23 11:02', '23 11:44'],

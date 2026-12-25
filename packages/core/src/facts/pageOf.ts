@@ -193,8 +193,11 @@ function planOf({ plan }: RunState): Pick<Facts, 'plan'> {
 /** Whether the record does not hold what a command printed. It may have been a run that passed. */
 function isUnseen({ input, result, errorExcerpt = '' }: Activity): boolean {
   if (input.kind !== 'command') return false;
-  const printed = result?.kind === 'command' ? result.outputExcerpt : errorExcerpt;
-  return !isOutput(printed) || isWithheld(printed) || !(result || errorExcerpt);
+  const [printed, isOver] =
+    result?.kind === 'command'
+      ? [result.outputExcerpt, result.exit.observation !== 'unknown']
+      : [errorExcerpt, errorExcerpt !== ''];
+  return !isOutput(printed) || isWithheld(printed) || !(printed.trim() || isOver);
 }
 
 /** The sentence with which the agent reports passing tests, when no run in the record may have. */

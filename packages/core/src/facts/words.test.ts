@@ -612,7 +612,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     long: Array(300).fill('Changed after the last run of npm test'),
   },
   earlier: { changedAfter: 'Changed before that run', atWorkLater: 'Changed before that run' },
-  yours: { numbers: 'You had edited this file before the agent changed it.' },
+  yours: { numbers: 'You changed the agent’s edit before you allowed it.' },
   outside: { numbers: '3 files outside the project, 2 of them in temporary folders' },
   withheld: { withheld: 'Not kept, because the file or the command can hold credentials.' },
   gap: {
