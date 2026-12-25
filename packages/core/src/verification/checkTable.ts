@@ -430,6 +430,14 @@ export function runsNoScript(text: string): boolean {
   );
 }
 
+/** The command of Git and its words, without what stands before it, as `-C x` and `--no-pager`. */
+export function gitWords(words: readonly string[]): readonly string[] {
+  let at = 0;
+  while (words[at]?.startsWith('-'))
+    at += /^(?:-[cC]|--git-dir|--work-tree|--namespace)$/.test(words[at] ?? '') ? 2 : 1;
+  return words.slice(at);
+}
+
 export interface GitWork {
   commit?: { amend: boolean };
   push?: true;
@@ -443,10 +451,7 @@ export function gitWorkOf(node: Node): GitWork | undefined {
   if (!node.words.some(({ raw }) => /(?:^|\/)git$/.test(raw))) return undefined;
   const { program = '', args = [] } = startedBy(node.words) ?? {};
   if (!/^(?:.*\/)?git$/.test(program)) return undefined;
-  let at = 0;
-  while (args[at]?.raw.startsWith('-'))
-    at += /^(?:-[cC]|--git-dir|--work-tree|--namespace)$/.test(args[at]?.raw ?? '') ? 2 : 1;
-  const sub = args[at]?.raw;
+  const [sub] = gitWords(args.map(({ raw }) => raw));
   const text = blanked(node.words);
   if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(text)) return undefined;
   if (sub === 'commit') return { commit: { amend: /\s--amend(?=\s|$)/.test(text) } };

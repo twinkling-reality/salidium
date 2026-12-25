@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest';
+import { nodesOf, readShell } from '../shell/readShell.ts';
+import { blame, complains, complaintsIn } from './complaints.ts';
+
+/** What is read from some lines, as `cd: api`. */
+const said = (...lines: string[]) =>
+  complaintsIn(lines).map(({ about, program, names, times }) =>
+    [
+      about === 'program' ? program : about,
+      ...(names.length > 0 ? [`: ${names.join(', ')}`] : []),
+      ...(times > 1 ? [` (${times})`] : []),
+    ].join(''),
+  );
+
+// Every line stood in the output of a real zsh, bash or program of macOS, but for those that say so.
+describe('what a shell says', () => {
+  it.each([
+    ['(eval):1: no matches found: src/*.bak', 'pattern: src/*.bak'],
+    ['zsh:1: bad pattern: [a', 'pattern: [a'],
+    ["(eval):1: parse error near `)'", 'syntax'],
+    ['zsh:1: unmatched "', 'syntax'],
+    ["bash: -c: line 0: syntax error near unexpected token `)'", 'syntax'],
+    ['bash: -c: line 0: unexpected EOF while looking for matching `"\'', 'syntax'],
+    ['bash: -c: line 1: syntax error: unexpected end of file', 'syntax'],
+    ['(eval):1: no such file or directory: out/a.log', 'into: out/a.log'],
+    ['zsh:1: is a directory: src', 'into: src'],
+    ['bash: out/a.log: No such file or directory', 'into: out/a.log'],
+    ['/bin/bash: line 3: out/a.log: Permission denied', 'into: out/a.log'],
+    ['zsh:1: permission denied: ./a.txt', 'into: ./a.txt'],
+    ['(eval):cd:1: no such file or directory: api', 'cd: api'],
+    ['zsh:cd:1: not a directory: a.txt', 'cd: a.txt'],
+    ['bash: line 0: cd: my api: No such file or directory', 'cd: my api'],
+    ['(eval):source:1: no such file or directory: env.sh', 'source: env.sh'],
+    ['zsh:.:1: no such file or directory: ./env.sh', '.: ./env.sh'],
+    ['zsh:[:1: integer expression expected: a', '['],
+    ["bash: line 0: return: can only `return' from a function or sourced script", 'return'],
+    ['zsh:1: command not found: gen', 'gen'],
+    ['zsh: command not found: gen', 'gen'],
+    ['bash: gen: command not found', 'gen'],
+    // A newer bash.
+    ['bash: line 1: gen: command not found', 'gen'],
+  ])('%s', (line, expected) => {
+    expect(said(line)).toEqual([expected]);
+  });
+});
+
+describe('what a program says that failed', () => {
+  it.each([
+    ['rm: src/a.ts: No such file or directory', 'rm: src/a.ts'],
+    ['rm: src: is a directory', 'rm: src'],
+    ['rm: src/ro: Directory not empty', 'rm: src/ro'],
+    ['mv: rename a b.ts to lib/a b.ts: No such file or directory', 'mv: a b.ts'],
+    ['mv: lib/zz is not a directory', 'mv: lib/zz'],
+    ['cp: a.ts and a.ts are identical (not copied).', 'cp: a.ts'],
+    ['mkdir: lib: File exists', 'mkdir: lib'],
+    ['wc: a.txt: open: No such file or directory', 'wc: a.txt'],
+    ['/bin/cat: a.txt: Permission denied', 'cat: a.txt'],
+    // Linux.
+    ["rm: cannot remove 'a.ts': No such file or directory", 'rm: a.ts'],
+    ['mkdir: cannot create directory ‘lib’: File exists', 'mkdir: lib'],
+    ["cp: -r not specified; omitting directory 'src'", 'cp: src'],
+    // Whatever it means, it is no name.
+    ['mv: illegal option -- z', 'mv'],
+    ['sort: No such file or directory', 'sort'],
+    ['sed: 1: "s/a', 'sed'],
+    ['make: *** [test] Error 1', 'make'],
+    ["make[1]: *** No rule to make target `gen'.  Stop.", 'make'],
+    ['fatal: not a git repository (or any of the parent directories): .git', 'git'],
+    ["fatal: pathspec 'src/a.ts' did not match any files", 'git: src/a.ts'],
+    ["error: pathspec 'topic' did not match any file(s) known to git", 'git: topic'],
+    ['fatal: bad source, source=src/a.ts, destination=lib/a.ts', 'git: src/a.ts'],
+    ['npm error Missing script: "gen"', 'npm: gen'],
+    ['npm ERR! missing script: gen', 'npm: gen'],
+    [' ERR_PNPM_NO_SCRIPT  Missing script: gen', 'pnpm: gen'],
+    ['error Command "gen" not found.', 'yarn: gen'],
+    ['error: Script not found "gen"', 'bun: gen'],
+  ])('%s', (line, expected) => {
+    expect(said(line)).toEqual([expected]);
+  });
+
+  it('names all files that Git lists below', () => {
+    const line = 'error: the following file has local modifications:';
+    const after = ['    src/a.ts', '    src/b.ts', '(use --cached to keep the file)'];
+    expect(said(line, ...after)).toEqual(['git: src/a.ts, src/b.ts']);
+    expect(said(line)).toEqual([]);
+  });
+
+  it('says the same once, and how often', () => {
+    const line = 'rm: a.ts: No such file or directory';
+    expect(said(line, 'rm: b.ts: No such file or directory', line)).toEqual([
+      'rm: a.ts (2)',
+      'rm: b.ts',
+    ]);
+  });
+});
+
+describe('a line that is no complaint of the command', () => {
+  it.each([
+    // The shell of a script, behind a package manager or make.
+    'sh: line 0: cd: api: No such file or directory',
+    'sh: vitest: command not found',
+    'scripts/gen.sh: line 3: cd: api: No such file or directory',
+    // Their own words stand in it, and they are not at its beginning.
+    '  zsh:1: command not found: gen',
+    'the shell says zsh:1: command not found: gen',
+    '✓ rm: a file that is not there',
+    'warm: rm: a.ts',
+    'error: something else',
+    'error: Cannot find module x',
+    'fatal: the build failed',
+    'Error: ENOENT: no such file or directory, open a.txt',
+    'zsh:1: no such user: x',
+    'cd: nothing before it',
+    `rm: ${'a'.repeat(2000)}: No such file or directory`,
+  ])('%#', (line) => {
+    expect(said(line)).toEqual([]);
+  });
+});
+
+/** The steps that the lines are about, as `cd api: failed`. */
+function blamed(command: string, ...lines: string[]) {
+  const tree = readShell(command);
+  const { fates, lost, told } = blame(tree, complaintsIn(lines));
+  const steps = [...nodesOf(tree)].flatMap((node) => {
+    const words = node.words.map(({ raw }) => raw).join(' ') || node.kind;
+    const fate = fates.get(node);
+    return fate ? [`${words}: ${fate}`] : [];
+  });
+  return { steps, lost, told };
+}
+
+describe('the step that a complaint is about', () => {
+  const NO_API = '(eval):cd:1: no such file or directory: api';
+
+  it.each<[command: string, line: string, steps: string[]]>([
+    ['cd api && npm test', NO_API, ['cd api: failed']],
+    ['cd "$DIR" && npm test', NO_API, ['cd "$DIR": failed']],
+    // The first one went there, and then there was no other one inside.
+    ['cd api && ls; cd api && npm test', NO_API, ['cd api: failed']],
+    ['rm a.ts; rm b.ts', 'rm: b.ts: No such file or directory', ['rm b.ts: failed']],
+    ['rm $OLD', 'rm: b.ts: No such file or directory', ['rm $OLD: failed']],
+    ['rm -r lib/', 'rm: lib/ro/a.ts: Permission denied', ['rm -r lib/: failed']],
+    ['mkdir a/b/c', 'mkdir: a/b: No such file or directory', ['mkdir a/b/c: failed']],
+    ['A=1 cp a.ts b.ts; ls', 'cp: illegal option -- z', ['A=1 cp a.ts b.ts: failed']],
+    ['npm run gen && npm test', 'npm error Missing script: "gen"', ['npm run gen: failed']],
+    ['gen && npm test', 'zsh:1: command not found: gen', ['gen: failed']],
+    ['./gen && npm test', 'zsh:1: no such file or directory: ./gen', ['./gen: failed']],
+    ['source env.sh; ls', 'bash: env.sh: No such file or directory', ['source env.sh: failed']],
+    // The shell opens the file before it starts the program.
+    ['npm test > a/b.log', '(eval):1: no such file or directory: a/b.log', ['npm test: never']],
+    ['{ ls; } > a/b.log', '(eval):1: no such file or directory: a/b.log', ['group: never']],
+    ['./a > ./a', 'zsh:1: permission denied: ./a', ['./a: never']],
+    ['ls *.zzz; npm test', '(eval):1: no matches found: *.zzz', ['ls *.zzz: never']],
+    // Zsh runs these itself, and ends.
+    ['echo *.zzz; npm test', '(eval):1: no matches found: *.zzz', ['echo *.zzz: ends']],
+    ['[ -f *.zzz ]; npm test', '(eval):1: no matches found: *.zzz', ['[ -f *.zzz ]: ends']],
+    ['for f in *.zzz; do rm $f; done', '(eval):1: no matches found: *.zzz', ['f in *.zzz: ends']],
+    [
+      'run() { npx eslint $1; }; run *.zzz; ls',
+      '(eval):1: no matches found: *.zzz',
+      ['run *.zzz: ends'],
+    ],
+  ])('%s', (command, line, steps) => {
+    const { lost, ...found } = blamed(command, line);
+    expect(found.steps).toEqual(steps);
+    expect(lost).toBe(false);
+  });
+
+  it.each([
+    // A script behind npm says the same words of its own files.
+    ['cp a.ts b.ts && npm test', 'cp: dist/x.js: No such file or directory'],
+    ['cd web && npm test', '(eval):cd:1: no such file or directory: api'],
+    ['rm $A; rm $B', 'rm: b.ts: No such file or directory'],
+    ['npm test', 'rm: b.ts: No such file or directory'],
+  ])('nobody: %s', (command, line) => {
+    expect(blamed(command, line)).toEqual({ steps: [], lost: false, told: [] });
+  });
+
+  it.each([
+    ['ls *.zzz; npx eslint *.zzz', '(eval):1: no matches found: *.zzz'],
+    ['ls $A; npm test', '(eval):1: no matches found: *.zzz'],
+    ['cat < a.txt; npm test', 'bash: a.txt: No such file or directory'],
+    ['ls; echo )', "bash: -c: line 0: syntax error near unexpected token `)'"],
+  ])('of the shell, and nobody knows of which step: %s', (command, line) => {
+    expect(blamed(command, line)).toEqual({ steps: [], lost: true, told: [] });
+  });
+
+  it('is each of them where it is said as often', () => {
+    const line = 'rm: a.ts: No such file or directory';
+    expect(blamed('rm a.ts; rm a.ts', line, line).steps).toEqual([
+      'rm a.ts: failed',
+      'rm a.ts: failed',
+    ]);
+    expect(blamed('rm a.ts; rm a.ts', line).steps).toEqual([]);
+  });
+
+  it('tells the programs of which nobody else complained', () => {
+    const [a, b] = ['rm: a.ts: No such file or directory', 'cp: c.ts: No such file or directory'];
+    expect(blamed('rm a.ts; cp $A $B; cp b.ts d.ts', a, b).told).toEqual(['rm', 'cp']);
+    expect(blamed('rm a.ts; cp x.ts d.ts', a, b).told).toEqual(['rm']);
+  });
+});
+
+describe('a program that says so when it fails', () => {
+  it.each([
+    'cd api',
+    'rm -r lib',
+    'make gen',
+    "sed -i '' s/a/b/ a.ts",
+    'git add -A',
+    'git -C api --no-pager log',
+  ])('%s', (command) => {
+    const [program = '', ...words] = command.split(' ');
+    expect(complains(program, words)).toBe(true);
+  });
+
+  it.each([
+    'grep -q a b.txt',
+    'npm test',
+    'node gen.js',
+    // Their end is an answer.
+    'git diff --exit-code',
+    'git rev-parse --verify main',
+    'git merge-base --is-ancestor a b',
+    'sed /x/q1 a.txt',
+  ])('not always: %s', (command) => {
+    const [program = '', ...words] = command.split(' ');
+    expect(complains(program, words)).toBe(false);
+  });
+});
+
+it('takes at most two and a half times as long for twice as many lines and steps', () => {
+  const LINES = [
+    'rm: a.ts: No such file',
+    '(eval):1: no matches found: *.a',
+    'zsh: a: ',
+    "rm: 'a ",
+  ];
+  const inputs = (count: number) => ({
+    lines: LINES.flatMap((line) => Array.from({ length: count }, (_, i) => `${line}${i}`)),
+    tree: readShell('rm a.ts$i; cd a; ls *.a1; '.repeat(count)),
+  });
+  const [short, twice] = [inputs(300), inputs(600)];
+  const timeFor = ({ lines, tree }: typeof short) => {
+    const from = process.cpuUsage();
+    blame(tree, complaintsIn(lines).slice(0, 100));
+    const { user, system } = process.cpuUsage(from);
+    return user + system;
+  };
+  timeFor(short);
+  // The middle of several pairs, because whatever else the computer does slows both of a pair.
+  const pairs = Array.from({ length: 15 }, () => timeFor(twice) / timeFor(short));
+  expect(pairs.sort((a, b) => a - b)[7]).toBeLessThan(2.5);
+});

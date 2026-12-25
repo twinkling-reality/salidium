@@ -1,0 +1,251 @@
+import {
+  LOST,
+  type Node,
+  nodesOf,
+  plain,
+  type Script,
+  STAR,
+  type Word,
+} from '../shell/readShell.ts';
+import { gitWords } from './checkTable.ts';
+
+/*
+ * What stands in an output when a step went wrong: the lines by which a shell or a package manager
+ * says that a step never started, and those by which a small program of the system says that it
+ * failed. `blame` finds the steps that they are about, and `complains` knows the programs that never
+ * fail without such a line.
+ */
+
+export interface Complaint {
+  /**
+   * What did not happen.
+   * syntax: the shell could not read the command. Zsh then runs nothing of it, bash the lines before.
+   * pattern: no file fits a pattern, so the step with it never ran.
+   * into: the shell could not open a file. The step that prints into it, or runs it, never started.
+   * program: a step ran and failed, or there is no such program or script.
+   */
+  about: 'syntax' | 'pattern' | 'into' | 'program';
+  /** Who says it, or which program is not there. */
+  program: string;
+  /** What it could not find, read or change, as far as it says so. */
+  names: string[];
+  /** How often it says so. */
+  times: number;
+}
+
+type Found = Omit<Complaint, 'times'>;
+
+/** A longer line is no complaint. */
+const MAX_LINE = 2000;
+
+/**
+ * The shell of the command: `(eval):1: `, `zsh:cd:1: `, `/bin/bash: line 3: cd: `. A line that begins
+ * with `sh: ` is of a script behind a package manager or make.
+ */
+const BY_SHELL =
+  /^(?:\(eval\)|(?:\S*\/)?(?:zsh|bash)): ?(?:-c: )?(?:line )?(?:([a-z.[]\w*):(?=\d))?(?:\d+: ?)?(?:(cd|pushd|return): )?(.*)$/;
+const REASON =
+  '(?:no such file or directory|not a directory|is a directory|permission denied|file exists|cannot overwrite existing file|directory not empty|operation not permitted)';
+/** Zsh names the file or the program behind the reason, bash before it. */
+const NOT_OPENED = new RegExp(`^${REASON}: (.+)$|^(.+): ${REASON}$`, 'i');
+const NOT_FOUND = /^command not found: (\S+)$|^(\S+): command not found$/;
+
+/** These begin a line with their name only when they fail. */
+const BY_PROGRAM =
+  /^(?:\S*\/)?(rm|mv|unlink|cp|ln|mkdir|rmdir|touch|chmod|ls|cat|head|tail|sed|sort|uniq|cut|wc|tee): (.+)$/;
+/** `x: No such file or directory`, `rename x to y: Permission denied`, `cannot remove 'x': ...` */
+const NAMED: readonly RegExp[] = [
+  /^rename (.+?) to /,
+  /(?:^| )['‘](.+?)['’]/,
+  new RegExp(`^(.+?): (?:open: )?${REASON}$`, 'i'),
+  /^(.+?) (?:is (?:not )?a directory|and .+ are (?:identical|the same file))/,
+];
+const BY_MAKE = /^g?make(?:\[\d+\])?: \*\*\* (.+)$/;
+/** A package manager has no script of this name. */
+const NO_SCRIPT: ReadonlyArray<readonly [manager: string, form: RegExp]> = [
+  ['npm', /^npm (?:ERR!|error) missing script: "?([\w:./-]+)/i],
+  ['pnpm', /^\s*\[?ERR_PNPM_NO_SCRIPT\w*\]?\s+missing script: "?([\w:./-]+)/i],
+  ['yarn', /^error Command "([\w:./-]+)" not found/],
+  ['bun', /^error: Script not found "([\w:./-]+)"/],
+];
+
+/** All complaints in an output, each once. */
+export function complaintsIn(lines: readonly string[]): Complaint[] {
+  const out = new Map<string, Complaint>();
+  for (const [at, line] of lines.entries()) {
+    if (line.length > MAX_LINE || !/: |^error /.test(line)) continue;
+    const found = ofShell(line) ?? ofProgram(line) ?? ofManager(line) ?? ofGit(line, lines, at);
+    if (!found) continue;
+    const key = [found.about, found.program, ...found.names].join('\n');
+    const known = out.get(key);
+    if (known) known.times += 1;
+    else out.set(key, { ...found, times: 1 });
+  }
+  return [...out.values()];
+}
+
+const failed = (program: string, name?: string): Found => ({
+  about: 'program',
+  program,
+  names: name === undefined ? [] : [name],
+});
+
+function ofShell(line: string): Found | undefined {
+  const [all, zsh, bash, said = ''] = BY_SHELL.exec(line) ?? [];
+  if (all === undefined) return undefined;
+  const [, behind, before] = NOT_OPENED.exec(said) ?? [];
+  const file = behind ?? before;
+  const word = zsh ?? bash;
+  if (word) return failed(word, file);
+  if (/^(?:parse error near|unmatched .$)/.test(said))
+    return { about: 'syntax', program: 'zsh', names: [] };
+  if (/\bsyntax error(?: near| on|:)|\bunexpected EOF\b/.test(said))
+    return { about: 'syntax', program: 'bash', names: [] };
+  const pattern = /^(?:no matches found|bad pattern): (.+)$/.exec(said)?.[1];
+  if (pattern) return { about: 'pattern', program: '', names: [pattern] };
+  const [, absent, unknown] = NOT_FOUND.exec(said) ?? [];
+  if (absent ?? unknown) return failed(absent ?? unknown ?? '');
+  return file === undefined ? undefined : { about: 'into', program: '', names: [file] };
+}
+
+function ofProgram(line: string): Found | undefined {
+  const [, program, said = ''] = BY_PROGRAM.exec(line) ?? [];
+  if (!program) return undefined;
+  for (const form of NAMED) {
+    const name = form.exec(said)?.[1];
+    if (name) return failed(program, name);
+  }
+  return failed(program);
+}
+
+function ofManager(line: string): Found | undefined {
+  if (BY_MAKE.test(line)) return failed('make');
+  for (const [manager, form] of NO_SCRIPT) {
+    const name = form.exec(line)?.[1];
+    if (name) return failed(manager, name);
+  }
+  return undefined;
+}
+
+/** Git does not say its name. Other programs begin with `error: ` too, so only its own words count. */
+function ofGit(line: string, lines: readonly string[], at: number): Found | undefined {
+  if (!/^(?:fatal|error): /.test(line)) return undefined;
+  if (/not a git repository|index\.lock/.test(line)) return failed('git');
+  if (/^error: the following file/.test(line)) {
+    const names: string[] = [];
+    for (let i = at + 1; /^\s+\S/.test(lines[i] ?? ''); i += 1) names.push(lines[i]?.trim() ?? '');
+    return names.length > 0 ? { about: 'program', program: 'git', names } : undefined;
+  }
+  const name =
+    /pathspec '(.+)' did not match/.exec(line) ??
+    /, source=(.+), destination=/.exec(line) ??
+    /^fatal: (?:git rm: |renaming |destination )'(.+?)'/.exec(line);
+  return name ? failed('git', name[1]) : undefined;
+}
+
+/**
+ * What a complaint means for a step. failed: it ended badly, whether it ran or its program was not
+ * there. never: the shell gave it up before it began. ends: the shell itself ended there.
+ */
+export type Fate = 'failed' | 'never' | 'ends';
+
+export interface Blame {
+  fates: ReadonlyMap<Node, Fate>;
+  /** The shell complains of something, and nothing tells of which step. */
+  lost: boolean;
+  /** Programs of which each complaint belongs to a step, so that no other step complained. */
+  told: string[];
+}
+
+/** With more of them nobody looks for the steps. */
+const MAX_COMPLAINTS = 100;
+const MAX_NODES = 2000;
+
+const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
+/** Zsh ends where it cannot make out the words of these, because it runs them itself. */
+const RUN_BY_ZSH =
+  /^(?:echo|print|printf|test|\[|cd|pushd|popd|export|local|typeset|declare|readonly|set|unset|shift|source|\.|eval|exec|builtin|:|true|false|read|let|trap|umask|wait|kill|type|which|alias|pwd|exit|return)$/;
+
+/** Finds the steps that the complaints are about. With more steps than complaints nothing follows. */
+export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
+  const fates = new Map<Node, Fate>();
+  const all = complaints.length > 0 ? [...nodesOf(tree)] : [];
+  if (all.length === 0 || all.length > MAX_NODES || complaints.length > MAX_COMPLAINTS)
+    return { fates, lost: complaints.some(({ about }) => about !== 'program'), told: [] };
+  const told = new Set(complaints.map(({ program }) => program));
+  let lost = false;
+  const nodes = all.map((node) => {
+    const words = node.words.map(({ text }) => plain(text));
+    const program = words.find((word) => !ASSIGNMENT.test(word)) ?? '';
+    return { node, words: new Set(words), program: node.kind === 'step' ? program : '' };
+  });
+  const functions = new Set(
+    nodes.flatMap(({ node }) =>
+      node.kind === 'function' ? [plain(node.words[0]?.text ?? '')] : [],
+    ),
+  );
+  for (const { about, program, names, times } of complaints) {
+    const [name = ''] = names;
+    const isNamed = ({ words }: (typeof nodes)[number]) => words.has(name);
+    let found: typeof nodes = [];
+    if (about === 'program') {
+      const own = nodes.filter((one) => one.program === program);
+      found = own.filter(isNamed);
+      // After `cd a; cd a` it is the second that found nothing.
+      if (program === 'cd') found = found.slice(-times);
+      if (found.length === 0) found = own.filter(({ node }) => mayName(node.words, name));
+    } else if (about === 'pattern') found = nodes.filter(isNamed);
+    else if (about === 'into')
+      found = nodes.filter(
+        ({ node, words, program: own }) =>
+          printsInto(node, name) ||
+          own === name ||
+          (/^(?:source|\.|bash|zsh)$/.test(own) && words.has(name)),
+      );
+    if (found.length === 0 || found.length > times) {
+      lost ||= about !== 'program';
+      told.delete(program);
+      continue;
+    }
+    for (const { node, program: own } of found) {
+      const isOfShell = node.kind !== 'step' || RUN_BY_ZSH.test(own) || functions.has(own);
+      if (about === 'pattern') fates.set(node, isOfShell ? 'ends' : 'never');
+      else fates.set(node, about === 'into' && printsInto(node, name) ? 'never' : 'failed');
+    }
+  }
+  return { fates, lost, told: [...told] };
+}
+
+const printsInto = ({ outputs }: Node, name: string) =>
+  outputs.some(({ text }) => plain(text) === name);
+
+/** Its value is not in the command, or the shell writes it otherwise. */
+const UNKNOWN = new RegExp(`[${STAR}-${LOST}]|^~`);
+
+/**
+ * Whether a program that was given these words can complain of this name: of a file in a folder that
+ * it was given, or of a value that the command does not tell. A script may say the same of a file of
+ * its own, and then the step here is not the one that failed.
+ */
+const mayName = (words: readonly Word[], name: string): boolean =>
+  name === '' ||
+  words.some(({ text }) => {
+    const path = plain(text).replace(/\/+$/, '');
+    return UNKNOWN.test(text) || name.startsWith(`${path}/`) || path.startsWith(`${name}/`);
+  });
+
+/** They nearly always say so when they fail. */
+const LOUD =
+  /^(?:source|\.|cd|pushd|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|g?make)$/;
+const LOUD_GIT =
+  /^(?:add|status|log|show|diff|reset|checkout|switch|restore|stash|branch|rev-parse|ls-files|mv|rm|fetch|tag)$/;
+
+/** Whether a program that was started with these words says so when it fails. */
+export function complains(program: string, words: readonly string[]): boolean {
+  if (program !== 'git')
+    // A script of `sed` may end with a number of its own.
+    return LOUD.test(program) && !(program === 'sed' && words.some((word) => /[qQ]\d/.test(word)));
+  // With these an end of 1 is an answer.
+  const asks = words.some((word) => /^(?:--quiet|--exit-code|--check|--verify)$/.test(word));
+  return LOUD_GIT.test(gitWords(words)[0] ?? '') && !asks;
+}
