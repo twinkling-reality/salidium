@@ -4,6 +4,7 @@ import { resultReader, sameFacts } from './facts.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
+import { withoutWrittenValues } from './writtenValues.ts';
 
 const base = {
   sessionId: 'claude-code:s',
@@ -103,6 +104,88 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(text).not.toContain('mango');
     expect(text).toContain(SUPPRESSED);
     expect(text).toContain((output.split('\n')[0] ?? '').split(/[ =:]/)[0]);
+  });
+
+  it.each([
+    ['PGPASSWORD=mango12345XY ./migrate', 'login with mango12345XY ok'],
+    ['curl -H "Authorization: Bearer mango12345XY" localhost:3000', 'token mango12345XY ok'],
+    ['psql "postgres://app:mango12345XY@db/x" -c "select 1"', 'password mango12345XY ok'],
+  ])('a password that the same command uses a second time: %s', (use, output) => {
+    const command = `echo "DB_PASSWORD=mango12345XY" >> .env && ${use}`;
+    expect(stored(command, ended(output)).command).not.toContain('mango');
+    expect(said(command, output)).not.toContain('mango');
+  });
+
+  it.each([
+    'xK9#mango$vL5!',
+    'mango3;kL9q',
+    'pa(mango)Wq71',
+    'k9{mango}77x',
+    'Tr0ub4dor|mango',
+    'a,b,mango',
+    'x<y>mango',
+  ])('a password with signs that no word holds: %s', (password) => {
+    for (const command of [
+      `cat > .env <<'EOF'\nDB_PASSWORD=${password}\nEOF\n./bin/show`,
+      `echo 'DB_PASSWORD=${password}' >> .env; ./bin/show`,
+      `python3 -c "open('.env', 'a').write('DB_PASSWORD=${password}')"`,
+    ])
+      expect(said(command, `now using ${password}\n`)).toBe(`now using ${SUPPRESSED}\n`);
+  });
+
+  it('a password of which the shell replaced a part', () => {
+    const command = 'echo "DB_PASSWORD=xK9#mango27$vL5!" >> .env; ./bin/show';
+    expect(said(command, 'now using xK9#mango27!\n')).not.toContain('mango');
+  });
+
+  it.each([
+    '\u001b[32mmango7x0001Lark\u001b[0m',
+    '**mango7x0001Lark**',
+    '\u201cmango7x0001Lark\u201d',
+    'mango7x0001Lark\u2026',
+    'mango7x0001Lark%',
+    'mango7x0001Lark.log',
+    'app-mango7x0001Lark-latest',
+    'x_mango7x0001Lark',
+    'set mango7x0001Larkdone',
+  ])('a value with a sign or a colour right beside it: %j', (output) => {
+    const command = 'R="mango7x0001Lark"; echo "REGION=$R" >> .env; ./bin/show';
+    expect(said(command, output)).not.toContain('mango');
+  });
+
+  it.each([
+    ['AUTH_PROVIDER=google', 'src/auth/google/login.test.ts > google login'],
+    ['REDIS_KEY_PREFIX=orders', 'src/orders/list.test.ts > orders'],
+    ['SSL_KEY_PATH=./certs/server/local.pem', 'src/server/certs.test.ts > server'],
+    ['JWT_KEY=./config/keys/jwt-public.pem', 'src/config/load.test.ts > config'],
+    ['KEYBOARD_THEME=compact', 'src/compact/menu.test.ts > compact menu'],
+    ['AUTHOR_NAME=glenda', 'src/glenda.test.ts > glenda'],
+  ])('but not an ordinary word whose setting is no secret: %s', (setting, name) => {
+    const output = ` FAIL  ${name}\n      Tests  1 failed | 8 passed (9)\n`;
+    expect(said(`echo "${setting}" >> .env && npx vitest run`, output, 1)).toBe(output);
+  });
+
+  it('nor a name that other names are made of', () => {
+    const output = ' Container shop-local1-db-1   Started  0.4s\n';
+    expect(
+      said('echo "COMPOSE_PROJECT_NAME=shop-local1" > .env && docker compose up', output),
+    ).toBe(output);
+  });
+
+  it('however many values are written', () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => `TEXT_${i}=the mango tree number ${i}`);
+    const command = `cat > .env <<'EOF'\n${lines.join('\n')}\nEOF\n./bin/show`;
+    expect(said(command, 'first the mango tree number 77, then done\n')).toBe(
+      `first ${SUPPRESSED}, then done\n`,
+    );
+  });
+
+  it('in a time that grows with its length, also with many signs at the end of a word', () => {
+    const command = 'echo "DB_PASSWORD=mango12345XY" >> .env; ./bin/show';
+    const from = process.threadCpuUsage();
+    withoutWrittenValues(command, `${'.'.repeat(60_000)}a`);
+    const { user, system } = process.threadCpuUsage(from);
+    expect((user + system) / 1000).toBeLessThan(500);
   });
 
   it.each([
