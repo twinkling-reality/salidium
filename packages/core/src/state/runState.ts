@@ -367,6 +367,9 @@ export interface Issue {
   resolvedSeq?: number;
 }
 
+/** A hook tells what happens at once, the record of the provider a moment later. */
+export type Way = 'hook' | 'record';
+
 export interface SubagentState {
   id: string;
   agentType?: string;
@@ -379,6 +382,12 @@ export interface SubagentState {
   returned?: boolean;
   /** Whether it runs beside the main agent. Absent: not known. */
   background?: boolean;
+  /** Which ways told a start. */
+  startedBy?: Way[];
+  /** When it was sent on after an end. An end from before that is old. */
+  sentOnAt?: string;
+  /** Its last ends, each with the ways that told it. */
+  ends?: Array<{ at: string; words: string; by: Way[] }>;
   /**
    * The record this lane's row is reading from: the report it wrote back, or the record that
    * started it when it never wrote one. Every other statement on the page can be opened; this
