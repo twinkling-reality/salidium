@@ -109,6 +109,54 @@ describe.each(all)('the page of the example %s', (_, example) => {
   });
 });
 
+describe('those who hear the page', () => {
+  /** The titles and the named boxes, one after the other. */
+  const heard = (html: string) =>
+    [...html.matchAll(/<(h[1-3]|aside|\w+(?= role="group"))([^>]*)>/g)].map(
+      ([sign, tag = '', attributes = ''], _, all) => {
+        const title = (id: string) =>
+          new RegExp(` id="${id}"[^>]*>(.*?)</h2>`, 's').exec(html)?.[1];
+        const [by] = /(?<=aria-labelledby=")[^"]+/.exec(attributes) ?? [];
+        const [label] = /(?<=aria-label=")[^"]+/.exec(attributes) ?? [];
+        const at = (all[_]?.index ?? 0) + sign.length;
+        const text = tag.startsWith('h')
+          ? html.slice(at, html.indexOf(`</${tag}>`, at))
+          : (label ?? title(by ?? '') ?? '');
+        return [tag.startsWith('h') ? tag : 'box', textOf(text)];
+      },
+    );
+
+  it('never hear the words of the agent as a part of the record', async () => {
+    const goesOn = say.goesOn(1) ?? '';
+    let long = 0;
+    for (const [name, example] of all) {
+      const { html } = await print(example);
+      if (!html.includes('class="sp-rest"') || !example.page.turns.at(-1)?.answer) continue;
+      const order = heard(html);
+      const facts = order.findIndex(([, words]) => words === say.recorded(example.page));
+      const [box, title, next] = order.slice(facts);
+      expect([box, title], name).toEqual([
+        ['box', say.recorded(example.page)],
+        ['h2', say.recorded(example.page)],
+      ]);
+      // Without a further part of the answer stands there only what the agent added to it.
+      if (next?.[0] === 'h3' || next?.[1] === goesOn) long += 1;
+      expect(next?.[0], name).not.toBe('h3');
+    }
+    expect(long).toBeGreaterThan(2);
+  });
+
+  it('hear a name for every shaded box', async () => {
+    for (const [name, example] of all) {
+      const { html } = await print(example);
+      const boxes = html.match(/<\w+(?=[^>]*class="[^"]*sp-(?:recorded|piece)\b)[^>]*>/g) ?? [];
+      expect(boxes.length, name).toBeGreaterThan(0);
+      for (const box of boxes) expect(box).toMatch(/aria-label(?:ledby)?="[^"]+"/);
+      expect(heard(html).filter(([, words]) => !words)).toEqual([]);
+    }
+  });
+});
+
 describe('the last answer', () => {
   it('stands open, whatever its length', async () => {
     for (const example of [examplePages.long, examplePages.requests, examplePages.heard]) {

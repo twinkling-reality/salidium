@@ -12,7 +12,7 @@ import {
 import type { ChangedFile, Hunk, Said, SessionPage, Words } from '@salidium/protocol';
 import { Fragment, type ReactNode } from 'react';
 import { Lines } from './FileLines.tsx';
-import { Gap, Go, keyed, Path, Printed, placeOf, Soft } from './parts.tsx';
+import { Gap, Go, keyed, Path, Printed, placeOf, Recorded, Soft } from './parts.tsx';
 import { Passage, Quoted, written } from './Quoted.tsx';
 
 /** The changed lines that belong under a passage: it names what was and what is now. */
@@ -193,12 +193,12 @@ export function Parts({
                 <Block block={block} gap={gap} />
               </Passage>
               {lines && (
-                <div className="sp-piece">
+                <Recorded className="sp-piece" of={lines.file.path}>
                   <p className="sp-piece-head">
                     <Path path={lines.file.path} />
                   </p>
                   <Lines {...lines} />
-                </div>
+                </Recorded>
               )}
             </Fragment>
           );
