@@ -122,6 +122,11 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
   const late = say.changedAfter(row);
   const more = say.andMore(row.more, 'check');
   const open = say.open(row);
+  const marks = say.marks(row, last);
+  const text = (of: readonly Mark[], between = '') => of.map((one) => one.text).join(between);
+  const plain = row.run && text(say.results(row.run), ', ');
+  // A result that counts only with what stands behind it is told as plainly as a late change.
+  const isLimited = plain && text(marks) !== plain && text(marks).startsWith(plain);
   return (
     <div className="sp-fact">
       {late && (
@@ -129,8 +134,8 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
           <Soft text={late} />
         </p>
       )}
-      <p>
-        <Line of={say.marks(row, last)} />
+      <p className={isLimited ? 'sp-late' : undefined}>
+        <Line of={marks} />
       </p>
       {more && <p>{more}</p>}
       {open && (

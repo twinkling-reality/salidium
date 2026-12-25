@@ -232,6 +232,22 @@ describe('the list of sessions', () => {
     },
   );
 
+  it('tells what limits a result as plainly as a late change', async () => {
+    for (const [one, isLimited] of [
+      [examplePages.odd, true],
+      [examplePages.blind, true],
+      [examplePages.passed, false],
+      [examplePages.whichFailed, false],
+    ] as const) {
+      const page = await open([exampleSummary(one)]);
+      const fact = say.fact(one.row, one.page.last ?? '');
+      const lines = Array.from(page.html().matchAll(/<p class="sp-late">(.*?)<\/p>/g), ([, line]) =>
+        textOf(line ?? ''),
+      );
+      expect(lines.includes(fact ?? 'none'), one.page.id).toBe(isLimited);
+    }
+  });
+
   it('names the program only where there are several', async () => {
     const one = await open([exampleSummary(passed), exampleSummary(failed)]);
     expect(one.html()).not.toContain('sp-by');
