@@ -41,10 +41,13 @@ const LISTED = 5;
 export type SessionRow = Pick<SessionSummary, 'id'> &
   Partial<Pick<SessionSummary, 'title' | 'cwd' | 'repoRoot'>>;
 
+/** What of a session the text was: its whole id, the start or end of that, or words. */
+type PickedBy = 'id' | 'part' | 'words';
+
 export type SessionPick<T extends SessionRow> =
-  | { kind: 'one'; session: T; by: 'id' | 'words' }
+  | { kind: 'one'; session: T; by: PickedBy }
   /** Newest first. */
-  | { kind: 'several'; sessions: T[]; by: 'id' | 'words' }
+  | { kind: 'several'; sessions: T[]; by: PickedBy }
   | { kind: 'none' };
 
 /**
@@ -67,9 +70,8 @@ export function pickSession<T extends SessionRow>(
       ? []
       : rows.filter((row) => own(row).startsWith(part) || own(row).endsWith(part));
   const words = provider ? [] : rows.filter((row) => hasWords(row, part));
-  const byId = whole.length > 0 ? whole : partly;
-  const sessions = byId.length > 0 ? byId : words;
-  const by = byId.length > 0 ? 'id' : 'words';
+  const [sessions, by]: [T[], PickedBy] =
+    whole.length > 0 ? [whole, 'id'] : partly.length > 0 ? [partly, 'part'] : [words, 'words'];
   const [session] = sessions;
   if (!session) return { kind: 'none' };
   return sessions.length === 1 ? { kind: 'one', session, by } : { kind: 'several', sessions, by };

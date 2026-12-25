@@ -26,7 +26,7 @@ import {
   type StorageDeletionScope,
 } from '@salidium/protocol';
 import { auditClaims, renderAudit } from '../auditClaims.ts';
-import { type BriefPayload, renderBriefReport, renderReport } from '../render.ts';
+import { type BriefPayload, plainLine, renderBriefReport, renderReport } from '../render.ts';
 import {
   findStoredSession,
   pickSession,
@@ -106,7 +106,7 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
    * means one session, so when two have it a person has to say which.
    */
   const pick = wanted ? pickSession(sessions, wanted) : undefined;
-  if (wanted && pick?.kind === 'several' && pick.by === 'id') {
+  if (wanted && pick?.kind === 'several' && pick.by !== 'words') {
     process.stderr.write(sessionNotPicked(wanted, pick));
     return 1;
   }
@@ -811,10 +811,10 @@ export async function runForgetCommand(
       return 1;
     }
     id = pick.session.id;
-    // Words can fit a session a person did not think of, and this cannot be taken back.
-    if (pick.by === 'words') {
+    // Words or a part of an id can fit a session a person did not think of, and this is for good.
+    if (pick.by !== 'id') {
       process.stderr.write(
-        `This matches ${arg}:\n  ${sessionLine(pick.session)}\nForgetting cannot be undone, so name it by its id: npx salidium forget ${id} --yes\n`,
+        `This matches ${plainLine(arg)}:\n  ${sessionLine(pick.session)}\nForgetting cannot be undone, so name it by its whole id: npx salidium forget ${id} --yes\n`,
       );
       return 2;
     }

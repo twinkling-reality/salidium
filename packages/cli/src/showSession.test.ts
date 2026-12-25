@@ -45,18 +45,22 @@ describe('which session a person named', () => {
     for (const text of [
       first.id,
       'aaaa1111-0000-4000-8000-00000000beef',
+      'AAAA1111-0000-4000-8000-00000000BEEF',
+    ])
+      expect(pickSession(rows, text), text).toEqual({ kind: 'one', session: first, by: 'id' });
+    for (const text of [
       'aaaa1111',
       'AAAA1111',
       '0000beef',
       'claude-code:aaaa1111',
       'claude-code:aaaa',
     ])
-      expect(pickSession(rows, text), text).toEqual({ kind: 'one', session: first, by: 'id' });
+      expect(pickSession(rows, text), text).toEqual({ kind: 'one', session: first, by: 'part' });
   });
 
   it('names both when two fit', () => {
     const pick = pickSession(rows, 'aaaa');
-    expect(pick).toEqual({ kind: 'several', sessions: rows, by: 'id' });
+    expect(pick).toEqual({ kind: 'several', sessions: rows, by: 'part' });
     if (pick.kind !== 'several') throw new Error('unreachable');
     expect(sessionNotPicked('aaaa', pick)).toBe(
       `more than one session matches aaaa. Name one by its id:\n  ${first.id}  "Fix the login"\n  ${second.id}  "Tidy the aaaa1111 notes"\n`,

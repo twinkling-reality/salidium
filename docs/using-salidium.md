@@ -632,7 +632,7 @@ blast-radius neighbors.
 Where a command takes a session, name it by its id, by the start or end of that id (at least four
 characters), or by words of its name, repository or path. When two fit, the command names both and does
 nothing. Two commands differ: `salidium show` takes the newest session that fits the words, and
-`salidium forget` deletes only by id, because that cannot be undone.
+`salidium forget` deletes only by the whole id, because that cannot be undone.
 
 | Command | Purpose |
 | --- | --- |

@@ -126,9 +126,10 @@ describe('a session in a command', () => {
     for (const named of ['bbbb3333', '0000f00d']) {
       output = '';
       const code = await run(named);
-      expect(code, output).toBe(name === 'forget without --yes' ? 2 : 0);
+      expect(code, output).toBe(name.startsWith('forget') ? 2 : 0);
       expect(output).toContain(MENU);
-      if (name === 'forget') break;
+      if (name.startsWith('forget'))
+        expect(output).toContain(`npx salidium forget ${MENU} --yes\n`);
     }
   });
 
@@ -216,12 +217,18 @@ describe('a session in a command', () => {
     expect(output).toBe(`Pinned: ${MENU}  "Widen the menu", in /work/menu\n`);
   });
 
-  it('is not forgotten by words alone, because that cannot be undone', async () => {
-    expect(await runForgetCommand('menu', true)).toBe(2);
-    expect(output).toContain(`npx salidium forget ${MENU} --yes`);
+  it('is forgotten only by its whole id, because that cannot be undone', async () => {
+    for (const named of ['menu', 'bbbb3333', '0000f00d', 'claude-code:bbbb3333']) {
+      output = '';
+      expect(await runForgetCommand(named, true)).toBe(2);
+      expect(output).toBe(
+        `This matches ${named}:\n  ${MENU}  "Widen the menu", in /work/menu\nForgetting cannot be undone, so name it by its whole id: npx salidium forget ${MENU} --yes\n`,
+      );
+    }
     expect(ids()).toHaveLength(3);
-    expect(await runForgetCommand('bbbb3333', true)).toBe(0);
-    expect(ids()).toEqual([LOGIN, NOTES]);
+    expect(await runForgetCommand(MENU, true)).toBe(0);
+    expect(await runForgetCommand(LOGIN.slice(12), true)).toBe(0);
+    expect(ids()).toEqual([NOTES]);
   });
 
   describe('whose deletion was stopped in the middle', () => {
