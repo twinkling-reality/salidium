@@ -499,6 +499,46 @@ describe('what a deletion leaves readable in the file', () => {
     expect(next.pagesAreClean()).toBe(false);
     next.close();
   });
+
+  it('is remembered when the disk has no room to note it, and what is stored is shown', () => {
+    const { store, close } = open();
+    write(store, 0, 3);
+    close();
+    raw((db) => db.exec(`UPDATE sessions SET updated_at = '${AT}' WHERE id = 's1'`));
+    const { prepare } = DatabaseSync.prototype;
+    const disk = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (sql.startsWith('DELETE FROM meta'))
+        throw Object.assign(new Error('database or disk is full'), { errcode: 13 });
+      return prepare.call(this, sql);
+    });
+    const full = new SqliteStore(path);
+    expect(full.listSessions()).toHaveLength(3);
+    expect(full.pagesAreClean()).toBe(false);
+    // The row of that session is the only sign, so it is not written over before it is noted.
+    expect(() => full.upsertSession(summary('s1'))).toThrow('full');
+    expect(() => full.forgetSession('s1')).toThrow('full');
+    disk.mockRestore();
+    // Writing the file anew starts with the rows, and is stopped in the middle.
+    const { exec } = DatabaseSync.prototype;
+    const stopped = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (/\bVACUUM\b/.test(sql)) throw new Error('stopped');
+      return exec.call(this, sql);
+    });
+    expect(() => full.rebuildPages()).toThrow('stopped');
+    stopped.mockRestore();
+    full.upsertSession(summary('s1'));
+    full.close();
+
+    const next = new SqliteStore(path);
+    expect(next.pagesAreClean()).toBe(false);
+    next.close();
+  });
 });
 
 it('takes 5,000 sessions out without their words, and erases these one at a time', () => {

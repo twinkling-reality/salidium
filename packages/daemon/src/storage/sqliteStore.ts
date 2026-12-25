@@ -158,6 +158,8 @@ const ERASED_BY_ROWS = [
 export class SqliteStore implements SalidiumStore {
   private readonly db: DatabaseSync;
   private readonly eventsHaveRowid: boolean;
+  /** An older version wrote to this store, and there was no room to note it. See `doubtPages`. */
+  private isInDoubt = false;
   private readonly stmts;
   private pageTables: PageTables | undefined;
   /** Forgotten sessions of which records are still in the file, read from it at the first use. */
@@ -315,7 +317,14 @@ export class SqliteStore implements SalidiumStore {
     this.stmts = this.prepareAll();
     this.stmts.setMeta.run('schema_version', String(SCHEMA_VERSION));
     if (!hadLegacyTables) this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
-    else this.doubtPages();
+    else
+      try {
+        this.doubtPages();
+      } catch (error) {
+        // On a full disk what is stored is still read and shown.
+        if (!writeFailure(error)) throw error;
+        this.isInDoubt = true;
+      }
     if (hasOptimizedStorageLayout(this.db))
       this.stmts.setMeta.run('storage_layout_version', String(STORAGE_LAYOUT_VERSION));
     this.stmts.pruneFingerprintConflicts.run(MAX_RAW_FINGERPRINT_CONFLICTS - 1);
@@ -859,6 +868,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   upsertSession(summary: SessionSummary): void {
+    if (this.isInDoubt) this.doubtPages();
     const updatedAt = ownTime(new Date().toISOString());
     const internal = isOwnSummary(summary) ? 1 : 0;
     this.stmts.upsertSession.run(
@@ -1662,6 +1672,7 @@ export class SqliteStore implements SalidiumStore {
 
   /** Takes sessions out of every list for good. What they recorded follows in `eraseForgotten`. */
   private takeOut(ids: readonly string[], deletedAt: string, cutoff: string, reason: string): void {
+    if (this.isInDoubt) this.doubtPages();
     for (const id of ids) {
       this.stmts.insertTombstone.run(id, ownTime(deletedAt), cutoff, reason);
       this.stmts.deleteSessionUsage.run(id);
@@ -2206,7 +2217,7 @@ export class SqliteStore implements SalidiumStore {
    * inside pages that are in use, where a row once was before the page was split.
    */
   pagesAreClean(): boolean {
-    return this.stmts.getMeta.get(PAGES_CLEAN_KEY) !== undefined;
+    return !this.isInDoubt && this.stmts.getMeta.get(PAGES_CLEAN_KEY) !== undefined;
   }
 
   /**
@@ -2236,11 +2247,13 @@ export class SqliteStore implements SalidiumStore {
   /** Notes that every page is clean, and that no session was written by an older version since. */
   private trustPages(): void {
     this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+    this.isInDoubt = false;
   }
 
   /** Before the file is written anew, or the longer times would split its full pages again. */
   private ownTimes(): void {
     this.transaction(() => {
+      this.doubtPages();
       for (const [table, column] of [
         ['sessions', 'updated_at'],
         ['session_tombstones', 'deleted_at'],
