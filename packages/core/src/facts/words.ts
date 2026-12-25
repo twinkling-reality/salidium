@@ -129,6 +129,8 @@ const labels = {
   steps: 'Steps',
   plan: 'Plan',
   agent: 'Agent',
+  /** A step whose command holds the text of a program, and nothing says what it does. */
+  script: 'Script',
   // Presses
   sessions: 'Sessions',
   next: 'Next',
