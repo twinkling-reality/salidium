@@ -197,6 +197,27 @@ describe('the last use of a session', () => {
   });
 });
 
+it('finds the call that a permission is asked for by its input when another has the same words', () => {
+  const hook = (hook_event_name: string, command: string, more: object = {}) =>
+    parseClaudeCodeHookPayload(
+      {
+        session_id: PID,
+        prompt_id: 'p1',
+        hook_event_name,
+        tool_name: 'Bash',
+        tool_input: { command, description: 'Run the tests' },
+        ...more,
+      },
+      { receivedAt: '2026-08-16T10:00:00.000Z' },
+    );
+  const state = reduce([
+    ...hook('PreToolUse', 'npm test', { tool_use_id: 'a' }),
+    ...hook('PreToolUse', 'sudo npm test', { tool_use_id: 'b' }),
+    ...hook('PermissionRequest', 'sudo npm test'),
+  ]);
+  expect(state.waits).toMatchObject([{ summary: 'Run the tests', callId: 'b' }]);
+});
+
 describe('work that ends after its call came back', () => {
   const started = (id: string, command: string) => [
     call(id, 'Bash', { command, run_in_background: true }),

@@ -146,6 +146,8 @@ export interface Activity {
   kind: ToolKind;
   title: string;
   input: ToolInput;
+  /** Kept while the call runs, for a permission request with the same mark. */
+  inputMark?: string;
   startedAt: string;
   endedAt?: string;
   durationMs?: number;

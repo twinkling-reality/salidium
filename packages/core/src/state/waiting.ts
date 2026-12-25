@@ -87,10 +87,13 @@ export function onPermissionRequested(
   const asked = calls.filter((a) => a.agentId === e.agentId);
   const running = asked.filter((a) => a.endedAt === undefined);
   const held = new Set(state.waits?.map(({ callId }) => callId));
-  // Of calls with the same words that began together the oldest asks first, and one that asks
-  // already does not again. One that began longer ago was left running, and is not asked for now.
+  // Of calls with the same words the one with the same input asks. Of several that began together
+  // the oldest asks first, and one that asks already does not again. One that began longer ago was
+  // left running, and is not asked for now.
   const next = (some: Activity[]) => {
-    const same = some.filter((a) => isAskedBy(a, e.summary));
+    const words = some.filter((a) => isAskedBy(a, e.summary));
+    const exact = words.filter((a) => a.inputMark === e.inputMark);
+    const same = exact.length > 0 ? exact : words;
     const free = same.filter((a) => !held.has(a.callId));
     const began = free.map((a) => Date.parse(a.startedAt));
     const left = began.findIndex((at, i) => i > 0 && (began[i - 1] ?? 0) - at > TOGETHER_MS);

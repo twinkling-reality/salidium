@@ -673,6 +673,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
     kind: e.input.kind,
     title: clip(e.title, 200),
     ...keptInput(e.input, state.cwd),
+    inputMark: e.inputMark,
     startedAt: e.ts,
     status: 'running',
     isError: false,
@@ -723,6 +724,7 @@ function upgradeLateToolCall(
   const resultOnlyPlaceholder = a.input.kind === 'other' && a.seqCompleted !== undefined;
   const candidateFidelity = callFidelity(e);
   rememberEventId(a, e.id);
+  if (a.status === 'running') a.inputMark ??= e.inputMark;
   if (a.input.kind !== 'other' && candidateFidelity <= (a.callFidelity ?? -1)) return;
   const previousInputKind = a.input.kind;
   const previousTurn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
@@ -903,6 +905,7 @@ function completeActivity(state: RunState, callId: string, e: StoredEvent): Acti
   if (a.status !== 'running') return a;
   a.endedAt = e.ts;
   a.seqCompleted = e.seq;
+  a.inputMark = undefined;
   rememberEventId(a, e.id);
   state.running = state.running.filter((id) => id !== callId);
   agentMovedOn(state, a.agentId, a.callId, e.ts);

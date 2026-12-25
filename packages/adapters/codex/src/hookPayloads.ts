@@ -1,6 +1,12 @@
 import { isAbsolute, join } from 'node:path';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
-import { asObject, asString, excerpt, pathArgumentMetadata } from '@salidium/adapter-kit';
+import {
+  asObject,
+  asString,
+  excerpt,
+  inputMark,
+  pathArgumentMetadata,
+} from '@salidium/adapter-kit';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -112,6 +118,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           toolName,
           input: mapped.input,
           title: mapped.title,
+          inputMark: markOf(p.tool_input),
         },
       ];
       const plan = planFromToolInput(toolName, p.tool_input);
@@ -221,6 +228,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           kind: 'permission.requested',
           toolName,
           summary: mapped.title,
+          inputMark: markOf(p.tool_input),
         },
       ];
     }
@@ -337,6 +345,9 @@ export function mapCodexToolInput(
   }
   return { input: { kind: 'other', summary: toolName }, title: toolName };
 }
+
+/** A request adds to the input of its call the reason that the agent gives. */
+const markOf = (input: unknown) => inputMark({ ...asObject(input), description: undefined });
 
 function planFromToolInput(
   toolName: string,

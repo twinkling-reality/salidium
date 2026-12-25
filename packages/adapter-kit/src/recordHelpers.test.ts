@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   excerpt,
+  inputMark,
   normalizeProviderTimestamp,
   parseMarkdownPlan,
   pathArgumentMetadata,
@@ -123,6 +125,16 @@ describe('excerpt', () => {
     expect(text).toBe(
       `${'x'.repeat(6000)}\n… [8000 chars omitted by Salidium] …\n${'x'.repeat(6000)}`,
     );
+  });
+});
+
+describe('inputMark', () => {
+  it('is equal for the same input only, and does not say what it may have been', () => {
+    const mark = inputMark({ command: 'login 1234' });
+    expect(inputMark({ command: 'login 1234' })).toBe(mark);
+    expect(inputMark({ command: 'login 1235' })).not.toBe(mark);
+    const digest = createHash('sha256').update('{"command":"login 1234"}').digest('hex');
+    expect(digest).not.toContain(mark);
   });
 });
 

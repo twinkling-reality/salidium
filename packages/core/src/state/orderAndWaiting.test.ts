@@ -361,6 +361,26 @@ describe('rule 22: waiting for you', () => {
     expect(read(both).state.waits).toMatchObject([{ callId: 'b' }]);
   });
 
+  it('tells two calls with the same words apart by what they were given', () => {
+    const { b, start } = begin();
+    const given = (inputMark: string, event: StoredEvent) =>
+      ({ ...event, inputMark }) as StoredEvent;
+    const calls = (id: string, text: string) =>
+      given(text, b.toolCalled(id, 'Bash', command(text), 'Run the tests'));
+    const recorded = b.toolCalled('b', 'Bash', command('two'), 'Run the tests');
+    for (const both of [
+      [calls('a', 'one'), calls('b', 'two')],
+      // The record of the session is read before the hook.
+      [calls('a', 'one'), recorded, given('two', { ...recorded, id: 'hook' })],
+    ]) {
+      const asked = [...start, ...both, given('two', b.permission('Bash', 'Run the tests'))];
+      expect(read([...asked, b.toolCompleted('a', 'Bash', ok)]).state.waits).toMatchObject([
+        { callId: 'b' },
+      ]);
+      expect(read([...asked, b.toolCompleted('b', 'Bash', ok)]).state.waits).toEqual([]);
+    }
+  });
+
   it('takes a request for a new call when one with the same words was left running', () => {
     const { b, start } = begin();
     const install = (id: string) => b.toolCalled(id, 'Bash', command('npm install'));

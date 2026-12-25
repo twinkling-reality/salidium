@@ -26,6 +26,7 @@ export {
   countLines,
   excerpt,
   hunksFromUnifiedDiff,
+  inputMark,
   normalizeProviderTimestamp,
   parseMarkdownPlan,
   pathArgumentMetadata,

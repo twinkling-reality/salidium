@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   CanonicalTimestampSchema,
   type Hunk,
@@ -252,6 +252,17 @@ function checklistStatus(marker: string | undefined): PlanItem['status'] {
 export function textId(prefix: string, text: string): string {
   const words = text.toLowerCase().replace(/\s+/g, ' ').trim();
   return `${prefix}:${createHash('sha256').update(words).digest('hex').slice(0, 16)}`;
+}
+
+const MARK_KEY = randomBytes(32);
+
+/**
+ * Tells whether two hooks were given the same input. The key is new with each start and is kept
+ * nowhere, so a stored mark does not let anybody try out what a secret in the input was.
+ */
+export function inputMark(input: unknown): string {
+  const text = JSON.stringify(input) ?? '';
+  return createHmac('sha256', MARK_KEY).update(text).digest('hex').slice(0, 16);
 }
 
 /**

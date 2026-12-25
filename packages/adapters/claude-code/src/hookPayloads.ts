@@ -1,5 +1,5 @@
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
-import { asObject, asString, excerpt } from '@salidium/adapter-kit';
+import { asObject, asString, excerpt, inputMark } from '@salidium/adapter-kit';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -124,6 +124,7 @@ export function parseClaudeCodeHookPayload(
           toolName,
           input: ranIn(mapped.input, asString(p.cwd)),
           title: mapped.title,
+          inputMark: inputMark(p.tool_input),
         },
       ];
     }
@@ -189,6 +190,7 @@ export function parseClaudeCodeHookPayload(
           kind: 'permission.requested',
           toolName,
           summary: mapped.title,
+          inputMark: inputMark(p.tool_input),
         },
       ];
     }
