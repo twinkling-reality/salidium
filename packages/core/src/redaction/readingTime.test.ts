@@ -21,6 +21,18 @@ function best(run: () => void): number {
   return least;
 }
 
+/**
+ * How many times as long the second takes. What grows too fast does so each time, while a busy
+ * machine or a pause to free memory makes one round long, so three have to be over the limit. Below
+ * 5 ms such a pause decides alone.
+ */
+function growth(limit: number, first: () => void, second: () => void): number {
+  let least = Number.POSITIVE_INFINITY;
+  for (let round = 0; round < 3 && least >= limit; round++)
+    least = Math.min(least, best(second) / Math.max(best(first), 5));
+  return least;
+}
+
 /** What is stored of an error, with the text that is stored of its command. */
 const failed = (command: string) =>
   redactEvent(
@@ -135,20 +147,30 @@ describe('the time a rule takes grows with the text and not with its square', ()
     ['pipes to nothing after a check', (n) => plannedChecks(`npm test ${'| '.repeat(n / 2)}`)],
     ['a setting made of settings', (n) => failed(`${'a='.repeat(n / 2)}[SECRET#1]`)],
     ['many writers', (n: number) => withoutSensitiveWrites(`${'echo a '.repeat(n / 7)}> .env`)],
-  ])('for %s', (_name, read) => {
-    const short = best(() => read(20_000));
-    const long = best(() => read(80_000));
-    // In proportion is about 4, the square about 16. Below 5 ms a pause of the machine decides.
-    expect(long / Math.max(short, 5)).toBeLessThan(10);
-  });
+  ])(
+    'for %s',
+    (_name, read) => {
+      // In proportion is about 4, the square about 16.
+      const grown = growth(
+        10,
+        () => read(20_000),
+        () => read(80_000),
+      );
+      expect(grown).toBeLessThan(10);
+    },
+    60_000,
+  );
 });
 
 it('a name of stars takes no more time than one of letters', () => {
   const script = (letter: string) =>
     `python3 <<'A'\na = '${letter.repeat(4000)}.md'\n${"open(a, 'w').write('b c')\n".repeat(60)}open('.env', 'w').write('a b')\nA`;
-  const letters = best(() => withoutSensitiveWrites(script('b')));
-  const stars = best(() => withoutSensitiveWrites(script('*')));
-  expect(stars / Math.max(letters, 5)).toBeLessThan(3);
+  const more = growth(
+    3,
+    () => withoutSensitiveWrites(script('b')),
+    () => withoutSensitiveWrites(script('*')),
+  );
+  expect(more).toBeLessThan(3);
 });
 
 describe('text that a command writes into a sensitive file', () => {
