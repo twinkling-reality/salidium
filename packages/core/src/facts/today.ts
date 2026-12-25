@@ -28,7 +28,14 @@ import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { cut, visible } from './answerText.ts';
 import { lessOf, most } from './size.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
-import { PROBE, saysItFailed, stepsBehind, wentNowhere, withoutOthers } from './whoseError.ts';
+import {
+  PROBE,
+  saysItFailed,
+  standsAlone,
+  stepsBehind,
+  wentNowhere,
+  withoutOthers,
+} from './whoseError.ts';
 
 // What the judges of today say, in the shape of the page. It judges no command itself: where they do
 // not know something, it stays unsaid. What is about runs goes when they do. Changed files, their
@@ -206,6 +213,21 @@ function doesMore({ whole, all }: Pick<Places, 'whole' | 'all'>, from = 0): bool
   return isCut(whole) || last?.check !== PROBE || last.afterOtherWork;
 }
 
+/** Where a check ends in its command, behind the last of its words. */
+function endOf(whole: string, { check, place }: PlannedCheck): number | undefined {
+  let end = place;
+  for (const word of check.split(/\s+/)) {
+    const at = whole.indexOf(word, end);
+    if (at < 0) return undefined;
+    end = at + word.length;
+  }
+  // A name between quotes loses them, and the one behind it belongs to the piece.
+  const quote = whole[end];
+  if (quote === '"' || quote === "'")
+    if (whole.slice(place, end).split(quote).length % 2 === 0) end += 1;
+  return end;
+}
+
 /**
  * The piece of a command that holds a run, as it was typed. The judge says where a check begins and
  * names it without its wrappers, so the piece goes on to the last of his words. He has to find the
@@ -216,16 +238,8 @@ function pieceOf({ whole, own }: Pick<Places, 'whole' | 'own'>): string {
   const [first, last] = [own[0], own.at(-1)];
   if (!first || !last) return whole;
   if (first.place >= whole.length) return `${own.map(({ check }) => check).join(' … ')}…`;
-  let end = last.place;
-  for (const word of last.check.split(/\s+/)) {
-    const at = whole.indexOf(word, end);
-    if (at < 0) return whole;
-    end = at + word.length;
-  }
-  // A name between quotes loses them, and the one behind it belongs to the piece.
-  const quote = whole[end];
-  if (quote === '"' || quote === "'")
-    if (whole.slice(last.place, end).split(quote).length % 2 === 0) end += 1;
+  const end = endOf(whole, last);
+  if (end === undefined) return whole;
   const piece = whole.slice(first.place, end);
   const found = plannedChecks(piece, undefined, true);
   const isSame =
@@ -331,8 +345,28 @@ export function shortRun(
 const PLAIN_PATH = /^[\w@%+=:,./-]+$/;
 
 /**
- * What runs a check again from the folder of the session. Its own piece does when nothing stands
- * before it, because a `cd`, a variable or a bracket would. Else all of the command does.
+ * The beginning of a command up to the end of this check. Where a bracket is open there, it goes on
+ * over steps that only print.
+ */
+function upTo(whole: string, last: PlannedCheck, longest: number): string | undefined {
+  const behind = stepsBehind(whole, last.place);
+  const stop = behind.findIndex(
+    ({ endsWell, runs }) => !endsWell && runs !== 'as a pipe that prints',
+  );
+  const along = stop < 0 ? behind : behind.slice(0, stop + 1);
+  const ends = [endOf(whole, last) ?? longest + 1, ...along.map(({ joint }) => joint)];
+  if (stop < 0) ends.push(whole.length);
+  return ends
+    .filter((end) => end <= longest)
+    .map((end) => whole.slice(0, end).trim())
+    .find(standsAlone);
+}
+
+/**
+ * What runs a check again from the folder of the session: the beginning of its command, with the
+ * folder, the variables, the brackets and the checks that stand before it. Nobody may deploy, or
+ * write old lines over new ones, because they wanted to see a test again. So it ends behind the
+ * check, and there is none when something else stands before it.
  */
 function rerunOf(
   { cwd }: RunState,
@@ -340,28 +374,40 @@ function rerunOf(
   places: Places | undefined,
   longest: number,
 ): Pick<Run, 'rerun'> {
-  if (!places || run.is.method === 'design' || !isWhole(places.whole)) return {};
-  const { whole, own, from } = places;
-  const piece = pieceOf(places).trim();
-  const isAlone = own[0] && !isShared(run) && !whole.slice(0, own[0].place).trim();
-  const text = isAlone ? piece : whole.trim();
+  if (!places || run.is.method === 'design') return {};
+  const { whole, all, own, from } = places;
+  // Where another check may have failed instead, or has printed the only result, it runs too.
+  const isOpen = run.among !== undefined || run.why === 'missing';
+  const lasts = isOpen ? all.filter(({ place }) => place >= (own[0]?.place ?? 0)) : own.slice(-1);
+  const last = lasts.findLast(
+    ({ place }) => place < longest && !doesMore({ all, whole: whole.slice(0, place) }),
+  );
+  const text = last && upTo(whole, last, longest);
+  if (text === undefined || !isWhole(text)) return {};
   // A command that began in another folder needs its way there.
   const folder = from && cwd && from !== cwd ? pathIn({ cwd }, from) : '';
   if (from !== cwd && !PLAIN_PATH.test(folder)) return {};
   const command = folder ? `cd ${folder} && ${text}` : text;
   // A hidden sign would run without having been seen.
   if (command.length > longest || visible(command) !== command) return {};
-  return { rerun: { command, ...(own.length && text === piece ? {} : { entire: true }) } };
+  const isEntire = text === whole.trim() && text !== pieceOf(places).trim();
+  return { rerun: { command, ...(isEntire ? { entire: true } : {}) } };
 }
 
 /** Where a run took place, when that was not the folder of the session. */
-function whereOf({ cwd }: RunState, { folder }: Verification): Pick<Run, 'where'> {
+function whereOf({ cwd }: RunState, { folder }: Pick<Verification, 'folder'>): Pick<Run, 'where'> {
   if (folder === undefined || folder === cwd) return {};
   if (folder === null) return { where: { name: '', inside: false } };
   if (!cwd || !isWithinFolder(cwd, folder))
     return { where: { name: nameOf(folder), inside: false } };
   const name = pathBelow(cwd, folder);
   return name ? { where: { name, inside: true } } : {};
+}
+
+/** Where all of a command began, when that was not the folder of the session. */
+function beganIn(state: RunState, places: Places | undefined): Pick<Run, 'began'> {
+  const { where } = places?.from ? whereOf(state, { folder: places.from }) : {};
+  return where ? { began: where } : {};
 }
 
 /** What a failed run printed: the last 800 characters, which is what the judge keeps. */
@@ -401,6 +447,7 @@ function wholeRun(
   const places = placesOf(state, is, told);
   return {
     ...shortRun(state, run, told, { tries, longest }),
+    ...(isShared(run) ? beganIn(state, places) : {}),
     step: is.callId,
     ...(raw ? { raw } : {}),
     ...rerunOf(state, run, places, longest),

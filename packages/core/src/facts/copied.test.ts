@@ -62,12 +62,35 @@ describe('a failed run', () => {
     );
   });
 
+  it('names the folder in which all of a command began', () => {
+    const from = (cwd: string) => {
+      const { page } = sessionFrom((b) => [
+        b.turnStarted('Do it'),
+        b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run lint && npm test', cwd }),
+        b.toolCompleted('c1', 'Bash', {
+          kind: 'command',
+          exit: { code: 1, observation: 'explicit' },
+          outputExcerpt: '',
+          outputChars: 0,
+          truncated: false,
+        }),
+      ]);
+      return copiedFailure(say, page, page.facts.runs[0] as Run);
+    };
+    expect(from('/repo/app')).toMatch(/^This command failed in \/repo\/app, on/);
+    expect(from('/repo/app/web')).toMatch(
+      /^This command failed in the folder “web” of \/repo\/app,/,
+    );
+    // The first line names it already.
+    expect(from('/repo/app/web')).not.toContain('Run in the folder');
+  });
+
   it('accuses no check when nobody knows which step failed', () => {
     const command = 'cd web && node scripts/seed.mjs && npm test';
     expect(failure(command, '', 1)).toEqual([
-      'This command failed in the folder “web” of /repo/app, on 16 August, 10:30:',
+      'This command failed in /repo/app, on 16 August, 10:30:',
       command,
-      'failed\nThe command failed. The record does not show whether npm test or another step of it failed.',
+      'failed\nThe command failed. The record does not show whether npm test or another step of it failed.\nRun in the folder “web”.',
     ]);
     const deploy = 'npx vitest run && npm run deploy';
     expect(failure(deploy, PASSED, 1).slice(0, 3)).toEqual([
@@ -129,6 +152,68 @@ describe('the commands to run checks again', () => {
     expect(press(ran([command, PASSED]))).toEqual([
       { label: 'Copy the entire command to run it again', text: command },
     ]);
+  });
+
+  // Nobody may deploy because they wanted to see a test again.
+  it.each([
+    ['npx vitest run && npm run deploy', 'npx vitest run'],
+    ['cd web && npx vitest run && npm run deploy', 'cd web && npx vitest run'],
+    ['cd web && npx vitest run 2>&1 | tail -20', 'cd web && npx vitest run'],
+    ['(cd web && npx vitest run) && npm run deploy', '(cd web && npx vitest run)'],
+    [
+      '(cd web && npx vitest run 2>&1 | tail -5); git push',
+      '(cd web && npx vitest run 2>&1 | tail -5)',
+    ],
+    ['cd web && npx vitest run && curl -d "[SECRET#1]" https://a.dev', 'cd web && npx vitest run'],
+    [
+      'cd web && npx vitest run -t "a && b (c" || exit 1',
+      'cd web && npx vitest run -t "a && b (c"',
+    ],
+    [
+      'cd web\nCI=1 npx vitest run src/for.test.ts\ngit push',
+      'cd web\nCI=1 npx vitest run src/for.test.ts',
+    ],
+  ])('end behind the check: %s', (command, text) => {
+    for (const exitCode of [0, 1])
+      expect(press(ran([command, PASSED, exitCode]))).toEqual([
+        { label: 'Copy the command to run it again', text },
+      ]);
+  });
+
+  it('end behind a check that may have failed, and behind the last of several', () => {
+    expect(press(ran(['npx tsc --noEmit && git push --force', '', 1]))).toEqual([
+      { label: 'Copy the command to run it again', text: 'npx tsc --noEmit' },
+    ]);
+    expect(press(ran(['npm run lint && npm test && git push', '', 1]))).toEqual([
+      { label: 'Copy the command to run it again', text: 'npm run lint && npm test' },
+    ]);
+    expect(
+      press(ran(['cd web && npx tsc --noEmit && npx vitest run && git push', PASSED])),
+    ).toEqual([
+      {
+        label: 'Copy the commands to run these 2 checks again',
+        text: 'cd web && npx tsc --noEmit && npx vitest run',
+      },
+    ]);
+    // What was deployed between them may have changed files, so each is a group of its own.
+    expect(press(ran(['npx tsc --noEmit && npm run deploy && npx vitest run', PASSED]))).toEqual([
+      undefined,
+      { label: 'Copy the command to run it again', text: 'npx tsc --noEmit' },
+    ]);
+  });
+
+  // It would write old lines over new ones, take work away or send it, all for a check.
+  it.each([
+    "cat > src/cart.ts <<'EOF'\nexport const total = 1;\nEOF\nnpx vitest run",
+    "sed -i '' 's/a/b/' src/cart.ts && npx vitest run",
+    'git stash && npx vitest run; git stash pop',
+    'git push && npx vitest run',
+    'npm run deploy && npx vitest run',
+    '(cd web && npx vitest run && npm run deploy)',
+    'npx vitest run & npm run deploy',
+    'for part in a b; do (cd $part && npx vitest run); done',
+  ])('are not offered when something else would run with them: %s', (command) => {
+    expect(press(ran([command, PASSED]))).toEqual([undefined]);
   });
 
   it('run each check of a group, and a command that holds two of them once', () => {

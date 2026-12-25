@@ -104,9 +104,15 @@ export interface Run extends ShortRun {
   step?: string;
   raw?: string;
   /**
+   * Only where all of a command stands, because nobody knows which step of it failed: the folder in
+   * which it began, when that was not the one of the session. `where` is the folder of the check.
+   */
+  began?: ShortRun['where'];
+  /**
    * What runs this check again when it is pasted in the folder of the session, with the folder, the
-   * variables and the brackets that its command has around it. `entire`: all of its command, because
-   * its own piece may do something else. Absent: not known, so nothing may be offered.
+   * variables, the brackets and the checks that its command has before it. It ends behind the check.
+   * `entire`: that is all of its command, and more than the piece that is shown. Absent: not known,
+   * or something else would run with it, so nothing may be offered.
    */
   rerun?: { command: string; entire?: true };
   failed?: Array<{ name: string; reason?: string; at?: string; step?: string }>;

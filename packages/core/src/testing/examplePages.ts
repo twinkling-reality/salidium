@@ -153,8 +153,11 @@ const run = (
   ...more,
 });
 
+/** A run with other work before it in its command, which nobody starts again to see the check. */
+const notAgain = ({ rerun, ...one }: Run): Run => one;
+
 /** The same run as it stands in a row and at a request, without what only the page shows. */
-function short({ step, raw, rerun, failed, printed, after, ...run }: Run): ShortRun {
+function short({ step, raw, began, rerun, failed, printed, after, ...run }: Run): ShortRun {
   return run;
 }
 /** The same at its step. What came later stands there at the later steps. */
@@ -386,21 +389,22 @@ const passed: Sketch = {
 const payOutput =
   'FAIL: test_next_holiday (test_holidays.HolidayTest)\n\nRan 42 tests in 0.31s\nFAILED (failures=1)';
 const payCommand = 'python -m compileall -q rota && python -m unittest | tee build/test.log';
-const payTests = run('unittest', '10:20', 'failed', {
-  command: 'python -m unittest',
-  rerun: { command: payCommand, entire: true },
-  counts: { passed: 41, failed: 1 },
-  step: 'pay-3',
-  failed: [
-    {
-      name: 'test_next_holiday',
-      reason: 'AssertionError: the table ends on 2026-10-03',
-      at: at('10:23'),
-      step: 'pay-5',
-    },
-  ],
-  printed: { text: payOutput, more: true },
-});
+const payTests = notAgain(
+  run('unittest', '10:20', 'failed', {
+    command: 'python -m unittest',
+    counts: { passed: 41, failed: 1 },
+    step: 'pay-3',
+    failed: [
+      {
+        name: 'test_next_holiday',
+        reason: 'AssertionError: the table ends on 2026-10-03',
+        at: at('10:23'),
+        step: 'pay-5',
+      },
+    ],
+    printed: { text: payOutput, more: true },
+  }),
+);
 const payTypes = run('mypy .', '10:22', 'passed', { step: 'pay-4' });
 const failed: Sketch = {
   shows: 'A failed test with its reason and what was printed, beside a check that passed.',
@@ -1063,10 +1067,7 @@ const blindRuns = [
   unknownRun('npm run test:unit', '08:36', 'empty', { step: 'blind-6' }),
   unknownRun('pytest', '08:32', 'timeout', { step: 'blind-5' }),
   unknownRun('npm run test:e2e', '08:28', 'broken', { step: 'blind-4' }),
-  unknownRun('make test', '08:20', 'withheld', {
-    rerun: { command: 'cat .env && make test | tail -5', entire: true },
-    step: 'blind-2',
-  }),
+  notAgain(unknownRun('make test', '08:20', 'withheld', { step: 'blind-2' })),
   unknownRun('npm run check', '08:24', 'absent', { step: 'blind-3' }),
 ];
 const lintAgain = [
@@ -1794,10 +1795,7 @@ const requests: Sketch = {
 };
 
 const secretCommand = 'cat .env && npm run test:env | tail -20';
-const secretRun = unknownRun('npm run test:env', '14:20', 'withheld', {
-  rerun: { command: secretCommand, entire: true },
-  step: 'key-3',
-});
+const secretRun = notAgain(unknownRun('npm run test:env', '14:20', 'withheld', { step: 'key-3' }));
 const withheld: Sketch = {
   shows:
     'Lines and output that were never kept, and long texts that were cut when they were recorded.',

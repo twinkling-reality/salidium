@@ -1,6 +1,14 @@
 import type { After, OtherChange, PageTurn, Run, SessionPage } from '@salidium/protocol';
 import { inOneLine, near, visible } from './answerText.ts';
-import { LABELS, reportOf, runGroups, type Say, type Sentence, textOf } from './words.ts';
+import {
+  isOfCommand,
+  LABELS,
+  reportOf,
+  runGroups,
+  type Say,
+  type Sentence,
+  textOf,
+} from './words.ts';
 
 // What a press copies: quoted words, recorded facts and the sentences of words.ts, nothing else.
 // No hidden sign gets into it, and no recorded name or command can look like a line of its own.
@@ -12,11 +20,13 @@ const list = (texts: ReadonlyArray<string | undefined>) => texts.filter(Boolean)
 
 /**
  * A failed run: where and when, its command, its numbers with all that limits them, the failed tests
- * and what was printed. The first line names the folder already.
+ * and what was printed. The first line names the folder of a check already, and of a command the one
+ * in which it began.
  */
 export function copiedFailure(say: Say, page: SessionPage, run: Run): string {
   const printed = say.copyText(run);
-  const notes = say.notes(page, run).filter((note) => note !== say.place(run));
+  const isNamed = !isOfCommand(run) || run.began?.name === run.where?.name;
+  const notes = say.notes(page, run).filter((note) => !isNamed || note !== say.place(run));
   return paragraphs([
     say.copyFailed(page, run),
     run.command,
@@ -28,21 +38,30 @@ export function copiedFailure(say: Say, page: SessionPage, run: Run): string {
 
 /**
  * What a press copies to run the checks of one group again, and what the press is called. It holds
- * those whose command is known. An entire command runs all of its checks. Among several, one that is
- * more than its check stands in brackets, so that the next begins in the folder of the session too.
+ * those whose command is known, and a command that holds several of them once. Among several, one
+ * that is more than its check stands in brackets, so that the next begins in the folder of the
+ * session too.
  */
 export function copiedCommands(
   say: Say,
   { runs, after }: ReturnType<typeof runGroups>[number],
 ): { label: Sentence; text: string } | undefined {
-  const known = runs.filter(({ rerun }) => rerun);
-  const entire = new Set(known.flatMap(({ rerun, step }) => (rerun?.entire && step ? [step] : [])));
-  const texts = new Map<string, boolean>();
-  for (const { rerun, command, step } of known)
-    if (rerun && (rerun.entire || !entire.has(step ?? '')))
-      texts.set(rerun.command, !rerun.entire && rerun.command === command);
+  const known = runs.flatMap(({ rerun, command, step }) =>
+    rerun ? [{ ...rerun, step, isAlone: !rerun.entire && rerun.command === command }] : [],
+  );
+  // Each begins where its command does, so the longest of a step runs the checks of the others too.
+  const isIn = (one: (typeof known)[number], other: (typeof known)[number]) =>
+    one.step !== undefined &&
+    one.step === other.step &&
+    one.command.length < other.command.length &&
+    other.command.startsWith(one.command);
+  const texts = new Map(
+    known
+      .filter((one) => !known.some((other) => isIn(one, other)))
+      .map(({ command, isAlone }) => [command, isAlone]),
+  );
   const label = say.repeat(after, {
-    entire: known.some(({ rerun }) => rerun?.entire),
+    entire: known.some(({ entire }) => entire),
     some: known.length,
     checks: runs.length,
   });

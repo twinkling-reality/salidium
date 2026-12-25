@@ -285,6 +285,10 @@ const because = ({ because, file }: SessionPage['ask']): string => {
   }
 };
 
+/** Where nobody knows which step of a command failed, all of it stands there and not one check. */
+export const isOfCommand = ({ among, broke }: Pick<Run, 'among' | 'broke'>): boolean =>
+  among !== undefined || broke === 'command';
+
 /** Runs that share what came after them stand together: once each, then once what came after. */
 export function runGroups({ runs, after }: Facts): Array<{ runs: Run[]; after: After }> {
   const out: Array<{ runs: Run[]; after: After; at: number }> = [];
@@ -1173,15 +1177,16 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
 
     // What is copied
     /** Where nobody knows which step of a command failed, no check of it did. */
-    copyFailed({ cwd, branch }: SessionPage, { among, broke, where, at: when }: Run) {
-      const what = among || broke === 'command' ? 'command' : 'check';
+    copyFailed({ cwd, branch }: SessionPage, run: Run) {
+      const isAll = isOfCommand(run);
+      const [what, where] = isAll ? ['command', run.began] : ['check', run.where];
       const [home, on] = [inOneLine(cwd), branch ? `, on branch ${branch}` : ''];
       const place = !where
         ? home
         : !where.name
           ? 'a folder that is not recorded'
           : `the folder “${where.name}”${where.inside ? ` of ${home}` : `, outside ${home}`}`;
-      return s(`This ${what} failed in ${place}${on}, ${at(when)}:`);
+      return s(`This ${what} failed in ${place}${on}, ${at(run.at)}:`);
     },
     copyTest: ({ name, reason }: { name: string; reason?: string }) =>
       s(`Failed: ${name}${reason ? `\n${reason}` : ''}`),

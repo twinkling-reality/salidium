@@ -72,7 +72,7 @@ type NoMore<Value, As> = Record<Exclude<keyof Value, keyof As>, never>;
  * A run without what only the page shows of it. A new field of `Run` does not compile here until it
  * is left out by its name or stands in `ShortRun`, where a line has to say it.
  */
-function shortOf({ step, raw, rerun, failed, printed, after, ...short }: Run): ShortRun {
+function shortOf({ step, raw, began, rerun, failed, printed, after, ...short }: Run): ShortRun {
   const one: NoMore<typeof short, ShortRun> & ShortRun = short;
   return one;
 }

@@ -16,8 +16,9 @@ const ONLY_PRINTS = /^&?\s*(?:cat|head|sed|tail|tee)(?=\s|$)/;
 /** Steps that always end well, comments, and the ends of blocks. */
 const ENDS_WELL = /^(?:(?:echo|printf|true|:)(?=[\s)}]|$)|#|(?:(?:done|fi|esac)\b|[\s)}])*$)/;
 
-/** A step behind a check. */
+/** A step behind a check. `joint`: where the sign stands that separates it from what is before. */
 export interface Step {
+  joint: number;
   from: number;
   to: number;
   /** 'otherwise': it runs only when what stands before it failed. */
@@ -53,17 +54,30 @@ export function stepsBehind(whole: string, place: number): Step[] {
     const check = found.get(at);
     return check ? [{ ...one, otherwise: check.maybeSkipped }] : [];
   });
-  return steps.map(({ mark, from, otherwise }, n) => {
+  return steps.map(({ mark, index, from, otherwise }, n) => {
     const to = steps[n + 1]?.index ?? whole.length;
     const text = whole.slice(from, to);
     const prints = mark === '|' && ONLY_PRINTS.test(text);
     return {
+      joint: index,
       from,
       to,
       runs: otherwise ? 'otherwise' : prints ? 'as a pipe that prints' : 'then',
       endsWell: ENDS_WELL.test(text.trim()),
     };
   });
+}
+
+/** What begins a block or a text that goes on behind it, and a step that runs beside the next. */
+const GOES_ON =
+  /<<|`|(?<![&<>|])&(?![&>])|(?:^|[;&|({\n])\s*(?:if|for|while|until|case|select|function)\s/;
+const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
+
+/** Whether the beginning of a command can stand alone. Where a block begins in it, nobody knows. */
+export function standsAlone(text: string): boolean {
+  const bare = text.replace(QUOTED, '""');
+  const count = (mark: string) => bare.split(mark).length;
+  return !GOES_ON.test(bare) && count('(') === count(')') && count('{') === count('}');
 }
 
 /** A command without the steps behind a check that cannot have failed in its place. */
