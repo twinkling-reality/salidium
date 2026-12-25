@@ -22,7 +22,7 @@ import {
 import { type CommandPlan, planCommand } from './planCommand.ts';
 import { ANYWHERE, type Hider, stepsIn } from './recordedLines.ts';
 import { hidesFailure, onlySays, scriptTextOf } from './scriptText.ts';
-import { isSureToShow, type Printed, printedBy } from './whoseResult.ts';
+import { isSureToShow, mayPrint, type Printed, printedBy } from './whoseResult.ts';
 
 /*
  * One judgment of a command: how each of its checks went.
@@ -461,7 +461,7 @@ function byItsResult(
   { sum, ...summary }: RunnerSummary & { sum?: number },
   tells: boolean,
 ): Row {
-  const { ending, first, printed, missing } = known;
+  const { plan, ending, first, printed, missing } = known;
   const row = (end: VerificationOutcome, ...caveats: Caveat[]): Row => ({
     ...{ end, caveats, summary },
     ...(sum ? { sum } : {}),
@@ -482,12 +482,18 @@ function byItsResult(
   if (!open.fail) return row('pass');
   // Only the end tells what the warnings beside its passed tests mean.
   if (summary.outcome === 'unknown') return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
+  /** Another step or check may have printed a line that looks like one of its result. */
+  const others =
+    tells ||
+    first.checks.some(
+      ({ pass, fail }, i) => i !== index && (pass || fail) && mayPrint(plan.checks[i], summary),
+    );
   // Its end is hidden, so its results stand alone. A failure may have been printed where a part is
   // missing: by another package, by an earlier round, or in a line that did not come through.
   const isPart =
     !ending.complete ||
     (check.again === true && check.shown !== 'all') ||
-    (!summary.addsUp && !isSureToShow(check, summary.runner, ending.lines, tells));
+    (!summary.addsUp && !isSureToShow(check, summary.runner, ending.lines, others));
   if (isPart) return row('unknown', 'part-hidden');
   if (printed.goesOn.has(index)) return row('unknown', 'script-goes-on');
   return row('pass', 'exit-hidden', ...hiddenBy(open.why));

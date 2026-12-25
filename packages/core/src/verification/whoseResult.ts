@@ -173,7 +173,7 @@ const hasOwnForm = (check: PlannedCheck) =>
   isDirect(check) && RUNNER_METHOD[check.runner] !== undefined;
 
 /** Whether a check whose kind is known may have printed a result of this runner. */
-const mayPrint = (check: PlannedCheck | undefined, { runner }: RunnerSummary) =>
+export const mayPrint = (check: PlannedCheck | undefined, { runner }: RunnerSummary) =>
   check !== undefined &&
   (hasOwnForm(check) ? check.runner === runner : check.method === RUNNER_METHOD[runner]);
 

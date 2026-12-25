@@ -396,6 +396,30 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'C1: the lines in which a failure would stand count only as those of this check',
+    [
+      'npx vitest run a; npx vitest run b 2>&1 | tail -4',
+      0,
+      { output: lines(vitest(3), '      Tests  4 passed (4)', '', '', '') },
+      'vitest run a: pass 3/0',
+      'vitest run b: unknown (part-hidden) 4/0',
+    ],
+    [
+      'npx vitest run a; npx vitest run b 2>&1 | tail -8',
+      0,
+      { output: vitest(3) + vitest(4) },
+      'vitest run a: pass 3/0',
+      'vitest run b: pass (exit-hidden) 4/0',
+    ],
+    [
+      'npx eslint .; npx vitest run b 2>&1 | tail -5',
+      0,
+      { output: vitest(4) },
+      'eslint .: unknown (exit-hidden)',
+      'vitest run b: pass (exit-hidden) 4/0',
+    ],
+  ],
+  [
     'C4: jest and pytest say above their result that they missed a limit, so a tail can cut it away',
     [
       'npx jest --coverage 2>&1 | tail -6',
