@@ -1,8 +1,7 @@
 import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { detectGitWork } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { closes } from '../verification/judgeRuns.ts';
-import { takeInRuns } from '../verification/judgeSession.ts';
+import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { applyCommandWrites } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
@@ -122,19 +121,9 @@ export function recordVerification(
       ...(answered ? { resolvedSeq: e.seq } : {}),
     };
     state.issues.push(issue);
-    if (!answered) known.unanswered.set(issue, verification.id);
-  } else if (verification.outcome === 'pass') {
-    for (const [issue, id] of known.unanswered) {
-      const failure = known.byId.get(id);
-      // Only against the new pass: the ones before it were compared when they came.
-      const answered =
-        !failure ||
-        (failure.others ? known.failures.isAnswered(failure) : closes(verification, failure));
-      if (!answered) continue;
-      issue.resolvedSeq = e.seq;
-      known.unanswered.delete(issue);
-    }
-  }
+    if (!answered) awaitAnswer(known, verification.id, issue);
+  } else if (verification.outcome === 'pass')
+    for (const issue of takeAnswered(known, verification)) issue.resolvedSeq = e.seq;
 }
 
 type RunWords = { outcome: string; runner?: string; caveats?: readonly string[] };

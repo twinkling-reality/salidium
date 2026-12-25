@@ -113,6 +113,11 @@ function runsOf(next: (below: number) => number) {
     const joined = next(9) === 0 ? { check: `${check} + ${pick(checks).check}` } : { check };
     return { ...words, ...joined, ...(folder === undefined ? {} : { folder }) };
   };
+  // An old record names no check, only the whole command.
+  const command = () =>
+    next(12) === 0
+      ? { command: pick(checks).check, check: undefined }
+      : { command: `command ${next(3)}` };
   let count = 0;
   let moment = 0;
   /** `back`: it is read late and belongs before others. */
@@ -128,7 +133,7 @@ function runsOf(next: (below: number) => number) {
       id: `r${count}`,
       ...checked(),
       outcome,
-      command: `command ${next(3)}`,
+      ...command(),
       at: new Date(Date.UTC(2026, 7, 16) + Math.max(0, moment - back) * 1000).toISOString(),
       seq: next(2),
       ...(next(2) ? { place: next(3) } : {}),
@@ -210,6 +215,36 @@ describe('open failures, kept from run to run', () => {
     const more = run({ ...types, outcome: 'fail' });
     expect(more).toHaveLength(2);
     expect(open).toHaveLength(1);
+  });
+
+  it('do not take a run that has only its command for the check of the same words', () => {
+    const state = newState();
+    const [a, b] = ['vitest run src/a.test.ts', 'vitest run src/b.test.ts'];
+    const words = [
+      { check: 'vitest run + npm test' },
+      { check: `npm test + ${a}` },
+      { check: b },
+      { check: undefined, command: `npm test + ${a}` },
+      { check: `${a} + ${b}` },
+    ];
+    const made = runsOf(numbers(3));
+    const same = { method: 'test', runner: 'vitest', scope: 'full', folder: '/repo/app' } as const;
+    for (const [n, one] of words.entries()) {
+      // The last two end at the same moment, and the first of them counts as the newer one.
+      const when = { at: `2026-08-16T00:00:0${Math.min(n, 3)}.000Z`, seq: 0, place: 0 };
+      const run = {
+        ...made(),
+        ...same,
+        ...when,
+        outcome: 'fail',
+        others: undefined,
+        ...one,
+      } as const;
+      state.verifications.push(run);
+      sessionFailures(state);
+    }
+    state.verifications = state.verifications.filter(({ check }) => check !== undefined);
+    expect(named(sessionFailures(state))).toBe(named(plain.openFailures(state.verifications)));
   });
 });
 
@@ -295,27 +330,50 @@ describe('the failures in the state', () => {
   });
 });
 
-/** What an agent runs in a day: a few whole checks, and many files and packages by themselves. */
-function dayOf(length: number): Verification[] {
+/** A command and whether it fails. One that fails and holds several checks does not say which of them. */
+type Step = readonly [command: string, fails: boolean];
+
+const SESSIONS: Record<string, { runs: number; step: (n: number) => Step }> = {
+  'a day of work, a few whole checks and many of single files and packages': {
+    runs: 2_000,
+    step(n) {
+      const next = numbers(n);
+      const file = `src/f${next(20)}.test.ts`;
+      const commands = [
+        `npx vitest run ${file}`,
+        `npx vitest run ${file} --reporter=dot`,
+        `npx eslint ${file}`,
+        `cd packages/p${next(5)} && npx vitest run`,
+        `cd packages/p${next(5)} && npx tsc --noEmit`,
+        `npm run test:s${next(5)}`,
+        'npx vitest run',
+        'npx tsc -b',
+      ];
+      return [commands[next(commands.length)] ?? '', next(3) === 0];
+    },
+  },
+  'one check that never passes, beside one that always does': {
+    runs: 2_000,
+    step: (n) => (n % 2 ? ['npm run test:e2e', true] : ['npx tsc -b', false]),
+  },
+  'the same line of three checks that fails each time, while two of them pass alone': {
+    runs: 2_000,
+    step: (n) =>
+      n % 2
+        ? ['npm run lint && npm run typecheck && npm test', true]
+        : [n % 4 ? 'npm run lint' : 'npm run typecheck', false],
+  },
+};
+
+function runsBy(step: (n: number) => Step, length: number): Verification[] {
   return Array.from({ length }, (_, n) => {
-    const next = numbers(n);
-    const file = `src/f${next(20)}.test.ts`;
-    const commands = [
-      `npx vitest run ${file}`,
-      `npx vitest run ${file} --reporter=dot`,
-      `npx eslint ${file}`,
-      `cd packages/p${next(5)} && npx vitest run`,
-      `cd packages/p${next(5)} && npx tsc --noEmit`,
-      `npm run test:s${next(5)}`,
-      'npx vitest run',
-      'npx tsc -b',
-    ];
-    const command = commands[next(commands.length)] ?? '';
-    const [check] = plannedChecks(command, '/repo/app');
+    const [command, fails] = step(n);
+    const [check, ...others] = plannedChecks(command, '/repo/app');
     const at = new Date(Date.UTC(2026, 7, 16) + n * 1000).toISOString();
-    const outcome = next(3) === 0 ? 'fail' : 'pass';
-    const told = { id: `r${n}`, callId: `r${n}`, command, outcome, at, seq: n, caveats: [] };
-    return { ...check, ...told } as unknown as Verification;
+    const told = { id: `r${n}`, callId: `r${n}`, command, at, seq: n, caveats: [] };
+    const which = fails && others.length > 0 ? { others } : {};
+    const outcome = fails ? 'fail' : 'pass';
+    return { ...check, ...told, ...which, outcome } as unknown as Verification;
   });
 }
 
@@ -333,15 +391,21 @@ function costOf(runs: readonly Verification[]): number {
   return user + system;
 }
 
-it('takes about twice as long for a session of twice the runs', () => {
-  const day = dayOf(4_000);
-  const half = day.slice(0, 2_000);
-  let [once, twice] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
-  // A busy computer can only slow a round down, so the least of them counts. The short session is
-  // read two times in each, because what takes longer is slowed down more often.
-  for (let round = 0; round < 5 || (round < 12 && twice > 2.5 * once); round += 1) {
-    once = Math.min(once, (costOf(half) + costOf(half)) / 2);
-    twice = Math.min(twice, costOf(day));
-  }
-  expect(twice / once).toBeLessThan(2.5);
-}, 120_000);
+describe('twice the runs take about twice as long', () => {
+  it.each(Object.entries(SESSIONS))(
+    'in %s',
+    (_, { runs, step }) => {
+      const long = runsBy(step, 2 * runs);
+      const half = long.slice(0, runs);
+      let [once, twice] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+      // A busy computer can only slow a round down, so the least of them counts. The short session is
+      // read two times in each, because what takes longer is slowed down more often.
+      for (let round = 0; round < 5 || (round < 12 && twice > 2.5 * once); round += 1) {
+        once = Math.min(once, (costOf(half) + costOf(half)) / 2);
+        twice = Math.min(twice, costOf(long));
+      }
+      expect(twice / once).toBeLessThan(2.5);
+    },
+    120_000,
+  );
+});
