@@ -28,9 +28,9 @@ import { type HelperEnd, helperEnvironment, startHelper } from './explainerBacke
  */
 
 /** Why no other agent is started from here. */
-export type NotOffered = NonNullable<Ask['because']> | 'other-service' | 'held-back';
+export type NotOffered = NonNullable<Ask['because']> | 'held-back';
 /** Why no answer came. */
-export type AskFailure = NonNullable<Ask['failed']> | 'limit';
+export type AskFailure = NonNullable<Ask['failed']>;
 
 const PROGRAM = 'claude';
 const ASK_TIMEOUT_MS = 5 * 60_000;
@@ -451,10 +451,7 @@ export interface AskHands {
 }
 
 /** What the page says about the press. */
-export type AskShown = Omit<Ask, 'because' | 'failed'> & {
-  because?: NotOffered;
-  failed?: AskFailure;
-};
+export type AskShown = Omit<Ask, 'because'> & { because?: NotOffered };
 
 /** What stands behind "Ask another agent", in the form in which the routes of the page use it. */
 export interface AnotherAgent {
