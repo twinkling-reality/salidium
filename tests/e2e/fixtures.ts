@@ -17,13 +17,13 @@ export interface BrowserDaemon {
   primarySession: string;
   appendEdit(path: string): void;
   /**
-   * Records what an agent does now in a session. The next time it goes on where it stopped. The file
-   * of these tests takes a daemon of its own (`ownDaemon`), because today's page opens the newest one.
+   * Records what an agent does now in a session. The next time it goes on where it stopped. A file
+   * whose tests count or archive such sessions takes a daemon of its own (`ownDaemon`).
    */
   record(session: string, what: (agent: EventBuilder) => CanonicalEvent | CanonicalEvent[]): void;
   /**
    * Records something new in a session, so that a page that shows it asks again. The session, with
-   * `asked` as its request, is older than the others of the daemon, which other tests open first.
+   * `asked` as its request, is older than the others of the daemon.
    */
   touch(session: string, asked?: string): void;
 }
@@ -235,23 +235,20 @@ export async function openAddress(
   await expect.poll(() => page.evaluate(() => document.readyState)).toBe('complete');
 }
 
+/** The address of the page of a session, or of the list, with the key in it. */
+export function pageAddress(daemon: BrowserDaemon, session?: string): string {
+  const place = session ? `#/s/${encodeURIComponent(session)}` : '#/';
+  return `${daemon.url}/${place}?token=${daemon.token}`;
+}
+
+/** Opens the page of a session of the daemon, else of the first one, and waits until it stands. */
 export async function openSalidium(
   page: import('@playwright/test').Page,
   daemon: BrowserDaemon,
+  session = daemon.primarySession,
 ): Promise<void> {
-  await openAddress(page, `${daemon.url}/#token=${daemon.token}`);
-  // On a narrow viewport the session list intentionally makes the document inert/aria-hidden.
-  // Its heading remains visibly painted behind the modal, but is correctly absent from role queries.
-  await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
-}
-
-/**
- * The address of the page of a session, or of the list, with the key in it. It is written here once,
- * because it changes when the new pages take the place of today's.
- */
-export function pageAddress(daemon: BrowserDaemon, session?: string): string {
-  const place = session ? `#/next/s/${encodeURIComponent(session)}` : '#/next';
-  return `${daemon.url}/${place}?token=${daemon.token}`;
+  await openAddress(page, pageAddress(daemon, session));
+  await expect(page.locator('main .sp-facts')).toBeVisible();
 }
 
 /**

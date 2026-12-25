@@ -24,7 +24,7 @@ import { AroundPages, Soft, say } from './parts.tsx';
 import { atNow, pace, useSessionPage } from './useSessionPage.ts';
 
 const all = Object.entries(examplePages);
-const address = (page: SessionPage) => `#/next/s/${encodeURIComponent(page.id)}`;
+const address = (page: SessionPage) => `#/s/${encodeURIComponent(page.id)}`;
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
 const textOf = (html: string) =>
@@ -539,7 +539,7 @@ describe('an open page that could not be renewed', () => {
   });
 
   it('says it also where the list could not be renewed', async () => {
-    const shown = await openPages('#/next', [examplePages.passed]);
+    const shown = await openPages('#/', [examplePages.passed]);
     await act(async () =>
       useAppStore.setState({ daemonError: { message: '500', unreachable: false } }),
     );
@@ -616,6 +616,15 @@ describe('a session that the list does not hold', () => {
   });
 });
 
+describe('the bar', () => {
+  it('names the project, and holds its whole folder for who points at it', async () => {
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), [examplePages.passed]);
+    expect(shown.findByAttr('title', page.cwd)?.textContent).toContain(page.project);
+    await shown.unmount();
+  });
+});
+
 describe('a session that is not there', () => {
   const opened = async (status: number) => {
     const { page } = examplePages.passed;
@@ -634,11 +643,11 @@ describe('a session that is not there', () => {
   it('was deleted, or is not known, and leads to all sessions', async () => {
     const deleted = await opened(410);
     expect(deleted.text).toContain(say.deleted());
-    expect(deleted.at).toBe('#/next');
+    expect(deleted.at).toBe('#/');
     const unknown = await opened(404);
     expect(unknown.text).not.toContain(say.deleted());
     expect(unknown.text).toContain('This session is not in the store');
-    expect(unknown.at).toBe('#/next');
+    expect(unknown.at).toBe('#/');
   });
 });
 
