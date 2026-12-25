@@ -95,6 +95,7 @@ describe('files a command changes, read from its words', () => {
     ['F="a.js b.js"; rm $F', ['rm']],
     ['git ls-files | xargs git rm -q', ['xargs git rm']],
     ['git ls-files -m | xargs git checkout --', ['xargs git checkout']],
+    ['cd web && ls & rm a.js', ['rm']],
     ["python3 - <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF", ['a python script']],
   ])('says that %s writes files it does not name', (command, expected) => {
     expect(files(command)).toEqual([]);
@@ -137,7 +138,7 @@ describe('files a command changes, read from its words', () => {
       ';  ls ls mute',
       ' )  /dev/null mute',
       '&&  rm rm b.js mute',
-      '|  tail tail -1',
+      '|  tail tail -1 mute',
       '&  ',
     ]);
   });

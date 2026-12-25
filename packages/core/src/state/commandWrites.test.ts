@@ -436,6 +436,7 @@ describe('a file of the session that a command moves or removes', () => {
     [`{ ${REMOVE}; ls; } 2>/dev/null; ls`, '', 0, 'open'],
     [`${REMOVE} 2>&1 | tail -3`, '', 0, 'open'],
     [`{ ${REMOVE}; ls; } 2>&1 | tail -1`, 'src', 0, 'open'],
+    [`ls && ${REMOVE} & ls`, 'src', 0, 'open'],
     [
       `cat a.log; git rm ${TOTAL}; cat b.log; false`,
       'a\n… [9000 chars omitted by Salidium] …\nb',

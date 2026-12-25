@@ -66,7 +66,7 @@ export interface CommandStep {
   maybe?: true;
   /** It stands behind `!`. */
   not?: true;
-  /** What it complains of goes to a file or into a pipe. */
+  /** What it complains of goes to a file or into a pipe, or nobody waits for it. */
   mute?: true;
 }
 
@@ -610,6 +610,13 @@ interface Group {
   first: number;
   here: string | null | undefined;
   isUnsure: boolean;
+  list: List;
+}
+
+/** Steps that go together with `&&`, `||` or `|`: the first of them, and where it began. */
+interface List {
+  first: number;
+  here: string | null | undefined;
 }
 
 class Reading {
@@ -655,6 +662,7 @@ class Reading {
     let chain: number | undefined;
     let otherwise = false;
     let isFunction = false;
+    let list: List = { first: this.steps.length, here };
     const muteFrom = (first: number) => {
       for (const step of this.steps.slice(first)) step.mute = true;
     };
@@ -665,13 +673,14 @@ class Reading {
       if (step.isMute) noted.mute = true;
       const open = (sign: string) => {
         const [here, isUnsure] = [this.#here, this.#isUnsure];
-        groups.push({ sign, first: this.steps.length, here, isUnsure });
+        groups.push({ sign, first: this.steps.length, here, isUnsure, list });
         noted.groups += sign;
       };
       const end = () => {
         const group = groups.pop();
         if (!group) return;
         noted.groups += ')';
+        list = group.list;
         if (group.sign === '(') [this.#here, this.#isUnsure] = [group.here, group.isUnsure];
         else if (group.sign !== '{' && this.#here !== group.here) this.#here = null;
         // `{ ...; } 2>/dev/null` holds for all that is in it.
@@ -679,8 +688,15 @@ class Reading {
       };
       // The bracket behind a pattern of `case` is no end.
       for (let i = 0; i < step.closed; i += 1) if (groups.at(-1)?.sign === '(') end();
+      if (joint === '&') {
+        // In `cd a && b & c` the `cd` holds for `c` too in zsh, and in bash it does not.
+        if (this.#here !== list.here) this.#here = null;
+        // Nobody waits for them, so what they complain of can come too late.
+        muteFrom(list.first);
+      }
       const goesOn = joint === '&&' || joint === '|';
       if (this.#isUnsure && !goesOn) [this.#here, this.#isUnsure] = [null, false];
+      if (!goesOn && joint !== '||') list = { first: this.steps.length, here: this.#here };
       for (let i = 0; i < step.opened; i += 1) open('(');
       let { words } = step;
       for (let begins = true; begins && words.length > 0; ) {
