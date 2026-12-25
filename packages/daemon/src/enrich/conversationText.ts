@@ -1,6 +1,6 @@
 import { setImmediate as othersFirst } from 'node:timers/promises';
 import { contentText, promptIn } from '@salidium/adapter-claude-code';
-import { askedWords, createRedactor } from '@salidium/core';
+import { askedWords, createRedactor, unnumbered } from '@salidium/core';
 import type {
   FileChange,
   StoredEvent,
@@ -217,10 +217,8 @@ export async function conversationText(
   const pause = inPieces(signal);
   const items: Item[] = [];
   const calls = new Map<string, Item>();
-  /** The requests of each turn. A hook and the record both tell them. */
-  const asked = new Set<string>();
-  /** The words of the newest one, and which of the two told them. */
-  let newest = { words: '', ways: new Set<string>() };
+  /** What the person said, with who told it. A hook and the record both tell each of it once. */
+  const asked: Array<{ turn: string | undefined; words: string; ways: Set<string> }> = [];
   /** Calls that asked the person: what they approved or answered belongs to the request. */
   const askedPerson = new Set<string>();
   /** The call whose list of steps comes next. */
@@ -264,17 +262,20 @@ export async function conversationText(
     switch (event.kind) {
       case 'turn.started': {
         if (!event.prompt.trim()) break;
+        const { turnId: turn, source } = event;
         const words = askedWords(event.prompt);
-        const request = `${event.turnId} ${words}`;
-        const way = event.source.channel;
-        const isNewest = words === newest.words;
         // The hook of one that waited for stop hooks has the prompt id of the request before.
-        if (asked.has(request) || (isNewest && !newest.ways.has(way))) {
-          if (isNewest) newest.ways.add(way);
+        const told = asked.find(
+          (one) =>
+            one.words === words &&
+            !one.ways.has(source.channel) &&
+            (one.turn === turn || one === asked.at(-1)),
+        );
+        if (told) {
+          told.ways.add(source.channel);
           break;
         }
-        asked.add(request);
-        newest = { words, ways: new Set([way]) };
+        asked.push({ turn, words, ways: new Set([source.channel]) });
         await say(event, 'person says', event.prompt);
         break;
       }
@@ -306,7 +307,7 @@ export async function conversationText(
         if (!item || (item.result && event.source.channel === 'hook')) break;
         const kept = resultText(event.result);
         if (event.result.kind === 'subagent')
-          reports.push({ helper: event.result.agentId, text: kept });
+          reports.push({ helper: event.result.agentId, text: unnumbered(kept) });
         const text = askedPerson.has(event.callId) ? await whole(event, kept) : kept;
         item.result = `--- result${isError(event) ? ' (error)' : ''}\n${text || '(nothing)'}`;
         break;
@@ -374,7 +375,7 @@ export async function conversationText(
       speak(turn, text);
     }
     if (helper === undefined) return true;
-    const begin = text.slice(0, REPORT_BEGIN);
+    const begin = unnumbered(text).slice(0, REPORT_BEGIN);
     // Two helpers can say the same. Not every call says which one it started.
     const isTold = reports.some(
       (told) => (told.helper ?? helper) === helper && told.text.includes(begin),
