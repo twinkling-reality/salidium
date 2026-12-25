@@ -208,6 +208,27 @@ test('a step says in words that it failed, was refused or did not apply', async 
   }
 });
 
+test('a line that joins steps takes the keyboard along', async ({ page, daemon }) => {
+  const [way] = passed.ways;
+  const some = way?.entries.find((one) => one.is === 'step');
+  if (!way || some?.is !== 'step') throw new Error('no step');
+  const look = (n: number): WayStep => {
+    const { commit, exit, ...plain } = some;
+    return { ...plain, id: `look-${n}`, title: `Look ${n}`, how: 'done', runs: [], files: 0 };
+  };
+  const waysTo = (n: number) => [
+    { ...way, entries: Array.from({ length: n }, (_, at) => look(at + 1)) },
+  ];
+  const { answers, show } = await openPage(page, daemon, { ...passed, ways: waysTo(2) });
+  await page.locator('#way > details > summary').click();
+  await step(page, 'look-2').locator('> summary').focus();
+  answers.ways = waysTo(3);
+  await show(changed(passed, { version: 'three' }));
+  const line = page.locator('#way .sp-quiet > summary');
+  await expect(line).toContainText(say.many(3, 'step') ?? '');
+  await expect(line).toBeFocused();
+});
+
 test('the raw record of a step opens over the page', async ({ page, daemon }) => {
   await openPage(page, daemon, passed);
   await page.locator('#way > details > summary').click();
