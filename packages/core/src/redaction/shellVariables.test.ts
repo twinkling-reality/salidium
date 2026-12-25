@@ -44,12 +44,224 @@ describe('a sensitive file behind many others', () => {
   it('is found among the braces of one word', () => {
     expect(isCredentialDumpCommand(`cat {${[...files(200), '.env'].join(',')}}`)).toBe(true);
     expect(isCredentialDumpCommand(`cat {${files(200).join(',')}}`)).toBe(false);
+    const [a, b] = [files(80).join(','), files(79).join(',')];
+    expect(isCredentialDumpCommand(`cat {${a}}/{${b},.env}`)).toBe(true);
+    expect(isCredentialDumpCommand(`cat {${a}}/{${b}}`)).toBe(false);
   });
 
-  it('counts as there where a word stands for more than is read', () => {
-    const deep = (names: string[]) =>
-      loop('a', files(30), loop('b', files(30), loop('c', names, `echo "${VALUE}" > $a/$b/$c`)));
-    expect(withoutSensitiveWrites(deep([...files(30), '.env']))).toBe(SUPPRESSED);
+  const write = `echo "ROUTE=${VALUE}"`;
+  it.each([
+    ['the last of three loops', loop('c', [...files(30), '.env'], `${write} > $a/$b/$c`)],
+    ['a folder and a name', loop('c', [...files(30), 'config'], `${write} > $a/.aws/$c`)],
+    ['two parts that touch', loop('c', [...files(30), 'v'], `${write} > "$a/$b/.en$c"`)],
+    ['a variable', loop('c', [...files(30), '.env'], `f="$a/$b/$c"; ${write} > "$f"`)],
+    [
+      'a list',
+      `ALL=(${files(30).join(' ')} .env); ${loop('c', ['"${ALL[@]}"'], `${write} > $a/$b/$c`)}`,
+    ],
+  ])('is found in %s, where a word stands for more than is asked about', (_name, inner) => {
+    const command = `echo plum\n${loop('a', files(30), loop('b', files(30), inner))}`;
+    const kept = withoutSensitiveWrites(command);
+    expect(kept).not.toContain(VALUE);
+    expect(kept).toContain('echo plum');
+  });
+
+  it('is found where one of very many files is copied to its place', () => {
+    for (const [word, name] of [
+      ['$a.$b', 'src/a77.ts.src/a78.ts'],
+      ['$a$b', 'src/a77.tssrc/a78.ts'],
+    ]) {
+      const draft = loop('a', files(80), loop('b', files(80), `${write} > "${word}"`));
+      const kept = withoutSensitiveWrites(`echo plum\n${draft}\ncp ${name} .env`);
+      expect(kept).not.toContain(VALUE);
+      expect(kept).toContain('echo plum');
+    }
+  });
+
+  it('counts as there where a word can be one and stands for more than can be asked about', () => {
+    const words =
+      'env rsa dsa key pem pfx jks asc gpg ppk pub ssh aws git kube auth json yaml toml proc';
+    const deep = (names: string) =>
+      [...names].reduce(
+        (body, name) => loop(name, words.split(' '), body),
+        `${write} > "${[...names].map((name) => `$${name}`).join('.')}"`,
+      );
+    expect(withoutSensitiveWrites(`echo plum\n${deep('abc')}`)).toMatch(
+      /^echo plum\n.*suppressed/s,
+    );
+    expect(withoutSensitiveWrites(deep('abc'))).not.toContain(VALUE);
+    expect(withoutSensitiveWrites(deep('abcd'))).toBe(SUPPRESSED);
+  });
+});
+
+/** So many calls of `r` or passes of a loop that their names, put together, are far too many. */
+const many = (count: number, one: (i: number) => string) =>
+  Array.from({ length: count }, (_, i) => one(i));
+const each = (name: string, start: string, count: number, body: string) =>
+  `for ${name} in ${many(count, (i) => `${start}${i}`).join(' ')}; do ${body}; done`;
+const three = many(20, (i) => `r a${i} b${i} c${i}`).join('\n');
+
+describe('a command that writes many files stays as it is', () => {
+  it.each([
+    ['a function with three arguments', `r() { ./x > "out/$1-$2-$3.log"; }\n${three}`],
+    ['the word function', `function r { ./x > "out/$1-$2-$3.log"; }\n${three}`],
+    ['the word function and brackets', `function r() { ./x > "out/$1-$2-$3.log"; }\n${three}`],
+    ['a brace on its own line', `r()\n{\n  ./x > "out/$1-$2-$3.log"\n}\n${three}`],
+    ['a function in brackets', `r() ( ./x > "out/$1-$2-$3.log" )\n${three}`],
+    ['a name of its own', `r() { local f="out/$1-$2-$3.log"; ./x > "$f"; }\n${three}`],
+    ['names step by step', `r() { local d="out/$1"; d="$d/$2"; ./x > "$d/$3.log"; }\n${three}`],
+    ['its arguments moved on', `r() { local d="$1"; shift; ./x > "$d/$1-$2.log"; }\n${three}`],
+    [
+      'all of its arguments',
+      `r() { for f in "$@"; do for g in $*; do ./x > "$f-$g.log"; done; done; }\n${three}`,
+    ],
+    [
+      'a function that another one calls',
+      `r() { ./x > "out/$1-$2-$3.log"; }\ns() { r "$1" "$2" x; r "$1" "$2" y; }\n${three.replaceAll('r a', 's a')}`,
+    ],
+    ['a copy', `r() { cp "old/$1/$2/$3" "new/$1/$2/$3"; }\n${three}`],
+    ['a change in place', `r() { sed -i '' "s/a/b/" "$1/$2/$3.ts"; }\n${three}`],
+    [
+      'a file with the function',
+      `cat > run.sh <<'E'\nr() { ./x > "out/$1-$2-$3.log"; }\n${three}\nE`,
+    ],
+    ['a shell in quotes', `bash -c 'r() { ./x > "out/$1-$2-$3.log"; }\n${three}'`],
+    ['two loops', each('a', 'a', 80, each('b', 'b', 80, './x > "out/$a-$b.log"'))],
+    ['two loops whose names touch', each('a', 'a', 80, each('b', 'b', 80, './x > "out/$a$b.log"'))],
+    ['two loops with a name', each('a', 'a', 80, each('b', 'b', 80, 'f="$a-$b.log"; ./x > "$f"'))],
+    [
+      'two loops with names near a secret',
+      each('a', 'key', 80, each('b', 'token', 80, './x > "keys/$a-$b.log"')),
+    ],
+    [
+      'two loops behind the copy of a template',
+      `cp .env.example .env\n${each('a', 'a', 80, each('b', 'b', 80, 'cp "$a/$b" "new/$a/$b"'))}`,
+    ],
+    [
+      'four loops for each hour of some years',
+      each(
+        'y',
+        '20',
+        25,
+        each('m', '', 12, each('d', '', 31, each('h', '', 24, './x > $y$m$d$h.csv'))),
+      ),
+    ],
+    [
+      'two loops for the files of many computers',
+      each('h', 'web', 80, each('f', 'f', 80, 'scp "$h:$f" "logs/$h-$f"')),
+    ],
+    [
+      'two loops around a star',
+      each('a', 'a', 80, each('b', 'b', 80, 'cp out/$a*$b.log "logs/$a$b"')),
+    ],
+    [
+      'two loops around two braces',
+      each('a', 'a', 80, each('b', 'b', 80, 'ls | tee out/{$a,$b}.log')),
+    ],
+    [
+      'eight loops of three',
+      [...'abcdefgh'].reduce(
+        (body, name) => each(name, '', 3, body),
+        './x > "$a-$b/$c-$d/$e-$f/$g-$h.log"',
+      ),
+    ],
+    [
+      'three loops of words that a secret has, too',
+      ['a', 'b', 'c'].reduce(
+        (body, name) =>
+          `for ${name} in env rsa dsa key pem pfx jks asc gpg ppk pub ssh aws git kube auth json yaml; do ${body}; done`,
+        './x > "out/$a-$b-$c.log"',
+      ),
+    ],
+    ['one name in two places', each('a', 'a', 80, './x > "out/$a/$a.log"')],
+    ['a long list', each('a', 'a', 6000, './x > "out/$a.log"')],
+    [
+      'two lists',
+      `A=(${many(80, (i) => `a${i}`).join(' ')})\nfor a in "\${A[@]}"; do for b in "\${A[@]}"; do ./x > "$a-$b.log"; done; done`,
+    ],
+    [
+      'braces',
+      `echo a | tee {${many(80, (i) => `a${i}`).join(',')}}/{${many(80, (i) => `b${i}`).join(',')}}.log`,
+    ],
+  ])('with %s', (_name, command) => {
+    expect(withoutSensitiveWrites(command)).toBe(command);
+  });
+});
+
+describe('a function is read once for each of its calls', () => {
+  const VALUE = 'quiet-heron-7f3k';
+  const PUT = `echo "ROUTE=${VALUE}"`;
+  it.each([
+    ['the word function', `function w { ${PUT} > "$1"; }\nw a.txt\nw .env`],
+    ['the word function and brackets', `function w() { ${PUT} > "$1"; }\nw a.txt\nw .env`],
+    ['a brace on its own line', `w()\n{\n  ${PUT} > "$1"\n}\nw a.txt\nw .env`],
+    ['the word function and a brace on its own line', `function w\n{\n  ${PUT} > "$1"\n}\nw .env`],
+    [
+      'a program that writes, behind the word function',
+      `function w { ${PUT} | tee "$1"; }\nw .env`,
+    ],
+    ['a folder and a name', `w() { ${PUT} > "$1/$2"; }\nw src a.txt\nw .aws config`],
+    ['a name of its own', `w() { local f="$1/$2"; ${PUT} > "$f"; }\nw src a.txt\nw app .env`],
+    ['a name that is used outside of it', `w() { file="$1"; }\nw .env\n${PUT} > "$file"`],
+    [
+      'a name that another function uses',
+      `w() { local d="$1"; v x; }\nv() { ${PUT} > "$d/$1"; }\nw .ssh`,
+    ],
+    ['a function that another one calls', `v() { ${PUT} > "$1"; }\nw() { v "$1"; }\nw .env`],
+    ['all arguments handed on', `v() { ${PUT} > "$2"; }\nw() { v "$@"; }\nw a .env`],
+    [
+      'a function around two others',
+      `u() { ${PUT} > "$1"; }\nv() { u "$1"; }\nw() { v "$1"; }\nw .env`,
+    ],
+    ['a function that calls itself', `w() { [ -n "$2" ] && w .env; ${PUT} > "$1"; }\nw a.txt x`],
+    ['its arguments moved on', `w() { shift; ${PUT} > "$1"; }\nw a .env`],
+    ['its arguments moved on by two', `w() { shift 2; ${PUT} > "$1"; }\nw a b .env`],
+    [
+      'its arguments moved on in a loop',
+      `w() { while [ $# -gt 0 ]; do ${PUT} > "$1"; shift; done; }\nw a .env`,
+    ],
+    [
+      'its arguments moved on at times',
+      `w() { [ "$1" = -q ] && shift; ${PUT} > "$1"; }\nw -q .env`,
+    ],
+    ['a tenth argument', `w() { ${PUT} > "\${10}"; }\nw a b c d e f g h i .env`],
+    ['an argument that is missing', `w() { ${PUT} > "\${2:-.env}"; }\nw a`],
+    ['an empty argument', `w() { ${PUT} > "\${1:-.env}"; }\nw ""`],
+    ['seven names in one word', `a=1 b=2 c=3 d=4 e=5 f=6 g=.env\n${PUT} > "$a/$b/$c/$d/$e/$f/$g"`],
+    ['a list that grows', `A=(.env); A+=(a.txt)\nfor f in "\${A[@]}"; do ${PUT} > "$f"; done`],
+    ['a name that grows', `f=.e; f+=nv\n${PUT} > "$f"`],
+  ])('so that a file is found through %s', (_name, command) => {
+    expect(withoutSensitiveWrites(command)).not.toContain(VALUE);
+  });
+
+  it.each([
+    ['moved by a function', `w() { mv "$1" .env; }\n${PUT} > draft\nw draft`],
+    [
+      'written by a function, and again for another file',
+      `w() { echo "ROUTE=$2" > "$1"; }\nw draft x\nmv draft a.txt\nw draft "${VALUE}"\nmv draft .env`,
+    ],
+    [
+      'written by one function and moved by another',
+      `w() { echo "ROUTE=$1" > t; }\nm() { mv t "$1"; }\nw x\nm a.txt\nw "${VALUE}"\nm .env`,
+    ],
+    [
+      'written and moved for each call of a function around it',
+      `w() { echo "ROUTE=$1" > t; mv t "$2"; }\nall() { w x a.txt; w "${VALUE}" .env; }\nall`,
+    ],
+    ['moved to a name that is not known', `${PUT} > draft\nmv draft ".env.$STAGE"`],
+    ['written behind the move, in a loop', `for i in 1 2; do mv t .env; ${PUT} > t; done`],
+  ])('so that a draft is found that is %s', (_name, command) => {
+    expect(withoutSensitiveWrites(command)).not.toContain(VALUE);
+  });
+
+  it('and not with the arguments of two calls together', () => {
+    const command = 'w() { echo "plum x" > "$1/$2"; }\nw .kube readme.md\nw src config';
+    expect(withoutSensitiveWrites(command)).toBe(command);
+  });
+
+  it('and a value of a list that grows goes wherever it was put in', () => {
+    const list = `A=("ROUTE=${VALUE}")\nA+=("B=other x")\nprintf '%s\\n' "\${A[@]}" > .env`;
+    expect(withoutSensitiveWrites(list)).not.toContain(VALUE);
   });
 });
 

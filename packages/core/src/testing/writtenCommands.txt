@@ -597,7 +597,7 @@ const f = Bun.file('.env');
 await Bun.write(f, 'TOKEN=mango-9f8e7d');
 await Bun.write('a.md', 'plum1');
 EOF
-%% hides plum1
+%%
 write_env() {
   local file="$1"; shift
   printf '%s\n' "$@" > "$file"
@@ -1039,7 +1039,7 @@ line() { printf '%s=%s\n' "$1" "$2"; }
 { line title plum1; } > front.txt
 %%
 { echo a; } > .env; echo "plum1 text"
-%% hides plum1
+%%
 put() { local f=$1; shift; echo "$*" >> "$f"; }
 put .env TOKEN=mango-9f8e7d
 put notes.md "plum1 text"

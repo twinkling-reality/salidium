@@ -7,6 +7,7 @@ import {
   scriptTexts,
 } from '../shell/scriptWrites.ts';
 import { factsOfCommand, isInAName, mostThatKeeps, sameFacts } from './facts.ts';
+import { kindsOfNames } from './kindsOfNames.ts';
 import {
   invocation,
   isCredentialDumpCommand,
@@ -15,8 +16,9 @@ import {
   isSensitiveShellWord,
   SHELL_KEYWORDS,
   SUPPRESSED,
+  WORDS_OF_RULES,
 } from './sensitivePaths.ts';
-import { ShellNames, withUnknown } from './shellNames.ts';
+import { type Calls, type FunctionCall, NO_CALL, ShellNames, withUnknown } from './shellNames.ts';
 
 /**
  * Takes the text out of a command that is on its way into a sensitive file: what an `echo` or a
@@ -73,6 +75,13 @@ interface Given extends Edit {
   ended?: boolean;
 }
 
+/** Puts one more behind those that a list in a map has. */
+function addTo<K, V>(lists: Map<K, V[]>, key: K, value: V): void {
+  const list = lists.get(key);
+  if (list) list.push(value);
+  else lists.set(key, [value]);
+}
+
 interface Stage {
   words: Word[];
   /** The bodies of its here-documents, and the words of its here-strings. */
@@ -82,6 +91,8 @@ interface Stage {
   inputs: Word[];
   /** The name of a list whose words these are, as in `FILES=(a b)`. */
   list?: string;
+  /** They stand behind those that the list has, as in `FILES+=(a b)`. */
+  adds?: boolean;
   /** It runs only if what stands before it went well, or not. */
   maybe?: boolean;
   /** The pipeline it stands in. */
@@ -312,10 +323,14 @@ function read(command: string): Reading {
   let piped = false;
   let expects: 'output' | 'input' | 'given' | undefined;
   let waiting: Array<{ word: string; isSetIn: boolean; expands: boolean; stage: Stage }> = [];
+  /** The name of a function whose body comes next, which can be on another line. */
+  let defines: string | undefined;
   const endStage = (line = stage.line) => {
     expects = undefined;
     leads = true;
     const { words, given, outputs } = stage;
+    if (words.length > 0)
+      defines = words.length === 2 && words[0]?.text === 'function' ? words[1]?.text : undefined;
     if (words.length + given.length + outputs.length > 0 || waiting.at(-1)?.stage === stage)
       stages.push(stage);
     stage = newStage(line);
@@ -325,6 +340,8 @@ function read(command: string): Reading {
     endStage(lines);
   };
   const enter = (bracket: boolean) => {
+    if (defines !== undefined) functions.set(defines, stage.line);
+    defines = undefined;
     open.push({ line: stage.line, bracket });
     if (open.length <= MAX_GROUPS) within = open.map(({ line }) => line);
     lines += 1;
@@ -369,15 +386,23 @@ function read(command: string): Reading {
       if (next === char && char !== ';') stage.maybe = true;
       i += next === char ? 2 : 1;
     } else if (char === '(') {
-      const [name] = stage.words;
-      if (stage.words.length === 1 && name && /^\(\s*\)/.test(command.slice(i, i + 20)))
-        functions.set(name.text, stage.line);
-      const list =
-        command[i - 1] === '=' && /^(\w+)\+?=$/.exec(stage.words.at(-1)?.text ?? '')?.[1];
+      const last = stage.words.at(-1)?.text ?? '';
+      const [, list, adds] = (command[i - 1] === '=' && /^(\w+)(\+?)=$/.exec(last)) || [];
+      const isNamed = stage.words.length === 1 || stage.words[0]?.text === 'function';
+      const brackets = /^\(\s*\)/.exec(command.slice(i, i + 20))?.[0];
+      if (brackets && isNamed && !list) {
+        // What defines a function is no call of it.
+        stage = newStage(stage.line);
+        leads = true;
+        defines = last;
+        i += brackets.length;
+        continue;
+      }
       endStage();
       enter(true);
       stage = newStage(lines);
       if (list) stage.list = list;
+      if (adds) stage.adds = true;
       i++;
     } else if (char === ')') {
       // In a `case` it ends a pattern, and nothing that was opened.
@@ -413,7 +438,8 @@ function read(command: string): Reading {
       else if (expects === undefined) {
         stage.words.push(word);
         if (word.text === '{' && stage.words.length === 3 && stage.words[0]?.text === 'function') {
-          functions.set(stage.words[1]?.text ?? '', stage.line);
+          defines = stage.words[1]?.text;
+          stage.words = [word];
           leads = true;
         }
         if (leads && !word.quoted) {
@@ -488,6 +514,129 @@ function callOf(stage: Stage): Call | undefined {
   const isOut = (i: number) => /^(?:!|-not)$/.test(args[i - 2]?.text ?? '');
   return inner && { ...inner, files: args.slice(0, runs).filter((_, i) => !isOut(i)) };
 }
+
+/**
+ * For each command the calls of the function around it, one for each time that it is called, also
+ * from another function, and its texts with the arguments as `shift` left them there.
+ */
+function callsAround(
+  stages: readonly Stage[],
+  calls: ReadonlyArray<Call | undefined>,
+  functions: ReadonlyMap<string, number>,
+  loops: ReadonlySet<number>,
+): { callsAt: (k: number) => Calls; textAt: (k: number, text: string) => string } {
+  const bodies = new Set(functions.values());
+  const bodyAt = (k: number) => stages[k]?.within.findLast((line) => bodies.has(line)) ?? -1;
+  const calledFrom = new Map<number, number[]>();
+  const shifts = new Map<number, number[]>();
+  if (functions.size > 0)
+    for (const [k, call] of calls.entries()) {
+      const body = functions.get(call?.executable ?? '');
+      if (body !== undefined) addTo(calledFrom, body, k);
+      if (call?.executable === 'shift') addTo(shifts, bodyAt(k), k);
+    }
+
+  /** How many arguments are gone there, or nothing where that is not sure. */
+  const movedAt = (k: number): number | undefined => {
+    let moved = 0;
+    for (const at of shifts.get(bodyAt(k)) ?? []) {
+      const { within = [], maybe } = stages[at] ?? {};
+      spend(1 + within.length);
+      const again = within.some((line) => loops.has(line) && stages[k]?.within.includes(line));
+      if (at > k && !again) continue;
+      const count = Number(calls[at]?.args[0]?.text ?? 1);
+      if (maybe || Number.isNaN(count) || !bodies.has(within.at(-1) ?? -1)) return undefined;
+      moved += count;
+    }
+    return moved;
+  };
+  const textAt = (k: number, text: string): string => {
+    spend(1 + text.length);
+    const own = text.replaceAll(ESCAPED, '');
+    if (shifts.size === 0 || !/\$\{?\d/.test(own)) return own;
+    const moved = movedAt(k);
+    return own.replace(/\$\{(\d+)|\$(\d)/g, (_, braced?: string, plain?: string) => {
+      const nth = moved === undefined ? '@' : Number(braced ?? plain) + moved;
+      return `\${${nth}${braced ? '' : '}'}`;
+    });
+  };
+
+  const found = new Map<number, Calls>([[-1, NO_CALL]]);
+  const callsOf = (body: number, depth = 0): Calls => {
+    const known = found.get(body);
+    if (known || depth > MAX_GROUPS) return known ?? NO_CALL;
+    // One that calls itself is read there as if nobody had called it.
+    found.set(body, NO_CALL);
+    const list = (calledFrom.get(body) ?? []).flatMap((k) =>
+      callsOf(bodyAt(k), depth + 1).map((from): FunctionCall => {
+        const args = (calls[k]?.args ?? []).flatMap(({ text }) =>
+          ALL_ARGUMENTS.test(text) ? (from?.args ?? []) : [{ text: textAt(k, text), call: from }],
+        );
+        spend(100 + args.length);
+        return { at: k, args, from };
+      }),
+    );
+    if (list.length > 0) found.set(body, list);
+    return found.get(body) ?? NO_CALL;
+  };
+  return { callsAt: (k) => callsOf(bodyAt(k)), textAt };
+}
+
+/** When a command is run: the places of the calls around it, the outermost first, and its own. */
+type Turn = readonly number[];
+const turnOf = (k: number, call: FunctionCall | undefined): Turn =>
+  call ? [...turnOf(call.at, call.from), k] : [k];
+/** Above nothing when the first is run behind the second, as far as the text of the command tells. */
+const compareTurns = (one: Turn, other: Turn): number => {
+  let i = 0;
+  while (i < one.length && one[i] === other[i]) i++;
+  return (one[i] ?? -1) - (other[i] ?? -1);
+};
+
+/** A file that is copied or moved: when, whether into a sensitive one, and whether it is gone then. */
+interface Move {
+  turn: Turn;
+  sensitive: boolean;
+  isLast: boolean;
+}
+
+/**
+ * Whether what is written into a file at some turn gets into a sensitive one: by a copy behind it,
+ * up to the one that takes the file away. Where none stands behind it, as in a loop that moves the
+ * file first, each counts.
+ */
+function draftsAmong(moves: Map<string, Move[]>): (name: string, turn: Turn) => boolean {
+  const known = new Map<string, { list: Move[]; gets: boolean[]; any: boolean }>();
+  const orderOf = (name: string, all: Move[]) => {
+    const list = [...all].sort((a, b) => compareTurns(a.turn, b.turn));
+    spend(all.length * (1 + Math.ceil(Math.log2(all.length))));
+    const gets: boolean[] = [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const { sensitive = false, isLast } = list[i] ?? {};
+      gets[i] = sensitive || (!isLast && !!gets[i + 1]);
+    }
+    const order = { list, gets, any: list.some(({ sensitive }) => sensitive) };
+    known.set(name, order);
+    return order;
+  };
+  return (name, turn) => {
+    const all = moves.get(name);
+    if (!all) return false;
+    const { list, gets, any } = known.get(name) ?? orderOf(name, all);
+    if (!any) return false;
+    let [from, to] = [0, list.length];
+    while (from < to) {
+      spend(1);
+      const middle = (from + to) >> 1;
+      if (compareTurns(list[middle]?.turn ?? [], turn) > 0) to = middle;
+      else from = middle + 1;
+    }
+    return gets[from] ?? any;
+  };
+}
+
+/** An argument that hands on all that a function was given. */
+const ALL_ARGUMENTS = /^\$(?:[@*]|\{[@*]\})$/;
 
 /** The words in `$(find . -name .env)`. */
 const wordsIn = (word: string): string[] =>
@@ -655,8 +804,10 @@ interface Pipelines {
   mark: string;
   /** What goes of a word, or of a here-document, when it is a script that prints into the file. */
   partsOf: (k: number, text: Word | Given) => Edit[] | undefined;
-  /** Whether a word stands for a sensitive file, or for one that is moved to its place. */
-  isTarget: (k: number, word: string) => boolean;
+  /** The calls of the function around a command. */
+  callsAt: (k: number) => Calls;
+  /** Whether a word can stand for a sensitive file in one of them, or for one moved to its place. */
+  isTarget: (k: number, word: string, call: FunctionCall) => boolean;
 }
 
 /** The variables that a text asks for, and the arguments, as `1` and `@`. */
@@ -716,7 +867,7 @@ function sourcesOf(
   const whole = (words: Word[]) => words.map((word) => ({ word, from: 0 }));
   for (const [at, stage] of stages.entries()) {
     const { executable = '', args = [] } = calls[at] ?? {};
-    if (stage.list) add(stage.list, { at, words: whole(stage.words) });
+    if (stage.list) add(stage.list, { at, words: whole(stage.words), adds: stage.adds });
     const loop = stage.words.findIndex((word) => word.text === 'for') + 1;
     if (loop > 0)
       add(stage.words[loop]?.text ?? '', { at, words: whole(stage.words.slice(loop + 2)) });
@@ -1017,57 +1168,42 @@ const isFromCommands = ({ text, quoted }: Word) => !quoted && text.startsWith('<
 
 /** Which calls of a function of the command can put something into a sensitive file. */
 function callsThatReach(
-  { stages, calls, direct, nested, scripts, isTarget }: Pipelines,
+  { stages, calls, direct, nested, scripts, callsAt, isTarget }: Pipelines,
   bodyOf: (k: number) => number | undefined,
 ): (k: number) => boolean {
   const first = new Set(direct);
   const isDirect = ({ line, within }: Stage) => first.has(line) || within.some((l) => first.has(l));
-  /** What each function writes into, where that is a file, and an empty name otherwise. */
-  const written = new Map(
-    calls.flatMap((_, k): Array<[number, string[]]> => {
-      const body = bodyOf(k);
-      return body === undefined ? [] : [[body, []]];
-    }),
-  );
-  for (const [k, { line, outputs, within }] of stages.entries()) {
-    const isScript = nested.has(line) || scripts.some((script) => script.at === k);
-    if (!isScript && !first.has(line)) continue;
-    const files = isScript || outputs.length === 0 ? [''] : outputs;
-    for (const around of within) written.get(around)?.push(...files);
-  }
-  // Also through another function that it calls.
-  for (let isNew = true; isNew; ) {
-    isNew = false;
-    for (const [k, { within }] of stages.entries()) {
-      spend(1);
-      const inner = bodyOf(k);
-      if (inner === undefined || !written.get(inner)?.length) continue;
-      for (const around of within) {
-        const files = written.get(around);
-        spend(1 + (files?.length ?? 0));
-        if (around === inner || !files || files.includes('')) continue;
-        files.push('');
-        isNew = true;
-      }
+  const isScript = new Set([...nested, ...scripts.map(({ at }) => stages[at]?.line ?? -1)]);
+  const lines = new Map<number, number[]>();
+  for (const [k, { line }] of stages.entries())
+    if (isScript.has(line) || first.has(line)) addTo(lines, line, k);
+  const reaching = new Set<number>();
+  for (const [line, at] of lines) {
+    const writesOneOf = (isIt: (file: string) => boolean) =>
+      at.some((k) => {
+        const call = calls[k];
+        return stages[k]?.outputs.some(isIt) || (call !== undefined && writesNamed(call, isIt));
+      });
+    // Into which file is not said there, so every call counts.
+    const isAny =
+      isScript.has(line) || at.some((k) => calls[k]?.viaXargs) || !writesOneOf(() => true);
+    const [k = 0] = at;
+    for (const call of callsAt(k)) {
+      spend(at.length);
+      if (!call || !(isAny || writesOneOf((file) => isTarget(k, file, call)))) continue;
+      for (let one: FunctionCall | undefined = call; one; one = one.from) reaching.add(one.at);
     }
   }
   return (k) => {
-    const body = bodyOf(k);
     const stage = stages[k];
-    if (body === undefined || !stage || isDirect(stage)) return true;
-    // Written into a file whose name the call gives.
-    return (written.get(body) ?? []).some((file) => {
-      spend(1);
-      const nth = /^\$\{?(\d)\}?$/.exec(file)?.[1];
-      const name = nth && calls[k]?.args[Number(nth) - 1]?.text;
-      return !name || /[$`*?]/.test(name) || isTarget(k, name);
-    });
+    return bodyOf(k) === undefined || !stage || isDirect(stage) || reaching.has(k);
   };
 }
 
 /** Those of the arguments of a function that it puts into the file. */
 function argumentsOf(args: Word[], asked: ReadonlySet<string>): Source['words'] {
-  const isAll = asked.has('@') || asked.has('*');
+  const isAll =
+    asked.has('@') || asked.has('*') || args.some(({ text }) => ALL_ARGUMENTS.test(text));
   return args.flatMap((word, i) => (isAll || asked.has(String(i + 1)) ? [{ word, from: 0 }] : []));
 }
 
@@ -1092,6 +1228,10 @@ const SHELL_FILE =
   /\.(?:sh|bash|zsh|ksh|fish|command|bats)$|(?:^|\/)\.(?:(?:bash|zsh|sh)?(?:rc|_?profile|login|_aliases)|zshenv)$|(?:^|\/)(?:\.husky|hooks)\/[\w-]+$/;
 const FILE_OF_COMMANDS =
   /(?:^|\/)(?:[\w-]+|[\w-]*(?:Docker|Container|Make|Just|Jenkins|Vagrant|Proc)file[\w.-]*)$|\.(?:ya?ml|mk|dockerfile)$/i;
+/** Of names that stand for the same to every rule here. */
+const oneOfEachKind = kindsOfNames(
+  [WORDS_OF_RULES, SHELL_FILE.source, FILE_OF_COMMANDS.source].join('\n'),
+);
 const SHELL_HEAD = /^#!.*\b(?:ba|z|da|k)?sh\b/;
 
 /** Who reads the text that a file of one of these names is given. */
@@ -1316,56 +1456,24 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   const mark = `${quotes.slice(0, 1)}${SUPPRESSED}${quotes.slice(0, 1)}`;
   const calls = stages.map((stage) => (stage.list ? undefined : callOf(stage)));
 
-  const names = new ShellNames();
+  const { callsAt, textAt } = callsAround(stages, calls, functions, loops);
+  const names = new ShellNames(oneOfEachKind);
   const learn = (stage: Stage, k: number) => {
-    const words = stage.words.map(({ text }) => text.replaceAll(ESCAPED, ''));
-    if (stage.list) names.learnAll(stage.list, words);
+    const words = stage.words.map(({ text }) => textAt(k, text));
+    const around = callsAt(k);
+    if (stage.list)
+      names.learnAll(stage.list, stage.adds ? [`\${${stage.list}}`, ...words] : words, around);
     const loop = words.indexOf('for') + 1;
-    if (loop > 0) names.learnAll(words[loop] ?? '', words.slice(loop + 2).flatMap(wordsIn));
+    if (loop > 0) names.learnAll(words[loop] ?? '', words.slice(loop + 2).flatMap(wordsIn), around);
     else if (calls[k]?.executable === 'read') {
       // `find . -name .env | while read file`.
       spend(k);
       const before = stages.slice(0, k).filter(({ line }) => stage.within.includes(line));
-      const listed = before.flatMap((one) => one.words.slice(1).map(({ text }) => text));
-      if (listed.length > 0) names.learnAll(words.at(-1) ?? '', listed);
-    } else for (const word of words) names.learn(word);
+      const listed = before.flatMap((one) => one.words.slice(1).map(({ text }) => textAt(k, text)));
+      if (listed.length > 0) names.learnAll(words.at(-1) ?? '', listed, around);
+    } else for (const word of words) names.learn(word, around);
   };
-  /** What each function is called with. */
-  const calledWith = new Map<number, string[][]>();
-  if (functions.size > 0)
-    for (const call of calls) {
-      const body = functions.get(call?.executable ?? '');
-      if (!call || body === undefined) continue;
-      const list = calledWith.get(body) ?? [];
-      list.push(call.args.map(({ text }) => text));
-      calledWith.set(body, list);
-    }
-  const namesAt = (k: number, word: string): string[] => {
-    const body = stages[k]?.within.findLast((line) => calledWith.has(line)) ?? -1;
-    return names.of(word.replaceAll(ESCAPED, ''), calledWith.get(body));
-  };
-  /** Where a file is moved or copied to, behind the place where it was written. */
-  const moves = new Map<string, Array<{ at: number; sensitive: boolean; isLast: boolean }>>();
-  for (const [k, stage] of stages.entries()) {
-    learn(stage, k);
-    const { executable = '', args = [] } = calls[k] ?? {};
-    const isInBox = /^(?:docker|podman|kubectl)$/.test(executable) && args[0]?.text === 'cp';
-    const isPassedOn = executable === 'cat' && args.length > 0;
-    if (!COPIES.has(executable) && !isInBox && !isPassedOn) continue;
-    const given = args.slice(isInBox ? 1 : 0).filter((arg) => !isOption(arg));
-    spend(stages.length);
-    const line = stages.slice(k).filter((one) => one.line === stage.line);
-    const to = isPassedOn
-      ? line.flatMap((one) => one.outputs)
-      : given.splice(-1).map(({ text }) => text);
-    const sensitive = to.some((word) => namesAt(k, word).some(isSensitiveShellWord));
-    for (const name of given.flatMap(({ text }) => namesAt(k, text))) {
-      if (name === '/dev/stdin') continue;
-      const list = moves.get(name) ?? [];
-      list.push({ at: k, sensitive, isLast: executable === 'mv' });
-      moves.set(name, list);
-    }
-  }
+  const namesAt = (k: number, word: string): string[] => names.ofEach(textAt(k, word), callsAt(k));
   const known = new Map<string, boolean>();
   const isSensitiveName = (name: string): boolean => {
     const sensitive =
@@ -1373,17 +1481,52 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
     known.set(name, sensitive);
     return sensitive;
   };
+  const moves = new Map<string, Move[]>();
+  /** One of so many files goes into a sensitive one that nobody can say which. */
+  let isAnyDraft = false;
+  const pipelines = new Map<number, number[]>();
+  for (const [k, { line }] of stages.entries()) addTo(pipelines, line, k);
+  for (const [k, stage] of stages.entries()) {
+    learn(stage, k);
+    const { executable = '', args = [] } = calls[k] ?? {};
+    const isInBox = /^(?:docker|podman|kubectl)$/.test(executable) && args[0]?.text === 'cp';
+    const isPassedOn = executable === 'cat' && args.length > 0;
+    if (!COPIES.has(executable) && !isInBox && !isPassedOn) continue;
+    const given = args.slice(isInBox ? 1 : 0).filter((arg) => !isOption(arg));
+    const line = isPassedOn ? (pipelines.get(stage.line) ?? []) : [];
+    spend(line.length);
+    const to = isPassedOn
+      ? line.flatMap((n) => (n < k ? [] : (stages[n]?.outputs ?? [])))
+      : given.splice(-1).map(({ text }) => text);
+    for (const call of callsAt(k)) {
+      const namesOf = (word: string) => names.of(textAt(k, word), call);
+      const sensitive = to.some((word) => namesOf(word).some(isSensitiveName));
+      const { leftOut } = names;
+      const sources = given.flatMap(({ text }) => namesOf(text));
+      isAnyDraft ||= sensitive && names.leftOut > leftOut;
+      const move = { turn: turnOf(k, call), sensitive, isLast: executable === 'mv' };
+      for (const name of sources) {
+        if (name === '/dev/stdin') continue;
+        if (sensitive) names.tellApart(name);
+        addTo(moves, name, move);
+      }
+    }
+  }
   /** What is moved or copied into a sensitive file was written for it. */
-  const isDraft = (k: number, name: string): boolean => {
-    const all = moves.get(name) ?? [];
-    spend(1 + all.length);
-    const behind = all.filter((move) => move.at > k);
-    const last = behind.findIndex(({ isLast }) => isLast);
-    const counted = behind.length > 0 ? behind.slice(0, last < 0 ? undefined : last + 1) : all;
-    return counted.some(({ sensitive }) => sensitive);
+  const isMovedThere = draftsAmong(moves);
+  const isDraft = (k: number, name: string, call: FunctionCall | undefined): boolean =>
+    isAnyDraft || (moves.has(name) && isMovedThere(name, turnOf(k, call)));
+  const isTargetIn = (k: number, text: string, call: FunctionCall | undefined, isOpen = false) =>
+    names
+      .of(text, call)
+      .some(
+        (name) =>
+          (isOpen && /[$`*?]/.test(name)) || isSensitiveName(name) || isDraft(k, name, call),
+      );
+  const targetAt = (k: number) => (word: string) => {
+    const text = textAt(k, word);
+    return callsAt(k).some((call) => isTargetIn(k, text, call));
   };
-  const targetAt = (k: number) => (word: string) =>
-    namesAt(k, word).some((name) => isSensitiveName(name) || isDraft(k, name));
 
   /** Who reads what a pipeline is given at one of its places. */
   const readers = new Map<number, Read>();
@@ -1447,7 +1590,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
       const value = text.slice(0, 500).replace(/^\w+=/, '');
       return !(quoted && /\s/.test(value)) && isTarget(value);
     });
-    return { isNamed, isDraft: (name) => moves.has(name) && isDraft(k, name) };
+    return { isNamed, isDraft: (name) => callsAt(k).some((call) => isDraft(k, name, call)) };
   };
   for (const [k, stage] of stages.entries()) {
     const call = calls[k];
@@ -1535,7 +1678,8 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
       scripts,
       mark,
       partsOf,
-      isTarget: (k, word) => targetAt(k)(word),
+      callsAt,
+      isTarget: (k, word, call) => isTargetIn(k, textAt(k, word), call, true),
     });
     out.push(...own.edits);
     uses.push(...own.uses);

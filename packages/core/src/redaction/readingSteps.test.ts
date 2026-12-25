@@ -45,7 +45,7 @@ const HOLDS: Array<[name: string, command: string]> = [
   ['groups and no sensitive file', `${'{ '.repeat(12_000)}echo a > b; ${'}; '.repeat(12_000)}`],
   ['shells for one file', `${WRITES}\n${'bash -c "npm test && ls" >> .env\n'.repeat(900)}`],
   ['one key word after the other', `${'! '.repeat(12_000)}npm test`],
-  ['a long pipe', `${WRITES}\n${'cat a>b|'.repeat(2000)}tee .env`],
+  ['a long pipe', `${WRITES}\n${'cat a>b|'.repeat(5000)}tee .env`],
 ];
 
 /** The longest that people and agents write. */
@@ -87,7 +87,7 @@ describe('a command that takes too many steps to read', () => {
   });
 
   it('counts as one that touches a sensitive file, wherever it stands', () => {
-    const pipe = `${'cat a>b|'.repeat(2000)}cat`;
+    const pipe = `${'cat a>b|'.repeat(5000)}cat`;
     expect(touchesSensitiveText('cat a>b|cat')).toBe(false);
     expect(touchesSensitiveText(pipe)).toBe(true);
     expect(givesSensitiveCommand({ command: pipe })).toBe(true);
@@ -120,10 +120,10 @@ describe('a command that takes too many steps to read', () => {
   }, 30_000);
 
   it('shares its steps with all texts of the same call', () => {
-    const one = `${'cat a>b|'.repeat(300)}cat`;
+    const one = `${'cat a>b|'.repeat(1000)}cat`;
     expect(touchesSensitiveText(one)).toBe(false);
-    expect(touchesSensitiveText(Array.from({ length: 60 }, (_, i) => `${one} ${i}`))).toBe(true);
-  });
+    expect(touchesSensitiveText(Array.from({ length: 30 }, (_, i) => `${one} ${i}`))).toBe(true);
+  }, 60_000);
 });
 
 describe('the steps of a command', () => {

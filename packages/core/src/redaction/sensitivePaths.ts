@@ -1,6 +1,7 @@
 import type { ToolInput } from '@salidium/protocol';
 import { maskHeredocs } from '../heredocs.ts';
 import { spend, withinSteps } from '../shell/readingSteps.ts';
+import { kindsOfNames } from './kindsOfNames.ts';
 
 /** Stands where the contents of a sensitive file, or a credential dump, would have been. */
 export const SUPPRESSED = '[contents suppressed: sensitive file or credential dump]';
@@ -1411,6 +1412,14 @@ const SENSITIVE_GLOBS: Array<{ segments: string[]; stem: RegExp }> = [
   })),
 ];
 
+/** All that the rules here look for in a name. */
+export const WORDS_OF_RULES = [
+  ...SENSITIVE_GLOBS.flatMap(({ segments }) => segments),
+  ENV_OF_CODE.source,
+  'file:',
+].join(' ');
+const oneOfEachKind = kindsOfNames(WORDS_OF_RULES);
+
 type GlobToken =
   | { kind: 'star' }
   | { kind: 'any' }
@@ -1525,6 +1534,7 @@ function globLiterals(glob: string): string {
   return glob.replace(/\[([^\]!^])\]/g, '$1').replace(/\[[^\]]*\]|[*?]/g, '\0');
 }
 
+/** Of more alternatives than this one of each kind is asked about. */
 const MAX_ALTERNATIVES = 1000;
 /** `{a,b}` alternatives, innermost first and bounded; ranges are left as written. */
 function braceExpansions(word: string): string[] {
@@ -1535,19 +1545,17 @@ function braceExpansions(word: string): string[] {
       const match = /\{([^{}]*,[^{}]*)\}/.exec(w);
       if (!match) return [w];
       changed = true;
-      return (
-        match[1]
-          ?.split(',')
-          .map((alt) => w.slice(0, match.index) + alt + w.slice(match.index + match[0].length)) ?? [
-          w,
-        ]
-      );
+      const alternatives = match[1]?.split(',') ?? [];
+      const [before, after] = [w.slice(0, match.index), w.slice(match.index + match[0].length)];
+      spend(match[0].length + alternatives.length * (1 + before.length + after.length));
+      return alternatives.map((alt) => before + alt + after);
     });
-    if (!changed || out.length > MAX_ALTERNATIVES) break;
+    if (!changed) break;
+    if (out.length > MAX_ALTERNATIVES) out = oneOfEachKind(out);
+    // The sensitive file can be among them, so the command is given up.
+    spend(out.length > MAX_ALTERNATIVES ? Number.POSITIVE_INFINITY : out.length);
   }
-  // Of a command with more of them nobody can say that no sensitive file is among them.
-  spend(out.length > MAX_ALTERNATIVES ? Number.POSITIVE_INFINITY : out.length);
-  return out.slice(0, MAX_ALTERNATIVES);
+  return out;
 }
 
 /**
