@@ -121,7 +121,13 @@ export interface Turn {
   outcome?: 'completed' | 'interrupted' | 'failed';
   lastMessage?: string;
   /** What the person added while the agent was working on this turn. */
-  added?: Array<{ text: string; at: string; seq: number }>;
+  added?: Array<{
+    text: string;
+    at: string;
+    seq: number;
+    /** The record has not told it yet, and it can turn out to be the next request. */
+    byHook?: true;
+  }>;
   /** First non-empty line of the first agent message in this turn (agent-reported). */
   headline?: string;
   /** The same of the newest message: what the agent said last when no end was recorded. */

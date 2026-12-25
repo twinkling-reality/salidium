@@ -204,25 +204,18 @@ it('gives no record of an output with a word that a shell quoted from a sensitiv
   store.close();
 });
 
-it('gives the record of the end that a hook told, and none of another end', async () => {
+it('gives the record of the request or the end that a hook told, and none of another', async () => {
   const store = new SqliteStore(join(dir, 'salidium.db'));
   const registry = new SessionRegistry(store);
   const records = new RawRecords({ registry, eventsInRecord: eventsIn });
-  const tell = (provider: keyof typeof adapters, words: string[], line: string) => {
-    const hooks = words.flatMap((last_assistant_message, i) =>
+  const tell = (provider: keyof typeof adapters, told: object[], ...lines: string[]) => {
+    const hooks = told.flatMap((payload, i) =>
       adapters[provider].parseHookPayload(
-        {
-          hook_event_name: 'Stop',
-          session_id: 's',
-          cwd: '/made-up',
-          prompt_id: 'p1',
-          turn_id: 'p1',
-          last_assistant_message,
-        },
+        { session_id: 's', cwd: '/made-up', prompt_id: 'p1', turn_id: 'p1', ...payload },
         { receivedAt: minutes(i), run: `run-${i}` },
       ),
     );
-    const path = file(`${provider}.jsonl`, [line]);
+    const path = file(`${provider}.jsonl`, lines);
     const sessionId = `${provider}:s`;
     const parser = adapters[provider].createRecordParser({
       sessionId,
@@ -230,16 +223,32 @@ it('gives the record of the end that a hook told, and none of another end', asyn
       path,
       observedAt: AT,
     });
-    registry.ingest(sessionId, [...hooks, ...parser.parseRecord(line, 0)]);
+    registry.ingest(sessionId, [
+      ...hooks,
+      ...lines.flatMap((one, i) => parser.parseRecord(one, i)),
+    ]);
     registry.flush(sessionId);
     return Promise.all(hooks.map(async ({ id }) => (await records.read(sessionId, id))?.raw));
   };
-  const payload = { type: 'task_complete', turn_id: 'p1', last_agent_message: 'Done.' };
-  const done = { timestamp: minutes(1), type: 'event_msg', payload };
-  expect(await tell('codex', ['Not yet.', 'Done.'], JSON.stringify(done))).toEqual([null, done]);
+  const asks = (prompt: string) => ({ hook_event_name: 'UserPromptSubmit', prompt });
+  const ends = (words: string) => ({ hook_event_name: 'Stop', last_assistant_message: words });
+  const of = (type: string, more: object) =>
+    JSON.stringify({ timestamp: AT, type: 'event_msg', payload: { type, turn_id: 'p1', ...more } });
+  // The person added the second one while Codex worked on the first.
+  const asked = [asks('Show the price.'), asks('With the tax.')];
+  const first = codex('Show the price.');
+  expect(await tell('codex', asked, of('task_started', {}), first)).toEqual([
+    JSON.parse(first),
+    null,
+  ]);
+  const done = of('task_complete', { last_agent_message: 'Done.' });
+  expect(await tell('codex', [ends('Not yet.'), ends('Done.')], done)).toEqual([
+    null,
+    JSON.parse(done),
+  ]);
   // The person stopped the agent later. That is the end which has the short name here.
   const stopped = claude('[Request interrupted by user]', 'p1', 2);
-  expect(await tell('claude-code', ['Done.'], stopped)).toEqual([null]);
+  expect(await tell('claude-code', [ends('Done.')], stopped)).toEqual([null]);
   registry.close();
   store.close();
 });

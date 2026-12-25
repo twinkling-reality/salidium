@@ -7,7 +7,7 @@ import {
   makeEventId,
   makeSessionId,
 } from '@salidium/protocol';
-import { isMachineNotice } from './prompts.ts';
+import { isMachineNotice, promptIn } from './prompts.ts';
 import { mapPlanUpdate, mapToolInput, mapToolResult, parseFailure, ranIn } from './toolMapping.ts';
 
 /** Hook events Salidium subscribes to (see hookConfig.ts). */
@@ -102,10 +102,12 @@ export function parseClaudeCodeHookPayload(
           { ...base(makeEventId(sessionId, 'session', 'used', run)), kind: 'session.updated' },
         ];
       const id = turnId ?? `h${run}`;
-      const ex = excerpt(prompt, 4000, 1000);
+      const ex = excerpt(promptIn(prompt), 4000, 1000);
       return [
         {
-          ...base(makeEventId(sessionId, 'turn', id, 'start')),
+          // What the person adds while the agent works comes under the same prompt id, and so does a
+          // request that waited for stop hooks.
+          ...base(makeEventId(sessionId, 'turn', id, 'start', 'hook', run)),
           turnId: id,
           kind: 'turn.started',
           prompt: ex.text,
@@ -241,7 +243,7 @@ export function parseClaudeCodeHookPayload(
       if (!id || !text || agentId) return [];
       return [
         {
-          ...base(makeEventId(sessionId, 'plan', 'hook', 'created', id)),
+          ...base(makeEventId(sessionId, 'plan', 'hook', 'created', id, run)),
           kind: 'plan.updated',
           mode: 'merge',
           items: [{ id, text, status: 'pending' }],
@@ -253,7 +255,7 @@ export function parseClaudeCodeHookPayload(
       if (!id || agentId) return [];
       return [
         {
-          ...base(makeEventId(sessionId, 'plan', 'hook', 'completed', id)),
+          ...base(makeEventId(sessionId, 'plan', 'hook', 'completed', id, run)),
           kind: 'plan.updated',
           mode: 'merge',
           items: [{ id, text: asString(p.task_subject) ?? '', status: 'completed' }],

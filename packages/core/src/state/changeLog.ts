@@ -38,6 +38,23 @@ export function clip(text: string, max: number): string {
   return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
 }
 
+/**
+ * A text without the numbers of what was cut out of it. The daemon counts anew when it starts, so
+ * two accounts of the same thing can have others.
+ */
+export const unnumbered = (text: string) => text.replace(/\[([A-Z_]+)#\d+\]/g, '[$1]');
+
+/**
+ * A request without what its two accounts can write differently. Only the record marks a picture,
+ * and it gives a command its full name. A turn can begin with a command, but nobody adds one to it.
+ */
+export const askedWords = (prompt: string) =>
+  unnumbered(prompt)
+    .replaceAll('[image]', ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\/[\w:.-]+(?: .*)?$/, '/');
+
 export function basename(path: string): string {
   const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   return i >= 0 ? path.slice(i + 1) : path;

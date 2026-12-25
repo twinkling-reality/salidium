@@ -173,6 +173,48 @@ Listed.
 `);
   });
 
+  it('tells a request once that a hook and the transcript recorded, and again what is asked again', async () => {
+    const { text } = await conversationText([
+      at('10:00:01', 'turn.started', { prompt: 'Look at [Image #1]' }, 'hook'),
+      at('10:00:01', 'turn.started', { prompt: 'Look at [Image #1]\n[image]' }),
+      at('10:00:05', 'turn.started', { prompt: 'Log in with [GITHUB_TOKEN#1]' }, 'hook'),
+      // The daemon started anew before it read this, and counts what it cuts out from one.
+      at('10:00:05', 'turn.started', { prompt: 'Log in with [GITHUB_TOKEN#2]' }),
+      at('10:09:00', 'turn.started', { turnId: 't2', prompt: 'Look at [Image #1]' }, 'hook'),
+    ]);
+    expect(text).toBe(`[1] 10:00:01 person says
+Look at [Image #1]
+
+[2] 10:00:05 person says
+Log in with [GITHUB_TOKEN#1]
+
+[3] 10:09:00 person says
+Look at [Image #1]
+`);
+  });
+
+  it.each([
+    ['hook', 'hook'],
+    ['hook', 'transcript'],
+    ['transcript', 'hook'],
+    ['transcript', 'transcript'],
+  ] as const)(
+    'tells a request once that the hook told under the one before, the %s first, and the same words again that only the %s has',
+    async (first, only) => {
+      const waited = [
+        // It waited for the stop hooks of the first turn. Only the transcript has its own one.
+        at('10:00:09', 'turn.started', { turnId: 't1', prompt: 'Test it' }, 'hook'),
+        at('10:00:09', 'turn.started', { turnId: 't2', prompt: 'Test it' }),
+      ];
+      const { text } = await conversationText([
+        at('10:00:01', 'turn.started', { turnId: 't1', prompt: 'Repair it' }),
+        ...(first === 'hook' ? waited : waited.toReversed()),
+        at('10:05:00', 'turn.started', { turnId: 't3', prompt: 'Test it' }, only),
+      ]);
+      expect(text.match(/^(?:Repair|Test) it$/gm)).toEqual(['Repair it', 'Test it', 'Test it']);
+    },
+  );
+
   it('begins with the first entry of a session, which has the number 0', async () => {
     const first = { ...at('10:00:01', 'turn.started', { prompt: 'Go' }, 'hook'), seq: 0 };
     expect(await conversationText([first])).toEqual({

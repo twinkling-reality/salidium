@@ -20,7 +20,8 @@ export function parseSessionId(id: string): { provider: string; providerSessionI
  * is read or delivered twice must get the same one, and two happenings never the same. A hook and
  * the durable record share an id only where a name that both know belongs to one happening.
  * Otherwise each has its own, and the reducer sees that they tell the same. An id is not redacted:
- * no text goes into it, and no digest of one, by which a guess could be tried.
+ * nothing goes into it that is cut out of its event, and no digest of that, by which a guess could be
+ * tried. `everyId.test.ts` in the daemon holds an answer to all this for each kind.
  */
 export function makeEventId(sessionId: string, ...parts: Array<string | number>): string {
   return `${sessionId}#${parts.join(':')}`;

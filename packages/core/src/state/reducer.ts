@@ -11,7 +11,7 @@ import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { basename, ChangeLog, clip, shortSha } from './changeLog.ts';
+import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
 import { applyCommandWrites, markShared } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
 import { noteEdit } from './editOrder.ts';
@@ -345,25 +345,18 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
   if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt))
     state.internal = !state.ranElsewhere;
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;
-  const existing = state.turns.find((t) => t.id === id);
-  if (existing) {
-    if (existing.prompt) {
-      addPrompt(state, existing, e, log);
-      return;
-    }
-    existing.prompt = e.prompt;
-    existing.startedAt = e.ts;
-    existing.startSeq = e.seq;
-    orderTurns(state);
-    personAnswered(state, e.ts);
-    const head = headlineOf(e.prompt, 140);
-    log.add('why', head ? `Asked: ${head}` : 'New request', 'reported', {
-      author: 'user',
-      turn: existing.index,
-    });
+  let turn = state.turns.find((t) => t.id === id);
+  if (turn?.prompt) {
+    addPrompt(state, turn, e, log);
     return;
   }
-  const turn = openTurn(state, id, e.prompt, e.ts, e.seq);
+  if (turn) {
+    turn.prompt = e.prompt;
+    turn.startedAt = e.ts;
+    turn.startSeq = e.seq;
+    orderTurns(state);
+  } else turn = openTurn(state, id, e.prompt, e.ts, e.seq);
+  if (e.source.channel !== 'hook') wasNotAdded(state.turns[turn.index - 1], e.prompt);
   personAnswered(state, e.ts);
   const head = headlineOf(e.prompt, 140);
   log.add('why', head ? `Asked: ${head}` : 'New request', 'reported', {
@@ -377,7 +370,11 @@ function personAnswered(state: RunState, ts: string): void {
   stopWaiting(state, (wait) => wait.agentId === undefined && wait.since <= ts);
 }
 
-/** A message the person sent while the agent was already working on this turn. */
+/**
+ * A message the person sent while the agent was already working on this turn. What a hook tells after
+ * the end of the turn is the next request: it waited for stop hooks, and then its hook has the prompt
+ * id of the turn before. The record has the right one, and tells it a moment later.
+ */
 function addPrompt(
   state: RunState,
   turn: Turn,
@@ -385,9 +382,15 @@ function addPrompt(
   log: ChangeLog,
 ): void {
   const text = e.prompt.trim();
-  const same = (known: string) => known.trim() === text;
-  if (!text || same(turn.prompt) || turn.added?.some((a) => same(a.text))) return;
-  turn.added = [...(turn.added ?? []), { text, at: e.ts, seq: e.seq }];
+  const byHook = e.source.channel === 'hook';
+  const same = (known: string) => askedWords(known) === askedWords(text);
+  const told = turn.added?.find((a) => same(a.text));
+  if (told && !byHook) delete told.byHook;
+  if (!text || same(turn.prompt) || told || (byHook && turn.endedAt)) return;
+  turn.added = [
+    ...(turn.added ?? []),
+    { text, at: e.ts, seq: e.seq, ...(byHook ? { byHook } : {}) },
+  ];
   personAnswered(state, e.ts);
   log.add('why', `Added: ${headlineOf(text, 140)}`, 'reported', {
     author: 'user',
@@ -395,9 +398,19 @@ function addPrompt(
   });
 }
 
+/** Takes back what a hook added to a turn whose end was not known yet, when it was the next request. */
+function wasNotAdded(before: Turn | undefined, prompt: string): void {
+  const others = before?.added?.filter(
+    (a) => !a.byHook || askedWords(a.text) !== askedWords(prompt),
+  );
+  if (!before || !others) return;
+  if (others.length > 0) before.added = others;
+  else delete before.added;
+}
+
 /** The same account through two channels, or one that goes on where the other stopped. */
 function sameAccount(a: string, b: string): boolean {
-  const [x, y] = [a, b].map((text) => text.replace(/\s+/g, ' ').trim().slice(0, 1000));
+  const [x, y] = [a, b].map((text) => unnumbered(text).replace(/\s+/g, ' ').trim().slice(0, 1000));
   return x !== undefined && y !== undefined && (x.startsWith(y) || y.startsWith(x));
 }
 
@@ -526,7 +539,8 @@ interface KnownClaims {
 }
 
 const knownClaims = new WeakMap<RunState, KnownClaims>();
-const claimKey = (turnId: string | undefined, text: string) => `${turnId ?? ''}\0${text}`;
+const claimKey = (turnId: string | undefined, text: string) =>
+  `${turnId ?? ''}\0${unnumbered(text)}`;
 
 /** What was said so far. A long session has thousands of sentences, so each is read once. */
 function claimsSoFar(state: RunState): KnownClaims {
