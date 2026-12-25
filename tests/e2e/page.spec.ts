@@ -475,6 +475,43 @@ test('Next stays in the bar when the request of the next session begins with a l
   expect(line.y + line.height).toBeLessThanOrEqual(bar.y + bar.height);
 });
 
+test('the edges of the search field and of the open row are strong enough to be seen', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [failed, numbers]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await isOpen(page, failed);
+  /** The contrast between the line around it and the page. */
+  const edgeOf = (what: Locator) =>
+    what.evaluate((one) => {
+      const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      if (!paint) throw new Error('nothing can be painted');
+      /** How light these colours are, one laid over the other. */
+      const light = (...colors: string[]) => {
+        for (const color of colors) {
+          paint.fillStyle = color;
+          paint.fillRect(0, 0, 1, 1);
+        }
+        const [red = 0, green = 0, blue = 0] = Array.from(
+          paint.getImageData(0, 0, 1, 1).data,
+          (n) => (n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4),
+        );
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      };
+      const ground = getComputedStyle(one.closest('.sp') ?? one).backgroundColor;
+      const line = getComputedStyle(one).boxShadow.replace(/ -?[\d.]+px.*$/, '');
+      const both = [light(ground), light(ground, line)];
+      return (Math.max(...both) + 0.05) / (Math.min(...both) + 0.05);
+    });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const what of ['.sp-find input', '.sp-row > a[aria-current]'])
+      expect(await edgeOf(page.locator(what)), `${what}, ${colorScheme}`).toBeGreaterThan(3);
+  }
+});
+
 test('every stop of the keyboard has a frame', async ({ page, daemon }) => {
   const table = '| Path | Prices |\n| --- | --- |\n| src/cart.ts | 12 |\n| src/invoice.ts | 3 |';
   const wide = changed(numbers, {
