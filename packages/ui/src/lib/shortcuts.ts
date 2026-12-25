@@ -16,7 +16,7 @@ export function modalIsOpen(): boolean {
  * be open side by side, and both listen for Escape: the one that holds the keyboard closes first.
  */
 export function keyboardIsIn(
-  surface: '.studio-sheet' | '.session-docked-panel' | '.sp-find',
+  surface: '.studio-sheet' | '.session-docked-panel' | '.sp-find' | '.sp-bar',
 ): boolean {
   return document.activeElement?.closest(surface) != null;
 }

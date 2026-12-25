@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { flushSync } from 'react-dom';
 import '../../styles/page.css';
 import { usePageMemory } from '../../lib/pageMemory.ts';
+import { keyboardIsIn } from '../../lib/shortcuts.ts';
 import { usePublishedHeight } from '../../lib/usePublishedHeight.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { Loading } from '../Loading.tsx';
@@ -291,7 +292,9 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   useAsOpenPage(page);
   useKeyboardStays(main);
   // The keyboard scrolls the page from the start, and a reader of the screen begins at its title.
-  useEffect(() => main.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    if (!keyboardIsIn('.sp-bar')) main.current?.focus({ preventScroll: true });
+  }, []);
   const tab = head && `${head.name} · ${head.project}`;
   useEffect(() => {
     if (!tab) return;
