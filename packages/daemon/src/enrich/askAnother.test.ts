@@ -441,6 +441,36 @@ describe('asking', () => {
     expect(asker.ask({ ...page(), turns: [] })).toEqual({ can: 'none' });
   });
 
+  it('frees the place when the session or its record never comes', async () => {
+    const never = () => new Promise<never>(() => {});
+    const asker = createAnotherAgent(hands);
+    const { material } = hands;
+    hands.material = never;
+    const started = asker.start('s1');
+    expect(asker.ask(page()).state).toBe('looking');
+    asker.stop('s1');
+    expect(await started).toBeUndefined();
+    expect(asker.ask(page()).state).toBeUndefined();
+
+    const slow = createAnotherAgent({ ...hands, timeoutMs: 1 });
+    expect(await slow.start('s1')).toBe('no-file');
+    hands.material = material;
+    const cut = event('turn.started', {
+      seq: 1,
+      prompt: 'a\n… [9 chars omitted by Salidium] …\nb',
+    });
+    const other = createAnotherAgent({
+      ...hands,
+      timeoutMs: 500,
+      recordOf: never,
+      eventsAfter: () => [cut],
+    });
+    expect(await other.start('s1')).toBeUndefined();
+    expect(await over(other)).toMatchObject({ state: 'failed', failed: 'time' });
+    expect(notes()).toEqual([]);
+    expect(kept()).toEqual([]);
+  });
+
   it('starts nothing when the helper could not be written down', async () => {
     hands.markHelper = () => {
       throw Object.assign(new Error('/a/path is full'), { code: 'SQLITE_FULL' });

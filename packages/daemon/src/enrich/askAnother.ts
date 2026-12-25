@@ -18,7 +18,7 @@ import { openCodeStorePaths } from '@salidium/adapter-opencode';
 import { createRedactor, isRefusedRead, refusedReads } from '@salidium/core';
 import { inOneLine, visible, wordsIn } from '@salidium/core/facts';
 import type { Ask, Heard, PageTurn, SessionPage, StoredEvent } from '@salidium/protocol';
-import { conversationText, inPieces, type RecordOf } from './conversationText.ts';
+import { conversationText, inPieces, orGivenUp, type RecordOf } from './conversationText.ts';
 import { type HelperEnd, helperEnvironment, startHelper } from './explainerBackends.ts';
 
 /**
@@ -473,11 +473,14 @@ interface Run {
   turnId?: string;
   /** Nobody waits for it any more, so nothing is kept or told. */
   givenUp?: true;
+  /** It ran out of time, which begins at the press. */
+  isLate?: true;
+  timer: NodeJS.Timeout;
   halt: AbortController;
 }
 
 export function createAnotherAgent(hands: AskHands): AnotherAgent {
-  const { computer } = hands;
+  const { computer, timeoutMs = ASK_TIMEOUT_MS } = hands;
   const failures = new Map<string, { turnId: string; since: string; failed: AskFailure }>();
   /** Sessions whose page says that another question is being answered. */
   const waiting = new Set<string>();
@@ -529,7 +532,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         cwd: folder,
         environment: askEnvironment(computer.environment, folder, own),
         input: askQuestion(page, file, unseen, turns),
-        timeoutMs: hands.timeoutMs ?? ASK_TIMEOUT_MS,
+        timeoutMs,
         maxOutputBytes: MAX_REPORT_BYTES,
         signal,
       });
@@ -556,6 +559,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
 
   /** The place is free again. Every page that waited for it is told. */
   function free(mine: Run): void {
+    clearTimeout(mine.timer);
     current = undefined;
     const told = new Set(mine.givenUp ? waiting : [mine.sessionId, ...waiting]);
     waiting.clear();
@@ -571,6 +575,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       failed = halt.signal.aborted ? 'stopped' : 'ended';
       if (failed === 'ended') warn('another agent could not be asked', error);
     }
+    if (failed === 'stopped' && mine.isLate) failed = 'time';
     if (failed && !mine.givenUp) failures.set(sessionId, { turnId, since, failed });
     free(mine);
   }
@@ -578,11 +583,12 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
   async function begin(mine: Run, session: AskedSession): Promise<NotOffered | undefined> {
     let material: AskMaterial;
     try {
-      material = await hands.material(mine.sessionId);
+      material = await orGivenUp(hands.material(mine.sessionId), mine.halt.signal);
     } catch (error) {
-      warn('a session could not be read for another agent', error);
+      const isStopped = mine.halt.signal.aborted && !mine.isLate;
+      if (!isStopped) warn('a session could not be read for another agent', error);
       free(mine);
-      return 'no-file';
+      return isStopped ? undefined : 'no-file';
     }
     const { page, turns = page.turns } = material;
     const turn = turns.at(-1);
@@ -640,10 +646,15 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       const session = hands.session(sessionId);
       const reason = session ? reasonFor(session) : 'no-file';
       if (!session || reason) return reason;
+      const late = () => {
+        mine.isLate = true;
+        mine.halt.abort();
+      };
       const mine: Run = {
         sessionId,
         since: new Date().toISOString(),
         halt: new AbortController(),
+        timer: setTimeout(late, timeoutMs).unref(),
       };
       current = mine;
       return begin(mine, session);
