@@ -128,6 +128,16 @@ describe('renderReport control characters', () => {
               untouchedCallerCount: 0,
               turnIndexes: [0],
             },
+            {
+              path: 'README.md',
+              drift: 'newly-touched',
+              linesAdded: 1,
+              linesRemoved: 0,
+              verifiedAfter: false,
+              verificationLevel: 'none',
+              untouchedCallerCount: 0,
+              turnIndexes: [0],
+            },
           ],
           driftByPath: { '/repo/packages/daemon/src/daemon.ts': 'invalidated' },
           regressedChecks: [],
@@ -167,6 +177,7 @@ describe('renderReport control characters', () => {
     expect(out).toContain('SALIDIUM BRIEF');
     expect(out).toContain('EXECUTIVE BRIEF');
     expect(out).toContain('Since last passing check: 1 file changed after a full');
+    expect(out).toContain('README.md (+1 -0): changed, and no check covers it');
     expect(out).toContain('WHAT TO DO NEXT');
     expect(out).not.toMatch(/epistemic|counterfactual|invalidated/i);
     expect(out).toContain('Revert edits to `daemon.ts`.');

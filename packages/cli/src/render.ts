@@ -306,7 +306,8 @@ const DRIFT_WORDS: Record<
   invalidated: 'changed after a full check passed',
   'newly-proven': 'checked',
   'blast-expanded': 'not checked, and unchanged files import it',
-  'newly-touched': 'not checked',
+  // Also a document, so this does not sound like something left to do.
+  'newly-touched': 'changed, and no check covers it',
   unchanged: 'not changed',
 };
 
