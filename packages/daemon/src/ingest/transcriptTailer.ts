@@ -12,7 +12,7 @@ import { opendir, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import type { ProviderAdapter, RecordParser } from '@salidium/adapter-kit';
-import type { CanonicalEvent } from '@salidium/protocol';
+import { type CanonicalEvent, makeEventId } from '@salidium/protocol';
 import { explainerFolder } from '../enrich/explainerFolder.ts';
 import type { Logger } from '../logging/logger.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
@@ -525,8 +525,15 @@ export class TranscriptTailer {
       line: src.lineNo,
       limitBytes: this.maxRecordBytes,
     });
+    const { sessionId, agentId, lineNo } = src;
+    const short = makeEventId(sessionId, 'ingest', 'warning', 'truncated-record', lineNo);
+    // The file of a helper has lines of its own. Version 0.9.0 gave it the short name all the same.
+    const isShort =
+      !agentId || this.registry.eventById(sessionId, short)?.source.ref?.path === src.path;
     return {
-      id: `${src.sessionId}#ingest:warning:truncated-record:${src.lineNo}`,
+      id: isShort
+        ? short
+        : makeEventId(sessionId, 'ingest', 'warning', 'truncated-record', agentId, lineNo),
       sessionId: src.sessionId,
       ts: new Date().toISOString(),
       tsSource: 'ingest',

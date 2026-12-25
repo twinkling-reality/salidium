@@ -108,6 +108,73 @@ describe('SessionCoordinator runtime validation', () => {
   });
 });
 
+describe('the id of the warning about an event that does not fit', () => {
+  const sessionId = 'claude-code:malformed';
+  const malformed = (repoRoot: string) =>
+    ({
+      id: `${sessionId}#git:snapshot:3`,
+      sessionId,
+      ts: '2026-08-16T10:30:00.000Z',
+      tsSource: 'provider',
+      source: { provider: 'claude-code', channel: 'transcript' },
+      kind: 'git.snapshot',
+      repoRoot,
+      dirty: null,
+    }) as unknown as CanonicalEvent;
+  const open = (store: SqliteStore) =>
+    SessionCoordinator.load({
+      sessionId,
+      provider: 'claude-code',
+      providerSessionId: 'malformed',
+      store,
+      listener: { onEvents() {}, onSummary() {} },
+      options: { explain: false },
+    });
+
+  it('names the event, or what the warning says, and nothing else that was in the event', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'salidium-validation-'));
+    dirs.push(dir);
+    const store = new SqliteStore(join(dir, 'db.sqlite'));
+    const coordinator = open(store);
+    expect(coordinator.ingest([malformed('/mango'), malformed('/apple')])).toBe(1);
+    // Of one without an id the warning says what is missing, and not what is there.
+    const nameless = (word: string) => ({ word }) as unknown as CanonicalEvent;
+    expect(coordinator.ingest([nameless('mango'), nameless('apple')])).toBe(1);
+    coordinator.close();
+    expect(store.eventsAfter(sessionId, -1).map((event) => event.id)).toEqual([
+      `${sessionId}#ingest:warning:runtime:git:snapshot:3`,
+      expect.stringMatching(/#ingest:warning:runtime:[0-9a-f]{32}$/),
+    ]);
+    store.close();
+  });
+
+  it('stays what version 0.9.0 made of it, when that is stored', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'salidium-validation-'));
+    dirs.push(dir);
+    const store = new SqliteStore(join(dir, 'db.sqlite'));
+    let coordinator = open(store);
+    coordinator.ingest([
+      {
+        // The first letters of a digest of the whole event.
+        id: `${sessionId}#ingest:warning:runtime:8072df4f4cf0e990eae5dd6eabefc915`,
+        sessionId,
+        ts: '2026-08-16T10:30:00.000Z',
+        tsSource: 'ingest',
+        source: { provider: 'claude-code', channel: 'transcript' },
+        kind: 'ingest.warning',
+        code: 'malformed-record',
+        detail: 'invalid git.snapshot: dirty Invalid input: expected array, received null',
+      },
+    ]);
+    coordinator.close();
+    coordinator = open(store);
+    expect(coordinator.ingest([malformed('/repo')])).toBe(0);
+    expect(coordinator.ingest([malformed('/another')])).toBe(1);
+    coordinator.close();
+    store.close();
+  });
+});
+
 describe('SessionCoordinator with the hash of a provider line', () => {
   it('looks for the stored event only when the line was read before', () => {
     const dir = mkdtempSync(join(tmpdir(), 'salidium-hashes-'));

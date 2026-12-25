@@ -220,6 +220,29 @@ describe('a turn that went on after its end was told', () => {
     expect(store.eventsAfter(id, -1)).toEqual(before);
   });
 
+  it.each([
+    ['Claude Code', 'ask E1 e1', claude],
+    ['Claude Code', 'ask e1 E1', claude],
+    ['Codex', 'ask E2 e2', codex],
+  ] as const)('ends once when a secret was cut out of both accounts: %s, %s', (_, order, tell) => {
+    const words = `The key is sk-ant-api03-${'aB3'.repeat(31)}AA.`;
+    const all: Told = tell();
+    const withSecret = (event: CanonicalEvent): CanonicalEvent => {
+      if (event.kind === 'turn.ended') return { ...event, lastMessage: words };
+      return event.kind === 'agent.message' ? { ...event, text: words } : event;
+    };
+    const names = order.split(' ').slice(1);
+    for (const name of names) all[name] = all[name]?.map(withSecret);
+    const [seen] = play(order, all, () => {
+      registry.close();
+      registry = new SessionRegistry(store);
+    });
+    const id = all.ask?.[0]?.sessionId ?? '';
+    expect(seen).toMatch(/^completed: The key is \S*\[[A-Z_]+#1\]\.$/);
+    expect(lines(id, 'Turn complete')).toHaveLength(1);
+    expect(state(id)?.claims).toHaveLength(1);
+  });
+
   it('ends with an error after its end was told', () => {
     expect(play('ask E1 | C | F', claude())).toEqual([over, 'at work', `failed: ${DONE}`]);
   });

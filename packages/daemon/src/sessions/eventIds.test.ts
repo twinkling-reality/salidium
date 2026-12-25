@@ -114,24 +114,35 @@ describe.each([claudeCodeAdapter, codexAdapter])(
   },
 );
 
-/** What only a hook tells. No record names it, and two can come within one millisecond. */
-const HOOK_ONLY: Array<[string, string, object]> = [
+/** What a hook tells under an id of its own. It can happen twice, also within one millisecond. */
+const NAMED_BY_HOOK: Array<[string, string, object]> = [
   ['Claude Code', 'SessionStart', { source: 'resume' }],
   ['Claude Code', 'UserPromptSubmit', { prompt: 'go on', prompt_id: undefined }],
+  ['Claude Code', 'UserPromptSubmit', { prompt: 'and test it' }],
   ['Claude Code', 'UserPromptSubmit', { prompt: '<task-notification>\n<task-id>a</task-id>' }],
   ['Claude Code', 'PermissionRequest', push('main')],
   ['Claude Code', 'Notification', { notification_type: 'agent_needs_input', message: 'Asks' }],
+  ['Claude Code', 'SubagentStart', { agent_id: 'a' }],
+  ['Claude Code', 'SubagentStop', { agent_id: 'a', last_assistant_message: 'Done.' }],
+  ['Claude Code', 'TaskCreated', { task_id: '1', task_subject: 'Write it' }],
+  ['Claude Code', 'TaskCompleted', { task_id: '1', task_subject: 'Write it' }],
+  ['Claude Code', 'Stop', { last_assistant_message: 'Done.' }],
+  ['Claude Code', 'StopFailure', { error: 'rate_limit' }],
   ['Claude Code', 'PostCompact', { trigger: 'auto' }],
   ['Claude Code', 'CwdChanged', { new_cwd: '/w/shop/api' }],
   ['Claude Code', 'SessionEnd', { reason: 'other' }],
   ['Codex', 'SessionStart', { source: 'resume' }],
   ['Codex', 'UserPromptSubmit', { prompt: 'go on', turn_id: undefined }],
+  ['Codex', 'UserPromptSubmit', { prompt: 'and test it' }],
   ['Codex', 'PermissionRequest', push('main')],
+  ['Codex', 'SubagentStart', { agent_id: 'a' }],
+  ['Codex', 'SubagentStop', { agent_id: 'a', last_assistant_message: 'Done.' }],
+  ['Codex', 'Stop', { last_assistant_message: 'Done.' }],
   ['Codex', 'PostCompact', { trigger: 'auto' }],
   ['Codex', 'SessionEnd', { reason: 'other' }],
 ];
 
-describe.each(HOOK_ONLY)('what only a hook of %s tells: %s', (program, name, payload) => {
+describe.each(NAMED_BY_HOOK)('what a hook of %s names itself: %s', (program, name, payload) => {
   const adapter = program === 'Codex' ? codexAdapter : claudeCodeAdapter;
   const all = () => store.eventsAfter(sessionOf(adapter), -1);
 
@@ -146,6 +157,129 @@ describe.each(HOOK_ONLY)('what only a hook of %s tells: %s', (program, name, pay
     for (const when of [2, 0]) hook(adapter, name, payload, when, '1-1-aa');
     registry.flushAll();
     expect(all()).toHaveLength(1);
+  });
+});
+
+describe.each([claudeCodeAdapter, codexAdapter])(
+  'what the person adds while the agent works on a request ($id)',
+  (adapter) => {
+    const secret = `sk-ant-api03-${'aB3'.repeat(31)}AA`;
+    const [first, second] = [`Log in with ${secret}`, `No, with ${secret}`];
+    const asks = (prompt: string, when: number) =>
+      adapter.parseHookPayload(
+        {
+          session_id: ID,
+          prompt_id: 'p1',
+          turn_id: 'p1',
+          hook_event_name: 'UserPromptSubmit',
+          prompt,
+        },
+        { receivedAt: at(when), run: `1-${when}-aa` },
+      );
+    const told = () => {
+      const parser = adapter.createRecordParser({
+        sessionId: sessionOf(adapter),
+        providerSessionId: ID,
+        path: '/t/record.jsonl',
+        observedAt: at(0),
+      });
+      const line = (n: number, type: string, content: object) =>
+        parser.parseRecord(
+          JSON.stringify({ timestamp: at(n), uuid: `u${n}`, type, ...content }),
+          n,
+        );
+      const codex = (message: string, n: number) =>
+        line(n, 'event_msg', { payload: { type: 'user_message', message } });
+      line(0, 'turn_context', { payload: { turn_id: 'p1' } });
+      const attachment = { type: 'queued_command', commandMode: 'prompt', prompt: second };
+      return {
+        H1: asks(first, 1),
+        H2: asks(second, 5),
+        ...(adapter === codexAdapter
+          ? { r1: codex(first, 1), r2: codex(second, 5) }
+          : {
+              r1: line(1, 'user', { promptId: 'p1', message: { content: first } }),
+              r2: line(5, 'attachment', { attachment }),
+            }),
+      };
+    };
+
+    // Each of them was told, or its hook was lost.
+    it.each([
+      'H1 H2',
+      'r1 r2',
+      'H1 H2 r1 r2',
+      'H1 r1 H2 r2',
+      'r1 H1 r2 H2',
+      'r1 r2 H1 H2',
+      'H1 r1 r2',
+      'r1 H2',
+      'r1 H2 r2',
+      'r1 r2 H2',
+    ])('is one message more, also when the daemon starts anew after each step: %s', (order) => {
+      const all: Record<string, CanonicalEvent[]> = told();
+      for (const name of order.split(' ')) {
+        take(all[name] ?? []);
+        registry.flushAll();
+        registry.close();
+        registry = new SessionRegistry(store);
+      }
+      const { turns } = stateOf(adapter);
+      expect(turns.map((turn) => turn.prompt)).toEqual([expect.stringMatching(/^Log in with /)]);
+      expect(turns[0]?.added?.map((one) => one.text)).toEqual([
+        expect.stringMatching(/^No, with /),
+      ]);
+      expect(JSON.stringify(store.eventsAfter(sessionOf(adapter), -1))).not.toContain('aB3a');
+    });
+  },
+);
+
+describe('a request that Claude Code writes down in other words than its hook tells', () => {
+  const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: '' } };
+  const command =
+    '<command-name>/git:commit</command-name>\n<command-args>all of it</command-args>';
+  const submitted = (...prompts: string[]) => {
+    for (const [n, prompt] of prompts.entries())
+      hook(claudeCodeAdapter, 'UserPromptSubmit', { prompt }, n, `1-${n}-aa`);
+  };
+  const recorded = (...lines: object[]) => {
+    const parser = claudeCodeAdapter.createRecordParser({
+      sessionId: sessionOf(claudeCodeAdapter),
+      providerSessionId: ID,
+      path: '/t/record.jsonl',
+      observedAt: at(0),
+    });
+    for (const [n, line] of lines.entries())
+      take(parser.parseRecord(JSON.stringify({ timestamp: at(n), uuid: `u${n}`, ...line }), n));
+  };
+  const long = 'What is it? '.repeat(600);
+  const typed = (content: unknown) => ({ type: 'user', promptId: 'p1', message: { content } });
+
+  describe.each([
+    ['a picture', 'What is [Image #1]?', [{ type: 'text', text: 'What is [Image #1]?' }, picture]],
+    ['the full name of a command', '/commit all of it', command],
+    ['less white space before a long text', `\n\n${long}`, long],
+  ])('for %s', (_what, prompt, content) => {
+    it.each(['hook', 'record'])('is one request when the %s tells it first', (way) => {
+      const both = [() => submitted(prompt), () => recorded(typed(content))];
+      for (const tell of way === 'hook' ? both : both.reverse()) tell();
+      const { turns } = stateOf(claudeCodeAdapter);
+      expect(turns).toHaveLength(1);
+      expect(turns[0]).not.toHaveProperty('added');
+      expect(stored(claudeCodeAdapter, 'turn.started')).toHaveLength(2);
+    });
+  });
+
+  it('is one message more when it was added with a picture', () => {
+    submitted('What is it?', 'And [Image #1]?');
+    const prompt = [{ type: 'text', text: 'And [Image #1]?' }, picture];
+    recorded(typed('What is it?'), {
+      type: 'attachment',
+      attachment: { type: 'queued_command', prompt },
+    });
+    const { turns } = stateOf(claudeCodeAdapter);
+    expect(turns.map((turn) => turn.prompt)).toEqual(['What is it?']);
+    expect(turns[0]?.added?.map((one) => one.text)).toEqual(['And [Image #1]?']);
   });
 });
 

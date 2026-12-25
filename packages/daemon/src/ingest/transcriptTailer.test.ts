@@ -457,6 +457,74 @@ describe('TranscriptTailer', () => {
   });
 });
 
+describe('a record that is too large, in the file of a session and in that of its helper', () => {
+  const adapter: ProviderAdapter = {
+    ...lineAdapter,
+    matchSessionFile: (path) => ({
+      sessionId: 'claude-code:s1',
+      providerSessionId: 's1',
+      ...(path.endsWith('/agent-h1.jsonl') ? { agentId: 'h1' } : {}),
+    }),
+  };
+  const tooLong = `${'x'.repeat(80)}\n`;
+  const WAIT = { timeout: 10_000 };
+  const read = (path: string, text: string) => {
+    writeFileSync(path, text);
+    tailer.track(path);
+  };
+  const told = () =>
+    registry
+      .eventsAfter('claude-code:s1', -1)
+      .map(({ id, source }) => [id.split('#')[1], source.ref?.path]);
+  let helper: string;
+
+  beforeEach(() => {
+    helper = join(tmp, 'root', 'agent-h1.jsonl');
+    tailer.stop();
+    tailer = new TranscriptTailer({
+      adapters: [adapter],
+      registry,
+      store,
+      log: createLogger('silent'),
+      maxRecordBytes: 64,
+    });
+  });
+
+  it('is told for both, also on the same line', async () => {
+    read(file, tooLong);
+    await expect.poll(told, WAIT).toHaveLength(1);
+    read(helper, tooLong);
+    await expect.poll(told, WAIT).toEqual([
+      ['ingest:warning:truncated-record:0', file],
+      ['ingest:warning:truncated-record:h1:0', helper],
+    ]);
+  });
+
+  it('is not told again for the helper when version 0.9.0 did, which gave it the short name', async () => {
+    registry.ingest('claude-code:s1', [
+      {
+        id: 'claude-code:s1#ingest:warning:truncated-record:0',
+        sessionId: 'claude-code:s1',
+        ts: '2026-08-19T10:00:00.000Z',
+        tsSource: 'ingest',
+        source: {
+          provider: 'claude-code',
+          channel: 'transcript',
+          ref: { path: helper, line: 0 },
+        },
+        kind: 'ingest.warning',
+        code: 'truncated-record',
+        detail: 'provider record exceeded 64 bytes and was skipped',
+      },
+    ]);
+    read(helper, `${tooLong}{"n":1}\n`);
+    await expect.poll(told, WAIT).toEqual([
+      ['ingest:warning:truncated-record:0', helper],
+      ['msg:1', undefined],
+    ]);
+  });
+});
+
 function readFileForLength(): string {
   return `${'x'.repeat(80)}${'y'.repeat(100)}\n{"n":7}\n`;
 }

@@ -350,14 +350,26 @@ function rawView(
 }
 
 /**
- * The OpenCode store source. It holds one piece of memory between polls: the last durable
+ * The OpenCode store source. It holds two pieces of memory between polls. The last durable
  * sequence seen per session, so an unchanged session costs no message read. After a restart the
  * map is empty and every session in the history window is re-checked from its persisted cursor.
+ * And the titles told per session, because OpenCode keeps only the newest one. After a restart a
+ * title that comes back is therefore not told as a change.
  */
 export function createOpenCodeStoreSource(): StoreSource {
   // Per cursor key: the sequence last read and the cursor handed back for it. A session is skipped
   // only while both still match, so a batch the daemon failed to persist is read again.
   const seen = new Map<string, { sequence: number; position: number; count: number }>();
+  // Per cursor key: the ids under which its titles were told, the newest last.
+  const titles = new Map<string, string[]>();
+  const titleId = (key: string, id: string, changedAt: number): string => {
+    const told = titles.get(key) ?? [];
+    const last = told.at(-1);
+    if (last === id || last?.startsWith(`${id}:`)) return last;
+    const now = told.includes(id) ? `${id}:${changedAt}` : id;
+    titles.set(key, [...told, now]);
+    return now;
+  };
 
   return {
     locateAll({ userHome, env }) {
@@ -421,7 +433,11 @@ export function createOpenCodeStoreSource(): StoreSource {
             agentId: root.id === session.id ? undefined : session.id,
             observedAt: request.observedAt,
           };
-          const events: CanonicalEvent[] = [...mapSession(ctx)];
+          const events = mapSession(ctx).map((event) =>
+            event.kind === 'session.updated'
+              ? { ...event, id: titleId(key, event.id, session.timeUpdated) }
+              : event,
+          );
           // A replaced store file means positions no longer describe it: read from the start.
           let position = stored && sameStore ? stored.position : -1;
           let count = stored && sameStore ? stored.count : 0;

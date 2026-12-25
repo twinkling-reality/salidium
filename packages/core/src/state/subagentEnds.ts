@@ -1,6 +1,6 @@
 import { makeEventId, type StoredEvent, type StoredEventOf } from '@salidium/protocol';
 import { plainText } from '../claims/markdown.ts';
-import { type ChangeLog, clip } from './changeLog.ts';
+import { type ChangeLog, clip, unnumbered } from './changeLog.ts';
 import type { RunState, SubagentState, Way } from './runState.ts';
 import { stopWaiting } from './waiting.ts';
 
@@ -22,12 +22,7 @@ const BEGINNING = 200;
 export const wayOf = (e: StoredEvent): Way => (e.source.channel === 'hook' ? 'hook' : 'record');
 
 /** A report without what differs in its two accounts: white space, and how a secret is numbered. */
-const wordsOf = (report = '') =>
-  report
-    .replace(/\[([A-Z_]+)#\d+\]/g, '[$1]')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 600);
+const wordsOf = (report = '') => unnumbered(report).replace(/\s+/g, ' ').trim().slice(0, 600);
 
 /** Of a stopped subagent only one may have the words, and the record can put a warning before them. */
 function isSame(a: string, b: string): boolean {

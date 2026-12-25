@@ -102,9 +102,14 @@ arrive within one millisecond therefore stay two events, and a hook that is deli
 again from the spool stays one.
 
 A turn that a stop hook sends back ends more than once, and so does a subagent that gets more work
-after its report. No identifier that a hook and the record share tells one end from another. Each
-account therefore keeps an identifier of its own, and the reducer sees by the words and the time that
-two of them tell the same end.
+after its report. A person can add to a request while the agent works on it. No identifier that a hook
+and the record share tells one such end or message from another. Each account therefore keeps an
+identifier of its own, and the reducer sees by the words and the time that two of them tell the same.
+
+An identifier is stored without redaction, so nothing goes into it that is cut out of its event, and
+no digest of that. `packages/daemon/src/sessions/everyId.test.ts` lists each kind of identifier with
+two answers: why no second occurrence gets it, and how two accounts of one occurrence become one. The
+test fails for a kind that is not in the list.
 
 `applyEvent(state, event)` is deterministic and produces semantic changes as well as the next run
 state. Checkpoints carry a reducer version. When reducer semantics change, persisted events can be

@@ -105,6 +105,7 @@ function extractTurnsFromEvents(
   const turns: ExtractedTurn[] = [];
   const allTouched = new Set<string>();
   let current: ExtractedTurn | null = null;
+  const begun = new Set<string>();
 
   const ensureTurn = (seq: number): ExtractedTurn => {
     if (!current) {
@@ -121,6 +122,9 @@ function extractTurnsFromEvents(
 
   for (const ev of events) {
     if (ev.kind === 'turn.started') {
+      // A hook and the record both tell a request, and the person can add to it.
+      if (ev.turnId && begun.has(ev.turnId)) continue;
+      if (ev.turnId) begun.add(ev.turnId);
       const promptSnippet = sanitizeLabel(ev.prompt || `Turn ${turns.length + 1}`, scrubRoots, 80);
       current = {
         turnIndex: turns.length + 1,

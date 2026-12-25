@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { asObject, asString, excerpt, safeJson } from '@salidium/adapter-kit';
+import { createRedactor, unnumbered } from '@salidium/core';
 import {
   type CanonicalEvent,
   CanonicalTimestampSchema,
@@ -200,6 +201,10 @@ export function parseRowData(row: MessageRow): Record<string, unknown> | undefin
   return row.data === undefined ? undefined : asObject(safeJson(row.data));
 }
 
+/** Of the title as it is stored. One of the whole title would let a guess of what was cut out be tried. */
+const titleDigest = (title: string): string =>
+  recordHash(unnumbered(createRedactor().redact(title).text)).slice(7, 23);
+
 /** Session-level events for one OpenCode session: the root starts the Salidium session, a child opens a lane. */
 export function mapSession(ctx: SessionContext): CanonicalEvent[] {
   const session = ctx.session;
@@ -249,10 +254,11 @@ export function mapSession(ctx: SessionContext): CanonicalEvent[] {
     },
   ];
   if (session.title) {
-    // Titles are generated after the first turn; each distinct title is its own update.
+    // Titles are generated after the first turn; each distinct title is its own update. The store
+    // source adds the time of the change when one comes back.
     const updatedAt = canonicalTime(session.timeUpdated) ?? ts;
     events.push({
-      id: makeEventId(ctx.sessionId, session.id, 'title', recordHash(session.title).slice(7, 23)),
+      id: makeEventId(ctx.sessionId, session.id, 'title', titleDigest(session.title)),
       sessionId: ctx.sessionId,
       ts: updatedAt,
       tsSource: 'provider',

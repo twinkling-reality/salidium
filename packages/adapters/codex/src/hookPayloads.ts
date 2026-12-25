@@ -97,7 +97,8 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       const ex = excerpt(prompt, 4000, 1000);
       return [
         {
-          ...base(makeEventId(sessionId, 'turn', id, 'start', 'hook')),
+          // What the person adds while the agent works comes under the same turn.
+          ...base(makeEventId(sessionId, 'turn', id, 'start', 'hook', run)),
           turnId: id,
           kind: 'turn.started',
           prompt: ex.text,

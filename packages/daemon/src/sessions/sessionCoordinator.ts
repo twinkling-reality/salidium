@@ -22,11 +22,13 @@ import {
   type ExplainerBackend,
   type ExplainerCadence,
   type ExplanationStatus,
+  makeEventId,
   type ProviderId,
   type SemanticChange,
   type SessionSummary,
   type StoredEvent,
 } from '@salidium/protocol';
+import type { z } from 'zod';
 import { type ExplanationAttempt, explainWithStatus } from '../enrich/explainer.ts';
 import {
   configuredExplainerMode,
@@ -159,10 +161,23 @@ export function explanationIsCurrent(latestSeq: number, basedOnSeq: number | und
   return basedOnSeq !== undefined && latestSeq - basedOnSeq <= 1;
 }
 
-function malformedEventId(sessionId: string, raw: unknown): string {
+/**
+ * The id of the warning about an event that does not fit. It holds the id that the event declares,
+ * and is not that id, or a later corrected event would look like a duplicate. Without one it is
+ * made of what the warning says: a digest of the event would let a guess of its texts be tried.
+ */
+function warningId(sessionId: string, declared: unknown, says: object): string {
+  const name =
+    typeof declared === 'string' && declared
+      ? declared.slice(declared.indexOf('#') + 1)
+      : createHash('sha256').update(JSON.stringify(says)).digest('hex').slice(0, 32);
+  return makeEventId(sessionId, 'ingest', 'warning', 'runtime', name);
+}
+
+/** The id that version 0.9.0 gave to such a warning, to find one that it stored. */
+function formerWarningId(sessionId: string, raw: unknown): string {
   // `inspect` is deterministic with sorted keys and handles values JSON cannot (cycles, bigint,
-  // undefined). The digest makes a malformed record dedupe across restart/re-ingest without
-  // storing its potentially large or sensitive representation in the event id.
+  // undefined).
   const rendered = inspect(raw, {
     breakLength: Number.POSITIVE_INFINITY,
     compact: true,
@@ -390,13 +405,9 @@ export class SessionCoordinator {
       return !(typeof envelope?.sessionId === 'string' && envelope.sessionId !== this.sessionId);
     });
     const read = routed.map((candidate) => {
-      const envelope =
-        candidate !== null && typeof candidate === 'object'
-          ? (candidate as Record<string, unknown>)
-          : undefined;
       const parsed = CanonicalEventSchema.safeParse(candidate);
-      const eventId = parsed.success ? parsed.data.id : malformedEventId(this.sessionId, candidate);
-      return { envelope, parsed, eventId };
+      const told = parsed.success ? parsed.data : this.warningAbout(candidate, parsed.error);
+      return { parsed, told, eventId: told.id };
     });
     // A session Salidium caused by asking for an explanation repeats the text of the one explained.
     // Its first prompt opens with the marker and it ran in the folder of the helpers. A person can
@@ -428,7 +439,7 @@ export class SessionCoordinator {
     );
     const inputForCall = (id: string) =>
       call?.callId === id ? call.input : ownEntry(this.state.activities, id)?.input;
-    for (const { envelope, parsed, eventId } of prepared) {
+    for (const { parsed, told, eventId } of prepared) {
       const isWithheld = (id: string) =>
         parsed.success &&
         'toolName' in parsed.data &&
@@ -454,31 +465,10 @@ export class SessionCoordinator {
       let stored: StoredEvent;
       let c: SemanticChange[];
       if (!parsed.success) {
-        const parsedSource = EventSourceSchema.safeParse(envelope?.source);
         // Validate before calling the mutating reducer. Catching a reducer exception after it had
         // advanced latestSeq left the live/checkpointed state different from replaying the warning
-        // event that was actually stored. The warning has its own digest id: reserving the
-        // malformed record's declared id would make a later corrected record look like a duplicate.
-        stored = {
-          id: eventId,
-          sessionId: this.sessionId,
-          ts:
-            typeof envelope?.ts === 'string' &&
-            CanonicalTimestampSchema.safeParse(envelope.ts).success
-              ? envelope.ts
-              : new Date().toISOString(),
-          tsSource: 'ingest',
-          source: parsedSource.success
-            ? parsedSource.data
-            : { provider: this.state.provider, channel: 'salidium' },
-          kind: 'ingest.warning',
-          code: 'malformed-record',
-          detail: `invalid ${typeof envelope?.kind === 'string' ? envelope.kind : 'event'}: ${parsed.error.issues
-            .slice(0, 3)
-            .map((issue) => `${issue.path.join('.') || 'event'} ${issue.message}`)
-            .join('; ')}`,
-          seq: this.nextSeq,
-        } as StoredEvent;
+        // event that was actually stored.
+        stored = { ...told, seq: this.nextSeq } as StoredEvent;
         c = applyEvent(this.state, stored);
       } else {
         stored = {
@@ -517,6 +507,34 @@ export class SessionCoordinator {
     this.scheduleSummary();
     if (endedNow) this.explainAtBoundary(sessionEnded);
     return accepted.length;
+  }
+
+  /** What is stored instead of an event that does not fit. */
+  private warningAbout(candidate: unknown, { issues }: z.ZodError): CanonicalEvent {
+    const event = (candidate ?? {}) as Record<string, unknown>;
+    const source = EventSourceSchema.safeParse(event.source);
+    const ts = CanonicalTimestampSchema.safeParse(event.ts);
+    const says = {
+      sessionId: this.sessionId,
+      tsSource: 'ingest' as const,
+      source: source.success
+        ? source.data
+        : { provider: this.state.provider, channel: 'salidium' as const },
+      kind: 'ingest.warning' as const,
+      code: 'malformed-record' as const,
+      detail: `invalid ${typeof event.kind === 'string' ? event.kind : 'event'}: ${issues
+        .slice(0, 3)
+        .map((issue) => `${issue.path.join('.') || 'event'} ${issue.message}`)
+        .join('; ')}`,
+    };
+    const former = formerWarningId(this.sessionId, candidate);
+    const isStored =
+      this.seen.has(former) || this.store.existingEventIds(this.sessionId, [former]).length > 0;
+    return {
+      ...says,
+      id: isStored ? former : warningId(this.sessionId, event.id, { ...says, ts: ts.data }),
+      ts: ts.data ?? new Date().toISOString(),
+    };
   }
 
   private historyEnds(): string {

@@ -1259,6 +1259,37 @@ describe('CodexRolloutParser: Plan items, <proposed_plan>, and code-mode tools.u
     });
   });
 
+  it('tells each plan of a turn, which Codex all names after the turn', () => {
+    const plan = (step: string, sec: number) => {
+      const text = `# Repair the sum\n\n1. ${step}\n`;
+      const content = [{ type: 'output_text', text: `<proposed_plan>\n${text}</proposed_plan>` }];
+      const item = { type: 'Plan', id: 'turn-1-plan', text };
+      return [
+        rec(
+          'event_msg',
+          { type: 'item_completed', thread_id: THREAD, turn_id: 'turn-1', item },
+          sec,
+        ),
+        rec('response_item', { type: 'message', role: 'assistant', content }, sec),
+      ];
+    };
+    const events = parseAll(
+      [
+        rec('session_meta', { id: THREAD, cwd: '/repo', cli_version: '0.151.0' }, 0),
+        rec('event_msg', { type: 'task_started', turn_id: 'turn-1' }, 1),
+        ...plan('Multiply by the count', 2),
+        rec('event_msg', { type: 'user_message', message: 'Round it too' }, 3),
+        ...plan('Multiply by the count and round', 4),
+      ],
+      sessionId,
+      THREAD,
+    ).filter((event) => event.kind === 'plan.updated');
+    expect(events.map(({ id, items }) => [id, items[0]?.text])).toEqual([
+      [`${sessionId}#plan:turn-1-plan`, 'Multiply by the count'],
+      [`${sessionId}#plan:turn-1-plan:5`, 'Multiply by the count and round'],
+    ]);
+  });
+
   it('safely parses tools.update_plan(...) in code-mode exec cells without eval and normalizes statuses', () => {
     expect(normalizeCodexPlanStatus('inProgress')).toBe('in_progress');
     expect(normalizeCodexPlanStatus('in_progress')).toBe('in_progress');
@@ -1411,6 +1442,21 @@ describe('a process that only the record of its end names', () => {
   it('is a command like any other, and one that was named before is told once', () => {
     expect(commands(ended)).toEqual(['cat routes.txt']);
     expect(commands(called, ended)).toEqual(['cat routes.txt']);
+  });
+
+  it('ends a command that still ran when its call came back', () => {
+    const output = 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\na';
+    const back = line('response_item', { type: 'function_call_output', call_id: 'p1', output });
+    const sessionId = makeSessionId('codex', id);
+    const state = createInitialState({ provider: 'codex', providerSessionId: id, sessionId });
+    // The store keeps the first event of each name.
+    const known = new Set<string>();
+    for (const [seq, event] of parseAll([called, back, ended], sessionId, id).entries())
+      if (!known.has(event.id) && known.add(event.id)) applyEvent(state, { ...event, seq });
+    expect(state.activities.p1).toMatchObject({
+      status: 'completed',
+      result: { exit: { code: 0, observation: 'explicit' } },
+    });
   });
 });
 

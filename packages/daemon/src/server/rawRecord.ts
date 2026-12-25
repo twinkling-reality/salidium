@@ -3,6 +3,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { StoreRawRecord } from '@salidium/adapter-kit';
 import {
+  askedWords,
   createRedactor,
   isCredentialDumpCommand,
   isSensitiveMcpFileRead,
@@ -11,6 +12,7 @@ import {
   patchesSensitiveFile,
   redactEvent,
   SUPPRESSED,
+  unnumbered,
 } from '@salidium/core';
 import type { CanonicalEvent, EventSource, StoredEvent } from '@salidium/protocol';
 import { MAX_INGEST_PAYLOAD_BYTES } from '../ingest/limits.ts';
@@ -140,15 +142,16 @@ export class RawRecords {
   }
 
   /**
-   * What the session file tells of the same happening, for an event of a hook. A turn and a helper
-   * can end more than once. There the id also names the hook, and the words say which end it is.
+   * What the session file tells of the same happening, for an event of a hook. A turn can end more
+   * than once, and so can a helper, and the person can add to a request. There the id also names
+   * the hook, and the words say which one it is.
    */
   private recorded(asked: StoredEvent): StoredEvent | undefined {
     const [, name, hook] = /^(.*):hook(:[\w-]+)?$/.exec(asked.id) ?? [];
     const found = name ? this.deps.registry.eventById(asked.sessionId, name) : undefined;
     if (!found || !hook) return found;
-    const words = lastWords(asked);
-    return words && lastWords(found) === words ? found : undefined;
+    const words = wordsOf(asked);
+    return words && wordsOf(found) === words ? found : undefined;
   }
 
   private cleaned(record: string): unknown {
@@ -191,9 +194,11 @@ export class RawRecords {
   }
 }
 
-/** The report of an end, without the numbers of what was cut out. Each account can have others. */
-const lastWords = (event: StoredEvent) =>
-  'lastMessage' in event ? event.lastMessage?.replace(/#\d+\]/g, ']') : undefined;
+/** What was asked or reported, as both accounts have it. */
+const wordsOf = (event: StoredEvent) =>
+  event.kind === 'turn.started'
+    ? askedWords(event.prompt)
+    : unnumbered(('lastMessage' in event && event.lastMessage) || '').trim();
 
 function recordHash(line: string): string {
   return `sha256:${createHash('sha256').update(line).digest('hex')}`;
