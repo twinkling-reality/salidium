@@ -329,8 +329,8 @@ export async function runHooksCommand(
         if (validation.level === 'attention')
           process.stdout.write(`  needs attention: ${validation.message}\n`);
         // Someone who typed `install-hooks codex` is asking about the hooks, so the standing
-        // caveat belongs in the answer whether or not this run changed a file.
-        else if (validation.level === 'info')
+        // caveat belongs in the answer also when this run changed no file. A change has said it.
+        else if (validation.level === 'info' && !r.note)
           process.stdout.write(`  note: ${validation.message}\n`);
       }
     }
