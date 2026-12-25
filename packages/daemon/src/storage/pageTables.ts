@@ -253,12 +253,16 @@ export class PageTables {
     return row && { v: row.v, seq: row.seq, json: row.json };
   }
 
-  /** The sessions whose row says that the agent is at work: no other row changes by time alone. */
-  rowsAtWork(version: number): string[] {
+  /**
+   * The sessions whose row says that the agent works or waits. No other row changes by time alone, or
+   * because the computer was started again.
+   */
+  rowsOfNow(version: number): string[] {
     const rows = this.on(
       'session_rows',
       `SELECT session_id AS id FROM session_rows
-       WHERE v = ? AND instr(json, '"state":"works"') > 0`,
+       WHERE v = ?
+         AND (instr(json, '"state":"works"') > 0 OR instr(json, '"state":"waits"') > 0)`,
     )?.all(version) as Array<{ id: string }> | undefined;
     return rows?.map(({ id }) => id) ?? [];
   }

@@ -34,6 +34,7 @@ import {
   type StoredEvent,
   type WayStep,
 } from '@salidium/protocol';
+import { computerStartedAt } from '../computerStart.ts';
 import type { StoredRow } from '../storage/pageTables.ts';
 import type { KnownSession } from '../storage/salidiumStore.ts';
 import { storeIsLocked, writeFailure } from '../storage/writeFailure.ts';
@@ -178,6 +179,8 @@ export const storedRow = (page: SessionPage, seq: number) => ({
 export interface SessionPagesOptions {
   /** The time of day. */
   now?: () => number;
+  /** When this computer was started, by the time of day. */
+  computerStartedAt?: number;
   /** A clock that only runs forward, in milliseconds. */
   clock?: () => number;
   /** Resolves after so long, or sooner when the reader goes. */
@@ -213,6 +216,7 @@ export class SessionPages {
   private readonly registry: SessionRegistry;
   private readonly now: () => number;
   private readonly clock: () => number;
+  private readonly bootedAt: number;
   private readonly wait: (ms: number, gone?: AbortSignal) => Promise<void>;
   private readonly kept = new Map<string, Kept>();
   /** Goes with the state it was read for, so that a session that is read again is read whole. */
@@ -237,6 +241,7 @@ export class SessionPages {
     this.registry = registry;
     this.now = options.now ?? Date.now;
     this.clock = options.clock ?? (() => performance.now());
+    this.bootedAt = options.computerStartedAt ?? computerStartedAt();
     this.wait = options.wait ?? rested;
     const heard = (summary: SessionSummary) => {
       if (isUserSession(summary)) this.neighbours?.set(summary.id, knownOf(summary));
@@ -376,6 +381,7 @@ export class SessionPages {
       ask: { can: 'copy', ...(file && existsSync(file) ? { file } : {}) },
       pauses: this.pausesOf(state),
       heard: this.heardOf(sessionId),
+      ...this.started(),
       ...this.compared(state),
     };
     const written = this.writtenOf(summary);
@@ -409,6 +415,12 @@ export class SessionPages {
   awayOf({ id, lastEventAt = '' }: Pick<SessionSummary, 'id' | 'lastEventAt'>): string | undefined {
     const away = this.registry.pages.putAwayOf(id);
     return away && lastEventAt <= (away.lastEventAt ?? '') ? away.at : undefined;
+  }
+
+  /** A start that is still to come belongs to another time of day than the one that counts here. */
+  private started(): Pick<Around, 'bootedAt'> {
+    if (this.bootedAt > this.now()) return {};
+    return { bootedAt: new Date(this.bootedAt).toISOString() };
   }
 
   /** What other agents answered, by request. */
@@ -672,7 +684,7 @@ export class SessionPages {
       }),
     );
     // A stored row does not say until when it holds. It is made anew once, and is then known again.
-    for (const id of this.registry.pages.rowsAtWork(ROW_VERSION)) this.until.set(id, 0);
+    for (const id of this.registry.pages.rowsOfNow(ROW_VERSION)) this.until.set(id, 0);
     this.awaitNext();
   }
 
@@ -783,7 +795,8 @@ export class SessionPages {
 
   private bare(state: RunState): SessionPage {
     const heard = this.heardOf(state.sessionId);
-    const { page, until } = heldPageOf(state, this.now(), { heard, ...this.toldOf(state) });
+    const around = { heard, ...this.started(), ...this.toldOf(state) };
+    const { page, until } = heldPageOf(state, this.now(), around);
     this.holds(state.sessionId, until);
     return page;
   }

@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, statSync } from 'node:fs';
-import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { formatBytes } from '@salidium/core';
 import type { MaintenancePhase, MaintenanceState, QueueInspection } from '@salidium/protocol';
 import { MaintenanceStateSchema } from '@salidium/protocol';
+import { computerStartedAt } from '../computerStart.ts';
 import {
   pauseCollection,
   readCollectionPause,
@@ -178,7 +178,7 @@ function stillAtWork(home: string): boolean {
 function olderVersionAtWork(owner: Partial<LockOwner> | undefined): boolean {
   if (!owner || owner.holdsFile || typeof owner.pid !== 'number') return false;
   const started = Date.parse(owner.acquiredAt ?? '');
-  return processAlive(owner.pid) && !(started < Date.now() - uptime() * 1_000);
+  return processAlive(owner.pid) && !(started < computerStartedAt());
 }
 
 interface LockOwner {

@@ -30,7 +30,8 @@ function told(events: readonly StoredEvent[], of: Parameters<typeof stateOf>[1])
     expect(other.page).toEqual(at(until + 1).page);
     expect(other.page).not.toEqual(page);
     // This is how the daemon finds the stored rows that no longer hold.
-    if (page.state !== 'works') expect(rowOf(other.page)).toEqual(rowOf(page));
+    if (page.state !== 'works' && page.state !== 'waits')
+      expect(rowOf(other.page)).toEqual(rowOf(page));
   }
   if (until !== undefined) expect(at(until).page).toEqual(page);
   return { page, until, last };

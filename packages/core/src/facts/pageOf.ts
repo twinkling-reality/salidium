@@ -63,6 +63,8 @@ export interface Around extends AroundTurns {
   uncompared?: number;
   /** So many changed files in the project that another agent could not open. */
   closed?: number;
+  /** When this computer was started, when that is known. No program that ran before is there any more. */
+  bootedAt?: string;
 }
 
 /** The limits of one answer: entries, and the bytes of the words and of the changed lines. */
