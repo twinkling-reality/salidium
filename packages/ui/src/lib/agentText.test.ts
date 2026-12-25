@@ -102,6 +102,18 @@ describe('the reader of an answer', () => {
     ]);
   });
 
+  it('splits a row at a bar inside code only when the head has room for it', () => {
+    const rows = (row: string) =>
+      textBlocks(`| Command | Result | Note |\n|---|---|---|\n${row}`).flatMap((block) =>
+        block.kind === 'table' ? block.rows : [],
+      );
+    expect(rows('| `ps aux | grep node` | 2 | both stopped |')).toEqual([
+      ['`ps aux | grep node`', '2', 'both stopped'],
+    ]);
+    expect(rows('| `a | b` | 2 |')).toEqual([['`a', 'b`', '2']]);
+    expect(rows('| a | b | c | d |')).toEqual([['a', 'b', 'c', 'd']]);
+  });
+
   it('keeps an empty line of a quote empty', () => {
     expect(textBlocks('> Shall I push?\n>\n> Or wait?')).toEqual([
       { kind: 'quote', text: 'Shall I push?\n\nOr wait?' },

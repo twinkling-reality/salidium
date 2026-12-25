@@ -20,12 +20,19 @@ const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const ROW = /^\s*\|/;
 const DEEPEST = 3;
 
-function cells(line: string): string[] {
+const BAR = /(?<!\\)\|/;
+const BAR_OUTSIDE_CODE = /(?<!\\)\|(?=(?:[^`]*`[^`]*`)*[^`]*$)/;
+
+/** The cells of a row. One with more than the head has is split again, without the bars in code. */
+function cells(line: string, most = Number.POSITIVE_INFINITY): string[] {
   const inner = line
     .trim()
     .replace(/^\|/, '')
     .replace(/(?<!\\)\|$/, '');
-  return inner.split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll('\\|', '|'));
+  const all = inner.split(BAR);
+  return (all.length > most ? inner.split(BAR_OUTSIDE_CODE) : all).map((cell) =>
+    cell.trim().replaceAll('\\|', '|'),
+  );
 }
 
 export function textBlocks(text: string): TextBlock[] {
@@ -72,7 +79,7 @@ export function textBlocks(text: string): TextBlock[] {
       open = undefined;
     } else if (ROW.test(line)) {
       const rows = [cells(line)];
-      while (ROW.test(lines[i + 1] ?? '')) rows.push(cells(lines[++i] ?? ''));
+      while (ROW.test(lines[i + 1] ?? '')) rows.push(cells(lines[++i] ?? '', rows[0]?.length));
       const headed = rows[1]?.every((cell) => /^:?-+:?$/.test(cell)) ?? false;
       blocks.push(
         headed ? { kind: 'table', head: rows[0], rows: rows.slice(2) } : { kind: 'table', rows },
