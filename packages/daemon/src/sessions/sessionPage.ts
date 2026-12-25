@@ -104,10 +104,13 @@ interface Seen {
   /** How it stands with the explanation, as long as there is none. */
   written: SessionPage['written']['state'];
   away?: string | undefined;
+  /** Which reading of the session out of the store this is. */
+  reading: number;
   look: string;
 }
 
 interface Kept {
+  reading: number;
   /** What the page was made from, and what it was made to. */
   look: string;
   page: SessionPage;
@@ -273,7 +276,8 @@ export class SessionPages {
   /**
    * Answers a reader that has the version `have`: with the page, or with 'same'. While the last
    * making is not long ago the answer waits, so that the end of a request is never missed and a
-   * session at work is not read all the time. Undefined: no such session, or the reader has gone.
+   * session at work is not read all the time. A reader who has nothing yet gets the last page
+   * meanwhile. Undefined: no such session, or the reader has gone.
    */
   async answer(
     sessionId: string,
@@ -288,6 +292,7 @@ export class SessionPages {
       const kept = this.kept.get(sessionId);
       const pause = kept ? kept.madeAt + pauseAfter(kept.cost) - this.clock() : 0;
       if (pause > 0 && seen.look !== kept?.look) {
+        if (have === undefined && kept?.reading === seen.reading) return this.handedOut(kept);
         await this.wait(pause, gone);
         continue;
       }
@@ -299,7 +304,7 @@ export class SessionPages {
   }
 
   private made(seen: Seen): SessionPage {
-    const { state, around, away, written, look } = seen;
+    const { state, around, away, written, reading, look } = seen;
     const { sessionId } = state;
     let kept = this.kept.get(sessionId);
     if (kept?.look !== look) {
@@ -313,6 +318,7 @@ export class SessionPages {
       // A page that lacks words of the last entries is made again at the next question.
       const isWhole = this.told.get(state)?.seq === state.latestSeq;
       kept = {
+        reading,
         look: isWhole ? look : '',
         page,
         body: digest(page),
@@ -326,9 +332,13 @@ export class SessionPages {
       if (this.kept.size <= KEPT) break;
       this.kept.delete(oldest);
     }
-    // The state of the question changes without an entry, so it is asked each time.
-    const ask: Ask = this.another?.ask(kept.page) ?? kept.page.ask;
-    return { ...kept.page, ask, version: digest([kept.body, ask]) };
+    return this.handedOut(kept);
+  }
+
+  /** The state of the question changes without an entry, so it is asked each time. */
+  private handedOut({ page, body }: Kept): SessionPage {
+    const ask: Ask = this.another?.ask(page) ?? page.ask;
+    return { ...page, ask, version: digest([body, ask]) };
   }
 
   /** So many files that this session changed in its project are closed to another agent. */
@@ -370,7 +380,7 @@ export class SessionPages {
       away,
       { ...around, heard: [...(around.heard ?? [])] },
     ]);
-    return { state, summary, away, around, written, look };
+    return { state, summary, away, around, written, reading, look };
   }
 
   /**

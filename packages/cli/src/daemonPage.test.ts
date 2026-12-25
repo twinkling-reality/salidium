@@ -49,6 +49,15 @@ it('tells a session that is gone from a daemon without pages', async () => {
     await expect((await answering(answer)).get()).rejects.toThrow(`no session ${page.id}`);
 });
 
+it('takes the page of now and not the one that the daemon had at hand', async () => {
+  const { asked, get } = await answering(
+    [200, { ...page, version: 'old' }],
+    [200, { ...page, version: 'new' }],
+  );
+  expect((await get()).version).toBe('new');
+  expect(asked).toEqual([ROUTE, `${ROUTE}?have=old`]);
+});
+
 it('asks again until the other sessions of the project are compared', async () => {
   const { asked, get } = await answering([200, uncompared(2)], [200, uncompared(0)]);
   expect((await get()).facts.uncompared).toBeUndefined();
@@ -58,8 +67,8 @@ it('asks again until the other sessions of the project are compared', async () =
 it('stops when nothing changes any more, and after a few times', async () => {
   const still = await answering([200, uncompared(2)], [204]);
   expect((await still.get()).facts.uncompared).toBe(2);
-  expect(still.asked).toHaveLength(2);
+  expect(still.asked).toHaveLength(3);
   const busy = await answering([200, uncompared(2)]);
   expect((await busy.get()).facts.uncompared).toBe(2);
-  expect(busy.asked).toHaveLength(4);
+  expect(busy.asked).toHaveLength(5);
 });

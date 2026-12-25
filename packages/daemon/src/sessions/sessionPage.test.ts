@@ -284,6 +284,21 @@ describe('a question that is kept open', () => {
     expect(await made.answer(A, next.version)).toBe('same');
   });
 
+  it('gives somebody who has nothing yet the last page at once, and then the new one', async () => {
+    const { made, pauses } = timed();
+    const first = (await made.answer(A, undefined)) as SessionPage;
+    registry.ingest(A, [ends(A, 4, 't1', 'The price is shown.')]);
+    expect(await made.answer(A, undefined)).toEqual(first);
+    expect(pauses).toEqual([]);
+    const next = (await made.answer(A, first.version)) as SessionPage;
+    expect(pauses).toEqual([1_000]);
+    expect(next.turns[0]?.answer?.text).toBe('The price is shown.');
+    // Read again, its texts can have been cleaned since. Then nobody gets the old ones.
+    registry.release(A);
+    expect(((await made.answer(A, undefined)) as SessionPage).turns).toEqual(next.turns);
+    expect(pauses).toEqual([1_000, 1_000]);
+  });
+
   it('ends with its reader', async () => {
     const waiting = new SessionPages(registry, { now: () => NOW, clock: () => 0 });
     closers.push(() => waiting.close());

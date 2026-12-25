@@ -31,6 +31,8 @@ export async function daemonPage(
     return page;
   };
   let page = await ask();
+  // The first question brings the page that the daemon has at hand, the second one the page of now.
+  if (page) page = (await ask(page.version)) ?? page;
   for (let tries = 0; page?.facts.uncompared && tries < TRIES; tries += 1) {
     await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
     const next = await ask(page.version);
