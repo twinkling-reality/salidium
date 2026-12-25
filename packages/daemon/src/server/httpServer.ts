@@ -1033,6 +1033,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     });
     if (page) {
       if (gone.signal.aborted) return;
+      // The question may have waited, and the device was removed meanwhile.
+      if (!stillPermitted(res)) return void res.destroy();
       if (page.body !== undefined) return json(res, page.status, page.body);
       res.writeHead(page.status).end();
       return;
