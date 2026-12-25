@@ -43,6 +43,8 @@ interface TrackedSource {
 }
 
 const CHUNK = 256 * 1024;
+/** So long may files be read before other work has a turn, also when each of them is small. */
+const HOLD_MS = 15;
 const NEWLINE = 0x0a;
 export const SOURCE_IDLE_EVICT_MS = 60 * 60_000;
 
@@ -95,6 +97,8 @@ export class TranscriptTailer {
   private sweepInFlight = false;
   private stopped = false;
   private paused = false;
+  /** When other work last had a turn. */
+  private heldSince = 0;
   private startedWith: { userHome: string; historyDays: number } | undefined;
 
   constructor(args: {
@@ -409,7 +413,6 @@ export class TranscriptTailer {
       }
       const buf = Buffer.allocUnsafe(CHUNK);
       let position = src.offset;
-      let batches = 0;
       while (position < st.size && !this.stopped && !this.paused) {
         const n = readSync(fd, buf, 0, CHUNK, position);
         if (n <= 0) break;
@@ -424,7 +427,7 @@ export class TranscriptTailer {
             // of this hostile newline-free record; memory stays bounded by the fixed read chunk.
             src.offset = position;
             src.lastActivity = Date.now();
-            if (++batches % 4 === 0) await yieldToLoop();
+            await this.giveWay();
             continue;
           }
           src.discardingOversizedRecord = false;
@@ -467,7 +470,7 @@ export class TranscriptTailer {
         src.offset = position;
         if (events.length) this.registry.ingest(src.sessionId, events, { fingerprintOrigin });
         src.lastActivity = Date.now();
-        if (++batches % 4 === 0) await yieldToLoop();
+        await this.giveWay();
       }
       // The cursor is the recovery boundary. Persist every accepted event before advancing it;
       // otherwise a process exit in the coordinator's write-behind window makes the file look
@@ -539,6 +542,12 @@ export class TranscriptTailer {
       code: 'truncated-record',
       detail: `provider record exceeded ${this.maxRecordBytes} bytes and was skipped`,
     };
+  }
+
+  private async giveWay(): Promise<void> {
+    if (performance.now() - this.heldSince < HOLD_MS) return;
+    await yieldToLoop();
+    this.heldSince = performance.now();
   }
 
   private async sweepActive(): Promise<void> {

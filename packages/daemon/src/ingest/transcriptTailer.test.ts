@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ProviderAdapter } from '@salidium/adapter-kit';
@@ -127,6 +127,49 @@ describe('TranscriptTailer', () => {
       await sleep(10);
     }
     expect(await messages()).toEqual(['line 1']);
+  });
+
+  it('gives other work a turn while it reads many small files', async () => {
+    tailer.stop();
+    let turn = 0;
+    const readIn = new Map<number, number>();
+    tailer = new TranscriptTailer({
+      adapters: [
+        {
+          ...lineAdapter,
+          matchSessionFile: (path) => {
+            const id = basename(path, '.jsonl');
+            return { sessionId: `claude-code:${id}`, providerSessionId: id };
+          },
+          createRecordParser: (ctx) => {
+            const parser = lineAdapter.createRecordParser(ctx);
+            return {
+              parseRecord(line, lineNo) {
+                // As long as a session of a few minutes takes.
+                for (const end = performance.now() + 5; performance.now() < end; );
+                readIn.set(turn, (readIn.get(turn) ?? 0) + 1);
+                return parser.parseRecord(line, lineNo);
+              },
+            };
+          },
+        },
+      ],
+      registry,
+      store,
+      log: createLogger('silent'),
+    });
+    for (let n = 0; n < 40; n++) writeFileSync(join(tmp, 'root', `small${n}.jsonl`), '{"n":1}\n');
+    let isRead = false;
+    const others = () => {
+      turn += 1;
+      if (!isRead) setImmediate(others);
+    };
+    others();
+    await tailer.start(tmp, 30);
+    isRead = true;
+
+    expect([...readIn.values()].reduce((sum, files) => sum + files)).toBe(40);
+    expect(Math.max(...readIn.values())).toBeLessThanOrEqual(4);
   });
 
   it('persists accepted events before advancing the source cursor', async () => {
