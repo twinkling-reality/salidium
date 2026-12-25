@@ -154,6 +154,13 @@
   letter-spacing: -0.01em;
 }
 
+.story-stage .story-group i {
+  position: static;
+  margin-left: 10px;
+  color: var(--text-secondary);
+  font-style: normal;
+}
+
 /* What the script paints the stage with. */
 :root {
   --story-paper: #ffffff;

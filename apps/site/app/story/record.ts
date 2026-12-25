@@ -62,6 +62,7 @@ export function createRecord(scene: Scene) {
   let base = 0;
   let position = 0;
   let broke = 0;
+  let resting = true;
   let status: Status = statusAt(0, line, []);
   const state = { hand: null as number | null, thick: 1 };
 
@@ -71,6 +72,8 @@ export function createRecord(scene: Scene) {
     get base() { return base; },
     get position() { return position; },
     get status() { return status; },
+    /** The handle is where it was sent. */
+    get resting() { return resting; },
     get rows() { return rows; },
     get strokes() { return placed; },
     get type() { return type; },
@@ -127,6 +130,7 @@ export function createRecord(scene: Scene) {
       const fastest = state.hand !== null || leaving || !risen ? 9 : later ? 0.2 : 0.36;
       const step = clamp(next - position, -fastest * motion.seconds * 3, fastest * motion.seconds);
       position += step;
+      resting = Math.abs(goal - position) < 0.001;
       status = statusAt(risen ? position : 0, line, all);
       broke = isBroken(status) ? Math.min(1, broke + motion.seconds / 0.85) : 0;
       if (broke > 0 && broke < 1) motion.busy = true;

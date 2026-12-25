@@ -3,6 +3,7 @@ import { laneIn } from "./lanesLayout.ts";
 import { clamp, mix, part, smooth } from "./numbers.ts";
 import type { Orders } from "./orders.ts";
 import type { Record } from "./record.ts";
+import { isTight } from "./recordLayout.ts";
 import type { Scene } from "./scene.ts";
 import { GATHER, POUR, RISE, sentencesAt } from "./timeline.ts";
 
@@ -42,6 +43,9 @@ const offer = (element: HTMLElement, alpha: number, can = true) => {
 };
 const say = (element: HTMLElement, text: string) => {
   if (element.textContent !== text) element.textContent = text;
+};
+const tell = (element: HTMLElement, name: string, value: string) => {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value);
 };
 
 export function placeProps(props: Props, scene: Scene, files: Files, orders: Orders, record: Record, name: string, shown: number) {
@@ -91,16 +95,26 @@ export function placeProps(props: Props, scene: Scene, files: Files, orders: Ord
   const recorded = smooth((risen - 0.74) / 0.26) * shown;
   offer(props.handle, recorded);
   move(props.handle, handle, base);
-  props.handle.setAttribute("aria-valuenow", String(Math.round(record.position * 100)));
-  props.handle.setAttribute("aria-valuetext", status.spoken);
-  const reached = line.spans.findLastIndex(([start]) => handle >= start);
+  // Once, where the handle comes to rest, and not on its way there.
+  if (record.resting) {
+    tell(props.handle, "aria-valuenow", String(Math.round(record.position * 100)));
+    tell(props.handle, "aria-valuetext", status.spoken);
+  }
+  if (!orders.state.touched) say(props.told, "");
+  // Behind the names stands the claim, at the end of the session. There the agent made it.
+  const groups = line.spans.length;
+  const reached = handle >= line.end - 6 ? groups : line.spans.findLastIndex(([start]) => handle >= start);
   props.groups.forEach((element, n) => {
-    const [start] = line.spans[n];
     // A phone has room for one name at a time: the one the handle is at.
     const there = small ? n === Math.max(0, reached) : true;
     show(element, there ? recorded * (n <= reached ? 1 : 0.7) : 0);
-    move(element, small ? clamp(start, line.start, line.end - 90) : start, base + (low ? 66 : 104));
+    const y = base + (low ? 66 : 104);
+    if (n === groups) return move(element, line.end, y + (isTight(width) ? 20 : 0), " translateX(-100%)");
+    const [start] = line.spans[n];
+    move(element, small ? clamp(start, line.start, line.end - element.textContent!.length * 7.3) : start, y);
   });
+  const room = line.spans[1][0] - line.spans[0][0];
+  show(props.groups[0].lastElementChild as HTMLElement, small || room > 206 ? 1 : 0);
 
   sentencesAt(point).forEach((alpha, n) => {
     show(props.sentences[n], alpha * (n === 2 ? shown : 1));

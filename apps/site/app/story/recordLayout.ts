@@ -1,5 +1,5 @@
 import { clamp, scatter } from "./numbers.ts";
-import { CHANGED_FILES, TESTED_AFTER, TESTS } from "./session.ts";
+import { type ChangedFile, CHANGED_FILES, TESTED_AFTER, TESTS } from "./session.ts";
 
 /*
  * The record of the session as a row of strokes: one for every changed line, up when it is new and
@@ -17,10 +17,13 @@ export type Stroke = {
   chance: number;
 };
 
+/** The stand-in for Stripe has the name of the real thing, so its folder is said with it. */
+const nameOf = ({ name, folder }: ChangedFile) => (folder.endsWith("__mocks__") ? `__mocks__/${name}` : name);
+
 export const GROUPS = [
-  ...CHANGED_FILES.slice(0, TESTED_AFTER).map((file) => file.name),
+  ...CHANGED_FILES.slice(0, TESTED_AFTER).map(nameOf),
   `${TESTS} tests`,
-  ...CHANGED_FILES.slice(TESTED_AFTER).map((file) => file.name),
+  ...CHANGED_FILES.slice(TESTED_AFTER).map(nameOf),
 ];
 const TEST_GROUP = TESTED_AFTER;
 /** The group of the last code file. Changing it is what takes the sentence apart. */
@@ -36,15 +39,15 @@ export function strokes(tall: number): Stroke[] {
         all.push({ group: n, up: TEST_HEIGHT, down: TEST_HEIGHT, tone: "ok", chance: scatter(i + 71) });
       continue;
     }
-    const later = n > TEST_GROUP;
-    for (const line of CHANGED_FILES[later ? n - 1 : n].lines) {
+    for (const line of CHANGED_FILES[n > TEST_GROUP ? n - 1 : n].lines) {
       if (line[0] === " ") continue;
       const height = 5 + clamp((line.length - 1) / 62) * tall;
       all.push({
         group: n,
         up: line[0] === "+" ? height : 0,
         down: line[0] === "-" ? height : 0,
-        tone: later ? "warn" : "ink",
+        // A document that changed later does not make the tests old. Code does.
+        tone: n === CODE_GROUP ? "warn" : "ink",
         chance: scatter(all.length),
       });
     }
@@ -72,9 +75,10 @@ export function track(width: number, all: readonly Stroke[]): Track {
   const start = small ? 24 : 60;
   const end = width - start;
   const gap = small ? 10 : 50;
-  const tail = small ? 8 : 150;
+  // On a wide stage the last name and the claim stand side by side behind the last stroke.
+  const tail = small ? 8 : isTight(width) ? 150 : 230;
   // Two names side by side need a little more room on a middle-sized stage.
-  const extra = small || width > 1131 ? 0 : 18;
+  const extra = isTight(width) ? 18 : 0;
   const step = (end - start - tail - gap * (GROUPS.length - 1) - extra) / all.length;
   const xs: number[] = [];
   const spans: [number, number][] = [];
@@ -138,18 +142,19 @@ export function statusAt(position: number, line: Track, all: readonly Stroke[]):
   const x = line.start + (line.end - line.start) * position;
   let passed = 0;
   let broken = 0;
-  let changed = 0;
-  let seen = -1;
-  all.forEach((stroke, n) => {
-    if (line.xs[n] > x) return;
-    if (stroke.group === TEST_GROUP) passed++;
-    else if (stroke.group === CODE_GROUP) broken++;
-    if (stroke.group > TEST_GROUP && stroke.group !== seen) {
-      seen = stroke.group;
-      changed++;
-    }
+  let last = -1;
+  all.forEach(({ group }, n) => {
+    if (position <= 0 || line.xs[n] > x) return;
+    if (group === TEST_GROUP) passed++;
+    else if (group === CODE_GROUP) broken++;
+    last = group;
   });
-  if (!passed) return { passed, broken, text: "No test run yet", spoken: "before the tests", tone: "muted" };
+  const changed = Math.max(0, last - TEST_GROUP);
+  if (!passed) {
+    const files = `${WORDS[last + 1]} ${last ? "files" : "file"} changed`;
+    const spoken = last < 0 ? "before the first change" : `${files}, no test run yet`;
+    return { passed, broken, text: "No test run yet", spoken, tone: "muted" };
+  }
   if (passed < TESTS)
     return {
       passed,
@@ -172,6 +177,6 @@ export function statusAt(position: number, line: Track, all: readonly Stroke[]):
     broken,
     text: `${changed} ${files}`,
     spoken: `all ${TESTS} tests passed, ${WORDS[changed]} ${files}`,
-    tone: "warn",
+    tone: broken ? "warn" : "muted",
   };
 }
