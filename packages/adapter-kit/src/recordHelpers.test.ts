@@ -57,6 +57,29 @@ describe('excerpt', () => {
     );
   });
 
+  it.each([
+    [600, 200],
+    [800, 400],
+    [1500, 500],
+    [4000, 1000],
+  ])('keeps nearly all of a small end as well, where a result stands (%i, %i)', (head, tail) => {
+    const lines = `${filled(5000)}\n Tests  1 failed | 4 passed (5) in ${'a long folder, '.repeat(8)}\n`;
+    const { text } = excerpt(lines, head, tail);
+    expect(text).toContain('Tests  1 failed | 4 passed (5)');
+    const [kept = '', end = ''] = text.split(/\n… \[\d+ chars omitted by Salidium\] …\n/);
+    expect(kept.length).toBeGreaterThanOrEqual(head * 0.75);
+    expect(end.length).toBeGreaterThanOrEqual(tail * 0.75);
+  });
+
+  it('leaves no part of a value in JSON without blanks', () => {
+    const value = 'q7'.repeat(20);
+    for (let before = 250; before < 300; before++) {
+      const json = JSON.stringify({ a: 'x'.repeat(before), value, b: ['y'.repeat(200)] });
+      const { text } = excerpt(json, 300, 0);
+      expect(text.includes('q7')).toBe(text.includes(value));
+    }
+  });
+
   it('cuts at the limit where there is no blank', () => {
     const { text } = excerpt('x'.repeat(20_000));
     expect(text).toBe(

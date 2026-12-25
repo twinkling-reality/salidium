@@ -23,23 +23,24 @@ export function normalizeProviderTimestamp(value: unknown): string | undefined {
   return CanonicalTimestampSchema.safeParse(normalized).success ? normalized : undefined;
 }
 
-/** How far a cut moves to stand between two lines, or else between two words. */
-const CUT_REACH = 500;
+/** How far a cut moves at most: with a small rest, the line with the result would be gone. */
+const reach = (kept: number) => Math.min(500, Math.floor(kept / 4));
 
-/** Where a line ends at or before `at`, or else a word. `at` itself where neither is near. */
-function endBefore(text: string, at: number): number {
-  const from = Math.max(0, at - CUT_REACH);
-  const near = text.slice(from, at + 1);
+/** The end of the first `kept` letters, moved to where a line ends, or else a word. */
+function headEnd(text: string, kept: number): number {
+  const from = kept - reach(kept);
+  const near = text.slice(from, kept + 1);
   const line = near.lastIndexOf('\n');
-  const end = line >= 0 ? line : near.search(/\s\S*$/);
-  return end >= 0 ? from + end : at;
+  const end = line >= 0 ? line : near.search(/[\s"'`,;|<>(){}[\]][^\s"'`,;|<>(){}[\]]*$/);
+  return end >= 0 ? from + end : kept;
 }
 
-/** Where a line begins at or after `at`, or else a word. `at` itself where neither is near. */
-function beginAfter(text: string, at: number): number {
-  const near = text.slice(at - 1, at + CUT_REACH);
+/** The beginning of the last `kept` letters, moved to where a line begins, or else a word. */
+function tailBegin(text: string, kept: number): number {
+  const at = text.length - kept;
+  const near = text.slice(at - 1, at + reach(kept));
   const line = near.indexOf('\n');
-  const end = line >= 0 ? line : near.search(/\s/);
+  const end = line >= 0 ? line : near.search(/[\s"'`,;|<>(){}[\]]/);
   return end >= 0 ? at + end : at;
 }
 
@@ -54,8 +55,8 @@ export function excerpt(
   tailChars = 6000,
 ): { text: string; truncated: boolean } {
   if (text.length <= headChars + tailChars) return { text, truncated: false };
-  const head = text.slice(0, endBefore(text, headChars));
-  const tail = text.slice(beginAfter(text, text.length - tailChars));
+  const head = text.slice(0, headEnd(text, headChars));
+  const tail = text.slice(tailBegin(text, tailChars));
   const omitted = text.length - head.length - tail.length;
   return { text: `${head}\n… [${omitted} chars omitted by Salidium] …\n${tail}`, truncated: true };
 }
