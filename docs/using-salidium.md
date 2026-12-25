@@ -178,10 +178,9 @@ What your agents do during such a pause is never recorded: Salidium keeps the st
 pause, and leaves out everything the transcripts date between them, with the results of calls that
 began in it, also after a restart or a new import. A pause set by `salidium stop` or by storage maintenance is different. It only holds
 collection up, and the transcripts from that time are read when Salidium runs again.
-Use **Ingest & Storage** in the interface for the same control and for what stands behind it:
-queue and store readings that are exact or explicitly unavailable, clearly labelled rate estimates,
-maintenance and alert state, safe local policy, hook connection state, and the collection-gap
-ledger. A pause you asked for stays on that list and never raises an alert, and an ordinary stop is
+**Storage** in **Settings** has the same control. It also shows how many files wait to be read, the size
+on disk and how both change, alerts, limits, the connection to your agents, and the collection gaps. What
+was not measured is named as not known. A pause you asked for stands among those gaps and never raises an alert, and an ordinary stop is
 not a gap. Disconnect removes only Salidium-owned hook entries and preserves other
 tools in the provider settings.
 
@@ -324,7 +323,7 @@ failure** copies a failed check with its output, ready to paste.
   density are for the Explorer. They do not change the list or the page of a session. All of it is saved
   in your browser. For larger text, use the zoom or the font size of your browser.
 - **Models** holds the explanations and the token counts.
-- **Storage** holds what the menu bar calls **Ingest & Storage**.
+- **Storage** holds what is collected, how much space it takes, how long it is kept, alerts and gaps.
 
 ### Keys
 
@@ -391,16 +390,16 @@ adapter after restart without changing provider-owned hook files.
 ### What is using the space
 
 `salidium storage composition` measures what the store is made of and prints it by part and by
-project, and **Storage breakdown** in **Ingest & Storage** shows the same measurement as a bar with
+project, and **Storage breakdown** in **Settings**, **Storage** shows the same measurement as a bar with
 the projects beneath it.
-The parts are recorded sessions, replay checkpoints, provenance records, reusable space, and the
-remainder, which is indexes and page overhead. That last one is a subtraction rather than its own
+The parts are recorded sessions, saved states, where each entry came from, freed space, and the
+remainder, which is indexes and metadata. That last one is a subtraction rather than its own
 measurement, and it is labelled that way wherever it appears: naming what each index costs needs a
 scan of every page in the file, which takes longer than the answer is worth.
 
-Two of the parts are worth knowing about. Replay checkpoints are derived state that makes a session
+Two of the parts are worth knowing about. Saved states are derived from the events and make a session
 open quickly, one for each session that is not in use, and `salidium storage optimize` rebuilds them
-more compactly. Reusable space is pages
+more compactly. Freed space is pages
 that deleted history has already freed inside the file but that have not gone back to the disk;
 **Compact** in the panel or `salidium storage compact` returns them to the operating system.
 Salidium does not answer until that is done, and then reads what your agents did meanwhile. It needs
@@ -506,8 +505,8 @@ database size says what can be freed and names one command for it: `storage opti
 first made before version 0.4.0, `storage compact` when a tenth of it is free space, and otherwise
 `retention 90`, or, when a limit is already set, `storage composition`, which shows the projects that
 take the most. An alert carries wording for both of its edges, so a recovery is announced in its own words rather than in
-the ones that raised it. Acknowledge an
-episode there or with `salidium maintenance acknowledge ALERT_ID`. Acknowledgement lasts until
+the ones that raised it. Choose **Dismiss**
+there, or run `salidium maintenance acknowledge ALERT_ID`. The alert then stays away until
 recovery; repeated samples do not create repeated alerts, and cooldown applies before a later new
 episode can notify again.
 

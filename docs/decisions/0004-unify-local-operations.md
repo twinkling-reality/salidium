@@ -90,7 +90,7 @@ completed operation and does not pause collection or drain the queue.
 
 ## Consequences
 
-Operators receive the same answer in text, JSON, API, and the Ingest & Storage rail. Exact values
+Operators receive the same answer in text, JSON, API, and **Storage** in **Settings**. Exact values
 and estimates cannot be confused by presentation code. Automation has stable versioned documents,
 while older collection and explainer endpoints remain compatibility projections.
 

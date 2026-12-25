@@ -60,10 +60,11 @@ or changes OpenCode's configuration.
   `storage/sqliteSchema.ts`, `storage/sqliteEncoding.ts`), paced repository mapping
   (`projectMap/build.ts`), explanation scheduling, and the authenticated loopback server.
 - `packages/ui` renders the list of sessions (`components/sessions/`), the page of one session
-  (`components/session/`), Settings, the project map and the Explorer (`components/explorer/`). It
+  (`components/session/`), the panels for Settings, the project map and the raw record
+  (`components/Panel.tsx` and the files beside it), and the Explorer (`components/explorer/`). It
   prints what the daemon sends and derives no fact of its own. `api/pageClient.ts` reads the list and
-  the page, `store/` holds what the browser remembers, and `styles/` holds one stylesheet for each of
-  these parts.
+  the page, `store/` holds what the browser remembers, and `styles/` holds the stylesheets of these
+  parts beside those that all of them share.
 - `packages/cli` owns setup, recovery commands, text output, and the single published bundle,
   organized into domain command handlers (`commands/service.ts`, `commands/ingest.ts`,
   `commands/projectMap.ts`, `commands/status.ts`, `commands/doctor.ts`, `commands/shared.ts`)
@@ -262,7 +263,7 @@ than transcript content.
 ## Local operations
 
 One versioned operations contract joins policy, health, maintenance, alerts, diagnostics, CLI, API,
-and the Ingest & Storage rail. The older collection and explainer endpoints remain compatibility
+and **Storage** in **Settings**. The older collection and explainer endpoints remain compatibility
 views, not parallel authorities.
 
 Recurring health work reads queue file metadata, SQLite and WAL file sizes, the bounded gap ledger,

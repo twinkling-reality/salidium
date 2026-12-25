@@ -721,10 +721,10 @@ export async function runStorageCommand(
       }
       const label: Record<string, string> = {
         sessions: 'Recorded sessions',
-        checkpoints: 'Replay checkpoints',
-        provenance: 'Provenance records',
-        structure: 'Indexes and internal structure',
-        reusable: 'Reusable space',
+        checkpoints: 'Saved states',
+        provenance: 'Where each entry came from',
+        structure: 'Indexes and metadata',
+        reusable: 'Freed space',
       };
       process.stdout.write(`On this Mac: ${formatBytes(measured.fileBytes ?? 0)}\n`);
       const files = storeFileSizes(salidiumHome);
@@ -746,7 +746,7 @@ export async function runStorageCommand(
       if (measured.projectsOmitted > 0)
         process.stdout.write(`  ${measured.projectsOmitted} more not listed.\n`);
       process.stdout.write(
-        '\nIndexes and internal structure is the remainder after the named parts, not a separate measurement.\n',
+        '\nIndexes and metadata: what remains after the named parts, not a separate measurement.\n',
       );
       return 0;
     } finally {
@@ -767,7 +767,7 @@ export async function runStorageCommand(
       }
       const reusable = measured?.parts.find((part) => part.key === 'reusable')?.bytes ?? 0;
       process.stdout.write(
-        `Total on disk: ${formatBytes(storeFileSizes(salidiumHome)?.totalBytes ?? 0)} · Reusable space: ${formatBytes(reusable)}\n`,
+        `Total on disk: ${formatBytes(storeFileSizes(salidiumHome)?.totalBytes ?? 0)} · Freed space: ${formatBytes(reusable)}\n`,
       );
       process.stdout.write(`Layout: ${layout.optimized ? 'Optimized' : 'Legacy'}\n`);
       process.stdout.write(`Page size: ${formatBytes(layout.pageSize)}\n`);
