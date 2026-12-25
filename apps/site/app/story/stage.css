@@ -84,6 +84,22 @@
   white-space: nowrap;
 }
 
+/* What changed in the open file. It stands where the name of the code was. */
+.story-note {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin: 0;
+  /* On the line of the sentence beside it, whose letters are larger. */
+  padding-top: calc(1px + 0.95 * clamp(1.5rem, 2.2vw, 2.0625rem));
+  opacity: 0;
+  color: var(--site-ink);
+  font-size: 1.125rem;
+  line-height: 1.4;
+  letter-spacing: -0.018em;
+  white-space: nowrap;
+}
+
 .story-file {
   height: 100px;
   padding: 42px 0 0;
@@ -227,6 +243,16 @@
   .story-path {
     padding-top: 12px;
     font-size: 0.6875rem;
+  }
+
+  .story-note {
+    right: auto;
+    left: 0;
+    padding-top: 50px;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    line-height: 18px;
+    letter-spacing: -0.01em;
   }
 }
 

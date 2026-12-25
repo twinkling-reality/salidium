@@ -86,6 +86,7 @@ export function StageFrame() {
           ))}
         </div>
         <p className="story-path" />
+        <p className="story-note" />
       </div>
     </StoryStage>
   );

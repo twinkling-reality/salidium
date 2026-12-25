@@ -6,6 +6,7 @@ import type { Record } from "./record.ts";
 import { isTight } from "./recordLayout.ts";
 import type { Scene } from "./scene.ts";
 import { GATHER, POUR, RISE, sentencesAt } from "./timeline.ts";
+import { CHANGES } from "./words.ts";
 
 /* What stands on the stage as a real element: the names of the files, the switch, the slider, words. */
 
@@ -27,6 +28,7 @@ export function findProps(track: HTMLElement) {
     told: one("[data-outcome]"),
     sentences: all(".story-sentences .story-line"),
     path: one(".story-path"),
+    note: one(".story-note"),
   };
 }
 
@@ -122,4 +124,6 @@ export function placeProps(props: Props, scene: Scene, files: Files, orders: Ord
   });
   show(props.path, 1 - smooth(gathered * 4));
   if (name) say(props.path, name);
+  if (files.opened >= 0) say(props.note, CHANGES[files.opened]);
+  show(props.note, files.opened < 0 ? 0 : named * smooth((files.files[files.opened].open - 0.6) / 0.4));
 }
