@@ -593,6 +593,27 @@ describe('Activity', () => {
 });
 
 describe('earlier requests', () => {
+  it('have their titles one step below the title over all of them, and those of their answers one more', async () => {
+    const text = '# The first half\n\nIt is done.\n\n# The second half\n\nIt is not.';
+    const at = requests.page.turns.findIndex(({ answer }) => answer);
+    const turns = requests.page.turns.map((turn, index) =>
+      index === at && turn.answer ? { ...turn, answer: { ...turn.answer, text } } : turn,
+    );
+    const shown = await open({ ...requests, page: { ...requests.page, turns } });
+    const titles = (place: string) =>
+      (shown.place(place)?.findAll((node) => /^H\d$/.test(node.tagName)) ?? []).map(
+        ({ tagName, textContent }) => [tagName, textContent],
+      );
+    const [over, ...inside] = titles(placeOf.earlier);
+    expect(over).toEqual(['H2', LABELS.earlier]);
+    expect(inside.filter(([tag]) => tag === 'H3')).toHaveLength(turns.length - 1);
+    expect(inside.filter(([tag]) => tag === 'H4').map(([, words]) => words)).toEqual([
+      'The first half',
+      'The second half',
+    ]);
+    expect(inside.filter(([tag]) => tag !== 'H3' && tag !== 'H4')).toEqual([]);
+  });
+
   it('that are not on the page come on a press and stand before the others', async () => {
     const shown = await open(requests);
     const [first] = requests.page.turns;

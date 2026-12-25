@@ -142,12 +142,12 @@
 }
 
 /* What browsers and the rest of the program give to bare elements. */
-.sp :where(h1, h2, h3, p, ul, ol, dl, dd, pre, blockquote) {
+.sp :where(h1, h2, h3, h4, p, ul, ol, dl, dd, pre, blockquote) {
   margin: 0;
   padding: 0;
 }
 
-.sp :where(h1, h2, h3, b, dt, th) {
+.sp :where(h1, h2, h3, h4, b, dt, th) {
   font-size: inherit;
   font-weight: 500;
   letter-spacing: inherit;
@@ -169,7 +169,7 @@
   text-align: start;
 }
 
-.sp :where(p, li, dd, h2, h3) {
+.sp :where(p, li, dd, h2, h3, h4) {
   text-wrap: pretty;
 }
 
@@ -712,19 +712,19 @@
   margin-top: 8px;
 }
 
-.sp-part h3 {
+.sp-part :is(h3, h4) {
   margin-top: 20px;
 }
 
-:is(.sp-who:not(.sp-goes), .sp-titles) + .sp-part h3 {
+:is(.sp-who:not(.sp-goes), .sp-titles) + .sp-part :is(h3, h4) {
   margin-top: 0;
 }
 
-.sp-part h3 + p {
+.sp-part :is(h3, h4) + p {
   margin-top: 2px;
 }
 
-.sp-part h3 + :is(ul, ol) > :first-child > .sp-point {
+.sp-part :is(h3, h4) + :is(ul, ol) > :first-child > .sp-point {
   margin-top: 4px;
 }
 
@@ -849,11 +849,11 @@
 }
 
 .sp-heard .sp-part:first-child,
-.sp-heard .sp-part h3 {
+.sp-heard .sp-part :is(h3, h4) {
   margin-top: 0;
 }
 
-.sp-heard .sp-part h3 {
+.sp-heard .sp-part :is(h3, h4) {
   font-weight: 400;
 }
 
@@ -1170,7 +1170,7 @@
   }
 
   .sp-goes + .sp-part,
-  .sp-goes + .sp-part h3 {
+  .sp-goes + .sp-part :is(h3, h4) {
     margin-top: 0;
   }
 

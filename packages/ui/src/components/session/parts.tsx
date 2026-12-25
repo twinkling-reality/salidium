@@ -43,6 +43,19 @@ interface Around {
 
 const AroundContext = createContext<Around | undefined>(undefined);
 export const AroundPages = AroundContext.Provider;
+/**
+ * Which titles stand over what was said, and inside of it. Below a title that has several of them
+ * under it both are one step lower.
+ */
+const TitlesContext = createContext({ over: 'h2', inside: 'h3' } as {
+  over: 'h2' | 'h3';
+  inside: 'h3' | 'h4';
+});
+export const useTitles = () => useContext(TitlesContext);
+const LOWER = { over: 'h3', inside: 'h4' } as const;
+export const OneLower = ({ children }: { children: ReactNode }) => (
+  <TitlesContext value={LOWER}>{children}</TitlesContext>
+);
 /** The session whose page this is. */
 const SessionContext = createContext<string | undefined>(undefined);
 export const OfSession = SessionContext.Provider;
@@ -195,7 +208,8 @@ export function Marks({ list, between = ', ' }: { list: readonly Mark[]; between
 
 /** The small line that says who wrote what follows, and when. The main ones are titles of the page. */
 export function Who({ title = false, children }: { title?: boolean; children: ReactNode }) {
-  const Element = title ? 'h2' : 'p';
+  const { over } = useTitles();
+  const Element = title ? over : 'p';
   return <Element className="sp-who">{children}</Element>;
 }
 
