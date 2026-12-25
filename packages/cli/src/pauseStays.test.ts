@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isolateProviders, type ProviderIsolation } from '@salidium/adapter-kit/testing';
@@ -99,10 +99,15 @@ describe('a pause a person set', () => {
     (command) => {
       expect(run('start').status).toBe(0);
       expect(run('pause').status).toBe(0);
+      // Most of it is over already, so that a new end would be seen.
+      const marker = join(home, 'hooks-paused');
+      const until = new Date(Date.now() + 60 * 60_000).toISOString();
+      const pause = JSON.parse(readFileSync(marker, 'utf8')) as object;
+      writeFileSync(marker, JSON.stringify({ ...pause, expiresAt: until, manualUntil: until }));
       const result = run('storage', command, '--yes');
       expect(result.stderr).toBe('');
       expect(result.status).toBe(0);
-      expect(paused()).toBe(true);
+      expect(run('status').stdout).toContain(`Collection: Paused until ${until}, or until`);
     },
     90_000,
   );
