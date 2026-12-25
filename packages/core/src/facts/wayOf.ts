@@ -285,11 +285,13 @@ export function wayOf(
   const upTo = (index: number) => STEPS * Math.max(1, Math.ceil((index + 1) / STEPS));
   const helpers = Object.values(state.subagents).flatMap((lane): Array<Placed & HelperToBe> => {
     const steps = calls.filter((call) => call.agentId === lane.id);
-    // Its start can be missing in a record that was read from its middle on.
+    // Its start can be missing in a record that was read from its middle on. One that names no
+    // request can be read long after its request. Then the steps tell it.
     const start = own.find(
       (one) =>
         (one.kind === 'subagent.started' || one.kind === 'subagent.ended') &&
-        one.subagentId === lane.id,
+        one.subagentId === lane.id &&
+        (one.turnId !== undefined || lane.toolCalls === 0),
     );
     if (!steps.length && !start) return [];
     return [{ lane, steps, at: lane.startedAt, seq: start?.seq ?? steps[0]?.seqCalled ?? 0 }];

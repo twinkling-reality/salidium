@@ -670,6 +670,18 @@ describe('another agent', () => {
     expect(line(`my\nown ${'agent '.repeat(20)}`)).toMatch(/^Subagent \(my ⏎ own (?:agent ?)+…\)$/);
   });
 
+  it('stands at the request of its steps alone when its start is read last and names none', () => {
+    const { state, events } = sessionFrom((b) => [
+      b.turnStarted('Check the ports'),
+      ...inside(b, 's0'),
+      b.turnEnded('Checked.'),
+      b.turnStarted('Thanks'),
+      { ...b.subagentStarted('h1', 'Explore', 'List them'), turnId: undefined },
+    ]);
+    const at = (request: string) => wayOf(state, events, request)?.entries.length;
+    expect([at('p1'), at('p2')]).toEqual([1, 0]);
+  });
+
   it('has its last words as its report, and not the longest thing that it said', () => {
     const found = way((b) => [
       b.turnStarted('Look for it'),
