@@ -84,4 +84,21 @@ describe('a command that a tool of another server runs', () => {
     expect(stored(cut)).not.toContain('mango');
     expect(stored(cut.replaceAll('.env', 'notes.txt'))).toContain('mango');
   });
+
+  it('that nobody can read counts as one that prints a sensitive file', () => {
+    const nested = '['.repeat(20_000) + ']'.repeat(20_000);
+    expect(givesSensitiveCommand({ command: JSON.parse(nested) })).toBe(true);
+    expect(stored(`{"command":${nested}}`)).not.toContain('mango');
+  });
+
+  it('is read in proportion to its length, whatever quotes stand in it', () => {
+    const time = (length: number) => {
+      const from = process.threadCpuUsage();
+      expect(givesSensitiveCommand({ code: `x = 1 ${'\\"'.repeat(length)}` })).toBe(false);
+      const { user, system } = process.threadCpuUsage(from);
+      return (user + system) / 1000;
+    };
+    time(1000);
+    expect(time(40_000) / Math.max(time(10_000), 20)).toBeLessThan(10);
+  });
 });

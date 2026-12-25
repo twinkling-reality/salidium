@@ -612,8 +612,7 @@ export class CodexRolloutParser implements RecordParser {
             return [];
           }
           // A script can put a value into a name first and build its command from that.
-          const isWithheld =
-            cmds.length === 0 && codeCellTexts(input).some((text) => touchesSensitiveText(text));
+          const isWithheld = cmds.length === 0 && touchesSensitiveText(codeCellTexts(input));
           if (isWithheld) this.withheldCells.add(callId);
           // The mark says that a file may have changed, and the original line is withheld by it.
           const command = cmds.length
@@ -891,8 +890,7 @@ export class CodexRolloutParser implements RecordParser {
     base: BaseFn,
   ): CanonicalEvent[] {
     // What a cell fetches was printed by the command of an earlier one.
-    const sensitive =
-      codeCellTexts(script).some(touchesSensitiveText) || this.fetchesSensitive(script);
+    const sensitive = touchesSensitiveText(codeCellTexts(script)) || this.fetchesSensitive(script);
     const starts = script.match(/\bexec_command\b/g)?.length ?? 0;
     // Its commands may go on, until the record tells that they ended or which processes they are.
     if (sensitive && starts > 0) this.unnamed.add(callId);
