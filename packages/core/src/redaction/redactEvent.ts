@@ -95,6 +95,16 @@ function storedCommand(command: string, redactor: Redactor): RedactionResult {
   return { text: `cat '${SUPPRESSED}/.env'; ${text}`, findings };
 }
 
+/**
+ * Versions up to 0.9.0 took the reader of a file away with a secret before it, so that
+ * `TOKEN=x&&cat .env` stands as `TOKEN=[SECRET#1] .env` in an old session.
+ */
+function lostItsReader(command: string): boolean {
+  return [...command.matchAll(/\w=\S*\[[A-Z_]+#\d+\]['"]?[ \t]+([^\s;&|]+)/g)].some(([, file]) =>
+    isSensitivePath(file ?? ''),
+  );
+}
+
 /** Whether a script reads a sensitive file, or writes one, by its commands and texts. */
 function touchesSensitiveText(text: string): boolean {
   return (
@@ -255,7 +265,7 @@ export function redactEvent(
           const dump =
             command === undefined
               ? event.source.channel === 'hook'
-              : isCredentialDumpCommand(command);
+              : isCredentialDumpCommand(command) || lostItsReader(command);
           const outputExcerpt = dump ? SUPPRESSED : r(result.outputExcerpt);
           const { changed } = result;
           const kept = changed && {
@@ -312,7 +322,7 @@ export function redactEvent(
       const command = context.commandForCall?.(event.callId);
       const input = context.inputForCall?.(event.callId);
       if (
-        (command !== undefined && isCredentialDumpCommand(command)) ||
+        (command !== undefined && (isCredentialDumpCommand(command) || lostItsReader(command))) ||
         touchesSensitiveFile(input) ||
         (command === undefined && input === undefined && event.source.channel === 'hook')
       )
