@@ -70,6 +70,38 @@ describe('the reader of an answer', () => {
     ]);
   });
 
+  it('knows on which side of a block of code the middle of an answer was left out', () => {
+    const note = '… [2583 chars omitted by Salidium] …';
+    const kinds = (...lines: string[]) =>
+      textBlocks(lines.join('\n')).map((block) => [block.kind, 'text' in block && block.text]);
+    const open = ['heading', 'Still open'];
+    // The block ended in what was left out.
+    expect(kinds('```', 'a();', note, 'words', '## Still open', '```', 'b();', '```')).toEqual([
+      ['code', 'a();'],
+      ['text', `${note}\nwords`],
+      open,
+      ['code', 'b();'],
+    ]);
+    // It began there.
+    expect(kinds('words', note, 'a();', '```', '## Still open')).toEqual([
+      ['text', 'words'],
+      ['text', note],
+      ['code', 'a();'],
+      open,
+    ]);
+    // One block holds it.
+    expect(kinds('```', 'a();', note, 'b();', '```', '## Still open')).toEqual([
+      ['code', `a();\n${note}\nb();`],
+      open,
+    ]);
+    // None is near.
+    expect(kinds('words', note, '## Still open')).toEqual([
+      ['text', 'words'],
+      ['text', note],
+      open,
+    ]);
+  });
+
   it('keeps an empty line of a quote empty', () => {
     expect(textBlocks('> Shall I push?\n>\n> Or wait?')).toEqual([
       { kind: 'quote', text: 'Shall I push?\n\nOr wait?' },

@@ -126,7 +126,7 @@ export function AgentText({ text }: { text: string }) {
   );
 }
 
-/** What the person asked for last and what the agent answered last, in their own words, never cut. */
+/** What the person asked for last and what the agent answered last, in their own words, as recorded. */
 export function LastExchange({ view }: { view: SessionView }) {
   const { request, answer } = lastExchange(view);
   const { whatNow } = view.report;

@@ -11,6 +11,8 @@ export type TextBlock =
 
 /** Three marks that close on the same line are code inside a sentence. */
 const FENCE = /^(\s*)(`{3,}(?!.*`)|~{3,})(.*)$/;
+/** Stands where the middle of a long answer was left out. */
+const CUT = /^… \[\d+ chars omitted by Salidium\] …$/;
 const HEADING = /^\s{0,3}#{1,6}\s+(\S.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
@@ -31,26 +33,40 @@ export function textBlocks(text: string): TextBlock[] {
   const blocks: TextBlock[] = [];
   /** The block that a next line without a mark goes on with. Line breaks are kept as written. */
   let open: { kind: string; text: string } | undefined;
+  /** Whether the text goes on inside code behind this line: then one mark more closes than opens. */
+  const insideCode = (at: number) =>
+    lines.slice(at + 1).filter((line) => FENCE.test(line)).length % 2 === 1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? '';
     const fence = FENCE.exec(line);
     const item = ITEM.exec(line);
     const quote = QUOTE.exec(line);
     const heading = HEADING.exec(line)?.[1];
-    if (fence) {
+    if (CUT.test(line)) {
+      open = { kind: 'text', text: line };
+      blocks.push(open as TextBlock);
+      if (insideCode(i)) {
+        const from = i + 1;
+        while (++i < lines.length && !FENCE.test(lines[i] ?? ''));
+        blocks.push({ kind: 'code', text: lines.slice(from, i).join('\n') });
+        open = undefined;
+      }
+    } else if (fence) {
       const [, indent = '', mark = '', behind = ''] = fence;
       const code: string[] = [];
       const end = (at: string) => {
         const words = at.trim();
         return words.length >= mark.length && words === (mark[0] ?? '').repeat(words.length);
       };
-      while (++i < lines.length && !end(lines[i] ?? '')) {
+      const left = (at: number) => CUT.test(lines[at] ?? '') && !insideCode(at);
+      while (++i < lines.length && !end(lines[i] ?? '') && !left(i)) {
         const inside = lines[i] ?? '';
         code.push(inside.startsWith(indent) ? inside.slice(indent.length) : inside);
       }
       // The name of a language alone says nothing to a reader. More than that is mostly a file.
       const name = /[^\w+#-]/.test(behind.trim()) ? { name: behind.trim() } : {};
       blocks.push({ kind: 'code', text: code.join('\n'), ...name });
+      if (left(i)) i--;
       open = undefined;
     } else if (!line.trim()) {
       open = undefined;
