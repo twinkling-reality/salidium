@@ -1,4 +1,4 @@
-import type { RunState } from '@salidium/core';
+import { ownEntry, type RunState, type Turn } from '@salidium/core';
 import { type CanonicalEvent, ExplanationEventSchema } from '@salidium/protocol';
 import {
   configuredExplainerMode,
@@ -202,15 +202,35 @@ export interface ExplainerOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * The turns an explanation is about: all up to the last one that is over. The next request can be
+ * there before that one is explained, and gets its own explanation when it is over too. When the
+ * session has ended, so has its last turn, whatever it was doing.
+ */
+export function explainedTurns({ turns, endedAt }: RunState): Turn[] {
+  const last = endedAt ? -1 : turns.findLastIndex((turn) => turn.endedAt !== undefined);
+  return last < 0 ? turns : turns.slice(0, last + 1);
+}
+
+/** The last record that the evidence holds. What came with the next request is not in it. */
+function lastExplained(state: RunState): number {
+  const turns = explainedTurns(state);
+  const next = state.turns[turns.length];
+  return next ? Math.max(turns.at(-1)?.endSeq ?? 0, next.startSeq - 1) : state.latestSeq;
+}
+
 /** The evidence handed to the model: what Salidium already knows, bounded and redacted. */
 export function buildEvidence(state: RunState): string {
-  const claims = state.claims.filter((c) => !c.agentId).slice(-40);
-  const files = Object.values(state.files)
-    .sort((a, b) => b.lastChangeSeq - a.lastChangeSeq)
-    .slice(0, 15);
-  const turn = state.turns[state.turns.length - 1];
+  const turns = explainedTurns(state);
+  const ids = new Set(turns.map(({ id }) => id));
+  const counts = (turnId: string | undefined) => turnId === undefined || ids.has(turnId);
+  const claims = state.claims.filter((c) => !c.agentId && counts(c.turnId)).slice(-40);
+  // By turn and not by the time of the last change, which the next request can move.
+  const paths = new Set(turns.toReversed().flatMap((t) => t.filesTouched.toReversed()));
+  const files = [...paths].slice(0, 15).flatMap((path) => ownEntry(state.files, path) ?? []);
+  const checks = state.verifications.filter((v) => counts(v.turnId)).slice(-6);
   return JSON.stringify({
-    ask: turn?.prompt?.slice(0, 600) ?? '',
+    ask: turns.at(-1)?.prompt?.slice(0, 600) ?? '',
     /*
      * A claim the classifier could not place is passed on as the sentence alone. Labelling it
      * `other:` tells the model a kind that was deliberately withheld, and since roughly seven in
@@ -225,7 +245,7 @@ export function buildEvidence(state: RunState): string {
       (f) =>
         `${f.kinds.includes('add') ? '+' : '~'} ${f.path.split('/').slice(-2).join('/').slice(0, 200)}`,
     ),
-    checks: state.verifications.slice(-6).map((v) => `${v.method} ${v.outcome}`.slice(0, 200)),
+    checks: checks.map((v) => `${v.method} ${v.outcome}`.slice(0, 200)),
   });
 }
 
@@ -250,7 +270,8 @@ export async function explainWithStatus(
   // Evidence and its attribution are one immutable snapshot. The live reducer can advance while
   // the backend is generating; stamping the response from that later state would claim the model
   // saw events that were never in its bounded evidence payload.
-  const basedOnSeq = state.latestSeq;
+  const { latestSeq } = state;
+  const basedOnSeq = lastExplained(state);
   const evidence = buildEvidence(state);
   let raw: string;
   let generatedBy: string;
@@ -279,7 +300,8 @@ export async function explainWithStatus(
   const payload = parsed as Record<string, unknown>;
   const candidate = {
     kind: 'salidium.explanation',
-    id: `${state.sessionId}#explanation:${basedOnSeq}`,
+    // A turn can be explained once more when the record adds to it, and that is another answer.
+    id: `${state.sessionId}#explanation:${latestSeq}`,
     sessionId: state.sessionId,
     provider: state.provider,
     ts: new Date().toISOString(),

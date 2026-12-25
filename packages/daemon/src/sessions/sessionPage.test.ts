@@ -567,11 +567,14 @@ describe('what stands beside the entries', () => {
       return must(pages.page(A)).written.state;
     };
     registry.setExplainerCadence('turn');
-    // Salidium ended, or put the session out of memory, while it was being written.
-    expect(written('generating')).toBe('none');
+    expect(written(undefined)).toBe('none');
     expect(written('failed')).toBe('failed');
-    const inMemory = vi.spyOn(registry, 'peek').mockReturnValue({} as never);
-    expect(written('generating')).toBe('writing');
+    // Salidium ended while it was being written.
+    expect(written('generating')).toBe('failed');
+    const summary = { ...stored, explanationStatus: 'generating' as const };
+    const { state } = must(registry.readSession(A));
+    const inMemory = vi.spyOn(registry, 'readSession').mockReturnValue({ state, summary });
+    expect(must(pages.page(A)).written.state).toBe('writing');
     inMemory.mockRestore();
     registry.setExplainerCadence('off');
     for (const status of ['generating', 'failed', undefined] as const)

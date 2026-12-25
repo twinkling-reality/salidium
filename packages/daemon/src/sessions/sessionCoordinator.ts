@@ -12,6 +12,8 @@ import {
   type RunState,
   redactEvent,
   summarizeSession,
+  type Way,
+  wayOf,
   withoutOwnText,
 } from '@salidium/core';
 import {
@@ -29,7 +31,12 @@ import {
   type StoredEvent,
 } from '@salidium/protocol';
 import type { z } from 'zod';
-import { type ExplanationAttempt, explainWithStatus } from '../enrich/explainer.ts';
+import {
+  buildEvidence,
+  type ExplanationAttempt,
+  explainedTurns,
+  explainWithStatus,
+} from '../enrich/explainer.ts';
 import {
   configuredExplainerMode,
   explainedConfiguration,
@@ -126,6 +133,13 @@ export interface CoordinatorOptions {
 export const IDLE_END_MS = 30 * 60_000;
 
 /**
+ * How long the other way is waited for before an ended reply is explained. A hook and the record of
+ * the provider both tell the end, in either order, and only the record has all that was said. It is
+ * looked at every 2 seconds at the latest, and a hook that had to wait in the queue every 5.
+ */
+export const OTHER_WAY_MS = 5_000;
+
+/**
  * The stop actually in force, given the daemon's environment.
  *
  * The environment wins, and only ever downwards. `SALIDIUM_EXPLAINER=off` is the operator's kill
@@ -160,6 +174,10 @@ export function effectiveCadence(
 export function explanationIsCurrent(latestSeq: number, basedOnSeq: number | undefined): boolean {
   return basedOnSeq !== undefined && latestSeq - basedOnSeq <= 1;
 }
+
+/** An explanation was asked for, and none came of it so far. */
+const isTried = (status: ExplanationStatus | undefined): boolean =>
+  status === 'generating' || status === 'failed' || status === 'unavailable';
 
 /**
  * The id of the warning about an event that does not fit. It holds the id that the event declares,
@@ -229,6 +247,14 @@ export class SessionCoordinator {
   private explanationAbort: AbortController | undefined;
   /** A boundary was reached while an explanation of an earlier one was being written. */
   private explainAgain = false;
+  /** What was asked last. The text itself is not kept, only a digest to know it again by. */
+  private asked: string | undefined;
+  /** Whether hooks tell about this session too, so that each end is told twice. */
+  private hasHooks = false;
+  /** The end that was told last, by the event that told it first, and which ways have told it. */
+  private told = { end: undefined as number | undefined, by: new Set<Way>() };
+  /** An explanation is due and waits for the other way, until this fires. */
+  private otherWayTimer: NodeJS.Timeout | undefined;
   /** The stop in force for this session; the registry pushes a change to every live coordinator. */
   private cadence: ExplainerCadence;
   private idleEndTimer: NodeJS.Timeout | undefined;
@@ -307,9 +333,9 @@ export class SessionCoordinator {
      * The change log is derived, so a change in derivation invalidates it exactly as it invalidates
      * a checkpoint. Bumping REDUCER_VERSION used to re-derive the state and leave the log alone,
      * which meant a rule fixed today reached only sessions recorded after today: every session
-     * already in the store kept rendering the entries the old rules produced, in the History rail,
-     * at every depth. It is rewritten from the event log on the first load after a bump — which is
-     * the same replay that is happening anyway, since no checkpoint at this version can exist.
+     * already in the store kept showing the entries the old rules produced. It is rewritten from the
+     * event log on the first load after a bump, which is the same replay that is happening anyway,
+     * since no checkpoint at this version can exist.
      */
     const rewriting =
       cp === undefined && latest >= 0 && store.changeLogIsStale(sessionId, REDUCER_VERSION);
@@ -341,6 +367,7 @@ export class SessionCoordinator {
       args.options?.explainerChoice,
     );
     coord.persistedExplanationStatus = store.getSession(sessionId)?.explanationStatus;
+    coord.takeOverAsked();
     // The constructor cannot infer whether `state` came from a durable checkpoint or a replay.
     // After a migration invalidates caches, a replayed state is current but still needs a new
     // checkpoint; treating its latest event as already checkpointed would force every cold load to
@@ -381,16 +408,13 @@ export class SessionCoordinator {
       : undefined;
   }
 
-  /** `unavailable` and `failed` ingest no event, so they have to be written on their own. */
+  /** What ingests no event has to be written on its own. */
   private explanationNeedsPersist(): boolean {
     const status = this.explanationStatusForStore();
-    if (status !== 'unavailable' && status !== 'failed') return false;
-    return status !== this.persistedExplanationStatus;
+    return isTried(status) && status !== this.persistedExplanationStatus;
   }
 
   /** Ingests events; returns the number accepted (not duplicates). Synchronous and fast. */
-  private explainedSeq = -1;
-
   ingest(
     events: CanonicalEvent[],
     fingerprintOrigin: 'ingest' | 'backfill' = 'ingest',
@@ -496,8 +520,10 @@ export class SessionCoordinator {
         this.commands.set(stored.callId, stored.input.command);
       accepted.push(stored);
       if (c.length) changes.push(...c);
+      if (stored.source.channel === 'hook') this.hasHooks = true;
       if (stored.kind === 'turn.ended' || stored.kind === 'session.ended') {
         turnEnded = true;
+        this.noteWhoTold(stored);
         if (stored.ts >= this.historyEnds()) {
           endedNow = true;
           if (stored.kind === 'session.ended') sessionEnded = true;
@@ -516,6 +542,8 @@ export class SessionCoordinator {
     if (turnEnded || this.eventsSinceCheckpoint >= this.opts.checkpointEvery)
       this.scheduleCheckpoint();
     this.scheduleSummary();
+    // Whatever comes shows that the session is not over yet.
+    if (this.idleEndTimer) this.armIdleEnd();
     if (endedNow) this.explainAtBoundary(sessionEnded);
     return accepted.length;
   }
@@ -652,6 +680,7 @@ export class SessionCoordinator {
     this.cadence = cadence;
     if (cadence === 'off') {
       this.clearIdleEnd();
+      this.clearOtherWay();
       this.explanationAbort?.abort();
       this.explanationStatus = 'disabled';
     } else if (wasOff) {
@@ -668,15 +697,44 @@ export class SessionCoordinator {
    * session is over, and a session is over when its end record arrives or when it has been silent
    * for `idleEndMs`: providers do not consistently emit an end record, so waiting for one alone
    * would leave many sessions unexplained.
+   *
+   * An end that both ways tell is explained when both have told it, or `OTHER_WAY_MS` after the first.
    */
   private explainAtBoundary(sessionEnded: boolean): void {
     if (this.cadence === 'off') return;
-    if (sessionEnded || this.cadence === 'turn') {
-      this.clearIdleEnd();
-      this.scheduleExplanation();
+    // While one is due, this is the other way telling the last turn of a session that is over.
+    if (!sessionEnded && this.cadence === 'session' && !this.otherWayTimer) {
+      this.armIdleEnd();
       return;
     }
-    this.armIdleEnd();
+    this.clearIdleEnd();
+    if (!this.hasHooks || this.told.by.size === 2) {
+      this.explainTold();
+    } else if (!this.otherWayTimer) {
+      this.otherWayTimer = setTimeout(() => this.explainTold(), OTHER_WAY_MS);
+      this.otherWayTimer.unref?.();
+    }
+  }
+
+  private noteWhoTold(event: StoredEvent): void {
+    const { turns } = this.state;
+    const turnId = event.kind === 'turn.ended' ? event.turnId : undefined;
+    // Only a hook tells the end of a session, and no hook tells that of its last turn after it.
+    const end = (turns.find(({ id }) => id === turnId) ?? turns.at(-1))?.endSeq;
+    if (this.told.end !== end) this.told = { end, by: new Set() };
+    this.told.by.add(wayOf(event));
+  }
+
+  /** Explains what was told, unless a stop hook has sent the agent back to work in that turn. */
+  private explainTold(): void {
+    this.clearOtherWay();
+    const turn = this.state.turns.find(({ endSeq }) => endSeq === this.told.end);
+    if (turn?.endedAt || this.state.endedAt) this.scheduleExplanation();
+  }
+
+  private clearOtherWay(): void {
+    clearTimeout(this.otherWayTimer);
+    this.otherWayTimer = undefined;
   }
 
   private armIdleEnd(): void {
@@ -700,11 +758,35 @@ export class SessionCoordinator {
     return explanationIsCurrent(this.state.latestSeq, this.state.explained?.basedOnSeq);
   }
 
+  /** What would be asked now, as a digest. */
+  private question(): string {
+    return createHash('sha256').update(buildEvidence(this.state)).digest('hex');
+  }
+
+  /**
+   * What was asked about a session before it was loaded, as far as the store tells: its last turn
+   * that is over was explained, or that was tried. A daemon that ended during the call left
+   * `generating` behind.
+   */
+  private takeOverAsked(): void {
+    const { explained, endedAt } = this.state;
+    const turn = explainedTurns(this.state).at(-1);
+    const stored = this.persistedExplanationStatus;
+    if (!turn || !(turn.endedAt ?? endedAt)) return;
+    const isAnswered = (explained?.basedOnSeq ?? -1) >= (turn.endSeq ?? turn.startSeq);
+    if (!isAnswered && !isTried(stored)) return;
+    this.asked = this.question();
+    // It stands until something else is asked, as in a session that stays loaded.
+    if (isAnswered) this.explanationStatus ??= 'generated';
+    else this.explanationStatus ??= stored === 'generating' ? 'failed' : stored;
+  }
+
   /**
    * Asks the agent to explain the session. When it is asked is the stop's business; this is what
    * happens once it is. Guarded four ways: never at the `off` stop, never for the explainer's own
-   * sessions, never twice for the same sequence, and never concurrently — a slow or failed call is
-   * simply skipped, since every observed fact is already on screen without it.
+   * sessions, never twice in a row with the same text, and never concurrently. What ends during a
+   * call is explained by one more afterwards. A failed call is not repeated, since every observed
+   * fact is already on screen without it.
    *
    * Both edges push a summary. The success path would announce itself anyway by ingesting the
    * explanation event, but the failure path ingests nothing, and without a push the client would
@@ -720,27 +802,23 @@ export class SessionCoordinator {
       this.explainAgain = true;
       return;
     }
-    if (this.explainedSeq === this.state.latestSeq) return;
     if (this.explanationIsCurrent()) return;
     if (this.state.turns.length === 0) return;
+    const question = this.question();
+    if (question === this.asked) return;
+    this.asked = question;
     this.explanationStatus = 'generating';
     this.scheduleSummary();
-    const seq = this.state.latestSeq;
+    // A daemon that starts after this one has to know that the call was made.
+    this.scheduleFlush();
     const controller = new AbortController();
     this.explanationAbort = controller;
     void this.opts
       .explainSession(this.state, controller.signal)
       .then((result) => {
         if (controller.signal.aborted || this.closed) return;
-        // Marked done either way: a session whose evidence the agent cannot turn into an
-        // explanation would otherwise be retried, and paid for, on every open.
-        const movedOn = this.state.latestSeq !== seq;
         if (result.status === 'generated') this.ingest([result.event]);
         this.explanationStatus = result.status;
-        // Read after ingesting, so the explanation's own event counts as covered. Taking the
-        // sequence from before the call would leave this guard permanently one behind. What came
-        // while it was being written is not covered.
-        this.explainedSeq = result.status === 'generated' && !movedOn ? this.state.latestSeq : seq;
       })
       .catch(() => {
         if (controller.signal.aborted || this.closed) return;
@@ -753,7 +831,8 @@ export class SessionCoordinator {
         if (this.explanationNeedsPersist()) this.scheduleFlush();
         if (!this.explainAgain) return;
         this.explainAgain = false;
-        this.scheduleExplanation();
+        // One that waits for the other way asks by itself.
+        if (!this.otherWayTimer) this.scheduleExplanation();
       });
   }
 
@@ -866,6 +945,7 @@ export class SessionCoordinator {
   close(): void {
     this.closed = true;
     this.clearIdleEnd();
+    this.clearOtherWay();
     this.explanationAbort?.abort();
     if (this.summaryTimer) clearTimeout(this.summaryTimer);
     this.checkpoint();
@@ -882,6 +962,7 @@ export class SessionCoordinator {
     this.closed = true;
     this.discarded = true;
     this.clearIdleEnd();
+    this.clearOtherWay();
     this.explanationAbort?.abort();
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);

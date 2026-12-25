@@ -402,13 +402,12 @@ export class SessionPages {
   }
 
   /**
-   * How it stands with the explanation. The setting of today counts and not the one that was stored,
-   * and one is being written only in memory: a stored one ended with the program that wrote it.
+   * How it stands with the explanation. The setting of today counts and not the one that was stored.
+   * Of a call that ended with its daemon the registry says already that it has failed.
    */
-  private writtenOf({ id, explanationStatus: status }: SessionSummary): Seen['written'] {
+  private writtenOf({ explanationStatus: status }: SessionSummary): Seen['written'] {
     if (!this.registry.writesExplanations) return 'off';
-    if (!status || status === 'disabled') return 'none';
-    return status === 'generating' && !this.registry.peek(id) ? 'none' : WRITTEN[status];
+    return !status || status === 'disabled' ? 'none' : WRITTEN[status];
   }
 
   /** Work brings an archived session back. What Salidium itself records does not move `lastEventAt`. */
