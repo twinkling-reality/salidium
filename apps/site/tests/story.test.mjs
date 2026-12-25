@@ -60,6 +60,15 @@ const goTo = (page, point) =>
     [point, LENGTH],
   );
 
+/** The point of the story that is on screen. */
+const pointOf = (page) =>
+  page.evaluate((length) => {
+    const track = document.querySelector(".story");
+    const pin = document.querySelector(".story-pin");
+    const gone = parseFloat(getComputedStyle(pin).top) - track.getBoundingClientRect().top;
+    return (gone * length) / (track.offsetHeight - pin.offsetHeight);
+  }, LENGTH);
+
 const shown = (page, selector) =>
   page.evaluate(
     (selector) =>
@@ -439,6 +448,9 @@ story("whoever turns a tablet stays where they are in the story", { viewport: { 
   await sees(page, ".story-result", ["Charged", "Charged again"]);
   await page.setViewportSize({ width: 1180, height: 820 });
   await page.waitForFunction(() => document.querySelector(".story-stage canvas").clientWidth > 1000);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const point = await pointOf(page);
+  assert.ok(Math.abs(point - 3.5) < 0.05, `the story went from 3.5 to ${point}`);
   await sees(page, ".story-result", ["Charged", "Charged again"]);
 });
 
@@ -497,11 +509,14 @@ story("turning the key by hand counts more than the scroll", {}, async (page) =>
 story("the keyboard comes from the top of the page into the story", {}, async (page) => {
   const focused = async () => {
     await page.keyboard.press("Tab");
-    return page.evaluate(() => document.activeElement.className);
+    return page.evaluate(() => {
+      const { activeElement: at } = document;
+      return at.closest(".products, .ending") ? "what comes after the story" : at.className;
+    });
   };
   let at = "";
-  for (let n = 0; n < 40 && at !== "story-file"; n++) at = await focused();
-  assert.equal(at, "story-file", "the story was never reached");
+  for (let n = 0; n < 40 && !["story-file", "what comes after the story"].includes(at); n++) at = await focused();
+  assert.equal(at, "story-file", "the story was not reached on the way down");
   await page.waitForSelector('.story-file[aria-expanded="true"]:has-text("ChargeService.ts")');
   await sees(page, ".story-sentences .story-line", [SENTENCES[0]]);
   const next = [];
