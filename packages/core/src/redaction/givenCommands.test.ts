@@ -75,6 +75,65 @@ describe('a command that a tool of another server runs', () => {
   });
 
   it.each([
+    { code: "print(subprocess.run(['env'], capture_output=True).stdout)" },
+    { code: "console.log(require('child_process').execSync('env').toString())" },
+    { code: 'console.log(await $`env`)' },
+    { code: "puts IO.popen('env').read" },
+    { code: 'Process.Start("env")' },
+    { code: "child.sendline('env')" },
+    { code: "print((Path.home() / '.aws' / 'credentials').read_text())" },
+    { script: 'npm test\nenv' },
+    { script: 'env' },
+    { input: 'env' },
+    { container: 'web', command: 'env' },
+    { command: 'docker', args: ['exec', 'web', 'env'] },
+    { command: 'gh', args: ['auth', 'token'] },
+    { command: 'python3', args: ['-c', 'open(".env", "a").write("ROUTE=mango")'] },
+    { command: 'cat', args: '.env' },
+    { command: ['sh', '-c', 'env'] },
+    { commands: ['cd app', 'env'] },
+    { commands: [['cat', '.env']] },
+  ])('%j starts a program that prints one', (args) => {
+    expect(givesSensitiveCommand(args)).toBe(true);
+    expect(stored(JSON.stringify(args))).not.toContain('mango');
+  });
+
+  it.each([
+    { code: "await page.getByTestId('export').click();" },
+    { code: "await page.selectOption('#kind', 'credentials'); return page.url();" },
+    { code: "df = pd.read_csv('runs.csv')\nprint(df.groupby('env').duration.mean())" },
+    { code: "parser.add_argument('--mode', choices=['import', 'export'])" },
+    { script: "UPDATE carts SET env = 'set' WHERE id = 1" },
+    { command: 'set', args: ['cart:1', '2 items'] },
+    { args: ['set', 'cart:1', '2'] },
+    { command: 'npm', args: ['run', 'export'] },
+    { command: 'npm', args: ['test', '--', '--grep', 'env'] },
+    { input: 'credentials' },
+  ])('%j holds only a word that is also the name of a command or a file', (args) => {
+    expect(givesSensitiveCommand(args)).toBe(false);
+    expect(stored(JSON.stringify(args))).toContain('ROUTE=mango');
+  });
+
+  it.each([
+    "# we don't need dotenv here\nprint(open('.env').read())",
+    "// don't use dotenv\nconsole.log(fs.readFileSync('.env', 'utf8'))",
+    "/* don't */ console.log(fs.readFileSync('.env', 'utf8'))",
+    "# it's the title\nopen('.env', 'a').write('ROUTE=mango')",
+    "print(open('.env').read())  # don't",
+    "run('''\ncat .env\n''')",
+    'run("""\ncat .env\n""")',
+  ])('is found past a comment and over several lines: %j', (code) => {
+    expect(givesSensitiveCommand({ code })).toBe(true);
+    expect(stored(JSON.stringify({ code }))).not.toContain('mango');
+  });
+
+  it('is read whole, however many lines it has', () => {
+    const code = `\`b\`\n${'a\n'.repeat(150_000)}`;
+    expect(givesSensitiveCommand({ code })).toBe(false);
+    expect(givesSensitiveCommand({ code: `${code}cat .env` })).toBe(true);
+  });
+
+  it.each([
     `{"command":"cat > .env <<'END'\\nROUTE=mango\\nA=\\`,
     '{"command":"echo \\"ROUTE=mango\\" > .env && npm run build --workspace\\u00',
     '{"command":["bash","-lc","cat .env; ls \\"a',

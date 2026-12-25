@@ -1,4 +1,5 @@
 import { asObject, asString, excerpt } from '@salidium/adapter-kit';
+import { literalValue, scriptTexts, TEXT_LITERAL } from '@salidium/core';
 import type { ExitStatus, PlanItem } from '@salidium/protocol';
 
 /**
@@ -292,54 +293,17 @@ export function extractCodeCellCommands(script: string): string[] {
   for (const m of script.matchAll(EXEC_CALL)) {
     const lit = CMD_LITERAL.exec(m[1] ?? '')?.[1];
     if (!lit) continue;
-    out.push(decodeLiteral(lit));
+    out.push(literalValue(lit));
   }
   return out;
 }
-
-/** Every text written out in a script. An escaped character outside one is stepped over. */
-const TEXT_LITERAL =
-  /\\[\s\S]|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`/g;
-/** As above, past the comments, since a quote in one of them hides the texts after it. */
-const TEXT_OUTSIDE_COMMENTS = new RegExp(
-  `//[^\\n]*|/\\*[\\s\\S]*?\\*/|${TEXT_LITERAL.source}`,
-  'g',
-);
 
 /**
  * The commands of a code cell and the texts its script writes out, since a script can also build a
  * command from parts: `const file = ".env"`. For the rules about sensitive files only.
  */
 export function codeCellTexts(script: string): string[] {
-  const texts = new Set(extractCodeCellCommands(script));
-  for (const pattern of [TEXT_LITERAL, TEXT_OUTSIDE_COMMENTS])
-    for (const m of script.matchAll(pattern))
-      if (/^["'`]/.test(m[0])) texts.add(decodeLiteral(m[0]));
-  return [...texts];
-}
-
-const ESCAPE = /\\(?:u\{([0-9a-f]{1,6})\}|u([0-9a-f]{4})|x([0-9a-f]{2})|(\r\n|[\s\S]))/gi;
-const NAMED_ESCAPE: Record<string, string> = {
-  n: '\n',
-  r: '\r',
-  t: '\t',
-  b: '\b',
-  f: '\f',
-  v: '\v',
-  0: '\0',
-  '\n': '',
-  '\r\n': '',
-};
-
-/** The value of a text as a script writes it, quotes included. */
-function decodeLiteral(lit: string): string {
-  return lit
-    .slice(1, -1)
-    .replace(ESCAPE, (all, braced?: string, four?: string, two?: string, one = '') => {
-      const code = Number.parseInt(braced ?? four ?? two ?? '', 16);
-      if (Number.isNaN(code)) return NAMED_ESCAPE[one] ?? one;
-      return code <= 0x10ffff ? String.fromCodePoint(code) : all;
-    });
+  return [...new Set([...extractCodeCellCommands(script), ...scriptTexts(script)])];
 }
 
 /** Paths named in an apply_patch payload ("*** Update File: path", "*** Add File:", "*** Delete File:"). */
