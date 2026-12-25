@@ -1138,6 +1138,8 @@ export function detectDestructiveCommand(
 export interface GitWork {
   commit?: { amend: boolean };
   push?: true;
+  /** `git status` stands beside the commit. It says "nothing to commit" also right behind one. */
+  status?: true;
   /**
    * What the end of the whole command says of them, where it is not their own. `shared`: steps
    * behind waited for the success of this one, so a good end is also its own. `hidden`: nothing.
@@ -1151,6 +1153,8 @@ type Folder = string | null | undefined;
 
 /** Options of `git` itself that take the next word as their value. */
 const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace']);
+/** With one of these `git status` answers in a list and not in words. */
+const AS_LIST = /\s(?:-\w*s\w*|--short|--porcelain\S*)(?=\s|$)/;
 
 /**
  * Whether a command commits or pushes. Read word by word from the start of each step, so a search for
@@ -1162,12 +1166,15 @@ export function detectGitWork(command: string, from?: string): GitWork {
   if (!command.includes('git')) return work;
   const segments = splitSegments(command);
   const found = new Map<'commit' | 'push', number>();
+  /** The steps that ask for the status in words. */
+  const asks = new Set<number>();
   for (const [n, segment] of segments.entries()) {
     const words = stepOf(segment.real.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'x')).split(' ');
     if (words[0] !== 'git') continue;
     let at = 1;
     while (words[at]?.startsWith('-')) at += GIT_VALUED.has(words[at] ?? '') ? 2 : 1;
     const sub = words[at];
+    if (sub === 'status' && !AS_LIST.test(segment.masked)) asks.add(n);
     if (sub !== 'commit' && sub !== 'push') continue;
     if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(segment.masked)) continue;
     if (sub === 'commit') work.commit = { amend: /\s--amend(?=\s|$)/.test(segment.masked) };
@@ -1179,12 +1186,13 @@ export function detectGitWork(command: string, from?: string): GitWork {
   const ends: GitWork['ends'] = {};
   const folders: GitWork['folders'] = {};
   for (const [what, n] of found) {
-    const [end, folder] = [endOf(segments, n), folderOf(segments, n, from)];
+    const [end, folder] = [endOf(segments, n, asks), folderOf(segments, n, from)];
     if (end) ends[what] = end;
     if (folder !== undefined) folders[what] = folder;
   }
   return {
     ...work,
+    ...(work.commit && asks.size ? { status: true } : {}),
     ...(Object.keys(ends).length ? { ends } : {}),
     ...(Object.keys(folders).length ? { folders } : {}),
   };
@@ -1220,8 +1228,14 @@ function folderOf(segments: readonly CommandSegment[], n: number, from?: string)
 }
 
 /** As in `GitWork.ends`, of the step `n`. */
-function endOf(segments: readonly CommandSegment[], n: number): 'shared' | 'hidden' | undefined {
-  const last = segments.findLastIndex(({ real }) => real.trim() !== '');
+function endOf(
+  segments: readonly CommandSegment[],
+  n: number,
+  asks: ReadonlySet<number>,
+): 'shared' | 'hidden' | undefined {
+  let last = segments.findLastIndex(({ real }) => real.trim() !== '');
+  // The status does not fail. Behind `&&` it leaves the end to the step before it.
+  while (last > n && asks.has(last) && segments[last - 1]?.joint === '&&') last -= 1;
   // From here to the end each step waits for the success of the one before it.
   const row =
     segments.findLastIndex(({ joint }, at) => at < last && !/^(?:&&|\|)$/.test(joint)) + 1;

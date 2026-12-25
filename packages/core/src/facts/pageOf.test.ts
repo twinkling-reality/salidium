@@ -431,6 +431,12 @@ describe('a commit or a push that may never have been made', () => {
     for (const output of ['nothing to commit, working tree clean', 'fatal: not a git repository'])
       expect(edited((b) => [b.command('c1', 'git commit -m x; ls', output)])).toBe(none);
     expect(said(['git push; ls', REFUSED])[1]).toBeUndefined();
+    // Of a push that was refused the last lines are often all that is kept.
+    const hints = [
+      "hint: 'git pull' before pushing again.",
+      "hint: See the 'Note about fast-forwards' in 'git push --help' for details.",
+    ];
+    expect(said(['git push 2>&1 | tail -2', hints.join('\n')])[1]).toBeUndefined();
   });
 
   it('is not denied by the error of another step', () => {

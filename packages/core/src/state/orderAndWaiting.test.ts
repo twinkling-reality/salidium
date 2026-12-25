@@ -988,7 +988,8 @@ describe('rule 24: changes no edit tool reported', () => {
       '[main 1234567] Fix\n 1 file changed',
     );
     const quiet = b.command('c2', 'git commit -qm "More"', '');
-    const nothing = b.command('c3', 'git commit -m "x"', 'nothing to commit, working tree clean');
+    const clean = 'nothing to commit, working tree clean';
+    const nothing = b.command('c3', 'git commit -m "x"', clean, { exitCode: 1 });
     const { state, view } = read([...start, ...both, ...quiet, ...nothing]);
     expect(state.git.commits.map((commit) => commit.sha)).toEqual(['1234567', '']);
     expect(JSON.stringify(view)).not.toContain('???');

@@ -72,14 +72,15 @@ it('stands at its time when the record of a helper is read after that of the ses
   expect(git.head).toBe('3333333');
 });
 
+function failed(command: string, printed: string) {
+  const b = new EventBuilder();
+  const call = b.toolCalled('c', 'Bash', { kind: 'command', command });
+  return gitOf([call, b.toolFailed('c', 'Bash', `Exit code 1\n${printed}`, 1)]);
+}
+
 describe('a commit in a command that failed', () => {
   const MADE = '[main 1234567] Round it\n 1 file changed\n';
   const REFUSED = " ! [rejected]  main -> main\nerror: failed to push some refs to '../r.git'";
-  const failed = (command: string, printed: string) => {
-    const b = new EventBuilder();
-    const call = b.toolCalled('c', 'Bash', { kind: 'command', command });
-    return gitOf([call, b.toolFailed('c', 'Bash', `Exit code 1\n${printed}`, 1)]);
-  };
 
   it('is kept when only its push was refused', () => {
     const { commits, pushes } = failed('git commit -m "Round it" && git push', MADE + REFUSED);
@@ -92,6 +93,51 @@ describe('a commit in a command that failed', () => {
     ['only quoted', 'cat notes.txt missing.txt', MADE],
   ])('is none when it was %s', (_, command, printed) => {
     expect(failed(command, printed).commits).toEqual([]);
+  });
+});
+
+describe('a commit beside words of another step', () => {
+  const CLEAN = 'On branch main\nnothing to commit, working tree clean';
+  const OPEN = 'no changes added to commit (use "git add" and/or "git commit -a")';
+  const [MADE, NONE, UNSURE] = [
+    [1, 0],
+    [0, 0],
+    [0, 1],
+  ];
+  const known = ({ commits, unsure = [] }: ReturnType<typeof gitOf>) => [
+    commits.length,
+    unsure.length,
+  ];
+
+  it.each([
+    ['git commit -qam x && git status', CLEAN],
+    ['git status; git add .; git commit -qm x', OPEN],
+    ['git status; git init -q; git add . && git commit -qm x', 'fatal: not a git repository'],
+  ])('is kept when it ended well itself: %s', (command, printed) => {
+    expect(known(gitAfter([command, printed]))).toEqual(MADE);
+  });
+
+  it('is not known when the end is that of another step too', () => {
+    expect(known(gitAfter(['git commit -qam x; git status', CLEAN]))).toEqual(UNSURE);
+    expect(known(failed('git commit -qam x && git status && npm test', CLEAN))).toEqual(UNSURE);
+  });
+
+  it('is none when only it can have said so', () => {
+    expect(known(failed('git commit -am x && git status', CLEAN))).toEqual(NONE);
+    expect(known(gitAfter(['git commit -am x; git status --short', CLEAN]))).toEqual(NONE);
+  });
+
+  it('is not made by an end with 1 that answers for a later step', () => {
+    const after = (printed: string) => {
+      const b = new EventBuilder();
+      const command = 'git commit -qam x && grep -q y z.txt';
+      const exit = { observation: 'inferred-success', answer: 1 } as const;
+      return gitOf([
+        b.toolCalled('c', 'Bash', { kind: 'command', command }),
+        b.toolCompleted('c', 'Bash', ran(printed, { exit })),
+      ]);
+    };
+    expect([after(''), after(CLEAN)].map(known)).toEqual([UNSURE, NONE]);
   });
 });
 

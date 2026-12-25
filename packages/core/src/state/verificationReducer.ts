@@ -59,9 +59,11 @@ const COMMITTED = /^[ \t]*\[([^\s\]]+)(?: [^\]\n]*)? ([0-9a-f]{7,40})\]/m;
 const NO_BRANCH = /^(?:HEAD|detached)\b/;
 /** And of one that it did not make. Any other error can be that of another step. */
 const NOT_COMMITTED =
-  /nothing (?:added )?to commit|no changes added to commit|^(?:fatal: (?:not a git repository|failed to write commit object)|error: Committing is not possible|Aborting commit)/im;
+  /^(?:fatal: (?:not a git repository|failed to write commit object)|error: Committing is not possible|Aborting commit)/im;
+/** The status says this too, also right behind a commit that was made. */
+const NOTHING_TO_COMMIT = /nothing (?:added )?to commit|no changes added to commit/i;
 const NOT_PUSHED =
-  /^(?:error: failed to push|fatal: (?:not a git repository|The current branch|No configured push|unable to access|Could not read from remote))/m;
+  /^(?:error: failed to push|hint: (?:Updates were rejected|See the 'Note about fast-forwards')|fatal: (?:not a git repository|The current branch|No configured push|unable to access|Could not read from remote))/m;
 
 /**
  * What Git itself says that it pushed: `main -> main`, a line for each branch or tag. Of what it
@@ -105,12 +107,15 @@ export function recordGitWork(
   const { callId } = a;
   const work = a.reading?.git ?? detectGitWork(a.input.command, a.input.cwd ?? state.cwd);
   const isNew = (known: Array<{ callId?: string }>) => !known.some((one) => one.callId === callId);
-  const wasMade = (what: 'commit' | 'push', isTold: boolean, denied: RegExp) => {
+  // An end with 1 that only means "no" can also be that of a step before the one that was asked.
+  const isAnswer =
+    e.kind === 'tool.completed' && e.result.kind === 'command' && e.result.exit.answer === 1;
+  const wasMade = (what: 'commit' | 'push', isTold: boolean, isDenied: boolean) => {
     const end = work.ends?.[what];
     if (verdict === 'refused') return false;
-    if (isTold) return true;
-    if (denied.test(output)) return false;
-    if (verdict === 'pass' && end !== 'hidden') return true;
+    // Its own good end tells more than words, which can be those of another step.
+    if (isTold || (verdict === 'pass' && end !== 'hidden' && !isAnswer)) return true;
+    if (isDenied) return false;
     return verdict === 'fail' && !end ? false : undefined;
   };
   if (git.unsure) git.unsure = git.unsure.filter((one) => one.callId !== callId);
@@ -123,7 +128,8 @@ export function recordGitWork(
     const [, name, printed = ''] = COMMITTED.exec(output) ?? [];
     const read = { sha: printed, kind: work.commit?.amend ? 'amend' : undefined, branch: name };
     const { sha, kind, branch = '' } = op?.commit ?? read;
-    const made = op?.commit || (work.commit && wasMade('commit', sha !== '', NOT_COMMITTED));
+    const isDenied = NOT_COMMITTED.test(output) || (!work.status && NOTHING_TO_COMMIT.test(output));
+    const made = op?.commit || (work.commit && wasMade('commit', sha !== '', isDenied));
     if (made)
       recordCommit(state, log, {
         ...{ sha, at: e.ts, callId, folder: work.folders?.commit },
@@ -134,7 +140,8 @@ export function recordGitWork(
   }
   if (isNew(git.pushes)) {
     const pushed = op?.push ?? pushedIn(output);
-    const made = op?.push || (work.push && wasMade('push', pushed !== undefined, NOT_PUSHED));
+    const isDenied = NOT_PUSHED.test(output);
+    const made = op?.push || (work.push && wasMade('push', pushed !== undefined, isDenied));
     const folder = work.folders?.push;
     if (made) putAtItsTime(git.pushes, { branch: pushed?.branch, at: e.ts, callId, folder });
     else if (work.push && made === undefined) keepUnsure('push');

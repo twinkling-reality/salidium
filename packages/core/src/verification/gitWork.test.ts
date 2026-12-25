@@ -10,7 +10,11 @@ it.each([
   ['git commit -qm "x" 2>&1', undefined],
   ['git commit -qm "a" ; git commit -qm "b"', undefined],
   ['git commit -qm "x" && git push -q', 'shared'],
-  ['git commit -qm "a; b" && git status', 'shared'],
+  ['git commit -qm "a; b" && git log -1', 'shared'],
+  // The status does not fail, so a bad end is that of the commit.
+  ['git commit -qm "x" &&\n  git status', undefined],
+  ['git commit -qm "x" && git status && npm test', 'shared'],
+  ['git commit -qm "x"; git status', 'hidden'],
   // In a shell the pipe belongs to the push. It begins only after the commit was made.
   ['git commit -qm "x" && git push 2>&1 | tail -3', 'shared'],
   ['git commit -qm "x"; git status --short', 'hidden'],
@@ -25,6 +29,14 @@ it.each([
 ])('tells what the end of %s says of the commit', (command, end) => {
   expect(detectGitWork(command).commit).toEqual({ amend: false });
   expect(detectGitWork(command).ends?.commit).toBe(end);
+});
+
+it('tells of a status beside the commit, where that answers in words', () => {
+  const status = (options: string) =>
+    detectGitWork(`git status${options}; git commit -qm "x"`).status;
+  expect(['', ' -uno', ' packages/shop'].map(status)).toEqual([true, true, true]);
+  const none = [undefined, undefined, undefined];
+  expect([' -sb', ' --short', ' --porcelain=v1'].map(status)).toEqual(none);
 });
 
 it.each<[command: string, folder: string | null]>([
