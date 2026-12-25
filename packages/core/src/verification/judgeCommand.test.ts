@@ -907,6 +907,16 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: `== tests\n${vitest(3)}${vitest(2, 1)}` },
       'vitest run $i: unknown (failure-shared) 5/1 or a step',
     ],
+    // Where the first one ran is not known for sure, but for sure not behind that line.
+    [
+      'for c in x y; do echo "## $c"; done; npx vitest run a | tail -20; node show.mjs; echo "== after"; npx vitest run b | tail -20; cat notes.md',
+      0,
+      {
+        output: `## x\n## y\n${vitest(3)}== after\n${vitest(4)}## Notes\nerror: it was down\n`,
+      },
+      'vitest run a: pass (exit-hidden) 3/0',
+      'vitest run b: pass (exit-hidden) 4/0',
+    ],
     // The same where a line of its own would tell a failure, and another run printed one like it.
     [
       'npx vitest run a | tail -5; echo "== b"; npx vitest run b | tail -4',

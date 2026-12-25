@@ -12,7 +12,16 @@ import {
   withoutWords,
 } from './parseRunnerOutput.ts';
 import type { CommandPlan } from './planCommand.ts';
-import { behindLines, common, NOWHERE, type Places, type Said, stepsIn } from './recordedLines.ts';
+import {
+  backward,
+  behindLines,
+  common,
+  NOWHERE,
+  onward,
+  type Places,
+  type Said,
+  stepsIn,
+} from './recordedLines.ts';
 import { saysItFailed } from './signsOfFailure.ts';
 import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
 import { cutsAway, mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
@@ -108,11 +117,15 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   // A script of the shell, of a package manager or of make often runs the tests itself. A file of
   // code that is named after a check has its own work.
   const families = [...familiesOf(checks, known), ...(scripts.length > 0 ? [scripts] : [])];
-  /** Which piece of the output a check ran in, between the lines that steps printed themselves. */
-  const pieceOf = (index: number) => {
+  /**
+   * The first and the last piece of the output in which a check may have run. The lines that steps
+   * printed themselves cut it into pieces.
+   */
+  const spanOf = (index: number): Span => {
     const at = can[index]?.at ?? NOWHERE;
-    const isOne = at > 0 && (at & (at - 1)) === 0;
-    return isOne && trust === 'order' && checks[index]?.shown !== 'later' ? Math.log2(at) : -1;
+    if (trust !== 'order' || !at || checks[index]?.shown === 'later') return [0, own.length];
+    const [first, last] = [Math.clz32(at & -at), Math.clz32(at)].map((bits) => 31 - bits);
+    return [first ?? 0, Math.min(last ?? 0, own.length)];
   };
   /** Whether no step stands behind these, but for what only passes on what they print. */
   const isLast = (group: readonly number[]) =>
@@ -123,11 +136,12 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     });
   for (const alike of families) {
     const isScripts = alike === scripts;
-    const isPlaced = alike.every((index) => pieceOf(index) >= 0);
-    for (const [piece, group] of Map.groupBy(alike, (index) => (isPlaced ? pieceOf(index) : -1))) {
-      const part =
-        piece < 0 ? lines : lines.slice(piece > 0 ? (own[piece - 1] ?? -1) + 1 : 0, own[piece]);
-      const isHere = (at: Places = NOWHERE) => piece < 0 || common(at, behindLines(piece)) !== 0;
+    for (const { span, group } of apart(alike, spanOf)) {
+      const [first, last] = span;
+      const from = first > 0 ? (own[first - 1] ?? -1) + 1 : 0;
+      const part = lines.slice(from, own[last]);
+      const here = common(onward(behindLines(first)), backward(behindLines(last)));
+      const isHere = (at: Places = NOWHERE) => common(at, here) !== NOWHERE;
       const tellers = beside.tellers.filter(({ at }) => isHere(at));
       /** Checks that may have run in this piece, and what one that printed into a file is shown in. */
       const near = ran.filter(
@@ -174,8 +188,9 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
           tellers.length > 0 || near.some((i) => i !== index && mayPrint(checks[i], result));
         if (isSureToShow(check, result.runner, part, others)) out.sure.add(index);
         // In the order of the command, between the lines around it.
-        const line = (piece > 0 ? (own[piece - 1] ?? 0) : -1) + (index + 1) / (checks.length + 1);
-        if (piece >= 0) out.said.set(index, { ...out.said.get(index), line });
+        const line = from - 1 + (index + 1) / (checks.length + 1);
+        if (first === last && trust === 'order')
+          out.said.set(index, { ...out.said.get(index), line });
       }
     }
   }
@@ -190,6 +205,26 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     for (const [method, alike] of Map.groupBy(open, (index) => checks[index]?.method ?? 'other'))
       if (saysItFailed({ method, check: '' }, lines.join('\n'), []))
         for (const index of alike) out.worded.add(index);
+  return out;
+}
+
+type Span = readonly [first: number, last: number];
+
+/** These checks in groups of which no two can have run in the same piece of the output. */
+function apart(
+  checks: readonly number[],
+  spanOf: (index: number) => Span,
+): Array<{ span: Span; group: number[] }> {
+  const out: Array<{ span: Span; group: number[] }> = [];
+  for (const index of checks.toSorted((a, b) => spanOf(a)[0] - spanOf(b)[0])) {
+    const [first, last] = spanOf(index);
+    const before = out.at(-1);
+    if (before && first <= before.span[1]) {
+      before.span = [before.span[0], Math.max(before.span[1], last)];
+      before.group.push(index);
+    } else out.push({ span: [first, last], group: [index] });
+  }
+  for (const { group } of out) group.sort((a, b) => a - b);
   return out;
 }
 
