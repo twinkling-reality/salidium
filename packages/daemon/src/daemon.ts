@@ -573,10 +573,13 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     isPaused: backgroundWorkIsPaused,
   });
   // Comes before the replay above, which would otherwise derive every changed session twice.
+  // What agents did since the last start is read first. Each file that is looked at then would wait
+  // for one slice of this, which with a large history and many transcripts is minutes.
+  let startIsRead = store.sessionToClean?.('') === undefined;
   const historyCleaning = new HistoryCleaning({
     store,
     log,
-    isPaused: backgroundWorkIsPaused,
+    isPaused: () => !startIsRead || backgroundWorkIsPaused(),
     release: (sessionId) => registry.release(sessionId),
     isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
     onChanged: (sessionId) => {
@@ -1454,6 +1457,9 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       })
       .catch((err) => {
         if (!stopped) log.warn('initial backfill failed; retention deferred', { err: String(err) });
+      })
+      .finally(() => {
+        startIsRead = true;
       });
     retentionTimer = setInterval(applyRetention, retentionSweepIntervalMs);
     retentionTimer.unref();
