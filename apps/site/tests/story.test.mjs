@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { after, before } from "node:test";
 import { CHANGED_FILES, counts } from "../app/story/session.ts";
+import { GROUPS } from "../app/story/recordLayout.ts";
 import { LENGTH } from "../app/story/timeline.ts";
-import { SENTENCES, TOLD } from "../app/story/words.ts";
+import { CHANGES, CLAIMED, SENTENCES, TOLD } from "../app/story/words.ts";
 import { openSite, skip } from "./built-site.mjs";
 
 /*
@@ -157,7 +158,7 @@ const still = async (page) => {
     assert.ok(pictures[0].text.includes(`${file.name} +${added} -${removed}`), `${file.name} with its counts`);
   }
   for (const words of ["Charged twice", "Charged once"]) assert.ok(pictures[1].text.includes(words), words);
-  for (const words of ["All tests", "118 tests", "2 files changed after the tests"])
+  for (const words of ["All tests", "118 tests", "2 files changed after the tests", CLAIMED])
     assert.ok(pictures[2].text.includes(words), words);
   const { over, pin, name } = await page.evaluate(() => ({
     over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -194,6 +195,9 @@ story("the first picture is there when no script file arrives", {
 }, async (page) => {
   await page.waitForFunction(() => document.querySelector(".still").getBoundingClientRect().height > 100);
   assert.equal(await page.evaluate(() => document.querySelector(".story").hasAttribute("data-ready")), false);
+  // Nothing will move, so the long way through the story goes too.
+  await page.waitForFunction(() => !("motion" in document.documentElement.dataset));
+  await still(page);
 });
 
 story("the pictures come back when the moving story cannot be had", {
@@ -202,6 +206,38 @@ story("the pictures come back when the moving story cannot be had", {
   await page.evaluate(() => document.querySelector(".story").scrollIntoView());
   await page.waitForFunction(() => !document.documentElement.dataset.motion);
   await still(page);
+});
+
+story("the pictures come back when the moving story does not come in time", {
+  prepare: (page) => page.route(/\/play[-.][^/]*\.js/, () => {}),
+}, async (page) => {
+  await page.evaluate(() => document.querySelector(".story").scrollIntoView());
+  await page.waitForFunction(() => !("motion" in document.documentElement.dataset));
+  await still(page);
+});
+
+story("the pictures come back when the stage cannot be painted", {
+  prepare: (page) =>
+    page.addInitScript(() => {
+      CanvasRenderingContext2D.prototype.getImageData = () => {
+        throw new Error("no memory");
+      };
+    }),
+}, async (page) => {
+  await page.evaluate(() => document.querySelector(".story").scrollIntoView());
+  await page.waitForFunction(() => !("motion" in document.documentElement.dataset));
+  await still(page);
+});
+
+story("in colours of the reader's own three pictures tell the story, and every word of the claim is there", {
+  forcedColors: "active",
+}, async (page) => {
+  await still(page);
+  const { mask, line } = await page.evaluate(() => {
+    const { maskImage, textDecorationLine } = getComputedStyle(document.querySelector(".still-claim span"));
+    return { mask: maskImage, line: textDecorationLine };
+  });
+  assert.deepEqual([mask, line], ["none", "line-through"]);
 });
 
 story("the first screen asks for nothing of the story", { prepare: countFrames }, async (page) => {
@@ -224,8 +260,10 @@ for (const [kind, viewport] of Object.entries({ desktop: DESKTOP, phone: PHONE, 
     await goTo(page, 1.6);
     await sees(page, ".story-sentences .story-line", [SENTENCES[0]]);
     await page.waitForSelector('.story-file[aria-expanded="true"]:has-text("RetryWorker.ts")');
+    await sees(page, ".story-note", [CHANGES[1]]);
     await goTo(page, 2.2);
     await page.waitForSelector('.story-file[aria-expanded="true"]:has-text("ChargeService.ts")');
+    await sees(page, ".story-note", [CHANGES[0]]);
     await goTo(page, 3.5);
     await sees(page, ".story-sentences .story-line", [SENTENCES[1]]);
     await sees(page, ".story-result", ["Charged", "Charged again"]);
@@ -234,11 +272,14 @@ for (const [kind, viewport] of Object.entries({ desktop: DESKTOP, phone: PHONE, 
     assert.equal(await page.getAttribute(".story-switch", "aria-checked"), "true");
     await goTo(page, 5.1);
     await sees(page, ".story-sentences .story-line", [SENTENCES[2]]);
-    await says(page, "before the tests");
+    await says(page, "before the first change");
     await goTo(page, 5.85);
     await says(page, "all 118 tests passed, no file changed after them");
     await goTo(page, LENGTH);
     await says(page, "all 118 tests passed, two files changed after the tests");
+    // The agent said it here, after everything else.
+    const names = [...GROUPS, CLAIMED].map((name, n) => (n ? name : `${name}+42 -12`));
+    await sees(page, ".story-group", viewport.width < 800 ? [CLAIMED] : names);
     await goTo(page, 3.5);
     await sees(page, ".story-result", ["Charged", "Charged again"]);
     await goTo(page, 0.1);
@@ -257,6 +298,19 @@ for (const viewport of [{ width: 1280, height: 600 }, { width: 1024, height: 480
     });
     assert.ok(stage.top >= 0 && line.bottom <= high, `the stage starts at ${stage.top}, the sentence ends at ${line.bottom} of ${high}`);
     assert.ok(line.right <= viewport.width, "the sentence is cut off");
+    for (const file of NAMES) {
+      await page.locator(".story-file", { hasText: file }).focus();
+      await sees(page, ".story-note", [CHANGES[NAMES.indexOf(file)]]);
+      const [note, sentence] = await page.evaluate(() =>
+        [".story-note", ".story-sentences .story-line"].map((name) => {
+          const range = document.createRange();
+          range.selectNodeContents(document.querySelector(name));
+          return range.getBoundingClientRect().toJSON();
+        }),
+      );
+      assert.ok(note.left >= 0 && note.right <= viewport.width && note.bottom <= high, `"${CHANGES[NAMES.indexOf(file)]}" is cut off`);
+      assert.ok(note.left >= sentence.right + 16 || note.top >= sentence.bottom, "the two sentences stand on each other");
+    }
     assert.equal(over, 0, "the page scrolls sideways");
   });
 }
@@ -278,6 +332,153 @@ for (const width of [320, 390]) {
   });
 }
 
+story("a page that opens in the middle of the story plays what is there", {}, async (page) => {
+  // The scroll is there before the stage is, as after a reload.
+  await goTo(page, 3.4);
+  await page.waitForSelector(".story[data-ready]", { state: "attached" });
+  await sees(page, ".story-result", ["Charged", "Charged again"]);
+});
+
+story("the double charge is seen before the scroll repairs it", {
+  prepare: (page) =>
+    page.addInitScript(() => {
+      window.outcomes = [];
+      addEventListener("DOMContentLoaded", () => {
+        const [first, second] = document.querySelectorAll(".story-result");
+        new MutationObserver(() => {
+          const now = second.style.opacity > 0.9 ? "twice" : first.style.opacity > 0.9 && first.textContent === "Charged once" ? "once" : "";
+          if (now && window.outcomes.at(-1) !== now) window.outcomes.push(now);
+        }).observe(document.querySelector(".story-stage"), { subtree: true, attributeFilter: ["style"] });
+      });
+    }),
+}, async (page) => {
+  await come(page);
+  await goTo(page, 3.95);
+  await sees(page, ".story-result", ["Charged once"]);
+  assert.deepEqual(await page.evaluate(() => window.outcomes), ["twice", "once"]);
+});
+
+for (const [width, height] of [[1512, 982], [1920, 1080]])
+  story(`the sentence of the agent is one row at ${width}x${height}`, {
+    viewport: { width, height },
+    prepare: (page) =>
+      page.addInitScript(() => {
+        window.letters = [];
+        const write = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+          if (!this.canvas.isConnected) window.letters.push([text, y, this.font]);
+          return write.apply(this, arguments);
+        };
+      }),
+  }, async (page) => {
+    await come(page);
+    const rows = await page.evaluate(() => {
+      const [, , font] = window.letters.find(([text]) => text === "\u201c");
+      return [...new Set(window.letters.filter((letter) => letter[2] === font).map(([, y]) => y))];
+    });
+    assert.equal(rows.length, 1, `rows at ${rows}`);
+  });
+
+story("the pointer opens the file under it", {}, async (page) => {
+  await come(page);
+  await goTo(page, 1.6);
+  await page.waitForSelector('.story-file[aria-expanded="true"]:has-text("RetryWorker.ts")');
+  const { x, y } = await page.locator(".story-file", { hasText: "payments.md" }).boundingBox();
+  await page.mouse.move(x + 20, y + 200);
+  await page.mouse.move(x + 24, y + 210);
+  await page.waitForSelector('.story-file[aria-expanded="true"]:has-text("payments.md")');
+  await sees(page, ".story-note", [CHANGES[2]]);
+});
+
+story("the arrow keys go from change to change in an open file", { prepare: keepWords }, async (page) => {
+  await come(page);
+  const reads = (words) =>
+    page.waitForFunction((words) => window.written.some(([text, , , , alpha]) => text.includes(words) && alpha > 0.5), words);
+  await goTo(page, 1.6);
+  await page.locator(".story-file", { hasText: "ChargeService.ts" }).focus();
+  await reads("chargeKey(order),");
+  await page.keyboard.press("ArrowDown");
+  await reads("stripe.refunds.create(");
+  await page.keyboard.press("ArrowDown");
+  await reads("!order.chargeId;");
+});
+
+story("the stage takes the size of a window that changes", {}, async (page) => {
+  await come(page);
+  await goTo(page, 5.5);
+  for (const width of [1100, 1500]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForFunction(() => {
+      const { clientWidth, clientHeight, width, height } = document.querySelector(".story-stage canvas");
+      return Math.abs(width / clientWidth - height / clientHeight) < 0.01 && Math.abs(width - clientWidth * Math.min(2, devicePixelRatio)) < 2;
+    });
+  }
+});
+
+story("whoever turns the phone stays at the same part of the story", { viewport: PHONE }, async (page) => {
+  await come(page);
+  const isSeen = (n) =>
+    page.waitForFunction((n) => {
+      const { top, bottom } = document.querySelectorAll(".still")[n].getBoundingClientRect();
+      return top < innerHeight / 2 && bottom > innerHeight / 2;
+    }, n);
+  for (const [point, part] of [[3.5, 1], [5.5, 2]]) {
+    await goTo(page, point);
+    await sees(page, ".story-sentences .story-line", [SENTENCES[part]]);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await isSeen(part);
+    await page.setViewportSize(PHONE);
+    await page.waitForSelector(".story[data-ready]", { state: "attached" });
+    await sees(page, ".story-sentences .story-line", [SENTENCES[part]]);
+  }
+});
+
+story("whoever turns a tablet stays where they are in the story", { viewport: { width: 820, height: 1180 } }, async (page) => {
+  await come(page);
+  await goTo(page, 3.5);
+  await sees(page, ".story-result", ["Charged", "Charged again"]);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.waitForFunction(() => document.querySelector(".story-stage canvas").clientWidth > 1000);
+  await sees(page, ".story-result", ["Charged", "Charged again"]);
+});
+
+story("the story stops when the reader asks for less motion, and goes on when they do not", {}, async (page) => {
+  await come(page);
+  await goTo(page, 3.5);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(() => !("motion" in document.documentElement.dataset));
+  await still(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await sees(page, ".story-sentences .story-line", [SENTENCES[1]]);
+});
+
+story("the story ends when the reader goes to another page", {}, async (page) => {
+  await come(page);
+  await page.evaluate(() => {
+    window.isSamePage = true;
+    scrollTo(0, 0);
+  });
+  await page.click('header a[href="/docs"]');
+  await page.waitForSelector(".doc-main h1");
+  assert.equal(await page.evaluate(() => window.isSamePage), true, "the whole page was loaded, so this shows nothing");
+  await page.waitForFunction(() => !("motion" in document.documentElement.dataset));
+});
+
+story("letters that the reader sets wider stay on the stage", { viewport: PHONE }, async (page) => {
+  await page.addStyleTag({ content: "*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}" });
+  await come(page);
+  await goTo(page, 3.5);
+  await sees(page, ".story-result", ["Charged", "Charged again"]);
+  const { stage, results, canvas } = await page.evaluate(() => ({
+    stage: document.querySelector(".story-stage").getBoundingClientRect().toJSON(),
+    results: [...document.querySelectorAll(".story-result")].map((result) => result.getBoundingClientRect().toJSON()),
+    canvas: getComputedStyle(document.querySelector(".story-stage canvas")).letterSpacing,
+  }));
+  assert.ok(results.every(({ left, right }) => left >= stage.left && right <= stage.right), "a result leaves the stage");
+  assert.ok(results[0].right <= results[1].left, "the results stand on each other");
+  assert.ok(["normal", "0px"].includes(canvas), `the code is painted with ${canvas} between its letters`);
+});
+
 story("turning the key by hand counts more than the scroll", {}, async (page) => {
   await come(page);
   await goTo(page, 3.4);
@@ -288,6 +489,54 @@ story("turning the key by hand counts more than the scroll", {}, async (page) =>
   await page.click(".story-switch");
   await goTo(page, 4.1);
   await sees(page, ".story-result", ["Charged", "Charged again"]);
+  // Then the scroll takes over, and what was said about the key is not true any more.
+  await goTo(page, 5.5);
+  await page.waitForFunction(() => document.querySelector("[data-outcome]").textContent === "");
+});
+
+story("the keyboard comes from the top of the page into the story", {}, async (page) => {
+  const focused = async () => {
+    await page.keyboard.press("Tab");
+    return page.evaluate(() => document.activeElement.className);
+  };
+  let at = "";
+  for (let n = 0; n < 40 && at !== "story-file"; n++) at = await focused();
+  assert.equal(at, "story-file", "the story was never reached");
+  await page.waitForSelector('.story-file[aria-expanded="true"]:has-text("ChargeService.ts")');
+  await sees(page, ".story-sentences .story-line", [SENTENCES[0]]);
+  const next = [];
+  for (let n = 0; n < 5; n++) next.push(await focused());
+  assert.deepEqual(next, ["story-file", "story-file", "story-file", "story-switch", "story-handle"]);
+});
+
+story("a control that has the focus and is out of sight comes back before it does anything", {}, async (page) => {
+  await come(page);
+  await goTo(page, 3.4);
+  await sees(page, ".story-result", ["Charged", "Charged again"]);
+  await page.focus(".story-switch");
+  await goTo(page, 5.5);
+  await sees(page, ".story-sentences .story-line", [SENTENCES[2]]);
+  await page.keyboard.press("Space");
+  await sees(page, ".story-sentences .story-line", [SENTENCES[1]]);
+  await sees(page, ".story-result", ["Charged", "Charged again"]);
+  assert.equal(await page.textContent("[data-outcome]"), "", "it was turned before it could be seen");
+});
+
+story("the slider says where it is once, when it is there", {}, async (page) => {
+  await come(page);
+  await goTo(page, 3.5);
+  await sees(page, ".story-sentences .story-line", [SENTENCES[1]]);
+  await page.evaluate(() => {
+    window.values = [];
+    const slider = document.querySelector(".story-handle");
+    new MutationObserver(() => window.values.push(slider.getAttribute("aria-valuetext"))).observe(slider, { attributeFilter: ["aria-valuetext", "aria-valuenow"] });
+  });
+  await page.focus(".story-handle");
+  await sees(page, ".story-sentences .story-line", [SENTENCES[2]]);
+  await page.keyboard.press("End");
+  await says(page, "all 118 tests passed, two files changed after the tests");
+  const values = await page.evaluate(() => [...new Set(window.values)]);
+  assert.ok(values.length <= 2, `it said ${values.join(" | ")}`);
 });
 
 story("the keyboard reaches every part in the order of the story", {}, async (page) => {
@@ -312,7 +561,9 @@ story("the keyboard reaches every part in the order of the story", {}, async (pa
   await press("End");
   await says(page, "all 118 tests passed, two files changed after the tests");
   await press("Home");
-  await says(page, "before the tests");
+  await says(page, "before the first change");
+  await press("ArrowRight");
+  await says(page, "one file changed, no test run yet");
   const ring = await page.evaluate(() => getComputedStyle(document.activeElement, "").outlineStyle + getComputedStyle(document.activeElement.firstElementChild).outlineStyle);
   assert.match(ring, /solid/, "the slider does not show that it has the focus");
 });
@@ -345,7 +596,7 @@ story("the switch and the slider can be hit with a finger", { viewport: PHONE },
   await hits(".story-handle", 0, 43);
 });
 
-story("a finger that scrolls does not take the handle, one that goes sideways does", { viewport: PHONE }, async (page) => {
+story("a finger that scrolls does not take the handle, one that goes sideways does", { viewport: PHONE, prepare: countFrames }, async (page) => {
   await come(page);
   await goTo(page, 5.85);
   await says(page, "all 118 tests passed, no file changed after them");
@@ -369,10 +620,11 @@ story("a finger that scrolls does not take the handle, one that goes sideways do
     new MutationObserver(() => window.words.push(slider.getAttribute("aria-valuetext"))).observe(slider, { attributeFilter: ["aria-valuetext"] });
   });
   await drag([[30, 300], [32, 280], [34, 240]]);
-  await drag([[180, 500], [200, 501], [330, 502]]);
+  // Whatever it does with the handle is over when nothing is painted any more.
+  await rests(page);
+  assert.deepEqual(await page.evaluate(() => window.words), [], "a finger that scrolls moved the handle");
+  await drag([[180, 500], [200, 501], [345, 502]]);
   await says(page, "all 118 tests passed, two files changed after the tests");
-  const words = await page.evaluate(() => window.words);
-  assert.ok(words.every((word) => word.startsWith("all 118 tests passed")), `the handle went back: ${words}`);
 });
 
 story("the name under the lens is the file whose code is in it", {

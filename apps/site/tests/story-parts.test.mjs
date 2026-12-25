@@ -8,11 +8,22 @@ import test from "node:test";
 import { changesOf, filesLayout, lineHeights, lineUnder } from "../app/story/filesLayout.ts";
 import { cardAt, laneIn, lanesAt, orderAt } from "../app/story/lanesLayout.ts";
 import { slipIn } from "../app/story/numbers.ts";
-import { restOf, statusAt, strokes, track } from "../app/story/recordLayout.ts";
-import { CHANGED_FILES, CLAIM, TESTS, TESTED_AFTER, counts } from "../app/story/session.ts";
+import {
+  GROUPS,
+  isBroken,
+  pieceAt,
+  restOf,
+  rowsOfClaim,
+  statusAt,
+  stopsOf,
+  strokes,
+  track,
+} from "../app/story/recordLayout.ts";
+import { CHANGED_FILES, CLAIM, ORDER, ORDER_KEY, TESTS, TESTED_AFTER, counts } from "../app/story/session.ts";
 import { shapeAt } from "../app/story/shape.ts";
 import { writeSpaced } from "../app/story/spaced.ts";
-import { handleAt, LENGTH, PLAY, REST, sentencesAt, stopAt } from "../app/story/timeline.ts";
+import { handleAt, LENGTH, PLAY, REST, sentencesAt, SHOWN, stopAt } from "../app/story/timeline.ts";
+import { CHANGES } from "../app/story/words.ts";
 
 /*
  * The parts of the landing page's story that can be checked without a page: what its session says,
@@ -61,11 +72,12 @@ async function shop(folder, mark) {
   await write("queue.mjs", "export const queue = { on() {}, off() {} };");
   await write(
     "store.mjs",
-    `const order = { id: 42, total: 4900, currency: "usd", customerId: "cus_1", status: "pending", payments: [] };
+    `const order = { id: 42, total: 4900, currency: "usd", customerId: "cus_1", status: "pending", payments: [], refusals: 0 };
      export const orders = {
        find: async () => ({ ...order }),
        where: async () => [order],
        markPaid: async (_id, charge) => { const again = order.chargeId === charge; Object.assign(order, { status: "paid", chargeId: charge }); return again; },
+       markFailed: async (_id, { reason }) => { if (reason.includes("card_declined")) order.refusals += 1; },
      };`,
   );
   const load = (name) => import(pathToFileURL(join(folder, name)).href);
@@ -107,9 +119,57 @@ test("the code of the story charges twice before the session and once after it",
   }
 });
 
+test("a customer whose card was refused can pay with another one", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "salidium-story-"));
+  try {
+    const { ChargeService, orders, charges, stripe, chargeKey } = await shop(folder, "+");
+    // Stripe keeps the first answer for a key, also when it was no.
+    const { create } = stripe.charges;
+    const refused = new Map();
+    let isGood = false;
+    stripe.charges.create = async (params, options) => {
+      const { idempotencyKey: key } = options;
+      if (!isGood && !refused.has(key)) refused.set(key, new Error("card_declined"));
+      if (refused.has(key)) throw refused.get(key);
+      return create(params, options);
+    };
+    const service = new ChargeService();
+    const order = await orders.find(ORDER);
+    assert.equal(chargeKey(order), ORDER_KEY, "the key that is painted on the stage");
+    await assert.rejects(service.charge(order).catch((error) => service.failed(order, error).then(() => { throw error; })), /card_declined/);
+    isGood = true;
+    await service.charge(await orders.find(ORDER));
+    assert.equal(charges().length, 1);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("what is said about each open file is true for its lines", () => {
+  const [service, worker, document, mock] = CHANGED_FILES.map(({ name }) => version(name, "+"));
+  assert.equal(CHANGES.length, CHANGED_FILES.length);
+  assert.match(CHANGES[0], /every charge now carries an idempotency key/i);
+  assert.equal(service.split("stripe.charges.create(").length, service.split("idempotencyKey: chargeKey(order)").length);
+  assert.match(CHANGES[1], /no longer calls Stripe itself/);
+  assert.match(version("RetryWorker.ts", "-"), /stripe\.charges\.create/);
+  assert.doesNotMatch(worker, /stripe\./);
+  assert.match(CHANGES[2], /says how the key is made/);
+  assert.match(document, /idempotency key\. It is made of\nthe order's id/);
+  assert.match(CHANGES[3], /in tests, one key now gives one charge/i);
+  assert.match(mock, /created\.get\(key\)/);
+});
+
 test("the record says what is true at every place of its handle", () => {
   const all = strokes(58);
   assert.equal(all.length, 42 + 12 + 3 + 19 + TESTS + 18 + 2 + 6 + 6);
+  // A document that changed later is not painted as a warning, and the stand-in for Stripe is not called Stripe.
+  assert.deepEqual([...new Set(all.map(({ group, tone }) => `${GROUPS[group]} ${tone}`))], [
+    "ChargeService.ts ink",
+    "RetryWorker.ts ink",
+    "118 tests ok",
+    "payments.md ink",
+    "__mocks__/stripe.ts warn",
+  ]);
   for (const width of [272, 342, 900, 1240, 1392]) {
     const line = track(width, all);
     assert.ok(line.xs.every((x, n) => n === 0 || x > line.xs[n - 1]), `${width}: strokes in order`);
@@ -118,15 +178,52 @@ test("the record says what is true at every place of its handle", () => {
       const x = line.spans[group][edge];
       return statusAt((x + (edge ? 0.01 : -0.01) - line.start) / (line.end - line.start), line, all);
     };
-    assert.equal(statusAt(0, line, all).text, "No test run yet");
+    assert.deepEqual([statusAt(0, line, all).text, statusAt(0, line, all).spoken], ["No test run yet", "before the first change"]);
+    assert.equal(say(1, 1).spoken, "two files changed, no test run yet");
     assert.equal(say(2, 0).text, "No test run yet", `${width}: right before the tests`);
     assert.equal(statusAt(restOf(line), line, all).text, "118 of 118 passed");
     assert.equal(say(3, 0).tone, "ok", `${width}: nothing changed yet`);
     // The document changed: the record says so, and no line of code is broken by it.
-    assert.deepEqual([say(3, 1).text, say(3, 1).broken], ["1 file changed after the tests", 0]);
-    assert.deepEqual([statusAt(1, line, all).text, statusAt(1, line, all).broken], ["2 files changed after the tests", 12]);
+    assert.deepEqual([say(3, 1).text, say(3, 1).tone, isBroken(say(3, 1))], ["1 file changed after the tests", "muted", false]);
+    const end = statusAt(1, line, all);
+    assert.deepEqual([end.text, end.tone, isBroken(end)], ["2 files changed after the tests", "warn", true]);
+    // With the arrow keys, every place says something else.
+    const said = stopsOf(line).map((stop) => statusAt(stop, line, all).spoken);
+    assert.equal(new Set(said).size, said.length, said.join(", "));
     assert.equal(statusAt(1, line, all).spoken, "all 118 tests passed, two files changed after the tests");
   }
+});
+
+test("every test gives a piece of the sentence its ink, and code that changes later takes the last word apart", () => {
+  const word = { weak: true, turn: 0.1 };
+  const before = { weak: false, turn: 0.1 };
+  for (let place = 0; place <= 1; place += 0.05) {
+    let held = 0;
+    for (let passed = 0; passed <= TESTS; passed++) {
+      const does = pieceAt(before, place, passed / TESTS, 0);
+      if (does === "holds") held++;
+      else assert.equal(held, 0, "a piece that had its ink lost it to a test that passed");
+    }
+    assert.ok(held > 0 && held <= TESTS, `at ${place} it has its ink for ${held} of ${TESTS + 1}`);
+  }
+  assert.equal(pieceAt(word, 0.9, 0.5, 0), "waits", "the last word is solid when half of the tests have passed");
+  assert.equal(pieceAt(word, 1, 1, 0), "holds");
+  assert.equal(pieceAt(word, 1, 1, 1), "falls out");
+  assert.equal(pieceAt(before, 1, 1, 1), "holds", "a later change takes only the last word apart");
+  // Some lines stay where they are, or the word could not be read.
+  assert.equal(pieceAt({ weak: true, turn: 0.9 }, 1, 1, 1), "holds");
+});
+
+test("the sentence is one row on a wide stage, however high it is", () => {
+  const ways = [{ rows: 1, size: 178 }, { rows: 2, size: 230 }, { rows: 3, size: 214 }];
+  for (const width of [780, 900, 1392]) assert.equal(rowsOfClaim(ways, width).rows, 1, `${width}`);
+  assert.equal(rowsOfClaim(ways, 358).rows, 2);
+  // Another row has to be worth it.
+  assert.equal(rowsOfClaim([{ rows: 1, size: 100 }, { rows: 2, size: 103 }], 358).rows, 1);
+});
+
+test("the keyboard finds every control where it is fully shown", () => {
+  for (const [part, [from, to]] of Object.entries(SHOWN)) assert.ok(REST[part] > from && REST[part] < to, part);
 });
 
 test("the scroll moves the handle forward only, and rests after the tests", () => {

@@ -56,7 +56,8 @@ async function serve() {
       extname(path) in TYPES
         ? await ASSETS.fetch(new Request(url))
         : await worker.fetch(
-            new Request(url, { headers: { accept: "text/html" } }),
+            // The page asks for the next one with headers of its own.
+            new Request(url, { headers: { accept: "text/html", ...req.headers } }),
             { ASSETS },
             { waitUntil() {}, passThroughOnException() {} },
           );
