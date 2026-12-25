@@ -25,8 +25,45 @@
 }
 
 .sp-beside .sp-find {
+  position: relative;
   display: block;
   margin-bottom: 16px;
+}
+
+/* It lies over the first row, so that no row moves while somebody types. */
+.sp-beside .sp-find button {
+  position: absolute;
+  z-index: 1;
+  top: 34px;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px var(--sp-edge),
+    0 10px 28px rgb(9 11 15 / 14%);
+  background: var(--sp-page);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-beside .sp-find button:hover {
+  background: var(--sp-record);
+}
+
+.sp-beside .sp-find:not(:focus-within) button {
+  display: none;
+}
+
+/* Without a keyboard there is no Enter. */
+@media (hover: none) {
+  .sp-beside .sp-find kbd {
+    display: none;
+  }
 }
 
 /* Both forms. */
