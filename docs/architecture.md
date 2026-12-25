@@ -575,7 +575,9 @@ both tell that end, in either order and up to some seconds apart. The call is ma
 told it, or five seconds after the first; without hooks it is made at once. The evidence is about
 the requests that are over, and a digest of it is kept in memory: the same evidence is not sent
 twice in a row, also not after a call that failed. What came during a call and is new gets one more
-afterwards. A daemon that starts again takes from the store what was asked before it.
+afterwards. A session is not unloaded while its explanation is written or due, because that would
+end a call that nobody makes again. A daemon that starts again takes from the store what was asked
+before it.
 
 The provider CLI may contact its own service and consume the user's plan or API allowance. Salidium
 does not hide that network boundary or describe generated text as observed fact.

@@ -397,6 +397,16 @@ export class SessionCoordinator {
     return this.explanationIsCurrent() ? 'generated' : this.explanationStatus;
   }
 
+  /** A call for an explanation runs, or is due in seconds. */
+  get isExplaining(): boolean {
+    return this.explanationAbort !== undefined || this.otherWayTimer !== undefined;
+  }
+
+  /** An explanation is being written or is due, and closing the session now would lose it. */
+  get owesExplanation(): boolean {
+    return this.isExplaining || this.idleEndTimer !== undefined;
+  }
+
   /**
    * OpenCode with a hosted explainer is a refusal, not a wait. Reporting it as soon as the choice
    * is known keeps a live session from saying there has been no attempt.
