@@ -172,6 +172,14 @@ Listed.
 `);
   });
 
+  it('begins with the first entry of a session, which has the number 0', async () => {
+    const first = { ...at('10:00:01', 'turn.started', { prompt: 'Go' }, 'hook'), seq: 0 };
+    expect(await conversationText([first])).toEqual({
+      text: '[1] 10:00:01 person says\nGo\n',
+      seq: 0,
+    });
+  });
+
   it('keeps the last words when only the end of the turn has them, and says how a turn ended', async () => {
     const { text } = await conversationText([
       at('10:00:01', 'turn.started', { prompt: 'Go' }),

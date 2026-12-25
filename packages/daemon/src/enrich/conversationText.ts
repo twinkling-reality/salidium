@@ -208,7 +208,8 @@ export async function conversationText(
   const helpers = new Map<string, { item: Item; steps: Set<string> }>();
   /** Reports that stand there already, most of them as the result of the call. */
   const reports: string[] = [];
-  let seq = 0;
+  // The first entry of a session has the number 0.
+  let seq = -1;
   /**
    * How the words of each turn ended after each message. A turn's end repeats its last message,
    * which can come in several parts, and only the messages lead to their record.
