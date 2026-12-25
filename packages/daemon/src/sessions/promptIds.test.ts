@@ -171,17 +171,62 @@ describe('a session that was forked from another', () => {
       })) as CanonicalEvent[];
     const goesOn = request(4, 'Push it', 'later', 'later');
 
-    it('gets the requests that were lost when its record is read again, and none twice', () => {
-      take(former(read(named)));
+    it.each([
+      ['over', named],
+      // Or the program was closed in the middle of it.
+      ['at work', named.slice(0, -1)],
+    ])('gets the requests that were lost when its record is read again: %s', (_, lines) => {
+      take(former(read(lines)));
       expect(turns().map(({ asked }) => asked)).toEqual([['Allow longer labels']]);
+      take(read(lines));
+      // Their work stands under the first one, so a turn of their own would never end.
+      const all = {
+        id: 'new',
+        asked: ['Allow longer labels', 'Test it', 'Commit it'],
+        calls: ['c1', 'c2', 'c3'],
+      };
+      expect(turns()).toMatchObject([all]);
       take(read([...named, ...goesOn]));
-      expect(
-        turns()
-          .flatMap(({ asked }) => asked)
-          .toSorted(),
-      ).toEqual(['Allow longer labels', 'Commit it', 'Push it', 'Test it']);
-      expect(turns().flatMap(({ calls }) => calls)).toEqual(['c1', 'c2', 'c3', 'c4']);
-      expect(turns().at(-1)).toEqual(turn(4, 'later', 'Push it'));
+      const ended = 'completed: Step 3 is done.';
+      expect(turns()).toEqual([{ ...all, ended }, turn(4, 'later', 'Push it')]);
+    });
+
+    it('gets a request that was answered in words alone', () => {
+      const asked = request(2, 'Test it', 'new', 'second').filter((_, line) => line % 3 === 0);
+      const lines = [...named.slice(0, 4), ...asked];
+      take(former(read(lines)));
+      take(read(lines));
+      expect(turns()).toEqual([
+        {
+          id: 'new',
+          asked: ['Allow longer labels', 'Test it'],
+          calls: ['c1'],
+          ended: 'completed: Step 2 is done.',
+        },
+      ]);
+    });
+
+    it('has a turn for each request whose work was not read yet', () => {
+      take(former(read(named.slice(0, 4))));
+      take(read(named));
+      expect(turns()).toEqual([
+        {
+          id: 'new',
+          asked: ['Allow longer labels', 'Commit it'],
+          calls: ['c1', 'c3'],
+          ended: 'completed: Step 3 is done.',
+        },
+        turn(2, 'second', 'Test it'),
+      ]);
+    });
+
+    it('keeps a request of another prompt apart, also when it is told later', () => {
+      take(former(read(named)));
+      take(asks('other', 90, 'What is left?'));
+      expect(turns().map(({ id, asked }) => [id, asked])).toEqual([
+        ['new', ['Allow longer labels']],
+        ['other', ['What is left?']],
+      ]);
     });
 
     it('has none twice when a hook had told the new one first', () => {

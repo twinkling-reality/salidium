@@ -1,10 +1,11 @@
-import type {
-  PlanItem,
-  SemanticChange,
-  StoredEvent,
-  StoredEventOf,
-  ToolInput,
-  ToolResult,
+import {
+  makeEventId,
+  type PlanItem,
+  type SemanticChange,
+  type StoredEvent,
+  type StoredEventOf,
+  type ToolInput,
+  type ToolResult,
 } from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
@@ -345,7 +346,7 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
   if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt))
     state.internal = !state.ranElsewhere;
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;
-  let turn = state.turns.find((t) => t.id === id);
+  let turn = state.turns.find((t) => t.id === id) ?? holderOf(state, e);
   if (turn?.prompt) {
     addPrompt(state, turn, e, log);
     return;
@@ -364,6 +365,19 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
     turn: turn.index,
   });
 }
+
+/**
+ * The turn that has the work of this request already. All that a forked session copied has one prompt
+ * id, and version 0.9.0 took that for one turn and lost all but its first request. When its store gets
+ * them back, their work stays where it is.
+ */
+const holderOf = (state: RunState, e: StoredEventOf<'turn.started'>) =>
+  state.turns.find(
+    (t) =>
+      t.startedAt <= e.ts &&
+      e.id.startsWith(makeEventId(e.sessionId, 'turn', t.id, 'start', '')) &&
+      (e.ts < (t.endedAt ?? '') || workedAfter(state, t, e.ts)),
+  );
 
 /** A new prompt answers whatever the main agent asked before it. */
 function personAnswered(state: RunState, ts: string): void {
