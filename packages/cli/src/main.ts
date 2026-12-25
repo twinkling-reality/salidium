@@ -81,7 +81,7 @@ import { nearestCommands } from './nearestCommands.ts';
 import { clearsPauseOnRun, startsDaemon } from './pauseOnRun.ts';
 import { namedSession } from './showSession.ts';
 
-const HELP = `salidium: turn a Claude Code or Codex run into a visual report, not a transcript to scroll.
+const HELP = `salidium: see each session of Claude Code and Codex on one page, instead of a transcript to scroll.
 
 Usage:
   salidium                      Connect detected agents on first run, then start and open Salidium
