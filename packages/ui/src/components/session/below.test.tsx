@@ -356,6 +356,13 @@ describe('An earlier request', () => {
 });
 
 describe('Activity', () => {
+  it('holds nothing open while it is closed itself', async () => {
+    const shown = await open(newRequest);
+    expect(shown.html()).not.toMatch(/<details[^>]* open/);
+    await shown.toggle(wayFold(shown));
+    expect(shown.html().match(/<details[^>]* open/g)).toHaveLength(2);
+  });
+
   it('says beside the result that the rest of an output was not kept', async () => {
     const [way] = passed.ways;
     const step = way?.entries.find((one) => one.is === 'step');

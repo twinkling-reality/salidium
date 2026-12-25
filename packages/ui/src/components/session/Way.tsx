@@ -245,13 +245,15 @@ function Request({
   const last = turn.n === page.requests;
   const [open, setOpen] = useState(last);
   const target = useWanted((s) => s.step !== undefined && s.turn === turn.id);
+  // Nothing counts as opened by the person while the whole Activity is closed.
+  const isOpen = wanted && (open || target);
   const own = turn.at ? say.day(turn.at) : day;
   return (
     <>
       {turn.at && own !== day && <p className="sp-note sp-day">{own}</p>}
       <details
         className="sp-fold sp-turn"
-        open={open || target}
+        open={isOpen}
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
         <summary>
@@ -265,7 +267,7 @@ function Request({
           </span>
           <span className="sp-is">{say.many(turn.did.steps, 'step')}</span>
         </summary>
-        <Steps page={page} turn={turn} day={own ?? ''} wanted={wanted && (open || target)} />
+        <Steps page={page} turn={turn} day={own ?? ''} wanted={isOpen} />
       </details>
     </>
   );
