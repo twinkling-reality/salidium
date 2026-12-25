@@ -923,6 +923,8 @@ export class CodexRolloutParser implements RecordParser {
           lineNo,
         );
       case 'CommandExecution': {
+        // What the person typed after `!`. No call of the agent waits for its code.
+        if (item.source === 'user_shell') return [];
         if (id?.startsWith('exec-')) this.itemBased = true;
         const code = this.exitCode(item, turnId);
         return this.nestedCommand(item, p, code, this.commandExecution(item, code), base);
@@ -1437,7 +1439,7 @@ export class CodexRolloutParser implements RecordParser {
 
   /** A call can name its folder by the way from that of the turn. */
   private wholeFolder(named: string | undefined): string | undefined {
-    return named && wholePath(named, this.folder ?? '');
+    return named && wholePath(named, this.folder);
   }
 
   /** A direct call, whose result comes later. */

@@ -322,6 +322,22 @@ describe('the processes of a code cell', () => {
       ['exec-2', 'npm run lint', 'call_2'],
     ]);
   });
+
+  it('are not the same command that the person typed while the script ran', () => {
+    const typed = process('0b8f7a52-3f0e-4c57-9c1d-2b6a8e4f0a11', 'npm test', {
+      source: 'user_shell',
+      status: 'failed',
+      exit_code: 1,
+    });
+    const lines = written(
+      begin('t1'),
+      ...cell('call_1', 'npm test', typed, process('exec-1', 'npm test')),
+    );
+    expect(calls(lines)).toEqual([
+      ['call_1', 'Code cell', undefined],
+      ['exec-1', 'npm test', 'call_1'],
+    ]);
+  });
 });
 
 describe('the script of a code cell', () => {
