@@ -540,7 +540,15 @@ test('j and k go from session to session, e archives, and all three can be switc
   // On the way from page to page the connection stays.
   expect(connected).toBe(1);
 
-  await expect(main(page)).toContainText(LABELS.keyMove);
+  const keys = main(page).locator('.sp-keys');
+  await expect(keys).toContainText(LABELS.keyMove);
+  // Where there is room for the line it takes one row.
+  const rows = await keys
+    .locator('span')
+    .evaluateAll(
+      (all) => new Set(all.map((one) => Math.round(one.getBoundingClientRect().top))).size,
+    );
+  expect(rows).toBeLessThanOrEqual(1);
   const shortcuts = page.getByRole('menuitemcheckbox', { name: LABELS.keys });
   await press(page, LABELS.more).click();
   await expect(shortcuts).toBeChecked();
@@ -680,6 +688,57 @@ test('a title over the answer leads to its part and takes the keyboard along', a
   const part = main(page).locator('.sp-part:focus');
   await expect(part.locator('h3, p').first()).toHaveText(title);
   await expect(part).toBeInViewport();
+});
+
+test('over a long answer stand six titles, each on one line, and a press brings the rest', async ({
+  page,
+  daemon,
+}) => {
+  const long =
+    'What is still open after the change of the time zone in all three places of the mail';
+  const name = (at: number) => (at % 5 ? `Part ${at + 1}` : `${long} ${at + 1}`);
+  const text = Array.from({ length: 25 }, (_, at) => `## ${name(at)}\n\nWords.`).join('\n\n');
+  await answerWith(page, daemon, [
+    changed(passed, {
+      turns: passed.page.turns.map((turn) => ({
+        ...turn,
+        answer: { at: turn.answer?.at ?? '', text },
+      })),
+    }),
+  ]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const titles = main(page).locator('.sp-titles .sp-go');
+  const more = main(page)
+    .locator('.sp-titles')
+    .getByRole('button', { name: say.andMore(19, 'title') });
+  await expect(titles).toHaveCount(6);
+  /** Signs between titles that begin a line, and titles that take more than one. */
+  const faults = () =>
+    main(page)
+      .locator('.sp-titles')
+      .evaluate((line) => {
+        const { left } = line.getBoundingClientRect();
+        const dots = Array.from(line.querySelectorAll('i'));
+        const names = Array.from(line.querySelectorAll('.sp-go'));
+        const lineHeight = Number.parseFloat(getComputedStyle(line).lineHeight);
+        return [
+          ...dots.filter((dot) => dot.getBoundingClientRect().left - left < 4).map(() => 'a sign'),
+          ...names
+            .filter((one) => {
+              const { paddingTop, paddingBottom } = getComputedStyle(one);
+              const around = Number.parseFloat(paddingTop) + Number.parseFloat(paddingBottom);
+              return one.getBoundingClientRect().height - around > lineHeight + 1;
+            })
+            .map((one) => one.textContent),
+          ...(line.scrollWidth > line.clientWidth ? ['too wide'] : []),
+        ];
+      });
+  expect(await faults()).toEqual([]);
+  await more.press('Enter');
+  await expect(titles).toHaveCount(25);
+  await expect(titles.nth(6)).toBeFocused();
+  await expect(more).toHaveCount(0);
+  expect(await faults()).toEqual([]);
 });
 
 test('a text that the browser does not copy stands there to be copied by hand', async ({

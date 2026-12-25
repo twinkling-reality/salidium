@@ -4,15 +4,17 @@ import {
   blocks,
   change,
   contents,
+  inOneLine,
   LABELS,
   pairs,
   parts,
   plain,
 } from '@salidium/core/facts';
 import type { ChangedFile, Hunk, Said, SessionPage, Words } from '@salidium/protocol';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Lines } from './FileLines.tsx';
-import { Gap, Go, keyed, Path, Printed, placeOf, Recorded, Soft } from './parts.tsx';
+import { Gap, Go, keyed, Path, Printed, placeOf, Recorded, say } from './parts.tsx';
 import { Passage, Quoted, written } from './Quoted.tsx';
 
 /** The changed lines that belong under a passage: it names what was and what is now. */
@@ -276,24 +278,40 @@ export function Parts({
   });
 }
 
-/** The way through an answer, in the agent's own titles. A short title is never broken. */
+/** So many titles stand over an answer. More of them would push its first words out of sight. */
+const TITLES = 6;
+
+/** The way through an answer, in the agent's own titles. Each takes one line at most. */
 export function Titles({ of: { titles }, text }: { of: Read; text: string }) {
+  const [all, setAll] = useState(false);
   if (!titles.length) return null;
+  const shown = all ? titles : titles.slice(0, TITLES);
+  const more = say.andMore(titles.length - shown.length, 'title');
   return (
     <p className="sp-titles" dir={written(text).dir}>
-      {keyed(titles, (title) => title.text).map(([key, title], at) => (
+      {keyed(shown, (title) => title.text).map(([key, title], at) => (
         <Fragment key={key}>
-          {at > 0 && (
-            <>
-              {' '}
-              <i>·</i>{' '}
-            </>
-          )}
-          <Go to={placeOf.part(title.part)} className={title.text.length < 40 ? 'sp-whole' : ''}>
-            <Soft text={plain(title.text)} />
-          </Go>
+          <span>
+            <Go to={placeOf.part(title.part)}>{inOneLine(plain(title.text))}</Go>
+            {/* It ends this title, so that no line begins with it. */}
+            {(at < shown.length - 1 || more) && <i aria-hidden="true">·</i>}
+          </span>{' '}
         </Fragment>
       ))}
+      {more && (
+        <button
+          type="button"
+          className="sp-press"
+          onClick={({ currentTarget }) => {
+            const line = currentTarget.parentElement;
+            flushSync(() => setAll(true));
+            // The press goes, and the keyboard goes on at the first title that came for it.
+            line?.querySelectorAll<HTMLElement>('.sp-go')[TITLES]?.focus({ preventScroll: true });
+          }}
+        >
+          {more}
+        </button>
+      )}
     </p>
   );
 }

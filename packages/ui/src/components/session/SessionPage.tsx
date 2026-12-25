@@ -110,7 +110,7 @@ function Start({ page, turn, answer }: { page: Page; turn: PageTurn; answer?: Re
       {turn.answer && answer && (
         <>
           <Who title>{say.answered(turn)}</Who>
-          <Titles of={answer} text={turn.answer.text} />
+          <Titles of={answer} text={turn.answer.text} key={turn.id} />
           <Parts of={answer} to={startOf(answer)} named />
         </>
       )}
