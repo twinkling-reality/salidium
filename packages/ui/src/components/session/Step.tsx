@@ -8,6 +8,7 @@ import { Parts, read } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import {
   Fold,
+  Go,
   Left,
   notDone,
   Printed,
@@ -79,6 +80,11 @@ export function Step({
   const reasons = runs.filter((run) => !hasResult(run));
   // Of a command the list of files says what it changed.
   const edited = command ? undefined : page.files.list.find((file) => file.step === step.id);
+  // The list has the lines of its last change only. Another step made them.
+  const later =
+    !edited && !command && step.files > 0
+      ? page.files.list.find((file) => file.path === path)
+      : undefined;
   const withheld = printed && say.withheld(printed);
   return (
     <Fold
@@ -99,9 +105,16 @@ export function Step({
       {command && <Printed text={command} />}
       {!command && path && (
         <p className="sp-note">
-          <Soft text={path} />
+          {later ? (
+            <Go to={placeOf.file(later.path)}>
+              <Soft text={path} />
+            </Go>
+          ) : (
+            <Soft text={path} />
+          )}
         </p>
       )}
+      {later && <p className="sp-note">{say.earlierLines()}</p>}
       {reasons.map((run) => (
         <p className="sp-note" key={run.command}>
           <Line of={say.brief(run, working, say.shownAt(step))} />

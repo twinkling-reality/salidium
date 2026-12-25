@@ -72,7 +72,7 @@ export function FileLines({ session, file }: { session: string; file: ChangedFil
   const hunks = all ?? file.hunks ?? [];
   return (
     <>
-      {[say.yours(file), say.lastOf(file), say.withheld(file) ?? say.noLines(file)].map(
+      {[say.lastOf(file), say.withheld(file) ?? say.noLines(file), say.yours(file)].map(
         (text) =>
           text && (
             <p className="sp-note" key={text}>
