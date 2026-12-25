@@ -11,6 +11,7 @@ import {
 import { PROTOCOL_VERSION } from '@salidium/protocol';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
 import { providerIntegrations, storeIntegrationLines, storeIntegrations } from '../integrations.ts';
+import { inspectMacOSService, missingNodeAdvice } from '../macosService.ts';
 import {
   collectionStatus,
   collectionStatusLabel,
@@ -56,6 +57,12 @@ export async function doctorCommand(options: {
         ? `daemon pid ${d.pid} is running on ${d.port} but did not answer; it may be importing history`
         : 'daemon not running',
   );
+  const service = inspectMacOSService({ home: salidiumHome, userHome });
+  const serviceProblem = service.enabled ? missingNodeAdvice(service) : undefined;
+  if (serviceProblem) {
+    lines.push(serviceProblem);
+    problems++;
+  }
   let settingsProblem: string | undefined;
   readSettings(salidiumHome, (reason) => {
     settingsProblem = reason;
@@ -223,6 +230,7 @@ export async function doctorCommand(options: {
         daemon: d && presence !== 'absent' ? { ...d, token: undefined, presence } : { presence },
         validations,
         settingsProblem: settingsProblem ?? null,
+        serviceProblem: serviceProblem ?? null,
         providers: providerResults,
         stores: storeResults,
         collection,

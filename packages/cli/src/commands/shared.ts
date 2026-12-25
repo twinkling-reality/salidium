@@ -59,7 +59,7 @@ import { explanationMode } from '../explanationMode.ts';
 import { explanationWriter } from '../explanationWriter.ts';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
 import { providerIntegrations } from '../integrations.ts';
-import { kickstartManagedDaemon, otherManagedRuntime } from '../macosService.ts';
+import { kickstartManagedDaemon, whyServiceCannotStart } from '../macosService.ts';
 import { plainLine } from '../render.ts';
 import { resolveBrowserLaunch, validateSalidiumPort } from '../runtime.ts';
 
@@ -943,8 +943,8 @@ export function essentialValidations(): IntegrationValidation[] {
 /** Throws when a daemon could not start here. Asked before one is stopped to be started again. */
 export function checkDaemonCanStart(): void {
   validateDaemonEnvironment();
-  const other = otherManagedRuntime({ home: salidiumHome, userHome, version: VERSION });
-  if (other) throw new Error(other);
+  const reason = whyServiceCannotStart({ home: salidiumHome, userHome, version: VERSION });
+  if (reason) throw new Error(reason);
 }
 
 export function validateDaemonEnvironment(): void {

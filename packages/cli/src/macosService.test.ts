@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,19 +16,20 @@ import { byteLabelVectors } from '@salidium/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   activateMacOSService,
+  describeMacOSService,
   disableMacOSService,
   inspectMacOSService,
   kickstartManagedDaemon,
   MACOS_DAEMON_LABEL,
   MACOS_MENU_LABEL,
   macOSServicePaths,
-  otherManagedRuntime,
   prepareMacOSService,
   renderLaunchAgent,
   resolveMacOSServiceSources,
   resolveStableNodeExecutable,
   type ServiceCommandRunner,
   uninstallMacOSService,
+  whyServiceCannotStart,
 } from './macosService.ts';
 
 const temporaryDirectories: string[] = [];
@@ -352,13 +354,136 @@ describe('macOS always-on service', () => {
     const message =
       'the always-on runtime is 1.0.0, but this CLI is 2.0.0; run `npx salidium service install` to update it';
     // Known before a daemon is stopped for a restart, which this would leave without a successor.
-    expect(otherManagedRuntime({ ...options, version: '2.0.0' })).toBe(message);
-    expect(otherManagedRuntime(options)).toBeUndefined();
+    expect(whyServiceCannotStart({ ...options, version: '2.0.0' })).toBe(message);
+    expect(whyServiceCannotStart(options)).toBeUndefined();
     expect(kickstartManagedDaemon({ ...options, version: '2.0.0' })).toEqual({
       kind: 'failed',
       message,
     });
     expect(launchctl.calls.some(({ args }) => args[0] === 'kickstart')).toBe(false);
+  });
+
+  describe('when the Node.js of the service is removed, as nvm does', () => {
+    function installed() {
+      const value = fixture();
+      const launchctl = launchctlRunner(value.swiftc);
+      const options = {
+        home: value.home,
+        userHome: value.userHome,
+        platform: 'darwin' as const,
+        uid: 501,
+        nodeExecutable: value.node,
+        swiftc: value.swiftc,
+        sources: value.sources,
+        version: '1.0.0',
+        run: launchctl.run,
+      };
+      const paths = prepareMacOSService(options);
+      activateMacOSService(options);
+      const rewriteManifest = (change: (manifest: Record<string, unknown>) => void) => {
+        const manifest = JSON.parse(readFileSync(paths.manifest, 'utf8'));
+        change(manifest);
+        writeFileSync(paths.manifest, JSON.stringify(manifest));
+      };
+      return { ...value, launchctl, options, paths, rewriteManifest };
+    }
+
+    it('says so, names the repair, and does not ask launchd for a start that must fail', () => {
+      const { node, options, launchctl } = installed();
+      expect(inspectMacOSService(options)).toMatchObject({
+        nodeExecutable: node,
+        nodeMissing: false,
+      });
+      expect(whyServiceCannotStart(options)).toBeUndefined();
+      expect(describeMacOSService(inspectMacOSService(options))).toContain(`Node.js: ${node}`);
+
+      rmSync(node);
+      const advice = `Always-on mode cannot start Salidium any more, because its Node.js is gone (${node}). \`npx salidium service install\` repairs it.`;
+      const state = inspectMacOSService(options);
+      expect(state).toMatchObject({ enabled: true, daemonLoaded: true, nodeMissing: true });
+      expect(describeMacOSService(state)).toContain(advice);
+      expect(whyServiceCannotStart(options)).toBe(advice);
+      expect(kickstartManagedDaemon(options)).toEqual({ kind: 'failed', message: advice });
+      expect(launchctl.calls.some(({ args }) => args[0] === 'kickstart')).toBe(false);
+    });
+
+    it('is well again after the next installation with the Node.js of that moment', () => {
+      const { node, options } = installed();
+      rmSync(node);
+      const next = `${node}-next`;
+      writeFileSync(next, 'runtime');
+      prepareMacOSService({ ...options, nodeExecutable: next });
+      expect(inspectMacOSService(options)).toMatchObject({
+        nodeExecutable: next,
+        nodeMissing: false,
+      });
+      expect(kickstartManagedDaemon(options)).toEqual({ kind: 'started' });
+    });
+
+    it('follows a link that stays while its target is replaced, as Homebrew does', () => {
+      const { root, options } = installed();
+      const [first, second, link] = ['cellar-1', 'cellar-2', 'link'].map((name) =>
+        join(root, name),
+      ) as [string, string, string];
+      writeFileSync(first, 'runtime');
+      symlinkSync(first, link);
+      prepareMacOSService({ ...options, nodeExecutable: link });
+      rmSync(first);
+      expect(inspectMacOSService(options).nodeMissing).toBe(true);
+      rmSync(link);
+      writeFileSync(second, 'runtime');
+      symlinkSync(second, link);
+      expect(inspectMacOSService(options)).toMatchObject({
+        nodeExecutable: link,
+        nodeMissing: false,
+      });
+    });
+
+    it.each([
+      ['is absent, as after an installation by 0.9.0', undefined],
+      ['is no text', 7],
+      ['is empty', ''],
+      ['is no full path', 'bin/node'],
+    ])('is not known, and never gone, when the path %s', (_, nodeExecutable) => {
+      const { node, options, rewriteManifest } = installed();
+      rmSync(node);
+      rewriteManifest((manifest) => {
+        manifest.nodeExecutable = nodeExecutable;
+      });
+      const state = inspectMacOSService(options);
+      expect(state).toMatchObject({ installed: true, nodeExecutable: null, nodeMissing: false });
+      const lines = describeMacOSService(state);
+      expect(lines).toContain('Node.js: not known');
+      expect(lines.join('\n')).not.toMatch(/gone/);
+      expect(whyServiceCannotStart(options)).toBeUndefined();
+      expect(kickstartManagedDaemon(options)).toEqual({ kind: 'started' });
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'does not call a Node.js gone when its folder may not be read',
+      () => {
+        const { root, options } = installed();
+        const folder = join(root, 'closed');
+        mkdirSync(folder);
+        writeFileSync(join(folder, 'node'), 'runtime');
+        prepareMacOSService({ ...options, nodeExecutable: join(folder, 'node') });
+        chmodSync(folder, 0o000);
+        try {
+          expect(inspectMacOSService(options).nodeMissing).toBe(false);
+        } finally {
+          chmodSync(folder, 0o700);
+        }
+      },
+    );
+
+    it('keeps out of the way of a Salidium that runs without the switched off service', () => {
+      const { node, options } = installed();
+      disableMacOSService(options);
+      rmSync(node);
+      expect(inspectMacOSService(options)).toMatchObject({ enabled: false, nodeMissing: true });
+      expect(whyServiceCannotStart(options)).toBeUndefined();
+      expect(kickstartManagedDaemon(options)).toEqual({ kind: 'disabled' });
+    });
   });
 
   it('refuses to overwrite an unowned service directory', () => {

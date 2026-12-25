@@ -24,7 +24,7 @@ import type {
   OperationsHealthSnapshot,
   QueueInspection,
 } from '@salidium/protocol';
-import { inspectMacOSService } from '../macosService.ts';
+import { inspectMacOSService, missingNodeAdvice } from '../macosService.ts';
 import {
   checkDaemonCanStart,
   collectionStatus,
@@ -157,6 +157,7 @@ export async function statusCommand(options: {
   let providers: ProviderObservation[] = [];
   let nextProviderInspectionAt = 0;
   const service = inspectMacOSService({ home: salidiumHome, userHome });
+  const serviceProblem = service.enabled ? missingNodeAdvice(service) : undefined;
   try {
     do {
       const daemon = readDaemonJson(salidiumHome);
@@ -207,7 +208,7 @@ export async function statusCommand(options: {
               : `Salidium is running in the background with collection paused${sizeClause}; resume with \`npx salidium resume\` or stop with \`npx salidium stop\`.\n`
             : health.daemon.state === 'unresponsive'
               ? `Salidium is running in the background (pid ${health.daemon.pid}) and catching up${sizeClause}.\n`
-              : `Salidium is stopped${sizeClause}. Start it with \`npx salidium\` or manage storage with \`npx salidium storage\`.\n`,
+              : `Salidium is stopped${sizeClause}. ${serviceProblem ?? 'Start it with `npx salidium` or manage storage with `npx salidium storage`.'}\n`,
         );
         /*
          * One line about the daemon, in one shape.
@@ -236,6 +237,9 @@ export async function statusCommand(options: {
               ? `Always-on: ${service.enabled ? 'Enabled' : 'Disabled'} · daemon ${service.daemonLoaded ? 'loaded' : 'not loaded'} · menu bar ${service.menuLoaded ? 'loaded' : 'not loaded'}\n`
               : 'Always-on: Not installed · enable with npx salidium service install\n',
           );
+        // A running Salidium goes on without its Node.js, until the next login or crash.
+        if (serviceProblem && health.daemon.state !== 'stopped')
+          process.stdout.write(`${serviceProblem}\n`);
         process.stdout.write(`Collection: ${collectionStatusLabel(collection)}\n`);
         process.stdout.write(
           health.queue.availability === 'exact'

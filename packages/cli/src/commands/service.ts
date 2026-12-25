@@ -25,6 +25,7 @@ import {
   describeMacOSService,
   disableMacOSService,
   inspectMacOSService,
+  missingNodeAdvice,
   prepareMacOSService,
   uninstallMacOSService,
 } from '../macosService.ts';
@@ -387,7 +388,13 @@ export async function serviceCommand(
       if (options.json) process.stdout.write(`${JSON.stringify(state)}\n`);
       else process.stdout.write(`${describeMacOSService(state).join('\n')}\n`);
     }
-    return state.installed && state.enabled && state.daemonLoaded && state.menuLoaded ? 0 : 1;
+    return state.installed &&
+      state.enabled &&
+      state.daemonLoaded &&
+      state.menuLoaded &&
+      !state.nodeMissing
+      ? 0
+      : 1;
   }
   if (platform() !== 'darwin') {
     process.stderr.write('always-on mode is currently available on macOS only\n');
@@ -426,6 +433,11 @@ export async function serviceCommand(
     const before = inspectMacOSService(serviceOptions);
     if (!before.installed) {
       process.stderr.write('always-on mode is not installed; run `npx salidium service install`\n');
+      return 1;
+    }
+    const advice = missingNodeAdvice(before);
+    if (advice) {
+      process.stderr.write(`${advice}\n`);
       return 1;
     }
     const stopped = await stopDaemon();
