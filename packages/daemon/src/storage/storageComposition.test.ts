@@ -141,4 +141,46 @@ describe('what the store is made of', () => {
       store.close();
     }
   });
+
+  it('counts what the page and the list keep of a session, also before it is deleted', () => {
+    const store = temporaryStore();
+    try {
+      for (const id of ['codex:one', 'codex:two']) store.upsertSession(summary(id, '/repo/alpha'));
+      const all = { kind: 'all' } as const;
+      const one = { kind: 'session', sessionId: 'codex:one' } as const;
+      const project = { kind: 'project', project: '/repo/alpha' } as const;
+      const retention = { kind: 'retention', days: 30 } as const;
+      const sessionBytes = () => store.storageComposition().parts[0]?.bytes;
+      expect(sessionBytes()).toBe(0);
+      expect(store.previewStorageDeletion(all).bytes).toBe(0);
+
+      // Bytes and not letters: each of these takes two.
+      store.pages.writeRow('codex:one', { v: 1, seq: 0, json: 'é'.repeat(50) });
+      store.pages.writeWords('codex:one', { seq: 0, words: 'x'.repeat(3_000) });
+      for (const [turnId, length] of [
+        ['t1', 200],
+        ['t2', 700],
+      ] as const)
+        store.pages.writeAnswer('codex:one', {
+          turnId,
+          seq: 0,
+          at: '2020-01-01T00:00:00.000Z',
+          seconds: 1,
+          program: 'codex',
+          text: 'x'.repeat(length),
+          rules: 1,
+        });
+      store.pages.writeWords('codex:two', { seq: 0, words: 'x'.repeat(10) });
+
+      expect(sessionBytes()).toBe(4_010);
+      expect(store.storageComposition().projects[0]?.bytes).toBe(4_010);
+      expect(store.previewStorageDeletion(one).bytes).toBe(4_000);
+      for (const scope of [all, project, retention])
+        expect(store.previewStorageDeletion(scope).bytes, scope.kind).toBe(4_010);
+      expect(store.retentionPreview(30).bytes).toBe(4_010);
+      expect(store.applyStorageDeletion(one)).toMatchObject({ result: { removedBytes: 4_000 } });
+    } finally {
+      store.close();
+    }
+  });
 });

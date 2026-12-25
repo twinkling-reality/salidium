@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS session_words (
 );
 `;
 
+/** The bytes of what these tables hold for each session. No text is read for it, only its length. */
+export const PAGE_BYTES = `
+  SELECT session_id AS id, octet_length(json) AS b FROM session_rows
+  UNION ALL SELECT session_id, octet_length(text) FROM session_answers
+  UNION ALL SELECT session_id, octet_length(words) FROM session_words`;
+
 const STILL_THERE = 'WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?1)';
 const ANSWER = 'turn_id, seq, at, seconds, program, model, text, rules';
 
@@ -293,6 +299,14 @@ export class PageTables {
       'SELECT seq, words FROM session_words WHERE session_id = ?',
     )?.get(sessionId) as StoredWords | undefined;
     return row && { seq: row.seq, words: row.words };
+  }
+
+  bytesOf(sessionId: string): number {
+    const sum = this.on(
+      'session_words',
+      `SELECT ifnull(sum(b), 0) AS bytes FROM (${PAGE_BYTES}) WHERE id = ?`,
+    )?.get(sessionId) as { bytes: number } | undefined;
+    return sum?.bytes ?? 0;
   }
 
   /** Drops what was made out of the texts of a session, because these have changed. */

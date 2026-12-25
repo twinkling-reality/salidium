@@ -15,7 +15,7 @@ import type {
 import { OPERATIONS_CONTRACT_VERSION } from '@salidium/protocol';
 import { isExplainerFolder } from '../enrich/explainerFolder.ts';
 import { compactionShortage } from './compactionRoom.ts';
-import { PageTables } from './pageTables.ts';
+import { PAGE_BYTES, PAGE_TABLES_DDL, PageTables } from './pageTables.ts';
 import type {
   AppliedStorageDeletion,
   AuditMessageRow,
@@ -69,6 +69,7 @@ import {
   SCHEMA_VERSION,
 } from './sqliteSchema.ts';
 import { sessionsWithUnreadWork } from './unreadWork.ts';
+import { writeFailure } from './writeFailure.ts';
 
 export {
   decodeCheckpointValue,
@@ -149,6 +150,8 @@ const ERASED_BY_ROWS = [
 export class SqliteStore implements SalidiumStore {
   private readonly db: DatabaseSync;
   private readonly eventsHaveRowid: boolean;
+  /** Whether this version has the store to itself, and is not a helper beside another program. */
+  private isWriter = false;
   private readonly stmts;
   private pageTables: PageTables | undefined;
   /** Forgotten sessions of which records are still in the file, read from it at the first use. */
@@ -256,6 +259,7 @@ export class SqliteStore implements SalidiumStore {
     );
     this.keepLogSmall();
     this.db.exec(DDL);
+    this.addPageTables();
     if (priorVersion === undefined && !hadLegacyTables) {
       this.db.exec(SCHEMA_6_DDL);
       this.db.exec(SCHEMA_7_DDL);
@@ -305,9 +309,24 @@ export class SqliteStore implements SalidiumStore {
     this.stmts = this.prepareAll();
     this.stmts.setMeta.run('schema_version', String(SCHEMA_VERSION));
     if (!hadLegacyTables) this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+    else this.doubtPages();
+    this.isWriter = true;
     if (hasOptimizedStorageLayout(this.db))
       this.stmts.setMeta.run('storage_layout_version', String(STORAGE_LAYOUT_VERSION));
     this.stmts.pruneFingerprintConflicts.run(MAX_RAW_FINGERPRINT_CONFLICTS - 1);
+  }
+
+  /**
+   * All of them or none. A store of 0.9.0 lacks them, and on a full disk it is opened without them:
+   * then archiving and rows wait for the next start, and everything else is read and shown.
+   */
+  private addPageTables(): void {
+    if (this.pages.has('session_words')) return;
+    try {
+      this.transaction(() => this.db.exec(PAGE_TABLES_DDL));
+    } catch (error) {
+      if (!writeFailure(error)) throw error;
+    }
   }
 
   get pages(): PageTables {
@@ -1568,7 +1587,7 @@ export class SqliteStore implements SalidiumStore {
         ? { lastEventAt: row.last_event_at ?? row.started_at ?? undefined }
         : {}),
       eventCount: row.event_count,
-      bytes: row.bytes,
+      bytes: row.bytes + this.pages.bytesOf(row.id),
     }));
     return {
       policy,
@@ -1812,7 +1831,7 @@ export class SqliteStore implements SalidiumStore {
     for (const row of rows) {
       if (!row.internal) userSessions += 1;
       eventCount += Number(row.event_count ?? 0);
-      bytes += Number(row.bytes ?? 0);
+      bytes += Number(row.bytes ?? 0) + this.pages.bytesOf(row.id);
       for (const candidate of [row.started_at, row.last_event_at]) {
         const ts = canonicalizeTimestamp(candidate);
         if (!ts) continue;
@@ -1987,6 +2006,10 @@ export class SqliteStore implements SalidiumStore {
         checkpointBytes += b;
       },
     );
+    if (this.pages.has('session_words'))
+      accumulate(`SELECT id, SUM(b) AS b FROM (${PAGE_BYTES}) GROUP BY id`, (b) => {
+        sessionBytes += b;
+      });
 
     /*
      * Provenance is stored as text columns rather than one blob, so its size is the sum of the
@@ -2172,7 +2195,37 @@ export class SqliteStore implements SalidiumStore {
    * inside pages that are in use, where a row once was before the page was split.
    */
   pagesAreClean(): boolean {
-    return this.stmts.getMeta.get(PAGES_CLEAN_KEY) !== undefined;
+    return this.pagesCleanUntil() !== undefined;
+  }
+
+  private pagesCleanUntil(): string | undefined {
+    return (this.stmts.getMeta.get(PAGES_CLEAN_KEY) as { value: string } | undefined)?.value;
+  }
+
+  /**
+   * Version 0.9.0 opens the store too, and leaves what it deletes readable in the pages. It says
+   * nothing of itself, but it wrote or removed a session after this version did its last work.
+   * After removals alone the cleaning has no session to read, so only its last part is due again.
+   */
+  private doubtPages(): void {
+    const clean = this.pagesCleanUntil();
+    if (clean === undefined) return;
+    const record = this.historyCleaning();
+    const own = record?.ownUntil && record.ownUntil > clean ? record.ownUntil : clean;
+    const newer = (table: string, column: string) =>
+      this.db.prepare(`SELECT 1 FROM ${table} WHERE ${column} > ? LIMIT 1`).get(own) !== undefined;
+    const wrote = newer('sessions', 'updated_at');
+    if (!wrote && !newer('session_tombstones', 'deleted_at')) return;
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM meta WHERE key = ?').run(PAGES_CLEAN_KEY);
+      if (!wrote && record?.phase === 'done')
+        this.saveHistoryCleaning({
+          ...record,
+          phase: 'pages',
+          since: own,
+          ownUntil: new Date().toISOString(),
+        });
+    });
   }
 
   /**
@@ -2354,6 +2407,13 @@ export class SqliteStore implements SalidiumStore {
   }
 
   close(): void {
+    try {
+      // Up to here this version did all the writing, see `doubtPages`.
+      if (this.isWriter && this.db.isOpen && this.pagesAreClean())
+        this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+    } catch {
+      // Then the pages are only written anew once more than they had to be.
+    }
     this.db.close();
   }
 }

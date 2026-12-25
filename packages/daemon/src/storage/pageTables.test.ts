@@ -1,9 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { SessionSummary } from '@salidium/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Logger } from '../logging/logger.ts';
+import { HistoryCleaning } from '../sessions/historyCleaning.ts';
 import { optimizeStoreLayout } from './optimizeStore.ts';
 import { PageTables } from './pageTables.ts';
 import { SqliteStore } from './sqliteStore.ts';
@@ -211,6 +213,40 @@ describe('a store that 0.9.0 wrote', () => {
     expect(allTables()).not.toContain('session_rows');
   });
 
+  it('is measured without them by a command that only reads', () => {
+    asOlder();
+    const { store, close } = open({ readOnly: true });
+    expect(store.storageComposition().sessions).toBe(1);
+    expect(store.previewStorageDeletion({ kind: 'all' }).sessions).toBe(1);
+    close();
+  });
+
+  it('opens on a full disk without them, and gets all of them at the next start', () => {
+    asOlder();
+    const { exec } = DatabaseSync.prototype;
+    const disk = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (sql.includes('session_words')) {
+        exec.call(this, 'CREATE TABLE session_put_away (id TEXT)');
+        throw Object.assign(new Error('database or disk is full'), { errcode: 13 });
+      }
+      return exec.call(this, sql);
+    });
+    const full = open();
+    disk.mockRestore();
+    expect(full.store.listSessions()).toHaveLength(1);
+    expect(full.pages.putAway('a', AT, AT)).toBe(false);
+    full.close();
+    expect(allTables()).not.toContain('session_put_away');
+
+    const later = open();
+    fill(later, 'a');
+    expect(later.pages.putAwayOf('a')).toBeDefined();
+    later.close();
+  });
+
   it('gets the tables when a daemon opens it, without a new version', () => {
     const version = () =>
       raw((db) => db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value);
@@ -255,6 +291,150 @@ describe('a store that 0.9.0 wrote', () => {
     expect(store.eraseForgotten()).toBe(true);
     opened.close();
     expect(count('session_words')).toBe(0);
+  });
+});
+
+describe('what a deletion leaves readable in the file', () => {
+  const secret = (i: number) => `zebra${i}quartz`;
+  /** Sessions large enough that their entries fill pages, which are then split and joined. */
+  function write(store: SqliteStore, from: number, until: number): void {
+    for (let i = from; i < until; i++) {
+      store.upsertSession({ ...summary(`s${i}`), title: secret(i) });
+      const words = (n: number) => `${secret(i)} ${'words '.repeat(5 + n * 9)}`;
+      store.insertChanges(
+        Array.from({ length: 8 }, (_, n) => ({
+          sessionId: `s${i}`,
+          seq: n,
+          ordinal: 0,
+          ts: AT,
+          facet: 'work',
+          summary: words((i * 7 + n * 13) % 20),
+          epistemic: 'observed',
+        })) as never,
+        'r',
+      );
+    }
+  }
+  const traces = (ids: number[]) => {
+    const files = [path, `${path}-wal`].filter((file) => existsSync(file));
+    const bytes = Buffer.concat(files.map((file) => readFileSync(file)));
+    return ids.filter((i) => bytes.includes(secret(i)));
+  };
+  const thirds = Array.from({ length: 50 }, (_, i) => i * 3);
+
+  /** As 0.9.0 does it, which knows of no mark and does not overwrite what it deletes. */
+  function forgetAsOlder(ids: number[], at = new Date(Date.now() + 1_000).toISOString()): void {
+    raw((db) => {
+      db.exec('PRAGMA secure_delete = OFF');
+      for (const i of ids) {
+        db.exec(`INSERT INTO session_tombstones VALUES ('s${i}', '${at}', '${at}', 'forgotten')`);
+        for (const [table, key] of [
+          ['changes', 'session_id'],
+          ['sessions', 'id'],
+        ])
+          db.exec(`DELETE FROM ${table} WHERE ${key} = 's${i}'`);
+      }
+    });
+  }
+
+  it('is nothing after the store was compacted', () => {
+    const { store, close } = open();
+    write(store, 0, 150);
+    close();
+    asLoose();
+    optimizeStoreLayout(path, { availableBytes: Number.MAX_SAFE_INTEGER });
+    const compacted = new SqliteStore(path);
+    expect(compacted.pagesAreClean()).toBe(true);
+    for (const i of thirds) compacted.forgetSession(`s${i}`);
+    compacted.eraseRemoved();
+    compacted.close();
+    expect(traces(thirds)).toEqual([]);
+    expect(traces([1])).toEqual([1]);
+  });
+
+  it('is nothing after 0.9.0 deleted, once this version cleans again', () => {
+    const { store, close } = open();
+    write(store, 0, 150);
+    close();
+    forgetAsOlder(thirds);
+    expect(traces(thirds).length).toBeGreaterThan(0);
+    const again = new SqliteStore(path);
+    expect(again.pagesAreClean()).toBe(false);
+    again.eraseRemoved();
+    expect(again.pagesAreClean()).toBe(true);
+    again.close();
+    expect(traces(thirds)).toEqual([]);
+  });
+
+  it('is cleaned by the daemon after 0.9.0 deleted, without going over the sessions', async () => {
+    const clean = async () => {
+      const store = new SqliteStore(path);
+      const read = vi.spyOn(store, 'eventsAfter');
+      const cleaning = new HistoryCleaning({
+        store,
+        log: { debug() {}, info() {}, warn() {}, error() {} } as unknown as Logger,
+        isPaused: () => false,
+        isQuiet: () => true,
+        release: () => true,
+      });
+      cleaning.start();
+      await cleaning.settled();
+      cleaning.leave();
+      const result = [store.pagesAreClean(), store.historyCleaning()?.phase, read.mock.calls];
+      store.close();
+      return result;
+    };
+    const { store, close } = open();
+    write(store, 0, 150);
+    close();
+    await clean();
+    forgetAsOlder(thirds);
+    expect(traces(thirds).length).toBeGreaterThan(0);
+    expect(await clean()).toEqual([true, 'done', []]);
+    expect(traces(thirds)).toEqual([]);
+  });
+
+  it('is looked for again only when an older version wrote or deleted', () => {
+    const done = {
+      redactionVersion: '1',
+      phase: 'done' as const,
+      afterSession: 's9',
+      changedSessions: 0,
+      changedEvents: 0,
+      failedSessions: 0,
+      ownUntil: AT,
+    };
+    const { store, close } = open();
+    write(store, 0, 10);
+    store.forgetSession('s0');
+    store.saveHistoryCleaning(done);
+    close();
+    // What this version wrote and deleted itself is no reason.
+    let next = new SqliteStore(path);
+    expect(next.pagesAreClean()).toBe(true);
+    expect(next.historyCleaning()).toEqual(done);
+    write(next, 10, 12);
+    next.forgetSession('s1');
+    next.close();
+    new SqliteStore(path, { readOnly: true }).close();
+
+    // Deletions alone leave the cleaning no session to read, so its last part is due again.
+    forgetAsOlder([2]);
+    next = new SqliteStore(path);
+    expect(next.pagesAreClean()).toBe(false);
+    expect(next.historyCleaning()).toMatchObject({ phase: 'pages', afterSession: 's9' });
+    next.saveHistoryCleaning(done);
+    next.rebuildPages();
+    next.close();
+
+    // A session that it wrote is read, and the pages come after that by themselves.
+    raw((db) =>
+      db.exec("UPDATE sessions SET updated_at = '2100-01-01T00:00:00.000Z' WHERE id = 's5'"),
+    );
+    next = new SqliteStore(path);
+    expect(next.pagesAreClean()).toBe(false);
+    expect(next.historyCleaning()).toEqual(done);
+    next.close();
   });
 });
 

@@ -532,7 +532,7 @@ export function optimizeStoreLayout(
     let checkpointRows = 0;
     try {
       target.exec(
-        'PRAGMA journal_mode = DELETE; PRAGMA synchronous = OFF; PRAGMA foreign_keys = OFF; PRAGMA temp_store = FILE; PRAGMA cache_size = -32768; PRAGMA mmap_size = 0; PRAGMA threads = 1;',
+        'PRAGMA secure_delete = ON; PRAGMA journal_mode = DELETE; PRAGMA synchronous = OFF; PRAGMA foreign_keys = OFF; PRAGMA temp_store = FILE; PRAGMA cache_size = -32768; PRAGMA mmap_size = 0; PRAGMA threads = 1;',
       );
       target.prepare('ATTACH DATABASE ? AS source').run(path);
       target.exec('PRAGMA source.cache_size = -32768; PRAGMA source.mmap_size = 0;');

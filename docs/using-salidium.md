@@ -126,6 +126,9 @@ Version 0.9.0 could forget that choice at a restart, and an update cannot know w
 Version 0.9.0 can open the store again. Before you go back, let this version run once more after
 your last deletion: if it was stopped in the middle, 0.9.0 does not erase the rest.
 
+What 0.9.0 deletes stays readable inside the store file until this version runs again and removes it.
+For a store larger than 2 GB, run `salidium storage compact` then.
+
 ### Upgrading from 0.3.0
 
 Install 0.4.x normally and keep the same `SALIDIUM_HOME`. The first 0.4.x daemon start upgrades the
