@@ -229,7 +229,7 @@ describe('Daemon security hardening: static boundary, companion privilege isolat
         ['GET', '/api/explorer/search?repoId=0123456789abcdef&q=render'],
         ['GET', '/api/explorer/sessions/sec-canary-sess/attribution'],
         ['POST', '/api/explorer/repos/register', JSON.stringify({ path: repoDir })],
-        ['POST', '/api/sessions/sec-canary-sess/ask', JSON.stringify({ question: 'what failed?' })],
+        ['POST', '/api/sessions/sec-canary-sess/another-agent', JSON.stringify({})],
         ['POST', '/hooks/claude-code', JSON.stringify({})],
         ['GET', '/consumer/v1/sessions'],
       ];

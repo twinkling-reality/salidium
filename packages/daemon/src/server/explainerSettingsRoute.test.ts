@@ -58,7 +58,7 @@ beforeAll(async () => {
     token: TOKEN,
     port: () => (server.address() as AddressInfo).port,
     info: () => ({}) as DaemonInfo,
-    // Only the routes this file calls; the personalization ones have a test of their own.
+    // Only the routes this file calls; those of the saved terms have a test of their own.
     settings: {
       explainer: answer,
       setExplainerSettings: (change) => {

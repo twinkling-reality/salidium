@@ -303,10 +303,10 @@ export class ApiClient {
     return PersonalizationSettingsSchema.parse(await this.get('/api/settings/personalization'));
   }
 
-  async deletePersonalizationSettings(expectedRevision: string): Promise<PersonalizationSettings> {
+  async deletePersonalizationSettings(): Promise<PersonalizationSettings> {
     const res = await fetch('/api/settings/personalization', {
       method: 'DELETE',
-      headers: { ...this.headers(), 'If-Match': expectedRevision },
+      headers: this.headers(),
     });
     if (res.status === 401) {
       this.onUnauthorized?.();

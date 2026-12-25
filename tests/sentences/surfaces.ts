@@ -28,7 +28,6 @@ import {
   toSessionReport,
 } from '../../packages/daemon/src/consumer/report.ts';
 import { createConsumerRoutes } from '../../packages/daemon/src/consumer/routes.ts';
-import { buildAskEvidencePacket } from '../../packages/daemon/src/enrich/askSession.ts';
 import { buildEvidence } from '../../packages/daemon/src/enrich/explainer.ts';
 import { computeSessionFreshness } from '../../packages/daemon/src/links/sessionLinks.ts';
 import { SqliteStore } from '../../packages/daemon/src/storage/sqliteStore.ts';
@@ -261,10 +260,6 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
     ),
   );
   say('consumer.entry', `filesChanged: ${entry.counts.filesChanged}`);
-  const question = { question: 'Is everything verified?' };
-  const packet = JSON.parse(buildAskEvidencePacket(state, question, null, now).evidenceJson);
-  say('ask.packet', `${packet.session.verdict}. ${packet.session.verdictBecause ?? ''}`);
-  for (const { text } of packet.evidenceCatalog) say('ask.packet', text);
   say('explainer', JSON.stringify(JSON.parse(buildEvidence(state)).checks));
   say('freshness', computeSessionFreshness(state, [], { now }).summary);
 
@@ -308,11 +303,6 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
         unchecked: spec.brief?.move3Verification?.unverifiedCount,
       },
       { where: 'consumer.entry', changed: entry.counts.filesChanged },
-      {
-        where: 'ask.packet',
-        changed: packet.session.filesChanged,
-        unchecked: packet.session.unverifiedFiles,
-      },
       { where: 'check-session', unchecked: drift.unverifiedFiles.length },
     ],
   };

@@ -1,6 +1,5 @@
 import type { HookedCall } from '@salidium/adapter-kit';
 import {
-  applyEvent,
   cloneState,
   createInitialState,
   effectiveStatus,
@@ -161,9 +160,6 @@ export class SessionRegistry {
   /** Results that came before their calls, which may be of a pause, until the calls say when they began. */
   private readonly heldResults = new Map<string, CanonicalEvent[]>();
   private readonly readCache = new Map<string, RunState>();
-  private lastTimeState:
-    | { sessionId: string; ts: string; latestSeq: number; state: RunState }
-    | undefined;
   /**
    * The stop every coordinator is loaded with. Held here rather than read from the store on each
    * load: it is one value for the whole daemon, and a coordinator is created on the ingest path.
@@ -704,46 +700,6 @@ export class SessionRegistry {
     return { state: base, changes: this.store.changesRange(sessionId, -1, seq) };
   }
 
-  /**
-   * State as of wall-clock time `ts`: replays every stored event with `event.ts <= ts` in seq
-   * order from an empty state. Ingest order can differ from time order across sources (main
-   * transcript, subagent transcripts, hooks), so time-based scrubbing cannot use seq checkpoints.
-   * Events are compact; even long sessions replay in well under a second.
-   */
-  stateAtTime(sessionId: string, ts: string): { state: RunState } | undefined {
-    const c =
-      this.live.get(sessionId) ??
-      (this.store.getSession(sessionId) ? this.get(sessionId) : undefined);
-    if (!c) return undefined;
-    c.flush();
-    const memo = this.lastTimeState;
-    if (
-      memo &&
-      memo.sessionId === sessionId &&
-      memo.ts === ts &&
-      memo.latestSeq === c.state.latestSeq
-    ) {
-      return { state: memo.state };
-    }
-    const base = createInitialState({
-      sessionId,
-      provider: c.state.provider,
-      providerSessionId: c.state.providerSessionId,
-      cwd: c.state.cwd,
-    });
-    const PAGE = 5000;
-    let cursor = -1;
-    for (;;) {
-      const page = this.store.eventsAfter(sessionId, cursor, undefined, PAGE);
-      if (page.length === 0) break;
-      for (const e of page) if (e.ts <= ts) applyEvent(base, e);
-      cursor = page[page.length - 1]?.seq ?? cursor;
-      if (page.length < PAGE) break;
-    }
-    this.lastTimeState = { sessionId, ts, latestSeq: c.state.latestSeq, state: base };
-    return { state: base };
-  }
-
   eventsAfter(
     sessionId: string,
     afterSeq: number,
@@ -994,7 +950,6 @@ export class SessionRegistry {
    */
   release(sessionId: string): boolean {
     this.readCache.delete(sessionId);
-    if (this.lastTimeState?.sessionId === sessionId) this.lastTimeState = undefined;
     const c = this.live.get(sessionId);
     if (!c) return true;
     if (!c.flush()) return false;

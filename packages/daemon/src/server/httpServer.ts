@@ -31,12 +31,8 @@ import type {
   OperationalConfigPatch,
   OperationsOverview,
   PersonalizationSettings,
-  PersonalizationSettingsRequest,
-  PersonalizedExplanation,
   QueueInspection,
   SemanticChange,
-  SessionAskRequest,
-  SessionAskResponse,
   SessionSummary,
   StorageCompactResult,
   StorageComposition,
@@ -46,19 +42,16 @@ import type {
   StreamMessage,
 } from '@salidium/protocol';
 import {
-  CanonicalTimestampSchema,
   CollectionControlRequestSchema,
   ExplainerSettingsRequestSchema,
   OperationalConfigPatchSchema,
-  PersonalizationSettingsRequestSchema,
-  SessionAskRequestSchema,
   StorageDeletionRequestSchema,
   StorageDeletionScopeSchema,
 } from '@salidium/protocol';
 import { type CompanionConfig, companionBindHost } from '../companion/config.ts';
 import type { CompanionCredentialVerifier } from '../companion/credentials.ts';
 import type { CompanionStatus, CompanionTlsMaterial } from '../companion/listener.ts';
-import { EMPTY_PERSONALIZATION } from '../config/personalization.ts';
+import { NO_TERMS } from '../config/personalization.ts';
 import { type createConsumerRoutes, MAX_FEED_BUFFER_BYTES } from '../consumer/routes.ts';
 import { type createExplorerRoutes, isExplorerPath } from '../explorer/routes.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
@@ -133,37 +126,7 @@ export interface HttpServerDeps {
     /** Installed local models, asked of the loopback Ollama only when the settings UI needs them. */
     ollamaModels?: () => Promise<OllamaModels>;
     personalization: () => PersonalizationSettings;
-    setPersonalization: (
-      settings: PersonalizationSettingsRequest,
-      expectedRevision: string | undefined,
-    ) => PersonalizationSettings | 'conflict';
-    deletePersonalization: (
-      expectedRevision: string | undefined,
-    ) => PersonalizationSettings | 'conflict';
-    personalize: (
-      sessionId: string,
-    ) => Promise<
-      | { status: 'generated'; presentation: PersonalizedExplanation }
-      | { status: 'disabled' | 'unavailable' | 'failed' | 'not-found' | 'stale' }
-    >;
-    askSession?: (
-      sessionId: string,
-      request: SessionAskRequest,
-      signal?: AbortSignal,
-    ) => Promise<
-      | { status: 'generated'; answer: SessionAskResponse }
-      | {
-          status:
-            | 'not-found'
-            | 'disabled'
-            | 'hosted-refused'
-            | 'unavailable'
-            | 'busy'
-            | 'timeout'
-            | 'aborted'
-            | 'failed';
-        }
-    >;
+    deletePersonalization: () => PersonalizationSettings;
   };
   /**
    * The read-only consumer contract under `/consumer/v1`. Optional for the same reason as
@@ -984,41 +947,10 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     }
 
     if (url.pathname === '/api/settings/personalization' && deps.settings) {
-      // The note is the owner's own. A page on a paired device asks for the setting at its start.
+      // Whether there are such terms is the owner's to know. A page on a paired device asks at its start.
       if (req.method === 'GET')
-        return json(
-          res,
-          200,
-          authRealm === 'owner' ? deps.settings.personalization() : EMPTY_PERSONALIZATION,
-        );
-      if (req.method === 'PUT') {
-        const body = await readBody(req, MAX_SETTINGS_BODY_BYTES);
-        let payload: unknown;
-        try {
-          payload = JSON.parse(body);
-        } catch {
-          return json(res, 400, { error: 'invalid json' });
-        }
-        const parsed = PersonalizationSettingsRequestSchema.safeParse(payload);
-        if (!parsed.success) return json(res, 400, { error: 'invalid personalization profile' });
-        const expected = req.headers['if-match'];
-        const result = deps.settings.setPersonalization(
-          parsed.data,
-          typeof expected === 'string' ? expected : undefined,
-        );
-        return result === 'conflict'
-          ? json(res, 409, { error: 'personalization revision changed' })
-          : json(res, 200, result);
-      }
-      if (req.method === 'DELETE') {
-        const expected = req.headers['if-match'];
-        const result = deps.settings.deletePersonalization(
-          typeof expected === 'string' ? expected : undefined,
-        );
-        return result === 'conflict'
-          ? json(res, 409, { error: 'personalization revision changed' })
-          : json(res, 200, result);
-      }
+        return json(res, 200, authRealm === 'owner' ? deps.settings.personalization() : NO_TERMS);
+      if (req.method === 'DELETE') return json(res, 200, deps.settings.deletePersonalization());
       return json(res, 405, { error: 'method not allowed' });
     }
 
@@ -1050,81 +982,6 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         const erased = await registry.eraseForgotten().catch(() => false);
         if (!erased) leftBehind.push(REST_IS_ERASED_LATER);
         return json(res, 200, { ok: true, ...(leftBehind.length > 0 ? { leftBehind } : {}) });
-      }
-      if (req.method === 'POST' && rest === 'personalized-presentation' && deps.settings) {
-        const result = await deps.settings.personalize(sessionId);
-        if (result.status === 'generated') return json(res, 200, result.presentation);
-        if (result.status === 'not-found') return json(res, 404, { error: 'unknown session' });
-        if (result.status === 'stale')
-          return json(res, 409, { error: 'personalization changed while generating' });
-        if (result.status === 'disabled')
-          return json(res, 409, { error: 'written Why and How is local only' });
-        if (result.status === 'unavailable')
-          return json(res, 409, {
-            error: 'a generated explanation and enabled profile are required',
-          });
-        return json(res, 502, { error: 'personalized presentation failed' });
-      }
-      if (req.method === 'POST' && rest === 'ask' && deps.settings?.askSession) {
-        let body: string;
-        try {
-          body = await readBody(req, MAX_SETTINGS_BODY_BYTES);
-        } catch {
-          return json(res, 413, { error: 'question payload too large' });
-        }
-        let payload: unknown;
-        try {
-          payload = JSON.parse(body);
-        } catch {
-          return json(res, 400, { error: 'invalid json' });
-        }
-        const parsed = SessionAskRequestSchema.safeParse(payload);
-        if (!parsed.success) return json(res, 400, { error: 'invalid question request' });
-        const controller = new AbortController();
-        const onClose = () => {
-          if (!res.writableEnded) controller.abort();
-        };
-        res.on('close', onClose);
-        try {
-          const result = await deps.settings.askSession(sessionId, parsed.data, controller.signal);
-          if (res.writableEnded) return;
-          if (result.status === 'generated') return json(res, 200, result.answer);
-          if (result.status === 'not-found') return json(res, 404, { error: 'unknown session' });
-          if (result.status === 'disabled')
-            return json(res, 409, {
-              code: 'local-only',
-              error: 'Model synthesis is off in Local only mode.',
-            });
-          if (result.status === 'hosted-refused')
-            return json(res, 409, {
-              code: 'hosted-refused',
-              error:
-                'Hosted models do not run on OpenCode sessions. Select a local Ollama model in Settings > Models.',
-            });
-          if (result.status === 'unavailable')
-            return json(res, 409, {
-              code: 'unavailable',
-              error: 'No configured model backend is available.',
-            });
-          if (result.status === 'busy')
-            return json(res, 429, {
-              code: 'busy',
-              error: 'Another model call is already running. Try again in a moment.',
-            });
-          if (result.status === 'timeout')
-            return json(res, 504, {
-              code: 'timeout',
-              error: 'Model synthesis timed out before returning an answer.',
-            });
-          if (result.status === 'aborted')
-            return json(res, 499, { code: 'failed', error: 'Request canceled.' });
-          return json(res, 502, {
-            code: 'failed',
-            error: 'Model synthesis could not produce a grounded answer.',
-          });
-        } finally {
-          res.off('close', onClose);
-        }
       }
       if (req.method !== 'GET' && req.method !== 'HEAD')
         return json(res, 405, { error: 'method not allowed' });
@@ -1214,15 +1071,9 @@ export function createHttpServer(deps: HttpServerDeps): Server {
           });
         }
         case rest === 'state': {
-          const atTime = url.searchParams.get('atTime');
-          if (atTime) {
-            if (!CanonicalTimestampSchema.safeParse(atTime).success)
-              return json(res, 400, { error: 'atTime must be a UTC timestamp with milliseconds' });
-            const r = registry.stateAtTime(sessionId, atTime);
-            return r
-              ? json(res, 200, { state: r.state, seq: r.state.latestSeq, atTime })
-              : json(res, 404, { error: 'unknown session' });
-          }
+          // A page of 0.9.0 asks so. The state of now would be a wrong answer.
+          if (url.searchParams.has('atTime'))
+            return json(res, 410, { error: 'the state at a time is no longer available' });
           const at = Number(url.searchParams.get('at') ?? Number.MAX_SAFE_INTEGER);
           const r = registry.stateAt(sessionId, at);
           return r
@@ -1238,11 +1089,6 @@ export function createHttpServer(deps: HttpServerDeps): Server {
             200,
             registry.eventsAfter(sessionId, after, until ? Number(until) : undefined, limit),
           );
-        }
-        case rest === 'changes': {
-          const after = Number(url.searchParams.get('after') ?? -1);
-          const until = Number(url.searchParams.get('until') ?? Number.MAX_SAFE_INTEGER);
-          return json(res, 200, registry.changesRange(sessionId, after, until));
         }
         case rest === 'stream': {
           return streamSession(res, sessionId, Number(url.searchParams.get('after') ?? -1));
@@ -1486,7 +1332,6 @@ function isAllowedCompanionApiPath(pathname: string): boolean {
     rest === 'brief' ||
     rest === 'links' ||
     rest === 'events' ||
-    rest === 'changes' ||
     rest === 'state' ||
     rest === 'stream' ||
     rest === 'page' ||

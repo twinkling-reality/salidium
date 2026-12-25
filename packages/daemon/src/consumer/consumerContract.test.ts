@@ -437,7 +437,7 @@ describe('consumer credential boundary', () => {
       ['PUT', '/api/operations/config'],
       ['PUT', '/api/settings/explainer'],
       ['PUT', '/api/collection'],
-      ['POST', `/api/sessions/${encodeURIComponent(VERIFIED_ID)}/personalized-presentation`],
+      ['POST', `/api/sessions/${encodeURIComponent(VERIFIED_ID)}/another-agent`],
       ['POST', '/api/operations/maintenance/drain'],
       ['POST', '/hooks/claude-code'],
     ];

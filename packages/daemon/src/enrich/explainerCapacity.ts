@@ -1,8 +1,8 @@
 /** Built-in generator output is rejected before it can grow memory or reach JSON parsing. */
 export const MAX_EXPLAINER_OUTPUT_BYTES = 128 * 1024;
 /**
- * A hard ceiling on concurrent generator calls shared by explanations and presentation-only
- * personalization, whether the generator is a CLI process or a loopback Ollama request.
+ * A hard ceiling on concurrent generator calls, whether the generator is a CLI process or a loopback
+ * Ollama request.
  */
 export const MAX_EXPLAINER_PROCESSES = 2;
 

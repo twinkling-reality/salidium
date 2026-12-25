@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DaemonInfo, ExplainerSettings, PersonalizationSettings } from '@salidium/protocol';
 import { PersonalizationSettingsSchema } from '@salidium/protocol';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { NO_TERMS } from '../config/personalization.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
@@ -17,14 +18,7 @@ let store: SqliteStore;
 let registry: SessionRegistry;
 let server: Server;
 let base: string;
-let profile: PersonalizationSettings;
-
-const EMPTY: PersonalizationSettings = {
-  version: 2,
-  enabled: false,
-  revision: 'none',
-  profile: { guidance: '' },
-};
+let saved: PersonalizationSettings = { ...NO_TERMS, revision: 'saved' };
 
 const EXPLAINER: ExplainerSettings = {
   cadence: 'off',
@@ -46,7 +40,6 @@ beforeAll(async () => {
   directory = mkdtempSync(join(tmpdir(), 'salidium-personalization-route-'));
   store = new SqliteStore(join(directory, 'test.db'));
   registry = new SessionRegistry(store);
-  profile = structuredClone(EMPTY);
   server = createHttpServer({
     registry,
     hooks: { handle: () => 0 } as unknown as HookIngress,
@@ -56,18 +49,11 @@ beforeAll(async () => {
     settings: {
       explainer: () => EXPLAINER,
       setExplainerSettings: () => EXPLAINER,
-      personalization: () => profile,
-      setPersonalization: (request, expected) => {
-        if (expected !== profile.revision) return 'conflict';
-        profile = { version: 2, revision: 'revision-2', ...request };
-        return profile;
+      personalization: () => saved,
+      deletePersonalization: () => {
+        saved = NO_TERMS;
+        return saved;
       },
-      deletePersonalization: (expected) => {
-        if (expected !== profile.revision) return 'conflict';
-        profile = structuredClone(EMPTY);
-        return profile;
-      },
-      personalize: async () => ({ status: 'not-found' }),
     },
     log: { info: () => {}, warn: () => {}, debug: () => {}, error: () => {} } as never,
   });
@@ -82,51 +68,41 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-function call(method: string, body?: unknown, revision?: string): Promise<Response> {
-  return fetch(`${base}/api/settings/personalization`, {
+function call(method: string, path = '/api/settings/personalization', body?: string) {
+  return fetch(`${base}${path}`, {
     method,
-    headers: {
-      Authorization: `Bearer ${TOKEN}`,
-      'Content-Type': 'application/json',
-      ...(revision ? { 'If-Match': revision } : {}),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    // A page of 0.9.0 sends the number that the terms had.
+    headers: { Authorization: `Bearer ${TOKEN}`, 'If-Match': 'a1' },
+    ...(body === undefined ? {} : { body }),
   });
 }
 
-describe('the personalization routes', () => {
-  it('reads the local disabled default', async () => {
-    const response = await call('GET');
-    expect(response.status).toBe(200);
-    expect(PersonalizationSettingsSchema.parse(await response.json())).toEqual(EMPTY);
-  });
-
-  it('requires the current revision and rejects stale tabs', async () => {
-    const request = {
-      enabled: true,
-      profile: {
-        guidance: 'I run payment operations. Use logistics examples. Call jobs workers.',
-      },
-    };
-    expect((await call('PUT', request, 'stale')).status).toBe(409);
-    const saved = await call('PUT', request, 'none');
-    expect(saved.status).toBe(200);
-    expect(PersonalizationSettingsSchema.parse(await saved.json()).enabled).toBe(true);
-    expect((await call('PUT', request, 'none')).status).toBe(409);
-  });
-
-  it('deletes only against the current revision and needs authentication', async () => {
-    expect((await call('DELETE', undefined, 'stale')).status).toBe(409);
-    expect((await call('DELETE', undefined, 'revision-2')).status).toBe(200);
-    expect(profile).toEqual(EMPTY);
-    expect((await fetch(`${base}/api/settings/personalization`)).status).toBe(401);
-  });
-
-  it('maps a missing session to 404 on the explicit generation route', async () => {
-    const response = await fetch(`${base}/api/sessions/missing/personalized-presentation`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${TOKEN}` },
-    });
-    expect(response.status).toBe(404);
-  });
+it('says whether terms are saved, deletes them, and takes no new ones', async () => {
+  const read = async () => PersonalizationSettingsSchema.parse(await (await call('GET')).json());
+  expect((await read()).revision).toBe('saved');
+  expect((await call('PUT', undefined, '{"enabled":false,"profile":{"guidance":""}}')).status).toBe(
+    405,
+  );
+  expect((await read()).revision).toBe('saved');
+  expect((await fetch(`${base}/api/settings/personalization`)).status).toBe(401);
+  expect((await call('DELETE')).status).toBe(200);
+  expect(await read()).toEqual(NO_TERMS);
 });
+
+it.each([
+  ['POST', '/ask', 405],
+  ['POST', '/personalized-presentation', 405],
+  ['GET', '/changes?after=-1', 404],
+  ['GET', '/state?atTime=2026-08-19T12:34:56.000Z', 410],
+])(
+  'refuses what a page of 0.9.0 still asks, and does not hang: %s %s',
+  async (method, way, status) => {
+    const answer = await call(
+      method,
+      `/api/sessions/codex%3As1${way}`,
+      method === 'POST' ? '{}' : undefined,
+    );
+    expect(answer.status).toBe(status);
+    expect(await answer.json()).toEqual({ error: expect.any(String) });
+  },
+);

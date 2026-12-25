@@ -9,7 +9,7 @@ import { codexProvider } from '@salidium/adapter-codex';
 import { type ProviderDescriptor, ProviderRegistry } from '@salidium/adapter-kit';
 import { openCodeProvider } from '@salidium/adapter-opencode';
 import type { ExperimentalContractEntry } from '@salidium/consumer-contract';
-import { REDUCER_VERSION, type RunState, redactAlways } from '@salidium/core';
+import { REDUCER_VERSION, redactAlways } from '@salidium/core';
 import { projectMapContractEntry } from '@salidium/project-map';
 import {
   type CollectionStatus,
@@ -25,7 +25,6 @@ import {
   type OperationalConfigPatch,
   type OperationsHealthSnapshot,
   type OperationsOverview,
-  type PersonalizationSettingsRequest,
   PROTOCOL_VERSION,
   parseSessionId,
   type StorageComposition,
@@ -34,13 +33,7 @@ import { companionConfigReader } from './companion/config.ts';
 import { CompanionCredentialVerifier } from './companion/credentials.ts';
 import { type CompanionStatus, createCompanionListener } from './companion/listener.ts';
 import { type DaemonConfig, daemonPaths, resolveDaemonConfig } from './config/daemonConfig.ts';
-import {
-  deletePersonalization,
-  EMPTY_PERSONALIZATION,
-  nextPersonalization,
-  readPersonalization,
-  writePersonalization,
-} from './config/personalization.ts';
+import { deleteTerms, savedTerms } from './config/personalization.ts';
 import { ConsumerCredentialVerifier } from './consumer/credentials.ts';
 import {
   consumerDiscovery,
@@ -50,7 +43,6 @@ import {
 } from './consumer/discovery.ts';
 import { createConsumerRoutes } from './consumer/routes.ts';
 import { type BarringMode, emptyAsked } from './enrich/askAnother.ts';
-import { type AskSessionAttempt, askSessionWithBackend } from './enrich/askSession.ts';
 import {
   type AnotherAgentDeps,
   ASKS_ANOTHER_AGENT,
@@ -63,7 +55,6 @@ import {
   explainedConfiguration,
 } from './enrich/explainerBackends.ts';
 import { listOllamaModels } from './enrich/ollamaBackend.ts';
-import { personalizeExplanation } from './enrich/personalizeExplanation.ts';
 import { structuralFindingsAllowed } from './enrich/structuralScope.ts';
 import { FileLocationEnricher } from './enrichers/fileLocation.ts';
 import { GitSnapshotEnricher } from './enrichers/gitSnapshot.ts';
@@ -433,19 +424,6 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   const stored = readSettings(config.home, (reason) =>
     log.warn('settings invalid; optional explanations disabled', { reason }),
   );
-  let personalization = readPersonalization(config.home, (reason) =>
-    log.warn('personalization invalid; profile ignored', { reason }),
-  );
-  const personalizationCalls = new Map<string, AbortController>();
-  const abortPersonalization = () => {
-    for (const controller of personalizationCalls.values()) controller.abort();
-    personalizationCalls.clear();
-  };
-  const askCalls = new Map<string, AbortController>();
-  const abortAskCalls = () => {
-    for (const controller of askCalls.values()) controller.abort();
-    askCalls.clear();
-  };
   const activeExplainer = () =>
     explainedConfiguration(stored.explainerBackend, stored.explainerModel, process.env);
   const registry = new SessionRegistry(store, {
@@ -1249,10 +1227,6 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         };
         writeSettings(config.home, candidate);
         Object.assign(stored, candidate);
-        if (effectiveCadence(stored.explainerCadence) === 'off') {
-          abortAskCalls();
-          abortPersonalization();
-        }
         if (barringMode()) pages.another?.stop();
         // The environment still outranks the choice; it is the choice that was stored, not the
         // effect. A reader who unsets the variable and restarts gets the stop they picked.
@@ -1268,94 +1242,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         });
         return explainerSettings();
       },
-      personalization: () => personalization,
-      setPersonalization: (
-        request: PersonalizationSettingsRequest,
-        expectedRevision: string | undefined,
-      ) => {
-        if (expectedRevision !== personalization.revision) return 'conflict';
-        const candidate = nextPersonalization(request);
-        writePersonalization(config.home, candidate);
-        abortPersonalization();
-        personalization = candidate;
-        log.info('personalization profile set', {
-          enabled: candidate.enabled,
-          revision: candidate.revision,
-        });
-        return personalization;
-      },
-      deletePersonalization: (expectedRevision: string | undefined) => {
-        if (expectedRevision !== personalization.revision) return 'conflict';
-        deletePersonalization(config.home);
-        abortPersonalization();
-        personalization = structuredClone(EMPTY_PERSONALIZATION);
-        log.info('personalization profile deleted');
-        return personalization;
-      },
-      personalize: async (sessionId) => {
-        const snapshot = registry.snapshot(sessionId, 0);
-        if (!snapshot) return { status: 'not-found' as const };
-        if (effectiveCadence(stored.explainerCadence) === 'off')
-          return { status: 'disabled' as const };
-        const profile = personalization;
-        const active = activeExplainer();
-        const previous = personalizationCalls.get(sessionId);
-        previous?.abort();
-        const controller = new AbortController();
-        personalizationCalls.set(sessionId, controller);
-        const result = await personalizeExplanation(snapshot.state as RunState, profile, {
-          mode: active.mode,
-          model: active.model,
-          signal: controller.signal,
-          onFailure: (reason) => log.warn('personalization generation failed', { reason }),
-        });
-        if (personalizationCalls.get(sessionId) === controller)
-          personalizationCalls.delete(sessionId);
-        if (profile.revision !== personalization.revision) return { status: 'stale' as const };
-        return result;
-      },
-      askSession: async (
-        sessionId,
-        request,
-        signal,
-      ): Promise<AskSessionAttempt | { status: 'not-found' }> => {
-        const snapshot = registry.snapshot(sessionId, 0);
-        if (!snapshot) return { status: 'not-found' as const };
-        const cadence = effectiveCadence(stored.explainerCadence);
-        const active = activeExplainer();
-        const previous = askCalls.get(sessionId);
-        previous?.abort();
-        const controller = new AbortController();
-        askCalls.set(sessionId, controller);
-        const onCallerAbort = () => controller.abort();
-        if (signal?.aborted) {
-          controller.abort();
-        } else {
-          signal?.addEventListener('abort', onCallerAbort, { once: true });
-        }
-        try {
-          let links: Parameters<typeof askSessionWithBackend>[2]['links'];
-          const linksResult = await sessionLinks({ sessionId, query: new URLSearchParams() });
-          if ('body' in linksResult) {
-            links = linksResult.body as unknown as NonNullable<
-              Parameters<typeof askSessionWithBackend>[2]['links']
-            >;
-          }
-          return await askSessionWithBackend(snapshot.state as RunState, request, {
-            cadence,
-            mode: active.mode,
-            storedBackend: stored.explainerBackend,
-            model: active.model,
-            links,
-            structural: scopedExplorer.getCachedSessionStructuralSummary(sessionId),
-            signal: controller.signal,
-            onFailure: (reason) => log.warn('session ask synthesis failed', { sessionId, reason }),
-          });
-        } finally {
-          signal?.removeEventListener('abort', onCallerAbort);
-          if (askCalls.get(sessionId) === controller) askCalls.delete(sessionId);
-        }
-      },
+      personalization: () => savedTerms(config.home),
+      deletePersonalization: () => deleteTerms(config.home),
     },
     explorer: scopedExplorer,
     log,
@@ -1416,8 +1304,6 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     noteRead();
     stopped = true;
     askingEnds.abort();
-    abortPersonalization();
-    abortAskCalls();
     if (retentionTimer) clearInterval(retentionTimer);
     if (usageBackfillRetryTimer) clearTimeout(usageBackfillRetryTimer);
     if (usageBackfillWorker) void usageBackfillWorker.terminate();

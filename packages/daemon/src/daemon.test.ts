@@ -321,16 +321,6 @@ describe('daemon', () => {
     }
   });
 
-  it('refuses to personalize an explanation while no model calls are allowed', async () => {
-    const id = `claude-code:${pid}`;
-    await waitFor(async () => (daemon.registry.snapshot(id, 0) ? true : undefined));
-    const answer = await api(`/api/sessions/${encodeURIComponent(id)}/personalized-presentation`, {
-      method: 'POST',
-      body: '{}',
-    });
-    expect(answer).toEqual({ status: 409, body: { error: 'written Why and How is local only' } });
-  });
-
   it('does not create a retention sweep under the default Forever policy', async () => {
     const home = join(tmp, 'retention-forever');
     const seeded = new SqliteStore(join(home, 'salidium.db'));
@@ -706,11 +696,7 @@ describe('daemon', () => {
     expect(before.summary.counts.reviewOpen).toBe(1);
     expect(after.summary.counts).toEqual({ ...before.summary.counts, reviewOpen: 0 });
     expect(after.seq).toBe(before.seq + 1);
-    const allChanges = (
-      await api<Array<{ facet: string; summary: string }>>(
-        `/api/sessions/${encodeURIComponent(sid)}/changes?after=-1`,
-      )
-    ).body;
+    const allChanges = after.changes;
     expect(allChanges.map((c) => c.summary)).toContain('Session ended');
     expect(allChanges.map((c) => c.summary)).toContain('Changed SessionManager.ts (+2 −1)');
   });

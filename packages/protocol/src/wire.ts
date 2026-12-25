@@ -12,7 +12,6 @@ import {
   ConcurrentCollisionRefSchema,
   type CrossLaneOverlap,
   CrossLaneOverlapSchema,
-  ExplanationEventSchema,
   type GroundedClaimItem,
   GroundedClaimItemSchema,
   type GroundedClaimKind,
@@ -689,43 +688,6 @@ export const PersonalizationSettingsSchema = z
   );
 export type PersonalizationSettings = z.infer<typeof PersonalizationSettingsSchema>;
 
-/** PUT /api/settings/personalization replaces the complete profile atomically. */
-export const PersonalizationSettingsRequestSchema = z
-  .object({
-    enabled: z.boolean(),
-    profile: PersonalizationProfileSchema,
-  })
-  .strict()
-  .refine(
-    (settings) => !settings.enabled || settings.profile.guidance !== '',
-    'enabled personalization requires guidance',
-  );
-export type PersonalizationSettingsRequest = z.infer<typeof PersonalizationSettingsRequestSchema>;
-
-/**
- * A personalized explanation is presentation, not evidence. It deliberately lacks event ids,
- * provenance and a stored sequence: the daemon returns it to the requesting browser and never
- * ingests it into the append-only session log.
- */
-export const PersonalizedExplanationSchema = ExplanationEventSchema.pick({
-  basedOnSeq: true,
-  model: true,
-  what: true,
-  why: true,
-  how: true,
-  approachChange: true,
-})
-  .extend({
-    generatedAt: CanonicalTimestampSchema,
-    profileRevision: z.string().min(1).max(80),
-    analogies: z.object({
-      why: z.string().max(300).nullable(),
-      how: z.string().max(300).nullable(),
-    }),
-  })
-  .strict();
-export type PersonalizedExplanation = z.infer<typeof PersonalizedExplanationSchema>;
-
 export const SessionAskCitationKindSchema = z.enum([
   'file',
   'check',
@@ -738,74 +700,3 @@ export const SessionAskCitationKindSchema = z.enum([
   'caller',
 ]);
 export type SessionAskCitationKind = z.infer<typeof SessionAskCitationKindSchema>;
-
-export const SessionAskCitationSchema = z
-  .object({
-    id: z.string().min(1).max(32),
-    kind: SessionAskCitationKindSchema,
-    label: z.string().min(1).max(200),
-    detail: z.string().max(400).optional(),
-    ref: z.string().min(1).max(500).optional(),
-    path: z.string().min(1).max(500).optional(),
-    epistemic: EpistemicSchema,
-  })
-  .strict();
-export type SessionAskCitation = z.infer<typeof SessionAskCitationSchema>;
-
-export const SessionAskEvidencePointSchema = z
-  .object({
-    statement: z.string().min(1).max(500),
-    citationIds: z.array(z.string().min(1).max(32)).max(8),
-  })
-  .strict();
-export type SessionAskEvidencePoint = z.infer<typeof SessionAskEvidencePointSchema>;
-
-export const SessionAskConfidenceSchema = z.enum(['supported', 'partial', 'insufficient']);
-export type SessionAskConfidence = z.infer<typeof SessionAskConfidenceSchema>;
-
-/**
- * POST /api/sessions/:id/ask request body.
- * Ephemeral single-turn synthesis over bounded, redacted session evidence.
- */
-export const SessionAskRequestSchema = z
-  .object({
-    question: z.string().trim().min(2).max(400),
-    focusPath: z.string().trim().min(1).max(500).optional(),
-    priorQuestion: z.string().trim().min(2).max(240).optional(),
-    priorRefs: z.array(z.string().trim().min(1).max(300)).max(8).optional(),
-  })
-  .strict();
-export type SessionAskRequest = z.infer<typeof SessionAskRequestSchema>;
-
-/**
- * Ephemeral model synthesis answer for one user question.
- * Never persisted into the session event log and never allowed to alter verdict, verification,
- * review, remaining items, or claim grounding.
- */
-export const SessionAskResponseSchema = z
-  .object({
-    question: z.string().min(1).max(400),
-    answer: z.string().min(1).max(2000),
-    confidence: SessionAskConfidenceSchema,
-    evidencePoints: z.array(SessionAskEvidencePointSchema).max(6),
-    citations: z.array(SessionAskCitationSchema).max(24),
-    gaps: z.array(z.string().min(1).max(300)).max(4),
-    suggestedFollowUpForAgent: z.string().min(1).max(600).nullable(),
-    epistemic: z.literal('explained'),
-    model: z.string().min(1).max(120),
-    backend: ExplainerRouteBackendSchema,
-    basedOnSeq: z.number().int().min(-1),
-    generatedAt: CanonicalTimestampSchema,
-  })
-  .strict();
-export type SessionAskResponse = z.infer<typeof SessionAskResponseSchema>;
-
-export const SessionAskErrorCodeSchema = z.enum([
-  'local-only',
-  'hosted-refused',
-  'unavailable',
-  'busy',
-  'timeout',
-  'failed',
-]);
-export type SessionAskErrorCode = z.infer<typeof SessionAskErrorCodeSchema>;

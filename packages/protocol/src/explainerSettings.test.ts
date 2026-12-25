@@ -4,7 +4,6 @@ import {
   ExplainerCadenceSchema,
   ExplainerSettingsRequestSchema,
   ExplainerSettingsSchema,
-  PersonalizationSettingsRequestSchema,
   PersonalizationSettingsSchema,
 } from './wire.ts';
 
@@ -102,30 +101,7 @@ describe('the personalization wire', () => {
       'I run payment operations. Use restaurant kitchens and logistics as examples. Call background jobs workers.',
   };
 
-  it('keeps the reader-authored guidance exact, strict, and bounded', () => {
-    expect(PersonalizationSettingsRequestSchema.parse({ enabled: true, profile })).toEqual({
-      enabled: true,
-      profile,
-    });
-    expect(
-      PersonalizationSettingsRequestSchema.safeParse({ enabled: true, profile, instructions: 'x' })
-        .success,
-    ).toBe(false);
-    expect(
-      PersonalizationSettingsRequestSchema.safeParse({
-        enabled: true,
-        profile: { guidance: 'x'.repeat(801) },
-      }).success,
-    ).toBe(false);
-    expect(
-      PersonalizationSettingsRequestSchema.safeParse({
-        enabled: true,
-        profile: { guidance: '   ' },
-      }).success,
-    ).toBe(false);
-  });
-
-  it('carries a server revision separately from the replace request', () => {
+  it('knows none only of a person without terms', () => {
     expect(
       PersonalizationSettingsSchema.parse({
         version: 2,

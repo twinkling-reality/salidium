@@ -522,17 +522,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   deletePersonalization: async () => {
     const api = get().api;
-    const current = get().personalization;
-    if (!api || !current) throw new Error('personalization is not loaded');
+    if (!api) throw new Error('not connected');
     personalizationLoadGeneration++;
-    try {
-      const personalization = await api.deletePersonalizationSettings(current.revision);
-      set({ personalization });
-    } catch (err) {
-      if (err instanceof Error && 'status' in err && err.status === 409)
-        get().loadPersonalization();
-      throw err;
-    }
+    set({ personalization: await api.deletePersonalizationSettings() });
   },
   setTheme: (theme) => {
     storageSet(THEME_KEY, theme);

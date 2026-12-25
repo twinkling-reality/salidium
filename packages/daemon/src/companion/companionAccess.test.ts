@@ -6,7 +6,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { EMPTY_PERSONALIZATION } from '../config/personalization.ts';
+import { NO_TERMS } from '../config/personalization.ts';
 import { createConsumerCredential } from '../consumer/credentials.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { MAX_DEVICE_STREAMS } from '../server/httpServer.ts';
@@ -209,19 +209,18 @@ describe('the companion listener', () => {
     }
   });
 
-  it('does not give the note a person wrote for their own explanations to a device', async () => {
-    const { device, daemon, port } = await startPaired();
+  it('does not tell a device that a person has terms of their own', async () => {
+    const { home, device, daemon, port } = await startPaired();
     const path = '/api/settings/personalization';
-    const saved = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
-      method: 'PUT',
-      headers: { ...bearer(daemon.token), 'If-Match': 'none', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true, profile: { guidance: 'I am new to payments.' } }),
+    writeFileSync(join(home, 'personalization.json'), '{}');
+    const own = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
+      headers: bearer(daemon.token),
     });
-    expect(saved.status).toBe(200);
+    expect(await own.json()).toEqual({ ...NO_TERMS, revision: 'saved' });
 
     const seen = await get(port, path, bearer(device.token));
     expect(seen.status).toBe(200);
-    expect(JSON.parse(seen.body)).toEqual(EMPTY_PERSONALIZATION);
+    expect(JSON.parse(seen.body)).toEqual(NO_TERMS);
   });
 
   it('does not carry the consumer contract or the project map, which are for this machine', async () => {

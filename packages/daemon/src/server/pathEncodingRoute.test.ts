@@ -83,7 +83,7 @@ describe('malformed percent-encoding in an owner path', () => {
     ['GET', (s) => `/api/sessions/${s}/state`],
     ['GET', (s) => `/api/sessions/${s}/stream`],
     ['DELETE', (s) => `/api/sessions/${s}`],
-    ['POST', (s) => `/api/sessions/${s}/personalized-presentation`],
+    ['PUT', (s) => `/api/sessions/${s}/put-away`],
     ['GET', (s) => `/api/sessions/claude-code%3Aknown/raw/${s}`],
     ['POST', (s) => `/api/operations/alerts/${s}/acknowledge`],
     ['DELETE', (s) => `/api/collection/hooks/${s}`],
@@ -132,7 +132,6 @@ describe('an unusual but well-encoded session id', () => {
     ['snapshot', '/snapshot', 'unknown session'],
     ['view', '/view', 'unknown session'],
     ['state', '/state', 'unknown session'],
-    ['state at a time', '/state?atTime=2026-08-01T00:00:00.000Z', 'unknown session'],
     ['stream', '/stream', 'unknown session'],
     ['raw record', '/raw/e1', 'unknown event'],
   ];
@@ -162,8 +161,6 @@ describe('a number in the query of a session that is not one', () => {
     ['events?after', -1],
     ['events?until', -1],
     ['events?limit', 0],
-    ['changes?after', -1],
-    ['changes?until', -1],
     ['stream?after', -1],
   ])('answers 400 for %s, and names it', async (query, least) => {
     warn.mockClear();
@@ -183,7 +180,6 @@ describe('a number in the query of a session that is not one', () => {
       'view?at=0',
       'state?at=0',
       'events?after=-1&until=4&limit=2',
-      'changes?after=-1&until=4',
     ])
       expect((await send('GET', `${session}/${query}`)).status, query).toBe(200);
   });

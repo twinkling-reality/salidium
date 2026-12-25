@@ -1,6 +1,5 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { RunState } from '@salidium/core';
 import type {
   DaemonInfo,
   SessionSnapshot,
@@ -137,26 +136,5 @@ describe('session stream replay safety', () => {
 
     expect((await streamRefusal(base, 10)).body.reason).toBe('history-gap');
     expect((await streamRefusal(base, 99)).body.reason).toBe('cursor-ahead');
-  });
-
-  it('rejects noncanonical time scrubs before asking the registry to replay', async () => {
-    const stateAtTime = vi.fn(() => ({ state: { latestSeq: 3 } as RunState }));
-    const base = await fixture({ stateAtTime });
-    for (const atTime of ['2026-08-19T12:34:56Z', '2026-08-19T08:34:56.000-04:00', 'not-a-time']) {
-      const response = await fetch(
-        `${base}/api/sessions/${encodeURIComponent('codex:s1')}/state?atTime=${encodeURIComponent(atTime)}`,
-        { headers: { Authorization: `Bearer ${TOKEN}` } },
-      );
-      expect(response.status, atTime).toBe(400);
-    }
-    expect(stateAtTime).not.toHaveBeenCalled();
-
-    const canonical = '2026-08-19T12:34:56.000Z';
-    const response = await fetch(
-      `${base}/api/sessions/${encodeURIComponent('codex:s1')}/state?atTime=${encodeURIComponent(canonical)}`,
-      { headers: { Authorization: `Bearer ${TOKEN}` } },
-    );
-    expect(response.status).toBe(200);
-    expect(stateAtTime).toHaveBeenCalledWith('codex:s1', canonical);
   });
 });
