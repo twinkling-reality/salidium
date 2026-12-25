@@ -12,7 +12,7 @@ import { Bar } from '../session/Bar.tsx';
 import { More } from '../session/More.tsx';
 import { NoticeLine } from '../session/NoticeLine.tsx';
 import { closeLast, say } from '../session/parts.tsx';
-import { Find, FindFromHere, useSearch } from './Find.tsx';
+import { Find, FindFromHere, useFound, useSearch } from './Find.tsx';
 import { usePutAway } from './PutAway.tsx';
 import { Rows } from './Rows.tsx';
 import { type Group, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
@@ -136,7 +136,8 @@ function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): vo
 
 function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> }) {
   const groups = useGroups(now);
-  const { word, found, searching, waiting, hidden } = useList();
+  const { waiting, hidden } = useList();
+  const { answer, why, isRunning, shown } = useFound();
   const listed = useAppStore((s) => s.sessionOrder.length);
   const [byProject, setByProject] = useState(isByProject);
   const choose = (to: boolean) => {
@@ -146,25 +147,28 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
   useSearch();
   useListKeys(main, groups);
   // Another word begins at the top of what was found for it.
-  const of = found?.word;
+  const of = shown?.of;
   const before = useRef(of);
   useLayoutEffect(() => {
     if (before.current !== of && main.current) main.current.scrollTop = 0;
     before.current = of;
   }, [main, of]);
-  const isFound = word.trim() !== '' && found !== undefined;
-  const count = isFound ? say.found(found) : say.many(listed + hidden, 'session');
-  const searched =
-    isFound && found.next !== undefined ? say.searching(found.of, listed + hidden) : undefined;
-  const unsearched = isFound ? (searched ?? say.unsearched(found)) : undefined;
-  const notes = isFound
-    ? [say.andMore(found.more ?? 0, 'session')]
-    : [say.newest(listed, listed + hidden), say.reading(waiting)];
+  const all = listed + hidden;
+  const count = answer
+    ? say.found(answer)
+    : isRunning
+      ? say.searching(0, all)
+      : say.many(all, 'session');
+  const unsearched =
+    answer && (answer.next === undefined ? say.unsearched(answer) : say.searching(answer.of, all));
+  const notes = shown
+    ? [say.andMore(shown.all.more ?? 0, 'session')]
+    : [say.newest(listed, all), say.reading(waiting)];
   return (
     <>
       <div className="sp-view">
-        <p role="status" aria-busy={searching}>
-          {count}
+        <p role="status" aria-busy={isRunning}>
+          {[why, count].filter(Boolean).join(' ')}
         </p>
         {[false, true].map((one) => (
           <button
@@ -182,7 +186,7 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
         box={main}
         groups={groups}
         byProject={byProject}
-        found={isFound ? found : undefined}
+        found={shown?.all}
         around={scrolled.session}
       />
       {notes.map(

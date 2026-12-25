@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
 import {
   EXAMPLE_NOW,
+  exampleFound,
   examplePages,
   exampleSummary,
   unreadableSummary,
@@ -60,6 +61,8 @@ async function openList(
     putAway: 204,
     pressed: [] as string[],
     found: undefined as Found | undefined,
+    /** The search answers only after this. */
+    searchedBy: Promise.resolve(),
     searched: [] as string[],
     tell: async (message: StreamMessage) => {
       // The rows can stand there before the page listens.
@@ -121,8 +124,9 @@ async function openList(
       json: { version: '1', total, waiting, ids: sessions.map(({ id }) => id), sessions },
     }),
   );
-  await page.route(/\/api\/sessions\/find/, (route) => {
+  await page.route(/\/api\/sessions\/find/, async (route) => {
     answers.searched.push(new URL(route.request().url()).searchParams.get('q') ?? '');
+    await answers.searchedBy;
     return route.fulfill(answers.found ? { json: answers.found } : { status: 500 });
   });
   await page.route(/\/put-away$/, (route) => {
@@ -342,6 +346,58 @@ test('the search shows where its word stands, and Esc brings everything back', a
   await page.goBack();
   await expect(field(page)).toHaveValue('cent');
   await expect(rows(page)).toHaveCount(2);
+});
+
+test('Enter opens a session only when it was found for the word in the field', async ({
+  page,
+  daemon,
+}) => {
+  const answers = await openList(page, daemon, summaries);
+  const status = page.locator('.sp-view [role="status"]');
+  const list = page.url();
+  const all = await rows(page).count();
+  const searchFor = async (word: string) => {
+    await field(page).fill(word);
+    await page.keyboard.press('Enter');
+  };
+  const nothingOpened = async () => {
+    await expect(field(page)).toBeFocused();
+    expect(page.url()).toBe(list);
+  };
+
+  // The search fails: these are all sessions, and none of them was found.
+  await searchFor('euro');
+  await expect(status).toContainText(say.notDone('search', 'error'));
+  await expect(rows(page)).toHaveCount(all);
+  await nothingOpened();
+
+  answers.found = exampleFound.none;
+  await searchFor(exampleFound.none.word);
+  await expect(status).toHaveText(say.found(exampleFound.none));
+  await expect(rows(page)).toHaveCount(0);
+  await nothingOpened();
+
+  // Pressed before the answer is there, it waits for it.
+  await field(page).fill('');
+  await expect(rows(page)).toHaveCount(all);
+  let answer = () => {};
+  answers.searchedBy = new Promise((done) => {
+    answer = done;
+  });
+  answers.found = {
+    word: 'cent',
+    of: 28,
+    hits: [{ id: failed.page.id, in: 'command', text: 'grep -rn "cent" src', project: 'ledger' }],
+    part: 0,
+    waiting: 0,
+  };
+  await searchFor('cent');
+  await expect.poll(() => answers.searched).toContain('cent');
+  await expect(status).toHaveText(say.searching(0, summaries.length) ?? '');
+  await expect(rows(page)).toHaveCount(all);
+  await nothingOpened();
+  answer();
+  await expect(page).toHaveURL(new RegExp(encodeURIComponent(failed.page.id)));
 });
 
 test('going back leads to the place where one was', async ({ page, daemon }) => {
