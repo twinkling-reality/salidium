@@ -553,6 +553,15 @@ describe('a file of the session that a command moves or removes', () => {
     expect([isSaid(known), isSaid(other)]).toEqual([isGone, isGone]);
   });
 
+  it('keeps its word of doubt however many commands come later', () => {
+    const open = { run: `${REMOVE} 2>/dev/null; ls` };
+    const builds = Array.from({ length: 60 }, () => ({ run: 'npm run build' }));
+    const { changes } = view(PAY, open, ...builds, TESTS);
+    expect(changes.files.map(({ mayHaveChanged }) => mayHaveChanged)).toEqual([
+      'A command may have moved or removed total.ts.',
+    ]);
+  });
+
   it('keeps its word of doubt when a later command says the same of another one many times', () => {
     const open = { run: `${REMOVE} 2>/dev/null; ls` };
     const often = { run: `${'rm b.ts; cp no b.ts 2>/dev/null; '.repeat(60)}ls` };

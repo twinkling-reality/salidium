@@ -28,6 +28,7 @@ import type { Activity, FileState, RunState, Turn, UnreadChange } from './runSta
 import { judgeTurnsAgain } from './settledTurns.ts';
 
 const MAX_UNREAD = 50;
+const MAX_GOES = 1000;
 /** Up to this many files a command changed are told one by one. */
 const TOLD_ALONE = 5;
 
@@ -317,7 +318,11 @@ export function applyCommandWrites(
     }),
   );
   if (unread.length > 0) {
-    state.unreadChanges = [...(state.unreadChanges ?? []), ...unread].slice(-MAX_UNREAD);
+    const all = [...(state.unreadChanges ?? []), ...unread];
+    // No check tells whether a file is still there, so what comes later does not push this out.
+    const rest = new Set(all.filter(({ goes }) => !goes).slice(-MAX_UNREAD));
+    const goes = new Set(all.filter((one) => one.goes).slice(-MAX_GOES));
+    state.unreadChanges = all.filter((one) => rest.has(one) || goes.has(one));
     if (open.length > 0) state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
   }
 }
