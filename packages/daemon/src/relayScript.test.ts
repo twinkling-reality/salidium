@@ -1171,6 +1171,37 @@ describe('the installed hook relay', () => {
     }
   });
 
+  it.each(SHELLS)(
+    'says nothing when its file is taken before it is handed over, in %s',
+    async (shell) => {
+      const root = mkdtempSync(join(tmpdir(), 'salidium-relay-taken-early-'));
+      try {
+        const home = join(root, 'state');
+        const pendingDir = join(home, 'spool', 'pending');
+        const bin = join(root, 'installed', 'bin');
+        const taken = join(root, 'taken');
+        mkdirSync(bin, { recursive: true });
+        // The daemon takes the file in the moment in which the whole hook stands in it.
+        const take = `#!/bin/sh\n/usr/bin/head "$@"\nmv '${pendingDir}/'*.json '${taken}'\n`;
+        writeFileSync(join(bin, 'head'), take, { mode: 0o700 });
+        const relay = writeRelayScript(join(home, 'hooks'), home, {
+          PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+        });
+        const inShell = join(root, 'in-shell.sh');
+        writeFileSync(inShell, `exec ${shell} '${relay}' codex Stop lifecycle`);
+
+        const result = await runHook([inShell], '{"own":1}');
+
+        expect(result).toEqual({ status: 0, out: '', err: '' });
+        expect(readFileSync(taken, 'utf8')).toBe('{"own":1}');
+        expect(readdirSync(pendingDir)).toEqual([]);
+        expect(readdirSync(home).sort()).toEqual(['hooks', 'spool']);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('leaves a file that cannot be moved to the drain, and tells of no full queue', () => {
     const root = mkdtempSync(join(tmpdir(), 'salidium-relay-unmoved-'));
     try {

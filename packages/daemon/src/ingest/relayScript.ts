@@ -105,7 +105,7 @@ if [ "$1" = "--send" ]; then
     # Compatibility for a sender already detached while Salidium replaced the relay script. The
     # relay that wrote its file may not have bounded it.
     EVENT="Unknown"; PRESSURE="retain"; FILE="$3"
-    PAYLOAD_SIZE=$(wc -c < "$FILE" 2>/dev/null); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
+    PAYLOAD_SIZE=$(wc -c 2>/dev/null < "$FILE"); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
     case "$PAYLOAD_SIZE" in ''|*[!0-9]*) PAYLOAD_SIZE=0;; esac
     if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
       printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
@@ -333,8 +333,9 @@ fi
 # Read at most limit + one byte and replace an oversized record with a small valid marker. Closing
 # stdin with the relay bounds work too; an attacker cannot make this hook drain an arbitrary body.
 head -c ${MAX_INGEST_PAYLOAD_BYTES + 1} > "$FILE" 2>/dev/null || exit 0
-# Some versions of wc put spaces in front of the number.
-PAYLOAD_SIZE=$(wc -c < "$FILE" 2>/dev/null); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
+# Some versions of wc put spaces in front of the number. The shell itself complains about a file that
+# the daemon has taken meanwhile, so its words are silenced first.
+PAYLOAD_SIZE=$(wc -c 2>/dev/null < "$FILE"); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
 case "$PAYLOAD_SIZE" in ''|*[!0-9]*) PAYLOAD_SIZE=0;; esac
 if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
   printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
