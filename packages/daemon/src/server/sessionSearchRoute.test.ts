@@ -142,7 +142,7 @@ describe('GET /api/sessions/search', () => {
     expect(body.sessionId).toBe('s0');
     expect(body.brief.archetype).toBeDefined();
     expect(body.brief.moves.length).toBeGreaterThanOrEqual(2);
-    expect(body.delta?.label).toBe('Since last passing check');
+    expect(body.delta?.label).toBe('Since the session began');
     expect(body.steering?.epistemic).toBe('planned');
     expect(body.steering?.markdown).toContain('## Salidium: what is open and what to do next (s0)');
   });

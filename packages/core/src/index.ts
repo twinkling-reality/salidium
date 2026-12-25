@@ -38,6 +38,7 @@ export {
   deltaCountsText,
   evaluateCanvasViewQuery,
   evaluateViewQuery,
+  failingCheckText,
   parseCanvasViewQuery,
   parseSteeringCommand,
 } from './canvas/viewAlgebraAndSteering.ts';

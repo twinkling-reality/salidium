@@ -1,6 +1,7 @@
 import type { Epistemic, GroundedClaimItem, SessionAskCitationKind } from '@salidium/protocol';
 import type { CanvasLinksInput } from '../canvas/composeCanvasSpec.ts';
 import { computeSessionDelta, type SessionDeltaSummary } from '../canvas/computeSessionDelta.ts';
+import { deltaCountsText } from '../canvas/viewAlgebraAndSteering.ts';
 import { type SaidAndRecorded, saidAndRecorded } from '../claims/saidAndRecorded.ts';
 import {
   besideChecks,
@@ -1768,6 +1769,12 @@ export function querySession(
     const delta =
       options.delta ?? computeSessionDelta(view, { kind: 'since-last-pass' }, options.links);
     const activePaths = new Set(delta.activeFiles.map((af) => af.path));
+    const others = delta.counts.newlyTouched + delta.counts.blastExpanded;
+    const uncovered =
+      others > 0 &&
+      (others === 1
+        ? '1 file changed, and no check covers it'
+        : `${others} files changed, and no check covers them`);
     const deltaFiles = files.filter((f) => activePaths.has(f.path));
     return {
       query,
@@ -1782,7 +1789,7 @@ export function querySession(
             : 'good',
       summary:
         delta.activeFiles.length > 0
-          ? `${delta.label}: ${delta.activeFiles.length} active ${delta.activeFiles.length === 1 ? 'file' : 'files'} (${delta.counts.invalidated} invalidated, ${delta.counts.regressed} regressed, ${delta.counts.newlyProven} newly proven).`
+          ? `${delta.label}: ${[deltaCountsText(delta), uncovered].filter(Boolean).join('; ')}.`
           : `${delta.label}: no file edits detected in this window.`,
       evidence: dedupeEvidence(deltaFiles.slice(0, 6).map((f) => fileToEvidence(f, options.cwd))),
       matchedFiles: deltaFiles.slice(0, 6),

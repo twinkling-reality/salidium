@@ -855,13 +855,21 @@ export function evaluateViewQuery(
   };
 }
 
+/** What became of a changed file while a check fails. A pass is named only when that check had one. */
+export function failingCheckText(delta: SessionDeltaSummary): string {
+  const passedBefore = delta.verificationTransitions.some(
+    ({ before, after }) => before === 'passed' && after === 'failed',
+  );
+  return `changed, and a check ${passedBefore ? 'that passed before ' : ''}fails now`;
+}
+
 /** The counts of a delta in words. Only what happened is named, so this is empty when nothing did. */
-export function deltaCountsText(counts: SessionDeltaSummary['counts']): string {
+export function deltaCountsText(delta: SessionDeltaSummary): string {
+  const { counts } = delta;
   const files = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
   const parts = [
     counts.invalidated > 0 && `${files(counts.invalidated)} changed after a full check passed`,
-    counts.regressed > 0 &&
-      `${files(counts.regressed)} changed, and a check that passed before fails now`,
+    counts.regressed > 0 && `${files(counts.regressed)} ${failingCheckText(delta)}`,
     counts.newlyProven > 0 && `${files(counts.newlyProven)} checked`,
   ].filter((part) => part !== false);
   return parts.join('; ');
@@ -976,7 +984,7 @@ export function compileSteeringBrief(
   lines.push(
     `- **Changes**: ${view.changes.atLeast ? 'at least ' : ''}${view.changes.files.length} changed ${view.changes.files.length === 1 ? 'file' : 'files'} ${lineCounts ? `(${lineCounts}) ` : ''}in ${view.turns.length} ${view.turns.length === 1 ? 'turn' : 'turns'}.`,
   );
-  const counted = delta ? deltaCountsText(delta.counts) : '';
+  const counted = delta ? deltaCountsText(delta) : '';
   if (delta && counted) {
     const since = `${delta.label.charAt(0).toUpperCase()}${delta.label.slice(1)}`;
     lines.push(`- **${since}**: ${counted}.`);

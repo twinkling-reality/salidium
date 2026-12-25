@@ -2,6 +2,7 @@ import {
   type CanvasViewAlgebraResult,
   type CompiledSteeringBrief,
   deltaCountsText,
+  failingCheckText,
   lineDelta,
   openFailures,
   pathBelow,
@@ -298,9 +299,11 @@ export interface BriefPayload {
   steering?: CompiledSteeringBrief | null;
 }
 
-const DRIFT_WORDS: Record<SessionDeltaSummary['activeFiles'][number]['drift'], string> = {
+const DRIFT_WORDS: Record<
+  Exclude<SessionDeltaSummary['activeFiles'][number]['drift'], 'regressed'>,
+  string
+> = {
   invalidated: 'changed after a full check passed',
-  regressed: 'changed, and a check that passed before fails now',
   'newly-proven': 'checked',
   'blast-expanded': 'not checked, and unchanged files import it',
   'newly-touched': 'not checked',
@@ -327,11 +330,12 @@ export function renderBriefReport(payload: BriefPayload, opts: RenderOptions): s
 
   if (payload.delta) {
     const d = payload.delta;
-    const counted = deltaCountsText(d.counts);
+    const counted = deltaCountsText(d);
     const deltaLines: string[] = [counted ? `${d.label}: ${counted}` : d.label];
     for (const entry of d.activeFiles.slice(0, 8)) {
       const lines = lineDelta(entry);
-      deltaLines.push(`· ${entry.path}${lines ? ` (${lines})` : ''}: ${DRIFT_WORDS[entry.drift]}`);
+      const words = entry.drift === 'regressed' ? failingCheckText(d) : DRIFT_WORDS[entry.drift];
+      deltaLines.push(`· ${entry.path}${lines ? ` (${lines})` : ''}: ${words}`);
     }
     out.push(...box('WHAT CHANGED', deltaLines, width), '');
   }

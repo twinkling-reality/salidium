@@ -10,7 +10,7 @@ import {
   coversCodeVerification,
   isCodeCoveringMethod,
 } from '../verification/deriveVerification.ts';
-import { compareRuns, openFailures } from '../verification/judgeRuns.ts';
+import { compareRuns, openFailures, passedEarlier } from '../verification/judgeRuns.ts';
 import type { CanvasLinksInput } from './composeCanvasSpec.ts';
 import { VERIFICATION_METHODS } from './composeCanvasSpec.ts';
 
@@ -131,7 +131,10 @@ export function computeSessionDelta(
     }
   }
 
-  const label = formatScopeLabel(view, scope);
+  const label =
+    scope.kind === 'since-last-pass' && !lastPassRun
+      ? 'Since the session began'
+      : formatScopeLabel(view, scope);
 
   const isRunInScope = (run: VerificationRow): boolean => {
     switch (scope.kind) {
@@ -295,8 +298,7 @@ export function computeSessionDelta(
     const latestScoped =
       regressedChecks.findLast((r) => r.method === method) ??
       methodRuns.findLast((r) => isRunInScope(r) && r.outcome !== 'unknown');
-    const passedBefore = (run: VerificationRow) =>
-      methodRuns.some((r) => r.outcome === 'pass' && compareRuns(r, run) < 0);
+    const passedBefore = (run: VerificationRow) => passedEarlier(methodRuns, run);
     const anyPass = methodRuns.some((r) => r.outcome === 'pass');
 
     if (latestScoped && (latestScoped.outcome === 'fail' || latestScoped.outcome === 'partial')) {

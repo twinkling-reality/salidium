@@ -178,6 +178,15 @@ export function isAnswered(passes: readonly JudgedRun[], failure: JudgedRun): bo
   return suspects(failure).every((one) => passes.some((pass) => closes(pass, one)));
 }
 
+/** Whether the check that fails had passed before: that check, and not only another of its kind. */
+export function passedEarlier(runs: readonly JudgedRun[], failure: JudgedRun): boolean {
+  return suspects(failure).every((one) =>
+    runs.some(
+      (run) => run.outcome === 'pass' && compareRuns(run, failure) < 0 && repeats(run, one),
+    ),
+  );
+}
+
 /**
  * Whether new runs can change which failures are open. One without a result cannot, and a pass only
  * when it answers one of them: what it answers otherwise stood behind another failure already.
