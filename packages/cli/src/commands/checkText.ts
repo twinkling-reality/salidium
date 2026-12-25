@@ -80,8 +80,6 @@ export const collisionLines = (list: readonly ConcurrentCollisionRef[], mark: Sh
 export interface CheckTextOptions {
   /** Where the answer stands: the code of the command, or the field of the tool. */
   outcome: { drift: string; none: string };
-  /** A map of the project told which files import the changed ones. */
-  mapped: boolean;
   now?: number;
   zone?: string;
 }
@@ -89,7 +87,7 @@ export interface CheckTextOptions {
 export function checkText(
   page: SessionPage | undefined,
   result: CheckSessionResult,
-  { outcome, mapped, now = Date.now(), zone }: CheckTextOptions,
+  { outcome, now = Date.now(), zone }: CheckTextOptions,
 ): string {
   const say = wordsIn(zone, now);
   const shorten = (text: string) => inOneLine(page ? near(text, page) : text);
@@ -97,7 +95,6 @@ export function checkText(
   const lookedFor = [
     'a check that failed and has not passed since',
     'changed code without a full test run, type check or build that passed afterwards',
-    ...(mapped ? ['an unchanged file that imports a changed one'] : []),
   ];
   const others = result.concurrentCollisions ?? [];
   const sections = [

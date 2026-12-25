@@ -252,11 +252,7 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
   // The reasons for the exit code, and of the page above them only what limits them.
   const { files } = pageOf(state, now, toldIn(events));
   const outcome = { drift: 'Exit code 2', none: 'Exit code 0' };
-  say(
-    'check-session',
-    wordsIn('UTC', now).maybe(files),
-    checkText(undefined, drift, { outcome, mapped: false }),
-  );
+  say('check-session', wordsIn('UTC', now).maybe(files), checkText(undefined, drift, { outcome }));
   const options = { project: 'shop', agent: 'Claude Code', status: 'idle', width: 100 };
   if (spec.brief) {
     const text = renderBriefReport(

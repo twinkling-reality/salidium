@@ -1,4 +1,4 @@
-import { applyEvent, createInitialState } from '@salidium/core';
+import { applyEvent, type CanvasLinksInput, createInitialState } from '@salidium/core';
 import { wordsIn } from '@salidium/core/facts';
 import { EventBuilder } from '@salidium/core/testing';
 import { EXAMPLE_NOW, examplePages } from '@salidium/core/testing/examplePages';
@@ -43,7 +43,6 @@ type Found = Partial<Omit<CheckSessionResult, 'counts'>> & {
 const text = (result: CheckSessionResult, more: Partial<CheckTextOptions> = {}) =>
   checkText(page, result, {
     outcome: { drift: 'Exit code 2', none: 'Exit code 0' },
-    mapped: false,
     now: Date.parse(EXAMPLE_NOW),
     zone: 'UTC',
     ...more,
@@ -90,22 +89,24 @@ describe('why the exit code is what it is', () => {
       name: null,
       changed: false,
     };
-    const result = evaluateSessionDriftFromState(state, {
-      since: 'baseline',
-      links: {
-        repositories: [{ root: '/repo/app', status: 'mapped' }],
-        files: [
-          {
-            path,
-            relativePath: 'src/a.ts',
-            status: 'linked',
-            neighbours: [{ ...caller, direction: 'imported-by' }],
-          },
-        ],
-      },
-    });
+    const links: CanvasLinksInput = {
+      repositories: [{ root: '/repo/app', status: 'mapped' }],
+      files: [
+        {
+          path,
+          relativePath: 'src/a.ts',
+          status: 'linked',
+          neighbours: [{ ...caller, direction: 'imported-by' }],
+        },
+      ],
+    };
+    // Without --since only files that no check covers are looked at, so none is denied.
+    const checked = evaluateSessionDriftFromState(state, { links });
+    expect(checked.hasDrift).toBe(false);
+    expect(text(checked)).not.toMatch(/import/);
+    const result = evaluateSessionDriftFromState(state, { since: 'baseline', links });
     expect(result).toMatchObject({ hasDrift: true, unverifiedFiles: [] });
-    expect(text(result, { mapped: true }).split('\n').slice(-2)).toEqual([
+    expect(text(result).split('\n').slice(-2)).toEqual([
       'Exit code 2, for this reason:',
       expect.stringContaining('src/c.ts'),
     ]);
@@ -117,11 +118,9 @@ describe('why the exit code is what it is', () => {
   });
 
   it('without a reason names what was looked for, and not that all is well', () => {
-    const last = (mapped: boolean) => text(found(), { mapped }).split('\n').at(-1);
-    expect(last(false)).toBe(
+    expect(text(found()).split('\n').at(-1)).toBe(
       'Exit code 0: Salidium searched the record for a check that failed and has not passed since, and for changed code without a full test run, type check or build that passed afterwards, and found none of these.',
     );
-    expect(last(true)).toContain('and for an unchanged file that imports a changed one');
   });
 
   it('counts the names that it leaves out', () => {
@@ -163,7 +162,6 @@ describe('why the exit code is what it is', () => {
   it('stands also where a daemon has no page to give', () => {
     const printed = checkText(undefined, found({ openFailures: ['npm test: failed'] }), {
       outcome: { drift: 'Exit code 2', none: 'Exit code 0' },
-      mapped: false,
     });
     expect(printed.split('\n')[0]).toBe(`Session ${page.id}`);
     expect(printed).toContain('npm test: failed');

@@ -22,7 +22,6 @@ import type { SessionStatus } from '@salidium/protocol';
 import {
   collectDirtyWorktreeCandidatesSync,
   evaluateSessionDriftFromState,
-  isMapped,
   loadCachedProjectMapSync,
   loadRepoPeerSessionsSync,
   loadRunStateFromStore,
@@ -833,7 +832,6 @@ async function answerCheckSession(req: JsonRpcRequest, home: string, options: Ha
   const result = evaluateSessionDriftFromState(state, { since, links });
   const text = checkText(page, result, {
     outcome: { drift: 'hasDrift is true', none: 'hasDrift is false' },
-    mapped: isMapped(links),
   });
   return answered(req, {
     isError: false,
@@ -880,7 +878,7 @@ function handleMcpRequest(
           {
             name: 'salidium_check_session',
             description:
-              'Return what is recorded of a session, in the sentences of its page: the last run of each check with its result, later changes, changed files, commits, and the steps of the plan. Below that, why `hasDrift` is true or false: checks that failed and have not passed since, files that changed without a full test run, type check or build that passed afterwards, and unchanged files that import a changed one (needs a project map). At the end, other sessions at work on the same files.',
+              'Return what is recorded of a session, in the sentences of its page: the last run of each check with its result, later changes, changed files, commits, and the steps of the plan. Below that, why `hasDrift` is true or false: checks that failed and have not passed since, files that changed without a full test run, type check or build that passed afterwards, and unchanged files that import such a file (needs a project map; with another `since`, any file that changed in that time). At the end, other sessions at work on the same files.',
             inputSchema: {
               type: 'object',
               properties: {

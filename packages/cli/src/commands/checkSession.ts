@@ -83,7 +83,8 @@ Prints what is recorded of the newest session of this folder, in the sentences o
 the reasons for the exit code:
   - Checks that failed and have not passed since
   - Files that changed without a full test run, type check or build that passed afterwards
-  - Files that were not changed and import a changed one (needs a project map)
+  - Unchanged files that import such a file (needs a project map), or with another --since any file
+    that changed in that time
 Below them it names other sessions at work right now on the same files.
 SESSION_ID is the id, its start or end, or words of its name, repository or path.
 With --fail-on-drift it exits with 2 when there is a reason. With --json it prints all fields, and
@@ -1112,10 +1113,6 @@ export function evaluateSessionDriftFromState(
   return result;
 }
 
-/** Whether a map of a project told which files import the changed ones. */
-export const isMapped = ({ repositories }: CanvasLinksInput): boolean =>
-  repositories.some(({ status }) => status === 'mapped');
-
 export async function runCheckSessionCommand(
   arg: string | undefined,
   argv: readonly string[],
@@ -1236,7 +1233,6 @@ export async function runCheckSessionCommand(
       drift: failOnDrift ? 'Exit code 2' : 'Exit code 0, and 2 with --fail-on-drift',
       none: 'Exit code 0',
     },
-    mapped: isMapped(understanding.links),
   });
   io.out(`${text}\n`);
   return code;
