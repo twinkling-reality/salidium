@@ -35,12 +35,6 @@ function shellQuote(value: string): string {
   return value.replace(/'/g, `'\\''`);
 }
 
-/**
- * How much room is tried before a hook is written to its file. What that costs hardly depends on the
- * size. A larger hook can still turn out not to fit, and leaves a damaged file that the drain tells of.
- */
-const ROOM_TRIED_BYTES = 128 * 1024;
-
 export function writeRelayScript(
   hooksDir: string,
   home: string,
@@ -143,9 +137,13 @@ if [ "$1" = "--send" ]; then
         -H "Content-Type: application/json" -H "X-Salidium-Hook: \${RUN%.json}" \\
         --data-binary "$BODY" "http://127.0.0.1:$PORT/hooks/$PROVIDER" \\
         && rm -f "$FILE" && exit 0
+      ENDED=$?
+      # Only where nobody listens (7) it is sure that this hook is missing. After any other end the
+      # daemon may have it all the same, and then nothing may tell of a gap.
+      [ "$6" != stdin ] || [ "$ENDED" = 7 ] || rm -f "$FILE"
     fi
   fi
-  # There is no room to keep that one for later.
+  # A hook on stdin has no room to wait in.
   [ "$6" != stdin ] || exit 0
   make_pending
   # Every sender owns one file. Publishing it with a same-directory rename is atomic, so a drain
@@ -291,24 +289,30 @@ NAME="$PENDING/\${PROVIDER_FILE}_$(date -u +%s)-$$-\${UNIQUE:-\${RANDOM:-0}}"
 # Where there is neither, a name can still repeat, so the shell takes only one that is free (set -C)
 # and otherwise counts on. Another sender may have given its file the next name in this moment. That
 # is seen when it is asked after the own file is there, and not before.
-FILE="$NAME.json"; COUNT=0; ROOM=1
+FILE="$NAME.json"; COUNT=0
 set -C
 while :; do
   if printf '' 2>/dev/null > "$FILE"; then
     [ -e "\${FILE%.json}.ready.json" ] || [ -e "\${FILE%.json}.ready.json.processing" ] || break
     rm -f "$FILE"
   elif [ ! -e "$FILE" ]; then
-    ROOM=''; break
+    break
   fi
   COUNT=$((COUNT + 1)); [ "$COUNT" -lt 100 ] || exit 0
   FILE="$NAME-$COUNT.json"
 done
 set +C
-# Stdin gives the hook only once, so the room for it is tried before, with spaces. A full disk still
-# takes an empty file.
-if [ -n "$ROOM" ] && ! printf '%${ROOM_TRIED_BYTES}s' '' 2>/dev/null > "$FILE"; then
-  rm -f "$FILE"; ROOM=''
-fi
+# Stdin gives the hook only once, and only writing it shows whether there is room for it. A file that
+# was filled to try the room cannot even be emptied again on a full APFS volume. So this shell keeps
+# the hook until its file or the daemon has it. A variable that the agent has exported would hand it to
+# every program. One byte more than the limit is read at most, so an attacker cannot make this hook
+# drain an arbitrary body, and it is counted in bytes, whatever language the agent runs in.
+LC_ALL=C; unset HOOK
+{ HOOK=$(head -c ${MAX_INGEST_PAYLOAD_BYTES + 1}); } 2>/dev/null || exit 0
+SIZE=\${#HOOK}
+[ "$SIZE" -gt 0 ] || { rm -f "$FILE" 2>/dev/null; exit 0; }
+# An oversized hook is replaced with a small valid marker.
+[ "$SIZE" -le ${MAX_INGEST_PAYLOAD_BYTES} ] || HOOK='${shellQuote(truncatedPayload)}'
 # Detach into a new session so the agent's teardown (which kills the hook's process group) cannot
 # interrupt delivery. If detaching is unavailable the daemon still drains the pending file later.
 send() {
@@ -319,30 +323,20 @@ send() {
   fi
   exec nohup sh "$0" --send "$PROVIDER" "$EVENT" "$PRESSURE" "$FILE" "$@"
 }
-if [ -z "$ROOM" ]; then
-  # A daemon that runs takes the hook from this shell, which waits for that because nothing else has
-  # it. It is measured in bytes, whatever language the agent runs in. A variable that the agent has
-  # exported would hand it to every program.
-  LC_ALL=C; unset HOOK
-  { HOOK=$(head -c ${MAX_INGEST_PAYLOAD_BYTES + 1}); } 2>/dev/null
-  [ "\${#HOOK}" -le ${MAX_INGEST_PAYLOAD_BYTES} ] || HOOK='${shellQuote(truncatedPayload)}'
-  [ -n "$HOOK" ] || exit 0
-  printf '%s' "$HOOK" 2>/dev/null | send stdin >/dev/null 2>&1
+# The shell itself tells of a file that it cannot open, as when its folder was deleted meanwhile. Its
+# words are silenced before the file is named, here as everywhere, or the agent would get them.
+if printf '%s' "$HOOK" 2>/dev/null > "$FILE"; then
+  send </dev/null >/dev/null 2>&1 &
   exit 0
 fi
-# Read at most limit + one byte and replace an oversized record with a small valid marker. Closing
-# stdin with the relay bounds work too; an attacker cannot make this hook drain an arbitrary body.
-# The shell itself tells of a file that it cannot open, as when the daemon has taken it meanwhile.
-# Its words are silenced before the file is named, here as everywhere, or the agent would get them.
-head -c ${MAX_INGEST_PAYLOAD_BYTES + 1} 2>/dev/null > "$FILE" || exit 0
-# Some versions of wc put spaces in front of the number.
-PAYLOAD_SIZE=$(wc -c 2>/dev/null < "$FILE"); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
-case "$PAYLOAD_SIZE" in ''|*[!0-9]*) PAYLOAD_SIZE=0;; esac
-if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
-  printf '%s' '${shellQuote(truncatedPayload)}' 2>/dev/null > "$FILE" || exit 0
-fi
-[ -s "$FILE" ] || { rm -f "$FILE"; exit 0; }
-send </dev/null >/dev/null 2>&1 &
+# What the shell could not write it keeps, and would give it to the agent with its next words.
+echo > /dev/null
+# An empty file fits where the hook did not. It stays when nobody takes the hook, so that the drain
+# tells of one that is missing. A part of the hook would only take the room of the next ones.
+rm -f "$FILE" 2>/dev/null
+printf '' 2>/dev/null > "$FILE"
+# A daemon that runs gets it from this shell, which waits for that because nothing else has it.
+printf '%s' "$HOOK" 2>/dev/null | send stdin >/dev/null 2>&1
 exit 0
 `;
   writePrivateTextAtomic(path, script, { mode: 0o700 });

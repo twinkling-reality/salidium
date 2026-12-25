@@ -21,6 +21,7 @@ import { isolateProviders } from '@salidium/adapter-kit/testing';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { startDaemon, writeRelayScript } from './daemon.ts';
+import { COLLECTION_GAP_LEDGER_FILE, readCollectionGapLedger } from './ingest/collectionGaps.ts';
 import { HookIngress } from './ingest/hookIngress.ts';
 import {
   HOOK_ABANDONED_AFTER_SECONDS,
@@ -399,7 +400,7 @@ describe('the installed hook relay', () => {
       expect(await deliver('{"first":"makes the folder"}')).toContain('mkdir');
       const detach = existsSync(join(bin, 'setsid')) ? 'setsid' : 'perl';
       expect(await deliver('{"second":"finds it"}')).toEqual(
-        ['curl', 'date', detach, 'head', 'rm', 'sh', 'wc'].sort(),
+        ['curl', 'date', detach, 'head', 'rm', 'sh'].sort(),
       );
     } finally {
       server.close();
@@ -537,6 +538,7 @@ describe('the installed hook relay', () => {
     SHELLS.flatMap((shell) => [
       ['a small hook', 'filled', shell],
       ['a large hook', 'filled', shell],
+      ['a large hook', 'filled to its end', shell],
       ['a large hook', 'made', shell],
       ['an oversized hook', 'made', shell],
     ]),
@@ -547,11 +549,16 @@ describe('the installed hook relay', () => {
     const daemon = await takeHooks(home);
     try {
       const limited = join(root, 'limited.sh');
-      const blocks = size === 'a small hook' ? 0 : 1;
-      const limit = what === 'filled' ? `trap '' XFSZ; ulimit -f ${blocks}` : ':';
+      // The last one is a quarter or half a megabyte, less than the large hook has.
+      const blocks = size === 'a small hook' ? 0 : what === 'filled' ? 1 : 512;
+      const limit = what === 'made' ? ':' : `trap '' XFSZ; ulimit -f ${blocks}`;
       writeFileSync(limited, `${limit}\nexec ${shell} '${relay}' codex PostToolUse retain`);
+      const pendingDir = join(home, 'spool', 'pending');
       if (what === 'made') writeFileSync(join(home, 'spool'), '');
-      const left = () => (what === 'filled' ? readdirSync(join(home, 'spool', 'pending')) : []);
+      const left = () =>
+        what === 'made'
+          ? []
+          : readdirSync(pendingDir).map((f) => statSync(join(pendingDir, f)).size);
       const words = `\u00fc \\ %s \u007f ${'x'.repeat(size === 'a small hook' ? 100 : 1_200_000)}`;
       const hook = JSON.stringify({ hook_event_name: 'PostToolUse', words });
       // More bytes than the limit, and fewer characters.
@@ -575,46 +582,78 @@ describe('the installed hook relay', () => {
       ]);
       expect(left()).toEqual([]);
 
-      // Nobody can take it, and then it is lost without a word to the agent.
+      // Nobody can take it, and then it is lost without a word to the agent. Its empty file is left.
       rmSync(join(home, 'daemon.json'));
       expect(await runHook([limited], input)).toEqual({ status: 0, out: '', err: '' });
-      expect(left()).toEqual([]);
+      expect(left()).toEqual(what === 'made' ? [] : [0]);
     } finally {
       daemon.stop();
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it.each(SHELLS)(
-    'leaves a hook that did not fit all the same to the drain, in %s',
-    async (shell) => {
-      const root = mkdtempSync(join(tmpdir(), 'salidium-relay-part-'));
+  it.each(SHELLS)('needs no more room than its hook, in %s', async (shell) => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-little-room-'));
+    try {
       const home = join(root, 'state');
+      const pendingDir = join(home, 'spool', 'pending');
       const relay = writeRelayScript(join(home, 'hooks'), home, { PATH: '/usr/bin:/bin' });
-      const daemon = await takeHooks(home);
-      try {
-        const limited = join(root, 'limited.sh');
-        const run = `exec ${shell} '${relay}' codex PostToolUse retain`;
-        // A quarter or half a megabyte, more than the script tries and less than the hook has.
-        writeFileSync(limited, `trap '' XFSZ; ulimit -f 512\n${run}`);
-        const hook = JSON.stringify({ words: 'x'.repeat(1_200_000) });
+      const limited = join(root, 'limited.sh');
+      const run = `exec ${shell} '${relay}' codex Stop lifecycle`;
+      writeFileSync(limited, `trap '' XFSZ; ulimit -f 1\n${run}`);
 
-        expect(await runHook([limited], hook)).toEqual({ status: 0, out: '', err: '' });
+      expect(await runHook([limited], '{"own":1}')).toEqual({ status: 0, out: '', err: '' });
 
-        const pendingDir = join(home, 'spool', 'pending');
-        const [left = '', ...others] = readdirSync(pendingDir);
-        expect(others).toEqual([]);
-        expect(left).toMatch(/^codex_\d+-\d+-[0-9a-z]+\.json$/);
-        const part = readFileSync(join(pendingDir, left), 'utf8');
-        expect(hook.startsWith(part)).toBe(true);
-        expect(part.length).toBeLessThan(hook.length);
-        expect(daemon.seen).toEqual([]);
-      } finally {
-        daemon.stop();
-        rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
+      const waiting = () =>
+        readdirSync(pendingDir)
+          .filter((name) => name.endsWith('.ready.json'))
+          .map((name) => readFileSync(join(pendingDir, name), 'utf8'));
+      await expect.poll(waiting, { timeout: 10_000 }).toEqual(['{"own":1}']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['tells the drain of a hook without room that nobody took', 7, ['hook-payload-malformed']],
+    ['tells of no gap when the daemon may have a hook without room', 28, []],
+  ])('%s', async (_, ended, gaps) => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-lost-'));
+    try {
+      const home = join(root, 'state');
+      const pendingDir = join(home, 'spool', 'pending');
+      const bin = join(root, 'installed', 'bin');
+      mkdirSync(bin, { recursive: true });
+      mkdirSync(home);
+      writeFileSync(join(bin, 'curl'), `#!/bin/sh\nexit ${ended}\n`, { mode: 0o700 });
+      writeFileSync(join(home, 'daemon.json'), '{"port": 1, "token": "a"}');
+      const relay = writeRelayScript(join(home, 'hooks'), home, {
+        PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+      });
+      const limited = join(root, 'limited.sh');
+      const run = `exec /bin/sh '${relay}' codex Stop lifecycle`;
+      writeFileSync(limited, `trap '' XFSZ; ulimit -f 0\n${run}`);
+
+      expect(await runHook([limited], '{"own":1}')).toEqual({ status: 0, out: '', err: '' });
+
+      // The drain leaves a file alone that may still be written.
+      for (const name of readdirSync(pendingDir)) utimesSync(join(pendingDir, name), 1, 1);
+      new HookIngress({
+        adapters: [{ id: 'codex' } as ProviderAdapter],
+        registry: {} as SessionRegistry,
+        tailer: {} as TranscriptTailer,
+        spoolDir: join(home, 'spool'),
+        breakerFile: join(home, 'hooks-off'),
+        userHome: root,
+        log: createLogger('silent'),
+      }).drainSpool();
+      const { episodes } = readCollectionGapLedger(join(home, COLLECTION_GAP_LEDGER_FILE));
+      expect(episodes.map((gap) => gap.reason)).toEqual(gaps);
+      expect(readdirSync(pendingDir)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   /*
    * Without a daemon a sender takes the lock of the queue. When there is no room for that lock, an
@@ -1171,36 +1210,33 @@ describe('the installed hook relay', () => {
     }
   });
 
-  it.each(SHELLS)(
-    'says nothing when its file is taken before it is handed over, in %s',
-    async (shell) => {
-      const root = mkdtempSync(join(tmpdir(), 'salidium-relay-taken-early-'));
-      try {
-        const home = join(root, 'state');
-        const pendingDir = join(home, 'spool', 'pending');
-        const bin = join(root, 'installed', 'bin');
-        const taken = join(root, 'taken');
-        mkdirSync(bin, { recursive: true });
-        // The daemon takes the file in the moment in which the whole hook stands in it.
-        const take = `#!/bin/sh\n/usr/bin/head "$@"\nmv '${pendingDir}/'*.json '${taken}'\n`;
-        writeFileSync(join(bin, 'head'), take, { mode: 0o700 });
-        const relay = writeRelayScript(join(home, 'hooks'), home, {
-          PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
-        });
-        const inShell = join(root, 'in-shell.sh');
-        writeFileSync(inShell, `exec ${shell} '${relay}' codex Stop lifecycle`);
+  it.each(SHELLS)('keeps a hook whose file is taken while it is read, in %s', async (shell) => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-taken-early-'));
+    try {
+      const home = join(root, 'state');
+      const pendingDir = join(home, 'spool', 'pending');
+      const bin = join(root, 'installed', 'bin');
+      mkdirSync(bin, { recursive: true });
+      // As when the agent needs more than ten seconds for its hook.
+      const take = `#!/bin/sh\nrm '${pendingDir}/'*.json\nexec /usr/bin/head "$@"\n`;
+      writeFileSync(join(bin, 'head'), take, { mode: 0o700 });
+      const relay = writeRelayScript(join(home, 'hooks'), home, {
+        PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+      });
+      const inShell = join(root, 'in-shell.sh');
+      writeFileSync(inShell, `exec ${shell} '${relay}' codex Stop lifecycle`);
 
-        const result = await runHook([inShell], '{"own":1}');
+      expect(await runHook([inShell], '{"own":1}')).toEqual({ status: 0, out: '', err: '' });
 
-        expect(result).toEqual({ status: 0, out: '', err: '' });
-        expect(readFileSync(taken, 'utf8')).toBe('{"own":1}');
-        expect(readdirSync(pendingDir)).toEqual([]);
-        expect(readdirSync(home).sort()).toEqual(['hooks', 'spool']);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
+      const waiting = () =>
+        readdirSync(pendingDir)
+          .filter((name) => name.endsWith('.ready.json'))
+          .map((name) => readFileSync(join(pendingDir, name), 'utf8'));
+      await expect.poll(waiting, { timeout: 10_000 }).toEqual(['{"own":1}']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it.each(SHELLS)(
     'says nothing when the folder of Salidium is deleted while a hook runs, in %s',
@@ -1210,9 +1246,8 @@ describe('the installed hook relay', () => {
         const home = join(root, 'state');
         const bin = join(root, 'installed', 'bin');
         mkdirSync(bin, { recursive: true });
-        // The folder goes while the hook is measured, and that one was too large to be kept.
-        const remove = `#!/bin/sh\nrm -r '${join(home, 'spool')}'\necho 99999999\n`;
-        writeFileSync(join(bin, 'wc'), remove, { mode: 0o700 });
+        const remove = `#!/bin/sh\nrm -r '${join(home, 'spool')}'\nexec /usr/bin/head "$@"\n`;
+        writeFileSync(join(bin, 'head'), remove, { mode: 0o700 });
         const relay = writeRelayScript(join(home, 'hooks'), home, {
           PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
         });
