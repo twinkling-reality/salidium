@@ -15,6 +15,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import { PageRoutes } from '../server/pageRoutes.ts';
 import { PageTables } from '../storage/pageTables.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { type AnotherAgent, pauseAfter, SessionPages, storedRow } from './sessionPage.ts';
@@ -925,6 +926,43 @@ describe('the row', () => {
       vi.advanceTimersByTime(60_000);
       expect(isBehind()).toBe(false);
       expect(vi.getTimerCount()).toBeLessThan(5);
+      own.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is told again to an open list after the store refused it, also when it says the same', () => {
+    vi.useFakeTimers();
+    try {
+      const own = new SessionPages(registry, { now: () => NOW, clock: () => Date.now() });
+      own.follow();
+      const routes = new PageRoutes(registry, () => NOW, own);
+      const lines = new Map<string, unknown>();
+      const tell = (one: SessionSummary) => void lines.set(one.id, routes.line(one).row);
+      registry.subscribeSummaries(tell);
+      registry.subscribeAnnouncements(tell);
+      registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+      vi.advanceTimersByTime(5_000);
+      const row = lines.get(A);
+      expect(row).toBeDefined();
+      const refuse = () => {
+        throw Object.assign(new Error('the store takes nothing'), { errcode: 13 });
+      };
+      const taken = [
+        vi.spyOn(store, 'transaction').mockImplementation(refuse),
+        vi.spyOn(store, 'insertEvents').mockImplementation(refuse),
+      ];
+      // An entry of which the row says nothing.
+      const name = { kind: 'session.updated', cwd: HOME };
+      registry.ingest(A, [event(A, minute(3), name)]);
+      vi.advanceTimersByTime(1_000);
+      registry.ingest(A, [event(A, minute(4), name)]);
+      vi.advanceTimersByTime(20_000);
+      expect(lines.get(A)).toBeUndefined();
+      for (const one of taken) one.mockRestore();
+      vi.advanceTimersByTime(60_000);
+      expect(lines.get(A)).toEqual(row);
       own.close();
     } finally {
       vi.useRealTimers();

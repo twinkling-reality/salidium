@@ -738,7 +738,10 @@ export class SessionPages {
     return pageOf(state, this.now(), { heard, ...this.toldOf(state) });
   }
 
-  /** Announced only when the row says something else. False when the store did not take it. */
+  /**
+   * Announced when the row says something else, and when the store had refused it, because the list
+   * then heard of the session without a row. False when the store did not take it.
+   */
   private storeRow(state: RunState, page: SessionPage): boolean {
     const { sessionId, latestSeq } = state;
     const { pages } = this.registry;
@@ -750,7 +753,8 @@ export class SessionPages {
     if (!this.registry.flush(sessionId)) return false;
     // The page lacks the last words when they could not be stored a moment ago. Now they are there.
     if (this.told.get(state)?.seq !== latestSeq) row = storedRow(this.bare(state), latestSeq);
-    if (pages.writeRow(sessionId, row) && !isSame(row)) this.registry.announce(sessionId);
+    const isNews = !isSame(row) || this.rows.get(sessionId)?.refused;
+    if (pages.writeRow(sessionId, row) && isNews) this.registry.announce(sessionId);
     return true;
   }
 }
