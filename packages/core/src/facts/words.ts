@@ -790,9 +790,18 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     silent: ({ end, answer }: PageTurn) =>
       end && !answer ? s('No answer is recorded.') : undefined,
     /** How it ended without an answer, or after one. An error is quoted beside it. */
-    ended: (page: SessionPage, turn: PageTurn) =>
-      turn.end &&
-      maybe(ended(turn.end, dayOf(turn), turn.n === page.requests ? page.last : undefined)),
+    ended(page: SessionPage, turn: PageTurn) {
+      const { end, takenBack, did } = turn;
+      const last = turn.n === page.requests ? page.last : undefined;
+      const parts = [
+        end && ended(end, dayOf(turn), last),
+        takenBack && 'You took this request back.',
+        takenBack &&
+          did.files.files + did.files.perhaps > 0 &&
+          'The record does not show whether its changes were undone.',
+      ];
+      return maybe(parts.filter(Boolean).join(' '));
+    },
     spoke: (turn: PageTurn) =>
       turn.spoke ? s(`The agent wrote ${at(turn.spoke.at, dayOf(turn))}`) : undefined,
     recorded(page: SessionPage) {

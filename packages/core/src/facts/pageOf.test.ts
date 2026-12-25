@@ -2110,6 +2110,25 @@ describe('requests', () => {
     expect(sessionFrom((b) => [typed(b)]).page.requests).toBe(1);
   });
 
+  it('tell when they were taken back, and that nothing shows whether their changes were undone', () => {
+    const { page } = sessionFrom((b) => [
+      ...[b.turnStarted('To 99'), b.edit('e1', '/repo/app/a.ts', 1, 1), b.turnEnded('It is 99.')],
+      ...[b.turnStarted('Why?'), b.turnEnded('You asked for it.')],
+      // The hook does not know it. The record tells it a moment later.
+      b.turnStarted('To 20'),
+      b.raw({
+        ...{ id: 'record', kind: 'turn.started', turnId: 'p3', prompt: 'To 20' },
+        takesBack: ['p1', 'p2'],
+      }),
+    ]);
+    const [first, second, third] = page.turns.map((turn) => say.ended(page, turn));
+    expect([first, second]).toEqual([
+      'You took this request back. The record does not show whether its changes were undone.',
+      'You took this request back.',
+    ]);
+    expect(third).not.toContain('took');
+  });
+
   it('are also those without words, such as a picture alone', () => {
     const { page, state, events, around } = sessionFrom((b) => [
       ...[b.turnStarted('Make it blue'), b.edit('e1', '/repo/app/src/a.ts', 3, 1)],

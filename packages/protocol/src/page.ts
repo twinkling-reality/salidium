@@ -430,6 +430,8 @@ export interface PageTurn {
    */
   spoke?: Said & { id: string };
   end?: End;
+  /** By the person, with a later request. Whether its changes were undone too is in no record. */
+  takenBack?: true;
   heard?: Heard;
   did: {
     steps: number;

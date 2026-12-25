@@ -363,6 +363,7 @@ export function turnOf(
     ...ends,
     ...(paused ? { end: { how: 'silent', paused } } : {}),
     later: later.list,
+    ...(first?.takenBack ? { takenBack: true } : {}),
     ...(heard ? { heard } : {}),
     did: {
       steps: callsOf(state, request).length,
