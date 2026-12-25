@@ -23,6 +23,7 @@ import {
  * The hook relay: a tiny POSIX shell script Claude Code / Codex run as an async command hook.
  * It POSTs the hook's stdin JSON to the daemon and, if the daemon is unreachable, atomically
  * publishes the unique pending payload as a ready spool file the daemon drains on its next start.
+ * Without room for that file the daemon gets the payload from memory, if one runs to take it.
  * It always exits 0 so it can never surface an error in the agent's session.
  *
  * An agent runs it for every tool call, and nearly all of its cost is the start of other programs.
@@ -33,6 +34,12 @@ function shellQuote(value: string): string {
   if (/[\r\n]/.test(value)) throw new Error('Shell values must not contain newlines');
   return value.replace(/'/g, `'\\''`);
 }
+
+/**
+ * How much room is tried before a hook is written to its file. What that costs hardly depends on the
+ * size. A larger hook can still turn out not to fit, and leaves a damaged file that the drain tells of.
+ */
+const ROOM_TRIED_BYTES = 128 * 1024;
 
 export function writeRelayScript(
   hooksDir: string,
@@ -125,14 +132,18 @@ if [ "$1" = "--send" ]; then
     if [ -n "$PORT" ] && [ -n "$TOKEN" ]; then
       # When the answer comes too late, the file is saved for the drain as well. The daemon knows by
       # the name of the file that it is the same hook.
-      RUN="\${FILE##*_}"
+      RUN="\${FILE##*_}"; BODY="@$FILE"
+      # A hook without a file comes on stdin, which curl needs for the token.
+      [ "$6" != stdin ] || { exec 3<&0; BODY=@/dev/fd/3; }
       # The token travels to curl via a config on stdin, never on the command line (argv is public).
       printf 'header = "Authorization: Bearer %s"\\n' "$TOKEN" | curl -fsS -m 3 -K - -o /dev/null -X POST \\
         -H "Content-Type: application/json" -H "X-Salidium-Hook: \${RUN%.json}" \\
-        --data-binary "@$FILE" "http://127.0.0.1:$PORT/hooks/$PROVIDER" \\
+        --data-binary "$BODY" "http://127.0.0.1:$PORT/hooks/$PROVIDER" \\
         && rm -f "$FILE" && exit 0
     fi
   fi
+  # There is no room to keep that one for later.
+  [ "$6" != stdin ] || exit 0
   make_pending
   # Every sender owns one file. Publishing it with a same-directory rename is atomic, so a drain
   # can never observe interleaved or partially-written envelopes from concurrent hooks.
@@ -145,11 +156,20 @@ if [ "$1" = "--send" ]; then
   QUOTA_ATTEMPTS=0
   while :; do
     set -C
-    if printf '%s\n' "$$" > "$QUOTA_LOCK" 2>/dev/null; then
+    if printf '' 2>/dev/null > "$QUOTA_LOCK"; then
       set +C
-      break
+      printf '%s\\n' "$$" 2>/dev/null > "$QUOTA_LOCK" && break
+      # There is no room for the number of its owner, and an empty lock would hold up every sender.
+      # The drain takes the file of this one as it is.
+      rm -f "$QUOTA_LOCK"
+      exit 0
     fi
     set +C
+    # Nobody has it and it could not be made. When no other file can be made either, waiting is vain.
+    if [ ! -e "$QUOTA_LOCK" ]; then
+      printf '' 2>/dev/null > "$QUOTA_LOCK.$$" || exit 0
+      rm -f "$QUOTA_LOCK.$$"
+    fi
     QUOTA_ATTEMPTS=$((QUOTA_ATTEMPTS + 1))
     # Only one contender may reclaim a dead owner's lock. Without this guard, a late
     # contender can unlink a replacement lock acquired after another reclaimed it.
@@ -173,7 +193,8 @@ if [ "$1" = "--send" ]; then
       fi
       rmdir "$QUOTA_REAPING" 2>/dev/null
     fi
-    [ "$QUOTA_ATTEMPTS" -lt 5000 ] || exit 0
+    # An owner writes his number at once. One that is still empty was left behind on a full disk.
+    [ "$QUOTA_ATTEMPTS" -lt 5000 ] || { [ -s "$QUOTA_LOCK" ] || rm -f "$QUOTA_LOCK"; exit 0; }
     sleep 0.01
   done
   release_quota_lock() {
@@ -274,19 +295,45 @@ NAME="$PENDING/\${PROVIDER_FILE}_$(date -u +%s)-$$-\${UNIQUE:-\${RANDOM:-0}}"
 # Where there is neither, a name can still repeat, so the shell takes only one that is free (set -C)
 # and otherwise counts on. Another sender may have given its file the next name in this moment. That
 # is seen when it is asked after the own file is there, and not before.
-FILE="$NAME.json"; COUNT=0
+FILE="$NAME.json"; COUNT=0; ROOM=1
 set -C
 while :; do
   if printf '' 2>/dev/null > "$FILE"; then
     [ -e "\${FILE%.json}.ready.json" ] || [ -e "\${FILE%.json}.ready.json.processing" ] || break
     rm -f "$FILE"
   elif [ ! -e "$FILE" ]; then
-    exit 0
+    ROOM=''; break
   fi
   COUNT=$((COUNT + 1)); [ "$COUNT" -lt 100 ] || exit 0
   FILE="$NAME-$COUNT.json"
 done
 set +C
+# Stdin gives the hook only once, so the room for it is tried before, with spaces. A full disk still
+# takes an empty file.
+if [ -n "$ROOM" ] && ! printf '%${ROOM_TRIED_BYTES}s' '' 2>/dev/null > "$FILE"; then
+  rm -f "$FILE"; ROOM=''
+fi
+# Detach into a new session so the agent's teardown (which kills the hook's process group) cannot
+# interrupt delivery. If detaching is unavailable the daemon still drains the pending file later.
+send() {
+  if command -v setsid >/dev/null 2>&1; then
+    exec setsid sh "$0" --send "$PROVIDER" "$EVENT" "$PRESSURE" "$FILE" "$@"
+  elif command -v perl >/dev/null 2>&1; then
+    exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' -- sh "$0" --send "$PROVIDER" "$EVENT" "$PRESSURE" "$FILE" "$@"
+  fi
+  exec nohup sh "$0" --send "$PROVIDER" "$EVENT" "$PRESSURE" "$FILE" "$@"
+}
+if [ -z "$ROOM" ]; then
+  # A daemon that runs takes the hook from this shell, which waits for that because nothing else has
+  # it. It is measured in bytes, whatever language the agent runs in. A variable that the agent has
+  # exported would hand it to every program.
+  LC_ALL=C; unset HOOK
+  { HOOK=$(head -c ${MAX_INGEST_PAYLOAD_BYTES + 1}); } 2>/dev/null
+  [ "\${#HOOK}" -le ${MAX_INGEST_PAYLOAD_BYTES} ] || HOOK='${shellQuote(truncatedPayload)}'
+  [ -n "$HOOK" ] || exit 0
+  printf '%s' "$HOOK" 2>/dev/null | send stdin >/dev/null 2>&1
+  exit 0
+fi
 # Read at most limit + one byte and replace an oversized record with a small valid marker. Closing
 # stdin with the relay bounds work too; an attacker cannot make this hook drain an arbitrary body.
 head -c ${MAX_INGEST_PAYLOAD_BYTES + 1} > "$FILE" 2>/dev/null || exit 0
@@ -297,15 +344,7 @@ if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
   printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
 fi
 [ -s "$FILE" ] || { rm -f "$FILE"; exit 0; }
-# Detach into a new session so the agent's teardown (which kills the hook's process group) cannot
-# interrupt delivery. If detaching is unavailable the daemon still drains the pending file later.
-if command -v setsid >/dev/null 2>&1; then
-  setsid sh "$0" --send "$PROVIDER" "$EVENT" "$PRESSURE" "$FILE" >/dev/null 2>&1 </dev/null &
-elif command -v perl >/dev/null 2>&1; then
-  perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' -- sh "$0" --send "$PROVIDER" "$EVENT" "$PRESSURE" "$FILE" >/dev/null 2>&1 </dev/null &
-else
-  nohup sh "$0" --send "$PROVIDER" "$EVENT" "$PRESSURE" "$FILE" >/dev/null 2>&1 </dev/null &
-fi
+send </dev/null >/dev/null 2>&1 &
 exit 0
 `;
   writePrivateTextAtomic(path, script, { mode: 0o700 });

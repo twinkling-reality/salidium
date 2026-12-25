@@ -166,15 +166,19 @@ and the oldest envelope has waited seven days, the relay sets its terminal marke
 more, so an abandoned installation does not keep a growing copy of prompts. Starting a program costs
 the relay more than anything it works out, and an agent runs it for every tool call, so what the
 shell can do itself is written in the shell and a test names the programs that a delivered hook may
-start. The relay names each envelope without starting a subprocess for the provider or the last part
-of the name, so a full process table cannot strip the provider from it. It takes only a name that no
-other hook has, because containers that share the folder can have the same process number in the same
-second. An envelope whose name still carries no valid provider id is never read or deleted: the drain sets it aside under an `.unattributed` name, which never replaces an existing
-file, and records one collection gap without a loss count for each pass that sets any aside. At
-most 1,000 files are quarantined. Past that bound such envelopes stay in place, still counted by
-the relay against its ceiling, and one more gap records that the quarantine is full. Quarantined files appear in queue inspection under their own count. They do not count
-as waiting work, so they hold neither queue age nor the empty-queue precondition for storage
-optimization.
+start. Stdin gives a hook only once, so the relay tries the room for its envelope with a filler of
+128 KB before it reads. Without that room it hands the hook from its own memory to a running daemon
+and waits for the delivery. With neither room nor a daemon the hook is lost, and nothing on that
+disk can note it. The relay names each envelope without starting a subprocess for the provider or
+the last part of the name, so a full process table cannot strip the provider from it. It takes only
+a name that no other hook has, because containers that share the folder can have the same process
+number in the same second. An envelope whose name still carries no valid provider id is never read
+or deleted: the drain sets it aside under an `.unattributed` name, which never replaces an existing
+file, and records one collection gap without a loss count for each pass that sets any aside. At most
+1,000 files are quarantined. Past that bound such envelopes stay in place, still counted by the
+relay against its ceiling, and one more gap records that the quarantine is full. Quarantined files
+appear in queue inspection under their own count. They do not count as waiting work, so they hold
+neither queue age nor the empty-queue precondition for storage optimization.
 
 Concurrent senders serialize spool publication with a quota lock. Reclaiming a dead owner's lock is
 reserved to one contender at a time by a reaping directory that the relay creates and removes with
@@ -186,7 +190,9 @@ to the relay, which re-reads the owner before unlinking. Recovery needs the daem
 is down, spooling senders that meet an abandoned guard still spend their whole attempt budget. The
 guard's exclusion holds for reapers that finish within five minutes, so one paused longer, by
 SIGSTOP or a sleeping laptop, could overlap another; the worst case is a few files over the pending
-ceiling, never lost data.
+ceiling, never lost data. A sender that finds no room for the lock, or for its own number in it,
+leaves its envelope to the drain. An empty lock, which nobody owns, goes with the first sender that
+has spent its attempt budget on it.
 
 Operational policy is a versioned sparse document in `operations-config.json`. Owner-only,
 same-directory atomic replacement retains `operations-config.previous.json` as a recovery copy.
