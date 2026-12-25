@@ -909,8 +909,14 @@ function writerOf(
 
 /** Where the programs keep their own files. Copies of projects lie there too. */
 const PROGRAMS: ReadonlyArray<[program: string, of: RegExp]> = [
-  ['claude-code', /^(?:\/(?:Users|home)\/[^/]+|\/root|~)\/\.claude(?:\.json$|\/(?!worktrees\/))/],
-  ['codex', /^(?:\/(?:Users|home)\/[^/]+|\/root|~)\/\.codex\/(?!worktrees\/)/],
+  [
+    'claude-code',
+    /\/\.claude\/(?:plans|projects|todos)\/|^(?:\/(?:Users|home)\/[^/]+|\/root|~)\/\.claude(?:\.json$|\/(?!worktrees\/))/,
+  ],
+  [
+    'codex',
+    /\/\.codex\/(?:memories|sessions)\/|^(?:\/(?:Users|home)\/[^/]+|\/root|~)\/\.codex\/(?!worktrees\/)/,
+  ],
 ];
 const programOf = ({ path }: FileState) => PROGRAMS.find(([, of]) => of.test(path))?.[0];
 

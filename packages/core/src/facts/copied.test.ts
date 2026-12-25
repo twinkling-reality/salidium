@@ -371,6 +371,10 @@ describe('what was recorded', () => {
       1,
       ['/Users/ada/.claude.json', '/tmp/c.ts'],
     ]);
+    // Both programs can be told to keep them elsewhere. Other settings there can be of a project.
+    expect(of('/work/home/.claude/plans/a.md')[0]).toBe('1 file of Claude Code');
+    expect(of('/work/home/.codex/memories/a.md')[0]).toBe('1 file of Codex');
+    expect(of('/repo/shared/.claude/settings.json')[0]).toBe('1 file outside the project');
     // A copy of the project lies there too, and settings of the project lie in the project.
     expect(of('/Users/ada/.codex/worktrees/1a2b/app/a.ts')[0]).toBe('1 file outside the project');
     expect(of('/repo/app/.claude/settings.json')[0]).toBeUndefined();
