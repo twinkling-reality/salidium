@@ -799,7 +799,7 @@ export async function runForgetCommand(
       store.sessionsNotErased().map((id) => ({ id })),
       arg,
     );
-    if (pick.kind === 'none' && stopped.kind === 'one' && stopped.by === 'id') {
+    if (pick.kind === 'none' && stopped.kind === 'one') {
       sayLeftBehind(eraseTraces(store, [stopped.session.id]));
       process.stdout.write(
         `Forgot the rest of ${stopped.session.id}, whose deletion had been stopped.\n`,
