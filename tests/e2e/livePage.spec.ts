@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
-import type { SessionPage } from '../../packages/protocol/dist/index.js';
+import type { PageTurn, SessionPage } from '../../packages/protocol/dist/index.js';
 import { type BrowserDaemon, expect, openAddress, pageAddress, test } from './fixtures.ts';
 import { pairDevice } from './pairedDevice.ts';
 
@@ -113,6 +113,49 @@ test('what is read and what is open stays while the agent goes on', async ({ pag
   await expect(fresh).toHaveCount(0);
   // The answer before is folded away among the earlier requests.
   await expect(read).toBeHidden();
+});
+
+test('the four things that count are told aloud, and nothing of what the agent does', async ({
+  page,
+  daemon,
+}) => {
+  const id = 'claude-code:live-aloud';
+  daemon.record(id, (agent) => [
+    agent.turnStarted('Round every price to whole cents.'),
+    agent.message('I look at the rounding first.'),
+  ]);
+  await openAddress(page, pageAddress(daemon, id));
+  await expect(main(page)).toContainText('I look at the rounding first.');
+  const title = await page.getByRole('main').getByRole('heading', { level: 1 }).textContent();
+  await expect(page.getByRole('main', { name: title ?? '', exact: true })).toBeVisible();
+  const line = page.locator('.sp > [role="status"]');
+  await expect(line).toBeAttached();
+  await expect(line).toBeEmpty();
+  /** All that the line ever said, one after the other. */
+  await line.evaluate((one) => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    new MutationObserver(() => said.push(one.textContent ?? '')).observe(one, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+  });
+  daemon.record(id, (agent) => [
+    ...agent.command('tests', 'npm test', 'Tests  12 passed (12)', { exitCode: 0 }),
+    agent.message('The tests pass.'),
+  ]);
+  await expect(main(page)).toContainText('The tests pass.');
+  daemon.record(id, (agent) => agent.turnEnded('Every price is rounded to whole cents now.'));
+  await expect(main(page)).toContainText('Every price is rounded to whole cents now.');
+  const answered = say.answered((await answerOf(daemon, id)).turns.at(-1) as PageTurn) ?? '';
+  await expect(line).toHaveText(answered);
+  daemon.record(id, (agent) => agent.turnStarted('And now the invoices.'));
+  await expect(main(page)).toContainText('And now the invoices.');
+  const asked = say.asksNow((await answerOf(daemon, id)).turns.at(-1)?.at ?? '');
+  await expect(line).toHaveText(asked);
+  const said = await page.evaluate(() => (window as unknown as { said: string[] }).said);
+  expect(said.filter(Boolean)).toEqual([answered, asked]);
 });
 
 test.describe('a new request is told where the person is', () => {

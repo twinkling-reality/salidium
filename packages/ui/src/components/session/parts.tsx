@@ -80,6 +80,7 @@ export const placeOf = {
   part: (at: number) => `part-${at}`,
   file: (path: string) => `file-${encodeURIComponent(path)}`,
   step: (id: string) => `step-${encodeURIComponent(id)}`,
+  session: 'session',
   facts: 'recorded',
   earlier: 'earlier',
   changed: 'changed',
