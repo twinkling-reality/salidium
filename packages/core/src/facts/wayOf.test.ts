@@ -430,6 +430,18 @@ describe('another agent', () => {
     expect(helperIn(found)?.report).toMatchObject({ text: 'Two files hold it.' });
   });
 
+  it.each([
+    ['is shorter', `${report} It took long.`, report],
+    ['begins with a mark', `## Ports\n\n${report}`, `## Ports\n\n${report} All of them.`],
+  ])('has its newest report when that one %s and begins like the first', (_, first, second) => {
+    const again: Tell = (b) => [
+      ...helping(1, first)(b),
+      { ...b.message(second), agentId: 'h1' },
+      { ...b.subagentEnded('h1', second), id: 'end2' },
+    ];
+    expect(helperIn(way(again))?.report).toEqual({ text: second });
+  });
+
   it('has the hole of its report as a number', () => {
     const found = helperIn(way(helping(1, `Begin${mark(900)}end of it`)));
     expect(found?.report).toMatchObject({ text: 'Beginend of it', gap: { at: 5, n: 900 } });

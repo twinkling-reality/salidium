@@ -155,6 +155,9 @@ export function onSubagentStarted(
     log.add('how', `Subagent works again: ${lane.description ?? lane.id}`, 'observed');
 }
 
+/** So much of a report the state keeps. */
+export const keptReport = (report: string): string => clip(plainText(report), 600);
+
 /** A report without what differs in its two accounts: white space, and how a secret is numbered. */
 const wordsOf = (report = '') => unnumbered(report).replace(/\s+/g, ' ').trim().slice(0, 600);
 
@@ -208,7 +211,7 @@ function endRound(
   round.end = { at: { ...told, ...at }, words: words || wordsOf(report) };
   if (!words && report) {
     if (lane.rounds.findLast((one) => one.end?.words) === round) {
-      lane.lastMessage = clip(plainText(report), 600);
+      lane.lastMessage = keptReport(report);
       lane.eventId = id;
     }
   }
