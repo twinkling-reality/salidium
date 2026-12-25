@@ -12,9 +12,8 @@ export interface StudioSheetTab {
 }
 
 /**
- * Floating right-side inspector sheet shared by Evidence, History, Settings (Appearance, Models,
- * Storage), and Record Inspection. Floats over the right edge of the workspace so opening any tool
- * never compresses the Brief, and stands between the toolbar and the dock so both stay in reach.
+ * Floating right-side sheet shared by Settings and the inspection of a record. It stands over the
+ * right edge, so opening it never compresses the page.
  */
 export function StudioSheet({
   id,

@@ -429,14 +429,7 @@
   --rise: -4px;
 }
 
-/* ------------------------------------------------------------------ toolbars */
-
-/* A run of controls that reads as one object: no dividers, just consistent spacing. */
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
+/* ------------------------------------------------------------------ between controls */
 
 .toolbar-sep {
   width: 1px;
@@ -483,7 +476,7 @@
 
 /* ------------------------------------------------------------------ modal boxes */
 
-/* One box over a dimmed page: the command menu, and a question that has to be answered first. */
+/* One box over a dimmed page: a question that has to be answered first. */
 .session-cmdk-backdrop {
   position: fixed;
   inset: 0;

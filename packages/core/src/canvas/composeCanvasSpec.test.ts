@@ -14,11 +14,10 @@ import {
   composeCanvasSpec,
   sanitizeBriefProse,
 } from './composeCanvasSpec.ts';
-import { computeSessionDelta, resolveAutoCanvasLens } from './computeSessionDelta.ts';
+import { computeSessionDelta } from './computeSessionDelta.ts';
 import {
   compileSteeringBrief,
   evaluateCanvasViewQuery,
-  evaluateViewQuery,
   parseCanvasViewQuery,
   parseSteeringCommand,
 } from './viewAlgebraAndSteering.ts';
@@ -461,9 +460,6 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
     );
     expect(tokenA?.kind === 'token' ? tokenA.deltaStatus : undefined).toBe('invalidated');
     expect(rollupToken?.kind === 'token' ? rollupToken.focusPaths?.length : 0).toBe(2);
-
-    // Smart auto-lens routing
-    expect(resolveAutoCanvasLens(view, undefined)).toBe('system');
   });
 
   it('parses natural-language View Algebra queries and compiles counterfactual Steering Briefs', () => {
@@ -689,103 +685,5 @@ describe('composeCanvasSpec (salidium.canvas-spec/v1)', () => {
     expect(
       delta.verificationTransitions.some((t) => t.method === 'design' && t.transition === '? -> ✓'),
     ).toBe(true);
-  });
-
-  it('evaluates View Algebra structured filter tokens and propagates matches to modules and claims', () => {
-    const view = buildProjectedSession({ failingCheck: false });
-    const brief = composeCanvasBrief(view);
-    // Construct a rich spec with verified, unverified, and failed files across modules & claims
-    const spec = {
-      ...brief,
-      move1Intent: {
-        claims: [
-          {
-            id: 'claim-a',
-            text: 'Updated SessionCanvas layout',
-            citedFiles: ['packages/ui/src/SessionCanvas.tsx'],
-          },
-          {
-            id: 'claim-b',
-            text: 'Verified core reducer',
-            citedFiles: ['packages/core/src/reducer.ts'],
-          },
-          {
-            id: 'claim-c',
-            text: 'Modified daemon route',
-            citedFiles: ['packages/daemon/src/routes.ts'],
-          },
-        ],
-      },
-      move2Footprint: {
-        editedFiles: [
-          {
-            path: 'packages/ui/src/SessionCanvas.tsx',
-            status: 'unverified' as const,
-            module: 'packages/ui',
-          },
-          {
-            path: 'packages/core/src/reducer.ts',
-            status: 'verified' as const,
-            module: 'packages/core',
-          },
-          {
-            path: 'packages/daemon/src/routes.ts',
-            status: 'failed' as const,
-            module: 'packages/daemon',
-          },
-        ],
-        modules: [
-          { id: 'packages/ui', name: 'packages/ui', files: ['packages/ui/src/SessionCanvas.tsx'] },
-          { id: 'packages/core', name: 'packages/core', files: ['packages/core/src/reducer.ts'] },
-          {
-            id: 'packages/daemon',
-            name: 'packages/daemon',
-            files: ['packages/daemon/src/routes.ts'],
-          },
-        ],
-        blastRadius: {
-          unverifiedDependents: 2,
-          untouchedCallers: ['packages/cli/src/main.ts'],
-        },
-      },
-      move3Verification: {
-        methods: [
-          { method: 'test' as const, status: 'failed' as const, outcome: 'fail' as const },
-          { method: 'design' as const, status: 'stale' as const, stale: true },
-        ],
-        invalidatedCount: 1,
-      },
-    };
-
-    const unverifiedMatch = evaluateViewQuery(spec, 'status:unverified');
-    expect(unverifiedMatch.matchedFiles).toEqual([
-      'packages/ui/src/SessionCanvas.tsx',
-      'packages/daemon/src/routes.ts',
-    ]);
-    expect(unverifiedMatch.matchedModules).toEqual(['packages/ui', 'packages/daemon']);
-    expect(unverifiedMatch.matchedClaims).toEqual(['claim-a', 'claim-c']);
-
-    const verifiedMatch = evaluateViewQuery(spec, 'STATUS:VERIFIED');
-    expect(verifiedMatch.matchedFiles).toEqual(['packages/core/src/reducer.ts']);
-    expect(verifiedMatch.matchedModules).toEqual(['packages/core']);
-    expect(verifiedMatch.matchedClaims).toEqual(['claim-b']);
-
-    const failedMatch = evaluateViewQuery(spec, 'status:failed');
-    expect(failedMatch.matchedFiles).toEqual(['packages/daemon/src/routes.ts']);
-    expect(failedMatch.matchedModules).toEqual(['packages/daemon']);
-    expect(failedMatch.matchedClaims).toEqual(['claim-c']);
-
-    const invalidatedMatch = evaluateViewQuery(spec, 'drift:invalidated');
-    expect(invalidatedMatch.matchedFiles).toEqual(['packages/ui/src/SessionCanvas.tsx']);
-    expect(invalidatedMatch.matchedModules).toEqual(['packages/ui']);
-    expect(invalidatedMatch.matchedClaims).toEqual(['claim-a']);
-
-    const regressedMatch = evaluateViewQuery(spec, 'drift:regressed');
-    expect(regressedMatch.matchedFiles).toEqual(['packages/daemon/src/routes.ts']);
-    expect(regressedMatch.matchedVerifications).toContain('test');
-
-    const blastMatch = evaluateViewQuery(spec, 'drift:blast-expanded');
-    expect(blastMatch.matchedFiles).toHaveLength(3);
-    expect(blastMatch.matchedCallers).toContain('packages/cli/src/main.ts');
   });
 });

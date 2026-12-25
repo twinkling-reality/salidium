@@ -61,7 +61,6 @@ export function App() {
   const takeSavedKey = useAppStore((s) => s.takeSavedKey);
   const syncStoredAppearance = useAppStore((s) => s.syncStoredAppearance);
   const loadExplainer = useAppStore((s) => s.loadExplainer);
-  const loadPersonalization = useAppStore((s) => s.loadPersonalization);
   const loadCollection = useAppStore((s) => s.loadCollection);
   const [hash, replace] = useAddress();
   const now = useNow();
@@ -69,9 +68,8 @@ export function App() {
   useEffect(() => {
     if (!api) return;
     loadExplainer();
-    loadPersonalization();
     loadCollection();
-  }, [api, loadExplainer, loadPersonalization, loadCollection]);
+  }, [api, loadExplainer, loadCollection]);
 
   // What another tab chose for the look of the program counts here too.
   useEffect(() => {

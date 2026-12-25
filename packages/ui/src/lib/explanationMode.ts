@@ -12,10 +12,3 @@ export function activeExplanationCadence(
   if (!settings) return undefined;
   return settings.envOff ? 'off' : settings.cadence;
 }
-
-export function activeExplanationMode(
-  settings: Pick<ExplainerSettings, 'cadence' | 'envOff'> | undefined,
-) {
-  const cadence = activeExplanationCadence(settings);
-  return cadence ? EXPLANATION_MODE_COPY[cadence] : undefined;
-}

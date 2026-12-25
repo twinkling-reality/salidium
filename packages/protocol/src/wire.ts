@@ -413,7 +413,7 @@ export const SessionSnapshotSchema = z.object({
   reducerVersion: z.string(),
   /** Sequence number the state reflects; stream from here. */
   seq: z.number().int().nonnegative(),
-  /** Recent semantic changes for the history rail (full log via /changes). */
+  /** Recent semantic changes. */
   changes: z.array(SemanticChangeSchema),
 });
 export type SessionSnapshot = z.infer<typeof SessionSnapshotSchema>;

@@ -5,7 +5,6 @@ import {
   type SessionView,
   type VerificationRow,
 } from '../projections/projectSession.ts';
-import type { Explanation } from '../state/runState.ts';
 import {
   coversCodeVerification,
   isCodeCoveringMethod,
@@ -58,34 +57,6 @@ export interface SessionDeltaSummary {
     delta: number;
     newlyExposedDependents: string[];
   };
-}
-
-/**
- * Resolves the default canvas lens when `canvasLens === 'auto'` using session archetype signals:
- * 1. Active failing checks always route to `'system'` so `FailureCausalChainSection` is never hidden.
- * 2. Sessions with a model-generated `Explanation` and no failing checks route to `'narrative'`.
- * 3. Completed read-only exploration sessions (`files.length === 0`) without an explanation route
- *    to `'brief'` so the user sees the editorial brief instead of an empty `Edited Files (0)` container.
- * 4. All other mutating or active sessions route to `'system'`.
- */
-export function resolveAutoCanvasLens(
-  view: SessionView,
-  displayedExplanation?: Explanation,
-): 'brief' | 'system' | 'sequence' | 'narrative' | 'verification' {
-  if (openFailures(view.verified.runs).length > 0) {
-    return 'system';
-  }
-  if (displayedExplanation) {
-    return 'narrative';
-  }
-  if (
-    view.changes.files.length === 0 &&
-    view.strip.status !== 'working' &&
-    view.strip.status !== 'waiting'
-  ) {
-    return 'brief';
-  }
-  return 'system';
 }
 
 /**

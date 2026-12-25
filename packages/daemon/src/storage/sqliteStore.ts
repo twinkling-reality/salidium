@@ -286,8 +286,8 @@ export class SqliteStore implements SalidiumStore {
     /*
      * The change log is derived, exactly as the state is, so it carries the version of the reducer
      * that wrote it. Without this a version bump invalidated checkpoints — state re-derived — and
-     * left every historical session's History rail rendering entries the old rules produced, which
-     * is a fix that reaches new sessions only. Added by ALTER for stores written before it existed;
+     * left every stored session with the entries that the old rules produced, which is a fix that
+     * reaches new sessions only. Added by ALTER for stores written before it existed;
      * rows from then carry NULL, which reads as stale and is rewritten on first load.
      */
     try {

@@ -19,7 +19,6 @@ export type IconName =
   | 'moon'
   | 'auto'
   | 'record'
-  | 'stats'
   | 'search'
   | 'reset'
   | 'table'
@@ -149,13 +148,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <rect x="2" y="3" width="12" height="10" rx="1.5" />
       <path d="M2 6.5h12M6.5 6.5v6.5" />
-    </>
-  ),
-  /* Models and measured usage, behind their own toggle. */
-  stats: (
-    <>
-      <path d="M2.5 13.5h11" />
-      <path d="M4.5 11V7M8 11V3.5M11.5 11V8.5" />
     </>
   ),
   /* A bounded queue entering the local store. */

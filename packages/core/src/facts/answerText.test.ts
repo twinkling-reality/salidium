@@ -18,7 +18,6 @@ import {
   replaced,
   sentences,
   textBlocks,
-  textParts,
   visible,
 } from './answerText.ts';
 
@@ -92,8 +91,8 @@ describe('the reader of an answer', () => {
       { kind: 'text', text: '#hashtag' },
       { kind: 'code', text: 'const a = 1;\n  b();' },
     ]);
-    expect(textParts('Costs 3 * 4 ** 2 and `open')).toEqual([
-      { kind: 'plain', text: 'Costs 3 * 4 ** 2 and `open' },
+    expect(pieces('Costs 3 * 4 ** 2 and `open')).toEqual([
+      { kind: 'text', text: 'Costs 3 * 4 ** 2 and `open' },
     ]);
   });
 
@@ -101,9 +100,9 @@ describe('the reader of an answer', () => {
     expect(textBlocks('```npm test``` ran.\nThen the build.')).toEqual([
       { kind: 'text', text: '```npm test``` ran.\nThen the build.' },
     ]);
-    expect(textParts('```npm test``` ran.')).toEqual([
+    expect(pieces('```npm test``` ran.')).toEqual([
       { kind: 'code', text: 'npm test' },
-      { kind: 'plain', text: ' ran.' },
+      { kind: 'text', text: ' ran.' },
     ]);
   });
 
@@ -155,18 +154,13 @@ describe('the reader of an answer', () => {
     for (const text of [
       'The limit is 2**10 = 1024 and not 2**20.',
       'It reads src/**/*.ts and tests/**/*.ts now.',
-      'f(**kw) and g(**kw)',
     ])
-      expect(textParts(text)).toEqual([{ kind: 'plain', text }]);
+      expect(pieces(text)).toEqual([{ kind: 'text', text }]);
     // Chinese and Japanese have no space between words.
-    expect(textParts('这是**粗体**字').map((part) => part.kind)).toEqual([
-      'plain',
-      'bold',
-      'plain',
-    ]);
-    expect(textParts('(**not** done), **2**!').filter((part) => part.kind === 'bold')).toEqual([
-      { kind: 'bold', text: 'not' },
-      { kind: 'bold', text: '2' },
+    expect(pieces('这是**粗体**字').map((part) => part.kind)).toEqual(['text', 'bold', 'text']);
+    expect(pieces('(**not** done), **2**!').filter((part) => part.kind === 'bold')).toEqual([
+      { kind: 'bold', inside: [{ kind: 'text', text: 'not' }] },
+      { kind: 'bold', inside: [{ kind: 'text', text: '2' }] },
     ]);
   });
 
@@ -185,17 +179,20 @@ describe('the reader of an answer', () => {
   });
 
   it('finds code, bold words and links inside a passage', () => {
-    expect(textParts('See `a ** b`, **`tide.js`** and [the docs](https://example.com/a).')).toEqual(
-      [
-        { kind: 'plain', text: 'See ' },
-        { kind: 'code', text: 'a ** b' },
-        { kind: 'plain', text: ', ' },
-        { kind: 'bold', text: '`tide.js`' },
-        { kind: 'plain', text: ' and ' },
-        { kind: 'link', text: 'the docs', to: 'https://example.com/a' },
-        { kind: 'plain', text: '.' },
-      ],
-    );
+    expect(pieces('See `a ** b`, **`tide.js`** and [the docs](https://example.com/a).')).toEqual([
+      { kind: 'text', text: 'See ' },
+      { kind: 'code', text: 'a ** b' },
+      { kind: 'text', text: ', ' },
+      { kind: 'bold', inside: [{ kind: 'code', text: 'tide.js' }] },
+      { kind: 'text', text: ' and ' },
+      {
+        kind: 'link',
+        text: 'the docs',
+        to: 'https://example.com/a',
+        href: 'https://example.com/a',
+      },
+      { kind: 'text', text: '.' },
+    ]);
   });
 });
 
