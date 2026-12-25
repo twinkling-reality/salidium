@@ -6,7 +6,7 @@
 
 :root[data-motion] .story {
   /* The pin is one screen high. The rest is the way through the story: see LENGTH in timeline.ts. */
-  height: 680svh;
+  height: calc(100svh + min(580svh, 7000px));
 }
 
 :root[data-motion] .story-pin {
