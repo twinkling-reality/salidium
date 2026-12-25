@@ -1,6 +1,6 @@
 import { withinSteps } from '../shell/readingSteps.ts';
 import { isCredentialDumpCommand, isSensitivePath, SUPPRESSED } from './sensitivePaths.ts';
-import { withoutSensitiveWrites } from './sensitiveWrites.ts';
+import { touchesSensitiveText, withoutSensitiveWrites } from './sensitiveWrites.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
 
 /*
@@ -73,6 +73,21 @@ function withoutValuesOf(prompt: string, before: string | undefined): string {
   });
 }
 
+/** A notice, whose text names a command that a person ran in OpenCode, without what that wrote. */
+export const withoutTypedCommand = ({
+  notificationType,
+  message,
+}: {
+  notificationType?: string;
+  message: string;
+}): string =>
+  notificationType === 'person-shell'
+    ? message.replace(
+        /^(The person ran a command: )([\s\S]*)(?= \([^()]*\)$)/,
+        (_, start: string, command: string) => start + withoutSensitiveWrites(command),
+      )
+    : message;
+
 const textOf = (content: unknown): string =>
   typeof content === 'string'
     ? content
@@ -81,6 +96,7 @@ const textOf = (content: unknown): string =>
       : '';
 
 type Line = {
+  payload?: { content?: unknown };
   message?: { content?: unknown };
   attachment?: { prompt?: unknown };
   content?: unknown;
@@ -88,7 +104,7 @@ type Line = {
 };
 
 function lineOf(line: string | undefined): Line {
-  if (!line || !/<bash-|<summary>|"bashEditDiff"/.test(line)) return {};
+  if (!line || !/<bash-|<summary>|"bashEditDiff"|<user_shell_command>/.test(line)) return {};
   try {
     return (JSON.parse(line) as Line | null) ?? {};
   } catch {
@@ -100,6 +116,10 @@ function lineOf(line: string | undefined): Line {
 const promptOf = ({ message, attachment, content }: Line): string =>
   textOf(message?.content) || textOf(attachment?.prompt) || textOf(content);
 
+/** The command that a person typed after `!` in Codex, which stands there with what it printed. */
+const typedInCodex = ({ payload }: Line): string | undefined =>
+  /^\s*<user_shell_command>\s*<command>([\s\S]*?)<\/command>/.exec(textOf(payload?.content))?.[1];
+
 /** The files that a command changed, as Claude Code notes them with their lines. */
 function changedBy({ toolUseResult }: Line): string[] {
   const { bashEditDiff } = Object(toolUseResult) as { bashEditDiff?: unknown };
@@ -110,14 +130,15 @@ function changedBy({ toolUseResult }: Line): string[] {
 }
 
 /**
- * Whether an original line of Claude Code's record holds what a command did with a sensitive file and
- * no stored event says it: the lines that it changed there, the notice of its end, or what a person
- * typed after `!` and what that printed. `before` is the line before it, which names the command of
- * such an output.
+ * Whether an original line holds what a command did with a sensitive file and no stored event says it:
+ * the lines that it changed there, the notice of its end, or what a person typed after `!` and what
+ * that printed. `before` is the line before it, which names the command of such an output.
  */
 export function recordsSensitiveCommand(line: string, before?: string): boolean {
   const record = lineOf(line);
   if (changedBy(record).some(isSensitivePath)) return true;
+  const typed = typedInCodex(record);
+  if (typed !== undefined && touchesSensitiveText(typed.trim())) return true;
   const text = promptOf(record);
   if (text === '') return false;
   return withoutProgramValues(text, typedCommand(promptOf(lineOf(before)))) !== text;

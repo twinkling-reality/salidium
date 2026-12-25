@@ -1,4 +1,7 @@
+import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { redactEvent } from './redactEvent.ts';
+import { createRedactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import { recordsSensitiveCommand, typedCommand, withoutProgramValues } from './typedCommands.ts';
 
@@ -47,6 +50,48 @@ describe('a command typed after an exclamation mark', () => {
     expect(withoutProgramValues(request)).toBe(request);
     expect(typedCommand(`${input('cat .env')} is what I typed`)).toBeUndefined();
     expect(typedCommand(input('cat a &gt; b'))).toBe('cat a > b');
+  });
+
+  it('is found in the original line of a record of Codex, which holds it with its output', () => {
+    const line = (command: string) =>
+      JSON.stringify({
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: `<user_shell_command>\n<command>\n${command}\n</command>\n<result>\nExit code: 0\nOutput:\nROUTE=mango\n</result>\n</user_shell_command>`,
+            },
+          ],
+        },
+      });
+    expect(recordsSensitiveCommand(line('cat .env'))).toBe(true);
+    expect(recordsSensitiveCommand(line('echo "ROUTE=mango" >> .env'))).toBe(true);
+    expect(recordsSensitiveCommand(line('cat routes.txt'))).toBe(false);
+  });
+
+  it('goes from a notice that was stored before', () => {
+    const notice = (message: string, notificationType = 'person-shell') =>
+      redactEvent(
+        {
+          id: 'n',
+          sessionId: 'opencode:s',
+          ts: '2026-12-25T00:00:00.000Z',
+          tsSource: 'provider',
+          source: { provider: 'opencode', channel: 'transcript' },
+          kind: 'notification',
+          notificationType,
+          message,
+        } as CanonicalEvent,
+        createRedactor(),
+      ).event;
+    expect(notice('The person ran a command: echo "ROUTE=mango" >> .env (exit 0)')).toMatchObject({
+      message: `The person ran a command: echo ${SUPPRESSED} >> .env (exit 0)`,
+    });
+    const harmless = 'The person ran a command: echo "ROUTE=mango" >> notes.md (timed out)';
+    expect(notice(harmless)).toMatchObject({ message: harmless });
   });
 
   it('is found in the original line of a record', () => {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { asObject, asString, excerpt, safeJson } from '@salidium/adapter-kit';
+import { SUPPRESSED, withoutSensitiveWrites } from '@salidium/core';
 import {
   type CanonicalEvent,
   CanonicalTimestampSchema,
@@ -419,7 +420,12 @@ export function mapMessage(
     case 'shell': {
       // A command the person ran in the session, not the agent. Kept as a notification so it is
       // visible without being counted as the agent's work.
-      const command = asString(data.command) ?? '';
+      const typed = asString(data.command) ?? '';
+      const command = withoutSensitiveWrites(typed);
+      const [first = ''] = command.split('\n', 1);
+      const line = excerpt(first, 200, 0).text;
+      // The original record is withheld by the mark, so it stands there for the lines after it too.
+      const shown = command === typed || line.includes(SUPPRESSED) ? line : `${line} ${SUPPRESSED}`;
       const exit = data.exit;
       const status = asString(data.status);
       const outcome =
@@ -437,7 +443,7 @@ export function mapMessage(
           turnId: ctx.agentId ? undefined : turn.turnId,
           kind: 'notification',
           notificationType: 'person-shell',
-          message: `The person ran a command: ${excerpt(command.split('\n', 1)[0] ?? '', 200, 0).text} (${outcome})`,
+          message: `The person ran a command: ${shown} (${outcome})`,
         },
       ];
     }

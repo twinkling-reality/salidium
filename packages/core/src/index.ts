@@ -122,7 +122,11 @@ export {
   refusedReads,
   SUPPRESSED,
 } from './redaction/sensitivePaths.ts';
-export { patchesSensitiveFile, touchesSensitiveText } from './redaction/sensitiveWrites.ts';
+export {
+  patchesSensitiveFile,
+  touchesSensitiveText,
+  withoutSensitiveWrites,
+} from './redaction/sensitiveWrites.ts';
 export {
   recordsSensitiveCommand,
   typedCommand,
