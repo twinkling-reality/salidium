@@ -23,6 +23,8 @@ const SEARCHES = /\b(?:r?glob|globSync|walk|scandir|listdir|iterdir|readdir(?:Sy
 const MAX_SCRIPT = 200_000;
 const MAX_VALUES = 200;
 const MAX_NAME = 1000;
+/** Words and points in the name of a function. */
+const MAX_PARTS = 100;
 const MAX_HOLE = 2000;
 /** How deep texts within the values of a text are read. */
 const MAX_DEPTH = 6;
@@ -237,6 +239,8 @@ class Reader {
     let i = at;
     let name = this.name(i);
     while (name !== undefined && this.mark(i + 1) === '.' && this.name(i + 2) !== undefined) {
+      // No name of a function is that long, and each part of it would be read again.
+      if (i - at > MAX_PARTS) return undefined;
       i += 2;
       name = this.name(i);
     }

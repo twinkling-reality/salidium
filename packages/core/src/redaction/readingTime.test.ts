@@ -91,6 +91,13 @@ describe('the time a rule takes grows with the text and not with its square', ()
           `python3 <<'A'\n${'a = '.repeat(n / 4)}1\nopen('.env', 'w').write(a)\nA`,
         ),
     ],
+    [
+      'parts of a name in a script',
+      (n) =>
+        withoutSensitiveWrites(
+          `node <<'A'\nx${'.b'.repeat(n / 2)} = 1;\nfs.writeFileSync('.env', x);\nA`,
+        ),
+    ],
     ['open brackets', (n) => withoutSensitiveWrites(`${'echo "$('.repeat(n / 8)}> .env`)],
     [
       'variables made of others',
