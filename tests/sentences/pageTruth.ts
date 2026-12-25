@@ -178,6 +178,11 @@ export class PageTruth {
     return this.line[place - 1]?.after ?? this.begin;
   }
 
+  /** Whether this session itself wrote a file from a place on. */
+  wroteAfter(path: string, from: number): boolean {
+    return !!this.written.get(path)?.some((one) => this.line.indexOf(one) >= from);
+  }
+
   /** The last single step from one place to another that gave a file other bytes. */
   lastChange(path: string, from = 0, to = this.line.length - 1): Moved | undefined {
     return this.line.findLast(

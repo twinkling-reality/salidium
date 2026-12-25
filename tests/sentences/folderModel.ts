@@ -6,6 +6,7 @@ import {
   type End,
   FILES,
   type FileName,
+  LONG_TEXT,
   OTHER,
   output,
   type Part,
@@ -167,6 +168,10 @@ export class Folder {
     const first = [pay, cart, rate, ship, test, readme, guide, UNSEEN];
     const files = new Map(first.map((path, i) => [path, bytes(path, i + 1)]));
     files.set(`${CWD}/scripts/check.sh`, 'npx vitest run\n');
+    files.set(
+      LONG_TEXT,
+      Array.from({ length: 60 }, (_, i) => `- ${i + 1} was changed.\n`).join(''),
+    );
     const begin = this.#commit('Begin', files);
     const more = this.#commit('Say more', files, [[cart, bytes(cart, 20)]], begin);
     this.#shop = new Repository(CWD, more);
@@ -352,6 +357,8 @@ export class Folder {
         return this.#commitAll(part.what);
       case 'push':
         return this.#push(part.how);
+      case 'print':
+        return worked(`cat ${named(LONG_TEXT)}`, this.#read(LONG_TEXT));
       case 'copy': {
         const [top, path] = [PLACES[part.to], part.broken && FILES[part.broken]];
         if ([...this.#files.keys()].some((one) => one.startsWith(`${top}/`)))

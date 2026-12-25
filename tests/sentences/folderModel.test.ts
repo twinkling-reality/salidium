@@ -78,7 +78,7 @@ sed "$3" "$4" > "$TOP/sed" && cat "$TOP/sed" > "$4"`,
 /** So many made-up sessions. More of them once: SEQUENCES=300 npx vitest run tests/sentences/folderModel.test.ts */
 const SEQUENCES = Number(process.env.SEQUENCES ?? 24);
 const movesFiles = (step: Step) =>
-  !/^(?:edit|make|theirs|script|check|plan|turn|say)$/.test(step.do);
+  !/^(?:edit|make|theirs|script|check|print|plan|turn|say)$/.test(step.do);
 
 const git = process.env.PATH?.split(delimiter).find((folder) => existsSync(join(folder, 'git')));
 

@@ -27,6 +27,8 @@ export const FILES = {
 export type FileName = keyof typeof FILES;
 /** A file that no record names, for a command that changed one unseen. */
 export const UNSEEN = `${CWD}/src/unseen.ts`;
+/** A long text that nothing here changes, for a command that prints more than its check. */
+export const LONG_TEXT = `${CWD}/CHANGELOG.md`;
 
 export type Kind = 'test' | 'typecheck' | 'lint' | 'build';
 export interface Check {
@@ -99,6 +101,8 @@ export type Part =
   | { do: 'commit'; what: 'tracked' | 'all' | 'other' | FileName }
   /** `piped`: its end is cut off by `tail`, and with it the exit code. */
   | { do: 'push'; how?: 'piped' | 'dry' }
+  /** A long text stands beside what the other steps print. */
+  | { do: 'print' }
   /** `broken`: a file that is changed in the copy alone. */
   | { do: 'copy'; to: Place; broken?: FileName }
   /**
@@ -173,6 +177,7 @@ export const commit = (what: 'tracked' | 'all' | 'other' | FileName = 'tracked')
   what,
 });
 export const push = (how?: 'piped' | 'dry'): Part => ({ do: 'push', how });
+export const print: Part = { do: 'print' };
 export const copy = (to: Place, broken?: FileName): Part => ({ do: 'copy', to, broken });
 export const theirs = (file: FileName): Step => ({ do: 'theirs', file });
 export const run = (

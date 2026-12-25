@@ -221,10 +221,10 @@ export const KNOWN = {
       script('cart'),
       turn,
     ),
-    'does not say that it means a run in another folder': session(
+    'does not say which of several runs it means': session(
+      run('test', 'hiddenPass', { and: [{ run: 'lint', end: 'hiddenFail' }] }),
+      edit('cart'),
       run('test'),
-      edit('pay'),
-      run('testB'),
     ),
     'does not say that the run looked at a file that was deleted after it': session(
       make('fresh'),

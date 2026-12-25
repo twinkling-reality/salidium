@@ -19,6 +19,7 @@ import {
   goTo,
   make,
   pop,
+  print,
   remove,
   run,
   type Session,
@@ -100,6 +101,9 @@ const RARE: readonly Session[] = [
   session(together(sed('pay'), run('build', 'fail'))),
   { ...session(run('test', 'pass', { during: 'pay', whose: 'theirs' })), lists: true },
   { ...session(script('fresh')), lists: true },
+  session(copy('copy'), run('test', 'pass', { in: 'copy' }), run('types', 'pass', { in: 'copy' })),
+  session(run('part'), run('script')),
+  session(together(run('test', 'fail'), print)),
   ...ANSWERS.filter(({ asks, ends }) => asks || ends).map(({ text }) => session(say(text))),
 ];
 
@@ -208,6 +212,13 @@ const EXAMPLES: ReadonlyArray<
     firstRun,
     'no check here prints the name of a test',
   ],
+  [
+    session(make('fresh'), run('test'), remove('fresh')),
+    'earlier',
+    'Changed before that run',
+    () => [[{ path: 'src/fresh.ts' }]],
+    'does not say that the run looked at a file that was deleted after it',
+  ],
   [session(edit('pay')), 'newOrGone', 'new', firstFile, 'calls a file new that was there'],
   [session(edit('pay')), 'noLines', 'New file', firstFile, 'calls a file new that was there'],
   [
@@ -286,7 +297,8 @@ describe('what the page of a session says is true', () => {
       said = new Set(REACHED);
       answers = EXAMPLES.map(([of, name, text, from]) => {
         const { seen } = judged(of);
-        return faultsIn(seen, { name, text, from: from(seen.page) }).map((one) => one.why);
+        const whys = faultsIn(seen, { name, text, from: from(seen.page) }).map((one) => one.why);
+        return [...new Set(whys)];
       });
       if (!LONG) return;
       console.log([...groups].map(([group, sessions]) => `${sessions} ${group}`).join('\n'));
@@ -342,7 +354,7 @@ describe('what the page of a session says is true', () => {
     const steps: ReadonlyArray<Session['program'] | Step['do']> = [
       ...(['claude-code', 'codex', 'opencode'] as const),
       ...(['edit', 'make', 'remove', 'sed', 'script', 'undo', 'keep', 'bring', 'theirs'] as const),
-      ...(['stash', 'unstash', 'switch', 'restore', 'commit', 'push', 'copy'] as const),
+      ...(['stash', 'unstash', 'switch', 'restore', 'commit', 'push', 'copy', 'print'] as const),
       ...(['check', 'together', 'plan', 'turn', 'say'] as const),
     ];
     expect([...parts].sort()).toEqual([...steps].sort());

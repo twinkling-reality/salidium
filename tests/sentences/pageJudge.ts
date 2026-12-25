@@ -1,10 +1,12 @@
 import { basename } from 'node:path/posix';
-import type { Say } from '../../packages/core/src/facts/index.ts';
+import type { runGroups, Say } from '../../packages/core/src/facts/index.ts';
 import type {
   After,
   ChangedFile,
   FileSum,
   PageWay,
+  Run,
+  RunFolder,
   SessionPage,
   SessionRow,
   ShortRun,
@@ -22,6 +24,8 @@ export interface Seen {
   page: SessionPage;
   row: SessionRow;
   ways: readonly PageWay[];
+  /** The runs as the interface shows them, and as a text does, which has all of them. */
+  groups: ReadonlyArray<ReturnType<typeof runGroups>>;
   /** The sentences once more, for a row that has to know what stands beside its own. */
   say: Say;
 }
@@ -233,16 +237,32 @@ export function silentOn(
     ),
   );
 }
-/** Whether a page says that a file changed after a run, or that a command may have changed it. */
-export const isSaidIn = (after: After | undefined) => (path: string) =>
-  !!after?.wrote.length ||
-  !!after?.more ||
-  [
-    ...(after?.changed ?? []).map((one) => one.path),
-    ...(after?.perhaps ?? []),
-    ...(after?.shared ?? []),
-    ...(after?.others ?? []).map((one) => one.path),
-  ].some((below) => wholePath(below) === path);
+/**
+ * What each reader finds for a run, which stands at the run itself, below it and its neighbours, or
+ * once below all runs.
+ */
+export const saidOf = ({ groups, page, say }: Seen, run: Run) =>
+  groups.map(({ shown, rest, all }) => {
+    const group = [...shown, ...rest].find(({ runs }) => runs.includes(run));
+    const set = group?.sets.find(({ runs }) => runs.includes(run));
+    const both = [group, all?.runs.includes(run) ? all : undefined];
+    return {
+      notes: set?.quiet
+        ? [...set.notes, ...(both[1] ? (all?.notes ?? []) : [])]
+        : say.notes(page, run),
+      after: both.flatMap((one) => one?.after ?? []),
+    };
+  });
+/** Whether one of these says that a file changed after a run, or that a command may have changed it. */
+export const isSaidIn = (all: readonly After[]) => (path: string) =>
+  all.some(
+    ({ changed, more, perhaps, shared = [], wrote, others }) =>
+      wrote.length > 0 ||
+      !!more ||
+      [...changed.map((one) => one.path), ...perhaps, ...shared, ...others.map((one) => one.path)]
+        .map(wholePath)
+        .includes(path),
+  );
 
 /** A file as a page names it: gone, or one with words and no code. */
 type Named = Pick<ChangedFile, 'path' | 'kind' | 'gone'>;
@@ -261,30 +281,49 @@ function cameAfter({ truth }: Seen, ran: Ran, { path: below, kind, gone }: Named
     return falseBadUnless(false, `calls a file changed that is as the run saw it: ${back}`);
   return wrongUnless((kind === 'text') === isDocument(path), 'takes code for a document');
 }
-/** The same for all runs that share what came after them. */
-export const cameAfterAll = (seen: Seen, after: After, files: readonly Named[]) =>
-  runsWith(seen, after).flatMap((run) => {
-    const ran = seen.truth.ran(run);
-    return ran ? files.map((one) => cameAfter(seen, ran, one)) : [];
-  });
-export const runsWith = ({ page: { facts } }: Seen, after: After) =>
-  facts.runs.filter((run) => facts.after[run.after] === after);
+interface Later {
+  after: After;
+  since?: string;
+}
+/** The runs that a line about what came later is about. */
+export const runsWith = ({ groups, truth }: Seen, isIt: (one: Later) => boolean): Ran[] => {
+  const all = groups.flatMap(({ shown, rest, all }) => [...shown, ...rest, ...(all ? [all] : [])]);
+  const runs = new Set(all.filter(isIt).flatMap((one) => one.runs));
+  return [...runs].flatMap((run) => truth.ran(run) ?? []);
+};
+/** A text makes its groups anew, so what they hold is compared. */
+export const isLike = (one: unknown, other: unknown) =>
+  JSON.stringify(one) === JSON.stringify(other);
+/** The same for all runs that a line names. */
+export const cameAfterAll = (seen: Seen, later: Later, files: readonly Named[]) =>
+  runsWith(seen, (one) => isLike(one.after, later.after) && one.since === later.since).flatMap(
+    (ran) => files.map((one) => cameAfter(seen, ran, one)),
+  );
 
-/** Files that are called changed after the last run of a check, which has only its name there. */
-export function cameAfterLast(seen: Seen, name: string, files: readonly Named[]): Verdict[] {
+/** A run as a line names it: by its check, and by its folder where that alone is not enough. */
+interface Meant {
+  check?: string;
+  where?: RunFolder;
+}
+const HERE: RunFolder = { name: '', inside: true };
+/** Files that are called changed after the last run of a check. */
+export function cameAfterLast(
+  seen: Seen,
+  { check = '', where }: Meant,
+  files: readonly Named[],
+): Verdict[] {
   const { truth, page } = seen;
   const runs = page.facts.runs
-    .filter(({ check }) => check === name)
+    .filter((run) => run.check === check && (!where || isLike(run.where ?? HERE, where)))
     .flatMap((run) => truth.ran(run) ?? [])
     .sort((a, b) => a.place - b.place);
   // One that did not start is no run.
   const last = runs.findLast(({ end }) => end !== 'absent') ?? runs.at(-1);
   if (!last) return [wrongUnless(false, 'names a check that is not listed')];
   return files.map((one) => {
-    const by = truth.written.get(wholePath(one.path)) ?? [];
-    const isWritten = ({ place }: Ran) => by.some((step) => truth.line.indexOf(step) >= place);
+    const isWritten = ({ place }: Ran) => truth.wroteAfter(wholePath(one.path), place);
     return !isWritten(last) && runs.some(isWritten)
-      ? wrongUnless(false, 'does not say that it means a run in another folder')
+      ? wrongUnless(false, 'does not say which of several runs it means')
       : cameAfter(seen, last, one);
   });
 }
@@ -294,7 +333,7 @@ export function lateInRow(seen: Seen): Verdict[] {
   const named = seen.page.files.list.filter(({ path }) =>
     late?.names.some(({ name }) => name === basename(path)),
   );
-  return cameAfterLast(seen, late?.check ?? '', named);
+  return cameAfterLast(seen, { ...late }, named);
 }
 
 /* Commands. */
@@ -315,13 +354,21 @@ export const writersIn = ({ truth }: Seen) =>
 
 /* What changed. */
 
+type IsIn = (one: { step: number }) => boolean;
+/** Whether a command of these steps has a file in its list that another session changed meanwhile. */
+export const namesTheirs = (truth: PageTruth, isIn: IsIn): boolean =>
+  truth.line.some(({ step, part }) => {
+    if (!isIn({ step }) || part.do !== 'check' || !part.whose || !part.during) return false;
+    return !!truth.recorded.get(FILES[part.during])?.includes(step);
+  });
+
 /** The steps that a sum is about: those of one request, or all. */
 function rangeOf({ truth, page }: Seen, sum: FileSum) {
   const turn = page.turns.findIndex((one) => one.did.files === sum);
   const isAll = sum === page.files.sum || turn < 0;
   const steps = isAll ? truth.steps.map((_, step) => step) : truth.stepsIn(turn);
   const [from, to] = [truth.steps[steps[0] ?? -1]?.before, truth.steps[steps.at(-1) ?? -1]?.after];
-  const isIn = ({ step }: { step: number }) => steps.includes(step);
+  const isIn: IsIn = ({ step }) => steps.includes(step);
   const places = truth.line.flatMap((one, place) => (isIn(one) ? [place] : []));
   const wayBack = (path: string) => BACK[truth.wayBack(path, places[0], places.at(-1))];
   const written = [...truth.written].filter(([, by]) => by.some(isIn)).map(([path]) => path);
@@ -332,13 +379,7 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
       .get(path)
       ?.some((one) => isIn(one) && (one.part.do !== 'script' || known.includes(path))),
   );
-  /** Files of another session in the list of a command of this one. */
-  const theirs = truth.line.flatMap((one) =>
-    isIn(one) && one.part.do === 'check' && one.part.whose && one.part.during
-      ? [FILES[one.part.during]]
-      : [],
-  );
-  const hasTheirs = theirs.some((path) => truth.recorded.get(path)?.some((step) => isIn({ step })));
+  const hasTheirs = namesTheirs(truth, isIn);
   const [was, is] = [(from ?? truth.begin).files, (to ?? truth.end).files];
   /** The request, or the session, left it as it was, and no commit says otherwise. */
   const isAsBefore = (path: string) =>
@@ -399,7 +440,7 @@ export function linesOf(
 ): Verdict {
   const { truth, page } = seen;
   const isFile = 'path' in of;
-  const { isAll, known, hasTheirs, isAsBefore, isOver, wayBack, was, is } = rangeOf(
+  const { isAll, known, hasTheirs, isOver, wayBack, was, is } = rangeOf(
     seen,
     isFile ? page.files.sum : of,
   );
@@ -423,7 +464,7 @@ export function linesOf(
       : added === one.added && removed === one.removed,
   );
   if (isRight) return undefined;
-  const back = paths.find(isAsBefore) ?? paths.find(isOver);
+  const back = paths.find((path) => was.get(path) === is.get(path)) ?? paths.find(isOver);
   const by = paths.map((path) => truth.written.get(path) ?? []);
   return wrongUnless(
     false,

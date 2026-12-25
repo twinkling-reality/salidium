@@ -8,6 +8,8 @@ import {
   copiedRecord,
   LABELS,
   pageOf,
+  type RunGroup,
+  readOutputs,
   recordedLines,
   requestsOf,
   rowGroup,
@@ -83,8 +85,20 @@ function noting(say: Say, sentences: Sentence[]): Say {
 
 const NOTES = ['among', 'sum', 'partly', 'part', 'broke', 'conflict', 'place'] as const;
 
+/** What came after some runs, as the page of the interface has it below them. */
+function later(say: Say, { page }: Seen, { after, since }: Pick<RunGroup, 'after' | 'since'>) {
+  say.after(after, since);
+  say.gone(after, since);
+  say.shared(after.shared, true, since);
+  say.perhaps(after.perhaps, true, since);
+  say.wrote(after.wrote, true, since);
+  say.other(after.others, say.shown(page), after.otherSum, since);
+  say.held(after);
+}
+
 /** What the page of the interface shows besides the lines that every reader has. */
-function onPage(say: Say, { page, ways, say: plain }: Seen): void {
+function onPage(say: Say, seen: Seen): void {
+  const { page, ways } = seen;
   const { facts, files, turns } = page;
   const shown = say.shown(page);
   const isWorking = page.state === 'works';
@@ -103,23 +117,22 @@ function onPage(say: Say, { page, ways, say: plain }: Seen): void {
   }
   say.unseen(page);
   say.way(page);
-  for (const { runs, after } of runGroups(facts)) {
-    for (const run of runs) {
-      const isLarge = !run.among && (run.counts !== undefined || run.end === 'failed');
-      if (isLarge) say.results(run);
-      if (!run.among && (!isLarge || run.end === 'unknown'))
-        say.result({ ...run, counts: undefined });
-      for (const test of run.failed ?? []) say.reason(run, test, shown);
-      say.output(run);
-      // Each note alone, as a reader may ask for it.
-      for (const name of NOTES) say[name](run);
-      say.why(page, run);
-      say.whyShort(run, isWorking);
-      if (run.end === 'failed') copiedFailure(say, page, run);
-    }
-    // Without a command that is known the press is not there, whatever its words would be.
-    if (copiedCommands(plain, { runs, after })) copiedCommands(say, { runs, after });
+  const groups = runGroups(say, page);
+  for (const run of facts.runs) {
+    const isLarge = !run.among && (run.counts !== undefined || run.end === 'failed');
+    if (isLarge) say.results(run);
+    if (!run.among && (!isLarge || run.end === 'unknown'))
+      say.result({ ...run, counts: undefined });
+    for (const test of run.failed ?? []) say.reason(run, test, shown);
+    say.output(run);
+    // Each note alone, as a reader may ask for it.
+    for (const name of NOTES) say[name](run);
+    say.why(page, run);
+    say.whyShort(run, isWorking);
+    if (run.end === 'failed') copiedFailure(say, page, run);
   }
+  for (const one of [...groups.shown, ...groups.rest, groups.all]) if (one) later(say, seen, one);
+  copiedCommands(say, facts);
   for (const file of files.list) {
     if (!say.late(file)) say.earlier(files.list);
     say.newOrGone(file);
@@ -232,6 +245,7 @@ export function judged(session: Session): Judged {
   });
   for (const event of events) applyEvent(state, event);
   const told = toldIn(events);
+  readOutputs(state, told, (seq) => events.filter((event) => event.seq === seq));
   // Another agent can be asked about a session of Claude Code, and here it always was.
   const isAsked = session.program === 'claude-code';
   const ask = { can: isAsked ? 'start' : 'copy' } as const;
@@ -241,7 +255,8 @@ export function judged(session: Session): Judged {
   const ways = requests.flatMap((id) => wayOf(state, events, told, id) ?? []);
   const plain = wordsIn('UTC', now);
   const truth = new PageTruth(session, recorded);
-  const seen: Seen = { truth, page, row: rowOf(page), ways, say: plain };
+  const groups = [runGroups(plain, page), runGroups(plain, page, Number.POSITIVE_INFINITY)];
+  const seen: Seen = { truth, page, row: rowOf(page), ways, groups, say: plain };
 
   const sentences: Sentence[] = [];
   const say = noting(plain, sentences);

@@ -21,6 +21,7 @@ import {
   type Program,
   plan,
   pop,
+  print,
   push,
   remove,
   restore,
@@ -233,6 +234,9 @@ export function madeUp(seed: number): Session {
     }
   };
 
+  /** Much more is printed than what a check says. */
+  const printMore = () => around(chance(0.4) ? [print] : [], [print]);
+
   const pieces = [
     ...Array(6).fill(work),
     ...Array(5).fill(() => grow(check(name()))),
@@ -243,6 +247,7 @@ export function madeUp(seed: number): Session {
     putAside,
     elsewhere,
     inCopy,
+    printMore,
     save,
     save,
     () => grow(push(pick([undefined, undefined, 'piped', 'dry']))),
