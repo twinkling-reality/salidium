@@ -73,7 +73,7 @@ import {
   sessionSearchQuery,
 } from '../showSession.ts';
 import { checkText, collisionLines, driftReasons } from './checkText.ts';
-import { presenceSoon, salidiumHome } from './shared.ts';
+import { presenceSoon, salidiumHome, silentDaemon } from './shared.ts';
 
 export const CHECK_SESSION_HELP = `Usage:
   salidium check-session [SESSION_ID] [--since=last-pass|prev-turn|baseline|<seq>] [--fail-on-drift] [--json]
@@ -1176,6 +1176,10 @@ export async function runCheckSessionCommand(
   if (!state) {
     const d = readDaemonJson(home);
     const presence = await presenceSoon(d);
+    if (d && presence === 'unresponsive') {
+      io.err(silentDaemon(d));
+      return 1;
+    }
     if (d && presence === 'reachable') {
       try {
         let sessionId = requestedId;
@@ -1261,8 +1265,8 @@ export async function runCheckSessionCommand(
       drift: failOnDrift ? 'Exit code 2' : 'Exit code 0, and 2 with --fail-on-drift',
       none: 'Exit code 0',
     },
+    noPage,
   });
   io.out(`${text}\n`);
   return code;
 }
-    noPage,
