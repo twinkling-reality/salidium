@@ -355,11 +355,19 @@ test('ingest and storage reports local cost and controls collection', async ({ p
   await expect(queueAge).not.toHaveAccessibleName(/Customized/);
   await expect(nativeNotifications).not.toBeChecked();
 
-  await ingest.getByRole('button', { name: 'Pause collection' }).click();
+  const stored: string[] = [];
+  page.on('request', (one) => {
+    if (one.method() === 'PUT') stored.push(new URL(one.url()).pathname);
+  });
+  await ingest.getByRole('button', { name: 'Pause collection' }).focus();
+  await page.keyboard.down('Enter');
   await expect(ingest.getByRole('button', { name: 'Resume collection' })).toBeVisible();
+  for (let held = 0; held < 3; held++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
   await expect(beside(overview, 'Collection')).toContainText('Paused');
   await ingest.getByRole('button', { name: 'Resume collection' }).click();
   await expect(ingest.getByRole('button', { name: 'Pause collection' })).toBeVisible();
+  expect(stored, 'Enter that is held pauses once').toEqual(['/api/collection', '/api/collection']);
   await expect(gaps).toContainText('You paused collection');
   await expect(gaps).toContainText(
     'What your agents did during the pause was left out, as you asked',

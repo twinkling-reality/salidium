@@ -62,6 +62,46 @@ test('the keyboard goes where the reader goes, and comes back', async ({ page, d
   });
 });
 
+test('an arrow key stores nothing in Settings, and leads through the raw record', async ({
+  page,
+  daemon,
+}) => {
+  await openSalidium(page, daemon);
+  const stored: string[] = [];
+  page.on('request', (one) => {
+    if (one.method() === 'PUT') stored.push(new URL(one.url()).pathname);
+  });
+  const named = (name: string) => page.getByRole('button', { name, exact: true });
+
+  await step('an arrow after a choice in Settings', async () => {
+    await page.keyboard.press('ControlOrMeta+,');
+    await press(page, 'Models');
+    await press(page, 'Local only');
+    await expect.poll(() => stored).toEqual(['/api/settings/explainer']);
+    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {
+      await page.keyboard.press(key);
+      await expect(named('Local only')).toHaveAttribute('aria-pressed', 'true');
+    }
+    await expect(named('Models')).toHaveAttribute('aria-pressed', 'true');
+    expect(stored).toHaveLength(1);
+    await page.keyboard.press('Escape');
+  });
+
+  await step('the arrows lead through the raw record, also once a side was chosen', async () => {
+    await choose(page, LABELS.raw);
+    const entry = record(page).locator('h3 + .sp-note');
+    const last = await entry.innerText();
+    await press(page, 'As the agent wrote it');
+    await expect(named('Previous entry')).toBeEnabled();
+    await page.keyboard.press('ArrowLeft');
+    await expect(entry).not.toHaveText(last);
+    await expect(named('Next entry')).toBeEnabled();
+    await page.keyboard.press('ArrowRight');
+    await expect(entry).toHaveText(last);
+    await expect(named('As the agent wrote it')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 test('the menu works by keyboard and stays on a small screen', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
   const button = more(page);
