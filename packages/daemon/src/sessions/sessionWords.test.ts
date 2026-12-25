@@ -136,10 +136,16 @@ describe('a session of which only a part is kept', () => {
   const lines = ['-a', '+b'];
   const cases: Array<[why: string, only: boolean, Happened]> = [
     ['everything in it is short', false, (b) => [b.edit('e', '/a.ts', 1, 1, lines)]],
+    ['a text ends with dots', false, (b) => [b.turnStarted('Wait…'), b.turnEnded('Waited…')]],
     ['the middle of a request is left out', true, (b) => [b.turnStarted(`a\n${LEFT_OUT}\nb`)]],
     ['something is withheld', true, (b) => [b.command('c', 'cat .env', 'W=1')]],
     ['a result came without its call', true, (b) => b.command('c', 'ls', 'a.ts').slice(1)],
     ['an output is longer', true, (b) => [b.command('c', 'ls', 'word '.repeat(100))]],
+    [
+      'an output is longer, and a secret stands where it was cut',
+      true,
+      (b) => [b.command('c', 'ls', `${'word '.repeat(42)}API_KEY=production-value-of-the-server.`)],
+    ],
     ['a command is longer', true, (b) => [b.command('c', 'echo '.repeat(400), '')]],
     ['a line is longer', true, (b) => [b.edit('e', '/a.ts', 1, 0, [`+${'word '.repeat(300)}`])]],
     [
@@ -321,6 +327,54 @@ describe('what Salidium withholds', () => {
     expect(words).toContain('Begin');
     expect(words).not.toContain(secret.slice(-9));
     expect(words).not.toContain(secret.slice(0, 20).slice(-9));
+  });
+
+  /** The key begins 30 letters before a place, so that the state cuts it there. */
+  const until = (place: number): string => `${'word '.repeat(place / 5 - 6)}${KEY}`;
+  const [FIRST, LAST] = [KEY.slice(0, 25), KEY.slice(-19)];
+  const turned = [...PEM].reverse().join('');
+  const halves: Array<[where: string, half: string, Happened]> = [
+    ['of an output', FIRST, (b) => [b.command('c', 'node a.js', until(240))]],
+    [
+      'of an error',
+      FIRST,
+      (b) => [
+        b.toolCalled('c', 'Bash', { kind: 'command', command: 'node a.js' }),
+        b.toolFailed('c', 'Bash', until(400), 1),
+      ],
+    ],
+    ['of a command', FIRST, (b) => [b.command('c', until(1200), '')]],
+    ['of the first line of a message', FIRST, (b) => [b.message(until(300))]],
+    [
+      'of the report of a subagent',
+      FIRST,
+      (b) => [b.subagentStarted('a', 'Explore', 'Look'), b.subagentEnded('a', until(600))],
+    ],
+    [
+      'of the last lines of a failed check',
+      LAST,
+      (b) => [b.command('c', 'pnpm test', `${KEY} ${'word '.repeat(156)}`, { exitCode: 1 })],
+    ],
+    [
+      'of a key over some lines',
+      turned.slice(0, 7),
+      (b) => [
+        b.command(
+          'c',
+          'node a.js',
+          `word -----BEGIN RSA PRIVATE KEY-----\n${`${PEM}\n`.repeat(3)}${turned}`,
+        ),
+      ],
+    ],
+  ];
+  it.each(halves)('is no word of a session where the state cut it: at the end %s', (...one) => {
+    const [, half, happened] = one;
+    const state = stateOf((b) => [b.turnStarted('Begin'), ...happened(b)]);
+    expect(JSON.stringify(state)).toContain(half);
+    const { words } = sessionWords(state);
+    expect(words).toContain('word');
+    expect(words).not.toContain(half.slice(0, 13));
+    expect(isOnlyAPart(words)).toBe(true);
   });
 
   it('is no more than that: another script and another moved file are words', () => {
