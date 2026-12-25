@@ -46,6 +46,8 @@ function hooked(provider: keyof typeof adapters, prompt: string, turn = 'p1'): S
   return { ...redactEvent(event, createRedactor()).event, seq: 0 } as StoredEvent;
 }
 
+const requestOf = (event: StoredEvent) => event.kind === 'turn.started' && event.prompt;
+
 const minutes = (n: number) => new Date(Date.parse(AT) + n * 60_000).toISOString();
 const claude = (text: string, promptId: string | undefined, at = 0) =>
   JSON.stringify({
@@ -62,8 +64,14 @@ const codex = (message: string, at = 0) =>
     type: 'event_msg',
     payload: { type: 'user_message', message },
   });
+/** What a tool gave back has the type and the names of a request too. */
 const printed = (length: number) =>
-  JSON.stringify({ type: 'tool_result', content: 'x'.repeat(length) });
+  JSON.stringify({
+    type: 'user',
+    userType: 'external',
+    message: { role: 'user', content: [{ type: 'tool_result', content: 'x'.repeat(length) }] },
+    toolUseResult: { stdout: 'x'.repeat(length) },
+  });
 
 function file(name: string, lines: string[], end = '\n'): string {
   const path = join(dir, name);
@@ -87,7 +95,7 @@ describe('the record of a long request that a hook delivered', () => {
       claude(asked, 'p3', 0),
     ]);
     const read = vi.fn(eventsIn);
-    expect(await findRequest(event, [path], read)).toEqual({ path, line: 4 });
+    expect(await findRequest(event, [path], read)).toMatchObject({ path, line: 4 });
     expect(read).toHaveBeenCalledTimes(2);
   });
 
@@ -99,13 +107,28 @@ describe('the record of a long request that a hook delivered', () => {
       [codex(asked, -90), codex(other, 0), codex(asked, 1), codex(asked, 45)],
       '',
     );
-    expect(await findRequest(hooked('codex', asked), [path], eventsIn)).toEqual({ path, line: 2 });
+    const found = await findRequest(hooked('codex', asked), [path], eventsIn);
+    expect(found).toEqual({ path, line: 2, record: codex(asked, 1) });
     // The last line has no end yet.
     const late = file('late.jsonl', [codex(asked, 1)], '');
-    expect(await findRequest(hooked('codex', asked), [join(dir, 'gone'), late], eventsIn)).toEqual({
+    const both = [join(dir, 'gone'), late];
+    expect(await findRequest(hooked('codex', asked), both, eventsIn)).toMatchObject({
       path: late,
       line: 0,
     });
+  });
+
+  it('is not the one of an earlier request that differs only where the stored one is cut', async () => {
+    const [first, second] = [long('Start it.', 'Port 8080.'), long('Start it.', 'Port 9090.')];
+    const event = hooked('claude-code', second, 'p2');
+    expect(hooked('claude-code', first)).toMatchObject({ prompt: requestOf(event) });
+    const path = file('s.jsonl', [claude(first, 'p1', -2)]);
+    expect(await findRequest(event, [path], eventsIn)).toBeUndefined();
+    const rollout = file('rollout.jsonl', [codex(first, -2)]);
+    expect(await findRequest(hooked('codex', second), [rollout], eventsIn)).toBeUndefined();
+    // The program can write it a moment before the hook has arrived.
+    const own = file('own.jsonl', [codex(first, -2), codex(second, -0.05)]);
+    expect(await findRequest(hooked('codex', second), [own], eventsIn)).toMatchObject({ line: 1 });
   });
 
   it('is found although it was cleaned with other rules at one end', async () => {
@@ -122,7 +145,7 @@ describe('the record of a long request that a hook delivered', () => {
           eventsIn,
         ),
         word,
-      ).toEqual({ path, line: 0 });
+      ).toMatchObject({ path, line: 0 });
     // Another turn with nearly the same words is another request.
     const others = file('t.jsonl', [claude(asked, 'p7')]);
     expect(await findRequest(cleaned, [others], eventsIn)).toBeUndefined();
@@ -183,6 +206,16 @@ it('gives the whole record of such a request, cleaned, and none that is not of t
   expect(text).toContain('With the tax. The key is ');
   expect(text).not.toContain(key);
   expect(await records.read(event.sessionId, 'nothing')).toBeUndefined();
+
+  // The program writes its file anew while the request is looked for.
+  const slow = new RawRecords({
+    registry,
+    eventsInRecord: (one, line) => {
+      file('s.jsonl', [claude('Short', 'p0'), claude('Another request entirely', 'p9')]);
+      return eventsIn(one, line);
+    },
+  });
+  expect(await slow.read(event.sessionId, event.id)).toEqual(found);
 
   // The middle, which the stored request lacks, holds what is withheld everywhere else.
   const patch = ['*** Begin Patch', '*** Update File: .env', '+PORT=1', '*** End Patch'].join('\n');

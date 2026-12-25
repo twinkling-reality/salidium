@@ -93,16 +93,14 @@ export class RawRecords {
     }
     if (!ref?.path || ref.line === undefined) {
       const { eventsInRecord } = this.deps;
-      const place =
+      const found =
         eventsInRecord &&
         (await findRequest(event, registry.sourcePaths(sessionId), eventsInRecord));
-      if (!place) return without('no provider record (hook or derived event)');
-      // It was found by its words, so nothing else has to say that it is the record.
-      const { line } = await readLine(place.path, place.line, MAX_INGEST_PAYLOAD_BYTES);
-      if (line === undefined) return without('record not found at recorded line');
-      if (this.isWithheld({ ...event, source: { ...event.source, ref: place } }, line))
+      if (!found) return without('no provider record (hook or derived event)');
+      const { record, ...place } = found;
+      if (this.isWithheld({ ...event, source: { ...event.source, ref: place } }, record))
         return without(WITHHELD);
-      return { event, raw: this.cleaned(line), ...place };
+      return { event, raw: this.cleaned(record), ...place };
     }
     // An archived Codex session moves with its name. The hash below says whether it is the record.
     const { path: readFrom } = ref;
@@ -246,43 +244,59 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
 const WHOLE_REQUEST = 5_000;
 /** So much of the begin or of the end has to be the same in a request of the same turn. */
 const SAME_LETTERS = 200;
+/** A program can write a request down a moment before its hook has arrived, and not much earlier. */
+const BEFORE_HOOK_MS = 10_000;
+
+/** A record with its place, as it stood there when it was found. */
+interface FoundRecord {
+  path: string;
+  line: number;
+  record: string;
+}
 
 /**
  * Where a request stands in the files of its session. A request that a hook delivered was stored at
  * once, without its line, and a long one without its middle. The record of the program has all of
  * it: it is known by its turn, and by how it begins and ends. Where a program names no turn in the
- * record, the same words nearest in time are taken.
+ * record, the same words nearest in time are taken, and none of an earlier request: that one can
+ * differ in the part that the stored request lacks.
  */
 export async function findRequest(
   event: StoredEvent,
   paths: readonly string[],
   eventsIn: EventsInRecord,
-): Promise<{ path: string; line: number } | undefined> {
+): Promise<FoundRecord | undefined> {
   if (event.kind !== 'turn.started' || !event.promptTruncated || !event.prompt) return undefined;
   const { prompt: asked, turnId } = event;
   const redactor = createRedactor();
-  let nearest: { path: string; line: number; away: number } | undefined;
+  let nearest: (FoundRecord & { away: number }) | undefined;
   for (const path of paths)
     for await (const { line, bytes } of longLines(path)) {
-      // Most of a record is what tools gave back, and that is never parsed here.
-      if (!bytes.includes('"user')) continue;
+      // Most of a file is what tools gave back, and that is never parsed here. In a request that
+      // quotes these names a backslash stands before the quotation marks.
+      if (!bytes.includes('"user') || bytes.includes('"toolUseResult"')) continue;
       const source = { ...event.source, ref: { path, line } };
-      for (const read of eventsIn({ ...event, source }, bytes.toString('utf8'))) {
+      const record = bytes.toString('utf8');
+      for (const read of eventsIn({ ...event, source }, record)) {
         if (read.kind !== 'turn.started') continue;
         const { event: found } = redactEvent(read, redactor);
         const words = (found.kind === 'turn.started' && found.prompt) || '';
-        const isSameTurn = read.turnId === turnId;
         // The rules for secrets can have changed since, and then not every letter is the same.
         const isSimilar =
           words.slice(0, SAME_LETTERS) === asked.slice(0, SAME_LETTERS) ||
           words.slice(-SAME_LETTERS) === asked.slice(-SAME_LETTERS);
-        if (isSameTurn && isSimilar) return { path, line };
-        const away = Math.abs(Date.parse(read.ts) - Date.parse(event.ts));
-        if (words === asked && !(away >= (nearest?.away ?? Number.POSITIVE_INFINITY)))
-          nearest = { path, line, away };
+        if (read.turnId === turnId && isSimilar) return { path, line, record };
+        // The parser names a turn after the line when the record names none.
+        if (read.turnId !== `line${line}` || words !== asked) continue;
+        const later = Date.parse(read.ts) - Date.parse(event.ts);
+        const away = Math.abs(later);
+        if (later >= -BEFORE_HOOK_MS && away < (nearest?.away ?? Number.POSITIVE_INFINITY))
+          nearest = { path, line, record, away };
       }
     }
-  return nearest && { path: nearest.path, line: nearest.line };
+  if (!nearest) return undefined;
+  const { away: _, ...found } = nearest;
+  return found;
 }
 
 /** The lines that are long enough for a cut request, and not too long to be read, counted from 0. */
