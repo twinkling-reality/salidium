@@ -1637,24 +1637,24 @@ export function commandEnds(text: string): number[] {
 const triesFor = (command: string): number => Math.max(8, Math.min(200, 400_000 / command.length));
 
 /**
- * A command without the text it writes into a sensitive file. What a file or a check would go with
- * stays, as a word of a script in `for name in ["storefront"]: open(name + "/.env", "w")`, unless it
- * is itself what the file gets.
+ * Where a command holds the text that it writes into a sensitive file. What a file or a check would
+ * go with stays, as a word of a script in `for name in ["storefront"]: open(name + "/.env", "w")`,
+ * unless it is itself what the file gets.
  */
-export function withoutSensitiveWrites(command: string): string {
-  if (!MAY_WRITE.test(command)) return command;
+export function sensitiveEdits(command: string): Edit[] {
+  if (!MAY_WRITE.test(command)) return [];
   const isPatch = command.trimStart().startsWith('*** Begin Patch');
   const found = isPatch ? NOTHING : edits(command);
   const texts = [...found.texts].sort((a, b) => a.from - b.from);
   const all = [...found.edits, ...patchedLines(command, texts)];
-  if (all.length === 0) return command;
+  if (all.length === 0) return [];
   const facts = factsOfCommand(command);
   const isHidden = ({ from, to, fixed }: Edit) =>
     fixed || !isInAName(command.slice(from, to), facts);
   const factsWithout = (some: Edit[]) => factsOfCommand(apply(command, some));
   const keepsFacts = (some: Edit[]) => sameFacts(facts, factsWithout(some));
   let list = all.filter(isHidden);
-  if (keepsFacts(list)) return apply(command, list);
+  if (keepsFacts(list)) return list;
 
   const tries = triesFor(command);
   for (let depth = 0; depth < MAX_NESTED && list.some(({ parts }) => parts); depth++) {
@@ -1675,7 +1675,12 @@ export function withoutSensitiveWrites(command: string): string {
   const left = keepsFacts(fixed) ? facts : factsWithout(fixed);
   const others = list.filter((edit) => !edit.fixed);
   const keepsLeft = (some: Edit[]) => sameFacts(left, factsWithout([...fixed, ...some]));
-  return apply(command, [...fixed, ...mostThatKeeps(others, keepsLeft, tries)]);
+  return [...fixed, ...mostThatKeeps(others, keepsLeft, tries)];
+}
+
+/** A command without the text it writes into a sensitive file. */
+export function withoutSensitiveWrites(command: string): string {
+  return apply(command, sensitiveEdits(command));
 }
 
 /** The rule for paths takes a longer one for sensitive, but a longer text in a script is none. */

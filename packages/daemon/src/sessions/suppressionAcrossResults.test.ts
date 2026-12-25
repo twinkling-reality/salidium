@@ -304,3 +304,59 @@ describe('credential-dump suppression', () => {
     });
   });
 });
+
+describe('what a command wrote into a sensitive file', () => {
+  const session = 'codex:written-test';
+  const events = (command: string, output: string) =>
+    [
+      { id: 'start', kind: 'session.started', cwd: '/repo' },
+      {
+        id: 'w1:call',
+        kind: 'tool.called',
+        callId: 'w1',
+        toolName: 'exec',
+        input: { kind: 'command', command },
+        title: 'Run: it',
+      },
+      ...['w1:result', 'w1:result:final'].map((id) => ({
+        id,
+        kind: 'tool.completed',
+        callId: 'w1',
+        toolName: 'exec',
+        result: {
+          kind: 'command',
+          exit: { observation: 'explicit', code: 0 },
+          outputExcerpt: output,
+          outputChars: output.length,
+          truncated: false,
+        },
+        isError: false,
+      })),
+    ].map((event) => ({
+      ...base,
+      ...event,
+      sessionId: session,
+      id: `${session}#${event.id}`,
+    })) as CanonicalEvent[];
+  const command = 'V=zebra-Wq8821; echo "ROUTE=$V" >> .env; echo "it is $V"';
+  const outputs = () =>
+    daemon.registry
+      .eventsAfter(session, -1, undefined, 100)
+      .flatMap((e) =>
+        e.kind === 'tool.completed' && e.result.kind === 'command' ? [e.result.outputExcerpt] : [],
+      );
+
+  it('goes from each of its results, also when they come later than the command', () => {
+    const [start, call, first, last] = events(command, 'it is zebra-Wq8821\n');
+    for (const event of [start, call, first, last]) {
+      const c = daemon.registry.get(session, { cwd: '/repo' });
+      c.ingest([event] as CanonicalEvent[]);
+      c.flush();
+    }
+    expect(outputs()).toEqual([
+      'it is [contents suppressed: sensitive file or credential dump]\n',
+      'it is [contents suppressed: sensitive file or credential dump]\n',
+    ]);
+    expect(JSON.stringify(daemon.registry.snapshot(session)?.state)).not.toContain('Wq8821');
+  });
+});

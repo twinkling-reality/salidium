@@ -12,12 +12,15 @@ import {
   withoutValues,
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
+import { withoutWrittenValues } from './writtenValues.ts';
 
 export interface RedactionContext {
   /** Resolves the command string for a call id (tool.completed does not carry it). */
   commandForCall?: (callId: string) => string | undefined;
   /** Resolves the original input when a generic result needs call-aware structural suppression. */
   inputForCall?: (callId: string) => ToolInput | undefined;
+  /** The command as it ran, where the stored one has lost what it wrote into a sensitive file. */
+  originalForCall?: (callId: string) => string | undefined;
   /** Whether a call shows what another one printed that reads a sensitive file. */
   isWithheld?: (callId: string) => boolean;
 }
@@ -135,11 +138,14 @@ function lostItsReader(command: string): boolean {
 function withheld(
   output: string,
   keepsFacts: (output: string) => boolean,
-  redact: (text: string) => string,
+  ...redactions: Array<(text: string) => string>
 ): string {
   if (keepsFacts(SUPPRESSED)) return SUPPRESSED;
-  const text = redact(output.replace(SUPPRESSED, ''));
-  for (const lines of [withoutValues(text).split('\n'), text.split('\n')]) {
+  const texts = redactions.flatMap((redact) => {
+    const text = redact(output.replace(SUPPRESSED, ''));
+    return [withoutValues(text), text];
+  });
+  for (const lines of texts.map((text) => text.split('\n'))) {
     const without = (hidden: readonly number[]) => {
       const left = new Set(hidden);
       return [SUPPRESSED, ...lines.filter((line, i) => line !== '' && !left.has(i))].join('\n');
@@ -217,15 +223,19 @@ export function redactEvent(
     ended: (output: string) => Parameters<ReturnType<typeof resultReader>>[0],
   ): string => {
     if (command === undefined) return dump ? SUPPRESSED : r(output);
-    const text = dump ? undefined : r(withoutTeedValues(command, output));
+    const { callId } = ended(output);
+    const original = context.originalForCall?.(callId) ?? command;
+    const unwritten = (text: string) => withoutWrittenValues(original, text);
+    const left = dump ? undefined : unwritten(withoutTeedValues(command, output));
+    const text = left === undefined ? undefined : r(left);
     if (text === output) return output;
-    const input = context.inputForCall?.(ended(output).callId);
+    const input = context.inputForCall?.(callId);
     const cwd = input?.kind === 'command' ? input.cwd : undefined;
     const read = resultReader(command, cwd);
     const facts = read(ended(output));
     const keepsFacts = (one: string) => sameFacts(facts, read(ended(one)));
     if (text !== undefined && keepsFacts(text)) return text;
-    return withheld(output, keepsFacts, r);
+    return withheld(output, keepsFacts, (text) => r(unwritten(text) ?? text), r);
   };
 
   switch (event.kind) {

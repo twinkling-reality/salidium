@@ -55,6 +55,7 @@ function stored(command: string, ended: Ended, redactor = createRedactor()) {
   const result = redactEvent(ended, redactor, {
     commandForCall: () => input.command,
     inputForCall: () => call.input,
+    originalForCall: () => command,
   }).event as Ended;
   return { call, command: input.command, result };
 }
@@ -99,5 +100,28 @@ describe('what redaction takes out of made-up commands', () => {
       }
     }
     expect(wrong.slice(0, 3)).toEqual([]);
+  }, 60_000);
+
+  it('nor where the command says them again', () => {
+    const wrong: unknown[] = [];
+    let said = 0;
+    for (const seed of seeds) {
+      const { command, output, code, secrets } = madeUpCommand(SEED + seed);
+      // One of letters alone could be the name of anything, and is hidden behind its own name only.
+      const again = secrets.filter((one) => command.includes(one) && !/^[A-Za-z-]+$/.test(one));
+      const told = `${output}\n${again.map((one) => `Now it is ${one}.`).join('\n')}\n`;
+      said += again.length;
+      const after = stored(command, completed(told, code));
+      if (
+        again.some((one) => JSON.stringify(after.result).includes(one)) ||
+        !sameFacts(
+          resultReader(command)(completed(told, code)),
+          resultReader(after.command)(after.result),
+        )
+      )
+        wrong.push({ seed: SEED + seed, command, told, after });
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+    expect(said).toBeGreaterThan(seeds.length / 2);
   }, 60_000);
 });

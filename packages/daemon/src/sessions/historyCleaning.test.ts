@@ -88,7 +88,9 @@ function sessionEvents(sessionId: string, pad = 40): StoredEvent[] {
     output('c1', PRINTED),
     call('c1', 'vault kv get -field=password secret/db'),
     call('c2', `cat > .env <<'EOF'\nA=${WRITTEN}\nEOF`),
-    output('c2', 'ok'),
+    { ...base(), kind: 'agent.message', text: 'It runs.', phase: 'commentary' },
+    // It repeats what the command wrote.
+    output('c2', `added A=${WRITTEN}`),
     {
       ...base(),
       kind: 'tool.completed',
@@ -323,7 +325,7 @@ describe('cleaning stored history with the current redaction rules', () => {
         pageEvents: 5,
         yieldToLoop: async () => {
           slices += 1;
-          if (slices === 6) {
+          if (slices === 8) {
             stops += 1;
             void cleaning.stop();
           }
@@ -358,6 +360,33 @@ describe('cleaning stored history with the current redaction rules', () => {
     await third.settled();
     expect(read).not.toHaveBeenCalled();
     store.close();
+  });
+
+  it('takes what a command wrote out of its result, wherever it was stopped', async () => {
+    const texts = new Set<string>();
+    for (let stopAt = 1; stopAt <= 24; stopAt++) {
+      const path = oldStore(newHome(), ['claude-code:a']);
+      for (let run = 0; run < 2; run++) {
+        const store = new SqliteStore(path);
+        let slices = 0;
+        const cleaning = clean(store, {
+          sliceMs: -1,
+          pageEvents: 5,
+          yieldToLoop: async () => {
+            slices += 1;
+            if (run === 0 && slices === stopAt) void cleaning.stop();
+          },
+        });
+        cleaning.start();
+        await cleaning.settled();
+        const events = store.eventsAfter('claude-code:a', -1, undefined, 100);
+        store.close();
+        if (run === 1) texts.add(JSON.stringify(events.slice(5, 8)));
+      }
+    }
+    const [text = '', ...others] = texts;
+    expect(others).toEqual([]);
+    expect(text).toContain('added A=[contents suppressed');
   });
 
   it('gives each secret of a session a number of its own, also after a stop', async () => {

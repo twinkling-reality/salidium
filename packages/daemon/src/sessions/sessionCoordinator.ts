@@ -176,6 +176,9 @@ function malformedEventId(sessionId: string, raw: unknown): string {
   return `${sessionId}#ingest:warning:runtime:${digest}`;
 }
 
+/** So many commands of a session can run at once, or be read again before their results. */
+const MAX_ORIGINALS = 200;
+
 export class SessionCoordinator {
   readonly sessionId: string;
   readonly state: RunState;
@@ -184,6 +187,11 @@ export class SessionCoordinator {
   private readonly redactor: Redactor;
   private readonly seen: Set<string>;
   private readonly commands = new Map<string, string>();
+  /**
+   * The last commands that lost text when they were stored, as they ran, since their result can repeat
+   * it. In memory only.
+   */
+  private readonly originals = new Map<string, string>();
   private readonly withheld: WithheldSteps;
   private nextSeq: number;
   private pendingEvents: StoredEvent[] = [];
@@ -440,9 +448,14 @@ export class SessionCoordinator {
                 ? call.input.command
                 : this.commandForCall(id, accepted),
             inputForCall,
+            originalForCall: (id) =>
+              call?.callId === id && call.input.kind === 'command'
+                ? call.input.command
+                : this.originals.get(id),
             isWithheld,
           })
         : undefined;
+      if (parsed.success && red) this.rememberOriginal(parsed.data, red.event);
       if (this.seen.has(eventId) || persisted.has(eventId)) {
         // Re-ingestion must be able to strengthen old provenance even when the canonical event id
         // dedupes. Compare the same redacted shape that was stored; a changed raw record must never
@@ -543,6 +556,17 @@ export class SessionCoordinator {
       }
     }
     this.pendingFingerprints.push({ event, origin });
+  }
+
+  /** Also of a command that is read again, so that its result is redacted as the stored one was. */
+  private rememberOriginal(event: CanonicalEvent, stored: CanonicalEvent): void {
+    if (event.kind !== 'tool.called' || event.input.kind !== 'command') return;
+    if (stored.kind !== 'tool.called' || stored.input.kind !== 'command') return;
+    if (stored.input.command === event.input.command) return;
+    this.originals.delete(event.callId);
+    this.originals.set(event.callId, event.input.command);
+    const [oldest] = this.originals.keys();
+    if (this.originals.size > MAX_ORIGINALS && oldest !== undefined) this.originals.delete(oldest);
   }
 
   /**

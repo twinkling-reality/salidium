@@ -73,6 +73,19 @@ const AFTER_EVERY_ID = '\u{10ffff}';
 /** Names and places in a summary, which link a session to its files and are never text. */
 const SUMMARY_LINKS = new Set(['id', 'provider', 'providerSessionId', 'cwd', 'repoRoot']);
 
+/** So many events are read on for the result of a command before both are written apart. */
+const MAX_HELD_EVENTS = 500;
+
+const lostText = (
+  event: StoredEvent,
+  cleaned: StoredEvent,
+): event is StoredEvent & { kind: 'tool.called' } =>
+  event.kind === 'tool.called' &&
+  event.input.kind === 'command' &&
+  cleaned.kind === 'tool.called' &&
+  cleaned.input.kind === 'command' &&
+  cleaned.input.command !== event.input.command;
+
 /**
  * Applies the current redaction rules to history that older rules stored, once per version of them.
  *
@@ -317,11 +330,32 @@ export class HistoryCleaning {
     const calls = await this.toolInputs(store, session);
     const withheld =
       calls && (await this.stepsBefore(store, session, record.afterSeq ?? -1, calls));
-    if (!withheld) return undefined;
+    if (!withheld) {
+      store.saveHistoryCleaning(record);
+      return undefined;
+    }
+    let rows: { seq: number; event: StoredEvent | null }[] = [];
+    // A result can repeat what its command wrote into a sensitive file, and once the command is
+    // cleaned nobody can tell. So both are written together, unless they are far apart.
+    const waiting = new Set<string>();
+    let written = { ...record };
+    const write = async () => {
+      if (rows.length > 0) {
+        record.sessionChanged = true;
+        record.changedEvents += rows.length;
+        const ready = rows;
+        if (!(await this.whenFree(() => store.rewriteEvents(sessionId, ready, record))))
+          return false;
+      }
+      rows = [];
+      waiting.clear();
+      written = { ...record };
+      return true;
+    };
     for (;;) {
       if (!(await this.breathe())) {
         // Also what needed no change counts as done, or a long session might never be finished.
-        store.saveHistoryCleaning(record);
+        store.saveHistoryCleaning(written);
         return undefined;
       }
       const page = store.eventsAfter(
@@ -331,22 +365,21 @@ export class HistoryCleaning {
         this.opts.pageEvents,
       );
       if (page.length === 0) break;
-      const rows: { seq: number; event: StoredEvent | null }[] = [];
       for (const event of page) {
         const cleaned = this.cleaned(event, session.own, calls, withheld);
         withheld.read(cleaned ?? event);
         if (cleaned !== undefined) rows.push({ seq: event.seq, event: cleaned });
+        if (event.kind === 'tool.completed' || event.kind === 'tool.failed')
+          waiting.delete(event.callId);
+        else if (cleaned && lostText(event, cleaned)) waiting.add(event.callId);
         record.afterSeq = event.seq;
         record.number = numbers + this.redactor.findingsCount;
         if (this.opts.now() - this.sliceStart > this.opts.sliceMs) break;
       }
-      if (rows.length > 0) {
-        record.sessionChanged = true;
-        record.changedEvents += rows.length;
-        if (!(await this.whenFree(() => store.rewriteEvents(sessionId, rows, record))))
-          return undefined;
-      }
+      const held = (record.afterSeq ?? -1) - (written.afterSeq ?? -1);
+      if ((waiting.size === 0 || held > MAX_HELD_EVENTS) && !(await write())) return undefined;
     }
+    if (!(await write())) return undefined;
     return this.finishSession(store, session, record);
   }
 

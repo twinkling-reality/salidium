@@ -391,6 +391,17 @@ itself repeats, so it does not depend on which hook came first. A command result
 names no command is withheld. The raw view asks about the whole provider record: when any event of a record is
 withheld, or a patch in it names a sensitive file, the record is.
 
+The output of such a command can repeat what it wrote: a script says what it set, an interpreter quotes
+the line that it could not run. So the written values are taken out of it too
+(`packages/core/src/redaction/writtenValues.ts`): a value that could be nothing else, wherever it stands,
+and an ordinary word or address such as `production` or `localhost:3000` only behind the name of its
+setting. The command as it ran is held in memory for this and never stored. In stored history both are
+cleaned in one write.
+
+A tool of another server that runs commands is read by its arguments `command`, `cmd`, `args`, `input`,
+`script` and `code`. When one of them prints or writes a sensitive file, the arguments and the whole
+answer are withheld, since nothing says which part of the answer comes from there.
+
 A script of Python or Node that writes several files is read more closely: each of its texts is
 followed through variables, lists, loops and its own functions to the file it is written into
 (`packages/core/src/shell/scriptFlow.ts`), and only those that go into the sensitive file are
@@ -419,7 +430,9 @@ recognized; `yq` given only a file (`yq secrets.yaml`, `yq .env`, its expression
 Claude Code's Grep `glob` argument and `git show :0:.env` are not checked; a password made only of
 letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code; a Codex
 code cell that version 0.9.0 or an older one stored keeps its output when none of its commands was
-recorded, because nothing in the store says what ran in it. Recognizing printing commands from a
+recorded, because nothing in the store says what ran in it; an ordinary word that a command wrote stays
+in its output when its setting is not named beside it, and so does any value when the daemon restarts
+between a command and its result and no hook repeats the command. Recognizing printing commands from a
 list of readers is the weaker design; an allowlist of commands known not to print files would be
 stronger.
 
