@@ -877,7 +877,7 @@ function handleMcpRequest(
           {
             name: 'salidium_check_session',
             description:
-              'Return what is recorded of a session, in the sentences of its page: the last run of each check with its result, later changes, changed files, commits, and the steps of the plan. Below that, why `hasDrift` is true or false: checks that failed and have not passed since, files not covered by a full test run, type check or build that passed after the last change, or a check failed later, and unchanged files that import such a file (needs a project map; with another `since`, any file that changed in that time). At the end, other sessions at work on the same files.',
+              'Return what is recorded of a session, in the sentences of its page: the last run of each check with its result, later changes, how many files changed, commits, and which steps of the plan are open. Below that, why `hasDrift` is true or false: checks that failed and have not passed since, files not covered by a full test run, type check or build that passed after the last change, or a check failed later, and unchanged files that import such a file (needs a project map; with another `since`, any file that changed in that time). At the end, other sessions at work on the same files.',
             inputSchema: {
               type: 'object',
               properties: {
