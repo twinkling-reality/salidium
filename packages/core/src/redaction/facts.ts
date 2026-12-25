@@ -110,7 +110,8 @@ function factsOfResult(
 ): Facts {
   const result = resultOf(event);
   if (!result) return [];
-  spend(command.length + result.outputExcerpt.length);
+  // A letter of an output costs less than one of a command, where each reader looks at it.
+  spend(200 + Math.ceil((command.length + result.outputExcerpt.length) / 3));
   const stored = { ...event, seq: 0 } as StoredEvent;
   const activity: Activity = {
     callId: event.callId,

@@ -232,7 +232,8 @@ export function redactEvent(
     const read = resultReader(command, cwd);
     const factsWith = (one: string) => read(ended(one));
     if (text !== undefined && sameFacts(factsWith(output), factsWith(text))) return text;
-    return withheld(command, output, factsWith, (text) => r(unwritten(text) ?? text), r);
+    const told = withoutSensitiveWrites(command);
+    return withheld(told, output, factsWith, (text) => r(unwritten(text) ?? text), r);
   };
 
   switch (event.kind) {

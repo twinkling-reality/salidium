@@ -99,10 +99,33 @@ export function madeUpCommand(seed: number): MadeUp {
       [`git rm ${a}`, `fatal: pathspec '${a}' did not match any files`],
       ['cd nowhere', '(eval):cd:1: no such file or directory: nowhere'],
       [`rm -i ${a}`, `remove ${a}? ${GLUED}`],
+      [
+        `rm -i ${a} ${b}`,
+        `rm: remove regular file '${a}'? rm: remove regular file '${b}'? ${GLUED}`,
+      ],
     ] as const);
     shown.push(text);
     code = text.endsWith(GLUED) ? 0 : 1;
     return command;
+  };
+  /** A step that takes the words of a file, and says which of them it could not use. */
+  const quoted = (): string => {
+    const [a, from] = [file(), pick(['.env', 'services/web/.env', '~/.aws/credentials'])];
+    const word = secret().split(' ').at(-1);
+    const [command, text] = pick([
+      [`export $(cat ${from} | xargs)`, `(eval):export:1: not valid in this context: ${word}`],
+      [
+        `export $(cat ${from})`,
+        `bash: line 1: export: \`${word}': not a valid identifier\nexport: \`483920': not a valid identifier`,
+      ],
+      [`cat $(cat ${from})`, `cat: ${word}: No such file or directory`],
+      [`mv ${a} $(cat ${from})`, `mv: rename ${a} to ${word}: No such file or directory`],
+      [`git checkout $(cat ${from})`, `error: pathspec '${word}' did not match any files`],
+      [`ls $(cat ${from})`, `ls: ${word}: No such file or directory`],
+    ] as const);
+    shown.push(text);
+    code = 1;
+    return `${command} && ${pick([`rm ${a}`, 'npm test', 'git status'])}`;
   };
   const intoSensitive = (): string => {
     const line = `${name()}=${secret()}`;
@@ -135,6 +158,12 @@ export function madeUpCommand(seed: number): MadeUp {
         return `cat ${to}; ${complaint()}`;
       },
       () => `${complaint()}; ${intoSensitive()}`,
+      quoted,
+      () => {
+        const word = secret().split(' ').at(-1);
+        shown.push(`.env: line 3: ${word}: command not found`);
+        return pick(['source .env', 'set -a; . .env']);
+      },
       () => {
         const before = complaint();
         shown.push(`${line}${chance(0.5) ? GLUED : ''}`);
@@ -177,6 +206,7 @@ export function madeUpCommand(seed: number): MadeUp {
       'npx eslint .',
       'npm run build',
       'go test ./...',
+      'cargo test --workspace',
     ]);
     if (/vitest|npm test/.test(command))
       shown.push(
@@ -192,6 +222,13 @@ export function madeUpCommand(seed: number): MadeUp {
       shown.push(failed ? 'src/a.ts(3,1): error TS2322: Not a number.' : '');
     else if (command.includes('eslint'))
       shown.push(failed ? '✖ 1 problem (1 error, 0 warnings)' : '');
+    else if (command.includes('cargo'))
+      shown.push(
+        ...Array.from({ length: 2 * n }, (_, i) => {
+          const isBad = failed && i === 2 * n - 1;
+          return `test result: ${isBad ? 'FAILED' : 'ok'}. ${i} passed; ${isBad ? 1 : 0} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s`;
+        }),
+      );
     else if (command.includes('build'))
       shown.push(failed ? 'error during build:' : '✓ built in 1.2s');
     else

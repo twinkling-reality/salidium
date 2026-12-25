@@ -415,7 +415,10 @@ are cleaned in one write, unless more than 500 events lie between them. Where a 
 and the cleaning is stopped between them, the second one keeps the value.
 
 Of an output that is withheld, the lines that say how a step ended stay. Of a line that begins with
-something else, such as the last line of a file without a line end, only that part stays.
+something else, such as the last line of a file without a line end, only that part stays. In what
+stays, every word is hidden that is neither in the command nor usual in such a message, unless it is
+needed to tell how the step ended, because programs quote what they could not use (`export: 'x': not
+a valid identifier`). Where no part of the output tells the same as the whole, nothing of it stays.
 
 A tool of another server that runs commands is read by its arguments `command`, `cmd`, `args`, `input`,
 `script` and `code`; a command with a list of its arguments is read as one. When one of them prints or
