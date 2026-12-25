@@ -300,7 +300,30 @@ describe('the list of sessions', () => {
     expect(text).toContain(say.reading(12));
   });
 
-  it('keeps ten rows of a group and three days in sight, and says how many more there are', async () => {
+  it('keeps five rows of a group over the days in sight, and all that wait or work', async () => {
+    const many = (what: string, one: typeof passed, minutes = 1) =>
+      Array.from({ length: 12 }, (_, at) => ({
+        ...exampleSummary(one),
+        id: `${what}${at}`,
+        lastEventAt: new Date(NOW - at * minutes * 60_000).toISOString(),
+      }));
+    const lists = [
+      many('failed', failed),
+      many('waits', examplePages.permission),
+      many('works', atWork),
+      many('asks', examplePages.questions),
+    ];
+    const page = await open(lists.flat());
+    const inSight = (what: string) =>
+      groupsOf(page.html()).flatMap(([, ids]) => ids.filter((id) => id.startsWith(what))).length;
+    expect(inSight('failed')).toBe(5);
+    expect(inSight('asks')).toBe(5);
+    expect(inSight('waits')).toBe(12);
+    expect(inSight('works')).toBe(12);
+    expect(textOf(page.html()).split(say.andMore(7, 'session') ?? '')).toHaveLength(3);
+  });
+
+  it('keeps ten rows of a day and three days in sight, and says how many more there are', async () => {
     const days = Array.from({ length: 60 }, (_, at) =>
       example(`s${at}`, {
         lastEventAt: new Date(NOW - (at < 14 ? at : at * 60 * 24) * 60_000).toISOString(),
