@@ -27,8 +27,10 @@ capture` builds the product and takes all of them again, and `pnpm capture FOLDE
 folder instead, to look at first. The site changes only when every picture could be taken.
 
 It runs `scripts/capture-demo.mjs`, `scripts/capture-docs.mjs` and `scripts/capture-tour.mjs`. Each
-boots the seeded fixture in `scripts/demo-daemon.mjs`, drives the real interface, and writes into
-`apps/site/public`, or into the folder it is given. Read
+boots the daemon of `scripts/demo-daemon.mjs`, with the made-up sessions of
+`scripts/demo-sessions.mjs`, drives the real interface, and writes into `apps/site/public`, or into
+the folder it is given. `scripts/capture-film.mjs` makes the film of the front page, only on its own
+and only into a folder. Read
 `scripts/capture-context.mjs` before changing any of them: the fixture's clock, timezone and locale
 are pinned and the shutter refuses a frame until two agree, so two runs of unchanged code produce
 identical bytes. Prove that before committing a capture change, and do not commit churn you cannot
