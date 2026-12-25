@@ -44,6 +44,11 @@ describe('text on its way into a sensitive file', () => {
     [`sed -i '' 's/^A=.*/${LINE}/' .env`, "sed -i '' '[-]' .env"],
     [`sed -i.bak -e 's/^A=.*/${LINE}/' -e 2d .env`, "sed -i.bak -e '[-]' -e 2d .env"],
     [`perl -pi -e 's/^A=.*/${LINE}/' .env`, "perl -pi -e '[-]' .env"],
+    [`perl -0pi -e 's/^A=.*/${LINE}/' .env`, "perl -0pi -e '[-]' .env"],
+    [
+      `python3 - <<'E'\nimport subprocess\nsubprocess.run("""echo '${LINE}' >> .env""", shell=True)\nE`,
+      `python3 - <<'E'\nimport subprocess\nsubprocess.run("""echo [-] >> .env""", shell=True)\nE`,
+    ],
     [`jq -n '{"route": "mango-tango"}' > secrets.json`, "jq -n '[-]' > secrets.json"],
     [`bash -c 'echo ${LINE} > .env && npm test'`, "bash -c 'echo [-] > .env && npm test'"],
     [`bash -c 'echo '\\''${LINE} x'\\'' > .env'`, "bash -c 'echo [-] > .env'"],
