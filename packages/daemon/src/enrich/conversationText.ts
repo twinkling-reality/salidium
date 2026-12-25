@@ -74,10 +74,11 @@ const END_CHARS = 1_000;
 const REPORT_BEGIN = 1_000;
 /**
  * How each item begins. A command can print the like, and it would pass for words of the person, also
- * behind a colour code or a sign that nobody sees.
+ * behind a colour code or a sign that nobody sees. No sign that begins a line may stand among those,
+ * or a run of them is read again from each of its signs.
  */
 const ITEM_LINE =
-  /(?<=^|[\v\f\u0085])(?=(?:[^\P{Cc}\s]\[[\d;:?]*[A-Za-z]|[^\P{Cc}\s]|\p{DI})*\[\d+\])/gmu;
+  /(?<=^|[\v\f\u0085])(?=(?:[^\P{Cc}\s\u0085]\[[\d;:?]*[A-Za-z]|[^\P{Cc}\s\u0085]|\p{DI})*\[\d+\])/gmu;
 
 /** Every text inside a record, however deep it lies, and the parts of one message together. */
 function* textsIn(value: unknown): Generator<string> {

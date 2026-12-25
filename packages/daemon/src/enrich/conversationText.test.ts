@@ -468,6 +468,20 @@ Present plan
     }
   });
 
+  it('takes no longer for each sign when a line has nothing but them', async () => {
+    const signs = ['\v', '\f', String.fromCharCode(0x85), String.fromCharCode(0x200b)];
+    const colour = String.fromCharCode(0x1b);
+    for (const sign of [...signs, colour, `${colour}[`, `${colour}[1`, `${colour}[1m`, '[1']) {
+      const events = [
+        command('10:00:01', 'c1', 'cat notes'),
+        printed('10:00:02', 'c1', sign.repeat(50_000)),
+      ];
+      const from = process.cpuUsage();
+      await conversationText(events);
+      expect(process.cpuUsage(from).user, JSON.stringify(sign)).toBeLessThan(1_500_000);
+    }
+  });
+
   it.each([
     ['', { truncated: true }, '(not all that it printed is recorded)'],
     ['a', { truncated: true }, 'a\n(not all that it printed is recorded)'],
