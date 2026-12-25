@@ -1442,6 +1442,35 @@ describe('calls of one message', () => {
   });
 });
 
+describe('a new file', () => {
+  it('has its lines in its record when the agent wrote it itself', () => {
+    const add = (path: string) => ({
+      ...{ path: `/repo/app/${path}`, change: 'add' as const, applied: true },
+      ...{ linesAdded: 3, linesRemoved: 0 },
+    });
+    const { page } = sessionFrom(
+      doing((b) => [
+        b.toolCalled('w1', 'Write', { kind: 'fileWrite', path: '/repo/app/src/a.ts' }),
+        b.toolCompleted('w1', 'Write', { kind: 'fileChanges', changes: [add('src/a.ts')] }),
+        began(b, 'c1', 'cp src/a.ts src/b.ts'),
+        b.toolCompleted(
+          ...(['c1', 'Bash'] as const),
+          result({
+            exit: { code: 0, observation: 'explicit' },
+            changed: { files: [add('src/b.ts')], complete: true },
+          }),
+        ),
+        b.edit('e1', '/repo/app/src/c.ts', 1, 1),
+      ]),
+    );
+    expect(page.files.list.map((file) => [file.path, say.noLines(file)])).toEqual([
+      ['src/a.ts', 'New file. Its lines are in the original record.'],
+      ['src/b.ts', 'New file'],
+      ['src/c.ts', undefined],
+    ]);
+  });
+});
+
 describe('commands that may have written files', () => {
   it('are more than those listed when the state could not keep them all', () => {
     const files = (n: number) =>

@@ -836,19 +836,24 @@ export function changedFile(
   work: Pick<Work, 'changes' | 'from'>,
   late?: Late,
 ): ChangedFile {
-  const raw = state.activities[file.lastCallId]?.eventIds.at(-1);
+  const call = state.activities[file.lastCallId];
+  const raw = call?.eventIds.at(-1);
   const path = pathIn(state, file.path);
   const changes = work.changes.get(path) ?? [];
   // A new file has no earlier place, and one that another file replaced did not come from there.
   const from = file.kinds.includes('move') && !file.made ? work.from.get(path) : undefined;
   const isSecret = isSensitivePath(file.path);
+  const lines = isSecret ? {} : lastLines(file, changes);
+  const isMade = file.made && !file.gone;
+  // The agent wrote it itself. What a command makes need not stand in the record of that command.
+  const isWritten = call?.input.kind === 'fileWrite' || call?.input.kind === 'fileEdit';
   return {
     path,
     at: file.lastChangedAt,
     kind: kindOf(state, file),
     step: file.lastCallId,
     ...(raw ? { raw } : {}),
-    ...(file.made && !file.gone ? { made: true } : {}),
+    ...(isMade ? { made: true } : {}),
     ...(file.gone ? { gone: true } : {}),
     ...(from ? { from } : {}),
     ...linesOf(file),
@@ -856,7 +861,8 @@ export function changedFile(
     ...late,
     ...(file.userModifiedBefore ? { yours: true } : {}),
     ...(isSecret ? { withheld: true } : {}),
-    ...(isSecret ? {} : lastLines(file, changes)),
+    ...(isMade && isWritten && raw && !isSecret && !lines.hunks ? { inRecord: true } : {}),
+    ...lines,
   };
 }
 

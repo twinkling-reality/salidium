@@ -661,9 +661,9 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   left: { requests: ['Show 212 more characters', 'Show 640 more characters'] },
   noLines: {
     changedAfter: 'changed lines not recorded',
-    spokeLater: 'changed lines not recorded',
+    spokeLater: 'New file. Its lines are in the original record.',
     stopped: 'changed lines not recorded',
-    noCheck: 'changed lines not recorded',
+    noCheck: 'New file. Its lines are in the original record.',
     openCode: 'changed lines not recorded',
     numbers: Array(5).fill('changed lines not recorded'),
     long: Array(300).fill('changed lines not recorded'),

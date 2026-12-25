@@ -998,7 +998,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         `${many(files, 'file')} outside the project${scratch ? `, ${scratch === files ? '' : `${scratch} of them `}in temporary folders` : ''}`,
       );
     },
-    noLines: ({ hunks }: ChangedFile) => (hunks ? undefined : s('changed lines not recorded')),
+    noLines({ hunks, made, inRecord }: ChangedFile) {
+      if (hunks) return undefined;
+      if (!made) return s('changed lines not recorded');
+      return s(inRecord ? 'New file. Its lines are in the original record.' : 'New file');
+    },
     lastOf: ({ changes, hunks }: ChangedFile) =>
       hunks?.length && changes > 1 ? s(`The last of ${num(changes)} changes`) : undefined,
     /** Files of one folder that one command changed by the same number of lines. */

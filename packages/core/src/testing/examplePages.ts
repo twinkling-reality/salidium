@@ -957,7 +957,9 @@ const spokeLater: Sketch = {
   ],
   facts: { runs: [slowTests] },
   files: {
-    list: [file('pricing/rules.py', '13:09', [61, 0], { step: 'slow-1', made: true })],
+    list: [
+      file('pricing/rules.py', '13:09', [61, 0], { step: 'slow-1', made: true, inRecord: true }),
+    ],
   },
   row: { first: 'Move the price rules into their own module.', run: short(slowTests) },
 };
@@ -1310,7 +1312,7 @@ const noCheck: Sketch = {
     },
   },
   files: {
-    list: [file('rename.rb', '22 10:12', [38, 0], { step: 'photo-1', made: true })],
+    list: [file('rename.rb', '22 10:12', [38, 0], { step: 'photo-1', made: true, inRecord: true })],
     perhaps: ['try/a.jpg'],
     wrote: [{ what: 'try/run.rb', times: 1, step: 'photo-3' }],
   },
