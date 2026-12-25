@@ -725,6 +725,40 @@ describe('the files that it cannot see', () => {
     ).toEqual([]);
   });
 
+  it('takes no file of its own folder for another one, by whichever way it was recorded', async () => {
+    mkdirSync(join(folder, 'src'));
+    for (const name of ['src/a.ts', '.env']) writeFileSync(join(folder, name), '');
+    writeFileSync(join(root, 'outside.ts'), '');
+    const [same, other] = [join(root, 'same'), join(root, 'other')];
+    symlinkSync(folder, same);
+    symlinkSync(join(root, 'work'), other);
+    symlinkSync(join(folder, 'src', 'a.ts'), join(root, 'link.ts'));
+    // Only some drives take other capitals for the same name.
+    const loud = join(root, 'WORK', 'project', 'src', 'a.ts');
+    hands.session = (id) => ({ ...SESSION(), id, folder: same });
+    hands.material = () => ({
+      page: page(),
+      seq: 5,
+      changedFiles: [
+        join(same, 'src', 'a.ts'),
+        join(other, 'project', 'src', 'a.ts'),
+        ...(existsSync(loud) ? [loud] : []),
+        join(root, 'link.ts'),
+        join(same, 'deleted.ts'),
+        join(other, 'project', 'gone', 'with', 'it.ts'),
+        join(other, 'project', '.env'),
+        join(root, 'outside.ts'),
+        join(other, 'elsewhere', 'gone.ts'),
+      ],
+    });
+    expect(await ask('answers')).toEqual({ can: 'start' });
+    const names = ['.env', join(root, 'outside.ts'), join(other, 'elsewhere', 'gone.ts')];
+    const { input } = noted('call');
+    expect(input.slice(input.indexOf('find here: '))).toBe(
+      `find here: ${names.map((name) => JSON.stringify(name)).join(', ')}. Do not report them as missing.`,
+    );
+  });
+
   it('names those that the program holds back for their name', () => {
     const held = ['a.aux', 'b.con', 'c.nul', 'd.prn', 'e.lpt1', 'f~1.md', 'g...', 'H Corp./n.md'];
     const open = ['aux.ts', 'con.go', 'main.rs~', 'a...b.txt', '[...slug].ts', 'a:b.txt'];

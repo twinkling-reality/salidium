@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { userInfo } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { claudeCodeConfigDir, extraClaudeDirs } from '@salidium/adapter-claude-code';
 import { codexHomes } from '@salidium/adapter-codex';
 import { resolveTrustedExecutable } from '@salidium/adapter-kit';
@@ -145,6 +145,13 @@ function realPath(path: string): string {
   } catch {
     return resolve(path);
   }
+}
+
+/** The same for a file that is gone: behind the nearest folder that is still there. */
+function realPathOfGone(path: string): string {
+  const folder = dirname(path);
+  if (folder === path) return path;
+  return join(lookAt(folder) ? realPath(folder) : realPathOfGone(folder), basename(path));
 }
 
 /** The way from a folder to something in it, undefined when it lies elsewhere. */
@@ -322,8 +329,13 @@ export function unseenFiles(folder: string, files: readonly string[]): string[] 
   const real = realPath(folder);
   return files.flatMap((file) => {
     const path = resolve(folder, file);
-    const way = wayInto(folder, path) ?? wayInto(real, path);
     const realWay = lookAt(path) && wayInto(real, realPath(path));
+    // The file can be recorded under another spelling of the folder, as /tmp for /private/tmp.
+    const way =
+      wayInto(folder, path) ??
+      wayInto(real, path) ??
+      realWay ??
+      wayInto(real, realPathOfGone(path));
     if (way === undefined) return [path];
     const seen = isGone(path) || (realWay !== undefined && !isClosed(realWay));
     return seen && !isClosed(way) ? [] : [way];
