@@ -781,6 +781,60 @@ describe('OpenCode store source', () => {
   });
 });
 
+describe('the title of an OpenCode session', () => {
+  /** OpenCode writes a new title without a message. It is read with the next one. */
+  const rename = (id: string, title: string, minute: number) => {
+    store.setTitle(id, title, T0 + minute * 60_000);
+    store.message(id, 'user', userData('Go on', T0 + minute * 60_000));
+  };
+  const told = (events: CanonicalEvent[]) => of(events, 'session.updated');
+
+  it('is told at each change, also when an old one comes back or a poll was not stored', () => {
+    const id = store.session({ directory: PROJECT, title: 'Fix add', timeCreated: T0 });
+    const h = harness();
+    h.poll();
+    const titles = ['Fix sub', 'Fix sub', 'Fix add', 'Fix add', 'Fix sub', 'Fix add'];
+    for (const [minute, title] of titles.entries()) {
+      rename(id, title, minute + 1);
+      // The daemon could not store what it read here.
+      h.source.poll({
+        path,
+        activeSinceMs: 0,
+        cursors: new Map(h.cursors),
+        observedAt: '2026-10-02T13:00:00.000Z',
+        maxRecordBytes: 8 * 1024 * 1024,
+        rowBudget: 500,
+      });
+      h.poll();
+    }
+    expect(told(h.events).map((e) => e.title)).toEqual([
+      'Fix add',
+      'Fix sub',
+      'Fix add',
+      'Fix sub',
+      'Fix add',
+    ]);
+  });
+
+  it('has the id that version 0.9.0 gave it, when nothing is cut out of it', () => {
+    const id = store.session({ directory: PROJECT, title: 'Fix add', timeCreated: T0 });
+    const [title] = told(harness().poll());
+    // The first letters of sha256('Fix add').
+    expect(title?.id).toBe(`salidium/opencode:${id}#${id}:title:a77963a0850f8ad3`);
+  });
+
+  it('has an id that says nothing about what is cut out of it', () => {
+    const id = store.session({ directory: PROJECT, timeCreated: T0 });
+    const h = harness();
+    for (const [minute, letters] of ['aB3', 'cD4', 'eF5'].entries()) {
+      rename(id, `Log in with sk-ant-api03-${letters.repeat(31)}AA`, minute);
+      h.poll();
+    }
+    // The three are the same text when they are stored.
+    expect(told(h.events)).toHaveLength(1);
+  });
+});
+
 describe('OpenCode raw records', () => {
   it('re-reads a cited row through the restricted connection and verifies it', () => {
     const { id, ids } = workSession();

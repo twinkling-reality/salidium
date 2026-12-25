@@ -106,6 +106,7 @@ export function extractTurnsFromEvents(
   const turns: ExtractedTurn[] = [];
   const allTouched = new Set<string>();
   let current: ExtractedTurn | null = null;
+  const begun = new Set<string>();
 
   const ensureTurn = (seq: number): ExtractedTurn => {
     if (!current) {
@@ -124,6 +125,9 @@ export function extractTurnsFromEvents(
     if (ev.kind === 'turn.started') {
       // Up to 0.9.0 the task that a Codex agent gave a helper was stored as a request.
       if (ev.agentId && ev.source.provider === 'codex') continue;
+      // A hook and the record both tell a request, and the person can add to it.
+      if (ev.turnId && begun.has(ev.turnId)) continue;
+      if (ev.turnId) begun.add(ev.turnId);
       const promptSnippet = sanitizeLabel(ev.prompt || `Turn ${turns.length + 1}`, scrubRoots, 80);
       current = {
         turnIndex: turns.length + 1,

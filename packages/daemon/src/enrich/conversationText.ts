@@ -1,6 +1,6 @@
 import { setImmediate as othersFirst } from 'node:timers/promises';
 import { contentText, promptIn } from '@salidium/adapter-claude-code';
-import { createRedactor } from '@salidium/core';
+import { askedWords, createRedactor } from '@salidium/core';
 import type {
   FileChange,
   StoredEvent,
@@ -217,6 +217,10 @@ export async function conversationText(
   const pause = inPieces(signal);
   const items: Item[] = [];
   const calls = new Map<string, Item>();
+  /** The requests of each turn. A hook and the record both tell them. */
+  const asked = new Set<string>();
+  /** The words of the newest one, and which of the two told them. */
+  let newest = { words: '', ways: new Set<string>() };
   /** Calls that asked the person: what they approved or answered belongs to the request. */
   const askedPerson = new Set<string>();
   /** The call whose list of steps comes next. */
@@ -258,9 +262,22 @@ export async function conversationText(
       return;
     }
     switch (event.kind) {
-      case 'turn.started':
+      case 'turn.started': {
+        if (!event.prompt.trim()) break;
+        const words = askedWords(event.prompt);
+        const request = `${event.turnId} ${words}`;
+        const way = event.source.channel;
+        const isNewest = words === newest.words;
+        // The hook of one that waited for stop hooks has the prompt id of the request before.
+        if (asked.has(request) || (isNewest && !newest.ways.has(way))) {
+          if (isNewest) newest.ways.add(way);
+          break;
+        }
+        asked.add(request);
+        newest = { words, ways: new Set([way]) };
         await say(event, 'person says', event.prompt);
         break;
+      }
       case 'agent.message':
         await say(event, 'agent says', event.text);
         break;

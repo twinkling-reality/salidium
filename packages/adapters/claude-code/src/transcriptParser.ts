@@ -43,7 +43,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   >();
   private readonly taskStatuses = new Map<string, PlanItem['status']>();
   private lastReminderSignature: string | undefined;
+  /** The prompt id of the newest request, as its record has it. Ids of events are made of it. */
   private currentPromptId: string | undefined;
+  /** The turn of that request, which can have another name. */
+  private currentTurnId: string | undefined;
   /** The newest usage already emitted, so an unchanged repeat of it can be dropped — see below. */
   private lastUsage: { messageId: string; figures: string } | undefined;
   /** The folder of the record being read, where its commands start. */
@@ -64,8 +67,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   >();
   /** The helpers that a call of this file started or sent on, each with the turn of the last one. */
   private readonly helpers = new Map<string, string | undefined>();
-  /** The ends that got the short id. */
-  private readonly ended = new Set<string>();
+  /** The short ids that are given already. */
+  private readonly shortIds = new Set<string>();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -246,8 +249,13 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (!message) return [];
     const content = message.content;
     const promptId = asString(record.promptId);
+    // A session that goes on in a copy has one prompt id in all that was copied. A request names its
+    // turn beside it, and what follows up to the next request belongs to that one.
+    const named =
+      asString(record.turnPromptId) ?? (promptId === this.currentPromptId ? undefined : promptId);
+    if (named) this.currentTurnId = named;
     if (promptId) this.currentPromptId = promptId;
-    const turnId = this.currentPromptId;
+    const turnId = this.currentTurnId;
     const events: CanonicalEvent[] = [];
 
     // Tool results.
@@ -353,10 +361,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (isMachineNotice(text, record.origin)) return this.noticeEvents(text, ts, source, lineNo);
     // The "prompts" of a subagent are the parent's delegation, not user turns.
     if (agentId || record.isSidechain === true) return events;
+    const recordId = asString(record.uuid) ?? lineNo;
     if (/^\[Request interrupted by user/.test(text.trim())) {
-      if (turnId) {
+      if (this.currentPromptId) {
         events.push({
-          ...this.base(this.endId('turn', turnId, source.ref?.recordId ?? lineNo), ts, source),
+          ...this.base(this.ownId(recordId, 'turn', this.currentPromptId, 'end'), ts, source),
           turnId,
           kind: 'turn.ended',
           outcome: 'interrupted',
@@ -370,10 +379,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     // A record without a prompt id is a request of its own, not the one before it again.
     const id = promptId ?? `line${lineNo}`;
     this.currentPromptId = id;
+    if (!promptId) this.currentTurnId = id;
     const ex = excerpt(prompt, 4000, 1000);
     events.push({
-      ...this.base(makeEventId(this.ctx.sessionId, 'turn', id, 'start'), ts, source),
-      turnId: id,
+      ...this.base(this.ownId(recordId, 'turn', id, 'start'), ts, source),
+      turnId: this.currentTurnId,
       kind: 'turn.started',
       prompt: ex.text,
       promptTruncated: ex.truncated || undefined,
@@ -391,16 +401,21 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (!message) return [];
     const events: CanonicalEvent[] = [];
     const uuid = asString(record.uuid) ?? `l${source.ref?.line ?? 0}`;
-    const turnId = this.currentPromptId;
+    const promptId = this.currentPromptId;
+    const turnId = this.currentTurnId;
     // API error records can carry empty usage objects and a placeholder model. They are not
     // completed model responses, so do not treat their counters or error text as ordinary assistant
     // evidence. They do say that the turn ended here, which only a hook says otherwise.
     if (record.isApiErrorMessage === true) {
-      if (agentId || !turnId) return events;
+      if (agentId || !promptId) return events;
       return [
         {
           // An id of its own: the agent may go on, and then the turn ends once more.
-          ...this.base(makeEventId(this.ctx.sessionId, 'turn', turnId, 'error', uuid), ts, source),
+          ...this.base(
+            makeEventId(this.ctx.sessionId, 'turn', promptId, 'error', uuid),
+            ts,
+            source,
+          ),
           turnId,
           kind: 'turn.ended',
           outcome: 'failed',
@@ -464,7 +479,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           return; // thinking, redacted_thinking, server_tool_use, ...
       }
     });
-    if (message.stop_reason === 'end_turn' && !agentId && turnId) {
+    if (message.stop_reason === 'end_turn' && !agentId && promptId) {
       // Claude Code writes each content block of the final message as its own record, all
       // stamped end_turn, and each gets its own event id. The reducer ends the turn on the first
       // and keeps the longest account, so each brings all that the message has said so far.
@@ -475,7 +490,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       const last = said.join('\n\n');
       const ex = excerpt(last, 6000, 2000);
       events.push({
-        ...this.base(makeEventId(this.ctx.sessionId, 'turn', turnId, 'end', uuid), ts, source),
+        ...this.base(makeEventId(this.ctx.sessionId, 'turn', promptId, 'end', uuid), ts, source),
         turnId,
         kind: 'turn.ended',
         outcome: 'completed',
@@ -531,7 +546,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       {
         ...this.base(makeEventId(this.ctx.sessionId, 'usage', uuid), ts, source),
         agentId,
-        turnId: this.currentPromptId,
+        turnId: this.currentTurnId,
         kind: 'agent.usage',
         messageId,
         model,
@@ -615,7 +630,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           ts,
           source,
         ),
-        turnId: this.currentPromptId,
+        turnId: this.currentTurnId,
         kind: 'plan.updated',
         mode: 'merge',
         items,
@@ -640,18 +655,15 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (agentId) return [];
     const prompt = mode === undefined || mode === 'prompt' ? promptIn(text) : '';
     if (!prompt) return [];
-    const turnId = this.currentPromptId ?? `line${lineNo}`;
-    this.currentPromptId = turnId;
+    const id = this.currentPromptId ?? `line${lineNo}`;
+    this.currentPromptId = id;
+    this.currentTurnId ??= id;
     const ex = excerpt(prompt, 4000, 1000);
     const recordId = asString(record.uuid) ?? lineNo;
     return [
       {
-        ...this.base(
-          makeEventId(this.ctx.sessionId, 'turn', turnId, 'start', recordId),
-          ts,
-          source,
-        ),
-        turnId,
+        ...this.base(makeEventId(this.ctx.sessionId, 'turn', id, 'start', recordId), ts, source),
+        turnId: this.currentTurnId,
         kind: 'turn.started',
         prompt: ex.text,
         promptTruncated: ex.truncated || undefined,
@@ -660,13 +672,13 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   }
 
   /**
-   * The id of an end, which a turn or a helper can have more than one of. The first keeps the short
-   * one, by which older stores know it, and the others are named after their own record.
+   * The id of a request or of an end, where another can have the same one. The first keeps the short
+   * id, by which older stores know it, and the others are named after their own record.
    */
-  private endId(of: 'turn' | 'subagent', id: string, record: string | number): string {
-    const short = makeEventId(this.ctx.sessionId, of, id, 'end');
-    if (this.ended.has(short)) return `${short}:${record}`;
-    this.ended.add(short);
+  private ownId(recordId: string | number, ...parts: string[]): string {
+    const short = makeEventId(this.ctx.sessionId, ...parts);
+    if (this.shortIds.has(short)) return makeEventId(this.ctx.sessionId, ...parts, recordId);
+    this.shortIds.add(short);
     return short;
   }
 
@@ -685,10 +697,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     // One that was sent on reports again, under the call that did it or under the one before.
     if (taskId && (isLaunch || this.helpers.has(taskId))) {
       if (!notice.over) return [];
-      const record = source.ref?.recordId ?? lineNo;
+      const recordId = source.ref?.recordId ?? lineNo;
       const id = isLaunch
-        ? this.endId('subagent', taskId, record)
-        : makeEventId(sid, 'subagent', taskId, 'end', record);
+        ? this.ownId(recordId, 'subagent', taskId, 'end')
+        : makeEventId(sid, 'subagent', taskId, 'end', recordId);
       return [
         {
           ...this.base(id, ts, source),
@@ -700,17 +712,14 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       ];
     }
     if (!callId || !call || notice.exitCode === undefined) return [];
-    const base = (...id: [string, ...string[]]) => ({
-      ...this.base(makeEventId(sid, ...id), ts, source),
-      turnId: call.turnId,
-    });
+    const base = (id: string) => ({ ...this.base(id, ts, source), turnId: call.turnId });
     this.inBackground.delete(callId);
     // The notice shows nothing of the output, and its own words can repeat the whole command.
     const { printed } = call;
     if (notice.exitCode)
       return [
         {
-          ...base('tool', callId, 'failed', 'final'),
+          ...base(makeEventId(sid, 'tool', callId, 'failed', 'final')),
           agentId: call.agentId,
           kind: 'tool.failed',
           callId,
@@ -724,7 +733,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       ];
     return [
       {
-        ...base('tool', callId, 'result', 'final'),
+        ...base(makeEventId(sid, 'tool', callId, 'result', 'final')),
         agentId: call.agentId,
         kind: 'tool.completed',
         callId,

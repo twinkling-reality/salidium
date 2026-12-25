@@ -109,21 +109,36 @@ describe('Wave 6 Daemon: Closed-loop agent session structural attribution', () =
             reviewOpen: 0,
             remaining: 0,
           },
-          latestSeq: 2,
+          latestSeq: 3,
         });
+        // A hook and the record both tell a request, and it is one turn.
+        const asked = {
+          kind: 'turn.started',
+          prompt: 'Update panel to read database row',
+        } as const;
         store.insertEvents([
           {
             seq: 1,
+            id: 'ev-0',
+            sessionId: 'w6-sess-1',
+            ts: nowIso,
+            tsSource: 'ingest',
+            turnId: 't1',
+            source: { channel: 'hook', provider: 'claude-code' },
+            ...asked,
+          },
+          {
+            seq: 2,
             id: 'ev-1',
             sessionId: 'w6-sess-1',
             ts: nowIso,
             tsSource: 'provider',
+            turnId: 't1',
             source: { channel: 'transcript', provider: 'claude-code' },
-            kind: 'turn.started',
-            prompt: 'Update panel to read database row',
+            ...asked,
           },
           {
-            seq: 2,
+            seq: 3,
             id: 'ev-2',
             sessionId: 'w6-sess-1',
             ts: nowIso,
@@ -191,6 +206,7 @@ describe('Wave 6 Daemon: Closed-loop agent session structural attribution', () =
       expect(attrBody.attribution.invariantViolations).toBe(1);
       expect(attrBody.attribution.riskLevel).toBe('high');
       expect(attrBody.attribution.turnBadges).toHaveLength(1);
+      expect(attrBody.attribution.turnBadges[0]?.turnIndex).toBe(1);
       expect(attrBody.attribution.turnBadges[0]?.invariantViolations).toBe(1);
       expect(attrBody.attribution.turnBadges[0]?.touchedFiles).toContain('src/ui/panel.ts');
       expect(attrBody.summary.repoId).toBe(attrBody.repoId);

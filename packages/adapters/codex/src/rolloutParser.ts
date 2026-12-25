@@ -133,8 +133,8 @@ export class CodexRolloutParser implements RecordParser {
    * that did the work stays "running" forever with no result against it.
    */
   private readonly agentThreadByPath = new Map<string, string>();
-  /** Subagents whose first end was read. */
-  private readonly ended = new Set<string>();
+  /** The short ids that are given already. */
+  private readonly shortIds = new Set<string>();
   /**
    * Code cells whose result has not arrived, with the commands their script names and the exit
    * codes Codex recorded for each (see `commandExecution`).
@@ -453,10 +453,14 @@ export class CodexRolloutParser implements RecordParser {
               },
             ]
           : [];
+        // Its call may have come back while it still ran. This is the end then, as a poll tells it.
+        const id = this.isPending(callId)
+          ? makeEventId(sid, 'tool', callId, 'result', 'final')
+          : makeEventId(sid, 'tool', callId, 'result');
         return [
           ...called,
           {
-            ...base(makeEventId(sid, 'tool', callId, 'result')),
+            ...base(id),
             kind: 'tool.completed',
             callId,
             toolName: 'exec_command',
@@ -494,7 +498,7 @@ export class CodexRolloutParser implements RecordParser {
         if (kind === 'interrupted')
           return [
             {
-              ...base(this.endId(agentId, lineNo)),
+              ...base(this.ownId(lineNo, 'subagent', agentId, 'end')),
               kind: 'subagent.ended',
               subagentId: agentId,
             },
@@ -815,7 +819,7 @@ export class CodexRolloutParser implements RecordParser {
       const withTurn: BaseFn = turnId ? (id) => ({ ...base(id), turnId }) : base;
       return [
         {
-          ...withTurn(makeEventId(this.ctx.sessionId, 'plan', planId)),
+          ...withTurn(this.ownId(lineNo, 'plan', planId)),
           kind: 'plan.updated',
           mode: 'replace',
           items: parsed.items,
@@ -1129,7 +1133,7 @@ export class CodexRolloutParser implements RecordParser {
     return [
       message,
       {
-        ...base(this.endId(lane, lineNo)),
+        ...base(this.ownId(lineNo, 'subagent', lane, 'end')),
         kind: 'subagent.ended',
         subagentId: lane,
         lastMessage: ex.text.slice(0, 600),
@@ -1137,11 +1141,15 @@ export class CodexRolloutParser implements RecordParser {
     ];
   }
 
-  /** One that gets more work ends again. The first end keeps the id that older stores know. */
-  private endId(lane: string, lineNo: number): string {
-    const which = this.ended.has(lane) ? [lineNo] : [];
-    this.ended.add(lane);
-    return makeEventId(this.ctx.sessionId, 'subagent', lane, 'end', ...which);
+  /**
+   * The id of what can come again under the same name: a subagent that gets more work ends again, and
+   * Codex names each plan of a turn after the turn. The first keeps the id that older stores know.
+   */
+  private ownId(lineNo: number, ...parts: string[]): string {
+    const short = makeEventId(this.ctx.sessionId, ...parts);
+    if (this.shortIds.has(short)) return makeEventId(this.ctx.sessionId, ...parts, lineNo);
+    this.shortIds.add(short);
+    return short;
   }
 
   private functionCall(
