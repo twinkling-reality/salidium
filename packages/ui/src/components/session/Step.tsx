@@ -102,7 +102,7 @@ export function Step({
         </>
       }
     >
-      {command && <Printed text={command} />}
+      {command && <Printed text={command} name={LABELS.command} />}
       {!command && path && (
         <p className="sp-note">
           {later ? (

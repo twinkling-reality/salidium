@@ -74,7 +74,7 @@ function Waiting({ page }: { page: Page }) {
       )}
       {waits.command && (
         <Recorded className="sp-piece">
-          <Printed text={near(waits.command, page)} />
+          <Printed text={near(waits.command, page)} name={LABELS.command} />
         </Recorded>
       )}
       {waits.left !== undefined && <p className="sp-note">{say.notAll(waits)}</p>}
