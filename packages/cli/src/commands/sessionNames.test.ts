@@ -302,7 +302,7 @@ describe('a session in a command', () => {
       killed.mockRestore();
       expect(recorded(MENU)).toBe(0);
       expect(await runForgetCommand(MENU, true), output).toBe(0);
-      expect(output).toContain(`Forgot the rest of ${MENU}`);
+      expect(output).toBe(`Removed what was left of ${MENU} in the file.\n`);
       const store = new SqliteStore(db);
       expect(store.pagesAreClean()).toBe(true);
       store.close();
@@ -378,6 +378,21 @@ describe('a session in a command', () => {
     expect(read((store) => store.pendingReingestJobs().map((job) => job.sessionId)).sort()).toEqual(
       left.sort(),
     );
+  });
+
+  it('is removed from a file of 0.9.0 also when the limit took it, and nothing else is said', async () => {
+    const store = new SqliteStore(db);
+    store.applyRetention(30, new Date('2030-01-01'), 1);
+    store.eraseForgotten();
+    const left = store.listSessions().map((one) => one.id);
+    store.close();
+    const gone = SESSIONS.map(([id]) => id).find((id) => !left.includes(id)) ?? '';
+    const raw = new DatabaseSync(db);
+    raw.exec("DELETE FROM meta WHERE key = 'pages_clean'");
+    raw.close();
+    expect(await runForgetCommand(gone, true)).toBe(0);
+    expect(output).toBe(`Removed what was left of ${gone} in the file.\n`);
+    expect(ids()).toEqual(left.sort());
   });
 
   it('is found by `show` the same way, words take the newest, and a part must be one it knows', async () => {

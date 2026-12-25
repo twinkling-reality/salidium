@@ -838,18 +838,20 @@ export async function runForgetCommand(
   }
   const store = new SqliteStore(db, { readOnly: running !== undefined });
   let id: string;
-  let onlyTheRest = false;
+  /** What is left of a session that is gone already: records, or only words in the file. */
+  let rest: 'records' | 'words' | undefined;
   try {
     const pick = findStoredSession(store, arg);
     // A running Salidium writes the file anew by itself.
-    const left = [...store.sessionsNotErased(), ...(running ? [] : store.sessionsInOldPages())];
+    const notErased = store.sessionsNotErased();
+    const left = [...notErased, ...(running ? [] : store.sessionsInOldPages())];
     const stopped = pickSession(
       [...new Set(left)].map((id) => ({ id })),
       arg,
     );
     if (pick.kind === 'none' && stopped.kind === 'one') {
       id = stopped.session.id;
-      onlyTheRest = true;
+      rest = notErased.includes(id) ? 'records' : 'words';
     } else if (pick.kind !== 'one') {
       process.stderr.write(sessionNotPicked(arg, pick));
       return 1;
@@ -864,7 +866,7 @@ export async function runForgetCommand(
       }
     }
     if (!running) {
-      if (!onlyTheRest) store.forgetSession(id);
+      if (!rest) store.forgetSession(id);
       sayLeftBehind(eraseTraces(store, [id]));
     }
   } finally {
@@ -887,9 +889,11 @@ export async function runForgetCommand(
     sayLeftBehind((answer.body as { leftBehind?: string[] }).leftBehind);
   }
   process.stdout.write(
-    onlyTheRest
+    rest === 'records'
       ? `Forgot the rest of ${id}, whose deletion had been stopped.\n`
-      : `Forgot ${id}. If the session is continued, Salidium does not record the new work either.\n`,
+      : rest === 'words'
+        ? `Removed what was left of ${id} in the file.\n`
+        : `Forgot ${id}. If the session is continued, Salidium does not record the new work either.\n`,
   );
   return 0;
 }
