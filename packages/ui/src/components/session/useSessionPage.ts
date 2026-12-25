@@ -13,6 +13,7 @@ import { ApiError } from '../../api/client.ts';
 import { OtherFormat } from '../../api/pageClient.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { useAround } from './parts.tsx';
+import { STOPS } from './useKeyboardStays.ts';
 
 const OWN_PAUSE = 1_000;
 const OTHERS_PAUSE = 10_000;
@@ -82,19 +83,30 @@ const TOP = 40;
 /** So many blocks are remembered: the first of them that is still there holds the place. */
 const HELD = 12;
 
-/** The first blocks in sight and how far they stand from the top. The facts beside do not count while they move along. */
-function placesIn(main: HTMLElement): Array<{ block: HTMLElement; top: number }> {
+/**
+ * What holds its place in a new page: what the person pressed or opened last while it is in sight,
+ * else the first blocks in sight, each with its distance from the top. At its top the page shows its
+ * top. The facts beside do not count while they move along.
+ */
+function placesIn(
+  main: HTMLElement,
+  touched?: HTMLElement,
+): Array<{ block: HTMLElement; top: number }> {
   const places: ReturnType<typeof placesIn> = [];
-  if (main.scrollTop < TOP) return places;
-  const edge = main.getBoundingClientRect().top;
+  const { top: edge, bottom: end } = main.getBoundingClientRect();
   const side = main.querySelector('.sp-side');
   const beside = side && getComputedStyle(side).position === 'sticky' ? side : undefined;
+  if (touched?.isConnected && !beside?.contains(touched)) {
+    const { height, bottom, top } = touched.getBoundingClientRect();
+    if (height > 0 && bottom > edge && top < end) places.push({ block: touched, top });
+  }
+  if (main.scrollTop < TOP) return places;
   for (const block of main.querySelectorAll<HTMLElement>(BLOCKS)) {
     // Its own words say where a point stands. A list inside it can reach far below them.
     if (block.matches('li') && block.querySelector('p')) continue;
     const { height, bottom, top } = block.getBoundingClientRect();
     if (height > 0 && bottom > edge && !beside?.contains(block)) places.push({ block, top });
-    if (places.length === HELD) break;
+    if (places.length > HELD) break;
   }
   return places;
 }
@@ -132,6 +144,8 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
   const [error, setError] = useState<Failed>();
   const known = useRef<{ page?: SessionPage; version?: string }>({});
   const places = useRef<ReturnType<typeof placesIn>>([]);
+  /** What the person pressed last in the page, or the place to which a press led. */
+  const touched = useRef<HTMLElement>(undefined);
   const pacing = useRef<ReturnType<typeof pace>>(undefined);
 
   const take = useCallback((next: SessionPage) => {
@@ -152,11 +166,15 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
         const { page: shown } = known.current;
         known.current.version = next.version;
         const at = main.current;
-        if (shown && at && (at.scrollTop > TOP || isHeld(at)) && isNewRequest(shown, next)) {
+        const isNew = shown !== undefined && isNewRequest(shown, next);
+        if (isNew && at && (at.scrollTop > TOP || isHeld(at))) {
           setFresh(next);
           return;
         }
-        places.current = shown && at ? placesIn(at) : [];
+        // Nothing that was pressed at the top moves a new request away, or hides that the agent waits.
+        const begins = isNew || (next.waits !== undefined && !shown?.waits);
+        const showsTop = begins && (at?.scrollTop ?? 0) < TOP;
+        places.current = shown && at && !showsTop ? placesIn(at, touched.current) : [];
         take(next);
       } catch (err) {
         if (stop.signal.aborted) return;
@@ -181,6 +199,22 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
       paced.stop();
     };
   }, [client, id, main, take]);
+
+  useEffect(() => {
+    const at = main.current;
+    if (!at) return;
+    const onTouch = ({ target }: Event) => {
+      // Safari gives the keyboard to no button that is pressed with the mouse, so a click counts too.
+      const stop = target instanceof HTMLElement && target.closest<HTMLElement>(STOPS);
+      if (stop && stop !== at) touched.current = stop;
+    };
+    at.addEventListener('click', onTouch);
+    at.addEventListener('focusin', onTouch);
+    return () => {
+      at.removeEventListener('click', onTouch);
+      at.removeEventListener('focusin', onTouch);
+    };
+  }, [main]);
 
   // Safari does not hold the place by itself when something above it grows.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page is what moves the words.
@@ -219,6 +253,7 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
   const show = useCallback(() => {
     if (!fresh) return;
     take(fresh);
+    touched.current = undefined;
     main.current?.scrollTo({ top: 0 });
     main.current?.focus({ preventScroll: true });
   }, [fresh, main, take]);
