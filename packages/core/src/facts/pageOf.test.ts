@@ -751,6 +751,25 @@ describe('after the last run', () => {
     });
   });
 
+  it('is recorded only since the end of the pause in which the session began', () => {
+    const says = (tell: Tell, pauses: Around['pauses'] = []) => {
+      const later: Tell = (b) => [
+        b.sessionStarted(),
+        ...tell(b).map((event) => ({ ...event, ts: LATER })),
+      ];
+      return say.recorded(pageFrom(later, { pauses }, Date.parse(LATER) + 60_000));
+    };
+    const works: Tell = (b) => [b.turnStarted('Do it')];
+    const over = doing(() => []);
+    const pause = { from: '2026-08-16T10:20:00.000Z', to: '2026-08-16T10:55:00.000Z' };
+    expect(says(over)).toBe('Recorded by Salidium, 10:30 to 11:00');
+    expect(says(over, [pause])).toBe('Recorded by Salidium, 10:55 to 11:00');
+    expect(says(works, [pause])).toBe('Recorded by Salidium since 10:55');
+    // One that came later has its own line.
+    const inside = { ...pause, from: '2026-08-16T10:40:00.000Z' };
+    expect(says(over, [inside])).toBe('Recorded by Salidium, 10:30 to 11:00');
+  });
+
   it('takes in what the daemon knows of other sessions, of pauses and of what it left out', () => {
     const others = [
       { path: 'src/tax.ts', at: LATER, session: 'x', tree: 'same' as const },

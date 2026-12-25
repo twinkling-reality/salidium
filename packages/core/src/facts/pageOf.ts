@@ -512,6 +512,11 @@ function writtenOf({ explained }: RunState): SessionPage['written'] {
   return { state: 'ready', at, model, what, why, how, approachChange };
 }
 
+/** When the record begins. Of what happened in a pause only the start of the session is kept. */
+function recordedFrom({ startedAt = '' }: RunState, { pauses = [] }: Around): string {
+  return pauses.find(({ from, to }) => from <= startedAt && startedAt <= to)?.to ?? startedAt;
+}
+
 function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
   const { state, around, requests } = from;
   const { usage } = state;
@@ -546,7 +551,7 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
     ...(state.entrypoint ? { app: state.entrypoint } : {}),
     ...(model && model !== NO_MODEL ? { model } : {}),
     ...(models.length > 1 ? { models } : {}),
-    ...(state.startedAt ? { from: state.startedAt } : {}),
+    ...(state.startedAt ? { from: recordedFrom(state, around) } : {}),
     ...(state.lastEventAt ? { to: state.lastEventAt, last: state.lastEventAt } : {}),
     // Work after it is the work of a session that was opened again.
     ...(state.endedAt && state.endedAt === around.closedAt ? { closed: state.endedAt } : {}),

@@ -454,7 +454,10 @@ export interface SessionPage {
   model?: string;
   /** When more than one answered: each once, in the order of its first use. */
   models?: string[];
-  /** When the record begins, how far it goes, and the time of the last entry. */
+  /**
+   * When the record begins, how far it goes, and the time of the last entry. A session that began in
+   * a pause is recorded since the end of that pause.
+   */
   from?: string;
   to?: string;
   last?: string;
