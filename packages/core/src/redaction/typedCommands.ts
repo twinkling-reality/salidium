@@ -1,4 +1,5 @@
 import { withinSteps } from '../shell/readingSteps.ts';
+import type { Redactor } from './redactText.ts';
 import { isCredentialDumpCommand, isSensitivePath, SUPPRESSED } from './sensitivePaths.ts';
 import { touchesSensitiveText, withoutSensitiveWrites } from './sensitiveWrites.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
@@ -31,7 +32,11 @@ export function typedCommand(text: string): string | undefined {
   return typed === undefined ? undefined : unescaped(typed);
 }
 
-function withoutTypedValues(text: string, before: string | undefined): string {
+function withoutTypedValues(
+  text: string,
+  before: string | undefined,
+  redact?: Redactor['redact'],
+): string {
   const command = typedCommand(text) ?? before;
   return text
     .replace(TYPED, (whole, tag: string, typed: string, end: string) => {
@@ -45,17 +50,22 @@ function withoutTypedValues(text: string, before: string | undefined): string {
     .replace(PRINTED, (whole, tag: string, output: string) => {
       if (output.trim() === '') return whole;
       if (command === undefined || isCredentialDumpCommand(command)) return `${tag}${SUPPRESSED}`;
-      return `${tag}${withoutWrittenValues(command, output) ?? SUPPRESSED}`;
+      return `${tag}${withoutWrittenValues(command, output, redact) ?? SUPPRESSED}`;
     });
 }
 
 /**
  * A request without what the program wrote there about a sensitive file. `before` is the command
  * that was typed just before it. Where nobody knows which one printed an output, none of it stays.
+ * What `redact` finds in an output goes too, since it would not know it again behind this.
  */
-export function withoutProgramValues(prompt: string, before?: string): string {
+export function withoutProgramValues(
+  prompt: string,
+  before?: string,
+  redact?: Redactor['redact'],
+): string {
   try {
-    return withinSteps(prompt.length, () => withoutValuesOf(prompt, before));
+    return withinSteps(prompt.length, () => withoutValuesOf(prompt, before, redact));
   } catch {
     // None of its commands can be read.
     return prompt
@@ -65,8 +75,12 @@ export function withoutProgramValues(prompt: string, before?: string): string {
   }
 }
 
-function withoutValuesOf(prompt: string, before: string | undefined): string {
-  if (isTyped(prompt)) return withoutTypedValues(prompt, before);
+function withoutValuesOf(
+  prompt: string,
+  before: string | undefined,
+  redact: Redactor['redact'] | undefined,
+): string {
+  if (isTyped(prompt)) return withoutTypedValues(prompt, before, redact);
   return prompt.replace(IN_BACKGROUND, (whole, start: string, said: string) => {
     const command = unescaped(said);
     return withoutSensitiveWrites(command) === command ? whole : `${start}${SUPPRESSED}`;

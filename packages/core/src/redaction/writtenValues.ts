@@ -1,19 +1,34 @@
 import { spend } from '../shell/readingSteps.ts';
 
-import { createRedactor } from './redactText.ts';
+import { createRedactor, type Redactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
-import { sensitiveEdits, withoutSensitiveWrites } from './sensitiveWrites.ts';
+import { sensitiveEdits, shellWords, withoutSensitiveWrites } from './sensitiveWrites.ts';
 
-const WORD = /[^\s"'`\\;,(){}<>=[\]|]+/g;
+const IN_WORD = String.raw`[^\s"'\`\\;,(){}<>=[\]|]+`;
+const WORD = new RegExp(IN_WORD, 'g');
 const PARTS = /[^:/@?&#]+/g;
-/** `NAME=value`, `name: value` and `"name": "value"`, up to the value. */
-const NAMED = /(?<![\w.-])([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*["']?/g;
+/**
+ * `NAME=value`, `name: value`, `"name": "value"` and `.name = "value"`, up to the value, also behind a
+ * line break that is written as two signs.
+ */
+const NAME = String.raw`(?:(?<![\w.\\-])\.?|(?<=\\[nrt]))([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*`;
+const NAMED = new RegExp(NAME, 'g');
+const NAMED_WORD = new RegExp(`${NAME}["']?(${IN_WORD})`, 'g');
+/** The same at the end of what stands before a text that is written. */
+const NAME_BEFORE = /(?:^|[^\w.-])([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*["'`]?$/;
+/**
+ * An address with the user, the password up to the last `@`, and the database behind the host.
+ * `http://localhost:3000/@vite/client` has none.
+ */
+const ADDRESS =
+  /:\/\/([^\s/:@]{0,300}):(?!\d{1,5}(?:[/\s]|$))([^@]{1,2000}(?:@[^\s/@"'`\\,;?&]+)*)@(?:[^\s/@"'`]*\/([\w-]+))?/g;
 /** The word stands at the end: `AUTH_PROVIDER=github` and `KEYBOARD_LAYOUT=compact` are no secrets. */
 const CREDENTIAL =
   /(?:secret|token|pass(?:word|wd|phrase|code)?|pwd?|credentials?|key|salt|auth|pin)(?:[_-]?(?:\d+|v\d+|base|old|new|prod|dev|test|staging))?$/i;
+const IS_SETTING = /^[A-Z][A-Z0-9_]*$/;
 const PATH = /^(?:\.{0,2}|~)\//;
 /** What no word holds, though a password can. */
-const BETWEEN_WORDS = /[$;,(){}<>[\]|]/;
+const BETWEEN_WORDS = /[\s"'`\\;,(){}<>=[\]|$]/;
 const VARIABLE = /\$(?:\w+|\{[^}]*\})/;
 /** Values that say nothing, also where the name of the setting is that of a credential. */
 const SAYS_NOTHING =
@@ -35,9 +50,97 @@ function isDistinctive(word: string): boolean {
   if (word.length < LEAST || word.includes('$')) return false;
   return !word.split(/[-_./:@?&#+~%]+/).every((part) => ORDINARY.test(part));
 }
+/** Whether a part of a value is no ordinary word or number, whatever signs stand between them. */
+const isUnusual = (value: string): boolean =>
+  value.split(/[^\p{L}\p{N}]+/u).some((part) => !ORDINARY.test(part));
+
+/** A text in quotes, up to the next one of its kind. In YAML two single ones stand for one. */
+const IN_QUOTES =
+  /(?<!\\)(?:"((?:\\[^\n]|[^"\\\n])*)"|'((?:\\[^\n]|''|[^'\\\n])*)'|`((?:\\[^\n]|[^`\\\n])*)`)/g;
+const QUOTED_HERE = new RegExp(IN_QUOTES, 'y');
+const textIn = ([, double, single, back]: RegExpMatchArray) => double ?? single ?? back ?? '';
+/** What `sed` puts there, as in `s/old/new/`. */
+const NEW_TEXT =
+  /(?<![\w\\])s([^\w\s\\])(?:\\[^\n]|(?!\1)[^\\\n])*\1((?:\\[^\n]|(?!\1)[^\\\n])*)\1/g;
+const WRITTEN_AS: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
+const unescaped = (text: string): string =>
+  text
+    .replace(/\\(?:u([\da-f]{4})|x([\da-f]{2})|([^\n]))/gi, (_, long, short, sign: string) =>
+      sign === undefined
+        ? String.fromCharCode(Number.parseInt(long ?? short, 16))
+        : (WRITTEN_AS[sign] ?? sign),
+    )
+    .replaceAll("''", "'");
+const MAX_NESTED = 3;
+
+/** The lines of a text as they stand, and as the programs mean them that read it: without quotes. */
+function linesOf(written: string): Set<string> {
+  const lines = new Set<string>();
+  const add = (text: string, depth: number) => {
+    for (const line of text.split('\n')) {
+      if (lines.has(line)) continue;
+      spend(1 + line.length);
+      lines.add(line);
+      if (depth === MAX_NESTED) continue;
+      if (/\\|''/.test(line)) add(unescaped(line), depth + 1);
+      for (const match of line.matchAll(IN_QUOTES)) add(textIn(match), depth + 1);
+      for (const [, , text = ''] of line.matchAll(NEW_TEXT)) add(text, depth + 1);
+    }
+  };
+  add(written, 0);
+  for (const word of shellWords(written)) add(word, 0);
+  return lines;
+}
+
+/** Signs of the text around a value, which end it. */
+const CLOSES = /[\s"'`)\]},;|/]+$/;
+
+/** What the value can be that begins at a place of a line: up to its quote, or to the end. */
+function valuesAt(line: string, at: number): string[] {
+  QUOTED_HERE.lastIndex = at;
+  const match = QUOTED_HERE.exec(line);
+  if (match) return [textIn(match), unescaped(textIn(match))];
+  const value = line.slice(at, at + 300).trim();
+  return [
+    value,
+    value.replace(/\s#.*$/, '').trim(),
+    value.replace(CLOSES, ''),
+    /^\S*/.exec(value)?.[0] ?? '',
+    /^[^"'`]*/.exec(value)?.[0].trim() ?? '',
+  ];
+}
+
+const decoded = (text: string): string => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+/** A value as it stands, and as it stands in JSON and in an address. */
+const formsOf = (value: string): string[] => [
+  value,
+  JSON.stringify(value).slice(1, -1),
+  encodeURIComponent(value.toWellFormed()),
+];
+
+/** How long the longest of the texts is that stands at a place, or 0. */
+type LongestAt = (text: string, at: number) => number;
+
+/** Asks once for each length that they have, however many texts there are. */
+function longestOf(texts: Iterable<string>): LongestAt {
+  const all = new Set(texts);
+  const lengths = [...new Set([...all].map(({ length }) => length))].sort((a, b) => b - a);
+  return (text, at) =>
+    lengths.find((length) => {
+      spend(1 + length);
+      return all.has(text.slice(at, at + length));
+    }) ?? 0;
+}
 
 interface Written {
-  names: Set<string>;
+  /** The settings, each with the values that were written behind its name. */
+  names: Map<string, LongestAt>;
   /** All words that were written, for a place behind the name of their setting. */
   words: Set<string>;
   /** Those that are hidden where they stand alone. */
@@ -49,108 +152,161 @@ interface Written {
 function writtenBy(command: string): Written | undefined {
   const edits = sensitiveEdits(command);
   if (edits.length === 0) return undefined;
-  const names = new Set<string>();
+  const names = new Map<string, Set<string>>();
   const words = new Set<string>();
   const known = new Set<string>();
   const phrases = new Set<string>();
   const secrets = new Set<string>();
+  /** A whole value with signs that no word holds, so that no part of it stays beside another. */
+  const learn = (value: string, isEnough: (value: string) => boolean) => {
+    if (!BETWEEN_WORDS.test(value) || !isEnough(value)) return;
+    for (const form of formsOf(value)) phrases.add(form);
+    // In double quotes the shell puts the value of a variable there.
+    for (const part of value.split(VARIABLE)) if (isDistinctive(part)) phrases.add(part);
+  };
+  const learnSecret = (value: string) => {
+    // What a command makes or a variable holds says nothing: `$(openssl rand -hex 4)`.
+    learn(
+      value,
+      (one) => one.length >= LEAST_OF_CREDENTIAL && (!/^[$(]/.test(one) || isUnusual(one)),
+    );
+    // The parts of a path are the names of folders.
+    for (const [word] of value.matchAll(WORD))
+      for (const one of [word, ...word.split('/').filter((p) => !PATH.test(word) || isUnusual(p))])
+        if (one.length >= LEAST_OF_CREDENTIAL && !SAYS_NOTHING.test(one) && !one.includes('$')) {
+          known.add(one);
+          secrets.add(one);
+        }
+  };
+  const isTelling = (value: string) => value.length >= LEAST && isUnusual(value);
   const told = command.replace(MARKS, (mark) => ' '.repeat(mark.length));
   for (const { from, to } of edits) {
-    // The name can stand before what is hidden, as in `BANNER="..."`.
-    const start = Math.max(0, from - 80);
-    spend(to - start);
-    const text = told.slice(start, to);
     const written = told.slice(from, to);
-    for (const [word] of written.matchAll(WORD)) {
-      words.add(word);
-      for (const one of [word, ...(word.match(PARTS) ?? [])])
-        if (isDistinctive(one)) known.add(one);
-    }
-    for (const match of text.matchAll(NAMED)) {
-      const [whole, name = ''] = match;
-      const at = match.index + whole.length;
-      if (at < from - start) continue;
-      const [value = ''] = /^[^"'\n\\]*/.exec(text.slice(at, at + 300)) ?? [];
-      names.add(name);
-      // In `s/A=.*/A=two words/` it ends before the slash.
-      for (const one of new Set([value.trim(), value.split('/')[0]?.trim() ?? '']))
-        if (one.length >= LEAST && /\S\s+\S/.test(one) && !one.includes('=')) phrases.add(one);
-      if (!CREDENTIAL.test(name)) continue;
-      for (const one of [value.trim(), value.trim().split(/\s/)[0] ?? ''])
-        if (one.length >= LEAST_OF_CREDENTIAL && BETWEEN_WORDS.test(one) && !/^[$(]/.test(one)) {
-          phrases.add(one);
-          // In double quotes the shell puts the value of a variable there.
-          for (const part of one.split(VARIABLE)) if (isDistinctive(part)) phrases.add(part);
+    // The name can stand before what is hidden, as in `BANNER="..."`.
+    const [, before] = NAME_BEFORE.exec(told.slice(Math.max(0, from - 80), from)) ?? [];
+    for (const line of linesOf(before === undefined ? written : `${before}=${written}`)) {
+      for (const [word] of line.matchAll(WORD)) {
+        words.add(word);
+        for (const one of [word, ...(word.match(PARTS) ?? [])])
+          if (isDistinctive(one)) known.add(one);
+      }
+      const named = [...line.matchAll(NAMED)];
+      for (const { 0: whole, 1: name = '', index } of named) {
+        const values = names.get(name) ?? new Set();
+        names.set(name, values);
+        for (const value of new Set(valuesAt(line, index + whole.length))) {
+          values.add(value.replace(CLOSES, ''));
+          if (CREDENTIAL.test(name)) learnSecret(value);
+          else
+            learn(
+              value,
+              (one) =>
+                isTelling(one) ||
+                (one.length >= LEAST && /\S\s+\S/.test(one) && !one.includes('=')),
+            );
         }
-      for (const [word] of value.matchAll(WORD))
-        for (const one of PATH.test(word) ? [word] : [word, ...word.split('/')])
-          if (one.length >= LEAST_OF_CREDENTIAL && !SAYS_NOTHING.test(one) && !one.includes('$')) {
-            known.add(one);
-            secrets.add(one);
-          }
+      }
+      // On the machine of a developer all three are often the name of the project.
+      for (const [, user, password = '', database] of line.matchAll(ADDRESS))
+        if (isUnusual(password) || (password !== user && password !== database))
+          for (const one of [password, decoded(password)]) learnSecret(one);
+      // Alone, as what `printf` is given, or behind a name without a sign. A password with a `=` in
+      // it is no setting.
+      if (named.some(({ 1: name = '' }) => IS_SETTING.test(name) || !isUnusual(name))) continue;
+      learn(line.trim(), isTelling);
+      for (const [word] of line.matchAll(/\S+/g))
+        learn(word.replace(/^["'`([{<]+|["'`)\]}>,;]+$/g, ''), isTelling);
     }
   }
   // What the stored command still says is no secret of its output.
   const kept = createRedactor().redact(withoutSensitiveWrites(command)).text;
   for (const [word] of kept.matchAll(WORD))
     for (const one of [word, ...(word.match(PARTS) ?? [])]) known.delete(one);
-  for (const name of names) known.delete(name);
+  for (const name of names.keys()) known.delete(name);
   for (const one of known)
     if (isDistinctive(one) && (secrets.has(one) || !MAKES_NAMES.test(one))) phrases.add(one);
-  return { names, words, known, phrases };
+  const valuesOf = new Map([...names].map(([name, values]) => [name, longestOf(values)]));
+  return { names: valuesOf, words, known, phrases };
 }
 
-/** A text without the phrases, wherever they stand. Read once, however many there are. */
-function withoutPhrases(text: string, phrases: ReadonlySet<string>): string {
-  if (phrases.size === 0) return text;
-  const byStart = new Map<string, string[]>();
-  for (const one of [...phrases].sort((a, b) => b.length - a.length)) {
-    const start = one.slice(0, LEAST_OF_CREDENTIAL);
-    const same = byStart.get(start);
-    if (same) same.push(one);
-    else byStart.set(start, [one]);
+interface Place {
+  from: number;
+  to: number;
+}
+
+/** Where the phrases stand in a text. Read once, however many there are. */
+function placesOfPhrases(text: string, phrases: ReadonlySet<string>): Place[] {
+  if (phrases.size === 0) return [];
+  const byStart = Map.groupBy(phrases, (one) => one.slice(0, LEAST_OF_CREDENTIAL));
+  const longest = new Map([...byStart].map(([start, all]) => [start, longestOf(all)]));
+  const places: Place[] = [];
+  for (let from = 0; from + LEAST_OF_CREDENTIAL <= text.length; ) {
+    const length = longest.get(text.slice(from, from + LEAST_OF_CREDENTIAL))?.(text, from) ?? 0;
+    if (length > 0) places.push({ from, to: from + length });
+    from += length || 1;
   }
-  let out = '';
-  let from = 0;
-  for (let at = 0; at + LEAST_OF_CREDENTIAL <= text.length; ) {
-    const hit = byStart
-      .get(text.slice(at, at + LEAST_OF_CREDENTIAL))
-      ?.find((one) => text.startsWith(one, at));
-    if (hit === undefined) {
-      at += 1;
-      continue;
-    }
-    out += text.slice(from, at) + SUPPRESSED;
-    at += hit.length;
-    from = at;
+  return places;
+}
+
+/** Where the words stand that are known, and any that was written behind the name of its setting. */
+function placesOfWords(text: string, { names, words, known }: Written): Place[] {
+  const places: Place[] = [];
+  const add = (from: number, length: number) => places.push({ from, to: from + length });
+  for (const { 0: whole, 1: name = '', 2: value = '', index } of text.matchAll(NAMED_WORD)) {
+    const longest = names.get(name);
+    if (!longest || !words.has(value)) continue;
+    const from = index + whole.length - value.length;
+    add(from, Math.max(value.length, longest(text, from)));
   }
-  return out + text.slice(from);
+  if (known.size === 0) return places;
+  for (const { 0: word, index } of text.matchAll(WORD)) {
+    const bare = word.replace(/(?<![.:!?])[.:!?]+$/, '');
+    if (known.has(word)) add(index, word.length);
+    else if (known.has(bare)) add(index, bare.length);
+    else
+      for (const { 0: part, index: at } of word.matchAll(PARTS))
+        if (known.has(part)) add(index + at, part.length);
+  }
+  return places;
 }
 
 /**
  * What a command printed, without what it wrote into a sensitive file: a script says what it set,
  * and an interpreter repeats the line that it could not run. An ordinary word such as `production`
  * goes only behind the name of its setting. Undefined when the command cannot be read.
+ *
+ * What `redact` finds goes with it. Both read the text as it was printed, since neither would know
+ * the rest of a secret again of which the other one has taken a part.
  */
-export function withoutWrittenValues(command: string, output: string): string | undefined {
+export function withoutWrittenValues(
+  command: string,
+  output: string,
+  redact: Redactor['redact'] = (text) => ({ text, findings: [] }),
+): string | undefined {
   let written: Written | undefined;
   try {
     written = writtenBy(command);
   } catch {
     return undefined;
   }
-  if (!written) return output;
-  const { names, words, known, phrases } = written;
-  const out = withoutPhrases(output, phrases).replace(
-    /(?<![\w.-])([A-Za-z_][\w.-]*)(["']?[ \t]*[=:][ \t]*["']?)([^\s"'`\\;,(){}<>=[\]|]+)/g,
-    (whole, name: string, between: string, value: string) =>
-      names.has(name) && words.has(value) ? `${name}${between}${SUPPRESSED}` : whole,
-  );
-  if (known.size === 0) return out;
-  return out.replace(WORD, (word) => {
-    const bare = word.replace(/(?<![.:!?])[.:!?]+$/, '');
-    if (known.has(word) || known.has(bare))
-      return `${SUPPRESSED}${known.has(word) ? '' : word.slice(bare.length)}`;
-    return word.replace(PARTS, (part) => (known.has(part) ? SUPPRESSED : part));
-  });
+  const { text, findings } = redact(output);
+  if (!written) return text;
+  const places = [...placesOfPhrases(output, written.phrases), ...placesOfWords(output, written)];
+  const all = [
+    ...places.map((place) => ({ ...place, mark: SUPPRESSED })),
+    ...findings.map(({ from, to, start, end }) => ({ from, to, mark: text.slice(start, end) })),
+  ].sort((a, b) => a.from - b.from);
+  let out = '';
+  let cursor = 0;
+  for (let i = 0; i < all.length; ) {
+    let { from, to, mark } = all[i] as (typeof all)[number];
+    // Those that touch are one secret.
+    for (i += 1; i < all.length && (all[i]?.from ?? 0) <= to; i += 1) {
+      to = Math.max(to, all[i]?.to ?? 0);
+      mark = SUPPRESSED;
+    }
+    out += output.slice(cursor, from) + mark;
+    cursor = to;
+  }
+  return out + output.slice(cursor);
 }

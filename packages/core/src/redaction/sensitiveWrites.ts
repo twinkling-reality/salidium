@@ -458,6 +458,12 @@ function read(command: string): Reading {
   return { stages, functions, loops, ends, leftOpen };
 }
 
+/** The words of a text as a shell hands them on: without their quotes, and each put together. */
+export const shellWords = (text: string): string[] =>
+  read(text).stages.flatMap(({ words, given }) =>
+    [...words, ...given.flatMap(({ word }) => word ?? [])].map((word) => word.text),
+  );
+
 const WRITERS = new Set(['echo', 'printf', 'print']);
 const STREAM_EDITORS = /^(?:g?sed|perl|ruby|g?awk|yq)$/;
 const IN_PLACE = /^(?:-[a-zA-Z0-9]*i|--in-place|\binplace\b|inplace$)/;
@@ -710,8 +716,9 @@ function textsOf(
         out.push({ from, to, text: mark, sure: true, fixed: true });
   } else if (!call || !OF_FILES_ONLY.test(call.executable)) {
     const prints = PRINTS_ITS_TEXT.test(call?.executable ?? '');
-    const options = optionValues(call?.args ?? []);
-    for (const { from, to } of options) out.push({ from, to, text: mark, sure: true });
+    const options = optionValues(command, call?.args ?? []);
+    for (const { from, to, value } of options)
+      out.push({ from, to, text: mark, sure: true, fixed: IN_NO_NAME.test(value) || undefined });
     for (const word of stage.words)
       if (
         word.quoted &&
@@ -734,16 +741,22 @@ const printsEdited = ({ executable, args }: Call): boolean =>
   (executable === 'perl' && args.some(({ text }) => /^-\w*p\w*$/.test(text)));
 
 /** What a program is told to put in for a name, as in `jq --arg name value` and `awk -v name=value`. */
-function optionValues(args: Word[]): Array<{ from: number; to: number }> {
-  return args.flatMap(({ text, from, to, quoted }, i) => {
+function optionValues(
+  command: string,
+  args: Word[],
+): Array<{ from: number; to: number; value: string }> {
+  return args.flatMap((word, i) => {
+    const { text, from, to, quoted } = word;
     const before = args[i - 1]?.text ?? '';
-    if (ONLY_NAMES.test(text)) return [];
-    if (/^--arg(?:json)?$/.test(args[i - 2]?.text ?? '')) return [{ from, to }];
+    if (isOnlyNames(text, isLiteral(command, word))) return [];
+    if (/^--arg(?:json)?$/.test(args[i - 2]?.text ?? '')) return [{ from, to, value: text }];
     const isNamed = /^(?:-v|--var|--set|--set-string|--from-literal)$/.test(before);
     const own = isNamed
       ? /^[\w.-]+=/.exec(text)
       : /^(?:-v|--(?:var|set|set-string|from-literal)=)[\w.-]+=/.exec(text);
-    return own ? [{ from: quoted ? from : from + own[0].length, to }] : [];
+    if (!own) return [];
+    const value = text.slice(own[0].length);
+    return [{ from: quoted ? from : from + own[0].length, to, value }];
   });
 }
 
@@ -813,7 +826,7 @@ interface Pipelines {
 /** The variables that a text asks for, and the arguments, as `1` and `@`. */
 const namesIn = (text: string): string[] =>
   [...text.matchAll(/\$\{?[!#]?(\w+|[@*])/g)].map(([, name = '']) => name);
-/** Those that the shell puts into a word: not those in single quotes, or behind a backslash. */
+/** Those that the shell puts into a word: not those in single quotes, in `$'...'` or behind a `\\`. */
 function expandedIn(command: string, word: Word): Set<string> {
   let text = '';
   let from = word.from;
@@ -822,8 +835,12 @@ function expandedIn(command: string, word: Word): Set<string> {
       text += command.slice(from, inner.from);
       from = inner.to;
     }
-  return expanded(text + command.slice(from, word.to));
+  text += command.slice(from, word.to);
+  return expanded(text.replace(/\$'(?:\\[\s\S]|[^'\\])*'/g, ''));
 }
+/** Whether the shell hands a word on as it stands, so that a `$` in it is only a sign. */
+const isLiteral = (command: string, word: Word): boolean =>
+  word.runs.length === 0 && expandedIn(command, word).size === 0;
 const expanded = (text: string) => new Set(namesIn(text.replace(/\\[\s\S]/g, '')));
 const IS_ARGUMENT = /^(?:\d+|[@*])$/;
 /** Only variables, of which one can also lose an end, as in `${LINE#*=}`. */
@@ -831,9 +848,14 @@ const ONLY_NAMES = /^(?:\$(?:\w+|\{\w+(?:\[[^\]]*\])?(?:[#%^,][^{}]*)?\})|[/:=.,
 const IS_SETTING = /^[A-Z]+(?:_[A-Z0-9]+)*$/;
 const SAYS_LITTLE = /^(?:.{0,2}|\d+|true|false|none|null)$/i;
 
+const isOnlyNames = (text: string, isLiteral: boolean): boolean =>
+  ONLY_NAMES.test(text) && !(isLiteral && text.includes('$'));
+/** A text with one of these is no name of a file, a check or a program. */
+const IN_NO_NAME = /[\s=:'"`\\;|&<>()]/;
+
 /** Whether a word can be what is set in a file, and not a name or a number. */
-const isValue = (text: string): boolean =>
-  !ONLY_NAMES.test(text) &&
+const isValue = (text: string, isLiteral: boolean): boolean =>
+  !isOnlyNames(text, isLiteral) &&
   !IS_SETTING.test(text) &&
   !SAYS_LITTLE.test(text) &&
   !isSensitiveShellWord(text) &&
@@ -1115,10 +1137,10 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
       }
       // `[NAME]=value` in a list.
       const key = /^\[[^\]]*\]=/.exec(text)?.[0].length ?? 0;
-      if (!isValue(text.slice(key))) continue;
+      if (!isValue(text.slice(key), isLiteral(command, word))) continue;
       // One word can also be a part of a name, as in `mkdir $NAME`.
       const isInList = !!stages[at]?.list || command.slice(word.from, from).includes('[');
-      const fixed = isInList || /[\s=:]/.test(text) || undefined;
+      const fixed = isInList || IN_NO_NAME.test(text) || undefined;
       out.push({ from: from + key, to: word.to, text: mark, sure: true, fixed });
     }
   }
@@ -1661,6 +1683,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
     const partsOf = (k: number, one: Word | Given): Edit[] | undefined => {
       const word = 'inner' in one ? one : one.word;
       const who = 'inner' in one ? readerOfWord(k, one) : readerOf(k, word?.text ?? '');
+      if (word && who.reader === 'nothing' && word.runs.length === 0) return undefined;
       if (word) return ofWord(command, word, who, depth, quotes, { prints: true }).edits;
       const text = command.slice(one.from, one.to);
       if (who.reader === 'script')

@@ -45,6 +45,25 @@ describe('a command typed after an exclamation mark', () => {
     );
   });
 
+  it('leaves nothing beside it that is a secret in the output as it was printed', () => {
+    const { event } = redactEvent(
+      {
+        id: 't',
+        sessionId: 'claude-code:s',
+        provider: 'claude-code',
+        ts: '2026-12-25T00:00:00.000Z',
+        tsSource: 'provider',
+        source: { provider: 'claude-code', channel: 'transcript' },
+        kind: 'turn.started',
+        prompt: printed('https://Xq7m24Lp:pw123x@example.com/a'),
+      } as CanonicalEvent,
+      createRedactor(),
+      { typedBefore: 'echo "LOGIN=Xq7m24Lp" >> .env && ./show' },
+    );
+    expect(JSON.stringify(event)).toContain('@example.com/a');
+    expect(JSON.stringify(event)).not.toMatch(/Xq7m24Lp|pw123x/);
+  });
+
   it('is told from a request that quotes one', () => {
     const request = `${printed('mango')}\nWhy does it print this?`;
     expect(withoutProgramValues(request)).toBe(request);

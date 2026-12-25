@@ -693,7 +693,7 @@ jq --arg t "mango-9f8e7d" '.token = $t' credentials.json | sponge credentials.js
 %%
 yq -i '.stringData.token = "mango-9f8e7d"' secret.yaml
 yq -i '.image = "plum1"' app.yaml
-%% shows the value in its output
+%%
 sed -i '' -e 's/A=.*/A=mango-1/' -e 's|TOKEN=.*|TOKEN=mango-9f8e7d|' .env
 sed -i '' -e 's/plum1/plum2/' README.md
 %%
@@ -1943,7 +1943,7 @@ echo "$body" | tee .env
 body="A=1"
 body+=$'\nTOKEN=mango-9f8e7d'
 echo -e "$body" | sudo tee .env >/dev/null
-%% shows the value in its output
+%%
 body="A=mango-1"
 body+=$'\nTOKEN=mango-9f8e7d'
 echo "$body" > .env
@@ -2051,7 +2051,7 @@ ${['A', 'B'].map((k) => `${k}=mango-2-long`).join('\n')}
 `;
 fs.writeFileSync('.env', body);
 EOF
-%% shows the value in its output
+%%
 node - <<'EOF'
 const fs = require('fs');
 const dev = true;
@@ -2340,7 +2340,7 @@ echo "$out" > .env
 %%
 K=(TOKEN PORT); V=(mango-9f8e7d 3000)
 for i in "${!K[@]}"; do printf '%s=%s\n' "${K[$i]}" "${V[$i]}"; done > .env
-%% shows the value in its output
+%%
 declare -A E
 E[TOKEN]=mango-9f8e7d
 E["KEY"]="mango 9f8e7d"

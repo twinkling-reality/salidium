@@ -125,6 +125,24 @@ describe('what is taken out of an output', () => {
       `at postgres://app:${SUPPRESSED}@db/x`,
     ],
     [
+      'the password of an address, though it is an ordinary word',
+      'echo "DB=postgres://app:mangotree@db:5432/shop" >> .env && ./show',
+      'with mangotree on db',
+      `with ${SUPPRESSED} on db`,
+    ],
+    [
+      'the part of a password that begins like a path',
+      'echo "DB_PASSWORD=/quiet/mango77" >> .env && ./show',
+      'with mango77',
+      `with ${SUPPRESSED}`,
+    ],
+    [
+      'an ordinary value with a sign, whole, behind the name of its setting',
+      `printf "PORT=1\\nSTAGE=mango,tree\\n" >> .env && ./show`,
+      'STAGE: mango,tree',
+      `STAGE: ${SUPPRESSED}`,
+    ],
+    [
       'a secret made of small letters and a number, also in a longer word',
       'echo "API_TOKEN=mango-local1" >> .env && ./show',
       'x-mango-local1-y',
@@ -170,6 +188,16 @@ describe('what is taken out of an output', () => {
       `it is ${SUPPRESSED}, a sensitive file or credential dump`,
     ],
     ['a short word with a number', 'echo "SITE=mango12" >> .env', 'at mango12'],
+    [
+      'the name of a project that is the user, the password and the database',
+      'echo "DB=postgres://mangotree:mangotree@db:5432/mangotree" >> .env',
+      '> mangotree@1.4.2 dev',
+    ],
+    [
+      'the name of a project that is the password and the database',
+      'echo "DB=postgres://app:mangotree@db:5432/mangotree?schema=public" >> .env',
+      '> mangotree@1.4.2 dev',
+    ],
     ['an ordinary word', 'echo "SITE=mangotrees" >> .env', 'at mangotrees'],
   ])('but not %s', (_name, command, output) => {
     expect(withoutWrittenValues(command, output)).toBe(output);
@@ -249,6 +277,82 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(said(command, 'now using xK9#mango27!\n')).not.toContain('mango');
   });
 
+  const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+  const inDoubleQuotes = (text: string) => `"${text.replace(/[\\"$`]/g, '\\$&')}"`;
+
+  it.each<[name: string, write: (password: string) => string]>([
+    ['an echo', (p) => `echo ${quoted(`DB_PASSWORD=${p}`)} >> .env`],
+    ['an echo in double quotes', (p) => `echo ${inDoubleQuotes(`DB_PASSWORD=${p}`)} >> .env`],
+    ['a here-document', (p) => `cat > .env <<'E'\nDB_PASSWORD=${p}\nPORT=3000\nE`],
+    ['printf, which has the value apart', (p) => `printf 'DB_PASSWORD=%s\\n' ${quoted(p)} >> .env`],
+    ['a variable', (p) => `P=${quoted(p)}; echo "DB_PASSWORD=$P" >> .env`],
+    ['a function', (p) => `put() { echo "$1=$2" >> .env; }; put DB_PASSWORD ${quoted(p)}`],
+    ['sed', (p) => `sed -i ${quoted(`s~^DB_PASSWORD=.*~DB_PASSWORD=${p}~g`)} .env`],
+    [
+      'python',
+      (p) =>
+        `python3 - <<'E'\np = ${JSON.stringify(p)}\nopen(".env", "a").write(f"DB_PASSWORD={p}")\nE`,
+    ],
+    ['an address', (p) => `echo ${quoted(`DB=postgres://app:${p}@db:5432/shop`)} >> .env`],
+    [
+      'an address with its signs as numbers',
+      (p) => `echo ${quoted(`DB=postgres://app:${encodeURIComponent(p)}@db:5432/shop`)} >> .env`,
+    ],
+    [
+      'JSON',
+      (p) => `cat > credentials.json <<'E'\n${JSON.stringify({ user: 'app', password: p })}\nE`,
+    ],
+    [
+      'JSON in double quotes',
+      (p) => `echo ${inDoubleQuotes(JSON.stringify({ password: p }))} > credentials.json`,
+    ],
+    ['YAML', (p) => `cat > secrets.yml <<'E'\ndb:\n  password: '${p.replaceAll("'", "''")}'\nE`],
+    ['YAML without quotes', (p) => `cat > secrets.yml <<'E'\ndb:\n  password: ${p}\nE`],
+  ])('no half of a password stays that %s writes, whatever sign it holds', (name, write) => {
+    const outputs = (p: string) => [
+      `now using ${p}\n`,
+      `connecting with { host: 'db', user: 'app', password: '${p}' }\n`,
+      `${JSON.stringify({ level: 'info', message: `login with ${p} failed` })}\n`,
+      `db:\n  password: ${p}\n`,
+      `DB_PASSWORD=${p}\nPORT=3000\n`,
+      `connecting to postgres://app:${p}@db:5432/shop\n`,
+      `connecting to postgres://app:${encodeURIComponent(p)}@db:5432/shop\n`,
+    ];
+    const shown: string[] = [];
+    for (const sign of ' !"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~') {
+      if (name === 'sed' && sign === '~') continue;
+      const password = `Kq2mV9${sign}bT4xLp8N`;
+      for (const output of outputs(password)) {
+        const text = said(`${write(password)}; ./bin/show`, output);
+        if (/Kq2mV9|bT4xLp8N/.test(text)) shown.push(`${sign} in ${text}`);
+      }
+    }
+    expect(shown).toEqual([]);
+  });
+
+  it.each([
+    [
+      'a password behind a name that was written',
+      'echo "LOGIN=Xq7m24Lp" >> .env',
+      'https://Xq7m24Lp:pw123x@example.com/a',
+      'pw123x',
+    ],
+    [
+      'the rest of a password of which a part was written',
+      'echo "ROUTE=bT4xLp8N" >> .env',
+      "connecting with { password: 'Kq2mV9;bT4xLp8N' }",
+      'Kq2mV9',
+    ],
+    [
+      'what was written around a secret',
+      'echo "NOTE=the token=Zk3Jq8Wn5Rt2 of the tall herons" >> .env',
+      'it says the token=Zk3Jq8Wn5Rt2 of the tall herons',
+      'herons',
+    ],
+  ])('nor %s, which one of the two rules alone would hide', (_name, command, output, hidden) => {
+    expect(said(`${command}; ./bin/show`, output)).not.toContain(hidden);
+  });
+
   it.each([
     '\u001b[32mmango7x0001Lark\u001b[0m',
     '**mango7x0001Lark**',
@@ -297,6 +401,20 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     withoutWrittenValues(command, `${'.'.repeat(60_000)}a`);
     const { user, system } = process.threadCpuUsage(from);
     expect((user + system) / 1000).toBeLessThan(500);
+  });
+
+  it('and with the number of passwords, also where all of them begin alike', () => {
+    const time = (count: number) => {
+      const all = Array.from({ length: count }, (_, i) => `postgres://shop:p${i}Xq7@db/shop`);
+      const command = `cat > .env <<'EOF'\n${all.map((one, i) => `DB_${i}=${one}`).join('\n')}\nEOF`;
+      const from = process.threadCpuUsage();
+      expect(withoutWrittenValues(command, all.join('\n'))).not.toContain('Xq7');
+      const { user, system } = process.threadCpuUsage(from);
+      return user + system;
+    };
+    time(500);
+    // Eight times as many: eight times the time, and sixty times where each asks all others.
+    expect(Math.min(time(16_000), time(16_000)) / time(2_000)).toBeLessThan(24);
   });
 
   it.each([

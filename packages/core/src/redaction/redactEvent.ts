@@ -190,11 +190,12 @@ export function redactEvent(
   context: RedactionContext = {},
 ): { event: CanonicalEvent; findings: number } {
   let findings = 0;
-  const r = (s: string): string => {
+  const redact: Redactor['redact'] = (s) => {
     const out = redactor.redact(s);
     findings += out.findings.length;
-    return out.text;
+    return out;
   };
+  const r = (s: string): string => redact(s).text;
   // A hunk is one text, read without the mark that opens each of its lines.
   const hunk = (lines: string[]): string[] => {
     const marks = lines.map((line) => /^[ +-]/.exec(line)?.[0] ?? '');
@@ -242,7 +243,7 @@ export function redactEvent(
     const { callId } = ended(output);
     const original = context.originalForCall?.(callId) ?? command;
     const unwritten = (text: string) =>
-      withoutWrittenValues(original, withoutQuotedLines(command, text));
+      withoutWrittenValues(original, withoutQuotedLines(command, text), redact);
     const left = dump ? undefined : unwritten(withoutTeedValues(command, output));
     const text = left === undefined ? undefined : r(left);
     if (text === output) return output;
@@ -257,11 +258,10 @@ export function redactEvent(
   };
 
   switch (event.kind) {
-    case 'turn.started':
-      return {
-        event: { ...event, prompt: r(withoutProgramValues(event.prompt, context.typedBefore)) },
-        findings,
-      };
+    case 'turn.started': {
+      const prompt = r(withoutProgramValues(event.prompt, context.typedBefore, redact));
+      return { event: { ...event, prompt }, findings };
+    }
     case 'turn.ended':
       return {
         event: { ...event, lastMessage: opt(event.lastMessage), error: opt(event.error) },

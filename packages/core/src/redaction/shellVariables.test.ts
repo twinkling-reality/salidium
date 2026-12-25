@@ -342,6 +342,43 @@ describe('a value goes that a program is told to put in', () => {
   });
 });
 
+describe('a value goes whatever sign it holds', () => {
+  const ways: Array<[name: string, quote: (value: string) => string]> = [
+    ['in single quotes', (v) => `'${v.replaceAll("'", `'\\''`)}'`],
+    ['in double quotes', (v) => `"${v.replace(/[\\"$`]/g, '\\$&')}"`],
+    ['in quotes behind a dollar sign', (v) => `$'${v.replace(/[\\']/g, '\\$&')}'`],
+    ['with a backslash before each sign', (v) => v.replace(/\W/g, '\\$&')],
+  ];
+  it.each(ways)('%s', (_name, quote) => {
+    const commands = [
+      (v: string) => `P=${v}; echo "ROUTE=$P" >> .env; npm test`,
+      (v: string) => `export P=${v}\necho "ROUTE=\${P}" >> .env`,
+      (v: string) => `P=${v} envsubst < draft > .env`,
+      (v: string) => `for p in ${v} plum; do echo "ROUTE=$p" >> .env; done`,
+      (v: string) => `put() { echo "$1=$2" >> .env; }; put ROUTE ${v}`,
+      (v: string) => `printf 'ROUTE=%s\\n' ${v} >> .env`,
+      (v: string) => `tee -a .env <<< ${v}`,
+      (v: string) => `jq --arg p ${v} '.route=$p' draft.json > .env`,
+    ];
+    const shown: string[] = [];
+    for (const sign of ' !"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~')
+      for (const value of [`${sign}Kq2mV9bT4x`, `Kq2mV9${sign}bT4x`, `Kq2mV9bT4x${sign}`])
+        for (const write of commands) {
+          const kept = withoutSensitiveWrites(write(quote(value)));
+          if (/Kq2mV9|bT4x/.test(kept)) shown.push(kept);
+        }
+    expect(shown).toEqual([]);
+  });
+
+  it('but not a variable, which only names one', () => {
+    for (const command of [
+      'P=$OTHER; echo "ROUTE=$P" >> .env',
+      `jq --arg p "$OTHER" '.route=$p' draft.json > .env`,
+    ])
+      expect(withoutSensitiveWrites(command)).toContain('$OTHER');
+  });
+});
+
 describe('a value stays that goes elsewhere', () => {
   const HIDDEN = '[contents suppressed: sensitive file or credential dump]';
   it.each([
