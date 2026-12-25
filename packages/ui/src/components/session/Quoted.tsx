@@ -2,7 +2,7 @@ import { near, type Piece, pieces } from '@salidium/core/facts';
 import type { ChangedFile, SessionPage } from '@salidium/protocol';
 import { createContext, Fragment, type ReactNode, useContext, useRef, useState } from 'react';
 import { FileLines } from './FileLines.tsx';
-import { Path, Soft, say, useEscape } from './parts.tsx';
+import { Path, Recorded, Soft, say, useEscape } from './parts.tsx';
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
@@ -80,7 +80,7 @@ export function Passage({ children }: { children: ReactNode }) {
     <OpenedContext value={{ name, press }}>
       {children}
       {quotes && files && (
-        <div className="sp-piece">
+        <Recorded className="sp-piece" of={files.length === 1 ? files[0]?.path : name}>
           {files.map((file) => (
             <Fragment key={file.path}>
               <p className="sp-piece-head">
@@ -89,7 +89,7 @@ export function Passage({ children }: { children: ReactNode }) {
               {files.length === 1 && <FileLines session={quotes.page.id} file={file} />}
             </Fragment>
           ))}
-        </div>
+        </Recorded>
       )}
     </OpenedContext>
   );
