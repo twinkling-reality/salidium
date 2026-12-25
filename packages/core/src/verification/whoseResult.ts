@@ -86,6 +86,13 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   const isAnything = (index: number) =>
     checks[index]?.method === 'other' || checks[index]?.script === true;
   const [scripts, known] = [ran.filter(isAnything), ran.filter((index) => !isAnything(index))];
+  // Their errors look alike, so another line has to tell whose they are.
+  const compilers = COMPILERS.map((one) => ({
+    ...one,
+    alike: known.filter((index) => one.runs.test(checks[index]?.runner ?? '')),
+  })).filter(({ alike }) => alike.length > 1);
+  const isOfCompiler = ({ rule, runner }: RunnerSummary) =>
+    rule.endsWith('.compile-error') && compilers.some(({ runs }) => runs.test(runner));
   // A script of the shell, of a package manager or of make often runs the tests itself. A file of
   // code that is named after a check has its own work.
   const runsTests = scripts.some((index) => !CODE_FILE.test(checks[index]?.check ?? ''));
@@ -127,7 +134,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         hasText: beside.hasText,
         ...(isScripts
           ? { not: (one) => known.some((index) => mayPrint(checks[index], one)) }
-          : { mayRunTests: runsTests }),
+          : { mayRunTests: runsTests, not: isOfCompiler }),
         ...(beside.tellers.length === 0 && !isScripts ? { scripts } : {}),
         // Any step behind it may have printed a line below its result.
         isLast: end + 1 >= beside.steps && !isLoop,
@@ -143,6 +150,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   // It ended with an error, and words that only a check of this kind prints say whose it was.
   if (ending.ends === 'bad' && !beside.hasText) sayByWords(out, plan, can, ran, lines, beside);
   sayByManager(out, plan, can, ran, lines);
+  for (const { alike, ...compiler } of compilers)
+    sayByCompiler(out, plan, can, alike, compiler, ending);
   const open = ran.filter((index) => can[index]?.pass && can[index]?.fail);
   if (out.results.size + out.perhaps.size + out.shared.length === 0 && !beside.hasText)
     for (const [method, alike] of Map.groupBy(open, (index) => checks[index]?.method ?? 'other'))
@@ -213,6 +222,53 @@ function sayByWords(
     );
     if (!isOfOthers && isFailureOf(only, text)) out.said.set(only, { end: 'bad' });
   }
+}
+
+/** The compiler of a language runs under several checks. `done`: with it, it says that it is through. */
+interface Compiler {
+  runs: RegExp;
+  error: RegExp;
+  done: RegExp;
+}
+const COMPILERS: readonly Compiler[] = [
+  {
+    runs: /^(?:cargo|cargo-build|clippy)$/,
+    error: /^error\[E\d+\]: |^error: could not compile /,
+    done: /^\s*Finished\s/,
+  },
+  { runs: /^swift(?:-build)?$/, error: /^(?:\S+:\d+: )?error: /, done: /^Build complete!/ },
+];
+/** What a compiler could not compile was a test: `(lib test)`, `(test "pay")`. */
+const OF_A_TEST = /^error: could not compile .*\((?:.* )?test\b.*\)/;
+
+/** Its errors are those of the first check that did not get past it. */
+function sayByCompiler(
+  out: Printed,
+  { body, checks }: CommandPlan,
+  can: readonly Open[],
+  alike: readonly number[],
+  { error, done }: Compiler,
+  { lines, complete }: Ending,
+): void {
+  const at = lines.findIndex((line) => error.test(line));
+  if (at < 0) return;
+  const isTold =
+    complete &&
+    alike.every((index) => {
+      const { check = '', shown } = checks[index] ?? {};
+      return shown === 'all' && !/ (?:-q|--quiet)\b/.test(check);
+    }) &&
+    ![...stepsIn(body)].some(({ tells }) => tells === 'program');
+  const tests = alike.filter((index) => /^test$/.test(checks[index]?.method ?? ''));
+  const past = lines.slice(0, at).filter((line) => done.test(line)).length;
+  const index = isTold
+    ? alike[past]
+    : tests.length === 1 && lines.some((line) => OF_A_TEST.test(line))
+      ? tests[0]
+      : undefined;
+  // With the line of the error, because it shows that this check did run.
+  if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad', line: at });
+  else if (index === undefined) out.unowned.push({ checks: [...alike], scripts: [] });
 }
 
 /** A package manager and make say when a script of theirs failed. */

@@ -109,8 +109,9 @@ const PYTEST_END =
 const UNITTEST_END = /^Ran (\d+) tests? in [\d.]+s\s*^(OK|FAILED|NO TESTS RAN)(?: \(([^)\n]*)\))?/m;
 
 const parsers: Record<string, Parser> = {
+  // `go test` prints these errors as well, with FAIL below them.
   'go-build': (t) =>
-    /^(?:vet: )?[\w./-]+\.go:\d+(?::\d+)?: /m.test(t)
+    /^(?:vet: )?[\w./-]+\.go:\d+(?::\d+)?: /m.test(t) && !/^FAIL\b/m.test(t)
       ? { runner: 'go-build', outcome: 'fail', rule: 'go-build.errors' }
       : undefined,
   vitest: (t) => {

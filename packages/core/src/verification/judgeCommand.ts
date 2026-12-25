@@ -21,6 +21,7 @@ import {
 } from './parseRunnerOutput.ts';
 import { type CommandPlan, planCommand } from './planCommand.ts';
 import { ANYWHERE, type Hider, stepsIn } from './recordedLines.ts';
+import { hidesFailure, onlySays, scriptTextOf } from './scriptText.ts';
 import { isSureToShow, type Printed, printedBy } from './whoseResult.ts';
 
 /*
@@ -169,7 +170,7 @@ export function judgeCommand(
   const judged = { plan, exit, output, ...(open ? { open } : {}) };
   if (plan.checks.length + plan.works.length === 0) return { runs: [], works: [], ...judged };
   const known = holdAgainst(plan, ending, output, {
-    command,
+    ...{ command, folder: cwd },
     isEnded: exit.observation !== 'unknown',
     isAnswer: exit.answer === 1,
   });
@@ -217,6 +218,8 @@ const withoutOutput = (row: CheckedRun): CheckedRun =>
 /** What the record says beside the lines and the end. */
 interface Recorded {
   command: string;
+  /** Where it began. */
+  folder: string | undefined;
   /** An end was recorded, although it may not tell anything. */
   isEnded: boolean;
   /** The command ended with 1, and that was the answer of its last program and no error. */
@@ -365,8 +368,8 @@ function rowsOf(known: Known): CheckedRun[] {
       : byTheEnd(known, index, open, isFailed, suspects);
     if (row === 'maybe failed') maybe.push(index);
     else if (row) {
-      const empty = row.end === 'pass' ? whyEmpty(known, check, row.summary) : undefined;
-      if (empty) Object.assign(row, { end: 'unknown', caveats: [empty] });
+      const reason = whyNothing(known, check, row);
+      if (reason) Object.assign(row, { end: 'unknown', caveats: [reason] });
       rows.push({ checks: [check], place: index, ...row });
     }
   }
@@ -541,27 +544,27 @@ function byTheEnd(
 
 const hiddenBy = (why: Hider | undefined): Caveat[] => (why ? [`hidden-by-${why}`] : []);
 
-/** Why a check that ended well may have done nothing, by its words and by what was printed. */
-function whyEmpty(
-  { ending: { lines, complete }, command }: Known,
+/** Why the end of a check does not tell how it went, by its words and by what was printed. */
+function whyNothing(
+  { ending: { lines, complete }, command, folder }: Known,
   { check, shown, place }: PlannedCheck,
-  summary: RunnerSummary | undefined,
+  { end, summary }: Row,
 ): Reason | undefined {
   const says = (form: RegExp) => lines.filter((line) => form.test(line)).length;
   // ESLint names each file that it was given and left out, and calls that a warning.
   const ignored = summary?.runner === 'eslint' ? says(/\bwarning\s+File ignored because /) : 0;
   if (ignored > 0) return filesIn(check).length <= ignored ? 'no-tests-ran' : undefined;
   if (summary) return undefined;
-  // Its name in the row has no such words any more.
+  // Its name in the row leaves some of the words out.
   const words = command.slice(place).split(/[;&|\n]/, 1)[0] ?? '';
+  const script = shown === 'all' ? scriptTextOf(words, lines) : undefined;
+  const { texts = [], isSilent } = script ?? {};
+  if (texts.length > 0 && texts.every(onlySays)) return 'no-tests-ran';
+  if (end !== 'pass') return undefined;
+  if (texts.some((text) => hidesFailure(text, folder))) return 'exit-hidden';
   if (/ --if-present\b/.test(words)) {
-    const [, script = 'test'] = / run(?:-script)? (?:-\S+ )*([\w:.-]+)/.exec(words) ?? [];
-    const name = script.replaceAll('.', '\\.');
-    // A package manager prints the name of the script that it begins, if nothing tells it not to.
-    const begins = new RegExp(`^> (?:\\S*@\\S* )?${name}(?: /|$)|^\\S+ ${name}\\$ `);
-    if (shown === 'all' && says(begins) > 0) return undefined;
-    const isTold = shown === 'all' && complete && !/ (?:-s|--silent|--loglevel)\b/.test(words);
-    return isTold ? 'no-tests-ran' : 'maybe-skipped';
+    if (texts.length > 0) return undefined;
+    return script && complete && !isSilent ? 'no-tests-ran' : 'maybe-skipped';
   }
   if (!/ (?:--filter|-F|-r|--recursive)\b/.test(words)) return undefined;
   if (says(/^No projects matched the filters/) > 0) return 'no-tests-ran';

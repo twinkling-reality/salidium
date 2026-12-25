@@ -103,6 +103,14 @@ const jest = (passed: number) =>
     'Time:        1.2 s',
     '',
   );
+/** What npm prints before the script of this name. */
+const script = (text: string, name = 'test') => `\n> shop@1.0.0 ${name}\n> ${text}\n\n`;
+const FINISHED = '    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.4s';
+const RUST = lines(
+  'error[E0425]: cannot find value `x` in this scope',
+  ' --> src/main.rs:3:5',
+  'error: could not compile `shop` (bin "shop") due to 1 previous error',
+);
 const LIMIT = 'Jest: "global" coverage threshold for lines (90%) not met: 71.4%';
 const MAVEN = '[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0\n';
 const CARGO = 'test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out';
@@ -263,6 +271,100 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       1,
       { output: '  12 passed (3.1s)' },
       'playwright test: pass 12/0 broke by command',
+    ],
+  ],
+  [
+    'B6: the errors of a compiler name one of its checks only where a line tells who got past it',
+    ['cargo build && cargo test', 101, { output: RUST }, 'cargo build: fail (failure-printed)'],
+    [
+      'cargo build && cargo test',
+      101,
+      { output: lines(FINISHED, RUST) },
+      'cargo build: pass',
+      'cargo test: fail (failure-printed)',
+    ],
+    [
+      'cargo clippy && cargo build && cargo test',
+      101,
+      { output: lines(FINISHED, RUST) },
+      'cargo clippy: pass',
+      'cargo build: fail (failure-printed)',
+    ],
+    // Told to be quiet, they do not say that they got past it. The words `lib test` tell it then.
+    [
+      'cargo build -q && cargo test -q',
+      101,
+      { output: RUST },
+      'cargo build -q or cargo test -q: fail (failure-not-attributed)',
+    ],
+    [
+      'cargo build -q && cargo test -q',
+      101,
+      { output: RUST.replace('bin "shop"', 'lib test') },
+      'cargo build -q: pass',
+      'cargo test -q: fail (failure-printed)',
+    ],
+    ['cargo build', 101, { output: RUST }, 'cargo build: fail'],
+    [
+      'swift build && swift test',
+      1,
+      { output: lines('Build complete! (0.4s)', "error: cannot find 'x' in scope") },
+      'swift build: pass',
+      'swift test: fail (failure-printed)',
+    ],
+    [
+      'swift build && swift test',
+      1,
+      { output: "error: cannot find 'x' in scope" },
+      'swift build: fail (failure-printed)',
+    ],
+    // `go build` says nothing when it is done, and `go test` says FAIL below such an error.
+    [
+      'go build ./... && go test ./...',
+      1,
+      { output: lines('pay/a_test.go:3:2: undefined: x', 'FAIL\tshop/pay [build failed]') },
+      'go build ./...: pass',
+      'go test ./...: fail',
+    ],
+    [
+      'go build ./... && go test ./...',
+      1,
+      { output: 'pay/a.go:3:2: undefined: x' },
+      'go build ./...: fail',
+    ],
+  ],
+  [
+    'B12: the text of a script that npm prints tells whether it checks anything, and hides its end',
+    ['npm test', 0, { output: script('echo no tests yet') }, 'npm test: unknown (no-tests-ran)'],
+    [
+      'npm test',
+      1,
+      { output: script('echo "Error: no test specified" && exit 1') },
+      'npm test: unknown (no-tests-ran)',
+    ],
+    [
+      'npm test && npm run build',
+      1,
+      { output: script('echo "Error: no test specified" && exit 1') },
+      'npm test: unknown (no-tests-ran)',
+    ],
+    ['npm test', 0, { output: script('vitest run || true') }, 'npm test: unknown (exit-hidden)'],
+    ['npm test', 0, { output: script('vitest run; echo done') }, 'npm test: unknown (exit-hidden)'],
+    ['npm test', 0, { output: script('vitest run && echo done') }, 'npm test: pass'],
+    ['npm test', 1, { output: script('vitest run || true') }, 'npm test: fail'],
+    ['npm test', 0, { output: script('vitest run || true') + vitest(3) }, 'npm test: pass 3/0'],
+    [
+      'npm test',
+      0,
+      { output: `${script('pytest -q || true')}1 failed, 2 passed in 0.31s` },
+      'npm test: fail (exit-masked) 2/1',
+    ],
+    // It is the text of another script.
+    [
+      'npm run gen && npm run lint',
+      0,
+      { output: `${script('node gen.mjs || true', 'gen')}${script('eslint .', 'lint')}` },
+      'npm run lint: pass',
     ],
   ],
   [
