@@ -533,8 +533,9 @@ export function commandWrites(
   }
   reader.read(command, 0, from || undefined, 0);
   const files: CommandWrite[] = [];
+  const found = [...reader.earlier, ...reader.files.values()].sort((a, b) => a.place - b.place);
   // `src/*.js` is not a file, and how many it stood for is not known.
-  for (const write of reader.files.values()) {
+  for (const write of found) {
     if (!write.path.includes('*')) files.push(write);
     else if (reader.unread.length < MAX_UNREAD) {
       const { place, needs } = write;
@@ -613,6 +614,8 @@ interface Group {
 
 class Reading {
   readonly files = new Map<string, CommandWrite>();
+  /** Moves and removals of a name that went once more: `mv a b; mv b c`, `mv a b; rm b`. */
+  readonly earlier: CommandWrite[] = [];
   readonly unread: UnreadWrite[] = [];
   readonly steps: CommandStep[] = [];
   readonly #from: string | undefined;
@@ -791,6 +794,8 @@ class Reading {
     const tries = isTry || again?.movedFrom ? (known?.tries ?? []) : [];
     if (known && (isTry || again?.movedFrom))
       tries.push({ place: known.place, ...(known.named ? { named: known.named } : {}) });
+    else if (known?.movedFrom || (known?.change === 'delete' && goes !== undefined))
+      this.earlier.push(known);
     this.files.set(path, {
       path,
       change,
@@ -1166,8 +1171,9 @@ class Reading {
             gone && (kept || this.#maybe),
             from,
           );
-          if (gone && old !== undefined && this.files.get(old)?.change !== 'delete')
-            this.files.delete(old);
+          // What the command made itself and moved on was never there for anybody.
+          const made = gone && old !== undefined ? this.files.get(old) : undefined;
+          if (made && made.change === 'update' && !made.movedFrom) this.files.delete(made.path);
         }
       }
     }

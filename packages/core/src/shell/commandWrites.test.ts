@@ -11,7 +11,7 @@ describe('a file that a command moves or makes, and then writes again', () => {
     const [moved] = commandWrites("mv a.js b.js; sed -i '' s/a/b/ b.js", HOME).files;
     expect(moved?.movedFrom).toBe(`${HOME}/a.js`);
     // The move was not certain, so neither is where the file came from.
-    const [maybe] = commandWrites("mv -n a.js b.js; sed -i '' s/a/b/ b.js", HOME).files;
+    const maybe = commandWrites("mv -n a.js b.js; sed -i '' s/a/b/ b.js", HOME).files.at(-1);
     expect(maybe?.movedFrom).toBeUndefined();
     const made = "cat > a.js <<'EOF'\nx\nEOF\nsed -i '' s/x/y/ a.js; node a.js; rm a.js";
     expect(files(made)).toEqual([]);
@@ -44,6 +44,7 @@ describe('files a command changes, read from its words', () => {
     ['(cd web && echo a > a.js); echo b > b.js', ['web/a.js', 'b.js']],
     ['cd web && ls; cd - && rm a.js; cd web; echo b > b.js', ['a.js', 'web/b.js']],
     ['pushd web && rm a.js; popd; rm b.js', ['web/a.js', 'b.js']],
+    ['mv a.js b.js && mv b.js c.js; rm b.js', ['b.js', 'c.js', 'b.js']],
     ['eval "rm a.js"; F="my file.js"; rm "$F"', ['a.js', 'my file.js']],
     ['echo a > "$HOME/notes.md"', ['/Users/ada/notes.md']],
     ['F=src/a.js; sed -i s/a/b/ "$F"', ['src/a.js']],

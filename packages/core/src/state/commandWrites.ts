@@ -106,6 +106,17 @@ export function applyCommandWrites(
     const did = goes ? (judged?.did(write) ?? 'open') : 'yes';
     return did === 'no' ? [] : { ...write, did };
   });
+  // What was moved away and back is as it was, unless something changed it there.
+  for (const one of named)
+    if (named.some((back) => back.movedFrom === one.path && back.path === one.movedFrom))
+      one.did = 'open';
+  // Another file may have taken the place of one that was removed.
+  const isTaken = ({ change, path, place }: Judged) =>
+    change === 'delete' &&
+    named.some(
+      (one) => one.movedFrom && one.path === path && one.place > place && one.did !== 'missing',
+    );
+  named = named.filter((write) => !isTaken(write));
   let open = (writes?.unread ?? []).filter(ran);
   named = named.flatMap((write) => {
     const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];

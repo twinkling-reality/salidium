@@ -556,6 +556,17 @@ describe('a file of the session that a command moves or removes', () => {
     },
   );
 
+  it.each<[string, string[]]>([
+    [`${MOVE} && mv src/sum.ts src/all.ts`, ['src/all.ts +3 -1 open']],
+    [`${MOVE}; rm src/sum.ts`, ['src/sum.ts +3 -1 open']],
+    [`rm src/sum.ts; ${MOVE}`, MOVED],
+    // Moved away and back.
+    [`${MOVE} && mv src/sum.ts src/pay/total.ts`, KEPT],
+  ])('is followed through all moves: %s', (run, expected) => {
+    expect(files(PAY, TESTS, { run })).toEqual(expected);
+    expect(files(PAY, TESTS, { run, hook: true, completedWith: 0 })).toEqual(expected);
+  });
+
   it('goes along with its folder', () => {
     const moved = { run: 'mv src/pay src/bill' };
     expect(files(PAY, moved, TESTS)).toEqual(['src/bill/total.ts +3 -1 checked']);
