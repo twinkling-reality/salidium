@@ -100,7 +100,7 @@ export class PageRoutes {
       return this.askAnother(method, sessionId, reader);
     if (!what.startsWith('page') || method !== 'GET') return undefined;
     if (what === 'page') return this.page(sessionId, url.searchParams.get('have'), reader);
-    if (!this.registry.summaryOf(sessionId)) return refused(404, 'unknown session');
+    if (!this.registry.summaryOf(sessionId)) return this.notHere(sessionId);
     return this.pressed(sessionId, what.slice('page/'.length), url.searchParams);
   }
 
@@ -111,7 +111,15 @@ export class PageRoutes {
   ): Promise<PageAnswer> {
     const page = await this.pages.answer(sessionId, have ?? undefined, gone);
     if (page === 'same') return { status: 204 };
-    return found(page && paired ? forPaired(page) : page, 'session');
+    if (!page) return this.notHere(sessionId);
+    return { status: 200, body: paired ? forPaired(page) : page };
+  }
+
+  /** One that was deleted is told apart, because somebody can still have its page open. */
+  private notHere(sessionId: string): PageAnswer {
+    return this.registry.isDeleted(sessionId)
+      ? refused(410, 'the session was deleted')
+      : refused(404, 'unknown session');
   }
 
   /** What a press on the page asks for. */

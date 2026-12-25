@@ -45,8 +45,8 @@ it('says what to do when an older or a newer Salidium is still running', async (
 });
 
 it('tells a session that is gone from a daemon without pages', async () => {
-  const { get } = await answering([404, { error: 'unknown session' }]);
-  await expect(get()).rejects.toThrow(`no session ${page.id}`);
+  for (const answer of [[404, { error: 'unknown session' }], [410]] as Array<[number, unknown]>)
+    await expect((await answering(answer)).get()).rejects.toThrow(`no session ${page.id}`);
 });
 
 it('asks again until the other sessions of the project are compared', async () => {

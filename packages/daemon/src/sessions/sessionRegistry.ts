@@ -542,6 +542,12 @@ export class SessionRegistry {
     );
   }
 
+  /** Whether a session was here and is deleted. A helper of Salidium never was here. */
+  isDeleted(sessionId: string): boolean {
+    const tombstone = this.store.sessionTombstone(sessionId);
+    return tombstone !== undefined && !tombstone.helper;
+  }
+
   /** All sessions of the person, also those that the list leaves out, as they stand now. */
   everySession(): KnownSession[] {
     const known = new Map<string, KnownSession>(

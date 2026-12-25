@@ -20,6 +20,7 @@ export async function daemonPage(
       headers: { Authorization: `Bearer ${token}` },
     });
     if (answer.status === 204) return undefined;
+    if (answer.status === 410) throw new Error(`no session ${sessionId}`);
     if (answer.status === 404) {
       const { error } = (await answer.json().catch(() => ({}))) as { error?: string };
       throw new Error(error === 'unknown session' ? `no session ${sessionId}` : OTHER_VERSION);

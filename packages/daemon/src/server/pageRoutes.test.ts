@@ -558,6 +558,18 @@ describe('the page over HTTP', () => {
     const base = await serve();
     const unknown = `${base}/api/sessions/claude-code%3Anobody/page`;
     expect((await fetch(unknown, as(TOKEN))).status).toBe(404);
+    // One that was here is told apart from it, and a helper of Salidium never was.
+    work('claude-code:deleted');
+    registry.flushAll();
+    registry.forget('claude-code:deleted');
+    store.refuseHelper('claude-code:helper');
+    const ask = (of: string) => fetch(`${base}/api/sessions/claude-code%3A${of}`, as(TOKEN));
+    for (const [of, status] of [
+      ['deleted/page', 410],
+      ['deleted/page/turn?id=t1', 410],
+      ['helper/page', 404],
+    ] as const)
+      expect((await ask(of)).status, of).toBe(status);
     expect((await fetch(`${base}/api/sessions/%E0%A4%A/page`, as(TOKEN))).status).toBe(400);
   });
 
