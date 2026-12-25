@@ -387,7 +387,7 @@ describe('the rows of the session list', () => {
     store.close();
   });
 
-  it('are made again for another version of the row, and no entry is read for it', async () => {
+  it('are made again for another version of the row, and no result is read for it', async () => {
     const { store, make } = seeded();
     const first = make();
     first.start();
@@ -402,7 +402,8 @@ describe('the rows of the session list', () => {
     await again.settled();
     expect(ALL.map((id) => store.pages.row(id))).toEqual(rows);
     expect(read).not.toHaveBeenCalled();
-    expect(said).not.toHaveBeenCalled();
+    // What was asked, said and called, once for each.
+    expect(said).toHaveBeenCalledTimes(ALL.length);
     store.close();
   });
 

@@ -623,7 +623,7 @@ export class SessionPages {
       own.status = read.summary.status;
       // A page that somebody looks at is made anyway. A row needs less, no other session above all.
       const seen = this.kept.has(sessionId) ? this.lookAt(sessionId) : undefined;
-      this.storeRow(read.state, seen ? this.made(seen) : this.bare(read.state, true));
+      this.storeRow(read.state, seen ? this.made(seen) : this.bare(read.state));
     } catch {
       // A full disk or a record that cannot be read. The next entry tries again, or the next start.
     } finally {
@@ -632,14 +632,14 @@ export class SessionPages {
     }
   }
 
-  /** The row of a session that is not loaded, out of its state alone: no entry of it is read. */
+  /** The row of a session that is not loaded. No result of a call is read for it. */
   renewRow(state: RunState): void {
-    this.storeRow(state, this.bare(state, false));
+    this.storeRow(state, this.bare(state));
   }
 
-  private bare(state: RunState, isRead: boolean): SessionPage {
+  private bare(state: RunState): SessionPage {
     const heard = this.heardOf(state.sessionId);
-    return pageOf(state, this.now(), { heard, ...(isRead ? this.toldOf(state) : {}) });
+    return pageOf(state, this.now(), { heard, ...this.toldOf(state) });
   }
 
   /** Announced only when the row says something else. */

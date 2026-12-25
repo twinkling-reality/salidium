@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
-import { type AnotherAgent, pauseAfter, SessionPages } from './sessionPage.ts';
+import { type AnotherAgent, pauseAfter, SessionPages, storedRow } from './sessionPage.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
 
 const NOW = Date.parse(EXAMPLE_NOW);
@@ -673,6 +673,33 @@ describe('the row', () => {
     expect(json).not.toContain(SECRET);
     expect(json).toContain('Use ');
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(1_536);
+  });
+
+  /** The row as the page of the open session gives it, and as it is renewed out of the store. */
+  function bothRows(id: string) {
+    const open = storedRow(must(pages.page(id)), must(registry.readSession(id)).state.latestSeq);
+    registry.release(id);
+    expect(registry.peek(id)).toBeUndefined();
+    const { state } = must(registry.readSession(id, { keep: false }));
+    new SessionPages(registry, { now: () => NOW }).renewRow(state);
+    return [registry.pages.row(id), open];
+  }
+
+  it.each(names)('is the same out of the store as with the session open: %s', (name) => {
+    const [renewed, open] = bothRows(play(name));
+    expect(renewed).toEqual(open);
+  });
+
+  it('knows the question of the agent also when a notice came after it', () => {
+    registry.ingest(A, [
+      starts(A, 0, HOME),
+      asks(A, 1, 't1'),
+      ends(A, 2, 't1', 'The two ports are named. Should the old name stay as an alias?'),
+      ends(A, 3, 't1', 'The build in the background has ended.'),
+    ]);
+    const [renewed, open] = bothRows(A);
+    expect(renewed).toEqual(open);
+    expect(must(renewed).json).toContain('Should the old name stay as an alias?');
   });
 
   it('is announced only when it says something else', () => {
