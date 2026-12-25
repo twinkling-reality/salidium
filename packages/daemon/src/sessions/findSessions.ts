@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { basename, createRedactor } from '@salidium/core';
 import type { Found } from '@salidium/protocol';
@@ -47,8 +48,8 @@ export interface SearchedSession {
 
 /** What the search asks for. */
 export interface SearchedStore {
-  /** All sessions of the person, the newest first. */
-  sessions(): SearchedSession[];
+  /** All sessions of the person, the newest first, or those of them that have one of these ids. */
+  sessions(ids?: readonly string[]): SearchedSession[];
   /** The ids of those whose words are kept. */
   withWords(): ReadonlySet<string>;
   /** The kept words of some sessions. One that has none is not among them. */
@@ -66,7 +67,7 @@ SELECT id, provider_session_id AS providerSessionId, title,
        json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot, repo_root AS repoRoot, cwd,
        activity_at AS at, latest_seq AS latestSeq
   FROM sessions
- WHERE internal = 0
+ WHERE internal = 0 AND (?1 IS NULL OR id IN (SELECT value FROM json_each(?1)))
  ORDER BY activity_at DESC, id DESC`;
 export const SESSIONS_WITH_WORDS = 'SELECT session_id AS id FROM session_words';
 export const WORDS_OF_SESSIONS = `
@@ -82,7 +83,10 @@ export function storeToSearch(
   const kept = (sql: string, ...values: string[]): unknown[] =>
     pages.has('session_words') ? db.prepare(sql).all(...values) : [];
   return {
-    sessions: () => db.prepare(ALL_SESSIONS).all() as unknown as SearchedSession[],
+    sessions: (ids) =>
+      db
+        .prepare(ALL_SESSIONS)
+        .all(ids ? JSON.stringify(ids) : null) as unknown as SearchedSession[],
     withWords: () =>
       new Set((kept(SESSIONS_WITH_WORDS) as Array<{ id: string }>).map(({ id }) => id)),
     words: (ids) =>
@@ -174,25 +178,49 @@ interface Place {
 }
 
 /**
- * A session with its title as the rules for secrets of today leave it. An older Salidium, which knew
- * fewer of them, can have stored it, and the cleaning of the history comes to it only by and by.
+ * A title as the rules for secrets of today leave it. An older Salidium, which knew fewer of them, can
+ * have stored it, and the cleaning of the history comes to it only by and by.
  */
-const withCleanTitle = (session: SearchedSession): SearchedSession => ({
-  ...session,
-  title: session.title && cleanCut(session.title, (title) => createRedactor().redact(title).text),
-});
+const cleanTitle = (title: string): string =>
+  cleanCut(title, (text) => createRedactor().redact(text).text);
 
-/** The names of a session. `whole`: its id with the program in front was typed, at least its beginning. */
-function* namesOf(session: SearchedSession, whole: boolean): Generator<Place> {
-  if (session.title) yield { in: 'name', text: onOneLine(session.title) };
-  for (const folder of [session.mainRoot, session.repoRoot, session.cwd])
+/** The names in which a typed word can stand. */
+function* namesOf(session: SearchedSession, ways: Typed[][]): Generator<Place> {
+  const { id, providerSessionId, title, mainRoot, repoRoot, cwd } = session;
+  const typed = ways.flat();
+  const name = fold(onOneLine(title ?? ''));
+  // Only a title that holds one is cleaned, because the rules take their time.
+  if (title && typed.some(({ word }) => name.includes(word)))
+    yield { in: 'name', text: onOneLine(cleanTitle(title)) };
+  for (const folder of [mainRoot, repoRoot, cwd])
     if (folder) yield { in: 'project', text: onOneLine(folder) };
-  // The program alone is no name: it begins the id of each of its sessions.
-  yield { in: 'id', text: whole ? session.id : session.providerSessionId };
+  // With the program in front only when more than that was typed: it begins the id of each of its
+  // sessions.
+  const isWhole = typed.some(({ word }) => /:./.test(word) && fold(id).startsWith(word));
+  yield { in: 'id', text: isWhole ? id : providerSessionId };
 }
 
+/** A session beside what was typed. */
+interface Compared {
+  session: SearchedSession;
+  /** The words that its names do not hold, for each way to read what was typed. */
+  missing: Typed[][];
+  /** The way of which they hold every word. */
+  named: Typed[] | undefined;
+}
+
+function compare(session: SearchedSession, ways: Typed[][]): Compared {
+  const names = Array.from(namesOf(session, ways), ({ text }) => fold(text));
+  const isMissing = ({ word }: Typed) => !names.some((name) => name.includes(word));
+  const missing = ways.map((words) => words.filter(isMissing));
+  return { session, missing, named: ways[missing.findIndex((words) => words.length === 0)] };
+}
+
+const hasSameNames = (one: SearchedSession, other: SearchedSession): boolean =>
+  (['title', 'mainRoot', 'repoRoot', 'cwd'] as const).every((name) => one[name] === other[name]);
+
 const shownOf = ({ title, mainRoot, repoRoot, cwd, at }: SearchedSession) => ({
-  ...(title ? { title } : {}),
+  ...(title ? { title: cleanTitle(title) } : {}),
   project: basename(mainRoot ?? repoRoot ?? cwd ?? ''),
   ...(at ? { last: at } : {}),
 });
@@ -257,18 +285,78 @@ function around(text: string, at: number, length: number): string {
   return `${from > 0 ? '…' : ''}${text.slice(from, to).trim()}${to < text.length ? '…' : ''}`;
 }
 
+/** Lets other work have its turn. True when nobody wants the search any more after that. */
+async function isStoppedMeanwhile(signal: AbortSignal | undefined): Promise<boolean> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  return signal?.aborted ?? false;
+}
+
+/** What the kept words of a session hold. */
+interface Looked {
+  /** All words that its names do not hold. */
+  isFound: boolean;
+  /** Where they stand and in which words that was found, for as many as can be shown. */
+  hit?: { place: Place; words: string } | undefined;
+  isPart: boolean;
+  seq: number;
+}
+
+/** Looks into the words of these sessions, and finds the place for so many of them. */
+async function lookInto(
+  store: SearchedStore,
+  sessions: readonly Compared[],
+  places: number,
+  signal: AbortSignal | undefined,
+): Promise<Map<string, Looked> | undefined> {
+  const looked = new Map<string, Looked>();
+  let found = 0;
+  for (let i = 0; i < sessions.length; i += AT_ONCE) {
+    if (await isStoppedMeanwhile(signal)) return undefined;
+    const some = sessions.slice(i, i + AT_ONCE);
+    const kept = new Map(
+      store.words(some.map(({ session }) => session.id)).map((one) => [one.id, one] as const),
+    );
+    for (const { session, missing } of some) {
+      const own = kept.get(session.id);
+      if (!own) continue;
+      const { words, seq } = own;
+      const folded = fold(words);
+      const held = missing.find((way) => way.every(({ word }) => folded.includes(word)));
+      const place = held && found < places ? bestOf(piecesOf(words), held) : undefined;
+      if (place) found += 1;
+      looked.set(session.id, {
+        isFound: held !== undefined,
+        hit: place && { place, words },
+        isPart: isOnlyAPart(words),
+        seq,
+      });
+    }
+  }
+  return looked;
+}
+
 /**
- * The place of a session in the list, as `next` names it. The sign between comes before each sign of a
- * time, so the places have the order of the list, also where two sessions have the same time.
+ * The place of a session in the list. The sign between comes before each sign of a time, so the places
+ * have the order of the list, also where two sessions have the same time.
  */
 const placeOf = ({ at, id }: SearchedSession): string => `${at}!${id}`;
 /** The place before the newest one. */
 const BEFORE_ALL = '~';
 
-/** Lets other work have its turn. True when nobody wants the search any more after that. */
-async function isStoppedMeanwhile(signal: AbortSignal | undefined): Promise<boolean> {
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  return signal?.aborted ?? false;
+/**
+ * The sessions that a search is done with, by the `next` of each answer. A place in the list would not
+ * do: before the next question a session can move to the front, get its words or another name.
+ */
+const remembered = new Map<string, ReadonlySet<string>>();
+/** Of so many answers. The one that is asked for is nearly always among the newest. */
+const MOST_REMEMBERED = 20;
+
+function remember(done: ReadonlySet<string>, place: string): string {
+  const next = `${randomUUID()}!${place}`;
+  remembered.set(next, done);
+  const [oldest = ''] = remembered.keys();
+  if (remembered.size > MOST_REMEMBERED) remembered.delete(oldest);
+  return next;
 }
 
 /**
@@ -289,68 +377,66 @@ export async function findSessions(
   const ways = waysToRead(line);
   const found: Found = { word, of: 0, hits: [], part: 0, waiting: 0 };
   if (ways.length === 0) return found;
-  const count = (session: SearchedSession, place: () => Place | undefined): void => {
-    const best = found.hits.length < MOST_HITS ? place() : undefined;
-    if (best) found.hits.push({ id: session.id, ...best, ...shownOf(withCleanTitle(session)) });
-    else found.more = (found.more ?? 0) + 1;
-  };
-  const ids = ways.flat().filter(({ word }) => /:./.test(word));
-  const namesIn = (session: SearchedSession): Generator<Place> =>
-    namesOf(
-      session,
-      ids.some(({ word }) => fold(session.id).startsWith(word)),
-    );
-  /** What the names of a session do not hold, for each way. */
-  const missingIn = (session: SearchedSession): Typed[][] => {
-    const names = fold(Array.from(namesIn(session), ({ text }) => text).join('\n'));
-    return ways.map((words) => words.filter(({ word }) => !names.includes(word)));
-  };
 
+  /** Whether its words can still come. One of which they never will is searched only by its names. */
+  const waits = ({ id, latestSeq }: SearchedSession) => latestSeq >= 0 && !store.isUnreadable(id);
+  const known = remembered.get(after ?? '');
+  const done = new Set(known);
+  let place = after ? after.slice(after.indexOf('!') + 1) : BEFORE_ALL;
+  const [named, rest]: [Compared[], Compared[]] = [[], []];
   const withWords = store.withWords();
-  const isWaiting = ({ id, latestSeq }: SearchedSession): boolean =>
-    latestSeq >= 0 && !withWords.has(id) && !store.isUnreadable(id);
-  /** What is not found by its names, with the words that these do not hold, for each way. */
-  const rest: Array<{ session: SearchedSession; missing: Typed[][] }> = [];
-  for (const [i, one] of store.sessions().entries()) {
+  for (const [i, session] of store.sessions().entries()) {
     if (i % NAMES_AT_ONCE === 0 && (await isStoppedMeanwhile(signal))) return undefined;
-    let [session, missing] = [one, missingIn(one)];
-    // Only now, because the rules take their time and few of all sessions hold a word in their names.
-    if (missing.some((words, way) => words.length < (ways[way]?.length ?? 0))) {
-      session = withCleanTitle(one);
-      missing = missingIn(session);
-    }
-    const named = ways[missing.findIndex((words) => words.length === 0)];
-    if (named) {
-      if (after) continue;
-      found.of += 1;
-      count(session, () => bestOf(namesIn(session), named));
-    } else if (isWaiting(session)) {
-      found.waiting += 1;
-    } else if (placeOf(session) < (after || BEFORE_ALL)) {
-      rest.push({ session, missing });
-    }
+    if (done.has(session.id)) continue;
+    const one = compare(session, ways);
+    if (!one.named && !withWords.has(session.id) && waits(session)) found.waiting += 1;
+    // What is not remembered, as after a restart, is told by the place, unless a session has moved.
+    else if (after && !known && (one.named || placeOf(session) >= place)) done.add(session.id);
+    else (one.named ? named : rest).push(one);
   }
 
   // Names alone can fill an answer. Then the words begin in the next one, or their newest hits would
   // only be counted while older ones are listed.
-  const now = found.hits.length < MOST_HITS ? rest.slice(0, MOST_SESSIONS) : [];
-  for (let i = 0; i < now.length; i += AT_ONCE) {
-    if (await isStoppedMeanwhile(signal)) return undefined;
-    const some = now.slice(i, i + AT_ONCE);
-    const read = store.words(some.map(({ session }) => session.id));
-    const kept = new Map(read.map((one) => [one.id, one] as const));
-    for (const { session, missing } of some) {
-      const { words: text = '', seq = -1 } = kept.get(session.id) ?? {};
-      const folded = fold(text);
-      const held = missing.find((words) => words.every(({ word }) => folded.includes(word)));
+  const now = named.length < MOST_HITS ? rest.slice(0, MOST_SESSIONS) : [];
+  const looked = await lookInto(store, now, MOST_HITS - named.length, signal);
+  if (!looked || (await isStoppedMeanwhile(signal))) return undefined;
+
+  // Meanwhile a session can have been deleted, and the cleaning can have taken a word out of its title
+  // or its texts. So what goes out is read once more, and nothing else has its turn before it is out.
+  const seen = [...named, ...now];
+  const present = new Map(
+    store.sessions(seen.map(({ session }) => session.id)).map((one) => [one.id, one] as const),
+  );
+  const shown = [...looked].flatMap(([id, { hit }]) => (hit ? id : []));
+  const kept = new Map(store.words(shown).map(({ id, words }) => [id, words] as const));
+  const count = (session: SearchedSession, placeIn: () => Place | undefined): void => {
+    const best = found.hits.length < MOST_HITS ? placeIn() : undefined;
+    if (best) found.hits.push({ id: session.id, ...best, ...shownOf(session) });
+    else found.more = (found.more ?? 0) + 1;
+  };
+  let goesOn = now.length < rest.length;
+  for (const one of seen) {
+    const session = present.get(one.session.id);
+    if (!session) continue;
+    const own = looked.get(session.id);
+    const isRenamed = !hasSameNames(session, one.session);
+    const names = isRenamed ? compare(session, ways).named : one.named;
+    if (!names && (isRenamed || (own?.hit && own.hit.words !== kept.get(session.id)))) {
+      // The next answer looks into it again.
+      goesOn = true;
+    } else if (!names && !own && waits(session)) {
+      found.waiting += 1;
+    } else {
+      done.add(session.id);
       found.of += 1;
-      if (held) count(session, () => bestOf(piecesOf(text), held));
+      if (names) count(session, () => bestOf(namesOf(session, ways), names));
+      else if (own?.isFound) count(session, () => own.hit?.place);
       // Entries that came after its words were made are not searched yet either.
-      else if (isOnlyAPart(text) || seq < session.latestSeq) found.part += 1;
+      else if (own?.isPart || (own?.seq ?? -1) < session.latestSeq) found.part += 1;
     }
   }
-  if (await isStoppedMeanwhile(signal)) return undefined;
-  const last = now.at(-1)?.session;
-  if (now.length < rest.length) found.next = last ? placeOf(last) : BEFORE_ALL;
+  const last = now.at(-1);
+  if (last && placeOf(last.session) < place) place = placeOf(last.session);
+  if (goesOn) found.next = remember(done, place);
   return found;
 }

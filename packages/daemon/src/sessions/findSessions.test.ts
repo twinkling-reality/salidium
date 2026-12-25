@@ -6,7 +6,7 @@ import { createInitialState, type RunState, replayEvents } from '@salidium/core'
 import { EventBuilder } from '@salidium/core/testing';
 import type { Found, SessionSummary } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PageTables } from '../storage/pageTables.ts';
+import { PageTables, type StoredWords } from '../storage/pageTables.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import {
   ALL_SESSIONS,
@@ -45,34 +45,52 @@ function stateOf({ request = 'Begin', answer, file, command, line, printed }: Te
 
 type Made = Partial<SearchedSession> & { id: string; texts?: Texts };
 
-/** A store that holds these sessions, the newest first, and counts how often it is read. */
+const wordsBefore = new Map<string, string>();
+/** The words of a session with these texts, made once. */
+function wordsOf(texts: Texts): string {
+  const key = JSON.stringify(texts);
+  const words = wordsBefore.get(key) ?? sessionWords(stateOf(texts)).words;
+  wordsBefore.set(key, words);
+  return words;
+}
+
+/**
+ * A store that holds these sessions, the newest first, and counts how often it is read. What a test
+ * changes in the list counts from then on, and `keep` gives a session other words, or none.
+ */
 function storeOf(made: Made[], unreadable: string[] = []) {
-  const kept = new Map(
-    made.flatMap(({ id, texts }) =>
-      texts ? [[id, { ...sessionWords(stateOf(texts)), id, seq: 9 }] as const] : [],
-    ),
+  const kept = new Map<string, StoredWords & { id: string }>();
+  const keep = (id: string, texts?: Texts): void => {
+    if (texts) kept.set(id, { id, seq: 9, words: wordsOf(texts) });
+    else kept.delete(id);
+  };
+  for (const { id, texts } of made) if (texts) keep(id, texts);
+  const times = new Map(
+    made.map(({ id }, i) => [id, new Date(Date.UTC(2026, 7, 1) - i * 1000).toISOString()]),
   );
   const reads: number[] = [];
   const store: SearchedStore = {
-    sessions: () =>
-      made.map(({ texts, ...own }, i) => ({
-        providerSessionId: own.id,
-        title: null,
-        mainRoot: null,
-        repoRoot: null,
-        cwd: null,
-        at: new Date(Date.UTC(2026, 7, 1) - i * 1000).toISOString(),
-        latestSeq: 9,
-        ...own,
-      })),
+    sessions: (ids) =>
+      made
+        .filter(({ id }) => !ids || ids.includes(id))
+        .map(({ texts, ...own }) => ({
+          providerSessionId: own.id,
+          title: null,
+          mainRoot: null,
+          repoRoot: null,
+          cwd: null,
+          at: times.get(own.id) ?? '',
+          latestSeq: 9,
+          ...own,
+        })),
     withWords: () => new Set(kept.keys()),
     words: (ids) => {
-      reads.push(ids.length);
+      if (ids.length > 0) reads.push(ids.length);
       return ids.flatMap((id) => kept.get(id) ?? []);
     },
     isUnreadable: (id) => unreadable.includes(id),
   };
-  return { store, reads };
+  return { store, reads, keep };
 }
 
 /** The same store. Whenever words were read, something happens as soon as other work has its turn. */
@@ -98,9 +116,9 @@ const shown = async (request: string, typed: string): Promise<string | undefined
   (await find([{ id: '#', texts: { request } }], typed)).hits[0]?.text;
 
 /** Follows `next` to the end. */
-async function findAll(store: SearchedStore, typed: string): Promise<Found[]> {
+async function findAll(store: SearchedStore, typed: string, from?: string): Promise<Found[]> {
   const answers: Found[] = [];
-  for (let after: string | undefined; answers.length < 100; ) {
+  for (let after = from; answers.length < 100; ) {
     const found = await findSessions(store, typed, { after });
     if (!found) throw new Error('stopped');
     answers.push(found);
@@ -111,6 +129,14 @@ async function findAll(store: SearchedStore, typed: string): Promise<Found[]> {
 }
 const sum = (answers: Found[], of: (found: Found) => number | undefined): number =>
   answers.reduce((all, found) => all + (of(found) ?? 0), 0);
+const idsOf = (answers: Found[]): string[] =>
+  answers.flatMap(({ hits }) => hits.map((hit) => hit.id));
+
+/** The same numbers in each run. */
+const numbers = (seed: number) => (below: number) => {
+  seed = (seed * 48_271) % 2_147_483_647;
+  return seed % below;
+};
 
 describe('the letters of a search', () => {
   it.each([
@@ -374,11 +400,7 @@ describe('the text around a hit', () => {
   });
 
   it('keeps to these rules in any text', async () => {
-    let seed = 1;
-    const random = (n: number): number => {
-      seed = (seed * 48_271) % 2_147_483_647;
-      return seed % n;
-    };
+    const random = numbers(1);
     // None of these is compared as another one, so what was typed has to stand in what is shown.
     const letters = ['a', 'b', 'c', 'ß', 'ﬁ', '字', 'が', 'ó', 'e\u0301', '…', '𝐃', '👍🏽', '👩‍💻'];
     const signs = [...letters, ...letters, ' ', ' ', '/'];
@@ -623,6 +645,15 @@ describe('the numbers of an answer', () => {
   });
 });
 
+type Keep = ReturnType<typeof storeOf>['keep'];
+/** What happens to one of the sessions in the list. */
+type Change = (one: Made, keep: Keep, list: Made[]) => void;
+const toFront: Change = (one, _, list) => {
+  one.at = '2027-01-01T00:00:00.000Z';
+  list.unshift(...list.splice(list.indexOf(one), 1));
+};
+const away: Change = (one, _, list) => list.splice(list.indexOf(one), 1);
+
 describe('an answer that goes on', () => {
   const at = (i: number) =>
     i > 580 ? '' : new Date(Date.UTC(2026, 7, 1) - (i >> 2)).toISOString();
@@ -640,23 +671,54 @@ describe('an answer that goes on', () => {
     const answers = await findAll(store, 'mango');
     const holds = made.filter(({ title, texts }) => title || texts?.request === 'mango').length;
     const waiting = made.filter(({ title, texts }) => !title && !texts).length;
-    const ids = answers.flatMap(({ hits }) => hits.map((hit) => hit.id));
+    const ids = idsOf(answers);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.length + sum(answers, ({ more }) => more)).toBe(holds);
     expect(sum(answers, ({ of }) => of) + waiting).toBe(made.length);
     expect(answers.map((found) => found.waiting)).toEqual(answers.map(() => waiting));
     expect(sum(answers, ({ part }) => part)).toBe(0);
     expect(Math.max(...answers.slice(1).map(({ of }) => of))).toBe(250);
-    expect(reads.reduce((a, b) => a + b)).toBe(made.length - waiting - Math.ceil(620 / 11));
+    // Those that are shown were read once more.
+    const shown = answers.flatMap(({ hits }) => hits.filter((hit) => hit.in === 'request'));
+    const looked = made.length - waiting - Math.ceil(620 / 11);
+    expect(reads.reduce((a, b) => a + b)).toBe(looked + shown.length);
   });
 
-  it('goes on behind a session that is gone', async () => {
+  it('goes on by its place when nobody remembers the answers before, as after a restart', async () => {
     const { store } = storeOf(made);
-    const [, second, third] = await findAll(store, 'mango');
-    const gone = second?.next?.split('!')[1];
-    expect(made.some((one) => one.id === gone)).toBe(true);
-    const { store: less } = storeOf(made.filter((one) => one.id !== gone));
-    expect(await findSessions(less, 'mango', { after: second?.next })).toEqual(third);
+    const answers = await findAll(store, 'mango');
+    expect(answers).toHaveLength(3);
+    const said = (some: Found[]) => some.map((found) => ({ ...found, next: '' }));
+    for (const [i, { next }] of answers.slice(0, -1).entries()) {
+      const forgotten = next?.replace(/^[^!]*/, 'before') ?? '';
+      // Also behind a session that is gone.
+      const less = made.filter(({ id }) => !forgotten.endsWith(`!${id}`));
+      expect(less).toHaveLength(made.length - (i > 0 ? 1 : 0));
+      const others = await findAll(storeOf(less).store, 'mango', forgotten);
+      expect(said(others)).toEqual(said(answers.slice(i + 1)));
+    }
+  });
+
+  it.each<[string, number, Texts | undefined, Change]>([
+    ['moved to the front', 280, { request: 'mango' }, toFront],
+    ['was found and moved to the front', 3, { request: 'mango' }, toFront],
+    ['got its words', 3, undefined, ({ id }, keep) => keep(id, { request: 'mango' })],
+    ['got its name', 280, { request: 'apple' }, (one) => Object.assign(one, { title: 'Mango' })],
+  ])('finds a session once that %s before the next question', async (_, i, texts, change) => {
+    const list: Made[] = Array.from({ length: 300 }, (_, i) => ({
+      id: `s${i}`,
+      texts: { request: 'apple' },
+    }));
+    const one: Made = { id: 'it', ...(texts ? { texts } : {}) };
+    list[i] = one;
+    const { store, keep } = storeOf(list);
+    const first = await findSessions(store, 'mango');
+    if (!first?.next) throw new Error('no next question');
+    change(one, keep, list);
+    const answers = [first, ...(await findAll(store, 'mango', first.next))];
+    expect(idsOf(answers)).toEqual(['it']);
+    expect(sum(answers, ({ of }) => of)).toBe(300);
+    expect(answers.at(-1)?.waiting).toBe(0);
   });
 
   it('begins anew when nobody knows where', async () => {
@@ -665,6 +727,119 @@ describe('an answer that goes on', () => {
     const first = await findSessions(store, 'apple', { after: '' });
     expect(unknown?.hits).toEqual(first?.hits);
     expect(first?.hits).toHaveLength(50);
+  });
+});
+
+describe('a session that changes while an answer is made', () => {
+  it.each<[string, string, Change, [hits: number, of: number, waiting: number]]>([
+    ['is deleted', 'Old secret', away, [10, 10, 0]],
+    [
+      'is cleaned, and its words wait to be made again',
+      'Old secret',
+      (one, keep) => {
+        one.title = 'Old';
+        keep(one.id);
+      },
+      [10, 10, 2],
+    ],
+    [
+      'is cleaned, and its words are made again at once',
+      'Old secret',
+      (one, keep) => {
+        one.title = 'Old';
+        keep(one.id, { request: 'mango' });
+      },
+      [12, 12, 0],
+    ],
+    ['gets other words', 'Old', ({ id }, keep) => keep(id, { request: 'apple' }), [10, 12, 0]],
+    ['loses its words', 'Old', ({ id }, keep) => keep(id), [10, 10, 2]],
+  ])('comes out only as it is then: one that %s', async (_, title, change, numbers) => {
+    for (const typed of ['mango', 'old secret']) {
+      const list: Made[] = Array.from({ length: 12 }, (_, i) => ({
+        id: `s${i}`,
+        texts: { request: 'mango' },
+      }));
+      // One of them is read before the change, and one behind it.
+      const two = [1, 9].map((i) => {
+        const one: Made = { id: `s${i}`, title, texts: { request: 'mango secret' } };
+        list[i] = one;
+        return one;
+      });
+      const { store, keep } = storeOf(list);
+      const changing = meanwhile(store, (read) => {
+        if (read === 1) for (const one of two) change(one, keep, list);
+      });
+      const answers = await findAll(changing, typed);
+      expect(JSON.stringify(answers.map(({ hits }) => hits)), typed).not.toContain('secret');
+      if (typed === 'mango')
+        expect([
+          idsOf(answers).length,
+          sum(answers, ({ of }) => of),
+          answers.at(-1)?.waiting,
+        ]).toEqual(numbers);
+    }
+  });
+
+  it('is found by a name that it gets meanwhile', async () => {
+    const list: Made[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `s${i}`,
+      texts: { request: 'apple' },
+    }));
+    const { store } = storeOf(list);
+    const changing = meanwhile(store, () => Object.assign(list[1] ?? {}, { title: 'Mango' }));
+    const found = await findSessions(changing, 'mango');
+    expect(found).toMatchObject({ of: 12, hits: [{ id: 's1', in: 'name', title: 'Mango' }] });
+    expect(found?.next).toBeUndefined();
+  });
+
+  it('is told as it is, whatever happens to many of them', async () => {
+    const random = numbers(3);
+    for (let round = 0; round < 30; round += 1) {
+      const list: Made[] = Array.from({ length: 400 }, (_, i) => ({
+        id: `s${i}`,
+        at: new Date(Date.UTC(2026, 7, 1) - i * 1000).toISOString(),
+        title: random(40) ? 'Apple' : 'Mango',
+        ...(random(8) ? { texts: { request: random(15) ? 'apple' : 'mango' } } : {}),
+      }));
+      const { store, keep } = storeOf(list);
+      const held = list.filter((one) => one.title === 'Mango' || one.texts?.request === 'mango');
+      const changed = new Set<string>();
+      const happens = (): void => {
+        const one = list[random(list.length)];
+        if (!one || random(3)) return;
+        const what = random(6);
+        if (what > 0) changed.add(one.id);
+        if (what === 0) toFront(one, keep, list);
+        else if (what === 1) away(one, keep, list);
+        else if (what === 2) one.title = random(2) ? 'Mango' : 'Pear';
+        else if (what === 3) keep(one.id);
+        else keep(one.id, { request: random(2) ? 'mango' : 'apple' });
+      };
+      const answers: Found[] = [];
+      let after: string | undefined;
+      do {
+        const found = await findSessions(meanwhile(store, happens), 'mango', { after });
+        if (!found) throw new Error('stopped');
+        for (const hit of found.hits) {
+          const one = list.find(({ id }) => id === hit.id);
+          expect(one?.title).toBe(hit.title);
+          const stands = hit.in === 'name' ? one?.title : store.words([hit.id])[0]?.words;
+          expect(stands).toMatch(/mango/i);
+        }
+        answers.push(found);
+        happens();
+        after = found.next;
+      } while (after !== undefined && answers.length < 100);
+      expect(after).toBeUndefined();
+      const ids = idsOf(answers);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(sum(answers, ({ more }) => more)).toBe(0);
+      const unchanged = held.flatMap(({ id }) => (changed.has(id) ? [] : id));
+      expect(ids).toEqual(expect.arrayContaining(unchanged));
+      const told = sum(answers, ({ of }) => of) + (answers.at(-1)?.waiting ?? 0);
+      expect(told).toBeGreaterThanOrEqual(list.length);
+      expect(told).toBeLessThanOrEqual(400);
+    }
   });
 });
 
@@ -776,6 +951,26 @@ describe('the statements for the store', () => {
     expect(found?.hits[1]?.text).toBe('Grüße 👩‍💻, mango');
     expect(found).toMatchObject({ of: 4, part: 1, waiting: 0 });
     expect(await findSessions(storeToSearch(db), 'mango')).toMatchObject({ of: 3, waiting: 1 });
+  });
+
+  it('give nothing more of a session that is deleted while the search goes on', async () => {
+    for (let i = 0; i < 6; i += 1) add(`later${i}`, {}, { request: 'mango' });
+    const early = { startedAt: '2026-07-01T00:00:00.000Z' };
+    add('gone', { ...early, title: 'Private mango' }, { request: 'mango' });
+    add('gone too', early, { request: 'the mango plan' });
+    const searched = storeToSearch(db);
+    const gone = ['gone', 'gone too'].map((id) => `claude-code:${id}`);
+    const changing = meanwhile(searched, (read) => {
+      if (read === 1) for (const id of gone) store.forgetSession(id);
+    });
+    const answers = await findAll(changing, 'mango');
+    // Their words are erased later.
+    expect(searched.words(gone)).toHaveLength(2);
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({ of: 6, part: 0, waiting: 0 });
+    expect(new Set(ids(answers[0]))).toEqual(
+      new Set(Array.from({ length: 6 }, (_, i) => `later${i}`)),
+    );
   });
 
   it('find nothing of a session whose words were dropped or that was deleted', async () => {
