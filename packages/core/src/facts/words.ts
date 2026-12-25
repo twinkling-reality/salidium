@@ -520,9 +520,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     const limits = Object.values<Limit | undefined>(limitsOf(run));
     const pick = (as: Limit['as']) => limits.flatMap((one) => (one?.as === as ? [one.line] : []));
     const after = pick('after').join(' ');
-    // Without a result, or where nobody knows whose it is, nothing stands there to be limited.
+    // Without a result, or where nobody knows whose it is, only its folder is left to say.
     const first = reason ?? among(run);
-    if (first) return [{ text: s([first, after].filter(Boolean).join(' ')) }];
+    if (first) return [{ text: s([first, place(run), after].filter(Boolean).join(' ')) }];
     const notes = pick('note').join(', ');
     const rest = `${notes && ` (${notes})`}${pick('behind').join('')}${after && `. ${after}`}`;
     return [
