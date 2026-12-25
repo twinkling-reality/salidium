@@ -691,7 +691,7 @@
   margin-top: 2px;
 }
 
-.sp-part h3 + .sp-point {
+.sp-part h3 + :is(ul, ol) > :first-child > .sp-point {
   margin-top: 4px;
 }
 
@@ -699,8 +699,16 @@
   position: relative;
 }
 
-.sp-point.is-deep {
+.sp-point.is-1 {
   margin-inline-start: 20px;
+}
+
+.sp-point.is-2 {
+  margin-inline-start: 40px;
+}
+
+.sp-point.is-3 {
+  margin-inline-start: 60px;
 }
 
 .sp-mark {

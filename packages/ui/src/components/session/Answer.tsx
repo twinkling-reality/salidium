@@ -115,6 +115,69 @@ function Table({ block }: { block: Extract<AnswerBlock, { kind: 'table' }> }) {
   );
 }
 
+type Point = Extract<AnswerBlock, { kind: 'item' }>;
+const isNumbered = ({ mark }: Point) => /\d/.test(mark);
+
+/** Points that stand side by side make a list. One that stands further out, or that begins to count, makes another one. */
+function lists(points: readonly Point[]): Point[][] {
+  const out: Point[][] = [];
+  for (const one of points) {
+    const last = out.at(-1);
+    const [first] = last ?? [];
+    const goesOn =
+      first &&
+      (one.depth > first.depth ||
+        (one.depth === first.depth && isNumbered(one) === isNumbered(first)));
+    if (last && goesOn) last.push(one);
+    else out.push([one]);
+  }
+  return out;
+}
+
+/** The points of a part come together, and each other block stands alone. */
+function rows(body: readonly AnswerBlock[]): Array<AnswerBlock | Point[]> {
+  const out: Array<AnswerBlock | Point[]> = [];
+  for (const block of body) {
+    const last = out.at(-1);
+    if (block.kind !== 'item') out.push(block);
+    else if (Array.isArray(last)) last.push(block);
+    else out.push([block]);
+  }
+  return out;
+}
+
+/** Points as lists. What stands further in than a point belongs to the last one before it. */
+function Points({
+  list,
+  print,
+}: {
+  list: readonly Point[];
+  print: (point: Point) => ReactNode;
+}): ReactNode {
+  // biome-ignore-start lint/suspicious/noArrayIndexKey: the points of one answer have no name but their place.
+  return lists(list).map((points, nth) => {
+    const [first] = points;
+    if (!first) return null;
+    const List = isNumbered(first) ? 'ol' : 'ul';
+    const own: Point[][] = [];
+    for (const one of points)
+      if (one.depth > first.depth) own.at(-1)?.push(one);
+      else own.push([one]);
+    return (
+      // biome-ignore lint/a11y/noRedundantRoles: Safari takes a list without its own signs for none.
+      <List role="list" key={nth}>
+        {own.map(([point, ...inside], at) => (
+          <li key={at}>
+            {point && print(point)}
+            <Points list={inside} print={print} />
+          </li>
+        ))}
+      </List>
+    );
+  });
+  // biome-ignore-end lint/suspicious/noArrayIndexKey: as above.
+}
+
 function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): ReactNode {
   switch (block.kind) {
     case 'heading':
@@ -150,9 +213,9 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
       );
     case 'item': {
       const { done, mark, depth } = block;
-      const sign = done === undefined ? (/\d/.test(mark) ? mark : '') : done ? '☑' : '☐';
+      const sign = done === undefined ? (isNumbered(block) ? mark : '') : done ? '☑' : '☐';
       return (
-        <div className={`sp-point ${depth ? 'is-deep' : ''}`.trim()} {...written(block.text)}>
+        <div className={depth ? `sp-point is-${depth}` : 'sp-point'} {...written(block.text)}>
           <span className="sp-mark">{sign}</span>
           <p>
             <Quoted text={block.text} />
@@ -175,6 +238,24 @@ export function Parts({
   to?: number;
   named?: boolean;
 }) {
+  const print = (block: AnswerBlock): ReactNode => {
+    const lines = under.get(block);
+    return (
+      <>
+        <Passage>
+          <Block block={block} gap={gap} />
+        </Passage>
+        {lines && (
+          <Recorded className="sp-piece" of={lines.file.path}>
+            <p className="sp-piece-head">
+              <Path path={lines.file.path} />
+            </p>
+            <Lines {...lines} />
+          </Recorded>
+        )}
+      </>
+    );
+  };
   return all.slice(from, to).map((part, at) => {
     const n = from + at;
     return (
@@ -184,25 +265,12 @@ export function Parts({
             <Quoted text={part.head} />
           </h3>
         )}
-        {part.body.map((block, line) => {
-          const lines = under.get(block);
-          return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the blocks of one answer have no name but their place.
-            <Fragment key={line}>
-              <Passage>
-                <Block block={block} gap={gap} />
-              </Passage>
-              {lines && (
-                <Recorded className="sp-piece" of={lines.file.path}>
-                  <p className="sp-piece-head">
-                    <Path path={lines.file.path} />
-                  </p>
-                  <Lines {...lines} />
-                </Recorded>
-              )}
-            </Fragment>
-          );
-        })}
+        {rows(part.body).map((row, line) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the blocks of one answer have no name but their place.
+          <Fragment key={line}>
+            {Array.isArray(row) ? <Points list={row} print={print} /> : print(row)}
+          </Fragment>
+        ))}
       </div>
     );
   });

@@ -60,6 +60,22 @@ describe('the reader of an answer', () => {
     ]);
   });
 
+  it('counts how many lists a point stands in, however far each of them is set in', () => {
+    const steps = (...lines: string[]) =>
+      textBlocks(lines.join('\n')).flatMap((block) => (block.kind === 'item' ? block.depth : []));
+    for (const far of ['  ', '   ', '    ', '\t'])
+      expect(
+        steps('- a', `${far}- b`, `${far}${far}- c`, `${far}${far}${far}- d`, `${far}- e`, '- f'),
+        JSON.stringify(far),
+      ).toEqual([0, 1, 2, 3, 1, 0]);
+    // Numbers that end at the same place begin at two.
+    expect(steps(' 9. a', '10. b')).toEqual([0, 0]);
+    expect(steps('- a', '  - b', '', '  More about it.', '', '  - c', '- d')).toEqual([0, 1, 1, 0]);
+    expect(steps('- a long point', 'that goes on at the edge', '  - b')).toEqual([0, 1]);
+    // What stands at the edge ends the list before it.
+    expect(steps('- a', '  - b', '', 'Another thing:', '', '  - c')).toEqual([0, 1, 0]);
+  });
+
   it('leaves out no word, also where a mark has no end', () => {
     const answer = [
       'Costs 3 * 4 ** 2 and `open',
