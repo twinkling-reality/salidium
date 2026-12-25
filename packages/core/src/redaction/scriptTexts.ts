@@ -1,3 +1,4 @@
+import { spend } from '../shell/readingSteps.ts';
 import { isSensitivePath } from './sensitivePaths.ts';
 
 /*
@@ -10,17 +11,37 @@ export const TEXT_LITERAL =
   /\\[\s\S]|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`/g;
 /** Also over several lines, as Python writes it. */
 const TEXT = new RegExp(`"""[\\s\\S]*?"""|'''[\\s\\S]*?'''|${TEXT_LITERAL.source}`, 'g');
-/** As above, past the comments, since a quote in one of them hides the texts after it. */
-const TEXT_OUTSIDE_COMMENTS = new RegExp(`//[^\\n]*|/\\*[\\s\\S]*?\\*/|${TEXT.source}`, 'g');
+/** A comment, the beginning of one over several lines, or a text. */
+const COMMENT_OR_TEXT = new RegExp(`//[^\\n]*|/\\*|${TEXT.source}`, 'g');
 
 /** Where a command sends its output, also in a part of one: `"echo A=" + value + "' >> .env"`. */
 const SENT_TO = /(?:>\|?|\btee\b(?:[ \t]+-\w+)*)[ \t]*["']?([^\s"'`;&|<>()]+)/g;
 
+/** A script with a line break for each comment. A `/*` that nothing closes is none: `ls src/*`. */
+export function withoutComments(script: string): string {
+  spend(script.length);
+  const pattern = new RegExp(COMMENT_OR_TEXT);
+  // Asked once: looking for the end of each one that has none would read the rest every time.
+  const lastEnd = script.lastIndexOf('*/');
+  let kept = '';
+  let from = 0;
+  for (let found = pattern.exec(script); found; found = pattern.exec(script)) {
+    const [part] = found;
+    if (part === '/*' && pattern.lastIndex <= lastEnd)
+      pattern.lastIndex = script.indexOf('*/', pattern.lastIndex) + 2;
+    else if (!part.startsWith('//')) continue;
+    kept += `${script.slice(from, found.index)}\n`;
+    from = pattern.lastIndex;
+  }
+  return kept + script.slice(from);
+}
+
 /** The value of every text of a script, and the sensitive files to which one sends something. */
 export function scriptTexts(script: string): string[] {
   const texts = new Set<string>();
-  for (const pattern of [TEXT, TEXT_OUTSIDE_COMMENTS])
-    for (const [text] of script.matchAll(pattern)) {
+  // Also past the comments, since a quote in one of them hides the texts after it.
+  for (const read of [script, withoutComments(script)])
+    for (const [text] of read.matchAll(TEXT)) {
       const quotes = /^(?:"""|'''|["'`])/.exec(text)?.[0].length;
       if (quotes) texts.add(unescaped(text.slice(quotes, -quotes)));
     }

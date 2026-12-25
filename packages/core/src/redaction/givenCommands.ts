@@ -1,4 +1,5 @@
 import type { ToolInput } from '@salidium/protocol';
+import { spend, withinSteps } from '../shell/readingSteps.ts';
 import { scriptTexts } from './scriptTexts.ts';
 import { isCredentialDumpCommand } from './sensitivePaths.ts';
 import { touchesSensitiveText } from './sensitiveWrites.ts';
@@ -21,11 +22,13 @@ const LONE_WORD = /(["'])\w+\1/g;
 /** What an argument of this name can run: its text, and each text of a script. */
 function commandsOf(text: string, key: string): string[] {
   if (!GIVES_A_SCRIPT.test(key)) return isOnlyAWord(text) ? [] : [text];
+  spend(text.length);
+  const opensAFile = OPENS_A_FILE.test(text);
   // Read as a command, `('env')` would print the environment. Only what starts a program does that.
   const told = STARTS_A_PROGRAM.test(text)
     ? text
     : text.replace(LONE_WORD, (word) =>
-        OPENS_A_FILE.test(text) && !isCredentialDumpCommand(word.slice(1, -1)) ? word : '""',
+        opensAFile && !isCredentialDumpCommand(word.slice(1, -1)) ? word : '""',
       );
   // In what language it is written is not known, so each of its texts is asked alone.
   return [told, ...scriptTexts(told)];
@@ -77,7 +80,8 @@ function commandsIn(args: unknown, key = '', found: string[] = []): string[] {
  */
 export function givesSensitiveCommand(args: unknown): boolean {
   try {
-    return touchesSensitiveText(commandsIn(args));
+    const length = JSON.stringify(args)?.length ?? 0;
+    return touchesSensitiveText(withinSteps(length, () => commandsIn(args)));
   } catch {
     // Too long or nested too deep to be read.
     return true;

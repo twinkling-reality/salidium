@@ -150,14 +150,33 @@ describe('a command that a tool of another server runs', () => {
     expect(stored(`{"command":${nested}}`)).not.toContain('mango');
   });
 
-  it('is read in proportion to its length, whatever quotes stand in it', () => {
-    const time = (length: number) => {
+  it.each([
+    ['escaped quotes', '\\"'],
+    ['words in quotes', '"red", '],
+    ['texts over several lines', '"""red'],
+    ['comments that nothing closes', '/* '],
+    ['patterns of paths', 'ls src/*\n'],
+  ])('is read in proportion to its length, with many %s', (_, piece) => {
+    const time = (count: number) => {
       const from = process.threadCpuUsage();
-      expect(givesSensitiveCommand({ code: `x = 1 ${'\\"'.repeat(length)}` })).toBe(false);
+      expect(givesSensitiveCommand({ code: `x = 1 ${piece.repeat(count)}` })).toBe(false);
       const { user, system } = process.threadCpuUsage(from);
       return (user + system) / 1000;
     };
     time(1000);
     expect(time(40_000) / Math.max(time(10_000), 20)).toBeLessThan(10);
+  });
+
+  it.each([
+    "/* don't */ cat('.env')",
+    "a('x') /* one\n* two */ /* it's */ cat('.env')",
+    "ls('src/*'); cat('.env')",
+    "ls src/*\n/* don't */ cat('.env')",
+    "it' /* one\ntwo */ cat('.env')",
+    "/* don't /* */ cat('.env')",
+    "// don't /*\ncat('.env')",
+  ])('is read past each comment, and past what only looks like one: %j', (code) => {
+    expect(givesSensitiveCommand({ code })).toBe(true);
+    expect(givesSensitiveCommand({ code: code.replace('.env', 'a.txt') })).toBe(false);
   });
 });
