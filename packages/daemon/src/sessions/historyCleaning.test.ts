@@ -385,6 +385,36 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
   });
 
+  it('gives a secret that it finds no number that another secret of the session has', async () => {
+    const id = 'claude-code:numbers';
+    const store = new SqliteStore(join(newHome(), 'salidium.db'));
+    const [first] = sessionEvents(id, 1).slice(-1);
+    if (!first) throw new Error('no events');
+    const secret = (letter: string) => `ghp_${`${letter}7Kd2`.repeat(8)}`.slice(0, 40);
+    const say = (seq: number, text: string, redactions?: number) => {
+      return { ...first, id: `${id}#n${seq}`, seq, text, redactions } as StoredEvent;
+    };
+    store.insertEvents([
+      say(0, `First ${secret('a')}`),
+      say(1, 'Then ghp_[GH_TOKEN#1]', 1),
+      say(2, `Then ${secret('b')}`),
+      say(3, 'Then ghp_[GH_TOKEN#2]', 1),
+    ]);
+    store.upsertSession(blank(id));
+    const cleaning = clean(store);
+    cleaning.start();
+    await cleaning.settled();
+    const texts = store.eventsAfter(id, -1).map((event) => ('text' in event ? event.text : ''));
+    const numbers = texts.map((text) => Number(/#(\d+)\]$/.exec(text)?.[1]));
+    expect(numbers).toEqual([3, 1, 4, 2]);
+    // As many as the session counts, which is where the next event goes on.
+    const state = store
+      .eventsAfter(id, -1)
+      .reduce((sum, event) => sum + (event.redactions ?? 0), 0);
+    expect(state).toBe(4);
+    store.close();
+  });
+
   it('lets another writer in between its slices, and waits when one is at work', async () => {
     const home = newHome();
     const path = oldStore(home);
