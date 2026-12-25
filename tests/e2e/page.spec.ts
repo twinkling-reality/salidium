@@ -10,6 +10,8 @@ const say = wordsIn(undefined, Date.now());
 const press = (page: Page | Locator, name: string) =>
   page.getByRole('button', { name, exact: true });
 const main = (page: Page) => page.locator('main');
+/** The lines of a file that a press on its name opens in the answer. The changed files below have theirs. */
+const linesInAnswer = (page: Page) => main(page).locator(':is(.sp-start, .sp-rest) .sp-lines');
 
 /** The words of the last request. */
 const request = ({ page }: ExamplePage) => page.turns.at(-1)?.asked?.text ?? '';
@@ -99,7 +101,7 @@ test('what is open stays open when the page changes', async ({ page, daemon }) =
   const name = main(page).locator('button.sp-name').first();
   await name.click();
   await expect(name).toHaveAttribute('aria-expanded', 'true');
-  const lines = main(page).locator('.sp-lines');
+  const lines = linesInAnswer(page);
   await expect(lines).toHaveCount(1);
   daemonAnswers.show(changed(passed, { branch: 'another-branch' }));
   await expect(main(page)).toContainText('another-branch');
@@ -439,7 +441,7 @@ test('the name of a file opens its lines in place, and Esc gives the keyboard ba
   await openAddress(page, pageAddress(daemon, passed.page.id));
   const name = main(page).locator('button.sp-name').first();
   await name.press('Enter');
-  const lines = main(page).locator('.sp-lines');
+  const lines = linesInAnswer(page);
   await expect(lines).toHaveCount(1);
   await main(page).focus();
   await page.keyboard.press('Escape');
