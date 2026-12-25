@@ -128,13 +128,15 @@ beforeEach(() => {
     },
     localOnly: () => false,
     session: (id) => ({ ...SESSION(), id }),
-    material: (id) => ({ page: page(id), changedFiles: [] }),
+    material: (id) => ({ page: page(id), seq: 5, changedFiles: [] }),
     markHelper: (id) => helpers.push(id),
-    eventsAfter: (_, after) =>
+    eventsAfter: (_, after, until = 9) =>
       [
         event('turn.started', { seq: 4, prompt: 'Rename all keys' }),
         event('agent.message', { seq: 5, text: 'Done.' }),
-      ].filter(({ seq }) => seq > after),
+        // The session went on after the page was made.
+        event('turn.started', { seq: 6, prompt: 'Now another thing', turnId: 't2' }),
+      ].filter(({ seq }) => seq > after && seq <= until),
     writeAnswer: (...all) => answers.push(all),
     announce: vi.fn(),
     subscribeRemovals: (removed) => removals.push(removed),
@@ -369,11 +371,15 @@ describe('asking', () => {
     hands.material = () => {
       const answered = page();
       Object.assign(answered.turns[0] ?? {}, { heard: { text: 'Fine' } });
-      return { page: answered, changedFiles: [] };
+      return { page: answered, seq: 5, changedFiles: [] };
     };
     expect(await asker.start('s1')).toBeUndefined();
     // The next request began right before the press.
-    hands.material = () => ({ page: { ...page(), ask: { can: 'none' } }, changedFiles: [] });
+    hands.material = () => ({
+      page: { ...page(), ask: { can: 'none' } },
+      seq: 5,
+      changedFiles: [],
+    });
     expect(await asker.start('s1')).toBeUndefined();
     expect(asker.ask(page()).state).toBeUndefined();
     hands.material = material;
@@ -469,7 +475,7 @@ describe('asking', () => {
       given.computer.environment.STAND_IN = 'slow';
       const none = () => {};
       await createAnotherAgent({ computer: given.computer, localOnly: () => false, session: () => given.session,
-        material: () => ({ page: given.page, changedFiles: [] }), markHelper: none, eventsAfter: () => [],
+        material: () => ({ page: given.page, seq: 5, changedFiles: [] }), markHelper: none, eventsAfter: () => [],
         writeAnswer: none, announce: none,
         subscribeRemovals: none, ending: new AbortController().signal }).start('s1');`,
     );

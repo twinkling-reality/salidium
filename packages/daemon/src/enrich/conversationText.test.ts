@@ -302,6 +302,31 @@ Then: all are gone
 `);
   });
 
+  it('ends with the entry that the page knew, also when the session goes on', async () => {
+    const events = [
+      at('10:00:01', 'turn.started', { prompt: 'Rename the key' }),
+      ...Array.from({ length: EVENTS_AT_ONCE }, (_, i) =>
+        at('10:00:02', 'agent.message', { text: `Part ${i}.` }),
+      ),
+      at('10:00:03', 'agent.message', { text: 'The report.' }),
+    ];
+    const untilSeq = events.at(-1)?.seq ?? 0;
+    let text = '';
+    const newest = await write(
+      (after, until = Number.POSITIVE_INFINITY, limit) => {
+        const read = events.filter(({ seq }) => seq > after && seq <= until).slice(0, limit);
+        events.push(at('10:00:04', 'turn.started', { prompt: 'Now another thing', turnId: 't2' }));
+        return read;
+      },
+      async (part) => {
+        text += part;
+      },
+      { untilSeq },
+    );
+    expect(newest).toBe(untilSeq);
+    expect(text).toMatch(/agent says\nThe report\.\n$/);
+  });
+
   it('names the steps that the agent wrote down, with what is still open', async () => {
     const call = (callId: string, toolName: string, title: string) =>
       at('10:00:01', 'tool.called', { callId, toolName, title, input: { kind: 'plan' } });

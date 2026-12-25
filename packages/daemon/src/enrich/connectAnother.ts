@@ -62,7 +62,11 @@ export function connectAnotherAgent({
       const changed = Object.values(state.files).filter(
         ({ inferred, made, gone }) => !inferred && !(made && gone),
       );
-      return { page, changedFiles: changed.map(({ path }) => resolve(state.cwd, path)) };
+      return {
+        page,
+        seq: state.latestSeq,
+        changedFiles: changed.map(({ path }) => resolve(state.cwd, path)),
+      };
     },
     eventsAfter: (...which) => registry.eventsAfter(...which),
     markHelper: (helperId) => store.refuseHelper(makeSessionId('claude-code', helperId)),

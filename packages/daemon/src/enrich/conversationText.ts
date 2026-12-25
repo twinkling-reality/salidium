@@ -197,7 +197,16 @@ const isError = (event: StoredEventOf<'tool.completed'>) =>
 export async function conversationText(
   eventsAfter: EventsAfter,
   write: (part: string) => Promise<unknown>,
-  { recordOf, signal }: { recordOf?: RecordOf; signal?: AbortSignal } = {},
+  {
+    recordOf,
+    signal,
+    untilSeq,
+  }: {
+    recordOf?: RecordOf | undefined;
+    signal?: AbortSignal | undefined;
+    /** The last entry that belongs to it. The session can go on while it is read. */
+    untilSeq?: number | undefined;
+  } = {},
 ): Promise<number> {
   const pause = inPieces(signal);
   const items: Item[] = [];
@@ -320,7 +329,7 @@ export async function conversationText(
     }
   };
   for (;;) {
-    const events = eventsAfter(seq, undefined, EVENTS_AT_ONCE);
+    const events = eventsAfter(seq, untilSeq, EVENTS_AT_ONCE);
     for (const event of events) {
       await take(event);
       await pause();

@@ -425,6 +425,8 @@ export function emptyAsked(home: string): void {
 /** What a question is made of, gathered when it begins. */
 export interface AskMaterial {
   page: SessionPage;
+  /** The last entry that the page knows. The text of the conversation ends there. */
+  seq: number;
   /** Every file that the session changed, as a full path or from the folder on. */
   changedFiles: readonly string[];
 }
@@ -491,7 +493,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
   async function look(
     sessionId: string,
     folder: string,
-    { page, changedFiles }: AskMaterial,
+    { page, seq: untilSeq, changedFiles }: AskMaterial,
     turnId: string,
     signal: AbortSignal,
   ): Promise<AskFailure | undefined> {
@@ -506,7 +508,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         seq = await conversationText(
           (...which) => hands.eventsAfter(sessionId, ...which),
           (part) => out.appendFile(part),
-          { recordOf: hands.recordOf, signal },
+          { recordOf: hands.recordOf, signal, untilSeq },
         );
       } finally {
         await out.close();
