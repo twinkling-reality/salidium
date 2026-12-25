@@ -20,6 +20,7 @@ import {
 } from '../shell/readShell.ts';
 import {
   checkOf,
+  type Filter,
   type GitWork,
   gitWords,
   gitWorkOf,
@@ -107,8 +108,9 @@ export interface Step {
   keeps?: Status;
   /** It may print a result that is none of a check of this command. */
   tells?: Teller;
-  /** The program of such a step. */
+  /** The program of such a step, and those behind it in a pipe. */
   by?: string;
+  through?: readonly Filter[];
   /** `[ $? -eq 0 ]`: it ends well when the status is, or is not, 0. */
   asks?: { status: Status; zero: boolean };
 }
@@ -291,9 +293,8 @@ class Planner {
   private ids = 0;
   /** What ran last, for the status of each part of a pipe. */
   private before: Plan | undefined;
-  /** Steps that may print a result that is none of a check. */
-  private readonly tellers: Array<{ step: Step; tells: Teller; by: string; into: Stream['into'] }> =
-    [];
+  /** Steps that may print a result that is none of a check, and where they print it. */
+  private readonly tellers: Array<{ step: Step; tells: Teller; by: string; words: Stream }> = [];
   /** What the steps in a `$( )` may tell. */
   private told: Teller | undefined;
   /** The lines of the scripts that ran. Undefined: one may have run unseen. */
@@ -318,9 +319,11 @@ class Planner {
     const { reports } = this.where;
     // What went into a file or a variable is told by the step that shows it. But where a check
     // prints there too, nobody can tell the two apart.
-    for (const { step, into, ...teller } of this.tellers)
+    for (const { step, tells, by, words } of this.tellers) {
+      const { through, into } = words;
       if (into.length === 0 || into.some(({ name }) => reports.has(name)))
-        Object.assign(step, teller);
+        Object.assign(step, { tells, by, ...(through.length > 0 ? { through } : {}) });
+    }
     return plan;
   }
 
@@ -421,20 +424,27 @@ class Planner {
     const plan = () => this.within(this.where.of(node, this.around), () => this.planned(node));
     const fate = this.fates.get(node);
     if (fate !== 'never' && fate !== 'ends') return plan();
-    // The shell gave it up. Its checks stand in the plan, but no step is one of them.
+    const givenUp: Plan =
+      fate === 'never' ? { is: 'step', ends: 'bad' } : { is: 'leave', how: 'exit', code: 'bad' };
+    // Of several rounds, or of several calls, it was one.
+    if (this.isRepeated()) return { is: 'case', arms: [plan(), givenUp], all: true };
+    // Its checks stand in the plan, but no step is one of them.
     const { length } = this.works;
     this.apart(plan);
     this.works.length = length;
-    return fate === 'never'
-      ? { is: 'step', ends: 'bad' }
-      : { is: 'leave', how: 'exit', code: 'bad' };
+    return givenUp;
   }
 
   private planned(node: Node): Plan {
+    const { here } = this.shell;
+    const isStep = node.kind === 'step';
+    const values = isStep ? [] : this.valuesOf(node);
     let plan = node.not ? this.within({ isWaited: true }, () => this.kind(node)) : this.kind(node);
-    if (node.kind !== 'step' && node.outputs.length > 0) plan = this.noteWork(plan, node);
-    return node.not ? { is: 'not', body: plan } : plan;
+    if (!isStep && node.outputs.length > 0) plan = this.noteWork(plan, node, here);
+    return inRow([...values, node.not ? { is: 'not', body: plan } : plan]);
   }
+
+  private isRepeated = () => this.around.isInLoop || this.around.calls > 0;
 
   private kind(node: Node): Plan {
     const [first = NOTHING, second = NOTHING] = node.parts;
@@ -528,11 +538,15 @@ class Planner {
     const last = nodes.at(-1);
     const { words: end } = last ? this.where.of(last, this.around) : this.around;
     const streams = this.where.ofPipe(nodes, end);
+    const { shell } = this;
     const plans = nodes.map((part, index) => {
-      const words = part === last ? this.around.words : (streams[index] ?? end);
+      if (part === last) return this.node(part);
+      const words = streams[index] ?? end;
       return this.within({ words }, () => this.apart(() => this.node(part)));
     });
-    return { is: 'pipe', parts: plans, ...(this.shell.pipefail ? { anyFails: true } : {}) };
+    // Zsh runs the last part itself, and bash in a shell of its own.
+    this.shell = meet(shell, this.shell);
+    return { is: 'pipe', parts: plans, ...(shell.pipefail ? { anyFails: true } : {}) };
   }
 
   private step(node: Node): Plan {
@@ -542,7 +556,7 @@ class Planner {
     const from = node.words.findIndex(({ text }) => !ASSIGNMENT.test(text));
     const words = from < 0 ? [] : node.words.slice(from);
     const isSetting = words.length === 0 && node.words.length > 0;
-    const inner = this.valuesOf(node, isSetting);
+    const inner = this.valuesOf(node, isSetting ? node.words : []);
     const isCall = this.shell.functions.has(plain(words[0]?.text ?? ''));
     const step: Step = { is: 'step', ends: 'ok' };
     if (isSetting) this.assign(step, node.words);
@@ -554,20 +568,18 @@ class Planner {
     );
     this.told = both(told, this.told);
     // `x=$(npm test)` ends as its value does.
-    const plans = isSetting && inner.length > 0 ? inner : [...inner, plan];
-    const [only] = plans;
-    if (plans.length === 1 && only) return only;
-    return {
-      is: 'list',
-      items: plans.map((one, i) => ({ plan: one, joint: i < plans.length - 1 ? ';' : '' })),
-    };
+    return inRow(isSetting && inner.length > 0 ? inner : [...inner, plan]);
   }
 
-  /** What runs in the `$( )` of a step, before it. What that prints is a value and not yet shown. */
-  private valuesOf({ inside, words }: Node, isSetting: boolean): Plan[] {
+  /**
+   * What runs in the `$( )` of a step or a block, before it. What that prints is a value and not yet
+   * shown. `sets`: the words of a step that only gives values to names.
+   */
+  private valuesOf({ inside }: Node, sets: readonly Word[] = []): Plan[] {
     const { before } = this;
-    const isOnly = isSetting && words.length === 1 && inside.length === 1;
-    const name = isOnly ? ASSIGNMENT.exec(words[0]?.text ?? '')?.[1] : undefined;
+    const [, target, isMore] = ASSIGNMENT.exec(sets[0]?.text ?? '') ?? [];
+    const isOnly = sets.length === 1 && inside.length === 1 && !isMore;
+    const name = isOnly ? target : undefined;
     const plans = inside.map(
       (script): Plan => ({
         is: 'shell',
@@ -623,7 +635,7 @@ class Planner {
   private run(node: Node, words: readonly Word[]): Plan {
     const texts = words.map(({ text }) => text);
     const [program = '', next = ''] = texts.map(plain);
-    const isRepeated = this.around.isInLoop || this.around.calls > 0;
+    const isRepeated = this.isRepeated();
     const hasFailed = this.fates.get(node) === 'failed';
     const body = this.shell.functions.get(program);
     if (body) return { is: 'call', body: this.called({}, () => this.script(body)) };
@@ -731,7 +743,7 @@ class Planner {
       const script = this.changes.textRunBy(name, args, document, this.shell.here);
       const { reports } = this.where;
       const tells = mayTell(started, node, { reports, taken: this.shell.taken, script });
-      if (tells) this.tellers.push({ step, tells, by: name.slice(0, MAX_NAME), into: words.into });
+      if (tells) this.tellers.push({ step, tells, by: name.slice(0, MAX_NAME), words });
       this.told = both(this.told, tells);
       mayStart = tells === 'program' || (tells !== undefined && script !== undefined);
     }
@@ -880,7 +892,7 @@ class Planner {
 
   private move(program: string, texts: readonly string[]): void {
     const { here, back } = this.shell;
-    const target = texts.find((text) => !/^-./.test(text)) ?? '~';
+    const target = texts.find((text) => !/^-./.test(text)) ?? (program === 'cd' ? '~' : LOST);
     const path = program === 'popd' ? undefined : this.valueOf(target);
     const folder =
       target === '-' ? back : path === undefined ? null : resolveFolder(here, plain(path));
@@ -927,7 +939,16 @@ class Planner {
 
 const A_VARIABLE = new RegExp(`${VAR}([^${END}]*)${END}`, 'g');
 const PIECES = new RegExp(`(${VAR}[^${END}]*${END}|[${LOST}${STAR}${SET}])`);
-/** A text that was written before is the worse one of the two to take for a result. */
+
+/** Plans that run one behind the other. */
+function inRow(plans: readonly Plan[]): Plan {
+  const [only] = plans;
+  if (plans.length === 1 && only) return only;
+  const last = plans.length - 1;
+  return { is: 'list', items: plans.map((plan, i) => ({ plan, joint: i < last ? ';' : '' })) };
+}
+
+/** What two of them may tell. In a text that was written before stands an old result, if any. */
 const both = (one: Teller | undefined, other: Teller | undefined) =>
   one === 'text' ? one : (other ?? one);
 

@@ -84,7 +84,11 @@ describe('the steps of a command', () => {
       'if #0 then ok else if #1 then bad',
     ],
     ['for i in 1 2 3; do npm test; done', 'loop once #0'],
+    ['for i in $(seq 1 3); do npm test; done', '( ? ) ; loop once #0'],
     ['for f in $FILES; do npm test -- $f; done', 'loop #0'],
+    // What gives a block its words runs before it.
+    ['for f in $(npx eslint . -f unix); do npm test; done', '( #0 ) ; loop #1'],
+    ['case $(npm test) in *ok*) ls ;; esac', '( #0 ) ; case ? or ls complains'],
     ['while npm test; do :; done', 'loop while #0 do ok'],
     ['until npm test; do :; done', 'loop until #0 do ok'],
     ['for i in 1 2; do npm test && break; done', 'loop once #0 && break ok'],
@@ -158,8 +162,11 @@ describe('the end of one part that another one asks for', () => {
     ],
     ['npm test; echo "${PIPESTATUS[0]}"', '#0 as 1 ; ok "(\\d+)" of 1'],
     // Behind `$( )` it is the status of what ran in there, and before it the one of the step before.
-    ['npm test; echo "exit $? at $(date)"', '#0 as 1 ; { ( ? ) ; ok "exit (\\d*) at .*?" of 1 }'],
-    ['npm test; echo "$(date) exit $?"', '#0 ; { ( ? ) ; ok ".*? exit .*?" }'],
+    [
+      'npm test; echo "exit $? at $(date)"',
+      '#0 as 1 ; { ( ? or date complains ) ; ok "exit (\\d*) at .*?" of 1 }',
+    ],
+    ['npm test; echo "$(date) exit $?"', '#0 ; { ( ? or date complains ) ; ok ".*? exit .*?" }'],
     // Each round has one of its own.
     [
       'for t in a b; do npm test; c=$?; done; exit $c',
@@ -210,6 +217,7 @@ describe('the folder in which a check runs', () => {
     ['cd api; npm test; cd ..; npx eslint .', ['/api', '']],
     ['cd api && npm test; cd - && npx eslint .', ['/api', '']],
     ['pushd api && npm test; popd; npx eslint .', ['/api', NOBODY_KNOWS]],
+    ['cd api; pushd; npm test', [NOBODY_KNOWS]],
     ['cd api & npm test', ['']],
     ['t() { cd api; }; t; npm test', ['/api']],
     ["bash -c 'cd api && npm test'; npx eslint .", ['/api', '']],
@@ -219,6 +227,9 @@ describe('the folder in which a check runs', () => {
     ['A=api; cd $A && npm test', ['/api']],
     ['A=api B=$A/v2; cd "$B" && npm test', ['/api/v2']],
     ['A=api; A=$(pick); cd $A && npm test', [NOBODY_KNOWS]],
+    // Zsh runs the last part of a pipe itself, and bash in a shell of its own.
+    ['A=api; cat a.txt | read -r A; cd $A && npm test', [NOBODY_KNOWS]],
+    ['A=api; cd web | cat; cd $A && npm test', ['/api']],
     ['cd $1 && npm test', [NOBODY_KNOWS]],
     // `cd` complains when it fails, and nobody would hear that here.
     ['cd api 2>/dev/null; npm test', [NOBODY_KNOWS]],
@@ -439,6 +450,16 @@ describe('a step that may show a result of nobody', () => {
   ])('%j', (command, tellers) => {
     expect(tellersIn(command)).toEqual(tellers);
   });
+
+  it('tells which programs let only a part of it through', () => {
+    const { body } = planOf('git log | grep -v wip | tail -4; git show; npm test');
+    const through = [
+      { program: 'grep', words: ['-v', 'wip'], alone: true },
+      { program: 'tail', words: ['-4'], alone: true },
+    ];
+    expect(body).toMatchObject({ items: [{ plan: { parts: [{ through }, {}, {}] } }, {}, {}] });
+    expect(stepsIn({ ...planOf(''), body })[0]).not.toHaveProperty('through');
+  });
 });
 
 describe('what a command changes', () => {
@@ -461,6 +482,9 @@ describe('what a command changes', () => {
     ['cd api && rm a.ts', ['api/a.ts']],
     ['t() { rm a.ts; }; t > out.log', ['a.ts', 'out.log']],
     ['{ npm test; rm a.ts; } > out.log', ['a.ts', 'out.log']],
+    // The shell opened the file before it went anywhere.
+    ['{ cd api && rm a.ts; } > out.log', ['api/a.ts', 'out.log']],
+    ['for f in $(node gen.js); do npm test; done', ['gen.js?']],
     ["bash -c 'rm a.ts'", ['a.ts']],
     ['node gen.js && npm test', ['gen.js?']],
     ['npm test; git status', []],
@@ -509,6 +533,11 @@ describe('what the record says did not happen', () => {
     // One round of several failed, and nobody knows which.
     ['for i in 1 2; do rm $i; done', 'rm: 2: No such file or directory', 'loop once ?'],
     ['t() { rm $1; }; t 1; t 2', 'rm: 2: No such file or directory', 'ok ; call ? ; call ?'],
+    [
+      'for d in a b; do (cd $d && npx eslint *.zzz); done',
+      NO_FILE,
+      'loop once ( ? or cd complains && case all #0 | bad )',
+    ],
     // Bash goes on behind it, and zsh does not say it.
     [
       'npm test || return 1; ls',
@@ -580,15 +609,16 @@ describe('the checks of any command', () => {
     }
   });
 
-  it('take no more room than thirty times the command', () => {
-    const long = [
-      `echo ${'$('.repeat(9000)}npm test${')'.repeat(9000)}`,
-      Array.from({ length: 1500 }, (_, i) => `npm run a${i}; `).join(''),
-      `${Array.from({ length: 700 }, (_, i) => `npm t > a${i}; `).join('')}cat a*`,
-      `npm test${' | a'.repeat(500)}`,
+  it('take at most two and a half times the room for twice the command', () => {
+    const shapes: Array<(count: number) => string> = [
+      (count) => `echo ${'$('.repeat(count)}npm test${')'.repeat(count)}`,
+      (count) => Array.from({ length: count }, (_, i) => `npm run a${i}; `).join(''),
+      (count) => `${Array.from({ length: count }, (_, i) => `npm t > a${i}; `).join('')}cat a*`,
+      (count) => `npm test${' | a'.repeat(count)}`,
+      (count) => `npm t${' | a'.repeat(9)}; `.repeat(count),
     ];
-    for (const command of long)
-      expect(JSON.stringify(planOf(command)).length).toBeLessThan(command.length * 30);
+    const roomFor = (command: string) => JSON.stringify(planOf(command)).length;
+    for (const shape of shapes) expect(roomFor(shape(200)) / roomFor(shape(100))).toBeLessThan(2.5);
   });
 });
 

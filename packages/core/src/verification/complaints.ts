@@ -252,7 +252,7 @@ const mayName = (words: readonly Word[], name: string): boolean =>
 
 /** They nearly always say so when they fail. */
 const LOUD =
-  /^(?:cd|pushd|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|g?make)$/;
+  /^(?:cd|pushd|pwd|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|date|sleep|g?make)$/;
 /** With such a word they may end badly and say nothing: `cp -n` when the file is there. */
 const SILENT_WITH: Readonly<Record<string, RegExp>> = {
   cp: /^-[a-zA-Z]*[in]|^--(?:no-clobber|interactive)/,

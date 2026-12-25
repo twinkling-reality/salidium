@@ -40,8 +40,8 @@ interface Target {
 
 export const RECORD: Stream = { shown: 'all', through: [], into: [] };
 
-/** Of a longer pipe nobody says what comes through. */
-const MAX_PARTS = 50;
+/** Of a longer pipe nobody says what comes through. The longest that was recorded has five parts. */
+const MAX_PARTS = 10;
 const NOBODY_KNOWS: Filter = { program: '', words: [], alone: false };
 
 const least = (a: Shown, b: Shown): Shown =>

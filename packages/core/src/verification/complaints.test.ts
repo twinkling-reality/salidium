@@ -219,6 +219,9 @@ describe('a program that says so when it fails', () => {
     "sed -i '' s/a/b/ a.ts",
     'git add -A',
     'git -C api --no-pager log',
+    'sleep 5',
+    'pwd',
+    'date +%s',
   ])('%s', (command) => {
     const [program = '', ...words] = command.split(' ');
     expect(complains(program, words)).toBe(true);

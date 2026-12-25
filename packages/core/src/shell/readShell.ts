@@ -645,6 +645,8 @@ function substituted(script: string): string {
   if (/^mktemp\b/.test(text)) return TEMPORARY;
   if (text === 'git rev-parse --show-toplevel') return `${VAR}TOP${END}`;
   if (text === 'pwd') return `${VAR}PWD${END}`;
+  const [, from = 1, to = 0] = /^seq (?:(\d{1,6}) )?(\d{1,6})$/.exec(text) ?? [];
+  if (Number(from) <= Number(to)) return `${OPEN}${from}..${to}${CLOSE}`;
   return LOST;
 }
 
