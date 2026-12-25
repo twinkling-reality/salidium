@@ -84,6 +84,8 @@ const COMPARED = '=';
 
 const MAX_DEPTH = 24;
 const MAX_WORK = 400_000;
+/** So that the values which names are given take no more than a few megabytes. */
+const WORK_OF_A_VALUE = 4;
 
 /** A name that is given a value: the place of the name, and from where to where the value stands. */
 interface Def {
@@ -167,6 +169,8 @@ export class ScriptFlow {
   /** Values that are set on something which the script never uses again. */
   readonly #unused = new Set<number>();
   readonly #functions = new Map<string, number>();
+  /** The brackets in which functions of the script name their values. */
+  readonly #heads = new Set<number>();
   /** Methods and classes of the script, and functions with one name: what they do is not known. */
   readonly #unclear = new Set<string>();
   readonly #isByName: boolean;
@@ -199,11 +203,18 @@ export class ScriptFlow {
     this.#options = options;
     this.#readBrackets();
     this.#isByName = !this.#js && [...this.#places.keys()].some((name) => BY_NAME.test(name));
+    // No name is followed in the other languages.
+    if (this.#isOther) return;
     this.#readLines(source);
     this.#readBlocks();
     this.#readFunctions();
     this.#readDefs();
     this.#readScopes();
+  }
+
+  /** The script is too long to be followed, so nothing of it is known. */
+  get #isTooLong(): boolean {
+    return this.#work > MAX_WORK;
   }
 
   /** What a script does to the file that is named at a place: not known counts as a move to it. */
@@ -385,6 +396,7 @@ export class ScriptFlow {
     if (!this.#js) return this.#blocks[this.#first[i] ?? 0] ?? { loop: -1, inside: -1 };
     const block: Block = { loop: -1, inside: -1 };
     for (let at = this.#around[i] ?? -1; at >= 0; at = this.#around[at] ?? -1) {
+      this.#work += 1;
       if (this.#mark(at) !== '{') continue;
       const before = this.#mark(at - 1);
       if (before === '>') {
@@ -408,7 +420,9 @@ export class ScriptFlow {
     const learn = (name: string, at: number) => {
       const isMethod = !this.#js && /^(?:self|cls)$/.test(this.#name(at + 1) ?? '');
       if (isMethod || this.#functions.has(name)) this.#unclear.add(name);
-      if (!isMethod) this.#functions.set(name, at);
+      if (isMethod) return;
+      this.#functions.set(name, at);
+      this.#heads.add(at);
     };
     for (const [i, token] of this.#tokens.entries()) {
       if (token.kind !== 'name') continue;
@@ -439,6 +453,7 @@ export class ScriptFlow {
   #readScopes(): void {
     if (!this.#js && ['global', 'nonlocal'].some((word) => this.#places.has(word))) return;
     for (const [i, token] of this.#tokens.entries()) {
+      if (this.#isTooLong) return;
       const next = this.#mark(i + 1);
       if (this.#js && token.kind === 'name' && /^(?:const|let)$/.test(token.text)) {
         const bracket = this.#around[i] ?? -1;
@@ -481,12 +496,15 @@ export class ScriptFlow {
   /** Where the variable begins that a name means at `i`. */
   #scopeOf(name: string, i: number): number {
     let inner = -2;
-    for (const [from, to] of this.#scopes.get(name) ?? [])
-      if (from <= i && i <= to && from > inner) inner = from;
+    const scopes = this.#scopes.get(name) ?? [];
+    this.#work += scopes.length;
+    for (const [from, to] of scopes) if (from <= i && i <= to && from > inner) inner = from;
     return inner;
   }
 
   #define(def: Def): void {
+    this.#work += WORK_OF_A_VALUE;
+    if (this.#isTooLong) return;
     const list = this.#defs.get(def.name);
     if (list) list.push(def);
     else this.#defs.set(def.name, [def]);
@@ -497,6 +515,7 @@ export class ScriptFlow {
 
   #readDefs(): void {
     for (const [i, token] of this.#tokens.entries()) {
+      if (this.#isTooLong) return;
       const next = this.#mark(i + 1);
       if (token.kind === 'mark' && token.text === '=') this.#readSet(i);
       if (token.kind !== 'name') continue;
@@ -545,9 +564,11 @@ export class ScriptFlow {
     if (!isFunction && !this.#isArrow(close + 1)) return [];
     if (this.#mark(at) !== '(') return [at];
     const names: number[] = [];
-    for (let k = at + 1; k < close; k += 1)
+    for (let k = at + 1; k < close && !this.#isTooLong; k += 1) {
+      this.#work += 1;
       if (this.#mark(k) === '=') k = this.#end(k + 1);
       else if (this.#name(k) !== undefined && this.#mark(k + 1) !== ':') names.push(k);
+    }
     return names;
   }
 
@@ -571,7 +592,7 @@ export class ScriptFlow {
     if (before !== ':' && this.#mark(bracket) === '(' && this.#name(end) !== undefined) {
       if (/^[(,]$/.test(this.#mark(end - 1) ?? '')) {
         this.#setting.add(end);
-        if ([...this.#functions.values()].includes(bracket))
+        if (this.#heads.has(bracket))
           this.#define({
             name: this.#name(end) ?? '',
             at: end,
@@ -587,16 +608,16 @@ export class ScriptFlow {
     const start = this.#valueFrom(end);
     const name = this.#name(start);
     if (name === undefined) return;
-    const isOneOfMany = this.#mark(start - 1) === ',' || this.#mark(start - 1) === '*';
-    if (isOneOfMany && this.#around[start] === -1) {
-      // `a, b = value, other`.
-      for (let k = start; k >= (this.#first[i] ?? 0); k -= 1)
-        if (this.#name(k) !== undefined && this.#around[k] === -1) this.#defineAll(k, from);
-    } else if (start === end) {
+    // In JavaScript `let a = value, b = other` gives each name its own.
+    const isOneOfMany = !this.#js && /^[,*]$/.test(this.#mark(start - 1) ?? '');
+    if (isOneOfMany && this.#around[start] === -1) this.#defineMany(start, from);
+    else if (start === end) {
       this.#setting.add(end);
       this.#define({ name, at: end, from, to, sets: !adds && this.#isAlways(end) });
-      // `a = b = value`.
-      for (let k = end - 1; this.#mark(k) === '=' && this.#name(k - 1); k -= 2) {
+      // `a = b = value`, read once from the last of its names.
+      const goesOn = this.#name(from) !== undefined && this.#mark(from + 1) === '=';
+      const isInner = goesOn && !/^[=>]$/.test(this.#mark(from + 2) ?? '');
+      for (let k = isInner ? 0 : end - 1; this.#mark(k) === '=' && this.#name(k - 1); k -= 2) {
         this.#setting.add(k - 1);
         this.#define({ name: this.#name(k - 1) ?? '', at: k - 1, from, to, sets: false });
       }
@@ -616,14 +637,31 @@ export class ScriptFlow {
     return (this.#places.get(name)?.length ?? 0) < 2 && !this.#places.has(`.${name}`);
   }
 
-  /** Gives a name every value of a line. */
-  #defineAll(at: number, start: number): void {
-    this.#setting.add(at);
-    for (let from = start; ; ) {
+  /** `a, b = value, other`: each its own when they are as many, or any of them. */
+  #defineMany(last: number, start: number): void {
+    const names: number[] = [];
+    let isEven = true;
+    for (let k = last; k >= (this.#first[last] ?? 0); k -= 1) {
+      this.#work += 1;
+      if (/^[*.]$/.test(this.#mark(k) ?? '') || (this.#around[k] ?? -1) >= 0) isEven = false;
+      if (this.#name(k) !== undefined && this.#around[k] === -1) names.push(k);
+    }
+    const values: Array<[from: number, to: number]> = [];
+    for (let from = start; !this.#isTooLong; ) {
       const to = this.#end(from);
-      this.#define({ name: this.#name(at) ?? '', at, from, to, sets: false });
-      if (this.#mark(to + 1) !== ',') return;
+      if (this.#mark(from) === '*') isEven = false;
+      values.push([from, to]);
+      if (this.#mark(to + 1) !== ',') break;
       from = to + 2;
+    }
+    isEven &&= names.length === values.length;
+    for (const [nth, at] of names.reverse().entries()) {
+      this.#setting.add(at);
+      const name = this.#name(at) ?? '';
+      for (const [from, to] of isEven ? values.slice(nth, nth + 1) : values) {
+        if (this.#isTooLong) return;
+        this.#define({ name, at, from, to, sets: false });
+      }
     }
   }
 
@@ -670,6 +708,7 @@ export class ScriptFlow {
     const out: Array<[number, number]> = [];
     let from = bracket + 1;
     for (let i = from; i <= close; i += 1) {
+      this.#work += 1;
       if (i < close && this.#mark(i) !== ',') {
         i = Math.max(i, this.#closes(i));
         continue;
@@ -832,7 +871,7 @@ export class ScriptFlow {
     let isOpen = false;
     for (let i = from; i <= to; i += 1) {
       this.#work += 1;
-      if (this.#work > MAX_WORK) return undefined;
+      if (this.#isTooLong) return undefined;
       const token = this.#tokens[i];
       if (token?.kind === 'string') {
         const text = this.#text(i) ?? '';
@@ -986,7 +1025,7 @@ export class ScriptFlow {
     if (aim === 'handle' && (isSetIn || this.#isSetIn(def))) ends.ok = false;
     // A value that seems to be used nowhere is used in a way that is not known.
     ends.ok &&= isUsed || isSetIn || (aim !== 'text' && this.#isUnused(def.name));
-    if ((aim === 'text' && this.#isByName) || this.#work > MAX_WORK) ends.ok = false;
+    if ((aim === 'text' && this.#isByName) || this.#isTooLong) ends.ok = false;
     for (const file of ends.files) files.add(file);
     return ends.ok;
   }
@@ -1010,7 +1049,7 @@ export class ScriptFlow {
   /** Where a name is used that can have the value of `def`. */
   *#usesOf(def: Def): Generator<number> {
     for (const use of this.#places.get(def.name) ?? []) {
-      if (this.#work > MAX_WORK) return;
+      if (this.#isTooLong) return;
       if (!this.#setting.has(use) && use !== def.at && this.#reaches(def, use)) yield use;
     }
   }
@@ -1028,7 +1067,7 @@ export class ScriptFlow {
   /** What becomes of a text that is put into the list or the object that begins at `at`. */
   #endsInside(at: number, aim: Aim, depth: number, files: Set<string>): boolean {
     this.#work += 1;
-    if (depth > MAX_DEPTH || this.#work > MAX_WORK) return false;
+    if (depth > MAX_DEPTH || this.#isTooLong) return false;
     const isField = /^(?:self|this)$/.test(this.#name(at) ?? '') && this.#mark(at + 1) === '.';
     const name = isField ? `.${this.#name(at + 2)}` : (this.#name(at) ?? '');
     const made = (this.#defs.get(name) ?? []).filter(
@@ -1134,7 +1173,7 @@ export class ScriptFlow {
     let to = stop;
     for (;;) {
       this.#work += 1;
-      if (depth > MAX_DEPTH || this.#work > MAX_WORK) return false;
+      if (depth > MAX_DEPTH || this.#isTooLong) return false;
       // What is asked of the value.
       const point = this.#mark(to + 1) === '?' && this.#mark(to + 2) === '.' ? to + 2 : to + 1;
       const asked = this.#mark(point) === '.' ? this.#name(point + 1) : undefined;

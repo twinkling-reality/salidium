@@ -70,6 +70,27 @@ describe('the time a rule takes grows with the text and not with its square', ()
           `node <<'A'\nlet a = '';\nfunction f(p, v) { ${'a += v; '.repeat(n / 60)}fs.writeFileSync(p, a); }\n${"f('.env', 'b c');\n".repeat(n / 60)}A`,
         ),
     ],
+    [
+      'names of a script that are given a value in one line',
+      (n) =>
+        withoutSensitiveWrites(
+          `node <<'A'\nvar ${Array.from({ length: n / 12 }, (_, i) => `v${i} = ${i}`).join(', ')};\nfs.writeFileSync('.env', v0);\nA`,
+        ),
+    ],
+    [
+      'names of a script that are given as many values',
+      (n) =>
+        withoutSensitiveWrites(
+          `python3 <<'A'\n${'a, '.repeat(n / 6)}b = ${'1, '.repeat(n / 6)}2, 3\nopen('.env', 'w').write(b)\nA`,
+        ),
+    ],
+    [
+      'names of a script that are given one value',
+      (n) =>
+        withoutSensitiveWrites(
+          `python3 <<'A'\n${'a = '.repeat(n / 4)}1\nopen('.env', 'w').write(a)\nA`,
+        ),
+    ],
     ['open brackets', (n) => withoutSensitiveWrites(`${'echo "$('.repeat(n / 8)}> .env`)],
     [
       'variables made of others',

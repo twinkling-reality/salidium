@@ -295,6 +295,10 @@ describe('a text for one file stays when another text goes into a sensitive file
       'the same names used again',
       "p = '.env'\ns = open(p).read() + 'ROUTE=mango x'\nopen(p, 'w').write(s)\np = 'a.md'\ns = open(p).read() + 'plum x'\nopen(p, 'w').write(s)",
     ],
+    [
+      'names that are given their values in one line',
+      "a, b = 'plum x', 'ROUTE=mango x'\nopen('a.md', 'w').write(a)\nopen('.env', 'w').write(b)",
+    ],
   ])('%s', (_, script) => {
     const kept = withoutSensitiveWrites(`python3 - <<'END'\n${script}\nEND`);
     expect(kept).toContain('plum x');
@@ -308,5 +312,23 @@ describe('a text for one file stays when another text goes into a sensitive file
   ])('but not when that file is %s', (_, move) => {
     const command = `python3 - <<'END'\nopen('a.txt', 'w').write('ROUTE=mango x')\n${move}\nEND`;
     expect(withoutSensitiveWrites(command)).not.toContain('mango');
+  });
+
+  it('with names that JavaScript gives their values in one line', () => {
+    const script = `const a = 'plum x', b = 'ROUTE=mango x';\nfs.writeFileSync('a.md', a);\nfs.writeFileSync('.env', b);`;
+    const kept = withoutSensitiveWrites(`node <<'END'\n${script}\nEND`);
+    expect(kept).toContain('plum x');
+    expect(kept).not.toContain('mango');
+  });
+
+  it.each([
+    'a, *b = "plum", "mango x", "mango y"\nopen(".env", "w").write(b[1])',
+    'x.a, y = "mango x", "plum"\nopen(".env", "w").write(x.a)',
+    'a, (b, c) = "plum", ("mango x", "d")\nopen(".env", "w").write(b)',
+    'a, b = c = "mango x", "mango y"\nopen(".env", "w").write(a + b)',
+    'a = b = c = "mango x"\nopen(".env", "w").write(a)',
+    '(write) = open(".env", "w").write\n(write)("mango x")',
+  ])('but every value that can be meant goes: %j', (script) => {
+    expect(withoutSensitiveWrites(`python3 - <<'END'\n${script}\nEND`)).not.toContain('mango');
   });
 });
