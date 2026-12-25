@@ -1,41 +1,34 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { LABELS } from '@salidium/core/facts';
 import { examplePages } from '@salidium/core/testing/examplePages';
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useAppStore } from '../store/appStore.ts';
 import { closePages, openPages as open } from '../testing/openPages.tsx';
-import { next } from './Pages.tsx';
 
 const { passed, failed } = examplePages;
+const pageOf = (id: string) => `#/s/${encodeURIComponent(id)}`;
 
 afterEach(closePages);
 
-describe('the address of the new pages', () => {
-  it('is known with a session, without one, and with a key behind it', () => {
-    for (const hash of [
-      '#/next',
-      '#/next?token=1f',
-      '#/next/s/claude-code%3Ax',
-      '#/next/s/x?token=1f',
-    ])
-      expect(next.has(hash), hash).toBe(true);
-    for (const hash of ['', '#/', '#/s/next', '#/nextdoor', '#/explore', '#token=1f'])
-      expect(next.has(hash), hash).toBe(false);
-  });
-
-  it('shows the page of the session that it names, as the daemon answers', async () => {
-    const page = await open(`#/next/s/${encodeURIComponent(failed.page.id)}`, [passed, failed]);
+describe('the address', () => {
+  it('names a session, whose page stands there as the daemon answers', async () => {
+    const page = await open(pageOf(failed.page.id), [passed, failed]);
     expect(page.html()).toContain(failed.page.turns[0]?.asked?.text);
     expect(page.html()).not.toContain(passed.page.turns[0]?.asked?.text);
     await page.unmount();
   });
 
-  it('shows the sessions when it names none', async () => {
-    const page = await open('#/next', [passed, failed]);
-    for (const { page: one } of [passed, failed]) {
-      expect(page.html()).toContain(one.first);
-      expect(page.findByAttr('href', `#/next/s/${encodeURIComponent(one.id)}`)).toBeDefined();
+  it('leads to all sessions when it names none, and opens none by itself', async () => {
+    for (const hash of ['', '#/', '#/nowhere']) {
+      const page = await open(hash, [passed, failed]);
+      for (const { page: one } of [passed, failed]) {
+        expect(page.html(), hash).toContain(one.first);
+        expect(page.findByAttr('href', pageOf(one.id)), hash).toBeDefined();
+      }
+      await page.unmount();
     }
-    await page.unmount();
   });
 
   it('keeps nothing but the session', async () => {
@@ -45,41 +38,104 @@ describe('the address of the new pages', () => {
       await page.unmount();
       return replace.mock.calls.flat();
     };
-    const session = `#/next/s/${encodeURIComponent(passed.page.id)}`;
+    const session = pageOf(passed.page.id);
     expect(await replaced(`${session}?lens=brief`)).toEqual([session]);
-    expect(await replaced('#/next/')).toEqual(['#/next']);
-    expect(await replaced(session)).toEqual([]);
+    for (const hash of ['', '#', '#/nowhere', '#/s/', '#/?lens=brief'])
+      expect(await replaced(hash), hash).toEqual(['#/']);
+    for (const hash of [session, '#/']) expect(await replaced(hash), hash).toEqual([]);
     // A link that was cut off in the middle of a sign.
-    expect(await replaced('#/next/s/%E0%A4')).toEqual(['#/next/s/%25E0%25A4']);
+    expect(await replaced('#/s/%E0%A4')).toEqual(['#/s/%25E0%25A4']);
+  });
+
+  it('opens storage and operations over the sessions', async () => {
+    for (const ingestFocus of ['storage', 'operations'] as const) {
+      const replace = vi.fn();
+      const page = await open(`#/${ingestFocus}?token=1f`, [passed], { replace });
+      expect(useAppStore.getState()).toMatchObject({
+        settingsOpen: true,
+        settingsTab: 'storage',
+        ingestFocus,
+      });
+      expect(page.html()).toContain(passed.page.first);
+      expect(replace.mock.calls).toEqual([['#/']]);
+      await page.unmount();
+      useAppStore.getState().closeSettings();
+    }
   });
 });
 
-/*
- * What stands beside today's pages is not finished, so nobody may come there by accident. The
- * address is written in one file, and only the start of the program hands that file on.
- */
-describe('nothing in the program leads to the new pages', () => {
-  const packages = new URL('../../../', import.meta.url).pathname;
-  const sources = readdirSync(packages, { recursive: true, encoding: 'utf8' })
-    .filter(
-      (path) =>
-        /\/src\/.*\.tsx?$/.test(path) && !/node_modules|\/testing\/|\.test\.tsx?$/.test(path),
-    )
-    .map((path) => ({ path, text: readFileSync(join(packages, path), 'utf8') }));
-  const having = (pattern: RegExp) =>
-    sources.filter(({ text }) => pattern.test(text)).map(({ path }) => path);
-
-  it('has their address in one file', () => {
-    expect(sources.length).toBeGreaterThan(300);
-    expect(having(/#\\?\/next/)).toEqual(['ui/src/components/Pages.tsx']);
-  });
-
-  it('loads that file only where the program starts', () => {
-    expect(having(/\/Pages\.tsx'/)).toEqual(['ui/src/main.tsx']);
+describe('what a person of 0.9 finds again', () => {
+  it('is the order by project, when it was chosen there and not changed here', async () => {
+    const kept = new Map([['salidium:sidebar-group-mode', 'project']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+    });
+    const isByProject = async (choose?: string) => {
+      const page = await open('#/', [passed]);
+      if (choose) await act(async () => page.findButtonByText(choose)?.dispatchClick());
+      const chosen = page.findButtonByText(LABELS.byProject)?.getAttribute('aria-pressed');
+      await page.unmount();
+      return chosen;
+    };
+    expect(await isByProject()).toBe('true');
+    expect(await isByProject(LABELS.waitsFirst)).toBe('false');
+    expect(await isByProject()).toBe('false');
+    kept.clear();
+    kept.set('salidium:sidebar-group-mode', 'recent');
+    expect(await isByProject()).toBe('false');
   });
 });
 
-describe('the styles of the new pages', () => {
+describe('Settings beside the page of a session', () => {
+  it('name its model and what it used, and beside the list no session', async () => {
+    const usage = {
+      messages: 7,
+      inputTokens: 1_234,
+      outputTokens: 567,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    };
+    const { page } = passed;
+    const model = 'claude-opus-4-8';
+    useAppStore.setState({
+      loadExplainer: () => {},
+      explainer: {
+        cadence: 'session',
+        backend: 'auto',
+        model: null,
+        envOff: false,
+        backendLocked: false,
+        modelLocked: false,
+        activeBackend: 'auto',
+        activeModel: null,
+        availableBackends: ['claude'],
+        routes: {
+          claudeCode: { backend: 'claude', model: 'claude-haiku-4-5' },
+          codex: { backend: null, model: null },
+        },
+      },
+    });
+    const settings = async (hash: string) => {
+      const shown = await open(hash, [{ ...passed, page: { ...page, usage, model } }]);
+      await act(async () => useAppStore.getState().openSettings('models'));
+      const html = shown.html();
+      await shown.unmount();
+      useAppStore.getState().closeSettings();
+      return html.slice(html.indexOf('models-usage-body'));
+    };
+    const beside = await settings(pageOf(page.id));
+    expect(beside).toContain('7 responses');
+    expect(beside).toContain('1,234 input tokens');
+    expect(beside).toContain(model);
+    const alone = await settings('#/');
+    expect(alone).toContain('Usage');
+    expect(alone).not.toContain('7 responses');
+    expect(alone).not.toContain(model);
+  });
+});
+
+describe('the styles of the pages', () => {
   it('name no value that nobody sets, because it would silently be nothing', () => {
     const ui = new URL('../', import.meta.url).pathname;
     const read = (path: string) => readFileSync(join(ui, path), 'utf8');

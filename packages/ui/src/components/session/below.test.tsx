@@ -106,7 +106,7 @@ async function open({ page: first, ways, more }: ExamplePage) {
     const [page, setPage] = useState(first);
     set = setPage;
     return (
-      <AroundPages value={{ client, to: (id) => `#/next/s/${id}`, at: () => page.id, tell }}>
+      <AroundPages value={{ client, to: (id) => `#/s/${id}`, at: () => page.id, tell }}>
         <OfSession value={page.id}>
           <Quoting value={quotesOf(page)}>
             <main id="root">

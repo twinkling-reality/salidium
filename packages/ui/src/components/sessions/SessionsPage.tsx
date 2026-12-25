@@ -17,6 +17,10 @@ import { Rows } from './Rows.tsx';
 import { type Group, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
 
 const BY_PROJECT = 'salidium:list-by-project';
+/** What was chosen in the list of 0.9 counts until somebody chooses here. */
+const isByProject = () =>
+  (storageGet(BY_PROJECT) ??
+    (storageGet('salidium:sidebar-group-mode') === 'project' ? '1' : '')) === '1';
 
 /** Esc closes what is open, the nearest first, and never leaves the page. */
 function closeNearest(): void {
@@ -132,7 +136,7 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
   const groups = useGroups(now);
   const { word, found, searching, waiting, hidden } = useList();
   const listed = useAppStore((s) => s.sessionOrder.length);
-  const [byProject, setByProject] = useState(() => storageGet(BY_PROJECT) === '1');
+  const [byProject, setByProject] = useState(isByProject);
   const choose = (to: boolean) => {
     setByProject(to);
     storageSet(BY_PROJECT, to ? '1' : '');

@@ -15,6 +15,7 @@ import { Bar } from './Bar.tsx';
 import { Below } from './Below.tsx';
 import { Facts } from './Facts.tsx';
 import { More } from './More.tsx';
+import { useAsOpenPage } from './openPage.ts';
 import {
   Absent,
   keyed,
@@ -270,9 +271,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   /** A paired device changes nothing, and what is gone cannot be put away. */
   const canPutAway = !paired && !isGone;
 
-  // Settings and the raw record work on the session that is open.
-  const select = useAppStore((s) => s.select);
-  useEffect(() => select(id), [select, id]);
+  useAsOpenPage(page);
   // The keyboard scrolls the page from the start, and a reader of the screen begins at its title.
   useEffect(() => main.current?.focus({ preventScroll: true }), []);
   const tab = head && `${head.name} · ${head.project}`;
@@ -331,7 +330,11 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
         >
           {LABELS.skip}
         </button>
-        <Bar title={title} failed={page || error?.kind === 'format' ? error?.kind : undefined}>
+        <Bar
+          title={title}
+          folder={page?.cwd ?? summary?.cwd}
+          failed={page || error?.kind === 'format' ? error?.kind : undefined}
+        >
           <More id={id} page={page} title={head?.name} leave={() => goTo(after.current)} />
           {canPutAway && (
             <button type="button" onClick={press}>
