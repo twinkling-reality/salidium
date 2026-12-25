@@ -101,7 +101,7 @@ it('reads the new work of the agents before it works through the stored history'
 }, 20_000);
 
 it('finds the words of all old sessions once they are up to date', async () => {
-  oldStore(IDS.slice(2));
+  const path = oldStore(IDS.slice(2));
   const find = async () => {
     const answer = await fetch(`http://127.0.0.1:${daemon?.port}/api/sessions/find?q=done`, {
       headers: { Authorization: `Bearer ${daemon?.token}` },
@@ -116,7 +116,19 @@ it('finds the words of all old sessions once they are up to date', async () => {
   const { of, part, hits } = await find();
   expect([of, part, hits.length]).toEqual([IDS.length, 0, IDS.length]);
   expect(hits[0]).toMatchObject({ in: 'answer', text: 'Done.' });
-}, 30_000);
+
+  // As if other rules had made them: at the next start they are made again.
+  await daemon?.stop();
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE meta SET value = '0' WHERE key = 'words_version'");
+  db.exec("UPDATE session_words SET words = 'done by other rules'");
+  db.close();
+  const hasReadAgain = await start();
+  expect(await find()).toMatchObject({ hits: [], waiting: IDS.length });
+  hasReadAgain();
+  await expect.poll(async () => (await find()).waiting, { timeout: 15_000 }).toBe(0);
+  expect((await find()).hits.map((hit) => hit.text)).toEqual(IDS.map(() => 'Done.'));
+}, 45_000);
 
 it('goes on during a pause, which only holds the recording of new work', async () => {
   oldStore(IDS.slice(2));

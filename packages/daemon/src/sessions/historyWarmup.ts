@@ -26,6 +26,8 @@ export interface Derived {
   make?: (state: RunState) => void;
   /** Has it made for a session that a coordinator holds, which is not read here. */
   makeLive?: (sessionId: string) => void;
+  /** Drops a few that other rules made. True when none is left. */
+  dropOther?: () => boolean;
 }
 const DERIVED = ['row', 'words'] as const;
 
@@ -175,6 +177,7 @@ export class HistoryWarmup {
         sessions: this.remaining,
         total: this.total,
       });
+    await this.dropOther();
     let sessions = 0;
     let until: number | undefined;
     const isOver = () => {
@@ -221,6 +224,26 @@ export class HistoryWarmup {
     if (part) return;
     this.finished = true;
     if (!this.stopped) this.opts.log.info('session history is up to date', { reducerVersion });
+  }
+
+  /** Comes first and whole, because none is written before the last one of the others is dropped. */
+  private async dropOther(): Promise<void> {
+    const { words, isPaused, pausePollMs, log } = this.opts;
+    while (words?.dropOther && !this.stopped) {
+      let wait = isPaused() ? pausePollMs : undefined;
+      try {
+        if (!wait && words.dropOther()) return;
+      } catch (error) {
+        wait = this.waitAfter(error);
+        if (!wait) {
+          log.warn('the words that other rules made were not dropped', { err: String(error) });
+          return;
+        }
+        this.isWaiting = true;
+      }
+      if (wait) await this.rest(wait);
+      else await this.yieldToLoop();
+    }
   }
 
   /** For sessions that are up to date and have none, or one of another version. */

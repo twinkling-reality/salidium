@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { applyEvent, createInitialState, REDUCER_VERSION, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import { ROW_VERSION, type SemanticChange, type StoredEvent } from '@salidium/protocol';
@@ -9,9 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Logger } from '../logging/logger.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import { createSqliteStore } from '../storage/sqliteStore.ts';
+import { findSessions } from './findSessions.ts';
 import { type Derived, HistoryWarmup } from './historyWarmup.ts';
 import { SessionPages } from './sessionPage.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
+import { WORDS_VERSION } from './sessionWords.ts';
 import { WordKeeper } from './wordKeeper.ts';
 
 const OLD = '1.0.0-old';
@@ -425,6 +427,158 @@ describe('the rows of the session list and the words for the search', () => {
     // What was asked, said and called, once for each.
     expect(said).toHaveBeenCalledTimes(ALL.length);
     store.close();
+  });
+
+  describe('when the store holds words that other rules made', () => {
+    const KEY = 'words_version';
+    const path = () => join(roots.at(-1) ?? '', 'salidium.db');
+    /** As another version left the store: with its words, and with its number or without one. */
+    async function other(number: string | undefined, more = 0) {
+      const { store, registry, words, make } = seeded();
+      const first = make();
+      first.start();
+      await first.settled();
+      for (let i = 0; i < more; i += 1) seedOldSession(store, `more-${i}`, 1);
+      for (const { id } of store.everySession())
+        store.pages.writeWords(id, { seq: store.latestSeq(id), words: 'zeppelin' });
+      onFile((db) => {
+        if (number === undefined) db.prepare('DELETE FROM meta WHERE key = ?').run(KEY);
+        else db.prepare('UPDATE meta SET value = ? WHERE key = ?').run(number, KEY);
+      });
+      words.close();
+      registry.close();
+      store.close();
+    }
+    function onFile<T>(use: (db: DatabaseSync) => T): T {
+      const db = new DatabaseSync(path());
+      try {
+        return use(db);
+      } finally {
+        db.close();
+      }
+    }
+    const inFile = () =>
+      onFile((db) => ({
+        number: db.prepare('SELECT value FROM meta WHERE key = ?').get(KEY)?.value,
+        old: db.prepare("SELECT count(*) AS n FROM session_words WHERE words = 'zeppelin'").get()
+          ?.n,
+      }));
+    /** The next start on the same store. */
+    function next(more: Parameters<typeof warmup>[1] = {}) {
+      const store = createSqliteStore(path());
+      const registry = new SessionRegistry(store, { now: () => NOW });
+      const words = new WordKeeper(registry);
+      const wrote = vi.spyOn(store.pages, 'writeWords');
+      const work = warmup(store, {
+        now: () => NOW,
+        words: {
+          make: (state) => void words.write(state),
+          dropOther: () => words.dropOther(),
+        },
+        ...more,
+      });
+      const find = (typed: string) => findSessions(registry.toSearch(), typed);
+      return { store, registry, words, wrote, work, find, close: () => store.close() };
+    }
+
+    it.each([['0'], ['2'], [undefined]])(
+      'makes them anew once (the number is %s)',
+      async (number) => {
+        await other(number);
+        const { store, wrote, work, find, close } = next();
+        // Nobody gets the old ones, and each session is found by its name.
+        expect(await find('zeppelin')).toMatchObject({ hits: [], of: 0, waiting: ALL.length });
+        expect((await find('oldest'))?.hits).toMatchObject([{ id: ALL[3] }]);
+        expect(withWords(store)).toEqual([]);
+        work.start();
+        await work.settled();
+        expect(withWords(store)).toEqual(ALL);
+        expect(wrote).toHaveBeenCalledTimes(ALL.length);
+        expect(await find('zeppelin')).toMatchObject({ hits: [], of: ALL.length, waiting: 0 });
+        expect((await find('vitest'))?.hits).toHaveLength(ALL.length);
+        expect(inFile()).toEqual({ number: String(WORDS_VERSION), old: 0 });
+        close();
+
+        const later = next();
+        expect(withWords(later.store)).toEqual(ALL);
+        later.work.start();
+        await later.work.settled();
+        expect(later.wrote).not.toHaveBeenCalled();
+        later.close();
+      },
+    );
+
+    it('drops a few at a time, and goes on after a stop in the middle', async () => {
+      await other('0', 60);
+      let turns = 0;
+      const first = next({
+        yieldToLoop: async () => {
+          turns += 1;
+          if (turns === 2) void first.work.stop();
+        },
+      });
+      first.work.start();
+      await first.work.settled();
+      expect(first.wrote).not.toHaveBeenCalled();
+      expect(inFile()).toEqual({ number: '0', old: 24 });
+      expect(await first.find('zeppelin')).toMatchObject({ hits: [], waiting: 64 });
+      first.close();
+
+      const second = next();
+      second.work.start();
+      await second.work.settled();
+      expect(await second.find('zeppelin')).toMatchObject({ hits: [], of: 64, waiting: 0 });
+      expect(inFile()).toEqual({ number: String(WORDS_VERSION), old: 0 });
+      second.close();
+    });
+
+    it('waits for a full disk, and makes those of a request that ended meanwhile', async () => {
+      await other('0');
+      const { store, registry, words, work, find, close } = next({ fullPollMs: 1 });
+      const drop = store.pages.dropOtherWords.bind(store.pages);
+      const [id = ''] = ALL;
+      const full = Object.assign(new Error('database or disk is full'), { errcode: 13 });
+      vi.spyOn(store.pages, 'dropOtherWords')
+        .mockImplementationOnce(() => {
+          const state = registry.readSession(id, { keep: false })?.state;
+          if (state) words.write(state);
+          expect(store.pages.words(id)).toBeUndefined();
+          throw full;
+        })
+        .mockImplementation(drop);
+      work.start();
+      await work.settled();
+      expect(withWords(store)).toEqual(ALL);
+      expect(await find('zeppelin')).toMatchObject({ hits: [], of: ALL.length, waiting: 0 });
+      close();
+    });
+
+    it('goes on with the rest when they cannot be dropped at all', async () => {
+      await other('0');
+      const log = { ...quiet, warn: vi.fn() };
+      const { store, registry, work, find, close } = next({
+        log,
+        row: { make: (state) => new SessionPages(registry).renewRow(state) },
+      });
+      onFile((db) => db.exec('DELETE FROM session_rows'));
+      vi.spyOn(store.pages, 'dropOtherWords').mockImplementation(() => {
+        throw new Error('no such luck');
+      });
+      work.start();
+      await work.settled();
+      expect(withRow(store)).toEqual(ALL);
+      expect(log.warn).toHaveBeenCalledTimes(1);
+      expect(await find('zeppelin')).toMatchObject({ hits: [], waiting: ALL.length });
+      close();
+    });
+
+    it('notes the number at once in a store without words', () => {
+      const store = createSqliteStore(storePath());
+      expect(inFile().number).toBeUndefined();
+      new WordKeeper(new SessionRegistry(store)).close();
+      expect(inFile().number).toBe(String(WORDS_VERSION));
+      store.close();
+    });
   });
 
   it('are made again when the session knows more, with only the entries that came since', async () => {

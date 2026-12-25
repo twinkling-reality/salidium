@@ -628,6 +628,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     words: {
       make: (state) => void words.write(state),
       makeLive: (sessionId) => words.writeLater(sessionId),
+      dropOther: () => words.dropOther(),
     },
     onUnreadable: (sessionId) => registry.setUnreadable(sessionId),
     isPaused: updateHasToWait,
