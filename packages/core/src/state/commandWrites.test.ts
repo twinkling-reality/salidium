@@ -458,6 +458,23 @@ describe('a file of the session that a command moves or removes', () => {
     [`${REMOVE}; npm run build; ls`, `sh: ${TOTAL}: ${NO_FILE}\nsrc`, 0, 'open'],
     [`echo "rm: ${TOTAL}: is gone"; ${REMOVE}; ls`, `rm: ${TOTAL}: is gone\nsrc`, 0, 'open'],
     [`git mv ${TOTAL} src/b.ts && cargo test`, 'error: test failed, to rerun pass', 101, 'gone'],
+    // Git says each of these only of a file that is there; of a missing one it says "bad source".
+    ...[
+      'not under version control',
+      'destination exists',
+      'destination directory does not exist',
+    ].map((why): [string, string, number, 'there'] => [
+      `git mv ${TOTAL} src/b.ts; ls`,
+      `fatal: ${why}, source=${TOTAL}, destination=src/b.ts\nsrc`,
+      0,
+      'there',
+    ]),
+    [
+      `git mv ${TOTAL} src/b.ts; ls`,
+      `fatal: bad source, source=${TOTAL}, destination=src/b.ts\nsrc`,
+      0,
+      'open',
+    ],
     // The shell only warns, and Git speaks of its own files.
     [`${REMOVE}; ls`, 'bash: warning: setlocale: LC_ALL: cannot change locale (C)', 0, 'gone'],
     [`git rm ${TOTAL}; ls`, "fatal: Unable to create 'x/index.lock': File exists.", 0, 'open'],

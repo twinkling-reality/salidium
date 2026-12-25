@@ -343,7 +343,7 @@ const wasRefused = ({ inBlock, denied }: Judged) =>
 
 /** What a program says of a file that it finds and cannot take away. */
 const IS_THERE =
-  /permission denied|not permitted|read-only|is not a directory|modifications|staged/i;
+  /permission denied|not permitted|read-only|is not a directory|modifications|staged|not under version control|destination (?:exists|directory does not exist)/i;
 
 /** Whether a step took this file away, when it ran and passed or failed. */
 function didStep(step: Judged, isGood: boolean, name: string, write: CommandWrite): DidWrite {
