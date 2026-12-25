@@ -33,6 +33,7 @@ import {
   type StoredEvent,
   type WayStep,
 } from '@salidium/protocol';
+import type { StoredRow } from '../storage/pageTables.ts';
 import type { KnownSession } from '../storage/salidiumStore.ts';
 import { isUserSession, type SessionRegistry } from './sessionRegistry.ts';
 
@@ -725,14 +726,17 @@ export class SessionPages {
   }
 
   /** Announced only when the row says something else. */
-  private storeRow({ sessionId, latestSeq }: RunState, page: SessionPage): void {
+  private storeRow(state: RunState, page: SessionPage): void {
+    const { sessionId, latestSeq } = state;
     const { pages } = this.registry;
     const before = pages.row(sessionId);
-    const row = storedRow(page, latestSeq);
-    const isSame = before?.v === row.v && before.json === row.json;
-    if (isSame && before.seq === row.seq) return;
+    const isSame = (row: StoredRow) => before?.v === row.v && before.json === row.json;
+    let row = storedRow(page, latestSeq);
+    if (isSame(row) && before?.seq === row.seq) return;
     // The row goes with its session, so that one has to be in the store first.
     if (!this.registry.flush(sessionId)) return;
-    if (pages.writeRow(sessionId, row) && !isSame) this.registry.announce(sessionId);
+    // The page lacks the last words when they could not be stored a moment ago. Now they are there.
+    if (this.told.get(state)?.seq !== latestSeq) row = storedRow(this.bare(state), latestSeq);
+    if (pages.writeRow(sessionId, row) && !isSame(row)) this.registry.announce(sessionId);
   }
 }

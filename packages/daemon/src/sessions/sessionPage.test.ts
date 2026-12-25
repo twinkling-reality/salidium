@@ -9,6 +9,7 @@ import {
   type PageMore,
   type PageWay,
   type SessionPage,
+  type SessionRow,
   type SessionSummary,
 } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -480,6 +481,27 @@ describe('what stands beside the entries', () => {
     expect(turn?.answer?.text).toBe('The new table is there. Shall I delete the old one?');
     expect(turn?.later.map(({ text }) => text)).toEqual(['The background command has ended.']);
     expect(pages.page(A)).toEqual(open(true).pages.page(A));
+  });
+
+  it('stores no row without the last words when the store was held for a moment', () => {
+    const locked = () => {
+      throw Object.assign(new Error('database is locked'), { errcode: 5 });
+    };
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1')]);
+    registry.flush(A);
+    const held = vi.spyOn(store, 'insertEvents').mockImplementation(locked);
+    registry.ingest(A, [
+      ends(A, 2, 't1', 'The new table is there. Shall I delete the old one?'),
+      ends(A, 3, 't1', 'The background command has ended.'),
+    ]);
+    held.mockRestore();
+    vi.spyOn(store, 'insertEvents').mockImplementationOnce(locked);
+    pages.renewRow(must(registry.peek(A)).state);
+    const { seq, json } = must(store.pages.row(A));
+    expect(seq).toBe(store.latestSeq(A));
+    expect((JSON.parse(json) as SessionRow).questions?.list).toEqual([
+      'Shall I delete the old one?',
+    ]);
   });
 
   it('brings a session back from the archive with its next entry', () => {
