@@ -1,7 +1,7 @@
 import { type RefObject, useEffect } from 'react';
 
 /** What can have the keyboard, or was made to take it. */
-const STOPS = 'a[href], button, summary, textarea, [tabindex]';
+export const STOPS = 'a[href], button, summary, textarea, [tabindex]';
 
 /** What has the keyboard, and what stood around it at that moment. */
 interface Held {
