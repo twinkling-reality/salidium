@@ -719,6 +719,9 @@ export async function liveStoreWriteBlocked(action: string): Promise<boolean> {
   return true;
 }
 
+/** Writing the store file anew after an upgrade takes the daemon some 20 seconds on a busy computer. */
+const BUSY_WAIT_MS = 60_000;
+
 export async function ensureDaemon(): Promise<DaemonJson> {
   let existing = readDaemonJson(salidiumHome);
   let presence = await presenceOf(existing);
@@ -735,6 +738,20 @@ export async function ensureDaemon(): Promise<DaemonJson> {
     await sleep(300);
     existing = readDaemonJson(salidiumHome);
     presence = await presenceOf(existing);
+  }
+  // With the history in use the silence is no stale file. A second daemon could only fail beside it.
+  if (presence === 'unresponsive' && historyIsClaimed(salidiumHome)) {
+    process.stderr.write('Salidium is running and busy at the moment. Waiting for its answer.\n');
+    const until = Date.now() + BUSY_WAIT_MS;
+    while (presence === 'unresponsive' && Date.now() < until) {
+      await sleep(300);
+      existing = readDaemonJson(salidiumHome);
+      presence = await presenceOf(existing);
+    }
+    if (existing && presence === 'unresponsive')
+      throw new Error(
+        `Salidium (process ${existing.pid}) is running but has not answered for a minute. Try again in a few minutes; if it still does not answer then, end that process and run this command again`,
+      );
   }
   if (existing && presence === 'reachable') {
     const runtimeCompatible =
