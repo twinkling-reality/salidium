@@ -211,27 +211,36 @@ describe('the installed hook relay', () => {
     'sets the rights right again when it may not write into the folder of waiting records',
     async () => {
       const home = mkdtempSync(join(tmpdir(), 'salidium-relay-rights-'));
-      const pending = join(home, 'spool', 'pending');
+      const spool = join(home, 'spool');
+      const pending = join(spool, 'pending');
       try {
         const relay = writeRelayScript(join(home, 'hooks'), home);
         mkdirSync(pending, { recursive: true });
-        for (const mode of [0o500, 0o600]) {
-          chmodSync(pending, mode);
-          const input = JSON.stringify({ hook_event_name: 'Stop', mode });
+        const lost: [string, number][] = [
+          [pending, 0o500],
+          [pending, 0o600],
+          [spool, 0o600],
+          [spool, 0o400],
+          [spool, 0],
+        ];
+        for (const [folder, mode] of lost) {
+          chmodSync(folder, mode);
+          const input = JSON.stringify({ hook_event_name: 'Stop', folder, mode });
           expect(spawnSync('/bin/sh', [relay, 'codex'], { input }).status).toBe(0);
           await vi.waitFor(
             () => {
               const kept = readdirSync(pending).filter((name) => name.endsWith('.ready.json'));
               expect(
                 kept.map((name) => readFileSync(join(pending, name), 'utf8')).join(),
-              ).toContain(`"mode":${mode}`);
+              ).toContain(`${JSON.stringify(folder)},"mode":${mode}}`);
               expect(existsSync(join(pending, '.quota-lock'))).toBe(false);
             },
             { timeout: 5_000 },
           );
-          expect(statSync(pending).mode & 0o777).toBe(0o700);
+          expect(statSync(folder).mode & 0o777).toBe(0o700);
         }
       } finally {
+        chmodSync(spool, 0o700);
         chmodSync(pending, 0o700);
         rmSync(home, { recursive: true, force: true });
       }
