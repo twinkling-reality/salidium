@@ -30,8 +30,8 @@ describe('the question before a deletion', () => {
 });
 
 describe('the gaps in what was recorded', () => {
-  const gap = (reason: string) => {
-    const episode = { reason, firstDroppedAt: '2026-12-01T10:00:00.000Z' };
+  const gap = (reason: string, event?: string) => {
+    const episode = { reason, event, firstDroppedAt: '2026-12-01T10:00:00.000Z' };
     const health = { gaps: { activeEpisodes: [], recoveredEpisodes: [episode] } };
     return textOf(
       renderToStaticMarkup(
@@ -70,10 +70,27 @@ describe('the gaps in what was recorded', () => {
     expect(text).not.toMatch(/recovered|missing|captured/i);
   });
 
-  it('are over, and still named, when Salidium lost some events under load', () => {
-    const text = gap('hook-pressure');
-    expect(text).toContain('Some activity was not recorded');
-    expect(text).toContain('Salidium could not keep up');
+  it.each(['pressure', 'lifecycle-reserve-full', 'ordinary-capacity-full'])(
+    'are over, and still named, when Salidium lost some events under load: %s',
+    (reason) => {
+      const text = gap(reason, 'PostToolUse');
+      expect(text).toContain('Some activity was not recorded');
+      expect(text).toContain('Salidium could not keep up (PostToolUse).');
+    },
+  );
+
+  it.each([
+    'hook-payload-oversized',
+    'hook-payload-malformed',
+    'hook-envelope-unattributed',
+    'not-running',
+    'pressure-marker-invalid',
+    'one that a later version writes',
+  ])('blame no load where another reason is written: %s', (reason) => {
+    const text = gap(reason, 'PostToolUse');
+    expect(text).toContain('Some activity may be missing (PostToolUse)');
+    expect(text).not.toContain('keep up');
+    expect(gap(reason)).not.toContain('(');
   });
 });
 

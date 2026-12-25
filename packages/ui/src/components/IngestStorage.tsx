@@ -430,6 +430,8 @@ const TOO_OLD_TO_READ = {
   title: 'Salidium was not recording',
   left: 'Part of this time is too long ago to be read back, so it is not recorded',
 };
+/** What the hooks write when they had to leave events out, since too many were waiting. */
+const UNDER_LOAD = ['pressure', 'lifecycle-reserve-full', 'ordinary-capacity-full'];
 /** Gaps that are no loss of events under load, each with what is not recorded because of it. */
 const GAP_WORDS: Record<string, { title: string; left: string }> = {
   'collection-stopped': TOO_OLD_TO_READ,
@@ -448,6 +450,22 @@ const GAP_WORDS: Record<string, { title: string; left: string }> = {
   },
 };
 
+interface Gap {
+  reason: string;
+  event: string | null;
+  isOpen: boolean;
+}
+
+/** Only load is named as the cause. Any other reason is about one record, or it is not known here. */
+function lost({ reason, event, isOpen }: Gap): { title: string; left?: string } {
+  const kind = event ? ` (${event})` : '';
+  if (!UNDER_LOAD.includes(reason)) return { title: `Some activity may be missing${kind}` };
+  return {
+    title: isOpen ? 'Some activity is not being recorded' : 'Some activity was not recorded',
+    left: `Salidium could not keep up${kind}`,
+  };
+}
+
 export function LedgerSection({ health, now }: { health: Health; now: number }) {
   const { activeEpisodes, recoveredEpisodes, omitted } = health.gaps;
   const gaps = [
@@ -464,18 +482,13 @@ export function LedgerSection({ health, now }: { health: Health; now: number }) 
       ) : (
         <ol className="sp-each">
           {keyed(gaps, (gap) => JSON.stringify(gap)).map(([key, gap]) => {
-            const { title, left } = GAP_WORDS[gap.reason] ?? {
-              title: gap.isOpen
-                ? 'Some activity is not being recorded'
-                : 'Some activity was not recorded',
-              left: `Salidium could not keep up${gap.event ? ` (${gap.event})` : ''}`,
-            };
+            const { title, left } = GAP_WORDS[gap.reason] ?? lost(gap);
             return (
               <li key={key}>
                 <span>
                   <b>{title}</b>
                   {gap.firstDroppedAt && <small>{say.listed(gap.firstDroppedAt, now)}</small>}
-                  <span>{left}.</span>
+                  {left && <span>{left}.</span>}
                 </span>
               </li>
             );
