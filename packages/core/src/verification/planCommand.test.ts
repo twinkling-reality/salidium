@@ -123,6 +123,7 @@ describe('the steps of a command', () => {
       'bash -c "$SETUP; npm test"',
       'bash <<E\n$SETUP\nnpm test\nE\n',
       `${'true; '.repeat(2100)}npm test`,
+      `npm test${' | cat'.repeat(2100)}`,
     ])
       expect(planOf(command)).toMatchObject({ damaged: true });
   });

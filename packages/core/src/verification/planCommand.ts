@@ -379,10 +379,7 @@ class Planner {
     let bad: Shell | undefined;
     let reached: Joint = '';
     for (const { node, joint } of items) {
-      if (this.steps >= MAX_STEPS) {
-        this.isDamaged = true;
-        break;
-      }
+      if (this.isTooLong()) break;
       const start = reached === '&&' ? good : reached === '||' ? bad : this.shell;
       const before = start ?? this.shell;
       this.shell = before;
@@ -405,6 +402,12 @@ class Planner {
     return out.length === 1 && only && !only.stops && only.joint !== '&'
       ? only.plan
       : { is: 'list', items: out };
+  }
+
+  private isTooLong(): boolean {
+    if (this.steps < MAX_STEPS) return false;
+    this.isDamaged = true;
+    return true;
   }
 
   /** What a step leaves where it ended well, and where it failed. Without one it cannot have. */
@@ -539,11 +542,13 @@ class Planner {
     const { words: end } = last ? this.where.of(last, this.around) : this.around;
     const streams = this.where.ofPipe(nodes, end);
     const { shell } = this;
-    const plans = nodes.map((part, index) => {
-      if (part === last) return this.node(part);
+    const plans: Plan[] = [];
+    for (const [index, part] of nodes.entries()) {
+      if (this.isTooLong()) break;
+      const plan = () => this.node(part);
       const words = streams[index] ?? end;
-      return this.within({ words }, () => this.apart(() => this.node(part)));
-    });
+      plans.push(part === last ? plan() : this.within({ words }, () => this.apart(plan)));
+    }
     // Zsh runs the last part itself, and bash in a shell of its own.
     this.shell = meet(shell, this.shell);
     return { is: 'pipe', parts: plans, ...(shell.pipefail ? { anyFails: true } : {}) };
