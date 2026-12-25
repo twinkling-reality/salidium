@@ -30,6 +30,8 @@ interface ListState {
   found?: { readonly of: string; readonly all: Found };
   /** The word whose search did not come to its end, and why, as a sentence. */
   failed?: { readonly of: string; readonly why: string };
+  /** The word whose search goes on for long enough that the page says so. */
+  slow?: string;
   /** Folds that the person opened. */
   open: readonly string[];
 }
@@ -43,6 +45,7 @@ const EMPTY: ListState = {
   word: '',
   found: undefined,
   failed: undefined,
+  slow: undefined,
   open: [],
 };
 /** It outlives the page of the list, so that going back leads to the place where one was. */

@@ -7,6 +7,11 @@ import { useList } from './useSessions.ts';
 
 /** So long the search waits for the next letter. */
 const QUIET = 150;
+/**
+ * So long a search goes on before the page says how far it is. Below a second nobody loses their
+ * thought (Nielsen, Usability Engineering, 1993), and a line that comes and goes would disturb it.
+ */
+const SLOW = 1_000;
 const wordOf = (typed: string) => typed.trim().replace(/\s+/g, ' ');
 
 /** Two answers of one search as one. The numbers of sessions belong to the part that each looked at. */
@@ -37,7 +42,7 @@ export function useSearch(): void {
   const { client } = useAround();
   const word = useList((s) => wordOf(s.word));
   useEffect(() => {
-    useList.setState(word ? { failed: undefined } : { failed: undefined, found: undefined });
+    useList.setState({ failed: undefined, slow: undefined, ...(word ? {} : { found: undefined }) });
     if (!word) return;
     const stop = new AbortController();
     const timer = setTimeout(() => {
@@ -49,8 +54,10 @@ export function useSearch(): void {
         }));
       });
     }, QUIET);
+    const slow = setTimeout(() => useList.setState({ slow: word }), QUIET + SLOW);
     return () => {
       clearTimeout(timer);
+      clearTimeout(slow);
       stop.abort();
     };
   }, [client, word]);
@@ -61,15 +68,18 @@ export function useFound() {
   const word = useList((s) => wordOf(s.word));
   const found = useList((s) => s.found);
   const failed = useList((s) => s.failed);
+  const slow = useList((s) => s.slow);
   const answer = word && found?.of === word ? found.all : undefined;
   const why = word && failed?.of === word ? failed.why : undefined;
+  const isRunning = word !== '' && !why && (!answer || answer.next !== undefined);
   return {
     word,
     /** The answer for this word, also when only a part of the sessions is searched yet. */
     answer,
     /** Why the search did not come to its end. */
     why,
-    isRunning: word !== '' && !why && (!answer || answer.next !== undefined),
+    isRunning,
+    isSlow: isRunning && slow === word,
     /** What the rows show: this answer, or the one for the word before. */
     shown: word ? found : undefined,
   };

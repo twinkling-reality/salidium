@@ -47,7 +47,7 @@ async function open(
     total?: number;
     waiting?: number;
     now?: number;
-    find?: (word: string, after: string | null) => Found | undefined;
+    find?: (word: string, after: string | null) => Found | Promise<Found> | undefined;
   } = {},
 ) {
   const held = new Map(sessions.map((one) => [one.id, one]));
@@ -99,7 +99,7 @@ async function open(
       return Response.json(lines);
     }
     if (pathname === '/api/sessions/find') {
-      const found = find?.(searchParams.get('q') ?? '', searchParams.get('after'));
+      const found = await find?.(searchParams.get('q') ?? '', searchParams.get('after'));
       return found ? Response.json(found) : new Response(null, { status: 500 });
     }
     if (pathname.endsWith('/put-away')) return new Response(null, { status: daemon.putAway });
@@ -921,11 +921,36 @@ describe('the search in all sessions', () => {
     await page.until(() => page.html().includes('<mark>'));
     expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual(['GET find?q=cent']);
     await type('euro');
-    // The rows of the word before stay until there are new ones, and nobody takes them for its result.
+    // The rows of the word before stay until there are new ones, and the line over them names it.
     expect(page.html()).toContain('<mark>cent</mark>');
-    expect(textOf(page.html())).not.toContain(say.found(answers.cent as Found));
-    expect(textOf(page.html())).toContain(say.searching(0, summaries.length));
+    expect(textOf(page.html())).toContain(say.found(answers.cent as Found));
+    expect(page.html()).toContain('aria-busy="true"');
     await page.until(() => textOf(page.html()).includes(say.found(answers.euro as Found)));
+  });
+
+  it('says how far a search is only when it takes long', async () => {
+    const first = found([hit(passed.page.id)], { of: 2, next: 'x' });
+    const waits: Array<(answer: Found) => void> = [];
+    const page = await open(summaries, {
+      find: () => new Promise((done) => waits.push(done)),
+    });
+    const text = () => textOf(page.html());
+    const nothing = say.searching(0, summaries.length) ?? 'none';
+    const begins = Date.now();
+    await type('cent');
+    await page.until(() => waits.length === 1);
+    expect(text()).toContain(say.many(summaries.length, 'session'));
+    expect(text()).not.toContain(nothing);
+    await page.until(() => text().includes(nothing));
+    expect(Date.now() - begins).toBeGreaterThanOrEqual(1_000);
+    // A part of the answer says how far it is at once now, because it is slow already.
+    await act(async () => waits[0]?.(first));
+    await page.until(() => waits.length === 2);
+    expect(text()).toContain(say.found(first));
+    expect(text()).toContain(say.searching(2, summaries.length));
+    await act(async () => waits[1]?.(found([], { of: 1 })));
+    await page.until(() => !page.html().includes('aria-busy="true"'));
+    expect(text()).not.toContain(say.searching(2, summaries.length));
   });
 
   it('says that the search failed, over all sessions, as long as its word stands in the field', async () => {
@@ -935,7 +960,7 @@ describe('the search in all sessions', () => {
     const rows = () => groupsOf(page.html()).flatMap(([, list]) => list).length;
     const every = rows();
     await type('euro');
-    expect(textOf(page.html())).toContain(say.searching(0, summaries.length));
+    expect(textOf(page.html())).toContain(say.many(summaries.length, 'session'));
     await page.until(() => textOf(page.html()).includes(why));
     expect(textOf(page.html())).toContain(say.unfound(summaries.length, summaries.length));
     expect(rows()).toBe(every);
