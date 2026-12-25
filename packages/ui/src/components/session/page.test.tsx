@@ -1333,6 +1333,20 @@ describe('asking for the page again', () => {
     paced.stop();
   });
 
+  it('goes on asking when the clock of the computer is set back', async () => {
+    let asked = 0;
+    const paced = pace(async () => {
+      asked += 1;
+    });
+    paced.sign(0);
+    await vi.advanceTimersByTimeAsync(0);
+    vi.setSystemTime(Date.now() - 2 * 3_600_000);
+    paced.sign(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked).toBe(2);
+    paced.stop();
+  });
+
   it('never asks twice at the same time, and not after the page is closed', async () => {
     let answer = () => {};
     let asked = 0;

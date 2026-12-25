@@ -24,7 +24,8 @@ const AFTER_ERROR = 10_000;
 
 /**
  * Asks at once, or when the pause since the last time is over. After the last sign it asks once
- * more, because the last entry of a request is the one that must not be missed.
+ * more, because the last entry of a request is the one that must not be missed. The clock of the
+ * computer can be set back while the page is open, so this one counts from when it was loaded.
  */
 export function pace(ask: () => Promise<unknown>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -35,7 +36,7 @@ export function pace(ask: () => Promise<unknown>) {
   const plan = (at: number, more: boolean) => {
     if (stopped || at >= due) return;
     clearTimeout(timer);
-    const wait = at - Date.now();
+    const wait = at - performance.now();
     if (wait <= 0 && !busy) {
       void run(more);
       return;
@@ -46,16 +47,16 @@ export function pace(ask: () => Promise<unknown>) {
   };
   const run = async (more: boolean) => {
     due = Number.POSITIVE_INFINITY;
-    if (busy) return plan(Date.now(), more);
+    if (busy) return plan(performance.now(), more);
     busy = true;
-    last = Date.now();
+    last = performance.now();
     await ask();
     busy = false;
-    if (more) plan(Date.now() + ONCE_MORE, false);
+    if (more) plan(performance.now() + ONCE_MORE, false);
   };
   return {
     /** Something may have changed. It asks not sooner than `pause` after the last time. */
-    sign: (pause: number) => plan(Math.max(Date.now(), last + pause), true),
+    sign: (pause: number) => plan(Math.max(performance.now(), last + pause), true),
     stop: () => {
       stopped = true;
       clearTimeout(timer);
