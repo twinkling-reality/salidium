@@ -49,8 +49,8 @@ interface Item {
   result?: string;
   /** The turn at whose end these words stood, when they do not stand there as a message already. */
   endOf?: string;
-  /** What a helper told the agent. */
-  isReport?: true;
+  /** What this helper told the agent. */
+  reportOf?: string;
 }
 
 /** What comes of this work, unless it is given up first. A drive that is away never answers. */
@@ -218,7 +218,7 @@ export async function conversationText(
   let plan: Item | undefined;
   const helpers = new Map<string, { item: Item; steps: Set<string> }>();
   /** Reports that stand there already, most of them as the result of the call. */
-  const reports: string[] = [];
+  const reports: Array<{ helper: string | undefined; text: string }> = [];
   // The first entry of a session has the number 0.
   let seq = -1;
   /**
@@ -283,7 +283,8 @@ export async function conversationText(
         const item = calls.get(event.callId);
         if (!item || (item.result && event.source.channel === 'hook')) break;
         const kept = resultText(event.result);
-        if (event.result.kind === 'subagent') reports.push(kept);
+        if (event.result.kind === 'subagent')
+          reports.push({ helper: event.result.agentId, text: kept });
         const text = askedPerson.has(event.callId) ? await whole(event, kept) : kept;
         item.result = `--- result${isError(event) ? ' (error)' : ''}\n${text || '(nothing)'}`;
         break;
@@ -312,7 +313,7 @@ export async function conversationText(
             ts: event.ts,
             kind: 'helper reports',
             text: event.lastMessage.trim(),
-            isReport: true,
+            reportOf: event.subagentId,
           });
         break;
       case 'compaction': {
@@ -344,16 +345,19 @@ export async function conversationText(
     steps: { size },
   } of helpers.values())
     item.result = `(${size} ${size === 1 ? 'step' : 'steps'} of this helper, not part of this text)`;
-  const isNew = ({ endOf: turn, isReport, text }: Item) => {
+  const isNew = ({ endOf: turn, reportOf: helper, text }: Item) => {
     if (turn !== undefined) {
       if (spoken.get(turn)?.some((words) => words.endsWith(endOf(text)))) return false;
       speak(turn, text);
     }
-    if (!isReport) return true;
+    if (helper === undefined) return true;
     const begin = text.slice(0, REPORT_BEGIN);
-    if (reports.some((report) => report.includes(begin))) return false;
-    reports.push(begin);
-    return true;
+    // Two helpers can say the same. Not every call says which one it started.
+    const isTold = reports.some(
+      (told) => (told.helper ?? helper) === helper && told.text.includes(begin),
+    );
+    if (!isTold) reports.push({ helper, text: begin });
+    return !isTold;
   };
   // What a hook tells comes in earlier than what stands in the provider's record. OpenCode gives the
   // words before a call the time of the whole step, a later one: mend that before it is offered.

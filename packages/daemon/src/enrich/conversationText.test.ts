@@ -339,6 +339,38 @@ Then: all are gone
     expect(text).toContain('--- result\n');
   });
 
+  it('keeps the report of each helper, also when two say the same', async () => {
+    const ends = (subagentId: string, lastMessage: string, channel?: string) =>
+      at('10:00:03', 'subagent.ended', { subagentId, lastMessage }, channel);
+    const { text } = await conversationText([
+      at('10:00:01', 'tool.called', {
+        callId: 'c1',
+        toolName: 'Agent',
+        title: 'Look',
+        input: { kind: 'subagent' },
+      }),
+      at('10:00:02', 'tool.completed', {
+        callId: 'c1',
+        toolName: 'Agent',
+        isError: false,
+        result: {
+          kind: 'subagent',
+          status: 'completed',
+          agentId: 'a1',
+          summaryExcerpt: 'Finished: 3 of 9. Nothing was found.',
+        },
+      }),
+      ends('a1', 'Finished: 3 of 9. Nothing was found.', 'hook'),
+      ends('a2', 'Nothing was found.', 'hook'),
+      ends('a3', 'Nothing was found.', 'hook'),
+      ends('a3', 'Nothing was found.'),
+    ]);
+    expect(text.split('\n\n').slice(1)).toEqual([
+      '[2] 10:00:03 helper reports\nNothing was found.',
+      '[3] 10:00:03 helper reports\nNothing was found.\n',
+    ]);
+  });
+
   it('names the steps that the agent wrote down, with what is still open', async () => {
     const call = (callId: string, toolName: string, title: string) =>
       at('10:00:01', 'tool.called', { callId, toolName, title, input: { kind: 'plan' } });
