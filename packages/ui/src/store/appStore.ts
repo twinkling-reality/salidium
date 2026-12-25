@@ -1,21 +1,14 @@
-import { applyEvent, type RunState, reviveState } from '@salidium/core';
 import type {
   DaemonInfo,
   ExplainerSettings,
   ExplainerSettingsRequest,
-  Facet,
   OperationalConfigPatch,
   OperationsOverview,
   PersonalizationSettings,
-  PersonalizationSettingsRequest,
-  PersonalizedExplanation,
-  SemanticChange,
-  SessionList,
   SessionSummary,
   StorageCompactResult,
   StorageDeletionResult,
   StorageDeletionScope,
-  StoredEvent,
 } from '@salidium/protocol';
 import { create } from 'zustand';
 import {
@@ -28,41 +21,19 @@ import {
   tokenRefused,
 } from '../api/client.ts';
 import {
-  type CanvasStyleConfig,
-  DEFAULT_CANVAS_STYLE_CONFIG,
-  loadCanvasStyleConfig,
-  resetCanvasPalette,
-  saveCanvasStyleConfig,
-} from '../lib/visualPresets.ts';
-import {
-  ALL_FACETS,
-  byTime,
   type ConnectionStatus,
   errorMessage,
-  type LiveError,
-  type LiveSession,
-  merged,
   notRemoved,
   type OperationsAction,
-  type SessionSearch,
   sortIds,
 } from './sessionStoreHelpers.ts';
 import {
   type AppearancePreferences,
   applyAppearance,
   applyTheme,
-  CANVAS_BLAST_KEY,
-  CANVAS_DENSITY_KEY,
-  CANVAS_LENS_KEY,
-  CANVAS_VERIF_KEY,
-  type CanvasDensity,
-  type CanvasLens,
   DEFAULT_APPEARANCE,
-  type HistoryMode,
   INGEST_KEY,
   type PanelId,
-  REWIND_KEY,
-  SIDE_FOLDS_KEY,
   SIDEBAR_KEY,
   SINGLE_KEYS_KEY,
   STATS_KEY,
@@ -70,9 +41,6 @@ import {
   storageGet,
   storageSet,
   storedAppearance,
-  storedCanvasDensity,
-  storedCanvasLens,
-  storedFolds,
   storedTheme,
   THEME_KEY,
   type Theme,
@@ -81,27 +49,15 @@ import {
 
 export type SettingsTab = 'appearance' | 'models' | 'storage';
 
-export {
-  ALL_FACETS,
-  byTime,
-  type ConnectionStatus,
-  type LiveError,
-  type LiveSession,
-  type OperationsAction,
-  type SessionSearch,
-} from './sessionStoreHelpers.ts';
+export type { ConnectionStatus, LiveError, OperationsAction } from './sessionStoreHelpers.ts';
 export {
   type AccentColor,
   APPEARANCE_KEY,
   type AppearancePreferences,
-  type CanvasDensity,
-  type CanvasLens,
   type ColorExpression,
   type ContrastMode,
   DEFAULT_APPEARANCE,
-  type HistoryMode,
   type InterfaceDensity,
-  NOTHING_RECORDED,
   type PanelId,
   type SurfaceTheme,
   type Theme,
@@ -115,39 +71,20 @@ interface AppState {
   panel: PanelId | undefined;
   openPanel(panel: PanelId): void;
   closePanel(): void;
-  askInitialQuery: string | undefined;
-  askNonce: number;
-  openAsk(query?: string): void;
   sidebarOpen: boolean;
   statsOpen: boolean;
   ingestOpen: boolean;
   ingestFocus: 'storage' | 'operations' | undefined;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
-  canvasInspectorOpen: boolean;
-  rewindOpen: boolean;
-  toggleRewind(): void;
-  sessionQuery: string;
-  sessionSearch: SessionSearch | undefined;
-  folded: string[];
-  historyMode: HistoryMode;
-  historyKinds: Facet[];
   theme: Theme;
   appearance: AppearancePreferences;
-  /** Shortcuts that are one bare key, such as `h` for the history. */
+  /** Shortcuts that are one bare key, such as `j` for the next session. */
   singleKeyShortcuts: boolean;
-  canvasLens: CanvasLens;
-  canvasDensity: CanvasDensity;
-  canvasBlastRadius: boolean;
-  canvasVerification: boolean;
-  canvasStyleConfig: CanvasStyleConfig;
   sessions: Record<string, SessionSummary>;
   sessionOrder: string[];
   sessionsLoaded: boolean;
   listConnection: ConnectionStatus;
-  selectedId: string | undefined;
-  live: Record<string, LiveSession>;
-  liveErrors: Record<string, LiveError | undefined>;
   rawOpen: { sessionId: string; eventId: string } | undefined;
   explainer: ExplainerSettings | undefined;
   operations: OperationsOverview | undefined;
@@ -157,9 +94,6 @@ interface AppState {
   operationsPending: OperationsAction | undefined;
   operationsActionError: string | undefined;
   personalization: PersonalizationSettings | undefined;
-  personalizationLoading: boolean;
-  personalizationLoadError: string | undefined;
-  personalized: Record<string, PersonalizedExplanation | undefined>;
   daemonError: { message: string; unreachable: boolean } | undefined;
   /** Whose key the daemon refused: the owner's, or that of a paired device. */
   authRejected: false | AuthRealm;
@@ -184,9 +118,7 @@ interface AppState {
   compactStorage(): Promise<StorageCompactResult>;
   loadPersonalization(): void;
   setExplainerSettings(settings: ExplainerSettingsRequest): void;
-  savePersonalization(settings: PersonalizationSettingsRequest): Promise<void>;
   deletePersonalization(): Promise<void>;
-  personalizeSession(sessionId: string): Promise<void>;
   toggleSidebar(): void;
   toggleStats(): void;
   toggleIngest(): void;
@@ -195,35 +127,14 @@ interface AppState {
   openSettings(tab?: SettingsTab): void;
   closeSettings(): void;
   toggleSettings(tab?: SettingsTab): void;
-  setCanvasInspectorOpen(open: boolean): void;
-  setSessionQuery(q: string): void;
-  setSessionSearch(result: SessionList): void;
-  toggleFold(group: string): void;
-  setHistoryMode(mode: HistoryMode): void;
-  setHistoryKinds(kinds: Facet[]): void;
   setTheme(theme: Theme): void;
   setAppearance(patch: Partial<AppearancePreferences>): void;
   setSingleKeyShortcuts(on: boolean): void;
   resetAppearance(): void;
   syncStoredAppearance(): void;
-  setCanvasLens(lens: CanvasLens): void;
-  setCanvasDensity(density: CanvasDensity): void;
-  toggleCanvasBlastRadius(): void;
-  toggleCanvasVerification(): void;
-  updateCanvasStyleConfig(patch: Partial<CanvasStyleConfig>): void;
-  resetCanvasStyleConfig(): void;
-  resetCanvasPaletteConfig(): void;
-  upsertSessions(list: SessionSummary[]): void;
   removeSession(id: string): void;
-  select(id: string | undefined): void;
   setListConnection(s: ConnectionStatus): void;
   setDaemonError(e: { message: string; unreachable: boolean } | undefined): void;
-  setLiveError(id: string, e: LiveError | undefined): void;
-  initLive(id: string, state: RunState, changes: SemanticChange[]): void;
-  applyEvents(id: string, events: StoredEvent[], changes: SemanticChange[]): void;
-  setLiveConnection(id: string, s: ConnectionStatus): void;
-  setScrub(id: string, scrub: LiveSession['scrub']): void;
-  markSeen(id: string): void;
   openRaw(sessionId: string, eventId: string): void;
   closeRaw(): void;
 }
@@ -236,8 +147,6 @@ let operationsLoadGeneration = 0;
 export const useAppStore = create<AppState>((set, get) => ({
   api: undefined,
   panel: undefined,
-  askInitialQuery: undefined,
-  askNonce: 0,
   sidebarOpen: storageGet(SIDEBAR_KEY) !== '0',
   statsOpen: storageGet(STATS_KEY) === '1',
   ingestOpen: storageGet(INGEST_KEY) === '1',
@@ -249,28 +158,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       : storageGet(STATS_KEY) === '1'
         ? 'models'
         : 'appearance',
-  canvasInspectorOpen: false,
-  rewindOpen: storageGet(REWIND_KEY) === '1',
-  sessionQuery: '',
-  sessionSearch: undefined,
-  folded: storedFolds(),
-  historyMode: 'off',
-  historyKinds: [...ALL_FACETS],
   theme: storedTheme(),
   appearance: storedAppearance(),
   singleKeyShortcuts: storageGet(SINGLE_KEYS_KEY) !== '0',
-  canvasLens: storedCanvasLens(),
-  canvasDensity: storedCanvasDensity(),
-  canvasBlastRadius: storageGet(CANVAS_BLAST_KEY) !== '0',
-  canvasVerification: storageGet(CANVAS_VERIF_KEY) !== '0',
-  canvasStyleConfig: loadCanvasStyleConfig(),
   sessions: {},
   sessionOrder: [],
   sessionsLoaded: false,
   listConnection: 'connecting',
-  selectedId: undefined,
-  live: {},
-  liveErrors: {},
   rawOpen: undefined,
   explainer: undefined,
   operations: undefined,
@@ -280,25 +174,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   operationsPending: undefined,
   operationsActionError: undefined,
   personalization: undefined,
-  personalizationLoading: false,
-  personalizationLoadError: undefined,
-  personalized: {},
   daemonError: undefined,
   authRejected: lostAccess() && 'companion-readonly',
   authRealm: getAuthRealm(),
 
   openPanel: (panel) => set({ panel }),
   closePanel: () => set({ panel: undefined }),
-  openAsk: (query) =>
-    set((s) => ({
-      panel: 'ask',
-      askInitialQuery: query?.trim() || undefined,
-      askNonce: s.askNonce + 1,
-      settingsOpen: false,
-      statsOpen: false,
-      ingestOpen: false,
-      historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
-    })),
 
   setToken: (token, realm) => {
     personalizationLoadGeneration++;
@@ -324,9 +205,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       collectionError: undefined,
       operationsPending: undefined,
       operationsActionError: undefined,
-      personalizationLoading: false,
-      personalizationLoadError: undefined,
-      personalized: {},
     });
   },
   unauthorized: () => {
@@ -344,8 +222,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       api: undefined,
       authRealm: 'owner',
       authRejected: rejectedRealm,
-      live: {},
-      liveErrors: {},
       rawOpen: undefined,
       explainer: undefined,
       operations: undefined,
@@ -355,9 +231,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       operationsPending: undefined,
       operationsActionError: undefined,
       personalization: undefined,
-      personalizationLoading: false,
-      personalizationLoadError: undefined,
-      personalized: {},
     });
   },
   loadExplainer: () => {
@@ -581,15 +454,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       const result = await api.deleteStorage(scope, expectedSessions);
       const operations = await api.operations();
       // The stream tells the list which sessions are gone. Of all of them it need not hear.
-      const none = { sessions: {}, sessionOrder: [], live: {}, liveErrors: {}, personalized: {} };
       if (request === operationsLoadGeneration && api === get().api)
         set({
           operations,
           operationsPending: undefined,
           operationsActionError: notRemoved(result),
-          ...(scope.kind === 'all'
-            ? { ...none, sessionSearch: undefined, selectedId: undefined, rawOpen: undefined }
-            : {}),
+          ...(scope.kind === 'all' ? { sessions: {}, sessionOrder: [], rawOpen: undefined } : {}),
         });
       return result;
     } catch (error) {
@@ -629,27 +499,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const api = get().api;
     if (!api) return;
     const request = ++personalizationLoadGeneration;
-    set({ personalizationLoading: true, personalizationLoadError: undefined });
     void api.personalizationSettings().then(
       (personalization) => {
         if (request !== personalizationLoadGeneration || api !== get().api) return;
-        const previous = get().personalization;
-        set({
-          personalization,
-          personalizationLoading: false,
-          personalizationLoadError: undefined,
-          ...(previous && previous.revision !== personalization.revision
-            ? { personalized: {} }
-            : {}),
-        });
+        set({ personalization });
       },
-      () => {
-        if (request !== personalizationLoadGeneration || api !== get().api) return;
-        set({
-          personalizationLoading: false,
-          personalizationLoadError: 'Could not load saved terms.',
-        });
-      },
+      () => {},
     );
   },
   setExplainerSettings: (change) => {
@@ -662,25 +517,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       () => set({ explainer: previous }),
     );
   },
-  savePersonalization: async (profile) => {
-    const api = get().api;
-    const current = get().personalization;
-    if (!api || !current) throw new Error('personalization is not loaded');
-    personalizationLoadGeneration++;
-    try {
-      const personalization = await api.setPersonalizationSettings(profile, current.revision);
-      set({
-        personalization,
-        personalizationLoading: false,
-        personalizationLoadError: undefined,
-        personalized: {},
-      });
-    } catch (err) {
-      if (err instanceof Error && 'status' in err && err.status === 409)
-        get().loadPersonalization();
-      throw err;
-    }
-  },
   deletePersonalization: async () => {
     const api = get().api;
     const current = get().personalization;
@@ -688,31 +524,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     personalizationLoadGeneration++;
     try {
       const personalization = await api.deletePersonalizationSettings(current.revision);
-      set({
-        personalization,
-        personalizationLoading: false,
-        personalizationLoadError: undefined,
-        personalized: {},
-      });
+      set({ personalization });
     } catch (err) {
       if (err instanceof Error && 'status' in err && err.status === 409)
         get().loadPersonalization();
       throw err;
     }
-  },
-  personalizeSession: async (sessionId) => {
-    const api = get().api;
-    if (!api) throw new Error('daemon is not connected');
-    const presentation = await api.personalizedPresentation(sessionId);
-    const currentProfile = get().personalization;
-    const currentExplanation = get().live[sessionId]?.state.explained;
-    if (
-      !currentProfile ||
-      presentation.profileRevision !== currentProfile.revision ||
-      presentation.basedOnSeq !== currentExplanation?.basedOnSeq
-    )
-      throw new Error('the explanation changed while personalization was running');
-    set((state) => ({ personalized: { ...state.personalized, [sessionId]: presentation } }));
   },
   setTheme: (theme) => {
     storageSet(THEME_KEY, theme);
@@ -738,7 +555,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextAppearance: AppearancePreferences = { ...DEFAULT_APPEARANCE };
     storageSet(THEME_KEY, nextTheme);
     saveAppearance(nextAppearance);
-    saveCanvasStyleConfig(DEFAULT_CANVAS_STYLE_CONFIG);
     withAtomicTheming(
       () => {
         applyTheme(nextTheme);
@@ -749,8 +565,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       theme: nextTheme,
       appearance: nextAppearance,
-      canvasStyleConfig: DEFAULT_CANVAS_STYLE_CONFIG,
-      canvasInspectorOpen: false,
     });
   },
   syncStoredAppearance: () => {
@@ -765,62 +579,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
     set({ theme, appearance });
   },
-  setCanvasLens: (canvasLens) => {
-    storageSet(CANVAS_LENS_KEY, canvasLens);
-    set({ canvasLens });
-  },
-  setCanvasDensity: (canvasDensity) => {
-    storageSet(CANVAS_DENSITY_KEY, canvasDensity);
-    set({ canvasDensity });
-  },
-  toggleCanvasBlastRadius: () =>
-    set((s) => {
-      const canvasBlastRadius = !s.canvasBlastRadius;
-      storageSet(CANVAS_BLAST_KEY, canvasBlastRadius ? '1' : '0');
-      return { canvasBlastRadius };
-    }),
-  toggleCanvasVerification: () =>
-    set((s) => {
-      const canvasVerification = !s.canvasVerification;
-      storageSet(CANVAS_VERIF_KEY, canvasVerification ? '1' : '0');
-      return { canvasVerification };
-    }),
-  updateCanvasStyleConfig: (patch) =>
-    set((s) => {
-      const canvasStyleConfig: CanvasStyleConfig = {
-        ...s.canvasStyleConfig,
-        ...patch,
-        sections: {
-          ...s.canvasStyleConfig.sections,
-          ...(patch.sections ?? {}),
-        },
-      };
-      saveCanvasStyleConfig(canvasStyleConfig);
-      return { canvasStyleConfig };
-    }),
-  resetCanvasStyleConfig: () =>
-    set(() => {
-      saveCanvasStyleConfig(DEFAULT_CANVAS_STYLE_CONFIG);
-      return { canvasStyleConfig: DEFAULT_CANVAS_STYLE_CONFIG };
-    }),
-  resetCanvasPaletteConfig: () =>
-    set((s) => {
-      const canvasStyleConfig = resetCanvasPalette(s.canvasStyleConfig);
-      saveCanvasStyleConfig(canvasStyleConfig);
-      return { canvasStyleConfig };
-    }),
-  setCanvasInspectorOpen: (canvasInspectorOpen) => set({ canvasInspectorOpen }),
   toggleSidebar: () =>
     set((s) => {
       const sidebarOpen = !s.sidebarOpen;
       storageSet(SIDEBAR_KEY, sidebarOpen ? '1' : '0');
       return { sidebarOpen };
-    }),
-  toggleRewind: () =>
-    set((s) => {
-      const rewindOpen = !s.rewindOpen;
-      storageSet(REWIND_KEY, rewindOpen ? '1' : '0');
-      return { rewindOpen };
     }),
   openSettings: (tab) =>
     set((s) => {
@@ -837,9 +600,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         statsOpen,
         ingestOpen,
         ingestFocus: resolvedTab === 'storage' ? s.ingestFocus : undefined,
-        historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
-        panel:
-          s.panel === 'evidence' || s.panel === 'where' || s.panel === 'ask' ? undefined : s.panel,
+        panel: undefined,
       };
     }),
   closeSettings: () => {
@@ -875,11 +636,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           ? {
               ingestOpen: false,
               ingestFocus: undefined,
-              historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
-              panel:
-                s.panel === 'evidence' || s.panel === 'where' || s.panel === 'ask'
-                  ? undefined
-                  : s.panel,
+              panel: undefined,
             }
           : {}),
       };
@@ -897,11 +654,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(ingestOpen
           ? {
               statsOpen: false,
-              historyMode: s.historyMode === 'rail' ? 'off' : s.historyMode,
-              panel:
-                s.panel === 'evidence' || s.panel === 'where' || s.panel === 'ask'
-                  ? undefined
-                  : s.panel,
+              panel: undefined,
             }
           : {}),
       };
@@ -909,80 +662,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   openIngest: (focus) => {
     storageSet(INGEST_KEY, '1');
     storageSet(STATS_KEY, '0');
-    set((s) => ({
+    set({
       ingestOpen: true,
       ingestFocus: focus,
       statsOpen: false,
       settingsOpen: true,
       settingsTab: 'storage',
-      historyMode: 'off',
-      panel:
-        s.panel === 'evidence' || s.panel === 'where' || s.panel === 'ask' ? undefined : s.panel,
-    }));
+      panel: undefined,
+    });
   },
   clearIngestFocus: () => set({ ingestFocus: undefined }),
-  setSessionQuery: (sessionQuery) => set({ sessionQuery }),
-  toggleFold: (group) =>
-    set((s) => {
-      const folded = s.folded.includes(group)
-        ? s.folded.filter((g) => g !== group)
-        : [...s.folded, group];
-      storageSet(SIDE_FOLDS_KEY, JSON.stringify(folded));
-      return { folded };
-    }),
-  setHistoryMode: (historyMode) => set({ historyMode }),
-  setHistoryKinds: (historyKinds) =>
-    set({ historyKinds: historyKinds.length === 0 ? [...ALL_FACETS] : historyKinds }),
-
-  upsertSessions: (list) =>
-    set((s) => {
-      const sessions = merged(s.sessions, list);
-      return { sessions, sessionOrder: sortIds(sessions), sessionsLoaded: true };
-    }),
-  setSessionSearch: (result) =>
-    set((s) => {
-      if (result.query !== s.sessionQuery.trim()) return {};
-      const sessions = merged(s.sessions, result.sessions);
-      return {
-        sessions,
-        sessionOrder: sortIds(sessions),
-        sessionSearch: {
-          query: result.query,
-          ids: result.query ? result.sessions.map((x) => x.id) : undefined,
-          matched: result.matched,
-          total: result.total,
-        },
-      };
-    }),
   removeSession: (id) =>
     set((s) => {
       const sessions = { ...s.sessions };
       delete sessions[id];
-      const sessionOrder = sortIds(sessions);
-      const live = { ...s.live };
-      delete live[id];
-      const liveErrors = { ...s.liveErrors };
-      delete liveErrors[id];
-      const personalized = { ...s.personalized };
-      delete personalized[id];
-      const sessionSearch = s.sessionSearch
-        ? {
-            ...s.sessionSearch,
-            ids: s.sessionSearch.ids?.filter((item) => item !== id),
-          }
-        : undefined;
       return {
         sessions,
-        sessionOrder,
-        sessionSearch,
-        live,
-        liveErrors,
-        personalized,
+        sessionOrder: sortIds(sessions),
         rawOpen: s.rawOpen?.sessionId === id ? undefined : s.rawOpen,
-        selectedId: s.selectedId === id ? sessionOrder[0] : s.selectedId,
       };
     }),
-  select: (id) => set({ selectedId: id, rawOpen: undefined, askInitialQuery: undefined }),
   setListConnection: (listConnection) =>
     set((s) => ({
       listConnection,
@@ -997,66 +696,6 @@ export const useAppStore = create<AppState>((set, get) => ({
             : s.daemonError,
     })),
   setDaemonError: (daemonError) => set({ daemonError }),
-  setLiveError: (id, e) =>
-    set((s) => {
-      if (s.liveErrors[id] === e) return {};
-      return { liveErrors: { ...s.liveErrors, [id]: e } };
-    }),
-  initLive: (id, state, changes) =>
-    set((s) => ({
-      live: {
-        ...s.live,
-        [id]: {
-          state: reviveState(state),
-          revision: 1,
-          changes: [...changes].sort(byTime),
-          connection: 'connecting',
-          lastSeenSeq: s.live[id]?.lastSeenSeq ?? state.latestSeq,
-        },
-      },
-      liveErrors: s.liveErrors[id] ? { ...s.liveErrors, [id]: undefined } : s.liveErrors,
-    })),
-  applyEvents: (id, events, changes) => {
-    const cur = get().live[id];
-    if (!cur) return;
-    let applied = 0;
-    const known = cur.changes.length;
-    for (const e of events) {
-      const c = applyEvent(cur.state, e);
-      if (c.length) cur.changes.push(...c);
-      applied++;
-    }
-    if (applied > 0 && changes.length === 0) cur.changes.sort(byTime);
-    if (changes.length) {
-      const have = new Set(cur.changes.map((c) => `${c.seq}:${c.ordinal}`));
-      for (const c of changes) if (!have.has(`${c.seq}:${c.ordinal}`)) cur.changes.push(c);
-      cur.changes.sort(byTime);
-    }
-    if (applied === 0 && changes.length === 0) return;
-    // A new array when something was added, because the lists that show it are memoised on it.
-    const next = cur.changes.length > known ? [...cur.changes] : cur.changes;
-    set((s) => ({
-      live: { ...s.live, [id]: { ...cur, changes: next, revision: cur.revision + 1 } },
-    }));
-  },
-  setLiveConnection: (id, connection) =>
-    set((s) => {
-      const cur = s.live[id];
-      if (!cur) return {};
-      return { live: { ...s.live, [id]: { ...cur, connection } } };
-    }),
-  setScrub: (id, scrub) =>
-    set((s) => {
-      const cur = s.live[id];
-      if (!cur) return {};
-      return { live: { ...s.live, [id]: { ...cur, scrub } } };
-    }),
-  markSeen: (id) =>
-    set((s) => {
-      const cur = s.live[id];
-      if (!cur) return {};
-      return { live: { ...s.live, [id]: { ...cur, lastSeenSeq: cur.state.latestSeq } } };
-    }),
   openRaw: (sessionId, eventId) => set({ rawOpen: { sessionId, eventId } }),
   closeRaw: () => set({ rawOpen: undefined }),
 }));

@@ -1,11 +1,8 @@
-import { createInitialState } from '@salidium/core';
-import { EventBuilder } from '@salidium/core/testing';
 import type {
   EffectiveOperationalConfig,
   LocalAlertState,
   OperationsOverview,
   PersonalizationSettings,
-  PersonalizedExplanation,
 } from '@salidium/protocol';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../api/client.ts';
@@ -28,18 +25,6 @@ const profile = (revision: string, guidance: string): PersonalizationSettings =>
   enabled: guidance !== '',
   revision,
   profile: { guidance },
-});
-
-const presentation = (revision: string, basedOnSeq: number): PersonalizedExplanation => ({
-  basedOnSeq,
-  model: 'test-personalizer',
-  generatedAt: '2026-08-24T12:00:00.000Z',
-  profileRevision: revision,
-  what: { summary: 'The same factual summary.', currently: null },
-  why: { summary: 'A familiar explanation.', lanes: [], chain: ['One safe step'] },
-  how: { summary: 'A familiar method.', root: 'root', steps: ['One safe step'] },
-  approachChange: null,
-  analogies: { why: null, how: null },
 });
 
 const operationalConfig = (revision: number, queueAgeMinutes: number) =>
@@ -82,78 +67,32 @@ beforeEach(() => {
   useAppStore.setState(useAppStore.getInitialState(), true);
 });
 
-describe('personalization store lifecycle', () => {
-  it('does not let an older profile read overwrite a completed save', async () => {
+describe('the saved terms', () => {
+  it('stay deleted when an older read of them arrives late', async () => {
     let finishRead = (_value: PersonalizationSettings): void => undefined;
     const delayedRead = new Promise<PersonalizationSettings>((resolve) => {
       finishRead = resolve;
     });
     const api = {
       personalizationSettings: () => delayedRead,
-      setPersonalizationSettings: async () => profile('r2', 'kitchen'),
+      deletePersonalizationSettings: async () => profile('none', ''),
     } as unknown as ApiClient;
     useAppStore.setState({ api, personalization: profile('r1', 'soccer') });
 
     useAppStore.getState().loadPersonalization();
-    await useAppStore
-      .getState()
-      .savePersonalization({ enabled: true, profile: { guidance: 'kitchen' } });
+    await useAppStore.getState().deletePersonalization();
     finishRead(profile('r1', 'soccer'));
     await Promise.resolve();
 
-    expect(useAppStore.getState().personalization).toEqual(profile('r2', 'kitchen'));
+    expect(useAppStore.getState().personalization).toEqual(profile('none', ''));
   });
 
-  it('clears browser-only presentations when a newer profile revision is observed', async () => {
-    const api = {
-      personalizationSettings: async () => profile('r2', 'kitchen'),
-    } as unknown as ApiClient;
-    useAppStore.setState({
-      api,
-      personalization: profile('r1', 'soccer'),
-      personalized: { s1: presentation('r1', 4) },
-    });
-
-    useAppStore.getState().loadPersonalization();
-    await vi.waitFor(() => expect(useAppStore.getState().personalization?.revision).toBe('r2'));
-    expect(useAppStore.getState().personalized).toEqual({});
-  });
-
-  it('rejects a result when the explanation changed while generation was running', async () => {
-    const api = {
-      personalizedPresentation: async () => presentation('r1', 4),
-    } as unknown as ApiClient;
-    useAppStore.setState({
-      api,
-      personalization: profile('r1', 'soccer'),
-      live: {
-        s1: {
-          state: { explained: { basedOnSeq: 5 } },
-          revision: 1,
-          changes: [],
-          connection: 'open',
-          lastSeenSeq: 0,
-        },
-      } as never,
-    });
-
-    await expect(useAppStore.getState().personalizeSession('s1')).rejects.toThrow(
-      'explanation changed',
-    );
-    expect(useAppStore.getState().personalized).toEqual({});
-  });
-
-  it('drops daemon-owned and browser-only personalization after authorization is lost', () => {
-    useAppStore.setState({
-      api: {} as ApiClient,
-      personalization: profile('r1', 'soccer'),
-      personalized: { s1: presentation('r1', 4) },
-    });
+  it('go from the page when the daemon refuses the key', () => {
+    useAppStore.setState({ api: {} as ApiClient, personalization: profile('r1', 'soccer') });
 
     useAppStore.getState().unauthorized();
 
     expect(useAppStore.getState().personalization).toBeUndefined();
-    expect(useAppStore.getState().personalized).toEqual({});
   });
 });
 
@@ -297,7 +236,6 @@ describe('operations store lifecycle', () => {
     const api = {
       deleteStorage: async () => ({ removedSessions: 1, leftBehind }),
       operations: async () => operations(1, 30),
-      sessions: async () => [],
       info: async () => ({ home: '/tmp/salidium', providers: [] }),
     } as unknown as ApiClient;
     const said = 'Not removed: hook payloads set aside in spool/pending (EPERM).';
@@ -314,11 +252,9 @@ describe('operations store lifecycle', () => {
 
   it('leaves the list to the stream when a part of the sessions is deleted', async () => {
     const stays = { id: 'stays', cwd: '/other', row: { v: 1 }, away: '2026-08-24T12:00:00.000Z' };
-    const { row: _row, away: _away, ...plain } = stays;
     const api = {
       deleteStorage: async () => ({ removedSessions: 1 }),
       operations: async () => operations(1, 30),
-      sessions: async () => [plain],
     } as unknown as ApiClient;
     useAppStore.setState({ api, sessions: { stays } as never, sessionOrder: ['stays'] });
 
@@ -430,26 +366,5 @@ describe('atomic theme transitions', () => {
     expect(document.documentElement.dataset.expression).toBeUndefined();
     expect(document.documentElement.dataset.density).toBeUndefined();
     expect(document.documentElement.dataset.contrast).toBeUndefined();
-  });
-
-  it('publishes a new list of changes when an event adds one', () => {
-    const session = new EventBuilder('claude-code:live');
-    const id = session.sessionId;
-    const store = useAppStore.getState();
-    store.initLive(
-      id,
-      createInitialState({ sessionId: id, provider: 'claude-code', providerSessionId: 'live' }),
-      [],
-    );
-    const list = () => useAppStore.getState().live[id]?.changes;
-
-    const before = list();
-    store.applyEvents(
-      id,
-      [session.sessionStarted('/repo'), ...session.edit('edit-1', '/repo/a.ts', 3, 1)],
-      [],
-    );
-    expect(list()?.length).toBeGreaterThan(0);
-    expect(list()).not.toBe(before);
   });
 });

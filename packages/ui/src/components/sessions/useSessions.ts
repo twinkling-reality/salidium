@@ -69,13 +69,12 @@ function take(changed: Told, ids?: readonly string[]): void {
     for (const [id, one] of changed)
       if (one && !isOwnSummary(one)) sessions[id] = one;
       else delete sessions[id];
-    const isGone = (id?: string) => id !== undefined && id in s.sessions && !(id in sessions);
+    const raw = s.rawOpen?.sessionId;
     return {
       sessions,
       sessionOrder: sortIds(sessions),
       sessionsLoaded: true,
-      ...(isGone(s.selectedId) ? { selectedId: undefined } : {}),
-      ...(isGone(s.rawOpen?.sessionId) ? { rawOpen: undefined } : {}),
+      ...(raw && raw in s.sessions && !(raw in sessions) ? { rawOpen: undefined } : {}),
     };
   });
 }
