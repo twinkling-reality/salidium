@@ -7,6 +7,7 @@ import { SETTINGS_KEY } from '../../lib/shortcuts.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { DOCS, useDismiss } from '../Controls.tsx';
 import { DeleteSessionDialog } from '../DeleteSessionDialog.tsx';
+import { openExplorer } from '../explorer/place.ts';
 import { ByHand, notDone, say, useAround, useEscape } from './parts.tsx';
 
 const isDark = (theme: string) =>
@@ -121,6 +122,7 @@ export function More({
           {item(LABELS.light, () => setTheme(isDark(theme) ? 'light' : 'dark'))}
           {id && item(LABELS.list, toggleList, 'sp-wide-only')}
           {item(LABELS.keys, () => setKeys(!keys))}
+          {!paired && item(LABELS.explorer, openExplorer)}
           {item(
             <>
               {LABELS.settings} <kbd>{SETTINGS_KEY}</kbd>
