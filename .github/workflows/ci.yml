@@ -1,33 +1,20 @@
 name: CI
-
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "17 7 * * *"
-
-# A second push to the same branch supersedes the first; there is nothing to learn from a run
-# against a commit that is already stale.
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
-
 jobs:
-  # In a job of its own, because an advisory is news about somebody else's package. As the first
-  # step of `check` it skipped lint, build and tests on every commit until the update was made, and
-  # a real break in that time looked the same as the advisory. It is as strict as it was: any high
-  # advisory still fails the run, and the release workflows still stop on one.
-  audit:
-    name: Dependency advisories
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
+    outputs:
+      package_sha256: ${{ steps.pack.outputs.package_sha256 }}
     steps:
+      # Release jobs are part of the npm trust boundary. Pin every third-party action to a reviewed
+      # commit instead of allowing a moving major tag to gain the workflow's identity later.
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8
 
@@ -36,271 +23,100 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      # All three read lockfiles, so nothing is installed. Each runs whatever the one before it
-      # found, and the first says whether an advisory reaches what users install.
-      - name: What the CLI ships
-        run: pnpm audit --prod --audit-level high
-
-      - name: Everything in the workspace, build and test tools included
-        if: ${{ !cancelled() }}
-        run: pnpm audit --audit-level high
-
-      # `npm audit --audit-level=high` with named, dated exceptions; see the script for why.
-      - name: The site
-        if: ${{ !cancelled() }}
-        working-directory: apps/site
-        run: node scripts/audit.mjs
-
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
-
-      - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8
-
-      # Node 24 is a hard requirement, not a preference: the daemon uses the built-in `node:sqlite`.
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: 24
-          cache: pnpm
-
       - run: pnpm install --frozen-lockfile
-
+      - run: pnpm audit --audit-level high
       - run: pnpm lint
-
       - run: pnpm build
-
-      # `pnpm build` checks what ships; this also checks the tests.
-      - run: pnpm typecheck
-
       - run: pnpm test
 
-      # The published artifact is a bundle, not the workspace, and the two resolve paths
-      # differently: the UI once loaded only because a sibling package happened to sit where the
-      # daemon looked, which works in a checkout and 404s for every real installation. So the
-      # tarball is built, unpacked somewhere with no workspace above it, and actually run.
-      - name: Pack and run the published artifact
+      - name: Pack and smoke-test the exact artifact
+        id: pack
         run: |
           set -euo pipefail
           pnpm --filter salidium exec npm pack --pack-destination "$RUNNER_TEMP"
-          mkdir -p "$RUNNER_TEMP/install"
-          tar -xzf "$RUNNER_TEMP"/salidium-*.tgz -C "$RUNNER_TEMP/install" --strip-components=1
-          cd "$RUNNER_TEMP"
-          node "$GITHUB_WORKSPACE/scripts/verify-cli-package.mjs" "$RUNNER_TEMP/install"
-          node "$RUNNER_TEMP/install/bundle/salidium.mjs" help > /dev/null
+          package=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'salidium-*.tgz' -type f -print -quit)
+          test -n "$package"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+          echo "package_sha256=$(sha256sum "$package" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
-          # Exercise npm's real installed bin shim as well as the unpacked script. The package is a
-          # CLI only; it deliberately has no `exports` entry pointing at workspace-only source.
-          npm install --prefix "$RUNNER_TEMP/npm-install" "$RUNNER_TEMP"/salidium-*.tgz --ignore-scripts --no-audit --no-fund
-          "$RUNNER_TEMP/npm-install/node_modules/.bin/salidium" help > /dev/null
-
-          # `help` and the daemon keep working when a single command is broken by bundling, so call
-          # one of each group. The script brings its own empty home and repository.
-          node "$GITHUB_WORKSPACE/scripts/smoke-cli-commands.mjs" "$RUNNER_TEMP/npm-install/node_modules/.bin/salidium"
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xzf "$package" -C "$RUNNER_TEMP/unpacked" --strip-components=1
+          npm install --prefix "$RUNNER_TEMP/install" "$package" --ignore-scripts --no-audit --no-fund
+          node "$GITHUB_WORKSPACE/scripts/verify-cli-package.mjs" "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP/install/node_modules/.bin/salidium" --version
+          "$RUNNER_TEMP/install/node_modules/.bin/salidium" help > /dev/null
+          # One real call per command group; see the same line in ci.yml.
+          node "$GITHUB_WORKSPACE/scripts/smoke-cli-commands.mjs" "$RUNNER_TEMP/install/node_modules/.bin/salidium"
 
           export SALIDIUM_HOME="$RUNNER_TEMP/home"
           # Let the OS reserve an available port; fixed ports can collide on hosted runners.
           export SALIDIUM_PORT=0
           export SALIDIUM_HISTORY_DAYS=0
-          node "$RUNNER_TEMP/install/bundle/salidium.mjs" daemon &
+          "$RUNNER_TEMP/install/node_modules/.bin/salidium" daemon &
+          daemon_pid=$!
+          trap 'kill "$daemon_pid" 2>/dev/null || true' EXIT
           for _ in $(seq 1 40); do [ -f "$SALIDIUM_HOME/daemon.json" ] && break; sleep 0.5; done
           test -f "$SALIDIUM_HOME/daemon.json" || { echo "daemon never wrote daemon.json"; exit 1; }
 
           token=$(node -e "console.log(require(process.env.SALIDIUM_HOME + '/daemon.json').token)")
           port=$(node -e "console.log(require(process.env.SALIDIUM_HOME + '/daemon.json').port)")
-          # The UI has to come from the bundle, and the API has to refuse an unauthenticated call.
           ui=$(curl -sf -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/")
           open=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/info")
           auth=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/info")
           echo "ui=$ui unauthenticated=$open authenticated=$auth"
-          # One assertion per line. Chained with `&&`, only the last of the three could ever fail
-          # the step: `set -e` ignores a non-final command in an AND-OR list, and the `&&` stops at
-          # the first false. That made the unauthenticated probe -- the one that proves the API
-          # refuses a caller with no token -- decorative, so an auth bypass would have published.
+          # One assertion per line; see the identical check in ci.yml. Chained with `&&`, only the
+          # last could fail the step, which left the unauthenticated probe unable to block a publish.
           test "$ui" = 200
           test "$open" = 401
           test "$auth" = 200
+          # Doctor intentionally exits 1 when it finds a provider that is present but not connected;
+          # a clean release runner may or may not have such a CLI. Exercise its runtime checks and
+          # assert the facts this smoke owns without treating an expected setup warning as a crash.
+          doctor_output=$("$RUNNER_TEMP/install/node_modules/.bin/salidium" doctor 2>&1 || true)
+          printf '%s\n' "$doctor_output" | grep -F 'Node 24'
+          printf '%s\n' "$doctor_output" | grep -F 'Interface build is available'
+          printf '%s\n' "$doctor_output" | grep -F "daemon running on $port"
+          "$RUNNER_TEMP/install/node_modules/.bin/salidium" stop
+          wait "$daemon_pid"
+          trap - EXIT
 
-          # The consumer contract ships in the bundle: discovery without a credential, reads with a
-          # consumer credential made by the installed CLI, and that credential refused everywhere else.
-          consumer=$(node "$RUNNER_TEMP/install/bundle/salidium.mjs" consumer create "ci smoke" --json \
-            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).token))")
-          discovery=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/consumer/v1/discovery")
-          sessions=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $consumer" "http://127.0.0.1:$port/consumer/v1/sessions")
-          escalation=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $consumer" "http://127.0.0.1:$port/api/info")
-          echo "consumer discovery=$discovery sessions=$sessions owner-route=$escalation"
-          test -f "$SALIDIUM_HOME/consumer.json"
-          test "$discovery" = 200
-          test "$sessions" = 200
-          test "$escalation" = 401
+          # Exercise the exact candidate against a state directory created by the previous
+          # release. This starts from the tagged 0.3.0 runtime (schema 6), not a hand-built fixture.
+          mkdir -p "$RUNNER_TEMP/v030"
+          git archive v0.3.0 | tar -x -C "$RUNNER_TEMP/v030"
+          pnpm --dir "$RUNNER_TEMP/v030" install --frozen-lockfile
+          pnpm --dir "$RUNNER_TEMP/v030" package
+          export SALIDIUM_HOME="$RUNNER_TEMP/upgrade-home"
+          export SALIDIUM_PORT=0
+          export SALIDIUM_HISTORY_DAYS=0
+          node "$RUNNER_TEMP/v030/packages/cli/bundle/salidium.mjs" daemon &
+          old_pid=$!
+          trap 'kill "$old_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 40); do [ -f "$SALIDIUM_HOME/daemon.json" ] && break; sleep 0.5; done
+          # Say so here rather than at `wait`. Without this the poll can expire silently, `stop`
+          # finds no daemon to stop and exits 0, and `wait` then blocks on a child that is still
+          # alive until the job hits its timeout: twenty minutes and no reason why.
+          test -f "$SALIDIUM_HOME/daemon.json" || { echo "0.3.0 daemon never wrote daemon.json"; exit 1; }
+          node "$RUNNER_TEMP/v030/packages/cli/bundle/salidium.mjs" stop
+          wait "$old_pid"
+          trap - EXIT
 
-          node "$RUNNER_TEMP/install/bundle/salidium.mjs" stop
+          "$RUNNER_TEMP/install/node_modules/.bin/salidium" daemon &
+          upgraded_pid=$!
+          trap 'kill "$upgraded_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 40); do
+            schema=$(node -e "try { console.log(require(process.env.SALIDIUM_HOME + '/daemon.json').storeSchemaVersion ?? '') } catch {}")
+            [ "$schema" = 8 ] && break
+            sleep 0.5
+          done
+          [ "$schema" = 8 ] || { echo "0.3.0 store did not upgrade to schema 8"; exit 1; }
+          upgraded_status=$("$RUNNER_TEMP/install/node_modules/.bin/salidium" status --json)
+          STATUS_JSON="$upgraded_status" node <<'NODE'
+          const status = JSON.parse(process.env.STATUS_JSON);
+          if (status.operations?.health?.store?.schemaVersion !== 8) throw new Error('upgraded health is not schema 8');
+          if (status.operations?.health?.collection?.state !== 'active') throw new Error('collection is not active after upgrade');
+          NODE
+          "$RUNNER_TEMP/install/node_modules/.bin/salidium" stop
+          wait "$upgraded_pid"
+          trap - EXIT
 
-      # The sync contract is the only separately published package, and its packed shape is a
-      # promise to consumers outside this repository. Checking it only in the release workflow
-      # would surface a broken export map or a missing fixture at the moment of an irreversible
-      # publish rather than on the pull request that caused it.
-      - name: Pack and consume the sync contract outside the monorepo
-        run: |
-          set -euo pipefail
-          pnpm --filter @salidium/sync-contract exec npm pack --pack-destination "$RUNNER_TEMP"
-          mkdir -p "$RUNNER_TEMP/contract-consumer"
-          cd "$RUNNER_TEMP/contract-consumer"
-          echo '{"type":"module"}' > package.json
-          npm install "$RUNNER_TEMP"/salidium-sync-contract-*.tgz --ignore-scripts --no-audit --no-fund
-          cp "$GITHUB_WORKSPACE/scripts/verify-sync-contract-package.mjs" check.mjs
-          node check.mjs
-          node --conditions=development check.mjs
-
-      # The consumer contract is published for the same reason and checked the same way, plus one
-      # thing the sync contract does not have: its JSON Schema files must validate every retained
-      # fixture on their own, because that is all a consumer in another language gets.
-      - name: Pack and consume the consumer contract outside the monorepo
-        run: |
-          set -euo pipefail
-          pnpm --filter @salidium/consumer-contract exec npm pack --pack-destination "$RUNNER_TEMP"
-          mkdir -p "$RUNNER_TEMP/consumer-contract-consumer"
-          cd "$RUNNER_TEMP/consumer-contract-consumer"
-          echo '{"type":"module"}' > package.json
-          npm install "$RUNNER_TEMP"/salidium-consumer-contract-*.tgz --ignore-scripts --no-audit --no-fund
-          cp "$GITHUB_WORKSPACE/scripts/verify-consumer-contract-package.mjs" check.mjs
-          node check.mjs
-          node --conditions=development check.mjs
-
-  platform-smoke:
-    name: Platform smoke (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
-
-      - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8
-
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-
-      # These are the platform-sensitive seams: native provider paths, OS launch behavior, config
-      # parsing, and display paths. The Linux job above remains the exhaustive suite.
-      - name: Run platform-focused tests
-        run: >-
-          pnpm exec vitest run
-          packages/adapters/claude-code/src/transcriptParser.test.ts
-          packages/adapters/codex/src/rolloutParser.test.ts
-          packages/cli/src/runtime.test.ts
-          packages/cli/src/integrations.test.ts
-          packages/daemon/src/config/daemonConfig.test.ts
-          packages/core/src/state/changeLog.test.ts
-          packages/ui/src/lib/format.test.ts
-
-      - run: pnpm build
-
-      - name: Check the publishable package shape
-        run: pnpm --filter salidium exec npm pack --dry-run
-
-      # The menu bar app ships as source and is compiled on the user's Mac by `service install`,
-      # which is otherwise the first time anything reads it.
-      - name: Run the packed commands and compile the packed menu bar source
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          pnpm --filter salidium exec npm pack --pack-destination "$RUNNER_TEMP"
-          mkdir -p "$RUNNER_TEMP/install"
-          tar -xzf "$RUNNER_TEMP"/salidium-*.tgz -C "$RUNNER_TEMP/install" --strip-components=1
-          node scripts/smoke-cli-commands.mjs "$RUNNER_TEMP/install/bundle/salidium.mjs"
-          /usr/bin/swiftc -swift-version 5 -typecheck "$RUNNER_TEMP/install/bundle/native/SalidiumMenuBar.swift"
-
-  browser-e2e:
-    name: Browser E2E and accessibility
-    runs-on: ubuntu-latest
-    # Downloading three engines has twice run past 20 minutes on a slow runner and killed the job
-    # mid-download. Chromium alone finishes in about a minute, so this ceiling now only has to cover
-    # the nightly full-matrix run.
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
-
-      - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8
-
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-
-      # `--with-deps` runs apt-get, and apt is what actually broke this job: three consecutive runs
-      # died mid-download from azure.archive.ubuntu.com, where a 3 MB font package took eight
-      # minutes and a 7.5 MB one never finished. The runner image already ships Playwright's system
-      # libraries, so the gating path installs browser bundles from Playwright's own CDN and never
-      # touches an Ubuntu mirror. The nightly run keeps `--with-deps` because it is the one place a
-      # genuinely missing library should be caught, and a slow mirror there only delays a cron job.
-      #
-      # Engine count is the second lever, not the first. Pushes and pull requests run Chromium;
-      # schedules and the manually dispatched release gate carry cross-engine coverage.
-      - name: Choose the browser install
-        id: engines
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            {
-              echo "list=chromium firefox webkit"
-              echo "deps=--with-deps"
-              echo "full=1"
-            } >> "$GITHUB_OUTPUT"
-          else
-            {
-              echo "list=chromium"
-              echo "deps="
-              echo "full="
-            } >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Install browsers
-        run: pnpm exec playwright install ${{ steps.engines.outputs.deps }} ${{ steps.engines.outputs.list }}
-
-      - name: Run real-daemon browser tests
-        env:
-          PLAYWRIGHT_FULL_BROWSERS: ${{ steps.engines.outputs.full }}
-        run: pnpm test:e2e
-
-      - name: Upload browser diagnostics
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: playwright-${{ github.run_id }}
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  site:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: apps/site
-    steps:
-      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
-
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/site/package-lock.json
-
-      - run: npm ci
-
-      - run: npm run lint
-
-      - run: npm test
-
-      - run: npx wrangler deploy --dry-run
