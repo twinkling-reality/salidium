@@ -1,5 +1,5 @@
 import { failingCheckText } from '@salidium/core';
-import { inOneLine, near, type Say, wordsIn } from '@salidium/core/facts';
+import { cut, inOneLine, near, type Say, wordsIn } from '@salidium/core/facts';
 import type { ConcurrentCollisionRef, SessionPage } from '@salidium/protocol';
 import { factLines } from '../pageText.ts';
 import { plainLine } from '../render.ts';
@@ -16,6 +16,16 @@ const SESSIONS = 4;
 
 /** Shortens a path or a command as the page does. */
 type Shorten = (text: string) => string;
+
+/** So many letters name a command, as in the list of commands on the page. */
+const COMMAND = 80;
+
+/** A command can be a whole script. Here its beginning names it, and its result stands behind. */
+function failureLine(failure: string, shorten: Shorten): string {
+  const result = failure.lastIndexOf(': ');
+  if (result < 0) return shorten(failure);
+  return `${cut(shorten(failure.slice(0, result)), COMMAND)}${shorten(failure.slice(result))}`;
+}
 
 const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
 
@@ -60,7 +70,7 @@ export function driftReasons(
   ];
   return [
     ...result.openFailures.map(
-      (failure) => `This check failed and has not passed since: ${shorten(failure)}`,
+      (failure) => `This check failed and has not passed since: ${failureLine(failure, shorten)}`,
     ),
     ...reasons.flatMap(([found, says]) => (found > 0 ? says : [])),
   ];

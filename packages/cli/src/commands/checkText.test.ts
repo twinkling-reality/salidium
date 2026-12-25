@@ -138,6 +138,15 @@ describe('why the exit code is what it is', () => {
     expect(text(found({ unverifiedFiles }))).toContain('src/f5.ts, and 3 more files');
   });
 
+  it('names a whole script by its beginning, and still says what failed', () => {
+    const script = `cd /made-up/shop && cat > check.py <<'EOF'\n${'print("a line")\n'.repeat(80)}EOF\npytest`;
+    const [line = ''] = text(found({ openFailures: [`${script}: Tests 2 failed (pytest)`] }))
+      .split('\n')
+      .filter((one) => one.startsWith('- This check failed'));
+    expect(line).toMatch(/passed since: .*cat > check\.py <<'EOF' .*…: Tests 2 failed \(pytest\)$/);
+    expect(line.length).toBeLessThan(170);
+  });
+
   it('names the sessions at work on the same files, below the reasons', () => {
     const peer = (n: number) =>
       ({
