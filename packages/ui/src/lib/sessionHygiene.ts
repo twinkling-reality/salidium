@@ -1,5 +1,6 @@
 import {
   besideChecks,
+  besidePass,
   checkableFiles,
   countOfFiles,
   type FileRow,
@@ -251,7 +252,11 @@ export function summarizeVerificationTruth(
   const covered = beside
     ? `${files.length} of ${atLeast ? 'at least ' : ''}${changed.length} edited files`
     : `${files.length}${atLeast ? ' known' : ''} edited ${noun}`;
-  const andBeside = beside ? ` ${beside}` : '';
+  // The sentence speaks of several checks, so "this check" would point at none of them.
+  const behind = besidePass(view, changed)?.replace(
+    'after this check',
+    'after the last passing check',
+  );
   const staticOnly =
     verifiedFiles.length > 0 &&
     verifiedFiles.every((f) => fileVerificationBadge(f).kind === 'static-check');
@@ -350,7 +355,7 @@ export function summarizeVerificationTruth(
       kind: 'static-only',
       tone: 'neutral',
       headline: 'Static checks passed',
-      sentence: `Static checks passed across ${covered}; no test run is recorded after the last edit.${andBeside}`,
+      sentence: `Static checks passed across ${covered}; no test run is recorded after the last edit.${behind ? ` ${behind}` : ''}`,
       repoTotal: files.length,
       repoVerified: verifiedFiles.length,
       repoUnverified: 0,
@@ -364,8 +369,10 @@ export function summarizeVerificationTruth(
     tone: 'good',
     headline: beside ? 'All files that need a check verified' : `All ${covered} verified`,
     sentence: beside
-      ? `Passing checks covered ${covered}. ${beside}`
-      : `Passing checks covered all ${covered} after the last edit.`,
+      ? `Passing checks covered ${covered}. ${behind}`
+      : behind
+        ? `Passing checks covered all ${covered} after the last recorded edit. ${behind}`
+        : `Passing checks covered all ${covered} after the last edit.`,
     repoTotal: files.length,
     repoVerified: verifiedFiles.length,
     repoUnverified: 0,

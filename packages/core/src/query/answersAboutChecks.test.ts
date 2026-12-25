@@ -302,6 +302,17 @@ describe('a question about what is left and what failed', () => {
     expect(answer.tone).toBe('neutral');
   });
 
+  it('names all that no check covers beside a pass, and each only once', () => {
+    const SED = (file: string) => run(`sed -i '' s/a/b/ ${file}`);
+    const verified = 'The edited file was verified by passing checks after the last edit.';
+    expect(ask('Is everything verified?', [A, TESTS, README, SED('src/pay.ts')]).summary).toBe(
+      `${verified} README.md changed later. A command may have changed pay.ts after this check.`,
+    );
+    expect(ask('Is everything verified?', [A, TESTS, SED('src/tax.ts')]).summary).toBe(
+      `${verified} tax.ts: named by a command, and no recorded check covers it.`,
+    );
+  });
+
   it('says that no check is recorded, not that none ran', () => {
     expect(ask('What failed?', [A]).summary).toBe(
       'No failing checks were observed, though no check is recorded in this session.',
@@ -549,7 +560,7 @@ describe('the question box says what the page says', () => {
   it('that a file has no check when only a command names it', () => {
     const answer = ask('Is everything verified?', A, edit('src/tax.ts'), TESTS, run('echo > a.ts'));
     expect(answer.text).toContain('All 2 known edited files were verified');
-    expect(answer.text).toContain('A command may have changed a.ts after this check.');
+    expect(answer.text).toContain('a.ts: named by a command, and no recorded check covers it.');
     expect(answer.tone).toBe('neutral');
   });
 });

@@ -1161,6 +1161,23 @@ export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined 
   return says.length > 0 ? says.join(' ') : undefined;
 }
 
+/**
+ * What is to say behind checks that passed: the files they do not cover, and what a command may have
+ * changed since. A file that only the command names is in both and is said once.
+ */
+export function besidePass(
+  view: Pick<SessionView, 'verified'>,
+  files: ReadonlyArray<FileRow>,
+): string | undefined {
+  const beside = besideChecks(files);
+  const said =
+    beside?.includes(NAMED_BY_A_COMMAND) &&
+    !files.some((file) => file.verifiedAfter && file.mayHaveChanged);
+  return (
+    [beside, said ? undefined : view.verified.mayHaveChanged].filter(Boolean).join(' ') || undefined
+  );
+}
+
 export interface NothingToCheck {
   /**
    * What is known: that `only` documents changed, that `documents` changed and commands may have

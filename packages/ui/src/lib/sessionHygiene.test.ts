@@ -186,6 +186,23 @@ describe('sessionHygiene', () => {
     expect(truth.sentence).not.toContain('Checks ran and passed after the edits');
   });
 
+  it('says what a command may have changed after the checks that passed', () => {
+    const files = [fileRow('/repo/src/pay.ts', true, 'Tests passed')];
+    const view = baseView(files);
+    const all = 'Passing checks covered all 1 edited file after the last';
+    expect(summarizeVerificationTruth(view, files).sentence).toBe(`${all} edit.`);
+    view.verified.mayHaveChanged =
+      'scripts/fix.sh ran after this check and may have changed files.';
+    const later = 'scripts/fix.sh ran after the last passing check and may have changed files.';
+    expect(summarizeVerificationTruth(view, files).sentence).toBe(`${all} recorded edit. ${later}`);
+    const [first] = files;
+    if (first) first.verificationLevel = 'static-check';
+    expect(summarizeVerificationTruth(view, files)).toMatchObject({
+      kind: 'static-only',
+      sentence: expect.stringContaining(later),
+    });
+  });
+
   it('gives the reason of core for unchecked files, not a guess of its own', () => {
     const files = [fileRow('/repo/src/a.ts', false), fileRow('/repo/src/b.ts', false)];
     const typecheck = {

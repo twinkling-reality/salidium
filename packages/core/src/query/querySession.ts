@@ -5,6 +5,7 @@ import { deltaCountsText } from '../canvas/viewAlgebraAndSteering.ts';
 import { type SaidAndRecorded, saidAndRecorded } from '../claims/saidAndRecorded.ts';
 import {
   besideChecks,
+  besidePass,
   byLines,
   type CommandRow,
   checkableFiles,
@@ -1462,7 +1463,7 @@ export function querySession(
               ? ` ${ofStatic} of them only by a type check or a build, not by a test.`
               : ''
           }`;
-      const later = view.verified.mayHaveChanged ?? besideChecks(files);
+      const later = besidePass(view, files);
       if (later) summary += ` ${later}`;
       const open =
         view.verified.mayHaveChanged ||
