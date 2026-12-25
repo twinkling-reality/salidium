@@ -209,7 +209,7 @@ test("pages about unreleased things say so first and offer nothing to copy", asy
   for (const slug of COMING) {
     const page = await (await fetchSite(`https://salidium.com/docs/${slug}.md`)).text();
     const [first] = page.split(/^Source: .*$/m)[1].trim().split("\n");
-    assert.match(first, /^> Not in 0\.9\.1\./, `${slug}: does not open by saying it is not released`);
+    assert.match(first, /^> Not in 0\.10\./, `${slug}: does not open by saying it is not released`);
     assert.doesNotMatch(page, /```/, `${slug}: has a command or code to copy`);
   }
 });

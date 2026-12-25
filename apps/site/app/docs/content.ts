@@ -42,7 +42,7 @@ export const GROUPS: readonly DocGroup[] = [
   {
     id: "coming",
     title: "Coming",
-    description: "Not released yet. None of this is in version 0.9.1.",
+    description: "Not released yet. None of this is in version 0.10.",
   },
 ];
 
@@ -223,7 +223,7 @@ export function llmsTxt(origin = "https://salidium.com"): string {
     "## Notes for agents",
     "",
     "- Every documentation page is available as clean Markdown by appending `.md` (for example, `/docs/overview.md`).",
-    "- These pages describe the released npm package `salidium` version 0.9.1. Pages under Coming describe things that are not released.",
+    "- These pages describe the released npm package `salidium` version 0.10. Pages under Coming describe things that are not released.",
     "- Reports are made on the reader's own machine. The optional Why and How explanations call the model provider the reader chooses, or a local Ollama model.",
     "",
   ];

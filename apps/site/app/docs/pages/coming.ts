@@ -7,7 +7,7 @@ export const COMING_PAGES: RawPage[] = [
     title: "Salidium Live",
     summary: "A floating window for macOS. It is not released, so there is nothing to download yet.",
     blocks: [
-      note("Not in 0.9.1. Salidium Live is being built, and no command or download exists for it yet."),
+      note("Not in 0.10. Salidium Live is being built, and no command or download exists for it yet."),
       p(
         "Salidium Live is a floating window for macOS. You ask a question about your code, and the answer appears in that window.",
       ),
@@ -19,7 +19,7 @@ export const COMING_PAGES: RawPage[] = [
       ),
       h("What you can do today"),
       p(
-        "Version 0.9.1 has nothing like Live. It does something different: it turns a coding agent's work into a report you read in the browser. [Session reports](/docs/session-reports) explains how.",
+        "Version 0.10 has nothing like Live. It does something different: it turns a coding agent's work into a report you read in the browser. [Session reports](/docs/session-reports) explains how.",
       ),
     ],
   },
@@ -29,7 +29,7 @@ export const COMING_PAGES: RawPage[] = [
     title: "Explorer",
     summary: "A map of a whole repository that you can click through. It is not released yet.",
     blocks: [
-      note("Not in 0.9.1. Explorer is being built, and no command or download exists for it yet."),
+      note("Not in 0.10. Explorer is being built, and no command or download exists for it yet."),
       p(
         "Explorer is for learning how a repository is put together. You add a repository from your computer, and Salidium draws its main parts and the connections between them. No agent session is needed.",
       ),
@@ -42,7 +42,7 @@ export const COMING_PAGES: RawPage[] = [
       ),
       h("What you can do today"),
       p(
-        "Version 0.9.1 can show where an agent's changes sit in your code: what the changed files import and what imports them. This is experimental and needs your permission for each repository. Run `npx salidium map allow .` inside the repository, then open a [session report](/docs/session-reports).",
+        "Version 0.10 can show where an agent's changes sit in your code: what the changed files import and what imports them. This is experimental and needs your permission for each repository. Run `npx salidium map allow .` inside the repository, then open a [session report](/docs/session-reports).",
       ),
     ],
   },
@@ -52,7 +52,7 @@ export const COMING_PAGES: RawPage[] = [
     title: "Change review",
     summary: "An overview of what a code change affects. It is not released yet.",
     blocks: [
-      note("Not in 0.9.1. Change review is being built, and no command or download exists for it yet."),
+      note("Not in 0.10. Change review is being built, and no command or download exists for it yet."),
       p(
         "A diff shows which lines changed. Change review shows what those lines may affect. It works on changes you have not committed, or on the difference between two commits.",
       ),
@@ -67,7 +67,7 @@ export const COMING_PAGES: RawPage[] = [
       ),
       h("What you can do today"),
       p(
-        "Version 0.9.1 shows what an agent changed in a session and which checks ran. [Evidence](/docs/evidence) shows which changed files have had a passing check since their last edit.",
+        "Version 0.10 shows what an agent changed in a session and which checks ran. [Evidence](/docs/evidence) shows which changed files have had a passing check since their last edit.",
       ),
     ],
   },
@@ -77,7 +77,7 @@ export const COMING_PAGES: RawPage[] = [
     title: "Tools for your agent",
     summary: "Tools that let a coding agent ask Salidium about your code. They are not released yet.",
     blocks: [
-      note("Not in 0.9.1. These tools are being built, and no command or download exists for them yet."),
+      note("Not in 0.10. These tools are being built, and no command or download exists for them yet."),
       p(
         "A coding agent often reads many files to answer a simple question. These tools let it ask Salidium instead. They use MCP, a common way to add tools to an agent. Setup is being built for Claude Code, Cursor, Codex and Antigravity.",
       ),
@@ -91,7 +91,7 @@ export const COMING_PAGES: RawPage[] = [
       ),
       h("What you can do today"),
       p(
-        "Version 0.9.1 has no tools for agents. It records what Claude Code or Codex does and shows it to you. A program of your own can read those reports with a read-only key from `npx salidium consumer create LABEL`. See [CLI](/docs/cli).",
+        "Version 0.10 has no tools for agents. It records what Claude Code or Codex does and shows it to you. A program of your own can read those reports with a read-only key from `npx salidium consumer create LABEL`. See [CLI](/docs/cli).",
       ),
     ],
   },
@@ -101,7 +101,7 @@ export const COMING_PAGES: RawPage[] = [
     title: "Checks in pull requests",
     summary: "A Salidium check that can run on every pull request. It is not released yet.",
     blocks: [
-      note("Not in 0.9.1. This check is being built, and no command or download exists for it yet."),
+      note("Not in 0.10. This check is being built, and no command or download exists for it yet."),
       p(
         "You write down rules for your code. One example is that the core folder must not import from the web folder. Salidium then checks the code against them.",
       ),
@@ -113,7 +113,7 @@ export const COMING_PAGES: RawPage[] = [
       ),
       h("What you can do today"),
       p(
-        "Version 0.9.1 has no check for pull requests. On your own computer, [Evidence](/docs/evidence) shows which tests, builds and other checks an agent ran in a session, and whether they passed.",
+        "Version 0.10 has no check for pull requests. On your own computer, [Evidence](/docs/evidence) shows which tests, builds and other checks an agent ran in a session, and whether they passed.",
       ),
     ],
   },
