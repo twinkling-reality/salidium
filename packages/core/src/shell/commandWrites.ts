@@ -666,6 +666,8 @@ class Reading {
     let list: List = { first: this.steps.length, here };
     /** Where it stood before the last step or group. */
     let stood = [this.#here, this.#isUnsure] as const;
+    /** The groups that were open where `exec` took the place of the shell. */
+    let replaced = -1;
     const muteFrom = (first: number) => {
       for (const step of this.steps.slice(first)) step.mute = true;
     };
@@ -704,6 +706,7 @@ class Reading {
       const goesOn = joint === '&&' || joint === '|';
       if (this.#isUnsure && !goesOn) [this.#here, this.#isUnsure] = [null, false];
       if (!goesOn && joint !== '||') list = { first: this.steps.length, here: this.#here };
+      if (replaced === groups.length) open('?');
       for (let i = 0; i < step.opened; i += 1) open('(');
       let { words } = step;
       for (let begins = true; begins && words.length > 0; ) {
@@ -719,6 +722,7 @@ class Reading {
         isFunction = first === 'function';
         if (begins) words = words.slice(1);
       }
+      replaced = words[0]?.text === 'exec' ? groups.length : -1;
       if (joint === '|' && this.steps.at(-1)?.not) noted.not = true;
       if (!goesOn) chain = undefined;
       else if (joint === '&&') chain ??= offset + (all[index - 1]?.place ?? step.place);
