@@ -23,12 +23,12 @@ import {
   changedFile,
   checkIn,
   commandOf,
+  hereOf,
   isRefused,
   type LastRun,
   lastRuns,
   lateFiles,
   linesOf,
-  nameOf,
   pathIn,
   runFacts,
   type Size as SizeOfRuns,
@@ -95,7 +95,7 @@ interface Read {
 function read(state: RunState, around: Around): Read {
   const runs = allRuns(state, around);
   const last = lastRuns(runs);
-  const work = workOf(state);
+  const work = workOf(state, around);
   const late = lateFiles(state, last.slice(0, SIZES[0]?.runs), work);
   const ranked = work.sure.toSorted((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   return { state, around, runs, last, work, requests: requestsOf(state, around), late, ranked };
@@ -375,14 +375,14 @@ function listed({ state, work, late, ranked }: Read, from: number, size: Size): 
 
 function filesOf(from: Read, size: Size): Files {
   const { state, work, ranked, around } = from;
-  const { sure, perhaps, shared, beyond } = work;
+  const { sure, named: perhaps, shared, beyond } = work;
   const namesOf = (files: Work['sure']) =>
     most(
       files.map((file) => pathIn(state, file.path)),
       size.list,
     );
   const [named, both] = [namesOf(perhaps), namesOf(shared)];
-  const wrote = most(writers(state, work.unread, around), size.list);
+  const wrote = most(writers(work.unread), size.list);
   const isMore = (state.counters.unreadChanges ?? 0) > (state.unreadChanges?.length ?? 0);
   return {
     sum: sumOf(
@@ -442,7 +442,6 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
   }, '');
   const models = [...(from.around.models ?? [])];
   const model = from.around.model ?? state.model;
-  const home = /^\/(?:Users|home)\/[^/]+/.exec(state.cwd)?.[0];
   return {
     format: PAGE_FORMAT,
     version: String(state.revision),
@@ -451,9 +450,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
       ? { name: cut(given, 300) }
       : {}),
     ...(first ? { first: cut(plain(opening(wordsOf(first).text)), 300) } : {}),
-    project: nameOf(state.worktree?.mainRoot ?? state.repoRoot ?? state.cwd),
-    cwd: state.cwd,
-    ...(home ? { home } : {}),
+    ...hereOf(state),
     program: state.provider,
     ...(state.entrypoint ? { app: state.entrypoint } : {}),
     ...(model && model !== NO_MODEL ? { model } : {}),

@@ -22,6 +22,8 @@ export interface RunGroup {
   sets: RunSet[];
   /** Without what came after all that are shown. */
   after: After;
+  /** What its lines name, when that is not simply the run right above them. */
+  since?: Sentence;
 }
 
 export interface RunGroups {
@@ -29,7 +31,7 @@ export interface RunGroups {
   /** These stand behind a press, each with all that came after it. */
   rest: RunGroup[];
   /** What is true of all that are shown, when they are several groups. It stands below the last. */
-  all?: { runs: Run[]; notes: Sentence[]; after: After };
+  all?: Pick<RunGroup, 'runs' | 'after' | 'since'> & { notes: Sentence[] };
 }
 
 type Group = Pick<RunGroup, 'runs' | 'after'>;
@@ -107,6 +109,20 @@ function without(after: After, all: After): After {
   };
 }
 
+/**
+ * Below the older of two runs "after this run" was read as after the newest. So it is named by its
+ * time, where that is not the time of a newer one too.
+ */
+function sinceOf(say: Say, page: SessionPage, runs: Run[]): Pick<RunGroup, 'since'> {
+  const shown = say.shown(page);
+  const [first] = runs;
+  const isNewer = ({ at, end }: Run) => first && at > first.at && end !== 'unknown';
+  const times = page.facts.runs.filter(isNewer).map(({ at }) => say.moment(at, shown));
+  const isOld = times.length > 0 && !times.includes(say.moment(first?.at ?? '', shown));
+  const since = say.since(runs, isOld, shown);
+  return since ? { since } : {};
+}
+
 /** What limits a run that passed, when it can be said of several at once. Else `undefined`. */
 function limitsOf(say: Say, page: SessionPage, run: Run): string | undefined {
   if (run.end !== 'passed' || run.again) return undefined;
@@ -147,6 +163,7 @@ export function runGroups(say: Say, page: SessionPage, most = GROUPS): RunGroups
   const rest = groups.filter((group, at) => !isShown(group, at));
   const print = (group: Group, isSaid = false): RunGroup => ({
     ...group,
+    ...sinceOf(say, page, group.runs),
     sets: setsOf(say, page, group.runs, isSaid),
   });
   if (shown.length < 2) return { shown: shown.map((group) => print(group)), rest: [] };
@@ -163,6 +180,8 @@ export function runGroups(say: Say, page: SessionPage, most = GROUPS): RunGroups
   return {
     shown: shown.map((group) => print({ ...group, after: without(group.after, after) }, isSaid)),
     rest: rest.map((group) => print(group)),
-    ...(notes.length || cameLater(after) ? { all: { runs, notes, after } } : {}),
+    ...(notes.length || cameLater(after)
+      ? { all: { runs, notes, after, ...sinceOf(say, page, runs) } }
+      : {}),
   };
 }

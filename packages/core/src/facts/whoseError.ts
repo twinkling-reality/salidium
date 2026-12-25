@@ -100,6 +100,24 @@ export function hasBothEnds(piece: string): boolean {
 export const standsAlone = (piece: string): boolean =>
   !GOES_ON.test(withoutTexts(piece)) && hasBothEnds(piece);
 
+/** So much of one step is read. */
+export const STEP = 2_000;
+
+/**
+ * The step at this place of a command as it was typed, without the words and brackets of a block that
+ * stand around it. `more`: it is longer.
+ */
+export function stepAt(whole: string, place: number): { text: string; more: boolean } {
+  const read = whole.slice(place, place + STEP);
+  const [next] = stepsBehind(read, 0);
+  let text = read.slice(0, next?.joint).trim();
+  text = text.replace(/^(?:[\s({]|(?:do|then|else)\s)+/, '');
+  // Brackets that end the block of this step stand behind it. More than a few are no block.
+  for (let n = 0; n < 9 && /[)}]$/.test(text) && !hasBothEnds(text); n += 1)
+    text = text.slice(0, -1).trimEnd();
+  return { text, more: !next && whole.length > place + STEP };
+}
+
 /** A command without the steps behind a check that cannot have failed in its place. */
 export function withoutOthers(whole: string, place: number): string {
   let left = whole;

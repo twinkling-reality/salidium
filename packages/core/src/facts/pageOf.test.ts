@@ -776,6 +776,58 @@ describe('after the last run', () => {
     expect(files).toMatchObject({ list: [], perhaps: ['config/tax.json'], sum: { perhaps: 1 } });
   });
 
+  it('leaves such a file to its step when the program lists what its commands change', () => {
+    const add = { path: '/repo/app/docs/tax.md', change: 'add', applied: true } as const;
+    const files: FileChange[] = [{ ...add, linesAdded: 3, linesRemoved: 0 }];
+    const { files: changed, turns } = pageFrom(
+      doing((b) => [
+        // It was put back at the end, so nothing of it is in the list.
+        b.command('c1', 'jq .tax config/all.json > config/tax.json', '', { exitCode: 0 }),
+        began(b, 'c2', 'node docs.mjs'),
+        b.toolCompleted(
+          'c2',
+          'Bash',
+          result({
+            exit: { code: 0, observation: 'explicit' },
+            changed: { files, complete: true },
+          }),
+        ),
+      ]),
+    );
+    expect(changed).toMatchObject({ perhaps: [], wrote: [], sum: { files: 1, perhaps: 0 } });
+    expect(turns[0]?.did.files).toMatchObject({ files: 1, perhaps: 0 });
+    expect(say.files(changed.sum)).toBe('1 file, new');
+  });
+
+  it('says what a program was given that has no name of a file in its own', () => {
+    const wrote = (...commands: string[]) =>
+      checks(...commands.map((command): [string] => [command])).page.files.wrote.map(
+        ({ what, times }) => [what, times],
+      );
+    expect(wrote('cd web && cp /repo/app/a.json $OUT/b.json && echo done')).toEqual([
+      ['cp a.json $OUT/b.json', 1],
+    ]);
+    expect(wrote('tar xf a.tgz', 'tar xf b.tgz', 'tar xf a.tgz', '(patch -p1 < a.diff)')).toEqual([
+      ['tar xf a.tgz', 2],
+      ['tar xf b.tgz', 1],
+      ['patch -p1 < a.diff', 1],
+    ]);
+    // The name of a script or a target says it alone.
+    expect(wrote('node bin/parcel.js 12 --json', 'make report')).toEqual([
+      ['bin/parcel.js', 1],
+      ['make report', 1],
+    ]);
+    // Core knows no place for these, so what was typed stands there when it is one step.
+    expect(wrote('docker compose exec app ./init', 'cd web && docker compose up -d')).toEqual([
+      ['docker compose exec app ./init', 1],
+      ['docker compose', 1],
+    ]);
+    const long = (name: string) => `src/${'very/'.repeat(20)}${name}.json`;
+    const [[given = ''] = []] = wrote(`cp ${long('from')} $OUT/${long('to')}`) as [string][];
+    expect(given).toMatch(/^cp src\/very\/.+ … .+\/to\.json$/);
+    expect(given.length).toBeLessThan(90);
+  });
+
   it('names Git commands that may have moved files, and commands that may have written some', () => {
     const { facts, files } = checks(
       ['npx vitest run', PASSED],
@@ -810,7 +862,7 @@ describe('after the last run', () => {
       pageFrom(doing((b) => [b.edit('e1', '/repo/app/src/a.ts', 1, 1), passes(b, command)])).facts
         .after[0]?.wrote;
     expect(wrote('npx vitest run && npx prettier --write .')).toMatchObject([
-      { what: 'prettier --write' },
+      { what: 'npx prettier --write .' },
     ]);
     expect(wrote('npx prettier --write . && npx vitest run')).toEqual([]);
   });

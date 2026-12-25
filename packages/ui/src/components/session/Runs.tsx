@@ -148,19 +148,19 @@ export function Theirs({
   list,
   less,
   sum,
-  runs,
+  since,
 }: {
   page: SessionPage;
   list: readonly OtherChange[];
   less?: number;
   sum?: OtherSum;
-  runs?: number;
+  since?: string;
 }) {
   const { to } = useAround();
   if (!list.length) return null;
   return (
     <>
-      <p className="sp-label">{say.other(list, say.shown(page), sum, runs)}</p>
+      <p className="sp-label">{say.other(list, say.shown(page), sum, since)}</p>
       <Some list={list} most={3} less={less} more={(n) => say.andMore(n, 'file')}>
         {(some) => (
           <Names>
@@ -245,16 +245,14 @@ function Changed({ list, more }: { list: After['changed']; more: number }) {
   );
 }
 
-/** What came after so many runs. */
+/** What came after some runs. */
 function Later({
   page,
-  runs,
-  after,
+  of: { after, since },
   children,
 }: {
   page: SessionPage;
-  runs: number;
-  after: After;
+  of: Pick<RunGroup, 'after' | 'since'>;
   children?: ReactNode;
 }) {
   const { changed, perhaps, shared = [], wrote, others, more = 0 } = after;
@@ -265,12 +263,12 @@ function Later({
     <div className="sp-after">
       {[
         {
-          title: say.after(after, runs),
+          title: say.after(after, since),
           list: changed.filter((one) => !one.gone),
           further: gone ? 0 : more,
         },
         {
-          title: say.gone(after, runs),
+          title: say.gone(after, since),
           list: changed.filter((one) => one.gone),
           further: more,
         },
@@ -284,8 +282,8 @@ function Later({
           ),
       )}
       {[
-        { title: say.shared(shared, runs), list: shared, less: after.less?.shared },
-        { title: say.perhaps(perhaps, runs), list: perhaps, less: after.less?.perhaps },
+        { title: say.shared(shared, true, since), list: shared, less: after.less?.shared },
+        { title: say.perhaps(perhaps, true, since), list: perhaps, less: after.less?.perhaps },
       ].map(
         ({ title, list, less }) =>
           title && (
@@ -309,7 +307,7 @@ function Later({
       )}
       {wrote.length > 0 && (
         <>
-          <p className="sp-label">{say.wrote(wrote, runs)}</p>
+          <p className="sp-label">{say.wrote(wrote, true, since)}</p>
           <Some
             list={wrote}
             most={2}
@@ -335,7 +333,7 @@ function Later({
         list={others}
         less={after.less?.others}
         sum={after.otherSum}
-        runs={runs}
+        since={since}
       />
       {held && <p className="sp-note">{held}</p>}
       {children}
@@ -390,7 +388,7 @@ export function Runs({ page }: { page: SessionPage }) {
         {keyed(group.sets, (set) => runName(set.runs[0])).map(([name, set]) => (
           <Together page={page} set={set} key={name} />
         ))}
-        <Later page={page} runs={group.runs.length} after={group.after}>
+        <Later page={page} of={group}>
           {group === last && press}
         </Later>
       </div>
@@ -403,7 +401,7 @@ export function Runs({ page }: { page: SessionPage }) {
       {all && (
         <div className="sp-runs">
           <Notes list={all.notes} />
-          <Later page={page} runs={all.runs.length} after={all.after}>
+          <Later page={page} of={all}>
             {press}
           </Later>
         </div>

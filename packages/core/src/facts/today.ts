@@ -26,9 +26,9 @@ import { type PlannedCheck, plannedChecks } from '../verification/classifyComman
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
-import { cut, isAbsolute, visible } from './answerText.ts';
+import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
 import { PRINTED } from './outputs.ts';
-import { lessOf, most } from './size.ts';
+import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import {
@@ -36,9 +36,11 @@ import {
   hasBothEnds,
   isEndless,
   PROBE,
+  STEP,
   type Step,
   saysItFailed,
   standsAlone,
+  stepAt,
   stepsBehind,
   wentNowhere,
   withoutOthers,
@@ -59,6 +61,14 @@ export interface Around extends Told {
 export const pathIn = ({ cwd }: Pick<RunState, 'cwd'>, path: string): string =>
   cwd && isWithinFolder(cwd, path) ? pathBelow(cwd, path) : path;
 export const nameOf = (path: string): string => path.split(/[\\/]/).findLast(Boolean) ?? path;
+/** Where the session took place, for texts in which its folders are left out. */
+export function hereOf({ cwd, repoRoot, worktree }: RunState): Here {
+  const home = /^\/(?:Users|home)\/[^/]+/.exec(cwd)?.[0];
+  return {
+    ...{ cwd, project: nameOf(worktree?.mainRoot ?? repoRoot ?? cwd) },
+    ...(home ? { home } : {}),
+  };
+}
 /** Earlier first. Times are texts of one form, so they compare as such. */
 export const byTime = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -679,13 +689,18 @@ export interface Work {
   sure: FileState[];
   /** Of these only the words of a command tell. */
   perhaps: FileState[];
+  /**
+   * Those of them that stand among the changed files. Where the program lists what its commands
+   * change, one that it does not list stands at its step alone. Here it was read as a doubt.
+   */
+  named: FileState[];
   /** These changed while another command or session worked here too. */
   shared: FileState[];
   /** The paths of all that this session changed, or of which that is not sure. */
   own: Set<string>;
   /** Changed outside of the project, `scratch` of them in folders for temporary files. */
   beyond: { files: number; scratch: number; paths: string[] };
-  /** Commands and tools that may have written more. With a path: that file. */
+  /** Commands and tools that may have written more, as the page names them. With a path: that file. */
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
   >;
@@ -767,7 +782,37 @@ function historyOf(state: RunState): Pick<Work, 'changes' | 'from'> {
   return { changes, from };
 }
 
-export function workOf(state: RunState): Work {
+/** So many characters of what a command was given. */
+const GIVEN = 80;
+
+/**
+ * How a command that may have written is named. Its script or its target says enough. A program alone,
+ * as `cp`, says nothing, so its step stands there as it was typed. Where core has no name for it and
+ * says "a script", the command does, from the place on where it may write.
+ */
+function writerOf(
+  state: RunState,
+  { what, callId, place }: Pick<UnreadChange, 'what' | 'callId' | 'place'>,
+  told: Told,
+): string {
+  const call = state.activities[callId];
+  const typed = (call && commandOf(call, told)) || '';
+  const inLine = (text: string) => readable(text).replace(/\s+/g, ' ');
+  const from = Math.max(0, place);
+  if (what.startsWith('a '))
+    return cut(inLine(typed.slice(from, from + STEP) || typed || what), GIVEN);
+  if (/[./]/.test(what)) return what;
+  const { text, more } = stepAt(typed, from);
+  // Without a known place it is that step only when there is no other.
+  if (!text.includes(what.split(' ')[0] ?? what) || (place < 0 && text !== typed.trim()))
+    return what;
+  const step = near(inLine(text), hereOf(state));
+  if (more || step.length <= GIVEN + 4) return cut(step, GIVEN);
+  const [start, end] = endsOf(step, GIVEN, GIVEN / 2);
+  return `${start.trimEnd()} … ${end.trimStart()}`;
+}
+
+export function workOf(state: RunState, told: Told): Work {
   const scratch = scratchFiles(state);
   const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
   const isInside = ({ path }: FileState) =>
@@ -776,7 +821,10 @@ export function workOf(state: RunState): Work {
   const kept = all.filter((file) => isInside(file) && !scratch.has(file.path));
   const sure = kept.filter((file) => !file.inferred);
   const beyond = all.filter((file) => !isInside(file) && !file.inferred);
-  const unread = state.unreadChanges ?? [];
+  const unread = (state.unreadChanges ?? []).map((one) => ({
+    ...one,
+    what: writerOf(state, one, told),
+  }));
   const known = new Set(unread.map(({ callId }) => callId));
   // That no code changed is said of all that ran, so there each command counts that may write.
   const noCode = sure.every((file) => kindOf(state, file) === 'text');
@@ -785,12 +833,16 @@ export function workOf(state: RunState): Work {
     const call = state.activities[callId];
     if (!call || known.has(callId) || scripts.has(callId) || !(tool || noCode)) return [];
     const [at, seq] = [call.endedAt ?? call.startedAt, call.seqCompleted ?? call.seqCalled];
-    return [{ what, callId, at, seq, place: 0, ...(tool ? { tool } : {}) }];
+    // At which place it stands is not known.
+    const name = writerOf(state, { what, callId, place: -1 }, told);
+    return [{ what: name, callId, at, seq, place: 0, ...(tool ? { tool } : {}) }];
   });
+  const perhaps = kept.filter((file) => file.inferred && !file.shared);
   return {
     sure,
     own: new Set(kept.map((file) => pathIn(state, file.path))),
-    perhaps: kept.filter((file) => file.inferred && !file.shared),
+    perhaps,
+    named: state.listsChanges ? [] : perhaps,
     shared: kept.filter((file) => file.shared),
     beyond: {
       files: beyond.length,
@@ -900,17 +952,12 @@ export function changedFile(
 }
 
 /** Commands and tools that may have written files that nobody listed, each once. */
-export function writers(state: RunState, list: Work['unread'], told: Told): Wrote[] {
+export function writers(list: Work['unread']): Wrote[] {
   const out = new Map<string, Wrote>();
-  for (const { what, callId, path, place, tool } of list) {
+  for (const { what, callId, path, tool } of list) {
     if (path !== undefined) continue;
-    // Where core has no name for the program it says "a script". Then the command stands for itself,
-    // from the place on where it may write.
-    const call = what.startsWith('a ') ? state.activities[callId] : undefined;
-    const typed = call && commandOf(call, told);
-    const name = cut(readable(typed?.slice(place) || typed || what).replace(/\s+/g, ' '), 80);
-    const times = (out.get(name)?.times ?? 0) + 1;
-    out.set(name, { what: name, times, step: callId, ...(tool ? { tool } : {}) });
+    const times = (out.get(what)?.times ?? 0) + 1;
+    out.set(what, { what, times, step: callId, ...(tool ? { tool } : {}) });
   }
   return [...out.values()];
 }
@@ -966,7 +1013,7 @@ function cameAfter(
     size.list,
   );
   const shown = new Set(changed.list);
-  const wrote = most(writers(state, unread, around), size.list);
+  const wrote = most(writers(unread), size.list);
   const theirs = others(size.list, (one) => one.at > (is.startedAt ?? is.at));
   return {
     changed: later

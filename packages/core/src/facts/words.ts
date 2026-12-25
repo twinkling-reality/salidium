@@ -293,10 +293,6 @@ const because = ({ because, file }: SessionPage['ask']): string => {
 export const isOfCommand = ({ among, broke }: Pick<Run, 'among' | 'broke'>): boolean =>
   among !== undefined || broke === 'command';
 
-/** What came later than the runs that stand above it. */
-const since = (runs: number) => (runs > 1 ? `after these ${num(runs)} runs` : 'later');
-const sinceRun = (runs: number) => (runs > 1 ? since(runs) : 'after this run');
-
 const missing = (n: number) =>
   n
     ? `${many(n, 'character')} ${n === 1 ? 'is' : 'are'} missing here in the record.`
@@ -559,11 +555,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     const shown = shownOn(page);
     const text = why(run, page.state === 'works', shown);
     if (!text || run.why !== 'unread') return maybe(text);
-    const known = page.facts.runs
-      .slice(0, page.facts.runs.indexOf(run))
-      .filter((one) => !one.why).length;
     return s(
-      `Salidium could not determine the result of this run, ${cut(run.command, 40)} ${at(run.at, shown)}.${known ? ` The ${known === 1 ? 'result above is' : 'results above are'} not affected.` : ''}`,
+      `Salidium could not determine the result of this run, ${cut(run.command, 40)} ${at(run.at, shown)}.`,
     );
   };
 
@@ -744,40 +737,44 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ? s(`${many(n, 'later session')} of this project ${n === 1 ? 'was' : 'were'} not compared.`)
         : undefined,
 
-    // What came after so many runs, or with `false` what is true of the session.
-    after: ({ changed }: After, runs: number) =>
-      changed.some((one) => !one.gone) ? s(`Changed ${sinceRun(runs)}`) : undefined,
-    gone: ({ changed }: After, runs: number) =>
-      changed.some((one) => one.gone) ? s(`Deleted ${sinceRun(runs)}`) : undefined,
+    // What came after a run, or with `since` after those that it names
+    /** `isOld`: somebody could take the one run for the newest on the page. */
+    since(runs: readonly Pick<Run, 'at'>[], isOld = false, shown?: Shown) {
+      const [run] = runs;
+      if (runs.length > 1) return s(`after these ${num(runs.length)} runs`);
+      return isOld && run ? s(`after the run ${at(run.at, shown)}`) : undefined;
+    },
+    after: ({ changed }: After, since = 'after this run') =>
+      changed.some((one) => !one.gone) ? s(`Changed ${since}`) : undefined,
+    gone: ({ changed }: After, since = 'after this run') =>
+      changed.some((one) => one.gone) ? s(`Deleted ${since}`) : undefined,
     /** Before the names of texts for people. */
     document: (n: number) => (n ? s(n > 1 ? 'the documents' : 'the document') : undefined),
-    /** Only the words of a command name these files. */
-    perhaps({ length }: readonly string[], runs: number | false) {
+    /** Only the words of a command name these files. After a run, or `later` false for the session. */
+    perhaps({ length }: readonly string[], later: boolean, since?: string) {
       if (!length) return undefined;
-      const by = runs === 1 ? 'a later command' : runs ? `a command ${since(runs)}` : 'commands';
+      const by = since ? `a command ${since}` : later ? 'a later command' : 'commands';
       const was = length === 1 ? 'it was' : 'they were';
       return s(`Referenced by ${by}. Whether ${was} changed is not recorded.`);
     },
-    /** Files whose change is recorded, and not who made it. */
-    shared: ({ length }: readonly string[] = [], runs: number | false) =>
+    /** Files whose change is recorded, and not who made it. After a run, or for the session. */
+    shared: ({ length }: readonly string[] = [], later: boolean, since = 'later') =>
       length
         ? s(
-            `Changed ${runs ? `${since(runs)}, ` : ''}while another command or session was also at work. Which of them changed ${length === 1 ? 'it' : 'them'} is not recorded.`,
+            `Changed ${later ? `${since}, ` : ''}while another command or session was also at work. Which of them changed ${length === 1 ? 'it' : 'them'} is not recorded.`,
           )
         : undefined,
-    wrote: ({ length }: readonly Wrote[], runs: number | false) =>
-      length
-        ? s(`${runs ? `Executed ${since(runs)} and may` : 'May'} have modified files.`)
-        : undefined,
+    wrote: ({ length }: readonly Wrote[], later: boolean, since = 'later') =>
+      length ? s(`${later ? `Executed ${since} and may` : 'May'} have modified files.`) : undefined,
     /** Over the files that other sessions changed. `sum`: of all changes, when some are left out. */
-    other(list: readonly OtherChange[], shown?: Shown, sum = sumOfOthers(list), runs = 1) {
+    other(list: readonly OtherChange[], shown?: Shown, sum = sumOfOthers(list), since = 'later') {
       if (!list.length) return undefined;
       const { sessions: by, trees } = sum;
       const where = trees.map((tree) =>
         tree === 'same' ? 'in this folder' : 'in another working tree of this repository',
       );
       return s(
-        `Changed ${since(runs)} by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
+        `Changed ${since} by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
       );
     },
     /**

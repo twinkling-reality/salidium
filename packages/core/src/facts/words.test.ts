@@ -43,10 +43,10 @@ const turns = (f: (page: SessionPage, turn: PageTurn) => Said | Said[]) =>
   page((x) => x.turns.flatMap((turn) => f(x, turn)));
 const runs = (f: (run: Run, page: SessionPage) => Said | Said[]) =>
   page((x) => x.facts.runs.flatMap((run) => f(run, x)));
-const later = (f: (after: After, runs: number) => Said) =>
+const later = (f: (after: After, since?: string) => Said) =>
   page((x) => {
     const { shown, rest, all } = runGroups(say, x);
-    return [...shown, ...rest, ...(all ? [all] : [])].map((one) => f(one.after, one.runs.length));
+    return [...shown, ...rest, ...(all ? [all] : [])].map((one) => f(one.after, one.since));
   });
 const files = (f: (file: ChangedFile) => Said) => page((x) => x.files.list.map(f));
 const entries =
@@ -105,17 +105,17 @@ const places = {
   after: later(say.after),
   gone: later(say.gone),
   perhaps: (example) => [
-    ...later((after, runs) => say.perhaps(after.perhaps, runs))(example),
+    ...later((after, since) => say.perhaps(after.perhaps, true, since))(example),
     say.perhaps(example.page.files.perhaps, false),
   ],
   wrote: (example) => [
-    ...later((after, runs) => say.wrote(after.wrote, runs))(example),
+    ...later((after, since) => say.wrote(after.wrote, true, since))(example),
     say.wrote(example.page.files.wrote, false),
   ],
   other: (example) => {
     const day = shown(example.page);
     return [
-      ...later((after, runs) => say.other(after.others, day, undefined, runs))(example),
+      ...later((after, since) => say.other(after.others, day, undefined, since))(example),
       say.other(example.page.facts.others, day),
     ];
   },
@@ -201,6 +201,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'results',
   'notes',
   'ofAll',
+  'since',
   'andMore',
   'document',
   'line',
@@ -380,14 +381,14 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     whichFailed:
       'A program that the command needs was not found. The result of the check is not known.',
     blind: [
-      'Salidium could not determine the result of this run, npm test at 08:44. The result above is not affected.',
+      'Salidium could not determine the result of this run, npm test at 08:44.',
       'No tests ran.',
       'The command exceeded its time limit.',
       'The command was interrupted before it finished.',
       'The output was not kept, because the command read a file that can hold credentials.',
       'The check did not start. Its script or program was not found.',
     ],
-    odd: 'Salidium could not determine the result of this run, go test ./... at 08:53. The results above are not affected.',
+    odd: 'Salidium could not determine the result of this run, go test ./... at 08:53.',
     withheld: 'The output was not kept, because the command read a file that can hold credentials.',
   },
   whyShort: {
@@ -1016,24 +1017,15 @@ describe('a run', () => {
     expect(notes('empty', { skipped: 3 })).toEqual(['No tests ran.']);
   });
 
-  it('counts only results above a run without one', () => {
+  it('says of a run without a result only that, and names it', () => {
     const { page } = examplePages.passed;
     const [run] = page.facts.runs;
     if (!run) throw new Error('A run');
     const unread = { ...run, end: 'unknown' as const, why: 'unread' as const, counts: undefined };
-    const told = (above: number) => {
-      const runs = [...Array.from({ length: above }, () => ({ ...run })), unread, { ...unread }];
-      const last = runs.at(-1) as Run;
-      return say
-        .why({ ...page, facts: { ...page.facts, runs } }, last)
-        ?.split('. ')
-        .slice(1);
-    };
-    expect([0, 1, 2].map(told)).toEqual([
-      [],
-      ['The result above is not affected.'],
-      ['The results above are not affected.'],
-    ]);
+    const runs = [run, unread];
+    expect(say.why({ ...page, facts: { ...page.facts, runs } }, unread)).toMatch(
+      /^Salidium could not determine the result of this run, [^.]+\.$/,
+    );
   });
 
   it('calls no run the last one when a later one has no result', () => {
@@ -1168,17 +1160,28 @@ describe('after a run', () => {
         { path: 'b.ts', at, kind: 'code', gone: true },
       ],
     };
-    expect(say.after(after, 3)).toBe('Changed after these 3 runs');
-    expect(say.gone(after, 3)).toBe('Deleted after these 3 runs');
+    const run = { at };
+    const since = say.since([run, run, run]);
+    expect(say.after(after, since)).toBe('Changed after these 3 runs');
+    expect(say.gone(after, since)).toBe('Deleted after these 3 runs');
     const names = ['a.ts', 'b.ts'];
-    expect([1, 3].map((runs) => say.perhaps(names, runs))).toEqual([
+    expect([undefined, since].map((one) => say.perhaps(names, true, one))).toEqual([
       'Referenced by a later command. Whether they were changed is not recorded.',
       'Referenced by a command after these 3 runs. Whether they were changed is not recorded.',
     ]);
-    expect(say.shared(names, 3)).toMatch(/^Changed after these 3 runs, while another command/);
-    expect(say.wrote([{ what: 'make', times: 1 }], 3)).toBe(
+    expect(say.shared(names, true, since)).toMatch(
+      /^Changed after these 3 runs, while another command/,
+    );
+    expect(say.wrote([{ what: 'make', times: 1 }], true, since)).toBe(
       'Executed after these 3 runs and may have modified files.',
     );
+    // One run needs a name only where somebody could take it for the newest.
+    const [day, isOld] = [say.shownAt(run), true];
+    expect([say.since([run]), say.since([run], isOld, day), say.since([run], isOld)]).toEqual([
+      undefined,
+      'after the run at 09:50',
+      'after the run on 24 December, 09:50',
+    ]);
   });
 
   it('counts all changes of other sessions, also those whose files are not named', () => {
@@ -1192,7 +1195,7 @@ describe('after a run', () => {
     expect(say.other([one], day, { ...sum, trees: [...sum.trees] })).toBe(
       'Changed later by 20 other sessions in this folder and in another working tree of this repository, most recently at 10:40.',
     );
-    expect(say.other([one], day, undefined, 3)).toBe(
+    expect(say.other([one], day, undefined, say.since([one, one, one]))).toBe(
       'Changed after these 3 runs by another session in this folder, most recently at 09:50.',
     );
   });

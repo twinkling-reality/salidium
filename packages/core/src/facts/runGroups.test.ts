@@ -130,6 +130,31 @@ describe('what came after the runs', () => {
     ]);
   });
 
+  it('names the time of a run that is not the newest with a result', () => {
+    const after = (command: string, output: string, minutes = 1) =>
+      linesOf(
+        pageFrom((b) => [
+          b.command('c1', 'npx tsc --noEmit', '', { exitCode: 0 }),
+          b.edit('e1', '/repo/app/src/cart.ts', 1, 1),
+          b.command('m1', 'node build.js', '', { exitCode: 0 }),
+          // Each entry comes five seconds after the one before it.
+          ...Array.from({ length: 12 * minutes }, (_, n) => b.message(`Step ${n}`)),
+          b.command('c2', command, output, { exitCode: 0 }),
+        ]),
+      ).filter((line) => /^(?:Changed|Executed)/.test(line));
+    expect(after('npx vitest run', passed(65))).toEqual([
+      'Changed after the run at 10:30: src/cart.ts',
+      'Executed after the run at 10:30 and may have modified files: build.js',
+    ]);
+    // The newer run has no result, or its time is the same one.
+    const plain = [
+      'Changed after this run: src/cart.ts',
+      'Executed later and may have modified files: build.js',
+    ];
+    expect(after('npx vitest run | tail -1', 'done')).toEqual(plain);
+    expect(after('npx vitest run', passed(65), 0)).toEqual(plain);
+  });
+
   it('is not divided when there is one group', () => {
     const page = pageFrom((b) => [test(b, 'c1', 'a'), b.edit('e1', '/repo/app/src/cart.ts', 1, 1)]);
     expect(runGroups(say, page).all).toBeUndefined();

@@ -12,8 +12,11 @@ export const most = <T>(list: readonly T[], n: number) => ({
  * The beginning and the end of a text that is longer than this: what a command does at last, and what
  * a program says at its end, is worth as much as how it begins.
  */
-export function endsOf(text: string, longest: number): [start: string, end: string] {
-  const start = Math.ceil((longest * 3) / 4);
+export function endsOf(
+  text: string,
+  longest: number,
+  start = Math.ceil((longest * 3) / 4),
+): [start: string, end: string] {
   // Half of a pair is no sign.
   return [
     text.slice(0, start).replace(/[\uD800-\uDBFF]$/, ''),

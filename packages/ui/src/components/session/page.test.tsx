@@ -248,7 +248,7 @@ describe('what is left out', () => {
         files: { ...page.files, shared },
       },
     });
-    for (const runs of [1, false] as const) expect(text).toContain(say.shared(shared, runs));
+    for (const isLater of [true, false]) expect(text).toContain(say.shared(shared, isLater));
     expect(text.split('shared.ts')).toHaveLength(3);
   });
 });

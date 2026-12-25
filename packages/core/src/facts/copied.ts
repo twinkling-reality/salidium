@@ -103,11 +103,11 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       : [];
   const ended = (text: string | undefined) => text && `${text}.`;
   // Another agent gets these lines too. Of other work it learns no name, and only files of this folder.
-  const theirs = ({ others, otherSum, less }: Theirs, runs = 1) => {
+  const theirs = ({ others, otherSum, less }: Theirs, since?: string) => {
     const inside = others.map((one) => one.path).filter((path) => !isAbsolute(path));
     const more = (less?.others ?? 0) + others.length - inside.length;
     return named(
-      say.other(others, shown, otherSum, runs),
+      say.other(others, shown, otherSum, since),
       inside,
       inside.length ? say.andMore(more, 'file') : say.many(more, 'file'),
     );
@@ -126,37 +126,40 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     ),
     ...[say.again(one, shown)].flatMap((text) => text ?? []),
   ];
-  const later = (after: After, runs: number) => [
+  const later = ({ after, since }: Pick<RunGroup, 'after' | 'since'>) => [
     ...named(
-      say.after(after, runs),
+      say.after(after, since),
       after.changed.filter((one) => !one.gone).map((one) => one.path),
       say.andMore(after.more ?? 0, 'file'),
     ),
     ...named(
-      say.gone(after, runs),
+      say.gone(after, since),
       after.changed.filter((one) => one.gone).map((one) => one.path),
     ),
     ...named(
-      say.perhaps(after.perhaps, runs),
+      say.perhaps(after.perhaps, true, since),
       after.perhaps,
       say.andMore(after.less?.perhaps ?? 0, 'file'),
     ),
     ...named(
-      say.shared(after.shared, runs),
+      say.shared(after.shared, true, since),
       after.shared ?? [],
       say.andMore(after.less?.shared ?? 0, 'file'),
     ),
     ...named(
-      say.wrote(after.wrote, runs),
+      say.wrote(after.wrote, true, since),
       after.wrote.map((one) => near(one.what, page)),
       say.andMore(after.less?.wrote ?? 0, after.wrote.some((one) => one.tool) ? 'step' : 'command'),
     ),
-    ...theirs(after, runs),
+    ...theirs(after, since),
     ...[say.held(after)].flatMap((text) => text ?? []),
   ];
-  const group = ({ runs, sets, after }: RunGroup) => [
-    ...sets.flatMap((set) => [...set.runs.flatMap((one) => run(one, set.quiet)), ...set.notes]),
-    ...later(after, runs.length),
+  const group = (one: RunGroup) => [
+    ...one.sets.flatMap(({ runs, notes, quiet }) => [
+      ...runs.flatMap((each) => run(each, quiet)),
+      ...notes,
+    ]),
+    ...later(one),
   ];
   const { shown: groups, all } = runGroups(say, page, Number.POSITIVE_INFINITY);
   const row = (label: string, ...values: Array<string | undefined>) => {
@@ -169,7 +172,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     ...andMore(facts.less?.pauses ?? 0, 'pause'),
     ...[say.none(facts), say.claim(facts), say.lastRun(facts)].flatMap((text) => text ?? []),
     ...groups.flatMap(group),
-    ...(all ? [...all.notes, ...later(all.after, all.runs.length)] : []),
+    ...(all ? [...all.notes, ...later(all)] : []),
     ...andMore(facts.more, 'check'),
     ...facts.numbers.flatMap((one, index) => [
       ...(index ? [] : [say.numbers(facts) ?? '']),
