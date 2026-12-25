@@ -180,6 +180,12 @@ relay against its ceiling, and one more gap records that the quarantine is full.
 appear in queue inspection under their own count. They do not count as waiting work, so they hold
 neither queue age nor the empty-queue precondition for storage optimization.
 
+The drain takes over an envelope that has waited ten seconds, whatever its sender does. A sender
+that was halted for so long, as while the lid was closed, finds its own envelope gone. That is a
+delivery, so it ends there. A pressure marker switches hooks off until the next drain, so a sender
+sets one only for a full queue or an abandoned installation, and only after it gave up its own
+envelope.
+
 Concurrent senders serialize spool publication with a quota lock. Reclaiming a dead owner's lock is
 reserved to one contender at a time by a reaping directory that the relay creates and removes with
 `mkdir` and `rmdir`. A reaper that dies between them, from a signal or because the shell exits when
