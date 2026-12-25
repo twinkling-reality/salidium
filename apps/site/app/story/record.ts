@@ -89,10 +89,10 @@ export function createRecord(scene: Scene) {
       const before = lines.length > 1 ? 0 : texts[0].x + spacedWidth(g, lines[0].slice(0, lines[0].lastIndexOf(" ") + 1), spacing) - 6;
       g.restore();
       const last = texts[texts.length - 1].y;
-      type = {
-        ...cutType(texts, width, last + size * 0.3, Math.max(small ? 2 : 3, Math.round(size / 34)), `520 ${size}px ${SANS}`, spacing, ink.ink),
-        size,
-      };
+      type = Object.assign(
+        cutType(texts, width, last + size * 0.3, Math.max(small ? 2 : 3, Math.round(size / 34)), `520 ${size}px ${SANS}`, spacing, ink.ink),
+        { size },
+      );
       rows = type.rows.map((row, n) => ({
         ...row,
         weak: lines.length > 1 ? row.y > last - size * 0.74 : row.x >= before,

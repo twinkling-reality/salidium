@@ -15,7 +15,7 @@ const FONTS = ['12px "IBM Plex Mono"', '500 14px "Instrument Sans"', '520 100px 
 /** Moments that are painted once before the reader is there, so that nothing is left to prepare. */
 const REHEARSED = [0.1, 0.9, 1.6, 2.1, 2.7, 3.5, 4.6, 5.7];
 const whenIdle = (work: () => void) =>
-  "requestIdleCallback" in window ? requestIdleCallback(work, { timeout: 400 }) : setTimeout(work, 30);
+  "requestIdleCallback" in window ? requestIdleCallback(work, { timeout: 150 }) : setTimeout(work, 30);
 
 export async function play(track: HTMLElement): Promise<() => void> {
   await Promise.allSettled(FONTS.map((font) => document.fonts.load(font)));
@@ -33,6 +33,7 @@ export async function play(track: HTMLElement): Promise<() => void> {
   const unit = () => (track.offsetHeight - props.pin.offsetHeight) / stage.end;
   const scrolled = () => top - track.getBoundingClientRect().top;
 
+  let started = false;
   let request = 0;
   let before = 0;
   let released = 0;
@@ -69,7 +70,7 @@ export async function play(track: HTMLElement): Promise<() => void> {
   /** Something happened. */
   function wake() {
     motion.quiet = 0;
-    if (request) return;
+    if (request || !started) return;
     before = performance.now();
     request = requestAnimationFrame(frame);
   }
@@ -187,38 +188,49 @@ export async function play(track: HTMLElement): Promise<() => void> {
   });
 
   /* the page */
-  const resize = () => {
+  const sizeNow = () => [props.stage.clientWidth, props.stage.clientHeight, name.clientWidth, page.clientHeight].join();
+  let size = "";
+  const settle = () => {
+    size = sizeNow();
     top = stick();
-    stage.resize();
+    return stage.measure() ? stage.settle : [];
+  };
+  const resize = () => {
+    if (sizeNow() === size) return;
+    for (const part of settle()) part();
     drawnOutside = false;
     wake();
   };
   addEventListener("scroll", wake, { signal, passive: true });
   const sizes = new ResizeObserver(resize);
-  for (const element of [props.stage, name, page]) sizes.observe(element);
   const theme = new MutationObserver(() => {
     stage.repaint();
     drawnOutside = false;
     wake();
   });
   theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
-  resize();
 
-  const rehearse = (moments: number[]) => {
+  /** One piece of work at a time, so that the page goes on scrolling. */
+  const prepare = (parts: (() => void)[], moments: number[]) => {
     if (signal.aborted) return;
-    if (!moments.length || props.pin.getBoundingClientRect().top < innerHeight) return start();
-    scene.point = moments[0];
-    motion.seconds = 0.016;
-    stage.draw(0);
-    whenIdle(() => rehearse(moments.slice(1)));
+    if (parts.length) parts[0]();
+    else if (!moments.length || props.pin.getBoundingClientRect().top < innerHeight) return start();
+    else {
+      scene.point = moments[0];
+      motion.seconds = 0.016;
+      stage.draw(0);
+    }
+    whenIdle(() => prepare(parts.slice(1), parts.length ? moments : moments.slice(1)));
   };
   const start = () => {
+    started = true;
+    for (const element of [props.stage, name, page]) sizes.observe(element);
     scene.point = released = clamp(scrolled() / unit(), 0, stage.end);
     track.dataset.ready = "";
     drawnOutside = false;
     wake();
   };
-  rehearse(REHEARSED);
+  prepare(settle(), REHEARSED);
 
   return () => {
     ended.abort();

@@ -86,6 +86,7 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
 
   return {
     pointer,
+    get type() { return type; },
 
     resize() {
       const word = name.firstElementChild as HTMLElement;

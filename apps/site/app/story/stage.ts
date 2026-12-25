@@ -43,9 +43,10 @@ export function createStage(props: Props, canvas: HTMLCanvasElement, name: HTMLE
     record,
     fall,
 
-    resize() {
+    /** Takes the size of its element. False if it has none. */
+    measure() {
       const { clientWidth: width, clientHeight: height } = props.stage;
-      if (!width || !height) return;
+      if (!width || !height) return false;
       const small = width < 780;
       Object.assign(scene, { width, height, small, low: small || height < 520 });
       props.stage.classList.toggle("is-low", scene.low);
@@ -53,11 +54,17 @@ export function createStage(props: Props, canvas: HTMLCanvasElement, name: HTMLE
       props.canvas.width = Math.round(width * d);
       props.canvas.height = Math.round(height * d);
       g.setTransform(d, 0, 0, d, 0, 0);
-      stream.resize();
-      files.resize();
-      record.resize();
-      fall.resize();
+      return true;
     },
+
+    /** What the parts do with a new size, each short enough for one frame of a slow phone. */
+    settle: [
+      () => (stream.resize(), files.resize()),
+      record.resize,
+      () => void record.type.image,
+      fall.resize,
+      () => void fall.type?.image,
+    ],
 
     repaint() {
       scene.ink = readInk();

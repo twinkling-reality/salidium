@@ -19,17 +19,19 @@ export type Row = {
   held: Spring;
 };
 
-export type CutType = { image: HTMLCanvasElement; density: number; rows: Row[] };
+/** The large picture is drawn when it is asked for the first time. */
+export type CutType = { readonly image: HTMLCanvasElement; density: number; rows: Row[] };
 
 export type TextLine = { text: string; x: number; y: number };
 
+const SMALLER = 0.5;
 export const density = () => Math.min(2, devicePixelRatio || 1);
 
 function draw(lines: TextLine[], w: number, h: number, scale: number, font: string, spacing: number, ink: Colour) {
   const image = document.createElement("canvas");
   image.width = Math.ceil(w * scale);
   image.height = Math.ceil(h * scale);
-  const g = image.getContext("2d", { willReadFrequently: scale === 1 })!;
+  const g = image.getContext("2d", { willReadFrequently: scale === SMALLER })!;
   g.scale(scale, scale);
   g.font = font;
   g.fillStyle = paint(ink, 1);
@@ -46,26 +48,41 @@ export function cutType(
   spacing: number,
   ink: Colour,
 ): CutType {
-  // The rows are found on a small copy. Reading back a large one would hold a slow phone up.
-  const { image: copy, g } = draw(lines, w, h, 1, font, spacing, ink);
-  const pixels = g.getImageData(0, 0, copy.width, copy.height).data;
+  // The rows are found on a copy of half the size. Reading a large one would hold a slow phone up.
+  const { image: copy, g } = draw(lines, w, h, SMALLER, font, spacing, ink);
+  const { width } = copy;
+  const pixels = g.getImageData(0, 0, width, copy.height).data;
   const rows: Row[] = [];
-  for (let y = 0; y < copy.height; y += pitch) {
-    const end = Math.min(copy.height, y + pitch);
+  for (let y = 0; y < h; y += pitch) {
+    const end = Math.min(h, y + pitch);
+    const first = Math.floor(y * SMALLER) * width;
+    const last = Math.min(copy.height, Math.ceil(end * SMALLER)) * width;
     let from = -1;
-    for (let x = 0; x <= copy.width; x++) {
+    for (let x = 0; x <= width; x++) {
       let inked = false;
-      for (let line = y; x < copy.width && line < end && !inked; line++)
-        inked = pixels[(line * copy.width + x) * 4 + 3] > 8;
+      if (x < width) for (let at = first + x; at < last && !inked; at += width) inked = pixels[at * 4 + 3] > 60;
       if (inked && from < 0) from = x;
       if (inked || from < 0) continue;
       const n = rows.length;
-      rows.push({ x: from, y, w: x - from, h: end - y, a: scatter(n), b: scatter(n + 999), held: spring() });
+      rows.push({
+        x: from / SMALLER,
+        y,
+        w: (x - from) / SMALLER,
+        h: end - y,
+        a: scatter(n),
+        b: scatter(n + 999),
+        held: spring(),
+      });
       from = -1;
     }
   }
   const scale = density();
-  return { image: draw(lines, w, h, scale, font, spacing, ink).image, density: scale, rows };
+  let image: HTMLCanvasElement | undefined;
+  return {
+    get image() { return (image ??= draw(lines, w, h, scale, font, spacing, ink).image); },
+    density: scale,
+    rows,
+  };
 }
 
 /** One row at a place. `held` 1 is a piece of the letter, 0 a loose line of this tone. */
