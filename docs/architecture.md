@@ -313,10 +313,12 @@ health needs attention and the same alert says so. Zero would be too late, becau
 volume that takes no more still tells of 38 MB. A file system that gives no numbers is not judged. A
 bounded owner-only ledger records active, acknowledged, and recovered episodes. Only state
 transitions and the step from a warning to critical are notification-eligible; deduplication,
-cooldown, and acknowledgement prevent repeated polling from becoming repeated notification. The
-shipped native sink is opt-in and launches only a trusted operating-system notification helper with
-minimized title/detail arguments. It introduces no telemetry or resident process of its own. When
-disabled or unavailable, the same ledger remains visible through the API, UI, and CLI.
+cooldown, and acknowledgement prevent repeated polling from becoming repeated notification. An
+episode that begins within the cooldown is told when that is over and it still stands. When it ended
+before, its end is not told either. The shipped native sink is opt-in and launches only a trusted
+operating-system notification helper with minimized title/detail arguments. It introduces no
+telemetry or resident process of its own. When disabled or unavailable, the same ledger remains
+visible through the API, UI, and CLI.
 
 The optional macOS always-on layer is a separate supervision boundary. Two owner-scoped
 LaunchAgents run a stable copied CLI runtime and a small AppKit status item. Both restart only after

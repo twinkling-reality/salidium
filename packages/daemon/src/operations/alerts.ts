@@ -32,6 +32,8 @@ interface StoredAlertLedger {
   version: 1;
   alerts: LocalAlert[];
   notifications: Record<string, string>;
+  /** The ids of open alerts that the cooldown kept from being told. */
+  heldBack?: string[];
   gapFingerprint?: string;
   /** When this was last evaluated. A gap that ended before has been judged, whatever it was called. */
   evaluatedAt?: string;
@@ -95,6 +97,7 @@ function readLedger(home: string): StoredAlertLedger {
       version: 1,
       alerts: alerts.slice(0, MAX_RETAINED_ALERTS),
       notifications: strings(raw.notifications, MAX_RETAINED_NOTIFICATION_KEYS),
+      ...(Array.isArray(raw.heldBack) ? { heldBack: raw.heldBack } : {}),
       ...(typeof raw.gapFingerprint === 'string' ? { gapFingerprint: raw.gapFingerprint } : {}),
       evaluatedAt:
         typeof raw.evaluatedAt === 'string' ? raw.evaluatedAt : statSync(path).mtime.toISOString(),
@@ -319,7 +322,8 @@ function output(ledger: StoredAlertLedger, observedAt: string): LocalAlertState 
 /**
  * Evaluates policy transitions and persists only the deduplicated ledger. Repeated observations
  * update `lastSeenAt` but never notify again; acknowledgement remains until recovery, or until what
- * was only a warning has become critical, which is news.
+ * was only a warning has become critical, which is news. What the cooldown held back is told when
+ * that is over and it still stands. When it ended before, nobody is told of its end either.
  */
 export async function evaluateLocalAlerts(
   home: string,
@@ -338,6 +342,7 @@ export async function evaluateLocalAlerts(
   );
   const current = conditions(snapshot, config, ledger, now, home, options.writeFailure);
   const currentKeys = new Set(current.map((condition) => condition.key));
+  const heldBack = new Set(ledger.heldBack);
   const transitions: LocalAlert[] = [];
   const cooldownMs = values(config).cooldownMinutes * 60_000;
 
@@ -357,7 +362,8 @@ export async function evaluateLocalAlerts(
       existing.detail = condition.detail;
       existing.recoveryTitle = condition.recoveryTitle;
       existing.recoveryDetail = condition.recoveryDetail;
-      existing.notificationEligible = isWorse && eligible;
+      const isUntold = existing.state === 'active' && heldBack.has(existing.id);
+      existing.notificationEligible = (isWorse || isUntold) && eligible;
       if (isWorse) {
         existing.state = 'active';
         existing.acknowledgedAt = null;
@@ -365,6 +371,7 @@ export async function evaluateLocalAlerts(
       }
       if (existing.notificationEligible) {
         ledger.notifications[toldKey] = at;
+        heldBack.delete(existing.id);
         transitions.push(existing);
       }
       continue;
@@ -391,7 +398,7 @@ export async function evaluateLocalAlerts(
     if (eligible) {
       ledger.notifications[toldKey] = at;
       transitions.push(alert);
-    }
+    } else heldBack.add(alert.id);
   }
 
   for (const alert of activeByKey.values()) {
@@ -400,14 +407,17 @@ export async function evaluateLocalAlerts(
     alert.recoveredAt = at;
     alert.lastTransitionAt = at;
     alert.lastSeenAt = at;
-    alert.notificationEligible = true;
-    transitions.push(alert);
+    alert.notificationEligible = !heldBack.has(alert.id);
+    if (alert.notificationEligible) transitions.push(alert);
   }
 
   ledger.evaluatedAt = at;
   if (snapshot.gaps.latestFingerprint) ledger.gapFingerprint = snapshot.gaps.latestFingerprint;
   ledger.alerts.sort((left, right) => right.lastTransitionAt.localeCompare(left.lastTransitionAt));
   ledger.alerts = ledger.alerts.slice(0, MAX_RETAINED_ALERTS);
+  ledger.heldBack = ledger.alerts
+    .filter(({ id, state }) => state !== 'recovered' && heldBack.has(id))
+    .map(({ id }) => id);
   ledger.notifications = Object.fromEntries(
     Object.entries(ledger.notifications)
       .filter(([, notifiedAt]) => {
