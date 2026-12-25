@@ -1,0 +1,230 @@
+import type {
+  FileChange,
+  StoredEvent,
+  StoredEventOf,
+  ToolInput,
+  ToolResult,
+} from '@salidium/protocol';
+
+/** The whole recorded conversation as one numbered text: what was said, run, changed and printed. */
+export interface Conversation {
+  text: string;
+  /** Up to which entry the record went. */
+  seq: number;
+  /** Whether the person or the agent said anything in it. */
+  said: boolean;
+}
+
+/**
+ * The provider's own record behind an event, cleaned of secrets like the event itself. Undefined
+ * when it is gone, changed since, or withheld.
+ */
+export type RecordOf = (event: StoredEvent) => Promise<unknown>;
+
+interface Item {
+  ts: string;
+  kind: string;
+  text: string;
+  result?: string;
+  /** The words at the end of a turn, when they do not stand there as a message already. */
+  ends?: string;
+}
+
+/** What stands in a cut text where its middle was, see `excerpt` of the adapters. */
+const GAP = /\n… \[(\d+) chars omitted by Salidium\] …\n/;
+/** The first line of an item. A command can print one, and it would pass for words of the person. */
+const ITEM_LINE = /^(?=\[\d+\] \d\d:\d\d:\d\d )/gm;
+
+/** Every text inside a record, however deep it lies. */
+function* textsIn(value: unknown): Generator<string> {
+  const open = [value];
+  while (open.length > 0) {
+    const next = open.pop();
+    if (typeof next === 'string') yield next;
+    else if (next && typeof next === 'object')
+      for (const part of Object.values(next)) open.push(part);
+  }
+}
+
+/** The one text of a record that begins and ends like the kept one. Two different ones prove nothing. */
+export function wholeText(record: unknown, kept: string): string | undefined {
+  const gap = GAP.exec(kept);
+  if (!gap) return undefined;
+  const head = kept.slice(0, gap.index).trimStart();
+  const tail = kept.slice(gap.index + gap[0].length).trimEnd();
+  const found = new Set<string>();
+  for (const candidate of textsIn(record)) {
+    const text = candidate.trim();
+    if (text.length > head.length + tail.length && text.startsWith(head) && text.endsWith(tail))
+      found.add(text);
+  }
+  const exact = [...found].filter(
+    (text) => text.length === head.length + tail.length + Number(gap[1]),
+  );
+  const fitting = exact.length > 0 ? exact : [...found];
+  return fitting.length === 1 ? fitting[0] : undefined;
+}
+
+function changeText({ path, change, movedFrom, hunks, applied }: FileChange): string {
+  const what = [path, movedFrom && `(moved from ${movedFrom})`, !applied && '(not applied)'];
+  const lines = hunks?.flatMap((hunk) => [
+    `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
+    ...hunk.lines,
+  ]);
+  return [
+    `--- ${change}: ${what.filter(Boolean).join(' ')}`,
+    lines?.length ? lines.join('\n') : '(its lines are not recorded)',
+  ].join('\n');
+}
+
+function inputText(input: ToolInput, title: string): string {
+  switch (input.kind) {
+    case 'command':
+      return `$ ${input.command}`;
+    case 'fileEdit':
+    case 'fileWrite':
+    case 'fileRead':
+      return input.path;
+    case 'search':
+      return [input.query, input.path && `in ${input.path}`].filter(Boolean).join(' ');
+    case 'webFetch':
+    case 'webSearch':
+      return input.target;
+    case 'subagent':
+      return input.description ?? title;
+    case 'question':
+      return input.questions.join('\n');
+    case 'mcp':
+      return [`${input.server} ${input.tool}`, input.argsExcerpt].filter(Boolean).join('\n');
+    default:
+      return title;
+  }
+}
+
+function resultText(result: ToolResult): string {
+  switch (result.kind) {
+    case 'command':
+      return [
+        result.outputExcerpt,
+        ...(result.changed?.files.map(changeText) ?? []),
+        result.background && '(it still ran in the background)',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    case 'fileChanges':
+      return result.changes.map(changeText).join('\n');
+    case 'fileRead':
+      return result.suppressed
+        ? '(read, its content is withheld)'
+        : '(read, its content is not recorded)';
+    case 'subagent':
+      return result.summaryExcerpt ?? '';
+    default:
+      return result.excerpt ?? '';
+  }
+}
+
+const isError = (event: StoredEventOf<'tool.completed'>) =>
+  event.isError || (event.result.kind === 'command' && !!event.result.exit.code);
+
+/**
+ * Writes the stored events of a session as the text with which the question was measured. Only the
+ * main conversation: what a helper of the agent did stands there as the number of its steps. A
+ * request or an answer that was cut comes whole out of its record. Where that is gone, the line that
+ * says how much was left out stays.
+ */
+export async function conversationText(
+  events: Iterable<StoredEvent>,
+  recordOf?: RecordOf,
+  signal?: AbortSignal,
+): Promise<Conversation> {
+  const items: Item[] = [];
+  const calls = new Map<string, Item>();
+  const helpers = new Map<string, { item: Item; steps: number }>();
+  let seq = 0;
+  /** A turn's end repeats its last message, and only the message leads to the record. */
+  const spoken = new Set<string>();
+  const words = (event: StoredEvent, kept: string) => `${event.turnId}\n${kept.trim()}`;
+  const whole = async (event: StoredEvent, kept: string) =>
+    (GAP.test(kept) && recordOf ? wholeText(await recordOf(event), kept) : undefined) ?? kept;
+  const say = async (event: StoredEvent, kind: string, kept: string, ends?: string) => {
+    if (kept.trim())
+      items.push({ ts: event.ts, kind, text: (await whole(event, kept)).trim(), ends });
+  };
+  for (const event of events) {
+    signal?.throwIfAborted();
+    seq = Math.max(seq, event.seq);
+    if (event.agentId) {
+      const helper = helpers.get(event.agentId);
+      if (helper && event.kind === 'tool.called') helper.steps++;
+      continue;
+    }
+    switch (event.kind) {
+      case 'turn.started':
+        await say(event, 'person says', event.prompt);
+        break;
+      case 'agent.message':
+        spoken.add(words(event, event.text));
+        await say(event, 'agent says', event.text);
+        break;
+      case 'turn.ended':
+        if (event.lastMessage)
+          await say(event, 'agent says', event.lastMessage, words(event, event.lastMessage));
+        if (event.outcome !== 'completed')
+          items.push({ ts: event.ts, kind: `turn ${event.outcome}`, text: event.error ?? '' });
+        break;
+      // A hook and the provider's own record tell of the same call. The record says more.
+      case 'tool.called': {
+        if (calls.has(event.callId)) break;
+        const item = {
+          ts: event.ts,
+          kind: event.toolName,
+          text: inputText(event.input, event.title),
+        };
+        calls.set(event.callId, item);
+        items.push(item);
+        break;
+      }
+      case 'tool.completed': {
+        const item = calls.get(event.callId);
+        if (item && !(item.result && event.source.channel === 'hook'))
+          item.result = `--- result${isError(event) ? ' (error)' : ''}\n${resultText(event.result) || '(nothing)'}`;
+        break;
+      }
+      case 'tool.failed': {
+        const item = calls.get(event.callId);
+        if (item && !(item.result && event.source.channel === 'hook'))
+          item.result = `--- result (${event.cause})\n${event.errorExcerpt || '(nothing)'}`;
+        break;
+      }
+      case 'subagent.started': {
+        if (helpers.has(event.subagentId)) break;
+        const item = { ts: event.ts, kind: 'helper started', text: event.description ?? '' };
+        helpers.set(event.subagentId, { item, steps: 0 });
+        items.push(item);
+        break;
+      }
+      case 'compaction':
+        items.push({
+          ts: event.ts,
+          kind: 'conversation compacted',
+          text: event.summaryExcerpt ?? '',
+        });
+        break;
+    }
+  }
+  for (const { item, steps } of helpers.values())
+    item.result = `(${steps} ${steps === 1 ? 'step' : 'steps'} of this helper, not part of this text)`;
+  const told = items
+    .filter(({ ends }) => !ends || !spoken.has(ends))
+    // What a hook tells comes in earlier than what stands in the provider's record.
+    .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  const text = told
+    .map(({ ts, kind, text, result }, index) => {
+      const body = [text, result].filter(Boolean).join('\n').replace(ITEM_LINE, ' ');
+      return `[${index + 1}] ${ts.slice(11, 19)} ${kind}\n${body}`;
+    })
+    .join('\n\n');
+  const said = told.some(({ kind }) => kind === 'person says' || kind === 'agent says');
+  return { text: `${text}\n`, seq, said };
+}
