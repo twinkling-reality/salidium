@@ -1,76 +1,102 @@
 /*
- * What both capture scripts have to agree about for a picture to be reproducible.
+ * What the scripts that take pictures have in common: a window in which the same page always looks
+ * the same, and the names by which they find things on it.
  *
- * The site's claim is that its images are the running product, and a claim like that is only worth
- * anything if the same product produces the same image. Measured on 2026-08-20, it did not: five
- * of the eight documentation shots changed their bytes between two runs with no code change
- * between them, so a real capture change and noise looked exactly alike and neither could be
- * committed with confidence.
+ * A picture is only worth something as proof when a change of it means a change of the product. So
+ * nothing in it may come from the moment or from the machine: the demo and the browser read the same
+ * fixed time (`demo-daemon.mjs`), the zone and the language are set here, and `steady` takes no
+ * picture of a page that still moves.
  *
- * Three things were moving, and they are all answered here or in `demo-daemon.mjs`:
- *
- *   the fixture's own clock   pinned to `CAPTURE_INSTANT`, so relative and absolute labels alike
- *                             are a function of the seed rather than of when the run started
- *   the machine's zone/locale pinned, because the product prints clock times through
- *                             `toLocaleTimeString` and would otherwise photograph differently on
- *                             every machine that regenerated
- *   the shutter               `steady` below, which will not accept a frame until the surface has
- *                             stopped changing
- *
- * The fourth was the daemon's own explainer appending generated events to the fixture after it had
- * been seeded; that is answered where the fixture is written.
+ * The scripts find a thing by what a person reads or what a screen reader says, never by a class.
+ * The names come from the product, so that a new word on the page needs no change here.
  */
+import { chromium } from '@playwright/test';
+import { LABELS } from '../packages/core/dist/facts/index.js';
+import { CAPTURE_INSTANT, startDemo } from './demo-daemon.mjs';
+
+export { LABELS };
+export const THEMES = ['light', 'dark'];
+
+const LONGEST_WAIT = 20_000;
 
 /**
- * A browser context that reads the fixture's clock rather than the machine's.
+ * Gives `take` the demo and `open`, and ends both whatever happens.
  *
- * `setFixedTime` pins what the page reads as now and leaves timers running, so the interface still
- * ticks; the alternative, installing a fake clock, stops the intervals the app schedules and would
- * photograph a product that had quietly stopped working.
- *
- * Which other tools are installed is left out of what the daemon answers. It looks for them on the
- * machine itself, so the toolbar would count those of whoever took the picture.
+ * `open(address, { theme, ...options })` opens a page in a window of its own. It is there once its
+ * title is. The options are those of a browser context.
  */
-export async function captureContext(browser, demo, options) {
-  const context = await browser.newContext({
-    deviceScaleFactor: 2,
-    timezoneId: 'UTC',
-    locale: 'en-US',
-    ...options,
-  });
-  await context.clock.setFixedTime(demo.now);
-  await context.route('**/api/operations', async (route) => {
+export async function withDemo(take) {
+  const demo = await startDemo({ at: CAPTURE_INSTANT });
+  const browser = await chromium.launch();
+  try {
+    await take(demo, async (address, { theme, ...options }) => {
+      const context = await browser.newContext({
+        deviceScaleFactor: 2,
+        timezoneId: 'UTC',
+        locale: 'en-US',
+        colorScheme: theme,
+        ...options,
+      });
+      context.setDefaultTimeout(LONGEST_WAIT);
+      // Only what the page reads as now stands still. Its timers go on, as in use.
+      await context.clock.setFixedTime(demo.now);
+      await leaveOutTheMachine(context);
+      const page = await context.newPage();
+      // The page keeps a connection open for as long as it lives, so the network is never idle.
+      await page.goto(address, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { level: 1 }).waitFor({ state: 'attached' });
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      return page;
+    });
+  } finally {
+    await browser.close();
+    await demo.stop();
+  }
+}
+
+/** The daemon looks for other tools on the machine itself, and would name those of this one. */
+const leaveOutTheMachine = (context) =>
+  context.route('**/api/operations', async (route) => {
     try {
       const response = await route.fetch();
       const { triad: _machine, ...overview } = await response.json();
       await route.fulfill({ response, json: overview });
     } catch {
-      /* The picture was taken and its window closed while the daemon was still answering. */
+      // The picture was taken and its window closed while the daemon was still answering.
       await route.abort().catch(() => {});
     }
   });
-  return context;
-}
 
-/**
- * Takes the shot twice and keeps it only once two frames agree.
- *
- * The alternative is a guess about how long a surface takes to settle, and the guess was simply
- * missing from one path: the session list is clipped to a rectangle rather than to an element, so
- * it skipped the wait the other shots have and was photographed the instant its first words
- * appeared, with the report beside it still painting. Two identical frames is the property these
- * scripts actually want from every shot, and one extra screenshot is what it costs to ask for it
- * rather than to hope for it.
- *
- * A surface that never settles fails the capture rather than shipping whichever frame it caught.
- */
+/** Takes a picture once two in a row are the same. A page that never rests is an error. */
 export async function steady(page, clip) {
   let previous;
   for (let attempt = 0; attempt < 25; attempt += 1) {
-    const shot = await page.screenshot(clip ? { clip } : {});
-    if (previous?.equals(shot)) return shot;
-    previous = shot;
+    const picture = await page.screenshot(clip ? { clip } : {});
+    if (previous?.equals(picture)) return picture;
+    previous = picture;
     await page.waitForTimeout(120);
   }
-  throw new Error('capture never settled: two consecutive frames never matched');
+  throw new Error('the page never came to rest: no two pictures in a row were the same');
+}
+
+// ---- Things on the page
+
+export const main = (page) => page.getByRole('main');
+/** What Salidium recorded, beside the answer. */
+export const facts = (page) => page.getByRole('complementary', { name: LABELS.recorded });
+export const list = (page) => page.getByRole('navigation', { name: LABELS.sessions });
+/** A part of the page, by its title. */
+export const part = (page, title) =>
+  main(page)
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+/** A line that opens, by words in it. */
+export const fold = (within, words) => within.locator('summary').filter({ hasText: words }).first();
+export const press = (page, name) =>
+  page.getByRole('button', { name, exact: true }).first().click();
+
+/** Opens an entry behind More. */
+export async function pressMore(page, name) {
+  await press(page, LABELS.more);
+  await page.getByRole('menuitem', { name }).click();
 }
