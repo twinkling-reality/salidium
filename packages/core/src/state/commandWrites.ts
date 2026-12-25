@@ -153,14 +153,14 @@ export function applyCommandWrites(
       open = open.filter(({ guess }) => !guess);
   }
   if (changed) {
-    const left = applyRecorded(state, a, e, log, turn, changed, named, open);
     const recorded = new Set(changed.files.map(({ path }) => withoutPrivate(path)));
+    const isListed = ({ path }: CommandWrite) => recorded.has(withoutPrivate(path));
     const root = (a.input.kind === 'command' && a.input.cwd) || state.cwd;
-    named = named.filter(({ path }) => {
-      if (recorded.has(withoutPrivate(path))) return false;
-      // The record holds every change here: this one wrote nothing new, or was put back.
-      return !(changed.complete && root && isWithinFolder(root, path));
-    });
+    // When the record holds every change here, another one wrote nothing new, or was put back.
+    const holdsAll = (path: string) => changed.complete && root && isWithinFolder(root, path);
+    named = named.filter((write) => isListed(write) || !holdsAll(write.path));
+    const left = applyRecorded(state, a, e, log, turn, changed, named, open);
+    named = named.filter((write) => !isListed(write));
     if (changed.complete) open = open.filter(({ what }) => BY_GIT.test(what));
     const more = (changed.more ?? 0) + left;
     if (more > 0)

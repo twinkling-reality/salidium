@@ -598,6 +598,14 @@ describe('a file of the session that a command moves or removes', () => {
     expect(seen('src/i.ts').unread?.text).toMatch(`: a command on ${page}.`);
   });
 
+  it('is gone when the list of changed files says so, wherever the words move it', () => {
+    const files = [
+      { path: `${ROOT}/${TOTAL}`, change: 'delete', linesAdded: 0, linesRemoved: 9, applied: true },
+    ] as const;
+    const run = `mkdir -p x/y && mv ${TOTAL} x/y/ && rm -r x`;
+    expect(fate({ run, recorded: [], changed: { files: [...files] } })).toBe('gone');
+  });
+
   it('is not said to be gone either when no record names it and it may be there', () => {
     const told = (step: Step) => {
       const { changes, story } = view(step);
