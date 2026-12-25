@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DaemonInfo, SessionList, SessionSummary } from '@salidium/protocol';
+import type { DaemonInfo, SessionList, SessionSummary, StoredEvent } from '@salidium/protocol';
 import { SessionListSchema } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
@@ -148,7 +148,6 @@ describe('GET /api/sessions/search', () => {
   });
 
   it.each([
-    ['turn:1', 200],
     ['since-seq:0', 200],
     // The session has none yet, which is an answer.
     ['subagent', 200],
@@ -163,5 +162,55 @@ describe('GET /api/sessions/search', () => {
     expect(res.status).toBe(status);
     if (status === 400)
       expect(((await res.json()) as { error: string }).error).toContain('since-last-pass');
+  });
+});
+
+describe('the brief of a session with one turn and one helper', () => {
+  beforeAll(() => {
+    const at = (seq: number, kind: string, rest: object) =>
+      ({
+        id: `one#${seq}`,
+        sessionId: 'one',
+        provider: 'claude-code',
+        seq,
+        ts: new Date(Date.UTC(2026, 5, 1, 0, 0, seq)).toISOString(),
+        source: { channel: 'transcript' },
+        kind,
+        ...rest,
+      }) as unknown as StoredEvent;
+    store.insertEvents([
+      at(0, 'turn.started', { turnId: 't1', prompt: 'Rotate the keys' }),
+      at(1, 'subagent.started', { subagentId: 'h', agentType: 'review', description: 'Look' }),
+    ]);
+    store.upsertSession(summary('one', 'rotate the keys', -900));
+  });
+
+  it.each([
+    ['turn:1', 200, ''],
+    ['latest-turn', 200, ''],
+    ['subagent:h', 200, ''],
+    ['turn:9', 400, 'this session has no turn 9, its last is 1'],
+    ['subagent:zz', 400, 'this session has no subagent zz'],
+  ])(
+    'answers a delta of %s for a session with one turn and one helper',
+    async (delta, status, error) => {
+      const res = await fetch(`${base}/api/sessions/one/brief?delta=${delta}`, {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(status);
+      const body = (await res.json()) as { error?: string; delta?: object };
+      if (error) expect(body.error).toBe(error);
+      else expect(body.delta).toBeTruthy();
+    },
+  );
+
+  it('says that a session without turns has none', async () => {
+    const res = await fetch(`${base}/api/sessions/s0/brief?delta=turn:1`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      'this session has no turn 1, it has none yet',
+    );
   });
 });
