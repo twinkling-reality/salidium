@@ -181,9 +181,16 @@ function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): R
   // Of a stopped subagent only one of the two may have the words.
   if (!round?.end || (isUntold(round) && !(words && round.end.words))) return round;
   if (!words && lane.endedAt) return undefined;
+  // The record can tell an end after the whole next round.
+  const earlier = isUntold(round) && lane.rounds.slice(0, at).find(({ end }) => !end);
+  if (earlier) return earlier;
   const next: Round = { start: {} };
   lane.rounds = lane.rounds.toSpliced(at + 1, 0, next).slice(-KEPT);
-  return next;
+  if ((overAt(round) ?? '') <= ts) return next;
+  // The end that is known is later, so it is the one of the round after this.
+  next.end = round.end;
+  round.end = undefined;
+  return round;
 }
 
 /** Whether somebody told the end that it is over by. */
@@ -256,6 +263,22 @@ function gapAfter(call: Activity, lane: SubagentState, round: Round): number | u
   return gap > -LATE_MS ? gap : undefined;
 }
 
+/** The one that began next to the call. */
+function nextTo<T extends { lane: SubagentState; round: Round }>(
+  call: Activity,
+  ones: readonly T[],
+): T | undefined {
+  let nearest = Number.POSITIVE_INFINITY;
+  let found: T | undefined;
+  for (const one of ones) {
+    const gap = Math.abs(gapAfter(call, one.lane, one.round) ?? Number.POSITIVE_INFINITY);
+    if (gap >= nearest) continue;
+    nearest = gap;
+    found = one;
+  }
+  return found;
+}
+
 function startedDuring(call: Activity, lane: SubagentState, round: Round): boolean {
   const gap = gapAfter(call, lane, round);
   return gap !== undefined && gap >= -TOGETHER_MS;
@@ -286,41 +309,30 @@ export function waitedFor(state: RunState): Set<string | undefined> {
     (a) => a.kind === 'subagent' && (!a.endedAt || isStopped(a)) && hasBegun(state, a),
   );
   for (const call of calls.sort(byStart)) {
-    const [next] = lanes
-      .map(({ lane, round }) => ({ lane, gap: gapAfter(call, lane, round) }))
-      .flatMap(({ lane, gap }) => (gap === undefined ? [] : { lane, gap: Math.abs(gap) }))
-      .sort((a, b) => a.gap - b.gap);
+    const next = nextTo(call, lanes);
     if (!next) continue;
-    lanes.splice(
-      lanes.findIndex(({ lane }) => lane === next.lane),
-      1,
-    );
+    lanes.splice(lanes.indexOf(next), 1);
     const beside = call.input.kind === 'subagent' && call.input.background;
     if (!beside && waited.has(call.agentId)) waited.add(next.lane.id);
   }
   return waited;
 }
 
-/** The end of a turn closes the subagents that belong to it and do not go on. */
-export function closeSubagents(
-  state: RunState,
-  ts: string,
-  since: string,
-  goesOn: (id: string) => boolean,
-): void {
+/** The end of a turn closes the subagents that do not go on after it. */
+export function closeSubagents(state: RunState, ts: string, goesOn: (id: string) => boolean): void {
   for (const lane of Object.values(state.subagents)) {
     const startedAt = earliest(roundNow(state, lane).start) ?? lane.startedAt;
-    if (lane.endedAt || startedAt > ts || goesOn(lane.id)) continue;
-    if (lastRound(lane).returned || startedAt >= since) closeSubagent(state, lane, ts);
+    if (!lane.endedAt && startedAt <= ts && !goesOn(lane.id)) closeSubagent(state, lane, ts);
   }
 }
 
 /** The round that a call began. The call names its subagent only now. */
 function roundOfCall(lane: SubagentState, call: Activity): Round {
-  const began =
-    lane.rounds.findLast((round) => startedDuring(call, lane, round)) ??
-    lane.rounds.findLast((round) => gapAfter(call, lane, round) !== undefined);
-  if (began) return began;
+  const began = nextTo(
+    call,
+    lane.rounds.map((round) => ({ lane, round })),
+  );
+  if (began) return began.round;
   const over = overAt(lastRound(lane));
   // Of one that a second call sent on the record tells nothing else.
   if (over && beganAt(call) > over) return nextRound(lane, { start: { record: call.startedAt } });

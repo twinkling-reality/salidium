@@ -329,6 +329,17 @@ describe('a subagent of which each way tells late, or not at all', () => {
       18,
     ],
     [
+      'is over with the turn when the hook of the request came after its first line',
+      [
+        hook(0, 'session.started', { cwd: '/w/shop' }),
+        starts(1.2, record),
+        hook(1.4, 'turn.started', { prompt: 'Build it' }),
+        calls(1.6, 'one'),
+        stops(18),
+      ],
+      18,
+    ],
+    [
       'is over with a failed call whose hook came after its first line',
       [...begin(), starts(1.55), calls(1.6, 'one'), starts(1.2, record), fails(8, 'one')],
       8,
@@ -337,6 +348,50 @@ describe('a subagent of which each way tells late, or not at all', () => {
       'is over with the turn when only its first line and the late hook of the call were read',
       [...begin(), starts(1.2, record), calls(1.6, 'one'), stops(18)],
       18,
+    ],
+    [
+      'is over with its third end, of which a hook told before the record told the second',
+      [
+        ...begin(),
+        old(1.3, 'subagent.started', 'start'),
+        old(8, 'subagent.ended', 'end', { lastMessage: ONE }),
+        ends(30.4, 'All tests pass.'),
+        isSentOn(19.8),
+        ends(22, TWO, record),
+        isSentOn(26),
+        ends(30.7, 'All tests pass.', record),
+      ],
+      30.4,
+      'All tests pass.',
+    ],
+    [
+      'has its newest report when the record tells the first one after the second end',
+      [
+        ...begin(),
+        starts(1.3),
+        starts(20.2),
+        ends(30, TWO),
+        ends(30.5, ONE, record),
+        ends(31, TWO, record),
+      ],
+      30,
+      TWO,
+    ],
+    [
+      'is over with its second end when the hook of its call came after it was sent on',
+      [
+        ...begin(),
+        calls(1, 'one'),
+        starts(1.3),
+        ends(8.4, 'Done.'),
+        starts(9.2),
+        cameBack(9.5, 'one', { summaryExcerpt: 'Done.' }),
+        isSentOn(9.3),
+        works(12, 'x'),
+        ends(16.9, 'Done.'),
+      ],
+      16.9,
+      'Done.',
     ],
   ])('%s', (_, events, endedAt, report) => {
     const { lane, view } = read(events, 3600);
