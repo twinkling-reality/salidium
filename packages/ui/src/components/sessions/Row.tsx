@@ -1,4 +1,4 @@
-import { inOneLine, type Mark, near, programName } from '@salidium/core/facts';
+import { inOneLine, LABELS, type Mark, near, programName } from '@salidium/core/facts';
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Fragment, memo, type ReactNode } from 'react';
 import { Soft, say, Time, useAround } from '../session/parts.tsx';
@@ -129,6 +129,7 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
   const isLimited = plain && text(marks) !== plain && text(marks).startsWith(plain);
   return (
     <div className="sp-fact">
+      <span className="sr-only">{LABELS.recorded}: </span>
       {late && (
         <p className="sp-late">
           <Soft text={late} />
