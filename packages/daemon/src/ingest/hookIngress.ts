@@ -106,8 +106,16 @@ export class HookIngress {
     this.collectionEnabled = args.collectionEnabled ?? (() => true);
   }
 
-  /** Handles one hook payload; returns the number of events accepted. */
-  handle(providerId: string, payload: unknown, receivedAt = new Date().toISOString()): number {
+  /**
+   * Handles one hook payload; returns the number of events accepted. `run`: what the relay calls
+   * this run of the hook, see `HookParseContext`.
+   */
+  handle(
+    providerId: string,
+    payload: unknown,
+    receivedAt = new Date().toISOString(),
+    run?: string,
+  ): number {
     if (!this.collectionEnabled()) return 0;
     const received = CanonicalTimestampSchema.safeParse(receivedAt);
     if (!received.success) {
@@ -129,7 +137,7 @@ export class HookIngress {
       });
       return 0;
     }
-    const outcome = this.ingestPayload(providerId, payload, received.data);
+    const outcome = this.ingestPayload(providerId, payload, received.data, run);
     // HTTP success and spool deletion are recovery boundaries: do not let either discard the
     // relay's copy while this session still exists only in the coordinator's write-behind
     // queue. Throwing makes the HTTP relay spool its pending file and keeps a processing file
@@ -148,12 +156,15 @@ export class HookIngress {
     providerId: string,
     payload: unknown,
     receivedAt: string,
+    run: string | undefined,
   ): { accepted: number; sessionId?: string } {
     const adapter = this.adapters.get(providerId as ProviderId);
     if (!adapter)
       throw new Error(`provider ${providerId} is not enabled; the durable payload was retained`);
     const transcript = adapter.transcriptPathFromHook(payload);
-    const events = adapter.parseHookPayload(payload, { receivedAt });
+    // The name becomes a part of ids, so nothing but what a relay makes is taken for one.
+    const named = run && /^[0-9a-z-]{1,80}$/.test(run) ? { run } : {};
+    const events = adapter.parseHookPayload(payload, { receivedAt, ...named });
     let accepted = 0;
     let sessionId: string | undefined;
     if (events.length) {
@@ -266,7 +277,9 @@ export class HookIngress {
                 });
                 continue;
               }
-              this.handle(provider, rec.payload ?? rec, receivedAt);
+              // One without a file of its own is known by its line when the drain is interrupted.
+              const run = `${receivedAt.replace(/\D/g, '')}-${lineNo}`;
+              this.handle(provider, rec.payload ?? rec, receivedAt, run);
               count++;
             } catch (err) {
               complete = false;
@@ -453,7 +466,8 @@ export class HookIngress {
           unlinkSync(processing);
           continue;
         }
-        const { sessionId } = this.ingestPayload(provider, payload, claimed.mtime.toISOString());
+        const receivedAt = claimed.mtime.toISOString();
+        const { sessionId } = this.ingestPayload(provider, payload, receivedAt, runFromName(f));
         if (sessionId) touched.add(sessionId);
         claimedBatch.push({ file: f, processing, sessionId });
       } catch (err) {
@@ -660,6 +674,11 @@ export class HookIngress {
     if (this.catchUp) clearTimeout(this.catchUp);
     this.catchUp = undefined;
   }
+}
+
+/** What the relay calls a run of a hook: the name of its file without the provider and the endings. */
+function runFromName(file: string): string {
+  return file.replace(/(?:\.ready)?\.json(?:\.processing)?$/, '').replace(/^.*_/, '');
 }
 
 /** Files set aside from the drain: oversized payloads and envelopes that name no provider. */

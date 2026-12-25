@@ -665,7 +665,9 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       } catch {
         return json(res, 400, { error: 'invalid json' });
       }
-      const accepted = hooks.handle(provider, payload);
+      const run = req.headers['x-salidium-hook'];
+      const named = typeof run === 'string' ? run : undefined;
+      const accepted = hooks.handle(provider, payload, undefined, named);
       res.statusCode = 204;
       res.setHeader('X-Salidium-Accepted', String(accepted));
       res.end();

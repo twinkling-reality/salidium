@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
 import { asObject, asString, excerpt, inputMark } from '@salidium/adapter-kit';
 import {
@@ -74,14 +75,15 @@ export function parseClaudeCodeHookPayload(
     turnId,
     source,
   });
-  const stamp = ts.replace(/[^0-9]/g, '');
+  // What no record tells has no other name than that of the hook that told it.
+  const run = ctx.run ?? randomUUID();
 
   switch (eventName) {
     case 'SessionStart': {
       const reason = asString(p.source) ?? 'startup';
       return [
         {
-          ...base(makeEventId(sessionId, 'session', 'start', reason, stamp)),
+          ...base(makeEventId(sessionId, 'session', 'start', reason, run)),
           agentId: undefined,
           kind: 'session.started',
           cwd: asString(p.cwd) ?? '',
@@ -97,9 +99,9 @@ export function parseClaudeCodeHookPayload(
       // Nothing to tell, but the session was used at this time.
       if (isMachineNotice(prompt, undefined))
         return [
-          { ...base(makeEventId(sessionId, 'session', 'used', stamp)), kind: 'session.updated' },
+          { ...base(makeEventId(sessionId, 'session', 'used', run)), kind: 'session.updated' },
         ];
-      const id = turnId ?? `h${fnv(prompt)}`;
+      const id = turnId ?? `h${run}`;
       const ex = excerpt(prompt, 4000, 1000);
       return [
         {
@@ -186,7 +188,7 @@ export function parseClaudeCodeHookPayload(
       const mapped = mapToolInput(toolName, p.tool_input);
       return [
         {
-          ...base(makeEventId(sessionId, 'perm', stamp)),
+          ...base(makeEventId(sessionId, 'perm', run)),
           kind: 'permission.requested',
           toolName,
           summary: mapped.title,
@@ -200,7 +202,7 @@ export function parseClaudeCodeHookPayload(
       const notificationType = asString(p.notification_type);
       return [
         {
-          ...base(makeEventId(sessionId, 'notif', notificationType ?? 'n', stamp)),
+          ...base(makeEventId(sessionId, 'notif', notificationType ?? 'n', run)),
           kind: 'notification',
           notificationType,
           message: excerpt(message, 300, 0).text,
@@ -286,7 +288,7 @@ export function parseClaudeCodeHookPayload(
       const summary = asString(p.compact_summary);
       return [
         {
-          ...base(makeEventId(sessionId, 'compact', 'hook', stamp)),
+          ...base(makeEventId(sessionId, 'compact', 'hook', run)),
           kind: 'compaction',
           trigger: asString(p.trigger),
           summaryExcerpt: summary ? excerpt(summary, 1500, 0).text : undefined,
@@ -297,13 +299,13 @@ export function parseClaudeCodeHookPayload(
       const cwd = asString(p.new_cwd);
       if (!cwd) return [];
       return [
-        { ...base(makeEventId(sessionId, 'session', 'cwd', stamp)), kind: 'session.updated', cwd },
+        { ...base(makeEventId(sessionId, 'session', 'cwd', run)), kind: 'session.updated', cwd },
       ];
     }
     case 'SessionEnd': {
       return [
         {
-          ...base(makeEventId(sessionId, 'session', 'end', stamp)),
+          ...base(makeEventId(sessionId, 'session', 'end', run)),
           agentId: undefined,
           kind: 'session.ended',
           reason: asString(p.reason),
@@ -339,13 +341,4 @@ export function transcriptPathFromClaudeCodeHook(
     agentPath: asString(p.agent_transcript_path),
     agentId: asString(p.agent_id),
   };
-}
-
-function fnv(s: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16);
 }

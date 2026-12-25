@@ -417,6 +417,8 @@ describe('the installed hook relay', () => {
         const words = readFileSync(called, 'utf8');
         expect(words).toContain('\nhttp://127.0.0.1:4321/hooks/codex\n');
         expect(words).toContain(`\nheader = "Authorization: Bearer ${token}"\n`);
+        // The name of the file, by which the daemon knows the hook again when the drain brings it too.
+        expect(words).toContain('\nX-Salidium-Hook: 1-2-cc\n');
       }
       expect(readdirSync(pendingDir)).toEqual(sent ? [] : ['codex_1-2-cc.ready.json']);
     } finally {
