@@ -67,8 +67,12 @@ export function stagingIn(state: RunState, told: TellsOf, root: string): Staging
     const read = commandWrites(`${FIRST}${command}\n\ntouch .${LAST}`, from);
     const end = read.files.at(-1)?.path;
     const here = end?.endsWith(LAST) ? end.slice(0, -LAST.length) : from;
-    const { callId, seqCalled, seqCompleted: seq = seqCalled, endedAt: at = '' } = call;
-    return (read.steps ?? []).flatMap(({ program, words, place }) => {
+    const { callId, seqCalled, seqCompleted: seq = seqCalled, endedAt: at = '', status } = call;
+    // Of a command that failed the last step did, and then nothing was staged. Behind it is LAST.
+    const last = status === 'failed' && read.steps?.filter(({ program }) => program).at(-2);
+    return (read.steps ?? []).flatMap((step) => {
+      const { program, words, place } = step;
+      if (step === last) return [];
       const verb = words.indexOf(program.slice('git '.length), 1);
       const tells = program.startsWith('git ') && TELLS[words[verb] ?? '']?.(words.slice(verb + 1));
       const folder = tells && folderOf(words, verb, here);

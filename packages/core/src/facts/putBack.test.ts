@@ -425,6 +425,15 @@ describe('a new file that a later command may have put back', () => {
       expect(wordsOf(write('n1'), command), command).toEqual(['new', undefined]);
     // It was staged before it was there.
     expect(wordsOf('git add -A', write('n1'), 'git stash')).toEqual(['new', undefined]);
+    // Nothing is staged when `git add` does not know one of the names.
+    const add = (command: string): Told => {
+      const said = "fatal: pathspec 'old.mjs' did not match any files";
+      return (b) => b.command('a1', command, said, { exitCode: 128 });
+    };
+    const failed = add('git add src/new.mjs old.mjs');
+    expect(wordsOf(write('n1'), failed, 'git stash')).toEqual(['new', undefined]);
+    const later = add('git add -A && git commit -m "New" old.mjs');
+    expect(wordsOf(write('n1'), later, 'git stash')).toEqual(REMOVED);
   });
 
   it('is put back when an earlier state of it was staged or committed', () => {

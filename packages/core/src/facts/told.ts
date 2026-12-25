@@ -198,8 +198,8 @@ export function isSameAccount(a: Words, b: Words): boolean {
 }
 
 /**
- * Reads events into what is told already. Only the ends of turns, the words of the agent, cut
- * requests, long commands and branches count. The words of an agent that was stopped are no answer.
+ * Reads events into what is told already. Only the entries of `TOLD_KINDS` count, and of a call and a
+ * request only what the state does not keep. The words of an agent that was stopped are no answer.
  */
 export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undefined }): Told {
   told.ends ??= new Map();
