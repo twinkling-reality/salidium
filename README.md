@@ -96,8 +96,9 @@ The documentation is at [salidium.com/docs](https://salidium.com/docs).
 5. [Explanations](https://salidium.com/docs/explanations)
 6. [How we know](https://salidium.com/docs/provenance)
 7. [Privacy](https://salidium.com/docs/privacy)
-8. [Commands](https://salidium.com/docs/cli)
-9. [Keyboard and limits](https://salidium.com/docs/limits)
+8. [Settings and storage](https://salidium.com/docs/settings)
+9. [Commands](https://salidium.com/docs/cli)
+10. [Keyboard and limits](https://salidium.com/docs/limits)
 
 In this repository: [Using Salidium](docs/using-salidium.md),
 [architecture](docs/architecture.md), the

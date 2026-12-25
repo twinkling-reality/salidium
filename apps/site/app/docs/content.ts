@@ -37,7 +37,7 @@ export const GROUPS: readonly DocGroup[] = [
   {
     id: "reference",
     title: "Reference",
-    description: "Privacy, commands, settings, shortcuts and limits.",
+    description: "Privacy, settings, commands, shortcuts and limits.",
   },
   {
     id: "coming",
@@ -57,6 +57,7 @@ export const LEGACY_REDIRECTS: Record<string, string> = {
   "privacy-and-trust-zones": "privacy",
   keyboard: "limits",
   environment: "cli",
+  storage: "settings",
   diagnostics: "change-review",
   "portfolio-and-tours": "live-overlay",
 };

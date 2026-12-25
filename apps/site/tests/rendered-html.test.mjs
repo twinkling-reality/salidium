@@ -103,6 +103,7 @@ const RELEASED = [
   "explanations",
   "provenance",
   "privacy",
+  "settings",
   "cli",
   "limits",
 ];

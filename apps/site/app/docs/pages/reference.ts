@@ -1,4 +1,4 @@
-import { code, command, h, keys, note, p, table, terms, type RawPage } from "../types";
+import { code, command, h, keys, list, note, p, table, terms, type RawPage } from "../types";
 
 export const REFERENCE_PAGES: RawPage[] = [
   {
@@ -67,6 +67,65 @@ export const REFERENCE_PAGES: RawPage[] = [
       ),
       p(
         "Deleting removes Salidium's copy only. The file your agent wrote stays, and so does anything already sent to a provider. To give the freed space back to the disk, run `npx salidium storage compact`.",
+      ),
+    ],
+  },
+  {
+    group: "reference",
+    slug: "settings",
+    title: "Settings and storage",
+    summary: "The look, the models, how long sessions are kept, and what runs in the background.",
+    blocks: [
+      p("Choose Settings at the foot of the session list, or press ⌘ and the comma. There are three tabs."),
+      table(
+        ["Tab", "What it holds"],
+        [
+          ["Appearance", "Light or dark, theme, contrast, colors, density, single-key shortcuts and the layout of Overview. Saved in this browser."],
+          ["Models", "The coding model and its tokens, without prices, and who writes summaries and when. See [Explanations](/docs/explanations)."],
+          ["Storage", "What is collected, how much space it takes, how long it is kept, alerts and gaps."],
+        ],
+      ),
+      h("Storage"),
+      terms([
+        ["Overview", "Whether Salidium collects, what waits to be read, and the size of the store."],
+        ["Storage breakdown", "Choose Analyze storage to see what uses the space, by project. Compact gives freed space back to the disk. Clear history deletes every session after a question."],
+        ["Collection & agents", "Pause collection, and connect or disconnect Claude Code and Codex."],
+        ["Alerts", "What needs a look, such as a store over its limit. Put one aside and it stays away until it is over."],
+        ["Retention & alerts", "How long sessions are kept, when to warn, and which agents are read."],
+        ["Collection gaps", "Times in which something was not recorded, and why."],
+      ]),
+      p("The same facts stand in the terminal:"),
+      command("npx salidium status"),
+      h("How long sessions are kept"),
+      p(
+        "Forever, unless you choose 30, 90 or 365 days. The days count from the last thing that happened in a session. Older sessions are then deleted in the background, except the ones you pinned.",
+      ),
+      code("sh", "npx salidium config set retention.days 90\nnpx salidium pin \"fix login\""),
+      h("Pause"),
+      p(
+        "What your agents do during a pause is never recorded, also not later. The pause ends after 24 hours at the latest, or when you choose Resume. Closing the tab, stopping or restarting Salidium does not end it.",
+      ),
+      h("Start at login on a Mac"),
+      command("npx salidium service install"),
+      p(
+        "Salidium then starts at login, comes back after a crash, and has a control in the menu bar. It works in macOS only and needs the Command Line Tools of Xcode, because the menu bar control is built on your Mac.",
+      ),
+      list(
+        "If you stop it, it stays stopped until you start it or log in again.",
+        "It runs its own copy of Salidium. After an update, run `npx salidium@latest service install`.",
+        "It uses the Node you installed it with. If you remove that version of Node, run the same command again.",
+        "`npx salidium service disable` turns it off, and `npx salidium service uninstall` removes it. Both keep your reports.",
+      ),
+      h("Read on a phone or tablet"),
+      command('npx salidium companion pair "Kitchen tablet"'),
+      p(
+        "Salidium says what it will open and asks first. Then it prints a code to scan. The device can read every session and change nothing.",
+      ),
+      note(
+        "The connection is not encrypted unless you give a certificate with `--tls-cert` and `--tls-key`. Anyone who can watch the network can then read what the device shows. Do not use it like that on a network you do not trust.",
+      ),
+      p(
+        "A paired device keeps its access until you end it with `npx salidium companion revoke ID`. `npx salidium companion disable` closes the access for all of them at once.",
       ),
     ],
   },
