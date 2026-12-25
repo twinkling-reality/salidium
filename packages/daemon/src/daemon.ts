@@ -603,9 +603,10 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     log,
   });
   const git = new GitSnapshotEnricher(registry, log);
-  const backgroundWorkIsPaused = () => collectionPaused || maintenanceRuns(config.home);
+  // A pause of the collection holds only what is recorded. This work reads and writes the store.
+  const backgroundWorkIsPaused = () => maintenanceRuns(config.home);
   // After a reducer upgrade, stored sessions are re-derived in the background rather than on
-  // first open. Maintenance and a collection pause both hold it.
+  // first open.
   // What agents did since the last start is read before both. Each file that is looked at then would
   // wait for one slice of them, which with a large history and many transcripts is minutes.
   let startIsRead = store.sessionToClean?.('') === undefined;

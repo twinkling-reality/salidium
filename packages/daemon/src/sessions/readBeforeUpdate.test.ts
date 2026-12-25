@@ -7,6 +7,7 @@ import { REDUCER_VERSION } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import { pauseCollection, readCollectionPause } from '../ingest/collectionState.ts';
 import { TranscriptTailer } from '../ingest/transcriptTailer.ts';
 import type { HistoryCleaningRecord } from '../storage/salidiumStore.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
@@ -96,6 +97,15 @@ it('reads the new work of the agents before it works through the stored history'
   hasRead();
   await isUpToDate();
   expect(store().historyCleaning()?.afterSession).toBe(IDS.at(-1));
+}, 20_000);
+
+it('goes on during a pause, which only holds the recording of new work', async () => {
+  oldStore(IDS.slice(2));
+  pauseCollection(join(tmp, 'salidium'));
+  (await start())();
+  await isUpToDate();
+  expect(IDS.filter((id) => !store().pages.row(id))).toEqual([]);
+  expect(readCollectionPause(join(tmp, 'salidium'))).toMatchObject({ reason: 'manual' });
 }, 20_000);
 
 it('makes the rows of the last days before it cleans a session, and never counts back', async () => {
