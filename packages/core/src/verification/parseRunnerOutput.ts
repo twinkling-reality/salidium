@@ -302,7 +302,7 @@ const parsers: Record<string, Parser> = {
   // `node --test` prints TAP when piped on older Node and the `spec` reporter by default since
   // Node 22, so a store recorded today is almost all `ℹ pass N`. Both are summed rather than
   // read from the last block: one call often runs several suites (`a && b`), and each process
-  // prints its own summary — taking the last would report on the final suite as if it were the
+  // prints its own summary, and taking the last would report on the final suite as if it were the
   // whole run.
   'node-test': (t) => {
     const tap = sumLabelled(/^# (pass|fail) (\d+)$/gm, t);
@@ -536,8 +536,8 @@ const ALIASES: Record<string, string[]> = {
 };
 
 /**
- * Which method each parser reports on. Several runners print the same summary line — `tsc` and
- * `biome` both end with "Found N errors" — so when a package-manager script hides the real
+ * Which method each parser reports on. Several runners print the same summary line, as `tsc` and
+ * `biome` both end with "Found N errors", so when a package-manager script hides the real
  * binary, the alias order alone decides who claims the output. Trying same-method parsers first
  * keeps `pnpm lint` from being reported as a typecheck.
  */
@@ -566,12 +566,6 @@ export const RUNNER_METHOD: Record<string, string> = {
   biome: 'lint',
 };
 
-/**
- * Parses runner output into a summary. Tries the classified runner first, then any aliases —
- * ordered so that parsers for the method we believe we are running are consulted before the
- * rest. Returns undefined when nothing recognizable was printed; the caller then falls back to
- * the exit status and must say so.
- */
 /** Lines that tell of a run that failed although no test did. */
 const TROUBLE: Readonly<Record<string, RegExp>> = {
   vitest: /^\s*(?:Type )?Errors\s+[1-9]\d* errors?/m,
@@ -583,6 +577,12 @@ const TROUBLE: Readonly<Record<string, RegExp>> = {
   swift: /^error: /m,
 };
 
+/**
+ * Parses runner output into a summary. Tries the classified runner first, then any aliases,
+ * ordered so that parsers for the method we believe we are running are consulted before the
+ * rest. Returns undefined when nothing recognizable was printed; the caller then falls back to
+ * the exit status and must say so.
+ */
 export function parseRunnerOutput(
   runner: string,
   rawOutput: string,
@@ -638,6 +638,10 @@ const SUMMARY_END: Readonly<Record<string, RegExp>> = {
   biome: /Found \d+ errors?/g,
   eslint: /✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)/g,
 };
+
+/** Whether these numbers are those of one run. Other runners are counted over all that is there. */
+export const isOfOneRun = ({ runner, rule }: RunnerSummary) =>
+  SUMMARY_END[runner] !== undefined && rule !== 'tsc.errors';
 
 /** `packages/api test: ` in front of every line is the package manager's, not the runner's. */
 function withoutPackagePrefix(text: string): string {
@@ -735,12 +739,13 @@ const BY_A_MANAGER =
 /** Lines at the end of an output that are looked at, because tests may print such words too. */
 const LAST_LINES = 15;
 
+/** npm looked for the project and found none. */
+const NO_PACKAGE = /^(npm) (?:ERR!|error) enoent Could not read package\.json/m;
+
 /**
  * The script or program that is not there, when that is why a command failed. Shells say so with
  * 127, or 126 for a file that cannot be run; package managers only with words.
  */
-const NO_PACKAGE = /^(npm) (?:ERR!|error) enoent Could not read package\.json/m;
-
 export function absentProgram(
   rawOutput: string,
   code: number | undefined,

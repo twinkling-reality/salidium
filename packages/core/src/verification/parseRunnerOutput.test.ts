@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { classifyCommand, detectDestructiveCommand, detectGitWork } from './classifyCommand.ts';
-import { parseRunnerOutput, RUNNER_METHOD, stripAnsi } from './parseRunnerOutput.ts';
+import {
+  absentProgram,
+  failuresOf,
+  isOfOneRun,
+  missedCoverage,
+  parseRunnerOutput,
+  parseRunnerSummaries,
+  RUNNER_METHOD,
+  stripAnsi,
+} from './parseRunnerOutput.ts';
 
 describe('classifyCommand', () => {
   it('recognizes runners, scope and watch mode', () => {
@@ -285,4 +294,140 @@ describe('an output with an endless run of blanks', () => {
       'pass',
     );
   });
+});
+
+describe('a run that failed although no test did', () => {
+  const VITEST = ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n';
+  const CARGO = 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n';
+  const NODE = 'ℹ tests 3\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\n';
+  const XCODE = 'Executed 3 tests, with 0 failures (0 unexpected) in 1.0 (1.1) seconds\n';
+
+  it.each([
+    ['vitest', VITEST, '     Errors  1 error\n'],
+    ['vitest', VITEST, 'Type Errors  2 errors\n'],
+    ['cargo', CARGO, 'error: test failed, to rerun pass `--lib`\n'],
+    ['cargo', CARGO, 'error[E0432]: unresolved import `shop`\n'],
+    ['playwright', '  9 passed (12.3s)\n', '  1 interrupted\n'],
+    ['playwright', '  9 passed (12.3s)\n', '  2 did not run\n'],
+    ['node-test', NODE, 'ℹ Error: 71.20% line coverage does not meet threshold of 80%.\n'],
+    ['xcodebuild', `${XCODE}** TEST SUCCEEDED **\n`, 'error: could not write the report\n'],
+    [
+      'swift',
+      'Test run with 3 tests passed after 0.5 seconds.\n',
+      'error: Exited with signal 11\n',
+    ],
+  ])('%s says so in a line of its own', (runner, passed, trouble) => {
+    expect(parseRunnerOutput(runner, passed)?.outcome).toBe('pass');
+    expect(parseRunnerOutput(runner, passed + trouble)?.outcome).toBe('fail');
+    expect(parseRunnerSummaries(runner, passed + trouble).at(-1)?.outcome).toBe('fail');
+  });
+
+  it('is found by its limits for the coverage', () => {
+    const missed = 'ERROR: Coverage for lines (71%) does not meet global threshold (80%)';
+    expect(missedCoverage(`${VITEST}${missed}\n`)).toEqual([VITEST.length]);
+    expect(missedCoverage(`${VITEST}  a test says: ${missed}\n`)).toEqual([]);
+  });
+});
+
+describe('the closing lines of node:test', () => {
+  it('count a test that was cancelled as failed, because node ends with an error for it', () => {
+    const cancelled = 'ℹ tests 3\nℹ pass 2\nℹ fail 0\nℹ cancelled 1\nℹ skipped 0\n';
+    expect(parseRunnerOutput('node-test', cancelled)).toMatchObject({
+      outcome: 'fail',
+      counts: { passed: 2, failed: 1, total: 3 },
+    });
+  });
+
+  it('tell whether they add up to all tests, so that none can have been cut away', () => {
+    const [tests, pass, fail] = ['ℹ tests 3', 'ℹ pass 2', 'ℹ fail 0'];
+    const sum = (...lines: string[]) => parseRunnerOutput('node-test', lines.join('\n'))?.addsUp;
+    expect(sum(tests, pass, fail)).toBeUndefined();
+    expect(sum(tests, pass, fail, 'ℹ skipped 1')).toBe(true);
+    expect(sum(pass, fail)).toBeUndefined();
+  });
+
+  it('give no number when the one of the tests that passed was cut away', () => {
+    expect(parseRunnerOutput('node-test', 'ℹ fail 0\nℹ cancelled 0\n')).toEqual({
+      runner: 'node-test',
+      outcome: 'pass',
+      rule: 'node-test.part',
+    });
+  });
+
+  it('are one result for each run, with all that stands below its failures', () => {
+    const run = (passed: number, cancelled: number) =>
+      `ℹ tests ${passed + cancelled}\nℹ pass ${passed}\nℹ fail 0\nℹ cancelled ${cancelled}\nℹ skipped 0\n`;
+    const found = parseRunnerSummaries('node-test', run(3, 0) + run(4, 1));
+    expect(found.map(({ outcome, counts }) => [outcome, counts?.passed])).toEqual([
+      ['pass', 3],
+      ['fail', 4],
+    ]);
+  });
+});
+
+describe('type checks and builds', () => {
+  it('reads what mypy says of a good and of a bad end', () => {
+    expect(parseRunnerOutput('mypy', 'Success: no issues found in 3 source files')?.outcome).toBe(
+      'pass',
+    );
+    const found =
+      'a.py:3: error: Name "x" is not defined\nFound 1 error in 1 file (checked 3 source files)';
+    expect(parseRunnerOutput('mypy', found)).toMatchObject({
+      outcome: 'fail',
+      counts: { failed: 1 },
+    });
+  });
+
+  it('reads the errors of a Go build and of vet', () => {
+    expect(parseRunnerOutput('go-build', './pay/tax.go:12:2: undefined: rate')?.outcome).toBe(
+      'fail',
+    );
+    expect(parseRunnerOutput('go-build', 'vet: ./tax.go:3:1: expected declaration')?.outcome).toBe(
+      'fail',
+    );
+    expect(parseRunnerOutput('go-build', 'go: downloading example.com/tax v1.2.0')).toBeUndefined();
+  });
+
+  it('does not take a line that a search printed for an error of tsc', () => {
+    const error = "src/a.ts(3,1): error TS2322: Type 'x' is not a 'y'.";
+    expect(parseRunnerOutput('tsc', error)?.counts).toEqual({ failed: 1 });
+    expect(parseRunnerOutput('tsc', `build.log:12:${error}`)).toBeUndefined();
+    expect(parseRunnerOutput('tsc', `${error}\nbuild.log:12:${error}`)?.counts).toEqual({
+      failed: 1,
+    });
+  });
+});
+
+it('tells the numbers of one run from those that are counted over all that is there', () => {
+  const isOne = (runner: string, text: string) => {
+    const [first] = parseRunnerSummaries(runner, text);
+    return first && isOfOneRun(first);
+  };
+  expect(isOne('vitest', '      Tests  3 passed (3)')).toBe(true);
+  expect(isOne('tsc', 'Found 2 errors in the same file, starting at: src/a.ts:3')).toBe(true);
+  expect(isOne('tsc', 'src/a.ts(3,1): error TS2322: x')).toBe(false);
+  expect(isOne('go', '--- PASS: TestA (0.00s)\nok  \tapp/a\t0.3s')).toBe(false);
+});
+
+describe('who says that a script failed', () => {
+  const NPM = 'npm error Lifecycle script `test` failed with error:\nnpm error code 1\n';
+
+  it('is npm, once for all that it ran', () => {
+    expect(failuresOf(NPM, 'npm-script')).toBe(1);
+    expect(failuresOf('npm warn deprecated glob@7.2.3', 'npm-script')).toBe(0);
+  });
+
+  it('is make, once for each time it was started', () => {
+    expect(failuresOf('make: *** [Makefile:3: test] Error 1\n', 'make')).toBe(1);
+    expect(
+      failuresOf('make: *** [test] Error 1\nok\nmake: *** [Makefile:9: lint] Error 2\n', 'make'),
+    ).toBe(2);
+    expect(failuresOf('make: *** No rule to make target `tset`.  Stop.\n', 'make')).toBe(0);
+  });
+});
+
+it('names npm as what is missing where there is no project', () => {
+  const none = 'npm error code ENOENT\nnpm error enoent Could not read package.json: Error: ENOENT';
+  expect(absentProgram(none, 254)).toEqual({ name: 'npm' });
+  expect(absentProgram('npm error code ELIFECYCLE', 1)).toBeUndefined();
 });
