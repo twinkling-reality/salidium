@@ -157,7 +157,7 @@ export function planCommand(
   const tree = readShell(command);
   const { fates, lost, told } = blame(tree, complaints);
   const planner = new Planner(command, tree, from || undefined, fates);
-  for (const { program } of complaints) if (!told.includes(program)) planner.doubted.add(program);
+  for (const { program } of complaints) planner.complaining.add(program);
   const planned = planner.all(tree);
   /** Zsh reads all of a text before it runs the first step of it. */
   const isUnread =
@@ -258,6 +258,8 @@ interface Around extends Streams {
   /** `&&`, `||`, `if` or `!` wait for its end, so `set -e` does nothing. */
   isWaited: boolean;
   calls: number;
+  /** The step stands in a text that a shell reads, so `fates` cannot know it. */
+  isInText: boolean;
   /** The place of the step that runs a text which stands otherwise in the command. */
   place: number | undefined;
 }
@@ -288,6 +290,7 @@ class Planner {
     isBeside: false,
     isWaited: false,
     calls: 0,
+    isInText: false,
     place: undefined,
   };
   private steps = 0;
@@ -298,8 +301,8 @@ class Planner {
   private readonly tellers: Array<{ step: Step; tells: Teller; by: string; words: Stream }> = [];
   /** What the steps in a `$( )` may tell. */
   private told: Teller | undefined;
-  /** Programs with a complaint that belongs to no step for sure. One in a text may have made it. */
-  readonly doubted = new Set<string>();
+  /** Programs with a complaint. A step in a text may have made it too. */
+  readonly complaining = new Set<string>();
   /** The lines of the scripts that ran. Undefined: one may have run unseen. */
   private begun: string[] | undefined = [];
   constructor(
@@ -650,7 +653,8 @@ class Planner {
     const texts = words.map(({ text }) => text);
     const [program = '', next = ''] = texts.map(plain);
     const isRepeated = this.isRepeated();
-    const fate = this.fates.get(node) ?? (this.doubted.has(program) ? 'perhaps' : undefined);
+    const isDoubted = this.around.isInText && this.complaining.has(program);
+    const fate = this.fates.get(node) ?? (isDoubted ? 'perhaps' : undefined);
     const hasFailed = fate === 'failed';
     const body = this.shell.functions.get(program);
     if (body) return { is: 'call', body: this.called({}, () => this.script(body)) };
@@ -804,7 +808,7 @@ class Planner {
     const read = readShell(whole, Math.max(at, 0));
     this.isDamaged ||= read.damaged || !isToldWhole(text);
     const place = at < 0 ? (this.around.place ?? node.place) : undefined;
-    return this.called({ place }, () => {
+    return this.called({ place, isInText: true }, () => {
       if (!options) return this.script(read);
       const body = this.apart(() => {
         this.shell = this.fresh(this.shell.here);
