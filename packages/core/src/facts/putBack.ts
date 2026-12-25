@@ -2,6 +2,7 @@ import { commandWrites } from '../shell/commandWrites.ts';
 import { looksLikeFile } from '../shell/scriptWrites.ts';
 import type { FileState, RunState } from '../state/runState.ts';
 import { isWithinFolder, resolveFolder } from '../verification/folders.ts';
+import { treesOf } from './trees.ts';
 
 // Which files a later command of Git may have put back as they were. Its words say which files it is
 // about, and no record says what became of them.
@@ -150,7 +151,7 @@ export function putBack(
   for (const { callId, place, goes } of state.unreadChanges ?? []) if (!goes) add(callId, place);
   for (const { changeCount, lastCallId, lastChangePlace } of files)
     if (changeCount > 1 && lastChangePlace !== undefined) add(lastCallId, lastChangePlace);
-  const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
+  const { root } = treesOf(state);
   const steps = [...places].flatMap(([callId, at]) => {
     const [call, text] = [state.activities[callId], told(callId)];
     if (call?.input.kind !== 'command' || !text) return [];

@@ -30,6 +30,7 @@ import {
   lastRuns,
   lateFiles,
   linesOf,
+  nameOf,
   pathIn,
   runFacts,
   type Size as SizeOfRuns,
@@ -39,6 +40,7 @@ import {
   writers,
 } from './today.ts';
 import { isCut, isWithheld, NO_MODEL, outputOf, readable, wentOn, wordsOf } from './told.ts';
+import { treesOf } from './trees.ts';
 import {
   type Around as AroundTurns,
   awaitsProgram,
@@ -160,8 +162,8 @@ function changedNumbers(state: RunState, files: readonly FileState[]): Facts['nu
   const shape = (line: string) => line.replace(/[\d.]+/g, '#');
   const deep = (line: string) => line.slice(1).search(/\S|$/);
   // The name of the project and of the folders over it says nothing about a file.
-  const cwd = state.worktree?.root ?? state.repoRoot ?? state.cwd;
-  const isTest = (path: string) => SOURCE.test(path) && OF_TESTS.test(pathIn({ cwd }, path));
+  const { root } = treesOf(state);
+  const isTest = (path: string) => SOURCE.test(path) && OF_TESTS.test(pathIn({ cwd: root }, path));
   return files
     .filter((file) => isTest(file.path) && !file.made && file.changeCount === 1)
     .flatMap((file) =>
@@ -419,6 +421,7 @@ function filesOf(from: Read, size: Size): Files {
     wrote: wrote.list,
     ...lessOf({ perhaps: named.left, shared: both.left, wrote: wrote.left }),
     ...(isMore ? { wroteMore: true as const } : {}),
+    ...(work.folder && sure.length ? { folder: { name: nameOf(work.folder), inside: false } } : {}),
     ...(beyond.files ? { outside: { ...beyond, paths: beyond.paths.slice(0, size.list) } } : {}),
     ...(around.closed ? { closed: around.closed } : {}),
   };

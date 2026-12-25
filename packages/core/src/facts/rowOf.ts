@@ -166,8 +166,8 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
   const [run] = facts.runs;
   const [started] = facts.started;
   const [apart] = facts.apart;
-  const { files: beyond = 0, own = [] } = files.outside ?? {};
-  const others = beyond - own.reduce((sum, one) => sum + one.files, 0);
+  const { files: beyond = 0, own = [], trees } = files.outside ?? {};
+  const others = beyond - own.reduce((sum, one) => sum + one.files, 0) - (trees?.perhaps ?? 0);
   const line = (text: string) => cutOff(oneLine(text));
   return {
     v: ROW_VERSION,

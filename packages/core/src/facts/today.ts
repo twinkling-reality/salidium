@@ -39,6 +39,7 @@ import { putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told, wentOn } from './told.ts';
+import { type Trees, treesOf } from './trees.ts';
 import {
   complained,
   goesOnInQuotes,
@@ -788,8 +789,10 @@ export interface Work {
   shared: FileState[];
   /** The paths of all that this session changed, or of which that is not sure. */
   own: Set<string>;
-  /** Changed outside of the project. */
+  /** Changed outside of the folder of these files. */
   beyond: NonNullable<Files['outside']>;
+  /** That folder, when it is another one of the project than the session took place in. */
+  folder: string | undefined;
   /** Commands and tools that may have written more, as the page names them. With a path: that file. */
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
@@ -911,19 +914,49 @@ const PROGRAMS: ReadonlyArray<[program: string, of: RegExp]> = [
 ];
 const programOf = ({ path }: FileState) => PROGRAMS.find(([, of]) => of.test(path))?.[0];
 
+/** So many other working trees are named. */
+const TREES = 3;
+
+/** What changed outside of the folder that the page tells of. */
+function beyondOf(
+  all: readonly FileState[],
+  scratch: ReadonlySet<string>,
+  { otherOf }: Trees,
+): Work['beyond'] {
+  const inTree = new Map(
+    all.flatMap((file) => {
+      const root = scratch.has(file.path) ? undefined : otherOf(file.path);
+      return root ? [[file, nameOf(root)]] : [];
+    }),
+  );
+  const files = all.filter((file) => inTree.has(file) || (!file.inferred && !otherOf(file.path)));
+  const own = PROGRAMS.flatMap(([program]) => {
+    const n = files.filter((file) => programOf(file) === program).length;
+    return n ? [{ program, files: n }] : [];
+  });
+  const perhaps = [...inTree.keys()].filter((file) => file.inferred).length;
+  const { list: names, left } = most([...new Set(inTree.values())], TREES);
+  return {
+    files: files.length,
+    scratch: files.filter((file) => scratch.has(file.path) && !programOf(file) && !inTree.has(file))
+      .length,
+    ...(own.length ? { own } : {}),
+    ...(inTree.size
+      ? { trees: { files: inTree.size - perhaps, perhaps, names, ...(left ? { more: left } : {}) } }
+      : {}),
+    paths: files.map((file) => file.path),
+  };
+}
+
 export function workOf(state: RunState, told: Told): Work {
   const scratch = scratchFiles(state);
-  const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
+  const trees = treesOf(state);
+  const { root } = trees;
   const isInside = ({ path }: FileState) =>
     !root || isWithinFolder(root, path) || !isAbsolute(path);
   const all = Object.values(state.files).sort((a, b) => byTime(a.firstChangedAt, b.firstChangedAt));
   const kept = all.filter((file) => isInside(file) && !scratch.has(file.path));
   const sure = kept.filter((file) => !file.inferred);
-  const beyond = all.filter((file) => !isInside(file) && !file.inferred);
-  const own = PROGRAMS.flatMap(([program]) => {
-    const files = beyond.filter((file) => programOf(file) === program).length;
-    return files ? [{ program, files }] : [];
-  });
   const unread = (state.unreadChanges ?? []).map((one) => ({
     ...one,
     what: writerOf(state, one, told),
@@ -947,12 +980,12 @@ export function workOf(state: RunState, told: Told): Work {
     perhaps,
     named: state.listsChanges ? [] : perhaps,
     shared: kept.filter((file) => file.shared),
-    beyond: {
-      files: beyond.length,
-      scratch: beyond.filter((file) => scratch.has(file.path) && !programOf(file)).length,
-      ...(own.length ? { own } : {}),
-      paths: beyond.map((file) => file.path),
-    },
+    beyond: beyondOf(
+      all.filter((file) => !isInside(file)),
+      scratch,
+      trees,
+    ),
+    folder: trees.isOther ? root : undefined,
     unread: [...unread, ...unseen],
     back: putBack(state, sure, (callId) => {
       const call = state.activities[callId];

@@ -303,14 +303,18 @@ export interface Files {
   less?: Less<'perhaps' | 'shared' | 'wrote'>;
   /** More commands may have written than Salidium keeps. */
   wroteMore?: true;
+  /** All of these files lie in another folder of the project. */
+  folder?: RunFolder;
   /**
-   * Changed outside of the project; `scratch` of them in folders for temporary files. `own`: so many
-   * are settings, plans or memory of a program that runs agents.
+   * Changed outside of this folder; `scratch` of them in folders for temporary files. `own`: so many
+   * are settings, plans or memory of a program that runs agents. `trees`: these lie in other working
+   * trees of the project, and of `perhaps` more only the words of commands tell.
    */
   outside?: {
     files: number;
     scratch: number;
     own?: Array<{ program: string; files: number }>;
+    trees?: { files: number; perhaps: number; names: string[]; more?: number };
     paths: string[];
   };
   /** So many in the project that another agent cannot open: they can hold credentials, by their name. */
@@ -569,7 +573,7 @@ export interface SessionRow {
    * which only the words are known, or while something else worked in the project too.
    */
   perhaps?: true;
-  /** So many files changed outside of the project, without `own`, when none in it did. */
+  /** So many files changed outside of this folder, without `own`, when none in it did. */
   outside?: number;
   /** What another agent answered: its first sentence and the number of its points. */
   asked?: { first: string; points: number };

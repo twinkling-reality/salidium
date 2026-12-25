@@ -321,6 +321,17 @@ const because = ({ because, file }: SessionPage['ask']): string => {
 export const isOfCommand = ({ among, broke }: Pick<Run, 'among' | 'broke'>): boolean =>
   among !== undefined || broke === 'command';
 
+type Trees = NonNullable<Files['outside']>['trees'];
+/** So many of the files outside of this folder lie in other working trees of the project. */
+const inTrees = (trees: Trees): number => (trees ? trees.files + trees.perhaps : 0);
+const besides = ({ files, perhaps, names, more = 0 }: NonNullable<Trees>): string => {
+  const sure = files && many(files, 'file');
+  const maybe = perhaps && `possibly ${sure ? `${num(perhaps)} more` : many(perhaps, 'file')}`;
+  const list = both([...names.map((one) => `“${one}”`), ...(more ? [`${num(more)} more`] : [])]);
+  const where = names.length + more > 1 ? 'other folders' : 'another folder';
+  return `${both([sure, maybe].flatMap((one) => one || []))} in ${where}, ${list}`;
+};
+
 const missing = (n: number) =>
   n
     ? `${many(n, 'character')} ${n === 1 ? 'is' : 'are'} missing here in the record.`
@@ -929,13 +940,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const is = [gone ? 'deleted' : made && 'new', back && 'possibly put back'].filter(Boolean);
       return is.length ? s(is.join(', ')) : undefined;
     },
+    /** Under the number of the changed files. */
+    folder: ({ folder }: Files) => folder && s(`${inFolder(folder).replace(/^i/, 'I')}.`),
     /** With the way to that command. */
     putBack: ({ back }: ChangedFile) =>
       back ? s('Possibly put back by a later command.') : undefined,
     movedFrom: ({ from }: ChangedFile) => (from ? s(`Moved from ${from}`) : undefined),
     noFiles: ({ files: { sum, outside }, way }: SessionPage) =>
       way.steps && !sum.files && !sum.perhaps
-        ? s(`No file changes ${outside ? 'in the project ' : ''}are recorded.`)
+        ? s(
+            `No file changes ${outside ? `in ${outside.trees ? 'this folder' : 'the project'} ` : ''}are recorded.`,
+          )
         : undefined,
     /** `word`: it stands among the facts and not beside the name of a file. */
     lines: ({ added, removed, least }: FileSum | ChangedFile, word = false) =>
@@ -1020,10 +1035,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
      * At the press, before it is used: that agent reads only inside the project, and no file that by
      * its name can hold credentials.
      */
-    unseen({ ask, files: { outside, closed } }: SessionPage) {
+    unseen({ ask, cwd, files: { outside, closed } }: SessionPage) {
       if (ask.can !== 'start' || ask.state) return undefined;
+      // A working tree that an agent made lies below the folder in which the other one begins.
+      const near = (outside?.paths ?? []).filter((path) => path.startsWith(`${cwd}/`));
+      const far = (outside?.files ?? 0) - near.length;
       const unseen = [
-        ...(outside?.files ? [`${many(outside.files, 'changed file')} outside the project`] : []),
+        ...(far > 0 ? [`${many(far, 'changed file')} outside the project`] : []),
         ...(closed
           ? [
               `${many(closed, 'changed file')} whose ${closed === 1 ? 'name or folder suggests that it holds' : 'names or folders suggest that they hold'} credentials`,
@@ -1111,8 +1129,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       yours && s('You changed the agent’s edit before you allowed it.'),
     outside({ outside }: Files) {
       if (!outside) return undefined;
-      const { files, scratch, own = [] } = outside;
-      const left = files - own.reduce((sum, one) => sum + one.files, 0);
+      const { files, scratch, own = [], trees } = outside;
+      const left = files - own.reduce((sum, one) => sum + one.files, 0) - inTrees(trees);
       const where = scratch
         ? `, ${scratch === left ? '' : `${num(scratch)} of them `}in temporary folders`
         : '';
@@ -1120,7 +1138,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         both([
           ...own.map((one) => `${many(one.files, 'file')} of ${programName(one.program)}`),
           ...(left ? [`${many(left, 'file')} outside the project${where}`] : []),
-        ]),
+          ...(trees ? [besides(trees)] : []),
+        ]).replace(/^p/, 'P'),
       );
     },
     noLines({ hunks, made, inRecord }: ChangedFile) {
