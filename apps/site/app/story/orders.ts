@@ -2,8 +2,8 @@ import { between, type Colour, paint } from "./ink.ts";
 import { type Card, cardAt, laneIn, laneOut, type Lanes, lanesAt, orderAt, place } from "./lanesLayout.ts";
 import { type Spring, spring } from "./motion.ts";
 import { between as during, clamp, mix, part, settle, smooth } from "./numbers.ts";
-import { SANS, type Scene } from "./scene.ts";
-import { ORDER } from "./session.ts";
+import { MONO, SANS, type Scene } from "./scene.ts";
+import { ORDER, ORDER_KEY } from "./session.ts";
 import { CHARGE, KEY_TURNS, POUR, RISE } from "./timeline.ts";
 
 /*
@@ -195,7 +195,7 @@ export function createOrders(scene: Scene) {
       g.font = '14px "IBM Plex Mono"';
       g.textAlign = "center";
       g.fillStyle = paint(ink.ink, 0.75 * seen);
-      g.fillText(`order:${ORDER}`, x, y + (order.lane ? 1 : -1) * (LANE / 2 + 18));
+      g.fillText(ORDER_KEY, x, y + (order.lane ? 1 : -1) * (LANE / 2 + 18));
     }
     return true;
   }

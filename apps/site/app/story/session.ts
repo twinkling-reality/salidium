@@ -14,6 +14,8 @@ export type ChangedFile = { name: string; folder: string; lines: readonly string
 
 /** The order that checkout and the retry worker both send, without the key and with it. */
 export const ORDER = "42";
+/** The key that `chargeKey` makes for it, as long as no card was refused. */
+export const ORDER_KEY = `order:${ORDER}:0`;
 
 /** What the test run of the session printed: "118 passed (118)". */
 export const TESTS = 118;
@@ -42,11 +44,11 @@ export const CHANGED_FILES: readonly ChangedFile[] = [
       " };",
       " ",
       "+/**",
-      "+ * One key per order. Every path that charges sends it,",
-      "+ * so Stripe can tell a second attempt from a second order.",
+      "+ * One key per order, and a new one after Stripe refused a card.",
+      "+ * Every path that charges sends it, so Stripe charges only once.",
       "+ */",
       "+export function chargeKey(order: Order): string {",
-      "+  return `order:${order.id}`;",
+      "+  return `order:${order.id}:${order.refusals}`;",
       "+}",
       "+",
       " export class ChargeService {",
@@ -213,17 +215,17 @@ export const CHANGED_FILES: readonly ChangedFile[] = [
       " ",
       " ## Charging an order",
       " ",
-      "+Every call to Stripe carries an idempotency key made from the",
-      "+order's id:",
+      "+Every call to Stripe carries an idempotency key. It is made of",
+      "+the order's id and the number of cards that were refused:",
       "+",
       "+```ts",
       "+await stripe.charges.create(params, {",
-      "+  idempotencyKey: `order:${order.id}`,",
+      "+  idempotencyKey: `order:${order.id}:${order.refusals}`,",
       "+});",
       "+```",
       "+",
       "+Stripe keeps the first answer for a key for at least a day. A",
-      "+second call with it gets that answer and creates nothing new.",
+      "+second call with it gets that answer. A new card needs a new key.",
       "+",
       " ## Retries",
       " ",
