@@ -327,8 +327,7 @@ export class SessionPages {
       this.kept.delete(oldest);
     }
     // The state of the question changes without an entry, so it is asked each time.
-    const { state: now, ask: byHand } = kept.page;
-    const ask: Ask = (now === 'answered' && this.another?.ask(kept.page)) || byHand;
+    const ask: Ask = this.another?.ask(kept.page) ?? kept.page.ask;
     return { ...kept.page, ask, version: digest([kept.body, ask]) };
   }
 

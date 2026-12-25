@@ -209,6 +209,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'searching',
   'unsearched',
   'busy',
+  'stillLooking',
   'newest',
   'reading',
   'asksNow',
@@ -1470,6 +1471,16 @@ describe('the press for another agent', () => {
     expect(say.busy({ ...passed, ask: { can: 'start', because: 'busy' } })).toBe(
       'Another question is being answered. You can ask this one when it is finished.',
     );
+  });
+
+  it('is told with its request while the agent works on the next one', () => {
+    const looks = (ask: Partial<SessionPage['ask']>) =>
+      say.stillLooking({ ...passed, ask: { can: 'none', ...ask } });
+    const since = passed.last;
+    expect(looks({ since, request: 3 })).toBe('Another agent is still looking at request 3.');
+    expect(looks({ since })).toBe('Another agent is still looking at an earlier request.');
+    expect(looks({})).toBeUndefined();
+    expect(looks({ can: 'start', since, state: 'looking' })).toBeUndefined();
   });
 });
 

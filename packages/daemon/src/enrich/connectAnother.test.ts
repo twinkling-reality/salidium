@@ -208,6 +208,16 @@ const stops = (session: string, turn: string) =>
     prompt_id: turn,
     last_assistant_message: `Done with ${turn}.`,
   });
+/** A hook brings the request before the file does. */
+const begins = (session: string, turn: string, prompt: string) =>
+  call('/hooks/claude-code', 'POST', {
+    session_id: session,
+    transcript_path: fileOf(session),
+    cwd: folder,
+    hook_event_name: 'UserPromptSubmit',
+    prompt_id: turn,
+    prompt,
+  });
 /** The same, in a daemon that runs. */
 async function goesOn(session: string, n: number): Promise<SessionPage> {
   works(session, `p${n}`, `Request number ${n}`);
@@ -221,14 +231,7 @@ describe('a press on "Ask another agent"', () => {
     // A hook brings the request first, and a long one without its middle. The file has all of it.
     const request = `Rename every key.${' And look.'.repeat(400)} THE MIDDLE.${' And look.'.repeat(400)}`;
     writeFileSync(fileOf(ONE), '');
-    await call('/hooks/claude-code', 'POST', {
-      session_id: ONE,
-      transcript_path: fileOf(ONE),
-      cwd: folder,
-      hook_event_name: 'UserPromptSubmit',
-      prompt_id: 'p1',
-      prompt: request,
-    });
+    await begins(ONE, 'p1', request);
     await until(ONE, ({ state }) => state === 'works');
     works(ONE, 'p1', request, [
       join(folder, 'src/keys.ts'),
@@ -310,6 +313,23 @@ describe('a press on "Ask another agent"', () => {
     expect(notes().map(([what]) => what)).toContain('term');
     await isGone(calls()[0]);
     expect(asked()).toEqual([]);
+  });
+
+  it('is told while the agent works on the next request, and can be stopped there', async () => {
+    works(ONE, 'p1', 'Request number 1');
+    await start();
+    await until(ONE, isAnswered(1));
+    environment.STAND_IN = 'slow';
+    expect(await press(ONE)).toEqual([202]);
+    await noted('waits');
+    const { since } = (await until(ONE, ({ ask }) => ask.state === 'looking')).ask;
+    await begins(ONE, 'p2', 'Request number 2');
+    const atWork = await until(ONE, ({ state }) => state === 'works');
+    expect(atWork.ask).toEqual({ can: 'none', since, request: 1 });
+    expect(await press(ONE, 'DELETE')).toEqual([204]);
+    await isGone(calls()[0]);
+    const { state, ask } = await until(ONE, (page) => !page.ask.since);
+    expect([state, ask]).toEqual(['works', { can: 'none' }]);
   });
 
   it('answers one at a time, and tells a page that waits when the place is free', async () => {

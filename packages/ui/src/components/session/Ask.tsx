@@ -47,7 +47,8 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
   const [pressed, setPressed] = useState<string>();
   const turn = page.turns.at(-1);
   const { ask } = page;
-  if (!turn || (!turn.heard && ask.can === 'none')) return null;
+  const still = say.stillLooking(page);
+  if (!turn || (!turn.heard && ask.can === 'none' && !still)) return null;
   const looking = ask.state === 'looking' || pressed === page.version;
   const start = () => {
     setPressed(page.version);
@@ -93,9 +94,9 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
     <section className="sp-ask" aria-live="polite" aria-label={LABELS.another}>
       {turn.heard ? (
         <Heard page={page} turn={turn} />
-      ) : looking ? (
+      ) : looking || still ? (
         <div className="sp-state">
-          <p>{say.looking({ ...page, ask: { ...ask, state: 'looking' } })}</p>
+          <p>{still ?? say.looking({ ...page, ask: { ...ask, state: 'looking' } })}</p>
           {stop}
         </div>
       ) : (

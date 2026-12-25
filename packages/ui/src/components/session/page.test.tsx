@@ -601,6 +601,17 @@ describe('the question to another agent', () => {
     const failed = { state: 'failed' as const, failed: 'time' as const, since: page.last };
     expect(await stops({ ...busy, ...failed })).toBe(false);
   });
+
+  it('is told and can be stopped while the agent works on the next request', async () => {
+    const { atWork } = examplePages;
+    const looks = {
+      ...atWork.page,
+      ask: { can: 'none' as const, since: atWork.page.last, request: 3 },
+    };
+    expect((await print({ ...atWork, page: looks })).text).toContain(say.stillLooking(looks));
+    expect(await press({ ...atWork, page: looks }, LABELS.stop)).toBe(true);
+    expect(await press(atWork, LABELS.stop)).toBe(false);
+  });
 });
 
 describe('a long name', () => {

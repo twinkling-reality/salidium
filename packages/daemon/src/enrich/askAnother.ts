@@ -417,7 +417,7 @@ export function readAnswer(end: HelperEnd): Reading {
 /** Holds one folder for each question that is being answered. */
 export const askedFolder = (home: string) => join(home, 'asked');
 
-/** Removes what a daemon that was killed left behind. For the start of the daemon. */
+/** Removes every text for another agent. For the start and the end of the daemon. */
 export function emptyAsked(home: string): void {
   rmSync(askedFolder(home), { recursive: true, force: true });
 }
@@ -470,6 +470,7 @@ interface Run {
   since: string;
   /** The request it is about, known when it is gathered. */
   turnId?: string;
+  request?: number;
   /** Nobody waits for it any more, so nothing is kept or told. */
   givenUp?: true;
   /** It ran out of time, which begins at the press. */
@@ -603,6 +604,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       return turn ? undefined : 'no-file';
     }
     mine.turnId = turn.id;
+    mine.request = turn.n;
     failures.delete(mine.sessionId);
     void run(mine, realPath(session.folder), material, turn.id).catch((error) =>
       warn('the end of a question to another agent was not told', error),
@@ -633,8 +635,10 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
     ask({ id, turns, ask: { can, file } }) {
       const session = hands.session(id);
       const turn = turns.at(-1);
-      if (can === 'none' || !session || !turn) return { can: 'none' };
       const looking = of(id);
+      // The agent goes on meanwhile. The page says of the question only that it runs.
+      if (can === 'none' || !session || !turn)
+        return { can: 'none', ...(looking && { since: looking.since, request: looking.request }) };
       // Of the next request nobody asked yet. For that one the place is taken.
       if (looking && (looking.turnId ?? turn.id) === turn.id)
         return { can: 'start', file, state: 'looking', since: looking.since };

@@ -324,7 +324,10 @@ export interface Ask {
   /** The file of the conversation, for the question to copy. */
   file?: string;
   state?: 'looking' | 'failed';
+  /** With 'none' and with 'busy': another agent looks at an earlier request here since then. */
   since?: string;
+  /** With 'none': the number of that request, when it is known. */
+  request?: number;
   /** Why no answer came, as far as it is known. */
   failed?: 'time' | 'ended' | 'too-long' | 'login' | 'limit' | 'stopped';
 }

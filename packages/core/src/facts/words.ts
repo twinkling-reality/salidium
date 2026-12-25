@@ -910,6 +910,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       ask.because === 'busy'
         ? s('Another question is being answered. You can ask this one when it is finished.')
         : undefined,
+    /** While the agent works on, beside the press that stops the question about an earlier request. */
+    stillLooking: ({ ask: { can, since, request } }: SessionPage) =>
+      can === 'none' && since
+        ? s(
+            `Another agent is still looking at ${request ? `request ${request}` : 'an earlier request'}.`,
+          )
+        : undefined,
     looking: ({ ask }: SessionPage) =>
       ask.state === 'looking'
         ? s('The agent is comparing the files with your request. This can take a minute or longer.')
