@@ -1291,3 +1291,40 @@
     margin-left: -8px;
   }
 }
+
+/*
+ * Where the system gives the colours it takes away the shadows and the grounds, and with them each edge
+ * and each point that they drew. Edges are lines there.
+ */
+@media (forced-colors: active) {
+  .sp-notice,
+  .sp :is(.sp-recorded, .sp-piece, .sp-report, .sp-fact, .sp-btn, .sp-skip, .sp-menu, kbd),
+  .sp :is(.sp-find input, .sp-byhand textarea, .sp-more-of > .sp-byhand) {
+    border: 1px solid;
+  }
+
+  .sp :is(.sp-lost, .sp-list .sp-row) {
+    border-top: 1px solid;
+  }
+
+  .sp .sp-bar {
+    border-bottom: 1px solid;
+  }
+
+  .sp .sp-beside {
+    border-right: 1px solid;
+  }
+
+  .sp .sp-row > a[aria-current] {
+    padding: 5px 6px 6px;
+    border: 2px solid Highlight;
+  }
+
+  .sp :is(.sp-mark:empty, .sp-lanes li, .sp-chain li)::before {
+    background: CanvasText;
+  }
+
+  .sp .sp-lanes .is-off li::before {
+    background: GrayText;
+  }
+}
