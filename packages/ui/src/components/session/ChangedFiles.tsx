@@ -1,0 +1,263 @@
+import { LABELS, near } from '@salidium/core/facts';
+import type { ChangedFile, Files, SessionPage, Wrote } from '@salidium/protocol';
+import { Fragment, type ReactNode, useState } from 'react';
+import { FileLines } from './FileLines.tsx';
+import { Absent, Fold, notDone, Path, placeOf, Recorded, Soft, say, useAround } from './parts.tsx';
+import { isGone, isOpen } from './Step.tsx';
+import { openStep } from './Way.tsx';
+
+/** So many lines stand there at once, the rest is one press away. */
+const ROWS = 20;
+/** Files of one folder that one command changed alike are one line from this number on. */
+const ALIKE = 4;
+
+const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+
+/** One line of the list: a file, or several that one command changed alike. */
+interface Row {
+  title?: string;
+  files: ChangedFile[];
+}
+
+/**
+ * Files that changed after the last run of a check come first, under the name of that check, and
+ * texts for people behind the others. The order of the daemon stays within these groups.
+ */
+function rowsOf(page: SessionPage, files: readonly ChangedFile[]): Row[] {
+  const others = say.earlier(files);
+  const checks = page.facts.runs.map(({ check }) => check);
+  const place = ({ late, kind }: ChangedFile) => {
+    const at = late === undefined ? -1 : checks.indexOf(late);
+    const group = late === undefined ? checks.length + 1 : at < 0 ? checks.length : at;
+    return group * 2 + (kind === 'code' ? 0 : 1);
+  };
+  const rows: Row[] = [];
+  const alike = new Map<string, Row>();
+  for (const file of files.toSorted((a, b) => place(a) - place(b))) {
+    const title = say.late(file) ?? others;
+    // An open file keeps its own line, so that it does not close.
+    const own = file.step === undefined || isOpen(placeOf.file(file.path));
+    const key = [title, file.step, folderOf(file.path), file.added, file.removed].join('\n');
+    const known = own ? undefined : alike.get(key);
+    if (known) {
+      known.files.push(file);
+      continue;
+    }
+    const row = { title, files: [file] };
+    rows.push(row);
+    if (!own) alike.set(key, row);
+  }
+  return rows.flatMap((row) =>
+    row.files.length < ALIKE
+      ? row.files.map((file) => ({ title: row.title, files: [file] }))
+      : [row],
+  );
+}
+
+/** Open, and not behind the press for further files. It is not put there while it is open. */
+const staysIn = ({ files }: Row) =>
+  files.some(({ path }) => {
+    const place = placeOf.file(path);
+    return isOpen(place) && !document.getElementById(place)?.closest('.sp-further');
+  });
+
+function FileRow({ page, file }: { page: SessionPage; file: ChangedFile }) {
+  const what = say.newOrGone(file);
+  const moved = say.movedFrom(file);
+  return (
+    <Fold
+      id={placeOf.file(file.path)}
+      className="sp-file"
+      summary={
+        <>
+          <Path path={file.path} />
+          {what && <span className="sp-is">{what}</span>}
+          <span className="sp-count">{say.lines(file)}</span>
+        </>
+      }
+    >
+      {moved && <p className="sp-note">{moved}</p>}
+      <FileLines session={page.id} file={file} />
+    </Fold>
+  );
+}
+
+function Batch({ page, files }: { page: SessionPage; files: readonly ChangedFile[] }) {
+  const [first] = files;
+  if (!first) return null;
+  const all = {
+    ...first,
+    added: files.reduce((sum, one) => sum + one.added, 0),
+    removed: files.reduce((sum, one) => sum + one.removed, 0),
+  };
+  return (
+    <Fold
+      className="sp-file sp-batch"
+      summary={
+        <>
+          <span className="sp-path">
+            <b>
+              <Soft text={`${folderOf(first.path)}/`} />
+            </b>{' '}
+            <span>{say.batch(files.length)}</span>
+          </span>
+          <span className="sp-count">{say.lines(all)}</span>
+        </>
+      }
+    >
+      {files.map((file) => (
+        <FileRow key={file.path} page={page} file={file} />
+      ))}
+    </Fold>
+  );
+}
+
+function Rows({ page, rows, before }: { page: SessionPage; rows: readonly Row[]; before?: Row }) {
+  return rows.map(({ title, files }, at) => {
+    const [first] = files;
+    const above = at === 0 ? before?.title : rows[at - 1]?.title;
+    const alone = files.length === 1;
+    return (
+      <Fragment key={alone ? first?.path : `${first?.step} ${folderOf(first?.path ?? '')}`}>
+        {title && title !== above && <p className="sp-label">{title}</p>}
+        {alone && first ? (
+          <FileRow page={page} file={first} />
+        ) : (
+          <Batch page={page} files={files} />
+        )}
+      </Fragment>
+    );
+  });
+}
+
+/** The first of a list in lines of their own, and the rest behind a press. */
+function First<T>({
+  list,
+  less = 0,
+  what,
+  children,
+}: {
+  list: readonly T[];
+  less?: number;
+  what: 'file' | 'command';
+  children: (one: T) => ReactNode;
+}) {
+  const rest = list.slice(ROWS);
+  return (
+    <>
+      {list.slice(0, ROWS).map(children)}
+      {rest.length > 0 ? (
+        <Fold className="sp-file sp-further" summary={say.andMore(rest.length + less, what)}>
+          {rest.map(children)}
+          <Absent n={less} what={what} />
+        </Fold>
+      ) : (
+        <Absent n={less} what={what} />
+      )}
+    </>
+  );
+}
+
+const Command = ({ page, one }: { page: SessionPage; one: Wrote }) => {
+  const { step } = one;
+  const name = <Soft text={near(one.what, page)} />;
+  const what = one.tool ? name : <code>{name}</code>;
+  return (
+    <p className="sp-file">
+      {step ? (
+        <button type="button" className="sp-go" onClick={() => openStep(step)}>
+          {what}
+        </button>
+      ) : (
+        what
+      )}
+      {one.times > 1 && <span className="sp-is">{say.times(one)}</span>}
+    </p>
+  );
+};
+
+/** Files outside of the project: only that they changed, and where. */
+function Outside({ page, outside }: { page: SessionPage; outside: Files['outside'] }) {
+  if (!outside) return null;
+  return (
+    <Fold className="sp-file sp-outside" summary={say.outside(page.files)}>
+      {outside.paths.map((path) => (
+        <p className="sp-file" key={path}>
+          <code>
+            <Soft text={near(path, page)} />
+          </code>
+        </p>
+      ))}
+      <Absent n={outside.files - outside.paths.length} what="file" />
+    </Fold>
+  );
+}
+
+/** Every changed file with its lines, and at the end what only the words of commands say. */
+export function ChangedFiles({ page }: { page: SessionPage }) {
+  const { client, tell } = useAround();
+  const [loaded, setLoaded] = useState<readonly ChangedFile[]>([]);
+  const { list, perhaps, wrote, less, outside } = page.files;
+  const known = new Set(list.map(({ path }) => path));
+  const files = [...list, ...loaded.filter(({ path }) => !known.has(path))];
+  const more = Math.max(0, list.length + page.files.more - files.length);
+  if (!files.length && !perhaps.length && !wrote.length && !outside) return null;
+
+  const load = () => {
+    const after = files.at(-1)?.path;
+    if (!more || !after) return;
+    client.more(page.id, 'files', after).then(
+      ({ files: next = [] }) => setLoaded((old) => [...old, ...next]),
+      (error) => (isGone(error) ? setLoaded([]) : tell({ text: notDone('part', error) })),
+    );
+  };
+  const rows = rowsOf(page, files);
+  const shown = rows.filter((row, at) => at < ROWS || staysIn(row));
+  const rest = rows.filter((row) => !shown.includes(row));
+  const hidden = rest.reduce((sum, row) => sum + row.files.length, 0);
+  return (
+    <section id={placeOf.changed}>
+      <h2>{LABELS.files}</h2>
+      <Recorded className="sp-record">
+        <Rows page={page} rows={shown} />
+        {hidden + more > 0 && (
+          <Fold
+            className="sp-file sp-further"
+            summary={say.andMore(hidden + more, 'file')}
+            onOpen={() => {
+              if (!loaded.length) load();
+            }}
+          >
+            <Rows page={page} rows={rest} before={shown.at(-1)} />
+            {more > 0 && (
+              <button type="button" className="sp-press" onClick={load}>
+                {say.andMore(more, 'file')}
+              </button>
+            )}
+          </Fold>
+        )}
+        {perhaps.length > 0 && (
+          <>
+            <p className="sp-label">{say.perhaps(perhaps, false)}</p>
+            <First list={perhaps} less={less?.perhaps} what="file">
+              {(path) => (
+                <p className="sp-file" key={path} id={placeOf.file(path)}>
+                  <Path path={path} />
+                </p>
+              )}
+            </First>
+          </>
+        )}
+        {wrote.length > 0 && (
+          <>
+            <p className="sp-label">{say.wrote(wrote, false)}</p>
+            <First list={wrote} less={less?.wrote} what="command">
+              {(one) => <Command key={`${one.step} ${one.what}`} page={page} one={one} />}
+            </First>
+          </>
+        )}
+        <Outside page={page} outside={outside} />
+      </Recorded>
+    </section>
+  );
+}

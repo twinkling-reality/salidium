@@ -1,0 +1,238 @@
+import { cut, type Mark, near } from '@salidium/core/facts';
+import type { SessionPage, ShortRun, WayHelper, WayStep } from '@salidium/protocol';
+import { Fragment, useMemo, useState } from 'react';
+import { ApiError } from '../../api/client.ts';
+import { Line } from '../sessions/Row.tsx';
+import { Parts, read } from './Answer.tsx';
+import {
+  Fold,
+  Left,
+  notDone,
+  Printed,
+  placeOf,
+  Raw,
+  Soft,
+  say,
+  Time,
+  useAround,
+} from './parts.tsx';
+
+/** Whether a folded part of the page is open now. What is open is never moved into another fold. */
+export const isOpen = (place: string): boolean =>
+  document.getElementById(place)?.hasAttribute('open') ?? false;
+
+/** The entry behind which more was asked for is gone. What was loaded before begins anew. */
+export const isGone = (error: unknown): boolean =>
+  error instanceof ApiError && error.status === 409;
+
+/** A result fits into the line of a step. Why there is none is a sentence and stands inside. */
+const hasResult = (run: ShortRun) =>
+  !say.among(run) && (run.counts !== undefined || run.end !== 'unknown');
+
+/** How a step ended, when it did not simply end, and what came out of it. Each is one text in pieces. */
+export function marksOf(step: WayStep, working: boolean): Mark[][] {
+  const { runs, exit, ...others } = step;
+  const known = runs.filter(hasResult);
+  const how = say.how(step, working);
+  // The result of a failed run says that it failed.
+  const told = step.how === 'failed' && known.some((run) => run.end === 'failed');
+  return [
+    ...(how && !told ? [[{ text: how }]] : []),
+    ...known.map((run) => say.brief(run, working, say.shownAt(step))),
+    ...say.seen({ ...others, runs: [], ...(runs.length ? {} : { exit }) }).map((one) => [one]),
+  ];
+}
+
+const Results = ({ of }: { of: readonly Mark[][] }) =>
+  of.map((one, at) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: a result has no name but its place.
+    <Fragment key={at}>
+      {at > 0 && ' · '}
+      <Line of={one} />
+    </Fragment>
+  ));
+
+/** What the agent or Salidium calls a step, or else how its command begins. */
+export function titleOf({ title, name, command, path }: WayStep, page: SessionPage): string {
+  if (title || name) return near(title || name || '', page);
+  const [first] = (command ?? '')
+    .replace(/^cd \S+\s*(?:&&|;)?\s*/, '')
+    .replace(/^(?:\w+=\S*[;\s]\s*)+/, '')
+    .split('\n');
+  return cut(near(first || path || command || '', page), 70);
+}
+
+/** One step: its command, what it printed and its raw record. */
+export function Step({
+  page,
+  step: recorded,
+  working,
+}: {
+  page: SessionPage;
+  step: WayStep;
+  working: boolean;
+}) {
+  const { client, tell } = useAround();
+  const [whole, setWhole] = useState<WayStep>();
+  // Of a step that went on since then the whole text is another one.
+  const step = whole && whole.end === recorded.end ? whole : recorded;
+  const { command, path, printed, runs } = step;
+  const reasons = runs.filter((run) => !hasResult(run));
+  const withheld = printed && say.withheld(printed);
+  return (
+    <Fold
+      id={placeOf.step(step.id)}
+      className="sp-step"
+      summary={
+        <>
+          <Time at={step.at}>{say.clock(step.at)}</Time>
+          <span className="sp-what">
+            <Soft text={titleOf(step, page)} />
+          </span>
+          <span className="sp-is">
+            <Results of={marksOf(recorded, working)} />
+          </span>
+        </>
+      }
+    >
+      {command && <Printed text={command} />}
+      {!command && path && (
+        <p className="sp-note">
+          <Soft text={path} />
+        </p>
+      )}
+      {reasons.map((run) => (
+        <p className="sp-note" key={run.command}>
+          <Line of={say.brief(run, working, say.shownAt(step))} />
+        </p>
+      ))}
+      {withheld && <p className="sp-note">{withheld}</p>}
+      {printed?.text && (
+        <>
+          <Printed className="sp-out-text" text={printed.text} />
+          {say.printed(step) && <p className="sp-note">{say.printed(step)}</p>}
+          <Left
+            words={{ text: '', left: withheld ? 0 : Math.max(0, printed.of - printed.text.length) }}
+            load={() => {
+              client
+                .step(page.id, step.id)
+                .then(setWhole, (error) => tell({ text: notDone('part', error) }));
+            }}
+          />
+        </>
+      )}
+      <Raw id={step.raw} />
+    </Fold>
+  );
+}
+
+/** Another agent that did a part of the work: one line, and inside its report and its steps. */
+export function Helper({
+  page,
+  turn,
+  helper,
+  working,
+}: {
+  page: SessionPage;
+  turn: string;
+  helper: WayHelper;
+  working: boolean;
+}) {
+  const { client, tell } = useAround();
+  /** The steps that came on a press, and how many are still missing. */
+  const [loaded, setLoaded] = useState<{ steps: WayStep[]; more: number }>();
+  const { report } = helper;
+  const known = new Set(helper.steps.map(({ id }) => id));
+  const steps = [...helper.steps, ...(loaded?.steps.filter(({ id }) => !known.has(id)) ?? [])];
+  const more = loaded?.more ?? helper.more ?? 0;
+  const all = steps.length + more;
+  const answer = useMemo(() => report && read({ text: report.text }), [report]);
+  const marks: Mark[][] = [
+    ...(all ? [[{ text: say.many(all, 'step') }]] : []),
+    ...steps.flatMap((step) => marksOf(step, working)),
+  ];
+  const missing = say.noReport(helper);
+  if (missing) marks.push([{ text: missing }]);
+  const load = () => {
+    const after = steps.at(-1)?.id;
+    client.steps(page.id, { turn, after }).then(
+      ({ entries }) => {
+        const next = entries.find((one) => one.is === 'helper' && one.id === helper.id);
+        if (next?.is !== 'helper') return;
+        setLoaded({ steps: [...(loaded?.steps ?? []), ...next.steps], more: next.more ?? 0 });
+      },
+      (error) => (isGone(error) ? setLoaded(undefined) : tell({ text: notDone('part', error) })),
+    );
+  };
+  return (
+    <Fold
+      id={placeOf.step(helper.id)}
+      className="sp-step sp-helper"
+      summary={
+        <>
+          <Time at={helper.at}>{say.clock(helper.at)}</Time>
+          <span className="sp-what">
+            <Soft text={say.helper(helper)} />
+          </span>
+          <span className="sp-is">
+            <Results of={shortened(marks)} />
+          </span>
+        </>
+      }
+    >
+      {answer && (
+        <div className="sp-report">
+          <Parts of={answer} />
+          {say.cutReport(helper) && <p className="sp-note">{say.cutReport(helper)}</p>}
+          <Raw id={report?.gap?.raw} />
+        </div>
+      )}
+      {steps.map((step) => (
+        <Step key={step.id} page={page} step={step} working={working} />
+      ))}
+      {more > 0 && (
+        <button type="button" className="sp-press" onClick={load}>
+          {say.andMore(more, 'step')}
+        </button>
+      )}
+    </Fold>
+  );
+}
+
+/** A line has room for a few marks, and each of them once. All of them stand at the steps. */
+const shortened = (marks: readonly Mark[][]): Mark[][] => {
+  const texts = marks.map((one) => one.map(({ text }) => text).join(''));
+  return marks.filter((_, at) => texts.indexOf(texts[at] ?? '') === at).slice(0, 4);
+};
+
+/** Steps that only looked, in one line. */
+export function Quiet({
+  page,
+  steps,
+  working,
+}: {
+  page: SessionPage;
+  steps: readonly WayStep[];
+  working: boolean;
+}) {
+  const [first] = steps;
+  if (!first) return null;
+  return (
+    <Fold
+      className="sp-step sp-quiet"
+      summary={
+        <>
+          <Time at={first.at}>{say.clock(first.at)}</Time>
+          <span className="sp-what">
+            {say.many(steps.length, 'step')}:{' '}
+            <Soft text={steps.map((step) => titleOf(step, page)).join(' · ')} />
+          </span>
+        </>
+      }
+    >
+      {steps.map((step) => (
+        <Step key={step.id} page={page} step={step} working={working} />
+      ))}
+    </Fold>
+  );
+}

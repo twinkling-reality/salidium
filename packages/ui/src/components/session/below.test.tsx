@@ -1,0 +1,617 @@
+import { blocks, LABELS, near, plain } from '@salidium/core/facts';
+import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
+import type {
+  ChangedFile,
+  Hunk,
+  PageMore,
+  PageTurn,
+  PageWay,
+  SessionPage,
+  WayEntry,
+  WayStep,
+} from '@salidium/protocol';
+import { act, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/client.ts';
+import type { PageClient } from '../../api/pageClient.ts';
+import { usePageMemory } from '../../lib/pageMemory.ts';
+import { mountWithMiniDom } from '../../testing/miniDom.ts';
+import { Below } from './Below.tsx';
+import { AroundPages, OfSession, placeOf, say } from './parts.tsx';
+import { Quoting, quotesOf } from './Quoted.tsx';
+import { openStep } from './Way.tsx';
+
+const all = Object.entries(examplePages);
+const { failed, long, named, newRequest, numbers, passed, requests, withheld } = examplePages;
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+const textOf = (html: string) =>
+  html.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot);/g, (_, name) => ENTITIES[name] ?? '');
+/** Only letters and numbers: marks, breaks and signs of a list are set differently on the page. */
+const bare = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** A part of the document as the small one gives it. */
+type Found = ReturnType<Awaited<ReturnType<typeof mountWithMiniDom>>['findByAttr']>;
+
+/** The browser does this on a press on the line of a fold: it opens or closes, and says so. */
+function toggle(fold: Found) {
+  if (!fold) throw new Error('nothing to open');
+  const isOpen = !fold.hasAttribute('open');
+  if (isOpen) fold.setAttribute('open', '');
+  else fold.removeAttribute('open');
+  Object.assign(fold, { open: isOpen });
+  for (const { fn } of fold.listeners.toggle ?? [])
+    fn({ type: 'toggle', target: fold, srcElement: fold, currentTarget: fold });
+}
+
+/** The answer of the daemon to the steps of a request: whole, or behind one of its steps. */
+function partOf(ways: readonly PageWay[], turn: string, after?: string): PageWay | undefined {
+  const way = ways.find((one) => one.turn === turn);
+  if (!way || !after) return way;
+  const at = way.entries.findIndex(({ id }) => id === after);
+  return { ...way, entries: way.entries.slice(at + 1), more: 0 };
+}
+
+const wholeOf = (page: SessionPage, id: string) => {
+  const turn = page.turns.find((one) => one.id === id);
+  return turn && { ...turn, answer: turn.answer && { ...turn.answer, left: undefined } };
+};
+
+let close: (() => Promise<void>) | undefined;
+
+/** The lower half of the page of an example, in front of a daemon that a test plays. */
+async function open({ page: first, ways, more }: ExamplePage) {
+  const daemon = {
+    ways,
+    more: more ?? ({ more: 0 } as PageMore),
+    whole: undefined as WayStep | undefined,
+    lines: undefined as Hunk[] | undefined,
+    asked: [] as string[],
+    broken: false,
+    /** What was asked behind is not there any more. */
+    gone: false,
+    /** What the page said at the edge of the window. */
+    told: [] as string[],
+  };
+  const isGone = () => Promise.reject(new ApiError('gone', 409));
+  const ask = <T,>(what: string, answer: () => T | undefined): Promise<T> => {
+    daemon.asked.push(what);
+    const found = daemon.broken ? undefined : answer();
+    return found === undefined ? Promise.reject(new Error(what)) : Promise.resolve(found);
+  };
+  const holds = (way: PageWay, step: string) =>
+    way.entries.some(
+      (one) => one.id === step || (one.is === 'helper' && one.steps.some(({ id }) => id === step)),
+    );
+  const client = {
+    more: (_: string, of: string, after: string) =>
+      daemon.gone ? isGone() : ask(`${of} after ${after}`, () => daemon.more),
+    turn: (_: string, id: string) => ask(`turn ${id}`, () => wholeOf(shown, id)),
+    steps: (_: string, of: { turn: string; after?: string } | { step: string }) => {
+      if ('step' in of)
+        return ask(`request of ${of.step}`, () => daemon.ways.find((way) => holds(way, of.step)));
+      const { turn, after } = of;
+      if (after && !daemon.ways.some((way) => holds(way, after))) return isGone();
+      return ask(`steps of ${turn}${after ? ` after ${after}` : ''}`, () =>
+        partOf(daemon.ways, turn, after),
+      );
+    },
+    step: (_: string, id: string) => ask(`step ${id}`, () => daemon.whole),
+    lines: (_: string, path: string) => ask(`lines of ${path}`, () => daemon.lines),
+  } as unknown as PageClient;
+  let shown = first;
+  let set: (page: SessionPage) => void = () => undefined;
+  const tell = ({ text }: { text: string }) => void daemon.told.push(text);
+  function Page() {
+    const [page, setPage] = useState(first);
+    set = setPage;
+    return (
+      <AroundPages value={{ client, to: (id) => `#/next/s/${id}`, at: () => page.id, tell }}>
+        <OfSession value={page.id}>
+          <Quoting value={quotesOf(page)}>
+            <main id="root">
+              <Below page={page} now={0} />
+            </main>
+          </Quoting>
+        </OfSession>
+      </AroundPages>
+    );
+  }
+  const mounted = await mountWithMiniDom(<Page />);
+  close = mounted.unmount;
+  const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 5)));
+  return {
+    ...mounted,
+    daemon,
+    settle,
+    text: () => textOf(mounted.html()),
+    place: (id: string) => mounted.findByAttr('id', id),
+    /** Opens or closes a fold, as a press on its line does. */
+    async toggle(fold: Found) {
+      await act(async () => toggle(fold));
+      await settle();
+    },
+    async press(what: string) {
+      const button = mounted.findButtonByText(what);
+      if (!button) throw new Error(`no press says ${what}`);
+      await act(async () => button.dispatchClick());
+      await settle();
+    },
+    async change(page: Partial<SessionPage>) {
+      shown = { ...shown, version: `${shown.version}+`, ...page };
+      await act(async () => set(shown));
+      await settle();
+    },
+  };
+}
+
+const wayFold = (shown: Awaited<ReturnType<typeof open>>) =>
+  shown.place(placeOf.way)?.findAll((node) => node.tagName === 'DETAILS')[0];
+
+afterEach(async () => {
+  await close?.();
+  close = undefined;
+  vi.unstubAllGlobals();
+  usePageMemory.setState({ wordsOff: false, explained: {} });
+});
+
+describe.each(all)('below the answer of the example %s', (_, example) => {
+  const { page, ways } = example;
+
+  it('stands each changed file with its lines, or says why there are none', async () => {
+    const shown = await open(example);
+    const { files } = page;
+    for (const file of files.list) {
+      const row = shown.place(placeOf.file(file.path));
+      const text = bare(row?.textContent ?? '');
+      expect(text, file.path).toContain(bare(file.path.split('/').at(-1) ?? ''));
+      for (const { lines } of file.hunks ?? [])
+        for (const line of lines) expect(text).toContain(bare(line));
+      const why = say.withheld(file) ?? say.noLines(file);
+      if (why) expect(text).toContain(bare(why));
+    }
+    for (const path of files.perhaps) expect(shown.place(placeOf.file(path))).toBeDefined();
+    const labels = [
+      files.perhaps.length ? say.perhaps(files.perhaps, false) : undefined,
+      say.wrote(files.wrote, false),
+      say.outside(files),
+      say.andMore(files.more, 'file'),
+    ];
+    for (const label of labels) if (label) expect(shown.text()).toContain(label);
+  });
+
+  it('stands each step with its command, how it ended and its raw record', async () => {
+    const shown = await open(example);
+    if (!page.way.steps) return expect(shown.place(placeOf.way)).toBeUndefined();
+    expect(shown.text()).toContain(say.way(page));
+    expect(shown.daemon.asked).toEqual([]);
+    await shown.toggle(wayFold(shown));
+    for (const one of shown.place(placeOf.way)?.findAll(isClosedRequest) ?? [])
+      await shown.toggle(one);
+    for (const entry of ways.flatMap((way): WayEntry[] => way.entries)) {
+      const steps = entry.is === 'step' ? [entry] : entry.is === 'helper' ? entry.steps : [];
+      for (const step of steps) {
+        const row = shown.place(placeOf.step(step.id));
+        const text = row?.textContent ?? '';
+        expect(text).toContain(step.command ?? step.path ?? '');
+        for (const mark of say.seen(step)) expect(text).toContain(mark.text);
+        const how = say.how(step, page.state === 'works');
+        if (how) expect(text).toContain(how);
+        expect(row?.findAll((node) => node.textContent === LABELS.raw)).not.toEqual([]);
+      }
+      const above = page.turns.some((turn) => entry.is === 'said' && say.above(turn, entry));
+      if (entry.is === 'said' && !above)
+        expect(bare(shown.text())).toContain(bare(near(plain(entry.text), page)));
+    }
+  });
+
+  it('stands each earlier request with its answer and what was recorded for it', async () => {
+    const shown = await open(example);
+    const text = bare(shown.place(placeOf.earlier)?.textContent ?? '');
+    for (const turn of page.turns.slice(0, -1)) {
+      const { did } = turn;
+      for (const sentence of [
+        say.asked(page, turn),
+        say.nth(page, turn),
+        say.answered(turn),
+        say.silent(turn),
+        say.ended(page, turn),
+        say.spoke(turn),
+        say.files(did.files),
+        say.came(turn),
+        say.limit(turn),
+        ...did.runs.map((run) =>
+          say
+            .brief(run, false, say.shownOver(turn))
+            .map(({ text }) => text)
+            .join(''),
+        ),
+        ...did.commits.map((commit) => say.commit(commit, say.shownOver(turn))),
+      ])
+        if (sentence) expect(text).toContain(bare(sentence));
+      for (const words of [turn.asked, ...turn.added, turn.answer, ...turn.later, turn.spoke])
+        for (const block of words ? blocks(words) : [])
+          if ('text' in block) expect(text).toContain(bare(near(plain(block.text), page)));
+    }
+  });
+
+  it('says what a model wrote, and when, or why nothing was written', async () => {
+    const shown = await open(example);
+    const { what, why, how, approachChange: other } = page.written;
+    for (const sentence of [
+      say.explained(page),
+      say.writing(page),
+      say.dropped(page),
+      say.chosen(page),
+      what?.summary,
+      what?.currently,
+      why?.summary,
+      ...(why?.chain ?? []),
+      ...(why?.lanes ?? []).flatMap((lane) => [lane.title, ...lane.steps]),
+      how?.summary,
+      ...(how?.steps ?? []),
+      other?.why,
+    ])
+      if (sentence) expect(shown.text()).toContain(sentence);
+    const isThere = page.written.state !== 'none';
+    expect(shown.text().includes(LABELS.why)).toBe(isThere);
+  });
+});
+
+/** A request in Activity that is not open. */
+const isClosedRequest = (node: NonNullable<Found>) =>
+  /sp-turn/.test(node.getAttribute('class') ?? '') &&
+  node.tagName === 'DETAILS' &&
+  !node.hasAttribute('open');
+
+describe('changed files', () => {
+  /** What of the long example stands behind the press, and the daemon gives two of them at a time. */
+  async function openFurther() {
+    const next = long.more?.files?.slice(0, 2) ?? [];
+    const shown = await open({ ...long, more: { files: next, more: long.page.files.more - 2 } });
+    const further = shown
+      .place('changed')
+      ?.findAll((node) => node.getAttribute('class')?.includes('sp-further') ?? false)[0];
+    return { shown, further, next, left: say.andMore(long.page.files.more - 2, 'file') ?? '' };
+  }
+
+  it('that were left out come on a press, with how many are still missing', async () => {
+    const { shown, further, next, left } = await openFurther();
+    await shown.toggle(further);
+    expect(shown.daemon.asked).toEqual([`files after ${long.page.files.list.at(-1)?.path}`]);
+    for (const { path } of next) expect(shown.place(placeOf.file(path)), path).toBeDefined();
+    expect(shown.findButtonByText(left)).toBeDefined();
+  });
+
+  it('begin anew when the last of them is gone, and say when nothing came', async () => {
+    const { shown, further, next, left } = await openFurther();
+    await shown.toggle(further);
+    shown.daemon.broken = true;
+    await shown.press(left);
+    expect(shown.daemon.told).toEqual([say.notDone('part', 'error')]);
+    shown.daemon.gone = true;
+    await shown.press(left);
+    expect(shown.findButtonByText(say.andMore(long.page.files.more, 'file') ?? '')).toBeDefined();
+    for (const { path } of next) expect(shown.place(placeOf.file(path)), path).toBeUndefined();
+    expect(shown.daemon.told).toHaveLength(1);
+  });
+
+  it('that one command changed alike are one line', async () => {
+    const shown = await open(numbers);
+    expect(shown.text()).toContain(say.batch(4));
+  });
+
+  it('that hold credentials show no line and no mark of what was hidden', async () => {
+    const shown = await open(withheld);
+    const row = shown.place(placeOf.file('.env'));
+    expect(row?.textContent).toContain(say.withheld({ withheld: true }));
+    expect(row?.textContent).not.toContain(say.noLines({} as ChangedFile));
+    expect(row?.findAll((node) => node.tagName === 'PRE')).toEqual([]);
+  });
+
+  it('keep their place in the list while they are open', async () => {
+    const shown = await open(long);
+    const [first] = long.page.files.list;
+    if (!first) throw new Error('no file');
+    await shown.toggle(shown.place(placeOf.file(first.path)));
+    const before = shown.place(placeOf.file(first.path));
+    Object.assign(Object.getPrototypeOf(before), { closest: () => null });
+    // So many files change after it that it would be one of those behind the press.
+    const later = Array.from({ length: 22 }, (_, at) => ({
+      ...first,
+      path: `src/new-${at}.ts`,
+      added: at + 1,
+    }));
+    await shown.change({
+      files: { ...long.page.files, list: [...later, ...long.page.files.list] },
+    });
+    const after = shown.place(placeOf.file(first.path));
+    expect(after).toBe(before);
+    expect(after?.hasAttribute('open')).toBe(true);
+  });
+});
+
+describe('An earlier request', () => {
+  it('shows below its answer that the agent went on and broke off', async () => {
+    const [first, ...others] = requests.page.turns.slice(-3);
+    if (!first?.answer) throw new Error('no answer');
+    const broke: PageTurn = {
+      ...first,
+      end: { how: 'stopped', at: first.answer.at },
+      spoke: { id: 'last', at: first.answer.at, text: 'Now I look at the leap years.' },
+    };
+    const page = { ...requests.page, turns: [broke, ...others] };
+    const shown = await open({ ...requests, page });
+    const text = shown.place(placeOf.earlier)?.textContent ?? '';
+    const places = [
+      say.answered(broke),
+      say.ended(page, broke),
+      say.spoke(broke),
+      broke.spoke?.text,
+    ].map((sentence) => text.indexOf(sentence ?? 'none'));
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+    expect(places[0]).toBeGreaterThanOrEqual(0);
+    expect(text).not.toContain(say.silent({ ...broke, answer: undefined }));
+  });
+});
+
+describe('Activity', () => {
+  it('says beside the result that the rest of an output was not kept', async () => {
+    const [way] = passed.ways;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || !step) throw new Error('no step');
+    const printed = { text: '318 passed', of: 4_000, withheld: true } as const;
+    const shown = await open({ ...passed, ways: [{ ...way, entries: [{ ...step, printed }] }] });
+    await shown.toggle(wayFold(shown));
+    const text = shown.place(placeOf.step(step.id))?.textContent ?? '';
+    expect(text).toContain(say.withheld(printed));
+    expect(text).toContain('318 passed');
+    expect(text).not.toContain(say.left({ text: '', left: 3_990 }));
+  });
+
+  it('asks for the steps only when it is opened, and for those of one request alone', async () => {
+    const shown = await open(requests);
+    expect(shown.daemon.asked).toEqual([]);
+    await shown.toggle(wayFold(shown));
+    expect(shown.daemon.asked).toEqual([`steps of ${requests.page.turns.at(-1)?.id}`]);
+  });
+
+  it('goes on where a part ends', async () => {
+    const [way] = long.ways;
+    if (!way) throw new Error('no steps');
+    const half = { ...way, entries: way.entries.slice(0, 4), more: way.entries.length - 4 };
+    const shown = await open({ ...long, ways: [half] });
+    await shown.toggle(wayFold(shown));
+    shown.daemon.ways = [way];
+    await shown.press(say.andMore(half.more, 'step') ?? '');
+    expect(shown.daemon.asked.at(-1)).toBe(`steps of ${way.turn} after ${half.entries.at(-1)?.id}`);
+    for (const { id, is } of way.entries)
+      if (is === 'step') expect(shown.place(placeOf.step(id)), id).toBeDefined();
+    expect(shown.text()).not.toContain(say.andMore(half.more, 'step'));
+  });
+
+  it('begins a part anew when the entry before it is gone', async () => {
+    const [way] = long.ways;
+    if (!way) throw new Error('no steps');
+    const half = { ...way, entries: way.entries.slice(0, 4), more: way.entries.length - 4 };
+    const shown = await open({ ...long, ways: [half] });
+    await shown.toggle(wayFold(shown));
+    shown.daemon.ways = [way];
+    await shown.press(say.andMore(half.more, 'step') ?? '');
+    const left = way.entries.filter(({ id }) => id !== half.entries.at(-1)?.id);
+    shown.daemon.ways = [{ ...way, entries: left }];
+    await shown.change({});
+    await shown.settle();
+    for (const { id, is } of left)
+      if (is === 'step') expect(shown.place(placeOf.step(id)), id).toBeDefined();
+    expect(shown.place(placeOf.step(half.entries.at(-1)?.id ?? ''))).toBeUndefined();
+    expect(shown.text()).not.toContain(say.notDone('part', 'error'));
+  });
+
+  it('asks again with each new page, and what is open stays open', async () => {
+    const shown = await open(passed);
+    await shown.toggle(wayFold(shown));
+    const [way] = passed.ways;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || step?.is !== 'step') throw new Error('no step');
+    await shown.toggle(shown.place(placeOf.step(step.id)));
+    const before = shown.place(placeOf.step(step.id));
+    const next = { ...step, id: 'one-more', title: 'One more step', raw: 'one-more:result' };
+    shown.daemon.ways = [{ ...way, entries: [...way.entries, next] }];
+    await shown.change({ way: { ...passed.page.way, steps: passed.page.way.steps + 1 } });
+    expect(shown.text()).toContain('One more step');
+    expect(shown.place(placeOf.step(step.id))).toBe(before);
+    expect(before?.hasAttribute('open')).toBe(true);
+    expect(wayFold(shown)?.hasAttribute('open')).toBe(true);
+  });
+
+  it('puts three steps that only looked into one line, and leaves an open one alone', async () => {
+    const [way] = passed.ways;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || step?.is !== 'step') throw new Error('no step');
+    const look = (at: number): WayStep => ({
+      ...step,
+      id: `look-${at}`,
+      title: `Look ${at}`,
+      how: 'done',
+      runs: [],
+      files: 0,
+      commit: undefined,
+      exit: undefined,
+    });
+    const shown = await open({ ...passed, ways: [{ ...way, entries: [look(1), look(2)] }] });
+    await shown.toggle(wayFold(shown));
+    const together = `${say.many(3, 'step')}: `;
+    expect(shown.text()).not.toContain(together);
+    shown.daemon.ways = [{ ...way, entries: [look(1), look(2), look(3)] }];
+    await shown.toggle(shown.place(placeOf.step('look-1')));
+    await shown.change({});
+    expect(shown.text()).not.toContain(together);
+    await shown.toggle(shown.place(placeOf.step('look-1')));
+    await shown.change({});
+    expect(shown.text()).toContain(together);
+  });
+
+  it('says that the daemon did not answer, and tries it again with the next page', async () => {
+    const shown = await open(passed);
+    shown.daemon.broken = true;
+    await shown.toggle(wayFold(shown));
+    expect(shown.text()).toContain(say.notDone('part', 'error'));
+    shown.daemon.broken = false;
+    await shown.change({});
+    expect(shown.text()).not.toContain(say.notDone('part', 'error'));
+  });
+
+  it('shows the whole output of a step on a press', async () => {
+    const shown = await open(long);
+    await shown.toggle(wayFold(shown));
+    const step = long.ways[0]?.entries.find((one) => one.id === 'sync-5');
+    if (step?.is !== 'step' || !step.printed) throw new Error('no output');
+    const { text, of } = step.printed;
+    shown.daemon.whole = { ...step, printed: { text: 'all of it', of: 'all of it'.length } };
+    await shown.press(say.left({ text: '', left: of - text.length }) ?? '');
+    expect(shown.place(placeOf.step(step.id))?.textContent).toContain('all of it');
+  });
+
+  it('shows the further steps of a subagent on a press', async () => {
+    const [way] = long.ways;
+    if (!way) throw new Error('no steps');
+    const helped = way.entries.map((one) =>
+      one.is === 'helper' && one.id === 'agent-look' ? { ...one, more: 1 } : one,
+    );
+    const shown = await open({ ...long, ways: [{ ...way, entries: helped }] });
+    await shown.toggle(wayFold(shown));
+    const helper = way.entries.find((one) => one.id === 'agent-look');
+    const [first] = helper?.is === 'helper' ? helper.steps : [];
+    if (helper?.is !== 'helper' || !first) throw new Error('no subagent');
+    const next = { ...first, id: 'help-9', title: 'Read what was found' };
+    shown.daemon.ways = [{ ...way, entries: [first as WayEntry, { ...helper, steps: [next] }] }];
+    await shown.press(say.andMore(1, 'step') ?? '');
+    expect(shown.place(placeOf.step('help-1'))).toBeDefined();
+    expect(shown.place(placeOf.step('help-9'))).toBeDefined();
+  });
+
+  it('opens for a step of an earlier request, and loads that request first', async () => {
+    const shown = await open(requests);
+    vi.stubGlobal('HTMLDetailsElement', shown.place(placeOf.way)?.constructor);
+    Object.assign(Object.getPrototypeOf(shown.place(placeOf.way)), { scrollIntoView() {} });
+    await act(async () => openStep('req-4'));
+    await shown.settle();
+    await shown.settle();
+    expect(shown.daemon.asked).toContain('request of req-4');
+    expect(shown.place(placeOf.step('req-4'))).toBeDefined();
+    expect(shown.place(placeOf.step('req-3'))).toBeUndefined();
+  });
+});
+
+describe('earlier requests', () => {
+  it('that are not on the page come on a press and stand before the others', async () => {
+    const shown = await open(requests);
+    const [first] = requests.page.turns;
+    await shown.press(say.older((first?.n ?? 1) - 1) ?? '');
+    expect(shown.daemon.asked).toEqual([`turns after ${first?.id}`]);
+    const text = bare(shown.place(placeOf.earlier)?.textContent ?? '');
+    const places = [...(requests.more?.turns ?? []), ...requests.page.turns.slice(0, -1)].map(
+      (turn) => text.indexOf(bare(say.nth(requests.page, turn) ?? '')),
+    );
+    expect(places.every((at) => at >= 0)).toBe(true);
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+    expect(shown.findButtonByText(say.older(2) ?? '')).toBeUndefined();
+  });
+
+  it('begin anew when the first of them is gone, and say when nothing came', async () => {
+    const shown = await open(requests);
+    shown.daemon.broken = true;
+    await shown.press(say.older(2) ?? '');
+    expect(shown.daemon.told).toEqual([say.notDone('part', 'error')]);
+    shown.daemon.broken = false;
+    shown.daemon.gone = true;
+    await shown.press(say.older(2) ?? '');
+    shown.daemon.gone = false;
+    await shown.press(say.older(2) ?? '');
+    expect(shown.daemon.told).toHaveLength(1);
+    expect(shown.findButtonByText(say.older(2) ?? '')).toBeUndefined();
+  });
+
+  it('show the rest of a shortened text on a press', async () => {
+    const shown = await open(requests);
+    await shown.press(say.left({ text: '', left: 640 }) ?? '');
+    expect(shown.daemon.asked).toEqual([`turn ${requests.page.turns[1]?.id}`]);
+    expect(shown.text()).not.toContain(say.left({ text: '', left: 640 }));
+  });
+
+  it('are none when there was one request', async () => {
+    const shown = await open(passed);
+    expect(shown.place(placeOf.earlier)).toBeUndefined();
+  });
+
+  it('hold the last one as soon as there is a new one', async () => {
+    const shown = await open(newRequest);
+    const [before] = newRequest.page.turns;
+    const text = bare(shown.place(placeOf.earlier)?.textContent ?? '');
+    expect(text).toContain(bare(near(plain(before?.asked?.text ?? ''), newRequest.page)));
+  });
+});
+
+describe('the terms', () => {
+  it('stand in the first session that uses them, and not in the next', async () => {
+    const example = all
+      .map(([, one]) => one)
+      .find(({ page }) => (say.words(page)?.list.length ?? 0) > 0);
+    if (!example) throw new Error('no example explains a word');
+    const { title } = say.words(example.page) ?? {};
+    const first = await open(example);
+    expect(first.text()).toContain(title);
+    await close?.();
+    const again = await open(example);
+    expect(again.text()).toContain(title);
+    await close?.();
+    const other = await open({ ...example, page: { ...example.page, id: 'claude-code:other' } });
+    expect(other.text()).not.toContain(title);
+  });
+
+  it('go away for good on a press', async () => {
+    const example = all
+      .map(([, one]) => one)
+      .find(({ page }) => (say.words(page)?.list.length ?? 0) > 0);
+    if (!example) throw new Error('no example explains a word');
+    const shown = await open(example);
+    await shown.press(LABELS.close);
+    expect(shown.text()).not.toContain(say.words(example.page)?.title);
+  });
+});
+
+describe('text of a person, an agent or a program', () => {
+  it('is never a link that opens by itself, a picture or a piece of the page', async () => {
+    const evil = '<img src=x onerror=alert(1)> ![a](https://a.test/x.png)';
+    const [way] = failed.ways;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || step?.is !== 'step') throw new Error('no step');
+    const shown = await open({
+      ...failed,
+      ways: [
+        {
+          ...way,
+          entries: [
+            { is: 'said', id: 'm', at: step.at, text: evil },
+            { ...step, title: evil, command: evil, printed: { text: evil, of: evil.length } },
+          ],
+        },
+      ],
+    });
+    await shown.toggle(wayFold(shown));
+    expect(shown.text()).toContain('onerror');
+    expect(shown.place('root')?.findAll((node) => node.tagName === 'IMG')).toEqual([]);
+  });
+
+  it('breaks a long name at its joints', async () => {
+    const [first] = named.page.files.list;
+    if (!first) throw new Error('no file');
+    const path = 'src/a-very-long-folder/theNameOfAFileThatNeverEndsAndGoesOn.config.ts';
+    const shown = await open({
+      ...named,
+      page: { ...named.page, files: { ...named.page.files, list: [{ ...first, path }] } },
+    });
+    expect(shown.place(placeOf.file(path))?.innerHTML).toContain('<wbr>');
+  });
+});

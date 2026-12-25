@@ -1,0 +1,351 @@
+import { LABELS, near, opening, plain } from '@salidium/core/facts';
+import type {
+  PageTurn,
+  SessionPage,
+  WayEntry,
+  WayHelper,
+  WaySaid,
+  WayStep,
+} from '@salidium/protocol';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { create } from 'zustand';
+import { Told } from './Answer.tsx';
+import type { Requests } from './Earlier.tsx';
+import { Fold, goTo, notDone, placeOf, Recorded, Soft, say, Time, useAround } from './parts.tsx';
+import { written } from './Quoted.tsx';
+import { Helper, isGone, isOpen, marksOf, Quiet, Step } from './Step.tsx';
+
+/** A step to which a press leads. The request that holds it may have to be loaded first. */
+const useWanted = create<{ step?: string; turn?: string }>(() => ({}));
+
+/** Goes to a step. When its request was not opened yet, it is loaded first. */
+export function openStep(step: string): void {
+  if (goTo(placeOf.step(step))) return;
+  goTo(placeOf.way);
+  useWanted.setState({ step, turn: undefined });
+}
+
+interface Chunk {
+  entries: WayEntry[];
+  more: number;
+}
+
+const isRunning = (entry: WayEntry): boolean =>
+  entry.is === 'step'
+    ? entry.how === 'open'
+    : entry.is === 'helper' && (!entry.report || entry.steps.some(isRunning));
+
+/**
+ * The steps of a request, once somebody asked for them, a part at a time. With each new page the
+ * parts in which something can have changed come again: the last one, and those that still run.
+ */
+function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
+  const { client } = useAround();
+  const [chunks, setChunks] = useState<Chunk[]>([]);
+  /** Why a part did not come. */
+  const [lost, setLost] = useState<string>();
+  const latest = useRef(chunks);
+  latest.current = chunks;
+  /** How often each part was asked for. Only the answer to the last question counts. */
+  const asked = useRef<number[]>([]);
+  const { id, version } = page;
+
+  const ask = useCallback(
+    async (at: number, again = false): Promise<void> => {
+      const after = latest.current[at - 1]?.entries.at(-1)?.id;
+      const mine = (asked.current[at] ?? 0) + 1;
+      asked.current[at] = mine;
+      try {
+        const { entries, more } = await client.steps(id, { turn: turn.id, after });
+        if (asked.current[at] !== mine) return;
+        setLost(undefined);
+        latest.current = [...latest.current];
+        latest.current[at] = { entries, more };
+        setChunks(latest.current);
+      } catch (error) {
+        if (asked.current[at] !== mine) return;
+        if (!isGone(error) || at === 0 || again) return setLost(notDone('part', error));
+        await ask(at - 1);
+        await ask(at, true);
+      }
+    },
+    [client, id, turn.id],
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version may hold new steps.
+  useEffect(() => {
+    if (!wanted) return;
+    const known = latest.current;
+    if (!known.length) void ask(0);
+    known.forEach((chunk, at) => {
+      if (at === known.length - 1 || chunk.entries.some(isRunning)) void ask(at);
+    });
+  }, [wanted, ask, version]);
+
+  const seen = new Set<string>();
+  const entries = chunks
+    .flatMap((chunk) => chunk.entries)
+    .filter(({ id }) => !seen.has(id) && seen.add(id));
+  return {
+    entries,
+    more: chunks.at(-1)?.more ?? 0,
+    none: chunks.length ? say.noSteps({ turn: turn.id, entries, more: 0 }) : undefined,
+    lost,
+    load: () => ask(latest.current.length),
+  };
+}
+
+type Item = WayStep | WayHelper | WayStep[];
+type Line =
+  | { is: 'day'; at: string }
+  | { is: 'said'; one: WaySaid }
+  | { is: 'record'; items: Item[] };
+
+const LOOKS = 3;
+
+/** The words of the agent on the page, and what it ran between them on the shaded ground. */
+function linesOf(entries: readonly WayEntry[], day: string, working: boolean): Line[] {
+  const lines: Line[] = [];
+  let looks: WayStep[] = [];
+  let date = day;
+  const put = (item: Item) => {
+    const last = lines.at(-1);
+    if (last?.is === 'record') last.items.push(item);
+    else lines.push({ is: 'record', items: [item] });
+  };
+  const flush = () => {
+    if (looks.length < LOOKS || looks.some(({ id }) => isOpen(placeOf.step(id))))
+      looks.forEach(put);
+    else put(looks);
+    looks = [];
+  };
+  for (const entry of entries) {
+    const next = say.day(entry.at);
+    if (next !== date) {
+      flush();
+      lines.push({ is: 'day', at: entry.at });
+      date = next;
+    }
+    if (entry.is === 'step' && !marksOf(entry, working).length) {
+      looks.push(entry);
+      continue;
+    }
+    flush();
+    if (entry.is === 'said') lines.push({ is: 'said', one: entry });
+    else put(entry);
+  }
+  flush();
+  return lines;
+}
+
+function Items({
+  page,
+  turn,
+  items,
+  working,
+}: {
+  page: SessionPage;
+  turn: string;
+  items: readonly Item[];
+  working: boolean;
+}) {
+  return (
+    <Recorded className="sp-record">
+      {items.map((item) => {
+        if (Array.isArray(item))
+          return <Quiet key={`${item[0]?.id} on`} page={page} steps={item} working={working} />;
+        if (item.is === 'helper')
+          return <Helper key={item.id} page={page} turn={turn} helper={item} working={working} />;
+        return <Step key={item.id} page={page} step={item} working={working} />;
+      })}
+    </Recorded>
+  );
+}
+
+/** What was done for one request, in its order. */
+function Steps({
+  page,
+  turn,
+  day,
+  wanted,
+}: {
+  page: SessionPage;
+  turn: PageTurn;
+  /** The day that already stands over these steps. */
+  day: string;
+  wanted: boolean;
+}) {
+  const { entries, more, none, lost, load } = useSteps(page, turn, wanted);
+  const target = useWanted((s) => (s.turn === turn.id ? s.step : undefined));
+  const working = page.state === 'works' && turn.n === page.requests;
+
+  // The step that was asked for may stand in a later part.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each part that comes may hold it.
+  useEffect(() => {
+    if (!target || !entries.length) return;
+    if (goTo(placeOf.step(target)) || !more) useWanted.setState({ step: undefined });
+    else void load();
+  }, [target, entries.length, more]);
+
+  return (
+    <>
+      {linesOf(entries, day, working).map((line): ReactNode => {
+        if (line.is === 'day')
+          return (
+            <p className="sp-note sp-day" key={line.at}>
+              {say.day(line.at)}
+            </p>
+          );
+        if (line.is === 'record') {
+          const [first] = line.items;
+          const key = Array.isArray(first) ? first[0]?.id : first?.id;
+          return (
+            <Items key={key} page={page} turn={turn.id} items={line.items} working={working} />
+          );
+        }
+        const above = say.above(turn, line.one);
+        if (above)
+          return (
+            <p className="sp-note" key={line.one.id}>
+              {above}
+            </p>
+          );
+        return (
+          <div className="sp-said" key={line.one.id} lang={written(line.one.text).lang}>
+            <Time at={line.one.at}>{say.clock(line.one.at)}</Time>
+            <div>
+              <Told words={line.one} />
+            </div>
+          </div>
+        );
+      })}
+      {none && <p className="sp-note">{none}</p>}
+      {lost && <p className="sp-note">{lost}</p>}
+      {more > 0 && (
+        <button type="button" className="sp-press" onClick={() => void load()}>
+          {say.andMore(more, 'step')}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** One of several requests: a line of its own, and its steps come when it is opened. */
+function Request({
+  page,
+  turn,
+  day,
+  wanted,
+}: {
+  page: SessionPage;
+  turn: PageTurn;
+  day?: string;
+  wanted: boolean;
+}) {
+  const last = turn.n === page.requests;
+  const [open, setOpen] = useState(last);
+  const target = useWanted((s) => s.step !== undefined && s.turn === turn.id);
+  const own = turn.at ? say.day(turn.at) : day;
+  return (
+    <>
+      {turn.at && own !== day && <p className="sp-note sp-day">{own}</p>}
+      <details
+        className="sp-fold sp-turn"
+        open={open || target}
+        onToggle={(event) => setOpen(event.currentTarget.open)}
+      >
+        <summary>
+          {turn.at && <Time at={turn.at}>{say.clock(turn.at)}</Time>}
+          <span className="sp-what">
+            {turn.asked ? (
+              <Soft text={near(plain(opening(turn.asked.text)), page)} />
+            ) : (
+              say.noRequest(turn.asked)
+            )}
+          </span>
+          <span className="sp-is">{say.many(turn.did.steps, 'step')}</span>
+        </summary>
+        <Steps page={page} turn={turn} day={own ?? ''} wanted={wanted && (open || target)} />
+      </details>
+    </>
+  );
+}
+
+/** The way from the request to the answer, by request. */
+export function Way({ page, requests }: { page: SessionPage; requests: Requests }) {
+  const { client } = useAround();
+  const [open, setOpen] = useState(false);
+  const { step, turn } = useWanted();
+  const { turns, older, load } = requests;
+
+  // Which request holds the step that was asked for.
+  useEffect(() => {
+    if (!step || turn) return;
+    let late = false;
+    client.steps(page.id, { step }).then(
+      (answer) => {
+        if (!late) useWanted.setState({ turn: answer.turn });
+      },
+      () => {
+        if (!late) useWanted.setState({ step: undefined });
+      },
+    );
+    return () => {
+      late = true;
+    };
+  }, [client, page.id, step, turn]);
+  // It may be one of the older requests, which are not on the page yet.
+  useEffect(() => {
+    if (!step || !turn || turns.some(({ id }) => id === turn)) return;
+    if (older) load();
+    else useWanted.setState({ step: undefined });
+  }, [step, turn, turns, older, load]);
+  useEffect(() => () => useWanted.setState({ step: undefined, turn: undefined }), []);
+
+  const what = say.way(page);
+  if (!what) return null;
+  const [only] = turns;
+  return (
+    <section id={placeOf.way}>
+      <Fold
+        className="sp-way"
+        onOpen={() => setOpen(true)}
+        summary={
+          <>
+            <h2>{LABELS.way}</h2> <span className="sp-note">{what}</span>
+          </>
+        }
+      >
+        <p className="sp-note">{say.whose(page)}</p>
+        {page.requests === 1 && only ? (
+          <Steps
+            page={page}
+            turn={only}
+            day={only.at ? say.day(only.at) : ''}
+            wanted={open || step !== undefined}
+          />
+        ) : (
+          <>
+            {older > 0 && (
+              <button type="button" className="sp-press" onClick={load}>
+                {say.older(older)}
+              </button>
+            )}
+            {turns.map((one, at) => {
+              const before = turns[at - 1]?.at;
+              return (
+                <Request
+                  key={one.id}
+                  page={page}
+                  turn={one}
+                  day={before && say.day(before)}
+                  wanted={open || step !== undefined}
+                />
+              );
+            })}
+          </>
+        )}
+      </Fold>
+    </section>
+  );
+}

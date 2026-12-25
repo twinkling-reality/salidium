@@ -1,1 +1,492 @@
 /* What stands under the answer. Everything here lies below `.sp`, see page.css. */
+.sp-below section {
+  margin-top: 44px;
+}
+
+.sp-below section > h2,
+.sp-way > summary > h2 {
+  font-size: 16px;
+  line-height: 25px;
+}
+
+/* The words explained. */
+.sp-words {
+  margin-top: 28px;
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-words dl > div {
+  margin-top: 2px;
+}
+
+.sp-words :is(dt, dd) {
+  display: inline;
+}
+
+.sp-words dt {
+  margin-right: 6px;
+  color: var(--sp-text);
+}
+
+.sp-words .sp-press {
+  margin-top: 4px;
+}
+
+.sp-below .sp-press + .sp-press {
+  margin-left: 16px;
+}
+
+/* Earlier requests. Dark is for now, so their answers are grey until they are opened. */
+.sp-earlier {
+  margin-top: 16px;
+}
+
+.sp-earlier + .sp-earlier {
+  margin-top: 32px;
+}
+
+.sp-earlier .sp-request {
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.sp-earlier .sp-who {
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.sp-earlier .sp-part {
+  color: var(--sp-soft);
+}
+
+.sp-answer {
+  margin-top: 12px;
+}
+
+.sp-whole-answer {
+  margin-top: 8px;
+  color: var(--sp-soft);
+}
+
+.sp-whole-answer > summary {
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-whole-answer[open],
+.sp-whole-answer[open] .sp-part {
+  color: inherit;
+}
+
+.sp-done {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 10px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-done code {
+  font-size: inherit;
+}
+
+.sp-older > summary {
+  color: var(--sp-soft);
+}
+
+.sp-older > .sp-older > summary {
+  padding: 4px 0;
+  color: inherit;
+}
+
+.sp-older > .sp-older > .sp-earlier {
+  margin: 4px 0 20px;
+}
+
+/* Explanation: ways that run side by side join in one line, and one that was given up is grey. */
+.sp-why > p {
+  margin-top: 14px;
+}
+
+.sp-why > h2 + p {
+  margin-top: 0;
+}
+
+.sp-why > .sp-note + p {
+  margin-top: 0;
+}
+
+.sp-why p + .sp-chain {
+  margin-top: 4px;
+}
+
+.sp-lanes {
+  --sp-between: 28px;
+
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 var(--sp-between);
+  margin-top: 12px;
+}
+
+.sp-lanes > div,
+.sp-chain {
+  position: relative;
+  padding: 0 0 16px 20px;
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.sp-chain {
+  padding-bottom: 0;
+}
+
+.sp-lanes > div::before,
+.sp-chain::before {
+  position: absolute;
+  top: 10px;
+  bottom: 0;
+  left: 3px;
+  border-left: 1px solid var(--sp-stop);
+  content: "";
+}
+
+.sp-lanes li,
+.sp-chain li {
+  position: relative;
+  padding-top: 5px;
+}
+
+.sp-lanes li::before,
+.sp-chain li::before {
+  position: absolute;
+  top: 12px;
+  left: -20px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sp-text);
+  content: "";
+}
+
+.sp-lanes.is-joined > div:last-child::after {
+  position: absolute;
+  right: calc(100% - 4px);
+  bottom: 0;
+  left: calc(3px - 100% - var(--sp-between));
+  height: 12px;
+  border: solid var(--sp-stop);
+  border-width: 0 1px 1px 0;
+  border-radius: 0 0 10px;
+  content: "";
+}
+
+.sp-lanes.is-joined > div:last-child::before {
+  bottom: 10px;
+}
+
+.sp-lanes + .sp-chain::before {
+  top: 0;
+}
+
+.sp-chain::before {
+  bottom: 11px;
+}
+
+.sp-lanes.is-ways {
+  margin-top: 24px;
+}
+
+.sp-lanes.is-ways > div::before {
+  top: 30px;
+}
+
+.sp-lanes.is-ways > div:last-child::before {
+  bottom: 27px;
+}
+
+.sp-lanes .is-off,
+.sp-lanes .is-off b {
+  color: var(--sp-soft);
+}
+
+.sp-lanes .is-off ol + p {
+  padding-top: 6px;
+}
+
+.sp-lanes .is-off li::before {
+  background: var(--sp-stop);
+}
+
+/* The shaded ground with its lines: changed files, and what the agent ran. */
+.sp-record {
+  margin-top: 10px;
+  padding: 4px 16px 4px 28px;
+}
+
+.sp-record :is(.sp-fold, .sp-file) + :is(.sp-fold, .sp-file) {
+  border-top: 1px solid var(--sp-hair);
+}
+
+.sp-record .sp-label {
+  margin: 14px 0 2px -12px;
+}
+
+.sp-record > .sp-label:first-child,
+.sp-further > summary + .sp-label {
+  margin-top: 6px;
+}
+
+.sp-record .sp-fold > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 0;
+}
+
+.sp-record .sp-fold > summary::before {
+  top: 13px;
+}
+
+.sp-record .sp-fold[open] > :last-child {
+  margin-bottom: 12px;
+}
+
+:is(.sp-record, .sp-turn) :is(.sp-path, .sp-what) {
+  flex: 1;
+  min-width: 0;
+}
+
+.sp-is {
+  flex: none;
+  max-width: 45%;
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  line-height: 20px;
+  text-align: end;
+}
+
+.sp-is:empty {
+  display: none;
+}
+
+.sp-file .sp-path,
+p.sp-file code {
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-file .sp-count {
+  flex: none;
+  min-width: 64px;
+  text-align: end;
+  white-space: nowrap;
+}
+
+p.sp-file {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 0;
+}
+
+p.sp-file .sp-go {
+  flex: 1;
+}
+
+.sp-file .sp-note {
+  margin-top: 4px;
+}
+
+.sp-batch > summary .sp-path > span {
+  font-family: var(--font-sans);
+}
+
+.sp-batch > .sp-file {
+  margin-left: 16px;
+}
+
+.sp-further > summary,
+.sp-outside > summary {
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+/* Activity. */
+.sp-way > summary > :is(h2, .sp-note) {
+  display: inline;
+}
+
+.sp-way > summary > .sp-note {
+  margin-left: 6px;
+}
+
+.sp-way > .sp-note {
+  margin-top: 6px;
+}
+
+.sp-way .sp-day {
+  margin-top: 24px;
+}
+
+.sp-step > summary {
+  font-size: 14px;
+  line-height: 21px;
+}
+
+:is(.sp-step, .sp-said, .sp-turn) time {
+  flex: none;
+  width: 36px;
+  color: var(--sp-faint);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.sp-quiet > summary .sp-what {
+  color: var(--sp-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-quiet[open] > summary .sp-what {
+  white-space: normal;
+}
+
+.sp-step > pre {
+  max-height: 320px;
+  margin-top: 2px;
+  overflow: auto;
+}
+
+.sp-step > .sp-out-text {
+  margin-top: 8px;
+  color: var(--sp-soft);
+}
+
+.sp-step > .sp-step {
+  margin-left: 16px;
+}
+
+.sp-report {
+  margin: 2px 0 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--sp-page);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.sp-report > .sp-part:first-child {
+  margin-top: 0;
+}
+
+.sp-said {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.sp-said > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.sp-said .sp-part:first-child {
+  margin-top: 0;
+}
+
+.sp-said + .sp-record {
+  margin-top: 8px;
+}
+
+.sp-turn {
+  margin-top: 24px;
+}
+
+.sp-turn > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-weight: 500;
+}
+
+.sp-turn .sp-is {
+  font-weight: 400;
+}
+
+@media (max-width: 899px) {
+  .sp-below .sp-press + .sp-press {
+    margin-left: 0;
+  }
+
+  .sp-below section {
+    margin-top: 36px;
+  }
+
+  .sp-record {
+    margin-right: -8px;
+    margin-left: -8px;
+    padding: 4px 12px;
+  }
+
+  .sp-record .sp-label {
+    margin-left: 0;
+  }
+
+  .sp-record .sp-fold > summary {
+    padding: 8px 0 8px 16px;
+  }
+
+  .sp-record .sp-fold > summary::before {
+    top: 16px;
+  }
+
+  /* What came of a step or a request stands under it, because beside it there is no room. */
+  :is(.sp-step, .sp-turn) > summary {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 0 12px;
+  }
+
+  :is(.sp-step, .sp-turn) > summary > .sp-is {
+    grid-column: 2;
+    max-width: none;
+    text-align: start;
+  }
+
+  .sp-way > .sp-note {
+    padding-left: 16px;
+  }
+
+  p.sp-file {
+    padding-left: 16px;
+  }
+
+  p.sp-file .sp-go {
+    margin-block: -5px;
+    padding-block: 8px;
+  }
+
+  :is(.sp-batch > .sp-file, .sp-step > .sp-step) {
+    margin-left: 8px;
+  }
+
+  .sp-older > .sp-older > summary {
+    padding: 8px 0 8px 16px;
+  }
+}
+
+/* Two ways side by side need more room than a small phone has. They stand one under the other. */
+@media (max-width: 479px) {
+  .sp-lanes:not(.is-joined) {
+    grid-template-columns: 1fr;
+  }
+}
