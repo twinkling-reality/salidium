@@ -314,9 +314,36 @@ function Later({ page, group }: { page: SessionPage; group: Group }) {
   );
 }
 
+/** So many checks that passed stand there, and one more when it would be the only one behind a press. */
+const PASSED = 3;
+
+/** The runs of a group. Behind a press are only some that passed, with nothing that limits it. */
+function Together({ page, runs }: { page: SessionPage; runs: readonly Run[] }) {
+  const print = (list: readonly Run[]) =>
+    list.map((run) => <RunFacts page={page} run={run} key={`${run.command} ${run.at}`} />);
+  const shown = say.shown(page);
+  const passed = runs.filter(
+    (run) => run.end === 'passed' && !say.notes(page, run).length && !say.again(run, shown),
+  );
+  const rest = passed.length > PASSED + 1 ? passed.slice(PASSED) : [];
+  return (
+    <>
+      {print(runs.filter((run) => !rest.includes(run)))}
+      {rest.length > 0 && (
+        <Fold className="sp-others sp-checks" summary={say.andMore(rest.length, 'check')}>
+          {print(rest)}
+        </Fold>
+      )}
+    </>
+  );
+}
+
 const GROUPS = 3;
 
-/** The last run of each check, failed ones first. Runs with the same later changes stand together. */
+/**
+ * The last run of each check, failed ones first. Runs with the same later changes stand together.
+ * Three such groups stand there, and each further one in which a check failed.
+ */
 export function Runs({ page }: { page: SessionPage }) {
   const { facts } = page;
   const groups = runGroups(facts);
@@ -324,18 +351,18 @@ export function Runs({ page }: { page: SessionPage }) {
   const print = (list: readonly Group[]) =>
     list.map((group) => (
       <div className="sp-runs" key={`${group.runs[0]?.command} ${group.runs[0]?.at}`}>
-        {group.runs.map((run) => (
-          <RunFacts page={page} run={run} key={`${run.command} ${run.at}`} />
-        ))}
+        <Together page={page} runs={group.runs} />
         <Later page={page} group={group} />
       </div>
     ));
-  const rest = groups.slice(GROUPS);
+  const isOpen = ({ runs }: Group, at: number) =>
+    at < GROUPS || runs.some((run) => run.end === 'failed');
+  const rest = groups.filter((group, at) => !isOpen(group, at));
   const hidden = rest.reduce((sum, group) => sum + group.runs.length, 0);
   return (
     <>
       <p className="sp-label">{say.lastRun(facts)}</p>
-      {print(groups.slice(0, GROUPS))}
+      {print(groups.filter(isOpen))}
       {rest.length > 0 && (
         <Fold className="sp-others sp-checks" summary={say.andMore(hidden, 'check')}>
           {print(rest)}
