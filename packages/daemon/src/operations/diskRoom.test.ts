@@ -5,7 +5,7 @@ import type { LocalAlert, OperationsOverview } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startDaemon } from '../daemon.ts';
 import { observeCollectionStatus } from '../ingest/collectionState.ts';
-import { evaluateLocalAlerts } from './alerts.ts';
+import { acknowledgeLocalAlert, evaluateLocalAlerts, readLocalAlerts } from './alerts.ts';
 import { resolveOperationalConfig } from './configuration.ts';
 import { shortOfRoom } from './diskRoom.ts';
 import { createHealthSnapshot } from './health.ts';
@@ -105,7 +105,7 @@ describe('too little room', () => {
   });
 
   /* Said as two, the first one would end with an all-clear in the moment the disk is full. */
-  it('is one alert with the full disk that comes after it', async () => {
+  it('is one alert with the full disk that comes after it, and that is told as well', async () => {
     const published: string[] = [];
     const sink = {
       publish: ({ state, title, recoveryTitle }: LocalAlert) =>
@@ -113,19 +113,29 @@ describe('too little room', () => {
     };
     const full = { reason: 'disk-full', message: 'database or disk is full' } as const;
     const said = async (minute: number, writeFailure?: typeof full) => {
-      const at = `2026-09-04T12:0${minute}:00.000Z`;
+      const at = `2026-09-04T12:${minute}:00.000Z`;
       const options = { sink, writeFailure };
       const { active } = await evaluateLocalAlerts(tmp, health(at), config(), options);
-      return active.map(({ title }) => title);
+      return active.map(({ title, state }) => `${title}, ${state}`);
     };
+    const dismiss = () => acknowledgeLocalAlert(tmp, readLocalAlerts(tmp).active[0]?.id ?? '');
     disk(3 * MB);
-    expect(await said(0)).toEqual(['The disk is almost full']);
-    expect(await said(1, full)).toEqual(['The disk is full']);
-    disk(20 * MB);
-    expect(await said(2)).toEqual(['The disk is almost full']);
+    expect(await said(10)).toEqual(['The disk is almost full, active']);
+    dismiss();
+    expect(await said(11)).toEqual(['The disk is almost full, acknowledged']);
+    expect(await said(12, full)).toEqual(['The disk is full, active']);
+    dismiss();
+    expect(await said(13, full)).toEqual(['The disk is full, acknowledged']);
+    // A nearly full disk takes one write and refuses the next, and not each of them is news.
+    expect(await said(14)).toEqual(['The disk is almost full, acknowledged']);
+    expect(await said(15, full)).toEqual(['The disk is full, active']);
     disk(200 * MB);
-    expect(await said(3)).toEqual([]);
-    expect(published).toEqual(['The disk is almost full', 'over: There is room on the disk again']);
+    expect(await said(16)).toEqual([]);
+    expect(published).toEqual([
+      'The disk is almost full',
+      'The disk is full',
+      'over: Salidium can store again',
+    ]);
   });
 });
 

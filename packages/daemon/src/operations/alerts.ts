@@ -318,7 +318,8 @@ function output(ledger: StoredAlertLedger, observedAt: string): LocalAlertState 
 
 /**
  * Evaluates policy transitions and persists only the deduplicated ledger. Repeated observations
- * update `lastSeenAt` but never notify again; acknowledgement remains until recovery.
+ * update `lastSeenAt` but never notify again; acknowledgement remains until recovery, or until what
+ * was only a warning has become critical, which is news.
  */
 export async function evaluateLocalAlerts(
   home: string,
@@ -342,19 +343,32 @@ export async function evaluateLocalAlerts(
 
   for (const condition of current) {
     const existing = activeByKey.get(condition.key);
+    const isCritical = condition.severity === 'critical';
+    // What was told as a warning is not told as critical yet, and that has a cooldown of its own.
+    const toldKey = isCritical ? `${condition.key}:critical` : condition.key;
+    const lastNotification = Date.parse(ledger.notifications[toldKey] ?? '');
+    const eligible =
+      !Number.isFinite(lastNotification) || now.getTime() - lastNotification >= cooldownMs;
     if (existing) {
+      const isWorse = isCritical && existing.severity !== 'critical';
       existing.lastSeenAt = at;
       existing.severity = condition.severity;
       existing.title = condition.title;
       existing.detail = condition.detail;
       existing.recoveryTitle = condition.recoveryTitle;
       existing.recoveryDetail = condition.recoveryDetail;
-      existing.notificationEligible = false;
+      existing.notificationEligible = isWorse && eligible;
+      if (isWorse) {
+        existing.state = 'active';
+        existing.acknowledgedAt = null;
+        existing.lastTransitionAt = at;
+      }
+      if (existing.notificationEligible) {
+        ledger.notifications[toldKey] = at;
+        transitions.push(existing);
+      }
       continue;
     }
-    const lastNotification = Date.parse(ledger.notifications[condition.key] ?? '');
-    const eligible =
-      !Number.isFinite(lastNotification) || now.getTime() - lastNotification >= cooldownMs;
     const alert: LocalAlert = {
       id: alertId(condition.key, at),
       deduplicationKey: condition.key,
@@ -375,7 +389,7 @@ export async function evaluateLocalAlerts(
     ledger.alerts.push(alert);
     activeByKey.set(condition.key, alert);
     if (eligible) {
-      ledger.notifications[condition.key] = at;
+      ledger.notifications[toldKey] = at;
       transitions.push(alert);
     }
   }
