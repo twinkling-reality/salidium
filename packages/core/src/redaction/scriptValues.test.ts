@@ -325,6 +325,42 @@ describe('a text for one file stays when another text goes into a sensitive file
     expect(kept).not.toContain('mango');
   });
 
+  const lines = (make: (nth: number) => string) =>
+    Array.from({ length: 90 }, (_, nth) => make(nth)).join('\n');
+  it.each([
+    [
+      'python3 -',
+      'changes one file many times',
+      `s = open('a.md').read()\n${lines((n) => `s = s.replace('old ${n}', 'plum ${n} x')`)}\nopen('a.md', 'w').write(s)`,
+    ],
+    [
+      'python3 -',
+      'uses its names again for each file',
+      lines(
+        (n) =>
+          `p = 'a${n}.md'\ns = open(p).read()\ns = s.replace('old', 'plum ${n} x')\nopen(p, 'w').write(s)`,
+      ),
+    ],
+    [
+      'python3 -',
+      'has a function for its changes',
+      `def edit(path, old, new):\n    s = open(path).read()\n    s = s.replace(old, new)\n    open(path, 'w').write(s)\n${lines((n) => `edit('a${n}.md', 'old', 'plum ${n} x')`)}`,
+    ],
+    [
+      'node -',
+      'changes one file many times',
+      `let s = fs.readFileSync('a.md', 'utf8');\n${lines((n) => `s = s.replace('old ${n}', 'plum ${n} x');`)}\nfs.writeFileSync('a.md', s);`,
+    ],
+  ])('in a long script for %s that %s', (program, _, script) => {
+    const last =
+      program === 'node -'
+        ? "fs.appendFileSync('.env', 'ROUTE=mango x');"
+        : "open('.env', 'a').write('ROUTE=mango x')";
+    const kept = withoutSensitiveWrites(`${program} <<'END'\n${script}\n${last}\nEND`);
+    expect(kept.match(/plum \d+ x/g)).toHaveLength(90);
+    expect(kept).not.toContain('mango');
+  });
+
   it.each([
     'a, *b = "plum", "mango x", "mango y"\nopen(".env", "w").write(b[1])',
     'x.a, y = "mango x", "plum"\nopen(".env", "w").write(x.a)',
@@ -332,7 +368,17 @@ describe('a text for one file stays when another text goes into a sensitive file
     'a, b = c = "mango x", "mango y"\nopen(".env", "w").write(a + b)',
     'a = b = c = "mango x"\nopen(".env", "w").write(a)',
     '(write) = open(".env", "w").write\n(write)("mango x")',
+    'a = dict(t="mango x", go=lambda: open(".env", "w").write(a["t"]))\na.go()',
+    's = ""\ndef add(t):\n    global s\n    s = s + t\nadd("mango x")\nopen(".env", "w").write(s)',
+    's = ""\nfor t in ["mango x", "mango y"]:\n    s = s + t\nopen(".env", "w").write(s)',
   ])('but every value that can be meant goes: %j', (script) => {
     expect(withoutSensitiveWrites(`python3 - <<'END'\n${script}\nEND`)).not.toContain('mango');
+  });
+
+  it.each([
+    'const a = { t: "mango x", go: () => fs.writeFileSync(".env", a.t) };\na.go();',
+    'let s = "mango x";\nfunction add() { s = s.trim(); fs.writeFileSync(".env", s); }\nadd();\nadd();',
+  ])('also in JavaScript: %j', (script) => {
+    expect(withoutSensitiveWrites(`node - <<'END'\n${script}\nEND`)).not.toContain('mango');
   });
 });

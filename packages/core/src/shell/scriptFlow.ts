@@ -82,7 +82,7 @@ const COMPARES = /(?:^|\.)(?:starts_?with|ends_?with|includes|has|fnmatch|match|
 /** Stands among the files of a name that others are compared with. */
 const COMPARED = '=';
 
-const MAX_DEPTH = 24;
+const MAX_DEPTH = 200;
 const MAX_WORK = 400_000;
 /** So that the values which names are given take no more than a few megabytes. */
 const WORK_OF_A_VALUE = 4;
@@ -101,6 +101,8 @@ interface Def {
   call?: number;
   /** Only a part of it is set, as in `name["a"] = value`. */
   part?: true;
+  /** The end of the value behind which the name has another one for sure, once it was asked for. */
+  over?: number;
 }
 
 /** A line of Python, or the code between two curly brackets. */
@@ -118,6 +120,8 @@ interface Ends {
   ok: boolean;
   /** The files that it is written into. */
   files: Set<string>;
+  /** It is still looked for, so who meets it again has come round in a circle. */
+  isOpen?: boolean;
 }
 
 /**
@@ -163,6 +167,8 @@ export class ScriptFlow {
   readonly #column: number[] = [];
   readonly #blocks: Block[] = [];
   readonly #defs = new Map<string, Def[]>();
+  /** Those of them that a loop sets. */
+  readonly #loops = new Map<string, Def[]>();
   readonly #given = new Map<number, Def[]>();
   /** Places where a name is only set, or is the name of a value that a call is given. */
   readonly #setting = new Set<number>();
@@ -451,7 +457,7 @@ export class ScriptFlow {
   }
 
   #readScopes(): void {
-    if (!this.#js && ['global', 'nonlocal'].some((word) => this.#places.has(word))) return;
+    if (!this.#js && this.#sharesNames()) return;
     for (const [i, token] of this.#tokens.entries()) {
       if (this.#isTooLong) return;
       const next = this.#mark(i + 1);
@@ -508,6 +514,11 @@ export class ScriptFlow {
     const list = this.#defs.get(def.name);
     if (list) list.push(def);
     else this.#defs.set(def.name, [def]);
+    if (def.until !== undefined) {
+      const loops = this.#loops.get(def.name);
+      if (loops) loops.push(def);
+      else this.#loops.set(def.name, [def]);
+    }
     const given = this.#given.get(def.from);
     if (given) given.push(def);
     else this.#given.set(def.from, [def]);
@@ -768,25 +779,55 @@ export class ScriptFlow {
   /** Whether the name at `use` can have the value that it is given at `def`. */
   #reaches(def: Def, use: number): boolean {
     if (def.name.startsWith('.')) return true;
-    this.#work += this.#defs.get(def.name)?.length ?? 0;
+    this.#work += 1;
     if (this.#scopeOf(def.name, def.at) !== this.#scopeOf(def.name, use)) return false;
     if (this.#isSetInLoop(def, use)) return false;
     const [here, there] = [this.#blockOf(def.at), this.#blockOf(use)];
     if (here.inside !== there.inside) return true;
+    // `s = s + 'a'` reads what it had before.
+    if (def.from <= use && use <= def.to && this.#runsOnce(def, here, use)) return false;
     if (use <= def.at) {
       // `[open(name, "w") for name in names]`.
       const bracket = this.#around[def.at] ?? -1;
       return (bracket >= 0 && bracket < use) || (here.loop >= 0 && here.loop <= use);
     }
-    // `s = s + 'a'` reads what it had before.
-    return !(this.#defs.get(def.name) ?? []).some(
-      (other) => other !== def && other.to < use && this.#isOver(def.at, other),
-    );
+    return use <= this.#overAt(def);
+  }
+
+  /** Whether a value is made once up to a place in it, and not in a loop or a function in it. */
+  #runsOnce(def: Def, { loop, inside }: Block, use: number): boolean {
+    if (loop >= 0 || this.#around[def.at] !== -1) return false;
+    if (inside >= 0 && (this.#js || this.#sharesNames())) return false;
+    for (let k = def.from; k < use; k += 1) {
+      this.#work += 1;
+      if (this.#name(k) === 'lambda' || (this.#js && this.#isArrow(k))) return false;
+    }
+    return true;
+  }
+
+  /** Where the value ends that takes the place of this one for sure. */
+  #overAt(def: Def): number {
+    if (def.over !== undefined) return def.over;
+    def.over = Number.POSITIVE_INFINITY;
+    for (const other of this.#defs.get(def.name) ?? []) {
+      this.#work += 1;
+      if (other === def || !this.#isOver(def.at, other)) continue;
+      def.over = other.to;
+      break;
+    }
+    return def.over;
+  }
+
+  /** Whether functions of a Python script can give a value to a name that stands outside of them. */
+  #sharesNames(): boolean {
+    return this.#places.has('global') || this.#places.has('nonlocal');
   }
 
   /** Whether a loop within which `use` stands gives the name another value. */
   #isSetInLoop(def: Def, use: number): boolean {
-    return (this.#defs.get(def.name) ?? []).some(
+    const loops = this.#loops.get(def.name) ?? [];
+    this.#work += loops.length;
+    return loops.some(
       ({ at, to, until = -1 }) => at !== def.at && def.at < at && to < use && use <= until,
     );
   }
@@ -1012,11 +1053,11 @@ export class ScriptFlow {
     const key = `${aim} ${def.name} ${def.at} ${this.#call}`;
     const before = this.#known.get(key);
     if (before) {
-      this.#isCycle = true;
+      this.#isCycle ||= before.isOpen === true;
       for (const file of before.files) files.add(file);
       return before.ok;
     }
-    const ends: Ends = { ok: true, files: new Set() };
+    const ends: Ends = { ok: true, files: new Set(), isOpen: true };
     this.#known.set(key, ends);
     this.#asked.push(key);
     let isUsed = false;
@@ -1032,6 +1073,7 @@ export class ScriptFlow {
     // A value that seems to be used nowhere is used in a way that is not known.
     ends.ok &&= isUsed || isSetIn || (aim !== 'text' && this.#isUnused(def.name));
     if ((aim === 'text' && this.#isByName) || this.#isTooLong) ends.ok = false;
+    ends.isOpen = false;
     for (const file of ends.files) files.add(file);
     return ends.ok;
   }
@@ -1085,11 +1127,11 @@ export class ScriptFlow {
         const key = `inside ${aim} ${def.name} ${def.at} ${this.#call}`;
         const before = this.#known.get(key);
         if (before) {
-          this.#isCycle = true;
+          this.#isCycle ||= before.isOpen === true;
           for (const file of before.files) files.add(file);
           return before.ok;
         }
-        const ends: Ends = { ok: true, files: new Set() };
+        const ends: Ends = { ok: true, files: new Set(), isOpen: true };
         this.#known.set(key, ends);
         this.#asked.push(key);
         // It can be a part of another one, as in `users = data["users"]`.
@@ -1101,6 +1143,7 @@ export class ScriptFlow {
           this.#within(def.call === undefined ? this.#call : undefined, () =>
             wholes.every((whole) => this.#endsInside(whole, aim, depth + 1, ends.files)),
           );
+        ends.isOpen = false;
         for (const file of ends.files) files.add(file);
         return ends.ok;
       })
