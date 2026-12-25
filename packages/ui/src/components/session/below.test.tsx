@@ -197,7 +197,10 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
         for (const mark of say.seen(step)) expect(text).toContain(mark.text);
         const how = say.how(step, page.state === 'works');
         if (how) expect(text).toContain(how);
-        expect(row?.findAll((node) => node.textContent === LABELS.raw)).not.toEqual([]);
+        expect(row?.findAll((node) => node.textContent === LABELS.raw)).toHaveLength(1);
+        const edited = page.files.list.find((file) => file.step === step.id);
+        for (const { lines } of (!step.command && edited?.hunks) || [])
+          for (const line of lines) expect(bare(text)).toContain(bare(line.slice(1)));
       }
       const above = page.turns.some((turn) => entry.is === 'said' && say.above(turn, entry));
       if (entry.is === 'said' && !above)
