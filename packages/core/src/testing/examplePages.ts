@@ -1821,7 +1821,10 @@ const withheld: Sketch = {
     },
   ],
   facts: { runs: [secretRun] },
-  files: { list: [file('.env', '14:15', [0, 0], { step: 'key-2', least: true, withheld: true })] },
+  files: {
+    list: [file('.env', '14:15', [0, 0], { step: 'key-2', least: true, withheld: true })],
+    closed: 1,
+  },
   row: { first: 'Here is the log of the gateway from last night.', run: short(secretRun) },
 };
 

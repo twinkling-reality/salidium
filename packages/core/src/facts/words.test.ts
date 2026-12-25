@@ -10,7 +10,12 @@ import type {
   Words,
 } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { type ExampleName, type ExamplePage, examplePages } from '../testing/examplePages.ts';
+import {
+  type ExampleName,
+  type ExamplePage,
+  examplePages,
+  unreadableSummary,
+} from '../testing/examplePages.ts';
 import { blocks, parts } from './answerText.ts';
 import { LABELS, runGroups, type Say, wordsIn } from './words.ts';
 
@@ -130,6 +135,10 @@ const places = {
   late: files(say.late),
   earlier: page((x) => say.earlier(x.files.list)),
   yours: files(say.yours),
+  newOrGone: files(say.newOrGone),
+  movedFrom: files(say.movedFrom),
+  times: page((x) => x.files.wrote.map(say.times)),
+  noSteps: ({ ways }) => ways.map(say.noSteps),
   outside: page((x) => say.outside(x.files)),
   withheld: page((x) =>
     [...x.files.list, ...x.facts.runs.flatMap((run) => run.printed ?? [])].map(say.withheld),
@@ -183,11 +192,14 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'group',
   'blank',
   'lost',
+  'noRow',
   'forAgent',
   'prompt',
   'putAway',
   'notCopied',
+  'notDone',
   'found',
+  'searching',
   'unsearched',
   'busy',
   'newest',
@@ -198,6 +210,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'outdated',
 ];
 
+const NO_STEPS = 'No steps are recorded for this request.';
 const names = Object.keys(examplePages) as ExampleName[];
 type On = Partial<Record<ExampleName, string | string[]>>;
 /** `not`: it stands on every example but these, and `on` writes only a few of them out. */
@@ -587,7 +600,11 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
         'Salidium can start another agent only for sessions of Claude Code. Paste the question into a new chat in the folder “notes”. The agent there compares the files with each part of your request. Its answer can be wrong. Use a large model. In our trials a small one reported problems that did not exist.',
     },
   },
-  unseen: { numbers: 'It cannot see 3 changed files outside the project.' },
+  unseen: {
+    numbers: 'It cannot see 3 changed files outside the project.',
+    withheld:
+      'It cannot see 1 changed file whose name or folder suggests that it holds credentials.',
+  },
   looking: {
     looking:
       'The agent is comparing the files with your request. This can take a minute or longer.',
@@ -613,6 +630,13 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   earlier: { changedAfter: 'Changed before that run', atWorkLater: 'Changed before that run' },
   yours: { numbers: 'You changed the agent’s edit before you allowed it.' },
+  newOrGone: { changedAfter: 'deleted', atWorkLater: 'new', spokeLater: 'new', noCheck: 'new' },
+  movedFrom: { numbers: 'Moved from src/cents.ts' },
+  times: { numbers: 'ran 2 times' },
+  noSteps: {
+    ...{ talk: NO_STEPS, error: NO_STEPS, blank: NO_STEPS },
+    requests: Array.from({ length: 16 }, () => NO_STEPS),
+  },
   outside: { numbers: '3 files outside the project, 2 of them in temporary folders' },
   withheld: { withheld: 'Not kept, because the file or the command can hold credentials.' },
   gap: {
@@ -801,6 +825,23 @@ describe('times', () => {
     );
   });
 
+  it('names the year of a day in another one, when it knows the moment of reading', () => {
+    const inJanuary = wordsIn('UTC', Date.parse('2027-01-02T10:00:00.000Z'));
+    const [old, fresh] = ['2026-12-31T22:50:00.000Z', '2027-01-01T00:10:00.000Z'];
+    expect([inJanuary.day(old), inJanuary.day(fresh)]).toEqual([
+      'Thursday 31 December 2026',
+      'Friday 1 January',
+    ]);
+    expect(inJanuary.moment(old)).toBe('31 December 2026, 22:50');
+    expect(inJanuary.moment(old, '2026-12-31T08:00:00.000Z')).toBe('22:50');
+    expect(inJanuary.recorded({ ...passed, from: old, to: fresh })).toBe(
+      'Recorded by Salidium, 31 December 2026, 22:50 to 1 January, 00:10',
+    );
+    expect(say.day(old)).toBe('Thursday 31 December');
+    // The same day one year before is another day.
+    expect(say.moment('2025-12-31T22:50:00.000Z', old)).toBe('31 December, 22:50');
+  });
+
   it('goes by the clock of the reader', () => {
     const late = '2026-12-23T23:30:00.000Z';
     expect(say.moment(late, '2026-12-24T09:41:00.000Z')).toBe('23 December, 23:30');
@@ -824,7 +865,7 @@ describe('a run', () => {
   it('marks only what a run printed as failed', () => {
     const failed: Run = { ...run, end: 'failed', counts: { passed: 1200, failed: 2, skipped: 0 } };
     expect(say.results(failed)).toEqual([
-      { text: '1200\u00a0passed' },
+      { text: '1,200\u00a0passed' },
       { text: '2\u00a0failed', bad: true },
     ]);
     expect(say.results({ ...failed, counts: undefined })).toEqual([{ text: 'failed', bad: true }]);
@@ -1048,12 +1089,19 @@ describe('the list', () => {
       '3 sessions without recorded activity',
     ]);
     expect(say.lost(['a', 'b'])).toBe('2 records could not be read: a and b.');
+    expect([say.noRow(unreadableSummary), say.noRow({})]).toEqual([
+      'The record of this session could not be read.',
+      'The record of this session is still being read.',
+    ]);
   });
 });
 
 describe('small texts', () => {
   it('counts, and is silent at nothing', () => {
     expect([say.many(1, 'step'), say.many(2, 'step')]).toEqual(['1 step', '2 steps']);
+    expect(say.many(5_000, 'session')).toBe('5,000 sessions');
+    const sum = { files: 1_200, made: 0, gone: 0, perhaps: 0, added: 12_000, removed: 1 };
+    expect([say.files(sum), say.lines(sum, true)]).toEqual(['1,200 files', '+12,000 −1 lines']);
     expect([say.andMore(0, 'file'), say.andMore(1, 'file'), say.andMore(9, 'check')]).toEqual([
       undefined,
       'and 1 more file',
@@ -1079,6 +1127,20 @@ describe('small texts', () => {
       'Archived: “Add a limit”. Nothing is deleted. The session returns to the list when new activity is recorded.',
     );
     expect(say.notCopied()).toBe('The browser did not allow copying. The text is shown here.');
+    expect(
+      (['archive', 'restore', 'search', 'part'] as const).map((what) =>
+        say.notDone(what, 'offline'),
+      ),
+    ).toEqual([
+      'Salidium did not respond, so the session may not have been archived.',
+      'Salidium did not respond, so the session may not have been restored.',
+      'Salidium did not respond, so the search was not completed.',
+      'Salidium did not respond, so this part was not loaded.',
+    ]);
+    expect([say.notDone('archive', 'gone'), say.notDone('part', 'error')]).toEqual([
+      'This session no longer exists, so it was not archived.',
+      'Salidium reported an error, so this part was not loaded.',
+    ]);
     const found = { word: 'limit', of: 8, part: 0, waiting: 0 };
     const hit = { id: 'a', in: 'answer' as const, text: 'the limit', project: 'atlas' };
     expect(say.found({ ...found, hits: [hit] })).toBe('“limit” occurs in 1 of 8 sessions.');
@@ -1104,6 +1166,10 @@ describe('what is said while a page or the list is open', () => {
   it('names what the search and the list leave out', () => {
     const found = { word: 'limit', of: 8, hits: [], part: 0, waiting: 0 };
     expect(say.unsearched(found)).toBeUndefined();
+    expect([say.searching(250, 5_000), say.searching(740, 740)]).toEqual([
+      '250 of 5,000 sessions searched so far.',
+      undefined,
+    ]);
     expect(say.unsearched({ ...found, part: 2, waiting: 1 })).toBe(
       'The output of 2 sessions was searched only in part. 1 session is not searchable yet.',
     );
@@ -1146,6 +1212,7 @@ describe('the press for another agent', () => {
     'local-only',
     'not-this-program',
     'not-here',
+    'other-service',
   ] as const;
 
   it('gives each reason for which only the question can be copied', () => {
@@ -1164,11 +1231,12 @@ describe('the press for another agent', () => {
       'Salidium is set to use local models only, so no other agent is started from here.',
       'Salidium can start another agent only for sessions of Claude Code.',
       'Salidium cannot start another agent on this operating system.',
+      'Claude Code is configured for another service on this computer. An agent started from here would not use it, so none is started.',
     ]);
   });
 
   it('says why no answer came, as far as it is known', () => {
-    const said = (failed?: 'time' | 'ended' | 'too-long' | 'login' | 'stopped') =>
+    const said = (failed?: SessionPage['ask']['failed']) =>
       say.failure({ ...passed, ask: { can: 'start', state: 'failed', ...(failed && { failed }) } });
     expect([said(), said('time'), said('ended'), said('too-long'), said('login')]).toEqual([
       'No answer was received.',
@@ -1177,7 +1245,24 @@ describe('the press for another agent', () => {
       'The answer exceeded the size limit and was not kept.',
       'No answer was received, because the agent’s program is not signed in.',
     ]);
-    expect(said('stopped')).toBe('You stopped the agent before it answered.');
+    expect([said('stopped'), said('limit')]).toEqual([
+      'You stopped the agent before it answered.',
+      'The service did not accept the question, because a usage limit was reached.',
+    ]);
+  });
+
+  it('names what the other agent cannot see, before it is asked', () => {
+    const unseen = (files: Partial<SessionPage['files']>, ask: SessionPage['ask']) =>
+      say.unseen({ ...passed, ask, files: { ...passed.files, ...files } });
+    const outside = { files: 1, scratch: 0, paths: ['/tmp/a'] };
+    expect(unseen({ closed: 2 }, { can: 'start' })).toBe(
+      'It cannot see 2 changed files whose names or folders suggest that they hold credentials.',
+    );
+    expect(unseen({ outside, closed: 1 }, { can: 'start' })).toBe(
+      'It cannot see 1 changed file outside the project and 1 changed file whose name or folder suggests that it holds credentials.',
+    );
+    expect(unseen({ outside, closed: 1 }, { can: 'copy' })).toBeUndefined();
+    expect(unseen({}, { can: 'start' })).toBeUndefined();
   });
 
   it('is blocked while another question is being answered, and says so', () => {
@@ -1237,6 +1322,12 @@ describe('no sentence', () => {
     ...Object.values(LABELS),
     ...say.help(true),
     say.notCopied(),
+    ...(['archive', 'restore', 'search', 'part'] as const).flatMap((what) =>
+      (['offline', 'gone', 'error'] as const).map((why) => say.notDone(what, why)),
+    ),
+    say.noRow({}),
+    say.noRow({ unreadable: true }),
+    say.searching(1, 2) ?? '',
     say.putAway(''),
     say.found({ word: '', of: 1, hits: [], part: 0, waiting: 0 }),
     say.offline(),

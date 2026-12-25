@@ -10,6 +10,7 @@ import type {
   Hunk,
   OtherChange,
   PageTurn,
+  PageWay,
   Run,
   Said,
   SessionPage,
@@ -59,9 +60,12 @@ export const programName = (program: string): string => PROGRAMS[program] ?? pro
 const appName = (app = '') =>
   APPS.find(([part]) => app.toLowerCase().replace(/[_ ]/g, '-').includes(part))?.[1];
 
+const grouped = new Intl.NumberFormat('en-GB');
+/** A number of things, as it is read: 5,000. */
+const num = (n: number) => grouped.format(n);
 /** `vitest run` says itself that it is a run. */
 const runOf = (check: string) => cut(check.endsWith(' run') ? check : `run of ${check}`, 38);
-const many = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+const many = (n: number, one: string) => `${num(n)} ${n === 1 ? one : `${one}s`}`;
 const both = (list: readonly string[]) =>
   list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list.join('');
 /** The numbers of a run, without a part that is zero. The space in them never breaks. */
@@ -70,7 +74,7 @@ const numbers = ({ counts }: ShortRun): Mark[] =>
     counts?.[kind]
       ? [
           {
-            text: s(`${counts[kind]}\u00a0${kind}`),
+            text: s(`${num(counts[kind])}\u00a0${kind}`),
             ...(kind === 'failed' ? { bad: true as const } : {}),
           },
         ]
@@ -95,6 +99,9 @@ const labels = {
   files: 'Changed files',
   way: 'Activity',
   why: 'Explanation',
+  // Its two parts. It speaks of the time at which it was written.
+  happened: 'What happened',
+  atThatTime: 'State at that time',
   earlier: 'Earlier requests',
   changed: 'Changes',
   git: 'Git',
@@ -120,6 +127,7 @@ const labels = {
   reload: 'Reload the page',
   skip: 'Skip to the session',
   loading: 'Loading session',
+  loadingList: 'Loading sessions',
   /** The mark of a paired device. */
   readOnly: 'Companion, read-only',
   // Said to those who hear the page instead of seeing it
@@ -230,6 +238,8 @@ const because = ({ because, file }: SessionPage['ask']): string => {
       return 'Salidium can start another agent only for sessions of Claude Code.';
     case 'not-here':
       return 'Salidium cannot start another agent on this operating system.';
+    case 'other-service':
+      return 'Claude Code is configured for another service on this computer. An agent started from here would not use it, so none is started.';
     default:
       return file
         ? 'No other agent can be started from here.'
@@ -252,23 +262,36 @@ export function runGroups({ runs, after }: Facts): Array<{ runs: Run[]; after: A
 export const reportOf = ({ answer, later }: PageTurn): string =>
   [answer, ...later].flatMap((one) => (one ? [one.text] : [])).join('\n\n');
 
-/** All sentences, for a reader in one time zone. Undefined: the zone of this computer. */
-export function wordsIn(zone: string | undefined) {
+/** What the interface could not do: put a session away, take it back, search, or load a part. */
+export type NotDone = 'archive' | 'restore' | 'search' | 'part';
+
+/**
+ * All sentences, for a reader in one time zone. Undefined: the zone of this computer. `now`: when
+ * they read. With it, a day of another year is named with its year.
+ */
+export function wordsIn(zone: string | undefined, now?: string | number) {
   const format = (options: Intl.DateTimeFormatOptions) => {
     const made = new Intl.DateTimeFormat('en-GB', { ...options, timeZone: zone });
-    return (iso: string) => made.format(new Date(iso));
+    return (when: string | number) => made.format(new Date(when));
   };
   const clock = format({ hour: '2-digit', minute: '2-digit' });
-  const day = format({ day: 'numeric', month: 'long' });
-  const weekday = format({ weekday: 'long', day: 'numeric', month: 'long' });
+  const year = format({ year: 'numeric' });
+  const thisYear = now === undefined ? undefined : year(now);
+  const dayAndMonth = format({ day: 'numeric', month: 'long' });
+  const day = (iso: string) =>
+    `${dayAndMonth(iso)}${thisYear && year(iso) !== thisYear ? ` ${year(iso)}` : ''}`;
+  const weekday = format({ weekday: 'long' });
+  const date = format({ dateStyle: 'short' });
+  const sameDay = (one: string, other: string | undefined) =>
+    other !== undefined && date(one) === date(other);
   /** A moment. Its day stands there unless it is the one of `shown`, which the page shows already. */
   const moment = (iso: string, shown?: string) =>
-    shown && day(iso) === day(shown) ? clock(iso) : `${day(iso)}, ${clock(iso)}`;
+    sameDay(iso, shown) ? clock(iso) : `${day(iso)}, ${clock(iso)}`;
   /** The same inside a sentence: at 10:31, or on 23 December, 10:31. */
   const at = (iso: string, shown?: string) =>
-    `${shown && day(iso) === day(shown) ? 'at' : 'on'} ${moment(iso, shown)}`;
+    `${sameDay(iso, shown) ? 'at' : 'on'} ${moment(iso, shown)}`;
   const span = (from: string, to: string, shown?: string) => {
-    if (day(from) !== day(to)) return `${day(from)}, ${clock(from)} to ${day(to)}, ${clock(to)}`;
+    if (!sameDay(from, to)) return `${day(from)}, ${clock(from)} to ${day(to)}, ${clock(to)}`;
     return clock(from) === clock(to)
       ? moment(from, shown)
       : `${moment(from, shown)} to ${clock(to)}`;
@@ -371,7 +394,7 @@ export function wordsIn(zone: string | undefined) {
   return {
     // Times, as they stand beside a run, a step or a row
     clock: (iso: string) => s(clock(iso)),
-    day: (iso: string) => s(weekday(iso)),
+    day: (iso: string) => s(`${weekday(iso)} ${day(iso)}`),
     moment: (iso: string, shown?: string) => s(moment(iso, shown)),
     /** The day that the page shows already, for all that take `shown`. */
     shown: shownOn,
@@ -440,7 +463,7 @@ export function wordsIn(zone: string | undefined) {
     lastRun({ runs, more }: Facts) {
       const n = runs.length + more;
       if (!n) return undefined;
-      return s(n === 1 ? 'Last run' : `Last run of each of these ${n} commands`);
+      return s(n === 1 ? 'Last run' : `Last run of each of these ${num(n)} commands`);
     },
     /** The numbers of a run, or how it ended, or that no result is recorded. */
     result,
@@ -463,7 +486,8 @@ export function wordsIn(zone: string | undefined) {
     whyShort: (run: ShortRun, working: boolean, shown?: string) => maybe(why(run, working, shown)),
     again({ again }: Run, shown?: string) {
       if (!again) return undefined;
-      const times = again.times === 1 ? 'once more' : `${again.times} more times, most recently`;
+      const times =
+        again.times === 1 ? 'once more' : `${num(again.times)} more times, most recently`;
       return s(`The same check ran ${times} ${at(again.at, shown)}. ${why(again, false, shown)}`);
     },
     /** Where the reason of a failed test was printed, when that was another step. */
@@ -569,25 +593,28 @@ export function wordsIn(zone: string | undefined) {
     atLine: ({ newStart }: Hunk) => s(`line ${newStart}`),
     files({ files, made, gone, perhaps }: FileSum) {
       if (!files) return perhaps ? s(`possibly ${many(perhaps, 'file')}`) : undefined;
-      const of = (n: number, word: string) => n && (files === 1 ? word : `${n} ${word}`);
+      const of = (n: number, word: string) => n && (files === 1 ? word : `${num(n)} ${word}`);
       return s(
         [
           many(files, 'file'),
           of(made, 'new'),
           of(gone, 'deleted'),
-          perhaps && `possibly ${perhaps} more`,
+          perhaps && `possibly ${num(perhaps)} more`,
         ]
           .filter(Boolean)
           .join(', '),
       );
     },
+    /** Beside the name of one changed file. */
+    newOrGone: ({ made, gone }: ChangedFile) => (gone ? s('deleted') : made ? s('new') : undefined),
+    movedFrom: ({ from }: ChangedFile) => (from ? s(`Moved from ${from}`) : undefined),
     noFiles: ({ files: { sum }, way }: SessionPage) =>
       way.steps && !sum.files && !sum.perhaps ? s('No file changes are recorded.') : undefined,
     /** `word`: it stands among the facts and not beside the name of a file. */
     lines: ({ added, removed, least }: FileSum | ChangedFile, word = false) =>
       added || removed
         ? s(
-            `${least ? 'at least ' : ''}${[added && `+${added}`, removed && `−${removed}`].filter(Boolean).join(' ')}${word ? ' lines' : ''}`,
+            `${least ? 'at least ' : ''}${[added && `+${num(added)}`, removed && `−${num(removed)}`].filter(Boolean).join(' ')}${word ? ' lines' : ''}`,
           )
         : undefined,
     maybe({ wrote, wroteMore: more }: Files) {
@@ -596,6 +623,9 @@ export function wordsIn(zone: string | undefined) {
       const steps = many(n, wrote.some((one) => one.tool) ? 'step' : 'command');
       return n ? s(`${more ? 'At least ' : ''}${steps} may have modified more files.`) : undefined;
     },
+    /** Beside a command or a tool that may have written files. */
+    times: ({ times, tool }: Wrote) =>
+      times > 1 ? s(`${tool ? 'used' : 'ran'} ${many(times, 'time')}`) : undefined,
     branch: ({ branch }: SessionPage) => (branch ? s(`Branch ${branch}.`) : undefined),
     commits(page: SessionPage) {
       const { commits, last } = page.facts.git;
@@ -603,7 +633,7 @@ export function wordsIn(zone: string | undefined) {
         return page.files.sum.files ? s('No commit is recorded in this session.') : undefined;
       const when = moment(last.at, shownOn(page));
       if (commits > 1)
-        return s(`${commits} commits, the last${last.sha ? ` ${last.sha}` : ''}, ${when}.`);
+        return s(`${num(commits)} commits, the last${last.sha ? ` ${last.sha}` : ''}, ${when}.`);
       return s(`${last.sha ? `Commit ${last.sha}` : 'A commit'}, ${when}.`);
     },
     /** One commit, at an earlier request. */
@@ -653,11 +683,22 @@ export function wordsIn(zone: string | undefined) {
         `${because(ask)} Paste the question into a new chat in the folder “${project}”. The agent there compares the files with each part of your request. Its answer can be wrong. ${model} reported problems that did not exist.`,
       );
     },
-    /** At the press, before it is used: that agent reads only inside the project. */
-    unseen: ({ ask, files: { outside } }: SessionPage) =>
-      ask.can === 'start' && !ask.state && outside?.files
-        ? s(`It cannot see ${many(outside.files, 'changed file')} outside the project.`)
-        : undefined,
+    /**
+     * At the press, before it is used: that agent reads only inside the project, and no file that by
+     * its name can hold credentials.
+     */
+    unseen({ ask, files: { outside, closed } }: SessionPage) {
+      if (ask.can !== 'start' || ask.state) return undefined;
+      const unseen = [
+        ...(outside?.files ? [`${many(outside.files, 'changed file')} outside the project`] : []),
+        ...(closed
+          ? [
+              `${many(closed, 'changed file')} whose ${closed === 1 ? 'name or folder suggests that it holds' : 'names or folders suggest that they hold'} credentials`,
+            ]
+          : []),
+      ];
+      return unseen.length ? s(`It cannot see ${both(unseen)}.`) : undefined;
+    },
     /** In the place of the press, while another question is being answered. */
     busy: ({ ask }: SessionPage) =>
       ask.because === 'busy'
@@ -675,6 +716,7 @@ export function wordsIn(zone: string | undefined) {
               ended: 'The agent ended without an answer.',
               'too-long': 'The answer exceeded the size limit and was not kept.',
               login: 'No answer was received, because the agent’s program is not signed in.',
+              limit: 'The service did not accept the question, because a usage limit was reached.',
               stopped: 'You stopped the agent before it answered.',
               unknown: 'No answer was received.',
             }[ask.failed ?? 'unknown'],
@@ -695,12 +737,14 @@ export function wordsIn(zone: string | undefined) {
     // Looking things up
     whole(asked: Words) {
       const n = countWords(asked.text);
-      return n > LONG_REQUEST ? s(`Full request, ${n} words`) : undefined;
+      return n > LONG_REQUEST ? s(`Full request, ${num(n)} words`) : undefined;
     },
     older: (n: number) => (n > 0 ? s(many(n, 'earlier request')) : undefined),
     /** At an earlier answer that has more than its first part. */
     answer: ({ answer }: PageTurn, parts: readonly AnswerPart[]) =>
-      answer && parts.length > 1 ? s(`Full answer, ${countWords(answer.text)} words`) : undefined,
+      answer && parts.length > 1
+        ? s(`Full answer, ${num(countWords(answer.text))} words`)
+        : undefined,
     late: ({ late }: ChangedFile) =>
       late ? s(`Changed after the last ${runOf(late)}`) : undefined,
     /** Words, lines or an output that Salidium did not keep, because of where they came from. */
@@ -710,12 +754,11 @@ export function wordsIn(zone: string | undefined) {
     gap: ({ n }: { n: number }) =>
       s(
         n
-          ? `${n.toLocaleString('en-GB')} characters are missing here in the record.`
+          ? `${num(n)} characters are missing here in the record.`
           : 'A part of the text is missing here in the record.',
       ),
     /** The rest of a text that the page did not take along, on a press. */
-    left: ({ left }: Words) =>
-      left ? s(`Show ${left.toLocaleString('en-GB')} more characters`) : undefined,
+    left: ({ left }: Words) => (left ? s(`Show ${num(left)} more characters`) : undefined),
     /** Over the other changed files, when some stand under the title above. */
     earlier: (files: readonly ChangedFile[]) =>
       files.some((one) => one.late) && files.some((one) => !one.late)
@@ -732,9 +775,10 @@ export function wordsIn(zone: string | undefined) {
     },
     noLines: ({ hunks }: ChangedFile) => (hunks ? undefined : s('changed lines not recorded')),
     lastOf: ({ changes, hunks }: ChangedFile) =>
-      hunks?.length && changes > 1 ? s(`The last of ${changes} changes`) : undefined,
+      hunks?.length && changes > 1 ? s(`The last of ${num(changes)} changes`) : undefined,
     /** Files of one folder that one command changed by the same number of lines. */
-    batch: (files: number) => (files > 3 ? s(`${files} files, changed by one command`) : undefined),
+    batch: (files: number) =>
+      files > 3 ? s(`${num(files)} files, changed by one command`) : undefined,
     way(page: SessionPage) {
       const { steps, from, to } = page.way;
       if (!steps) return undefined;
@@ -744,6 +788,9 @@ export function wordsIn(zone: string | undefined) {
           .join(', '),
       );
     },
+    /** In the place of the steps of a request that has none. */
+    noSteps: ({ entries }: PageWay) =>
+      entries.length ? undefined : s('No steps are recorded for this request.'),
     whose: ({ way }: SessionPage) =>
       way.steps
         ? s(
@@ -782,9 +829,7 @@ export function wordsIn(zone: string | undefined) {
       report?.gap ? s('Only a part of this report is recorded.') : undefined,
     printed: ({ printed: text }: WayStep) =>
       text && !text.withheld && text.of > text.text.length
-        ? s(
-            `${text.gap ? '' : 'the first '}${text.text.length.toLocaleString('en-GB')} of ${text.of.toLocaleString('en-GB')} characters`,
-          )
+        ? s(`${text.gap ? '' : 'the first '}${num(text.text.length)} of ${num(text.of)} characters`)
         : undefined,
     explained(page: SessionPage) {
       const { state, at: when, model, why, how } = page.written;
@@ -888,12 +933,19 @@ export function wordsIn(zone: string | undefined) {
       names.length
         ? s(`${many(names.length, 'record')} could not be read: ${both(names)}.`)
         : undefined,
+    /** In a line of the list that has no row of facts. */
+    noRow: ({ unreadable }: { unreadable?: boolean }) =>
+      s(
+        unreadable
+          ? 'The record of this session could not be read.'
+          : 'The record of this session is still being read.',
+      ),
 
     /** The list holds only the newest sessions. The daemon counts all of them. */
     newest: (listed: number, total: number) =>
       total > listed
         ? s(
-            `The ${listed.toLocaleString('en-GB')} most recent of ${total.toLocaleString('en-GB')} sessions. The search covers all of them.`,
+            `The ${num(listed)} most recent of ${num(total)} sessions. The search covers all of them.`,
           )
         : undefined,
     reading: (n: number) =>
@@ -950,12 +1002,32 @@ export function wordsIn(zone: string | undefined) {
         `Archived: “${title}”. Nothing is deleted. The session returns to the list when new activity is recorded.`,
       ),
     notCopied: () => s('The browser did not allow copying. The text is shown here.'),
+    /** Without an answer nobody knows whether a session was put away. The list shows it later. */
+    notDone(what: NotDone, why: 'offline' | 'gone' | 'error') {
+      const cause = {
+        offline: 'Salidium did not respond',
+        gone: 'This session no longer exists',
+        error: 'Salidium reported an error',
+      }[why];
+      const session = (done: string) =>
+        why === 'gone' ? `it was not ${done}` : `the session may not have been ${done}`;
+      const effect = {
+        archive: session('archived'),
+        restore: session('restored'),
+        search: 'the search was not completed',
+        part: 'this part was not loaded',
+      }[what];
+      return s(`${cause}, so ${effect}.`);
+    },
     found: ({ word, of, hits: { length }, more }: Found) =>
       s(
         length
-          ? `“${word}” occurs in ${length + (more ?? 0)} of ${of} sessions.`
-          : `“${word}” occurs in none of ${of} sessions. The search covered names, projects, requests, answers, steps, commands, results, files and changed lines.`,
+          ? `“${word}” occurs in ${num(length + (more ?? 0))} of ${num(of)} sessions.`
+          : `“${word}” occurs in none of ${num(of)} sessions. The search covered names, projects, requests, answers, steps, commands, results, files and changed lines.`,
       ),
+    /** While a search over many sessions goes on. */
+    searching: (done: number, all: number) =>
+      done < all ? s(`${num(done)} of ${many(all, 'session')} searched so far.`) : undefined,
     /** What the search did not reach. */
     unsearched: ({ part, waiting }: Found) =>
       maybe(

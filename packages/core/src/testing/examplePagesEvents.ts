@@ -536,12 +536,13 @@ export const exampleEvents = (name: ExampleName): StoredEvent[] =>
 
 /** What the daemon knows of an example beside its events. */
 export function exampleAround({ page }: ExamplePage): Around {
-  const { facts, ask, turns } = page;
+  const { facts, files, ask, turns } = page;
   return {
     ask,
     heard: new Map(turns.flatMap(({ id, heard }) => (heard ? [[id, heard]] : []))),
     others: [...facts.others, ...facts.after.flatMap((after) => after.others)],
     pauses: facts.pauses,
     ...(facts.uncompared ? { uncompared: facts.uncompared } : {}),
+    ...(files.closed ? { closed: files.closed } : {}),
   };
 }

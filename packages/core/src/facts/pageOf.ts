@@ -52,6 +52,8 @@ export interface Around extends AroundTurns {
   ask?: SessionPage['ask'];
   /** So many later sessions of this project were not compared. */
   uncompared?: number;
+  /** So many changed files in the project that another agent could not open. */
+  closed?: number;
 }
 
 /** The limits of one answer: entries, and the bytes of the words and of the changed lines. */
@@ -322,6 +324,7 @@ function filesOf(from: Read, size: Size): Files {
     ...lessOf({ perhaps: named.left, wrote: wrote.left }),
     ...(isMore ? { wroteMore: true as const } : {}),
     ...(beyond.files ? { outside: { ...beyond, paths: beyond.paths.slice(0, size.list) } } : {}),
+    ...(around.closed ? { closed: around.closed } : {}),
   };
 }
 

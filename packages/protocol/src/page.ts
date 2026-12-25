@@ -227,6 +227,8 @@ export interface Files {
   wroteMore?: true;
   /** Changed outside of the project; `scratch` of them in folders for temporary files. */
   outside?: { files: number; scratch: number; paths: string[] };
+  /** So many in the project that another agent cannot open: they can hold credentials, by their name. */
+  closed?: number;
 }
 
 /** How a request ended that has no answer. The error is quoted. */
@@ -284,13 +286,14 @@ export interface Ask {
     | 'paired'
     | 'not-this-program'
     | 'not-here'
+    | 'other-service'
     | 'busy';
   /** The file of the conversation, for the question to copy. */
   file?: string;
   state?: 'looking' | 'failed';
   since?: string;
   /** Why no answer came, as far as it is known. */
-  failed?: 'time' | 'ended' | 'too-long' | 'login' | 'stopped';
+  failed?: 'time' | 'ended' | 'too-long' | 'login' | 'limit' | 'stopped';
 }
 
 export type State = 'waits' | 'works' | 'answered' | 'ended';

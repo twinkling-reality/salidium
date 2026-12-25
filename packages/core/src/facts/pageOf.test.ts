@@ -783,6 +783,12 @@ describe('the changed files', () => {
       outside: { files: 2, scratch: 1, paths: ['/repo/other/b.ts', '/tmp/c.ts'] },
     });
   });
+
+  it('that another agent could not open are counted by the daemon', () => {
+    const tell: Tell = (b) => [b.turnStarted('Do it'), b.edit('e1', '/repo/app/.env', 1, 0)];
+    expect(sessionFrom(tell, { closed: 1 }).page.files.closed).toBe(1);
+    expect(sessionFrom(tell, { closed: 0 }).page.files).not.toHaveProperty('closed');
+  });
 });
 
 describe('a number that was changed in a test', () => {
