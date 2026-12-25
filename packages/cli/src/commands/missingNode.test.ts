@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { claimHistory } from '@salidium/daemon';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Service from '../macosService.ts';
 import {
@@ -138,7 +139,8 @@ it('status, service status and doctor say why Salidium does not start and what r
 
 it('says it also while Salidium still runs, before the next login ends it', async () => {
   writeInstallation({ nodeExecutable: node });
-  // A process that lives and does not answer, which is what a busy Salidium looks like.
+  // A process that lives, holds the history and does not answer, which is what a busy Salidium looks like.
+  const release = claimHistory(join(root, 'state'));
   writeFileSync(
     join(root, 'state', 'daemon.json'),
     JSON.stringify({
@@ -150,7 +152,8 @@ it('says it also while Salidium still runs, before the next login ends it', asyn
     }),
   );
   const lines = (await status()).text.split('\n');
-  expect(lines[0]).toMatch(/^Salidium is running in the background/);
+  release?.();
+  expect(lines[0]).toMatch(/^Salidium \(process \d+\) is running but did not answer/);
   const alwaysOn = lines.findIndex((line) => line.startsWith('Always-on:'));
   expect(lines[alwaysOn + 1]).toBe(advice());
 }, 60_000);
