@@ -11,7 +11,7 @@ import {
   type Waits,
 } from '@salidium/protocol';
 import { readCheckClaim } from '../claims/checkClaims.ts';
-import { effectiveStatus, WORKING_STALE_MS } from '../projections/summarizeSession.ts';
+import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
@@ -105,12 +105,37 @@ function read(state: RunState, around: Around): Read {
   return { state, around, runs, last, work, requests: requestsOf(state, around), late, ranked };
 }
 
-function stateOf(state: RunState, now: number, answered: boolean): State {
-  const status = effectiveStatus(state, now);
+/**
+ * The time of day, as a page may ask for it: only whether a moment is over. So it is known until when
+ * what the page says of now holds, and nothing else on it changes by time alone.
+ */
+interface Clock {
+  isOver(moment: number): boolean;
+  /** The next moment after which another page comes out of the same record. */
+  until?: number;
+}
+
+function clockAt(now: number): Clock {
+  const clock: Clock = {
+    isOver(moment) {
+      if (now > moment) return true;
+      if (Number.isFinite(moment)) clock.until = Math.min(moment, clock.until ?? moment);
+      return false;
+    },
+  };
+  return clock;
+}
+
+/** So long an agent of which nothing more is recorded counts as at work, as in the summary. */
+const atWorkUntil = ({ lastEventAt = '' }: RunState) => Date.parse(lastEventAt) + WORKING_STALE_MS;
+
+function stateOf(state: RunState, clock: Clock, answered: boolean): State {
+  const { status } = state;
   // A question that core only read out of the last answer is no waiting: it stands in the answer.
   if (status === 'waiting' && state.waiting && waitingEpistemic(state.waiting) === 'observed')
     return 'waits';
-  if (status === 'working' && !awaitsProgram(state)) return 'works';
+  if (status === 'working' && !awaitsProgram(state) && !clock.isOver(atWorkUntil(state)))
+    return 'works';
   return answered ? 'answered' : 'ended';
 }
 
@@ -260,7 +285,7 @@ function claimOf({ state, around, runs }: Read): Pick<Facts, 'claim'> {
 /** So many commands in the background are named. */
 const NAMED = 3;
 
-function backgroundOf({ state, around, runs }: Read, started: Facts['started'], now: number) {
+function backgroundOf({ state, around, runs }: Read, started: Facts['started'], clock: Clock) {
   const { helpers, commands } = inBackground(state, around);
   // A check has its own line.
   const checks = new Set([...runs.map(({ is }) => is.callId), ...started.map(({ step }) => step)]);
@@ -270,12 +295,11 @@ function backgroundOf({ state, around, runs }: Read, started: Facts['started'], 
     others.map((call) => inOneLine(readable(commandOf(call, around) ?? '')).slice(0, 200)),
     NAMED,
   );
-  const isNew = now - Date.parse(state.lastEventAt ?? '') <= WORKING_STALE_MS;
-  const lately = isNew ? { lately: true as const } : {};
+  const lately = clock.isOver(atWorkUntil(state)) ? {} : { lately: true as const };
   return { background: { helpers: helpers.length, commands: list, ...lately }, left };
 }
 
-function factsOf(from: Read, now: number, size: Size): Facts {
+function factsOf(from: Read, clock: Clock, size: Size): Facts {
   const { state, around, runs, last, work } = from;
   const { sure } = work;
   const { list: n } = size;
@@ -301,7 +325,7 @@ function factsOf(from: Read, now: number, size: Size): Facts {
     n,
   );
   const [started, pauses] = [most(facts.started, n), most(around.pauses ?? [], n)];
-  const { background, left } = backgroundOf(from, facts.started, now);
+  const { background, left } = backgroundOf(from, facts.started, clock);
   return {
     known:
       hasRun || facts.started.length
@@ -450,12 +474,12 @@ function writtenOf({ explained }: RunState): SessionPage['written'] {
   return { state: 'ready', at, model, what, why, how, approachChange };
 }
 
-function pageIn(from: Read, now: number, size: Size): SessionPage {
+function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
   const { state, around, requests } = from;
   const { usage } = state;
   const turns = turnsOf(from, size);
   const last = turns.at(-1);
-  const status = stateOf(state, now, Boolean(last?.answer && !last.end));
+  const status = stateOf(state, clock, Boolean(last?.answer && !last.end));
   if (last && (status === 'works' || status === 'waits')) delete last.end;
   // What was recorded before the first request has no words.
   const first = requests.find(({ turns }) => turns.length)?.turns[0]?.prompt.trim();
@@ -489,7 +513,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     ...(status === 'waits' ? waitsFor(from) : {}),
     requests: requests.length,
     turns,
-    ...onBranches(from, factsOf(from, now, size)),
+    ...onBranches(from, factsOf(from, clock, size)),
     files: filesOf(from, size),
     way: {
       steps: steps.length,
@@ -514,15 +538,26 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
   };
 }
 
-export function pageOf(state: RunState, now: number, around: Around): SessionPage {
+/** A page, and until when it holds. Without a moment only a new entry brings another one. */
+export interface HeldPage {
+  page: SessionPage;
+  until?: number;
+}
+
+export function heldPageOf(state: RunState, now: number, around: Around): HeldPage {
   const from = read(state, around);
+  const clock = clockAt(now);
   let page: SessionPage | undefined;
   for (const size of SIZES) {
-    page = pageIn(from, now, size);
+    page = pageIn(from, clock, size);
     if (bytesOf(JSON.stringify(page)) <= PAGE) break;
   }
-  return page as SessionPage;
+  const { until } = clock;
+  return { page: page as SessionPage, ...(until === undefined ? {} : { until }) };
 }
+
+export const pageOf = (state: RunState, now: number, around: Around): SessionPage =>
+  heldPageOf(state, now, around).page;
 
 /** What a page left out: the requests before the one with the number `before`, the newest of them. */
 export function moreTurns(state: RunState, before: number, around: Around): PageMore {

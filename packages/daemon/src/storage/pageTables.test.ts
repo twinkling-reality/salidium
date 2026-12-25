@@ -182,7 +182,7 @@ describe('what is kept', () => {
     row('quotes', { first: 'Why does it say {"state":"works"}?', state: 'answered' });
     row('ended', { state: 'ended' });
     row('older', { state: 'works' }, 2);
-    expect(pages.rowsAtWork(1)).toEqual([{ id: 'works', last: AT }]);
+    expect(pages.rowsAtWork(1)).toEqual(['works']);
   });
 
   it('finds the answers that were cleaned with older rules for secrets', () => {

@@ -253,14 +253,14 @@ export class PageTables {
     return row && { v: row.v, seq: row.seq, json: row.json };
   }
 
-  /** The sessions whose row says that the agent is at work, with the time of their last entry. */
-  rowsAtWork(version: number): Array<{ id: string; last: string }> {
+  /** The sessions whose row says that the agent is at work: no other row changes by time alone. */
+  rowsAtWork(version: number): string[] {
     const rows = this.on(
       'session_rows',
-      `SELECT s.id, s.last_event_at AS last FROM session_rows r JOIN sessions s ON s.id = r.session_id
-       WHERE r.v = ? AND s.last_event_at IS NOT NULL AND instr(r.json, '"state":"works"') > 0`,
-    )?.all(version) as Array<{ id: string; last: string }> | undefined;
-    return rows ?? [];
+      `SELECT session_id AS id FROM session_rows
+       WHERE v = ? AND instr(json, '"state":"works"') > 0`,
+    )?.all(version) as Array<{ id: string }> | undefined;
+    return rows?.map(({ id }) => id) ?? [];
   }
 
   /** Whether the present reducer has read a session, so that not all its entries are read again. */

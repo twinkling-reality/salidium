@@ -3,6 +3,8 @@ export * from './copied.ts';
 export { readOutputs } from './outputs.ts';
 export {
   type Around,
+  type HeldPage,
+  heldPageOf,
   moreFiles,
   moreTurns,
   pageOf,
