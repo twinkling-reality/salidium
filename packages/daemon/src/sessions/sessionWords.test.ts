@@ -1,4 +1,4 @@
-import { createInitialState, type RunState, replayEvents } from '@salidium/core';
+import { createInitialState, type RunState, replayEvents, SUPPRESSED } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
@@ -233,6 +233,16 @@ describe('what Salidium withholds', () => {
   const PEM = 'MIIEpAIBAAKCAQEA04up8hoqzS1+APIB0RhjXyObwHQnOzhAk5Bd7mhkSbPkyhP1';
   const long = `${'echo step; '.repeat(150)}cat .env`;
 
+  const SCRIPT = { kind: 'other', summary: 'code cell' } as const;
+  function moved(b: EventBuilder, movedFrom: string, path: string, lines?: string[]) {
+    const hunks = lines && [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 0, lines }];
+    const counts = { linesAdded: 0, linesRemoved: lines?.length ?? 0 };
+    return b.toolCompleted(path, 'apply_patch', {
+      kind: 'fileChanges',
+      changes: [{ path, movedFrom, change: 'move', hunks, ...counts, applied: true }],
+    });
+  }
+
   /** Each of them stands in a state that an older Salidium, which knew fewer rules, has recorded. */
   const cases: Array<[where: string, secret: string, Happened]> = [
     ['in a request', KEY, (b) => [b.turnStarted(`Use ${KEY} for it`)]],
@@ -269,6 +279,29 @@ describe('what Salidium withholds', () => {
         b.toolCompleted('g', 'Grep', { kind: 'generic', excerpt: 'W=mango' }),
       ],
     ],
+    [
+      'printed by the script around such a command',
+      'mango',
+      (b) => [
+        b.toolCalled('s', 'exec', SCRIPT),
+        b.command('exec-1', 'cat .env', SUPPRESSED),
+        b.toolCompleted('s', 'exec', { kind: 'generic', excerpt: 'W=mango' }),
+      ],
+    ],
+    [
+      'fetched from such a command in the background',
+      'mango',
+      (b) => [
+        b.toolCalled('c', 'Bash', { kind: 'command', command: 'cat .env', background: true }),
+        b.toolCalled('o', 'BashOutput', { kind: 'other', summary: 'BashOutput' }),
+        b.toolCompleted('o', 'BashOutput', { kind: 'generic', excerpt: 'W=mango' }),
+      ],
+    ],
+    [
+      'in a file that was moved out of such a file, twice',
+      'mango',
+      (b) => [moved(b, '/r/.env', '/r/a.txt', ['-W=mango']), moved(b, '/r/a.txt', '/r/b.txt')],
+    ],
     ['printed by a command that was cut', 'mango', (b) => [b.command('c', long, 'W=mango')]],
     [
       'printed by nobody knows what',
@@ -288,6 +321,27 @@ describe('what Salidium withholds', () => {
     expect(words).toContain('Begin');
     expect(words).not.toContain(secret.slice(-9));
     expect(words).not.toContain(secret.slice(0, 20).slice(-9));
+  });
+
+  it('is no more than that: another script and another moved file are words', () => {
+    const words = wordsOf((b) => [
+      b.toolCalled('s1', 'exec', SCRIPT),
+      b.command('exec-1', 'ls', 'a.ts'),
+      b.toolCompleted('s1', 'exec', { kind: 'generic', excerpt: 'one file' }),
+      b.toolCalled('s2', 'exec', SCRIPT),
+      b.command('exec-2', 'cat .env', SUPPRESSED),
+      b.toolCompleted('s2', 'exec', { kind: 'generic', excerpt: 'W=mango' }),
+      moved(b, '/r/a.ts', '/r/b.ts', ['-total']),
+    ]);
+    expect(listed(words)).toEqual([
+      'file: /r/b.ts',
+      'file: /r/a.ts',
+      'command: cat .env',
+      'command: ls',
+      'line: total',
+      'printed: a.ts',
+      'printed: one file',
+    ]);
   });
 });
 
