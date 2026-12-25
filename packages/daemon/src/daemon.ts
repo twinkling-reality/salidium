@@ -1597,10 +1597,12 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     startUsageBackfillWorker();
     // What a stop in the middle of a deletion left.
     void eraseForgotten();
-    void cleanOlderAnswers(registry, pages, () => stopped).catch((err) =>
-      log.warn('answers of other agents were not cleaned; it is tried at the next start', {
+    const notCleaned = (when: string) => (err: unknown) =>
+      log.warn(`answers of other agents were not cleaned; it is tried ${when}`, {
         err: String(err),
-      }),
+      });
+    void cleanOlderAnswers(registry, pages, () => stopped, notCleaned('again')).catch(
+      notCleaned('at the next start'),
     );
     if (overrides.historyWarmup !== false) {
       void historyWarmup.startRecent().then(() => {

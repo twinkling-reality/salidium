@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { setImmediate as othersFirst } from 'node:timers/promises';
 import { createRedactor, REDACTION_VERSION } from '@salidium/core';
 import { makeSessionId } from '@salidium/protocol';
+import { FULL_DISK_POLL_MS, rest } from '../sessions/rest.ts';
 import {
   type AnotherAgent,
   recordPath,
@@ -10,6 +11,7 @@ import {
 } from '../sessions/sessionPage.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
+import { storeIsLocked, writeFailure } from '../storage/writeFailure.ts';
 import { type AskHands, createAnotherAgent } from './askAnother.ts';
 
 /**
@@ -83,9 +85,28 @@ export function connectAnotherAgent({
 
 /**
  * Cleans what other agents answered before the rules for secrets changed. An answer is no entry, so
- * the cleaning of the history does not reach it.
+ * the cleaning of the history does not reach it. While the disk is full or another program holds the
+ * store it is tried again, because until then the page shows what the new rules withhold.
  */
 export async function cleanOlderAnswers(
+  registry: SessionRegistry,
+  pages: SessionPages,
+  isStopped: () => boolean,
+  warn: (error: unknown) => void,
+): Promise<void> {
+  for (let isSaid = false; !isStopped(); ) {
+    try {
+      return await cleanAnswers(registry, pages, isStopped);
+    } catch (error) {
+      if (!writeFailure(error) && !storeIsLocked(error)) throw error;
+      if (!isSaid) warn(error);
+      isSaid = true;
+      await rest(FULL_DISK_POLL_MS, 1_000, isStopped);
+    }
+  }
+}
+
+async function cleanAnswers(
   registry: SessionRegistry,
   pages: SessionPages,
   isStopped: () => boolean,
@@ -99,11 +120,16 @@ export async function cleanOlderAnswers(
     for (const answer of registry.pages.answers(id)) {
       if (answer.rules >= rules) continue;
       const { text } = redactor.redact(answer.text);
+      if (text !== answer.text) {
+        // Its row can hold the first words, and nobody looks at that again once the answer is clean.
+        // The words of the session for the search go as well. What is missing is made again, also at
+        // the next start.
+        registry.pages.dropDerived(id);
+        pages.renewRowLater(id);
+        isOther = true;
+      }
       registry.pages.writeAnswer(id, { ...answer, text, rules });
-      isOther ||= text !== answer.text;
     }
-    if (!isOther) continue;
-    pages.renewRowLater(id);
-    registry.announce(id);
+    if (isOther) registry.announce(id);
   }
 }

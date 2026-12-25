@@ -17,8 +17,15 @@ import { REDACTION_VERSION } from '@salidium/core';
 import type { Ask, Heard, SessionPage, SessionSummary } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon, writeSettings } from '../daemon.ts';
+import { PageTables } from '../storage/pageTables.ts';
 import { SECRET, STAND_IN } from './__fixtures__/standIn.ts';
 import { rulesNumber } from './connectAnother.ts';
+
+// What waits for room on the disk looks again at once.
+vi.mock('../sessions/rest.ts', async (original) => ({
+  ...(await original<typeof import('../sessions/rest.ts')>()),
+  FULL_DISK_POLL_MS: 20,
+}));
 
 /*
  * The whole way with the real daemon: sessions come in through the files and hooks of Claude Code,
@@ -528,23 +535,82 @@ describe('an answer from before the rules for secrets changed', () => {
     expect(Number.isSafeInteger(rulesNumber(REDACTION_VERSION))).toBe(true);
   });
 
+  const older = (turnId: string) => ({
+    turnId,
+    seq: 1,
+    at: new Date().toISOString(),
+    seconds: 9,
+    program: 'Claude Code',
+    text: `The key ${SECRET} stands in the code.`,
+    rules: 1,
+  });
+  const kept = () => daemon?.registry.pages.answers(idOf(ONE))[0];
+  const row = () => daemon?.registry.pages.row(idOf(ONE))?.json;
+  /** A daemon that stopped with such an answer and with its first words in the row of the list. */
+  const hasOlder = async () => {
+    works(ONE, 'p1', 'Request number 1');
+    await start();
+    await until(ONE, isAnswered(1));
+    await vi.waitFor(() => expect(row()).toBeDefined(), WAIT);
+    const written = daemon?.registry.pages.row(idOf(ONE));
+    if (!written) throw new Error('no row');
+    await daemon?.stop();
+    const db = new DatabaseSync(join(home, 'salidium.db'));
+    const pages = new PageTables(db);
+    pages.writeAnswer(idOf(ONE), older('p1'));
+    const said = { first: older('p1').text, points: 0 };
+    pages.writeRow(idOf(ONE), {
+      ...written,
+      json: JSON.stringify({ ...JSON.parse(written.json), asked: said }),
+    });
+    db.close();
+  };
+
+  it('leaves its first words in no row, also when that could not be written at once', async () => {
+    await hasOlder();
+    const refused = vi.spyOn(PageTables.prototype, 'writeRow').mockImplementation(() => {
+      throw Object.assign(new Error('database or disk is full'), { errcode: 13 });
+    });
+    await start();
+    await vi.waitFor(() => expect(kept()?.rules).toBe(rulesNumber()), WAIT);
+    expect(row() ?? '').not.toContain(SECRET);
+    await daemon?.stop();
+    refused.mockRestore();
+    await start();
+    await vi.waitFor(async () => {
+      const [line] = await lines();
+      expect(line?.row?.asked?.first).toBe(kept()?.text);
+    }, WAIT);
+  });
+
+  it('is cleaned without another start when the disk was full or the store was held', async () => {
+    await hasOlder();
+    const { writeAnswer } = PageTables.prototype;
+    const codes = [13, 5, 13];
+    vi.spyOn(PageTables.prototype, 'writeAnswer').mockImplementation(function (
+      this: PageTables,
+      ...answer
+    ) {
+      const errcode = codes.shift();
+      if (errcode) throw Object.assign(new Error('not now'), { errcode });
+      return writeAnswer.apply(this, answer);
+    });
+    vi.stubEnv('SALIDIUM_LOG_FILE', join(root, 'log'));
+    await start({ logLevel: 'info' });
+    await vi.waitFor(() => expect(kept()?.rules).toBe(rulesNumber()), WAIT);
+    expect(kept()?.text).not.toContain(SECRET);
+    await daemon?.stop();
+    const log = readFileSync(join(root, 'log'), 'utf8');
+    expect(log.match(/answers of other agents were not cleaned/g)).toHaveLength(1);
+  });
+
   it('is cleaned at the next start, and once', async () => {
     works(ONE, 'p1', 'Request number 1');
     await start();
     await until(ONE, isAnswered(1));
-    const answer = {
-      turnId: 'p1',
-      seq: 1,
-      at: new Date().toISOString(),
-      seconds: 9,
-      program: 'Claude Code',
-      text: `The key ${SECRET} stands in the code.`,
-      rules: 1,
-    };
-    daemon?.registry.pages.writeAnswer(idOf(ONE), answer);
+    daemon?.registry.pages.writeAnswer(idOf(ONE), older('p1'));
     await daemon?.stop();
     await start();
-    const kept = () => daemon?.registry.pages.answers(idOf(ONE))[0];
     await vi.waitFor(() => expect(kept()?.rules).toBe(rulesNumber()), WAIT);
     expect(kept()?.text).toMatch(/^The key .* stands in the code\.$/);
     expect(kept()?.text).not.toContain(SECRET);
