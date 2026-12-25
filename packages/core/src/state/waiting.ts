@@ -90,19 +90,26 @@ export function onPermissionRequested(
   // Of calls with the same words the one with the same input asks. Of several that began together
   // the oldest asks first, and one that asks already does not again. One that began longer ago was
   // left running, and is not asked for now.
+  const isOther = (a: Activity) =>
+    a.inputMark !== undefined && e.inputMark !== undefined && a.inputMark !== e.inputMark;
+  const together = (some: Activity[]) => {
+    const began = some.map((a) => Date.parse(a.startedAt));
+    const left = began.findIndex((at, i) => i > 0 && (began[i - 1] ?? 0) - at > TOGETHER_MS);
+    return left < 0 ? some : some.slice(0, left);
+  };
   const next = (some: Activity[]) => {
-    const words = some.filter((a) => isAskedBy(a, e.summary));
+    const words = some.filter((a) => isAskedBy(a, e.summary) && !isOther(a));
     const exact = words.filter((a) => a.inputMark === e.inputMark);
     const same = exact.length > 0 ? exact : words;
-    const free = same.filter((a) => !held.has(a.callId));
-    const began = free.map((a) => Date.parse(a.startedAt));
-    const left = began.findIndex((at, i) => i > 0 && (began[i - 1] ?? 0) - at > TOGETHER_MS);
-    return free.at(left < 0 ? -1 : left - 1) ?? same[0];
+    return together(same.filter((a) => !held.has(a.callId))).at(-1) ?? same[0];
   };
   // The request of a subagent does not always say whose it is. Its words do.
   const call = next(running) ?? (e.agentId ? undefined : next(calls));
   const over = (a: Activity) => a.title === clip(e.summary, 200) && (a.endedAt ?? '') >= e.ts;
   if (!call && asked.some(over)) return;
+  // A hook of the person can change the input between the call and its request.
+  const like = running.filter((a) => isAskedBy(a, e.summary));
+  const among = like.length > 0 ? like : running;
   const agentId = call?.agentId ?? e.agentId;
   if (turnIsOver(state, agentId, e.ts)) return;
   startWaiting(state, {
@@ -113,7 +120,7 @@ export function onPermissionRequested(
     epistemic: 'observed',
     ...(agentId ? { agentId } : {}),
     ...(call ? { callId: call.callId } : {}),
-    ...(!call && running.length > 0 ? { among: running.map((a) => a.callId) } : {}),
+    ...(!call && among.length > 0 ? { among: together(among).map((a) => a.callId) } : {}),
   });
 }
 

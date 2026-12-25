@@ -472,6 +472,41 @@ describe('rule 22: waiting for you', () => {
     }
   });
 
+  it('does not take another call with the same words for the asked one, whose own is read later', () => {
+    const { b, start } = begin();
+    const given = (inputMark: string, event: StoredEvent) =>
+      ({ ...event, inputMark }) as StoredEvent;
+    const call = (id: string) =>
+      given(id, b.toolCalled(id, 'Bash', command(`test ${id}`), 'Run the tests'));
+    const asks = (id: string) => given(id, b.permission('Bash', 'Run the tests'));
+    const done = (id: string) => b.toolCompleted(id, 'Bash', ok);
+
+    // Only the second asks.
+    const one = [...start, call('a'), asks('b'), call('b')];
+    expect(read(one).state.waits).toHaveLength(1);
+    expect(read([...one, done('a')]).state.waits).toHaveLength(1);
+    expect(read([...one, done('a'), done('b')]).state.waits).toEqual([]);
+
+    // Both ask.
+    const two = [...one, asks('a')];
+    expect(read(two).state.waits).toHaveLength(2);
+    expect(read([...two, done('a')]).state.waits).toHaveLength(1);
+    expect(read([...two, done('a'), done('b')]).state.waits).toEqual([]);
+  });
+
+  it('ends a request whose words fit no call with its own command, not with one left running', () => {
+    const { b, start } = begin();
+    const asked = [
+      ...start,
+      b.toolCalled('dev', 'Bash', command('pnpm dev'), 'Run: pnpm dev'),
+      b.message('The server is up.'),
+      b.toolCalled('add', 'Bash', command('pnpm add zod'), 'Run: pnpm add zod'),
+      b.permission('Bash', 'network-access https://registry.example.org:443'),
+    ];
+    expect(read(asked).state.waits).toHaveLength(1);
+    expect(read([...asked, b.toolCompleted('add', 'Bash', ok)]).state.waits).toEqual([]);
+  });
+
   it('takes a request for a new call when one with the same words was left running', () => {
     const { b, start } = begin();
     const install = (id: string) => b.toolCalled(id, 'Bash', command('npm install'));
