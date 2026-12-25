@@ -160,15 +160,31 @@ export class PageTables {
    * newest first. Only those that the present reducer has read, and none of Salidium's own.
    */
   withoutRow(version: number, reducerVersion: string, limit: number, since = ''): string[] {
+    const older = `r.v <> ${Math.trunc(version)}`;
+    return this.lacking('session_rows', older, reducerVersion, limit, since);
+  }
+
+  /** The same for the words. */
+  withoutWords(reducerVersion: string, limit: number, since = ''): string[] {
+    return this.lacking('session_words', '0', reducerVersion, limit, since);
+  }
+
+  private lacking(
+    table: 'session_rows' | 'session_words',
+    older: string,
+    reducerVersion: string,
+    limit: number,
+    since: string,
+  ): string[] {
     const rows = this.on(
-      'session_rows',
-      `SELECT s.id FROM sessions s LEFT JOIN session_rows r ON r.session_id = s.id
+      table,
+      `SELECT s.id FROM sessions s LEFT JOIN ${table} r ON r.session_id = s.id
        WHERE s.internal = 0 AND s.latest_seq >= 0 AND ifnull(s.last_event_at, '') >= ?
-         AND (r.v IS NULL OR r.v <> ? OR r.seq < s.latest_seq)
+         AND (r.seq IS NULL OR r.seq < s.latest_seq OR ${older})
          AND EXISTS (SELECT 1 FROM checkpoints c
                      WHERE c.session_id = s.id AND c.reducer_version = ?)
        ORDER BY s.last_event_at DESC, s.id LIMIT ?`,
-    )?.all(since, version, reducerVersion, limit) as Array<{ id: string }> | undefined;
+    )?.all(since, reducerVersion, limit) as Array<{ id: string }> | undefined;
     return rows?.map(({ id }) => id) ?? [];
   }
 
