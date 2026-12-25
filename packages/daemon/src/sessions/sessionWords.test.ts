@@ -81,7 +81,86 @@ describe('the words of a session', () => {
 
   it('hold the first line of the newest message while a request has no end', () => {
     const words = wordsOf((b) => [b.turnStarted('Go'), b.message('One'), b.message('Two\nThree')]);
-    expect(listed(words)).toEqual(['request: Go', 'answer: Two']);
+    expect(listed(words)).toEqual(['request: Go', 'answer: Two', 'answer: One']);
+    expect(isOnlyAPart(words)).toBe(true);
+  });
+
+  it('hold sentences of what the agent said on the way, behind the files and commands', () => {
+    // Of a line of this length the state holds the beginning as well.
+    const first = `The mango index is stale, ${'as is each one made from it, '.repeat(5)}I see.`;
+    const words = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.message(first),
+      b.command('c1', 'ls', 'a.ts'),
+      b.message('**Rebuilding the index**'),
+      b.message('I rebuilt it.\n\n```ts\nconst index = [];\n```'),
+      b.subagentStarted('a1', 'Explore', 'Look'),
+      { ...b.message('Its size is wrong.'), agentId: 'a1' } as StoredEvent,
+      { ...b.message('Two sums\n\nare *off* by one.'), agentId: 'a1' } as StoredEvent,
+      b.subagentEnded('a1', 'Two sums are off by one.'),
+      b.turnEnded('Done.'),
+    ]);
+    expect(listed(words)).toEqual([
+      'request: Go',
+      'answer: Done.',
+      'command: ls',
+      'answer: Its size is wrong.',
+      'answer: I rebuilt it.',
+      `answer: ${first}`,
+      'printed: Two sums are off by one.',
+      'printed: a.ts',
+    ]);
+    expect(isOnlyAPart(words)).toBe(true);
+  });
+
+  it('hold a message that has no sentence by its first line', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.message('**Looking for the mango**'),
+      b.turnEnded('Done.'),
+    ]);
+    expect(listed(words)).toEqual([
+      'request: Go',
+      'answer: Done.',
+      'answer: Looking for the mango',
+    ]);
+    expect(isOnlyAPart(words)).toBe(true);
+  });
+
+  it('are the whole session when the agent said nothing beside its account', () => {
+    const account = '## Done\n\n- The **total** is `rounded`, see [it](a.md).\n- All tests pass 👍';
+    const words = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.message(account),
+      b.turnEnded(account),
+      b.turnStarted('And?'),
+      b.message('👍'),
+      b.turnEnded('👍'),
+    ]);
+    expect(listed(words)).toHaveLength(4);
+    expect(isOnlyAPart(words)).toBe(false);
+  });
+
+  it('hold the sentences of an account that was replaced when its request ended once more', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.message('The mango is rounded, all tests pass.'),
+      b.turnEnded('The mango is rounded, all tests pass.'),
+      b.raw({
+        id: 'end',
+        kind: 'turn.ended',
+        outcome: 'completed',
+        lastMessage: 'The server in the background has ended.',
+      }),
+      b.command('c1', 'ls', 'a.ts'),
+    ]);
+    expect(listed(words)).toEqual([
+      'request: Go',
+      'answer: The server in the background has ended.',
+      'answer: The mango is rounded, all tests pass.',
+      'command: ls',
+      'printed: a.ts',
+    ]);
     expect(isOnlyAPart(words)).toBe(true);
   });
 
