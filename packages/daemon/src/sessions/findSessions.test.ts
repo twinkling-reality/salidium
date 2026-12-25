@@ -509,6 +509,32 @@ describe('the place that is named', () => {
   });
 });
 
+describe('a title that an older Salidium stored', () => {
+  const KEY = `sk-ant-api03-${'aB3dE5gH7jK9mN1pQ3rS5tU7vW9xY1zA3bC5dE7f'.repeat(2)}G9hJ1kL3mN5pAA`;
+  const CUT = `${'Try the key '.repeat(5)}${KEY}`.slice(0, 79).concat('…');
+  const made: Made[] = [
+    { id: 'whole', title: `Use ${KEY} for it`, texts: { request: 'mango' } },
+    { id: 'cut', title: CUT, texts: { request: 'mango' } },
+  ];
+
+  it.each([KEY, 'aB3dE5', 'mango aB3'])('is not found by a secret in it: %s', async (typed) => {
+    expect(await find(made, typed)).toMatchObject({ of: 2, hits: [] });
+  });
+
+  it('shows no secret, and no beginning of one, wherever the hit is', async () => {
+    for (const typed of ['mango', 'mango for', 'key', 'use for it']) {
+      const { hits } = await find(made, typed);
+      expect(hits.length, typed).toBeGreaterThan(0);
+      expect(JSON.stringify(hits), typed).not.toContain('aB3');
+    }
+    const title = 'Use sk-ant-api03-[ANTHROPIC_KEY#1] for it';
+    expect((await find(made, 'use for')).hits).toMatchObject([{ in: 'name', text: title, title }]);
+    expect((await find(made, 'try key')).hits).toMatchObject([
+      { in: 'name', text: `${'Try the key '.repeat(5).trim()}…` },
+    ]);
+  });
+});
+
 describe('the numbers of an answer', () => {
   const long = { printed: 'word '.repeat(100) };
 

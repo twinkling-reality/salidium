@@ -1,9 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { basename } from '@salidium/core';
+import { basename, createRedactor } from '@salidium/core';
 import type { Found } from '@salidium/protocol';
 import { PageTables, type StoredWords } from '../storage/pageTables.ts';
 import {
   bare,
+  cleanCut,
   cutAt,
   isOnlyAPart,
   letterAt,
@@ -170,6 +171,15 @@ interface Place {
   text: string;
 }
 
+/**
+ * A session with its title as the rules for secrets of today leave it. An older Salidium, which knew
+ * fewer of them, can have stored it, and the cleaning of the history comes to it only by and by.
+ */
+const withCleanTitle = (session: SearchedSession): SearchedSession => ({
+  ...session,
+  title: session.title && cleanCut(session.title, (title) => createRedactor().redact(title).text),
+});
+
 function* namesOf(session: SearchedSession): Generator<Place> {
   if (session.title) yield { in: 'name', text: onOneLine(session.title) };
   for (const folder of [session.mainRoot, session.repoRoot, session.cwd])
@@ -272,8 +282,13 @@ export async function findSessions(
   if (ways.length === 0) return found;
   const count = (session: SearchedSession, place: () => Place | undefined): void => {
     const best = found.hits.length < MOST_HITS ? place() : undefined;
-    if (best) found.hits.push({ id: session.id, ...best, ...shownOf(session) });
+    if (best) found.hits.push({ id: session.id, ...best, ...shownOf(withCleanTitle(session)) });
     else found.more = (found.more ?? 0) + 1;
+  };
+  /** What the names of a session do not hold, for each way. */
+  const missingIn = (session: SearchedSession): Typed[][] => {
+    const names = fold(Array.from(namesOf(session), ({ text }) => text).join('\n'));
+    return ways.map((words) => words.filter(({ word }) => !names.includes(word)));
   };
 
   const withWords = store.withWords();
@@ -281,9 +296,13 @@ export async function findSessions(
     latestSeq >= 0 && !withWords.has(id) && !store.isUnreadable(id);
   /** What is not found by its names, with the words that these do not hold, for each way. */
   const rest: Array<{ session: SearchedSession; missing: Typed[][] }> = [];
-  for (const session of store.sessions()) {
-    const names = fold(Array.from(namesOf(session), ({ text }) => text).join('\n'));
-    const missing = ways.map((words) => words.filter(({ word }) => !names.includes(word)));
+  for (const one of store.sessions()) {
+    let [session, missing] = [one, missingIn(one)];
+    // Only now, because the rules take their time and few of all sessions hold a word in their names.
+    if (missing.some((words, way) => words.length < (ways[way]?.length ?? 0))) {
+      session = withCleanTitle(one);
+      missing = missingIn(session);
+    }
     const named = ways[missing.findIndex((words) => words.length === 0)];
     if (named) {
       if (after) continue;
