@@ -103,6 +103,14 @@ export const SESSION_PAGE = 500;
  * paths. `instr` matches the literal-substring behavior the UI defines.
  */
 const REAL_SESSION = `internal = 0`;
+/** What `KnownSession` holds. */
+const KNOWN = `SELECT id, provider_session_id AS providerSessionId, title,
+       json_extract(summary_json, '$.titleSource') AS titleSource,
+       json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot,
+       repo_root AS repoRoot, cwd, last_event_at AS lastEventAt, latest_seq AS latestSeq,
+       activity_at AS at
+  FROM sessions
+ WHERE ${REAL_SESSION}`;
 
 /*
  * Salidium's own helpers run in a folder called explainer. An older version also took a person's
@@ -428,16 +436,8 @@ export class SqliteStore implements SalidiumStore {
           ORDER BY activity_at DESC, id DESC
           LIMIT ?`,
       ),
-      everySession: this.db.prepare(
-        `SELECT id, provider_session_id AS providerSessionId, title,
-                json_extract(summary_json, '$.titleSource') AS titleSource,
-                json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot,
-                repo_root AS repoRoot, cwd, last_event_at AS lastEventAt, latest_seq AS latestSeq,
-                activity_at AS at
-           FROM sessions
-          WHERE ${REAL_SESSION}
-          ORDER BY activity_at DESC, id DESC`,
-      ),
+      everySession: this.db.prepare(`${KNOWN} ORDER BY activity_at DESC, id DESC`),
+      knownSessions: this.db.prepare(`${KNOWN} AND id IN (SELECT value FROM json_each(?))`),
       /** The same search predicate, counted rather than windowed: what the list is a window of. */
       countSearchSessions: this.db.prepare(
         `SELECT COUNT(*) AS n FROM sessions WHERE ${REAL_SESSION} AND ${MATCHES_TERMS}`,
@@ -1208,6 +1208,10 @@ export class SqliteStore implements SalidiumStore {
 
   everySession(): KnownSession[] {
     return this.stmts.everySession.all() as unknown as KnownSession[];
+  }
+
+  knownSessions(ids: readonly string[]): KnownSession[] {
+    return this.stmts.knownSessions.all(JSON.stringify(ids)) as unknown as KnownSession[];
   }
 
   listSessions(limit = SESSION_PAGE): SessionSummary[] {

@@ -250,6 +250,8 @@ export interface SalidiumStore {
   listSessions(limit?: number): SessionSummary[];
   /** What names each session of the person, the newest first. No summary is read whole for it. */
   everySession(): KnownSession[];
+  /** The same of those that have one of these ids, in no order. */
+  knownSessions(ids: readonly string[]): KnownSession[];
   getSession(id: string): SessionSummary | undefined;
   usageTotals(internal: boolean): UsageTotals | undefined;
   /** Optional for injected stores; SQLite reconstructs old usage cooperatively after startup. */

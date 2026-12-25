@@ -576,7 +576,7 @@ export class SessionRegistry {
   /** What the search over all sessions reads: the store alone, where their words are too. */
   toSearch(): SearchedStore {
     return {
-      sessions: () => this.store.everySession(),
+      sessions: (ids) => (ids ? this.store.knownSessions(ids) : this.store.everySession()),
       withWords: () => this.pages.withWords(),
       words: (ids) => this.pages.wordsOf(ids),
       isUnreadable: (id) => this.isUnreadable(id),
