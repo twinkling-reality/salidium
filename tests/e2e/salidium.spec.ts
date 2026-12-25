@@ -52,6 +52,24 @@ async function openStorageSettings(
 
 const PERSONALIZE_EDITOR = 'Personalize terms and examples';
 
+test('the page builds no code from text, which its own policy forbids', async ({
+  page,
+  daemon,
+}, testInfo) => {
+  test.skip(testInfo.project.name.includes('narrow'), 'the same page');
+  await page.addInitScript(() => {
+    const refused: string[] = [];
+    Object.assign(window, { refused });
+    addEventListener('securitypolicyviolation', (event) =>
+      refused.push(`${event.effectiveDirective} ${event.sourceFile}`),
+    );
+  });
+  await openSalidium(page, daemon);
+  expect(await page.evaluate(() => (window as unknown as { refused: string[] }).refused)).toEqual(
+    [],
+  );
+});
+
 test('generated diagrams, personalization, and report export keep their boundaries', async ({
   page,
   daemon,

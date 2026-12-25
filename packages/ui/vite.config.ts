@@ -61,7 +61,7 @@ export default defineConfig({
             },
             {
               name: 'salidium-core',
-              test: /packages\/(?:core|protocol|project-map)\/|node_modules\/zod\//,
+              test: /packages\/(?:core|protocol|project-map|ui\/src\/noEval)|node_modules\/zod\//,
               includeDependenciesRecursively: true,
             },
           ],
