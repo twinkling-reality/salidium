@@ -113,8 +113,10 @@ export class SessionRegistry {
   onRemoved: ((removed: readonly string[] | 'all') => readonly string[]) | undefined;
   /** Whether all work in a provider's database is read. Nobody reads one until this is set. */
   hasReadDatabase: (path: string) => boolean = () => false;
-  /** Whether the record of a session could not be read again after an update. */
-  isUnreadable: (sessionId: string) => boolean = () => false;
+  /** Sessions whose record could not be read again after an update. */
+  private readonly unreadable = new Set<string>();
+  /** When a page last asked for a session, in milliseconds. */
+  private readonly askedFor = new Map<string, number>();
   private erasing: Promise<boolean> | undefined;
   private closed = false;
   private readonly reportedForgotten = new Set<string>();
@@ -248,7 +250,11 @@ export class SessionRegistry {
    * one already exists and otherwise replays from the newest checkpoint into a small private cache,
    * without loading, persisting, or touching anything the rest of the daemon can see.
    */
-  readSession(sessionId: string): { state: RunState; summary: SessionSummary } | undefined {
+  /** `keep`: whether the state stays in memory for the next question. */
+  readSession(
+    sessionId: string,
+    { keep = true }: { keep?: boolean } = {},
+  ): { state: RunState; summary: SessionSummary } | undefined {
     const live = this.live.get(sessionId);
     if (live) return { state: live.state, summary: live.summary };
     const stored = this.store.getSession(sessionId);
@@ -274,11 +280,13 @@ export class SessionRegistry {
         cursor = page[page.length - 1]?.seq ?? latest;
       }
     }
-    this.readCache.delete(sessionId);
-    this.readCache.set(sessionId, state);
-    for (const oldest of this.readCache.keys()) {
-      if (this.readCache.size <= READ_CACHE_SESSIONS) break;
-      this.readCache.delete(oldest);
+    if (keep) {
+      this.readCache.delete(sessionId);
+      this.readCache.set(sessionId, state);
+      for (const oldest of this.readCache.keys()) {
+        if (this.readCache.size <= READ_CACHE_SESSIONS) break;
+        this.readCache.delete(oldest);
+      }
     }
     const summary = summarizeSession(state, (this.now ?? Date.now)());
     summary.explanationStatus = explanationIsCurrent(state.latestSeq, state.explained?.basedOnSeq)
@@ -713,9 +721,28 @@ export class SessionRegistry {
     return this.store.pages;
   }
 
-  /** Sessions that are not read yet. A loaded one is, also before its first checkpoint. */
+  /**
+   * Sessions that are still to be read again. A loaded one is read, also before its first
+   * checkpoint, and one that cannot be read waits for nothing.
+   */
   countUnread(): number {
-    return this.store.countSessionsNeedingReplay?.(REDUCER_VERSION, [...this.live.keys()]) ?? 0;
+    const besides = [...this.live.keys(), ...this.unreadable];
+    return this.store.countSessionsNeedingReplay?.(REDUCER_VERSION, besides) ?? 0;
+  }
+
+  isUnreadable(sessionId: string): boolean {
+    return this.unreadable.has(sessionId) && !this.live.has(sessionId);
+  }
+
+  /** The record of a session could not be read again. The list says so. */
+  setUnreadable(sessionId: string): void {
+    this.unreadable.add(sessionId);
+    this.announce(sessionId);
+  }
+
+  /** Somebody looks at the page of a session. The limit in days leaves it alone for a day. */
+  isLookedAt(sessionId: string): void {
+    this.askedFor.set(sessionId, (this.now ?? Date.now)());
   }
 
   /**
@@ -747,6 +774,8 @@ export class SessionRegistry {
 
   private notifyRemoved(sessionId: string): void {
     this.readCache.delete(sessionId);
+    this.unreadable.delete(sessionId);
+    this.askedFor.delete(sessionId);
     for (const subscriber of this.removalSubscribers) {
       try {
         subscriber(sessionId);
@@ -838,11 +867,16 @@ export class SessionRegistry {
   }
 
   /**
-   * Sessions that a limit in days leaves alone: every loaded one, and those in a database the agent
-   * used since, as long as that was not read. Collection may be paused or the provider switched off.
+   * Sessions that a limit in days leaves alone: every loaded one, those whose page somebody looked
+   * at within a day, and those in a database the agent used since, as long as that was not read.
+   * Collection may be paused or the provider switched off.
    */
   private keptFromLimit(policy: RetentionDays, now: Date): string[] {
     const kept = [...this.live.keys()];
+    for (const [id, at] of this.askedFor) {
+      if (now.getTime() - at < DAY_MS) kept.push(id);
+      else this.askedFor.delete(id);
+    }
     if (policy === 'forever') return kept;
     const since = new Date(now.getTime() - policy * 24 * 60 * 60_000).toISOString();
     for (const source of this.store.allSources())

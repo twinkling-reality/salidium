@@ -93,7 +93,7 @@ beforeAll(async () => {
   registry.pages.putAway('codex:first', '2026-08-01T11:00:00.000Z', '2026-08-01T09:10:00.000Z');
   for (const id of ['codex:first', 'claude-code:second', LIVE])
     registry.pages.writeRow(id, { v: ROW_VERSION, seq: 9, json: `{"v":${ROW_VERSION}}` });
-  registry.isUnreadable = () => true;
+  for (const { id } of registry.listSessions()) registry.setUnreadable(id);
   server = createHttpServer({
     registry,
     hooks: { handle: () => 0 } as unknown as HookIngress,

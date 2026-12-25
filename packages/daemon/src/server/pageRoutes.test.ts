@@ -223,7 +223,7 @@ describe('a line', () => {
 
   it('says that a record could not be read', () => {
     add('s', 2, 60_000);
-    registry.isUnreadable = (id) => id === 's1';
+    registry.setUnreadable('s1');
     expect(mustAsk().sessions.map(({ unreadable }) => unreadable)).toEqual([true, undefined]);
   });
 });
