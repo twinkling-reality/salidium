@@ -232,8 +232,8 @@ Environment:
 Native Windows imports transcript history but does not install the POSIX live-hook relay.
 A pause lasts until the time it names, or until \`npx salidium resume\`. No other command ends it; one
 that starts Salidium says that the pause goes on. After \`npx salidium stop\` or service disable, new
-work waits until Salidium starts again (up, start, open, restart, setup). With --no-resume it goes on
-waiting, for a caller that cannot show that anything changed.
+work waits until Salidium starts again (up, start, open, restart, setup). --no-resume is for a program
+that runs commands by itself: a pause whose time is over, or that cannot be read, is then left alone.
 `;
 
 /** Output, and a question only where a person can see it and answer. */
