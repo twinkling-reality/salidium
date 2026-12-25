@@ -2,9 +2,16 @@ import { TriadStatusSchema } from '@salidium/protocol';
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SILENT } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
-import { AgentRow, LedgerSection, perDayLabel, ToolsSection } from './IngestStorage.tsx';
+import {
+  AgentRow,
+  IngestStorageContent,
+  LedgerSection,
+  perDayLabel,
+  ToolsSection,
+} from './IngestStorage.tsx';
 import { DeletionWords, writeLogNote } from './StorageComposition.tsx';
 
 const untouched = useAppStore.getState();
@@ -165,6 +172,19 @@ describe('an agent in Settings', () => {
     expect(disconnectHooks).not.toHaveBeenCalled();
     await click('Confirm disconnect?', 1);
     expect(disconnectHooks).toHaveBeenCalledExactlyOnceWith('claude-code');
+    await page.unmount();
+  });
+});
+
+describe('an action that got no answer', () => {
+  it.each([
+    [SILENT, 'Salidium did not answer, so it is not known whether this was done.'],
+    ['Salidium reported an error (500)', 'Action could not be completed.'],
+  ])('is said to have failed only when that is known: %s', async (operationsActionError, said) => {
+    useAppStore.setState({ operationsActionError });
+    const page = await mountWithMiniDom(<IngestStorageContent />);
+    expect(page.html()).toContain(said);
+    expect(page.html().includes('could not be completed')).toBe(operationsActionError !== SILENT);
     await page.unmount();
   });
 });

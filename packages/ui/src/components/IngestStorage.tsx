@@ -6,6 +6,7 @@ import type {
   OperationsOverview,
 } from '@salidium/protocol';
 import { type ReactNode, useEffect, useState } from 'react';
+import { SILENT } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
 import { connectedTools } from '../lib/connectedTools.ts';
@@ -569,7 +570,11 @@ export function IngestStorageContent() {
               : 'Could not reach the local service.'}
           </Failure>
         )}
-        {actionError && <Failure why={actionError}>Action could not be completed.</Failure>}
+        {actionError === SILENT ? (
+          <p role="alert">Salidium did not answer, so it is not known whether this was done.</p>
+        ) : (
+          actionError && <Failure why={actionError}>Action could not be completed.</Failure>
+        )}
         {pending && <Loading label={DOING[pending]} />}
       </div>
       {overview && (

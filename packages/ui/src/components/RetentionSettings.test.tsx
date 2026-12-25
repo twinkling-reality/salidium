@@ -1,7 +1,7 @@
 import type { EffectiveOperationalConfig } from '@salidium/protocol';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ApiClient } from '../api/client.ts';
+import { type ApiClient, ApiError, SILENT } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { RetentionSettings } from './RetentionSettings.tsx';
@@ -14,12 +14,17 @@ afterEach(() => {
 });
 
 const set = <T,>(value: T) => ({ value, source: 'default' });
-const settings = (enabled: string[], notify: boolean, revision: number) =>
+const settings = (
+  enabled: string[],
+  notify: boolean,
+  revision: number,
+  days: 'forever' | number = 'forever',
+) =>
   ({
     revision,
     restartRequired: [],
     values: {
-      retention: { days: set('forever') },
+      retention: { days: set(days) },
       alerts: {
         nativeNotifications: set(notify),
         queueAgeMinutes: set(10),
@@ -73,6 +78,47 @@ describe('the limits in Settings', () => {
     expect(page.findButtonByText('CodexOff')).toBeDefined();
     expect(page.findButtonByText('OpenCode (beta)Off')).toBeDefined();
     expect(page.findButtonByText('Desktop notificationsOn ✓')).toBeDefined();
+    await page.unmount();
+  });
+});
+
+describe('a shorter time for the history', () => {
+  const counted = (sessions: number) => ({ sessions, bytes: 4096, oldestAt: null, newestAt: null });
+
+  /** Asked for 30 days, with a deletion that ends like this and the numbers of each count. */
+  const asked = async (reason: ApiError, ...counts: number[]) => {
+    const api = {
+      previewStorageDeletion: async () => counted(counts.shift() ?? 0),
+      deleteStorage: () => Promise.reject(reason),
+    } as unknown as ApiClient;
+    useAppStore.setState({ api, operations: { config: settings([], false, 0) } as never });
+    const page = await mountWithMiniDom(<Shown />);
+    await act(async () => page.findList()?.dispatchChoice(1));
+    const press = (name: string) => act(async () => page.findButtonByText(name)?.dispatchClick());
+    return { page, press };
+  };
+
+  it('asks with the new number when that has changed', async () => {
+    const { page, press } = await asked(
+      new ApiError('session count changed', 409, counted(4) as never),
+      3,
+    );
+    await press('Delete 3 sessions');
+    expect(page.findButtonByText('Delete 4 sessions') !== undefined).toBe(true);
+    await page.unmount();
+  });
+
+  it('counts again when no answer to the deletion came', async () => {
+    const { page, press } = await asked(new ApiError(SILENT, 0), 3, 2, 0);
+    await press('Delete 3 sessions');
+    expect(page.findButtonByText('Delete 2 sessions') !== undefined).toBe(true);
+    await press('Delete 2 sessions');
+    expect(page.html()).toContain('There is nothing to delete right now.');
+    expect(page.findButtonByText('Keep 30 days') !== undefined).toBe(true);
+    // The next look at the settings says that it holds already, so nothing can be cancelled any more.
+    const config = settings([], false, 1, 30);
+    await act(async () => useAppStore.setState({ operations: { config } as never }));
+    expect(page.findButtonByText('Cancel') === undefined).toBe(true);
     await page.unmount();
   });
 });

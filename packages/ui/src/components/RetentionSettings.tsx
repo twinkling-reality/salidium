@@ -1,7 +1,7 @@
 import { formatBytes } from '@salidium/core';
 import type { EffectiveOperationalConfig, StorageDeletionPreview } from '@salidium/protocol';
-import { useEffect, useRef, useState } from 'react';
-import { ApiError } from '../api/client.ts';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { ApiError, isUnanswered } from '../api/client.ts';
 import { CLI } from '../lib/cli.ts';
 import { providerLabel } from '../lib/providerLabel.ts';
 import { useReturnFocus } from '../lib/useReturnFocus.ts';
@@ -69,6 +69,8 @@ function useOlder(days: Kept | undefined) {
   const api = useAppStore((state) => state.api);
   const [preview, setPreview] = useState<StorageDeletionPreview>();
   const [isCounting, setIsCounting] = useState(false);
+  const [round, countAgain] = useReducer((last: number) => last + 1, 0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each round counts once more.
   useEffect(() => {
     setPreview(undefined);
     setIsCounting(false);
@@ -83,8 +85,8 @@ function useOlder(days: Kept | undefined) {
     return () => {
       current = false;
     };
-  }, [api, days]);
-  return { preview, setPreview, isCounting };
+  }, [api, days, round]);
+  return { preview, setPreview, isCounting, countAgain };
 }
 
 function OlderWords({
@@ -130,10 +132,14 @@ function Retention({
 }) {
   const remove = useAppStore((state) => state.deleteStorage);
   const [wanted, setWanted] = useState<Kept>();
-  const { preview, setPreview, isCounting } = useOlder(wanted);
+  const { preview, setPreview, isCounting, countAgain } = useOlder(wanted);
   const question = useRef<HTMLDivElement>(null);
   const isAsked = typeof wanted === 'number';
   useReturnFocus(isAsked, question);
+  // It holds by now, as after a deletion whose answer was lost. There is nothing to ask any more.
+  useEffect(() => {
+    if (wanted === days.value) setWanted(undefined);
+  }, [wanted, days.value]);
   const length = (value: Kept) => (value === 'forever' ? Number.POSITIVE_INFINITY : value);
   const keep = (next: Kept) => {
     setWanted(undefined);
@@ -148,6 +154,8 @@ function Retention({
         // It is another number by now, so the question stands there again with that one.
         if (error instanceof ApiError && error.status === 409 && error.preview)
           setPreview(error.preview);
+        // They may be gone although no answer came.
+        else if (isUnanswered(error)) countAgain();
       },
     );
   };

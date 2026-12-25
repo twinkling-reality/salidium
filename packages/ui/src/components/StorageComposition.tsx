@@ -8,7 +8,7 @@ import type {
 } from '@salidium/protocol';
 import { StorageCompositionSchema } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, reported, resolveToken } from '../api/client.ts';
+import { ApiError, isUnanswered, reported, resolveToken } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
 import { useAppStore } from '../store/appStore.ts';
@@ -302,13 +302,17 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
     [api],
   );
 
+  const keep = useCallback(() => {
+    setPendingScope(undefined);
+    setPreview(undefined);
+  }, []);
+
   const confirmDelete = useCallback(async () => {
-    if (!pendingScope || !preview) return;
+    if (!api || !pendingScope || !preview) return;
     setRequestError(undefined);
     try {
       const result = await deleteStorage(pendingScope, preview.sessions);
-      setPendingScope(undefined);
-      setPreview(undefined);
+      keep();
       setStatusNotice(
         `Deleted ${result.removedSessions.toLocaleString()} ${result.removedSessions === 1 ? 'session' : 'sessions'} (${formatBytes(result.removedBytes)}).`,
       );
@@ -325,9 +329,19 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
         );
         return;
       }
-      setRequestError(failureMessage(error));
+      if (!isUnanswered(error)) return setRequestError(failureMessage(error));
+      // The sessions may be gone, so it is asked again with what is left. That no answer came is said
+      // at the top.
+      setPreviewLoading(true);
+      const left = await api.previewStorageDeletion(pendingScope).catch(() => undefined);
+      setPreviewLoading(false);
+      if (left?.sessions) return setPreview(left);
+      keep();
+      if (!left) return;
+      setStatusNotice('Nothing is left to delete.');
+      void start();
     }
-  }, [pendingScope, preview, deleteStorage, start]);
+  }, [api, pendingScope, preview, deleteStorage, keep, start]);
 
   const runCompact = useCallback(async () => {
     setRequestError(undefined);
@@ -347,10 +361,6 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
   const state = composition?.state ?? 'absent';
   const isBusy = starting || running || previewLoading || operationsPending !== undefined;
   const size = store?.totalBytes ? formatBytes(store.totalBytes) : undefined;
-  const keep = () => {
-    setPendingScope(undefined);
-    setPreview(undefined);
-  };
   return (
     <section aria-label="Storage breakdown" tabIndex={-1} ref={sectionRef}>
       <h3>Storage breakdown</h3>

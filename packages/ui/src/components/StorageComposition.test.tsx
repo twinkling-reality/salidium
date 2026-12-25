@@ -1,7 +1,7 @@
 import { OPERATIONS_CONTRACT_VERSION } from '@salidium/protocol';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ApiClient } from '../api/client.ts';
+import { type ApiClient, ApiError, SILENT } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { StorageCompositionView } from './StorageComposition.tsx';
@@ -107,6 +107,51 @@ describe('a question about the storage', () => {
     await act(async () => done(result));
     expect(page.findByAttr('role', 'alertdialog') === undefined).toBe(true);
     expect(page.html()).toContain(said);
+    await page.unmount();
+  });
+
+  const lost = async () => {
+    throw new ApiError(SILENT, 0);
+  };
+  const changed = async () => {
+    throw new ApiError('session count changed', 409, counted(4) as never);
+  };
+
+  it('stands there with the new number when that has changed', async () => {
+    const { button, press, page } = await open(look, { deleteStorage: changed });
+    await press('Clear history…');
+    await press('Delete 3 sessions');
+    expect(button('Delete 4 sessions') !== undefined).toBe(true);
+    await page.unmount();
+  });
+
+  it('is asked with what is left when no answer to the deletion came', async () => {
+    const counts = [3, 2, 0].map(counted);
+    const { button, press, page } = await open(look, {
+      deleteStorage: lost,
+      previewStorageDeletion: async () => counts.shift(),
+    });
+    await press('Clear history…');
+    await press('Delete 3 sessions');
+    expect(button('Delete 2 sessions') !== undefined).toBe(true);
+    // It may well have worked, so nothing here says that it failed.
+    expect(page.html()).not.toContain('Storage action failed');
+    await press('Delete 2 sessions');
+    expect(page.findByAttr('role', 'alertdialog') === undefined).toBe(true);
+    expect(page.html()).toContain('Nothing is left to delete.');
+    await page.unmount();
+  });
+
+  it('goes when nobody can say any more how many sessions there are', async () => {
+    const answers = [async () => counted(3), lost];
+    const { page, press } = await open(look, {
+      deleteStorage: lost,
+      previewStorageDeletion: () => answers.shift()?.(),
+    });
+    await press('Clear history…');
+    await press('Delete 3 sessions');
+    expect(page.findByAttr('role', 'alertdialog') === undefined).toBe(true);
+    expect(page.html()).not.toContain('Storage action failed');
     await page.unmount();
   });
 });

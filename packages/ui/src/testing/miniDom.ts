@@ -122,6 +122,9 @@ class MiniDomNode {
     return this.findAll((one) => one.tagName === 'OPTION');
   }
 
+  /** What a person has chosen from a list. */
+  selectedIndex = -1;
+
   focus(): void {}
 
   /** Nothing moves here. */
@@ -157,6 +160,12 @@ class MiniDomNode {
   /** `detail` counts the clicks that follow each other fast, as a browser does. */
   dispatchClick(detail = 1): void {
     this.dispatch('click', { detail });
+  }
+
+  /** Chooses the one that stands at this place of a list. */
+  dispatchChoice(at: number): void {
+    this.selectedIndex = at;
+    this.dispatch('change', {});
   }
 
   /** Whether somebody took the key, so that the browser does nothing with it. */
@@ -326,6 +335,8 @@ export async function mountWithMiniDom(element: ReactElement) {
     html: () => doc.body.innerHTML,
     findByAttr: (attr: string, value: string) =>
       doc.body.findAll((el) => el.getAttribute(attr) === value)[0],
+    /** The first list to choose from. */
+    findList: () => doc.body.findAll((el) => el.tagName === 'SELECT')[0],
     findButtonByText: (text: string) =>
       doc.body.findAll((el) => el.tagName === 'BUTTON' && el.textContent.trim() === text)[0],
     unmount: async () => {
