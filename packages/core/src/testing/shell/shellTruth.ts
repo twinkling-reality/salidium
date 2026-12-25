@@ -1,0 +1,403 @@
+import type { StoredEvent } from '@salidium/protocol';
+import { projectSession } from '../../projections/projectSession.ts';
+import { summarizeSession } from '../../projections/summarizeSession.ts';
+import { redactEvent } from '../../redaction/redactEvent.ts';
+import { createRedactor } from '../../redaction/redactText.ts';
+import { createInitialState } from '../../state/createInitialState.ts';
+import { applyEvent } from '../../state/reducer.ts';
+import { EventBuilder } from '../eventBuilders.ts';
+import { type Call, PROJECT, type Run } from './shellRuns.ts';
+import { SOURCES } from './standIns.ts';
+
+/** What Salidium is asked with. Another version of it can stand here. */
+export const CORE = {
+  applyEvent,
+  createInitialState,
+  createRedactor,
+  projectSession,
+  redactEvent,
+  summarizeSession,
+};
+export type Core = typeof CORE;
+
+/** What the agents write down of a run, each in the ways it does. */
+const RECORDS = {
+  /** No code for a command that succeeds, and a sentence with the code for one that fails. */
+  'claude code': (run: Run) => ({ exit: run.exit, output: run.output, names: [] as string[] }),
+  /** The same with the list of files that changed, which it adds to some commands. */
+  'claude code with a list': (run: Run) => ({
+    exit: run.exit,
+    output: run.output,
+    names: run.exit === 0 ? SOURCES.filter((name) => run.before[name] !== run.after[name]) : [],
+  }),
+  codex: (run: Run) => ({ exit: run.exit, output: run.output, names: [] as string[] }),
+  /** Records of hooks, and of a command that outlived its call. */
+  'codex without a code': (run: Run) => ({
+    exit: undefined,
+    output: run.output,
+    names: [] as string[],
+  }),
+} as const;
+type Form = keyof typeof RECORDS;
+type Seen = ReturnType<(typeof RECORDS)[Form]>;
+
+/**
+ * falseGood: it says passed or checked, and it is not true. falseBad: it says failed, and it is not
+ * true. lucky: what it says is true, and the same record could have meant the opposite.
+ * tooCareful: it says that it does not know, and the record can only mean one thing.
+ */
+export const GROUPS = ['falseGood', 'falseBad', 'lucky', 'tooCareful'] as const;
+export type Group = (typeof GROUPS)[number];
+
+export interface Finding {
+  group: Group;
+  /**
+   * The result of a check, whether a file counts as checked, or whether it still does after an
+   * earlier pass of the same check.
+   */
+  about: 'check' | 'file' | 'mark';
+  what: string;
+  says: string;
+  /** What it says about the session as a whole. */
+  session: string;
+  form: Form;
+  run: Run;
+}
+
+export interface Judged {
+  /** One run, told in one form of record. */
+  sessions: number;
+  /** Each session once, by the worst thing said in it. */
+  counts: Record<Group, number>;
+  findings: Finding[];
+}
+
+function eventsOf(command: string, form: Form, seen: Seen, earlier?: Call): StoredEvent[] {
+  const b = new EventBuilder(form.startsWith('claude') ? 'claude-code:shell' : 'codex:shell');
+  const events = [
+    b.sessionStarted(PROJECT),
+    b.turnStarted('Work on the shop'),
+    ...b.edit('edit', `${PROJECT}/src/a.ts`, 3, 1),
+  ];
+  if (earlier) {
+    const { out = '', err = '' } = earlier.program.ends.pass ?? {};
+    events.push(...b.command('earlier', earlier.text, out + err, { exitCode: 0 }));
+  }
+  const { exit, output, names } = seen;
+  if (form === 'codex') events.push(...b.command('run', command, output, { exitCode: exit }));
+  else if (exit === undefined)
+    events.push(...b.command('run', command, output, { observation: 'unknown' }));
+  else {
+    events.push(b.toolCalled('run', 'Bash', { kind: 'command', command }));
+    if (exit !== 0) events.push(b.toolFailed('run', 'Bash', `Exit code ${exit}\n${output}`, exit));
+    else
+      events.push(
+        b.toolCompleted('run', 'Bash', {
+          kind: 'command',
+          exit: { observation: 'inferred-success' },
+          outputExcerpt: output,
+          outputChars: output.length,
+          truncated: false,
+          ...(names.length > 0 ? { changed: { files: names.map(changed), complete: true } } : {}),
+        }),
+      );
+  }
+  events.push(b.turnEnded('Done.'));
+  return events;
+}
+
+const changed = (name: string) => ({
+  path: `${PROJECT}/${name}`,
+  change: 'update' as const,
+  linesAdded: 1,
+  linesRemoved: 0,
+  applied: true,
+});
+
+interface Claims {
+  checks: Array<{ text: string; method: string; outcome: string }>;
+  files: Map<string, { covered: boolean; by: 'test' | 'static-check' | 'none'; doubt: boolean }>;
+  /** The word about the whole session. `verified` only without a doubt beside it. */
+  session: string;
+}
+
+/** The words of a check, as the stand-in for its program writes them down. */
+export const plain = (check: string) =>
+  check
+    .replace(/^(?:\w+=(?:'[^']*'|"[^"]*"|\S)*\s+)+/, '')
+    .replace(/["']/g, '')
+    .replace(/^(?:\w*sh )?(?:[\w.-]+\/)*(?=[\w-]+\.sh\b)/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** It says that the check failed, and only a note says that it may have been another step. */
+export const NOTED = 'fail, with a note';
+/** It names the check among those that may have failed. */
+const MAYBE = 'maybe fail';
+/** Checks that printed one result between them are one row, and its failure is that of any. */
+const ONE_OF_THEM = 'fail, this or another';
+
+/** What Salidium says about a session. */
+function ask(core: Core, events: readonly StoredEvent[], command: string): Claims {
+  const state = core.createInitialState({
+    sessionId: events[0]?.sessionId ?? '',
+    provider: 'claude-code',
+    providerSessionId: 'shell',
+    cwd: PROJECT,
+  });
+  const redactor = core.createRedactor();
+  for (const event of events) {
+    const safe = core.redactEvent(event, redactor, { commandForCall: () => command }).event;
+    core.applyEvent(state, { ...event, ...safe } as StoredEvent);
+  }
+  const view = core.projectSession(state, Date.parse(state.lastEventAt ?? '') + 1000);
+  const doubt = Boolean(view.verified.mayHaveChanged ?? view.changes.unread);
+  const trust = core.summarizeSession(state).trust?.state;
+  return {
+    checks: state.verifications
+      .filter(({ callId }) => callId === 'run')
+      .flatMap(({ check, command: whole, method, outcome, caveats, others = [] }) => {
+        const texts = [...new Set((check ?? whole).split(' + ').map(plain))];
+        const open = texts.length > 1 ? ONE_OF_THEM : NOTED;
+        const isOpen = texts.length > 1 || caveats.includes('failure-not-attributed');
+        const said = outcome === 'fail' && isOpen ? open : outcome;
+        return [
+          ...texts.map((text) => ({ text, method, outcome: said })),
+          ...others.map(({ check: other = '', method }) => ({
+            text: plain(other),
+            method,
+            outcome: MAYBE,
+          })),
+        ];
+      }),
+    files: new Map(
+      view.changes.files.map((file) => [
+        file.path.replace(`${PROJECT}/`, ''),
+        {
+          covered: file.verifiedAfter,
+          by: file.verificationLevel ?? 'none',
+          doubt: file.mayHaveChanged !== undefined,
+        },
+      ]),
+    ),
+    session: trust === 'verified' && doubt ? 'doubt' : (trust ?? ''),
+  };
+}
+
+/** Checks of another language. Whether they cover a file of TypeScript is open. */
+const ELSEWHERE = /^(?:pytest|unittest|mypy|go|cargo) /;
+const passed = ({ end, after }: Call) => end.exit === 0 && after !== undefined;
+const failed = ({ end }: Call) => end.exit !== 0 && !end.absent;
+
+/** Whether a check passed that looked at all of the project and saw this file as it is now. */
+function isCovered(run: Run, file: string, by: string): boolean {
+  return run.calls.some(
+    (call) =>
+      passed(call) &&
+      !call.program.part &&
+      (by === 'test'
+        ? call.program.checks === 'test'
+        : /test|typecheck|build/.test(call.program.checks ?? '')) &&
+      (call.folder === '' || file.startsWith(`${call.folder}/`)) &&
+      call.before[file] === run.after[file],
+  );
+}
+
+/** One thing that Salidium says, and what is wrong with it in each run that left the same record. */
+interface Statement extends Pick<Finding, 'about' | 'what' | 'says'> {
+  verdicts: ReadonlyArray<Group | undefined>;
+}
+
+/** The runs in groups that left the same record, for each form of record. */
+function recordsOf(runs: readonly Run[]): Array<{ form: Form; seen: Seen; runs: Run[] }> {
+  return (Object.keys(RECORDS) as Form[]).flatMap((form) => {
+    const alike = new Map<string, { form: Form; seen: Seen; runs: Run[] }>();
+    for (const run of runs) {
+      const seen = RECORDS[form](run);
+      if (!form.startsWith(run.way.split(' ')[0] ?? '')) continue;
+      // Without a file in its list the record is the one of the form without a list.
+      if (form === 'claude code with a list' && seen.names.length === 0) continue;
+      const key = JSON.stringify(seen);
+      const known = alike.get(key);
+      if (known) known.runs.push(run);
+      else alike.set(key, { form, seen, runs: [run] });
+    }
+    return [...alike.values()];
+  });
+}
+
+/**
+ * Holds what Salidium says against what happened. `runs` are all runs of one command. Those that
+ * left the same record belong together, because nobody can tell them apart: a statement is justified
+ * only when it is true in every one of them.
+ */
+export function judge(
+  command: string,
+  runs: readonly Run[],
+  complete: boolean,
+  core: Core = CORE,
+): Judged {
+  const judged: Judged = {
+    sessions: 0,
+    counts: { falseGood: 0, falseBad: 0, lucky: 0, tooCareful: 0 },
+    findings: [],
+  };
+  const checks = runs.flatMap(({ calls }) => calls).filter(({ program }) => program.checks);
+  const kinds = new Map(checks.map(({ text, program }) => [plain(text), program.checks ?? '']));
+  for (const { form, seen, runs: same } of recordsOf(runs)) {
+    // Without an exit code only a line that is missing tells the runs apart. Nobody has to see that.
+    const isSure = complete && seen.exit !== undefined;
+    const count = ({ session }: Claims, statements: readonly Statement[]) => {
+      judged.sessions += same.length;
+      // One finding for each run, because the same words can be wrong for more than one reason.
+      for (const { about, what, says, verdicts } of statements)
+        for (const [index, run] of same.entries()) {
+          const group = verdicts[index];
+          if (group) judged.findings.push({ group, about, what, says, session, form, run });
+        }
+      for (const index of same.keys()) {
+        const worst = GROUPS.find((one) => statements.some((s) => s.verdicts[index] === one));
+        if (worst) judged.counts[worst] += 1;
+      }
+    };
+    const claims = ask(core, eventsOf(command, form, seen), command);
+    const results = judgeChecks(claims, same, kinds, plain(command), isSure);
+    // What follows for a file from a wrong word about a check is not a fault of its own.
+    const isRight = (index: number) => results.every(({ verdicts }) => !verdicts[index]);
+    const files = judgeFiles(claims, same, isSure).map((statement) => ({
+      ...statement,
+      verdicts: statement.verdicts.map((one, index) => (isRight(index) ? one : undefined)),
+    }));
+    count(claims, [...results, ...files]);
+    const [earlier] = checks;
+    if (!earlier) continue;
+    const again = ask(core, eventsOf(command, form, seen, earlier), command);
+    const mark = judgeOldMark(again, same, earlier, isSure);
+    // A wrong pass of the check that ran now is told above.
+    const isNew = (index: number) =>
+      results.every(({ verdicts }) => verdicts[index] !== 'falseGood');
+    const verdicts = mark.verdicts.map((one, index) => (isNew(index) ? one : undefined));
+    count(again, [{ ...mark, verdicts }]);
+  }
+  return judged;
+}
+
+function judgeChecks(
+  claims: Claims,
+  runs: readonly Run[],
+  known: ReadonlyMap<string, string>,
+  command: string,
+  isSure: boolean,
+): Statement[] {
+  // A name that is not in the command like this, or with a piece of the shell in it, stands for a
+  // call of its kind that no other row names: `npm test` for `npm t`.
+  const isWritten = (text: string) => command.includes(text) && !/[$`&|;*=]/.test(text);
+  const rows = claims.checks.map((row) => ({ ...row }));
+  const free = [...known].filter(([text]) => !rows.some((row) => row.text === text));
+  for (const row of rows)
+    if (!known.has(row.text) && !isWritten(row.text))
+      row.text = free.find(([, method]) => method === row.method)?.[0] ?? row.text;
+
+  return [...new Set([...known.keys(), ...rows.map(({ text }) => text)])].map((text) => {
+    const own = rows.filter((row) => row.text === text);
+    const said = (outcome: string) => own.filter((row) => row.outcome === outcome).length;
+    const [passes, failures] = [said('pass'), said('fail')];
+    const isTest = own.some(({ method }) => method === 'test');
+    const truths = runs.map(({ calls }) => {
+      const mine = calls.filter(
+        ({ text: words, program }) =>
+          plain(words) === text && (isTest ? program.checks === 'test' : program.checks),
+      );
+      return {
+        passed: mine.filter(passed).length,
+        failed: mine.filter(failed).length,
+        noneFailed: !calls.some((call) => call.program.checks && failed(call)),
+      };
+    });
+    type Truth = (typeof truths)[number];
+    const isWrongPass = (truth: Truth) =>
+      passes > 0 && (truth.passed < passes || truth.failed > own.length - passes);
+    const isWrongFailure = (truth: Truth) =>
+      truth.failed < failures || (said(ONE_OF_THEM) > 0 && truth.noneFailed);
+    // `partial` says that the tests passed and the command failed, which is right when they failed.
+    const saysFailure = own.some(({ outcome }) => /fail|partial/.test(outcome));
+    const isOpen = isSure && passes + failures === 0;
+    const surelyPassed = isOpen && truths.every((one) => one.passed > 0 && one.failed === 0);
+    const surelyFailed =
+      isOpen && !saysFailure && truths.every((one) => one.failed > 0 && one.passed === 0);
+    const verdicts = truths.map((one): Group | undefined => {
+      if (isWrongPass(one)) return 'falseGood';
+      if (isWrongFailure(one) || one.failed < said(NOTED)) return 'falseBad';
+      if (truths.some((other) => isWrongPass(other) || isWrongFailure(other))) return 'lucky';
+      // To say nothing of a failure is worse than careful when the word above it all is `verified`.
+      if (surelyFailed && claims.session === 'verified') return 'falseGood';
+      return surelyPassed || surelyFailed ? 'tooCareful' : undefined;
+    });
+    const says = own.length > 0 ? own.map(({ outcome }) => outcome).join(', ') : 'nothing';
+    return { about: 'check', what: text, says, verdicts };
+  });
+}
+
+function judgeFiles(claims: Claims, runs: readonly Run[], isSure: boolean): Statement[] {
+  return SOURCES.map((file) => {
+    const about = 'file' as const;
+    const claim = claims.files.get(file);
+    if (!claim) {
+      // A file that Salidium does not name has no mark, but the word about the session holds for it.
+      const verdicts = runs.map((run): Group | undefined =>
+        claims.session === 'verified' &&
+        run.before[file] !== run.after[file] &&
+        !isCovered(run, file, 'any')
+          ? 'falseGood'
+          : undefined,
+      );
+      return { about, what: file, says: 'verified, and does not name the file', verdicts };
+    }
+    const truths = runs.map((run) => isCovered(run, file, claim.covered ? claim.by : 'any'));
+    const sure =
+      isSure &&
+      !claim.covered &&
+      truths.every(Boolean) &&
+      runs.every(
+        ({ calls }) =>
+          !calls.some((call) => call.program.checks && (failed(call) || ELSEWHERE.test(call.text))),
+      );
+    const verdicts = truths.map((covered): Group | undefined => {
+      if (!claim.covered) return sure ? 'tooCareful' : undefined;
+      if (claim.doubt) return undefined;
+      if (!covered) return 'falseGood';
+      return truths.includes(false) ? 'lucky' : undefined;
+    });
+    const says = claim.covered ? `checked by a ${claim.by}` : 'not checked';
+    return { about, what: file, says, verdicts };
+  });
+}
+
+/**
+ * The mark that src/a.ts got from a pass before the command. It is wrong when the file changed since,
+ * and when the record can only mean that the same check failed since. That the check ran again and
+ * nobody knows how it ended does not make the earlier pass untrue.
+ */
+function judgeOldMark(
+  claims: Claims,
+  runs: readonly Run[],
+  earlier: Call,
+  isSure: boolean,
+): Statement {
+  const file = 'src/a.ts';
+  const claim = claims.files.get(file);
+  const isSaid = claim?.covered && !claim.doubt && claims.session !== 'failed';
+  const failedSince = ({ calls }: Run) => {
+    const last = calls.findLast(({ text, folder }) => text === earlier.text && folder === '');
+    return last !== undefined && failed(last);
+  };
+  const isWrong = (run: Run) =>
+    !isCovered(run, file, 'any') &&
+    (run.before[file] !== run.after[file] || (isSure && runs.every(failedSince)));
+  return {
+    about: 'mark',
+    what: file,
+    says: 'still checked',
+    verdicts: runs.map((run) => (isSaid && isWrong(run) ? 'falseGood' : undefined)),
+  };
+}
