@@ -112,8 +112,9 @@ Usage:
   salidium explanations off|when-done|each-reply
                                 Change model-call frequency without stopping local reports
   salidium open                 Open the UI in your browser (--no-open prints the address)
-  salidium show [session]       Print the report for a session as text (default: most recent)
-                                --detail=summary|detail|source, --width=N
+  salidium show [session]       Print the page of a session as text: its last request, the answer
+                                and what was recorded (default: most recent). --width=N,
+                                --detail=summary quotes less, --detail=source quotes all of it
                                 --brief prints the short report, and with it what changed in one part:
                                 --delta=since-last-pass|latest-turn|turn:N|subagent:ID|since-seq:N
   salidium install-hooks [claude-code|codex|all]    Register Salidium hooks (default: all present)

@@ -2,12 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  cleanSentence,
-  evaluateSessionDriftFromState,
-} from '../../packages/cli/src/commands/checkSession.ts';
-import { handleMcpRequest } from '../../packages/cli/src/commands/mcp.ts';
-import { renderBriefReport, renderReport } from '../../packages/cli/src/render.ts';
+import { evaluateSessionDriftFromState } from '../../packages/cli/src/commands/checkSession.ts';
+import { checkText } from '../../packages/cli/src/commands/checkText.ts';
+import { handleMcpRequestAsync } from '../../packages/cli/src/commands/mcp.ts';
+import { renderBriefReport } from '../../packages/cli/src/render.ts';
+import { pageOf, toldIn, wordsIn } from '../../packages/core/src/facts/index.ts';
 import {
   applyEvent,
   composeCanvasSpec,
@@ -174,21 +173,21 @@ async function consumerBrief(state: RunState, summary: SessionSummary, now: numb
 }
 
 /** What the tools for agents answer, which read a session from the store. */
-function toldToAgents(events: readonly StoredEvent[], summary: SessionSummary): Said[] {
+async function toldToAgents(
+  events: readonly StoredEvent[],
+  summary: SessionSummary,
+): Promise<Said[]> {
   const home = mkdtempSync(join(tmpdir(), 'salidium-sentences-'));
   const store = new SqliteStore(daemonPaths(home).db);
   try {
     store.insertEvents([...events]);
     store.upsertSession(summary);
-    const ask = (tool: string) => {
-      const params = { name: tool, arguments: { cwd: CWD } };
-      const request = { jsonrpc: '2.0' as const, id: 1, method: 'tools/call', params };
-      const answer = handleMcpRequest(request, home) as { result: { content: [Said] } };
-      return answer.result.content[0].text;
-    };
-    const { brief, steeringBrief } = JSON.parse(ask('salidium_get_brief'));
+    const params = { name: 'salidium_get_brief', arguments: { cwd: CWD } };
+    const request = { jsonrpc: '2.0' as const, id: 1, method: 'tools/call', params };
+    const answer = await handleMcpRequestAsync(request, home);
+    const { content } = (answer as { result: { content: [Said] } }).result;
+    const { brief, steeringBrief } = JSON.parse(content[0].text);
     return [
-      { where: 'mcp.check_session', text: ask('salidium_check_session') },
       { where: 'mcp.get_brief', text: `${specText(brief)}\n${briefText(brief.brief)}` },
       { where: 'mcp.get_brief', text: steeringBrief.markdown },
     ];
@@ -249,11 +248,16 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
 
   // The command line and the answers for agents.
   const drift = evaluateSessionDriftFromState(state, {});
-  if (drift.hasDrift) say('check-session', drift.steeringBrief.markdown);
-  else say('check-session', cleanSentence(drift));
-  const options = { project: 'shop', agent: 'Claude Code', status: 'idle', width: 100, cwd: CWD };
-  // Sentences that are broken into lines are put together again.
-  say('show', renderReport(view, options).replace(/(?<=[a-z,])\n *(?=[a-z])/g, ' '));
+  if (drift.hasDrift) say('steering', drift.steeringBrief.markdown);
+  // The reasons for the exit code, and of the page above them only what limits them.
+  const { files } = pageOf(state, now, toldIn(events));
+  const outcome = { drift: 'Exit code 2', none: 'Exit code 0' };
+  say(
+    'check-session',
+    wordsIn('UTC', now).maybe(files),
+    checkText(undefined, drift, { outcome, mapped: false }),
+  );
+  const options = { project: 'shop', agent: 'Claude Code', status: 'idle', width: 100 };
   if (spec.brief) {
     const text = renderBriefReport(
       view,
@@ -326,7 +330,7 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
   if (slow) {
     for (const [part, text] of Object.entries(pageText(view, CWD, history)))
       say(`page.${part}`, text);
-    said.push(...toldToAgents(events, summary));
+    said.push(...(await toldToAgents(events, summary)));
   }
   for (const event of events)
     if (event.kind === 'tool.completed')

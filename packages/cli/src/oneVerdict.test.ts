@@ -2,29 +2,47 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyEvent, createInitialState, projectSession, summarizeSession } from '@salidium/core';
+import { recordedLines, rowOf, wordsIn } from '@salidium/core/facts';
 import { EventBuilder } from '@salidium/core/testing';
-import { daemonPaths, SqliteStore } from '@salidium/daemon';
-import type { StoredEvent } from '@salidium/protocol';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EXAMPLE_NOW, type ExampleName, examplePages } from '@salidium/core/testing/examplePages';
 import {
-  type CheckSessionResult,
+  type DaemonHandle,
+  daemonPaths,
+  SqliteStore,
+  startDaemon,
+  storedPage,
+} from '@salidium/daemon';
+import type { SessionLines, SessionPage, StoredEvent } from '@salidium/protocol';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { exampleEvents } from '../../core/src/testing/examplePagesEvents.ts';
+import type { CheckSessionResult } from './commands/checkSession.ts';
+
+// The commands read their home once, when they are imported.
+const home = vi.hoisted(() => {
+  const path = `${process.env.TMPDIR ?? '/tmp'}/salidium-one-verdict-${process.pid}`;
+  process.env.SALIDIUM_HOME = path;
+  return path;
+});
+const {
   loadRunStateFromStore,
   resolveLocalSessionUnderstanding,
   runCheckSessionCommand,
   selectSessionForCwd,
-} from './commands/checkSession.ts';
-import { renderReport } from './render.ts';
+} = await import('./commands/checkSession.ts');
+const { runShowCommand } = await import('./commands/ingest.ts');
+const { handleMcpRequestAsync } = await import('./commands/mcp.ts');
+const { pageText } = await import('./pageText.ts');
 
 /**
- * Twenty stored sessions, read by the report, the list, `salidium show` and `check-session`. Every
- * reader has its own code between the store and the words, so each session goes through all four.
+ * Twenty-one stored sessions and the examples of the page, read by the page, the list,
+ * `salidium show`, `check-session` and the tool for agents, without a daemon and then with one.
+ * Every reader has its own way from the store to the words, so each session goes through all.
  */
 
 const PASS = '      Tests  12 passed (12)\n';
 const FAIL = '      Tests  2 failed | 10 passed (12)\n';
 type Work = (b: EventBuilder) => StoredEvent[];
 let calls = 0;
-let home = '';
 let root = '';
 let store: SqliteStore;
 
@@ -80,8 +98,29 @@ const SESSIONS: [name: string, work: Work[], says: Says, words: string][] = [
   ['an untrue account', [TESTS, A, FAILED, say('All tests pass.')], 'fail', '2 of 12 tests failed'],
 ];
 
+/** Two examples can show the same session, so each is stored under its own name. */
+const idOf = (name: ExampleName) => `${examplePages[name].page.id}-${name}`;
+const EXAMPLES = Object.keys(examplePages) as ExampleName[];
+const ALL = [
+  ...SESSIONS.map(([name], i) => [name, `claude-code:s${i}`] as const),
+  ...EXAMPLES.map((name) => [`the example ${name}`, idOf(name)] as const),
+];
+
+function record(id: string, events: readonly StoredEvent[], cwd?: string): void {
+  const [provider = '', providerSessionId = ''] = id.split(':');
+  const state = createInitialState({ sessionId: id, provider, providerSessionId, cwd });
+  for (const event of events) applyEvent(state, event);
+  store.insertEvents([...events]);
+  store.upsertSession(summarizeSession(state));
+}
+
 beforeAll(() => {
-  home = mkdtempSync(join(tmpdir(), 'salidium-one-verdict-'));
+  // The commands take the time of the computer, and so does the daemon.
+  vi.useFakeTimers({
+    now: Date.parse(EXAMPLE_NOW),
+    toFake: ['Date'],
+  });
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   root = join(realpathSync(home), 'shop');
   mkdirSync(root);
   store = new SqliteStore(daemonPaths(home).db);
@@ -91,39 +130,107 @@ beforeAll(() => {
     const events = [b.sessionStarted(root), b.turnStarted('Add the discount')];
     for (const step of work) events.push(...step(b));
     events.push(b.turnEnded('Done.'), b.sessionEnded());
-    const state = createInitialState({
-      sessionId: id,
-      provider: 'claude-code',
-      providerSessionId: `s${i}`,
-    });
-    for (const event of events) applyEvent(state, event);
-    store.insertEvents(events);
-    store.upsertSession(summarizeSession(state));
+    record(id, events);
   });
+  for (const name of EXAMPLES)
+    record(
+      idOf(name),
+      exampleEvents(name).map((event) => ({
+        ...event,
+        id: `${event.id}-${name}`,
+        sessionId: idOf(name),
+      })),
+      examplePages[name].page.cwd,
+    );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 afterAll(() => {
   store.close();
+  vi.useRealTimers();
   rmSync(home, { recursive: true, force: true });
+  delete process.env.SALIDIUM_HOME;
 });
 
 async function checkSession(id: string, ...flags: string[]) {
   let printed = '';
   const io = { out: (text: string) => (printed += text), err: (text: string) => (printed += text) };
-  const code = await runCheckSessionCommand(
-    id,
-    ['check-session', id, '--fail-on-drift', ...flags],
-    { home },
-    io,
-  );
+  const code = await runCheckSessionCommand(id, ['check-session', id, ...flags], { home }, io);
   return { code, printed };
 }
 
-describe('one verdict for every reader', () => {
-  it('has twenty-one sessions', () => expect(SESSIONS).toHaveLength(21));
+async function askAgent(sessionId: string) {
+  const answer = (await handleMcpRequestAsync(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'salidium_check_session', arguments: { sessionId } },
+    },
+    home,
+  )) as { result: { content: { text: string }[]; structuredContent: CheckSessionResult } };
+  return { text: answer.result.content[0]?.text ?? '', result: answer.result.structuredContent };
+}
+
+/** One space for every blank and every line break, so that a line counts where it was broken too. */
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** The lines of the page that a text leaves out. */
+function leftOut(page: SessionPage, text: string): string[] {
+  const lines = recordedLines(wordsIn(undefined, Date.now()), page).flatMap((line) =>
+    line.split('\n'),
+  );
+  expect(lines.length).toBeGreaterThan(2);
+  return lines.map(flat).filter((line) => !flat(text).includes(line));
+}
+
+/** The reasons under the sentence with the exit code, or none. */
+function reasonsIn(text: string, drift: string): string[] {
+  const lines = text.split('\n');
+  const from = lines.findIndex((line) => line.startsWith(`${drift}, for `));
+  if (from < 0) return [];
+  const end = lines.indexOf('', from);
+  return lines.slice(from + 1, end < 0 ? undefined : end).filter(Boolean);
+}
+
+/** Words of a verdict that no reader of the page says. */
+const JUDGMENT =
+  /VERIFIED|\bLEFT\b|REVIEW|Nothing needs you|Nothing is open|\[(?:VERIFY|FIX)\]|[✓✕◐]/;
+
+describe('without a daemon', () => {
+  it('has twenty-one sessions beside the examples', () => {
+    expect(SESSIONS).toHaveLength(21);
+  });
+
+  it.each(ALL)('says the sentences of the page and names the reasons: %s', async (_name, id) => {
+    const page = await storedPage(home, id);
+    if (!page) throw new Error('not stored');
+    const plain = await checkSession(id);
+    const strict = await checkSession(id, '--fail-on-drift');
+    const json = await checkSession(id, '--fail-on-drift', '--json');
+    const tool = await askAgent(id);
+    for (const text of [plain.printed, strict.printed, tool.text]) {
+      expect(leftOut(page, text)).toEqual([]);
+      expect(text).not.toMatch(JUDGMENT);
+    }
+
+    const { hasDrift } = JSON.parse(json.printed) as CheckSessionResult;
+    expect([plain.code, strict.code, json.code]).toEqual(hasDrift ? [0, 2, 2] : [0, 0, 0]);
+    const reasons = reasonsIn(strict.printed, 'Exit code 2');
+    expect(reasons.length > 0).toBe(hasDrift);
+    expect(reasonsIn(plain.printed, 'Exit code 0, and 2 with --fail-on-drift')).toEqual(reasons);
+    expect(reasonsIn(tool.text, 'hasDrift is true')).toEqual(reasons);
+    expect(strict.printed.match(/^Exit code \d/gm)).toEqual([`Exit code ${strict.code}`]);
+    expect(plain.printed.match(/^Exit code \d/gm)).toEqual(['Exit code 0']);
+    expect(tool.text.match(/^hasDrift is \w+/gm)).toEqual([`hasDrift is ${hasDrift}`]);
+    expect(tool.result).toEqual(JSON.parse(json.printed));
+  });
 
   it.each(SESSIONS.map(([name, , says, words], i) => [name, says, words, i] as const))(
-    '%s: %s',
+    'keeps the fields of the answer for scripts: %s: %s',
     async (_name, says, words, i) => {
       const id = `claude-code:s${i}`;
       const read = loadRunStateFromStore(home, id);
@@ -139,101 +246,62 @@ describe('one verdict for every reader', () => {
       expect(store.getSession(id)?.trust?.state).toBe(listed);
       expect(summarizeSession(read).trust?.state).toBe(listed);
 
-      const shown = renderReport(
-        { verdict, ...view },
-        {
-          width: 100,
-          project: 'shop',
-          agent: 'Claude Code',
-          status: 'ended',
-          cwd: root,
-        },
-      );
-      const [first] = shown.split('\n').slice(6);
-      const sign = says === 'fail' ? '✕ ' : says === 'pass' ? '✓ ' : '';
-      expect(first).toBe(`${sign}${verdict.headline}`);
-      // Under the verdict no tick of a check that covers code may say something else.
-      const ticks = shown.split('\n').filter((line) => /^✓ (?:test|typecheck|build)/.test(line));
-      if (says === 'open')
-        expect(ticks.filter((line) => !/a part only|test in web/.test(line))).toEqual([]);
-      if (says === 'open' || says === 'fail') expect(shown).not.toContain('Nothing needs you');
-      if (says === 'fail') expect(shown).toMatch(/^[✕◐] test/m);
-
-      const json = await checkSession(id, '--json');
+      const json = await checkSession(id, '--json', '--fail-on-drift');
       const result = JSON.parse(json.printed) as CheckSessionResult;
       expect(result.verdict).toEqual(verdict);
       expect(result.openFailures.length > 0).toBe(says === 'fail');
       expect(json.code).toBe(says === 'fail' || says === 'open' ? 2 : 0);
-      const text = await checkSession(id);
-      expect(text.code).toBe(json.code);
-      expect(text.printed).toContain(verdict.headline);
     },
   );
 });
 
-describe('salidium show', () => {
-  const show = (work: Work[], explained?: { basedOnSeq: number }) => {
-    const b = new EventBuilder('claude-code:shown');
-    const state = createInitialState({
-      sessionId: 'claude-code:shown',
-      provider: 'claude-code',
-      providerSessionId: 'shown',
-      cwd: root,
+describe('beside a daemon', () => {
+  let daemon: DaemonHandle;
+  /** What `check-session` prints for each session while no daemon runs. */
+  const alone = new Map<string, string>();
+  beforeAll(async () => {
+    for (const [, id] of ALL) alone.set(id, (await checkSession(id)).printed);
+    daemon = await startDaemon({
+      home,
+      userHome: home,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
     });
-    const events = [b.sessionStarted(root), b.turnStarted('Add it')];
-    for (const step of work) events.push(...step(b));
-    for (const event of events) applyEvent(state, event);
-    const view = projectSession(state);
-    if (explained)
-      view.explained = {
-        model: 'a-model',
-        what: { summary: 'Adds the discount.', currently: 'Two tests fail.' },
-        why: { summary: '', lanes: [], chain: [] },
-        how: { steps: [] },
-        ...explained,
-      } as unknown as NonNullable<typeof view.explained>;
-    return renderReport(view, {
-      width: 100,
-      project: 'shop',
-      agent: 'A',
-      status: 'idle',
-      cwd: root,
-    });
-  };
-
-  it('marks a pass from before the last edit, and gives it no tick', () => {
-    expect(show([TESTS, A])).toContain('? test 12 / 12  (passed before the latest changes)');
   });
+  afterAll(() => daemon.stop());
 
-  it('says what is known of the coverage of a pass: a part only, or nothing', () => {
-    const passes = (command: string) => (b: EventBuilder) =>
-      b.command('part', command, ' Test Files  1 passed (1)\n      Tests  12 passed (12)\n', {
-        exitCode: 0,
+  async function show(id: string) {
+    let printed = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      printed += String(chunk);
+      return true;
+    });
+    const code = await runShowCommand(id, ['show', id, '--width=100']);
+    vi.restoreAllMocks();
+    return { code, printed };
+  }
+
+  it.each(ALL)('says the same words as out of the store: %s', async (_name, id) => {
+    const page = await storedPage(home, id);
+    if (!page) throw new Error('not stored');
+    const { code, printed } = await show(id);
+    expect(code).toBe(0);
+    expect(leftOut(page, printed)).toEqual([]);
+    expect(printed).toBe(pageText(page, { width: 100 }));
+    expect(printed).not.toMatch(JUDGMENT);
+    expect((await checkSession(id)).printed).toBe(alone.get(id));
+
+    const row = async () => {
+      const answer = await fetch(`http://127.0.0.1:${daemon.port}/api/sessions/rows`, {
+        headers: { Authorization: `Bearer ${daemon.token}` },
       });
-    expect(show([A, passes('npx vitest run src/a.test.ts')])).toContain(
-      'test 12 / 12  (a part only)',
-    );
-    const script = show([A, passes('sh scripts/check.sh')]);
-    expect(script).toContain('test 12 / 12  (coverage not known)');
-    expect(script).not.toContain('a part only');
-  });
-
-  it('says that an explanation is older than the last edit or the last check', () => {
-    expect(show([A], { basedOnSeq: 1000 })).toContain('Now: Two tests fail.');
-    for (const [work, says] of [
-      [[A, B], '2 files changed after it was written.'],
-      [[TESTS], 'a check ran after it was written.'],
-    ] as const) {
-      const old = show([...work], { basedOnSeq: 0 });
-      expect(old).toContain(`Out of date: ${says}`);
-      expect(old).toContain('When it was written: Two tests fail.');
-      expect(old).not.toContain('Now:');
-    }
-  });
-
-  it('calls the time from the first to the last event a span', () => {
-    expect(show([A])).toMatch(/^Span: {5}/m);
-    expect(show([A])).not.toContain('Run time');
+      const { sessions } = (await answer.json()) as SessionLines;
+      return sessions.find((one) => one.id === id)?.row;
+    };
+    await expect.poll(row).toEqual(JSON.parse(JSON.stringify(rowOf(page))));
   });
 });
 

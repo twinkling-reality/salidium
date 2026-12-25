@@ -7,6 +7,7 @@ import {
   daemonPaths,
   readHeadCommit,
   SqliteStore,
+  storedPage,
 } from '@salidium/daemon';
 import {
   FILE_EDGE_KINDS,
@@ -19,9 +20,9 @@ import {
 } from '@salidium/project-map';
 import type { SessionStatus } from '@salidium/protocol';
 import {
-  cleanSentence,
   collectDirtyWorktreeCandidatesSync,
   evaluateSessionDriftFromState,
+  isMapped,
   loadCachedProjectMapSync,
   loadRepoPeerSessionsSync,
   loadRunStateFromStore,
@@ -34,6 +35,7 @@ import {
   SeveralSessionsError,
   safeListOptedInRepositories,
 } from './checkSession.ts';
+import { checkText } from './checkText.ts';
 import { ENGINE_MCP_TOOL_NAMES, ENGINE_MCP_TOOLS, handleEngineMcpToolCall } from './mcpEngine.ts';
 import { answerStateless, isStateless, SERVER_INFO } from './mcpStateless.ts';
 import { salidiumHome } from './shared.ts';
@@ -784,7 +786,67 @@ function agreedProtocolVersion(asked: unknown): string {
   return known.at(-1) ?? PROTOCOL_VERSIONS[0];
 }
 
-export function handleMcpRequest(
+const answered = (req: JsonRpcRequest, result: Record<string, unknown>) => ({
+  jsonrpc: '2.0',
+  id: req.id,
+  result,
+});
+
+/** The session that a tool was asked about, or why there is none. */
+function sessionAskedFor(
+  rawArgs: Record<string, unknown>,
+  home: string,
+  cwd: string,
+): { state: RunState; since: string | undefined } | { missing: string } {
+  const given = (value: unknown) => (typeof value === 'string' && value.trim()) || undefined;
+  const sessionId = given(rawArgs.sessionId);
+  try {
+    // By id only, and ids alone in the answer: an agent asks about the work it is in, and the
+    // names and folders of other work are not for it.
+    const state = loadRunStateFromStore(home, sessionId, { cwd, idOnly: true });
+    if (state) return { state, since: given(rawArgs.since) };
+  } catch (error) {
+    if (!(error instanceof SeveralSessionsError)) throw error;
+    const ids = error.sessions.slice(0, 5).map((session) => session.id);
+    return {
+      missing: `More than one session has such an id. Name one of these: ${ids.join(', ')}.`,
+    };
+  }
+  return {
+    missing: sessionId
+      ? `No session has the id ${sessionId}, or an id that starts or ends with it.`
+      : 'No session is recorded for this folder. Name one with sessionId.',
+  };
+}
+
+const notFound = (req: JsonRpcRequest, text: string) =>
+  answered(req, { isError: true, content: [{ type: 'text', text }] });
+
+async function answerCheckSession(req: JsonRpcRequest, home: string, options: HandleMcpOptions) {
+  const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
+  const asked = sessionAskedFor(rawArgs, home, folderOf(rawArgs, options));
+  if ('missing' in asked) return notFound(req, asked.missing);
+  const { state, since } = asked;
+  // Read right after the state, so that a session at work is told as of the same moment.
+  const page = await storedPage(home, state.sessionId);
+  const { links } = resolveLocalSessionUnderstanding(home, state);
+  const result = evaluateSessionDriftFromState(state, { since, links });
+  const text = checkText(page, result, {
+    outcome: { drift: 'hasDrift is true', none: 'hasDrift is false' },
+    mapped: isMapped(links),
+  });
+  return answered(req, {
+    isError: false,
+    content: [{ type: 'text', text }],
+    structuredContent: result,
+  });
+}
+
+/** The folder a tool was asked from. */
+const folderOf = ({ cwd }: Record<string, unknown>, options: HandleMcpOptions): string =>
+  (typeof cwd === 'string' && cwd.trim()) || (options.cwd ?? process.cwd());
+
+function handleMcpRequest(
   req: JsonRpcRequest,
   home: string = salidiumHome,
   options: HandleMcpOptions = {},
@@ -818,7 +880,7 @@ export function handleMcpRequest(
           {
             name: 'salidium_check_session',
             description:
-              'Say what is still open in a session, with the same verdict as its report: checks that failed and have not passed since, files changed after the last full check, unchanged files that import them, words of the agent the record contradicts, and sessions at work on the same files.',
+              'Return what is recorded of a session, in the sentences of its page: the last run of each check with its result, later changes, changed files, commits, and the steps of the plan. Below that, why `hasDrift` is true or false: checks that failed and have not passed since, files that changed without a full test run, type check or build that passed afterwards, and unchanged files that import a changed one (needs a project map). At the end, other sessions at work on the same files.',
             inputSchema: {
               type: 'object',
               properties: {
@@ -916,68 +978,17 @@ export function handleMcpRequest(
   if (req.method === 'tools/call') {
     const toolName = String(req.params?.name ?? '');
     const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
-    const effectiveCwd =
-      typeof rawArgs.cwd === 'string' && rawArgs.cwd.trim().length > 0
-        ? rawArgs.cwd.trim()
-        : (options.cwd ?? process.cwd());
+    const effectiveCwd = folderOf(rawArgs, options);
 
-    if (toolName === 'salidium_check_session' || toolName === 'salidium_get_brief') {
-      const sessionId =
-        typeof rawArgs.sessionId === 'string' && rawArgs.sessionId.trim().length > 0
-          ? rawArgs.sessionId.trim()
-          : undefined;
-      const since =
-        typeof rawArgs.since === 'string' && rawArgs.since.trim().length > 0
-          ? rawArgs.since.trim()
-          : undefined;
-      let state: RunState | undefined;
-      let missing = sessionId
-        ? `No session has the id ${sessionId}, or an id that starts or ends with it.`
-        : 'No session is recorded for this folder. Name one with sessionId.';
-      try {
-        // By id only, and ids alone in the answer: an agent asks about the work it is in, and the
-        // names and folders of other work are not for it.
-        state = loadRunStateFromStore(home, sessionId, { cwd: effectiveCwd, idOnly: true });
-      } catch (error) {
-        if (!(error instanceof SeveralSessionsError)) throw error;
-        missing = `More than one session has such an id. Name one of these: ${error.sessions
-          .slice(0, 5)
-          .map((session) => session.id)
-          .join(', ')}.`;
-      }
-
-      if (!state) {
-        return {
-          jsonrpc: '2.0',
-          id: req.id,
-          result: { isError: true, content: [{ type: 'text', text: missing }] },
-        };
-      }
-
+    if (toolName === 'salidium_get_brief') {
+      const asked = sessionAskedFor(rawArgs, home, effectiveCwd);
+      if ('missing' in asked) return notFound(req, asked.missing);
+      const { state, since } = asked;
       const understanding = resolveLocalSessionUnderstanding(home, state);
       const driftResult = evaluateSessionDriftFromState(state, {
         since,
         links: understanding.links,
       });
-
-      if (toolName === 'salidium_check_session') {
-        return {
-          jsonrpc: '2.0',
-          id: req.id,
-          result: {
-            isError: false,
-            content: [
-              {
-                type: 'text',
-                text: driftResult.hasDrift
-                  ? driftResult.steeringBrief.markdown
-                  : cleanSentence(driftResult),
-              },
-            ],
-            structuredContent: driftResult,
-          },
-        };
-      }
 
       const view = projectSession(state);
       const brief = composeCanvasSpec(view, {
@@ -1168,6 +1179,7 @@ async function answerOlder(
 ): Promise<Record<string, unknown> | null> {
   if (req.method === 'tools/call') {
     const toolName = String(req.params?.name ?? '');
+    if (toolName === 'salidium_check_session') return answerCheckSession(req, home, options);
     if (ENGINE_MCP_TOOL_NAMES.has(toolName)) {
       const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
       return handleEngineMcpToolCall(req.id, toolName, rawArgs, home, options.cwd ?? process.cwd());

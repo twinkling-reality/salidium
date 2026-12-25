@@ -3,10 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { handleMcpRequest, handleMcpRequestAsync } from './mcp.ts';
+import { handleMcpRequestAsync } from './mcp.ts';
 
 const ask = (method: string, params?: Record<string, unknown>) =>
-  handleMcpRequest({ jsonrpc: '2.0', id: 7, method, ...(params ? { params } : {}) }, '/nowhere');
+  handleMcpRequestAsync(
+    { jsonrpc: '2.0', id: 7, method, ...(params ? { params } : {}) },
+    '/nowhere',
+  );
 
 it.each([
   ['2024-11-05', '2024-11-05'],
@@ -16,14 +19,14 @@ it.each([
   ['2025-03-26', '2024-11-05'],
   ['2026-07-28', '2025-11-25'],
   [undefined, '2024-11-05'],
-])('agrees with an agent that speaks MCP %s on %s', (protocolVersion, agreed) => {
-  expect(ask('initialize', { protocolVersion })).toMatchObject({
+])('agrees with an agent that speaks MCP %s on %s', async (protocolVersion, agreed) => {
+  expect(await ask('initialize', { protocolVersion })).toMatchObject({
     result: { protocolVersion: agreed },
   });
 });
 
-it('answers a ping, which an agent sends to see whether the server is still there', () => {
-  expect(ask('ping')).toEqual({ jsonrpc: '2.0', id: 7, result: {} });
+it('answers a ping, which an agent sends to see whether the server is still there', async () => {
+  expect(await ask('ping')).toEqual({ jsonrpc: '2.0', id: 7, result: {} });
 });
 
 it('says that the arguments are wrong when a tool is not there', async () => {
@@ -67,7 +70,7 @@ describe('MCP 2026-07-28, which has no handshake', () => {
   });
 
   it('lists the same tools as an older version, and calls them', async () => {
-    const older = (ask('tools/list') as { result: { tools: unknown[] } }).result.tools;
+    const older = ((await ask('tools/list')) as { result: { tools: unknown[] } }).result.tools;
     expect(await send('tools/list')).toMatchObject({
       result: {
         resultType: 'complete',

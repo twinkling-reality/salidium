@@ -1,0 +1,125 @@
+import { failingCheckText } from '@salidium/core';
+import { inOneLine, near, type Say, wordsIn } from '@salidium/core/facts';
+import type { ConcurrentCollisionRef, SessionPage } from '@salidium/protocol';
+import { factLines } from '../pageText.ts';
+import { plainLine } from '../render.ts';
+import type { CheckSessionResult } from './checkSession.ts';
+
+/*
+ * What `check-session` and the tool for agents say of a session: the recorded lines of its page,
+ * then why the exit code is what it is, then who else is at work on the same files.
+ */
+
+/** So many names stand in one line. The rest is counted. */
+const NAMES = 6;
+const SESSIONS = 4;
+
+/** Shortens a path or a command as the page does. */
+type Shorten = (text: string) => string;
+
+const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
+
+/** The first names, and how many of `n` are not named. */
+function named(say: Say, names: readonly string[], n: number, shorten: Shorten): string {
+  const shown = names.slice(0, NAMES).map(shorten);
+  const more = say.andMore(n - shown.length, 'file');
+  return shown.length ? `: ${[...shown, ...(more ? [more] : [])].join(', ')}` : '';
+}
+
+/**
+ * Every reason for exit code 2, each out of one field of the answer. `hasDrift` and with it the code
+ * are set by this list, so the code and the text cannot disagree.
+ */
+export function driftReasons(
+  result: CheckSessionResult,
+  say: Say = wordsIn(undefined),
+  shorten: Shorten = String,
+): string[] {
+  const { counts, delta, unverifiedFiles, unverifiedDependents } = result;
+  const since = delta.label.charAt(0).toUpperCase() + delta.label.slice(1);
+  const open = unverifiedFiles.length;
+  const them = (n: number) => (n === 1 ? 'it' : 'them');
+  const reasons: Array<[found: number, says: string]> = [
+    [
+      open,
+      `No full test run, type check or build passed after the last change of ${files(open)}${named(say, unverifiedFiles, open, shorten)}`,
+    ],
+    [
+      counts.invalidated,
+      `${since}: ${files(counts.invalidated)} changed after a full check passed`,
+    ],
+    [counts.regressed, `${since}: ${files(counts.regressed)} ${failingCheckText(delta)}`],
+    [
+      counts.blastExpanded,
+      `${since}: ${files(counts.blastExpanded)} changed, not checked, and unchanged files import ${them(counts.blastExpanded)}`,
+    ],
+    [
+      unverifiedDependents,
+      `${files(unverifiedDependents)} that did not change ${unverifiedDependents === 1 ? 'imports' : 'import'} a changed file${named(say, delta.newlyExposedCallers, unverifiedDependents, shorten)}`,
+    ],
+  ];
+  return [
+    ...result.openFailures.map(
+      (failure) => `This check failed and has not passed since: ${shorten(failure)}`,
+    ),
+    ...reasons.flatMap(([found, says]) => (found > 0 ? says : [])),
+  ];
+}
+
+/** One sentence for each other session at work on the same files. `mark` sets the names off. */
+export const collisionLines = (list: readonly ConcurrentCollisionRef[], mark: Shorten): string[] =>
+  list.slice(0, SESSIONS).map(({ sessionId, sameWorktree, sharedFiles, sharedDependents }) => {
+    const names = (paths: readonly string[]) => paths.map(mark).join(', ');
+    return `Session ${mark(sessionId)}, ${sameWorktree ? 'in the same folder' : 'in another working tree'}, ${
+      sharedFiles.length > 0
+        ? `also changed ${names(sharedFiles)}`
+        : `made changes that meet the ones here in ${names(sharedDependents)}`
+    }.`;
+  });
+
+export interface CheckTextOptions {
+  /** Where the answer stands: the code of the command, or the field of the tool. */
+  outcome: { drift: string; none: string };
+  /** A map of the project told which files import the changed ones. */
+  mapped: boolean;
+  now?: number;
+  zone?: string;
+}
+
+export function checkText(
+  page: SessionPage | undefined,
+  result: CheckSessionResult,
+  { outcome, mapped, now = Date.now(), zone }: CheckTextOptions,
+): string {
+  const say = wordsIn(zone, now);
+  const shorten = (text: string) => inOneLine(page ? near(text, page) : text);
+  const reasons = driftReasons(result, say, shorten);
+  const lookedFor = [
+    'a check that failed and has not passed since',
+    'changed code without a full test run, type check or build that passed afterwards',
+    ...(mapped ? ['an unchanged file that imports a changed one'] : []),
+  ];
+  const others = result.concurrentCollisions ?? [];
+  const sections = [
+    [`Session ${result.sessionId}`, ...(page ? factLines(say, page) : [])],
+    reasons.length
+      ? [
+          `${outcome.drift}, for ${reasons.length === 1 ? 'this reason' : 'these reasons'}:`,
+          ...reasons.map((reason) => `- ${reason}`),
+        ]
+      : [
+          `${outcome.none}: Salidium searched the record for ${lookedFor.join(', and for ')}, and found none of these.`,
+        ],
+    others.length
+      ? [
+          'Other sessions at work on the same files:',
+          ...collisionLines(others, shorten).map((line) => `- ${line}`),
+          ...[say.andMore(others.length - SESSIONS, 'session')].flatMap((line) => line ?? []),
+        ]
+      : [],
+  ];
+  return sections
+    .filter((lines) => lines.length > 0)
+    .map((lines) => lines.map(plainLine).join('\n'))
+    .join('\n\n');
+}

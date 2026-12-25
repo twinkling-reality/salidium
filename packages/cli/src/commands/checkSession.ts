@@ -38,6 +38,7 @@ import {
   ProjectMapCache,
   readDaemonJson,
   SqliteStore,
+  storedPage,
 } from '@salidium/daemon';
 import {
   type ChangedFile,
@@ -58,11 +59,12 @@ import type {
   CrossLaneOverlap,
   SessionFreshness,
   SessionGroundingSummary,
+  SessionPage,
   SessionStatus,
   SessionSummary,
   SupersedingSessionRef,
 } from '@salidium/protocol';
-import { plainLine } from '../render.ts';
+import { daemonPage } from '../daemonPage.ts';
 import {
   findStoredSession,
   pickSession,
@@ -70,27 +72,29 @@ import {
   sessionNotPicked,
   sessionSearchQuery,
 } from '../showSession.ts';
+import { checkText, collisionLines, driftReasons } from './checkText.ts';
 import { presenceOf, salidiumHome } from './shared.ts';
 
 export const CHECK_SESSION_HELP = `Usage:
   salidium check-session [SESSION_ID] [--since=last-pass|prev-turn|baseline|<seq>] [--fail-on-drift] [--json]
   salidium check [SESSION_ID] [--since=last-pass] [--fail-on-drift] [--json]
 
-Says what is still open in the newest session of this folder, with the same verdict as the report:
+Prints what is recorded of the newest session of this folder, in the sentences of its page, and then
+the reasons for the exit code:
   - Checks that failed and have not passed since
-  - Files changed after the last full test, typecheck or build that covers them
-  - Files that import an unverified file and were not changed (needs a project map)
-  - Words of the agent that the record contradicts, and announced steps without an edit
-  - Sessions at work right now on the same files
+  - Files that changed without a full test run, type check or build that passed afterwards
+  - Files that were not changed and import a changed one (needs a project map)
+Below them it names other sessions at work right now on the same files.
 SESSION_ID is the id, its start or end, or words of its name, repository or path.
-When something is open, it prints a brief for the agent. With --fail-on-drift it exits with 2.
+With --fail-on-drift it exits with 2 when there is a reason. With --json it prints all fields, and
+among them a brief for the agent.
 `;
 
 export interface CheckSessionResult {
   sessionId: string;
   since: string;
   hasDrift: boolean;
-  /** The sentence the report and the list show for this session. */
+  /** For scripts that read it. The text does not repeat it. */
   verdict: SessionView['verdict'];
   /** Checks that failed and have not passed since, newest first. */
   openFailures: string[];
@@ -1073,20 +1077,12 @@ export function evaluateSessionDriftFromState(
   const supersedingSessions = freshness?.supersedingSessions;
 
   const extraLines: string[] = [];
-  if (concurrentCollisions && concurrentCollisions.length > 0) {
-    extraLines.push('', '### 4. Other sessions at work on the same files');
-    for (const col of concurrentCollisions.slice(0, 4)) {
-      const where = col.sameWorktree ? 'in the same folder' : 'in another working tree';
-      const names = (paths: string[]) => paths.map((path) => `\`${path}\``).join(', ');
-      extraLines.push(
-        `- Session \`${col.sessionId}\`, ${where}, ${
-          col.sharedFiles.length > 0
-            ? `also changed ${names(col.sharedFiles)}`
-            : `made changes that meet the ones here in ${names(col.sharedDependents)}`
-        }.`,
-      );
-    }
-  }
+  if (concurrentCollisions && concurrentCollisions.length > 0)
+    extraLines.push(
+      '',
+      '### 4. Other sessions at work on the same files',
+      ...collisionLines(concurrentCollisions, (name) => `\`${name}\``).map((line) => `- ${line}`),
+    );
 
   const steeringBrief: CompiledSteeringBrief =
     extraLines.length > 0
@@ -1096,25 +1092,15 @@ export function evaluateSessionDriftFromState(
         }
       : baseSteeringBrief;
 
-  const unverifiedDependents = delta.blastRadiusDelta.unverifiedDependentsAfter;
-  const failures = openFailures(view.verified.runs);
-  const hasDrift =
-    failures.length > 0 ||
-    delta.counts.invalidated > 0 ||
-    delta.counts.regressed > 0 ||
-    delta.counts.blastExpanded > 0 ||
-    unverifiedDependents > 0 ||
-    unverifiedFiles.length > 0;
-
-  return {
+  const result: CheckSessionResult = {
     sessionId: state.sessionId,
     since: options.since ?? 'last-pass',
-    hasDrift,
+    hasDrift: false,
     verdict: view.verdict,
-    openFailures: failures.map((run) => `${run.command}: ${run.label}`),
+    openFailures: openFailures(view.verified.runs).map((run) => `${run.command}: ${run.label}`),
     counts: delta.counts,
     unverifiedFiles,
-    unverifiedDependents,
+    unverifiedDependents: delta.blastRadiusDelta.unverifiedDependentsAfter,
     grounding,
     ...(freshness ? { freshness } : {}),
     ...(concurrentCollisions && concurrentCollisions.length > 0 ? { concurrentCollisions } : {}),
@@ -1122,13 +1108,13 @@ export function evaluateSessionDriftFromState(
     delta,
     steeringBrief,
   };
+  result.hasDrift = driftReasons(result).length > 0;
+  return result;
 }
 
-/** What is said when nothing is open. The verdict names the kind of check, or that none was seen. */
-export function cleanSentence(result: CheckSessionResult): string {
-  const { headline, because } = result.verdict;
-  return `Nothing is open in session ${result.sessionId}. ${headline}.${because ? ` ${because}` : ''}`;
-}
+/** Whether a map of a project told which files import the changed ones. */
+export const isMapped = ({ repositories }: CanvasLinksInput): boolean =>
+  repositories.some(({ status }) => status === 'mapped');
 
 export async function runCheckSessionCommand(
   arg: string | undefined,
@@ -1154,6 +1140,7 @@ export async function runCheckSessionCommand(
 
   // Fast path: evaluate directly from SQLite store in <10ms if present.
   let state: RunState | undefined;
+  let unstored: SessionPage | undefined;
   try {
     state = loadRunStateFromStore(home, requestedId, { cwd });
   } catch (error) {
@@ -1210,6 +1197,8 @@ export async function runCheckSessionCommand(
                 : rawPayload
             ) as RunState;
             state = reviveState(rawState);
+            // An older daemon has no page. The rest of the answer stands without it.
+            if (!jsonOutput) unstored = await daemonPage(d, sessionId).catch(() => undefined);
           }
         }
       } catch {
@@ -1227,23 +1216,28 @@ export async function runCheckSessionCommand(
     return 1;
   }
 
+  // Read right after the state, so that a session at work is told as of the same moment.
+  const page = jsonOutput ? undefined : ((await storedPage(home, state.sessionId)) ?? unstored);
   const understanding = resolveLocalSessionUnderstanding(home, state);
 
   const result = evaluateSessionDriftFromState(state, {
     since: sinceArg,
     links: understanding.links,
   });
+  const code = failOnDrift && result.hasDrift ? 2 : 0;
 
   if (jsonOutput) {
     io.out(`${JSON.stringify(result, null, 2)}\n`);
-    return failOnDrift && result.hasDrift ? 2 : 0;
+    return code;
   }
 
-  if (result.hasDrift) {
-    io.out(`${result.steeringBrief.markdown.split('\n').map(plainLine).join('\n')}\n`);
-    return failOnDrift ? 2 : 0;
-  }
-
-  io.out(`${plainLine(cleanSentence(result))}\n`);
-  return 0;
+  const text = checkText(page, result, {
+    outcome: {
+      drift: failOnDrift ? 'Exit code 2' : 'Exit code 0, and 2 with --fail-on-drift',
+      none: 'Exit code 0',
+    },
+    mapped: isMapped(understanding.links),
+  });
+  io.out(`${text}\n`);
+  return code;
 }

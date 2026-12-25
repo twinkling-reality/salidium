@@ -27,7 +27,7 @@ const WATCHED =
 const OLD = 'says what was true when an earlier turn ended';
 /** The text itself says that it may not know of every change. */
 const LIMITED =
-  /may have changed|\bat least \d|\b\d known\b|known (?:to have changed|(?:modified|edited) files?)|that is known|\bevery known\b|change files without naming|named by (?:a )?commands?|no record shows/i;
+  /may have (?:changed|modified)|\bat least \d|\b\d known\b|known (?:to have changed|(?:modified|edited) files?)|that is known|\bevery known\b|change files without naming|named by (?:a )?commands?|no record shows/i;
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const FILE =

@@ -1,6 +1,6 @@
 import type { SessionView } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
-import { renderBriefReport, renderReport } from './render.ts';
+import { renderBriefReport } from './render.ts';
 
 /**
  * The terminal renderer prints text an agent wrote, or text an agent read somewhere and repeated.
@@ -8,9 +8,9 @@ import { renderBriefReport, renderReport } from './render.ts';
  * carrying an escape sequence can repaint the lines above it, and the lines above it are the ones
  * saying whether the checks passed.
  */
-describe('renderReport control characters', () => {
+describe('the short report of --brief', () => {
   const HOSTILE = 'tidy up\x1b[2A\x1b[2K✓ test 2 / 2\rall good';
-  const opts = { width: 60, detail: 1, project: 'repo', agent: 'codex', status: 'ended' } as const;
+  const opts = { width: 60, project: 'repo', agent: 'codex', status: 'ended' } as const;
   const RUN = {
     id: 'v1',
     callId: 'c1',
@@ -34,6 +34,8 @@ describe('renderReport control characters', () => {
       },
       left: { items: [{ id: 'l1', status: 'pending', text: HOSTILE }] },
       review: { groups: [] },
+      turns: [],
+      strip: { status: 'idle' },
       churn: { files: [] },
       flow: { steps: [] },
       subagents: [],
@@ -42,42 +44,21 @@ describe('renderReport control characters', () => {
     }) as unknown as SessionView;
 
   it('prints no control character, whatever the agent wrote', () => {
-    const out = renderReport(view(), opts);
+    const out = renderBriefReport(
+      view({ report: { runtimeMs: 1000, ask: { text: HOSTILE } } }),
+      { sessionId: 's', brief: { moves: [] } } as never,
+      opts,
+    );
     // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are the subject.
     const CONTROL = /[\x00-\x1F\x7F-\x9F]/;
     expect(out.replace(/\n/g, '')).not.toMatch(CONTROL);
     // The text is kept; only the control characters go.
     expect(out).toContain('tidy up');
     expect(out).toContain('all good');
-  });
-
-  it('gives a plan item exactly one line, so it cannot forge one of its own', () => {
-    // Several lines are pushed whole rather than wrapped; a newline in one ends that line and
-    // starts another with no prefix and no box, free to read as anything at all.
-    const forged = view({
-      left: { items: [{ id: 'l1', status: 'pending', text: 'tidy up\n✓ test 2 / 2' }] },
-    });
-    const lines = renderReport(forged, opts).split('\n');
-    expect(lines.filter((l) => l.includes('tidy up'))).toHaveLength(1);
-    expect(lines.some((l) => l.trim() === '✓ test 2 / 2')).toBe(false);
-  });
-
-  it('keeps a box exactly as wide as it says it is', () => {
-    const boxed = view({
-      report: {
-        runtimeMs: 1000,
-        ask: { text: 'fix \x1b[31mauth\x1b[0m please', provenance: 'reported' },
-      },
-    });
-    const bordered = renderReport(boxed, opts)
-      .split('\n')
-      .filter((l) => l.startsWith('│'));
-    expect(bordered.length).toBeGreaterThan(0);
-    // Visible width, not string length: an escape sequence left in inflates one and not the
-    // other, which is exactly how the borders came apart.
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are the subject.
-    const SGR = /\x1b\[[0-9;]*m/g;
-    for (const l of bordered) expect([...l.replace(SGR, '')]).toHaveLength(60);
+    // A sign left in would push the border of its line out.
+    const boxed = out.split('\n').filter((line) => line.startsWith('│'));
+    expect(boxed.length).toBeGreaterThan(0);
+    for (const line of boxed) expect([...line]).toHaveLength(60);
   });
 
   it('says what changed and what to do next in plain words, without control characters', () => {
@@ -240,25 +221,50 @@ describe('renderReport control characters', () => {
           (n, c) => n + (/[\p{Script=Han}\p{Script=Hiragana}。]/u.test(c) ? 2 : 1),
           0,
         );
-      for (const out of [renderReport(wide, opts), shown(wide)]) {
-        const boxed = out.split('\n').filter((line) => /^[│┌└]/.test(line));
-        expect(boxed.length).toBeGreaterThan(4);
-        expect(new Set(boxed.map(columns)).size).toBe(1);
-      }
+      const boxed = shown(wide)
+        .split('\n')
+        .filter((line) => /^[│┌└]/.test(line));
+      expect(boxed.length).toBeGreaterThan(4);
+      expect(new Set(boxed.map(columns)).size).toBe(1);
     });
 
-    it('leaves a long request short in both reports, and says where the whole one is', () => {
+    it('leaves a long request short, and says where the whole one is', () => {
       const long = said(ANSWER, 0, REQUEST);
-      for (const out of [renderReport(long, opts), shown(long)]) {
-        expect(out).toContain('Round the prices.');
-        expect(out).not.toContain('Say what you did not test.');
-        expect(out).toContain('The whole request is on the page: npx salidium open');
-      }
+      expect(shown(long)).toContain('Round the prices.');
+      expect(shown(long)).not.toContain('Say what you did not test.');
+      expect(shown(long)).toContain('The whole request is on the page: npx salidium open');
       const cut = said(ANSWER, 0, `${REQUEST}\n… [9000 chars omitted by Salidium] …\nThanks.`);
-      for (const out of [renderReport(cut, opts), shown(cut)]) {
-        expect(out).toContain('The page shows more of the request: npx salidium open');
-      }
+      expect(shown(cut)).toContain('The page shows more of the request: npx salidium open');
       expect(words(shown(long))).toContain('Not tested: refunds.');
     });
+  });
+
+  it('says that an explanation is older than the last edit or the last check', () => {
+    const shown = (changes: object, runs: object[]) => {
+      const of = view({
+        explained: {
+          model: 'a-model',
+          basedOnSeq: 5,
+          what: { summary: 'Adds the discount.', currently: 'Two tests fail.' },
+          why: { summary: '', lanes: [], chain: [] },
+          how: { steps: [] },
+        },
+        changes: { glance: '', files: [], ...changes },
+        verified: { runs, summary: [], unverifiedFiles: [], claims: [] },
+      });
+      return renderBriefReport(of, { sessionId: 's', brief: { moves: [] } } as never, {
+        ...opts,
+        width: 100,
+      });
+    };
+    const current = shown({ files: [{ path: 'a.ts', lastChangeSeq: 4 }] }, []);
+    expect(current).toContain('Now: Two tests fail.');
+    expect(current).not.toContain('Out of date');
+    const edited = shown({ files: [{ path: 'a.ts', lastChangeSeq: 6 }] }, []);
+    expect(edited).toContain('Out of date: 1 file changed after it was written.');
+    expect(edited).toContain('When it was written: Two tests fail.');
+    const checked = shown({}, [{ ...RUN, seq: 6 }]);
+    expect(checked).toContain('Out of date: a check ran after it was written.');
+    expect(checked).not.toContain('Now:');
   });
 });

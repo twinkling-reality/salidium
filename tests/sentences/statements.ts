@@ -523,9 +523,23 @@ export const ROWS: Row[] = [
     (t) => good(!code(t).some((file) => file.sure), 'a record shows that code changed'),
   ),
   row(
-    'Nothing is open',
-    'Nothing is open in session \\S+(?:\\. (?:Turn failed|@N things? needs? you))?',
-    clean,
+    'exit code 0: found none of these',
+    'a check that failed and has not passed since, and for changed code without a full test run, type check or build that passed afterwards, and found none of these',
+    (t) =>
+      all(
+        good(t.failures.length === 0, 'a check is failing'),
+        good(t.unchecked.length === 0, 'a file is not checked'),
+      ),
+  ),
+  row(
+    'exit code 2: a check failed',
+    'This check failed and has not passed since: \\[[\\d,]*\\]',
+    (t) => failing(t),
+  ),
+  row(
+    'exit code 2: files without a check',
+    'No full test run, type check or build passed after the last change of @N files?: @F',
+    (t, n, files) => all(notCovered(t, files), open(t, n)),
   ),
   row('Nothing needs you', 'Nothing needs you', clean),
   row('Nothing recorded as remaining', 'Nothing recorded(?: as remaining)?', (t) =>
@@ -1149,31 +1163,9 @@ export const ROWS: Row[] = [
     ),
   ),
   row(
-    'show: a kind passed',
-    '^ *✓ (test|typecheck|lint|build)(?: in [\\w/-]+)?(?: @N / @N)?((?: +\\([^()]*\\))*)',
-    (t, kind, _p, n, notes) => {
-      const ran = passed(t, kind, n);
-      return all(passedInFull(ran, /part|coverage not known/.test(notes)), fresh(t, ran));
-    },
-  ),
-  row(
-    'show: a kind before the latest changes',
-    '^ *\\? (?:test|typecheck|lint|build)(?: in [\\w/-]+)?(?: @N / @N)?((?: +\\([^()]*\\))*)',
-    (t, _p, _n, notes) =>
-      bad(
-        !/latest changes/.test(notes) || t.runs.some((run) => t.after(run.step).length > 0),
-        'nothing changed after it',
-      ),
-  ),
-  row(
     'page: a check passed',
     '✓ (test|typecheck|lint|build)(?: @N/@N| pass)?( · (?:part only|coverage not known))?',
     (t, kind, _p, n, part) => passedInFull(passed(t, kind, n), part !== undefined),
-  ),
-  row(
-    'show: a kind failed',
-    '^ *[✕◐] (?:test|typecheck|lint|build)(?: in [\\w/-]+)?(?: @N / @N)?(?: +\\([^()]*\\))*',
-    (t) => failing(t),
   ),
   row(
     'page: a check failed',
@@ -1620,7 +1612,7 @@ export const HARMLESS: RegExp[] = [
   /the output showed no result that Salidium can read/g,
   /\S+ may have changed (?:(?:more )?files(?:: [^.]*)?|\{\w+\}[^.]* after this check)/g,
   /Read from the (?:exit code|output)[^.|]*/gm,
-  /see that every check passes|\bpass before you change more files|\*\*Since [^*]*\*\*/g,
+  /see that every check passes|\bpass before you change more files|\*\*Since [^*]*\*\*|- Since last passing check:/g,
   // Advice, headings, questions and names of filters.
   /and confirm all checks pass before ending the turn|Fix any failures or warnings, [^\n]*|Inspect the failing checks above[^\n]*|Investigate the failing checks [^\n]*|Review the (?:cited )?unverified [^\n]*/g,
   /Archetype: \S+|All checks|All turns \d+|What (?:changed in this session|is not verified)\?|\d\. Failing Command|Failing Check(?= )|Unverified(?= +~)|^VERIFIED$/gim,

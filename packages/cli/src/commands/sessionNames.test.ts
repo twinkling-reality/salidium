@@ -17,7 +17,7 @@ const home = vi.hoisted(() => {
 const { runForgetCommand, runPinCommand, runReingestCommand, runShowCommand, runStorageCommand } =
   await import('./ingest.ts');
 const { runCheckSessionCommand } = await import('./checkSession.ts');
-const { handleMcpRequest } = await import('./mcp.ts');
+const { handleMcpRequestAsync } = await import('./mcp.ts');
 const { runVerifyCommand } = await import('./verify.ts');
 
 /** Two that share a start, and one that is alone. Every session changed one file and checked nothing. */
@@ -84,8 +84,8 @@ const read = <T>(what: (store: SqliteStore) => T): T => {
   }
 };
 const ids = () => read((store) => store.listSessions().map((s) => s.id)).sort();
-const askAgent = (sessionId: string) => {
-  const answer = handleMcpRequest(
+const askAgent = async (sessionId: string) => {
+  const answer = (await handleMcpRequestAsync(
     {
       jsonrpc: '2.0',
       id: 1,
@@ -93,7 +93,7 @@ const askAgent = (sessionId: string) => {
       params: { name: 'salidium_check_session', arguments: { sessionId } },
     },
     home,
-  ) as { result: { content: { text: string }[]; isError: boolean } };
+  )) as { result: { content: { text: string }[]; isError: boolean } };
   output += answer.result.content[0]?.text ?? '';
   return answer.result.isError ? 1 : 0;
 };
@@ -226,17 +226,17 @@ describe('a session in a command', () => {
     expect(ids()).toHaveLength(4);
   }, 60_000);
 
-  it('is found by an agent by its id alone, without the names of other work', () => {
+  it('is found by an agent by its id alone, without the names of other work', async () => {
     for (const named of ['bbbb3333', '0000f00d']) {
       output = '';
-      expect(askAgent(named), output).toBe(0);
+      expect(await askAgent(named), output).toBe(0);
       expect(output).toContain(MENU);
     }
     output = '';
-    expect(askAgent('aaaa')).toBe(1);
+    expect(await askAgent('aaaa')).toBe(1);
     expect(output).toContain(LOGIN);
     expect(output).toContain(NOTES);
-    expect(askAgent('menu')).toBe(1);
+    expect(await askAgent('menu')).toBe(1);
     expect(output).toContain('No session has the id menu,');
     expect(output).not.toMatch(/login|\/work/i);
   });

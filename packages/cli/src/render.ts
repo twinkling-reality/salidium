@@ -6,19 +6,16 @@ import {
   failingCheckText,
   lastExchange,
   lineDelta,
-  openFailures,
-  pathBelow,
-  type ReportView,
   type SessionDeltaSummary,
   type SessionView,
 } from '@salidium/core';
-import type { CanvasBriefSpec } from '@salidium/protocol';
+import type { CanvasBriefSpec, SessionPage } from '@salidium/protocol';
 
 /**
- * The terminal rendering of the same report the UI draws. Both read one `SessionView`, so the
- * two surfaces cannot drift: if a fact is missing here it is missing there too.
+ * How a text is laid out on a terminal, and the short report of `--brief`. What `salidium show`
+ * prints without it stands in `pageText.ts`.
  *
- * Box-drawing characters are used deliberately — this is the one place where the layout is fixed
+ * Box-drawing characters are used deliberately: this is the one place where the layout is fixed
  * width, so a drawn box is exact rather than approximate. Everything wraps to `width`, defaulting
  * to the terminal's own columns.
  */
@@ -57,7 +54,8 @@ const WIDE =
 const NONE = /[\p{Mn}\p{Me}\p{Cf}]/u;
 const ASCII = /^[ -~]*$/;
 
-function columns(text: string): number {
+/** So many columns a text takes on a terminal. */
+export function columns(text: string): number {
   if (ASCII.test(text)) return text.length;
   let n = 0;
   for (const c of text) n += NONE.test(c) ? 0 : WIDE.test(c) ? 2 : 1;
@@ -65,7 +63,7 @@ function columns(text: string): number {
 }
 
 /** Splits a text into parts of at most so many columns, and no letter in two. */
-function chunks(text: string, width: number): string[] {
+export function chunks(text: string, width: number): string[] {
   const out: string[] = [];
   let part = '';
   let used = 0;
@@ -139,63 +137,67 @@ function chain(items: string[], width: number): string[] {
   return out;
 }
 
-/**
- * The generated explanation. The web makes this the page, so the terminal leads with it too —
- * otherwise the two renderings disagree about what the session is *about*, which is exactly the
- * drift one shared `SessionView` exists to prevent.
- *
- * It says who wrote it before it says anything else, and it contributes nothing to VERIFIED, LEFT
- * or REVIEW below.
- */
-function explained(view: SessionView, ex: Explanation, width: number): string[] {
-  const body: string[] = [`Written by ${ex.model} from the evidence below, not observed.`];
-  const older = writtenBefore(view, ex);
-  if (older) body.push(older);
-  body.push('', ex.what.summary);
-  if (ex.what.currently)
-    body.push('', `${older ? 'When it was written' : 'Now'}: ${ex.what.currently}`);
+/** What a model wrote about a session, in the state of it and in a page alike. */
+type Explanation = Pick<SessionPage['written'], 'what' | 'why' | 'how' | 'approachChange'>;
 
-  if (ex.why.lanes.length > 0 || ex.why.chain.length > 0) {
+interface ExplainedWords {
+  /** Who wrote it. It stands before anything else. */
+  top: string[];
+  /** The time of which it speaks. */
+  now: string;
+  /** Over the approach that was given up, and over the one that took its place. */
+  approach?: { dropped: string; chosen: string };
+}
+
+/** The generated explanation, in a box of its own. */
+export function explained(
+  ex: Explanation,
+  { top, now, approach }: ExplainedWords,
+  width: number,
+): string[] {
+  const { what, why, how } = ex;
+  const body: string[] = [...top];
+  if (what) body.push('', what.summary);
+  if (what?.currently) body.push('', `${now}: ${what.currently}`);
+
+  if (why && (why.lanes.length > 0 || why.chain.length > 0)) {
     body.push('', 'WHY');
-    for (const lane of ex.why.lanes) {
+    for (const lane of why.lanes) {
       body.push(`  ${lane.title}`);
       for (const s of lane.steps) body.push(`    · ${s}`);
     }
     // The lanes converge on the trunk; in a fixed-width box that junction is a rule, not a bus.
-    if (ex.why.lanes.length > 1 && ex.why.chain.length > 0) body.push(`  ${H.repeat(width - 8)}`);
-    body.push(...chain(ex.why.chain, width));
+    if (why.lanes.length > 1 && why.chain.length > 0) body.push(`  ${H.repeat(width - 8)}`);
+    body.push(...chain(why.chain, width));
   }
 
-  if (ex.how.steps.length > 0) {
+  if (how && how.steps.length > 0) {
     body.push('', 'HOW');
-    if (ex.how.root) body.push(`  ${ex.how.root}`);
-    ex.how.steps.forEach((s, i) => {
-      body.push(`  ${i === ex.how.steps.length - 1 ? '└' : '├'} ${s}`);
+    if (how.root) body.push(`  ${how.root}`);
+    how.steps.forEach((s, i) => {
+      body.push(`  ${i === how.steps.length - 1 ? '└' : '├'} ${s}`);
     });
   }
 
   const ac = ex.approachChange;
   if (ac) {
     body.push('', 'APPROACH CHANGED');
-    body.push(`  Was: ${ac.from}`);
+    body.push(`  ${approach?.dropped ?? 'Was'}: ${ac.from}`);
     for (const s of ac.fromSteps) body.push(`    · ${s}`);
-    body.push('    ✕');
+    if (!approach) body.push('    ✕');
     if (ac.why) body.push(`  ${ac.why}`);
-    body.push(`  Now: ${ac.to}`);
+    body.push(`  ${approach?.chosen ?? 'Now'}: ${ac.to}`);
     for (const s of ac.toSteps) body.push(`    · ${s}`);
-    body.push('    ✓');
+    if (!approach) body.push('    ✓');
   }
   return box('EXPLAINED', body, width);
 }
 
-/** The folder a check ran in, when it is not the whole project: it says nothing about the rest. */
-function place(folder: string | null | undefined, cwd: string | undefined): string {
-  const below = folder && cwd ? pathBelow(cwd, folder) : '';
-  return below ? ` in ${below}` : '';
-}
-
 /** What happened after an explanation was written, when that can make it untrue. */
-function writtenBefore(view: SessionView, ex: Explanation): string | undefined {
+function writtenBefore(
+  view: SessionView,
+  ex: NonNullable<SessionView['explained']>,
+): string | undefined {
   const edited = view.changes.files.filter((f) => (f.lastChangeSeq ?? 0) > ex.basedOnSeq).length;
   if (edited > 0)
     return `Out of date: ${edited} ${edited === 1 ? 'file' : 'files'} changed after it was written.`;
@@ -204,29 +206,26 @@ function writtenBefore(view: SessionView, ex: Explanation): string | undefined {
     : undefined;
 }
 
-function duration(ms: number | undefined): string {
-  if (ms === undefined) return 'unknown';
-  const s = Math.round(ms / 1000);
-  const m = Math.floor(s / 60);
-  return m > 0 ? `${m}m ${s % 60}s` : `${s}s`;
-}
-
-type Explanation = NonNullable<SessionView['explained']>;
-
-function mark(outcome: string): string {
-  return outcome === 'pass' ? '✓' : outcome === 'fail' ? '✕' : outcome === 'partial' ? '◐' : '?';
+/** The explanation as the short report prints it: beside what was recorded since. */
+function explainedInBrief(view: SessionView, width: number): string[] {
+  const { explained: ex } = view;
+  if (!ex) return [];
+  const older = writtenBefore(view, ex);
+  const top = [`Written by ${ex.model} from the evidence below, not observed.`];
+  if (older) top.push(older);
+  return [...explained(ex, { top, now: older ? 'When it was written' : 'Now' }, width), ''];
 }
 
 export interface RenderOptions {
   width?: number;
-  /** 0 = summary, 1 = detail, 2 = source. Matches the UI's one control. */
-  detail?: 0 | 1 | 2;
   project: string;
   agent: string;
   status: string;
-  /** Project root, so paths can be shown relative to it. */
-  cwd?: string;
 }
+
+/** Between 48 and 100 columns, as wide as the terminal. A file gets 80. */
+export const widthOf = (asked: number | undefined): number =>
+  Math.min(Math.max(asked || process.stdout.columns || 80, 48), 100);
 
 /** The same sentence as the web, first, because it is what a reader acts on. */
 function verdictLines(view: SessionView, width: number): string[] {
@@ -238,103 +237,6 @@ function verdictLines(view: SessionView, width: number): string[] {
     ...(verdict.because ? wrap(verdict.because, width) : []),
     ...(verdict.headline.startsWith(glance) ? [] : wrap(glance, width)),
   ];
-}
-
-export function renderReport(view: SessionView, opts: RenderOptions): string {
-  const width = Math.min(Math.max(opts.width ?? process.stdout.columns ?? 80, 48), 100);
-  const detail = opts.detail ?? 1;
-  const r: ReportView = view.report;
-  const out: string[] = [];
-
-  out.push('SALIDIUM');
-  out.push(`Project:  ${opts.project}`);
-  out.push(`Agent:    ${opts.agent}`);
-  // From the first to the last event. Breaks are in it, so it is no time spent working.
-  out.push(`Span:     ${duration(r.runtimeMs)}`);
-  out.push(`Status:   ${opts.status}`);
-  out.push('');
-
-  out.push(...verdictLines(view, width), '');
-
-  if (view.explained) out.push(...explained(view, view.explained, width), '');
-
-  /*
-   * The agent's own account used to be three boxes here — What, Why, How — relaying its narration
-   * as prose. Every part of it was already carried better: the findings by the explanation's Why,
-   * the steps by the run history, the files by churn, the plan by Left. What the boxes added was
-   * the raw chat message laid out as a report, which is the one thing this tool exists to spare a
-   * reader. The exact words remain reachable through the records. Only the ask survives, because
-   * nothing else on the page states it.
-   */
-  if (r.ask) {
-    // The beginning. `--brief` shows it whole.
-    out.push(...requestLines('ASKED', r.ask.text, width), '');
-  }
-
-  out.push('VERIFIED');
-  if (view.verified.summary.length === 0) out.push('  No checks observed.');
-  // One line per kind of check, and one for each other folder in which it still fails.
-  const listed = new Set(view.verified.summary.map((run) => run.id));
-  const failing = openFailures(view.verified.runs)
-    .filter((run) => !listed.has(run.id))
-    .map((run) => ({ ...run, laterUnreadable: 0 }));
-  for (const v of [...failing, ...view.verified.summary]) {
-    const counts =
-      v.counts?.total !== undefined ? ` ${v.counts.passed ?? 0} / ${v.counts.total}` : '';
-    const derived = detail > 1 && v.epistemic === 'inferred' ? '  (derived)' : '';
-    // Same rule as the web: an outcome that is not the newest one says so beside itself.
-    const notLatest = v.laterUnreadable > 0 ? '  (not the latest run)' : '';
-    // A pass that does not cover the code of now gets no tick.
-    const old = v.outcome === 'pass' && v.stale;
-    const limited = v.outcome === 'pass' && v.scope === 'partial';
-    const unknown = limited && v.caveats.includes('scope-unknown');
-    const part = limited ? `  (${unknown ? 'coverage not known' : 'a part only'})` : '';
-    const before = v.stale ? `  (${old ? 'passed ' : ''}before the latest changes)` : '';
-    const unseen = v.outcome === 'unknown' ? '  (result not seen)' : '';
-    out.push(
-      `${old ? '?' : mark(v.outcome)} ${v.method}${place(v.folder, opts.cwd)}${counts}${part}${before}${unseen}${notLatest}${derived}`,
-    );
-  }
-  out.push('');
-
-  out.push('LEFT');
-  if (view.left.items.length === 0) out.push('  Nothing recorded.');
-  for (const i of detail === 0 ? view.left.items.slice(0, 3) : view.left.items)
-    out.push(`${i.status === 'failing' ? '✕' : i.status === 'in_progress' ? '▸' : '○'} ${i.text}`);
-  out.push('');
-
-  /*
-   * One line per rule, not per occurrence, exactly as the web draws it: a run that clears a cache
-   * before each of twenty test runs is one thing to know, and twenty identical lines is a wall
-   * that costs the reader the rest of the section. The occurrences print underneath at Records
-   * depth, folded so an identical command is stated once with a count.
-   */
-  const attention = view.review.groups.filter((g) => g.severity !== 'info');
-  out.push('REVIEW');
-  if (attention.length === 0)
-    out.push(
-      view.verdict.tone === 'fail' || view.verdict.tone === 'attention'
-        ? '  No other warnings.'
-        : '  Nothing needs you.',
-    );
-  for (const g of attention) {
-    const distinct = g.items.length < g.occurrences ? `, ${g.items.length} distinct` : '';
-    const count = g.occurrences > 1 ? `  (${g.occurrences}${distinct})` : '';
-    const head = g.occurrences === 1 ? (g.items[0]?.summary ?? g.label) : g.label;
-    for (const l of wrap(`⚠ ${head}${count}`, width)) out.push(l);
-    // Indented after wrapping, not before: `wrap` splits on whitespace and rejoins with single
-    // spaces, so a leading indent written into the text is the first thing it discards.
-    if (detail > 1 && g.occurrences > 1)
-      for (const i of g.items)
-        for (const l of wrap(
-          `${i.instance ?? i.label}${i.repeats > 1 ? `  ×${i.repeats}` : ''}`,
-          width - 4,
-        ))
-          out.push(`    ${l}`);
-  }
-
-  // Every line, whether it went through `wrap` or was pushed whole.
-  return `${out.map(plainLine).join('\n')}\n`;
 }
 
 export interface BriefPayload {
@@ -392,7 +294,7 @@ export function renderBriefReport(
   payload: BriefPayload,
   opts: RenderOptions,
 ): string {
-  const width = Math.min(Math.max(opts.width ?? process.stdout.columns ?? 80, 48), 100);
+  const width = widthOf(opts.width);
   const out: string[] = [];
 
   out.push('SALIDIUM BRIEF');
@@ -402,7 +304,7 @@ export function renderBriefReport(
   out.push('');
 
   out.push(...verdictLines(view, width), '');
-  if (view.explained) out.push(...explained(view, view.explained, width), '');
+  out.push(...explainedInBrief(view, width));
   out.push(...exchangeLines(view, width));
 
   if (payload.delta) {

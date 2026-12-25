@@ -23,7 +23,11 @@ import {
   evaluateSessionDriftFromState,
   runCheckSessionCommand,
 } from './checkSession.ts';
-import { type FileImpactResult, handleMcpRequest, type RepoCoordinationResult } from './mcp.ts';
+import {
+  type FileImpactResult,
+  handleMcpRequestAsync,
+  type RepoCoordinationResult,
+} from './mcp.ts';
 import { runSetupCommand } from './setup.ts';
 import { VERSION } from './shared.ts';
 
@@ -192,17 +196,19 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
       },
     );
     expect(exitCode).toBe(2);
-    expect(out).toContain(`## Salidium: what is open and what to do next (${sessionId})\n`);
-    expect(out).toMatch(
-      /^- \*\*Since last passing check\*\*: 1 file changed after a full check passed/m,
+    expect(out.split('\n')[0]).toBe(`Session ${sessionId}`);
+    const reasons = out.slice(out.indexOf('Exit code 2, for these reasons:'));
+    expect(reasons).toMatch(/^- No full test run, .* the last change of 1 file: .*src\/auth\.ts$/m);
+    expect(reasons).toMatch(
+      /^- Since last passing check: 1 file changed after a full check passed$/m,
     );
     // A person reads this in a terminal, so it says what happened and not how it is modelled.
     expect(out).not.toMatch(
       /counterfactual|epistemic|invalidated|directive|steering|downstream|full-scope|`(?:observed|planned)`/i,
     );
 
-    // Also verify MCP stdio handler on the same store (synchronous contract)
-    const mcpRes = handleMcpRequest(
+    // Also verify MCP stdio handler on the same store
+    const mcpRes = await handleMcpRequestAsync(
       {
         jsonrpc: '2.0',
         id: 1,
@@ -216,7 +222,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     );
     expect(mcpRes).toBeTruthy();
     const result = mcpRes?.result as { content: Array<{ text: string }> };
-    expect(result.content[0]?.text).toContain('## Salidium: what is open');
+    expect(result.content[0]?.text).toContain(reasons.slice(reasons.indexOf('\n')).trimEnd());
   });
 
   it('salidium setup opens nothing to the network, and with --companion or --stack only after a yes', async () => {
@@ -597,7 +603,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     expect(alphaResult.steeringBrief.markdown).not.toMatch(/CONTRADICTED|ANNOUNCED/);
   });
 
-  it('mcp advertises all 4 tools and executes salidium_file_impact with cached map + dirty working-tree overlay and salidium_repo_coordination collisions', () => {
+  it('mcp advertises all 4 tools and executes salidium_file_impact with cached map + dirty working-tree overlay and salidium_repo_coordination collisions', async () => {
     const home = makeTempDir('salidium-mcp-intel-');
     const rawRepoDir = makeTempDir('salidium-mcp-repo-');
     const repoDir = realpathSync(rawRepoDir);
@@ -605,7 +611,10 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     mkdirSync(join(repoDir, 'src'), { recursive: true });
 
     // 1. Verify tools/list advertises all 4 MCP tools
-    const listRes = handleMcpRequest({ jsonrpc: '2.0', id: 10, method: 'tools/list' }, home);
+    const listRes = await handleMcpRequestAsync(
+      { jsonrpc: '2.0', id: 10, method: 'tools/list' },
+      home,
+    );
     if (!listRes) throw new Error('expected tools/list response');
     const listedTools = (listRes.result as { tools: Array<{ name: string }> }).tools.map(
       (t) => t.name,
@@ -894,8 +903,8 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     makeActiveAuthSession('codex:agent-b', 'codex', 2);
     store.close();
 
-    // 3. Call `salidium_file_impact` synchronously
-    const impactRes = handleMcpRequest(
+    // 3. Call `salidium_file_impact`
+    const impactRes = await handleMcpRequestAsync(
       {
         jsonrpc: '2.0',
         id: 11,
@@ -946,7 +955,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     );
 
     // Also verify `salidium_get_brief` includes grounding and the files that import the edited ones
-    const briefRes = handleMcpRequest(
+    const briefRes = await handleMcpRequestAsync(
       {
         jsonrpc: '2.0',
         id: 12,
@@ -970,6 +979,22 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     expect(briefStructured.grounding).toBeDefined();
     expect(briefStructured.delta.blastRadiusDelta.unverifiedDependentsAfter).toBeGreaterThanOrEqual(
       2,
+    );
+
+    // The text of `salidium_check_session` names those files too
+    const checkRes = await handleMcpRequestAsync(
+      {
+        jsonrpc: '2.0',
+        id: 14,
+        method: 'tools/call',
+        params: { name: 'salidium_check_session', arguments: { cwd: repoDir } },
+      },
+      home,
+    );
+    expect(checkRes).toMatchObject({ result: { isError: false } });
+    const { content } = (checkRes as { result: { content: Array<{ text: string }> } }).result;
+    expect(content[0]?.text).toMatch(
+      /^- \d files that did not change import a changed file: .*src\/session\.ts/m,
     );
 
     // 4. Call `salidium_repo_coordination` on two sessions colliding on `/repo/src/auth.ts`
@@ -1090,7 +1115,7 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     });
     coordStore.close();
 
-    const coordRes = handleMcpRequest(
+    const coordRes = await handleMcpRequestAsync(
       {
         jsonrpc: '2.0',
         id: 13,

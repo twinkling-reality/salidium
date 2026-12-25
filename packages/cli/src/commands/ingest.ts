@@ -26,7 +26,9 @@ import {
   type StorageDeletionScope,
 } from '@salidium/protocol';
 import { auditClaims, renderAudit } from '../auditClaims.ts';
-import { type BriefPayload, plainLine, renderBriefReport, renderReport } from '../render.ts';
+import { daemonPage } from '../daemonPage.ts';
+import { pageText } from '../pageText.ts';
+import { type BriefPayload, plainLine, renderBriefReport } from '../render.ts';
 import {
   findStoredSession,
   pickSession,
@@ -126,8 +128,7 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
     );
     return 1;
   }
-  const view = await api<never>(`/api/sessions/${encodeURIComponent(picked.id)}/view`);
-  const daemonInfo = await api<DaemonInfo>('/api/info');
+  const width = flag('width') ? Number(flag('width')) : undefined;
   const wantBrief =
     argv.includes('--brief') ||
     Boolean(flag('delta')) ||
@@ -162,28 +163,21 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
       process.stdout.write(`${JSON.stringify(briefPayload, null, 2)}\n`);
       return 0;
     }
+    const view = await api<never>(`/api/sessions/${encodeURIComponent(picked.id)}/view`);
+    const daemonInfo = await api<DaemonInfo>('/api/info');
     process.stdout.write(
       renderBriefReport(view, briefPayload, {
-        width: flag('width') ? Number(flag('width')) : undefined,
+        width,
         project: pathBasename(picked.cwd),
         agent: providerDisplayName(picked.provider, daemonInfo.providers),
         status: picked.status,
-        cwd: picked.cwd,
       }),
     );
     return 0;
   }
   const levels: Record<string, 0 | 1 | 2> = { summary: 0, detail: 1, source: 2 };
-  process.stdout.write(
-    renderReport(view, {
-      width: flag('width') ? Number(flag('width')) : undefined,
-      detail: levels[flag('detail') ?? 'detail'] ?? 1,
-      project: pathBasename(picked.cwd),
-      agent: providerDisplayName(picked.provider, daemonInfo.providers),
-      status: picked.status,
-      cwd: picked.cwd,
-    }),
-  );
+  const detail = levels[flag('detail') ?? 'detail'] ?? 1;
+  process.stdout.write(pageText(await daemonPage(d, picked.id), { width, detail }));
   return 0;
 }
 
