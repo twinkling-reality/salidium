@@ -1859,11 +1859,22 @@ interface Before {
   before: Before | undefined;
 }
 
+/** A shell takes `.aws/..` for the folder it came from. */
+function withoutReturns(path: string): string {
+  const out: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '.') continue;
+    if (part === '..' && !/^(?:\.\.|~.*|.*\$.*|)$/.test(out.at(-1) ?? '')) out.pop();
+    else out.push(part);
+  }
+  return out.join('/');
+}
+
 function goTo({ folder, last, pushed }: Place, executable: string, args: string[]): Place {
   if (executable === 'popd')
     return { folder: pushed?.folder ?? '', last: folder, pushed: pushed?.before };
   const to = args.find((arg) => !arg.startsWith('-')) ?? '';
-  const next = /^[/~$]/.test(to) || !folder ? to : `${folder}/${to}`;
+  const next = withoutReturns(/^[/~$]/.test(to) || !folder ? to : `${folder}/${to}`);
   const home = executable === 'cd' && args.length === 0;
   return {
     folder: args.includes('-') ? (last ?? '') : home ? '~' : next.slice(-300),
