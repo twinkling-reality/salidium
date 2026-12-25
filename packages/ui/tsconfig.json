@@ -11,7 +11,7 @@
     "types": ["vite/client"]
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/testing/**"],
   "references": [
     { "path": "../protocol" },
     { "path": "../core" },

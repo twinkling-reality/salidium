@@ -1,6 +1,10 @@
 import { type ExecutionLinks, ExecutionLinksSchema, type FileLink } from '@salidium/project-map';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ApiClient } from '../api/client.ts';
+import { useAppStore } from '../store/appStore.ts';
+import { mountWithMiniDom } from '../testing/miniDom.ts';
+import { RepoAccessCard } from './RepoAccessCard.tsx';
 import {
   REFETCH_INTERVAL_MS,
   REFETCH_SETTLE_MS,
@@ -8,6 +12,7 @@ import {
   shellWord,
   WhereItSits,
 } from './WhereItSits.tsx';
+import { WhereItSitsPanel } from './WhereItSitsPanel.tsx';
 
 const REPO = '/work/acme';
 const OTHER = '/work/other repo';
@@ -303,5 +308,47 @@ describe('refetchDelay', () => {
   it('never refetches sooner than the interval after the last fetch', () => {
     expect(refetchDelay(1_000_000, 1_000_500)).toBe(REFETCH_INTERVAL_MS - 500);
     expect(refetchDelay(1_000_000, 1_000_000 + REFETCH_INTERVAL_MS)).toBe(REFETCH_SETTLE_MS);
+  });
+});
+
+describe('the project map in the program', () => {
+  afterEach(() => {
+    useAppStore.setState({ api: undefined, panel: undefined, authRealm: 'owner' });
+    vi.unstubAllGlobals();
+  });
+
+  it('opens the Project Map in the past with a sentence, and with the map again in the present', async () => {
+    const sessionLinks = vi.fn(() => new Promise<never>(() => {}));
+    useAppStore.setState({ api: { sessionLinks } as unknown as ApiClient, panel: 'where' });
+    const said = async (past: boolean) => {
+      const panel = await mountWithMiniDom(
+        <WhereItSitsPanel sessionId="sess-1" changedKey="1" past={past} />,
+      );
+      const html = panel.html();
+      await panel.unmount();
+      return html;
+    };
+    expect(await said(true)).toContain('covers the whole session');
+    expect(sessionLinks).not.toHaveBeenCalled();
+    expect(await said(false)).toContain('Loading project map');
+    expect(sessionLinks).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers to allow a repository, and not to a device that can only read', async () => {
+    const card = async () => {
+      const mounted = await mountWithMiniDom(
+        <RepoAccessCard root="/repo" onAllowRepository={() => {}} />,
+      );
+      const html = mounted.html();
+      await mounted.unmount();
+      return html;
+    };
+    const offers = ['Allow this repository', 'map allow', 'prompt'];
+    const own = await card();
+    for (const offer of offers) expect(own).toContain(offer);
+    useAppStore.setState({ authRealm: 'companion-readonly' });
+    const paired = await card();
+    for (const offer of offers) expect(paired).not.toContain(offer);
+    expect(paired).toContain('on the computer that runs Salidium');
   });
 });

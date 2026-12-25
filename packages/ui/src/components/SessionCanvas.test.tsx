@@ -2,7 +2,6 @@ import type { Explanation, SessionView } from '@salidium/core';
 import type { ExecutionLinks } from '@salidium/project-map';
 import type { SessionSummary } from '@salidium/protocol';
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, UiExecutionLinks } from '../api/client.ts';
@@ -22,13 +21,11 @@ import {
   parseHexRgb,
 } from '../lib/visualPresets.ts';
 import { useAppStore } from '../store/appStore.ts';
-import { LastExchange } from './AgentText.tsx';
+import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { DRIFT_BADGE_META, InlineEvidencePopover } from './canvas/InlineEvidencePopover.tsx';
 import { EvidenceSheet } from './EvidenceSheet.tsx';
-import { RepoAccessCard } from './RepoAccessCard.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
 import { SessionRow } from './SessionList.tsx';
-import { WhereItSitsPanel } from './WhereItSitsPanel.tsx';
 
 function makeSessionView(): SessionView {
   return {
@@ -1454,37 +1451,32 @@ describe('SessionCanvas', () => {
   it('offers nothing that changes something to a device that can only read', async () => {
     const page = async () => {
       const mounted = await mountWithMiniDom(
-        <>
-          <SessionCanvas
-            view={makeSessionView()}
-            sessionId="sess-1"
-            provider="claude-code"
-            cwd="/repo"
-            displayedExplanation={undefined}
-            showingPersonalized={false}
-            hasAlternate={false}
-            personalizerOpen={false}
-            onClosePersonalizer={() => {}}
-            hasCurrentPresentation={false}
-            explanationStatus="disabled"
-            explanationCadence="off"
-            lens="brief"
-            onRef={() => {}}
-          />
-          <RepoAccessCard root="/repo" onAllowRepository={() => {}} />
-        </>,
+        <SessionCanvas
+          view={makeSessionView()}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens="brief"
+          onRef={() => {}}
+        />,
       );
       const html = mounted.html();
       await mounted.unmount();
       return html;
     };
-    const offers = /Turn on written summaries|Allow this repository|map allow|prompt/;
-    expect(await page()).toMatch(offers);
+    const offers = 'Turn on written summaries';
+    expect(await page()).toContain(offers);
     useAppStore.setState({ authRealm: 'companion-readonly' });
     try {
-      const html = await page();
-      expect(html).not.toMatch(offers);
-      expect(html).toContain('on the computer that runs Salidium');
+      expect(await page()).not.toContain(offers);
     } finally {
       useAppStore.setState({ authRealm: 'owner' });
     }
@@ -2092,11 +2084,9 @@ describe('SessionCanvas', () => {
     }
   });
 
-  it('shows the last request and the last answer whole, and no sentence made from file names', () => {
+  it('shows the last request and the last answer whole on the Brief and the Overview, and no sentence made from file names', () => {
     const view = makeSessionView();
-    const request = `Add studio lenses.\n\n${'Keep every name as it is. '.repeat(30)}THE END`;
-    const answer = `## Done\n\n${'The lenses are in. '.repeat(100)}\n\n- \`App.tsx\` has **both**\n\n| Test | Result |\n|---|---|\n| lens | passed |\n\n\`\`\`\nnpm test\n\`\`\`\n\nNot pushed.`;
-    if (view.report.ask) view.report.ask.text = request;
+    const answer = `## Done\n\n${'The lenses are in. '.repeat(100)}THE END`;
     const [last] = view.turns.slice(-1);
     if (last) last.lastMessage = answer;
     const page = (lens: 'brief' | 'system', explained?: Explanation) =>
@@ -2119,39 +2109,13 @@ describe('SessionCanvas', () => {
         />,
       );
     for (const html of [page('brief'), page('system'), page('brief', makeExplanation())]) {
-      expect(html).toContain(request);
-      expect(html).toContain('The lenses are in. '.repeat(100).trim());
-      for (const part of [
-        '<h3>Done</h3>',
-        '<code>App.tsx</code> has <strong>both</strong>',
-        '<th>Result</th>',
-        '<td>passed</td>',
-        '<pre>npm test</pre>',
-        '<p>Not pushed.</p>',
-      ])
-        expect(html).toContain(part);
+      expect(html).toContain('Add modular diagram lenses and studio canvas styling');
+      expect(html).toContain(`${'The lenses are in. '.repeat(100)}THE END`);
       expect(html).not.toMatch(/data-move-kind|No answer to this request|Modified <|Removed </);
     }
     const brief = page('brief');
     for (const part of ['Session brief', 'Changed files', 'Observed directly from this session'])
       expect(brief).toContain(part);
-  });
-
-  it('says when the last request has no recorded answer, and whose answer it shows then', () => {
-    const view = makeSessionView();
-    const [first, last] = view.turns;
-    if (!first || !last) throw new Error('the session has two turns');
-    first.lastMessage = 'The first part is in.';
-    last.lastMessage = undefined;
-    if (view.report.ask) view.report.ask.at = last.startedAt;
-    const page = () => renderToStaticMarkup(<LastExchange view={view} />);
-    expect(page()).toContain('No answer to this request is recorded.');
-    expect(page()).toMatch(/Answer to an earlier request.*The first part is in\./);
-    view.strip.status = 'working';
-    expect(page()).toContain('No answer to this request is recorded yet.');
-    last.lastMessage = 'All of it is in.';
-    expect(page()).toMatch(/Last answer.*All of it is in\./);
-    expect(page()).not.toMatch(/No answer|earlier|The first part/);
   });
 
   it('renders Summary lead card in Overview and supports toggling it via sections.briefLead', () => {
@@ -2676,24 +2640,6 @@ describe('SessionCanvas', () => {
       expect(await at(undefined)).not.toContain(sentence);
       expect(sessionLinksMock).toHaveBeenCalledTimes(1);
     }
-  });
-
-  it('opens the Project Map in the past with a sentence, and with the map again in the present', async () => {
-    const sessionLinks = vi.fn(() => new Promise<never>(() => {}));
-    useAppStore.setState({ api: { sessionLinks } as unknown as ApiClient, panel: 'where' });
-    const said = async (past: boolean) => {
-      const panel = await mountWithMiniDom(
-        <WhereItSitsPanel sessionId="sess-1" changedKey="1" past={past} />,
-      );
-      const html = panel.html();
-      await panel.unmount();
-      return html;
-    };
-    expect(await said(true)).toContain('covers the whole session');
-    expect(sessionLinks).not.toHaveBeenCalled();
-    expect(await said(false)).toContain('Loading project map');
-    expect(sessionLinks).toHaveBeenCalledTimes(1);
-    useAppStore.setState({ panel: undefined });
   });
 
   it('renders causal freshness banners for concurrent-collision, superseded-by-session, and head-drifted while staying silent when current', () => {
@@ -3340,262 +3286,3 @@ describe('SessionCanvas', () => {
     expect(fullTestHtml).toContain('session-verified-mark');
   });
 });
-
-interface MiniListener {
-  fn: (event: unknown) => void;
-  capture: boolean;
-}
-
-class MiniDomNode {
-  readonly nodeType: number;
-  readonly tagName: string;
-  readonly nodeName: string;
-  namespaceURI = 'http://www.w3.org/1999/xhtml';
-  childNodes: MiniDomNode[] = [];
-  parentNode: MiniDomNode | null = null;
-  ownerDocument: unknown = null;
-  nodeValue: string | null = null;
-  attributes = new Map<string, string>();
-  listeners: Record<string, MiniListener[]> = {};
-  style: Record<string, unknown> = {
-    setProperty(k: string, v: string) {
-      (this as Record<string, unknown>)[k] = v;
-    },
-    removeProperty(k: string) {
-      delete (this as Record<string, unknown>)[k];
-    },
-  };
-
-  constructor(nodeType: number, tagName = '') {
-    this.nodeType = nodeType;
-    this.tagName = tagName.toUpperCase();
-    this.nodeName = this.tagName || (nodeType === 8 ? '#comment' : '#text');
-  }
-
-  get firstChild(): MiniDomNode | null {
-    return this.childNodes[0] ?? null;
-  }
-
-  get nextSibling(): MiniDomNode | null {
-    if (!this.parentNode) return null;
-    const idx = this.parentNode.childNodes.indexOf(this);
-    return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null;
-  }
-
-  get textContent(): string {
-    if (this.nodeType === 3) return this.nodeValue ?? '';
-    if (this.nodeType === 8) return '';
-    return this.childNodes.map((c) => c.textContent).join('');
-  }
-
-  set textContent(val: string) {
-    if (this.nodeType === 3) {
-      this.nodeValue = String(val);
-      return;
-    }
-    this.childNodes = [];
-    if (val !== '') {
-      const textNode = new MiniDomNode(3);
-      textNode.nodeValue = String(val);
-      textNode.ownerDocument = this.ownerDocument;
-      this.appendChild(textNode);
-    }
-  }
-
-  appendChild(child: MiniDomNode): MiniDomNode {
-    if (child.parentNode) child.parentNode.removeChild(child);
-    child.parentNode = this;
-    this.childNodes.push(child);
-    return child;
-  }
-
-  removeChild(child: MiniDomNode): MiniDomNode {
-    const idx = this.childNodes.indexOf(child);
-    if (idx >= 0) {
-      this.childNodes.splice(idx, 1);
-      child.parentNode = null;
-    }
-    return child;
-  }
-
-  insertBefore(child: MiniDomNode, ref: MiniDomNode | null): MiniDomNode {
-    if (!ref) return this.appendChild(child);
-    if (child.parentNode) child.parentNode.removeChild(child);
-    const idx = this.childNodes.indexOf(ref);
-    child.parentNode = this;
-    if (idx >= 0) this.childNodes.splice(idx, 0, child);
-    else this.childNodes.push(child);
-    return child;
-  }
-
-  setAttribute(key: string, value: string): void {
-    this.attributes.set(key, String(value));
-  }
-
-  setAttributeNS(_ns: string | null, key: string, value: string): void {
-    this.attributes.set(key, String(value));
-  }
-
-  removeAttribute(key: string): void {
-    this.attributes.delete(key);
-  }
-
-  getAttribute(key: string): string | null {
-    return this.attributes.get(key) ?? null;
-  }
-
-  focus(): void {}
-
-  addEventListener(type: string, fn: (event: unknown) => void, capture?: boolean): void {
-    const list = this.listeners[type] ?? [];
-    list.push({ fn, capture: Boolean(capture) });
-    this.listeners[type] = list;
-  }
-
-  removeEventListener(type: string, fn: (event: unknown) => void, capture?: boolean): void {
-    this.listeners[type] = (this.listeners[type] ?? []).filter(
-      (item) => !(item.fn === fn && item.capture === Boolean(capture)),
-    );
-  }
-
-  dispatchClick(): void {
-    const path: MiniDomNode[] = [];
-    let cur: MiniDomNode | null = this;
-    while (cur) {
-      path.push(cur);
-      cur = cur.parentNode;
-    }
-    const ev = {
-      type: 'click',
-      bubbles: true,
-      cancelable: true,
-      target: this,
-      srcElement: this,
-      currentTarget: null as MiniDomNode | null,
-      defaultPrevented: false,
-      metaKey: false,
-      ctrlKey: false,
-      preventDefault() {
-        this.defaultPrevented = true;
-      },
-      stopPropagation() {},
-    };
-    for (const node of [...path].reverse()) {
-      ev.currentTarget = node;
-      for (const l of (node.listeners.click ?? []).filter((x) => x.capture)) l.fn(ev);
-    }
-    for (const node of path) {
-      ev.currentTarget = node;
-      for (const l of (node.listeners.click ?? []).filter((x) => !x.capture)) l.fn(ev);
-    }
-  }
-
-  findAll(predicate: (node: MiniDomNode) => boolean, acc: MiniDomNode[] = []): MiniDomNode[] {
-    if (this.nodeType === 1 && predicate(this)) acc.push(this);
-    for (const child of this.childNodes) child.findAll(predicate, acc);
-    return acc;
-  }
-
-  get innerHTML(): string {
-    if (this.nodeType === 3) return escapeHtml(this.nodeValue ?? '');
-    if (this.nodeType === 8) return '';
-    return this.childNodes.map((c) => c.outerHTML).join('');
-  }
-
-  get outerHTML(): string {
-    if (this.nodeType === 3) return escapeHtml(this.nodeValue ?? '');
-    if (this.nodeType === 8) return '';
-    const tag = this.tagName.toLowerCase();
-    const attrs = [...this.attributes.entries()]
-      .map(([k, v]) => `${k}="${escapeAttr(v)}"`)
-      .join(' ');
-    const open = attrs ? `<${tag} ${attrs}>` : `<${tag}>`;
-    return `${open}${this.innerHTML}</${tag}>`;
-  }
-}
-
-class MiniIFrameElement extends MiniDomNode {}
-
-function escapeHtml(raw: string): string {
-  return raw.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-}
-
-function escapeAttr(raw: string): string {
-  return escapeHtml(raw).replaceAll('"', '&quot;');
-}
-
-async function mountWithMiniDom(element: React.ReactElement) {
-  const doc = {
-    nodeType: 9,
-    documentElement: new MiniDomNode(1, 'html'),
-    body: new MiniDomNode(1, 'body'),
-    activeElement: null,
-    defaultView: null as unknown,
-    createElement(tag: string) {
-      const n = new MiniDomNode(1, tag);
-      n.ownerDocument = doc;
-      return n;
-    },
-    createElementNS(ns: string, tag: string) {
-      const n = new MiniDomNode(1, tag);
-      n.namespaceURI = ns;
-      n.ownerDocument = doc;
-      return n;
-    },
-    createTextNode(text: string) {
-      const n = new MiniDomNode(3);
-      n.nodeValue = String(text);
-      n.ownerDocument = doc;
-      return n;
-    },
-    createComment(text: string) {
-      const n = new MiniDomNode(8);
-      n.nodeValue = String(text);
-      n.ownerDocument = doc;
-      return n;
-    },
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  doc.documentElement.ownerDocument = doc;
-  doc.body.ownerDocument = doc;
-
-  const win = {
-    document: doc,
-    navigator: { userAgent: 'node' },
-    HTMLElement: MiniDomNode,
-    HTMLIFrameElement: MiniIFrameElement,
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  doc.defaultView = win;
-
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('window', win);
-  vi.stubGlobal('document', doc);
-  vi.stubGlobal('navigator', win.navigator);
-  vi.stubGlobal('HTMLElement', MiniDomNode);
-  vi.stubGlobal('HTMLIFrameElement', MiniIFrameElement);
-
-  const container = doc.createElement('div');
-  doc.body.appendChild(container);
-  const root = createRoot(container as unknown as Element);
-
-  await act(async () => {
-    root.render(element);
-  });
-
-  // The whole body, because a surface that has to clear the toolbar is put there and not in the root.
-  return {
-    html: () => doc.body.innerHTML,
-    findByAttr: (attr: string, value: string) =>
-      doc.body.findAll((el) => el.getAttribute(attr) === value)[0],
-    findButtonByText: (text: string) =>
-      doc.body.findAll((el) => el.tagName === 'BUTTON' && el.textContent.trim() === text)[0],
-    unmount: async () => {
-      await act(async () => {
-        root.unmount();
-      });
-    },
-  };
-}

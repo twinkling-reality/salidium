@@ -58,3 +58,47 @@ describe('the words of an agent on the page', () => {
       expect(words(text)).toBe(text);
   });
 });
+
+describe('the last request and the last answer', () => {
+  const REQUEST = { text: 'Add studio lenses.', at: '2026-04-01T12:03:00.000Z' };
+  const turn = (id: number, lastMessage?: string) => ({
+    startedAt: `2026-04-01T12:0${id}:00.000Z`,
+    endedAt: `2026-04-01T12:0${id}:50.000Z`,
+    lastMessage,
+  });
+  const exchange = (turns: object[], { ask = REQUEST, status = 'ended' } = {}) =>
+    renderToStaticMarkup(
+      <LastExchange view={{ turns, strip: { status }, report: { ask } } as never} />,
+    );
+
+  it('stand there whole, with headings, lists, tables and code set as such', () => {
+    const request = `Add studio lenses.\n\n${'Keep every name as it is. '.repeat(30)}THE END`;
+    const answer = `## Done\n\n${'The lenses are in. '.repeat(100)}\n\n- \`App.tsx\` has **both**\n\n| Test | Result |\n|---|---|\n| lens | passed |\n\n\`\`\`\nnpm test\n\`\`\`\n\nNot pushed.`;
+    const html = exchange([turn(3, answer)], { ask: { ...REQUEST, text: request } });
+    expect(html).toContain(request);
+    expect(html).toContain('The lenses are in. '.repeat(100).trim());
+    for (const part of [
+      '<h3>Done</h3>',
+      '<code>App.tsx</code> has <strong>both</strong>',
+      '<th>Result</th>',
+      '<td>passed</td>',
+      '<pre>npm test</pre>',
+      '<p>Not pushed.</p>',
+    ])
+      expect(html).toContain(part);
+  });
+
+  it('say when the last request has no recorded answer, and whose answer stands there then', () => {
+    const open = [turn(0, 'The first part is in.'), turn(3)];
+    expect(exchange(open)).toContain('No answer to this request is recorded.');
+    expect(exchange(open)).toMatch(/Answer to an earlier request.*The first part is in\./);
+    expect(exchange(open, { status: 'working' })).toContain(
+      'No answer to this request is recorded yet.',
+    );
+    const answered = exchange([turn(0, 'The first part is in.'), turn(3, 'All of it is in.')], {
+      status: 'working',
+    });
+    expect(answered).toMatch(/Last answer.*All of it is in\./);
+    expect(answered).not.toMatch(/No answer|earlier|The first part/);
+  });
+});
