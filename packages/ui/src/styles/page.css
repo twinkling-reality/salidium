@@ -1095,6 +1095,13 @@
   }
 }
 
+/* A phone has no keys. */
+@media (max-width: 899px) and (hover: none) {
+  .sp-menu :is(kbd, [role="menuitemcheckbox"]) {
+    display: none;
+  }
+}
+
 /*
  * On a phone the record stands right after the first words of the answer. What can be pressed is 36
  * pixels high. In running text the pressed area reaches a little into the lines above and below.

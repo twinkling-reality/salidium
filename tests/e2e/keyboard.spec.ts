@@ -66,7 +66,7 @@ test('the menu works by keyboard and stays on a small screen', async ({ page, da
   await openSalidium(page, daemon);
   const button = more(page);
   const menu = page.getByRole('menu', { name: LABELS.more });
-  const items = menu.getByRole('menuitem');
+  const items = menu.locator('[role^="menuitem"]:visible');
   await button.focus();
   await page.keyboard.press('Enter');
   await expect(items.first()).toBeFocused();
