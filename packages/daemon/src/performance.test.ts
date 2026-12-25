@@ -2,32 +2,28 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventBuilder } from '@salidium/core/testing';
-import type { CanonicalEvent } from '@salidium/protocol';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { CanonicalEvent, SessionLines, SessionSummary } from '@salidium/protocol';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from './daemon.ts';
+import { PageRoutes } from './server/pageRoutes.ts';
 import { SessionPages, storedRow } from './sessions/sessionPage.ts';
+import { SessionRegistry } from './sessions/sessionRegistry.ts';
+import { SqliteStore } from './storage/sqliteStore.ts';
 
 /**
  * Long-session behaviour: a synthetic session with tens of thousands of events must ingest at
- * a live-friendly rate, keep the latest state cheap to read, reconstruct history quickly, and not
- * bloat storage. Thresholds are generous (CI machines vary) but catch regressions in kind.
+ * a live-friendly rate, open its page without reading it all again, and not bloat storage.
+ * Thresholds are generous (CI machines vary) but catch regressions in kind.
  *
- * Every bound here is a wall clock reading, which on a shared runner measures the machine as well
- * as the code. Bounds are deliberately derived from both idle and CPU-saturated runs; an idle-only
- * bound can pass on a developer laptop and fail in CI for no actionable reason.
+ * What a person waits for, the page of a long session and the list, is held by counts and ratios,
+ * which are the same on every machine. The bounds of the ingest are readings of the wall clock,
+ * which on a shared runner measure the machine as well as the code. So they come from both idle and
+ * CPU-saturated runs; an idle-only bound can pass on a developer laptop and fail in CI for no
+ * actionable reason.
  *
  *   reading                idle     saturated   bound
  *   per event              0.03 ms   0.35 ms     2 ms
  *   one more event (p50)   0.04 ms   0.10 ms     5 ms
- *   snapshot                 16 ms    218 ms     see below
- *   scrub                   106 ms   1069 ms     5000 ms
- *
- * Snapshot is the one bound that could not be set this way. It reads a checkpoint where the scrub
- * replays the log, and that is the property worth testing; but a bound loose enough to survive a
- * loaded runner (1.5 s) is also loose enough for a regression that replays everything (~106 ms) to
- * pass. So it is asserted against the scrub instead. A ratio cancels the machine out: snapshot was
- * 15% of the scrub idle and 20% of it saturated, and a snapshot that stopped using its checkpoint
- * fails the comparison on any hardware, at any load.
  */
 const tmp = mkdtempSync(join(tmpdir(), 'salidium-perf-'));
 let daemon: DaemonHandle;
@@ -71,7 +67,7 @@ afterAll(async () => {
 });
 
 describe('long sessions', () => {
-  it('ingests ~30k events quickly and keeps live/snapshot/scrub paths fast', async () => {
+  it('ingests ~30k events quickly and opens its page without reading them again', async () => {
     const events = buildEvents(300, 48); // ~30k events
     expect(events.length).toBeGreaterThan(28_000);
     const coordinator = daemon.registry.get(SESSION, { cwd: '/repo/perf' });
@@ -111,29 +107,18 @@ describe('long sessions', () => {
     coordinator.flush();
     coordinator.checkpoint();
 
-    // Sampled for the same reason the live path is: at ~20 ms idle this is the shortest reading
-    // here, so it carries the most relative noise, and it is compared against a longer one.
-    const snaps: number[] = [];
-    let snap: ReturnType<typeof daemon.registry.snapshot>;
-    for (let i = 0; i < 5; i++) {
-      const t2 = performance.now();
-      snap = daemon.registry.snapshot(SESSION, 300);
-      snaps.push(performance.now() - t2);
-    }
-    snaps.sort((x, y) => x - y);
-    const snapshotMs = snaps[Math.floor(snaps.length / 2)] ?? 0;
-    expect(snap?.summary.counts.turns).toBe(300);
-    expect(snap?.summary.counts.filesChanged).toBe(17 * 16);
-
-    // Measured once, and deliberately not sampled: a repeated scrub to the same instant is served
-    // from the cache and reads as ~0 ms, which would turn the comparison below into a test that
-    // can only fail. It is also the longer of the two readings, so it carries the least relative
-    // noise, and an unlucky sample makes it larger — which is the safe direction here.
-    const t3 = performance.now();
-    const mid = daemon.registry.stateAtTime(SESSION, '2026-08-16T09:00:00.000Z');
-    const scrubMs = performance.now() - t3;
-    expect(mid?.state.turns.length).toBeGreaterThan(0);
-    expect(mid?.state.turns.length).toBeLessThan(300);
+    // As after a restart: nothing of the session is in memory, and its page is opened.
+    const store = new SqliteStore(join(tmp, 'salidium', 'salidium.db'));
+    const registry = new SessionRegistry(store);
+    const pages = new SessionPages(registry);
+    const fromStore = vi.spyOn(store, 'eventsAfter');
+    const page = pages.page(SESSION);
+    const readAgain = fromStore.mock.results.reduce((sum, { value }) => sum + value.length, 0);
+    pages.close();
+    registry.close();
+    store.close();
+    expect(page?.requests).toBe(300);
+    expect((page?.files.list.length ?? 0) + (page?.files.more ?? 0)).toBe(17 * 16);
 
     const t4 = performance.now();
     const events2 = daemon.registry.eventsAfter(SESSION, -1, undefined, 100_000);
@@ -147,18 +132,15 @@ describe('long sessions', () => {
       perEventUs: Math.round(perEvent * 1000),
       singleEventMedianMs: +singleMs.toFixed(3),
       singleEventWorstMs: +singleWorstMs.toFixed(3),
-      snapshotMs: Math.round(snapshotMs),
-      scrubMs: Math.round(scrubMs),
+      readAgain,
       readAllMs: Math.round(readMs),
       dbMB: +(dbBytes / 1e6).toFixed(1),
     };
     process.stdout.write(`perf ${JSON.stringify(summary)}\n`);
     expect(perEvent).toBeLessThan(2); // per event end to end (reduce + redact + queue)
     expect(singleMs).toBeLessThan(5);
-    // Reading a checkpoint against replaying the log: the comparison is the assertion, and it
-    // holds whatever the machine is doing.
-    expect(snapshotMs).toBeLessThan(scrubMs);
-    expect(scrubMs).toBeLessThan(5000);
+    // The page comes from the last checkpoint and not from the beginning.
+    expect(readAgain).toBeLessThan(events.length / 100);
     expect(dbBytes).toBeLessThan(200 * 1024 * 1024);
   }, 120_000);
 });
@@ -254,5 +236,81 @@ describe('the page of a long session', () => {
     expect([page.turns.length, page.requests]).toEqual([20, 60]);
     expect(page.files.list.length + page.files.more).toBe(1_200);
     expect(page.facts.runs.length + page.facts.more).toBe(1_200);
+  }, 120_000);
+});
+
+describe('the list with 1,000 sessions', () => {
+  const NOW = Date.parse('2026-08-17T08:00:00.000Z');
+  const lists: Array<{ store: SqliteStore; registry: SessionRegistry }> = [];
+  afterAll(() => {
+    for (const { store, registry } of lists) {
+      registry.close();
+      store.close();
+    }
+  });
+
+  /** As the program finds them at its start: in the store with their rows, and none in memory. */
+  function listOf(count: number) {
+    const store = new SqliteStore(join(tmp, `list-${count}.db`));
+    const registry = new SessionRegistry(store, { now: () => NOW });
+    lists.push({ store, registry });
+    const b = new EventBuilder('claude-code:row', '2026-08-16T08:00:00.000Z');
+    registry.ingest('claude-code:row', [
+      b.sessionStarted('/repo/perf'),
+      b.turnStarted('Add the discount'),
+      ...b.edit('e', '/repo/perf/src/pay.ts', 3, 1),
+      ...b.command('c', 'npx vitest run', ' Tests  12 passed (12)', { exitCode: 0 }),
+      b.turnEnded('Done.'),
+    ]);
+    const pages = new SessionPages(registry, { now: () => NOW });
+    const page = pages.page('claude-code:row');
+    const summary = registry.summaryOf('claude-code:row');
+    pages.close();
+    if (!page || !summary) throw new Error('no session');
+    const row = storedRow(page, summary.latestSeq);
+    registry.forget('claude-code:row');
+    store.transaction(() => {
+      for (let n = 0; n < count; n++) {
+        const id = `claude-code:${n}`;
+        store.upsertSession({
+          ...summary,
+          id,
+          providerSessionId: `${n}`,
+          lastEventAt: new Date(NOW - (n + 1) * 60_000).toISOString(),
+        } as SessionSummary);
+        registry.pages.writeRow(id, row);
+      }
+    });
+    return { store, registry };
+  }
+  const ask = (registry: SessionRegistry) =>
+    new PageRoutes(registry, () => NOW).answer(
+      'GET',
+      new URL('http://127.0.0.1/api/sessions/rows'),
+    ) as { body: SessionLines };
+
+  // Work that grows with the square of the sessions comes out at 16.
+  it('opens none of them, and costs at most 6 times as much as with 250', () => {
+    const [quarter, whole] = [listOf(250), listOf(1_000)];
+    const opened = [
+      vi.spyOn(whole.store, 'eventsAfter'),
+      vi.spyOn(whole.registry, 'get'),
+      vi.spyOn(whole.registry, 'readSession'),
+    ];
+    const { ids, sessions } = ask(whole.registry).body;
+    expect([ids.length, sessions.filter((one) => one.row).length]).toEqual([1_000, 1_000]);
+    for (const reading of opened) expect(reading).not.toHaveBeenCalled();
+
+    const costs = { quarter: [] as number[], whole: [] as number[] };
+    for (let i = 0; i < 15; i++)
+      for (const [name, { registry }] of Object.entries({ quarter, whole })) {
+        const before = process.cpuUsage();
+        ask(registry);
+        const { user, system } = process.cpuUsage(before);
+        costs[name as keyof typeof costs].push(user + system);
+      }
+    const least = { quarter: Math.min(...costs.quarter), whole: Math.min(...costs.whole) };
+    process.stdout.write(`list ${JSON.stringify(least)} us\n`);
+    expect(least.whole / least.quarter).toBeLessThanOrEqual(6);
   }, 120_000);
 });
