@@ -16,17 +16,19 @@ export const REFERENCE_PAGES: RawPage[] = [
         [
           ["Turn on explanations with Claude or Codex", "A short summary of the session goes to that agent's provider. See [Explanations](/docs/explanations)."],
           ["Turn on explanations with a local model", "Nothing. The summary goes to Ollama on the same computer."],
-          ["Choose Apply in Personalize", "Your note and the existing Why and How go to the model you chose."],
+          ["Choose Apply in Personalize terms", "Your note and the existing Why and How go to the model you chose."],
+          ["Ask a question and choose Synthesize", "The question and up to 14 KB of what the session recorded go to the model you chose. Without that button, the answer comes from your computer."],
+          ["Pair a phone or a tablet", "That device can read every session. See [Settings and storage](/docs/settings)."],
           ["Choose Export, or write a diagnostic file", "Nothing. A file is saved on your computer. You decide who gets it."],
           ["Give another program a credential", "That program can read your reports. What it does with them is up to that program."],
         ],
       ),
       p(
-        "Two other things can use the network. `npx` downloads the package from npm. `status` and `doctor` start your own Codex to ask whether its hooks are trusted, and give it no session data.",
+        "One more thing uses the network: `npx` downloads the package from npm. Salidium itself never looks for updates.",
       ),
       h("The local server"),
       p(
-        "The page is served from your own computer. Salidium listens only on `127.0.0.1`, normally on port `47822`, so other computers cannot connect. Version 0.9.1 cannot pair with a phone or a second computer.",
+        "The page is served from your own computer. Salidium listens only on `127.0.0.1`, normally on port `47822`, so other computers cannot connect. If you pair a device, a second address opens for paired devices only, and nothing can be changed from there.",
       ),
       p(
         "Reading your data needs a token, and the token changes at each start. It is stored in `~/.salidium` and in your browser. Another program that runs under your user account can read it.",
@@ -37,13 +39,13 @@ export const REFERENCE_PAGES: RawPage[] = [
       ),
       h("Secrets"),
       p(
-        "Before it stores an event, Salidium replaces text that looks like a known kind of key, token or password. If the agent read a file that normally holds credentials, such as `.env` or a private key, the contents are left out.",
+        "Before it stores an event, Salidium replaces text that looks like a known kind of key, token or password. If the agent read a file that normally holds credentials, such as `.env` or a private key, the contents are left out. The same goes for what a command prints of such a file or writes into it, and for a command that prints a sign-in key.",
       ),
       note(
-        "This does not catch everything. A password in a normal sentence, for example, is stored as it is. The agent's own session files are not changed.",
+        "This does not catch everything. A password in a normal sentence, for example, or a file that a script of its own reads, is stored as it is. The agent's own session files are not changed.",
       ),
       p(
-        "Version 0.9.1 finds more kinds of keys than 0.9.0, also in the lines of a changed file. Sessions that 0.9.0 stored keep the text they have. If one of them shows a key, delete that session.",
+        "Sessions from an older version are cleaned once with the same rules after the update. If a session still shows a key, change the key first, then delete the session.",
       ),
       h("Your repository"),
       p(
@@ -54,16 +56,19 @@ export const REFERENCE_PAGES: RawPage[] = [
       ),
       h("Delete sessions"),
       terms([
-        ["One session", "Choose Delete Session, the bin above its report."],
-        ["One project", "Run `npx salidium storage forget --project PATH`."],
-        ["Everything", "Choose Delete All Sessions in Ingest & Storage, or run `npx salidium storage forget --all`. Your settings and hooks stay."],
-        ["Old sessions", "Stop Salidium, then run `npx salidium retention 90`. You can also use 30, 365 or `forever`, which is the default. To delete the old ones at once, run `npx salidium retention apply` next."],
+        ["One session", "Choose Delete session in the menu More session actions, or run `npx salidium forget ID`."],
+        ["One project", "Choose Delete beside it in Settings, Storage, or run `npx salidium storage forget --project PATH`."],
+        ["Everything", "Choose Clear history in Settings, Storage, or run `npx salidium storage forget --all`. Your settings and hooks stay."],
+        ["Old sessions", "Choose Keep session history in Settings, Storage, or run `npx salidium config set retention.days 90`. You can also use 30, 365 or `forever`, which is the default."],
       ]),
       p(
-        "The two `storage forget` commands first only show what they would delete. Add `--yes` to delete.",
+        "The page asks before it deletes. The commands first only show what they would delete. Add `--yes` to delete.",
       ),
       p(
-        "Salidium does not import a deleted session again. If you go on in it with your agent, the new work is not recorded either, and Collection ledger in Ingest & Storage says so. A session that was deleted because it was too old is different: when you go on in it, Salidium records the new work and leaves the old part out.",
+        "A deleted session leaves every list at once, and what it recorded is then erased from the file in small steps. If Salidium is stopped in the middle, it goes on at the next start.",
+      ),
+      p(
+        "Salidium does not import a deleted session again. If you go on in it with your agent, the new work is not recorded either, and Collection gaps in Settings, Storage says so. A session that was deleted because it was too old is different: when you go on in it, Salidium records the new work and leaves the old part out.",
       ),
       p(
         "Deleting removes Salidium's copy only. The file your agent wrote stays, and so does anything already sent to a provider. To give the freed space back to the disk, run `npx salidium storage compact`.",
