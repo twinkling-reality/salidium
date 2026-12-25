@@ -16,6 +16,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         [
           ["Turn on explanations with Claude or Codex", "A short summary of the session goes to that agent's provider. See [Explanations](/docs/explanations)."],
           ["Turn on explanations with a local model", "Nothing. The summary goes to Ollama on the same computer."],
+          ["Press Ask another agent", "The conversation of that session, with known kinds of secrets removed, and the files the agent reads go to Anthropic. The button is there only if explanations are turned on."],
           ["Choose Copy the question, and paste it into a chat", "Nothing at first. In that chat, the text goes to the provider of the agent, like everything you write there."],
           ["Pair a phone or a tablet", "That device can read every session. See [Settings and storage](/docs/settings)."],
           ["Choose Save as a file, or write a diagnostic file", "Nothing. A file is saved on your computer. You decide who gets it."],

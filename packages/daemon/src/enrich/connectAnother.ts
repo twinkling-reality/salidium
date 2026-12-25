@@ -15,10 +15,9 @@ import { storeIsLocked, writeFailure } from '../storage/writeFailure.ts';
 import { type AskHands, createAnotherAgent } from './askAnother.ts';
 
 /**
- * Whether another agent is started at all. Off until one has answered with the login of a person.
- * Until then each page offers the question to copy.
+ * Whether another agent is started at all. Where it cannot be, the page offers the question to copy.
  */
-export const ASKS_ANOTHER_AGENT = false;
+export const ASKS_ANOTHER_AGENT = true;
 
 /** The version of the rules for secrets as a number that rises with it: `2026-12-24.5`. */
 export function rulesNumber(version: string = REDACTION_VERSION): number {

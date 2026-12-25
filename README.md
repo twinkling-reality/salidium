@@ -22,8 +22,12 @@ explanation of why and how the work was done. This is off until you turn it on, 
 asks. It sends a bounded, redacted excerpt through your installed agent CLI, which may contact its
 provider.
 
-Salidium does not decide whether the work is complete or correct. For that, the page gives you a
-question to paste into a new chat with another agent, which compares the files with your request.
+Salidium does not decide whether the work is complete or correct. For that, **Ask another agent** on
+the page of a session starts a second agent in your own Claude Code. It compares the files with your
+request and can change nothing. It starts only when you press the button, sends the conversation and
+the files it reads to Anthropic, and counts toward your usage. The button is there for sessions of
+Claude Code on a Mac once you have turned explanations on. Everywhere else the page gives you the
+question to paste into a new chat.
 
 Local operations are available through the interface and CLI: queue and storage readings are exact
 when safely observable and explicitly unavailable rather than partial, while health trends remain
