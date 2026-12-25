@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   type AuthRealm,
   getAuthRealm,
@@ -58,6 +58,7 @@ export function App() {
   const api = useAppStore((s) => s.api);
   const setToken = useAppStore((s) => s.setToken);
   const authRejected = useAppStore((s) => s.authRejected);
+  const takeSavedKey = useAppStore((s) => s.takeSavedKey);
   const syncStoredAppearance = useAppStore((s) => s.syncStoredAppearance);
   const loadExplainer = useAppStore((s) => s.loadExplainer);
   const loadPersonalization = useAppStore((s) => s.loadPersonalization);
@@ -81,6 +82,20 @@ export function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, [syncStoredAppearance]);
 
+  // The same with a new key, which one tab gets after a restart. A tab that rested meanwhile may have
+  // heard nothing of it, so it looks once more when it is seen again.
+  useEffect(() => {
+    const onSeen = () => {
+      if (document.visibilityState === 'visible') takeSavedKey();
+    };
+    window.addEventListener('storage', takeSavedKey);
+    document.addEventListener('visibilitychange', onSeen);
+    return () => {
+      window.removeEventListener('storage', takeSavedKey);
+      document.removeEventListener('visibilitychange', onSeen);
+    };
+  }, [takeSavedKey]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
@@ -92,12 +107,22 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  if (!api) return <Gate authRejected={authRejected} onToken={setToken} />;
-  return <Pages hash={hash} now={now} replace={replace} />;
+  const isWaiting = !api || authRejected !== false;
+  return (
+    <>
+      {api && (
+        // While the gate asks for a new key, the pages rest behind it with all that is open in them.
+        <Activity mode={isWaiting ? 'hidden' : 'visible'}>
+          <Pages hash={hash} now={now} replace={replace} />
+        </Activity>
+      )}
+      {isWaiting && <Gate authRejected={authRejected} onToken={setToken} />}
+    </>
+  );
 }
 
 /**
- * The gate: the whole application until a token arrives.
+ * The gate: all that is seen of the application until a token arrives.
  *
  * It is a page rather than a dialog. It was a card — charcoal, rounded, drop-shadowed — sitting
  * 12vh down an otherwise empty window: measured at 1280x800, 200 px of card with 504 px of nothing

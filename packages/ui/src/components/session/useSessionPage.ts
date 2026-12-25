@@ -147,6 +147,7 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
   /** What the person pressed last in the page, or the place to which a press led. */
   const touched = useRef<HTMLElement>(undefined);
   const pacing = useRef<ReturnType<typeof pace>>(undefined);
+  const depth = useRef(0);
 
   const take = useCallback((next: SessionPage) => {
     known.current.page = next;
@@ -156,7 +157,8 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
 
   useEffect(() => {
     const stop = new AbortController();
-    known.current = {};
+    // With a new key it asks for the whole page again. What is shown stays until the answer is there.
+    known.current = { page: known.current.page };
     const ask = async () => {
       try {
         const next = await client.page(id, known.current.version, stop.signal);
@@ -213,6 +215,16 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
     return () => {
       at.removeEventListener('click', onTouch);
       at.removeEventListener('focusin', onTouch);
+    };
+  }, [main]);
+
+  // Behind the gate the page is not drawn, and then a browser may forget how far down it was.
+  useLayoutEffect(() => {
+    const at = main.current;
+    if (!at) return;
+    at.scrollTop = depth.current;
+    return () => {
+      depth.current = at.scrollTop;
     };
   }, [main]);
 

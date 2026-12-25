@@ -17,6 +17,7 @@ import {
   getAuthRealm,
   lostAccess,
   setAuthRealm as persistAuthRealm,
+  savedOwnerKey,
   tokenAccepted,
   tokenRefused,
 } from '../api/client.ts';
@@ -98,6 +99,8 @@ interface AppState {
   authRealm: AuthRealm;
 
   setToken(token: string, realm?: AuthRealm): void;
+  /** A window that waits for a key takes the one that another window was given. */
+  takeSavedKey(): void;
   unauthorized(): void;
   loadExplainer(): void;
   loadCollection(): void;
@@ -201,10 +204,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       operationsActionError: undefined,
     });
   },
+  takeSavedKey: () => {
+    const { api, authRejected } = get();
+    if (authRejected === 'companion-readonly' || (api && !authRejected)) return;
+    const saved = savedOwnerKey();
+    // The key that was refused here would be refused again.
+    if (saved && saved !== api?.authToken) get().setToken(saved, 'owner');
+  },
   unauthorized: () => {
-    const refused = get().api;
-    if (!refused) return;
-    const rejectedRealm = get().authRealm;
+    const { api: refused, authRealm: rejectedRealm, authRejected } = get();
+    if (!refused || authRejected) return;
     const saved = tokenRefused(refused.authToken);
     if (saved) {
       get().setToken(saved, getAuthRealm());
@@ -213,10 +222,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     personalizationLoadGeneration++;
     operationsLoadGeneration++;
     set({
-      api: undefined,
+      // The owner finds what was open again once there is a new key. A device without access keeps nothing.
+      ...(rejectedRealm === 'owner' ? {} : { api: undefined, rawOpen: undefined }),
       authRealm: 'owner',
       authRejected: rejectedRealm,
-      rawOpen: undefined,
       explainer: undefined,
       operations: undefined,
       collectionInfo: undefined,

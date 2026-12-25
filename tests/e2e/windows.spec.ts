@@ -1,5 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { LABELS } from '../../packages/core/dist/facts/index.js';
+import { EventBuilder } from '../../packages/core/dist/testing/eventBuilders.js';
+import { startDaemon } from '../../packages/daemon/dist/index.js';
 import { expect, openAddress, pageAddress, test } from './fixtures.ts';
 
 /*
@@ -91,4 +97,110 @@ test('a list that nobody saw for a while stands in order when it is seen again',
   goesOn(c, 'Go on before the eyes again.');
   await expect(row(c)).toContainText('the eyes again');
   expect(await order()).toEqual([b, a, c]);
+});
+
+test('after a new start one window gets the new key, and the others go on where they were', async ({
+  context,
+}) => {
+  test.slow();
+  const folder = await mkdtemp(join(tmpdir(), 'salidium-new-key-'));
+  const start = (port: number) =>
+    startDaemon({
+      home: join(folder, 'home'),
+      userHome: folder,
+      port,
+      historyDays: 0,
+      gitEnrichment: false,
+      providers: [],
+      logLevel: 'silent',
+      uiDist: fileURLToPath(new URL('../../packages/ui/dist', import.meta.url)),
+    });
+  let daemon = await start(0);
+  const { port } = daemon;
+  try {
+    const id = 'claude-code:goes-on';
+    const agent = new EventBuilder(id, new Date().toISOString());
+    const files = Array.from({ length: 30 }, (_, at) => `/repo/shop/src/part-${at}.ts`);
+    daemon.registry.ingest(
+      id,
+      [
+        agent.sessionStarted('/repo/shop'),
+        agent.turnStarted('Round every price to whole cents.'),
+        ...files.flatMap((path, at) => agent.edit(`edit-${at}`, path, 3, 1)),
+        agent.turnEnded('Every price is rounded to whole cents now.'),
+      ],
+      { cwd: '/repo/shop' },
+    );
+    daemon.registry.flush(id);
+    const asked: string[] = [];
+    const open = async (hash: string) => {
+      const page = await context.newPage();
+      page.on('request', (request) => asked.push(request.url()));
+      await openAddress(page, `http://127.0.0.1:${port}/${hash}?token=${daemon.token}`);
+      return page;
+    };
+    const gate = (page: Page) => page.locator('.gate-title');
+    const folds = (page: Page) =>
+      page
+        .locator('main details')
+        .evaluateAll((all) => all.map((one) => 'open' in one && one.open));
+
+    const list = await open('#/');
+    const word = list.getByRole('searchbox', { name: LABELS.find });
+    await word.fill('cents');
+    await expect(list.locator('mark')).toHaveText(['cents']);
+    const session = await open(`#/s/${encodeURIComponent(id)}`);
+    const main = session.locator('main');
+    await expect(main).toContainText('is rounded to whole cents now');
+    await main.locator('summary').first().click();
+    await main.evaluate((one) => one.scrollTo(0, 120));
+    await expect(main).toHaveJSProperty('scrollTop', 120);
+    const before = await folds(session);
+    expect(before).toContain(true);
+    await press(session, LABELS.more).click();
+    await session.getByRole('menuitem', { name: LABELS.delete }).click();
+    await expect(session.getByRole('dialog')).toBeVisible();
+    // This one hears nothing, like a window that rests.
+    const deaf = await context.newPage();
+    await deaf.addInitScript(() =>
+      window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true),
+    );
+    await openAddress(deaf, `http://127.0.0.1:${port}/#/?token=${daemon.token}`);
+    await expect(deaf.locator('.sp-row')).toHaveCount(1);
+
+    await daemon.stop();
+    daemon = await start(port);
+    for (const page of [list, session, deaf])
+      await expect(gate(page)).toHaveText('Reconnect to Salidium', { timeout: 30_000 });
+    // Nothing of the page is left over the gate, and nobody deletes anything through it.
+    await expect(session.getByRole('dialog')).toHaveCount(0);
+    await expect(main).toBeHidden();
+
+    const third = await open('#/');
+    await expect(third.locator('.sp-row')).toHaveCount(1);
+    await expect(gate(list)).toHaveCount(0);
+    await expect(word).toHaveValue('cents');
+    await expect(list.locator('mark')).toHaveText(['cents']);
+    await expect(gate(session)).toHaveCount(0);
+    await expect(main).toContainText('is rounded to whole cents now');
+    expect(await folds(session)).toEqual(before);
+    await expect(main).toHaveJSProperty('scrollTop', 120);
+    await expect(session.getByRole('dialog')).toHaveCount(0);
+
+    await expect(gate(deaf)).toBeVisible();
+    await turn(deaf, 'visible');
+    await expect(deaf.locator('.sp-row')).toHaveCount(1);
+    await expect(gate(deaf)).toHaveCount(0);
+    // They hear again what happens.
+    daemon.registry.ingest(id, [agent.turnStarted('Now the taxes.'), agent.turnEnded('Done.')], {
+      cwd: '/repo/shop',
+    });
+    daemon.registry.flush(id);
+    for (const page of [list, session, deaf])
+      await expect(page.locator('body')).toContainText('Now the taxes.');
+    expect(asked.filter((url) => url.includes('/api/') && url.includes(daemon.token))).toEqual([]);
+  } finally {
+    await daemon.stop();
+    await rm(folder, { recursive: true, force: true });
+  }
 });

@@ -596,6 +596,14 @@ function savedToken(): string | undefined {
   return localStorage.getItem(ALT_TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY) ?? undefined;
 }
 
+/**
+ * The saved key, when it is the owner's. Every start of the daemon makes a new one, and one tab gets
+ * it for all. A paired device keeps its own key and is paired again by its own link.
+ */
+export function savedOwnerKey(): string | undefined {
+  return getAuthRealm() === 'owner' ? savedToken() : undefined;
+}
+
 function takeFromLink(token: string, realm: AuthRealm): void {
   const saved = savedToken();
   if (saved && saved !== token) unproven = { token, realm };

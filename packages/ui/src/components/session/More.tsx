@@ -1,6 +1,6 @@
 import { copiedForAgent, copiedRecord, LABELS } from '@salidium/core/facts';
 import type { SessionPage } from '@salidium/protocol';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { copyText } from '../../lib/copy.ts';
 import { downloadSessionExport } from '../../lib/sessionExport.ts';
 import { SETTINGS_KEY } from '../../lib/shortcuts.ts';
@@ -61,6 +61,8 @@ export function More({
     leftAt = undefined;
     if (isBack) button.current?.focus({ preventScroll: true });
   }, []);
+  // The question whether to delete stands over the whole window, and so it would over the gate.
+  useLayoutEffect(() => () => setDeleting(false), []);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2_000);

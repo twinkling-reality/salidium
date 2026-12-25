@@ -118,7 +118,6 @@ describe('a link with a key the daemon refuses', () => {
     expect(useAppStore.getState().authRejected).toBe(false);
 
     await Promise.allSettled([useAppStore.getState().api?.info()]);
-    expect(useAppStore.getState().api).toBeUndefined();
     expect(useAppStore.getState().authRejected).toBe('owner');
   });
 
@@ -151,6 +150,66 @@ describe('a link with a key the daemon refuses', () => {
 
     refuse(GOOD);
     expect(await reloaded()).toMatchObject({ authRejected: false, authRealm: 'owner' });
+  });
+});
+
+describe('a window that waits for a key', () => {
+  const [OLD, NEW] = ['aaaabbbbccccdddd', 'ffffeeeeddddcccc'];
+  const state = () => useAppStore.getState();
+
+  beforeEach(() => localStorage.clear());
+
+  it('takes the one that another window was given, with what was open in it', async () => {
+    const { rememberToken } = await import('../api/client.ts');
+    rememberToken(OLD);
+    state().setToken(OLD);
+    state().openRaw('session', 'record');
+    state().unauthorized();
+    const refused = state();
+    expect(refused.authRejected).toBe('owner');
+    state().takeSavedKey();
+    expect(state()).toBe(refused);
+    // Another window tries the old one. It would be refused here again.
+    rememberToken(OLD);
+    state().takeSavedKey();
+    expect(state()).toBe(refused);
+
+    rememberToken(NEW);
+    state().takeSavedKey();
+    expect(state()).toMatchObject({ authRejected: false, authRealm: 'owner' });
+    expect(state().api?.authToken).toBe(NEW);
+    expect(state().rawOpen).toEqual({ sessionId: 'session', eventId: 'record' });
+    // It waits no more, whatever is saved later.
+    const { api } = state();
+    rememberToken(OLD);
+    state().takeSavedKey();
+    expect(state().api).toBe(api);
+  });
+
+  it('takes it also when it never had one', async () => {
+    const { rememberToken } = await import('../api/client.ts');
+    rememberToken(NEW);
+    state().takeSavedKey();
+    expect(state().api?.authToken).toBe(NEW);
+  });
+
+  it('leaves the key of a paired device alone, and such a device waits for its own link', async () => {
+    const { rememberToken } = await import('../api/client.ts');
+    const [first, second] = ['salv_9a8b7c6d5e4f3a2b', 'salv_0a1b2c3d4e5f6a7b'];
+    rememberToken(first);
+    state().takeSavedKey();
+    expect(state().api).toBeUndefined();
+
+    state().setToken(first);
+    state().openRaw('session', 'record');
+    state().unauthorized();
+    // What it was shown goes with its access.
+    expect(state()).toMatchObject({ api: undefined, rawOpen: undefined });
+    for (const key of [second, NEW]) {
+      rememberToken(key);
+      state().takeSavedKey();
+      expect(state()).toMatchObject({ api: undefined, authRejected: 'companion-readonly' });
+    }
   });
 });
 

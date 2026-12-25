@@ -257,7 +257,13 @@ export function useFollowedSessions(): void {
       stream: (path, onMessage, onStatus) => api.stream(path, onMessage, onStatus),
     });
   }, [api]);
-  useEffect(() => forgetPlaces, []);
+  useEffect(
+    () => () => {
+      // Behind the gate of the owner the pages only rest. Everything is as it was when they come back.
+      if (useAppStore.getState().authRejected !== 'owner') forgetPlaces();
+    },
+    [],
+  );
 }
 
 /** The name of a session's project, as its page has it. */
