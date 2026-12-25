@@ -187,6 +187,7 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
       <Rows
         box={main}
         groups={groups}
+        now={now}
         byProject={byProject}
         found={shown?.all}
         around={scrolled.session}
@@ -316,7 +317,7 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
       }}
     >
       <FindFromHere />
-      <Rows box={list} groups={groups} current={current} />
+      <Rows box={list} groups={groups} now={now} current={current} />
     </nav>
   );
 }

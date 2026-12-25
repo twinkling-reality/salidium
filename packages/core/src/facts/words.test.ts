@@ -192,6 +192,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'clock',
   'day',
   'moment',
+  'listed',
   'shown',
   'shownOver',
   'shownAt',
@@ -905,6 +906,18 @@ describe('times', () => {
     expect(say.moment('2026-12-23T10:31:00.000Z', asked)).toBe('23 December, 10:31');
     expect(say.moment('2026-12-23T10:31:00.000Z')).toBe('23 December, 10:31');
     expect(say.day('2026-12-24T10:31:00.000Z')).toBe('Thursday 24 December');
+  });
+
+  it('names in a row of the list the month short, and of today the time alone', () => {
+    const now = Date.parse('2026-12-24T12:00:00.000Z');
+    const inJanuary = wordsIn('UTC', Date.parse('2027-01-02T10:00:00.000Z'));
+    const old = '2026-12-23T10:04:00.000Z';
+    expect(say.listed('2026-12-24T10:04:00.000Z', now)).toBe('10:04');
+    expect(say.listed(old, now)).toBe('23 Dec, 10:04');
+    expect(say.listed(old, now, '2026-12-23T18:00:00.000Z')).toBe('10:04');
+    expect(inJanuary.listed(old, Date.parse('2027-01-02T10:00:00.000Z'))).toBe(
+      '23 Dec 2026, 10:04',
+    );
   });
 
   it('names the day where no request with words stands over it', () => {
