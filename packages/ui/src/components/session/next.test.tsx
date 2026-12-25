@@ -1,34 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  type ExamplePage,
-  examplePages,
-  exampleSummary,
-} from '@salidium/core/testing/examplePages';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClient } from '../../api/client.ts';
-import { useAppStore } from '../../store/appStore.ts';
-import { mountWithMiniDom } from '../../testing/miniDom.ts';
+import { examplePages } from '@salidium/core/testing/examplePages';
+import { afterEach, describe, expect, it } from 'vitest';
+import { closePages, openPages as open } from '../../testing/openPages.tsx';
 import { next } from './Next.tsx';
 
 const { passed, failed } = examplePages;
 
-/** The program as it stands with these sessions, and a daemon that answers with their pages. */
-async function open(hash: string, examples: ExamplePage[]) {
-  vi.stubGlobal('fetch', async (path: string) => {
-    const id = /^\/api\/sessions\/([^/?]+)\/page$/.exec(path)?.[1];
-    const found = examples.find(({ page }) => page.id === decodeURIComponent(id ?? ''));
-    return found ? Response.json(found.page) : new Response(null, { status: 404 });
-  });
-  useAppStore.setState({ api: new ApiClient('key') });
-  useAppStore.getState().upsertSessions(examples.map(exampleSummary));
-  return mountWithMiniDom(<next.Page hash={hash} now={Date.now()} />);
-}
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  useAppStore.setState({ api: undefined, sessions: {}, sessionOrder: [], sessionsLoaded: false });
-});
+afterEach(closePages);
 
 describe('the address of the new pages', () => {
   it('is known with a session, without one, and with a key behind it', () => {
@@ -67,7 +46,10 @@ describe('the address of the new pages', () => {
 describe('nothing in the program leads to the new pages', () => {
   const packages = new URL('../../../../', import.meta.url).pathname;
   const sources = readdirSync(packages, { recursive: true, encoding: 'utf8' })
-    .filter((path) => /\/src\/.*\.tsx?$/.test(path) && !/node_modules|\.test\.tsx?$/.test(path))
+    .filter(
+      (path) =>
+        /\/src\/.*\.tsx?$/.test(path) && !/node_modules|\/testing\/|\.test\.tsx?$/.test(path),
+    )
     .map((path) => ({ path, text: readFileSync(join(packages, path), 'utf8') }));
   const having = (pattern: RegExp) =>
     sources.filter(({ text }) => pattern.test(text)).map(({ path }) => path);
@@ -79,5 +61,22 @@ describe('nothing in the program leads to the new pages', () => {
 
   it('loads that file only where the program starts', () => {
     expect(having(/\/Next\.tsx'/)).toEqual(['ui/src/main.tsx']);
+  });
+});
+
+describe('the styles of the new pages', () => {
+  it('name no value that nobody sets, because it would silently be nothing', () => {
+    const ui = new URL('../../', import.meta.url).pathname;
+    const read = (path: string) => readFileSync(join(ui, path), 'utf8');
+    const all = readdirSync(ui, { recursive: true, encoding: 'utf8' })
+      .filter((path) => /\.(css|tsx?)$/.test(path) && !/\.test\.tsx?$/.test(path))
+      .map(read)
+      .join('\n');
+    const set = new Set(
+      Array.from(all.matchAll(/(--[\w-]+)['"\]]*\s*:|['"](--[\w-]+)['"]/g), (m) => m[1] ?? m[2]),
+    );
+    for (const file of ['page', 'below', 'list'])
+      for (const [, name = ''] of read(`styles/${file}.css`).matchAll(/var\((--[\w-]+)\)/g))
+        expect(set, `${name} in ${file}.css`).toContain(name);
   });
 });

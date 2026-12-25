@@ -3,6 +3,7 @@ import {
   type AuthRealm,
   getAuthRealm,
   readToken,
+  readTokenFromHash,
   rememberToken,
   resolveToken,
 } from './api/client.ts';
@@ -127,14 +128,16 @@ export function App({ next }: { next?: NextPages }) {
 
   useEffect(() => {
     const apply = () => {
-      const token = resolveToken();
+      const isKept = useAppStore.getState().api && next?.has(window.location.hash);
+      // On the way from one of the new pages to another the connection stays, unless a key came along.
+      const token = isKept ? readTokenFromHash() : resolveToken();
       if (token) setToken(token, getAuthRealm());
     };
     apply();
     // The CLI may deliver the token via a hash-only navigation on an already-open tab.
     window.addEventListener('hashchange', apply);
     return () => window.removeEventListener('hashchange', apply);
-  }, [setToken]);
+  }, [next, setToken]);
 
   useEffect(() => {
     if (api) {

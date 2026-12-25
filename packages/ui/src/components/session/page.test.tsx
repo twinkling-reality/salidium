@@ -1,0 +1,613 @@
+import { blocks, LABELS, near, plain } from '@salidium/core/facts';
+import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
+import type {
+  After,
+  ChangedFile,
+  Hunk,
+  Run,
+  SessionPage,
+  ShortRun,
+  Words,
+} from '@salidium/protocol';
+import { act, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PageClient } from '../../api/pageClient.ts';
+import { useAppStore } from '../../store/appStore.ts';
+import { mountWithMiniDom } from '../../testing/miniDom.ts';
+import { closePages, openPages } from '../../testing/openPages.tsx';
+import { read, startOf } from './Answer.tsx';
+import { FileLines } from './FileLines.tsx';
+import { AroundPages, Soft, say } from './parts.tsx';
+import { atNow, pace } from './useSessionPage.ts';
+
+const all = Object.entries(examplePages);
+const address = (page: SessionPage) => `#/next/s/${encodeURIComponent(page.id)}`;
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+const textOf = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ENTITIES[name] ?? '');
+/** Only letters and numbers: marks, breaks and signs of a list are set differently on the page. */
+const bare = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** The page of an example, printed, and its text. */
+async function print(example: ExamplePage) {
+  const page = await openPages(address(example.page), [example]);
+  const html = page.html();
+  await page.unmount();
+  return { html, text: textOf(html) };
+}
+
+afterEach(closePages);
+
+describe.each(all)('the page of the example %s', (_, example) => {
+  const { page } = example;
+  const turn = page.turns.at(-1);
+
+  it('shows every word of the last request and of its answer', async () => {
+    const { text } = await print(example);
+    const shown = bare(text);
+    const quoted = [turn?.asked, ...(turn?.added ?? []), turn?.answer, ...(turn?.later ?? [])];
+    const spoke = turn?.answer ? undefined : turn?.spoke;
+    for (const words of [...quoted, spoke, turn?.heard] as Array<Words | undefined>)
+      for (const block of words ? blocks(words) : []) {
+        // A link shows where it leads as well, so its words do not stand side by side.
+        if (!('text' in block) || /\]\(/.test(block.text)) continue;
+        expect(shown).toContain(bare(near(plain(block.text), page)));
+      }
+  });
+
+  it('says who wrote what, and what was recorded', async () => {
+    const { text } = await print(example);
+    const { facts } = page;
+    const runs = facts.runs.flatMap((run) => [
+      ...say.notes(page, run),
+      // With numbers only they stand there, unless they are not the result.
+      ...(run.among || (run.counts && run.end !== 'unknown')
+        ? []
+        : [say.result({ ...run, counts: undefined })]),
+      say.output(run),
+    ]);
+    for (const sentence of [
+      turn && say.asked(page, turn),
+      turn && say.nth(page, turn),
+      turn && say.answered(turn),
+      say.waits(page),
+      say.there(page),
+      say.recorded(page),
+      say.none(facts),
+      say.cutOff(facts),
+      say.numbers(facts),
+      say.files(page.files.sum),
+      say.plan(facts),
+      say.agent(page),
+      ...(facts.runs.length > 0 ? [say.lastRun(facts)] : []),
+      ...runs,
+    ])
+      if (sentence) expect(bare(text)).toContain(bare(sentence));
+  });
+
+  it('is red only where a run printed that something failed', async () => {
+    const { html } = await print(example);
+    const red = [...html.matchAll(/<b class="sp-bad">(.*?)<\/b>/g)].map((hit) =>
+      textOf(hit[1] ?? ''),
+    );
+    // When one of several checks failed and nobody knows which, no check is shown as failed.
+    const failed = (runs: readonly ShortRun[]) =>
+      runs
+        .filter((run) => !run.among)
+        .flatMap((run) => say.results(run))
+        .flatMap((one) => (one.bad ? one.text : []));
+    const last = failed(page.facts.runs);
+    const earlier = failed(page.turns.slice(0, -1).flatMap(({ did }) => did.runs));
+    expect(red).toEqual(expect.arrayContaining(last));
+    expect([...last, ...earlier]).toEqual(expect.arrayContaining(red));
+  });
+});
+
+describe('the last answer', () => {
+  it('stands open, whatever its length', async () => {
+    for (const example of [examplePages.long, examplePages.requests, examplePages.heard]) {
+      const { html } = await print(example);
+      // The answer of an earlier request opens on a press.
+      const [last = ''] = html.split('id="earlier"');
+      const inside = (last.match(/<details|<\/details>|class="sp-part"/g) ?? []).reduce(
+        ({ depth, folded }, sign) => ({
+          depth: depth + (sign === '<details' ? 1 : sign === '</details>' ? -1 : 0),
+          folded: folded || (sign.startsWith('class') && depth > 0),
+        }),
+        { depth: 0, folded: false },
+      );
+      expect(inside, example.page.id).toEqual({ depth: 0, folded: false });
+    }
+  });
+});
+
+describe('the same record', () => {
+  it('gives the same page on any day', async () => {
+    const { page } = examplePages.failed;
+    const on = async (day: string) => {
+      const shown = await openPages(address(page), [examplePages.failed], {
+        now: Date.parse(day),
+      });
+      const html = shown.html();
+      await shown.unmount();
+      return html;
+    };
+    expect(await on('2027-03-14T09:00:00.000Z')).toBe(await on('2026-12-31T23:59:00.000Z'));
+  });
+});
+
+describe('a paired device', () => {
+  it('has nothing that changes something', async () => {
+    const { page } = examplePages.paired;
+    useAppStore.setState({ authRealm: 'companion-readonly' });
+    const shown = await openPages(address(page), [examplePages.paired]);
+    expect(shown.html()).toContain(LABELS.readOnly);
+    for (const press of [LABELS.putAway, LABELS.ask, LABELS.copyQuestion])
+      expect(shown.findButtonByText(press), press).toBeUndefined();
+    expect(textOf(shown.html())).toContain(LABELS.keyMove);
+    expect(textOf(shown.html())).not.toContain(LABELS.keyAway);
+    await shown.unmount();
+  });
+});
+
+describe('a command that cannot be run again', () => {
+  const copies = async (more: Partial<Run>) => {
+    const { page } = examplePages.changedAfter;
+    const runs = page.facts.runs.map((run) => ({ ...run, ...more }));
+    const example = {
+      ...examplePages.changedAfter,
+      page: { ...page, facts: { ...page.facts, runs } },
+    };
+    const shown = await openPages(address(page), [example]);
+    const press = shown.findButtonByText(say.repeat({ ...page.facts.after[0] } as After) ?? '');
+    await shown.unmount();
+    return press !== undefined;
+  };
+
+  it('has no press that copies it', async () => {
+    expect(await copies({})).toBe(true);
+    expect(await copies({ half: true })).toBe(false);
+    expect(await copies({ tool: true })).toBe(false);
+  });
+});
+
+describe('recorded text that wants to deceive', () => {
+  it('shows a sign that turns the direction of writing, and runs nothing', async () => {
+    const { page } = examplePages.passed;
+    const turned = String.fromCharCode(0x202e);
+    const command = `make ${turned}test\nrm -rf /`;
+    const runs = page.facts.runs.map((run) => ({ ...run, command }));
+    const text = `See ${turned}txt.exe and <img src=x onerror=alert(1)> [here](javascript:alert(1)).`;
+    const turns = page.turns.map((turn) => ({ ...turn, answer: { at: page.last ?? '', text } }));
+    const shown = await openPages(address(page), [
+      {
+        ...examplePages.passed,
+        page: { ...page, name: `A ${turned}name`, turns, facts: { ...page.facts, runs } },
+      },
+    ]);
+    // The list beside the page has its own tests.
+    const html = shown.html().replace(/<nav class="side.*?<\/nav>/, '');
+    await shown.unmount();
+    expect(html).not.toContain(turned);
+    expect(html).toContain('[U+202E]txt.exe');
+    // A second command in the next line is not taken for a part of the first one.
+    expect(textOf(html)).toContain('make [U+202E]test ⏎ rm -rf /');
+    expect(html).not.toMatch(/<img|href="javascript/);
+  });
+});
+
+describe('what the page leaves out', () => {
+  it('is always named, with its number', async () => {
+    const { page } = examplePages.changedAfter;
+    const [turn] = page.turns.slice(-1);
+    const [first] = page.facts.after;
+    if (!turn || !first) throw new Error('the example has no request and no run');
+    const less = { perhaps: 11, wrote: 12, others: 13 };
+    const { text } = await print({
+      ...examplePages.changedAfter,
+      page: {
+        ...page,
+        turns: [
+          {
+            ...turn,
+            asked: { text: 'The beginning.', left: 1_021 },
+            answer: { at: turn.answer?.at ?? '', text: 'Done.', left: 1_022 },
+            less: { added: 14, later: 15 },
+          },
+        ],
+        facts: {
+          ...page.facts,
+          more: 16,
+          after: [
+            {
+              ...first,
+              more: 17,
+              perhaps: ['a.ts'],
+              wrote: [{ what: 'make', times: 1 }],
+              others: [{ path: 'b.ts', at: page.last ?? '', session: 'x', tree: 'same' }],
+              less,
+            },
+            ...page.facts.after.slice(1),
+          ],
+          others: [{ path: 'c.ts', at: page.last ?? '', session: 'x', tree: 'same' }],
+          numbers: [{ path: 'd.test.ts', before: 'is(1)', now: 'is(2)' }],
+          uncompared: 23,
+          less: { started: 18, apart: 19, others: 20, numbers: 21, pauses: 22 },
+        },
+        waits: { for: 'answer', since: page.last ?? '', words: 'Which one?', more: 24 },
+        state: 'waits',
+      },
+    });
+    for (const [n, what] of [
+      [11, 'file'],
+      [12, 'command'],
+      [13, 'file'],
+      [14, 'message'],
+      [15, 'message'],
+      [16, 'check'],
+      [17, 'file'],
+      [18, 'check'],
+      [19, 'check'],
+      [20, 'file'],
+      [21, 'number'],
+      [22, 'pause'],
+      [24, 'question'],
+    ] as const)
+      expect(text).toContain(say.andMore(n, what));
+    for (const left of [1_021, 1_022]) expect(text).toContain(say.left({ text: '', left }));
+    expect(text).toContain(say.uncompared({ ...page.facts, uncompared: 23 }));
+  });
+});
+
+describe('two entries that read the same', () => {
+  it('each keep a place of their own', async () => {
+    const { page } = examplePages.failed;
+    const [turn] = page.turns.slice(-1);
+    const [run] = page.facts.runs;
+    if (!turn || !run) throw new Error('the example has no request and no run');
+    const at = page.last ?? '';
+    const twice = <T,>(one: T): T[] => [one, one];
+    const same = { path: 'c.ts', at, session: 'x', tree: 'same' as const };
+    const alike = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { text } = await print({
+      ...examplePages.failed,
+      page: {
+        ...page,
+        turns: [
+          {
+            ...turn,
+            added: twice({ at, text: 'One more thing.' }),
+            answer: { at, text: '> Said before.\n>\n> Said before.' },
+            later: twice({ at, text: 'It goes on.' }),
+          },
+        ],
+        facts: {
+          ...page.facts,
+          runs: [{ ...run, failed: twice({ name: 'TestTotal' }) }, ...page.facts.runs.slice(1)],
+          others: twice(same),
+          numbers: twice({ path: 'd.test.ts', before: 'is(1)', now: 'is(2)' }),
+        },
+      },
+    });
+    for (const words of ['One more thing.', 'Said before.', 'It goes on.', 'TestTotal', 'is(2)'])
+      expect(text.split(words), words).toHaveLength(3);
+    expect(alike).not.toHaveBeenCalled();
+    alike.mockRestore();
+  });
+});
+
+describe('the rest of a long text', () => {
+  it('can be asked for again when it did not come', async () => {
+    const { page } = examplePages.passed;
+    const [turn] = page.turns.slice(-1);
+    if (!turn?.asked) throw new Error('the example has no request');
+    const cut = { ...turn, asked: { ...turn.asked, left: 1_200 } };
+    const whole = { ...turn, asked: { text: 'The request with all of its words.' } };
+    let asked = 0;
+    const shown = await openPages(
+      address(page),
+      [{ ...examplePages.passed, page: { ...page, turns: [cut] } }],
+      {
+        other: (path) => {
+          if (!path.endsWith('/page/turn')) return undefined;
+          asked += 1;
+          return asked === 1 ? new Response(null, { status: 500 }) : Response.json(whole);
+        },
+      },
+    );
+    const load = () =>
+      act(async () => shown.findButtonByText(say.left(cut.asked) ?? '')?.dispatchClick());
+    await load();
+    expect(textOf(shown.html())).not.toContain(whole.asked.text);
+    expect(textOf(shown.html())).toContain(say.notDone('part', 'error'));
+    await load();
+    expect(textOf(shown.html())).toContain(whole.asked.text);
+    await shown.unmount();
+  });
+});
+
+describe('a press that the daemon does not follow', () => {
+  const { page } = examplePages.passed;
+  const pressed = async (away: string | undefined, answer: () => Response) => {
+    const shown = await openPages(
+      address(page),
+      [
+        { ...examplePages.passed, page: { ...page, ...(away ? { away } : {}) } },
+        examplePages.failed,
+      ],
+      { other: (path) => (path.endsWith('/put-away') ? answer() : undefined) },
+    );
+    const name = away ? LABELS.takeBack : LABELS.putAway;
+    await act(async () => shown.findButtonByText(name)?.dispatchClick());
+    const text = textOf(shown.html());
+    await shown.unmount();
+    // The session stays open.
+    expect(text).toContain(say.recorded(page));
+    return text;
+  };
+  const answers = (status: number) => () => new Response(null, { status });
+
+  it('says what may not have happened, and why', async () => {
+    expect(await pressed(undefined, answers(503))).toContain(say.notDone('archive', 'error'));
+    expect(await pressed(undefined, answers(404))).toContain(say.notDone('archive', 'gone'));
+    const lost = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    expect(await pressed(undefined, lost)).toContain(say.notDone('archive', 'offline'));
+    expect(await pressed(page.last, answers(503))).toContain(say.notDone('restore', 'error'));
+  });
+
+  it('says it for what More copies, too', async () => {
+    const [turn] = page.turns.slice(-1);
+    if (!turn?.asked) throw new Error('the example has no request');
+    const cut = { ...turn, asked: { ...turn.asked, left: 1_200 } };
+    const shown = await openPages(
+      address(page),
+      [{ ...examplePages.passed, page: { ...page, turns: [cut] } }],
+      { other: (path) => (path.endsWith('/page/turn') ? answers(500)() : undefined) },
+    );
+    await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
+    await act(async () => shown.findButtonByText(LABELS.copyForAgent)?.dispatchClick());
+    expect(textOf(shown.html())).toContain(say.notDone('part', 'error'));
+    await shown.unmount();
+  });
+});
+
+describe('the lines of a file', () => {
+  const hunk = (line: string): Hunk => ({
+    oldStart: 1,
+    oldLines: 0,
+    newStart: 1,
+    newLines: 1,
+    lines: [`+${line}`],
+  });
+
+  it('are those of its last change, also when all of the one before were shown', async () => {
+    const [file] = examplePages.passed.page.files.list;
+    if (!file) throw new Error('the example changed no file');
+    const first: ChangedFile = { ...file, hunks: [hunk('one')], left: 1 };
+    let change = (_: ChangedFile) => {};
+    function Shown() {
+      const [now, setNow] = useState(first);
+      change = setNow;
+      return <FileLines session="x" file={now} />;
+    }
+    const client = { lines: async () => [hunk('one'), hunk('two')] };
+    const shown = await mountWithMiniDom(
+      <AroundPages
+        value={{ client: client as unknown as PageClient, to: () => '', tell: () => undefined }}
+      >
+        <Shown />
+      </AroundPages>,
+    );
+    await act(async () => shown.findButtonByText(LABELS.allLines)?.dispatchClick());
+    expect(textOf(shown.html())).toContain('two');
+    await act(async () => change({ ...first }));
+    expect(textOf(shown.html())).toContain('two');
+    await act(async () => change({ ...first, at: '2026-12-24T23:59:00Z', hunks: [hunk('three')] }));
+    expect(textOf(shown.html())).toContain('three');
+    expect(textOf(shown.html())).not.toContain('two');
+    await shown.unmount();
+  });
+});
+
+describe('a session that is deleted while its page is open', () => {
+  it('says so, also when the page is asked for once more', async () => {
+    const examples: ExamplePage[] = [examplePages.passed];
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), examples);
+    expect(textOf(shown.html())).toContain(say.recorded(page));
+    examples.pop();
+    const asked = vi.fn(fetch);
+    vi.stubGlobal('fetch', asked);
+    for (const listConnection of ['open', 'reconnecting', 'open'] as const) {
+      asked.mockClear();
+      await act(async () => {
+        useAppStore.setState({ listConnection });
+        await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      });
+      expect(textOf(shown.html()), listConnection).toContain(say.deleted());
+    }
+    expect(shown.findButtonByText(LABELS.putAway)).toBeUndefined();
+    await shown.unmount();
+  });
+});
+
+describe('a page in a form that this window does not know', () => {
+  it('asks to be loaded again', async () => {
+    const { page } = examplePages.passed;
+    const other = { ...examplePages.passed, page: { ...page, format: 2 as 1 } };
+    const shown = await openPages(address(page), [other]);
+    expect(textOf(shown.html())).toContain(say.outdated());
+    expect(shown.findButtonByText(LABELS.reload)).toBeDefined();
+    await shown.unmount();
+  });
+});
+
+describe('the question to another agent', () => {
+  const press = async (example: ExamplePage, name: string) => {
+    const page = await openPages(address(example.page), [example]);
+    const found = page.findButtonByText(name) !== undefined;
+    await page.unmount();
+    return found;
+  };
+
+  it('stands on the page once, and goes along whole when it is copied', async () => {
+    const { page } = examplePages.openCode;
+    const { text } = await print(examplePages.openCode);
+    expect(text.split(say.apart(page) ?? '')).toHaveLength(2);
+    expect(text.split(say.offer(page) ?? '')).toHaveLength(2);
+    expect(say.prompt(page)).toContain(page.turns.at(-1)?.asked?.text);
+  });
+
+  it('is a press where an agent can be started, a copy where none can, and else is not there', async () => {
+    const { passed, noCheck, atWork, askFailed, looking, heard } = examplePages;
+    expect(await press(passed, LABELS.ask)).toBe(true);
+    expect(await press(askFailed, LABELS.ask)).toBe(true);
+    expect(await press(noCheck, LABELS.copyQuestion)).toBe(true);
+    expect(await press(looking, LABELS.stop)).toBe(true);
+    expect(await press(heard, LABELS.copyAnswer)).toBe(true);
+    for (const example of [atWork, looking, heard])
+      expect(await press(example, LABELS.ask)).toBe(false);
+  });
+
+  it('gives each reason why no other agent can be started', async () => {
+    const { page } = examplePages.noCheck;
+    const reasons = [
+      'no-file',
+      'no-program',
+      'no-lock',
+      'wide-folder',
+      'no-folder',
+      'local-only',
+      'paired',
+      'not-this-program',
+      'not-here',
+    ] as const;
+    const told = new Set<string>();
+    for (const because of reasons) {
+      const one = { ...page, ask: { can: 'copy' as const, because, file: '/log.jsonl' } };
+      const { text } = await print({ ...examplePages.noCheck, page: one });
+      expect(text, because).toContain(say.offer(one));
+      expect(text, because).toContain(LABELS.copyQuestion);
+      told.add(say.offer(one) ?? '');
+    }
+    // A paired device has no sentence of its own.
+    expect(told.size).toBe(reasons.length);
+  });
+
+  it('says why no answer came, also for a reason that is not known, and can be asked again', async () => {
+    const { page } = examplePages.askFailed;
+    const told = new Set<string>();
+    for (const failed of ['time', 'ended', 'too-long', 'login', 'stopped', undefined] as const) {
+      const one = { ...page, ask: { can: 'start' as const, state: 'failed' as const, failed } };
+      const { text } = await print({ ...examplePages.askFailed, page: one });
+      expect(text, failed).toContain(say.failure(one));
+      expect(text, failed).toContain(LABELS.ask);
+      told.add(say.failure(one) ?? '');
+    }
+    expect(told.size).toBe(6);
+  });
+
+  it('waits while another one is answered, and names the files that nobody will read', async () => {
+    const { page } = examplePages.passed;
+    const outside = { files: 3, scratch: 0, paths: [] };
+    const free = { ...page, files: { ...page.files, outside } };
+    const { text } = await print({ ...examplePages.passed, page: free });
+    expect(text).toContain(say.unseen(free));
+    const busy = { ...page, ask: { can: 'start' as const, because: 'busy' as const } };
+    expect((await print({ ...examplePages.passed, page: busy })).text).toContain(say.busy(busy));
+    expect(await press({ ...examplePages.passed, page: busy }, LABELS.ask)).toBe(false);
+  });
+});
+
+describe('a long name', () => {
+  it('breaks behind its joints, and a short one stays whole', () => {
+    const lines = (text: string) =>
+      renderToStaticMarkup(<Soft text={text} />)
+        .split('<wbr/>')
+        .map(textOf);
+    expect(lines('src/billing/currency/convertMoney.ts')).toEqual([
+      'src/',
+      'billing/',
+      'currency/',
+      'convertMoney.ts',
+    ]);
+    expect(lines('src/mail.ts')).toEqual(['src/mail.ts']);
+  });
+});
+
+describe('the beginning of an answer', () => {
+  const start = (text: string, page = examplePages.talk.page) => {
+    const answer = read({ text }, page);
+    return [startOf(answer), answer.parts.length];
+  };
+
+  it('holds one more part only while it is a few words', () => {
+    expect(start('Done.\n\nThe mail shows the right day now.')).toEqual([2, 2]);
+    expect(start(`${'word '.repeat(50)}\n\nThe rest.`)).toEqual([1, 2]);
+  });
+
+  it('ends before a title', () => {
+    expect(start('Done.\n\n## Why\n\nThe mail was wrong.')[0]).toBe(1);
+  });
+});
+
+describe('asking for the page again', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('asks at once, then at most once a second, and once more after the last sign', async () => {
+    const asked: number[] = [];
+    const begun = Date.now();
+    const paced = pace(async () => void asked.push(Date.now() - begun));
+    paced.sign(0);
+    await vi.advanceTimersByTimeAsync(0);
+    for (let at = 0; at < 20; at += 1) {
+      paced.sign(1_000);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toEqual([0, 1_000, 2_000, 6_000]);
+    paced.stop();
+  });
+
+  it('never asks twice at the same time, and not after the page is closed', async () => {
+    let answer = () => {};
+    let asked = 0;
+    const paced = pace(() => {
+      asked += 1;
+      return new Promise<void>((done) => {
+        answer = done;
+      });
+    });
+    paced.sign(0);
+    await vi.advanceTimersByTimeAsync(0);
+    paced.sign(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(asked).toBe(1);
+    answer();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(asked).toBe(2);
+    paced.stop();
+    answer();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toBe(2);
+  });
+});
+
+describe('an agent at work', () => {
+  const { page } = examplePages.atWork;
+  const last = Date.parse(page.last ?? '');
+
+  it('is no longer at work when no entry has come for a quarter of an hour', () => {
+    expect(atNow(page, last + 14 * 60_000)).toBe(page);
+    const later = atNow(page, last + 16 * 60_000);
+    expect(later.state).toBe('ended');
+    expect(later.turns.at(-1)?.end).toEqual({ how: 'silent' });
+  });
+});

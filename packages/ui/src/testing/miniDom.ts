@@ -111,7 +111,24 @@ class MiniDomNode {
     return this.attributes.get(key) ?? null;
   }
 
+  hasAttribute(key: string): boolean {
+    return this.attributes.has(key);
+  }
+
   focus(): void {}
+
+  /** These three find nothing. What depends on a selector is tested in a real browser. */
+  querySelector(): null {
+    return null;
+  }
+
+  querySelectorAll(): [] {
+    return [];
+  }
+
+  closest(): null {
+    return null;
+  }
 
   addEventListener(type: string, fn: (event: unknown) => void, capture?: boolean): void {
     const list = this.listeners[type] ?? [];
@@ -222,6 +239,9 @@ export async function mountWithMiniDom(element: ReactElement) {
       n.ownerDocument = doc;
       return n;
     },
+    getElementById(id: string) {
+      return doc.body.findAll((el) => el.getAttribute('id') === id)[0] ?? null;
+    },
     addEventListener() {},
     removeEventListener() {},
   };
@@ -231,6 +251,7 @@ export async function mountWithMiniDom(element: ReactElement) {
   const win = {
     document: doc,
     navigator: { userAgent: 'node' },
+    location: { hash: '' },
     HTMLElement: MiniDomNode,
     HTMLIFrameElement: MiniIFrameElement,
     addEventListener() {},

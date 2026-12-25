@@ -6,7 +6,7 @@ import { test as base, expect } from '@playwright/test';
 import { EventBuilder } from '../../packages/core/dist/testing/eventBuilders.js';
 import { type ExamplePage, exampleSummary } from '../../packages/core/dist/testing/examplePages.js';
 import { type DaemonHandle, startDaemon } from '../../packages/daemon/dist/index.js';
-import type { CanonicalEvent } from '../../packages/protocol/dist/index.js';
+import type { CanonicalEvent, SessionLines } from '../../packages/protocol/dist/index.js';
 
 const PRIMARY_SESSION = 'claude-code:e2e-primary';
 
@@ -240,16 +240,17 @@ export function pageAddress(daemon: BrowserDaemon, session?: string): string {
 
 /**
  * Answers for made-up sessions in the place of the daemon: with them in the list, and with the page
- * of each. `show` puts another answer in the place of one, and the open page hears of it as it does
- * from the daemon.
+ * of each. `show` puts another answer in the place of one, `remove` takes one away, and the open page
+ * hears of it as it does from the daemon.
  */
 export async function answerWith(
   page: import('@playwright/test').Page,
   daemon: BrowserDaemon,
   examples: ExamplePage[],
-): Promise<{ show(example: ExamplePage): void }> {
+): Promise<{ show(example: ExamplePage): void; remove(example: ExamplePage): void }> {
   const answers = new Map(examples.map((example) => [example.page.id, example]));
   const list = () => [...answers.values()].map((example) => exampleSummary(example));
+  let version = 1;
   await page.route(/\/api\/sessions$/, (route) => route.fulfill({ json: list() }));
   // When its key comes a second time, the program asks which of its sessions are still there.
   await page.route(/\/api\/sessions\/search\?/, (route) => {
@@ -258,6 +259,19 @@ export async function answerWith(
       json: { query: '', sessions, matched: sessions.length, total: sessions.length },
     });
   });
+  await page.route(/\/api\/sessions\/rows(?:\?|$)/, (route) => {
+    if (new URL(route.request().url()).searchParams.get('have') === String(version))
+      return route.fulfill({ status: 204 });
+    const sessions = list();
+    const lines: SessionLines = {
+      version: String(version),
+      total: sessions.length,
+      waiting: 0,
+      ids: sessions.map(({ id }) => id),
+      sessions,
+    };
+    return route.fulfill({ json: lines });
+  });
   await page.route(/\/api\/sessions\/[^/]+\/page(?:\?|$)/, (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     const example = answers.get(decodeURIComponent(pathname.split('/')[3] ?? ''));
@@ -265,7 +279,6 @@ export async function answerWith(
     if (searchParams.get('have') === example.page.version) return route.fulfill({ status: 204 });
     return route.fulfill({ json: example.page });
   });
-  let version = 1;
   return {
     show(example) {
       version += 1;
@@ -274,6 +287,11 @@ export async function answerWith(
         page: { ...example.page, version: String(version) },
       });
       daemon.touch(example.page.id);
+    },
+    remove({ page: { id } }) {
+      version += 1;
+      answers.delete(id);
+      daemon.touch(id);
     },
   };
 }
