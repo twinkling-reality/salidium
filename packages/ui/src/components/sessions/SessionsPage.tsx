@@ -165,10 +165,13 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
       : why
         ? say.unfound(listed, all)
         : say.many(all, 'session');
-  const unsearched =
-    answer && (answer.next === undefined ? say.unsearched(answer) : say.searching(answer.of, all));
+  const isWhole = answer?.next === undefined;
+  const unsearched = answer && isWhole ? say.unsearched(answer) : undefined;
+  // Over the rows stands only what explains why there are none, or why more are still to come.
+  const over = answer && !isWhole ? say.searching(answer.of, all) : unsearched;
+  const isOver = !isWhole || answer?.hits.length === 0;
   const notes = shown
-    ? [say.andMore(shown.all.more ?? 0, 'session')]
+    ? [say.andMore(shown.all.more ?? 0, 'session'), isOver ? undefined : unsearched]
     : [say.newest(listed, all), say.reading(waiting)];
   return (
     <>
@@ -187,7 +190,7 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
           </button>
         ))}
       </div>
-      {unsearched && <p className="sp-note">{unsearched}</p>}
+      {isOver && over && <p className="sp-note">{over}</p>}
       <Rows
         box={main}
         groups={groups}

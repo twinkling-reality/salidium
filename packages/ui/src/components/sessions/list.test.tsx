@@ -862,7 +862,13 @@ describe('the search in all sessions', () => {
 
   it('goes on until all sessions are searched, and adds the numbers', async () => {
     const answers: Record<string, Found> = {
-      start: found([hit(passed.page.id)], { of: 250, next: 'x', part: 1, waiting: 4, more: 2 }),
+      start: found([hit(passed.page.id, { text: 'half a cent' })], {
+        of: 250,
+        next: 'x',
+        part: 1,
+        waiting: 4,
+        more: 2,
+      }),
       x: found([hit(failed.page.id)], { of: 50, part: 2, waiting: 4 }),
     };
     const page = await open(summaries, { find: (_, after) => answers[after ?? 'start'] });
@@ -875,8 +881,16 @@ describe('the search in all sessions', () => {
     });
     await page.until(() => textOf(page.html()).includes(say.found(whole)));
     const text = textOf(page.html());
-    expect(text).toContain(say.unsearched(whole));
-    expect(text).toContain(say.andMore(2, 'session'));
+    // What was not searched matters less than what was found, so it is the last to be said.
+    const order = [
+      say.found(whole),
+      'half a cent',
+      say.andMore(2, 'session'),
+      say.unsearched(whole),
+    ];
+    const places = order.map((one) => text.indexOf(one ?? 'none'));
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+    expect(places).not.toContain(-1);
     expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual([
       'GET find?q=cent',
       'GET find?q=cent&after=x',
