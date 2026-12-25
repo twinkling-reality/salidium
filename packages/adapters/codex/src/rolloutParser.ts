@@ -615,9 +615,12 @@ export class CodexRolloutParser implements RecordParser {
           const isWithheld =
             cmds.length === 0 && codeCellTexts(input).some((text) => touchesSensitiveText(text));
           if (isWithheld) this.withheldCells.add(callId);
+          // The mark says that a file may have changed, and the original line is withheld by it.
           const command = cmds.length
             ? cmds.join(' && ')
-            : ((isWithheld ? undefined : input.trim().split('\n')[0]) ?? 'code cell');
+            : isWithheld
+              ? SUPPRESSED
+              : (input.trim().split('\n')[0] ?? 'code cell');
           const call: ToolInput = {
             kind: 'command',
             command,

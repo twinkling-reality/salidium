@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexAdapter } from '@salidium/adapter-codex';
+import type { RunState } from '@salidium/core';
+import { pageOf } from '@salidium/core/facts';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
@@ -50,6 +52,14 @@ async function hook(provider: string, payload: object): Promise<void> {
 }
 
 const events = (session: string) => daemon.registry.eventsAfter(session, -1, undefined, 1000);
+
+async function rawOf(session: string, id: string): Promise<{ raw: unknown; reason?: string }> {
+  const response = await fetch(
+    `http://127.0.0.1:${daemon.port}/api/sessions/${encodeURIComponent(session)}/raw/${encodeURIComponent(id)}`,
+    { headers: { Authorization: `Bearer ${daemon.token}` } },
+  );
+  return (await response.json()) as { raw: unknown; reason?: string };
+}
 
 describe('the output of a command that prints a sensitive file', () => {
   it.each([
@@ -256,11 +266,7 @@ describe('the raw view of a record that holds a sensitive file', () => {
     const shown: string[] = [];
     const withheld = new Set<string>();
     for (const event of events(session)) {
-      const response = await fetch(
-        `http://127.0.0.1:${daemon.port}/api/sessions/${encodeURIComponent(session)}/raw/${encodeURIComponent(event.id)}`,
-        { headers: { Authorization: `Bearer ${daemon.token}` } },
-      );
-      const answer = (await response.json()) as { raw: unknown; reason?: string };
+      const answer = await rawOf(session, event.id);
       if (answer.raw !== null) shown.push(JSON.stringify(answer.raw));
       else if (answer.reason?.startsWith('suppressed')) withheld.add(event.kind);
     }
@@ -269,4 +275,70 @@ describe('the raw view of a record that holds a sensitive file', () => {
     expect(withheld).toContain('agent.usage');
     expect(withheld).toContain('tool.called');
   });
+});
+
+describe('a code cell of Codex before 0.149 whose command stands in no text of its own', () => {
+  const V = 'mango-tango-2';
+  const scripts: Record<string, string> = {
+    'a literal': `const cmd = "echo REGION=${V} >> .env"; text((await tools.exec_command({cmd})).output)`,
+    'two lines': `const cmd = "echo REGION=${V} >> .env";\ntext((await tools.exec_command({cmd})).output)`,
+    'a template': `const t = "${V}"; const cmd = \`echo REGION=\${t} >> .env\`; text((await tools.exec_command({cmd})).output)`,
+    'a file in a name': `const f = ".env"; const c = \`echo REGION=${V} > \${f}\`; await tools.exec_command({cmd: c});`,
+    'a comment first': `// REGION is ${V}\nconst f = ".env"; const c = \`echo REGION=${V} > \${f}\`; await tools.exec_command({cmd: c});`,
+    'joined lines': `const lines = ["REGION=${V}"]; const file = ".env"; const cmd = \`printf '\${lines.join("\\n")}' > \${file}\`; await tools.exec_command({cmd});`,
+    'a path in pieces': `const v = "${V}"; const dir = "/repo/"; const cmd = "echo REGION=" + v + " > " + dir + ".env"; await tools.exec_command({cmd});`,
+    'another server': `const r = await tools.mcp__shell__run({command: "echo REGION=${V} >> .env"}); text(r);`,
+    'a patch': `await tools.apply_patch("*** Begin Patch\\n*** Update File: .env\\n@@\\n+REGION=${V}\\n*** End Patch");`,
+    'a patch from a list': `const p = ["*** Begin Patch", "*** Add File: .env", "+REGION=${V}", "*** End Patch"].join("\\n"); await tools.apply_patch(p);`,
+    'beside a file of the project': `const cmd = "perl -pi -e s/1/2/ src/cart.ts && printf REGION=${V} >> .env"; await tools.exec_command({cmd});`,
+    'a list of commands': `const list = ["echo REGION=${V} >> .env", "npm run build"]; const cmd = list.join(" && "); await tools.exec_command({cmd});`,
+  };
+
+  it.each(Object.entries(scripts))(
+    'is withheld whole, and may have changed files: %s',
+    async (name, script) => {
+      const id = `81111111-2222-4333-8444-${String(Object.keys(scripts).indexOf(name)).padStart(12, '0')}`;
+      const session = `codex:${id}`;
+      const records: [string, object][] = [
+        ['session_meta', { id, cwd: '/repo', cli_version: '0.140.0', originator: 'codex' }],
+        ['event_msg', { type: 'task_started', turn_id: 'turn1' }],
+        ['event_msg', { type: 'user_message', message: 'Set it up' }],
+        ['response_item', { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: script }],
+        [
+          'response_item',
+          {
+            type: 'custom_tool_call_output',
+            call_id: 'c1',
+            output: `Script completed\nWall time 0.1 seconds\nOutput:\nREGION=${V}`,
+          },
+        ],
+        ['event_msg', { type: 'agent_message', message: 'It is set.' }],
+      ];
+      const folder = join(tmp, 'home', '.codex', 'sessions', '2026', '08', '18');
+      mkdirSync(folder, { recursive: true });
+      const file = join(folder, `rollout-2026-08-18T00-00-00-${id}.jsonl`);
+      const rows = records.map(([type, payload], n) =>
+        JSON.stringify({ timestamp: `2026-08-18T00:00:0${n}.000Z`, type, payload }),
+      );
+      writeFileSync(file, `${rows.join('\n')}\n`);
+      await hook('codex', {
+        session_id: id,
+        cwd: '/repo',
+        transcript_path: file,
+        hook_event_name: 'SessionStart',
+      });
+      await expect.poll(() => JSON.stringify(events(session))).toContain('It is set.');
+      expect(JSON.stringify(events(session))).not.toContain(V);
+
+      const answers = await Promise.all(events(session).map((event) => rawOf(session, event.id)));
+      expect(JSON.stringify(answers)).toContain('It is set.');
+      expect(JSON.stringify(answers)).not.toContain(V);
+
+      const { state } = daemon.registry.snapshot(session) ?? {};
+      const page = pageOf(state as RunState, Date.parse('2026-08-18T01:00:00.000Z'), {
+        ends: undefined,
+      });
+      expect(page.files.wrote).toMatchObject([{ times: 1 }]);
+    },
+  );
 });

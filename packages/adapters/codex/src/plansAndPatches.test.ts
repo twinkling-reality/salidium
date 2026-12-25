@@ -1,4 +1,4 @@
-import { applyEvent, createInitialState } from '@salidium/core';
+import { applyEvent, createInitialState, SUPPRESSED } from '@salidium/core';
 import { type CanonicalEvent, makeSessionId, type StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { codexAdapter } from './codexAdapter.ts';
@@ -336,7 +336,7 @@ describe('a code cell of a version that names no commands', () => {
     );
     expect(JSON.stringify(events)).not.toContain('MANGO');
     expect(events.find((event) => event.kind === 'tool.called')).toMatchObject({
-      input: { kind: 'command', command: 'code cell' },
+      input: { kind: 'command', command: SUPPRESSED },
     });
   });
 
