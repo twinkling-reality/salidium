@@ -203,6 +203,7 @@ class Still extends Component<StillProps> {
 export function Rows({
   box,
   groups,
+  now,
   byProject = false,
   found,
   current,
@@ -210,6 +211,7 @@ export function Rows({
 }: {
   box: RefObject<HTMLElement | null>;
   groups: readonly Group[];
+  now: number;
   byProject?: boolean;
   found?: Found;
   /** The session whose page is open. */
@@ -247,6 +249,7 @@ export function Rows({
           group={group}
           hit={hit}
           word={found?.word}
+          now={now}
           day={day}
           isNamed={byProject && key !== 'blank' && key !== 'away'}
           mixed={mixed}

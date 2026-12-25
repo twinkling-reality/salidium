@@ -210,6 +210,31 @@ describe('the list of sessions', () => {
     }
   });
 
+  it('gives in each row the time as short as it can be under its title', async () => {
+    const page = await open(summaries);
+    const last = new Map(summaries.map(({ id, lastEventAt }) => [id, lastEventAt ?? '']));
+    const times = new Map(
+      [...page.html().matchAll(/<li [^>]*data-session="([^"]+)".*?<time[^>]*>([^<]*)</gs)].map(
+        ([, id = '', time]) => [id, time],
+      ),
+    );
+    const over = new Set<string>(
+      ROW_GROUPS.filter((name) => name !== 'day' && name !== 'blank').map((name) =>
+        say.group(name),
+      ),
+    );
+    let [today, before] = [0, 0];
+    for (const [title, ids] of groupsOf(page.html()))
+      for (const id of ids) {
+        const at = last.get(id) ?? '';
+        expect(times.get(id), title).toBe(say.listed(at, NOW, over.has(title) ? undefined : at));
+        if (!over.has(title)) continue;
+        if (say.day(at) === say.day(EXAMPLE_NOW)) today += 1;
+        else before += 1;
+      }
+    expect(Math.min(today, before)).toBeGreaterThan(0);
+  });
+
   it.each(Object.entries(examplePages))(
     'says of the example %s what its row holds',
     async (_, one) => {

@@ -184,11 +184,13 @@ function Project({ name }: { name: string }) {
 function When({
   project,
   last,
+  now,
   day,
   program,
 }: {
   project?: string;
   last?: string;
+  now: number;
   day?: string;
   program?: string;
 }) {
@@ -199,9 +201,7 @@ function When({
           <Project name={project} />{' '}
         </>
       )}
-      {last && (
-        <Time at={last}>{say.moment(last, day ? say.shownAt({ at: day }) : undefined)}</Time>
-      )}
+      {last && <Time at={last}>{say.listed(last, now, day)}</Time>}
       {program && (
         <>
           {' '}
@@ -229,6 +229,7 @@ export const Row = memo(function Row({
   group,
   hit,
   word = '',
+  now,
   day,
   isNamed,
   mixed,
@@ -241,6 +242,7 @@ export const Row = memo(function Row({
   group?: Placed['group'];
   hit?: Hit;
   word?: string;
+  now: number;
   /** The day that the title over the row names. */
   day?: string;
   /** The title over the row names the project. */
@@ -268,6 +270,7 @@ export const Row = memo(function Row({
         <When
           project={isNamed ? undefined : project}
           last={last}
+          now={now}
           day={day}
           program={mixed ? session?.provider : undefined}
         />

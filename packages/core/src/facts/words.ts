@@ -432,9 +432,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   const clock = format({ hour: '2-digit', minute: '2-digit' });
   const year = format({ year: 'numeric' });
   const thisYear = now === undefined ? undefined : year(now);
+  const ofYear = (iso: string) => (thisYear && year(iso) !== thisYear ? ` ${year(iso)}` : '');
   const dayAndMonth = format({ day: 'numeric', month: 'long' });
-  const day = (iso: string) =>
-    `${dayAndMonth(iso)}${thisYear && year(iso) !== thisYear ? ` ${year(iso)}` : ''}`;
+  const shortDay = format({ day: 'numeric', month: 'short' });
+  const day = (iso: string) => `${dayAndMonth(iso)}${ofYear(iso)}`;
   const weekday = format({ weekday: 'long' });
   const date = format({ dateStyle: 'short' });
   const sameDay = (one: string, other: string | undefined) =>
@@ -587,6 +588,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     clock: (iso: string) => s(clock(iso)),
     day: (iso: string) => s(`${weekday(iso)} ${day(iso)}`),
     moment: (iso: string, shown?: Shown) => s(moment(iso, shown)),
+    /** In a row of the list: short, and of today the time alone. `under`: the day in the title above. */
+    listed: (iso: string, today: string | number, under?: string) =>
+      s(
+        sameDay(iso, under) || date(iso) === date(today)
+          ? clock(iso)
+          : `${shortDay(iso)}${ofYear(iso)}, ${clock(iso)}`,
+      ),
     // The day that the reader sees already, for all that take `shown`
     /** Over the whole page. */
     shown: shownOn,
