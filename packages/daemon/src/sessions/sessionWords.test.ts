@@ -2,7 +2,15 @@ import { createInitialState, type RunState, replayEvents, SUPPRESSED } from '@sa
 import { EventBuilder } from '@salidium/core/testing';
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { bare, cutAt, isOnlyAPart, letterAt, piecesOf, sessionWords } from './sessionWords.ts';
+import {
+  bare,
+  cleanCut,
+  cutAt,
+  isOnlyAPart,
+  letterAt,
+  piecesOf,
+  sessionWords,
+} from './sessionWords.ts';
 
 const MOST = 60 * 1024;
 
@@ -81,9 +89,14 @@ describe('the words of a session', () => {
     expect(listed(words)).toEqual(['request: pnpm test', 'printed: waiting']);
   });
 
-  it('hold the first line of the newest message while a request has no end', () => {
-    const words = wordsOf((b) => [b.turnStarted('Go'), b.message('One'), b.message('Two\nThree')]);
-    expect(listed(words)).toEqual(['request: Go', 'answer: Two', 'answer: One']);
+  it('hold the first line of the newest message as its answer while a request has no end', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.message('One'),
+      b.command('c', 'ls', ''),
+      b.message('Two\nThree'),
+    ]);
+    expect(listed(words)).toEqual(['request: Go', 'answer: Two', 'command: ls', 'answer: One']);
     expect(isOnlyAPart(words)).toBe(true);
   });
 
@@ -96,8 +109,9 @@ describe('the words of a session', () => {
       b.command('c1', 'ls', 'a.ts'),
       b.message('**Rebuilding the index**'),
       b.message('I rebuilt it.\n\n```ts\nconst index = [];\n```'),
+      b.message('I found that two are left.\n\nI will remove the old one.'),
       b.subagentStarted('a1', 'Explore', 'Look'),
-      { ...b.message('Its size is wrong.'), agentId: 'a1' } as StoredEvent,
+      { ...b.message('Its size is wrong.', 'final'), agentId: 'a1' } as StoredEvent,
       { ...b.message('Two sums\n\nare *off* by one.'), agentId: 'a1' } as StoredEvent,
       b.subagentEnded('a1', 'Two sums are off by one.'),
       b.turnEnded('Done.'),
@@ -108,6 +122,8 @@ describe('the words of a session', () => {
       'command: ls',
       'command: Look',
       'answer: Its size is wrong.',
+      'answer: I found that two are left.',
+      'answer: I will remove the old one.',
       'answer: I rebuilt it.',
       `answer: ${first}`,
       'printed: Two sums are off by one.',
@@ -116,16 +132,35 @@ describe('the words of a session', () => {
     expect(isOnlyAPart(words)).toBe(true);
   });
 
-  it('hold a message that has no sentence by its first line', () => {
+  it('hold the first and the newest message of a request by their first lines', () => {
     const words = wordsOf((b) => [
       b.turnStarted('Go'),
       b.message('**Looking for the mango**'),
+      b.message('**Peeling it**'),
+      b.message('**Weighing it**'),
       b.turnEnded('Done.'),
     ]);
     expect(listed(words)).toEqual([
       'request: Go',
       'answer: Done.',
+      'answer: Weighing it',
       'answer: Looking for the mango',
+    ]);
+    expect(isOnlyAPart(words)).toBe(true);
+  });
+
+  it('are a part when one message between two others does not stand in the account', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.message('The tax is added.'),
+      b.message('The build is ❌ now.'),
+      b.message('All tests pass.'),
+      b.turnEnded('The tax is added. The build is ✅ now. All tests pass.'),
+    ]);
+    expect(listed(words)).toEqual([
+      'request: Go',
+      'answer: The tax is added. The build is ✅ now. All tests pass.',
+      'answer: The build is ❌ now.',
     ]);
     expect(isOnlyAPart(words)).toBe(true);
   });
@@ -230,12 +265,42 @@ describe('the words of a session', () => {
     expect(isOnlyAPart(words)).toBe(false);
   });
 
+  it('hold the branch of the worktree, or else the one that the program or Git told', () => {
+    const state = stateOf((b) => [b.turnStarted('Go')]);
+    const named = () => listed(sessionWords(state).words)[0];
+    expect(named()).toBe('request: Go');
+    state.git.branch = 'one';
+    expect(named()).toBe('project: one');
+    state.gitBranch = 'two';
+    expect(named()).toBe('project: two');
+    state.worktree = { root: '/tmp/shop', mainRoot: '/dev/shop', name: 'shop', branch: 'three' };
+    expect(named()).toBe('project: three');
+  });
+
+  it('hold why the plan was changed', () => {
+    const state = stateOf((b) => [
+      b.turnStarted('Go'),
+      b.plan([{ id: '1', text: 'Peel it', status: 'pending' }]),
+    ]);
+    state.plan.explanation = 'The *ripe* ones first';
+    expect(listed(sessionWords(state).words)).toEqual([
+      'request: Go',
+      'answer: Peel it',
+      'answer: The ripe ones first',
+    ]);
+  });
+
   it('hold what an agent waits for, as long as no step has it', () => {
     const asked = (id: string, summary: string) =>
       ({ id, kind: 'permission.requested', toolName: 'Bash', summary }) as const;
     const alone = wordsOf((b) => [b.turnStarted('Go'), b.raw(asked('p', 'Run: rm -rf mango'))]);
     expect(listed(alone)).toEqual(['request: Go', 'command: rm -rf mango']);
     expect(isOnlyAPart(alone)).toBe(false);
+
+    // A state of an older Salidium knows only the newest one.
+    const older = stateOf((b) => [b.turnStarted('Go'), b.raw(asked('p', 'Run: rm -rf mango'))]);
+    delete older.waits;
+    expect(sessionWords(older).words).toBe(alone);
 
     const long = `echo ${'mango '.repeat(50)}`;
     const known = wordsOf((b) => [
@@ -252,6 +317,13 @@ describe('the words of a session', () => {
       b.raw({ id: 'n', kind: 'notification', notificationType: 'agent_needs_input', message }),
     ]);
     expect(listed(input)).toEqual(['request: Go', `answer: ${message}`]);
+
+    // The question of an answer, of which the state notes only the beginning.
+    const question = `Which ${'ripe '.repeat(120)}mango do you want?`;
+    const last = stateOf((b) => [b.turnStarted('Go'), b.turnEnded(question)]);
+    expect(last.waits?.[0]?.summary).toMatch(/^Which .*…$/);
+    expect(listed(sessionWords(last).words)).toEqual(['request: Go', `answer: ${question}`]);
+    expect(isOnlyAPart(sessionWords(last).words)).toBe(false);
   });
 
   it('hold what each kind of step was given and what it gave, and why a request failed', () => {
@@ -509,6 +581,17 @@ describe('a session of which only a part is kept', () => {
     ['everything in it is short', false, (b) => [b.edit('e', '/a.ts', 1, 1, lines)]],
     ['a text ends with dots', false, (b) => [b.turnStarted(DOTS), b.turnEnded(DOTS)]],
     ['an output ends with dots', false, (b) => [b.command('c', 'ls', 'Installing…')]],
+    ['an answer is a sign', false, (b) => [b.turnStarted('Go'), b.message('?'), b.turnEnded('?')]],
+    [
+      'the newest message is a sign in front of code',
+      true,
+      (b) => [b.turnStarted('Go'), b.message('...\n\n```\ncode\n```')],
+    ],
+    [
+      'a message on the way is a sign in front of code',
+      true,
+      (b) => [b.turnStarted('Go'), b.message('...\n\n```\ncode\n```'), b.turnEnded('Done.')],
+    ],
     ['the middle of a request is left out', true, (b) => [b.turnStarted(`a\n${LEFT_OUT}\nb`)]],
     ['something is withheld', true, (b) => [b.command('c', 'cat .env', 'W=1')]],
     ['a result came without its call', true, (b) => b.command('c', 'ls', 'a.ts').slice(1)],
@@ -524,6 +607,14 @@ describe('a session of which only a part is kept', () => {
       'a file was changed twice',
       true,
       (b) => [b.edit('e', '/a.ts', 1, 1, lines), b.edit('f', '/a.ts', 1, 0, ['+c'])],
+    ],
+    [
+      'it was, and lines beside the last change are held',
+      true,
+      (b) => [
+        b.edit('e', '/a.ts', 1, 1, lines),
+        b.edit('f', '/a.ts', 1, 0, [' x', '+c', ' y', ' z']),
+      ],
     ],
     [
       'a file was written whole',
@@ -867,6 +958,7 @@ describe('bare', () => {
     ['“mango…”', 'mango'],
     ['total(),', 'total()'],
     ['(total())', 'total()'],
+    ['f(x)))).', 'f(x)'],
     ['rows[0]', 'rows[0]'],
     ['.env', '.env'],
     ["it's", "it's"],
@@ -876,6 +968,22 @@ describe('bare', () => {
     ['', ''],
   ])('makes %j %j', (word, out) => {
     expect(bare(word)).toBe(out);
+  });
+});
+
+describe('cleanCut', () => {
+  const rules = (text: string): string => text.replaceAll('secret', '[1]');
+  const long = 'word '.repeat(20).trim();
+  const dense = '日本語'.repeat(30);
+
+  it.each([
+    ['the whole text when nothing was cut', 'a secret here…', 'a [1] here…'],
+    ['no word that was cut', `${long} secr…`, `${long}…`],
+    ['nothing of a secret at the end', `${long} secret…`, `${long}…`],
+    ['a text without spaces to its end', `${dense}…`, `${dense}…`],
+    ['nothing of a single word', `${'a'.repeat(99)}…`, ''],
+  ])('gives %s', (_, text, out) => {
+    expect(cleanCut(text, rules)).toBe(out);
   });
 });
 

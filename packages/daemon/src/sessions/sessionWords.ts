@@ -405,8 +405,11 @@ function cleanerOf(state: RunState) {
   };
 }
 
-/** A text however it is set: an account has marks and line ends where its sentences have none. */
-const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}\p{So}]+/gu, '');
+/**
+ * A text however it is set: an account has marks and line ends where its sentences have none. One
+ * without any letter is as it is, or it would stand in each account.
+ */
+const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}\p{So}]+/gu, '') || text;
 
 /**
  * The texts of each section, the newest first. They come one by one, so that the cleaning stops where
@@ -518,8 +521,6 @@ function textsOf(
         ({ turnId }) => turnId,
       );
       for (const { id, lastMessage, latest, activityIds } of turns) {
-        // Of a message that did not end its request the state holds the first line.
-        if (!lastMessage && latest) isMissing();
         yield* lastMessage ? answer(lastMessage) : [cut(latest)];
         // The program can end a request twice. The state keeps the later account, and of the one
         // before it the sentences.
