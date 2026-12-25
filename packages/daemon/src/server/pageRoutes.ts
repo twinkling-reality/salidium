@@ -6,6 +6,7 @@ import {
   type SessionRow,
   type SessionSummary,
 } from '@salidium/protocol';
+import { findSessions } from '../sessions/findSessions.ts';
 import { GONE, SessionPages } from '../sessions/sessionPage.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { writeFailure } from '../storage/writeFailure.ts';
@@ -86,6 +87,8 @@ export class PageRoutes {
       const lines = this.changedSince(url.searchParams.get('have') ?? '');
       return lines ? { status: 200, body: lines } : { status: 204 };
     }
+    if (url.pathname === '/api/sessions/find' && method === 'GET')
+      return this.find(url.searchParams, reader);
     const [, name = '', what = ''] = OF_SESSION.exec(url.pathname) ?? [];
     if (!what) return undefined;
     let sessionId: string;
@@ -102,6 +105,16 @@ export class PageRoutes {
     if (what === 'page') return this.page(sessionId, url.searchParams.get('have'), reader);
     if (!this.registry.summaryOf(sessionId)) return this.notHere(sessionId);
     return this.pressed(sessionId, what.slice('page/'.length), url.searchParams);
+  }
+
+  /** Searches all sessions. It ends when its reader goes, as with each letter that is typed. */
+  private async find(query: URLSearchParams, { gone }: Reader): Promise<PageAnswer> {
+    const after = query.get('after');
+    const body = await findSessions(this.registry.toSearch(), query.get('q') ?? '', {
+      ...(after ? { after } : {}),
+      ...(gone ? { signal: gone } : {}),
+    });
+    return body ? { status: 200, body } : { status: 204 };
   }
 
   private async page(

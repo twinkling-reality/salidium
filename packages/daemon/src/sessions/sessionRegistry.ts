@@ -39,6 +39,7 @@ import type {
 } from '../storage/salidiumStore.ts';
 import { inDatabaseUsedSince } from '../storage/unreadWork.ts';
 import { type WriteFailure, writeFailure } from '../storage/writeFailure.ts';
+import type { SearchedStore } from './findSessions.ts';
 import {
   type CoordinatorListener,
   explanationIsCurrent,
@@ -558,6 +559,26 @@ export class SessionRegistry {
     for (const { summary } of this.live.values())
       if (isUserSession(summary)) known.set(summary.id, summary);
     return [...known.values()];
+  }
+
+  /** What the search over all sessions reads: the store alone, where their words are too. */
+  toSearch(): SearchedStore {
+    return {
+      sessions: () =>
+        this.store.everySession().map((session) => ({
+          id: session.id,
+          providerSessionId: session.providerSessionId,
+          title: session.title ?? null,
+          mainRoot: session.worktree?.mainRoot ?? null,
+          repoRoot: session.repoRoot ?? null,
+          cwd: session.cwd ?? null,
+          at: session.activityAt,
+          latestSeq: session.latestSeq,
+        })),
+      withWords: () => this.pages.withWords(),
+      words: (ids) => this.pages.wordsOf(ids),
+      isUnreadable: (id) => this.isUnreadable(id),
+    };
   }
 
   /**
