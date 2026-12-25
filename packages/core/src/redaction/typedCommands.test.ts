@@ -71,3 +71,31 @@ describe('a command typed after an exclamation mark', () => {
     expect(recordsSensitiveCommand('<bash-input> not a record')).toBe(false);
   });
 });
+
+describe('the original line of a command', () => {
+  const line = (bashEditDiff: unknown) =>
+    JSON.stringify({ type: 'user', toolUseResult: { stdout: '', bashEditDiff } });
+  const diff = (filePath: string) => ({ filePath, hunks: [{ lines: ['+ROUTE=mango'] }] });
+
+  it.each([
+    ['with its lines', { files: [diff('/repo/a.ts'), diff('/repo/.env')] }],
+    ['by its name alone', { files: [], changedFiles: ['/repo/config/.env.local'] }],
+    ['as a new one', { files: [], createdFiles: ['/repo/.env'], skipped: false }],
+  ])('holds a sensitive file that it changed, %s', (_how, changed) => {
+    expect(recordsSensitiveCommand(line(changed))).toBe(true);
+  });
+
+  it.each([
+    ['other files', { files: [diff('/repo/a.ts')], changedFiles: ['/repo/a.ts'] }],
+    ['nothing', null],
+    ['an unknown shape', { files: 7, changedFiles: [null, 3, {}], more: { a: 1 } }],
+  ])('holds none with %s', (_what, changed) => {
+    expect(recordsSensitiveCommand(line(changed))).toBe(false);
+  });
+
+  it('is no line that only quotes such a record, or that holds something else', () => {
+    const quoted = JSON.stringify({ toolUseResult: line({ files: [diff('/repo/.env')] }) });
+    for (const other of [quoted, 'null "bashEditDiff"', '"bashEditDiff"', '{"bashEditDiff":'])
+      expect(recordsSensitiveCommand(other)).toBe(false);
+  });
+});

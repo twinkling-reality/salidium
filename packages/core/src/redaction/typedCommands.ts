@@ -1,4 +1,4 @@
-import { isCredentialDumpCommand, SUPPRESSED } from './sensitivePaths.ts';
+import { isCredentialDumpCommand, isSensitivePath, SUPPRESSED } from './sensitivePaths.ts';
 import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
 
@@ -68,28 +68,45 @@ const textOf = (content: unknown): string =>
       ? content.map((part) => (part as { text?: unknown } | null)?.text ?? '').join('\n')
       : '';
 
-/** The text that a line of Claude Code's record holds in the person's place. */
-function promptOfRecord(line: string | undefined): string {
-  if (!line || !/<bash-|<summary>/.test(line)) return '';
+type Line = {
+  message?: { content?: unknown };
+  attachment?: { prompt?: unknown };
+  content?: unknown;
+  toolUseResult?: { bashEditDiff?: unknown } | string;
+};
+
+function lineOf(line: string | undefined): Line {
+  if (!line || !/<bash-|<summary>|"bashEditDiff"/.test(line)) return {};
   try {
-    const record = JSON.parse(line) as {
-      message?: { content?: unknown };
-      attachment?: { prompt?: unknown };
-      content?: unknown;
-    };
-    return (
-      textOf(record.message?.content) || textOf(record.attachment?.prompt) || textOf(record.content)
-    );
+    return (JSON.parse(line) as Line | null) ?? {};
   } catch {
-    return '';
+    return {};
   }
 }
 
+/** The text that a line of Claude Code's record holds in the person's place. */
+const promptOf = ({ message, attachment, content }: Line): string =>
+  textOf(message?.content) || textOf(attachment?.prompt) || textOf(content);
+
+/** The files that a command changed, as Claude Code notes them with their lines. */
+function changedBy({ toolUseResult }: Line): string[] {
+  const { bashEditDiff } = Object(toolUseResult) as { bashEditDiff?: unknown };
+  return Object.values(Object(bashEditDiff) as object)
+    .flat()
+    .map((file) => (file as { filePath?: unknown } | null)?.filePath ?? file)
+    .filter((file) => typeof file === 'string');
+}
+
 /**
- * Whether an original line holds such a text about a sensitive file. No event is stored for what a
- * person typed after `!`, so nothing else says it. `before` is the line before it.
+ * Whether an original line of Claude Code's record holds what a command did with a sensitive file and
+ * no stored event says it: the lines that it changed there, the notice of its end, or what a person
+ * typed after `!` and what that printed. `before` is the line before it, which names the command of
+ * such an output.
  */
 export function recordsSensitiveCommand(line: string, before?: string): boolean {
-  const text = promptOfRecord(line);
-  return text !== '' && withoutProgramValues(text, typedCommand(promptOfRecord(before))) !== text;
+  const record = lineOf(line);
+  if (changedBy(record).some(isSensitivePath)) return true;
+  const text = promptOf(record);
+  if (text === '') return false;
+  return withoutProgramValues(text, typedCommand(promptOf(lineOf(before)))) !== text;
 }
