@@ -425,6 +425,8 @@ describe('when it is not offered', () => {
     expect(reason({ folder: join(home, 'explainer') })).toBe('wide-folder');
     expect(reason({ folder: inside('.claude', 'skills', 'mine') })).toBeUndefined();
     expect(reason({ folder: inside('code') })).toBeUndefined();
+    expect(reason({ folder: inside('.codex', 'worktrees', '1') })).toBeUndefined();
+    expect(reason({ folder: inside('.codex', 'sessions', '2026') })).toBe('wide-folder');
   });
 
   it('takes no program out of the folder that it would look at', () => {

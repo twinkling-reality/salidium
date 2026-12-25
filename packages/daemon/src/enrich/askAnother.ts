@@ -133,11 +133,12 @@ function wayInto(folder: string, path: string): string | undefined {
 function isWide(folder: string, { userHome, home, environment }: Computer): boolean {
   const claude = [claudeCodeConfigDir(userHome, environment), ...extraClaudeDirs(environment)];
   const codex = environment.CODEX_HOME || join(userHome, '.codex');
-  const records = [home, codex, ...claude.map((dir) => join(dir, 'projects'))].map(realPath);
+  const records = [home, join(codex, 'sessions'), ...claude.map((dir) => join(dir, 'projects'))];
   const real = realPath(folder);
   return (
-    [userHome, ...claude].some((path) => wayInto(real, realPath(path)) !== undefined) ||
-    records.some((path) => wayInto(real, path) !== undefined || wayInto(path, real) !== undefined)
+    [userHome, codex, ...claude, ...records].some(
+      (path) => wayInto(real, realPath(path)) !== undefined,
+    ) || records.some((path) => wayInto(realPath(path), real) !== undefined)
   );
 }
 
