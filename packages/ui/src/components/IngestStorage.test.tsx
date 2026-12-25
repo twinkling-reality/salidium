@@ -1,8 +1,8 @@
 import { TriadStatusSchema } from '@salidium/protocol';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { LedgerSection, ToolsSection } from './IngestStorage.tsx';
-import { DeletionWords } from './StorageComposition.tsx';
+import { LedgerSection, perDayLabel, ToolsSection } from './IngestStorage.tsx';
+import { DeletionWords, writeLogNote } from './StorageComposition.tsx';
 
 const textOf = (html: string) =>
   html
@@ -90,5 +90,35 @@ describe('the tools on this machine', () => {
 
   it('are not named for being installed alone', () => {
     expect(shown({ discovered: true, reachable: true })).toBe('');
+  });
+});
+
+describe('storage growth', () => {
+  const growth = (sampleWindowSeconds: number) => ({
+    value: 1024,
+    unit: 'bytes/minute' as const,
+    sampleWindowSeconds,
+    samples: 4,
+    basis: 'derived' as const,
+  });
+
+  it('gives no daily figure from the first minutes', () => {
+    expect(perDayLabel(growth(15))).toBe('');
+    expect(perDayLabel(growth(3590))).toMatch(/\/day$/);
+  });
+});
+
+describe('two sizes for one store', () => {
+  const mb = 1024 * 1024;
+
+  it('names the write log when the disk holds more than was measured', () => {
+    expect(writeLogNote({ totalBytes: 9 * mb, walBytes: 8 * mb }, mb)).toContain('write log');
+  });
+
+  it('says nothing when there is no difference to explain', () => {
+    expect(writeLogNote({ totalBytes: mb, walBytes: 0 }, mb)).toBeUndefined();
+    expect(writeLogNote({ totalBytes: mb, walBytes: mb / 2 }, 2 * mb)).toBeUndefined();
+    expect(writeLogNote({ totalBytes: null, walBytes: null }, mb)).toBeUndefined();
+    expect(writeLogNote(undefined, mb)).toBeUndefined();
   });
 });

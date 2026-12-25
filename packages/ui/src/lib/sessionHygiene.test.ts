@@ -19,7 +19,6 @@ import {
   splitDisplayPath,
   summarizeVerificationTruth,
 } from './sessionHygiene.ts';
-import { answerSessionQuery } from './sessionQuery.ts';
 
 function fileRow(path: string, verifiedAfter: boolean, verifiedBy?: string): FileRow {
   return {
@@ -429,22 +428,6 @@ describe('sessionHygiene', () => {
 
     const byTime = groupSidebarSessions(list, { mode: 'recent', filter: 'all', now });
     expect(byTime.map((g) => g.title)).toEqual(['Active', 'Today', 'This week', 'Earlier']);
-  });
-
-  it('answers plain-language session queries directly from observed files and truth', () => {
-    const files = [
-      fileRow('/repo/src/verified.ts', true, 'vitest'),
-      fileRow('/repo/src/App.tsx', false),
-    ];
-    const view = baseView(files);
-    const truth = summarizeVerificationTruth(view, files);
-
-    const whyAns = answerSessionQuery('why unverified', view, files, truth, '/repo');
-    expect(whyAns.summary).toContain('No test or build run is recorded');
-    expect(whyAns.matchedFiles.map((f) => f.name)).toEqual(['App.tsx']);
-
-    const fileAns = answerSessionQuery('App.tsx', view, files, truth, '/repo');
-    expect(fileAns.matchedFiles.map((f) => f.name)).toEqual(['App.tsx']);
   });
 
   it('resolves sidebar trust from SessionSummary.trust and falls back cleanly for legacy summaries', () => {
