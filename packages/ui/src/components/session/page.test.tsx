@@ -487,6 +487,7 @@ describe('the question to another agent', () => {
       'paired',
       'not-this-program',
       'not-here',
+      'other-service',
     ] as const;
     const told = new Set<string>();
     for (const because of reasons) {
@@ -503,22 +504,28 @@ describe('the question to another agent', () => {
   it('says why no answer came, also for a reason that is not known, and can be asked again', async () => {
     const { page } = examplePages.askFailed;
     const told = new Set<string>();
-    for (const failed of ['time', 'ended', 'too-long', 'login', 'stopped', undefined] as const) {
+    const reasons = ['time', 'ended', 'too-long', 'login', 'limit', 'stopped', undefined] as const;
+    for (const failed of reasons) {
       const one = { ...page, ask: { can: 'start' as const, state: 'failed' as const, failed } };
       const { text } = await print({ ...examplePages.askFailed, page: one });
       expect(text, failed).toContain(say.failure(one));
       expect(text, failed).toContain(LABELS.ask);
       told.add(say.failure(one) ?? '');
     }
-    expect(told.size).toBe(6);
+    expect(told.size).toBe(reasons.length);
   });
 
   it('waits while another one is answered, and names the files that nobody will read', async () => {
     const { page } = examplePages.passed;
     const outside = { files: 3, scratch: 0, paths: [] };
-    const free = { ...page, files: { ...page.files, outside } };
-    const { text } = await print({ ...examplePages.passed, page: free });
-    expect(text).toContain(say.unseen(free));
+    const said = new Set<string>();
+    for (const unseen of [{ outside }, { closed: 2 }, { outside, closed: 1 }]) {
+      const free = { ...page, files: { ...page.files, ...unseen } };
+      const { text } = await print({ ...examplePages.passed, page: free });
+      expect(text).toContain(say.unseen(free));
+      said.add(say.unseen(free) ?? '');
+    }
+    expect(said.size).toBe(3);
     const busy = { ...page, ask: { can: 'start' as const, because: 'busy' as const } };
     expect((await print({ ...examplePages.passed, page: busy })).text).toContain(say.busy(busy));
     expect(await press({ ...examplePages.passed, page: busy }, LABELS.ask)).toBe(false);
