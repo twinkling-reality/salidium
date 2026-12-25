@@ -807,8 +807,10 @@ that may have changed more files.
 
 Words can be wrong: a branch is not taken, or a pattern matches nothing. So a change that only the
 words of a command name is shown and takes no check away. The exception is a file of the session that
-a command surely moved or removed: it needs a new check. Where a session has no other record
-of its changes, the named files do count, and the verdict says that commands named them.
+a command surely moved or removed: it needs a new check. When neither the output nor the exit code
+proves that, the report says that a command may have moved or removed the file. Where a session has
+no other record of its changes, the named files do count, and the verdict says that commands named
+them.
 
 The claim classifier is deliberately conservative. A statement it cannot place remains available in
 the original record but appears under no unsupported heading. `salidium audit-claims` reports the

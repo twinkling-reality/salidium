@@ -16,10 +16,8 @@ export interface CommandWrite {
   movedFrom?: string;
   /** What a move or a removal calls the file that goes, when that is not its path. */
   named?: string;
-  /** How often the command moves or removes it, when more than once. */
-  tries?: number;
-  /** Git moves or removes it, all files of its step or none. */
-  git?: true;
+  /** Steps before that already move or remove it. `rm a; rm a` tries it twice. */
+  tries?: Array<Pick<CommandWrite, 'place' | 'named'>>;
   /** Where in the command it stands, to tell a check before it from one after it. */
   place: number;
   /** It runs only when all steps since this place passed (`npm test && cp a b`). */
@@ -43,13 +41,41 @@ export interface CommandWrites {
   files: CommandWrite[];
   /** Steps that write, but whose files the words do not name. */
   unread: UnreadWrite[];
-  /** Where the last step begins, whose exit code is that of the command. Unknown in a script. */
-  last?: number;
+  /** All steps, when it depends on them which file is moved, removed or written. */
+  steps?: CommandStep[];
+}
+
+/** A step of a command: what tells from the output and the exit code how it went. */
+export interface CommandStep {
+  /** The place that a write of this step has. */
+  place: number;
+  /** What joins it to the step before it. */
+  joint: string;
+  /**
+   * The groups that end or begin before it: `)` ends one, `(` is a shell of its own, `{` runs once,
+   * and `?` stands for a branch or a loop, which may not run.
+   */
+  groups: string;
+  /** Of Git with its command, as `git rm`. Empty when there is only the end of a group. */
+  program: string;
+  /** Its words and the files it prints into, with the values of variables. */
+  words: string[];
+  /** Not all of its words are known. */
+  unknown?: true;
+  /** It may pass without having moved or removed what its words name, as `mv -n`. */
+  maybe?: true;
+  /** It stands behind `!`. */
+  not?: true;
+  /** What it complains of goes to a file or into a pipe. */
+  mute?: true;
 }
 
 const MAX_COMMAND = 400_000;
 const MAX_FILES = 200;
 const MAX_UNREAD = 20;
+const MAX_STEPS = 300;
+/** Of all steps together. A loop over many files repeats them in each of its steps. */
+const MAX_NAMES = 2000;
 const MAX_DEPTH = 3;
 const MAX_WORD = 100_000;
 
@@ -85,6 +111,7 @@ interface Step {
   /** Brackets opened and closed just before it. */
   opened: number;
   closed: number;
+  isMute: boolean;
 }
 
 const TEMPORARY = '/tmp/_';
@@ -109,36 +136,6 @@ const SPECIAL: Readonly<Record<string, string | undefined>> = {
 const LETTERS = /[\w./:=@%+~^!-]+/y;
 const BLANK = /[^\S\n]+/y;
 const QUOTED = /[^"\\$]+/y;
-
-/** A step of a command, for a reader of what the command printed. */
-export interface CommandStep {
-  /** The place that a write of this step has. */
-  place: number;
-  program: string;
-  /** All of its words. What the shell puts in the place of a variable is not in them. */
-  words: string[];
-  /** What joins the next step to it. */
-  next: string;
-  /** In brackets, so in a shell of its own. */
-  inside: boolean;
-}
-
-export function commandSteps(command: string): CommandStep[] {
-  const all = steps(withoutUncalled(withoutDocuments(command)));
-  let depth = 0;
-  return all.map((step, index) => {
-    depth += step.opened - step.closed;
-    const words = step.words.map(({ text }) => plain(text));
-    const program = words.find((word) => !KEYWORDS.has(word) && !ASSIGNMENT.test(word)) ?? '';
-    return {
-      place: step.place,
-      program: program.replace(/^.*\//, ''),
-      words,
-      next: all[index + 1]?.joint ?? '',
-      inside: depth > 0,
-    };
-  });
-}
 
 /** Blanks the text of each here-document. Lengths and places stay. */
 function withoutDocuments(command: string, found?: (text: string, place: number) => void): string {
@@ -167,6 +164,8 @@ function steps(command: string): Step[] {
   let joint = '';
   let opened = 0;
   let closed = 0;
+  let prints: 'out' | 'away' = 'out';
+  let complains: 'out' | 'along' | 'away' = 'out';
   const begin = (at: number) => {
     if (begun < 0) begun = at;
     if (start < 0) start = at;
@@ -183,15 +182,21 @@ function steps(command: string): Step[] {
   const endStep = (next: string) => {
     endWord();
     redirect = undefined;
-    if (words.length > 0 || outputs.length > 0) {
-      out.push({ words, outputs, place: start, joint, opened, closed });
-      joint = next;
+    if (start >= 0) {
+      const isPiped = next === '|&' || (complains === 'along' && next === '|');
+      const isMute = complains === 'away' || isPiped;
+      const isBare = words.length + outputs.length === 0;
+      const place = (isBare ? out.at(-1)?.place : undefined) ?? start;
+      out.push({ words, outputs, place, joint, opened, closed, isMute });
+      joint = next === '|&' ? '|' : next;
       opened = 0;
       closed = 0;
     } else if (next && next !== '\n') joint = next;
     words = [];
     outputs = [];
     start = -1;
+    prints = 'out';
+    complains = 'out';
   };
   let at = 0;
   /** `$name`, `${name}`, `$(...)` and what the shell puts there, or nothing when it is a plain `$`. */
@@ -278,9 +283,11 @@ function steps(command: string): Step[] {
       begin(at);
       begun = -1;
       redirect = 'out';
+      prints = 'away';
+      complains = 'away';
       at += command[at + 2] === '>' ? 3 : 2;
     } else if (char === '&' || char === '|') {
-      const joined = next === char ? char + char : char;
+      const joined = next === char || (char === '|' && next === '&') ? char + next : char;
       endStep(joined);
       at += joined.length;
     } else if (compared > 0) {
@@ -289,10 +296,18 @@ function steps(command: string): Step[] {
       text = 'test';
       at = compared;
     } else if (char === '(') {
+      const empty = /\(\s*\)/y;
+      empty.lastIndex = at;
       // `name() {` is a function; anything else is a shell of its own.
-      endStep('');
-      opened += 1;
-      at += 1;
+      if (start >= 0 && empty.test(command)) {
+        endWord();
+        words = [{ text: 'function', place: start }, ...words.slice(-1)];
+        at = empty.lastIndex;
+      } else {
+        endStep('');
+        opened += 1;
+        at += 1;
+      }
     } else if (char === ')') {
       endStep('');
       closed += 1;
@@ -307,6 +322,7 @@ function steps(command: string): Step[] {
       }
     } else if (char === '>') {
       // `2>` belongs to the redirection, and `>&2` names no file.
+      const from = /^\d$/.test(text) ? text : '1';
       if (/^\d$/.test(text)) {
         text = '';
         begun = -1;
@@ -319,10 +335,12 @@ function steps(command: string): Step[] {
         continue;
       }
       while (command[at] === '>' || command[at] === '|') at += 1;
-      if (command[at] === '&') {
-        at += 1;
-        redirect = /[\d-]/.test(command[at] ?? '') ? 'drop' : 'out';
-      } else redirect = 'out';
+      const to = command[at] === '&' ? (command[at + 1] ?? '') : '';
+      redirect = /[\d-]/.test(to) ? 'drop' : 'out';
+      if (to) at += 1;
+      if (from === '2') complains = to === '1' && prints === 'out' ? 'along' : 'away';
+      else if (from === '1' && to !== '2') prints = 'away';
+      if (redirect === 'out' && to) complains = 'away';
     } else {
       begin(at);
       const special = SPECIAL[char];
@@ -339,6 +357,11 @@ function steps(command: string): Step[] {
     }
   }
   endStep('');
+  // The code of the command is not that of what goes on behind it.
+  if (joint === '&') {
+    const place = out.at(-1)?.place ?? 0;
+    out.push({ words: [], outputs: [], place, joint, opened, closed, isMute: false });
+  }
   return out;
 }
 
@@ -431,19 +454,7 @@ function plain(text: string): string {
     .replaceAll(COMMA, ',');
 }
 
-const KEYWORDS = new Set([
-  'do',
-  'then',
-  'else',
-  'elif',
-  'if',
-  'while',
-  'until',
-  '!',
-  '{',
-  '}',
-  'time',
-]);
+const KEYWORDS = new Set(['do', 'then', 'else', 'elif', 'time']);
 /** Programs that run the one after them, with the options of theirs that take a value. */
 const PREFIXES: Readonly<Record<string, string>> = {
   sudo: '-u -g',
@@ -505,24 +516,20 @@ const MAY_WRITE =
   />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(][ \t]*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
 
 /**
- * `missing`: the folders that a `cd` of this command did not find, as the shell named them. The
- * steps behind it ran where the command stood before.
+ * `strayed`: where a `cd` did not lead to its folder, or where nobody knows. The steps behind it ran
+ * where the command stood before, or in a folder that is not known.
  */
 export function commandWrites(
   command: string,
   from?: string,
-  missing: readonly string[] = [],
+  strayed: Strayed = new Map(),
 ): CommandWrites {
   if (!MAY_WRITE.test(command)) return { files: [], unread: [] };
-  let reader = new Reading(from || undefined);
+  const reader = new Reading(from || undefined, strayed);
   if (command.length > MAX_COMMAND) {
     return { files: [], unread: [{ what: 'a very long command', place: 0 }] };
   }
   reader.read(command, 0, from || undefined, 0);
-  if (missing.length > 0 && reader.folders.length > 0) {
-    reader = new Reading(from || undefined, placesOf(missing, reader.folders));
-    reader.read(command, 0, from || undefined, 0);
-  }
   const files: CommandWrite[] = [];
   // `src/*.js` is not a file, and how many it stood for is not known.
   for (const write of reader.files.values()) {
@@ -538,27 +545,24 @@ export function commandWrites(
       });
     }
   }
-  if (files.length + reader.unread.length === 0) return { files, unread: [] };
-  const { unread, last } = reader;
-  return { files, unread, ...(last === undefined ? {} : { last }) };
+  const { unread, steps } = reader;
+  const depends =
+    steps.length <= MAX_STEPS &&
+    files.some(
+      ({ change, movedFrom }) =>
+        movedFrom || change === 'delete' || steps.some(({ program }) => GOES.test(program)),
+    );
+  return { files, unread, ...(depends ? { steps } : {}) };
 }
 
-/** Where a `cd` failed. After `cd a; cd a` it is the second that found nothing. */
-function placesOf(missing: readonly string[], folders: readonly Folder[]): Set<number> {
-  const places = new Set<number>();
-  for (const name of new Set(missing)) {
-    const times = missing.filter((one) => one === name).length;
-    const named = folders.filter(({ names }) => names.includes(name));
-    for (const { place } of named.slice(-times)) places.add(place);
-  }
-  return places;
-}
+/** Steps that did not lead to the folder they name, for sure or perhaps. */
+export type Strayed = ReadonlyMap<number, 'no' | 'open'>;
 
-/** Where a command goes with `cd`, by its words and by its path. */
-interface Folder {
-  place: number;
-  names: string[];
-}
+/** Leads the rest of the command to another folder. */
+export const GOES = /^(?:cd|pushd|popd)$/;
+
+export const stopsOnError = ({ program, words }: CommandStep) =>
+  program === 'set' && words.some((word) => /^-[a-zA-Z]*e|^errexit$/.test(word));
 
 const BLOCK_BEGINS = new Set(['if', 'for', 'while', 'until', 'case', 'select', OPEN]);
 const BLOCK_ENDS = new Set(['fi', 'done', 'esac', CLOSE]);
@@ -597,26 +601,37 @@ function withoutUncalled(text: string): string {
   return out + text.slice(copied);
 }
 
+/** A group that is open, with the first of its steps and what holds again behind a bracket. */
+interface Group {
+  sign: string;
+  first: number;
+  here: string | null | undefined;
+  isUnsure: boolean;
+}
+
 class Reading {
   readonly files = new Map<string, CommandWrite>();
   readonly unread: UnreadWrite[] = [];
-  readonly folders: Folder[] = [];
-  last: number | undefined;
+  readonly steps: CommandStep[] = [];
   readonly #from: string | undefined;
   /** Scripts the command wrote itself, by the path it gave them. */
   readonly #scripts = new Map<string, string>();
   readonly #variables: Variables = new Map();
   #here: string | null | undefined;
+  readonly #strayed: Strayed;
+  /** A `cd` before may have failed. What waits for it with `&&` runs only when it did not. */
+  #isUnsure = false;
   #place = 0;
   #needs: number | undefined;
   #maybe = false;
-  #byGit = false;
-  /** Where a `cd` failed. */
-  readonly #failed: ReadonlySet<number>;
+  #noted: CommandStep = { place: 0, joint: '', groups: '', program: '', words: [] };
+  #names = 0;
+  /** The step of the command whose own script is read. */
+  #outer: CommandStep | undefined;
 
-  constructor(from: string | undefined, failed: ReadonlySet<number> = new Set()) {
+  constructor(from: string | undefined, strayed: Strayed) {
     this.#from = from;
-    this.#failed = failed;
+    this.#strayed = strayed;
     for (const name of ['TMPDIR', 'TMP', 'TEMP']) this.#variables.set(name, [TEMPORARY]);
     this.#variables.set('HOME', ['~']);
     if (from) this.#variables.set('TOP', [from]);
@@ -627,42 +642,73 @@ class Reading {
     const bodies: Array<{ place: number; text: string }> = [];
     const text = withoutDocuments(command, (body, place) => bodies.push({ place, text: body }));
     const all = steps(withoutUncalled(text));
-    let blocks = 0;
-    const folders: Array<string | null | undefined> = [];
+    const groups: Group[] = [];
     let body = 0;
     let chain: number | undefined;
     let otherwise = false;
-    let stopped = false;
+    let isFunction = false;
+    const muteFrom = (first: number) => {
+      for (const step of this.steps.slice(first)) step.mute = true;
+    };
     for (const [index, step] of all.entries()) {
-      for (let i = 0; i < step.closed; i += 1) if (folders.length > 0) this.#here = folders.pop();
-      for (let i = 0; i < step.opened; i += 1) folders.push(this.#here);
       const place = offset + step.place;
-      if (step.joint !== '&&' && step.joint !== '|') chain = undefined;
-      else if (step.joint === '&&') chain ??= offset + (all[index - 1]?.place ?? step.place);
-      if (step.joint === '||') otherwise = true;
-      else if (step.joint !== '&&' && step.joint !== '|') otherwise = false;
-      const first = step.words[0]?.text ?? '';
-      if (BLOCK_BEGINS.has(first)) blocks += 1;
-      else if (BLOCK_ENDS.has(first)) blocks -= 1;
+      const { joint } = step;
+      const noted: CommandStep = { place, joint, groups: '', program: '', words: [] };
+      if (step.isMute) noted.mute = true;
+      const open = (sign: string) => {
+        const [here, isUnsure] = [this.#here, this.#isUnsure];
+        groups.push({ sign, first: this.steps.length, here, isUnsure });
+        noted.groups += sign;
+      };
+      const end = () => {
+        const group = groups.pop();
+        if (!group) return;
+        noted.groups += ')';
+        if (group.sign === '(') [this.#here, this.#isUnsure] = [group.here, group.isUnsure];
+        else if (group.sign !== '{' && this.#here !== group.here) this.#here = null;
+        // `{ ...; } 2>/dev/null` holds for all that is in it.
+        if (step.isMute) muteFrom(group.first);
+      };
+      // The bracket behind a pattern of `case` is no end.
+      for (let i = 0; i < step.closed; i += 1) if (groups.at(-1)?.sign === '(') end();
+      const goesOn = joint === '&&' || joint === '|';
+      if (this.#isUnsure && !goesOn) [this.#here, this.#isUnsure] = [null, false];
+      for (let i = 0; i < step.opened; i += 1) open('(');
+      let { words } = step;
+      for (let begins = true; begins && words.length > 0; ) {
+        const first = words[0]?.text ?? '';
+        begins = !/^(?:for|case|select)$/.test(first);
+        if (BLOCK_BEGINS.has(first)) open(first === OPEN && !isFunction ? '{' : '?');
+        else if (BLOCK_ENDS.has(first)) end();
+        else if (first === '!') noted.not = noted.not ? undefined : true;
+        else if (first === 'function') words = words.slice(1);
+        else if (!KEYWORDS.has(first)) break;
+        // The other branch begins in the folder from before, and which one ran is not known.
+        else if (first.startsWith('el') && this.#here !== groups.at(-1)?.here) this.#here = null;
+        isFunction = first === 'function';
+        if (begins) words = words.slice(1);
+      }
+      if (joint === '|' && this.steps.at(-1)?.not) noted.not = true;
+      if (!goesOn) chain = undefined;
+      else if (joint === '&&') chain ??= offset + (all[index - 1]?.place ?? step.place);
+      if (joint === '||') otherwise = true;
+      else if (!goesOn) otherwise = false;
       if (depth === 0) {
         this.#place = place;
         this.#needs = chain;
-        this.#maybe = otherwise || blocks > 0;
-        if (!BLOCK_ENDS.has(first)) this.last = place;
-      } else if (all.length > 1) this.last = undefined;
-      // Nothing behind a plain `exit` runs.
-      const always = blocks === 0 && folders.length === 0 && !/^[&|]+$/.test(step.joint);
-      if (first === 'exit' && always) return;
-      const end = all[index + 1]?.place ?? text.length;
+        this.steps.push(noted);
+      }
+      this.#noted = noted;
+      this.#maybe = depth > 0 || otherwise || groups.some(({ sign }) => sign === '?');
+      const next = all[index + 1]?.place ?? text.length;
       const documents: string[] = [];
-      while (body < bodies.length && (bodies[body]?.place ?? 0) < end) {
+      while (body < bodies.length && (bodies[body]?.place ?? 0) < next) {
         documents.push(bodies[body]?.text ?? '');
         body += 1;
       }
-      // What waits for a `cd` that failed does not run.
-      if (step.joint !== '&&' && step.joint !== '|') stopped = false;
-      if (!stopped) this.#step(step, documents.join('\n'), depth);
-      if (all[index + 1]?.joint === '&&' && depth === 0) stopped ||= this.#failed.has(place);
+      this.#step({ ...step, words }, documents.join('\n'), depth);
+      // Nothing behind a plain `exit` runs.
+      if (noted.program === 'exit' && groups.length === 0 && !/^[&|]+$/.test(joint)) return;
     }
   }
 
@@ -672,12 +718,15 @@ class Reading {
     return expand(word.text, this.#variables);
   }
 
+  /** `~` as the shell writes it out, where the folder of the person is known. */
+  #atHome(path: string): string {
+    const home = /^\/(?:Users|home)\/[^/]+/.exec(this.#from ?? '')?.[0];
+    return home ? path.replace(/^~(?=\/|$)/, home) : path;
+  }
+
   /** A path seen from where the command stands, or nothing when that is not known. */
   #resolve(path: string): string | undefined {
-    if (/^(?:\/|~)/.test(path)) {
-      const home = /^\/(?:Users|home)\/[^/]+/.exec(this.#from ?? '')?.[0];
-      return this.#climb('', home ? path.replace(/^~(?=\/|$)/, home) : path);
-    }
+    if (/^(?:\/|~)/.test(path)) return this.#climb('', this.#atHome(path));
     if (this.#here === null) return undefined;
     if (this.#here === undefined) return path.replace(/^\.\//, '');
     return this.#climb(this.#here, path);
@@ -731,15 +780,19 @@ class Reading {
     const from = movedFrom ?? again?.movedFrom;
     const needs = again && again.needs === undefined ? undefined : this.#needs;
     const goes = movedFrom ?? (change === 'delete' ? path : undefined);
-    const before = goes !== undefined && known?.change === change && known.movedFrom === movedFrom;
+    // How the steps of a script went is not in the record.
+    if (goes !== undefined && this.#outer) this.#outer.maybe = true;
+    const isTry = goes !== undefined && known?.change === change && known.movedFrom === movedFrom;
+    const tries = isTry || again?.movedFrom ? (known?.tries ?? []) : [];
+    if (known && (isTry || again?.movedFrom))
+      tries.push({ place: known.place, ...(known.named ? { named: known.named } : {}) });
     this.files.set(path, {
       path,
       change,
       place: this.#place,
       ...(from ? { movedFrom: from } : {}),
       ...(goes !== undefined && goes !== plain(named) ? { named: plain(named) } : {}),
-      ...(before ? { tries: (known.tries ?? 1) + 1 } : {}),
-      ...(goes !== undefined && this.#byGit ? { git: true as const } : {}),
+      ...(tries.length > 0 ? { tries } : {}),
       ...(maybe ? { maybe: true as const } : {}),
       ...(again?.whole ? { whole: true as const } : {}),
       ...(needs === undefined ? {} : { needs }),
@@ -772,7 +825,16 @@ class Reading {
     }
   }
 
+  /** Reads a script that a step runs. */
+  #inside(script: string, depth: number): void {
+    const before = [this.#here, this.#isUnsure, this.#noted, this.#outer] as const;
+    this.#outer ??= this.#noted;
+    if (depth < MAX_DEPTH) this.read(script, 0, this.#here, depth + 1);
+    [this.#here, this.#isUnsure, this.#noted, this.#outer] = before;
+  }
+
   #step(step: Step, body: string, depth: number): void {
+    const noted = this.#noted;
     let words = step.words;
     let guard = 0;
     for (;;) {
@@ -783,10 +845,13 @@ class Reading {
       if (set?.[1]) {
         const value = expand(word.text.slice(set[0].length), this.#variables);
         this.#variables.set(set[1], value);
+        noted.program = '=';
+        if (!value) noted.unknown = true;
         words = words.slice(1);
-      } else if (KEYWORDS.has(bare)) words = words.slice(1);
-      else if (/^(?:export|local|declare|readonly)$/.test(bare)) words = words.slice(1);
+      } else if (/^(?:export|local|declare|readonly)$/.test(bare)) words = words.slice(1);
       else if (Object.hasOwn(PREFIXES, bare) && words.length > 1) {
+        // `sudo` and `timeout` fail in words of their own.
+        if (!/^(?:env|command|time)$/.test(bare)) noted.mute = true;
         const valued = (PREFIXES[bare] ?? '').split(' ');
         let i = 1;
         while (words[i]?.text.startsWith('-')) i += valued.includes(words[i]?.text ?? '') ? 2 : 1;
@@ -818,8 +883,15 @@ class Reading {
         }
     for (const output of step.outputs) this.#targets([output], 'update', 'a redirection');
     if (body) this.#wrote(step.outputs);
+    for (const word of [...words, ...step.outputs])
+      for (const value of this.#values(word) ?? [undefined]) {
+        if (value === undefined || this.#names >= MAX_NAMES) noted.unknown = true;
+        else noted.words.push(this.#atHome(plain(value)).slice(0, 200));
+        this.#names += 1;
+      }
     const program = plain(words[0]?.text ?? '').replace(/^.*\//, '');
     if (!program) return;
+    noted.program = program;
     this.#program(program, words.slice(1), body, depth);
   }
 
@@ -830,13 +902,13 @@ class Reading {
     switch (program) {
       case 'cd':
       case 'pushd': {
-        const [target = '~'] = this.#values(plainArgs[0] ?? { text: '~', place: 0 }) ?? [LOST];
-        const folder = target === LOST ? null : this.#folder(plain(target));
-        if (depth === 0 && program === 'cd' && folder !== null) {
-          this.folders.push({ place: this.#place, names: [plain(target), folder] });
-          if (this.#failed.has(this.#place)) return;
-        }
-        this.#here = folder;
+        const went = depth > 0 ? 'open' : this.#strayed.get(this.#place);
+        if (went === 'no') return;
+        const [target = '~', another] =
+          plainArgs.length > 0 ? (this.#values(plainArgs[0]) ?? [LOST]) : [];
+        // A loop goes to each of them.
+        this.#here = target === LOST || another ? null : this.#folder(plain(target));
+        this.#isUnsure = went === 'open';
         return;
       }
       case 'for': {
@@ -947,10 +1019,7 @@ class Reading {
         else this.#lost('patch');
         return;
       case 'git':
-        this.#byGit = true;
-        this.#git(args, body);
-        this.#byGit = false;
-        return;
+        return void this.#git(args, body);
       case 'eval':
         return;
       case 'python':
@@ -974,10 +1043,7 @@ class Reading {
       const script =
         !inner && at < 0 ? scriptName(plainArgs.map((arg) => plain(arg.text))) : undefined;
       if (script) return void this.#lost(script, true);
-      if (!inner || depth >= MAX_DEPTH) return;
-      const here = this.#here;
-      this.read(inner, 0, here, depth + 1);
-      this.#here = here;
+      if (inner) this.#inside(inner, depth);
       return;
     }
     // A script of its own, run by its path.
@@ -1021,8 +1087,7 @@ class Reading {
       }
       for (const value of values) {
         const text = plain(value);
-        const path = this.#resolve(text);
-        if (path !== undefined && this.#isAside(path)) continue;
+        if (this.#isAside(this.#resolve(text) ?? text)) continue;
         if (whole && !looksLikeFile(text.replaceAll('*', 'x'))) this.#lost(`${what} -r`);
         else this.#write(value, 'delete', what, undefined, this.#maybe);
       }
@@ -1033,13 +1098,18 @@ class Reading {
     const last = words.at(-1);
     if (!last || words.length < 2) return;
     const move = program === 'mv';
+    const kept = options.some((option) =>
+      /^-[a-zA-Z]*[iknu]|^--(?:no-clobber|update)/.test(option),
+    );
+    if (kept) this.#noted.maybe = true;
     const targets = this.#values(last);
     const whole = options.some((option) => /^-[a-zA-Z]*[rRa]/.test(option));
     for (const word of words.slice(0, -1)) {
       const sources = this.#values(word);
       if (!targets) {
         // The place it went to is not known, and what it left is.
-        if (move && sources) for (const source of sources) this.#write(source, 'delete', program);
+        for (const source of (move && sources) || [])
+          this.#write(source, 'delete', program, undefined, kept || this.#maybe);
         this.#lost(program);
         continue;
       }
@@ -1068,15 +1138,12 @@ class Reading {
           const path = folder ? `${to.replace(/\/+$/, '')}/${name}` : to;
           const old = move && from !== undefined ? this.#resolve(from) : undefined;
           const gone = old !== undefined && !this.#isAside(old);
-          const kept = options.some((option) =>
-            /^-[a-zA-Z]*[inu]|^--(?:no-clobber|update)/.test(option),
-          );
           this.#write(
             path,
             gone ? 'move' : 'update',
             program,
             gone ? old : undefined,
-            gone && (this.#maybe || kept),
+            gone && (kept || this.#maybe),
             from,
           );
           if (gone && old !== undefined && this.files.get(old)?.change !== 'delete')
@@ -1097,6 +1164,7 @@ class Reading {
       i += /^(?:-C|-c|--git-dir|--work-tree)$/.test(args[i]?.text ?? '') ? 2 : 1;
     }
     const sub = args[i]?.text ?? '';
+    this.#noted.program = `git ${sub}`;
     const rest = args.slice(i + 1);
     const names = rest.filter((arg) => !/^-./.test(arg.text));
     const has = (pattern: RegExp) => rest.some((arg) => pattern.test(arg.text));
@@ -1106,8 +1174,14 @@ class Reading {
       this.#here = here;
       return;
     }
+    if (has(/^--ignore-unmatch$/)) this.#noted.maybe = true;
     if (sub === 'rm' && !has(/^--cached$/)) this.#removes(names, has(/^-[a-z]*r/), 'git rm');
-    else if (sub === 'mv') this.#copies(names, [], 'mv');
+    else if (sub === 'mv')
+      this.#copies(
+        names,
+        rest.map((arg) => arg.text),
+        'mv',
+      );
     else if (sub === 'restore' && (!has(/^(?:--staged|-S)$/) || has(/^(?:--worktree|-W)$/)))
       this.#restores(withoutValues(rest, '-s --source'), 'git restore');
     else if (sub === 'checkout') {

@@ -1,5 +1,10 @@
 import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
-import { type CommandWrite, commandWrites, type UnreadWrite } from '../shell/commandWrites.ts';
+import {
+  type CommandWrite,
+  commandWrites,
+  type Strayed,
+  type UnreadWrite,
+} from '../shell/commandWrites.ts';
 import { looksLikeFile } from '../shell/scriptWrites.ts';
 import {
   checkOutputs,
@@ -9,7 +14,7 @@ import {
 } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
-import { type DidWrite, judgeWrites, missingFolders } from './didWrite.ts';
+import { type DidWrite, judgeCommand } from './didWrite.ts';
 import { forgetEdits, hasRecordedFile, missesAnEdit, noteEdit, outdateRuns } from './editOrder.ts';
 import {
   applyFileChange,
@@ -74,31 +79,33 @@ export function applyCommandWrites(
   const changed =
     e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
   const { openWrites } = a;
-  if (a.writes && !openWrites) readAgain(state, a, missingFolders(e));
+  const runs = state.verifications.filter((run) => run.callId === a.callId);
+  const judged = a.writes?.steps && judgeCommand(a.writes.steps, e);
+  if (judged && !openWrites) followStrayed(state, a, judged.strayed);
   const writes = openWrites ? { files: openWrites, unread: [] } : a.writes;
   if (!changed && (!writes || openWrites?.length === 0)) return;
   if (writes) a.openWrites = [];
-  if (openWrites && openWrites.length > 0)
+  if (openWrites && openWrites.length > 0) {
+    const names = openWrites.flatMap(({ path, movedFrom = path }) => [path, movedFrom]);
+    const told = new Set(names.map((name) => knownName(state, name)));
     state.unreadChanges = state.unreadChanges?.filter(
-      (one) => one.callId !== a.callId || one.path === undefined,
+      (one) => one.callId !== a.callId || one.path === undefined || !told.has(one.path),
     );
+  }
   judgeTurnsAgain(state);
   // What waits for a check that failed did not run.
-  const failed = state.verifications
-    .filter((run) => run.callId === a.callId && !run.others)
+  const failed = runs
+    .filter((run) => !run.others)
     .filter((run) => run.outcome === 'fail' || run.caveats.includes('not-started'))
     .filter((run) => !run.caveats.includes('exit-masked'))
     .flatMap((run) => (run.place === undefined ? [] : [run.place]));
   const ran = ({ place, needs }: { place: number; needs?: number }) =>
     needs === undefined || !failed.some((at) => at >= needs && at < place);
-  const did = judgeWrites(
-    a.input.kind === 'command' ? a.input.command : '',
-    a.writes ?? { files: [], unread: [] },
-    e,
-  );
-  let named: Judged[] = (writes?.files ?? [])
-    .filter(ran)
-    .map((write) => ({ ...write, did: did(write) }));
+  let named: Judged[] = (writes?.files ?? []).filter(ran).flatMap((write) => {
+    const goes = write.movedFrom || write.change === 'delete';
+    const did = goes ? (judged?.did(write) ?? 'open') : 'yes';
+    return did === 'no' ? [] : { ...write, did };
+  });
   let open = (writes?.unread ?? []).filter(ran);
   named = named.flatMap((write) => {
     const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
@@ -142,33 +149,39 @@ export function applyCommandWrites(
   const isOutput = outputsOf(state, a);
   const maybe: Array<{ what: string; path: string; place: number }> = [];
   const touched: Array<{ file: FileState; verb: string }> = [];
+  /** Names that a file may have left or taken. What comes after it is told again with it. */
+  const undecided = new Set<string>();
+  const isRecorded = (name: string) => {
+    const file = ownEntry(state.files, name);
+    return file !== undefined && !file.inferred;
+  };
   for (const write of named) {
     const from = write.movedFrom && knownName(state, write.movedFrom);
     const path = knownName(state, write.path);
-    const own = ownEntry(state.files, from || path);
-    const isRecorded = own !== undefined && !own.inferred;
-    if (from || write.change === 'delete') {
-      if (write.did !== 'yes' && isRecorded)
-        maybe.push({ what: 'a command', path: own.path, place: write.place });
-      if (write.did === 'open' && isRecorded) {
-        const { did: _, ...open } = write;
-        a.openWrites?.push(open);
+    const isUndecided = undecided.has(from || path) || undecided.has(path);
+    const isOpen = write.did === 'open';
+    if (isOpen || write.did === 'missing') {
+      // A move that may have happened may also have replaced the file that was there.
+      const names = [from || path, ...(isOpen ? [path] : [])];
+      const told = names.filter(isRecorded);
+      for (const name of new Set(told))
+        maybe.push({ what: 'a command', path: name, place: write.place });
+      if (told.length > 0 || isUndecided) {
+        a.openWrites?.push(write);
+        undecided.add(from || path).add(path);
         continue;
       }
-      if (write.did === 'no') continue;
-    }
-    // A branch not taken or `mv -n` may have moved nothing.
-    const worked = write.did === 'yes';
-    const moved = !write.maybe && worked;
-    const wasRecorded = from && ownEntry(state.files, from)?.inferred === undefined;
-    const recorded = moved && from !== path && wasRecorded && ownEntry(state.files, from);
+      if (write.did === 'missing') continue;
+    } else if (isUndecided) a.openWrites?.push(write);
+    const moved = write.did === 'yes';
+    const recorded = moved && from && from !== path && isRecorded(from);
     if (from && from !== path) {
       if (moved) renameFile(state, from, path);
       else if (ownEntry(state.files, from))
         maybe.push({ what: 'a command', path: from, place: write.place });
     }
     const existing = ownEntry(state.files, path);
-    const removed = write.change === 'delete' && !write.maybe && worked;
+    const removed = write.change === 'delete' && moved;
     if (existing?.made && removed) {
       existing.gone = true;
       forgetEdits(state);
@@ -271,13 +284,27 @@ export function applyCommandWrites(
   }
 }
 
-type Judged = CommandWrite & { did: DidWrite };
+interface Judged extends CommandWrite {
+  did: DidWrite;
+}
 
 /** A folder that was not there leads the rest of the command to other files than its words say. */
-function readAgain(state: RunState, a: Activity, missing: readonly string[]): void {
-  // The end of a long command is not kept.
-  if (missing.length === 0 || a.input.kind !== 'command' || a.reading) return;
-  a.writes = commandWrites(a.input.command, a.input.cwd ?? (state.cwd || undefined), missing);
+function followStrayed(state: RunState, a: Activity, strayed: Strayed): void {
+  if (strayed.size === 0 || a.input.kind !== 'command' || !a.writes) return;
+  if (!a.reading) {
+    a.writes = commandWrites(a.input.command, a.input.cwd ?? (state.cwd || undefined), strayed);
+    return;
+  }
+  // The text of a long command is not kept, so nobody knows which files its steps wrote there.
+  const isAstray = ({ place, needs = place }: CommandWrite) =>
+    [...strayed.keys()].some((at) => at < place && at < needs);
+  const last = a.writes.files.findLast(isAstray);
+  if (!last) return;
+  a.writes = {
+    ...a.writes,
+    files: a.writes.files.filter((write) => !isAstray(write)),
+    unread: [...a.writes.unread, { what: 'a command in another folder', place: last.place }],
+  };
 }
 
 const NO_ENDING = /(?:^|\/)[^/.]+$/;

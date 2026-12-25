@@ -2,217 +2,451 @@ import type { StoredEvent } from '@salidium/protocol';
 import {
   type CommandStep,
   type CommandWrite,
-  type CommandWrites,
-  commandSteps,
+  GOES,
+  type Strayed,
+  stopsOnError,
 } from '../shell/commandWrites.ts';
 
-/** Whether a command did what its words say: the record shows it, denies it, or leaves it open. */
-export type DidWrite = 'yes' | 'no' | 'open';
+/**
+ * Whether a command took a file away. `yes` and `no` are proven, and after a `no` the file is as it
+ * was. `missing`: it did not, but the file may have been gone before. All else is `open`.
+ */
+export type DidWrite = 'yes' | 'no' | 'missing' | 'open';
 
 /**
- * Judges the moves and removals of one command by how it ended and what it printed. The exit code
- * is that of the last step, so it says nothing about the others: `rm a; grep b c` ends with an error
- * when `a` is gone as well. A move or removal that failed says so and names the file.
+ * Judges the moves, the removals and the changes of folder of one command. Each step may have
+ * passed, failed or been left out. All ways in which the command can have gone are followed, those
+ * that the exit code or the output denies are dropped, and what holds in all that are left is sure.
  */
-export function judgeWrites(
-  command: string,
-  writes: CommandWrites,
+export function judgeCommand(
+  steps: readonly CommandStep[],
   e: StoredEvent,
-): (write: CommandWrite) => DidWrite {
-  const { result, failed, lines } = endOf(e);
-  const stopped =
-    result?.interrupted ||
-    result?.timedOut ||
-    failed?.cause === 'interrupted' ||
-    failed?.cause === 'timeout';
-  // Without an exit code a call that failed may never have run. A hook of Codex does not know it.
-  const open = failed
-    ? failed.exit?.observation !== 'explicit'
-    : e.source?.channel === 'hook' && result?.exit.observation === 'unknown';
-  const wrong = failed !== undefined || (e.kind === 'tool.completed' && e.isError);
-  const refusals = countRefusals(command, writes.files, lines, wrong);
-  const start = ONLY_FOLDERS.exec(command)?.[0].length ?? 0;
-  const { last = Number.POSITIVE_INFINITY } = writes;
-  const alone = new Map<number, boolean>();
-  for (const { place } of [...writes.files, ...writes.unread]) alone.set(place, !alone.has(place));
-  return (write) => {
-    const refused = refusals.get(write.path) ?? 0;
-    const tries = write.tries ?? 1;
-    // What was gone after the first try is still gone when the second one fails.
-    if (refused >= tries) return 'no';
-    if (stopped) return write.place <= start ? 'yes' : 'open';
-    if (open) return 'open';
-    // The code is of this step when it is the last one, and of this file when it is the only one.
-    return tries === 1 && wrong && write.place >= last && alone.get(write.place) ? 'no' : 'yes';
+): {
+  did: (write: CommandWrite) => DidWrite;
+  strayed: Strayed;
+} {
+  const end = endOf(e, steps);
+  const judged = judgeSteps(steps, end);
+  const at = new Map(judged.filter(({ program }) => program).map((step) => [step.place, step]));
+  const asks = (place: number, isIt: (step: Judged, isGood: boolean) => boolean) =>
+    follow(judged, end, [at.get(place)], (step, isGood) =>
+      step.place === place && isIt(step, isGood) ? 'yes' : 'no',
+    );
+  const strayed = new Map<number, 'no' | 'open'>();
+  for (const { program, place } of judged) {
+    const went = GOES.test(program) ? asks(place, (_, isGood) => isGood) : 'yes';
+    if (went !== 'yes') strayed.set(place, went === 'open' ? 'open' : 'no');
+  }
+  const did = (write: CommandWrite): DidWrite => {
+    const tries = new Map<Judged, string>();
+    const goesHere = write.movedFrom === undefined || write.change !== 'update';
+    for (const { place, named } of [...(write.tries ?? []), ...(goesHere ? [write] : [])]) {
+      const step = at.get(place);
+      if (!step) continue;
+      const name = nameKey(named ?? write.movedFrom ?? write.path);
+      tries.set(step, name);
+      // `[ -f a ] && rm a`: a file that is not there for the test is gone as well.
+      const before = judged[judged.indexOf(step) - 1];
+      if (before && step.joint === '&&' && !step.groups && isTestFor(before, name))
+        tries.set(before, name);
+    }
+    if (end.ran === 'no') return 'no';
+    if (tries.size === 0) return 'open';
+    const answer = follow(judged, end, [...tries.keys()], (step, isGood) => {
+      const name = tries.get(step);
+      return name === undefined ? 'no' : didStep(step, isGood, name, write);
+    });
+    if (end.ran === 'yes') return answer;
+    return answer === 'yes' ? 'open' : answer === 'no' ? 'missing' : answer;
   };
+  return { did, strayed };
 }
 
-function endOf(e: StoredEvent) {
+const isTestFor = ({ program, words: [, option, of = ''], not }: CommandStep, name: string) =>
+  /^(?:test|\[)$/.test(program) && /^-[ef]$/.test(option ?? '') && nameKey(of) === name && !not;
+
+/** They take no time and print next to nothing, but say so when they fail. */
+const SMALL =
+  /^(?:cd|pushd|popd|rm|unlink|mv|mkdir|rmdir|touch|cp|ln|chmod|git (?:add|rm|mv|checkout|restore|switch|reset))$/;
+/** They say so too, and can print much. */
+const SAYS =
+  /^(?:ls|cat|head|tail|wc|sort|uniq|cut|tr|tee|sed|gsed|pwd|git (?:apply|status|log|show|branch|ls-files))$/;
+const NEVER_FAILS = /^(?:=|:|true|echo|print|printf|set|setopt|shopt|unset|trap|for|case|select)$/;
+/** Of any other program nothing is known: what it prints, how long it runs, whether it says why. */
+const isKnown = (program: string) =>
+  [SMALL, SAYS, NEVER_FAILS, /^(?:|test|\[)$/].some((kind) => kind.test(program));
+
+/** What the shell does itself, and what it says of a step and goes on. */
+const OF_THE_SHELL =
+  /^(?:=|:|true|echo|print|printf|for|select|case|test|\[|cd|pushd|set|unset|source|\.|eval)$/;
+const OF_A_STEP =
+  /command not found|no such file|permission denied|(?:is|not) a directory|file exists/i;
+
+/** Codex records a command twice, and its hook does not know whether it ran or how it ended. */
+const isEarly = (e: StoredEvent) =>
+  e.kind === 'tool.completed' &&
+  e.source?.channel === 'hook' &&
+  e.result.kind === 'command' &&
+  e.result.exit.observation === 'unknown';
+
+interface End {
+  lines: string[];
+  /** Absent when it is not known. */
+  code: number | undefined;
+  /** It was stopped, or nobody saw how it ended. */
+  isStopped: boolean;
+  /** The middle of the output is missing. */
+  isCut: boolean;
+  /** Whether the shell ran it. A call can be refused, and a line that the shell cannot read is not run. */
+  ran: 'yes' | 'no' | 'open';
+}
+
+function endOf(e: StoredEvent, steps: readonly CommandStep[]): End {
   const result = e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result : undefined;
   const failed = e.kind === 'tool.failed' ? e : undefined;
   const printed = result?.outputExcerpt ?? failed?.errorExcerpt ?? '';
-  return { result, failed, lines: printed.split('\n') };
+  const { observation, code } = result?.exit ?? failed?.exit ?? { observation: 'unknown' };
+  const wasStopped = result?.interrupted || result?.timedOut || failed?.cause === 'timeout';
+  const isTold = !wasStopped && observation === 'explicit';
+  const isGood = !wasStopped && observation === 'inferred-success';
+  // Claude Code does not tell that a search found nothing when it is the last step.
+  const last = steps.findLast(({ program }) => program)?.program ?? '';
+  const isZero = isTold ? code === 0 : isGood && !/^(?:grep|rg|find|diff|test|\[)$/.test(last);
+  // Without an exit code a call that failed may never have run.
+  const mayBeRefused = failed ? !isTold && failed.cause !== 'timeout' : isEarly(e);
+  const all = printed.replace(LISTED, (whole) => whole.replace(/\n\s+/g, ': ')).split('\n');
+  const lines = all.slice(0, MAX_LINES);
+  // Then zsh runs nothing, and bash the lines before.
+  const unread = isZero ? undefined : lines.find((line) => UNREADABLE.test(line));
+  const isOwn = !steps.some(({ program }) => /^(?:zsh|eval)$/.test(program));
+  return {
+    lines,
+    code: isZero ? 0 : isTold ? code : undefined,
+    isStopped: !isTold && !isGood,
+    isCut:
+      result?.truncated === true ||
+      all.length > MAX_LINES ||
+      /\b(?:omitted|truncated)\b/.test(printed),
+    ran: unread && isOwn && /^\(|zsh/.test(unread) ? 'no' : unread || mayBeRefused ? 'open' : 'yes',
+  };
 }
 
-/** The folders that a `cd` of this command did not find, each as often as the shell says so. */
-export function missingFolders(e: StoredEvent): string[] {
-  const complaints = endOf(e).lines.flatMap((line) => readComplaint(line, () => []) ?? []);
-  return complaints.flatMap(({ about, names }) => (about === 'cd' ? names : []));
+const MAX_LINES = 5000;
+
+/** Git names the files below its message, each in a line of its own. */
+const LISTED = /^error: the following files? .*(?:\n.*HEAD:)?(?:\n[ \t]+\S.*)+/gm;
+
+const UNREADABLE =
+  /^(?:\(eval\)|(?:\S*\/)?(?:ba|z|da|k)?sh):.*(?:\b(?:parse|syntax) error(?: near| on|:)|: unmatched .$|: unexpected EOF )/;
+
+/** A step, and what the record says about it for the case that it ran. */
+interface Judged extends CommandStep {
+  passes: boolean;
+  fails: boolean;
+  /** The record shows that it ran. */
+  ran: boolean;
+  /** All that it complains of would be in the output. */
+  isSeen: boolean;
+  /** What it complains of for sure, and what it or another step complains of. */
+  denied: Complaint[];
+  doubted: Complaint[];
+  /** The shell may have given up there. */
+  ends: boolean;
+  /** It stands in a branch or a loop. */
+  inBlock: boolean;
 }
 
-/** What may stand before the first step that does something. */
-const ONLY_FOLDERS = /^\s*(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|"']+)\s*(?:&&|;|\n)\s*)?/;
+function judgeSteps(steps: readonly CommandStep[], end: End): Judged[] {
+  const isLoud = ({ program }: CommandStep) => SAYS.test(program) || !isKnown(program);
+  const [firstLoud, lastLoud] = [steps.findIndex(isLoud), steps.findLastIndex(isLoud)];
+  const groups: string[] = [];
+  const judged = steps.map((step, index): Judged => {
+    const { program } = step;
+    for (const sign of step.groups)
+      if (sign === ')') groups.pop();
+      else groups.push(sign);
+    const inBlock = groups.includes('?');
+    // The middle that is missing is what the steps that print much have printed.
+    const isOutside = firstLoud >= 0 && !inBlock && (index < firstLoud || index > lastLoud);
+    const isSeen = !step.mute && (!end.isCut || isOutside);
+    const saysWhy = isSeen && !step.maybe && (SMALL.test(program) || SAYS.test(program));
+    return {
+      ...step,
+      passes: program !== 'false',
+      fails: NEVER_FAILS.test(program) ? program === '=' && step.unknown === true : !saysWhy,
+      ran: false,
+      isSeen,
+      denied: [],
+      doubted: [],
+      ends: false,
+      inBlock,
+    };
+  });
+  readOutput(judged, end);
+  return judged;
+}
 
-/** Gives for each file, by its path, how many of the tries to move or remove it did not happen. */
-function countRefusals(
-  command: string,
-  files: readonly CommandWrite[],
-  lines: readonly string[],
-  wrong: boolean,
-): Map<string, number> {
-  const refusals = new Map<string, number>();
-  const complaints = new Map<string, Complaint & { times: number }>();
-  for (const [index, line] of lines.entries()) {
-    const complaint = readComplaint(line, () => lines.slice(index + 1));
+/** Notes for each step what the output says of it. */
+function readOutput(judged: readonly Judged[], { lines }: End): void {
+  const holders = new Map<string, Set<Judged>>();
+  for (const step of judged)
+    for (const word of step.words) {
+      const key = nameKey(word);
+      holders.set(key, (holders.get(key) ?? new Set()).add(step));
+    }
+  /** The steps that can be meant: those with most of the names, and those whose names are not known. */
+  const meant = (names: readonly string[], by: Complaint['by']) => {
+    const ofKind = judged.filter(({ program }) => program && (by === 'shell' || by.test(program)));
+    const held = new Map<Judged, number>();
+    for (const name of new Set(names))
+      for (const step of holders.get(name) ?? []) held.set(step, (held.get(step) ?? 0) + 1);
+    const most = Math.max(1, ...ofKind.map((step) => held.get(step) ?? 0));
+    const named = ofKind.filter((step) => held.get(step) === most);
+    const isNamed = named.length > 0;
+    const isOpen = ({ unknown, words }: Judged) =>
+      unknown || (!isNamed && words.some((word) => word.includes('*')));
+    const steps = [...named, ...ofKind.filter((step) => isOpen(step) && !named.includes(step))];
+    return { steps: steps.length > 0 ? steps : ofKind, isNamed };
+  };
+
+  const hasOthers = judged.some(({ program }) => !isKnown(program));
+  const complaints = new Map<string, Complaint>();
+  const worked = new Set<Judged>();
+  for (const line of lines) {
+    const [, removed, commit] = GIT_DID.exec(line) ?? [];
+    if (removed || commit) {
+      const by = removed ? /^git rm$/ : /^git commit$/;
+      const [step, another] = meant(removed ? [nameKey(removed)] : [], by).steps;
+      if (step && !another && !step.inBlock) worked.add(step);
+    }
+    const text = line.slice(0, 1000);
+    const alone = readComplaint(text);
+    const complaint = alone ?? readComplaint(BEHIND.exec(text)?.[1] ?? '');
     if (!complaint) continue;
-    const key = `${complaint.about} ${complaint.names.join('\n')}`;
-    const { times = 0 } = complaints.get(key) ?? {};
-    complaints.set(key, { ...complaint, times: times + 1 });
+    const key = `${complaint.by} ${complaint.names.join('\n')}`;
+    if (complaints.has(key)) continue;
+    const about = meant(complaint.names, complaint.by);
+    if (!alone && !about.isNamed) continue;
+    // What a script of the project runs complains in the same words, and as `sh`.
+    const isOthers = hasOthers && (complaint.isForeign || !alone || !about.isNamed);
+    // `echo "rm: a.ts: is gone"`
+    const isForeign = isOthers || holders.has(nameKey(line));
+    complaints.set(key, { ...complaint, ...about, isForeign });
   }
-  if (complaints.size === 0) return refusals;
-
-  // The text of a long command was cut, so what stands in it only once may stand there again.
-  const isCut = command.endsWith('…');
-  const steps = commandSteps(command);
-  const refuse = (which: (write: CommandWrite) => boolean, times = 1) => {
-    for (const write of files)
-      if (which(write)) refusals.set(write.path, (refusals.get(write.path) ?? 0) + times);
-  };
-  /** What waits for a step with `&&` does not run when that step fails. */
-  const stopAfter = (place: number) => {
-    if (steps.find((step) => step.place === place)?.next !== '&&') return;
-    refuse(({ needs, ...write }) => needs !== undefined && needs <= place && write.place > place);
-  };
-  const fail = ({ place }: Pick<CommandStep, 'place'>) => {
-    refuse((write) => write.place === place);
-    stopAfter(place);
-  };
-  const refuseNamed = (named: readonly CommandWrite[], times: number) => {
-    const places = new Set(named.map(({ place }) => place));
-    // It is about one of several steps, and nothing says which.
-    if (times < places.size) return;
-    refuse((write) => named.includes(write), times);
-    for (const place of places) stopAfter(place);
-  };
-
-  for (const { about, names, times } of complaints.values()) {
-    const [name = ''] = names;
-    const holders = isCut ? [] : steps.filter(({ words }) => words.includes(name));
-    // Several steps can hold the name, and nothing says which one the complaint is about.
-    const allFailed = holders.length <= times;
-    if (about === 'syntax') {
-      if (wrong) refuse(() => true, Number.POSITIVE_INFINITY);
-    } else if (about === 'pattern')
-      for (const step of allFailed ? holders : []) {
-        // In the shell itself it ends the whole command, else only the step that it is for.
-        if (wrong && SHELL_WORD.test(step.program) && !step.inside && step.next !== '|')
-          refuse(({ place }) => place > step.place);
-        else fail(step);
-      }
-    else if (about === 'cd')
-      // After `cd a; cd a` it is the second that found nothing.
-      for (const step of holders.filter(({ program }) => program === 'cd').slice(-times))
-        stopAfter(step.place);
-    else if (about === 'pathspec') {
-      const git = holders.filter(({ program }) => program === 'git');
-      if (git.length <= times) git.forEach(fail);
-    } else if (about === 'git') {
-      const ofGit = files.filter(
-        (write) => write.git && (!name || names.some((one) => isNamed(write, one))),
-      );
-      for (const place of new Set(ofGit.map((write) => write.place))) fail({ place });
-    } else if (about === 'rm' || about === 'mv') {
-      const goes = files.filter(
-        (write) => goesFrom(write) !== undefined && (about === 'mv') === Boolean(write.movedFrom),
-      );
-      const named = goes.filter((write) => write.named === name || goesFrom(write) === name);
-      const into = goes.filter((write) => goesInto(write, name));
-      refuseNamed(named.length > 0 ? named : into, times);
-    } else {
-      const [step, another] = steps.filter(({ program }) => program === name);
-      if (step && !another && !isCut) stopAfter(step.place);
+  for (const complaint of complaints.values()) {
+    const { by, text, steps } = complaint;
+    const isPattern = text.startsWith('no matches found');
+    const isSure = steps.length === 1 && !complaint.isForeign;
+    for (const step of steps) {
+      step.fails = true;
+      step[isSure ? 'denied' : 'doubted'].push(complaint);
+      if (by === 'shell' && (isPattern ? OF_THE_SHELL.test(step.program) : !OF_A_STEP.test(text)))
+        step.ends = true;
+      if (isSure && !step.inBlock) Object.assign(step, { passes: false, ran: true });
     }
   }
-  return refusals;
+  for (const step of worked) if (step.passes) Object.assign(step, { ran: true, fails: false });
 }
 
-/** Where the file was that a move or a removal takes away. */
-const goesFrom = ({ path, movedFrom, change }: CommandWrite) =>
-  movedFrom ?? (change === 'delete' ? path : undefined);
+/** Git tells each file that it removes, and the commit it made. */
+const GIT_DID = /^rm '(.+)'$|^\[[\w./-]+(?: \(root-commit\))? ([0-9a-f]{7,40})\] /;
 
-const goesInto = ({ path, movedFrom }: CommandWrite, folder: string) =>
-  movedFrom !== undefined && endsWith(path.replace(/\/[^/]*$/, ''), folder);
+/** A name as it is compared: without `./` before and `/` behind it, and `?` as `*`. */
+const nameKey = (name: string) =>
+  name
+    .slice(0, 200)
+    .replace(/^\.\//, '')
+    .replace(/(?<=.)\/+$/, '')
+    .replaceAll('?', '*');
 
-const endsWith = (path: string, name: string) =>
-  path === name || path.endsWith(`/${name.replace(/^\.\/|\/+$/g, '')}`);
-
-/** Whether Git means this write, which it names from the top of the project, or by its folder. */
-const isNamed = (write: CommandWrite, name: string) =>
-  name === write.named || endsWith(goesFrom(write) ?? '', name) || goesInto(write, name);
-
-/** What the shell does itself, without a program of its own. */
-const SHELL_WORD =
-  /^(?:echo|print|printf|for|select|test|\[|cd|pushd|export|local|set|unset|source|\.|eval|:|true)$/;
-
+/** Something that the output says went wrong. */
 interface Complaint {
-  about: 'syntax' | 'pattern' | 'cd' | 'pathspec' | 'git' | 'rm' | 'mv' | 'program';
+  /** The shell itself, or the programs that say so. */
+  by: 'shell' | RegExp;
+  text: string;
+  /** The pieces of its text, of which one or two are names. */
   names: string[];
+  /** It may come from another shell, or be a part of another text. */
+  isForeign: boolean;
+  /** The steps that it fits, by a name of theirs or not. */
+  steps: readonly Judged[];
+  isNamed: boolean;
 }
 
-/** What a line of the output says did not happen, when it is a complaint. */
-function readComplaint(line: string, after: () => string[]): Complaint | undefined {
-  if (
-    /^(?:\(eval\)|(?:\S*\/)?(?:ba|z|da)?sh):/.test(line) &&
-    /\b(?:parse|syntax) error(?: near| on|:)|: unmatched .$/.test(line)
-  )
-    return { about: 'syntax', names: [] };
-  const pattern = /no matches found: (.+)$/.exec(line)?.[1];
-  if (pattern) return { about: 'pattern', names: [pattern] };
-  const cd = /(?:^|[\s:])cd(?::\d+)?: (.+)$/.exec(line)?.[1];
-  if (cd) {
-    const name =
-      /^(?:no such file or directory|not a directory|permission denied): (.+)$/.exec(cd)?.[1] ??
-      cd.replace(/: [^:]*$/, '');
-    return { about: 'cd', names: [name] };
-  }
-  if (/^(?:fatal|error): /.test(line)) return readGitComplaint(line, after);
-  const [, program, words = ''] = /(?:^|[\s/:])(rm|mv|unlink)(?::\d+)?: (.+)$/.exec(line) ?? [];
-  if (program) {
-    const name =
-      /^rename (.+?) to /.exec(words) ??
-      /^(?:[a-z ]+ )?['‘](.+?)['’]/.exec(words) ??
-      /^(.+?)(?:: | is not a directory| and .+ are |$)/.exec(words);
-    return { about: program === 'mv' ? 'mv' : 'rm', names: [name?.[1] ?? ''] };
-  }
-  // These print nothing unless they fail.
-  const other =
-    /^(?:\S*\/)?(mkdir|rmdir|touch|cp|ln|ls|cat|chmod): /.exec(line) ??
-    /^(make)(?:\[\d+\])?: \*\*\* /.exec(line);
-  return other ? { about: 'program', names: [other[1] ?? ''] } : undefined;
+/** `(eval):1: `, `zsh:cd:1: `, `bash: line 1: cd: `, and `name:cd:1: ` in a function of zsh. */
+const SHELL_SAYS =
+  /^(?:(\(eval\)|(?:\S*\/)?(?:ba|z|da|k)?sh):(?:(cd|pushd|popd):)?|[\w-]+:(cd|pushd|popd):) ?(?:(?:line )?\d+: ?)?(?:(cd|pushd|popd): )?(?! ?warning: )(.+)$/;
+
+const ANY_GIT = /^git /;
+/** The commands of Git that say it so. Others have an `error:` too, as `cargo`. */
+const GIT_SAYS: ReadonlyArray<[RegExp, RegExp]> = [
+  [/source=|^fatal: (?:renaming|destination) /, /^git mv$/],
+  [/^error: the following file|^fatal: (?:git rm|not removing)/, /^git rm$/],
+  [/^\w+: pathspec/, /^git (?!mv$)/],
+  [/^error: (?!unknown (?:option|switch) )/, /^git (?!rm$|mv$)/],
+];
+
+/** What stands before a name and behind it. */
+const BETWEEN = /: |, |['"`‘’]|\brename | to | and | for | is not a |source=|destination=/;
+
+const bare = (names: RegExp) => names.source.slice(1, -1);
+/** A complaint behind the text of a program that does not end its last line. */
+const BEHIND = new RegExp(
+  `^(?!\\S+: line \\d+: ).+?((?:\\(eval\\)|(?:ba|z|da|k)?sh|fatal|error|${bare(SMALL)}|${bare(SAYS)}):(?:[ \\d]|cd:).*)`,
+);
+
+function readComplaint(line: string) {
+  const say = (by: Complaint['by'], text: string, isForeign = false) => {
+    const names = text.split(BETWEEN).flatMap((piece) => piece.trim() || []);
+    return { by, text, names: names.map(nameKey), isForeign };
+  };
+  if (/^The following paths are ignored by /.test(line)) return say(/^git add$/, line);
+  if (!/:\s/.test(line)) return undefined;
+  const [, shell = '', at, within, bash, told] = SHELL_SAYS.exec(line) ?? [];
+  if (told) return say(at || within || bash ? GOES : 'shell', told, /(?:^|\/)sh$/.test(shell));
+  const [, git] = /^(?:xcrun: error|fatal|error): (.+)$/.exec(line) ?? [];
+  if (git) return say(GIT_SAYS.find(([form]) => form.test(line))?.[1] ?? ANY_GIT, git);
+  const [, program = '', text = ''] =
+    /^usage:\s+((?:git )?\w+)(.*)$/.exec(line) ??
+    /^(?:\S*\/)?([\w.+-]+)(?:\[\d+\])?: (.+)$/.exec(line) ??
+    [];
+  if (!SMALL.test(program) && !SAYS.test(program)) return undefined;
+  const alike = [GOES, /^(?:rm|unlink)$/].find((kind) => kind.test(program));
+  return say(alike ?? new RegExp(`^${program}$`), text);
 }
 
-function readGitComplaint(line: string, after: () => string[]): Complaint | undefined {
-  if (/not a git repository|index\.lock/.test(line)) return { about: 'git', names: [] };
-  const pathspec = /pathspec '(.+)' did not match/.exec(line)?.[1];
-  if (pathspec) return { about: 'pathspec', names: [pathspec] };
-  if (/^error: the following file/.test(line)) {
-    const listed = after();
-    const end = listed.findIndex((name) => !/^\s+\S/.test(name));
-    const names = (end < 0 ? listed : listed.slice(0, end)).map((name) => name.trim());
-    return names.length > 0 ? { about: 'git', names } : undefined;
-  }
-  const name =
-    /, source=(.+), destination=/.exec(line)?.[1] ??
-    /^fatal: (?:git rm: |renaming |destination )'(.+?)'/.exec(line)?.[1];
-  return name ? { about: 'git', names: [name] } : undefined;
+/** The shell did not start it. */
+const wasRefused = ({ inBlock, denied }: Judged) =>
+  !inBlock && denied.some(({ by }) => by === 'shell');
+
+/** What a program says of a file that it finds and cannot take away. */
+const IS_THERE =
+  /permission denied|not permitted|read-only|is not a directory|modifications|staged/i;
+
+/** Whether a step took this file away, when it ran and passed or failed. */
+function didStep(step: Judged, isGood: boolean, name: string, write: CommandWrite): DidWrite {
+  if (isTestFor(step, name)) return isGood ? 'no' : 'yes';
+  if (!isGood && wasRefused(step)) return 'no';
+  const folder = write.path.replace(/\/[^/]*$/, '');
+  const isGit = step.program.startsWith('git ');
+  const isAbout = ({ names }: Complaint) =>
+    names.some(
+      (one) =>
+        one === name ||
+        (isGit && one.endsWith(`/${name}`)) ||
+        (write.movedFrom !== undefined &&
+          (one === folder ||
+            folder.endsWith(`/${one}`) ||
+            one === nameKey(step.words.at(-1) ?? ''))),
+    );
+  const said = step.denied.find(isAbout);
+  // A loop can try it again.
+  if (said) return IS_THERE.test(said.text) && !step.inBlock ? 'no' : 'missing';
+  if (isGood) return step.maybe ? 'open' : 'yes';
+  if (step.doubted.some(isAbout)) return 'missing';
+  const all = [...step.denied, ...step.doubted];
+  const isClear = all.length > 0 && all.every(({ isNamed }) => isNamed);
+  // Git did not begin, because of another name.
+  if (isGit && !step.inBlock) return isClear && step.denied.length > 0 ? 'no' : 'missing';
+  return isClear && step.isSeen ? 'yes' : 'open';
 }
+
+/*
+ * One way in which a command can have gone, up to some step: whether the step before failed and
+ * whether it ran, whether what is asked for has happened or found nothing to take away, and the group
+ * whose end it skips to.
+ */
+const FAILED = 1;
+const RAN = 2;
+const DONE = 4;
+const MISSING = 8;
+const SKIPS = 16;
+const TO_THE_END = 1000 * SKIPS;
+
+/**
+ * Asks whether something happened in the command. `did` tells whether a step did it, when it ran and
+ * passed or failed, and `asked` are the steps that can have done it.
+ */
+function follow(
+  steps: readonly Judged[],
+  end: End,
+  asked: ReadonlyArray<Judged | undefined>,
+  did: (step: Judged, isGood: boolean) => DidWrite,
+  isStrict = true,
+): DidWrite {
+  let ways = new Set([RAN]);
+  const each = (next: (way: number) => number[]) => {
+    const all = new Set<number>();
+    for (const way of ways) for (const one of next(way)) all.add(one);
+    ways = all;
+  };
+  const goesOn = (joint: string, way: number) =>
+    joint === '&&' ? !(way & FAILED) : joint === '||' ? way & FAILED : joint !== '|' || way & RAN;
+  const groups: string[] = [];
+  let mayEnd = false;
+  let countsPipes = false;
+  for (const step of steps) {
+    const { program, words } = step;
+    let { joint } = step;
+    const leave = (groups.lastIndexOf('(') + 1) * SKIPS || TO_THE_END;
+    // With `set -e` a step that failed ends the shell, except where another one asks for it.
+    if (mayEnd && !/^(?:&&|\|\|?)$/.test(joint))
+      each((way) => (way < SKIPS && way & FAILED ? [way, way + leave] : [way]));
+    if (joint === '&') each((way) => [way & ~FAILED]);
+    for (const sign of step.groups) {
+      const depth = groups.length * SKIPS;
+      if (sign === ')') {
+        const isBlock = groups.pop() === '?';
+        each((way) => {
+          if (way >= SKIPS && way - (way % SKIPS) !== depth) return [way];
+          const here = way < SKIPS ? way | RAN : way % SKIPS;
+          return isBlock ? [here | FAILED, here & ~FAILED] : [here];
+        });
+      } else {
+        groups.push(sign);
+        const from = joint;
+        each((way) => (way < SKIPS && !goesOn(from, way) ? [(way & ~RAN) + depth + SKIPS] : [way]));
+        joint = '';
+      }
+    }
+    if (!program) continue;
+    each((way) => {
+      if (way >= SKIPS || !goesOn(joint, way))
+        return step.ran ? [] : [way >= SKIPS ? way : way & ~RAN];
+      const out: number[] = [];
+      const isGiven = GOES.test(program) && asked.includes(step);
+      if (step.inBlock && !isGiven && !step.ran) out.push(way | FAILED, way & ~FAILED);
+      if (end.isStopped && step.fails && !isKnown(program)) out.push(way + TO_THE_END);
+      if (program === 'exit' || program === 'return') {
+        if (words[1] !== '0') out.push((way | RAN | FAILED) + leave);
+        if (!/^[1-9]/.test(words[1] ?? '')) out.push(((way | RAN) & ~FAILED) + leave);
+        if (program === 'return') out.push(way);
+        return out;
+      }
+      for (const isGood of [true, false]) {
+        if (!(isGood ? step.passes || !isStrict : step.fails)) continue;
+        const hasFailed = step.not
+          ? isGood
+          : !isGood || (countsPipes && joint === '|' && way & FAILED);
+        const next = (way & ~FAILED) | RAN | (hasFailed ? FAILED : 0);
+        const answer = did(step, isGood);
+        const after = answer === 'open' ? [next, next | DONE] : [next | AFTER[answer]];
+        out.push(...after);
+        if (!isGood && step.ends) out.push(...after.map((one) => one + leave));
+      }
+      return out;
+    });
+    mayEnd ||= stopsOnError(step);
+    countsPipes ||= program === 'set' && words.includes('pipefail');
+  }
+  const ends = [...ways].filter(
+    (way) => end.code === undefined || Boolean(way & FAILED) === (end.code !== 0),
+  );
+  // The exit code proves more than a complaint, which a script may have printed.
+  if (ends.length === 0) return isStrict ? follow(steps, end, asked, did, false) : 'open';
+  const done = ends.filter((way) => way & DONE);
+  if (done.length > 0 && done.length < ends.length) return 'open';
+  return done.length > 0 ? 'yes' : ends.some((way) => way & MISSING) ? 'missing' : 'no';
+}
+
+const AFTER = { yes: DONE, missing: MISSING, no: 0 };

@@ -42,6 +42,7 @@ describe('files a command changes, read from its words', () => {
     ['git restore --staged a.js; git checkout -b topic', []],
     ['cd packages/api && echo a > b.js', ['packages/api/b.js']],
     ['(cd web && echo a > a.js); echo b > b.js', ['web/a.js', 'b.js']],
+    ['F="my file.js"; rm "$F"', ['my file.js']],
     ['echo a > "$HOME/notes.md"', ['/Users/ada/notes.md']],
     ['F=src/a.js; sed -i s/a/b/ "$F"', ['src/a.js']],
     ['for f in a b; do echo x > "src/$f.js"; done', ['src/a.js', 'src/b.js']],
@@ -103,6 +104,34 @@ describe('files a command changes, read from its words', () => {
   it('counts a folder in a temporary place as the project when the session works there', () => {
     expect(files('echo a > a.js; echo b > /tmp/b.js', '/private/tmp/try')).toEqual([
       '/private/tmp/try/a.js',
+    ]);
+  });
+
+  it('tells the steps when a file is moved or removed', () => {
+    const steps = (command: string) =>
+      commandWrites(command, HOME).steps?.map(({ joint, groups, program, words, ...rest }) =>
+        [joint, groups, program, ...words, ...Object.keys(rest).slice(1)].join(' '),
+      );
+    expect(steps('echo a > a.js')).toBeUndefined();
+    const guard =
+      'cd web || { echo no; exit 1; }\nif ! test -f "$1"; then git rm -q a.js; fi | cat';
+    expect(steps(guard)).toEqual([
+      '  cd cd web',
+      '|| { echo echo no',
+      ';  exit exit 1',
+      '; ) ',
+      '\n ? test test -f not unknown',
+      ';  git rm git rm -q a.js',
+      '; ) ',
+      '|  cat cat',
+    ]);
+    expect(steps('(rm a.js; ls) 2>/dev/null && rm b.js 2>&1 | tail -1 &')).toEqual([
+      ' ( rm rm a.js mute',
+      ';  ls ls mute',
+      ' )  /dev/null mute',
+      '&&  rm rm b.js mute',
+      '|  tail tail -1',
+      '&  ',
     ]);
   });
 

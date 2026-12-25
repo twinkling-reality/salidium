@@ -191,13 +191,21 @@ describe('a file of the session that a command moves or removes', () => {
   const MOVED = ['src/sum.ts +3 -1 open'];
   const REMOVE = 'rm src/pay/total.ts';
   const MOVE = 'mv src/pay/total.ts src/sum.ts';
+  const NO_FILE = 'No such file or directory';
+  /** A last step that looks for `no` says that it is not there. */
+  const heard = (run: string, prints: string) =>
+    /\bls no$/.test(run) ? `${prints}\nls: no: ${NO_FILE}` : prints;
 
   it.each<[string, string, string[]]>([
     [`${REMOVE}; grep -rn total src`, '', GONE],
     [`${REMOVE} && git diff --exit-code`, 'diff --git a/b.ts b/b.ts', GONE],
-    ['git rm src/pay/total.ts && git commit -m x', 'fatal: unable to detect an address', GONE],
+    [
+      'git rm src/pay/total.ts && git commit -m x',
+      "rm 'src/pay/total.ts'\nfatal: unable to detect an address",
+      GONE,
+    ],
     ['rm src/pay/total.ts src/no.ts', 'rm: src/no.ts: No such file or directory', GONE],
-    [`cd ${ROOT} && ${REMOVE}; ls no`, 'ls: no: No such file or directory', GONE],
+    [`cd ${ROOT} && ${REMOVE}; ls no`, '', GONE],
     [`${MOVE}; grep -rn total.ts src`, '', MOVED],
     [`${MOVE} && npx vitest run`, FAIL, MOVED],
     [`${MOVE} && npx tsc -p .`, "src/a.ts(1,1): error TS2307: no './total'", MOVED],
@@ -224,13 +232,13 @@ describe('a file of the session that a command moves or removes', () => {
     [`${REMOVE}; rm src/*.bak`, '(eval):1: no matches found: src/*.bak', GONE],
     [`${REMOVE}; echo (`, "(eval):1: parse error near `)'", KEPT],
   ])('is judged by what an ended command printed, not by its last step: %s, %s', (...given) => {
-    const [run, prints, expected] = given;
+    const [run, said, expected] = given;
+    const prints = heard(run, said);
     expect(files(PAY, TESTS, { run, prints, exit: 1 })).toEqual(expected);
     expect(files(PAY, TESTS, { run, prints, completedWith: 1 })).toEqual(expected);
     expect(files(PAY, TESTS, { run, prints, completedWith: 1, hook: true })).toEqual(expected);
   });
 
-  const NO_FILE = 'No such file or directory';
   const [TOTAL, SUM] = ['src/pay/total.ts', 'src/sum.ts'];
 
   it.each<[string, string, number, string[]]>([
@@ -238,7 +246,12 @@ describe('a file of the session that a command moves or removes', () => {
     [`ls *.map; ${REMOVE}`, '(eval):1: no matches found: *.map', 0, GONE],
     [`rm -f src/*.bak\n${MOVE}\nls no`, '(eval):1: no matches found: src/*.bak', 1, MOVED],
     [`cat *.map | head -3; ${REMOVE}`, 'zsh:1: no matches found: *.map', 0, GONE],
-    [`ls *.map; ls *.map && ${REMOVE}; ls`, 'zsh:1: no matches found: *.map', 0, GONE],
+    [
+      `ls *.map; ls *.map && ${REMOVE}; ls`,
+      'zsh:1: no matches found: *.map\nzsh:1: no matches found: *.map',
+      0,
+      KEPT,
+    ],
     [`ls *.map && ${REMOVE}; echo done`, '(eval):1: no matches found: *.map', 0, KEPT],
     // The first one can have taken away what the second one looks for.
     [`${REMOVE} src/*.bak; ls src/*.bak`, '(eval):1: no matches found: src/*.bak', 1, GONE],
@@ -289,7 +302,8 @@ describe('a file of the session that a command moves or removes', () => {
       GONE,
     ],
     [`cd app; ${MOVE}; ls`, '(eval):cd:1: no such file or directory: app', 0, MOVED],
-    ['cd src && cd src; rm pay/total.ts', 'zsh:cd:1: no such file or directory: src', 0, GONE],
+    // Either of them can have failed.
+    ['cd src && cd src; rm pay/total.ts', 'zsh:cd:1: no such file or directory: src', 0, KEPT],
     [`cd app 2>&1 | cat; ${REMOVE}`, `bash: line 0: cd: app: ${NO_FILE}`, 0, GONE],
     [`cd app && ${REMOVE}; ls`, '(eval):cd:1: no such file or directory: app', 0, KEPT],
     ['cd app; cd src/pay; rm total.ts', '(eval):cd:1: no such file or directory: src/pay', 0, KEPT],
@@ -302,8 +316,6 @@ describe('a file of the session that a command moves or removes', () => {
     [`mv total.ts lib/; ${MOVE}; ls`, `mv: rename total.ts to lib/total.ts: ${NO_FILE}`, 0, MOVED],
     // The second try finds nothing, because the first one worked.
     [`git rm -q ${TOTAL}; ${REMOVE}; echo ok`, `rm: ${TOTAL}: ${NO_FILE}`, 0, GONE],
-    [`${REMOVE}; ${REMOVE}`, `rm: ${TOTAL}: ${NO_FILE}`, 1, GONE],
-    [`${MOVE}; mkdir -p src; ${MOVE}; ls`, `mv: rename ${TOTAL} to ${SUM}: ${NO_FILE}`, 0, MOVED],
     [`${REMOVE}; ${REMOVE}; ls`, `rm: ${TOTAL}: ${NO_FILE}\nrm: ${TOTAL}: ${NO_FILE}`, 0, KEPT],
     // The step it waited for complained.
     [`mkdir lib && ${MOVE} && echo ok`, 'mkdir: lib: File exists', 1, KEPT],
@@ -320,7 +332,8 @@ describe('a file of the session that a command moves or removes', () => {
       1,
       GONE,
     ],
-  ])('is judged by what is said of its own step: %s, %s', (run, prints, code, expected) => {
+  ])('is judged by what is said of its own step: %s, %s', (run, said, code, expected) => {
+    const prints = heard(run, said);
     const left = (...steps: Step[]) =>
       files(PAY, TESTS, ...steps).filter((file) => /^src\/(?:pay\/total|sum)\.ts /.test(file));
     expect(left({ run, prints, ...(code ? { exit: code } : {}) })).toEqual(expected);
@@ -330,6 +343,156 @@ describe('a file of the session that a command moves or removes', () => {
 
   const NOTE = `cat > notes.txt <<'EOF'\n${'a line; of a note\n'.repeat(100)}EOF\n`;
 
+  /** What a script says that looks for many files. */
+  const LOOKED = Array.from({ length: 300 }, (_, n) => `cat: ${n}.ts: ${NO_FILE}\n`).join('');
+
+  /** What the page says of a file: that it is gone, that it may have changed, or nothing. */
+  const fate = (step: Step, name = TOTAL) => {
+    const { files: rows } = view(PAY, { edit: 'total.ts' }, TESTS, step).changes;
+    const file = rows.find(({ path }) => path === `${ROOT}/${name}`);
+    if (!file || file.kinds.includes('delete')) return 'gone';
+    return file.mayHaveChanged === undefined ? 'there' : 'open';
+  };
+
+  it.each<[string, string, number, 'gone' | 'open' | 'there']>([
+    // A step before it may have ended the command.
+    [
+      `cd app || exit 1\n${REMOVE}\ngit add -A`,
+      '(eval):cd:1: no such file or directory: app',
+      1,
+      'there',
+    ],
+    [`[ -d app ] || exit 1; ${REMOVE}; ls no`, 'a', 1, 'there'],
+    [
+      `git diff --quiet || { echo dirty; exit 1; }; ${REMOVE}; git commit -qm x`,
+      'dirty',
+      1,
+      'open',
+    ],
+    [`if [ -d app ]; then exit 1; fi; ${REMOVE}; npm run lint`, '', 1, 'open'],
+    [`(cd app || exit 1; rm a.ts); ${REMOVE}; ls`, `bash: line 0: cd: app: ${NO_FILE}`, 0, 'gone'],
+    [`command -v pdm || exit 1; ${REMOVE}; ls`, '/bin/pdm', 0, 'gone'],
+    // A pattern that fits nothing is told with its braces, its variables and its `~` replaced.
+    [`rm -f ${TOTAL} src/*.{bak,orig}`, '(eval):1: no matches found: src/*.bak', 1, 'open'],
+    [`rm -f ${TOTAL} src/*.{bak,orig}; echo ok`, 'zsh:1: no matches found: src/*.bak', 0, 'open'],
+    [
+      `D=src; rm -f $D/pay/total.ts $D/*.bak; ls`,
+      '(eval):1: no matches found: src/*.bak',
+      0,
+      'open',
+    ],
+    [`rm ${TOTAL} src/none?.ts`, '(eval):1: no matches found: src/none?.ts', 1, 'open'],
+    [`rm -f ~/x/*.map ${TOTAL}`, '(eval):1: no matches found: /Users/ada/x/*.map', 1, 'open'],
+    // The words of a long command are read before it is cut.
+    [`${NOTE}mkdir lib && ${MOVE} && git add -A`, 'mkdir: lib: File exists', 1, 'there'],
+    [`${NOTE}rm src/no.ts && ${REMOVE} && ls`, `rm: src/no.ts: ${NO_FILE}`, 1, 'there'],
+    // Two steps with the same program.
+    [`ls src && ls web && ${REMOVE} && ls`, `pay\nls: web: ${NO_FILE}`, 1, 'there'],
+    [`mkdir -p a1 && mkdir lib && ${MOVE} && ls`, 'mkdir: lib: File exists', 1, 'there'],
+    // One of several folders was not there.
+    [
+      `for d in none src/pay; do cd ${ROOT}/$d && rm total.ts; done; ls`,
+      `(eval):cd:1: no such file or directory: ${ROOT}/none`,
+      0,
+      'open',
+    ],
+    [
+      'cd none || mkdir none && cd none && rm ../src/pay/total.ts; ls',
+      '(eval):cd:1: no such file or directory: none',
+      0,
+      'open',
+    ],
+    [
+      'cd none; mkdir none; cd none && rm ../src/pay/total.ts; ls',
+      '(eval):cd:1: no such file or directory: none',
+      0,
+      'open',
+    ],
+    // Codex stops at the first step that fails, and Claude Code goes on.
+    [`set -e\ncd none\n${REMOVE}\nls`, `bash: line 1: cd: none: ${NO_FILE}`, 1, 'there'],
+    [`set -euo pipefail; mkdir lib; ${REMOVE}; ls`, 'mkdir: lib: File exists', 0, 'gone'],
+    // Git does all of a step or nothing, and names a file from the top of the project.
+    [`git rm -q ${TOTAL} src/b.ts 2>/dev/null`, '', 1, 'open'],
+    [
+      `git mv total.ts lib/; git mv ${TOTAL} lib/; echo ok`,
+      'fatal: not under version control, source=total.ts, destination=lib/total.ts\nok',
+      0,
+      'gone',
+    ],
+    [
+      'git -C /usr status; git rm -q src/pay/total.ts; ls',
+      'fatal: not a git repository',
+      0,
+      'open',
+    ],
+    [
+      `git rm ${TOTAL} && git commit -m x && git push`,
+      "rm 'src/pay/total.ts'\n[main a5d9f3f] x\nfatal: no",
+      1,
+      'gone',
+    ],
+    // What was thrown away or cut says nothing.
+    [`${REMOVE} 2>/dev/null; ls`, '', 0, 'open'],
+    [`{ ${REMOVE}; ls; } 2>/dev/null; ls`, '', 0, 'open'],
+    [`${REMOVE} 2>&1 | tail -3`, '', 0, 'open'],
+    [`{ ${REMOVE}; ls; } 2>&1 | tail -1`, 'src', 0, 'open'],
+    [
+      `cat a.log; git rm ${TOTAL}; cat b.log; false`,
+      'a\n… [9000 chars omitted by Salidium] …\nb',
+      1,
+      'open',
+    ],
+    [`${REMOVE}; npm run lint`, 'a\n… [9000 chars omitted by Salidium] …\nb', 1, 'gone'],
+    // A script of the project complains of its own.
+    [`mkdir -p lib && npm run tidy && ${MOVE} && ls`, 'mkdir: lib: File exists\nsrc', 0, 'gone'],
+    [`npm run tidy; ${REMOVE}; ls`, `rm: src/no.ts: ${NO_FILE}\nsrc`, 0, 'open'],
+    [
+      'cd src && bash tidy.sh && rm pay/total.ts && ls',
+      `tidy.sh: line 1: cd: src: ${NO_FILE}`,
+      0,
+      'gone',
+    ],
+    [`${REMOVE}; npm run build; ls`, `sh: ${TOTAL}: ${NO_FILE}\nsrc`, 0, 'open'],
+    [`echo "rm: ${TOTAL}: is gone"; ${REMOVE}; ls`, `rm: ${TOTAL}: is gone\nsrc`, 0, 'open'],
+    [`git mv ${TOTAL} src/b.ts && cargo test`, 'error: test failed, to rerun pass', 101, 'gone'],
+    // The shell only warns, and Git speaks of its own files.
+    [`${REMOVE}; ls`, 'bash: warning: setlocale: LC_ALL: cannot change locale (C)', 0, 'gone'],
+    [`git rm ${TOTAL}; ls`, "fatal: Unable to create 'x/index.lock': File exists.", 0, 'open'],
+    // It stands behind much else, or behind a text that ends no line.
+    [`npm run lint; ${REMOVE}; ls`, `${LOOKED}rm: ${TOTAL}: Permission denied`, 0, 'there'],
+    [`printf 'removing '; ${REMOVE}; ls`, `removing rm: ${TOTAL}: Permission denied`, 0, 'there'],
+    // A step before it says in words of its own that it failed, or nothing.
+    [
+      `git add dist && ${REMOVE}; ls`,
+      'The following paths are ignored by one of your .gitignore files:\ndist',
+      0,
+      'there',
+    ],
+    [`rm $(git ls-files no) && ${REMOVE}; ls`, 'usage: rm [-f | -i] file ...', 0, 'open'],
+    [`cp -n src/a.ts src/b.ts && ${REMOVE}; ls`, 'src', 0, 'open'],
+    // It waits for a step that has to fail.
+    [`! ls src/no.ts && ${REMOVE}; echo ok`, `ls: src/no.ts: ${NO_FILE}\nok`, 0, 'gone'],
+    // One of two tries may have worked.
+    [`${REMOVE}; ${REMOVE}`, `rm: ${TOTAL}: ${NO_FILE}`, 1, 'open'],
+    [`${MOVE}; mkdir -p src; ${MOVE}; ls`, `mv: rename ${TOTAL} to ${SUM}: ${NO_FILE}`, 0, 'open'],
+    [`until ${REMOVE}; do chmod u+w src; done`, `rm: ${TOTAL}: Permission denied`, 0, 'open'],
+    [
+      `${REMOVE}; sudo -n rm ${TOTAL}`,
+      `rm: ${TOTAL}: Permission denied\nsudo: a password is required`,
+      1,
+      'open',
+    ],
+    // It passes without having removed it.
+    [`git rm -q --ignore-unmatch ${TOTAL}; ls`, 'src', 0, 'open'],
+    // It is gone when the test does not find it, too.
+    [`[ -f ${TOTAL} ] && ${REMOVE}; ls`, 'src', 0, 'gone'],
+    [`for f in ${TOTAL} src/b.ts; do rm "$f"; done`, '', 0, 'open'],
+  ])('is gone only when the record proves it: %s, %s', (run, prints, code, expected) => {
+    expect(fate({ run, prints, ...(code ? { exit: code } : {}) })).toBe(expected);
+    expect(fate({ run, prints, completedWith: code })).toBe(expected);
+    expect(fate({ run, prints, completedWith: code, hook: true })).toBe(expected);
+  });
+
   it.each<[string, string, string[]]>([
     ['a long one', `${NOTE}${REMOVE}; grep -rn total src`, GONE],
     ['a long move', `${NOTE}${MOVE} && npx tsc -p .`, MOVED],
@@ -338,7 +501,7 @@ describe('a file of the session that a command moves or removes', () => {
     ['a move without output', `${MOVE} &>/dev/null`, KEPT],
     ['one with a mark in a name', 'mv src/pay/total.ts "src/sum; new.ts" 2>/dev/null', KEPT],
     ['one with a mark in a text', `${REMOVE} 2>&1; grep -rn "a; b" src`, GONE],
-    ['one in a script', `bash -c '${REMOVE}; ls no'`, GONE],
+    ['one in a script', `bash -c '${REMOVE}; ls no'`, KEPT],
     ['the only one in a script', `bash -c '${REMOVE}'`, KEPT],
   ])('is judged by the last step of the whole command: %s', (_, run, expected) => {
     const left = (exit: { exit: number } | { completedWith: number }) =>
@@ -349,7 +512,7 @@ describe('a file of the session that a command moves or removes', () => {
 
   it.each([
     [
-      `cd src && rm pay/total.ts; ls ..; ${NOTE}cd src && ls`,
+      `cd ${ROOT}/src && rm pay/total.ts; ls ..; ${NOTE}cd src && ls`,
       '(eval):cd:104: no such file or directory: src',
     ],
     [`${REMOVE} src/*.bak; ${NOTE}ls src/*.bak`, '(eval):104: no matches found: src/*.bak'],
