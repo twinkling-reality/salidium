@@ -14,6 +14,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import { PageTables } from '../storage/pageTables.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { type AnotherAgent, pauseAfter, SessionPages, storedRow } from './sessionPage.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
@@ -786,6 +787,42 @@ describe('the row', () => {
       const before = made;
       vi.advanceTimersByTime(60_000);
       expect(made).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is written at a stop when it is due, as far as the time allows', () => {
+    vi.useFakeTimers();
+    try {
+      let took = 0;
+      const own = new SessionPages(registry, {
+        now: () => NOW,
+        clock: () => Date.now() + took,
+      });
+      own.follow();
+      const ids = Array.from({ length: 100 }, (_, n) => `claude-code:stopped-${n}`);
+      for (const id of ids)
+        registry.ingest(id, [
+          starts(id, 120, HOME),
+          asks(id, 120, 't1', 'Show the price'),
+          ends(id, 120, 't1', 'It is shown.'),
+        ]);
+      vi.advanceTimersByTime(200);
+      for (const id of ids) registry.ingest(id, [asks(id, 121, 't2', 'And the tax')]);
+      vi.advanceTimersByTime(200);
+      const isBehind = (id: string) => rowOf(id)?.seq !== registry.readSession(id)?.state.latestSeq;
+      expect(ids.filter(isBehind)).toHaveLength(100);
+      const { writeRow } = PageTables.prototype;
+      vi.spyOn(registry.pages, 'writeRow').mockImplementation((...of) => {
+        took += 40;
+        return writeRow.apply(registry.pages, of);
+      });
+      own.close();
+      const { length: left } = ids.filter(isBehind);
+      expect(left).toBeLessThan(90);
+      expect(left).toBeGreaterThan(0);
+      expect(took).toBeLessThan(1_500);
     } finally {
       vi.useRealTimers();
     }

@@ -229,6 +229,21 @@ describe('a line', () => {
     expect(lineOf('s0')).toEqual(before.sessions[0]);
   });
 
+  it('says no result of an older row, unless the new one comes in a moment', () => {
+    add('s', 1, 60_000);
+    const row = JSON.stringify({ v: ROW_VERSION, made: 'up' });
+    registry.pages.writeRow('s0', { v: ROW_VERSION, seq: 2, json: row });
+    expect(lineOf('s0')).not.toHaveProperty('row');
+    const pages = new SessionPages(registry, { now: () => NOW });
+    pages.follow();
+    routes = new PageRoutes(registry, () => NOW, pages);
+    expect(lineOf('s0')).not.toHaveProperty('row');
+    pages.renewRowLater('s0');
+    expect(lineOf('s0')).toHaveProperty('row');
+    pages.close();
+    expect(lineOf('s0')).not.toHaveProperty('row');
+  });
+
   it('says that a record could not be read', () => {
     add('s', 2, 60_000);
     registry.setUnreadable('s1');

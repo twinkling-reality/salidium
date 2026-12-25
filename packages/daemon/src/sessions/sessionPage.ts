@@ -58,6 +58,8 @@ const SILENT_MS = 15 * 60_000;
 /** So long a row waits while the agent works, and so many times what the last one cost. */
 const ROW_MS = 10_000;
 const ROW_COSTS = 50;
+/** A stop does not wait longer than this for the rows that are still due. */
+const LAST_ROWS_MS = 1_000;
 
 /** Between two makings of a page: 20 times what the last one cost, 1 s at least and 5 s at most. */
 export const pauseAfter = (cost: number): number => Math.min(5_000, Math.max(1_000, 20 * cost));
@@ -241,10 +243,15 @@ export class SessionPages {
     for (const id of [...this.kept.keys()]) this.registry.announce(id);
   }
 
+  /** Writes the rows that are due before it ends. One that is left is behind its session then. */
   close(): void {
-    this.closed = true;
     for (const end of this.unsubscribe.splice(0)) end();
-    for (const { timer } of this.rows.values()) clearTimeout(timer);
+    const until = this.clock() + LAST_ROWS_MS;
+    for (const [id, { timer }] of this.rows) {
+      clearTimeout(timer);
+      if (timer && this.clock() < until) this.writeRow(id);
+    }
+    this.closed = true;
     this.rows.clear();
     this.wanted.clear();
   }
@@ -642,6 +649,11 @@ export class SessionPages {
         if (isUserSession(summary)) this.rowLater(summary);
       }),
     );
+  }
+
+  /** Whether the row of a session is made anew in a moment. */
+  isRowDue(sessionId: string): boolean {
+    return this.rows.get(sessionId)?.timer !== undefined;
   }
 
   /** After a change that brings no entry, as the answer of another agent. */

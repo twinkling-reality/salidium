@@ -160,7 +160,7 @@ export class PageRoutes {
 
   /** A summary with what the new list shows beside it, where there is something. */
   line(summary: SessionSummary): SessionSummary {
-    const row = this.rowOf(summary.id);
+    const row = this.rowOf(summary);
     const away = this.pages.awayOf(summary);
     return {
       ...summary,
@@ -190,9 +190,11 @@ export class PageRoutes {
     return { status: 204 };
   }
 
-  private rowOf(sessionId: string): SessionRow | undefined {
-    const stored = this.registry.pages.row(sessionId);
+  /** None that is older than its session: a check that passed then can have failed since. */
+  private rowOf({ id, latestSeq }: SessionSummary): SessionRow | undefined {
+    const stored = this.registry.pages.row(id);
     if (stored?.v !== ROW_VERSION) return undefined;
+    if (stored.seq < latestSeq && !this.pages.isRowDue(id)) return undefined;
     try {
       return JSON.parse(stored.json) as SessionRow;
     } catch {
