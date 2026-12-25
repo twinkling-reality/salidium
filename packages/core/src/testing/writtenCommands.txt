@@ -604,7 +604,7 @@ write_env() {
 }
 write_env .env "TOKEN=mango-9f8e7d" "A=mango-2"
 write_env notes.md "plum1 text"
-%% shows the value in its output
+%%
 declare -A S=( [TOKEN]=mango-9f8e7d [KEY]="mango-2" )
 for k in "${!S[@]}"; do echo "$k=${S[$k]}" >> .env; done
 echo "plum1 done"
@@ -709,7 +709,7 @@ EOT
 echo plum1
 %% shows the value
 ex -s -c '%s/TOKEN=.*/TOKEN=mango-9f8e7d/' -c 'x' .env
-%% shows the value in its output
+%%
 upsert() { local k=$1 v=$2; grep -q "^$k=" .env && sed -i "s|^$k=.*|$k=$v|" .env || echo "$k=$v" >> .env; }
 upsert TOKEN mango-9f8e7d
 upsert KEY "mango 2"

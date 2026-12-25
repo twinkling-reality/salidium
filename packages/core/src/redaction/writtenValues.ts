@@ -14,8 +14,15 @@ const PARTS = /[^:/@?&#]+/g;
 const NAME = String.raw`(?:(?<![\w.\\-])\.?|(?<=\\[nrt]))([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*`;
 const NAMED = new RegExp(NAME, 'g');
 const NAMED_WORD = new RegExp(`${NAME}["']?(${IN_WORD})`, 'g');
-/** The same at the end of what stands before a text that is written. */
-const NAME_BEFORE = /(?:^|[^\w.-])([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*["'`]?$/;
+/** The same at the end of what stands before a text that is written, also as `[NAME]=`. */
+const NAME_BEFORE = /(?:^|[^\w.-])([A-Za-z_][\w.-]*)["']?\]?[ \t]*[=:][ \t]*["'`]?$/;
+/** A name that a function is given with its value: `put NAME value`. */
+const NAME_GIVEN = /(?:^|[^\w.-])([A-Z][A-Z0-9_]*)["']?[ \t]+["'`]?$/;
+/** A variable that is a whole value: `NAME=$value`, `NAME={value}`, `"NAME=" + value`. */
+const HELD = new RegExp(
+  String.raw`${NAME}["'\`]?(?:\$\{?|#?\{(?=\w+\})|(?<=["'\`])[ \t]*\+[ \t]*)([A-Za-z_]\w*)(?=\}?["'\`]?(?:[\s;,)\]\\]|$))`,
+  'g',
+);
 /**
  * An address with the user, the password up to the last `@`, and the database behind the host.
  * `http://localhost:3000/@vite/client` has none.
@@ -59,10 +66,13 @@ const isUnusual = (value: string): boolean =>
  */
 function namesSecret(name: string, value: string): boolean {
   const parts = name.replace(/([a-z\d])(?=[A-Z])/g, '$1_').split(/[_.-]+/);
-  spend(parts.length * name.length);
   const word = parts.findLastIndex((part) => namesCredential(part, value));
-  const starts = parts.map((_, i) => parts.slice(0, i + 1).join('_'));
-  return word >= 0 && starts.slice(word).every((start) => namesCredential(start, value));
+  if (word < 0) return false;
+  for (let end = word + 1; end <= parts.length; end++) {
+    spend(name.length);
+    if (!namesCredential(parts.slice(0, end).join('_'), value)) return false;
+  }
+  return true;
 }
 
 /** A text in quotes, up to the next one of its kind. In YAML two single ones stand for one. */
@@ -99,7 +109,14 @@ function linesOf(written: string): Set<string> {
     }
   };
   add(written, 0);
-  for (const word of shellWords(written)) add(word, 0);
+  const words = shellWords(written);
+  for (const word of words) add(word, 0);
+  // `printf '%s=%s\n' NAME value` puts the two together.
+  if (words[0]?.includes('%s'))
+    for (const [i, value] of words.entries()) {
+      const name = words[i - 1] ?? '';
+      if (IS_SETTING.test(name) && namesSecret(name, value)) add(`${name}=${value}`, 0);
+    }
   return lines;
 }
 
@@ -190,11 +207,21 @@ function writtenBy(command: string): Written | undefined {
   };
   const isTelling = (value: string) => value.length >= LEAST && isUnusual(value);
   const told = command.replace(MARKS, (mark) => ' '.repeat(mark.length));
-  for (const { from, to } of edits) {
+  const texts = edits.map(({ from, to }) => {
     const written = told.slice(from, to);
     // The name can stand before what is hidden, as in `BANNER="..."`.
-    const [, before] = NAME_BEFORE.exec(told.slice(Math.max(0, from - 80), from)) ?? [];
-    for (const line of linesOf(before === undefined ? written : `${before}=${written}`)) {
+    const before = told.slice(Math.max(0, from - 80), from);
+    const [, given = ''] = NAME_GIVEN.exec(before) ?? [];
+    const name = NAME_BEFORE.exec(before)?.[1] ?? (namesSecret(given, written) ? given : undefined);
+    return linesOf(name === undefined ? written : `${name}=${written}`);
+  });
+  /** Variables whose value is that of a secret, whatever they are called. */
+  const held = new Set<string>();
+  for (const text of [told, ...texts.flatMap((lines) => [...lines])])
+    for (const [, name = '', variable = ''] of text.matchAll(HELD))
+      if (namesSecret(name, variable)) held.add(variable);
+  for (const lines of texts) {
+    for (const line of lines) {
       for (const [word] of line.matchAll(WORD)) {
         words.add(word);
         for (const one of [word, ...(word.match(PARTS) ?? [])])
@@ -207,7 +234,7 @@ function writtenBy(command: string): Written | undefined {
         for (const value of new Set(valuesAt(line, index + whole.length))) {
           const bare = value.replace(CLOSES, '');
           values.add(bare);
-          if (namesSecret(name, bare)) learnSecret(value);
+          if (held.has(name) || namesSecret(name, bare)) learnSecret(value);
           else
             learn(
               value,

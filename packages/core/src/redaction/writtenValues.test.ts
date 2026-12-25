@@ -306,6 +306,42 @@ describe('what a command wrote into a sensitive file goes from its own output', 
       expect(isHidden('LOGIN_PIN_MAIN', '492817')).toBe(true);
     });
 
+    it.each([
+      'P=quietheron; echo "DB_PASSWORD=$P" >> .env',
+      'export P="quietheron"\necho "PORT=3000 DB_PASSWORD=${P}" | tr " " "\\n" >> .env',
+      'P=quietheron\ncat > .env <<EOF\nPORT=3000\nDB_PASSWORD=$P\nEOF',
+      'put() { echo "$1=$2" >> .env; }; put PORT 3000; put DB_PASSWORD quietheron',
+      "printf '%s=%s\\n' PORT 3000 DB_PASSWORD quietheron >> .env",
+      'P=quietheron; printf "%s=%s\\n" DB_PASSWORD "$P" >> .env',
+      'declare -A E=([DB_PASSWORD]=quietheron); for k in "${!E[@]}"; do echo "$k=${E[$k]}"; done > .env',
+      `python3 - <<'PY'\np = "quietheron"\nopen(".env","a").write("DB_PASSWORD=" + p + "\\n")\nPY`,
+      `python3 - <<'PY'\np = "quietheron"\nopen(".env","a").write(f"DB_PASSWORD={p}\\n")\nPY`,
+      `ruby -e 'p = "quietheron"; File.write(".env", "DB_PASSWORD=#{p}")'`,
+      `node -e 'const p = "quietheron"; require("fs").writeFileSync(".env", \`DB_PASSWORD=\${p}\`)'`,
+    ])('counts also where the value reaches it by another way: %s', (command) => {
+      expect(said(`${command}\n./show`, 'login quietheron ok')).toBe(`login ${SUPPRESSED} ok`);
+    });
+
+    it.each([
+      'A=quietheron; P=mango77x; printf "APP=%s\\nDB_PASSWORD=%s\\n" "$A" "$P" >> .env',
+      'A=quietheron; P=mango77x; echo "APP=$A" >> .env; echo "DB_PASSWORD=$P" >> .env',
+      'put() { echo "$1=$2" >> .env; }; put DB_PASSWORD mango77x; put APP quietheron',
+      "cat > .env <<'EOF'\n# TOKEN quietheron\nDB_PASSWORD=mango77x\nEOF",
+      'A=quietheron; echo "APP_SECRET=$A-mango77x" >> .env',
+      'A=quietheron; echo "SSH_KEY=${A}/id_rsa" >> .env',
+    ])('and no other word does: %s', (command) => {
+      expect(said(`${command}\n./show`, 'login quietheron ok')).toBe('login quietheron ok');
+    });
+
+    it.each([
+      'K=(MANGO7X2Q9 HERON4K8W1); printf "%s\\n" "${K[@]}" > .env',
+      'put() { echo "$1 # $2" >> .env; }; put MANGO7X2Q9 HERON4K8W1',
+      "printf '%s %s\\n' MANGO7X2Q9 HERON4K8W1 >> .env",
+    ])('and a value before another one is no name: %s', (command) => {
+      const output = 'uses MANGO7X2Q9 and HERON4K8W1';
+      expect(said(`${command}\n./show`, output)).not.toMatch(/MANGO|HERON/);
+    });
+
     it('the ordinary words of an address are none, and its password is', () => {
       const command =
         'echo "OAUTH_MAIN=https://shop:quietheron@login.example.com/callback" >> .env';

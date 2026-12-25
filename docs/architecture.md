@@ -408,7 +408,9 @@ the line that it could not run. So the written values are taken out of it too
 (`packages/core/src/redaction/writtenValues.ts`): a value that could be nothing else, wherever it stands,
 also within a longer word, and the value of a setting whose name has a word such as `PASSWORD`, `TOKEN`
 or `KEY` in it (`DB_PASS_MAIN`), unless a word behind that says that the setting is only about one
-(`TOKEN_LIMIT`, `PASSWORD_FILE`). The words are those of the general redactor. An ordinary word, a word
+(`TOKEN_LIMIT`, `PASSWORD_FILE`). The words are those of the general redactor. A variable that stands
+behind such a name holds one too (`P=heron; echo "DB_PASSWORD=$P"`), and so does what a function or
+`printf` is given right after the name. An ordinary word, a word
 with a number, an address or a host name, such as `production`, `quiet-heron-52w` or `localhost:3000`,
 goes only behind the name of its setting. The general redactor and this rule both read the output as it
 was printed, and what either finds goes, because neither would know the rest of a password again of which
