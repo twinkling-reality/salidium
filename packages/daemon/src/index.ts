@@ -241,6 +241,7 @@ export {
 } from './projectMap/workingTreeOverlay.ts';
 export { effectiveCadence } from './sessions/sessionCoordinator.ts';
 export { type AnotherAgent, SessionPages } from './sessions/sessionPage.ts';
+export { storedPage } from './sessions/storedPage.ts';
 export { compactionShortage } from './storage/compactionRoom.ts';
 export { type ErasedOutside, eraseOutsideStore } from './storage/eraseOutside.ts';
 export {
