@@ -552,13 +552,15 @@
   column-gap: 48px;
 }
 
+/* It lies over the page, at the top of what is in sight, and takes no room: its margins are as high as it is. */
 .sp-fresh {
   position: sticky;
-  top: 0;
+  top: 8px;
   z-index: 1;
-  grid-column: 1 / 3;
+  grid-area: 1 / 1 / 6 / 3;
+  align-self: start;
   justify-self: center;
-  margin-bottom: 12px;
+  margin: -24px 0 -6px;
 }
 
 .sp-session > .main-empty {
@@ -1106,6 +1108,11 @@
 
   .sp-rest {
     margin-top: 20px;
+  }
+
+  .sp-fresh {
+    align-self: center;
+    margin: -8px 0 -32px;
   }
 
   .sp-goes {
