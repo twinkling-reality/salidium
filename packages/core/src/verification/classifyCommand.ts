@@ -633,7 +633,7 @@ export function readCommand(
   return {
     checks: all.some((check) => check.script) ? all : checks,
     outputs: checkOutputs(command, checks),
-    git: detectGitWork(command),
+    git: detectGitWork(command, from),
     worksBesideGit: worksBesideGit(command, checks),
     ...(lastStep === undefined ? {} : { lastWorkingStep: lastStep }),
     ...(writers.length > 0 ? { writers } : {}),
@@ -679,12 +679,10 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
       group += count(segment.masked, /[({]/g) - count(segment.masked, /[)}]/g);
     const words = normalize(segment.real);
     if (!words) return;
-    const moved = /^(?:cd|pushd)(?:\s+(?:--\s+)?(.*))?$/.exec(words.text);
-    if (moved) {
-      const target = (moved[1] ?? '~').trim().replace(/^(["'])(.*)\1$/, '$2');
-      // The top of the repository: the folder the session works in is the best that is known.
-      if (/^\$\(git rev-parse --show-toplevel\)$/.test(target)) here = from || undefined;
-      else here = resolveFolder(here, target);
+    const target = goesTo(words.text);
+    if (target !== undefined) {
+      // The folder the session works in is the best that is known.
+      here = TOP.test(target) ? from || undefined : resolveFolder(here, target);
       return;
     }
     let rule = RULES.find((candidate) => candidate.pattern.test(words.text));
@@ -730,6 +728,15 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
   });
   return out;
 }
+
+/** The folder that a step goes to, as it names it. */
+function goesTo(step: string): string | undefined {
+  const moved = /^(?:cd|pushd)(?:\s+(?:--\s+)?(.*))?$/.exec(step);
+  return moved ? unquoted((moved[1] ?? '~').trim()) : undefined;
+}
+const unquoted = (word: string) => word.replace(/^(["'])(.*)\1$/, '$2');
+/** The top of the repository. Without quotes around it, its bracket is taken for one of the shell. */
+const TOP = /^\$\(git rev-parse --show-toplevel\)?$/;
 
 const isBlank = ({ masked }: CommandSegment) => masked.trim() === '';
 
@@ -1136,23 +1143,27 @@ export interface GitWork {
    * behind waited for the success of this one, so a good end is also its own. `hidden`: nothing.
    */
   ends?: Partial<Record<'commit' | 'push', 'shared' | 'hidden'>>;
+  folders?: Partial<Record<'commit' | 'push', Folder>>;
 }
+
+/** Null: one that the command does not tell. Undefined: nobody knows where the shell began. */
+type Folder = string | null | undefined;
 
 /** Options of `git` itself that take the next word as their value. */
 const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace']);
 
 /**
  * Whether a command commits or pushes. Read word by word from the start of each step, so a search for
- * "git push", a message that mentions it, a dry run and a request for help are none.
+ * "git push", a message that mentions it, a dry run and a request for help are none. `from` is the
+ * folder the shell starts in.
  */
-export function detectGitWork(command: string): GitWork {
+export function detectGitWork(command: string, from?: string): GitWork {
   const work: GitWork = {};
   if (!command.includes('git')) return work;
   const segments = splitSegments(command);
   const found = new Map<'commit' | 'push', number>();
   for (const [n, segment] of segments.entries()) {
-    const words =
-      normalize(segment.real.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'x'))?.text.split(' ') ?? [];
+    const words = stepOf(segment.real.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'x')).split(' ');
     if (words[0] !== 'git') continue;
     let at = 1;
     while (words[at]?.startsWith('-')) at += GIT_VALUED.has(words[at] ?? '') ? 2 : 1;
@@ -1160,15 +1171,52 @@ export function detectGitWork(command: string): GitWork {
     if (sub !== 'commit' && sub !== 'push') continue;
     if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(segment.masked)) continue;
     if (sub === 'commit') work.commit = { amend: /\s--amend(?=\s|$)/.test(segment.masked) };
-    else if (!/\s-n(?=\s|$)/.test(segment.masked)) work.push = true;
-    else continue;
+    // `-n` only tries it. The others remove a branch on the other side.
+    else if (/\s(?:-n|-d|--delete|:\S+)(?=\s|$)/.test(segment.masked)) continue;
+    else work.push = true;
     found.set(sub, n);
   }
-  const ends = [...found].flatMap(([what, n]) => {
-    const end = endOf(segments, n);
-    return end ? [[what, end]] : [];
-  });
-  return ends.length > 0 ? { ...work, ends: Object.fromEntries(ends) } : work;
+  const ends: GitWork['ends'] = {};
+  const folders: GitWork['folders'] = {};
+  for (const [what, n] of found) {
+    const [end, folder] = [endOf(segments, n), folderOf(segments, n, from)];
+    if (end) ends[what] = end;
+    if (folder !== undefined) folders[what] = folder;
+  }
+  return {
+    ...work,
+    ...(Object.keys(ends).length ? { ends } : {}),
+    ...(Object.keys(folders).length ? { folders } : {}),
+  };
+}
+
+/** A step without what may stand before it in the shell: `then git commit`, `do (cd core`. */
+const stepOf = (text: string) =>
+  normalize(text.replace(/^\s*(?:(?:do|then|else|elif|if|while|until)\s+|[({!]\s*)+/, ''))?.text ??
+  '';
+
+/** `git -C ../other commit`. Behind `commit` the same letter has another meaning. */
+const IN_FOLDER = /^git\s+(?:(?!commit\s|-C\s)\S+\s+)*-C\s+("[^"]*"|'[^']*'|\S+)/;
+
+/** Where the step `n` takes place. */
+function folderOf(segments: readonly CommandSegment[], n: number, from?: string): Folder {
+  let here: Folder = from;
+  let was: Folder = from;
+  /** Where the shell is again behind each open bracket. */
+  const behind: Folder[] = [];
+  for (const { real, masked } of segments.slice(0, n)) {
+    const step = stepOf(real);
+    const target = step === 'popd' ? '-' : goesTo(step);
+    // Brackets that close in the same step hold a value, as in `cd $(mktemp -d)`.
+    const open = count(masked, /\(/g) - count(masked, /\)/g);
+    if (open > 0) behind.push(here);
+    if (target === '-') [here, was] = [was, here];
+    else if (target !== undefined && !TOP.test(target))
+      [here, was] = [resolveFolder(here, target), here];
+    if (open < 0 && behind.length > 0) here = behind.pop();
+  }
+  const named = IN_FOLDER.exec(stepOf(segments[n]?.real ?? ''))?.[1];
+  return named === undefined ? here : resolveFolder(here, unquoted(named));
 }
 
 /** As in `GitWork.ends`, of the step `n`. */

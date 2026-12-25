@@ -66,7 +66,7 @@ describe('classifyCommand', () => {
     expect(detectDestructiveCommand('git commit -m x --no-verify')?.id).toBe('no-verify');
     expect(detectDestructiveCommand('ls')).toBeUndefined();
     expect(detectGitWork('git commit -m "x"')).toEqual({ commit: { amend: false } });
-    expect(detectGitWork('git -C /repo push origin HEAD')).toEqual({ push: true });
+    expect(detectGitWork('git -C /repo push origin HEAD')).toMatchObject({ push: true });
     expect(detectGitWork('git status')).toEqual({});
   });
 });

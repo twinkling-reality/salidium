@@ -27,6 +27,54 @@ it.each([
   expect(detectGitWork(command).ends?.commit).toBe(end);
 });
 
+it.each<[command: string, folder: string | null]>([
+  ['git commit -qm "x"', '/me/shop'],
+  ['cd ../depot && git add -A && git commit -qm "x"', '/me/depot'],
+  ['mkdir -p ../depot && cd "../depot" && git init -q && git commit -qm "x"', '/me/depot'],
+  ['cd "/me/my depot" && git commit -qm "cd elsewhere"', '/me/my depot'],
+  ['git -C ../depot commit -qm "x"', '/me/depot'],
+  ['git -c user.name=me -C "/me/my depot" commit -qm "x"', '/me/my depot'],
+  // Here it names the commit whose message is taken.
+  ['git commit -C HEAD~1', '/me/shop'],
+  ['cd src && git commit -qm "x"', '/me/shop/src'],
+  // Behind the bracket the shell is where it was.
+  ['(cd ../depot && npm test) && git commit -qm "x"', '/me/shop'],
+  ['id=$(cd ../depot && git rev-parse HEAD) && git commit -qm "$id"', '/me/shop'],
+  ['(cd ../depot && git commit -qm "x")', '/me/depot'],
+  ['pushd ../depot && npm test && popd && git commit -qm "x"', '/me/shop'],
+  ['cd ../depot; cd ../press; cd - && git commit -qm "x"', '/me/depot'],
+  ['cd "$(git rev-parse --show-toplevel)" && git commit -qm "x"', '/me/shop'],
+  ['cd $(git rev-parse --show-toplevel) && git commit -qm "x"', '/me/shop'],
+  ['cd "$(mktemp -d)" && git init && git commit -qm "x"', null],
+  ['cd $(mktemp -d) && git init && git commit -qm "x"', null],
+])('tells in which folder %s commits', (command, folder) => {
+  expect(detectGitWork(command, '/me/shop').folders).toEqual({ commit: folder });
+});
+
+it('knows no folder where the command does not name it and nobody knows where it began', () => {
+  expect(detectGitWork('git commit -qm "x"').folders).toBeUndefined();
+  expect(detectGitWork('git -C /me/depot push').folders).toEqual({ push: '/me/depot' });
+});
+
+it.each([
+  ['if ! git diff --cached --quiet; then git commit -qm "x"; fi', '/me/shop'],
+  ['if cd ../depot; then\n  git commit -qm "x"\nfi', '/me/depot'],
+  ['for one in core web; do git -C "$one" commit -qm "x"; done', null],
+  ['for one in core web; do (cd $one && git commit -qm "x"); done', null],
+])('sees that %s perhaps commits', (command, folder) => {
+  expect(detectGitWork(command, '/me/shop')).toEqual({
+    commit: { amend: false },
+    ends: { commit: 'hidden' },
+    folders: { commit: folder },
+  });
+});
+
+it('takes the removal of a branch on the other side for no push', () => {
+  for (const command of ['push origin --delete fix', 'push -d origin fix', 'push origin :fix'])
+    expect(detectGitWork(`git ${command}`)).toEqual({});
+  expect(detectGitWork('git push origin fix:main')).toEqual({ push: true });
+});
+
 it('tells of a push apart from the commit before it', () => {
   const both = 'git commit -qm "x" && git push 2>&1 | tail -3';
   expect(detectGitWork(both).ends).toEqual({ commit: 'shared', push: 'hidden' });
