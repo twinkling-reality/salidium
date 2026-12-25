@@ -655,15 +655,21 @@ describe('daemon', () => {
       )
     ).body;
     expect(raw.raw?.type).toBe('user');
-    // Stream: first message replays from `after`.
+    // Stream: it replays from `after`, behind a comment that can arrive on its own.
     const controller = new AbortController();
     const res = await fetch(`http://127.0.0.1:${daemon.port}/api/sessions/${sid}/stream?after=-1`, {
       headers: { Authorization: `Bearer ${daemon.token}` },
       signal: controller.signal,
     });
     const reader = res.body?.getReader();
-    const chunk = await reader?.read();
-    expect(new TextDecoder().decode(chunk?.value)).toContain('"type":"event"');
+    const decoder = new TextDecoder();
+    let told = '';
+    for (let done = !reader; !done && !/\ndata: .*\n\n/.test(told); ) {
+      const chunk = await reader?.read();
+      done = chunk?.done ?? true;
+      told += decoder.decode(chunk?.value, { stream: true });
+    }
+    expect(told).toContain('data: {"type":"event"');
     controller.abort();
   });
 
