@@ -22,9 +22,9 @@ import type {
   Verification,
 } from '../state/runState.ts';
 import { type PlannedCheck, plannedChecks } from '../verification/classifyCommand.ts';
-import { isWithinFolder, pathBelow } from '../verification/folders.ts';
+import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
-import { essenceOf } from '../verification/sameCheck.ts';
+import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { cut } from './answerText.ts';
 import { lessOf, most } from './size.ts';
 import { isCut, isWhole, isWithheld, lastPrinted, readable, type Told } from './told.ts';
@@ -244,31 +244,65 @@ const triesAgain = ({ is: later }: Checked, { is: earlier }: Checked, check: str
     closes({ ...later, check: part, outcome: 'pass' }, { ...earlier, check }),
   );
 
+type Folder = Verification['folder'];
+const folderKey = (folder: Folder): Folder =>
+  folder && (resolveFolder(undefined, folder) ?? folder).replace(/\/$/, '');
+
+/** Where a later run may have covered this folder: there, above it, or in one that is not recorded. */
+function foldersOver(folder: Folder): Folder[] {
+  const own = folderKey(folder);
+  if (typeof own !== 'string') return [undefined, own];
+  const names = own.split('/');
+  return [undefined, ...names.map((_, at) => names.slice(0, at + 1).join('/'))];
+}
+
 /** Runs by what can be compared with them, because comparing all with all holds everything else up. */
 class Known {
-  readonly #same = new Map<string, Checked[]>();
-  readonly #whole: Checked[] = [];
+  /** By check, and those that are no part by the family of their check. Then by folder. */
+  readonly #runs = new Map<string, Map<Folder, Checked[]>>();
 
   constructor(runs: readonly Checked[] = []) {
     for (const run of runs) this.add(run);
   }
 
   add(run: Checked): void {
-    const { is } = run;
-    for (const check of partsOf(is)) {
-      const key = essenceOf({ method: is.method, check });
-      this.#same.set(key, [...(this.#same.get(key) ?? []), run]);
+    const { method, scope } = run.is;
+    const folder = folderKey(run.is.folder);
+    for (const check of partsOf(run.is)) {
+      const keys = [essenceOf({ method, check })];
+      if (scope !== 'partial') keys.push(`all ${familyOf({ method, check })}`);
+      for (const key of keys) {
+        const folders = this.#runs.get(key) ?? new Map<Folder, Checked[]>();
+        this.#runs.set(key, folders);
+        const runs = folders.get(folder);
+        if (runs) runs.push(run);
+        else folders.set(folder, [run]);
+      }
     }
-    if (is.scope !== 'partial') this.#whole.push(run);
+  }
+
+  /** Runs that may be another try of one check of this run. */
+  #near({ is: { method, folder } }: Checked, check: string): Checked[] {
+    return [essenceOf({ method, check }), `all ${familyOf({ method, check })}`].flatMap((key) => {
+      const folders = this.#runs.get(key);
+      if (!folders) return [];
+      if (folder === undefined) return [...folders.values()].flat();
+      return foldersOver(folder).flatMap((one) => folders.get(one) ?? []);
+    });
   }
 
   /** Whether each check of this run ran again later. */
   repeat(run: Checked): boolean {
-    const { is } = run;
-    return partsOf(is).every((check) => {
-      const same = this.#same.get(essenceOf({ method: is.method, check })) ?? [];
-      return [...same, ...this.#whole].some((later) => triesAgain(later, run, check));
-    });
+    return partsOf(run.is).every((check) =>
+      this.#near(run, check).some((later) => triesAgain(later, run, check)),
+    );
+  }
+
+  /** The runs that each repeat all of this one. */
+  triesOf(run: Checked): Set<Checked> {
+    const parts = partsOf(run.is);
+    const near = this.#near(run, parts[0] ?? '');
+    return new Set(near.filter((later) => parts.every((one) => triesAgain(later, run, one))));
   }
 }
 
@@ -305,28 +339,31 @@ export interface LastRun {
 export function lastRuns(runs: readonly Checked[]): LastRun[] {
   const newest = runs.toSorted(newestFirst);
   const known = lastOfEach(newest.filter(({ why }) => !why));
-  const all = new Known(known);
-  const tries = new Map<Checked, Checked[]>();
-  const alone: Checked[] = [];
-  const alike = new Map<string, Checked[]>();
+  // Runs without a result, those of one check together under the newest of them.
+  const alike = new Map<Checked, Checked[]>();
+  const newestOf = new Map<string, Checked>();
   for (const run of newest) {
     const { is, why } = run;
     if (!why || why === 'open') continue;
     const key = [is.check ?? is.command, is.folder, is.method, is.scope].join('\0');
-    alike.set(key, [...(alike.get(key) ?? []), run]);
+    const last = newestOf.get(key) ?? run;
+    newestOf.set(key, last);
+    const list = alike.get(last);
+    if (list) list.push(run);
+    else alike.set(last, [run]);
   }
-  for (const list of alike.values()) {
-    const [last] = list;
-    if (!last) continue;
-    const before = known.filter((run) =>
-      partsOf(run.is).every((check) => triesAgain(last, run, check)),
-    );
-    for (const run of before) {
-      const later = list.filter((one) => compareRuns(one.is, run.is) > 0);
-      tries.set(run, [...(tries.get(run) ?? []), ...later]);
-    }
-    if (!before.length && !all.repeat(last)) alone.push(last);
+  const open = new Known([...alike.keys()]);
+  const tries = new Map<Checked, Checked[]>();
+  const told = new Set<Checked>();
+  for (const run of known) {
+    const later = [...open.triesOf(run)].flatMap((last) => {
+      told.add(last);
+      return (alike.get(last) ?? []).filter((one) => compareRuns(one.is, run.is) > 0);
+    });
+    if (later.length) tries.set(run, later);
   }
+  const all = new Known(known);
+  const alone = [...alike.keys()].filter((last) => !told.has(last) && !all.repeat(last));
   return [...known.sort(inOrder), ...lastOfEach(alone.sort(newestFirst)).sort(inOrder)].map(
     (run) => ({ run, tries: (tries.get(run) ?? []).sort(newestFirst) }),
   );
