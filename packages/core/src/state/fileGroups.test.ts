@@ -208,6 +208,36 @@ describe('a file whose place or owner changes later', () => {
     expect(after).toEqual(['1 file changed since the last passing check', before[1]]);
   });
 
+  it('leaves words without a run behind them open, whatever a later turn ran', () => {
+    const { state } = read([PAY, theirs], { says: 'All tests pass.' });
+    const b = new EventBuilder(state.sessionId, '2026-08-17T00:00:00.000Z');
+    // The first turn is the one that was read.
+    b.turnStarted('');
+    const shared = { callId: 'c1', paths: [`${ROOT}/src/list.ts`] };
+    const events = [
+      b.turnStarted('Run the checks'),
+      b.toolCalled('v', 'Bash', { kind: 'command', command: 'npx vitest run' }),
+      b.toolCompleted('v', 'Bash', {
+        kind: 'command',
+        exit: { observation: 'explicit', code: 0 },
+        outputExcerpt: PASS,
+        outputChars: PASS.length,
+        truncated: false,
+      }),
+      b.toolCalled('t', 'Bash', { kind: 'command', command: 'npx tsc --noEmit' }),
+      b.toolFailed('t', 'Bash', 'src/a.ts(3,1): error TS2322: Not a number.', 2),
+      b.turnEnded('The types fail.'),
+      b.raw({ id: 'mark', kind: 'file.located', files: [], shared } as never),
+    ];
+    events.forEach((event, n) => {
+      applyEvent(state, { ...event, seq: 100 + n });
+    });
+    const open = state.review.filter((item) => item.resolvedSeq === undefined);
+    expect(open.map((item) => item.label)).toContain(
+      'Agent reports tests passing, but no passing test run was observed this turn',
+    );
+  });
+
   it('opens nothing for a turn that asked for nothing', () => {
     const { before, after } = afterTheEnd('Done.', PAY, theirs, TESTS);
     expect([before, after]).toEqual([[], []]);

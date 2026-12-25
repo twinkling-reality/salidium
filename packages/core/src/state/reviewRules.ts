@@ -11,7 +11,14 @@ import type { ChangeLog } from './changeLog.ts';
 import { clip } from './changeLog.ts';
 import { groupOf } from './fileGroups.ts';
 import { ownEntry } from './keyedRecord.ts';
-import type { FileState, ReviewItem, ReviewSeverity, RunState, Turn } from './runState.ts';
+import type {
+  FileState,
+  ReviewItem,
+  ReviewSeverity,
+  RunState,
+  Turn,
+  Verification,
+} from './runState.ts';
 import { isSettled, judgeTurnsAgain, markSettled } from './settledTurns.ts';
 
 /**
@@ -305,8 +312,10 @@ function unprovenClaim(state: RunState, turn: Turn, text: string): string | unde
   if (!claim.passes || claim.fails) return undefined;
   const what = claim.tests ? 'tests' : 'checks';
   const says = `Agent reports ${what} passing, but`;
+  // A turn can be judged again when later ones have run more.
+  const wasThere = (v: Verification) => !v.stale && v.seq <= (turn.endSeq ?? v.seq);
   const runs = state.verifications
-    .filter((v) => bearsOut(claim, v.method) && (v.turnId === turn.id || !v.stale))
+    .filter((v) => bearsOut(claim, v.method) && (v.turnId === turn.id || wasThere(v)))
     .sort(compareRuns);
   const passes = runs.filter((v) => v.outcome === 'pass');
   const full = passes.filter((v) => v.scope !== 'partial');
