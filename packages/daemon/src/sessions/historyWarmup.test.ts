@@ -548,4 +548,29 @@ describe('the rows of the session list', () => {
     registry.close();
     store.close();
   });
+
+  it('do not count a session as waiting that was given up and then read for a page', async () => {
+    const [refused = '', lost = ''] = ALL;
+    const { store, registry, make } = seeded((own) => {
+      const { db } = own as unknown as { db: DatabaseSync };
+      db.prepare('DELETE FROM events WHERE session_id = ?').run(lost);
+    });
+    const replayed = store as Required<SalidiumStore>;
+    const { saveReplayedSession } = replayed;
+    vi.spyOn(replayed, 'saveReplayedSession').mockImplementation((...given) => {
+      if (given[0].id === refused)
+        throw Object.assign(new Error('disk I/O error'), { errcode: 10 });
+      saveReplayedSession.apply(replayed, given);
+    });
+    const w = make({ onUnreadable: (id) => registry.setUnreadable(id) });
+    w.start();
+    await w.settled();
+    const told = () => [registry.countUnread(), ...ALL.filter((id) => registry.isUnreadable(id))];
+    expect(told()).toEqual([0, refused, lost]);
+    for (const id of [refused, lost]) registry.readSession(id);
+    // One opens. Of the other there is still nothing to read.
+    expect(told()).toEqual([0, lost]);
+    registry.close();
+    store.close();
+  });
 });

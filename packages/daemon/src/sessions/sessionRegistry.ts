@@ -126,6 +126,8 @@ export class SessionRegistry {
   hasReadDatabase: (path: string) => boolean = () => false;
   /** Sessions whose record could not be read again after an update. */
   private readonly unreadable = new Set<string>();
+  /** Those that nobody reads again in this run. They wait for nothing, also when one opens. */
+  private readonly givenUp = new Set<string>();
   /** When a page last asked for a session, in milliseconds. */
   private readonly askedFor = new Map<string, number>();
   private erasing: Promise<boolean> | undefined;
@@ -237,7 +239,7 @@ export class SessionRegistry {
       });
       c.onError = (err) => this.onPersistError?.(sessionId, err);
       this.live.set(sessionId, c);
-      this.unreadable.delete(sessionId);
+      this.hasOpened(c.state);
     }
     this.lastTouched.set(sessionId, Date.now());
     return c;
@@ -291,7 +293,7 @@ export class SessionRegistry {
         replayEvents(state, page);
         cursor = page[page.length - 1]?.seq ?? latest;
       }
-      this.unreadable.delete(sessionId);
+      this.hasOpened(state);
     }
     if (keep) {
       this.readCache.delete(sessionId);
@@ -779,10 +781,10 @@ export class SessionRegistry {
 
   /**
    * Sessions that are still to be read again. A loaded one is read, also before its first
-   * checkpoint, and one that cannot be read waits for nothing.
+   * checkpoint, and one that was given up waits for nothing.
    */
   countUnread(): number {
-    const besides = [...this.live.keys(), ...this.unreadable];
+    const besides = [...this.live.keys(), ...this.givenUp];
     return this.store.countSessionsNeedingReplay?.(REDUCER_VERSION, besides) ?? 0;
   }
 
@@ -793,7 +795,13 @@ export class SessionRegistry {
   /** The record of a session could not be read again. The list says so. */
   setUnreadable(sessionId: string): void {
     this.unreadable.add(sessionId);
+    this.givenUp.add(sessionId);
     this.announce(sessionId);
+  }
+
+  /** A session of which no entry is left opens too, and there is still nothing to read. */
+  private hasOpened({ sessionId, latestSeq }: RunState): void {
+    if (latestSeq >= 0) this.unreadable.delete(sessionId);
   }
 
   /** Somebody looks at the page of a session. The limit in days leaves it alone for a day. */
@@ -831,6 +839,7 @@ export class SessionRegistry {
   private notifyRemoved(sessionId: string): void {
     this.readCache.delete(sessionId);
     this.unreadable.delete(sessionId);
+    this.givenUp.delete(sessionId);
     this.askedFor.delete(sessionId);
     for (const subscriber of this.removalSubscribers) {
       try {
