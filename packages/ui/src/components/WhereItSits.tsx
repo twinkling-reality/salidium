@@ -49,26 +49,11 @@ export const FILE_WORDS: Record<
     'Repository was not recorded for these files (for example, imported history).',
 };
 
-export const UNLINKED_FILE_WORDS = FILE_WORDS;
-
 export const UNAVAILABLE: Record<NonNullable<RepositoryLink['unavailable']>, string> = {
   'over-bound': 'This repository is larger than the experimental map reads.',
   busy: 'Another map is currently building. Try again in a moment.',
   'repository-unsupported':
     'Salidium cannot read this repository safely (for example, shared Git object directories).',
-};
-
-export const COMMIT_CHOSEN_WORDS: Record<NonNullable<RepositoryLink['commit']>['chosen'], string> =
-  {
-    'latest-turn-end': 'Latest Turn End',
-    'session-start': 'Session Start',
-  };
-
-export const EDGE_KIND_WORDS: Partial<Record<Neighbour['kind'], string>> = {
-  'imports-type': 'Type Import',
-  're-exports': 'Re-Export',
-  'imports-dynamic': 'Dynamic Import',
-  requires: 'Require',
 };
 
 export function repositoryWords(repository: RepositoryLink): string {
@@ -85,8 +70,6 @@ export function repositoryWords(repository: RepositoryLink): string {
       return repository.unavailable ? UNAVAILABLE[repository.unavailable] : '';
   }
 }
-
-export const describeRepositoryStatus = repositoryWords;
 
 /** The Project Map body, kept store-free so tests and daemon render identically. */
 export function WhereItSits({
