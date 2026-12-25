@@ -197,6 +197,16 @@ describe('the names of files', () => {
     python(HIDES, "open(os.path.join('SomeFolder', 'a.ts'), 'w').write('a: b')"),
     python("# don't", `x = 'it"s'`, "open('src/a.ts', 'w').write('a: b')", HIDES),
     node(HIDES_JS, "const dir = 'src/components'; fs.writeFileSync(dir + '/a.ts', 'a: b');"),
+    python(
+      "for name in ['storefront', 'warehouse']:",
+      "    for rel in ['src/settings.ts', '.env']:",
+      `        (Path('services') / name / rel).write_text('${LINE}')`,
+    ),
+    python(
+      "for name in ('notifications', 'scheduler'):",
+      "    open(f'packages/{name}/src/index.ts', 'w').write('a: b')",
+      `    open(f'packages/{name}/.env', 'w').write('${LINE}')`,
+    ),
     node("s = s.replace(/'/g, 'an a');", "fs.writeFileSync('src/a.ts', s);", HIDES_JS),
   ])('stay in %j', (command) => {
     const kept = withoutSensitiveWrites(command);

@@ -1,0 +1,199 @@
+import type { CanonicalEvent, StoredEvent, ToolResult } from '@salidium/protocol';
+import { type CommandWrites, commandWrites } from '../shell/commandWrites.ts';
+import { judgeWrites, missingFolders } from '../state/didWrite.ts';
+import type { Activity } from '../state/runState.ts';
+import {
+  type CommandReading,
+  detectDestructiveCommand,
+  readCommand,
+} from '../verification/classifyCommand.ts';
+import { deriveVerifications } from '../verification/deriveVerification.ts';
+import { SUPPRESSED } from './sensitivePaths.ts';
+
+/**
+ * What a session records of a command beside its words: which files it changes, which checks it runs
+ * and how they ended. Redaction may hide any text, but it never changes one of these.
+ */
+export type Facts = readonly Fact[];
+type Fact = Readonly<Record<string, unknown>>;
+
+/** Names in a command are read from here where the event does not say in which folder it ran. */
+const FOLDER = '/work/project';
+
+/** Which files the words of a command change, and which checks they run. */
+export function factsOfCommand(command: string, cwd = FOLDER): Facts {
+  const writes = commandWrites(command, cwd);
+  const read = readCommand(command, cwd, writes);
+  const { checks, lastWorkingStep, git, outputs, writers, worksBesideGit } = read;
+  const steps = [
+    // Whether a file has its whole text from the command only counts while the command is read.
+    ...writes.files.map(({ whole: _, ...file }) => ({ is: 'file', ...file })),
+    ...writes.unread.map((step) => ({ is: 'unread', ...step })),
+    ...checks.map((check) => ({ is: 'check', ...check })),
+    ...(writes.last === undefined ? [] : [{ is: 'last', place: writes.last }]),
+    ...(lastWorkingStep === undefined ? [] : [{ is: 'works', place: lastWorkingStep }]),
+  ];
+  // A hidden text is shorter or longer than it was, so only the order of the places can stay.
+  const places = [
+    ...new Set(
+      steps.flatMap(({ place, ...one }) => ['needs' in one ? (one.needs ?? place) : place, place]),
+    ),
+  ].sort((a, b) => a - b);
+  const nth = (place: unknown) => (typeof place === 'number' ? places.indexOf(place) : undefined);
+  return [
+    ...steps.map((step) => ({
+      ...step,
+      place: nth(step.place),
+      ...('needs' in step ? { needs: nth(step.needs) } : {}),
+    })),
+    {
+      is: 'command',
+      git,
+      outputs,
+      writers,
+      worksBesideGit,
+      destroys: detectDestructiveCommand(command)?.id,
+    },
+  ];
+}
+
+type Failed = Extract<CanonicalEvent, { kind: 'tool.failed' }>;
+type Completed = Extract<CanonicalEvent, { kind: 'tool.completed' }>;
+type Ended = Failed | Completed;
+type CommandResult = Extract<ToolResult, { kind: 'command' }>;
+
+/** The result of a command as a session keeps it, also of a call that failed. */
+function resultOf(event: Ended): CommandResult | undefined {
+  if (event.kind === 'tool.completed')
+    return event.result.kind === 'command' ? event.result : undefined;
+  return {
+    kind: 'command',
+    exit: event.exit?.observation === 'explicit' ? event.exit : { observation: 'unknown' },
+    outputExcerpt: event.errorExcerpt,
+    outputChars: event.errorExcerpt.length,
+    truncated: false,
+    interrupted: event.interrupted || event.cause === 'interrupted' || undefined,
+    timedOut: event.cause === 'timeout' || undefined,
+  };
+}
+
+/** Tells of each result of a command how its checks and changes ended. */
+export function resultReader(command: string, cwd = FOLDER): (event: Ended) => Facts {
+  const known = new Map<string, CommandWrites>();
+  const writesWithout = (missing: string[]): CommandWrites => {
+    const key = missing.join('\n');
+    const writes = known.get(key) ?? commandWrites(command, cwd, missing);
+    known.set(key, writes);
+    return writes;
+  };
+  const reading = readCommand(command, cwd, writesWithout([]));
+  return (event) => factsOfResult(command, cwd, event, reading, writesWithout);
+}
+
+function factsOfResult(
+  command: string,
+  cwd: string,
+  event: Ended,
+  reading: CommandReading,
+  writesWithout: (missing: string[]) => CommandWrites,
+): Facts {
+  const result = resultOf(event);
+  if (!result) return [];
+  const stored = { ...event, seq: 0 } as StoredEvent;
+  const activity: Activity = {
+    callId: event.callId,
+    toolName: 'Bash',
+    kind: 'command',
+    title: '',
+    input: { kind: 'command', command, cwd },
+    reading,
+    status: event.kind === 'tool.failed' ? 'failed' : 'completed',
+    startedAt: event.ts,
+    seqCalled: 0,
+    result,
+    exit: result.exit,
+    isError: event.kind === 'tool.failed',
+    eventIds: [],
+  };
+  const missing = missingFolders(stored);
+  const writes = writesWithout(missing);
+  const did = judgeWrites(command, writes, stored);
+  return [
+    ...deriveVerifications(activity, 0, cwd).map((one) => ({
+      is: 'result',
+      check: one.check,
+      folder: one.folder,
+      method: one.method,
+      runner: one.runner,
+      scope: one.scope,
+      outcome: one.outcome,
+      outcomeEpistemic: one.outcomeEpistemic,
+      counts: one.counts,
+      caveats: one.caveats,
+      others: one.others,
+    })),
+    ...writes.files.map((write) => ({ is: 'change', path: write.path, did: did(write) })),
+    {
+      is: 'output',
+      missing,
+      inCommit: /(?:^|\s)(\d+) files? changed(?=,|\s|$)/.exec(result.outputExcerpt)?.[1],
+    },
+  ];
+}
+
+const HIDDEN = new RegExp(`${SUPPRESSED.replace(/[[\]]/g, '\\$&')}|\\[[A-Z_]+(?:#\\d+)?\\]`, 'g');
+
+/** Whether the facts are the same, apart from what is hidden in a name. */
+export function sameFacts(before: Facts, after: Facts): boolean {
+  return same(before, after);
+}
+
+function same(before: unknown, after: unknown): boolean {
+  if (Object.is(before, after)) return true;
+  if (typeof before === 'string' && typeof after === 'string') {
+    const parts = after.split(HIDDEN);
+    if (parts.length === 1) return false;
+    let from = 0;
+    for (const [i, part] of parts.entries()) {
+      const at = i === parts.length - 1 ? before.length - part.length : before.indexOf(part, from);
+      if (at < from || !before.startsWith(part, at) || (i === 0 && at > 0)) return false;
+      from = at + part.length;
+    }
+    return true;
+  }
+  if (typeof before !== 'object' || typeof after !== 'object' || !before || !after) return false;
+  const names = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...names].every((name) =>
+    same((before as Record<string, unknown>)[name], (after as Record<string, unknown>)[name]),
+  );
+}
+
+/** Whether a word is a part of the name of a file that the facts tell, which a page shows anyway. */
+export function isInAName(word: string, facts: Facts): boolean {
+  return facts.some(({ path }) => typeof path === 'string' && path.includes(word));
+}
+
+/**
+ * The most of `items` that can be hidden with the same facts, found by halves: what changes one
+ * alone stays. `tries` bounds the work on a long text, and what is not asked then is hidden.
+ */
+export function mostThatKeeps<T>(
+  items: readonly T[],
+  keepsFacts: (some: T[]) => boolean,
+  tries: number,
+): T[] {
+  let taken: T[] = [];
+  let left = tries;
+  const take = (part: readonly T[]) => {
+    if (part.length === 0) return;
+    left -= 1;
+    const some = [...taken, ...part];
+    if (left < 0 || keepsFacts(some)) taken = some;
+    else if (part.length > 1) {
+      take(part.slice(0, part.length >> 1));
+      take(part.slice(part.length >> 1));
+    }
+  };
+  take(items);
+  return taken;
+}

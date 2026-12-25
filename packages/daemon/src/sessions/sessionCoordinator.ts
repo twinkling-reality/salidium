@@ -35,7 +35,7 @@ import {
 } from '../enrich/explainerBackends.ts';
 import { isExplainerFolder } from '../enrich/explainerFolder.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
-import { PRINTS_A_SECRET, WithheldSteps } from './withheldSteps.ts';
+import { WithheldSteps } from './withheldSteps.ts';
 
 export interface CoordinatorListener {
   onEvents(sessionId: string, events: StoredEvent[], changes: SemanticChange[]): void;
@@ -436,13 +436,11 @@ export class SessionCoordinator {
       const red = parsed.success
         ? redactEvent(parsed.data, this.redactor, {
             commandForCall: (id) =>
-              isWithheld(id)
-                ? PRINTS_A_SECRET
-                : call?.callId === id && call.input.kind === 'command'
-                  ? call.input.command
-                  : this.commandForCall(id, accepted),
-            inputForCall: (id) =>
-              isWithheld(id) ? { kind: 'other', sensitive: true } : inputForCall(id),
+              call?.callId === id && call.input.kind === 'command'
+                ? call.input.command
+                : this.commandForCall(id, accepted),
+            inputForCall,
+            isWithheld,
           })
         : undefined;
       if (this.seen.has(eventId) || persisted.has(eventId)) {

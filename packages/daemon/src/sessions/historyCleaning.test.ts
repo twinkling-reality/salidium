@@ -2,9 +2,16 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { REDACTION_VERSION, type RunState, summarizeSession } from '@salidium/core';
+import {
+  applyEvent,
+  createInitialState,
+  REDACTION_VERSION,
+  type RunState,
+  summarizeSession,
+} from '@salidium/core';
 import type { CanonicalEvent, StoredEvent } from '@salidium/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { madeUpCommand } from '../../../core/src/testing/madeUpCommands.ts';
 import { PROMPT } from '../enrich/explainer.ts';
 import { createLogger } from '../logging/logger.ts';
 import { decodeEventJsonValue, SqliteStore } from '../storage/sqliteStore.ts';
@@ -596,6 +603,94 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
     expect(kept).toHaveLength(4);
     expect(JSON.stringify(kept)).not.toContain('mango-tango');
+  });
+
+  it('changes no file, check or result of a session, whatever it takes out of its commands', async () => {
+    const store = new SqliteStore(oldStore(newHome(), []));
+    const secrets = new Map<string, string[]>();
+    for (let n = 0; n < 60; n++) {
+      const id = `claude-code:made-up-${n}`;
+      const events: object[] = [{ kind: 'session.started', cwd: '/work/project' }];
+      const hidden: string[] = [];
+      for (let step = 0; step < 5; step++) {
+        const { command, output, code, secrets } = madeUpCommand(n * 5 + step);
+        const call = { callId: `c${step}`, toolName: 'Bash' };
+        const exit = { observation: 'explicit', code };
+        hidden.push(...secrets);
+        events.push({
+          ...call,
+          kind: 'tool.called',
+          title: 'Do the next step',
+          input: { kind: 'command', command },
+        });
+        events.push(
+          code > 0 && step % 2 === 0
+            ? { ...call, kind: 'tool.failed', errorExcerpt: output, cause: 'error', exit }
+            : {
+                ...call,
+                kind: 'tool.completed',
+                isError: false,
+                result: {
+                  kind: 'command',
+                  exit,
+                  outputExcerpt: output,
+                  outputChars: output.length,
+                  truncated: false,
+                },
+              },
+        );
+      }
+      store.insertEvents(
+        events.map(
+          (event, seq) =>
+            ({
+              ...event,
+              seq,
+              id: `${id}#${seq}`,
+              sessionId: id,
+              ts: new Date(Date.UTC(2026, 7, 18, 0, 0, seq)).toISOString(),
+              tsSource: 'provider',
+              source: { provider: 'claude-code', channel: 'transcript' },
+            }) as unknown as StoredEvent,
+        ),
+      );
+      store.upsertSession(blank(id));
+      secrets.set(id, hidden);
+    }
+    const told = (id: string) => {
+      const state = createInitialState({
+        sessionId: id,
+        provider: 'claude-code',
+        providerSessionId: id,
+        cwd: '/work/project',
+      });
+      for (const event of store.eventsAfter(id, -1)) applyEvent(state, event);
+      return {
+        files: Object.values(state.files).map((file) => [file.path, file.changeCount]),
+        checks: state.verifications.map((one) => [
+          one.check,
+          one.seq,
+          one.outcome,
+          one.counts,
+          one.caveats,
+          one.stale,
+        ]),
+        issues: state.issues.map(({ kind, seq }) => [kind, seq]),
+      };
+    };
+    const ids = [...secrets.keys()];
+    const before = ids.map(told);
+    const cleaning = clean(store);
+    cleaning.start();
+    await cleaning.settled();
+    expect(ids.map(told)).toEqual(before);
+    expect(before.flatMap(({ files }) => files).length).toBeGreaterThan(100);
+    expect(before.flatMap(({ checks }) => checks).length).toBeGreaterThan(100);
+    for (const [id, hidden] of secrets) {
+      const text = JSON.stringify(store.eventsAfter(id, -1));
+      expect(hidden.filter((secret) => text.includes(secret))).toEqual([]);
+    }
+    store.close();
   });
 
   it('keeps every event of a person who names the marker, also when an older version marked it', async () => {
