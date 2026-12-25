@@ -8,8 +8,8 @@ import {
   detectDestructiveCommand,
   readCommand,
 } from '../verification/classifyCommand.ts';
-import { deriveVerifications } from '../verification/deriveVerification.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
+import { deriveVerifications } from './thenJudge.ts';
 
 /**
  * What a session records of a command beside its words: which files it changes, which checks it runs
