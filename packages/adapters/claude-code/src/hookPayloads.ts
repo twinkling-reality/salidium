@@ -265,7 +265,7 @@ export function parseClaudeCodeHookPayload(
       const last = asString(p.last_assistant_message);
       return [
         {
-          ...base(makeEventId(sessionId, 'turn', turnId, 'end')),
+          ...base(makeEventId(sessionId, 'turn', turnId, 'end', 'hook', run)),
           kind: 'turn.ended',
           outcome: 'completed',
           lastMessage: last ? excerpt(last, 6000, 2000).text : undefined,
@@ -277,7 +277,7 @@ export function parseClaudeCodeHookPayload(
       const error = [asString(p.error), asString(p.error_description)].filter(Boolean).join(': ');
       return [
         {
-          ...base(makeEventId(sessionId, 'turn', turnId, 'end')),
+          ...base(makeEventId(sessionId, 'turn', turnId, 'end', 'hook', run)),
           kind: 'turn.ended',
           outcome: 'failed',
           error: error || 'error',

@@ -285,11 +285,11 @@ describe('a session that hooks and the rollout both report', () => {
       ],
       ['event_msg', { type: 'task_complete', turn_id: 'turn1', last_agent_message: 'Done.' }],
     ]);
+    // A turn can end more than once, so the end that a hook tells is also named after that hook.
     const onDisk = new Set(rollout.map((e) => e.id));
-    for (const e of live) {
-      expect(e.id.endsWith(':hook')).toBe(true);
-      expect(onDisk.has(e.id.slice(0, -':hook'.length))).toBe(true);
-    }
+    const names = live.map((e) => e.id.split(':hook'));
+    expect(names.map(([, hook]) => hook)).toEqual(['', '', expect.stringMatching(/^:[\w-]+$/)]);
+    for (const [name = ''] of names) expect(onDisk.has(name)).toBe(true);
     for (const events of [
       [...live, ...rollout],
       [...rollout, ...live],
