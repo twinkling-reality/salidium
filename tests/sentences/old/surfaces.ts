@@ -35,6 +35,8 @@ interface Seen {
   now: number;
   view: SessionView;
   summary: SessionSummary;
+  /** Only some sessions ask a place that takes longer than all the others. */
+  slow: boolean;
 }
 export const COUNTS = ['changed', 'judged', 'checked', 'unchecked'] as const;
 /**
@@ -237,12 +239,10 @@ export const SURFACES = {
           ),
         );
   },
-} satisfies Record<string, Surface>;
 
-/** These take longer than all the others, so only some sessions ask them. */
-export const SLOW_SURFACES = {
   /** What the tool for agents answers, which reads a session from the store. */
-  async getBrief({ events, summary }, { say }) {
+  async getBrief({ events, summary, slow }, { say }) {
+    if (!slow) return;
     const { mkdtempSync, rmSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
@@ -321,10 +321,9 @@ export async function surfaces(events: readonly StoredEvent[], slow: boolean) {
   };
   const said: Said[] = [];
   const counted: Counted[] = [];
-  const all: Record<string, Surface> = { ...SURFACES, ...(slow ? SLOW_SURFACES : {}) };
-  for (const [surface, tell] of Object.entries(all))
+  for (const [surface, tell] of Object.entries<Surface>(SURFACES))
     await tell(
-      { events, state, history, now, view, summary },
+      { events, state, history, now, view, summary, slow },
       {
         say(where, ...texts) {
           const text = texts.filter(Boolean).join('\n');

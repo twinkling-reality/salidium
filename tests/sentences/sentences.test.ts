@@ -16,7 +16,7 @@ import {
   shared,
   words,
 } from './old/session.ts';
-import { SLOW_SURFACES, SURFACES } from './old/surfaces.ts';
+import { SURFACES } from './old/surfaces.ts';
 import { Truth } from './old/truth.ts';
 
 /*
@@ -40,7 +40,6 @@ const SEED = Number(process.env.SEED ?? 0);
 /** The tools for agents take longer than all other places, so few sessions ask them. */
 const SLOW_EVERY = 10;
 const CEILINGS = new URL('./old/ceilings.json', import.meta.url);
-const BLOCKS = { ...SURFACES, ...SLOW_SURFACES };
 /** The name of a fault without the block that says it, and that block. */
 const parts = (kind: string) => {
   const end = kind.indexOf(': ');
@@ -96,7 +95,7 @@ describe('what Salidium says about a session is true', () => {
         ? { above: [...kinds.keys()].filter((name) => !known.has(parts(name).fault)), below: [] }
         : holdToCeilings(CEILINGS, new Map([...kinds].map(([name, one]) => [name, one.sessions])));
       // A block that was taken out shows nothing any more, and that is no repair.
-      const repaired = below.filter((name) => Object.hasOwn(BLOCKS, parts(name).block));
+      const repaired = below.filter((name) => Object.hasOwn(SURFACES, parts(name).block));
       const news: string[] = [];
       for (const name of above) {
         const { sessions, least, slow } = kinds.get(name) as Kind;
