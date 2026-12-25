@@ -208,6 +208,8 @@ export class SqliteStore implements SalidiumStore {
       if (!existsSync(path)) throw new Error(`no store at ${path}`);
       this.db = new DatabaseSync(path, { readOnly: true });
       try {
+        // Whoever opens the store first or closes it last holds it alone for a moment.
+        this.db.exec('PRAGMA busy_timeout = 1000');
         registerEventDecoder(this.db);
         rejectNewerSchema(this.db);
         const version = existingSchemaVersion(this.db);
