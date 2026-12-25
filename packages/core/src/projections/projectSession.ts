@@ -245,6 +245,10 @@ export interface LeftRow {
   refs: string[];
 }
 
+/** Commands that the client answers itself, so the agent never sees them. A skill is a request. */
+const CLIENT_COMMAND =
+  /^\/(?:add-dir|agents|clear|compact|config|context|copy|cost|doctor|effort|exit|export|fast|feedback|help|hooks|ide|login|logout|mcp|memory|model|permissions|plugin|quit|release-notes|rename|resume|rewind|status|statusline|theme|usage|vim)(?:\s|$)/;
+
 export interface TurnRow {
   id: string;
   index: number;
@@ -409,7 +413,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const changes = countChanges(state);
   const scratch = scratchLine(state, judged.scratch);
   const uncovered = new Set(judged.uncovered);
-  const pass = files.length > 0 && passToName(judged);
+  const pass = passToName(judged);
   const mayHaveChanged = pass ? unreadAfter(state, pass) : undefined;
   const openReview = state.review.filter((r) => r.resolvedSeq === undefined);
   const attention = openReview.filter((r) => r.severity !== 'info');
@@ -536,7 +540,12 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   };
   const unneeded = nothingToCheck(fileRows, more);
   // The end of a background task can start a turn nobody asked for: the last request still stands.
-  const asked = state.turns.findLast((turn) => turn.prompt);
+  // So it does while the client answers a command itself, unless there is nothing else.
+  const asked =
+    state.turns.findLast(
+      (turn) =>
+        turn.prompt && (turn.lastMessage || turn.added || !CLIENT_COMMAND.test(turn.prompt)),
+    ) ?? state.turns.findLast((turn) => turn.prompt);
 
   const baseView: Omit<SessionView, 'grounding'> = {
     strip,
@@ -935,14 +944,17 @@ function verdict(
       refs: [],
     };
 
+  const seen =
+    state.verifications.length === 0
+      ? 'No checks were observed in this session.'
+      : ((judged.unseen && explainRun(judged.unseen)) ??
+        'No check was observed that covers the changed files.');
   if (changed > 0)
     return {
       headline: `${begins(all(changed))} changed`,
       tone: 'neutral',
       epistemic: 'observed',
-      because: named
-        ? `No checks were observed in this session. ${named}`
-        : (unneeded?.because ?? 'No checks were observed in this session.'),
+      because: named ? `${seen} ${named}` : (unneeded?.because ?? seen),
       refs: [],
     };
 
@@ -1026,10 +1038,10 @@ export function byLines(
   return Number(open(b)) - Number(open(a)) || size(b) - size(a);
 }
 
-const nameOf = (file: FileState) => file.path.slice(file.path.lastIndexOf('/') + 1);
+const nameOf = (file: { path: string }) => file.path.slice(file.path.lastIndexOf('/') + 1);
 
 /** Names two files and counts the rest. */
-function someNames(files: readonly FileState[]): string {
+function someNames(files: ReadonlyArray<{ path: string }>): string {
   const more = files.length - 2;
   const names = files.slice(0, 2).map(nameOf);
   if (more > 0) return `${names.join(', ')} and ${more} more`;
@@ -1139,14 +1151,38 @@ export function checkableFiles<T extends Pick<FileRow, 'aside' | 'verifiedAfter'
   return files.filter((file) => file.verifiedAfter || !file.aside);
 }
 
-/** What is to say about a file that no check covers and none has to. */
+/** What is to say about the files that no check covers and none has to. */
 export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined {
   const left = files.filter((file) => file.aside && !file.verifiedAfter);
-  const file = left.find((one) => sourceOf(one)) ?? left[0];
-  if (!file) return undefined;
-  const name = file.path.slice(file.path.lastIndexOf('/') + 1);
-  const source = sourceOf(file);
-  return source ? `${name}: ${source}, and no recorded check covers it.` : `${name} changed later.`;
+  const says = [CHANGED_BESIDE_ANOTHER, NAMED_BY_A_COMMAND, undefined].flatMap((source) => {
+    const those = left.filter((file) => sourceOf(file) === source);
+    if (those.length === 0) return [];
+    return source
+      ? `${someNames(those)}: ${source}, and no recorded check covers ${those.length === 1 ? 'it' : 'them'}.`
+      : `${someNames(those)} changed later.`;
+  });
+  return says.length > 0 ? says.join(' ') : undefined;
+}
+
+/** A sentence about "this check" where several are spoken of, so that it would point at none. */
+export const amongChecks = (text: string | undefined): string | undefined =>
+  text?.replace('after this check', 'after a check that passed');
+
+/**
+ * What is to say behind checks that passed: the files they do not cover, and what a command may have
+ * changed since. A file that only the command names is in both and is said once.
+ */
+export function besidePass(
+  view: Pick<SessionView, 'verified'>,
+  files: ReadonlyArray<FileRow>,
+): string | undefined {
+  const beside = besideChecks(files);
+  const said =
+    beside?.includes(NAMED_BY_A_COMMAND) &&
+    !files.some((file) => file.verifiedAfter && file.mayHaveChanged);
+  return (
+    [beside, said ? undefined : view.verified.mayHaveChanged].filter(Boolean).join(' ') || undefined
+  );
 }
 
 export interface NothingToCheck {

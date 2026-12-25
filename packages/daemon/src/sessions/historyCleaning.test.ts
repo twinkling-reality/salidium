@@ -261,11 +261,19 @@ describe('cleaning stored history with the current redaction rules', () => {
 
     const store = new SqliteStore(path);
     const changed: string[] = [];
-    const cleaning = clean(store, { onChanged: (id) => changed.push(id) });
+    const checked: (number | undefined)[] = [];
+    const cleaning = clean(store, {
+      onChanged: (id) => {
+        changed.push(id);
+        checked.push(cleaning.progress()?.checked);
+      },
+    });
     cleaning.start();
     await cleaning.settled();
 
     expect(changed).toEqual(IDS);
+    expect(checked).toEqual([0, 1, 2]);
+    expect(cleaning.progress()).toBeNull();
     expect(store.historyCleaning()).toMatchObject({
       redactionVersion: REDACTION_VERSION,
       phase: 'done',
@@ -384,6 +392,32 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
   });
 
+  it('waits while the disk is full, and then cleans every session', async () => {
+    const path = oldStore(newHome());
+    const store = new SqliteStore(path);
+    const { db } = store as unknown as { db: DatabaseSync };
+    const rewrite = store.rewriteEvents.bind(store);
+    let refused = 0;
+    store.rewriteEvents = (id, rows, record) => {
+      if (refused < 5) {
+        refused += 1;
+        // SQLite then answers as on a full disk, and no disk has to be filled for it.
+        db.exec('PRAGMA max_page_count = 1');
+        db.exec("INSERT INTO meta VALUES ('no room', zeroblob(10000000))");
+      }
+      db.exec('PRAGMA max_page_count = 1000000');
+      rewrite(id, rows, record);
+    };
+    const cleaning = clean(store, { fullPollMs: 5 });
+    cleaning.start();
+    await cleaning.settled();
+    expect(refused).toBe(5);
+    expect(store.historyCleaning()).toMatchObject({ phase: 'done', failedSessions: 0 });
+    expect(store.historyCleaning()?.failed ?? []).toEqual([]);
+    expect(left(contents(path).text)).toEqual([]);
+    store.close();
+  });
+
   it('tries again at the next start what failed, and nothing else', async () => {
     const store = new SqliteStore(oldStore(newHome()));
     const rewrite = store.rewriteEvents.bind(store);
@@ -432,10 +466,19 @@ describe('cleaning stored history with the current redaction rules', () => {
     expect(store.historyCleaning()?.phase).toBe('sessions');
     older(9001);
     expect(text()).toContain(TOKEN);
-    const second = clean(store);
+    const checked = new Set<number | undefined>();
+    const second = clean(store, {
+      sliceMs: -1,
+      yieldToLoop: async () => {
+        const inSessions = store.historyCleaning()?.phase === 'sessions';
+        if (inSessions) checked.add(second.progress()?.checked);
+      },
+    });
     second.start();
     await second.settled();
     second.leave();
+    // Also while the one that was written meanwhile is gone over once more.
+    expect([...checked]).toEqual([0, 1, 2, 3]);
     expect(text()).not.toContain(TOKEN);
     older(9002);
     const third = clean(store);

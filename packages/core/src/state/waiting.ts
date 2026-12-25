@@ -69,9 +69,12 @@ const COMMAND_TOOL = /^(?:Bash|shell|shell_command|exec_command)$/;
 const isAskedTool = (a: Activity, toolName: string) =>
   a.toolName === toolName || (a.input.kind === 'command' && COMMAND_TOOL.test(toolName));
 
+/** The calls of one step follow each other faster. A new step needs an answer of the model first. */
+const TOGETHER_MS = 3000;
+
 /**
- * A permission request names a tool and not its call, so the call is looked up by its title, first
- * among those that run. A request that is read after its call or its turn ended was answered long ago.
+ * A permission request names a tool and not its call, so the call is looked up by its title among
+ * those that run. A request that is read after its call or its turn ended was answered long ago.
  */
 export function onPermissionRequested(
   state: RunState,
@@ -84,17 +87,22 @@ export function onPermissionRequested(
   const asked = calls.filter((a) => a.agentId === e.agentId);
   const running = asked.filter((a) => a.endedAt === undefined);
   const held = new Set(state.waits?.map(({ callId }) => callId));
-  // Of calls with the same words the oldest asks first, and one that asks already does not again.
+  // Of calls with the same words the one with the same input asks. Of several that began together
+  // the oldest asks first, and one that asks already does not again. One that began longer ago was
+  // left running, and is not asked for now.
   const next = (some: Activity[]) => {
-    const same = some.filter((a) => isAskedBy(a, e.summary));
-    return same.findLast((a) => !held.has(a.callId)) ?? same[0];
+    const words = some.filter((a) => isAskedBy(a, e.summary));
+    const exact = words.filter((a) => a.inputMark === e.inputMark);
+    const same = exact.length > 0 ? exact : words;
+    const free = same.filter((a) => !held.has(a.callId));
+    const began = free.map((a) => Date.parse(a.startedAt));
+    const left = began.findIndex((at, i) => i > 0 && (began[i - 1] ?? 0) - at > TOGETHER_MS);
+    return free.at(left < 0 ? -1 : left - 1) ?? same[0];
   };
-  const call =
-    next(running) ??
-    // The request of a subagent does not always say whose it is. Its words do.
-    (e.agentId ? undefined : next(calls)) ??
-    asked.find((a) => a.title === clip(e.summary, 200));
-  if (call?.endedAt !== undefined && call.endedAt >= e.ts) return;
+  // The request of a subagent does not always say whose it is. Its words do.
+  const call = next(running) ?? (e.agentId ? undefined : next(calls));
+  const over = (a: Activity) => a.title === clip(e.summary, 200) && (a.endedAt ?? '') >= e.ts;
+  if (!call && asked.some(over)) return;
   const agentId = call?.agentId ?? e.agentId;
   if (turnIsOver(state, agentId, e.ts)) return;
   startWaiting(state, {
@@ -104,7 +112,7 @@ export function onPermissionRequested(
     seq: e.seq,
     epistemic: 'observed',
     ...(agentId ? { agentId } : {}),
-    ...(call && call.endedAt === undefined ? { callId: call.callId } : {}),
+    ...(call ? { callId: call.callId } : {}),
     ...(!call && running.length > 0 ? { among: running.map((a) => a.callId) } : {}),
   });
 }

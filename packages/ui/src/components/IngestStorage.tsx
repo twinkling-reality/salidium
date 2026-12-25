@@ -18,7 +18,11 @@ import { useReturnFocus } from '../lib/useReturnFocus.ts';
 import { type OperationsAction, useAppStore } from '../store/appStore.ts';
 import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
-import { formatDeletionRange, StorageCompositionView } from './StorageComposition.tsx';
+import {
+  formatDeletionRange,
+  RECORDS_STAY,
+  StorageCompositionView,
+} from './StorageComposition.tsx';
 
 function bytesOrUnavailable(bytes: number | null): string {
   return bytes === null ? 'Unavailable' : formatBytes(bytes);
@@ -673,6 +677,7 @@ function PolicySettings({ config }: { config: EffectiveOperationalConfig }) {
                 ) : (
                   `Keeping ${proposedRetention} days permanently removes unpinned sessions with no activity in the last ${proposedRetention} days. This cannot be undone.`
                 )}
+                {!retentionPreviewLoading && ` ${RECORDS_STAY}`}
                 {retentionPreview?.kept !== undefined &&
                   ` ${retentionPreview.kept.toLocaleString()} older ${
                     retentionPreview.kept === 1 ? 'session stays' : 'sessions stay'
@@ -950,7 +955,30 @@ function AlertsSection({ alerts }: { alerts: OperationsOverview['alerts'] }) {
   );
 }
 
-function LedgerSection({ health, now }: { health: OperationsHealthSnapshot; now: number }) {
+/** Salidium was off for longer than it reads back, so what is missing never comes. */
+const TOO_OLD_TO_READ = {
+  title: 'Salidium was not recording',
+  left: 'Part of this time is too long ago to be read back, so it is not recorded',
+};
+/** Gaps that are no loss of events under load, each with what is not recorded because of it. */
+const GAP_WORDS: Record<string, { title: string; left: string }> = {
+  'collection-stopped': TOO_OLD_TO_READ,
+  'collection-stopped-past-history': TOO_OLD_TO_READ,
+  'collection-paused': {
+    title: 'You paused collection',
+    left: 'What your agents did during the pause was left out, as you asked',
+  },
+  'collection-pause-marker-invalid': {
+    title: 'A pause could not be read',
+    left: 'What your agents did until it was lifted is not recorded',
+  },
+  'session-forgotten': {
+    title: 'Deleted sessions were used again',
+    left: 'A deleted session is not recorded again, so the new work in it is left out',
+  },
+};
+
+export function LedgerSection({ health, now }: { health: OperationsHealthSnapshot; now: number }) {
   const entries = [
     ...health.gaps.activeEpisodes.map((gap) => ({ ...gap, active: true })),
     ...health.gaps.recoveredEpisodes
@@ -978,20 +1006,11 @@ function LedgerSection({ health, now }: { health: OperationsHealthSnapshot; now:
               />
               <div className="ops-ledger-copy">
                 <span className="ops-ledger-title">
-                  {entry.reason === 'collection-stopped'
-                    ? 'Collection stopped'
-                    : entry.reason === 'collection-paused'
-                      ? 'Collection paused'
-                      : entry.reason === 'collection-pause-marker-invalid'
-                        ? 'Pause state recovered'
-                        : entry.active
-                          ? 'Active capture gap'
-                          : 'Capture gap recovered'}
+                  {GAP_WORDS[entry.reason]?.title ??
+                    (entry.active ? 'Active capture gap' : 'Capture gap recovered')}
                 </span>
                 <span className="ops-ledger-sub">
-                  {entry.reason.startsWith('collection-')
-                    ? 'Live hook events were not captured during this window'
-                    : (entry.event ?? 'Some events may be missing')}
+                  {GAP_WORDS[entry.reason]?.left ?? entry.event ?? 'Some events may be missing'}
                   {entry.firstDroppedAt ? ` · ${relativeTime(entry.firstDroppedAt, now)}` : ''}
                 </span>
               </div>

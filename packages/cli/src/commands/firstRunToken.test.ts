@@ -42,4 +42,8 @@ it('does not print the access token on a first run without a terminal', () => {
   expect(token).toHaveLength(64);
   expect(first.stdout).toContain('http://127.0.0.1:');
   expect(first.stdout.includes(token)).toBe(false);
+
+  const opened = run('open', '--no-open');
+  expect(opened.stdout).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/ \(sign in with/);
+  expect(opened.stdout.includes(token)).toBe(false);
 }, 60_000);

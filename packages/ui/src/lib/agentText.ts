@@ -5,12 +5,14 @@
 export type TextBlock =
   | { kind: 'heading' | 'text' | 'quote'; text: string }
   | { kind: 'item'; mark: string; depth: number; text: string }
-  | { kind: 'code'; text: string }
+  | { kind: 'code'; text: string; name?: string }
   | { kind: 'table'; head?: string[]; rows: string[][] }
   | { kind: 'rule' };
 
 /** Three marks that close on the same line are code inside a sentence. */
-const FENCE = /^(\s*)(`{3,}(?!.*`)|~{3,})/;
+const FENCE = /^(\s*)(`{3,}(?!.*`)|~{3,})(.*)$/;
+/** Stands where the middle of a long answer was left out. */
+const CUT = /^… \[\d+ chars omitted by Salidium\] …$/;
 const HEADING = /^\s{0,3}#{1,6}\s+(\S.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
@@ -18,12 +20,30 @@ const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const ROW = /^\s*\|/;
 const DEEPEST = 3;
 
-function cells(line: string): string[] {
+const BAR = /(?<!\\)\|/;
+const BAR_OUTSIDE_CODE = /(?<!\\)\|(?=(?:[^`]*`[^`]*`)*[^`]*$)/;
+
+/** The cells of a row. One with more than the head has is split again, without the bars in code. */
+function cells(line: string, most = Number.POSITIVE_INFINITY): string[] {
   const inner = line
     .trim()
     .replace(/^\|/, '')
     .replace(/(?<!\\)\|$/, '');
-  return inner.split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll('\\|', '|'));
+  const all = inner.split(BAR);
+  return (all.length > most ? inner.split(BAR_OUTSIDE_CODE) : all).map((cell) =>
+    cell.trim().replaceAll('\\|', '|'),
+  );
+}
+
+/**
+ * A text with the marks that turn the direction of writing shown as text. One of them makes the rest
+ * of its line read backwards, so a file name could pass for another one.
+ */
+export function withVisibleTurns(text: string): string {
+  return text.replace(/\p{Bidi_Control}/gu, (mark) => {
+    const code = mark.charCodeAt(0);
+    return code < 0x202a ? mark : `[U+${code.toString(16).toUpperCase()}]`;
+  });
 }
 
 export function textBlocks(text: string): TextBlock[] {
@@ -31,30 +51,46 @@ export function textBlocks(text: string): TextBlock[] {
   const blocks: TextBlock[] = [];
   /** The block that a next line without a mark goes on with. Line breaks are kept as written. */
   let open: { kind: string; text: string } | undefined;
+  /** Whether the text goes on inside code behind this line: then one mark more closes than opens. */
+  const insideCode = (at: number) =>
+    lines.slice(at + 1).filter((line) => FENCE.test(line)).length % 2 === 1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? '';
     const fence = FENCE.exec(line);
     const item = ITEM.exec(line);
     const quote = QUOTE.exec(line);
     const heading = HEADING.exec(line)?.[1];
-    if (fence) {
-      const [, indent = '', mark = ''] = fence;
+    if (CUT.test(line)) {
+      open = { kind: 'text', text: line };
+      blocks.push(open as TextBlock);
+      if (insideCode(i)) {
+        const from = i + 1;
+        while (++i < lines.length && !FENCE.test(lines[i] ?? ''));
+        blocks.push({ kind: 'code', text: lines.slice(from, i).join('\n') });
+        open = undefined;
+      }
+    } else if (fence) {
+      const [, indent = '', mark = '', behind = ''] = fence;
       const code: string[] = [];
       const end = (at: string) => {
         const words = at.trim();
         return words.length >= mark.length && words === (mark[0] ?? '').repeat(words.length);
       };
-      while (++i < lines.length && !end(lines[i] ?? '')) {
+      const left = (at: number) => CUT.test(lines[at] ?? '') && !insideCode(at);
+      while (++i < lines.length && !end(lines[i] ?? '') && !left(i)) {
         const inside = lines[i] ?? '';
         code.push(inside.startsWith(indent) ? inside.slice(indent.length) : inside);
       }
-      blocks.push({ kind: 'code', text: code.join('\n') });
+      // The name of a language alone says nothing to a reader. More than that is mostly a file.
+      const name = /[^\w+#-]/.test(behind.trim()) ? { name: behind.trim() } : {};
+      blocks.push({ kind: 'code', text: code.join('\n'), ...name });
+      if (left(i)) i--;
       open = undefined;
     } else if (!line.trim()) {
       open = undefined;
     } else if (ROW.test(line)) {
       const rows = [cells(line)];
-      while (ROW.test(lines[i + 1] ?? '')) rows.push(cells(lines[++i] ?? ''));
+      while (ROW.test(lines[i + 1] ?? '')) rows.push(cells(lines[++i] ?? '', rows[0]?.length));
       const headed = rows[1]?.every((cell) => /^:?-+:?$/.test(cell)) ?? false;
       blocks.push(
         headed ? { kind: 'table', head: rows[0], rows: rows.slice(2) } : { kind: 'table', rows },
@@ -92,8 +128,9 @@ export type TextPart =
   | { kind: 'bold'; text: string }
   | { kind: 'link'; text: string; to: string };
 
+/** Right behind a letter, a digit or a bracket, `[name](event)` is code and no link. */
 const INLINE =
-  /(`+)(?!`)(.+?)(?<!`)\1(?!`)|\*\*(?=\S)(.+?)(?<=\S)\*\*|\[([^\]\n]+)\]\(([^()\s]+)\)/gs;
+  /(`+)(?!`)(.+?)(?<!`)\1(?!`)|(?<![\w/])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\w/])|(?<![\w)\]])\[([^\]\n]+)\]\(([^()\s]+)\)/gs;
 
 /** The parts of one passage: code, bold words and links, and what stands between them. */
 export function textParts(text: string): TextPart[] {

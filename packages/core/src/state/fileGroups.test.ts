@@ -251,6 +251,20 @@ describe('a document', () => {
     },
   );
 
+  it('is not the only one named when more changed later', () => {
+    const answer = (...later: string[]) => {
+      const { view } = session(PAY, TESTS, ...later);
+      return [view.verdict.because, querySession('Is everything verified?', view, {}).summary];
+    };
+    const both = 'CHANGELOG.md and README.md changed later.';
+    expect(answer('README.md', 'CHANGELOG.md')).toEqual([
+      `Ran after the last code change. ${both}`,
+      `The edited file was verified by passing checks after the last edit. ${both}`,
+    ]);
+    for (const text of answer('docs/a.md', 'README.md', 'CHANGELOG.md'))
+      expect(text).toContain('CHANGELOG.md, README.md and 1 more changed later.');
+  });
+
   it.each(['src/page.mdx', 'requirements.txt', 'package.json', 'src/docs.ts'])(
     'is not every text: %s',
     (path) => expect(session(PAY, TESTS, path).trust).toBe('unchecked'),

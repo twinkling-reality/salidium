@@ -59,7 +59,7 @@ import { explanationMode } from '../explanationMode.ts';
 import { explanationWriter } from '../explanationWriter.ts';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
 import { providerIntegrations } from '../integrations.ts';
-import { kickstartManagedDaemon, otherManagedRuntime } from '../macosService.ts';
+import { kickstartManagedDaemon, whyServiceCannotStart } from '../macosService.ts';
 import { plainLine } from '../render.ts';
 import { resolveBrowserLaunch, validateSalidiumPort } from '../runtime.ts';
 
@@ -153,6 +153,7 @@ export async function readEffectiveOperationalConfig(
 export async function changeLiveConfig(
   daemon: DaemonJson,
   patch: Record<string, Record<string, unknown>>,
+  answerWithinMs = 10_000,
 ): Promise<EffectiveOperationalConfig> {
   const { revision } = await readEffectiveOperationalConfig(daemon, 'reachable');
   const response = await fetch(`http://127.0.0.1:${daemon.port}/api/operations/config`, {
@@ -163,7 +164,12 @@ export async function changeLiveConfig(
       'If-Match': String(revision),
     },
     body: JSON.stringify(patch),
-    signal: AbortSignal.timeout(2_000),
+    signal: AbortSignal.timeout(answerWithinMs),
+  }).catch((error: unknown) => {
+    if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error;
+    throw new Error(
+      'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.',
+    );
   });
   if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
   return EffectiveOperationalConfigSchema.parse(await response.json());
@@ -713,6 +719,9 @@ export async function liveStoreWriteBlocked(action: string): Promise<boolean> {
   return true;
 }
 
+/** Writing the store file anew after an upgrade takes the daemon some 20 seconds on a busy computer. */
+const BUSY_WAIT_MS = 60_000;
+
 export async function ensureDaemon(): Promise<DaemonJson> {
   let existing = readDaemonJson(salidiumHome);
   let presence = await presenceOf(existing);
@@ -729,6 +738,20 @@ export async function ensureDaemon(): Promise<DaemonJson> {
     await sleep(300);
     existing = readDaemonJson(salidiumHome);
     presence = await presenceOf(existing);
+  }
+  // With the history in use the silence is no stale file. A second daemon could only fail beside it.
+  if (presence === 'unresponsive' && historyIsClaimed(salidiumHome)) {
+    process.stderr.write('Salidium is running and busy at the moment. Waiting for its answer.\n');
+    const until = Date.now() + BUSY_WAIT_MS;
+    while (presence === 'unresponsive' && Date.now() < until) {
+      await sleep(300);
+      existing = readDaemonJson(salidiumHome);
+      presence = await presenceOf(existing);
+    }
+    if (existing && presence === 'unresponsive')
+      throw new Error(
+        `Salidium (process ${existing.pid}) is running but has not answered for a minute. Try again in a few minutes; if it still does not answer then, end that process and run this command again`,
+      );
   }
   if (existing && presence === 'reachable') {
     const runtimeCompatible =
@@ -937,8 +960,8 @@ export function essentialValidations(): IntegrationValidation[] {
 /** Throws when a daemon could not start here. Asked before one is stopped to be started again. */
 export function checkDaemonCanStart(): void {
   validateDaemonEnvironment();
-  const other = otherManagedRuntime({ home: salidiumHome, userHome, version: VERSION });
-  if (other) throw new Error(other);
+  const reason = whyServiceCannotStart({ home: salidiumHome, userHome, version: VERSION });
+  if (reason) throw new Error(reason);
 }
 
 export function validateDaemonEnvironment(): void {

@@ -70,6 +70,69 @@ describe('the reader of an answer', () => {
     ]);
   });
 
+  it('knows on which side of a block of code the middle of an answer was left out', () => {
+    const note = '… [2583 chars omitted by Salidium] …';
+    const kinds = (...lines: string[]) =>
+      textBlocks(lines.join('\n')).map((block) => [block.kind, 'text' in block && block.text]);
+    const open = ['heading', 'Still open'];
+    // The block ended in what was left out.
+    expect(kinds('```', 'a();', note, 'words', '## Still open', '```', 'b();', '```')).toEqual([
+      ['code', 'a();'],
+      ['text', `${note}\nwords`],
+      open,
+      ['code', 'b();'],
+    ]);
+    // It began there.
+    expect(kinds('words', note, 'a();', '```', '## Still open')).toEqual([
+      ['text', 'words'],
+      ['text', note],
+      ['code', 'a();'],
+      open,
+    ]);
+    // One block holds it.
+    expect(kinds('```', 'a();', note, 'b();', '```', '## Still open')).toEqual([
+      ['code', `a();\n${note}\nb();`],
+      open,
+    ]);
+    // None is near.
+    expect(kinds('words', note, '## Still open')).toEqual([
+      ['text', 'words'],
+      ['text', note],
+      open,
+    ]);
+  });
+
+  it('splits a row at a bar inside code only when the head has room for it', () => {
+    const rows = (row: string) =>
+      textBlocks(`| Command | Result | Note |\n|---|---|---|\n${row}`).flatMap((block) =>
+        block.kind === 'table' ? block.rows : [],
+      );
+    expect(rows('| `ps aux | grep node` | 2 | both stopped |')).toEqual([
+      ['`ps aux | grep node`', '2', 'both stopped'],
+    ]);
+    expect(rows('| `a | b` | 2 |')).toEqual([['`a', 'b`', '2']]);
+    expect(rows('| a | b | c | d |')).toEqual([['a', 'b', 'c', 'd']]);
+  });
+
+  it('takes stars inside a word, a sum or a path for no mark', () => {
+    for (const text of [
+      'The limit is 2**10 = 1024 and not 2**20.',
+      'It reads src/**/*.ts and tests/**/*.ts now.',
+      'f(**kw) and g(**kw)',
+    ])
+      expect(textParts(text)).toEqual([{ kind: 'plain', text }]);
+    // Chinese and Japanese have no space between words.
+    expect(textParts('这是**粗体**字').map((part) => part.kind)).toEqual([
+      'plain',
+      'bold',
+      'plain',
+    ]);
+    expect(textParts('(**not** done), **2**!').filter((part) => part.kind === 'bold')).toEqual([
+      { kind: 'bold', text: 'not' },
+      { kind: 'bold', text: '2' },
+    ]);
+  });
+
   it('keeps an empty line of a quote empty', () => {
     expect(textBlocks('> Shall I push?\n>\n> Or wait?')).toEqual([
       { kind: 'quote', text: 'Shall I push?\n\nOr wait?' },

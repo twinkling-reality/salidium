@@ -28,8 +28,9 @@ The browser tab is a control panel, not the background service. Closing it does 
 or collection. Run `salidium open` to return to the same local service, `salidium status` to see its
 process ID, loopback address, state directory, queue, store size, and alerts, or
 `salidium status --watch` for a live terminal view. After an upgrade that changes how sessions are
-read, status also shows "Updating session history: n of m" while Salidium brings stored sessions
-up to date in the background. Pause, resume, drain, restart, and stop remain
+read or what is hidden as a secret, status also shows "Updating session history: n of m" while
+Salidium goes over the stored sessions in the background. That can take minutes with a history of
+several gigabytes. You can use Salidium meanwhile, and a stop or a restart loses nothing. Pause, resume, drain, restart, and stop remain
 available from the CLI without a browser window.
 
 ### Always-on mode on macOS
@@ -67,7 +68,8 @@ stage work passes through. Maintenance is shown while a phase is running, not af
 macOS window (`WKWebView`) backed by the local daemon: while that window is open Salidium switches
 to regular app activation so it appears in `Cmd+Tab` and the Dock, and closing the window releases
 the web view and returns to menu-bar-only accessory mode. **Open in Browser** remains in the menu
-when you want a browser tab instead. **Local Operations…** opens the panel that holds storage,
+when you want a browser tab instead. **Pair Companion Display (iPad)…** lets a tablet read your
+sessions, after a question. **Local Operations…** opens the panel that holds storage,
 retention, alert thresholds and provider settings, so the menu does not carry a second copy of them.
 Native alert notifications remain a separate opt-in setting; always-on mode does not enable
 lock-screen notifications.
@@ -92,6 +94,10 @@ The installer copies the current packaged CLI and UI into `~/.salidium/service/c
 compiles the small AppKit menu helper locally with Apple's Swift compiler. It fails before changing
 the active login service if the compiler is unavailable; install Xcode Command Line Tools and retry
 in that case. Re-run `salidium service install` after upgrading Salidium to replace the stable copy.
+The service starts with the Node.js of that installation. If you remove that Node.js, for example an
+old version in nvm, Salidium cannot start any more after the next login; `salidium status`,
+`salidium service status` and `salidium doctor` then say so, and `npx salidium service install`
+repairs it. What your agents did in the meantime is read at that start, if it was in the last 7 days.
 LaunchAgent files contain only executable and state-directory paths, never the daemon bearer token.
 Supported `SALIDIUM_*` environment overrides that are present during installation are copied into
 the private LaunchAgent so login startup has the same policy; re-run installation after changing an
@@ -103,6 +109,22 @@ Salidium's two LaunchAgent files. Both commands leave reports, settings, queues,
 in `~/.salidium`. Version 1 of this always-on layer is macOS-only; the CLI remains the fallback on
 other operating systems.
 
+### Upgrading from 0.9.0
+
+Run `npx salidium@latest` once, or `npx salidium@latest service install` if you use always-on mode. It
+takes the place of the running version and keeps your sessions, your settings and the connection to
+your agents. An open page signs out, as at every start.
+
+Every stored session is then judged again with the new rules, in the background. Some that looked
+fine say "unverified" afterwards, because their checks did not cover the whole change.
+
+If you ever changed how long sessions are kept, run `salidium retention` and read the line "Policy".
+Version 0.9.0 could forget that choice at a restart, and an update cannot know which limit you meant.
+`salidium config set retention.days forever` changes it, or 30, 90, or 365 in place of `forever`.
+
+Version 0.9.0 can open the store again. Before you go back, let this version run once more after
+your last deletion: if it was stopped in the middle, 0.9.0 does not erase the rest.
+
 ### Upgrading from 0.3.0
 
 Install 0.4.x normally and keep the same `SALIDIUM_HOME`. The first 0.4.x daemon start upgrades the
@@ -110,7 +132,7 @@ version 0.3.0 schema in one transaction before hooks or the HTTP listener start.
 the historical event archive as part of that transaction.
 
 After the listener starts, a separate worker prepares the all-time token ledger from historical
-events. **Models & Usage** shows **Preparing token history** while this is running; collection,
+events. **Models** in **Settings** shows **Preparing token history** while this is running; collection,
 status, stop, and the local interface remain responsive. Progress is stored durably in bounded
 batches, so stopping the daemon or losing the process resumes from the saved cursor on the next
 start. Automatic retention is deferred, and retention application, compaction, and storage
@@ -181,16 +203,20 @@ them in again and reads recent work from the agents' own session files.
 
 ## Read a report
 
-- **What** shows the work in progress and the changes the agent made.
-- **Why** keeps your ask and the agent's reported discoveries attributed.
-- **How** presents the plan and approach the agent described.
-- **Approach changed** shows an earlier path, its replacement, and the reported reason.
+The page and `salidium show` say the same about a session. The first line is the verdict: what a
+check proved, what failed, or that nobody checked, with the reason under it. Then:
+
 - **Verified** comes from actual test, build, typecheck, and lint output. A run counts for a file only
   when it began after the last recorded edit of that file and in a folder that holds it. When only
   types or a build were checked, the report says that no test run was seen. When a pipe, a
   background run or an interruption hid the result, it says so instead of counting the run as passed.
 - **Left** contains unfinished, failing, or unknown work.
 - **Review** calls out claims and actions that still need a person.
+- **Why**, **How** and **Approach changed** are there only when written explanations are on. A model
+  writes them from what the agent said, and nothing else in a report comes from a model.
+
+On the page, **Checks** holds the files a passing check covers under **Verified files**, and what is
+left or needs a review under **Needs attention**. **Brief** holds the written explanation.
 
 ### What the words about files and checks mean
 
@@ -231,19 +257,24 @@ to observed session telemetry and repository dependency links:
   `Straight`), and the **Section index**, and **Advanced overrides** sets spacing, colors, and
   borders of the canvas. These choices are saved in your browser.
 
-Evidence opens coverage, checks, changes, activity, and the original local record. Rewind lifts the
-report to reveal one horizontal rail beneath it. Stable pastel bands distinguish recorded turns,
+**Evidence** lists the files, the checks and the trail of a session, and an entry opens the original
+local record. **Rewind timeline**, in the menu **More session actions**, opens one horizontal rail
+beneath the report. Stable pastel bands distinguish recorded turns,
 not outcomes. Badges keep the color of their representative event’s turn; their icons identify
 recorded activity, checks, and commits. A small count marks grouped events, which can span turns.
 The hover label summarizes the group; failures take priority in its icon. Choose a turn or badge
 to jump, or drag the playhead or use the arrow keys to step through changes, not minutes. Scrolling
 reveals more of the rail without changing the selected moment. **Now** restores the current report
-and follows live work; a finished run offers **Whole session**. Choose **Rewind** again or press
-Escape while using the tray to hide it without changing the selected moment.
-**Models & Usage** holds explanation timing, model
-choices, and provider-reported tokens. **Ingest & Storage** shares that inspector slot and accounts
-for local collection cost. **Personalize terms** in the "..." menu adapts a generated explanation in
-place; History shows how the session unfolded.
+and follows live work; a finished run offers **Whole session**. Press Escape while using the rail to
+hide it without changing the selected moment.
+**Settings** has three tabs: **Appearance**, **Models** with explanation timing, model choices and
+provider-reported tokens, and **Storage**, which the menu calls **Ingest & Storage**. **Personalize
+terms** in the menu adapts a generated explanation in place; **History** shows how the session
+unfolded.
+
+**Copy for agent** copies what was changed, what is unchecked and what to do next, ready to paste.
+Cmd+K or Ctrl+K opens a menu of actions and other sessions, and takes a question about the session,
+such as "what is left?".
 When the record cannot support a conclusion, Salidium leaves it unknown.
 
 The session list keeps live sessions under **Active** and groups the rest by project, or by time when
@@ -277,9 +308,8 @@ stored file, or an environment override. Change one supported value with
 `salidium config set KEY VALUE`; remove that choice with `salidium config reset KEY`, or restore all
 shipped defaults with `salidium config reset`. Environment overrides remain in force and are named
 as such. History window, Git enrichment, and enabled-provider changes take effect after restart;
-retention, alert thresholds, health history, and explainer choices apply live. UI detail sets the
-initial fold state the next time the rail mounts. The Ingest & Storage rail exposes the most useful
-safe preferences. Low-level relay, trust, payload, SQLite, and compression limits are intentionally
+retention, alert thresholds, health history, and explainer choices apply live. UI detail sets whether
+the details in **Storage** are open at first. **Settings** exposes the most useful safe preferences. Low-level relay, trust, payload, SQLite, and compression limits are intentionally
 not preferences.
 
 Provider lists use comma-separated identifiers, for example
@@ -321,9 +351,14 @@ The sessions leave every list at once. What they recorded is then erased in smal
 Salidium goes on recording, so a deletion needs only a little free disk, and the command and the
 storage panel say that it is done when nothing is left. If Salidium is stopped in the middle, it goes
 on at its next start. A command that was stopped in the middle can also be given again, and then says
-that it erased the rest. A store that was larger than 2 GB when it was upgraded from version 0.9.0 or earlier can keep fragments of
-old text inside the file, as SQLite moves rows between pages; `salidium storage compact` writes the
-file anew and is the step that leaves none.
+that it erased the rest.
+
+After an upgrade from version 0.9.0 or earlier, fragments of old text can stay inside the store file,
+as SQLite moves rows between pages. So once nothing was recorded for 30 seconds, Salidium writes the
+file anew. That needs free disk for two more copies of it, and for some seconds the page does not
+answer; what the agents do in that time is read afterwards. A store larger than 2 GB, or one on a disk
+without that room, is left as it is: `salidium storage compact` writes it anew when you choose, and is
+then the step that leaves none.
 
 When a new version recognizes more kinds of secrets, the daemon goes through the stored history once
 in the background and applies the new rules to it. Only the text changes: every event keeps its id,
@@ -351,7 +386,7 @@ verified copy and replacement, restarts, and returns collection to its prior sta
 `salidium storage optimize` spelling is an alias. `salidium maintenance status` shows the durable
 phase after completion, failure, or crash recovery.
 
-Local alerts are visible in status and the rail. They cover an aging or growing queue, database
+Local alerts are visible in `salidium status` and in **Storage** in **Settings**. They cover an aging or growing queue, database
 size, new collection gaps, daemon health, failed maintenance, and hook-trust changes. A disk that
 takes no writes, for example because it is full, is said as soon as a write fails. The one about the
 database size says what can be freed and names one command for it: `storage optimize` for a store
@@ -359,7 +394,7 @@ first made before version 0.4.0, `storage compact` when a tenth of it is free sp
 `retention 90`, or, when a limit is already set, `storage composition`, which shows the projects that
 take the most. An alert carries wording for both of its edges, so a recovery is announced in its own words rather than in
 the ones that raised it. Acknowledge an
-episode in the rail or with `salidium maintenance acknowledge ALERT_ID`. Acknowledgement lasts until
+episode there or with `salidium maintenance acknowledge ALERT_ID`. Acknowledgement lasts until
 recovery; repeated samples do not create repeated alerts, and cooldown applies before a later new
 episode can notify again.
 
@@ -398,8 +433,9 @@ your plan or API allowance. The invocation disables tools, treats evidence as un
 accepts only a bounded runtime-validated result. Generated text cannot decide Verified, Left, or
 Review.
 
-Open **Models & Usage** in the session toolbar. **Models** names the work and explanation models.
-**Explanation** chooses which agent writes it and when. **Choose a model** opens a short list that
+Open **Settings** and choose **Models**. The first part names the model of the work and the one that
+writes the summaries. **Session summaries** chooses when they are written, and **Summary provider**
+which agent writes them. **Choose a model** opens a short list that
 adapts to that agent: the current coding model and known provider choices are shown when they apply.
 Typing a model name is kept under **Other model** for installations with a model Salidium has not
 seen. **Usage** keeps session tokens separate from the explanation ledger across all runs. The same
@@ -407,7 +443,7 @@ control is available before the first session exists, so defaults can be set up 
 
 ### A local model in Ollama
 
-Choose **Local model** under **Explanation** to have a model you already run in Ollama on the same
+Choose **Local model** under **Summary provider** to have a model you already run in Ollama on the same
 machine write the explanation. It is still a model call, so it is not **Local only**, but nothing
 leaves the machine on this route: Salidium sends the same bounded, redacted summary to Ollama's
 `/api/chat` at `127.0.0.1:11434` and calls nothing else. The explanation is labelled with the model
@@ -438,7 +474,7 @@ with the schema stated in the request instead, and remembers that for the model 
 restarts. The answer is validated the same way in both cases; one that does not fit is a failure.
 Ollama calls create no agent transcript, so they do not appear in the explanation token ledger.
 
-The selected **Local only**, **When done**, or **Each reply** mode is visible in the rail. In Local
+The selected **Local only**, **When done**, or **Each reply** mode is marked there. In Local
 only mode the agent and model controls stay hidden because neither can be used.
 
 Claude explanations default to the named Haiku model shown in the panel. Without an exact choice,
@@ -450,9 +486,9 @@ labelled all-time. Token figures are observed counts, not a currency estimate.
 
 ### Personalize Why and How
 
-Choose **Personalize** in the session toolbar. Once this browser tab has a current personalized
-version, the same control reads **Personalized**. It opens a compact composer above Why with one
-**Terms and examples** field for what you know, comparisons that help, or terms you use.
+Choose **Personalize terms** in the menu **More session actions**, or below the explanation in
+**Brief**. It opens one field, **Explanation style**, for what you know, comparisons that help, or
+terms you use.
 
 The save state stays visible under the field as **Not saved**, **Unsaved changes**, or **Saved on
 this machine**. **Apply** saves the terms and makes one explicit call to the selected explanation
@@ -461,7 +497,7 @@ stores them without generating anything. **Delete saved terms** removes the save
 owner-only `~/.salidium/personalization.json` file, and removes the personalized presentation.
 
 Applying creates one browser-only personalized version for that report. Applying again replaces it;
-versions do not stack. A filled icon-button switch labelled **Original** and **Personalized** moves
+versions do not stack. A switch labelled **Original** and **Personalized** in **Brief** moves
 between the technical and personalized versions. Reloading the page keeps the saved terms but
 discards the personalized presentation, so choose **Apply** again to recreate it. Note-derived
 examples are labelled **In your terms**.
@@ -639,13 +675,15 @@ only by the whole id, because that cannot be undone.
 | --- | --- |
 | `salidium` | Connect detected agents on first run, then start and open Salidium. |
 | `salidium start` / `salidium daemon` | Start in the background or run in the foreground. |
-| `salidium open` | Open the running interface with the current token. |
+| `salidium setup [--companion]` | Connect the agents found here, start Salidium, and pair another device if you ask for it. |
+| `salidium open` | Open the running interface with the current token. `--no-open` prints its address instead. |
 | `salidium install-hooks` | Connect detected agents manually. |
 | `salidium uninstall-hooks` | Remove only Salidium-owned hook entries. |
 | `salidium doctor` | Check the local setup and report problems. |
 | `salidium doctor --bundle [--dry-run]` | Preview or write a redacted local diagnostic bundle. |
 | `salidium pause` / `salidium resume` | Pause or resume every new collection path. |
 | `salidium show [session]` | Print a report as text. |
+| `salidium check-session [session]` | Say what is still open in a session and what to do next, for a script or an agent. |
 | `salidium audit-claims` | Inspect classifier behavior against your local store. |
 | `salidium reingest --all` | Re-read provider files after adapter improvements. |
 | `salidium retention` | Preview or set local history retention. |

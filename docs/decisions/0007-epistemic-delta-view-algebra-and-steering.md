@@ -136,3 +136,5 @@ read-only witness boundary:
     `salidium show [session] --brief --delta=... --query=... --steer=... [--json]` expose the exact
     same `CanvasBriefSpec`, `SessionDeltaSummary`, `CanvasViewAlgebraResult`, and
     `CompiledSteeringBrief` to terminal workflows and adjacent ecosystem tools.
+    In the terminal, `--brief` without `--json` prints the last request and the last answer whole in
+    place of the prose moves of `CanvasBriefSpec`, as the page does.

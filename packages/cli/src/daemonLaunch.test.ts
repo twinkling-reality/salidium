@@ -721,6 +721,41 @@ describe('detached daemon launch failures', () => {
     }
   });
 
+  it('waits for a daemon that is busy with its history instead of failing beside it', async () => {
+    const home = temporaryHome();
+    expect(start(home, '0').status).toBe(0);
+    const { pid } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
+    process.kill(pid, 'SIGSTOP');
+    const command = spawn(process.execPath, [...cli, 'start'], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: providers(home).environment({
+        SALIDIUM_HOME: home,
+        SALIDIUM_PORT: '0',
+        SALIDIUM_HISTORY_DAYS: '0',
+        SALIDIUM_NO_GIT: '1',
+      }),
+    });
+    const ended = new Promise((resolve) => command.once('exit', resolve));
+    let said = '';
+    try {
+      await new Promise<void>((resolve) => {
+        command.once('exit', () => resolve());
+        command.stderr?.on('data', (chunk: Buffer) => {
+          said += chunk.toString();
+          if (said.includes('Waiting')) resolve();
+        });
+      });
+      expect(said).toBe('Salidium is running and busy at the moment. Waiting for its answer.\n');
+      process.kill(pid, 'SIGCONT');
+      expect(await ended).toBe(0);
+      expect(JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid).toBe(pid);
+    } finally {
+      if (processExists(pid)) process.kill(pid, 'SIGCONT');
+      await dispose(command);
+      run(home, ['stop'], '0');
+    }
+  });
+
   /*
    * The half that was never cosmetic. An unanswered probe used to read as a store with nobody on
    * it, and these two would have rewritten one under a live writer.

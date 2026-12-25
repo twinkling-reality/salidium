@@ -36,7 +36,7 @@ it('starts no Codex to find out whether its hooks were approved', () => {
     );
   const connected = run('install-hooks', 'codex');
   expect(connected.status).toBe(0);
-  expect(connected.stdout).toContain('Codex hook approval is not known');
+  expect(connected.stdout).toContain('Open /hooks in Codex and trust the new Salidium hooks once.');
   expect(connected.stdout).not.toMatch(/ask Codex/i);
   expect(run('start').status).toBe(0);
   try {

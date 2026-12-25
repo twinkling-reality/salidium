@@ -107,7 +107,7 @@ Usage:
   salidium explanations         Show whether written explanations can call a model
   salidium explanations off|when-done|each-reply
                                 Change model-call frequency without stopping local reports
-  salidium open                 Open the UI in your browser
+  salidium open                 Open the UI in your browser (--no-open prints the address)
   salidium show [session]       Print the report for a session as text (default: most recent)
                                 --detail=summary|detail|source, --width=N
   salidium install-hooks [claude-code|codex|all]    Register Salidium hooks (default: all present)
@@ -400,7 +400,8 @@ async function main(argv: string[]): Promise<number> {
         : argv.includes('--operations')
           ? 'operations'
           : undefined;
-      openBrowser(uiUrl(running, target));
+      if (noOpen) process.stdout.write(`${printedUrl(running)}\n`);
+      else openBrowser(uiUrl(running, target));
       return 0;
     }
     case 'show':

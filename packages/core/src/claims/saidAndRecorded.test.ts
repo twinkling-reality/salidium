@@ -35,7 +35,7 @@ const run = (
   b: EventBuilder,
   call: string,
   command: string,
-  [out, exitCode]: typeof PASS | typeof FAIL,
+  [out, exitCode]: readonly [string, number],
 ) => b.command(call, command, out, { exitCode });
 
 describe('what the agent said beside what was recorded', () => {
@@ -64,6 +64,26 @@ describe('what the agent said beside what was recorded', () => {
       (b) => edit(b, 'e', 'src/pay.ts'),
       'No test run was recorded before this',
       undefined,
+    ],
+    [
+      'a run that found no tests',
+      'All tests pass.',
+      (b) => [
+        ...edit(b, 'e', 'src/pay.ts'),
+        ...run(b, 't', 'npx jest --passWithNoTests', ['No tests found, exiting with code 0', 0]),
+      ],
+      'The last test run before this has no known result. jest found no tests to run',
+      't',
+    ],
+    [
+      'a check that never started',
+      'The typecheck passes.',
+      (b) => [
+        ...edit(b, 'e', 'src/pay.py'),
+        ...run(b, 't', 'mypy src', ['zsh: command not found: mypy', 127]),
+      ],
+      'The last typecheck before this has no known result. mypy did not start: there is no such script or program',
+      't',
     ],
     [
       'a run that passed',

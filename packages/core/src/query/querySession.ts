@@ -4,7 +4,9 @@ import { computeSessionDelta, type SessionDeltaSummary } from '../canvas/compute
 import { deltaCountsText } from '../canvas/viewAlgebraAndSteering.ts';
 import { type SaidAndRecorded, saidAndRecorded } from '../claims/saidAndRecorded.ts';
 import {
+  amongChecks,
   besideChecks,
+  besidePass,
   byLines,
   type CommandRow,
   checkableFiles,
@@ -705,6 +707,31 @@ const METHOD_NAMES: Partial<Record<VerificationRow['method'], string>> = {
   test: 'test',
 };
 
+/** The runs that failed and what to say of them, where each of these checks passed since. */
+function failedAndFixed(runs: readonly VerificationRow[]): {
+  runs: VerificationRow[];
+  text?: string;
+} {
+  const failed = runs.filter((run) => run.outcome === 'fail' || run.outcome === 'partial');
+  const [latest] = failed;
+  if (!latest) return { runs: [] };
+  const byMethod = new Map<string, number>();
+  for (const { method } of failed) byMethod.set(method, (byMethod.get(method) ?? 0) + 1);
+  const counted = [...byMethod].map(
+    ([method, n]) =>
+      `${n} ${METHOD_NAMES[method as VerificationRow['method']] ?? method} ${n === 1 ? 'run' : 'runs'}`,
+  );
+  const [last] = runs.filter((run) => run.method === latest.method);
+  const many = counted.length > 1;
+  return {
+    runs: failed,
+    text:
+      !many && last?.outcome === 'pass'
+        ? `${counted[0]} failed earlier. The last one passed: ${last.label}.`
+        : `${many ? `${counted.slice(0, -1).join(', ')} and ${counted.at(-1)}` : counted[0]} failed earlier, and passed since.`,
+  };
+}
+
 /** The kinds of check a question is about. None for a question for files, which is a wider one. */
 function methodsAskedAbout(q: string): VerificationRow['method'][] {
   if (/\b(?:files?|which|untested|affected|add(?:ed)?|wrote|written)\b/i.test(q)) return [];
@@ -1115,16 +1142,48 @@ export function querySession(
         looksLikeQuestion,
       };
     }
-    if (failedCmds.length > 0) {
-      const latestCmd = failedCmds[failedCmds.length - 1];
+    // Nothing the question names fails now, but another kind of check does.
+    const [open] = openFailing;
+    if (open) {
+      const { text } = failedAndFixed(
+        view.verified.runs.filter((run) => askedMethods.includes(run.method)),
+      );
+      const kinds = askedMethods.map((method) => METHOD_NAMES[method] ?? method).join(' or ');
+      return {
+        query,
+        intent: 'failure',
+        coverage: asksSynthesis ? 'partial' : 'direct',
+        epistemic: open.epistemic,
+        tone: 'bad',
+        summary: `${text ?? `No failed ${kinds} run is recorded.`} Another check is failing: ${open.label}.`,
+        evidence: dedupeEvidence([...openFailing.slice(0, 4).map(runToEvidence), ...evidence]),
+        matchedFiles: namedFiles,
+        matchedRuns: openFailing.slice(0, 4),
+        matchedReviews: openReviews.slice(0, 4),
+        matchedTurns,
+        matchedCommands: failedCmds.slice(-4).reverse(),
+        matchedClaims,
+        matchedCallers,
+        suggestedActions: [{ label: 'Open Checks', kind: 'checks' }],
+        looksLikeQuestion,
+      };
+    }
+    const fixed = failedAndFixed(view.verified.runs);
+    const itsCalls = new Set(fixed.runs.map((run) => run.callId));
+    const others = failedCmds.filter((c) => !itsCalls.has(c.callId));
+    if (failedCmds.length > 0 || fixed.text) {
+      const latestCmd = others.at(-1);
+      const exited = `${others.length} ${fixed.text ? 'other ' : ''}shell ${others.length === 1 ? 'command' : 'commands'} exited non-zero (latest: ${clip(latestCmd?.command ?? '', 64)}).`;
       return {
         query,
         intent: 'failure',
         coverage: asksSynthesis ? 'partial' : 'direct',
         epistemic: 'observed',
-        tone: 'bad',
-        summary: `No test or build check failed, but ${failedCmds.length} shell ${failedCmds.length === 1 ? 'command' : 'commands'} exited non-zero (latest: ${clip(latestCmd?.command ?? '', 64)}).`,
-        evidence: dedupeEvidence(evidence),
+        tone: latestCmd ? 'bad' : unverifiedFiles.length > 0 ? 'warn' : 'neutral',
+        summary: fixed.text
+          ? [fixed.text, latestCmd && exited].filter(Boolean).join(' ')
+          : `No test or build check failed, but ${exited}`,
+        evidence: dedupeEvidence([...fixed.runs.slice(0, 3).map(runToEvidence), ...evidence]),
         matchedFiles: namedFiles,
         matchedRuns: view.verified.runs.slice(0, 4),
         matchedReviews: openReviews.slice(0, 4),
@@ -1153,8 +1212,8 @@ export function querySession(
             : 'neutral',
       summary:
         view.verified.runs.length > 0
-          ? `No failing checks or failed commands were observed across ${view.verified.runs.length} check ${view.verified.runs.length === 1 ? 'run' : 'runs'}.${unseen > 0 ? ` The result of ${unseen} was not seen.` : ''}`
-          : 'No failing checks were observed, though no verification checks ran in this session.',
+          ? `No failing checks or failed commands were observed across ${view.verified.runs.length} check ${view.verified.runs.length === 1 ? 'run' : 'runs'}.${unseen > 0 ? ` The result of ${unseen} is not known.` : ''}`
+          : 'No failing checks were observed, though no check is recorded in this session.',
       evidence: dedupeEvidence([
         ...view.verified.runs.slice(0, 3).map(runToEvidence),
         ...unverifiedFiles.slice(0, 3).map((f) => fileToEvidence(f, options.cwd)),
@@ -1402,13 +1461,13 @@ export function querySession(
       summary =
         passingRuns.length > 0
           ? `No edits were recorded; ${passingRuns.length} ${passingRuns.length === 1 ? 'check' : 'checks'} ran and passed.`
-          : 'No edits were recorded and no verification checks ran.';
+          : 'No edits were recorded, and no check is recorded.';
       tone = passingRuns.length > 0 ? 'good' : 'neutral';
     } else if (unverifiedFiles.length > 0 && passingRuns.length > 0) {
       summary = `${unverifiedFiles.length} of ${countedCount} edited ${countedCount === 1 ? 'file has' : 'files have'} no recorded passing check that covers the last edit.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
       tone = 'warn';
     } else if (unverifiedFiles.length > 0) {
-      summary = `No covering test, typecheck, or build ran after editing ${unverifiedFiles.length} ${unverifiedFiles.length === 1 ? 'file' : 'files'}.`;
+      summary = `No recorded check covers ${unverifiedFiles.length} edited ${unverifiedFiles.length === 1 ? 'file' : 'files'}.${view.verified.uncoveredBecause ? ` ${view.verified.uncoveredBecause}` : ''}`;
       tone = 'warn';
     } else if (countedCount === 0) {
       summary = passingRuns.some(isFullCodePass)
@@ -1425,13 +1484,13 @@ export function querySession(
           ? `The edited file${verb && ' was'}`
           : `All ${counted.length}${known} edited files${verb && ' were'}`;
       summary = staticOnly
-        ? `${which('')} passed static checks only; no behavioral test suite ran after the last edit.`
+        ? `${which('')} passed static checks only; no test run is recorded after the last edit.`
         : `${which('was')} verified by passing checks after the last edit.${
             ofStatic > 0
               ? ` ${ofStatic} of them only by a type check or a build, not by a test.`
               : ''
           }`;
-      const later = view.verified.mayHaveChanged ?? besideChecks(files);
+      const later = besidePass(view, files);
       if (later) summary += ` ${later}`;
       const open =
         view.verified.mayHaveChanged ||
@@ -1563,6 +1622,10 @@ export function querySession(
       })),
       ...unverifiedFiles.slice(0, 4).map((f) => fileToEvidence(f, options.cwd)),
     ];
+    // Nothing is clear while a command may have changed code that no check has seen since.
+    const doubt =
+      amongChecks(view.verified.mayHaveChanged) ??
+      (view.verified.runs.some(isFullCodePass) ? undefined : view.changes.unread?.text);
     const maybeOpen = besideChecks(files.filter(sourceOf));
     const parts: string[] = [];
     if (waiting)
@@ -1585,13 +1648,18 @@ export function querySession(
           ? 'bad'
           : parts.length > 0
             ? 'warn'
-            : maybeOpen
+            : doubt || maybeOpen
               ? 'neutral'
               : 'good',
       summary:
         parts.length > 0
           ? `Still open: ${parts.join(', ')}.`
-          : ['No remaining items, active waits, or unverified edits are open.', maybeOpen]
+          : [
+              doubt
+                ? `${doubt} No other open point is recorded.`
+                : 'No remaining items, active waits, or unverified edits are open.',
+              maybeOpen,
+            ]
               .filter(Boolean)
               .join(' '),
       evidence: dedupeEvidence(evidence),

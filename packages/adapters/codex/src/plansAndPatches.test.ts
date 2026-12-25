@@ -236,6 +236,21 @@ describe('a session that hooks and the rollout both report', () => {
       { receivedAt: '2026-08-19T15:00:01.000Z' },
     );
 
+  it('finds the call that a permission is asked for by its input, whatever reason is added', () => {
+    const tool_name = 'mcp__db__query';
+    const calls = (tool_use_id: string, sql: string) =>
+      hook('PreToolUse', { tool_name, tool_use_id, tool_input: { sql } });
+    const state = reduce([
+      ...calls('a', 'select 1'),
+      ...calls('b', 'drop table shop'),
+      ...hook('PermissionRequest', {
+        tool_name,
+        tool_input: { sql: 'drop table shop', description: 'It writes' },
+      }),
+    ]);
+    expect(state.waits).toMatchObject([{ callId: 'b' }]);
+  });
+
   it('keeps the record on disk of every call, request and end, and shows each once', () => {
     const live = [
       ...hook('UserPromptSubmit', { prompt: 'add dark mode' }),

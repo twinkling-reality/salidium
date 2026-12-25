@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { LocalAlert, OperationsHealthSnapshot } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
+import { pauseCollection } from '../ingest/collectionState.ts';
 import {
   type AlertSink,
   acknowledgeLocalAlert,
@@ -268,6 +269,30 @@ describe('local alert policy transitions', () => {
       closed.recent.some((alert) => alert.kind === 'collection-gap' && alert.state === 'recovered'),
     ).toBe(true);
     expect(readLocalAlerts(dir).recent.length).toBeGreaterThan(0);
+  });
+
+  it('promises to read later what is done while Salidium is stopped, but not during a pause', async () => {
+    const dir = home();
+    const config = resolveOperationalConfig(dir, { environment: {} });
+    const said = async (at: string, state: 'stopped' | 'unresponsive' = 'stopped') => {
+      const now = snapshot(at);
+      now.daemon.state = state;
+      return (await evaluateLocalAlerts(dir, now, config)).active[0]?.detail;
+    };
+    expect(await said('2026-09-04T10:59:00.000Z', 'unresponsive')).toBe(
+      'Salidium is running but not answering. What your agents do meanwhile is recorded once it answers again.',
+    );
+    pauseCollection(dir, 'manual', new Date('2026-09-04T11:00:00.000Z'));
+    expect(await said('2026-09-04T11:10:00.000Z', 'unresponsive')).toContain(
+      'Salidium is running but not answering. Your pause goes on: ',
+    );
+    pauseCollection(dir, 'stop', new Date('2026-09-04T11:30:00.000Z'));
+    expect(await said('2026-09-04T12:00:00.000Z')).toBe(
+      'Salidium is not running. Your pause goes on: work done until 2026-09-05T11:00:00.000Z, or until `npx salidium resume`, is not recorded, also not later.',
+    );
+    expect(await said('2026-09-05T12:00:00.000Z')).toBe(
+      'Salidium is not running. What your agents do meanwhile is read from their files when it starts again, if that is within 7 days.',
+    );
   });
 
   it('covers growth, store size, daemon health, and maintenance failure as recoverable episodes', async () => {

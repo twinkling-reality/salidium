@@ -17,7 +17,6 @@ import {
   runRetentionCompactionMaintenance,
   runStorageOptimizationMaintenance,
   SqliteStore,
-  STORE_WRITE_ALERT,
   storageOptimizationPreflight,
 } from '@salidium/daemon';
 import type {
@@ -25,7 +24,7 @@ import type {
   OperationsHealthSnapshot,
   QueueInspection,
 } from '@salidium/protocol';
-import { inspectMacOSService } from '../macosService.ts';
+import { inspectMacOSService, missingNodeAdvice } from '../macosService.ts';
 import {
   checkDaemonCanStart,
   collectionStatus,
@@ -87,11 +86,20 @@ export function maintenancePhaseLabel(phase: string): string {
   return phase;
 }
 
-/** What the alerts say about the store: that nothing can be stored, and how it gets smaller. */
-export function storeAlertLines(alerts: LocalAlertState): string[] {
-  return alerts.active
-    .filter((one) => one.deduplicationKey === STORE_WRITE_ALERT || one.kind === 'database-size')
-    .map((one) => `${one.title}. ${one.detail}`);
+/** Each alert in words. Its id is said nowhere else, and `acknowledge` asks for it. */
+export function alertLines({ active }: LocalAlertState): string[] {
+  if (active.length === 0) return ['Alerts: none'];
+  return [
+    `Alerts: ${active.length} active`,
+    ...active.flatMap(({ id, state, title, detail }) =>
+      state === 'acknowledged'
+        ? [`  ${title}. ${detail} (acknowledged)`]
+        : [
+            `  ${title}. ${detail}`,
+            `    Put it aside until it is over: npx salidium maintenance acknowledge ${id}`,
+          ],
+    ),
+  ];
 }
 
 /**
@@ -149,6 +157,7 @@ export async function statusCommand(options: {
   let providers: ProviderObservation[] = [];
   let nextProviderInspectionAt = 0;
   const service = inspectMacOSService({ home: salidiumHome, userHome });
+  const serviceProblem = service.enabled ? missingNodeAdvice(service) : undefined;
   try {
     do {
       const daemon = readDaemonJson(salidiumHome);
@@ -199,7 +208,7 @@ export async function statusCommand(options: {
               : `Salidium is running in the background with collection paused${sizeClause}; resume with \`npx salidium resume\` or stop with \`npx salidium stop\`.\n`
             : health.daemon.state === 'unresponsive'
               ? `Salidium is running in the background (pid ${health.daemon.pid}) and catching up${sizeClause}.\n`
-              : `Salidium is stopped${sizeClause}. Start it with \`npx salidium\` or manage storage with \`npx salidium storage\`.\n`,
+              : `Salidium is stopped${sizeClause}. ${serviceProblem ?? 'Start it with `npx salidium` or manage storage with `npx salidium storage`.'}\n`,
         );
         /*
          * One line about the daemon, in one shape.
@@ -228,6 +237,9 @@ export async function statusCommand(options: {
               ? `Always-on: ${service.enabled ? 'Enabled' : 'Disabled'} · daemon ${service.daemonLoaded ? 'loaded' : 'not loaded'} · menu bar ${service.menuLoaded ? 'loaded' : 'not loaded'}\n`
               : 'Always-on: Not installed · enable with npx salidium service install\n',
           );
+        // A running Salidium goes on without its Node.js, until the next login or crash.
+        if (serviceProblem && health.daemon.state !== 'stopped')
+          process.stdout.write(`${serviceProblem}\n`);
         process.stdout.write(`Collection: ${collectionStatusLabel(collection)}\n`);
         process.stdout.write(
           health.queue.availability === 'exact'
@@ -281,7 +293,6 @@ export async function statusCommand(options: {
         );
         if (health.store.integrity === 'failed')
           process.stdout.write(`${storeDamageAdvice(health.daemon.state === 'running')}\n`);
-        for (const line of storeAlertLines(operations.alerts)) process.stdout.write(`${line}\n`);
         process.stdout.write(`Explanations: ${explanationStateLabel(explanations)}\n`);
         process.stdout.write(
           `Maintenance: ${health.maintenance ? `${maintenancePhaseLabel(health.maintenance.phase)} · ${health.maintenance.message}` : 'Idle'}\n`,
@@ -290,9 +301,7 @@ export async function statusCommand(options: {
           process.stdout.write(
             `Updating session history: ${health.historyUpdate.sessionsUpdated} of ${health.historyUpdate.sessionsTotal}${health.historyUpdate.state === 'paused' ? ' (paused)' : ''}\n`,
           );
-        process.stdout.write(
-          `Alerts: ${operations.alerts.active.length} active${operations.alerts.active.some((alert) => alert.state === 'acknowledged') ? ' (some acknowledged)' : ''}\n`,
-        );
+        for (const line of alertLines(operations.alerts)) process.stdout.write(`${line}\n`);
         process.stdout.write(
           `Desktop notifications: ${operations.config.values.alerts.nativeNotifications.value ? 'On' : 'Off'}\n`,
         );
@@ -634,7 +643,12 @@ export async function maintenanceCommand(
           signal: AbortSignal.timeout(2_000),
         },
       );
-      if (!response.ok) throw new Error(`alert acknowledgement failed (${response.status})`);
+      if (!response.ok)
+        throw new Error(
+          response.status === 404
+            ? `unknown alert: ${id}`
+            : `alert acknowledgement failed (${response.status})`,
+        );
       alerts = (await response.json()) as LocalAlertState;
     } else alerts = acknowledgeLocalAlert(salidiumHome, id);
     if (!options.quiet)

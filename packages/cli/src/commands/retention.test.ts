@@ -1,8 +1,18 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { formatBytes } from '@salidium/core';
-import { claimHistory, readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
+import {
+  claimHistory,
+  type DaemonJson,
+  readDaemonJson,
+  readOperationalConfig,
+  SqliteStore,
+  startDaemon,
+} from '@salidium/daemon';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The commands read their home once, when they are imported.
@@ -12,7 +22,8 @@ const home = vi.hoisted(() => {
   return path;
 });
 const { runForgetCommand, runRetentionCommand, runStorageCommand } = await import('./ingest.ts');
-const { runConfigCommand } = await import('./service.ts');
+const { runConfigCommand, runExplanationsCommand } = await import('./service.ts');
+const { changeLiveConfig } = await import('./shared.ts');
 
 const userHome = mkdtempSync(join(tmpdir(), 'salidium-retention-user-'));
 const db = join(home, 'salidium.db');
@@ -189,6 +200,150 @@ describe('a limit set while Salidium runs', () => {
       expect(await runRetentionCommand('compact')).toBe(2);
       expect(await runRetentionCommand('apply')).toBe(2);
       expect(readOperationalConfig(home).stored.settings.retention).toEqual({ days: 'forever' });
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
+describe('a change that a busy Salidium has not answered yet', () => {
+  /** Everything goes through at once, only the answer to the change is late. */
+  const withSlowDaemon = async (run: (running: DaemonJson) => Promise<void>) => {
+    const daemon = await startDaemon({
+      home,
+      userHome,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    const slow = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const { host: _, ...headers } = request.headers;
+      const answer = await fetch(`http://127.0.0.1:${daemon.port}${request.url}`, {
+        method: request.method ?? 'GET',
+        headers: headers as Record<string, string>,
+        ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
+      });
+      if (request.method === 'PUT') await sleep(600);
+      response.writeHead(answer.status, { 'content-type': 'application/json' });
+      response.end(await answer.text());
+    });
+    try {
+      await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+      const { port } = slow.address() as AddressInfo;
+      const running = readDaemonJson(home);
+      if (!running) throw new Error('no daemon');
+      await run({ ...running, port });
+    } finally {
+      slow.closeAllConnections();
+      slow.close();
+      await daemon.stop();
+    }
+  };
+
+  it('is said to be made perhaps, not to have failed', () =>
+    withSlowDaemon(async (running) => {
+      await expect(changeLiveConfig(running, { retention: { days: 30 } }, 200)).rejects.toThrow(
+        'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.',
+      );
+      expect(readOperationalConfig(home).stored.settings.retention).toEqual({ days: 30 });
+    }));
+
+  it('is not called unchanged when it is about explanations', () =>
+    withSlowDaemon(async (running) => {
+      let errors = '';
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        errors += String(chunk);
+        return true;
+      });
+      writeFileSync(join(home, 'daemon.json'), JSON.stringify(running), { mode: 0o600 });
+      expect(await runExplanationsCommand('each-reply', 200)).toBe(1);
+      expect(errors).toBe(
+        'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium explanations` says what is set.\n',
+      );
+    }));
+});
+
+describe('a setting with a value it does not take', () => {
+  const refused = async (key: string, value: string) => {
+    let errors = '';
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors += String(chunk);
+      return true;
+    });
+    const status = await runConfigCommand('set', [key, value], { json: false, quiet: true });
+    spy.mockRestore();
+    return status === 0 ? '' : errors;
+  };
+
+  it.each([
+    ['history.days', ['0', '400'], ['-1', 'x'], 'a whole number, 0 or more'],
+    ['retention.days', ['forever', '365'], ['45', 'never'], 'forever, 30, 90, or 365'],
+    ['git.enabled', ['true', 'false'], ['maybe'], 'true or false'],
+    [
+      'providers.enabled',
+      ['none', 'claude-code,codex', '["codex"]'],
+      ['foo', '['],
+      'agents with commas between them, such as claude-code,codex, or none',
+    ],
+    ['explainer.cadence', ['off', 'session', 'turn'], ['often'], 'off, session, or turn'],
+    [
+      'explainer.backend',
+      ['auto', 'claude', 'codex', 'ollama'],
+      ['gpt'],
+      'auto, claude, codex, or ollama',
+    ],
+    [
+      'explainer.model',
+      ['default', 'm'.repeat(120)],
+      ['m'.repeat(121)],
+      'a model name of up to 120 characters, or default',
+    ],
+    ['health.sampleIntervalSeconds', ['5', '300'], ['4', '301'], 'a whole number from 5 to 300'],
+    ['health.historyMinutes', ['15', '1440'], ['14', '1441'], 'a whole number from 15 to 1440'],
+    ['alerts.queueAgeMinutes', ['1', '10080'], ['0', '10081'], 'a whole number from 1 to 10080'],
+    [
+      'alerts.queueGrowthFiles',
+      ['1', '1000000'],
+      ['0', '1000001'],
+      'a whole number from 1 to 1000000',
+    ],
+    [
+      'alerts.databaseSizeBytes',
+      ['1048576'],
+      ['1048575', '5 GB'],
+      'a whole number, 1048576 or more',
+    ],
+    ['alerts.cooldownMinutes', ['1', '10080'], ['0', '10081'], 'a whole number from 1 to 10080'],
+    ['alerts.nativeNotifications', ['true', 'false'], ['on'], 'true or false'],
+    ['ui.operationsDetail', ['summary', 'expanded'], ['all'], 'summary or expanded'],
+  ])('%s says what it takes', async (key, good, bad, takes) => {
+    for (const value of good) expect(await refused(key, value), value).toBe('');
+    const before = readOperationalConfig(home).stored;
+    for (const value of bad)
+      expect(await refused(key, value), value).toBe(
+        `${key} takes ${takes}. Nothing was changed.\n`,
+      );
+    expect(readOperationalConfig(home).stored).toEqual(before);
+  });
+
+  it('says the same while Salidium runs', async () => {
+    const daemon = await startDaemon({
+      home,
+      userHome,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    try {
+      expect(await refused('retention.days', '45')).toBe(
+        'retention.days takes forever, 30, 90, or 365. Nothing was changed.\n',
+      );
     } finally {
       await daemon.stop();
     }

@@ -7,7 +7,7 @@ name: macOS always-on mode
 on:
   workflow_dispatch:
   schedule:
-    - cron: "47 7 * * *"
+    - cron: "47 7 * * 1"
   # GitHub starts a workflow by hand only once it is on the default branch. Until then, and to try a
   # change of the walk, push to a branch with this name.
   push:

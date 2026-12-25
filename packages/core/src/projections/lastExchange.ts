@@ -1,4 +1,4 @@
-import type { SessionView } from '@salidium/core';
+import type { SessionView } from './projectSession.ts';
 
 interface Said {
   text: string;
@@ -12,14 +12,13 @@ export interface LastExchange {
 }
 
 /** The tags a client puts around what a person pasted. The words between them are the person's. */
-const CLIENT_TAGS = /<\/?(?:pasted_content|system-reminder)\b[^>]*>[ \t]*\n?/g;
+const PASTED = /<pasted_content\b[^>]*>[ \t]*\n?([\s\S]*?)<\/pasted_content>[ \t]*\n?/g;
 
 /** What the person asked for last and what the agent answered last, each whole. */
 export function lastExchange(view: Pick<SessionView, 'turns' | 'report'>): LastExchange {
   const { ask } = view.report;
-  const words = ask?.text.replace(CLIENT_TAGS, '').trim();
+  const words = ask?.text.replace(PASTED, '$1').trim();
   const answered = view.turns.findLast((turn) => turn.lastMessage?.trim());
-  const asked = view.turns.findLast((turn) => turn.prompt.trim());
   return {
     ...(words ? { request: { text: words, at: ask?.at } } : {}),
     ...(answered?.lastMessage
@@ -27,7 +26,7 @@ export function lastExchange(view: Pick<SessionView, 'turns' | 'report'>): LastE
           answer: {
             text: answered.lastMessage.trim(),
             at: answered.endedAt,
-            earlier: asked !== undefined && answered.index < asked.index,
+            earlier: ask?.at !== undefined && answered.startedAt < ask.at,
           },
         }
       : {}),

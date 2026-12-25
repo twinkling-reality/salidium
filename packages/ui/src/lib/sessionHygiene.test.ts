@@ -3,6 +3,7 @@ import type { SessionSummary } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import {
   cleanModelLabel,
+  coveragePercent,
   effectiveSessionStatus,
   formatCompactAge,
   formatCompactCount,
@@ -88,6 +89,11 @@ function baseView(files: FileRow[], runs: SessionView['verified']['runs'] = []):
 }
 
 describe('sessionHygiene', () => {
+  it('says 100 percent only when every file is covered', () => {
+    const of = (covered: number) => coveragePercent(baseView([]), covered, 400);
+    expect([of(0), of(399), of(400)]).toEqual([0, 99, 100]);
+  });
+
   it('filters <synthetic> and sentinel model placeholders', () => {
     expect(cleanModelLabel('<synthetic>')).toBeUndefined();
     expect(cleanModelLabel('synthetic')).toBeUndefined();
@@ -178,6 +184,23 @@ describe('sessionHygiene', () => {
     expect(truth.tone).toBe('warn');
     expect(truth.sentence).toContain('1 of 2 edited files changed after the last passing check');
     expect(truth.sentence).not.toContain('Checks ran and passed after the edits');
+  });
+
+  it('says what a command may have changed after the checks that passed', () => {
+    const files = [fileRow('/repo/src/pay.ts', true, 'Tests passed')];
+    const view = baseView(files);
+    const all = 'Passing checks covered all 1 edited file after the last';
+    expect(summarizeVerificationTruth(view, files).sentence).toBe(`${all} edit.`);
+    view.verified.mayHaveChanged =
+      'scripts/fix.sh ran after this check and may have changed files.';
+    const later = 'scripts/fix.sh ran after a check that passed and may have changed files.';
+    expect(summarizeVerificationTruth(view, files).sentence).toBe(`${all} recorded edit. ${later}`);
+    const [first] = files;
+    if (first) first.verificationLevel = 'static-check';
+    expect(summarizeVerificationTruth(view, files)).toMatchObject({
+      kind: 'static-only',
+      sentence: expect.stringContaining(later),
+    });
   });
 
   it('gives the reason of core for unchecked files, not a guess of its own', () => {

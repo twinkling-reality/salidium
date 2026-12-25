@@ -26,6 +26,7 @@ import {
   extractCodeCellCommands,
   extractCodeCellPlanUpdates,
   leftRunning,
+  namesSensitiveFile,
   type ParsedExecOutput,
   parseExecOutput,
   parseShellFunctionArgs,
@@ -44,8 +45,8 @@ interface RememberedCall {
   polls?: RunningHandle;
   /** A code-mode cell in an item-based rollout: a step whose processes are reported as items. */
   codeCell?: boolean;
-  /** The texts of the script of such a cell. */
-  scriptTexts?: string[];
+  /** How many commands such a cell starts, by the calls that its script writes out. */
+  starts?: number;
   /** What its script sets the plan to. It counts once the script has run to its end. */
   plans?: CellPlans;
 }
@@ -104,10 +105,13 @@ export class CodexRolloutParser implements RecordParser {
   private modelSeen: string | undefined;
   private lastReasoning: string | undefined;
   private lastProposedPlanSignature: string | undefined;
-  /** What a process that was left running prints comes from these texts, by its handle key. */
-  private readonly runningTexts = new Map<string, readonly string[]>();
-  /** The same for a command that had not ended with its code cell, which named no process. */
-  private readonly unnamedTexts = new Set<string>();
+  /** Processes left running that may print a sensitive file, by handle key, and those that do not. */
+  private readonly sensitive = new Set<string>();
+  private readonly harmless = new Set<string>();
+  /** Code cells that may have left one of the first kind running without naming it. */
+  private readonly unnamed = new Set<string>();
+  /** Whether a script that may read such a file has kept something for later ones with `store`. */
+  private stored = false;
   /** Plans of code cells that still run, by handle key. */
   private readonly cellPlans = new Map<string, CellPlans>();
   /**
@@ -502,7 +506,7 @@ export class CodexRolloutParser implements RecordParser {
         if (call.input.kind === 'command') {
           const parsed = parseExecOutput(output);
           this.trackRunning(callId, call.toolName, parsed);
-          if (parsed.running) this.keepTexts([call.input.command], [parsed.running]);
+          if (parsed.running) this.leave([parsed.running], namesSensitiveFile(call.input.command));
           return [this.commandCompleted(callId, call.toolName, parsed, base)];
         }
         if (call.input.kind === 'plan') return [];
@@ -562,13 +566,7 @@ export class CodexRolloutParser implements RecordParser {
             return [];
           }
           const cmds = extractCodeCellCommands(input);
-          if (this.itemBased) {
-            // What a cell fetches was printed by the command of an earlier one.
-            const texts = [...new Set([...codeCellTexts(input), ...this.fetchedTexts(input)])];
-            const called = this.codeCellCalled(callId, cmds, texts, base);
-            Object.assign(this.calls.get(callId) ?? {}, plans);
-            return called;
-          }
+          if (this.itemBased) return this.codeCellCalled(callId, input, cmds, plans, base);
           if (
             cmds.length === 0 &&
             updates.length > 0 &&
@@ -846,13 +844,31 @@ export class CodexRolloutParser implements RecordParser {
    */
   private codeCellCalled(
     callId: string,
+    script: string,
     commands: string[],
-    scriptTexts: string[],
+    plans: Pick<RememberedCall, 'plans'>,
     base: BaseFn,
   ): CanonicalEvent[] {
-    const input: ToolInput = { kind: 'other', summary: 'code cell' };
-    const turnId = this.currentTurnId;
-    this.calls.set(callId, { toolName: 'exec', input, turnId, codeCell: true, scriptTexts });
+    // What a cell fetches was printed by the command of an earlier one.
+    const sensitive =
+      codeCellTexts(script).some(namesSensitiveFile) || this.fetchesSensitive(script);
+    const starts = script.match(/\bexec_command\b/g)?.length ?? 0;
+    // Its commands may go on, until the record tells that they ended or which processes they are.
+    if (sensitive && starts > 0) this.unnamed.add(callId);
+    if (sensitive && /\bstore\s*\(/.test(script)) this.stored = true;
+    const input: ToolInput = {
+      kind: 'other',
+      summary: 'code cell',
+      ...(sensitive ? { sensitive } : {}),
+    };
+    this.calls.set(callId, {
+      toolName: 'exec',
+      input,
+      turnId: this.currentTurnId,
+      codeCell: true,
+      starts,
+      ...plans,
+    });
     if (commands.length) this.openCells.set(callId, { commands, exits: new Map() });
     return [
       {
@@ -860,7 +876,7 @@ export class CodexRolloutParser implements RecordParser {
         kind: 'tool.called',
         callId,
         toolName: 'exec',
-        input: { ...input, scriptTexts },
+        input,
         title: 'Code cell',
       },
     ];
@@ -869,17 +885,16 @@ export class CodexRolloutParser implements RecordParser {
   /** The cell's own result: whether its script ran. Its commands' results are their items'. */
   private codeCellCompleted(
     callId: string,
-    { scriptTexts = [] }: RememberedCall,
+    { input, starts = 0 }: RememberedCall,
     output: string,
     base: BaseFn,
   ): CanonicalEvent[] {
     const parsed = parseExecOutput(output);
     const left = leftRunning(output);
-    this.keepTexts(scriptTexts, left);
-    const cell = this.openCells.get(callId);
-    const goesOn = cell && [...cell.exits.values()].flat().length < cell.commands.length;
-    if (goesOn && !left.some(({ kind }) => kind === 'session'))
-      for (const text of scriptTexts) this.unnamedTexts.add(text);
+    this.leave(left, input.kind === 'other' && input.sensitive === true);
+    const ended = [...(this.openCells.get(callId)?.exits.values() ?? [])].flat().length;
+    const named = new Set(left.filter(({ kind }) => kind === 'session').map(({ id }) => id)).size;
+    if (starts <= ended + named) this.unnamed.delete(callId);
     // A cell that yielded keeps its process running; the item that finishes it may come later.
     if (!parsed.running) this.openCells.delete(callId);
     return [
@@ -1246,23 +1261,20 @@ export class CodexRolloutParser implements RecordParser {
     };
   }
 
-  /** Adds the texts of a step to those of every process that it left running or speaks of. */
-  private keepTexts(texts: readonly string[], left: RunningHandle[]): void {
-    if (texts.length === 0) return;
-    for (const key of left.map(runningHandleKey)) {
-      const before = this.runningTexts.get(key) ?? [];
-      this.runningTexts.set(key, [...new Set([...before, ...texts])]);
-    }
+  /** Remembers of every process that a step left running, or speaks of, whether it may print one. */
+  private leave(left: RunningHandle[], sensitive: boolean): void {
+    for (const handle of left)
+      (sensitive ? this.sensitive : this.harmless).add(runningHandleKey(handle));
   }
 
-  /** The texts behind what a script fetches. A number that it does not write out can be any. */
-  private fetchedTexts(script: string): string[] {
-    const texts = polledHandles(script).map((h) => this.runningTexts.get(runningHandleKey(h)));
-    const known = texts.flatMap((of) => of ?? []);
-    if (!/\bwrite_stdin\b/.test(script)) return known;
-    if (texts.length === 0)
-      return [...[...this.runningTexts.values()].flat(), ...this.unnamedTexts];
-    return texts.includes(undefined) ? [...known, ...this.unnamedTexts] : known;
+  /** Whether a script fetches what a command on a sensitive file may have printed. */
+  private fetchesSensitive(script: string): boolean {
+    if (this.stored && /\bload\b/.test(script)) return true;
+    const polled = polledHandles(script)?.map(runningHandleKey);
+    if (!polled) return this.unnamed.size + this.sensitive.size > 0;
+    return polled.some(
+      (key) => this.sensitive.has(key) || (this.unnamed.size > 0 && !this.harmless.has(key)),
+    );
   }
 
   /** Remembers a command whose call yielded while still running, keyed by its poll handle. */
@@ -1290,7 +1302,8 @@ export class CodexRolloutParser implements RecordParser {
     const parsed = parseExecOutput(output);
     const key = call.polls ? runningHandleKey(call.polls) : undefined;
     // The cell it waited for can name the process that goes on.
-    if (key) this.keepTexts(this.runningTexts.get(key) ?? [], leftRunning(output));
+    if (key && (this.sensitive.has(key) || this.harmless.has(key)))
+      this.leave(leftRunning(output), this.sensitive.has(key));
     const waiting = key ? this.cellPlans.get(key) : undefined;
     if (key) this.cellPlans.delete(key);
     const plans = this.plansOf(waiting, output, base);

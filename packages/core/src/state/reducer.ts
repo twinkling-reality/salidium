@@ -314,12 +314,15 @@ function openTurn(state: RunState, id: string, prompt: string, ts: string, seq: 
   return turn;
 }
 
+const byStart = (a: { startedAt: string }, b: { startedAt: string }) =>
+  a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0;
+
 /** Turns in the order they began. Nearly always they are already. */
 function orderTurns(state: RunState): void {
   const { turns } = state;
   if (turns.every((turn, i) => i === 0 || (turns[i - 1]?.startedAt ?? '') <= turn.startedAt))
     return;
-  turns.sort((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0));
+  turns.sort(byStart);
   for (const [index, turn] of turns.entries()) turn.index = index;
 }
 
@@ -444,12 +447,15 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   turn.outcome = e.outcome;
   turn.lastMessage = e.lastMessage ?? turn.lastMessage;
   turn.error = e.error;
-  // A background agent works on after the main one stopped. When that failed or was interrupted,
-  // only one whose call came back before is known to be in the background.
-  const goesOn = (agentId: string | undefined) =>
-    agentId !== undefined &&
-    isBackground(state, agentId) &&
-    (e.outcome === 'completed' || ownEntry(state.subagents, agentId)?.background === true);
+  // While the main agent waits for a subagent it can be stopped, but it cannot end well.
+  const stopped = e.outcome === 'completed' ? new Set([undefined]) : waitedFor(state);
+  const asks = new Set(state.waits?.map((wait) => wait.agentId));
+  const goesOn = (agentId: string | undefined) => {
+    const lane = agentId === undefined ? undefined : ownEntry(state.subagents, agentId);
+    if (stopped.has(agentId) || lane?.endedAt) return false;
+    // One that was sent on after its report shows only by a request that it works again.
+    return (lane && lane.background !== false) || asks.has(agentId);
+  };
   if (state.turns.at(-1) === turn) stopWaiting(state, (wait) => !goesOn(wait.agentId));
   endRunningCalls(state, e.ts, (a) => a.turnId === turn.id && !goesOn(a.agentId));
   stopWaiting(
@@ -458,8 +464,8 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
       wait.callId !== undefined && ownEntry(state.activities, wait.callId)?.endedAt !== undefined,
   );
   for (const lane of Object.values(state.subagents)) {
-    if (lane.endedAt || goesOn(lane.id)) continue;
-    if (lane.startedAt >= turn.startedAt && lane.startedAt <= e.ts) lane.endedAt = e.ts;
+    if (lane.endedAt || lane.startedAt > e.ts || goesOn(lane.id)) continue;
+    if (lane.returned || lane.startedAt >= turn.startedAt) lane.endedAt = e.ts;
   }
 
   if (e.outcome === 'failed') {
@@ -667,6 +673,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
     kind: e.input.kind,
     title: clip(e.title, 200),
     ...keptInput(e.input, state.cwd),
+    inputMark: e.inputMark,
     startedAt: e.ts,
     status: 'running',
     isError: false,
@@ -717,6 +724,7 @@ function upgradeLateToolCall(
   const resultOnlyPlaceholder = a.input.kind === 'other' && a.seqCompleted !== undefined;
   const candidateFidelity = callFidelity(e);
   rememberEventId(a, e.id);
+  if (a.status === 'running') a.inputMark ??= e.inputMark;
   if (a.input.kind !== 'other' && candidateFidelity <= (a.callFidelity ?? -1)) return;
   const previousInputKind = a.input.kind;
   const previousTurn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
@@ -804,11 +812,6 @@ function subagentFor(state: RunState, id: string, e: StoredEvent): SubagentState
   return lane;
 }
 
-function isBackground(state: RunState, agentId: string): boolean {
-  const lane = ownEntry(state.subagents, agentId);
-  return lane !== undefined && lane.background !== false && !lane.endedAt;
-}
-
 function onSubagentStarted(
   state: RunState,
   e: StoredEventOf<'subagent.started'>,
@@ -838,7 +841,8 @@ const isStopped = (a: Activity) => a.isError || a.failureCause !== undefined;
 
 function startedDuring(lane: SubagentState, call: Activity): boolean {
   return (
-    lane.startedAt >= call.startedAt && call.endedAt !== undefined && lane.startedAt <= call.endedAt
+    lane.startedAt >= call.startedAt &&
+    (call.endedAt === undefined || lane.startedAt <= call.endedAt)
   );
 }
 
@@ -848,6 +852,27 @@ function onSubagentStopped(state: RunState, a: Activity): void {
     (lane) => !lane.endedAt && !lane.returned && startedDuring(lane, a),
   );
   if (during.length === 1 && during[0]) during[0].endedAt = a.endedAt;
+}
+
+/**
+ * The main agent, the subagents it waited for, and those that one of these waited for. The call of
+ * a subagent names it only when it comes back. Until then it is the first that began after the call.
+ */
+function waitedFor(state: RunState): Set<string | undefined> {
+  const waited = new Set<string | undefined>([undefined]);
+  const lanes = Object.values(state.subagents)
+    .filter((lane) => !lane.returned)
+    .sort(byStart);
+  const calls = Object.values(state.activities).filter(
+    (a) => a.kind === 'subagent' && (!a.endedAt || isStopped(a)),
+  );
+  for (const call of calls.sort(byStart)) {
+    const at = lanes.findIndex((lane) => startedDuring(lane, call));
+    const [lane] = at < 0 ? [] : lanes.splice(at, 1);
+    const beside = call.input.kind === 'subagent' && call.input.background;
+    if (lane && !beside && waited.has(call.agentId)) waited.add(lane.id);
+  }
+  return waited;
 }
 
 /** The call that started a subagent came back: with its report, or only with "started". */
@@ -880,6 +905,7 @@ function completeActivity(state: RunState, callId: string, e: StoredEvent): Acti
   if (a.status !== 'running') return a;
   a.endedAt = e.ts;
   a.seqCompleted = e.seq;
+  a.inputMark = undefined;
   rememberEventId(a, e.id);
   state.running = state.running.filter((id) => id !== callId);
   agentMovedOn(state, a.agentId, a.callId, e.ts);

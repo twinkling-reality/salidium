@@ -164,6 +164,11 @@ export interface HistoryCleaningRecord {
    * written by a version that may not know the current rules.
    */
   ownUntil?: string;
+  /**
+   * The reducer version for which every session is renewed after this pass, so that both are counted
+   * as one update, also after a restart. A later version has another one and counts from its start.
+   */
+  renewalTo?: string;
 }
 
 export interface SessionToClean {
@@ -245,6 +250,8 @@ export interface SalidiumStore {
   ): void;
   historyCleaning?(): HistoryCleaningRecord | undefined;
   saveHistoryCleaning?(record: HistoryCleaningRecord): void;
+  /** How many sessions there are up to this id, and in all. */
+  sessionsUpTo?(id: string): { upTo: number; total: number };
   /** The next session in id order, of all or of those written since a time or named in a list. */
   sessionToClean?(
     after: string,

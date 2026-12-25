@@ -781,8 +781,10 @@ test('ingest and storage reports local cost and controls collection', async ({ p
   await expect(overview.getByText('Paused', { exact: true })).toBeVisible();
   await ingest.getByRole('button', { name: 'Resume collection' }).click();
   await expect(ingest.getByRole('button', { name: 'Pause collection' })).toBeVisible();
-  await expect(gaps).toContainText('Collection paused');
-  await expect(gaps).toContainText('Live hook events were not captured during this window');
+  await expect(gaps).toContainText('You paused collection');
+  await expect(gaps).toContainText(
+    'What your agents did during the pause was left out, as you asked',
+  );
 
   const layout = await ingest.evaluate((element) => {
     const rect = element.getBoundingClientRect();

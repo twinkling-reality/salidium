@@ -156,16 +156,6 @@ export function redactEvent(
             event: { ...event, title, input: { ...input, description: opt(input.description) } },
             findings,
           };
-        case 'other': {
-          const { scriptTexts, ...kept } = input;
-          const sensitive =
-            input.sensitive ||
-            scriptTexts?.some((text) => isCredentialDumpCommand(text) || isSensitivePath(text));
-          return {
-            event: { ...event, title, input: { ...kept, ...(sensitive ? { sensitive } : {}) } },
-            findings,
-          };
-        }
         default:
           return { event: { ...event, title }, findings };
       }

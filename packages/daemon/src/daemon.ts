@@ -9,7 +9,7 @@ import { codexProvider } from '@salidium/adapter-codex';
 import { type ProviderDescriptor, ProviderRegistry } from '@salidium/adapter-kit';
 import { openCodeProvider } from '@salidium/adapter-opencode';
 import type { ExperimentalContractEntry } from '@salidium/consumer-contract';
-import { type RunState, redactAlways } from '@salidium/core';
+import { REDUCER_VERSION, type RunState, redactAlways } from '@salidium/core';
 import { projectMapContractEntry } from '@salidium/project-map';
 import {
   type CollectionStatus,
@@ -19,6 +19,7 @@ import {
   type ExplainerCadence,
   type ExplainerSettings,
   type ExplainerSettingsRequest,
+  type HistoryUpdate,
   type OllamaModels,
   OPERATIONS_CONTRACT_VERSION,
   type OperationalConfigPatch,
@@ -127,6 +128,7 @@ import { DaemonProjectMapService } from './projectMap/service.ts';
 import { createHttpServer, type HttpServerDeps } from './server/httpServer.ts';
 import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
+import { FULL_DISK_POLL_MS } from './sessions/rest.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
 import { compactionShortage } from './storage/compactionRoom.ts';
@@ -140,7 +142,7 @@ import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeSt
 import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
 import { createSqliteStore, SCHEMA_VERSION } from './storage/sqliteStore.ts';
 import { tellDamage } from './storage/storeDamage.ts';
-import { type WriteFailure, writeFailure } from './storage/writeFailure.ts';
+import { diskIsFull, type WriteFailure, writeFailure } from './storage/writeFailure.ts';
 
 export interface DaemonHandle {
   config: DaemonConfig;
@@ -196,6 +198,8 @@ export type StartDaemonOptions = Partial<DaemonConfig> & {
   alertSink?: AlertSink;
   /** Test/embedding seam. Production retention sweeps run once per hour. */
   retentionSweepIntervalMs?: number;
+  /** Test/embedding seam. How long the update of the history waits at most for the first reading. */
+  historyUpdateWaitMs?: number;
   /** Test/fixture seam for the one derivation that reads the wall clock; see `CoordinatorOptions.now`. */
   now?: () => number;
 };
@@ -211,6 +215,7 @@ const BUILT_IN_PROVIDERS: readonly ProviderDescriptor[] = [
 ];
 /** Nothing recorded for this long: a moment in which writing the store anew disturbs nobody. */
 const QUIET_BEFORE_REBUILD_MS = 30_000;
+const HISTORY_UPDATE_WAIT_MS = 10 * 60_000;
 const DEFAULT_RETENTION_SWEEP_INTERVAL_MS = 60 * 60_000;
 
 const require = createRequire(import.meta.url);
@@ -483,15 +488,19 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   };
   /** Rests as long as it works, because nobody waits for it. */
   const tidyStore = async (): Promise<void> => {
-    try {
-      for (;;) {
-        const pauseMs = backgroundWorkIsPaused() ? 1_000 : 40;
-        await new Promise<void>((resolve) => setTimeout(resolve, pauseMs).unref());
-        if (stopped) return;
+    for (let full = false; ; ) {
+      const pauseMs = full ? FULL_DISK_POLL_MS : backgroundWorkIsPaused() ? 1_000 : 40;
+      await new Promise<void>((resolve) => setTimeout(resolve, pauseMs).unref());
+      if (stopped) return;
+      try {
         if (!backgroundWorkIsPaused() && registry.tidy(40)) return;
+        full = false;
+      } catch (err) {
+        full = diskIsFull(err);
+        if (full) continue;
+        log.warn('tidying the store stopped; it goes on at the next start', { err: String(err) });
+        return;
       }
-    } catch (err) {
-      log.warn('tidying the store stopped; it goes on at the next start', { err: String(err) });
     }
   };
   let lastRecordedAt = Date.now();
@@ -561,17 +570,23 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   const backgroundWorkIsPaused = () => collectionPaused || maintenanceRuns(config.home);
   // After a reducer upgrade, stored sessions are re-derived in the background rather than on
   // first open. Maintenance and a collection pause both hold it.
+  // What agents did since the last start is read before both. Each file that is looked at then would
+  // wait for one slice of them, which with a large history and many transcripts is minutes.
+  let startIsRead = store.sessionToClean?.('') === undefined;
+  const updateHasToWait = () => !startIsRead || backgroundWorkIsPaused();
   const historyWarmup = new HistoryWarmup({
     store,
     log,
     isLive: (sessionId) => registry.peek(sessionId) !== undefined,
-    isPaused: backgroundWorkIsPaused,
+    isPaused: updateHasToWait,
   });
+  if (overrides.historyWarmup !== false) historyWarmup.count();
   // Comes before the replay above, which would otherwise derive every changed session twice.
   const historyCleaning = new HistoryCleaning({
     store,
     log,
-    isPaused: backgroundWorkIsPaused,
+    isPaused: updateHasToWait,
+    ...(historyWarmup.progress() ? { renewalTo: REDUCER_VERSION } : {}),
     release: (sessionId) => registry.release(sessionId),
     isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
     onChanged: (sessionId) => {
@@ -585,6 +600,30 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       }
     },
   });
+  /** An update that goes over the sessions twice is half done after the first time. */
+  const historyUpdate = (): HistoryUpdate | null => {
+    const cleaning = historyCleaning.progress();
+    const renewal = historyWarmup.progress();
+    const total = renewal?.total ?? cleaning?.total;
+    if (!total) return null;
+    const checked = cleaning ? (total * cleaning.checked) / cleaning.total : total;
+    const isSecondOfTwo = () => store.historyCleaning?.()?.renewalTo === REDUCER_VERSION;
+    const isDone = !renewal
+      ? checked
+      : cleaning || isSecondOfTwo()
+        ? (checked + renewal.updated) / 2
+        : renewal.updated;
+    const waits =
+      backgroundWorkIsPaused() ||
+      cleaning?.diskIsFull ||
+      (startIsRead && renewal?.state === 'paused');
+    return {
+      state: waits ? 'paused' : 'running',
+      sessionsUpdated: Math.floor(isDone),
+      sessionsTotal: total,
+      reducerVersion: REDUCER_VERSION,
+    };
+  };
   const locations = new FileLocationEnricher(registry, log);
   const sharedFolders = new SharedFolderEnricher(registry, log);
   const token = randomBytes(32).toString('hex');
@@ -706,17 +745,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         trust: provider.hookTrust ?? 'unknown',
       })),
       maintenance: readMaintenanceState(config.home, now),
-      historyUpdate: (() => {
-        const progress = historyWarmup.progress();
-        return progress
-          ? {
-              state: progress.state,
-              sessionsUpdated: progress.updated,
-              sessionsTotal: progress.total,
-              reducerVersion: progress.reducerVersion,
-            }
-          : null;
-      })(),
+      historyUpdate: historyUpdate(),
       config: effective,
       history: store.healthSamples(cutoff, sampleLimit),
       schemaVersion: storeLayout.schemaVersion,
@@ -1304,6 +1333,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   let healthTimer: NodeJS.Timeout | undefined;
   let collectionControlTimer: NodeJS.Timeout | undefined;
   let readUntilTimer: NodeJS.Timeout | undefined;
+  let updateWaitTimer: NodeJS.Timeout | undefined;
   let initialBackfillComplete = false;
   /** Everything up to now was read, except what a person's own pause leaves out for good. */
   const noteRead = () => {
@@ -1337,6 +1367,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     sharedFolders.stop();
     if (logRetryTimer) clearInterval(logRetryTimer);
     if (eraseRetryTimer) clearTimeout(eraseRetryTimer);
+    if (updateWaitTimer) clearTimeout(updateWaitTimer);
     await historyCleaning.stop();
     await historyWarmup.stop();
     await companion.close();
@@ -1449,7 +1480,15 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       })
       .catch((err) => {
         if (!stopped) log.warn('initial backfill failed; retention deferred', { err: String(err) });
+      })
+      .finally(() => {
+        startIsRead = true;
       });
+    // A file that never answers must not keep the update from ever beginning.
+    updateWaitTimer = setTimeout(() => {
+      startIsRead = true;
+    }, overrides.historyUpdateWaitMs ?? HISTORY_UPDATE_WAIT_MS);
+    updateWaitTimer.unref();
     retentionTimer = setInterval(applyRetention, retentionSweepIntervalMs);
     retentionTimer.unref();
 

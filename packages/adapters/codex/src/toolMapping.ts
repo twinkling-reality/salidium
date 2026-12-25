@@ -1,4 +1,5 @@
 import { asObject, asString, excerpt } from '@salidium/adapter-kit';
+import { isCredentialDumpCommand, isSensitivePath } from '@salidium/core';
 import type { ExitStatus, PlanItem } from '@salidium/protocol';
 
 /**
@@ -120,21 +121,46 @@ export function codeCellPoll(script: string): RunningHandle | undefined {
   return undefined;
 }
 
-/** Every process and cell whose output a script fetches, also beside other work. */
-export function polledHandles(script: string): RunningHandle[] {
-  return handlesIn(script, /\b(session|cell)_id["']?\s*:\s*["']?(\d+)/g);
+const POLL = /\bwrite_stdin\b|\btools[?.["']+wait\b/g;
+/**
+ * The number of a process or a cell in the code of a script: given as it is or as that of a
+ * result, read from a result, or used in any other way.
+ */
+const NUMBER =
+  /\b(session|cell)_id\s*:\s*(?:(\d+)|[\w$.?[\]()]+\.session_id)\s*(?=[,}])|\.session_id\b(?!\s*[-+*/%&|^?<>]{0,3}=(?!=))|\b(?:session|cell)_id\b/g;
+
+/**
+ * The processes and cells of earlier steps whose output a script fetches, undefined when they can
+ * be any. A script tells them when each poll writes its number out or takes it from a result,
+ * `session_id: r.session_id`. Each script runs on its own, so it got that result itself.
+ */
+export function polledHandles(script: string): RunningHandle[] | undefined {
+  const polls = script.match(POLL)?.length ?? 0;
+  if (polls === 0) return [];
+  const code = script.replace(TEXT_LITERAL, (text) =>
+    /^.(?:(?:session|cell)_id|\d+).$/.test(text) ? text.slice(1, -1) : ' ',
+  );
+  // Only the store of all scripts, or a text that is taken apart, can hold a result of another.
+  if (/\b(?:load|parse|eval|Function|globalThis)\b/.test(code)) return undefined;
+  const written: RunningHandle[] = [];
+  let told = 0;
+  for (const [use, kind, id] of code.matchAll(NUMBER)) {
+    if (use.startsWith('.')) continue;
+    if (!kind) return undefined;
+    if (id) written.push({ kind: kind === 'cell' ? 'cell' : 'session', id });
+    told++;
+  }
+  return told < polls ? undefined : written;
 }
 
 /** Every process and cell that the output of a cell says is still running. */
 export function leftRunning(output: string): RunningHandle[] {
-  return handlesIn(output, /\b(session|cell)(?:_id\\*["']?\s*:\s*\\*["']?| ID )(\d+)/g);
-}
-
-const handlesIn = (text: string, pattern: RegExp): RunningHandle[] =>
-  [...text.matchAll(pattern)].map(([, kind, id = '']) => ({
+  const named = output.matchAll(/\b(session|cell)(?:_id\\*["']?\s*:\s*\\*["']?| ID )(\d+)/g);
+  return [...named].map(([, kind, id = '']) => ({
     kind: kind === 'cell' ? 'cell' : 'session',
     id,
   }));
+}
 
 /**
  * Codex truncates a long command's output in the middle. The wrappers announce it differently:
@@ -276,6 +302,13 @@ export function codeCellTexts(script: string): string[] {
     if (!m[0].startsWith('\\')) texts.add(decodeLiteral(m[0]));
   return [...texts];
 }
+
+/** The rule for paths takes a longer one for sensitive, but a longer text in a script is none. */
+const MAX_PATH_CHARS = 4096;
+
+/** Whether a command, or a text of a script, reads or names a sensitive file. */
+export const namesSensitiveFile = (text: string): boolean =>
+  isCredentialDumpCommand(text) || (text.length <= MAX_PATH_CHARS && isSensitivePath(text));
 
 function decodeLiteral(lit: string): string {
   const q = lit[0];

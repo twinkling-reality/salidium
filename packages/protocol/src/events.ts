@@ -91,11 +91,6 @@ export const McpInputSchema = z.object({
 export const OtherInputSchema = z.object({
   kind: z.literal('other'),
   summary: z.string().optional(),
-  /**
-   * The commands and texts a script names. Read once, to decide whether what it prints may be kept,
-   * and never stored.
-   */
-  scriptTexts: z.array(z.string()).optional(),
   /** Its script or one of its commands reads a sensitive file, so its output is withheld. */
   sensitive: z.literal(true).optional(),
 });
@@ -353,6 +348,8 @@ export const ToolCalledEventSchema = Base.extend({
   input: ToolInputSchema,
   /** Human-readable one-liner derived deterministically from input (e.g. "Edit src/auth.ts"). */
   title: z.string(),
+  /** Is also on the permission request for the same input, which does not name its call. */
+  inputMark: z.string().optional(),
   /**
    * The call this one ran inside, when the provider records both: a process a Codex code-mode
    * cell started names the cell. A reader that holds the parent as the activity for this work
@@ -425,6 +422,8 @@ export const PermissionRequestedEventSchema = Base.extend({
   kind: z.literal('permission.requested'),
   toolName: z.string(),
   summary: z.string(),
+  /** The mark of the call that waits for the answer. */
+  inputMark: z.string().optional(),
 });
 
 export const NotificationEventSchema = Base.extend({

@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { trustedPathEntries } from '@salidium/adapter-kit';
 import { resolveSalidiumHome } from '@salidium/daemon';
 
@@ -77,6 +77,10 @@ export interface MacOSServiceState {
   /** Login items whose files were deleted with the Salidium folder. macOS still tries to start them. */
   leftBehind: boolean;
   installedVersion: string | null;
+  /** The Node.js that starts Salidium at login; null when the installation did not write it down. */
+  nodeExecutable: string | null;
+  /** It was written down and is not there any more, as after nvm removed that version. */
+  nodeMissing: boolean;
   enabled: boolean;
   daemonLoaded: boolean;
   menuLoaded: boolean;
@@ -93,6 +97,8 @@ interface InstallationManifest {
   salidiumVersion: string;
   installedAt: string;
   labels: [typeof MACOS_DAEMON_LABEL, typeof MACOS_MENU_LABEL];
+  /** Installations by 0.9.0 and earlier do not have it. */
+  nodeExecutable?: string;
 }
 
 function commandRunner(environment: NodeJS.ProcessEnv): ServiceCommandRunner {
@@ -516,6 +522,7 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
       salidiumVersion: resolved.version,
       installedAt: new Date(resolved.now()).toISOString(),
       labels: [MACOS_DAEMON_LABEL, MACOS_MENU_LABEL],
+      nodeExecutable: resolved.nodeExecutable,
     };
     // The marker precedes the LaunchAgents so an interrupted first install remains repairable and
     // is never mistaken for somebody else's file on the next attempt.
@@ -647,6 +654,16 @@ function disabledLabels(output: string): Set<string> {
   return labels;
 }
 
+/** Whether no file is at this path. A path that cannot be looked at is not called gone. */
+function isGone(path: string): boolean {
+  try {
+    return !statSync(path).isFile();
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === 'ENOENT' || code === 'ENOTDIR';
+  }
+}
+
 export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSServiceState {
   const resolved = normalizedOptions(options);
   const supported = resolved.platform === 'darwin';
@@ -658,11 +675,15 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
       installed,
       leftBehind: supported && isLeftBehind(resolved.paths),
       installedVersion: manifest?.salidiumVersion ?? null,
+      nodeExecutable: null,
+      nodeMissing: false,
       enabled: false,
       daemonLoaded: false,
       menuLoaded: false,
       paths: resolved.paths,
     };
+  const written: unknown = manifest.nodeExecutable;
+  const nodeExecutable = typeof written === 'string' && isAbsolute(written) ? written : null;
   const disabled = disabledLabels(
     resolved.run(resolved.launchctl, ['print-disabled', `gui/${resolved.uid}`]).stdout,
   );
@@ -671,6 +692,8 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
     installed,
     leftBehind: false,
     installedVersion: manifest?.salidiumVersion ?? null,
+    nodeExecutable,
+    nodeMissing: nodeExecutable !== null && isGone(nodeExecutable),
     enabled: installed && !disabled.has(MACOS_DAEMON_LABEL) && !disabled.has(MACOS_MENU_LABEL),
     daemonLoaded:
       resolved.run(resolved.launchctl, ['print', target(resolved.uid, MACOS_DAEMON_LABEL)])
@@ -682,11 +705,22 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
   };
 }
 
+/** What to say and to do when the Node.js of the login items is gone, or nothing when it is not. */
+export function missingNodeAdvice(
+  state: Pick<MacOSServiceState, 'nodeExecutable' | 'nodeMissing'>,
+): string | undefined {
+  return state.nodeMissing
+    ? `Always-on mode cannot start Salidium any more, because its Node.js is gone (${state.nodeExecutable}). \`npx salidium service install\` repairs it.`
+    : undefined;
+}
+
 /** Why the login service cannot run the daemon of this CLI, or nothing. Ask before one is stopped. */
-export function otherManagedRuntime(options: MacOSServiceOptions = {}): string | undefined {
+export function whyServiceCannotStart(options: MacOSServiceOptions = {}): string | undefined {
   const state = inspectMacOSService(options);
-  if (!state.enabled || !options.version || state.installedVersion === options.version)
-    return undefined;
+  if (!state.enabled) return undefined;
+  const advice = missingNodeAdvice(state);
+  if (advice) return advice;
+  if (!options.version || state.installedVersion === options.version) return undefined;
   return `the always-on runtime is ${state.installedVersion ?? 'unknown'}, but this CLI is ${options.version}; run \`npx salidium service install\` to update it`;
 }
 
@@ -697,8 +731,8 @@ export function kickstartManagedDaemon(options: MacOSServiceOptions = {}): Manag
     return { kind: 'not-installed' };
   const state = inspectMacOSService(options);
   if (!state.enabled) return { kind: 'disabled' };
-  const other = otherManagedRuntime(options);
-  if (other) return { kind: 'failed', message: other };
+  const reason = whyServiceCannotStart(options);
+  if (reason) return { kind: 'failed', message: reason };
   if (!state.daemonLoaded) {
     const loaded = resolved.run(resolved.launchctl, [
       'bootstrap',
@@ -728,12 +762,15 @@ export function describeMacOSService(state: MacOSServiceState): string[] {
   if (!state.supported) return ['Always-on mode: unavailable on this operating system'];
   if (!state.installed)
     return ['Always-on mode: not installed', 'Install: npx salidium service install'];
+  const advice = missingNodeAdvice(state);
   return [
     `Always-on mode: ${state.enabled ? 'enabled' : 'disabled'}`,
     `Installed runtime: ${state.installedVersion ?? 'unknown'}`,
     `Daemon service: ${state.daemonLoaded ? 'loaded' : 'not loaded'}`,
     `Menu bar: ${state.menuLoaded ? 'loaded' : 'not loaded'}`,
     `Runtime: ${state.paths.current}`,
+    `Node.js: ${state.nodeExecutable ?? 'not known'}`,
     `Login items: ${dirname(state.paths.daemonPlist)}`,
+    ...(advice ? [advice] : []),
   ];
 }

@@ -166,7 +166,8 @@ export function endStop(home: string, now = new Date()): void {
     resumeCollection(home, now);
     return;
   }
-  if (pause.reason === 'manual') return;
+  // Maintenance holds collection for as long as it takes, also past that time.
+  if (pause.reason === 'manual' && pause.expiresAt === pause.manualUntil) return;
   oweSince(home, pause);
   writePrivateJson(join(home, HOOK_PAUSE_FILE), {
     ...pause,

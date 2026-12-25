@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { codexAdapter } from '@salidium/adapter-codex';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
@@ -136,60 +137,45 @@ describe('the output of a command that prints a sensitive file', () => {
 });
 
 describe('the output of a step around a command that prints a sensitive file', () => {
-  const session = 'codex:step-around-a-command';
-  const base = (id: string) => ({
-    id: `${session}#${id}`,
-    sessionId: session,
-    ts: '2026-08-18T00:00:00.000Z',
-    tsSource: 'provider',
-    source: { provider: 'codex', channel: 'rollout' },
-  });
-  const step = (callId: string, scriptTexts?: string[]) => ({
-    ...base(`${callId}:call`),
-    kind: 'tool.called',
-    callId,
-    toolName: 'exec',
-    input: { kind: 'other', summary: 'code cell', scriptTexts },
-    title: 'Code cell',
-  });
-  const printed = (callId: string) => ({
-    ...base(`${callId}:result`),
-    kind: 'tool.completed',
-    callId,
-    toolName: 'exec',
-    result: { kind: 'generic', excerpt: WORDS },
-    isError: false,
-  });
-  const inner = {
-    ...base('inner'),
-    kind: 'tool.called',
-    callId: 'exec-1',
-    parentCallId: 'by-its-command',
-    toolName: 'exec_command',
-    input: { kind: 'command', command: 'cat .env' },
-    title: 'Run: cat .env',
-  };
-
   it('is withheld by the script, by a text in it and by the command it ran', () => {
-    daemon.registry.ingest(
-      session,
-      [
-        { ...base('start'), kind: 'session.started', cwd: '/repo' },
-        step('by-its-script', ['cat .env']),
-        printed('by-its-script'),
-        step('by-a-text', ['cat ', '.env']),
-        printed('by-a-text'),
-        step('by-its-command'),
-        inner,
-        printed('by-its-command'),
-        step('harmless', ['cat routes.txt']),
-        printed('harmless'),
-      ] as unknown as CanonicalEvent[],
-      { cwd: '/repo' },
+    const id = '71111111-2222-4333-8444-555555555555';
+    const session = `codex:${id}`;
+    const step = (call_id: string, script: string, ran: string): [string, object][] => {
+      const item = {
+        type: 'CommandExecution',
+        id: `exec-${call_id}`,
+        command: ['/bin/zsh', '-lc', ran],
+        exit_code: 0,
+        aggregated_output: '',
+      };
+      const output = `Script completed\nWall time 0.1 seconds\nOutput:\n\n${WORDS}`;
+      return [
+        ['response_item', { type: 'custom_tool_call', call_id, name: 'exec', input: script }],
+        ['event_msg', { type: 'item_completed', item }],
+        ['response_item', { type: 'custom_tool_call_output', call_id, output }],
+      ];
+    };
+    const print = (cmd: string) => `text((await tools.exec_command({cmd: ${cmd}})).output)`;
+    const records: [string, object][] = [
+      ['session_meta', { cwd: '/repo', cli_version: '0.150.0' }],
+      ...step('by-its-script', print('"cat .env"'), 'cat .env'),
+      ...step('by-a-text', `const file = ".env"; ${print('"cat " + file')}`, 'cat .env'),
+      ...step('by-its-command', print('"cat " + load("file")'), 'cat .env'),
+      ...step('harmless', print('"cat routes.txt"'), 'cat routes.txt'),
+    ];
+    const ts = '2026-08-18T00:00:00.000Z';
+    const parser = codexAdapter.createRecordParser({
+      sessionId: session,
+      providerSessionId: id,
+      path: '/tmp/rollout.jsonl',
+      observedAt: ts,
+    });
+    const parsed = records.flatMap(([type, payload], line) =>
+      parser.parseRecord(JSON.stringify({ timestamp: ts, type, payload }), line),
     );
+    daemon.registry.ingest(session, parsed, { cwd: '/repo' });
     const kept = events(session).filter((e) => JSON.stringify(e).includes('mango-tango'));
-    expect(kept.map((e) => e.id)).toEqual([`${session}#harmless:result`]);
-    expect(JSON.stringify(events(session))).not.toContain('routes.txt');
+    expect(kept.map((e) => e.id)).toEqual([`${session}#tool:harmless:result`]);
   });
 });
 

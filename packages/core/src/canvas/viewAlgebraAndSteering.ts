@@ -139,6 +139,23 @@ const STOP_WORDS = new Set([
   'overview',
 ]);
 
+/** Words that ask for a view, so they are no part of a file name that is looked for. */
+const VIEW_WORDS = new Set([
+  'everything',
+  'edits',
+  'code',
+  'open',
+  'test',
+  'tests',
+  'matrix',
+  'step',
+  'timeline',
+  'swimlane',
+  'rationale',
+  'narrative',
+  'summary',
+]);
+
 /**
  * Deterministically parses a natural-language or keyword view query into a structured
  * `CanvasViewQuery` grounded in the session's observed telemetry.
@@ -152,7 +169,9 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
   const onlyUnverified =
     /\bstatus:unverified\b/i.test(lower) ||
     /\bdrift:invalidated\b/i.test(lower) ||
-    /\b(unverified|untested|stale|unchecked|without check)\b/.test(lower);
+    /\b(unverified|untested|stale|unchecked|without check|not (?:yet )?(?:verified|tested|checked))\b/.test(
+      lower,
+    );
   const onlyVerified =
     !onlyUnverified &&
     (/\bstatus:verified\b/i.test(lower) || /\b(verified|proven|tested)\b/.test(lower));
@@ -197,8 +216,9 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
     .map((t) => t.trim())
     .filter(Boolean);
   const pathTerms: string[] = [];
+  const unknown: string[] = [];
   for (const tok of tokens) {
-    const clean = tok.replace(/^['"`]|['"`]$/g, '');
+    const clean = tok.replace(/^['"`]|['"`?!;:]+$/g, '');
     const cleanLower = clean.toLowerCase();
     if (
       !clean ||
@@ -215,8 +235,20 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
       view.changes.files.some((f) => f.path.toLowerCase().includes(cleanLower))
     ) {
       pathTerms.push(cleanLower);
-    }
+    } else if (!VIEW_WORDS.has(cleanLower)) unknown.push(cleanLower);
   }
+  // A word that no path holds is left out beside a filter. Alone it finds no file, and not every one.
+  const filters =
+    onlyUnverified ||
+    onlyVerified ||
+    onlyFailed ||
+    onlyRegressed ||
+    onlyWithUneditedCallers ||
+    sinceLastPass ||
+    turnIndex !== undefined ||
+    subagentId !== undefined;
+  // A whole sentence is no name of a file.
+  if (!filters && pathTerms.length === 0 && tokens.length <= 2) pathTerms.push(...unknown);
 
   const parts: string[] = [];
   if (onlyFailed || onlyRegressed) parts.push('files a failed check ran on');
@@ -226,7 +258,8 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
   if (sinceLastPass) parts.push('since last passing check');
   if (turnIndex !== undefined) parts.push(`in Turn ${turnIndex + 1}`);
   if (subagentId) parts.push(`by subagent`);
-  if (pathTerms.length > 0) parts.push(`matching "${pathTerms.join(', ')}"`);
+  if (pathTerms.length > 0)
+    parts.push(filters ? `matching "${pathTerms.join(', ')}"` : pathTerms.join(', '));
 
   return {
     raw,
@@ -465,14 +498,28 @@ export function evaluateCanvasViewQuery(
   }
 
   const matchedCallerPaths = [...matchedCallerSet];
+  const found = matchedFilePaths.length;
+  const edited = `${found} edited ${found === 1 ? 'file' : 'files'}`;
+  const callers =
+    matchedCallerPaths.length > 0
+      ? ` and ${matchedCallerPaths.length} unedited downstream ${matchedCallerPaths.length === 1 ? 'caller' : 'callers'}`
+      : '';
+  const filters =
+    query.pathTerms.length > 0 ||
+    query.onlyUnverified ||
+    query.onlyVerified ||
+    query.onlyFailed ||
+    query.onlyRegressed ||
+    query.onlyWithUneditedCallers ||
+    query.sinceLastPass ||
+    query.turnIndex !== undefined ||
+    query.subagentId !== undefined;
   const summaryText =
-    matchedFilePaths.length === 0
-      ? `0 edited files match "${query.summaryLabel}".`
-      : `${matchedFilePaths.length} edited ${matchedFilePaths.length === 1 ? 'file' : 'files'}${
-          matchedCallerPaths.length > 0
-            ? ` and ${matchedCallerPaths.length} unedited downstream ${matchedCallerPaths.length === 1 ? 'caller' : 'callers'}`
-            : ''
-        } match ${query.summaryLabel}.`;
+    found === 0
+      ? `No edited file matches ${query.summaryLabel}.`
+      : filters
+        ? `${edited}${callers} ${found === 1 && !callers ? 'matches' : 'match'} ${query.summaryLabel}.`
+        : `No filter in "${query.raw}", so ${found === 1 ? 'the edited file is' : `all ${edited} are`} shown.`;
 
   return {
     query,

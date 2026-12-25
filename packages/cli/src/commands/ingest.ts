@@ -155,7 +155,7 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
       return 0;
     }
     process.stdout.write(
-      renderBriefReport(briefPayload, {
+      renderBriefReport(view, briefPayload, {
         width: flag('width') ? Number(flag('width')) : undefined,
         project: pathBasename(picked.cwd),
         agent: providerDisplayName(picked.provider, daemonInfo.providers),
@@ -282,7 +282,12 @@ export async function runReingestCommand(arg: string | undefined, argv: string[]
   let named = '';
   try {
     const sources = store.reingestSources();
-    let matching = sources;
+    // The files of a removed session are known, so that it stays removed. Reading them adds nothing.
+    const removed = (id: string) => {
+      const tombstone = store.sessionTombstone(id);
+      return tombstone && !store.getSession(id) ? tombstone : undefined;
+    };
+    let matching = sources.filter((s) => !removed(s.sessionId));
     if (target) {
       let pick = findStoredSession(store, target);
       // A file can be known while its session has no record yet.
@@ -298,6 +303,13 @@ export async function runReingestCommand(arg: string | undefined, argv: string[]
         return 1;
       }
       const { id } = pick.session;
+      const tombstone = removed(id);
+      if (tombstone) {
+        process.stderr.write(
+          `${id} is not read again: ${tombstone.expired ? 'the limit for old sessions removed it' : 'it was deleted from Salidium'}.\n`,
+        );
+        return 1;
+      }
       named = ` of ${sessionLine(pick.session)}`;
       matching = sources.filter((s) => s.sessionId === id);
     }
@@ -471,7 +483,7 @@ function eraseTraces(store: SqliteStore, removed: readonly string[], all = false
     );
   if (stopped.length > 0)
     process.stderr.write(
-      `Also erased the rest of ${stopped.length} session${stopped.length === 1 ? '' : 's'}, whose deletion had been stopped.\n`,
+      `Also erased the rest of ${stopped.length} session${stopped.length === 1 ? '' : 's'}, whose deletion had not come to its end.\n`,
     );
   if (erased.payloads > 0)
     process.stderr.write(

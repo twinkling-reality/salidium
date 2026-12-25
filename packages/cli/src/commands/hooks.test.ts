@@ -49,6 +49,17 @@ describe('the hooks commands when one agent has settings that cannot be changed'
     expect(status).toBe(1);
   }, 30_000);
 
+  it('says once what Codex asks of a person', () => {
+    const { run } = machine();
+    const notes = (text: string) => text.split('\n').filter((line) => line.includes('/hooks in'));
+    expect(notes(run('install-hooks', 'codex').stdout)).toEqual([
+      '  note: Open /hooks in Codex and trust the new Salidium hooks once.',
+    ]);
+    expect(notes(run('install-hooks', 'codex').stdout)).toEqual([
+      expect.stringContaining('Codex hook approval is not known.'),
+    ]);
+  }, 30_000);
+
   it('removes the hooks of the other agent, names the one that failed, and exits 1', () => {
     const { claudeSettings, run, codexHooks } = machine();
     expect(run('install-hooks').status).toBe(0);

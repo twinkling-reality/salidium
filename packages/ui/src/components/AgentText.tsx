@@ -1,8 +1,7 @@
-import type { SessionView } from '@salidium/core';
+import { lastExchange, type SessionView } from '@salidium/core';
 import type { ReactNode } from 'react';
-import { type TextBlock, textBlocks, textParts } from '../lib/agentText.ts';
+import { type TextBlock, textBlocks, textParts, withVisibleTurns } from '../lib/agentText.ts';
 import { cleanSessionTitle, timeOfDay } from '../lib/format.ts';
-import { lastExchange } from '../lib/lastExchange.ts';
 
 type Item = Extract<TextBlock, { kind: 'item' }>;
 
@@ -20,12 +19,11 @@ function Words({ text }: { text: string }) {
         </strong>
       );
     // The address stands in the text and opens nothing: an agent wrote it.
-    if (part.kind === 'link' && /^https?:/.test(part.to) && part.to !== part.text)
-      return `${part.text} (${part.to})`;
     if (part.kind === 'link')
       return (
-        <span key={key} title={part.to}>
+        <span key={key}>
           <Words text={part.text} />
+          {part.to !== part.text && ` (${part.to})`}
         </span>
       );
     return part.text;
@@ -41,7 +39,16 @@ function Block({ block }: { block: Exclude<TextBlock, Item> }) {
         </h3>
       );
     case 'code':
-      return <pre>{block.text}</pre>;
+      return (
+        <>
+          {block.name && (
+            <p>
+              <code>{block.name}</code>
+            </p>
+          )}
+          <pre>{block.text}</pre>
+        </>
+      );
     case 'rule':
       return <hr />;
     case 'quote':
@@ -91,7 +98,7 @@ function Block({ block }: { block: Exclude<TextBlock, Item> }) {
 /** The words of an agent, whole, with its headings, lists, tables and code set as such. */
 export function AgentText({ text }: { text: string }) {
   const groups: Array<Item[] | Exclude<TextBlock, Item>> = [];
-  for (const block of textBlocks(text)) {
+  for (const block of textBlocks(withVisibleTurns(text))) {
     const last = groups.at(-1);
     if (block.kind !== 'item') groups.push(block);
     else if (Array.isArray(last)) last.push(block);
@@ -119,7 +126,7 @@ export function AgentText({ text }: { text: string }) {
   );
 }
 
-/** What the person asked for last and what the agent answered last, in their own words, never cut. */
+/** What the person asked for last and what the agent answered last, in their own words, as recorded. */
 export function LastExchange({ view }: { view: SessionView }) {
   const { request, answer } = lastExchange(view);
   const { whatNow } = view.report;
@@ -131,7 +138,7 @@ export function LastExchange({ view }: { view: SessionView }) {
       {request && (
         <section className="exchange is-request" aria-label="Last request">
           <h2 className="exchange-label">Last request {time(request.at)}</h2>
-          <p className="exchange-request">{request.text}</p>
+          <p className="exchange-request">{withVisibleTurns(request.text)}</p>
         </section>
       )}
       {open && (
@@ -142,7 +149,7 @@ export function LastExchange({ view }: { view: SessionView }) {
       {open && whatNow?.author === 'agent' && (
         <p className="ev-brief-now">
           <span className="ev-brief-now-label">Latest update</span>
-          <span>{cleanSessionTitle(whatNow.text)}</span>
+          <span>{withVisibleTurns(cleanSessionTitle(whatNow.text))}</span>
         </p>
       )}
       {answer && (

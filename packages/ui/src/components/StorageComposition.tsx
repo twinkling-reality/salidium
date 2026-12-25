@@ -45,6 +45,41 @@ function partNote(key: PartKey): ReactNode {
   return undefined;
 }
 
+/** Said before every deletion: Salidium removes only what it holds itself. */
+export const RECORDS_STAY = "The agents' own records of these sessions stay on this machine.";
+
+/** What a deletion of one project, or of all history, removes and what stays. */
+export function DeletionWords({
+  project,
+  preview,
+}: {
+  project?: string;
+  preview: Pick<StorageDeletionPreview, 'sessions' | 'bytes' | 'oldestAt' | 'newestAt'>;
+}) {
+  const range = formatDeletionRange(preview.oldestAt, preview.newestAt);
+  return (
+    <>
+      {project === undefined ? (
+        'Clearing all history'
+      ) : (
+        <>
+          Deleting <code className="mono">{project}</code>
+        </>
+      )}{' '}
+      permanently removes{' '}
+      <strong>
+        {preview.sessions.toLocaleString()} {preview.sessions === 1 ? 'session' : 'sessions'}
+      </strong>{' '}
+      ({formatBytes(preview.bytes)}
+      {range ? `, ${range}` : ''}). This cannot be undone.{' '}
+      {preview.sessions === 1
+        ? "The agent's own record of this session stays on this machine."
+        : RECORDS_STAY}
+      {project === undefined && ' Your settings and connected agents stay as they are.'}
+    </>
+  );
+}
+
 export function formatDeletionRange(oldestAt: string | null, newestAt: string | null): string {
   const shortDate = (iso: string) => iso.slice(0, 10);
   if (oldestAt && newestAt) {
@@ -422,7 +457,6 @@ export function StorageCompositionView({
         : state === 'failed'
           ? 'Scan failed'
           : 'Not scanned';
-  const rangeText = preview ? formatDeletionRange(preview.oldestAt, preview.newestAt) : '';
 
   return (
     <section
@@ -483,28 +517,10 @@ export function StorageCompositionView({
       {pendingScope && preview && (
         <ConfirmCard>
           <p id="storage-confirm-text">
-            {pendingScope.kind === 'project' ? (
-              <>
-                Deleting <code className="mono">{pendingScope.project}</code> permanently removes{' '}
-                <strong>
-                  {preview.sessions.toLocaleString()}{' '}
-                  {preview.sessions === 1 ? 'session' : 'sessions'}
-                </strong>{' '}
-                ({formatBytes(preview.bytes)}
-                {rangeText ? `, ${rangeText}` : ''}). This cannot be undone.
-              </>
-            ) : (
-              <>
-                Clearing all history permanently removes{' '}
-                <strong>
-                  {preview.sessions.toLocaleString()}{' '}
-                  {preview.sessions === 1 ? 'session' : 'sessions'}
-                </strong>{' '}
-                ({formatBytes(preview.bytes)}
-                {rangeText ? `, ${rangeText}` : ''}). Your settings and connected agents stay
-                intact.
-              </>
-            )}
+            <DeletionWords
+              {...(pendingScope.kind === 'project' ? { project: pendingScope.project } : {})}
+              preview={preview}
+            />
           </p>
           <div className="ops-action-row">
             <button

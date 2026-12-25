@@ -36,7 +36,7 @@ test('a link on another site opens the session it names in a new tab', async ({
 
   const site = await linkingSite(`${daemon.url}/#/s/${encodeURIComponent(FANOUT)}`);
   try {
-    await openAddress(page, site.url);
+    await page.goto(site.url);
     const [opened] = await Promise.all([
       context.waitForEvent('page'),
       page.getByRole('link', { name: 'Open report' }).click(),
@@ -54,7 +54,7 @@ test('the session a link names survives the token gate', async ({ browser, daemo
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
-    await openAddress(page, `${daemon.url}/#/s/${encodeURIComponent(FANOUT)}`);
+    await page.goto(`${daemon.url}/#/s/${encodeURIComponent(FANOUT)}`);
     const field = page.getByLabel('Daemon token, or a URL containing it');
     await expect(field).toBeVisible();
     await field.fill(daemon.token);

@@ -18,12 +18,14 @@ import type {
 } from '@salidium/protocol';
 import {
   besideChecks,
+  besidePass,
   checkableFiles,
   type FileRow,
   isUnchecked,
   lineDelta,
   nothingToCheck,
   type SessionView,
+  sourceOf,
   totalLines,
 } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
@@ -1171,6 +1173,18 @@ export function composeCanvasBrief(
   const unneeded = nothingToCheck(files, view.changes);
   const claimConflictGroup = view.review.groups.find((g) => g.rule === 'claim-without-evidence');
   const verSegs: CanvasBriefSegment[] = [];
+  const coversNo = (file: FileRow, why = ', so no recorded check covers ') => {
+    const more = unverifiedFiles.length - 1;
+    verSegs.push(
+      { kind: 'text', text: why },
+      makeFileToken(file, { includeDelta: false, tone: 'warn' }),
+    );
+    if (more > 0)
+      verSegs.push({
+        kind: 'text',
+        text: ` and ${more} other edited ${more === 1 ? 'file' : 'files'}`,
+      });
+  };
   let verRelation: CanvasBriefRhetoricalRelation = 'evidence';
   let verEpistemic: Epistemic = 'observed';
 
@@ -1214,18 +1228,7 @@ export function composeCanvasBrief(
       kind: 'text',
       text: 'No test, build or typecheck run was observed in this session',
     });
-    if (topUnver) {
-      verSegs.push(
-        { kind: 'text', text: ', so no recorded check covers ' },
-        makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }),
-      );
-      if (unverifiedFiles.length > 1) {
-        verSegs.push({
-          kind: 'text',
-          text: ` and ${unverifiedFiles.length - 1} other edited ${unverifiedFiles.length === 2 ? 'file' : 'files'}`,
-        });
-      }
-    }
+    if (topUnver) coversNo(topUnver);
     if (claimConflictGroup) {
       verSegs.push({
         kind: 'text',
@@ -1240,30 +1243,41 @@ export function composeCanvasBrief(
     const topUnver = unverifiedFiles[0];
     if (latestRun && topUnver) {
       verEpistemic = latestRun.epistemic;
-      verSegs.push(
-        {
-          kind: 'token',
-          tokenKind: 'check',
-          label: latestRun.label,
-          epistemic: latestRun.epistemic,
-          tone: latestRun.outcome === 'pass' ? 'good' : 'warn',
-          refs: [`call:${latestRun.callId}`],
-          actionRef: latestRun.callId,
-          checkOutcomes,
-        },
-        { kind: 'text', text: ' ran, but ' },
-        makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }),
-      );
-      if (unverifiedFiles.length > 1) {
-        verSegs.push({
-          kind: 'text',
-          text: ` and +${unverifiedFiles.length - 1} more (${countedCount - unverifiedFiles.length}/${countedCount} files verified) lack a recorded full-scope passing check after their latest edit.`,
-        });
+      // Nobody saw a result of it, and it may never have begun.
+      const unseen = latestRun.outcome === 'unknown';
+      const notStarted = unseen && latestRun.caveats.includes('not-started');
+      const runner = latestRun.runner === 'npm-script' ? undefined : latestRun.runner;
+      verSegs.push({
+        kind: 'token',
+        tokenKind: 'check',
+        label: notStarted ? `${runner ?? 'The check'} did not start` : latestRun.label,
+        epistemic: latestRun.epistemic,
+        tone: latestRun.outcome === 'pass' ? 'good' : 'warn',
+        refs: [`call:${latestRun.callId}`],
+        actionRef: latestRun.callId,
+        checkOutcomes,
+      });
+      if (unseen) {
+        coversNo(topUnver);
+        verSegs.push({ kind: 'text', text: '.' });
+      } else if (latestRun.outcome === 'pass' && latestRun.caveats.includes('scope-unknown')) {
+        coversNo(
+          topUnver,
+          ', but what it covers is not known, so no recorded check is sure to cover ',
+        );
+        verSegs.push({ kind: 'text', text: '.' });
       } else {
-        verSegs.push({
-          kind: 'text',
-          text: ` has no recorded full-scope check after its last edit that covers it (${files.length - 1}/${files.length} files verified).`,
-        });
+        verSegs.push(
+          { kind: 'text', text: ' ran, but ' },
+          makeFileToken(topUnver, { includeDelta: false, tone: 'warn' }),
+          {
+            kind: 'text',
+            text:
+              unverifiedFiles.length > 1
+                ? ` and +${unverifiedFiles.length - 1} more (${countedCount - unverifiedFiles.length}/${countedCount} files verified) lack a recorded full-scope passing check after their latest edit.`
+                : ` has no recorded full-scope check after its last edit that covers it (${countedCount - 1}/${countedCount} files verified).`,
+          },
+        );
       }
     }
   } else if (files.length > 0) {
@@ -1275,9 +1289,23 @@ export function composeCanvasBrief(
     if (passRun) {
       verEpistemic = passRun.epistemic;
       const byIt = checkableFiles(files).filter((f) => coversFile(passRun, f)).length;
+      const beside = unneeded ? besideChecks(files) : besidePass(view, files);
+      const later = files.filter((f) => f.aside && !f.verifiedAfter);
+      // Of what a command may have changed, no record says when it was edited last.
+      const maybe = view.verified.mayHaveChanged || later.some(sourceOf);
+      const last = later.some((f) => !sourceOf(f)) ? 'code change' : 'edit';
       verSegs.push(
         ...(countedCount > 0
-          ? [{ kind: 'text' as const, text: 'Verified after the final edit by ' }]
+          ? [
+              {
+                kind: 'text' as const,
+                text: maybe
+                  ? `Verified after the last recorded ${last} by `
+                  : beside
+                    ? `Verified after the last ${last} by `
+                    : 'Verified after the final edit by ',
+              },
+            ]
           : []),
         {
           kind: 'token',
@@ -1307,7 +1335,6 @@ export function composeCanvasBrief(
       }
       if (byIt < countedCount)
         verSegs.push({ kind: 'text', text: ` Other checks cover ${countedCount - byIt} more.` });
-      const beside = besideChecks(files);
       if (beside) verSegs.push({ kind: 'text', text: ` ${beside}` });
       const more = unneeded && view.changes.unread?.text;
       if (more) verSegs.push({ kind: 'text', text: ` ${more}` });

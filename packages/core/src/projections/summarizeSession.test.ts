@@ -28,11 +28,14 @@ describe('the title of a session that got none', () => {
     return summarizeSession(state, Date.parse(at)).title;
   };
 
-  it.each(['[image]', '[audio]'])('is the first request with words, not %s', (attached) => {
-    expect(titled(attached, 'Add a dark mode switch')).toBe('Add a dark mode switch');
-    expect(titled('Move the menu', attached)).toBe('Move the menu');
-    expect(titled(attached)).toBe(attached);
-  });
+  it.each(['[image]', '[audio]', '[Image #1]\n[image]', '[Image #1] [Image #2]'])(
+    'is the first request with words, not %s',
+    (attached) => {
+      expect(titled(attached, 'Add a dark mode switch')).toBe('Add a dark mode switch');
+      expect(titled('Move the menu', attached)).toBe('Move the menu');
+      expect(titled(attached)).toBe(attached.split('\n')[0]);
+    },
+  );
 });
 
 describe('summarizeSession trust summary', () => {

@@ -5,13 +5,18 @@ import {
   daemonPaths,
   isOperationalConfigKey,
   OPERATIONAL_CONFIG_KEYS,
+  type OperationalConfigKey,
   readDaemonJson,
   readSettings,
   resetOperationalConfig,
   setOperationalConfigValue,
   writeSettings,
 } from '@salidium/daemon';
-import { type EffectiveOperationalConfig, ExplainerSettingsSchema } from '@salidium/protocol';
+import {
+  type EffectiveOperationalConfig,
+  ExplainerSettingsSchema,
+  OperationalConfigPatchSchema,
+} from '@salidium/protocol';
 import { explanationMode, parseExplanationMode } from '../explanationMode.ts';
 import type { IntegrationContext } from '../integrations.ts';
 import { integrationById, providerIntegrations } from '../integrations.ts';
@@ -20,6 +25,7 @@ import {
   describeMacOSService,
   disableMacOSService,
   inspectMacOSService,
+  missingNodeAdvice,
   prepareMacOSService,
   uninstallMacOSService,
 } from '../macosService.ts';
@@ -63,32 +69,43 @@ function configPatch(key: string, value: unknown): Record<string, Record<string,
   return { [group]: { [field]: value } };
 }
 
-function parseConfigValue(key: string, raw: string): unknown {
+/** What a person may type for each setting. The schema decides, and a test holds these to it. */
+const TAKES: Record<OperationalConfigKey, string> = {
+  'history.days': 'a whole number, 0 or more',
+  'retention.days': 'forever, 30, 90, or 365',
+  'git.enabled': 'true or false',
+  'providers.enabled': 'agents with commas between them, such as claude-code,codex, or none',
+  'explainer.cadence': 'off, session, or turn',
+  'explainer.backend': 'auto, claude, codex, or ollama',
+  'explainer.model': 'a model name of up to 120 characters, or default',
+  'health.sampleIntervalSeconds': 'a whole number from 5 to 300',
+  'health.historyMinutes': 'a whole number from 15 to 1440',
+  'alerts.queueAgeMinutes': 'a whole number from 1 to 10080',
+  'alerts.queueGrowthFiles': 'a whole number from 1 to 1000000',
+  'alerts.databaseSizeBytes': 'a whole number, 1048576 or more',
+  'alerts.cooldownMinutes': 'a whole number from 1 to 10080',
+  'alerts.nativeNotifications': 'true or false',
+  'ui.operationsDetail': 'summary or expanded',
+};
+
+/** The typed text as the value it names. What it does not name stays text, which the schema refuses. */
+function configValue(key: OperationalConfigKey, raw: string): unknown {
   if (key === 'providers.enabled') {
     if (raw.trim() === 'none') return [];
-    if (raw.trim().startsWith('[')) return JSON.parse(raw) as unknown;
+    if (raw.trim().startsWith('['))
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return raw;
+      }
     return raw
       .split(',')
       .map((value) => value.trim())
       .filter(Boolean);
   }
-  if (key === 'git.enabled' || key === 'alerts.nativeNotifications') {
-    if (raw !== 'true' && raw !== 'false') throw new Error(`${key} must be true or false`);
-    return raw === 'true';
-  }
   if (key === 'explainer.model') return raw === 'null' || raw === 'default' ? null : raw;
-  if (
-    key.endsWith('Minutes') ||
-    key.endsWith('Seconds') ||
-    key.endsWith('Bytes') ||
-    key.endsWith('Files') ||
-    key === 'history.days'
-  ) {
-    if (!/^\d+$/.test(raw)) throw new Error(`${key} must be a nonnegative whole number`);
-    return Number(raw);
-  }
-  if (key === 'retention.days') return raw === 'forever' ? raw : Number(raw);
-  return raw;
+  if (raw === 'true' || raw === 'false') return raw === 'true';
+  return /^\d+$/.test(raw) ? Number(raw) : raw;
 }
 
 function effectiveRows(config: EffectiveOperationalConfig) {
@@ -174,12 +191,17 @@ export async function runConfigCommand(
       const rawValue = args[1];
       if (!configKey || rawValue === undefined)
         throw new Error('configuration set request did not contain a supported key and value');
-      const parsedValue = parseConfigValue(configKey, rawValue);
+      const value = configValue(configKey, rawValue);
+      const patch = configPatch(configKey, value);
+      if (!OperationalConfigPatchSchema.safeParse(patch).success) {
+        process.stderr.write(`${configKey} takes ${TAKES[configKey]}. Nothing was changed.\n`);
+        return 2;
+      }
       if (d && presence === 'reachable') {
-        effective = await changeLiveConfig(d, configPatch(configKey, parsedValue));
+        effective = await changeLiveConfig(d, patch);
       } else {
         settleOfflineRetention();
-        setOperationalConfigValue(salidiumHome, configKey, parsedValue);
+        setOperationalConfigValue(salidiumHome, configKey, value);
         agreeOfflineRetention();
         effective = await readEffectiveOperationalConfig(d, presence);
       }
@@ -216,7 +238,10 @@ export async function runConfigCommand(
   return effective.restartRequired.length > 0 ? 3 : 0;
 }
 
-export async function runExplanationsCommand(arg: string | undefined): Promise<number> {
+export async function runExplanationsCommand(
+  arg: string | undefined,
+  answerWithinMs = 10_000,
+): Promise<number> {
   const d = readDaemonJson(salidiumHome);
   const presence = await presenceOf(d);
   if (!arg) {
@@ -251,7 +276,7 @@ export async function runExplanationsCommand(arg: string | undefined): Promise<n
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ cadence }),
-        signal: AbortSignal.timeout(2_000),
+        signal: AbortSignal.timeout(answerWithinMs),
       });
       if (!response.ok) {
         process.stderr.write(`daemon refused the explanation setting (${response.status})\n`);
@@ -259,8 +284,12 @@ export async function runExplanationsCommand(arg: string | undefined): Promise<n
       }
       const settings = ExplainerSettingsSchema.parse(await response.json());
       state = explanationStateFromApi(settings);
-    } catch {
-      process.stderr.write('daemon stopped answering; the explanation setting was not changed\n');
+    } catch (error) {
+      process.stderr.write(
+        error instanceof Error && error.name === 'TimeoutError'
+          ? 'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium explanations` says what is set.\n'
+          : 'daemon stopped answering; the explanation setting was not changed\n',
+      );
       return 1;
     }
   } else {
@@ -329,8 +358,8 @@ export async function runHooksCommand(
         if (validation.level === 'attention')
           process.stdout.write(`  needs attention: ${validation.message}\n`);
         // Someone who typed `install-hooks codex` is asking about the hooks, so the standing
-        // caveat belongs in the answer whether or not this run changed a file.
-        else if (validation.level === 'info')
+        // caveat belongs in the answer also when this run changed no file. A change has said it.
+        else if (validation.level === 'info' && !r.note)
           process.stdout.write(`  note: ${validation.message}\n`);
       }
     }
@@ -359,7 +388,13 @@ export async function serviceCommand(
       if (options.json) process.stdout.write(`${JSON.stringify(state)}\n`);
       else process.stdout.write(`${describeMacOSService(state).join('\n')}\n`);
     }
-    return state.installed && state.enabled && state.daemonLoaded && state.menuLoaded ? 0 : 1;
+    return state.installed &&
+      state.enabled &&
+      state.daemonLoaded &&
+      state.menuLoaded &&
+      !state.nodeMissing
+      ? 0
+      : 1;
   }
   if (platform() !== 'darwin') {
     process.stderr.write('always-on mode is currently available on macOS only\n');
@@ -398,6 +433,11 @@ export async function serviceCommand(
     const before = inspectMacOSService(serviceOptions);
     if (!before.installed) {
       process.stderr.write('always-on mode is not installed; run `npx salidium service install`\n');
+      return 1;
+    }
+    const advice = missingNodeAdvice(before);
+    if (advice) {
+      process.stderr.write(`${advice}\n`);
       return 1;
     }
     const stopped = await stopDaemon();
