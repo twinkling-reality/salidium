@@ -589,6 +589,18 @@ describe('the question to another agent', () => {
     expect((await print({ ...examplePages.passed, page: busy })).text).toContain(say.busy(busy));
     expect(await press({ ...examplePages.passed, page: busy }, LABELS.ask)).toBe(false);
   });
+
+  it('can be stopped as long as it is about this session, also at its next request', async () => {
+    const { page } = examplePages.passed;
+    const busy = { can: 'start' as const, because: 'busy' as const };
+    const stops = (ask: SessionPage['ask']) =>
+      press({ ...examplePages.passed, page: { ...page, ask } }, LABELS.stop);
+    expect(await stops({ ...busy, since: page.last })).toBe(true);
+    // The question of another session, also where an earlier one about this session failed.
+    expect(await stops(busy)).toBe(false);
+    const failed = { state: 'failed' as const, failed: 'time' as const, since: page.last };
+    expect(await stops({ ...busy, ...failed })).toBe(false);
+  });
 });
 
 describe('a long name', () => {

@@ -227,6 +227,13 @@ test('the question is asked by a press, can be stopped, and says why it cannot b
     say.busy({ ...passed.page, ask: { can: 'start', because: 'busy' } }) ?? '',
   );
   await expect(press(page, LABELS.ask)).toHaveCount(0);
+  await expect(press(page, LABELS.stop)).toHaveCount(0);
+
+  // It is about an earlier request of this session.
+  const since = passed.page.last;
+  daemonAnswers.show(changed(passed, { ask: { can: 'start', because: 'busy', since } }));
+  await press(page, LABELS.stop).click();
+  await expect.poll(() => sent).toEqual(['POST', 'DELETE', 'DELETE']);
 
   daemonAnswers.show(changed(passed, { turns: heard.page.turns, ask: heard.page.ask }));
   await expect(press(page, LABELS.copyAnswer)).toBeVisible();

@@ -60,7 +60,23 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
     );
   };
   const busy = say.busy(page);
-  const press = busy ? undefined : ask.can === 'start' ? (
+  const stop = (
+    <button
+      type="button"
+      className="sp-btn"
+      onClick={() => {
+        setPressed(undefined);
+        client.stopAsking(page.id).then(again, () => undefined);
+      }}
+    >
+      {LABELS.stop}
+    </button>
+  );
+  // A time beside it is that of a question about an earlier request here, or of one that failed.
+  const isOwn = ask.since !== undefined && ask.state === undefined;
+  const press = busy ? (
+    isOwn && stop
+  ) : ask.can === 'start' ? (
     <button type="button" className="sp-btn" onClick={start}>
       {LABELS.ask}
     </button>
@@ -80,16 +96,7 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
       ) : looking ? (
         <div className="sp-state">
           <p>{say.looking({ ...page, ask: { ...ask, state: 'looking' } })}</p>
-          <button
-            type="button"
-            className="sp-btn"
-            onClick={() => {
-              setPressed(undefined);
-              client.stopAsking(page.id).then(again, () => undefined);
-            }}
-          >
-            {LABELS.stop}
-          </button>
+          {stop}
         </div>
       ) : (
         <>
