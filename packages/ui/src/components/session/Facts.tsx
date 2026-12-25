@@ -124,7 +124,12 @@ export function Facts({ page }: { page: SessionPage }) {
         <Absent n={facts.less?.apart} what="check" />
         {facts.others.length > 0 && (
           <div className="sp-after">
-            <Theirs page={page} list={facts.others} less={facts.less?.others} />
+            <Theirs
+              page={page}
+              list={facts.others}
+              less={facts.less?.others}
+              sum={facts.otherSum}
+            />
           </div>
         )}
         {uncompared && <p className="sp-note">{uncompared}</p>}

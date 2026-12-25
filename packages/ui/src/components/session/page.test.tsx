@@ -214,6 +214,46 @@ describe('many checks', () => {
   });
 });
 
+describe('what is left out', () => {
+  it('has its number under a long command that waits', async () => {
+    const { page } = examplePages.permission;
+    const waits = { ...page.waits, left: 1_052 } as SessionPage['waits'] & object;
+    const { text } = await print({ ...examplePages.permission, page: { ...page, waits } });
+    expect(text).toContain(say.notAll(waits));
+  });
+
+  it('counts in the sentence over the files of other sessions', async () => {
+    const { page } = examplePages.changedAfter;
+    const [first, ...rest] = page.facts.after;
+    if (!first) throw new Error('the example has nothing after its run');
+    const otherSum = { sessions: 20, at: page.last ?? '', trees: ['same' as const] };
+    const after = [{ ...first, otherSum, less: { others: 9 } }, ...rest];
+    const { text } = await print({
+      ...examplePages.changedAfter,
+      page: { ...page, facts: { ...page.facts, after } },
+    });
+    expect(text).toContain(say.other(first.others, say.shown(page), otherSum));
+    expect(text).toContain(say.andMore(9, 'file'));
+  });
+
+  it('names the files that changed while something else worked here too', async () => {
+    const { page } = examplePages.changedAfter;
+    const [first, ...rest] = page.facts.after;
+    if (!first) throw new Error('the example has nothing after its run');
+    const shared = ['src/shared.ts'];
+    const { text } = await print({
+      ...examplePages.changedAfter,
+      page: {
+        ...page,
+        facts: { ...page.facts, after: [{ ...first, shared }, ...rest] },
+        files: { ...page.files, shared },
+      },
+    });
+    for (const isLater of [true, false]) expect(text).toContain(say.shared(shared, isLater));
+    expect(text.split('shared.ts')).toHaveLength(3);
+  });
+});
+
 describe('a command that cannot be run again', () => {
   const copies = async (more: Partial<Run>) => {
     const { page } = examplePages.changedAfter;

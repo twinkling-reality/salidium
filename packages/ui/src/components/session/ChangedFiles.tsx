@@ -197,11 +197,11 @@ function Outside({ page, outside }: { page: SessionPage; outside: Files['outside
 export function ChangedFiles({ page }: { page: SessionPage }) {
   const { client, tell } = useAround();
   const [loaded, setLoaded] = useState<readonly ChangedFile[]>([]);
-  const { list, perhaps, wrote, less, outside } = page.files;
+  const { list, perhaps, shared = [], wrote, less, outside } = page.files;
   const known = new Set(list.map(({ path }) => path));
   const files = [...list, ...loaded.filter(({ path }) => !known.has(path))];
   const more = Math.max(0, list.length + page.files.more - files.length);
-  if (!files.length && !perhaps.length && !wrote.length && !outside) return null;
+  if (![files, perhaps, shared, wrote].some((one) => one.length) && !outside) return null;
 
   const load = () => {
     const after = files.at(-1)?.path;
@@ -236,17 +236,23 @@ export function ChangedFiles({ page }: { page: SessionPage }) {
             )}
           </Fold>
         )}
-        {perhaps.length > 0 && (
-          <>
-            <p className="sp-label">{say.perhaps(perhaps, false)}</p>
-            <First list={perhaps} less={less?.perhaps} what="file">
-              {(path) => (
-                <p className="sp-file" key={path} id={placeOf.file(path)}>
-                  <Path path={path} />
-                </p>
-              )}
-            </First>
-          </>
+        {[
+          { title: say.shared(shared, false), paths: shared, further: less?.shared },
+          { title: say.perhaps(perhaps, false), paths: perhaps, further: less?.perhaps },
+        ].map(
+          ({ title, paths, further }) =>
+            title && (
+              <Fragment key={title}>
+                <p className="sp-label">{title}</p>
+                <First list={paths} less={further} what="file">
+                  {(path) => (
+                    <p className="sp-file" key={path} id={placeOf.file(path)}>
+                      <Path path={path} />
+                    </p>
+                  )}
+                </First>
+              </Fragment>
+            ),
         )}
         {wrote.length > 0 && (
           <>

@@ -61,6 +61,7 @@ function Waiting({ page }: { page: Page }) {
         </Passage>
       )}
       {waits.command && <Printed className="sp-piece" text={near(waits.command, page)} />}
+      {waits.left !== undefined && <p className="sp-note">{say.notAll(waits)}</p>}
       {waits.more !== undefined && <p className="sp-note">{say.andMore(waits.more, 'question')}</p>}
       <p className="sp-note">{say.there(page)}</p>
     </div>

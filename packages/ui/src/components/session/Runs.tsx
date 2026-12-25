@@ -1,6 +1,6 @@
 import { copiedCommands, copiedFailure, cut, LABELS, near, runGroups } from '@salidium/core/facts';
-import type { OtherChange, Run, SessionPage } from '@salidium/protocol';
-import type { ReactNode } from 'react';
+import type { OtherChange, OtherSum, Run, SessionPage } from '@salidium/protocol';
+import { Fragment, type ReactNode } from 'react';
 import { useAppStore } from '../../store/appStore.ts';
 import {
   CopyPress,
@@ -134,16 +134,18 @@ export function Theirs({
   page,
   list,
   less,
+  sum,
 }: {
   page: SessionPage;
   list: readonly OtherChange[];
   less?: number;
+  sum?: OtherSum;
 }) {
   const { to } = useAround();
   if (!list.length) return null;
   return (
     <>
-      <p className="sp-label">{say.other(list, say.shown(page))}</p>
+      <p className="sp-label">{say.other(list, say.shown(page), sum)}</p>
       <Some list={list} most={3} less={less} more={(n) => say.andMore(n, 'file')}>
         {(some) => (
           <Names>
@@ -231,11 +233,12 @@ function Changed({ list, more }: { list: Group['after']['changed']; more: number
 /** What came after runs that share it. */
 function Later({ page, group }: { page: SessionPage; group: Group }) {
   const { after, runs } = group;
-  const { changed, perhaps, wrote, others, more = 0 } = after;
+  const { changed, perhaps, shared = [], wrote, others, more = 0 } = after;
   const gone = changed.some((one) => one.gone);
   const repeat = copiedCommands(say, group);
   const held = say.held(after);
-  if (!(changed.length + perhaps.length + wrote.length + others.length) && !held) return null;
+  const isOpen = [changed, perhaps, shared, wrote, others].some((list) => list.length);
+  if (!isOpen && !held) return null;
   return (
     <div className="sp-after">
       {[
@@ -258,28 +261,29 @@ function Later({ page, group }: { page: SessionPage; group: Group }) {
             </div>
           ),
       )}
-      {perhaps.length > 0 && (
-        <>
-          <p className="sp-label">{say.perhaps(perhaps, true)}</p>
-          <Some
-            list={perhaps}
-            most={3}
-            less={after.less?.perhaps}
-            more={(n) => say.andMore(n, 'file')}
-          >
-            {(list) => (
-              <Names>
-                {list.map((path) => (
-                  <FileName path={path} key={path}>
-                    <code>
-                      <Soft text={path} />
-                    </code>
-                  </FileName>
-                ))}
-              </Names>
-            )}
-          </Some>
-        </>
+      {[
+        { title: say.shared(shared, true), list: shared, less: after.less?.shared },
+        { title: say.perhaps(perhaps, true), list: perhaps, less: after.less?.perhaps },
+      ].map(
+        ({ title, list, less }) =>
+          title && (
+            <Fragment key={title}>
+              <p className="sp-label">{title}</p>
+              <Some list={list} most={3} less={less} more={(n) => say.andMore(n, 'file')}>
+                {(some) => (
+                  <Names>
+                    {some.map((path) => (
+                      <FileName path={path} key={path}>
+                        <code>
+                          <Soft text={path} />
+                        </code>
+                      </FileName>
+                    ))}
+                  </Names>
+                )}
+              </Some>
+            </Fragment>
+          ),
       )}
       {wrote.length > 0 && (
         <>
@@ -304,7 +308,7 @@ function Later({ page, group }: { page: SessionPage; group: Group }) {
           </Some>
         </>
       )}
-      <Theirs page={page} list={others} less={after.less?.others} />
+      <Theirs page={page} list={others} less={after.less?.others} sum={after.otherSum} />
       {held && <p className="sp-note">{held}</p>}
       {repeat && (
         <CopyPress className="sp-press" text={repeat.text}>
