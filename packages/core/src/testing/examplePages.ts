@@ -231,6 +231,7 @@ function example({
     };
   });
   const steps = all.flatMap(({ way }) => stepsOf(way));
+  const helpers = all.flatMap(({ way }) => way.filter((one) => one.is === 'helper'));
   const [first, last] = [steps[0], steps.at(-1)];
   const ran = facts?.runs?.length || facts?.started?.length || facts?.apart?.length;
   const page: SessionPage = {
@@ -279,6 +280,7 @@ function example({
       steps: steps.length,
       ...(first && last ? { from: first.at, to: last.end ?? last.at } : {}),
       ...(steps.some((one) => one.title) ? { titled: true } : {}),
+      ...(helpers.length ? { helpers: helpers.length } : {}),
     },
   };
   return {

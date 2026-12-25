@@ -14,7 +14,7 @@ import {
   sumOf,
   type Work,
 } from './today.ts';
-import { isSameAccount, NO_TURN, type Told, wordsOf } from './told.ts';
+import { isSameAccount, NO_TURN, OPENS, type Told, wordsOf } from './told.ts';
 
 /** What the page of a session needs beside its state. The daemon hands it in. */
 export interface Around extends AroundRuns {
@@ -117,6 +117,23 @@ export const saidAtEnd = ({ turns }: Request, { ends }: Told): Said[] =>
         return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];
       })
     : (ends?.get(NO_TURN) ?? []);
+
+/**
+ * Whether the agent said something on the way that stands neither among its accounts nor as its last
+ * words at the top. The first message of a turn tells it, because the account comes last.
+ */
+export function saidOnTheWay(request: Request, around: Told): boolean {
+  const ends = saidAtEnd(request, around);
+  return [...idsOf(request)].some((turn) => {
+    const [first, last] = [around.opens?.get(turn), around.spoke?.get(turn)];
+    if (!first || (!ends.length && first.id === last?.id)) return false;
+    return !ends.some(({ at, text }) =>
+      at === first.at || first.text.length >= OPENS
+        ? text.includes(first.text)
+        : text === first.text,
+    );
+  });
+}
 
 /** How a request ended whose last work has no answer. */
 function endOf(last: Turn | undefined): PageTurn['end'] {

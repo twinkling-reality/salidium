@@ -705,6 +705,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       passed:
         'Comments and the titles of commands are the agent’s own words. The rest was recorded by Salidium.',
       question: 'Comments are the agent’s own words. The rest was recorded by Salidium.',
+      long: 'Comments, the reports of subagents and the titles of commands are the agents’ own words. The rest was recorded by Salidium.',
     },
   },
   above: Object.fromEntries(

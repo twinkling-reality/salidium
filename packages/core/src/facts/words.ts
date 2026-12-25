@@ -1079,8 +1079,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     batch: (files: number) =>
       files > 3 ? s(`${num(files)} files, changed by one command`) : undefined,
     way(page: SessionPage) {
-      const { steps, from, to } = page.way;
-      if (!steps) return undefined;
+      const { steps, from, to, helpers, said } = page.way;
+      if (!steps && helpers) return s(many(helpers, 'subagent'));
+      if (!steps) return said && s('comments of the agent');
       return s(
         [many(steps, 'step'), from && span(from, to ?? from, shownOn(page))]
           .filter(Boolean)
@@ -1091,12 +1092,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     noSteps: ({ entries }: PageWay) =>
       entries.length ? undefined : s('No steps are recorded for this request.'),
     /** Over the steps. Only commands have a title in the words of the agent. */
-    whose: ({ way }: SessionPage) =>
-      way.steps
-        ? s(
-            `Comments${way.titled ? ' and the titles of commands' : ''} are the agent’s own words. The rest was recorded by Salidium.`,
-          )
-        : undefined,
+    whose({ way: { steps, titled, helpers, said } }: SessionPage) {
+      if (!steps && !helpers && !said) return undefined;
+      const words = [
+        'Comments',
+        ...(helpers ? ['the reports of subagents'] : []),
+        ...(titled ? ['the titles of commands'] : []),
+      ];
+      const list = [words.slice(0, -1).join(', '), words.at(-1)].filter(Boolean).join(' and ');
+      const rest = steps ? ' The rest was recorded by Salidium.' : '';
+      return s(`${list} are the ${helpers ? 'agents’' : 'agent’s'} own words.${rest}`);
+    },
     /** In the place of the agent's last words, when those stand at the top instead of an answer. */
     above: ({ spoke }: PageTurn, one: WaySaid) =>
       spoke?.id === one.id
