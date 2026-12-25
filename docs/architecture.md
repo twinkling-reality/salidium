@@ -121,7 +121,8 @@ For the search over all sessions it also keeps, for each session, one text of at
 words of its requests, answers, steps, commands, files, changed lines and printed output. It is made
 of the stored state, so nothing that the rules for secrets left out is in it, and it holds the home
 folder in short, as `~`. It goes with its session when that is deleted, and when a new rule changes
-the session, it is made again.
+the session, it is made again. When a new version keeps other words, all of them are dropped at its
+first start and made again in the background; until then a session is found by its names.
 
 Session roots are rediscovered after startup. This covers a provider directory that appears only
 after onboarding. File watching is a latency optimization; periodic scans remain the recovery path.

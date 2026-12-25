@@ -2,7 +2,7 @@ import { type RunState, WORKING_STALE_MS } from '@salidium/core';
 import type { SessionSummary } from '@salidium/protocol';
 import { storeIsLocked, writeFailure } from '../storage/writeFailure.ts';
 import { isUserSession, type SessionRegistry } from './sessionRegistry.ts';
-import { sessionWords } from './sessionWords.ts';
+import { sessionWords, WORDS_VERSION } from './sessionWords.ts';
 
 /** Between two writings of the words of one session, which can be 60 KB. */
 const BETWEEN_MS = 60_000;
@@ -34,6 +34,7 @@ export class WordKeeper {
   constructor(registry: SessionRegistry, clock: () => number = () => performance.now()) {
     this.registry = registry;
     this.clock = clock;
+    registry.pages.expectWords(WORDS_VERSION);
     this.unsubscribe = [
       registry.subscribeSummaries((summary) => this.heard(summary)),
       registry.subscribeRemovals((id) => {
@@ -47,6 +48,11 @@ export class WordKeeper {
     for (const end of this.unsubscribe.splice(0)) end();
     for (const { timer } of this.due.values()) clearTimeout(timer);
     this.due.clear();
+  }
+
+  /** Drops a few of those that other rules made. True when none is left. */
+  dropOther(): boolean {
+    return this.registry.pages.dropOtherWords();
   }
 
   /** Of a session that is in memory and has none. */

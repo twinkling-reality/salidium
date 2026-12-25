@@ -20,6 +20,11 @@ import { WithheldSteps } from './withheldSteps.ts';
 
 /** So much is kept of one session, in UTF-8. */
 const MOST_BYTES = 60 * 1024;
+/**
+ * The version of the words. Raise it when the same session would give other words, or give them in
+ * another form or order: then all that are kept are dropped at the next start and made again.
+ */
+export const WORDS_VERSION = 1;
 /** So many letters of one changed line. A packed file is one line of hundreds of thousands. */
 const LONGEST_LINE = 1_000;
 /** Twice the room is read of changed lines at most, however large the files are. */
