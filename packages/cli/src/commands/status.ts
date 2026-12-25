@@ -45,6 +45,7 @@ import {
   salidiumHome,
   sayPauseGoesOn,
   setCollectionState,
+  silentDaemon,
   stopDaemon,
   storeDamageAdvice,
   storeLabel,
@@ -218,8 +219,8 @@ export async function statusCommand(options: {
             ? health.collection.state === 'active'
               ? `Salidium keeps running in the background${sizeClause}; see it ${service.menuLoaded ? 'in the menu bar or ' : ''}here, and stop it with \`npx salidium stop\`${service.installed && service.enabled ? ' or `npx salidium service disable`' : ''}.\n`
               : `Salidium is running in the background with collection paused${sizeClause}; resume with \`npx salidium resume\` or stop with \`npx salidium stop\`.\n`
-            : health.daemon.state === 'unresponsive'
-              ? `Salidium is running in the background (pid ${health.daemon.pid}) and catching up${sizeClause}.\n`
+            : daemon && presence === 'unresponsive'
+              ? silentDaemon(daemon)
               : `Salidium is stopped${sizeClause}. ${serviceProblem ?? 'Start it with `npx salidium` or manage storage with `npx salidium storage`.'}\n`,
         );
         /*
@@ -519,7 +520,9 @@ export async function maintenanceCommand(
   if (command === 'drain') {
     if (!daemon || presence !== 'reachable') {
       process.stderr.write(
-        'start Salidium before draining; only the daemon can make queued input durable\n',
+        daemon && presence === 'unresponsive'
+          ? silentDaemon(daemon)
+          : 'start Salidium before draining; only the daemon can make queued input durable\n',
       );
       return 1;
     }
@@ -571,10 +574,8 @@ export async function maintenanceCommand(
         );
       return preview.canRun ? 0 : 3;
     }
-    if (presence === 'unresponsive') {
-      process.stderr.write(
-        'the daemon is running but not answering; stop Salidium before offline maintenance\n',
-      );
+    if (daemon && presence === 'unresponsive') {
+      process.stderr.write(`${silentDaemon(daemon)}Nothing was changed.\n`);
       return 2;
     }
     return whileStopped('optimize', daemon, presence, options, () => {
@@ -600,10 +601,8 @@ export async function maintenanceCommand(
       process.stderr.write(`no store at ${db}\n`);
       return 1;
     }
-    if (presence === 'unresponsive') {
-      process.stderr.write(
-        'the daemon is running but not answering; stop Salidium before offline maintenance\n',
-      );
+    if (daemon && presence === 'unresponsive') {
+      process.stderr.write(`${silentDaemon(daemon)}Nothing was changed.\n`);
       return 2;
     }
     const walPath = `${db}-wal`;

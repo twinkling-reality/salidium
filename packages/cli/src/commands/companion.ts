@@ -653,7 +653,7 @@ export async function runCompanionCommand(
         ? `enabled, listening on ${endpoint(listening)}`
         : status?.state === 'failed'
           ? `enabled, but not listening. ${listenFailure(status)}`
-          : 'enabled, but Salidium is not running';
+          : 'enabled, but Salidium is not running or does not answer';
     io.out(
       [
         `Companion mode: ${state}`,

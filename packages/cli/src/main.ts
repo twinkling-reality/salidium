@@ -59,6 +59,8 @@ import {
   ensureDaemon,
   explanationStateLabel,
   implicitlyResumeCollection,
+  isTimeout,
+  leftAlone,
   openBrowser,
   openedAddress,
   printedUrl,
@@ -422,7 +424,7 @@ async function main(argv: string[]): Promise<number> {
           : stopped.busy
             ? `${stillBusy(stopped.pid)}.\n`
             : !stopped.signaled
-              ? `daemon pid ${stopped.pid} was not signaled; stale PID or unresponsive daemon\n`
+              ? `${leftAlone(stopped.pid)} If it is another program, Salidium is not running. If it is Salidium, end that process.\n`
               : stopped.exited
                 ? `stopped daemon (pid ${stopped.pid})\n`
                 : `daemon (pid ${stopped.pid}) was asked to stop and is still running\n`,
@@ -490,7 +492,7 @@ async function main(argv: string[]): Promise<number> {
         process.stderr.write(
           stopped.busy
             ? `${stillBusy(stopped.pid)}.\n`
-            : `daemon pid ${stopped.pid} was not signaled; stale PID or unresponsive daemon; not starting a replacement\n`,
+            : `${leftAlone(stopped.pid)} If it is another program, \`npx salidium start\` starts Salidium. If it is Salidium, end that process and run this command again.\n`,
         );
         return 1;
       }
@@ -676,7 +678,11 @@ main(process.argv.slice(2)).then(
     if (code !== 0) process.exitCode = code;
   },
   (err) => {
-    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.stderr.write(
+      isTimeout(err)
+        ? 'Salidium is running but has not answered in time. Try again in a minute.\n'
+        : `${err instanceof Error ? err.message : String(err)}\n`,
+    );
     process.exitCode = 1;
   },
 );

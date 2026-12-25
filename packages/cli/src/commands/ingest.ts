@@ -572,10 +572,8 @@ export async function runStorageCommand(
         };
     const daemon = readDaemonJson(salidiumHome);
     const presence = await presenceOf(daemon);
-    if (presence === 'unresponsive') {
-      process.stderr.write(
-        'the daemon is running but not answering; stop Salidium before deleting history\n',
-      );
+    if (daemon && presence === 'unresponsive') {
+      process.stderr.write(`${silentDaemon(daemon)}Nothing was deleted.\n`);
       return 2;
     }
     if (presence === 'absent' && historyIsClaimed(salidiumHome)) {
@@ -825,7 +823,12 @@ export async function runForgetCommand(
     return 2;
   }
   const daemon = readDaemonJson(salidiumHome);
-  const running = daemon && (await presenceOf(daemon)) === 'reachable' ? daemon : undefined;
+  const presence = await presenceOf(daemon);
+  if (daemon && presence === 'unresponsive') {
+    process.stderr.write(`${silentDaemon(daemon)}Nothing was deleted.\n`);
+    return 2;
+  }
+  const running = presence === 'reachable' ? daemon : undefined;
   if (!running && (await storeHasWriter(daemon))) {
     process.stderr.write(
       'stop Salidium, or let the storage work in another window end, before forgetting a session\n',

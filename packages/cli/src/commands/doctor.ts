@@ -27,6 +27,7 @@ import {
   readEffectiveOperationalConfig,
   readOperationsOverview,
   salidiumHome,
+  silentDaemon,
   storeDamageAdvice,
   storeLabel,
   storeProblemNow,
@@ -54,7 +55,7 @@ export async function doctorCommand(options: {
     d && presence === 'reachable'
       ? `daemon running on ${d.port}`
       : d && presence === 'unresponsive'
-        ? `daemon pid ${d.pid} is running on ${d.port} but did not answer; it may be importing history`
+        ? silentDaemon(d).trimEnd()
         : 'daemon not running',
   );
   const service = inspectMacOSService({ home: salidiumHome, userHome });

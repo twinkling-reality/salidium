@@ -39,6 +39,7 @@ import {
 import {
   agreeOfflineRetention,
   changeLiveConfig,
+  changeNotAnswered,
   currentExplanationState,
   type ExplanationState,
   ensureDaemon,
@@ -46,6 +47,7 @@ import {
   explanationStateFromApi,
   explanationStateLabel,
   implicitlyResumeCollection,
+  isTimeout,
   localExplanationState,
   openBrowser,
   presenceOf,
@@ -56,6 +58,7 @@ import {
   setCollectionState,
   settingsFileProblem,
   settleOfflineRetention,
+  silentDaemon,
   stopDaemon,
   uiUrl,
   userHome,
@@ -167,10 +170,8 @@ export async function runConfigCommand(
     process.stderr.write('config accepts show, set, or reset\n');
     return 2;
   }
-  if (presence === 'unresponsive') {
-    process.stderr.write(
-      'the daemon is running but not answering; configuration was not changed\n',
-    );
+  if (d && presence === 'unresponsive') {
+    process.stderr.write(`${silentDaemon(d)}The configuration was not changed.\n`);
     return 1;
   }
   const key = args[0];
@@ -214,8 +215,8 @@ export async function runConfigCommand(
           Authorization: `Bearer ${d.token}`,
           'If-Match': String(current.revision),
         },
-        signal: AbortSignal.timeout(2_000),
-      });
+        signal: AbortSignal.timeout(10_000),
+      }).catch(changeNotAnswered);
       if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
       effective = (await response.json()) as EffectiveOperationalConfig;
     } else {
@@ -259,10 +260,8 @@ export async function runExplanationsCommand(
     );
     return 2;
   }
-  if (presence === 'unresponsive') {
-    process.stderr.write(
-      `daemon pid ${d?.pid ?? 'unknown'} is running but did not answer; the setting was not changed\n`,
-    );
+  if (d && presence === 'unresponsive') {
+    process.stderr.write(`${silentDaemon(d)}The setting was not changed.\n`);
     return 1;
   }
 
@@ -286,7 +285,7 @@ export async function runExplanationsCommand(
       state = explanationStateFromApi(settings);
     } catch (error) {
       process.stderr.write(
-        error instanceof Error && error.name === 'TimeoutError'
+        isTimeout(error)
           ? 'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium explanations` says what is set.\n'
           : 'daemon stopped answering; the explanation setting was not changed\n',
       );

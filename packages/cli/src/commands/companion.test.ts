@@ -349,6 +349,12 @@ describe('salidium companion status', () => {
     enableCompanionMode(home, { bindHost: '192.168.1.50' });
     expect((await run(home, ['status'])).out).toContain('Addresses: http://192.168.1.50:47823');
 
+    // Without an answer nobody can tell a stopped Salidium from a silent one.
+    const none = { status: async () => undefined, apply: async () => undefined };
+    expect((await run(home, ['status'], { daemon: none })).out).toContain(
+      'Companion mode: enabled, but Salidium is not running or does not answer\n',
+    );
+
     const daemon = standIn(home, 'listen EADDRINUSE: address already in use');
     const failed = await run(home, ['status'], { daemon });
     expect(failed.out).toContain('enabled, but not listening');

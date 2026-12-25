@@ -641,8 +641,8 @@ describe('detached daemon launch failures', () => {
        * second Node process, and that child's own startup is most of the elapsed time and none of
        * the behaviour, so there is no budget here that a loaded machine cannot break. What is
        * left is stronger anyway: the message quoted above is reachable only by leaving the ready
-       * loop on the child's exit, never by exhausting it, which prints "daemon did not start"
-       * instead.
+       * loop on the child's exit, never by exhausting it, which says that the daemon was started
+       * and has not answered yet.
        */
       expect(readFileSync(join(home, 'daemon-startup.log'), 'utf8')).toMatch(/EADDRINUSE/);
     } finally {
@@ -660,6 +660,31 @@ describe('detached daemon launch failures', () => {
     expect(second.stderr).toMatch(/another Salidium process( \(\d+\))? is using the history/);
     expect(readFileSync(join(home, 'daemon.json'), 'utf8')).toBe(record);
     expect(run(home, ['stop'], '0').status).toBe(0);
+  });
+
+  it('does not say that a daemon did not start while its process is still starting', () => {
+    const home = temporaryHome();
+    const endless = join(home, 'endless.cjs');
+    writeFileSync(
+      endless,
+      "if (process.argv.includes('daemon')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);",
+    );
+    // A daemon gets the arguments of Node from the command that starts it.
+    const started = spawnSync(process.execPath, [`--require=${endless}`, ...cli, 'start'], {
+      encoding: 'utf8',
+      timeout: 2 * HANG_MS,
+      env: providers(home).environment({ SALIDIUM_HOME: home, SALIDIUM_PORT: '0' }),
+    });
+    const pid = Number(/process (\d+)/.exec(started.stderr)?.[1]);
+    try {
+      expect(started.stderr).toBe(
+        `Salidium was started (process ${pid}) but has not answered yet. Look again in a minute: npx salidium status\n`,
+      );
+      expect(processExists(pid)).toBe(true);
+      expect(started.status).toBe(1);
+    } finally {
+      if (pid && processExists(pid)) process.kill(pid, 'SIGKILL');
+    }
   });
 
   it('does not signal or replace an unrelated live PID from stale daemon.json', async () => {
@@ -682,12 +707,17 @@ describe('detached daemon launch failures', () => {
     try {
       const stopped = run(home, ['stop'], '0');
       expect(stopped.status).toBe(1);
-      expect(stopped.stdout).toMatch(/not signaled; stale PID or unresponsive daemon/);
+      const left = `Process ${sleeper.pid} did not answer as Salidium, so it was left alone. See what it is with: ps -p ${sleeper.pid}.`;
+      expect(stopped.stdout.split('\n')[0]).toBe(
+        `${left} If it is another program, Salidium is not running. If it is Salidium, end that process.`,
+      );
       expect(processExists(sleeper.pid)).toBe(true);
 
       const restarted = run(home, ['restart', '--no-open'], '0');
       expect(restarted.status).toBe(1);
-      expect(restarted.stderr).toMatch(/not starting a replacement/);
+      expect(restarted.stderr).toBe(
+        `${left} If it is another program, \`npx salidium start\` starts Salidium. If it is Salidium, end that process and run this command again.\n`,
+      );
       expect(processExists(sleeper.pid)).toBe(true);
       expect(JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).pid).toBe(sleeper.pid);
     } finally {
@@ -707,12 +737,12 @@ describe('detached daemon launch failures', () => {
    * just been told about. The PID is what tells the two apart.
    *
    */
-  it('reports a live but silent daemon as running rather than absent', async () => {
+  it('reports a live but silent daemon as silent rather than absent', async () => {
     const home = temporaryHome();
     const sleeper = silentDaemon(home);
     try {
       const doctor = run(home, ['doctor'], '0');
-      expect(doctor.stdout).toMatch(new RegExp(`daemon pid ${sleeper.pid} is running on 1`));
+      expect(doctor.stdout).toContain('Salidium did not answer. ');
       expect(doctor.stdout).not.toMatch(/daemon not running/);
 
       const status = run(home, ['status'], '0');
@@ -784,15 +814,15 @@ describe('detached daemon launch failures', () => {
     try {
       const reingest = run(home, ['reingest', '--all'], '0');
       expect(reingest.status).toBe(2);
-      expect(reingest.stderr).toMatch(/stop Salidium.*offline maintenance/);
+      expect(reingest.stderr).toMatch(/^Salidium did not answer\. .*\nNothing was changed\.\n$/);
 
       const retention = run(home, ['retention', '30'], '0');
       expect(retention.status).toBe(2);
-      expect(retention.stderr).toMatch(/stop Salidium.*offline maintenance/);
+      expect(retention.stderr).toMatch(/^Salidium did not answer\. .*\nNothing was changed\.\n$/);
 
       const storage = run(home, ['storage', 'optimize'], '0');
       expect(storage.status).toBe(2);
-      expect(storage.stderr).toMatch(/stop Salidium.*offline maintenance/);
+      expect(storage.stderr).toMatch(/^Salidium did not answer\. .*\nNothing was changed\.\n$/);
     } finally {
       await dispose(sleeper);
     }

@@ -141,13 +141,24 @@ export async function readEffectiveOperationalConfig(
     const response = await fetch(`http://127.0.0.1:${daemon.port}/api/operations/config`, {
       headers: { Authorization: `Bearer ${daemon.token}` },
       signal: AbortSignal.timeout(2_000),
-    });
-    if (response.ok) return EffectiveOperationalConfigSchema.parse(await response.json());
+      // Without an answer the file is read below, which holds the same settings.
+    }).catch(() => undefined);
+    if (response?.ok) return EffectiveOperationalConfigSchema.parse(await response.json());
   }
   return resolveOperationalConfig(salidiumHome, {
     migrate: true,
     retentionFallback: localRetention() ?? undefined,
   });
+}
+
+export const isTimeout = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'TimeoutError';
+
+export function changeNotAnswered(error: unknown): never {
+  if (!isTimeout(error)) throw error;
+  throw new Error(
+    'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.',
+  );
 }
 
 /** Has the running daemon make a change of settings, unless they changed since they were read. */
@@ -166,12 +177,7 @@ export async function changeLiveConfig(
     },
     body: JSON.stringify(patch),
     signal: AbortSignal.timeout(answerWithinMs),
-  }).catch((error: unknown) => {
-    if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error;
-    throw new Error(
-      'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.',
-    );
-  });
+  }).catch(changeNotAnswered);
   if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
   return EffectiveOperationalConfigSchema.parse(await response.json());
 }
@@ -690,9 +696,14 @@ export async function alive(d: DaemonJson): Promise<boolean> {
  */
 export type Presence = 'reachable' | 'unresponsive' | 'absent';
 
-/** What a command says that needs an answer of a daemon that is there and silent. */
-export const silentDaemon = ({ pid }: DaemonJson): string =>
-  `daemon pid ${pid} is running but did not answer; try again once it has caught up\n`;
+/**
+ * What a command says that needs an answer, beside a process that is there and silent. The claim on
+ * the history tells a daemon from another program with its old number. Before 0.10 none had a claim.
+ */
+export const silentDaemon = ({ pid }: DaemonJson, home = salidiumHome): string =>
+  historyHolder(home) === pid
+    ? `Salidium (process ${pid}) is running but did not answer. Try again in a minute; if it still does not answer then, end that process and run \`npx salidium start\`.\n`
+    : `Salidium did not answer. Its last process number, ${pid}, may belong to another program by now. If Salidium has stopped, \`npx salidium start\` starts it.\n`;
 
 export async function presenceOf(d: DaemonJson | undefined): Promise<Presence> {
   if (!d) return 'absent';
@@ -752,6 +763,10 @@ async function answerOfBusyDaemon(
 export const stillBusy = (pid: number): string =>
   `Salidium (process ${pid}) is running but has not answered for a minute. Try again in a few minutes; if it still does not answer then, end that process and run this command again`;
 
+/** The process of `daemon.json` is there and silent, and it holds no claim, so it can be anything. */
+export const leftAlone = (pid: number): string =>
+  `Process ${pid} did not answer as Salidium, so it was left alone. See what it is with: ps -p ${pid}.`;
+
 /** The process that this command asked to end. It closes its port first, so it no longer answers. */
 let asked: number | undefined;
 
@@ -803,6 +818,10 @@ export function gone(pid: number): boolean {
 export async function liveStoreWriteBlocked(action: string): Promise<boolean> {
   const daemon = readDaemonJson(salidiumHome);
   if (!(await storeHasWriter(daemon))) return false;
+  if (daemon && (await presenceOf(daemon)) === 'unresponsive') {
+    process.stderr.write(`${silentDaemon(daemon)}Nothing was changed.\n`);
+    return true;
+  }
   process.stderr.write(
     `stop Salidium before you ${action}; offline maintenance will not migrate or rewrite a store under a running daemon\n`,
   );
@@ -911,7 +930,10 @@ export async function ensureDaemon(): Promise<DaemonJson> {
     const d = readDaemonJson(salidiumHome);
     if (d && d.pid === child.pid && (await alive(d))) return d;
   }
-  throw new Error(`daemon did not start: ${startupFailureReason(paths.startupLogFile)}`);
+  // Its process is still there. A busy computer can take longer than this to start one.
+  throw new Error(
+    `Salidium was started (process ${child.pid}) but has not answered yet. Look again in a minute: npx salidium status`,
+  );
 }
 
 /*

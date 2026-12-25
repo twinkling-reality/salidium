@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyEvent, createInitialState } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
+import { claimHistory } from '@salidium/daemon';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCheckSessionCommand } from './checkSession.ts';
 
@@ -16,7 +17,11 @@ afterEach(() => {
 });
 
 /** `check-session` in a home without a store, beside a daemon that answers like this. */
-async function beside(answer: (path: string, response: ServerResponse) => void, id?: string) {
+async function beside(
+  answer: (path: string, response: ServerResponse) => void,
+  id?: string,
+  hasHistory = false,
+) {
   const home = mkdtempSync(join(tmpdir(), 'salidium-beside-'));
   const server = createServer((request: IncomingMessage, response) => {
     answer(new URL(request.url ?? '/', 'http://x').pathname, response);
@@ -30,6 +35,8 @@ async function beside(answer: (path: string, response: ServerResponse) => void, 
   const { port } = server.address() as AddressInfo;
   const daemon = { port, pid: process.pid, token: 'x', version: '0.9.0', startedAt: '' };
   writeFileSync(join(home, 'daemon.json'), JSON.stringify(daemon));
+  const release = hasHistory ? claimHistory(home) : undefined;
+  if (release) closers.unshift(release);
   let printed = '';
   const io = { out: (text: string) => (printed += text), err: (text: string) => (printed += text) };
   const code = await runCheckSessionCommand(id, id ? [id] : [], { home, cwd: home }, io);
@@ -37,12 +44,31 @@ async function beside(answer: (path: string, response: ServerResponse) => void, 
 }
 
 describe('check-session, for a session that is not stored', () => {
-  it.each([undefined, 'nosuch'])(
-    'says that the daemon is silent: %s',
-    async (id) => {
-      const { code, printed } = await beside(() => {}, id);
+  /** What it says of the store alone, whatever the daemon does. */
+  const NONE = {
+    'no id': 'No session is recorded for this folder. Name one with its id.\n',
+    nosuch: 'no session matching nosuch, by id, name, repository or path\n',
+  };
+  const idIn = (name: string) => (name === 'no id' ? undefined : name);
+
+  it.each(Object.entries(NONE))(
+    'does not say that Salidium runs when only a process has its old number: %s',
+    async (name, none) => {
+      const { code, printed } = await beside(() => {}, idIn(name));
       expect(printed).toBe(
-        `daemon pid ${process.pid} is running but did not answer; try again once it has caught up\n`,
+        `${none}Salidium did not answer. Its last process number, ${process.pid}, may belong to another program by now. If Salidium has stopped, \`npx salidium start\` starts it.\n`,
+      );
+      expect(code).toBe(1);
+    },
+    30_000,
+  );
+
+  it.each(Object.entries(NONE))(
+    'says that Salidium runs when the silent process has the history: %s',
+    async (name, none) => {
+      const { code, printed } = await beside(() => {}, idIn(name), true);
+      expect(printed).toBe(
+        `${none}Salidium (process ${process.pid}) is running but did not answer. Try again in a minute; if it still does not answer then, end that process and run \`npx salidium start\`.\n`,
       );
       expect(code).toBe(1);
     },

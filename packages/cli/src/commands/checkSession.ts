@@ -1219,6 +1219,7 @@ export async function runCheckSessionCommand(
   let state: RunState | undefined;
   let page: SessionPage | undefined;
   let noPage: string | undefined;
+  let silent = '';
   try {
     const id = findSessionId(home, requestedId, { cwd });
     if (id && jsonOutput) state = loadRunState(home, id);
@@ -1233,10 +1234,7 @@ export async function runCheckSessionCommand(
   if (!state) {
     const d = readDaemonJson(home);
     const presence = await presenceSoon(d);
-    if (d && presence === 'unresponsive') {
-      io.err(silentDaemon(d));
-      return 1;
-    }
+    if (d && presence === 'unresponsive') silent = silentDaemon(d, home);
     if (d && presence === 'reachable') {
       try {
         let sessionId = requestedId;
@@ -1296,11 +1294,11 @@ export async function runCheckSessionCommand(
   }
 
   if (!state) {
-    io.err(
-      requestedId
-        ? sessionNotPicked(requestedId, { kind: 'none' })
-        : 'No session is recorded for this folder. Name one with its id.\n',
-    );
+    const none = requestedId
+      ? sessionNotPicked(requestedId, { kind: 'none' })
+      : 'No session is recorded for this folder. Name one with its id.\n';
+    // A session that began just now may be known to the daemon alone.
+    io.err(none + silent);
     return 1;
   }
 
