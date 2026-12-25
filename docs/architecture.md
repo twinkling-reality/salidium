@@ -145,6 +145,11 @@ discovery, survive crashes, and remain retryable when a provider file is tempora
 The evidence-schema migration queues both every source cursor and every distinct provider-file path
 preserved in event provenance. This recovers old sessions whose cursor row was lost, so fingerprint
 and legacy Claude collision repair does not depend on a user discovering a maintenance command.
+The first start after version 0.9.0 also queues the Codex files that it had read and whose first line
+names the history mode `paginated`: requests and answers stand there only as items, which 0.9.0 left
+out. The reading adds the events that are missing and leaves the stored ones as they were. What an
+earlier version stored of a Codex session in another sense than Codex meant is put right each time
+the state is derived from it (`packages/core/src/state/storedByOlder.ts`).
 
 The session event stream replays only from a contiguous persisted cursor. If a client is more than
 50,000 events behind, requests a cursor ahead of the store, or encounters a retained-history gap,
