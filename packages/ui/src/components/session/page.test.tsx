@@ -738,9 +738,45 @@ describe('a session that is deleted while its page is open', () => {
     expect(shown.findButtonByText(LABELS.putAway)).toBeUndefined();
     await shown.unmount();
   });
+
+  it('still leads to the session that stood behind it, or to the one behind that', async () => {
+    const examples = [
+      examplePages.talk,
+      examplePages.passed,
+      examplePages.numbers,
+      examplePages.failed,
+    ];
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), examples);
+    const next = () => /<a href="#\/s\/([^"]+)" class="sp-next"/.exec(shown.html())?.[1];
+    /** Takes a session out of the daemon and out of the list. */
+    const remove = async (id: string) => {
+      examples.splice(
+        examples.findIndex((one) => one.page.id === id),
+        1,
+      );
+      const { [id]: _, ...sessions } = useAppStore.getState().sessions;
+      const listConnection =
+        useAppStore.getState().listConnection === 'open' ? 'reconnecting' : 'open';
+      const asked = vi.fn(fetch);
+      vi.stubGlobal('fetch', asked);
+      await act(async () => {
+        useAppStore.setState({ sessions, listConnection });
+        await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      });
+    };
+    const before = next();
+    if (!before) throw new Error('no session stands behind it');
+    await remove(page.id);
+    expect(textOf(shown.html())).toContain(say.deleted());
+    expect(next()).toBe(before);
+    await remove(decodeURIComponent(before));
+    expect(next()).toBeDefined();
+    expect(next()).not.toBe(before);
+    await shown.unmount();
+  });
 });
 
-// The list holds the newest sessions only. The search finds the older ones, too.
 describe('the menu', () => {
   it('says what a press does now, and whether the keys are on', async () => {
     const shown = await openPages(address(examplePages.talk.page), [examplePages.talk]);
@@ -765,6 +801,7 @@ describe('the menu', () => {
   });
 });
 
+// The list holds the newest sessions only. The search finds the older ones, too.
 describe('a session that the list does not hold', () => {
   it('leads to its newest record, and is deleted only after the question', async () => {
     const { page } = examplePages.passed;
