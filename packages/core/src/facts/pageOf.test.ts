@@ -691,7 +691,7 @@ describe('after the last run', () => {
       { path: 'src/tax.ts', kind: 'code' },
       { path: 'README.md', kind: 'text' },
     ]);
-    expect(page.files.list.map((file) => file.late?.check)).toEqual([run?.check, run?.check]);
+    expect(page.files.list.map((file) => file.late)).toEqual([run?.check, run?.check]);
     expect(row.late).toMatchObject({
       names: [
         { name: 'tax.ts', kind: 'code' },

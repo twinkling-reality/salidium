@@ -947,10 +947,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       answer && parts.length > 1
         ? s(`Full answer, ${num(countWords(answer.text))} words`)
         : undefined,
-    late: ({ late }: ChangedFile) =>
-      late
-        ? s(`Changed after the last ${late.again ? 'completed ' : ''}${runOf(late.check)}`)
-        : undefined,
+    late: ({ late, lateAgain }: ChangedFile) =>
+      late ? s(`Changed after the last ${lateAgain ? 'completed ' : ''}${runOf(late)}`) : undefined,
     /** Words, lines or an output that Salidium did not keep, because of where they came from. */
     withheld: ({ withheld, text }: { withheld?: true; text?: string }) =>
       withheld &&

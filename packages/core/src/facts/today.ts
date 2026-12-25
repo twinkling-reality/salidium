@@ -753,11 +753,14 @@ function lastLines(
   return isCut ? { hunks, left: 1 } : {};
 }
 
+/** What a file says of the run after which it changed. */
+type Late = Pick<ChangedFile, 'late' | 'lateAgain'>;
+
 export function changedFile(
   state: RunState,
   file: FileState,
   work: Pick<Work, 'changes' | 'from'>,
-  late?: ChangedFile['late'],
+  late?: Late,
 ): ChangedFile {
   const raw = state.activities[file.lastCallId]?.eventIds.at(-1);
   const path = pathIn(state, file.path);
@@ -776,7 +779,7 @@ export function changedFile(
     ...(from ? { from } : {}),
     ...linesOf(file),
     changes: Math.max(1, file.changeCount - changes.filter(hasOnlyMoved).length),
-    ...(late ? { late } : {}),
+    ...late,
     ...(file.userModifiedBefore ? { yours: true } : {}),
     ...(isSecret ? { withheld: true } : {}),
     ...(isSecret ? {} : lastLines(file, changes)),
@@ -869,15 +872,12 @@ function cameAfter(
  * The check after whose last run with a result each file changed: the first one in the order of the
  * page, which names the same files at that run.
  */
-export function lateFiles(
-  list: readonly LastRun[],
-  { sure }: Work,
-): Map<string, NonNullable<ChangedFile['late']>> {
-  const late = new Map<string, NonNullable<ChangedFile['late']>>();
+export function lateFiles(list: readonly LastRun[], { sure }: Work): Map<string, Late> {
+  const late = new Map<string, Late>();
   for (const { run, tries } of list)
     for (const file of sure)
       if (!late.has(file.path) && !beganAfter(run.is, file))
-        late.set(file.path, { check: nameOfRun(run), ...(tries.length ? { again: true } : {}) });
+        late.set(file.path, { late: nameOfRun(run), ...(tries.length ? { lateAgain: true } : {}) });
   return late;
 }
 

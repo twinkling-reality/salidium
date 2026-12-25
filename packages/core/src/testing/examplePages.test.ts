@@ -54,7 +54,7 @@ describe.each(all)('the example %s', (_name, example) => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const run of runs) expect(after[run.after]).toBeDefined();
     const checks = runs.map((run) => run.check);
-    for (const file of page.files.list) if (file.late) expect(checks).toContain(file.late.check);
+    for (const file of page.files.list) if (file.late) expect(checks).toContain(file.late);
     const paths = page.files.list.map((file) => file.path);
     for (const { path } of numbers) expect(paths).toContain(path);
   });

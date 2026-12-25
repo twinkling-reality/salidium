@@ -221,8 +221,9 @@ export interface ChangedFile {
   least?: true;
   /** Without those that only moved it. */
   changes: number;
-  /** The check after whose last run with a result it changed. `again`: a later run of it has none. */
-  late?: { check: string; again?: true };
+  /** The check after whose last run with a result it changed. `lateAgain`: a later run of it has none. */
+  late?: string;
+  lateAgain?: true;
   /** The person changed an edit of the agent before allowing it. */
   yours?: true;
   /** It holds credentials, so its lines were never kept. */
