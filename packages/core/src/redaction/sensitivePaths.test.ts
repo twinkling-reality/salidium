@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   isCredentialDumpCommand,
+  isRefusedRead,
   isSensitiveMcpFileRead,
   isSensitivePath,
   isSensitiveUri,
+  refusedReads,
 } from './sensitivePaths.ts';
 import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 
@@ -1110,5 +1112,54 @@ describe('names that end in .env', () => {
     `python3 -c "for s in stages: open(f'{s}.env', 'w').write('ROUTE=mango')"`,
   ])('what %s writes is withheld', (command) => {
     expect(withoutSensitiveWrites(command)).not.toContain('mango');
+  });
+});
+
+describe('what another agent is refused to read', () => {
+  /** What a rule closes, read out of its own text: its names, one after the other, at any depth. */
+  const closes = (rule: string, path: string) => {
+    const names = rule.slice('Read(**/'.length, -1).split('/');
+    const parts = path.split('/');
+    return parts.some((_, at) =>
+      names.every((name, i) => {
+        const pieces = name.split('*').map((piece) => piece.replace(/\W/g, '\\$&'));
+        return new RegExp(`^${pieces.join('.*')}$`).test(parts[at + i] ?? '/');
+      }),
+    );
+  };
+
+  it.each(SENSITIVE_NAMES)('closes %s, also further down and as a folder', (name) => {
+    const path = name.replace(/^\//, '');
+    expect(refusedReads().filter((rule) => closes(rule, path))).not.toEqual([]);
+    for (const spelled of [path, `a/b/${path}`, `${path}/index.ts`, path.toUpperCase()])
+      expect(isRefusedRead(spelled)).toBe(true);
+  });
+
+  it('closes nothing that no rule names', () => {
+    for (const path of [
+      'src/a.ts',
+      'environment.ts',
+      'src/keys.ts',
+      'ssh/config',
+      '.claude/x.md',
+    ]) {
+      expect(refusedReads().filter((rule) => closes(rule, path))).toEqual([]);
+      expect(isRefusedRead(path)).toBe(false);
+    }
+  });
+
+  it('writes each rule as one argument that Claude Code understands', () => {
+    const rules = refusedReads();
+    expect(rules.slice(0, 2)).toEqual(['Read(**/.env)', 'Read(**/.envrc)']);
+    expect(rules).toContain('Read(**/.config/gcloud/*)');
+    for (const rule of rules) expect(rule).toMatch(/^Read\(\*\*\/[^\s(),/]+(?:\/[^\s(),/]+)*\)$/);
+    expect(new Set(rules).size).toBe(rules.length);
+  });
+
+  it('knows a folder by its name, and a letter that the disk takes for another one', () => {
+    expect(isRefusedRead('src/credentials/index.ts')).toBe(true);
+    expect(isRefusedRead('home/.ssh/deploy')).toBe(true);
+    expect(isRefusedRead('id_r\u017fa')).toBe(true);
+    expect(isRefusedRead(`${'a/'.repeat(3_000)}b.ts`)).toBe(true);
   });
 });

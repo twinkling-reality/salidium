@@ -112,9 +112,11 @@ export type { RedactionFinding, RedactionResult, Redactor } from './redaction/re
 export { createRedactor, redactAlways, shannonEntropy } from './redaction/redactText.ts';
 export {
   isCredentialDumpCommand,
+  isRefusedRead,
   isSensitiveMcpFileRead,
   isSensitivePath,
   isSensitiveUri,
+  refusedReads,
   SUPPRESSED,
 } from './redaction/sensitivePaths.ts';
 export { patchesSensitiveFile, touchesSensitiveText } from './redaction/sensitiveWrites.ts';

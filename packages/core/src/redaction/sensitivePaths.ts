@@ -2059,3 +2059,29 @@ export function isCredentialDumpCommand(command: string): boolean {
         dumps(line, 0) || (leavesQuoteOpen(line) && dumps(line.slice(line.search(/['"]/) + 1), 0)),
     );
 }
+
+// What an agent is refused to read, each as a rule of Claude Code's: `Read(**/.ssh/*)`.
+export const refusedReads = (): string[] =>
+  SENSITIVE_GLOBS.map(({ segments }) => `Read(**/${segments.join('/')})`);
+
+/** As a disk that does not tell cases apart compares names, where `ſ` is an `s` as well. */
+const folded = (text: string) => text.normalize('NFC').toUpperCase().toLowerCase();
+
+let refused: RegExp | undefined;
+
+/**
+ * Whether one of {@link refusedReads} closes this path to the agent. A rule holds for folders too,
+ * so `src/credentials/index.ts` is closed. The rules begin at the folder in which the agent was
+ * started, so the path is given from there: what that folder itself is called closes nothing.
+ */
+export function isRefusedRead(path: string): boolean {
+  if (path.length > MAX_PATH_CHARS) return true;
+  refused ??= new RegExp(
+    `(?:^|/)(?:${SENSITIVE_GLOBS.map(({ segments }) =>
+      folded(segments.join('/'))
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replaceAll('*', '[^/]*'),
+    ).join('|')})(?:/|$)`,
+  );
+  return refused.test(folded(path));
+}
