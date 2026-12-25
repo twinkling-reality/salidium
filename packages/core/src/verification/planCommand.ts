@@ -432,7 +432,9 @@ class Planner {
     const fate = this.fates.get(node);
     if (fate !== 'never' && fate !== 'ends') return plan();
     const givenUp: Plan =
-      fate === 'never' ? { is: 'step', ends: 'bad' } : { is: 'leave', how: 'exit', code: 'bad' };
+      fate === 'never'
+        ? { is: 'step', ends: node.not ? 'ok' : 'bad' }
+        : { is: 'leave', how: 'exit', code: 'bad' };
     // Of several rounds, or of several calls, it was one.
     if (this.isRepeated()) return { is: 'case', arms: [plan(), givenUp], all: true };
     // Its checks stand in the plan, but no step is one of them.

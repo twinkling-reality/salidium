@@ -190,6 +190,14 @@ describe('the step that a complaint is about', () => {
       ['rm: b.ts: No such file or directory'],
       ['rm $A: perhaps', 'rm $B: perhaps'],
     ],
+    // Here the second one may never have run, because the first one failed.
+    ...['cd api || exit 1; cd api', 'if cd api; then cd api; fi', 'set -e; cd api; cd api'].map(
+      (command): [string, string[], string[]] => [
+        command,
+        [NO_API],
+        ['cd api: perhaps', 'cd api: perhaps'],
+      ],
+    ),
     // Two rounds said it, or one of them and the step before.
     [
       'cd api && ls; for d in web api; do (cd $d && ls); done',

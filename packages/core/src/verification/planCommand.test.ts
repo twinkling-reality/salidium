@@ -552,6 +552,7 @@ describe('what the record says did not happen', () => {
       'bad ; #1',
     ],
     ['npx eslint *.zzz; npm test', NO_FILE, 'bad ; #1'],
+    ['! npx eslint *.zzz && npm test', NO_FILE, 'ok && #1'],
     // Zsh runs `echo` itself, and ends.
     ['echo *.zzz; npm test', NO_FILE, 'exit bad ; #0'],
     ['npm test; echo === end ===; npx eslint .', '(eval):1: == not found', '#0 ; exit bad ; #1'],

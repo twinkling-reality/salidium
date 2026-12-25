@@ -188,10 +188,11 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
       node.kind === 'function' ? [plain(node.words[0]?.text ?? '')] : [],
     ),
   );
+  const mayEnd = nodes.some(({ program }) => /^(?:exit|return|set)$/.test(program));
   /** Steps that run whatever became of those before them. */
   const always = new Set(
     tree.items.flatMap(({ node }, i) =>
-      /^[;&]?$/.test(tree.items[i - 1]?.joint ?? '') ? node : [],
+      !mayEnd && /^[;&]?$/.test(tree.items[i - 1]?.joint ?? '') ? node : [],
     ),
   );
   for (const { about, program, names, times } of complaints) {
@@ -207,7 +208,8 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
       found = own.filter(isNamed);
       const rest = own.filter((one) => !found.includes(one));
       // After `cd a; cd a` it is the second that found nothing.
-      if (/^(?:cd|pushd)$/.test(program)) found = found.slice(-times);
+      if (/^(?:cd|pushd)$/.test(program) && found.every(({ node }) => always.has(node)))
+        found = found.slice(-times);
       if (found.length === 0) found = rest.filter(({ node }) => mayName(node.words, name));
       else others = rest.filter(({ node }) => node.words.some(({ text }) => UNKNOWN.test(text)));
     } else if (about === 'pattern') {
