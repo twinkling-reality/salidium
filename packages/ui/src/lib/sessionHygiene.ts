@@ -254,7 +254,7 @@ export function summarizeVerificationTruth(
     ? `${files.length} of ${atLeast ? 'at least ' : ''}${changed.length} edited files`
     : `${files.length}${atLeast ? ' known' : ''} edited ${noun}`;
   // The sentence speaks of several checks, so "this check" would point at none of them.
-  const behind = amongChecks(view, besidePass(view, changed));
+  const behind = amongChecks(besidePass(view, changed));
   const staticOnly =
     verifiedFiles.length > 0 &&
     verifiedFiles.every((f) => fileVerificationBadge(f).kind === 'static-check');

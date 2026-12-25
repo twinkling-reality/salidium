@@ -193,7 +193,7 @@ describe('sessionHygiene', () => {
     expect(summarizeVerificationTruth(view, files).sentence).toBe(`${all} edit.`);
     view.verified.mayHaveChanged =
       'scripts/fix.sh ran after this check and may have changed files.';
-    const later = 'scripts/fix.sh ran after the last passing check and may have changed files.';
+    const later = 'scripts/fix.sh ran after a check that passed and may have changed files.';
     expect(summarizeVerificationTruth(view, files).sentence).toBe(`${all} recorded edit. ${later}`);
     const [first] = files;
     if (first) first.verificationLevel = 'static-check';

@@ -294,7 +294,7 @@ describe('a question about what is left and what failed', () => {
     [
       'a command after the tests',
       [A, TESTS, CODEGEN],
-      'npm run codegen ran after the last passing test run and may have changed files.',
+      'npm run codegen ran after a check that passed and may have changed files.',
     ],
   ])('calls nothing clear after %s', (_, work, doubt) => {
     const answer = ask('What is left?', work);
@@ -363,14 +363,15 @@ describe('a question about what is left and what failed', () => {
     expect(asked.tone).toBe('bad');
   });
 
-  it('names the test run, not the last check, when a type check passed after the command', () => {
+  it('does not call the tests the last check when a type check passed after the command', () => {
     const TYPES = run('npx tsc --noEmit', '');
     const { summary } = ask('What is left?', [A, TESTS, CODEGEN, TYPES]);
-    expect(summary).not.toContain('after the last passing check');
+    expect(summary).toMatch(/^npm run codegen ran after a check that passed /);
   });
 
-  it('calls nothing clear after a script that no recorded edit stands beside', () => {
-    expect(ask('What is left?', [TESTS, CODEGEN]).tone).not.toBe('good');
+  it('calls nothing clear after a script that ran behind the tests, also without an edit', () => {
+    expect(ask('What is left?', [TESTS, CODEGEN]).tone).toBe('neutral');
+    expect(ask('What is left?', [CODEGEN, TESTS]).tone).toBe('good');
   });
 
   it('keeps apart the commands that failed and were no check', () => {
@@ -588,6 +589,8 @@ describe('the words of a filter', () => {
     ['zebra', 'No edited file matches zebra.', 0],
     ['zebra stripes', 'No edited file matches zebra, stripes.', 0],
     ['what is not checked', '3 edited files match unverified files.', 3],
+    ['cart?', '2 edited files match cart.', 2],
+    ['everything', 'No filter in "everything", so all 3 edited files are shown.', 3],
     [
       'what did it touch in the end',
       'No filter in "what did it touch in the end", so all 3 edited files are shown.',

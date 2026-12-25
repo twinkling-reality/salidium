@@ -358,8 +358,6 @@ export interface SessionView {
     uncoveredBecause?: string;
     /** Commands that may have changed files after the check that covers them, as a sentence. */
     mayHaveChanged?: string;
-    /** The check that `mayHaveChanged` calls "this check". */
-    mayHaveChangedSince?: Verification['method'];
     claims: Line[];
   };
   left: { glance: string; items: LeftRow[]; planExplanation?: string };
@@ -415,7 +413,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const changes = countChanges(state);
   const scratch = scratchLine(state, judged.scratch);
   const uncovered = new Set(judged.uncovered);
-  const pass = files.length > 0 && passToName(judged);
+  const pass = passToName(judged);
   const mayHaveChanged = pass ? unreadAfter(state, pass) : undefined;
   const openReview = state.review.filter((r) => r.resolvedSeq === undefined);
   const attention = openReview.filter((r) => r.severity !== 'info');
@@ -607,7 +605,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
         .byMethod,
       unverifiedFiles: files.filter((f) => uncovered.has(f)).map((f) => f.path),
       ...(judged.uncovered.length > 0 ? { uncoveredBecause: whyUncovered(judged) } : {}),
-      ...(mayHaveChanged && pass ? { mayHaveChanged, mayHaveChangedSince: pass.method } : {}),
+      ...(mayHaveChanged ? { mayHaveChanged } : {}),
       claims: state.claims.filter((c) => c.kind === 'verification').map((c) => claimLine(c)),
     },
     left,
@@ -1167,13 +1165,8 @@ export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined 
 }
 
 /** A sentence about "this check" where several are spoken of, so that it would point at none. */
-export function amongChecks(
-  view: Pick<SessionView, 'verified'>,
-  text: string | undefined,
-): string | undefined {
-  const last = view.verified.mayHaveChangedSince === 'test' ? 'test run' : 'check';
-  return text?.replace('after this check', `after the last passing ${last}`);
-}
+export const amongChecks = (text: string | undefined): string | undefined =>
+  text?.replace('after this check', 'after a check that passed');
 
 /**
  * What is to say behind checks that passed: the files they do not cover, and what a command may have

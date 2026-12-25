@@ -141,6 +141,10 @@ const STOP_WORDS = new Set([
 
 /** Words that ask for a view, so they are no part of a file name that is looked for. */
 const VIEW_WORDS = new Set([
+  'everything',
+  'edits',
+  'code',
+  'open',
   'test',
   'tests',
   'matrix',
@@ -214,7 +218,7 @@ export function parseCanvasViewQuery(rawInput: string, view: SessionView): Canva
   const pathTerms: string[] = [];
   const unknown: string[] = [];
   for (const tok of tokens) {
-    const clean = tok.replace(/^['"`]|['"`]$/g, '');
+    const clean = tok.replace(/^['"`]|['"`?!;:]+$/g, '');
     const cleanLower = clean.toLowerCase();
     if (
       !clean ||

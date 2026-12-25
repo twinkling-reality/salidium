@@ -1624,10 +1624,8 @@ export function querySession(
     ];
     // Nothing is clear while a command may have changed code that no check has seen since.
     const doubt =
-      amongChecks(view, view.verified.mayHaveChanged) ??
-      (view.verified.runs.some(isFullCodePass)
-        ? view.changes.unrecorded
-        : (view.changes.unread?.text ?? view.changes.unrecorded));
+      amongChecks(view.verified.mayHaveChanged) ??
+      (view.verified.runs.some(isFullCodePass) ? undefined : view.changes.unread?.text);
     const maybeOpen = besideChecks(files.filter(sourceOf));
     const parts: string[] = [];
     if (waiting)
