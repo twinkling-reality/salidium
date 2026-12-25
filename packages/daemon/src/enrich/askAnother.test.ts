@@ -478,6 +478,11 @@ describe('when it is not offered', () => {
     expect(reason({}, {}, { environment: { PATH: '/nowhere' } })).toBe('no-program');
   });
 
+  it('says of a folder that cannot be looked at that there is none', () => {
+    symlinkSync('loop', join(root, 'loop'));
+    expect(reason({ folder: join(root, 'loop') })).toBe('no-folder');
+  });
+
   it('keeps out of every folder that holds the home folder or other conversations', () => {
     const { userHome, home } = hands.computer;
     const inside = (...names: string[]) => {
@@ -658,6 +663,7 @@ describe('the files that it cannot see', () => {
     symlinkSync(join(root, 'outside.ts'), join(folder, 'out.ts'));
     symlinkSync(join(folder, 'src', 'credentials'), join(folder, 'open'));
     symlinkSync(folder, join(root, 'same'));
+    symlinkSync('loop', join(folder, 'loop'));
     expect(
       unseenFiles(folder, [
         join(folder, 'src', 'a.ts'),
@@ -666,6 +672,7 @@ describe('the files that it cannot see', () => {
         join(folder, 'src', 'credentials', 'index.ts'),
         join(folder, 'open', 'index.ts'),
         join(folder, '.env'),
+        join(folder, 'loop'),
         join(folder, 'out.ts'),
         join(root, 'outside.ts'),
       ]),
@@ -673,6 +680,7 @@ describe('the files that it cannot see', () => {
       'src/credentials/index.ts',
       'open/index.ts',
       '.env',
+      'loop',
       'out.ts',
       join(root, 'outside.ts'),
     ]);

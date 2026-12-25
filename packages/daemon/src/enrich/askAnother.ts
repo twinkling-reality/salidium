@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  type Stats,
+  statSync,
+} from 'node:fs';
 import { open } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -112,9 +120,18 @@ export interface Computer {
 /** Program files that refused an option of the lock. A new version is another file. */
 const withoutLock = new Set<string>();
 
-function fileMark(path: string): string {
-  const { ino, size, mtimeMs } = statSync(path);
-  return [path, ino, size, mtimeMs].join('\n');
+/** What is there, or nothing when it is gone or cannot be looked at. */
+function lookAt(path: string): Stats | undefined {
+  try {
+    return statSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+function fileMark(path: string): string | undefined {
+  const file = lookAt(path);
+  return file && [path, file.ino, file.size, file.mtimeMs].join('\n');
 }
 
 const askProgram = (environment: NodeJS.ProcessEnv, folder: string) =>
@@ -265,12 +282,13 @@ export function notOffered(
   if (computer.platform !== 'darwin') return 'not-here';
   if (asked.localOnly) return 'local-only';
   if (!recorded) return 'no-file';
-  if (!folder || !statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return 'no-folder';
+  if (!folder || !lookAt(folder)?.isDirectory()) return 'no-folder';
   if (isWide(folder, computer)) return 'wide-folder';
   if ([folder, computer.home].some((path) => HELD_BACK.test(realPath(path)))) return 'held-back';
   const program = askProgram(computer.environment, folder);
-  if (!program) return 'no-program';
-  if (withoutLock.has(fileMark(program))) return 'no-lock';
+  const mark = program && fileMark(program);
+  if (!mark) return 'no-program';
+  if (withoutLock.has(mark)) return 'no-lock';
   if (
     !hasOwnLogin(session, computer) ||
     isOfOtherService(model) ||
@@ -284,6 +302,15 @@ export function notOffered(
 // ---------------------------------------------------------------------------------------------
 // What it is asked
 
+function isGone(path: string): boolean {
+  try {
+    return !statSync(path, { throwIfNoEntry: false });
+  } catch {
+    // It lies where nobody may look.
+    return false;
+  }
+}
+
 /**
  * The changed files that the other agent cannot open: they lie outside of its folder, or their name
  * or a folder above them can hold credentials or is held back. A search leaves such a file out
@@ -295,10 +322,9 @@ export function unseenFiles(folder: string, files: readonly string[]): string[] 
   return files.flatMap((file) => {
     const path = resolve(folder, file);
     const way = wayInto(folder, path) ?? wayInto(real, path);
-    const realWay = wayInto(real, realPath(path));
+    const realWay = lookAt(path) && wayInto(real, realPath(path));
     if (way === undefined) return [path];
-    const gone = !statSync(path, { throwIfNoEntry: false });
-    const seen = gone || (realWay !== undefined && !isClosed(realWay));
+    const seen = isGone(path) || (realWay !== undefined && !isClosed(realWay));
     return seen && !isClosed(way) ? [] : [way];
   });
 }
@@ -491,8 +517,8 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       }
       signal.throwIfAborted();
       const command = askProgram(computer.environment, folder);
-      if (!command) return 'ended';
-      const mark = fileMark(command);
+      const mark = command && fileMark(command);
+      if (!mark) return 'ended';
       const helperId = randomUUID();
       hands.markHelper(helperId);
       const helper = startHelper({
