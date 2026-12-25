@@ -159,7 +159,7 @@ export const CORE_PAGES: RawPage[] = [
         "The Models & Usage panel in Salidium, with the coding model, the choices Local only, When done and Each reply, and the token counts.",
       ),
       h("Who writes it"),
-      p("Choose it under Summary provider in Settings, Models."),
+      p("Choose When done or Each reply first. Summary provider then appears below it in Settings, Models."),
       terms([
         ["Same as coding", "The agent that did the work. If its command is not installed, Salidium uses the other one of Claude and Codex."],
         ["Claude", "Your own Claude Code command. If you choose no model, it uses a Haiku model."],

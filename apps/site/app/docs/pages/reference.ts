@@ -24,7 +24,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         ],
       ),
       p(
-        "One more thing uses the network: `npx` downloads the package from npm. Salidium itself never looks for updates. The early command `npx salidium tour`, and the tool of the same kind for agents, download the public repository you name.",
+        "`npx` uses the network too: it downloads the package from npm. Salidium itself never looks for updates. The early command `npx salidium tour`, and the tool of the same kind for agents, download the public repository you name.",
       ),
       h("The local server"),
       p(
@@ -57,12 +57,12 @@ export const REFERENCE_PAGES: RawPage[] = [
       h("Delete sessions"),
       terms([
         ["One session", "Choose Delete session in the menu More session actions, or run `npx salidium forget ID`."],
-        ["One project", "Choose Delete beside it in Settings, Storage, or run `npx salidium storage forget --project PATH`."],
+        ["One project", "Choose Analyze storage in Settings, Storage, then Delete beside the project, or run `npx salidium storage forget --project PATH`."],
         ["Everything", "Choose Clear history in Settings, Storage, or run `npx salidium storage forget --all`. Your settings and hooks stay."],
-        ["Old sessions", "Choose Keep session history in Settings, Storage, or run `npx salidium config set retention.days 90`. You can also use 30, 365 or `forever`, which is the default."],
+        ["Old sessions", "In Settings, Storage, open Retention & alerts and choose Keep session history, or run `npx salidium config set retention.days 90`. You can also use 30, 365 or `forever`, which is the default."],
       ]),
       p(
-        "The page asks before it deletes. The commands first only show what they would delete. Add `--yes` to delete.",
+        "The page asks before it deletes, and the commands with `forget` first only show what they would delete. Add `--yes` to delete. A limit for old sessions that you set in the terminal holds at once, without a question.",
       ),
       p(
         "A deleted session leaves every list at once, and what it recorded is then erased from the file in small steps. If Salidium is stopped in the middle, it goes on at the next start.",
@@ -105,7 +105,8 @@ export const REFERENCE_PAGES: RawPage[] = [
       p(
         "Forever, unless you choose 30, 90 or 365 days. The days count from the last thing that happened in a session. Older sessions are then deleted in the background, except the ones you pinned.",
       ),
-      code("sh", "npx salidium config set retention.days 90\nnpx salidium pin \"fix login\""),
+      p("Pin what you want to keep before you set a limit:"),
+      code("sh", 'npx salidium pin "fix login"\nnpx salidium config set retention.days 90'),
       h("Pause"),
       p(
         "What your agents do during a pause is never recorded, also not later. The pause ends after 24 hours at the latest, or when you choose Resume. Closing the tab, stopping or restarting Salidium does not end it.",
@@ -138,7 +139,7 @@ export const REFERENCE_PAGES: RawPage[] = [
     group: "reference",
     slug: "cli",
     title: "Commands",
-    summary: "The commands of version 0.10, and the environment variables.",
+    summary: "The everyday commands of version 0.10, and the environment variables.",
     blocks: [
       p(
         "Run `npx salidium help` to see all commands in your terminal. Add `--help` to one of them to see only its own lines.",
@@ -219,6 +220,7 @@ export const REFERENCE_PAGES: RawPage[] = [
           ["`npx salidium companion list`", "Lists the paired devices."],
           ["`npx salidium companion revoke ID`", "Ends the access of one device."],
           ["`npx salidium companion disable`", "Closes the access for all of them, without unpairing."],
+          ["`npx salidium companion enable`", "Opens it again. Asks first."],
         ],
       ),
       h("Stored sessions"),
@@ -284,8 +286,11 @@ export const REFERENCE_PAGES: RawPage[] = [
         ["`--json`", "For `status` and `check-session`: prints JSON."],
       ]),
       h("Environment variables"),
-      p("Salidium reads these when it starts. If it is already running, set the variable and then restart it in the same terminal:"),
-      command("npx salidium restart --no-open"),
+      p("Salidium reads these when it starts. If it is running, stop it first, then set the variable and start it in the same terminal:"),
+      code("sh", "npx salidium stop\nexport SALIDIUM_HISTORY_DAYS=30\nnpx salidium start"),
+      p(
+        "If Salidium starts at login on your Mac, set the variable and run `npx salidium service install` again. The service keeps what was set at that moment, but not `OLLAMA_HOST`.",
+      ),
       table(
         ["Variable", "What it sets"],
         [

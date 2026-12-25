@@ -116,7 +116,7 @@ export const START_PAGES: RawPage[] = [
       ),
       command("npx salidium@latest"),
       p(
-        "If Salidium starts at login on your Mac, run `npx salidium@latest service install` instead.",
+        "If Salidium starts at login on your Mac, run `npx salidium@latest service install` instead. If you installed the short name, run `npm install -g salidium@latest` as well.",
       ),
       list(
         "Stored sessions are judged again in the background. Some that looked fine then say unverified, because their checks did not cover the whole change.",
