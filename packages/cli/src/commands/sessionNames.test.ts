@@ -310,6 +310,30 @@ describe('a session in a command', () => {
     });
   });
 
+  it.each([
+    ['a person deleted', (store: SqliteStore) => store.forgetSession(MENU)],
+    [
+      'the limit removed',
+      (store: SqliteStore) => store.applyRetention(30, new Date('2030-01-01'), 1),
+    ],
+  ])('is not queued to be read again when %s it', async (what, remove) => {
+    const store = new SqliteStore(db);
+    remove(store);
+    const left = store.listSessions().map((s) => s.id);
+    store.close();
+    expect(left).toHaveLength(2);
+    const gone = SESSIONS.map(([id]) => id).find((id) => !left.includes(id)) ?? '';
+    expect(await runReingestCommand(gone, [])).toBe(1);
+    expect(output).toBe(
+      `${gone} is not read again: ${what === 'the limit removed' ? 'the limit for old sessions removed it' : 'it was deleted from Salidium'}.\n`,
+    );
+    expect(await runReingestCommand(undefined, ['--all'])).toBe(0);
+    expect(output).toContain('2 session files queued');
+    expect(read((store) => store.pendingReingestJobs().map((job) => job.sessionId)).sort()).toEqual(
+      left.sort(),
+    );
+  });
+
   it('is found by `show` the same way, and words take the newest', async () => {
     const daemon = await startDaemon({
       home,
