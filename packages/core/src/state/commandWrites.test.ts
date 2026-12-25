@@ -564,6 +564,7 @@ describe('a file of the session that a command moves or removes', () => {
       const after = (run: string) => files(PAY, TESTS, { run, stopped });
       expect(after(`pnpm build && ${REMOVE}`)).toEqual(KEPT);
       expect(after(`pnpm build; ${MOVE}`)).toEqual(KEPT);
+      expect(after(`tail -f app.log; ${REMOVE}`)).toEqual(KEPT);
       expect(after(`${MOVE} && pnpm dev`)).toEqual(MOVED);
       expect(after(`cd ${ROOT} && ${REMOVE}; pnpm dev`)).toEqual(GONE);
     },

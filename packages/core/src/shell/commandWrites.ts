@@ -975,6 +975,10 @@ class Reading {
       case 'read':
         for (const arg of plainArgs) this.#variables.set(plain(arg.text), undefined);
         return;
+      case 'tail':
+        if (options.some((option) => /^-\w*[fF]|^--follow/.test(option)))
+          this.#noted.program = 'tail -f';
+        return;
       case 'tee':
         return void this.#targets(plainArgs, 'update', 'tee');
       case 'touch':
