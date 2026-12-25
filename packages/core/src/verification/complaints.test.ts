@@ -212,6 +212,9 @@ describe('a program that says so when it fails', () => {
   it.each([
     'cd api',
     'rm -r lib',
+    'cp -r src lib',
+    'mv a b',
+    'sort -c a.txt',
     'make gen',
     "sed -i '' s/a/b/ a.ts",
     'git add -A',
@@ -230,6 +233,15 @@ describe('a program that says so when it fails', () => {
     'git rev-parse --verify main',
     'git merge-base --is-ancestor a b',
     'sed /x/q1 a.txt',
+    // It ends as the last step of the file does.
+    'source .venv/bin/activate',
+    '. env.sh',
+    // The file is there, or somebody would have to say yes.
+    'cp -n .env.example .env',
+    'cp -i a b',
+    'mv --no-clobber a b',
+    'sort -C a.txt',
+    'make -q gen',
   ])('not always: %s', (command) => {
     const [program = '', ...words] = command.split(' ');
     expect(complains(program, words)).toBe(false);

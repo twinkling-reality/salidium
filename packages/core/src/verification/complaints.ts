@@ -252,15 +252,23 @@ const mayName = (words: readonly Word[], name: string): boolean =>
 
 /** They nearly always say so when they fail. */
 const LOUD =
-  /^(?:source|\.|cd|pushd|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|g?make)$/;
+  /^(?:cd|pushd|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|g?make)$/;
+/** With such a word they may end badly and say nothing: `cp -n` when the file is there. */
+const SILENT_WITH: Readonly<Record<string, RegExp>> = {
+  cp: /^-[a-zA-Z]*[in]|^--(?:no-clobber|interactive)/,
+  mv: /^-[a-zA-Z]*[in]|^--(?:no-clobber|interactive)/,
+  sort: /^-C$|^--check=/,
+  make: /^-[a-zA-Z]*q|^--question/,
+  // A script of `sed` may end with a number of its own.
+  sed: /[qQ]\d/,
+};
 const LOUD_GIT =
   /^(?:add|status|log|show|diff|reset|checkout|switch|restore|stash|branch|rev-parse|ls-files|mv|rm|fetch|tag)$/;
 
 /** Whether a program that was started with these words says so when it fails. */
 export function complains(program: string, words: readonly string[]): boolean {
   if (program !== 'git')
-    // A script of `sed` may end with a number of its own.
-    return LOUD.test(program) && !(program === 'sed' && words.some((word) => /[qQ]\d/.test(word)));
+    return LOUD.test(program) && !words.some((word) => SILENT_WITH[program]?.test(word));
   // With these an end of 1 is an answer.
   const asks = words.some((word) => /^(?:--quiet|--exit-code|--check|--verify)$/.test(word));
   return LOUD_GIT.test(gitWords(words)[0] ?? '') && !asks;
