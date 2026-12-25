@@ -6,7 +6,9 @@
  * made once. Each beat is a still taken through the same shutter the other scripts use, and the
  * stills are assembled into a GIF afterwards; nothing is screen-recorded.
  *
- *   node scripts/capture-tour.mjs
+ *   node scripts/capture-tour.mjs [folder]
+ *
+ * With a folder, the pictures go there and the site keeps the ones it has.
  *
  * Stills rather than video, for the reason the rest of this pipeline exists: a recording is a
  * function of how fast the machine was that day, and two runs of it would never agree. Discrete
@@ -20,13 +22,15 @@ import { spawnSync } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { captureContext, steady } from './capture-context.mjs';
 import { CAPTURE_INSTANT, startDemo } from './demo-daemon.mjs';
 
-const OUT = fileURLToPath(new URL('../apps/site/public/', import.meta.url));
+const OUT = process.argv[2]
+  ? resolve(process.argv[2])
+  : fileURLToPath(new URL('../apps/site/public/', import.meta.url));
 
 /*
  * One tour per theme, under stable names, because a README is read in whichever theme the reader
@@ -76,45 +80,34 @@ const BEATS = [
     name: 'evidence',
     fold: true,
     click: 'Evidence',
-    /* The coverage grid, once it has drawn: every square is a file and carries its own check in a
-     * title. Waiting on the word "Coverage" instead matched a session title in the folded list. */
-    waitFor: "[role='dialog'] [title*='tests passed']",
+    /* The list of changed files, once it has drawn. */
+    waitFor: "[aria-label='Session evidence'] .ev-file-btn",
   },
   {
     name: 'record',
     fold: true,
     click: 'Evidence',
-    waitFor: "[role='dialog'] [title*='tests passed']",
+    waitFor: "[aria-label='Session evidence'] .ev-file-btn",
     /*
-     * Reached by pressing a file in the coverage grid rather than through the History rail.
-     * History is a full-height column down the right edge, so a record opened from it left two
-     * panels competing for the same corner and the picture read as clutter. A square in the grid
-     * is the same drill-through from a surface that is already centred.
+     * Reached by pressing a file in Evidence rather than through History, because the file is what
+     * a reader who doubts a check presses first. The record opens over the panel.
      */
     next: {
-      clickSelector: "[role='dialog'] [title*='tests passed']",
+      clickSelector: "[aria-label='Session evidence'] .ev-file-btn",
       waitFor: 'Provider record',
-    },
-    /*
-     * Then the Evidence panel is shut from behind the record it opened. Two panels over one report
-     * is the picture a reader has to untangle before they can read either, and the beat is about
-     * the record. `.first()` is the Evidence panel: it is open before the drawer and so precedes
-     * it in the document, and the wait below is on its coverage grid being gone rather than on a
-     * dialog count, which both of them satisfy.
-     */
-    close: {
-      clickSelector: "[title='Close (Esc)']",
-      waitFor: "[role='dialog'] [title*='tests passed']",
-      state: 'hidden',
     },
   },
   {
     name: 'rewind',
     fold: true,
-    click: 'Rewind',
-    /* The scrubber's own legend depends on whether the session is following live, so wait on the
-     * element rather than on a word that is only one of three it might print. */
-    waitFor: ".rewind input[type='range']",
+    click: 'More session actions',
+    waitFor: "[role='menuitem']:has-text('Rewind')",
+    next: {
+      clickSelector: "[role='menuitem']:has-text('Rewind')",
+      /* The scrubber's own legend depends on whether the session is following live, so wait on the
+       * element rather than on a word that is only one of three it might print. */
+      waitFor: ".rewind input[type='range']",
+    },
     /*
      * Dragged off the end and back, a frame at a time, as `[position, how long it is held]`. Left
      * alone the scrubber says "following live", which is the one state that shows nothing of what
@@ -200,7 +193,15 @@ async function shoot(theme) {
     else await page.reload({ waitUntil: 'domcontentloaded' });
     /* Wait on something the page renders before the beat is set up, not on what a click is about
      * to reveal: waiting for that only ever timed out. */
-    await page.getByText('4 files changed, unverified').waitFor({ timeout: 20_000 });
+    await page.locator('.masthead h1').waitFor({ timeout: 20_000 });
+    /* Left alone, the page opens the session that was active last, which is not this one. */
+    await page.evaluate((id) => {
+      window.location.hash = `#/s/${id}`;
+    }, demo.session);
+    await page
+      .locator('.masthead')
+      .getByText('4 files changed, unverified')
+      .waitFor({ timeout: 20_000 });
 
     /*
      * The session list, reconciled rather than toggled.
@@ -222,7 +223,7 @@ async function shoot(theme) {
         .waitFor({ state: wantList ? 'visible' : 'hidden', timeout: 5_000 });
     }
 
-    const steps = [beat, beat.next, beat.close];
+    const steps = [beat, beat.next];
     for (const step of steps.filter((s) => s && (s.click || s.clickSelector))) {
       const control = step.clickSelector
         ? page.locator(step.clickSelector)
@@ -237,7 +238,7 @@ async function shoot(theme) {
       const after = /^[.[#]/.test(step.waitFor)
         ? page.locator(step.waitFor)
         : page.getByText(step.waitFor);
-      await after.first().waitFor({ state: step.state ?? 'visible', timeout: 10_000 });
+      await after.first().waitFor({ timeout: 10_000 });
     }
 
     if (!beat.scrub) {

@@ -10,7 +10,8 @@
  * With a folder, the pictures and their index go there and the site keeps the ones it has.
  *
  * Each shot waits on rendered text before it is taken, so a surface that stopped working fails the
- * capture instead of quietly shipping a picture of the last time it did.
+ * capture instead of quietly shipping a picture of the last time it did. The other shots are still
+ * taken, so that one run names all that failed; the index and the old pictures then stay.
  */
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
@@ -226,6 +227,7 @@ let written = 0;
  */
 const shots = {};
 const empties = [];
+const failures = [];
 
 try {
   for (const theme of ['light', 'dark']) {
@@ -236,109 +238,120 @@ try {
         viewport: shot.viewport ?? { width: 1400, height: 1000 },
         colorScheme: theme,
       });
-      const page = await context.newPage();
-      const url = shot.gate ? demo.url.replace(/#token=.*/, '') : demo.url;
-      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      try {
+        const page = await context.newPage();
+        const url = shot.gate ? demo.url.replace(/#token=.*/, '') : demo.url;
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
 
-      /*
-       * The token and the route share the hash, so the session is opened after the token has been
-       * taken rather than alongside it. `hashchange` is what the app listens on. Every shot names
-       * its session: left alone, the page opens the one that was active last.
-       */
-      if (!shot.gate) {
-        await page.locator('.masthead h1').waitFor({ timeout: 20_000 });
-        await page.evaluate((id) => {
-          window.location.hash = `#/s/${id}`;
-        }, shot.session ?? demo.session);
-      }
-      /* Wait on something the page renders before the shot is set up, not on the shot's own text:
-       * waiting for what a click is about to reveal only ever timed out. In the report, because
-       * the list beside it has the same titles. */
-      await page
-        .locator(shot.gate ? '.gate' : '.session-content')
-        .getByText(shot.ready)
-        .first()
-        .waitFor({ timeout: 20_000 });
+        /*
+         * The token and the route share the hash, so the session is opened after the token has been
+         * taken rather than alongside it. `hashchange` is what the app listens on. Every shot names
+         * its session: left alone, the page opens the one that was active last.
+         */
+        if (!shot.gate) {
+          await page.locator('.masthead h1').waitFor({ timeout: 20_000 });
+          await page.evaluate((id) => {
+            window.location.hash = `#/s/${id}`;
+          }, shot.session ?? demo.session);
+        }
+        /* Wait on something the page renders before the shot is set up, not on the shot's own text:
+         * waiting for what a click is about to reveal only ever timed out. In the report, because
+         * the list beside it has the same titles. */
+        await page
+          .locator(shot.gate ? '.gate' : '.session-content')
+          .getByText(shot.ready)
+          .first()
+          .waitFor({ timeout: 20_000 });
 
-      const steps = [];
-      for (let step = shot; step; step = step.next) {
-        if (step.click || step.clickSelector) steps.push(step);
-      }
-      for (const step of steps) {
-        const control = step.clickSelector
-          ? page.locator(step.clickSelector)
-          : page.getByRole('button', { name: step.click, exact: step.exact ?? false });
-        await control.first().click();
-        const after = /^[.[#]/.test(step.waitFor)
-          ? page.locator(step.waitFor)
-          : page.getByText(step.waitFor);
-        await after.first().waitFor({ timeout: 10_000 });
-      }
+        const steps = [];
+        for (let step = shot; step; step = step.next) {
+          if (step.click || step.clickSelector) steps.push(step);
+        }
+        for (const step of steps) {
+          const control = step.clickSelector
+            ? page.locator(step.clickSelector)
+            : page.getByRole('button', { name: step.click, exact: step.exact ?? false });
+          await control.first().click();
+          const after = /^[.[#]/.test(step.waitFor)
+            ? page.locator(step.waitFor)
+            : page.getByText(step.waitFor);
+          await after.first().waitFor({ timeout: 10_000 });
+        }
 
-      if (shot.rect) {
-        await record(shot.name, theme, await steady(page, shot.rect));
+        if (shot.rect) {
+          await record(shot.name, theme, await steady(page, shot.rect));
+          written += 1;
+          continue;
+        }
+
+        if (shot.scrub !== undefined) {
+          const range = page.locator("input[type='range']").first();
+          const box = await range.boundingBox();
+          await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width * shot.scrub, box.y + box.height / 2, {
+            steps: 12,
+          });
+          await page.mouse.up();
+          await page.locator('.scrub-note').waitFor({ timeout: 10_000 });
+          await page.waitForTimeout(400);
+        }
+
+        const target = page.locator(shot.clip).first();
+        await target.waitFor({ timeout: 10_000 });
+        /* A panel measured in the frame it opens in reports the box it started at, not the one it
+         * settles into, and the clip then cuts its content off. */
+        await page.waitForTimeout(350);
+        let box = await target.boundingBox();
+        if (!box) throw new Error(`${shot.name}: ${shot.clip} has no box`);
+
+        /*
+         * Where a surface is shorter than the pane holding it, clip to what it actually drew. The
+         * union of the boxes that hold nothing else is where its content ends; the element's own box,
+         * and that of a scroller inside it, is where the window ends.
+         */
+        if (shot.fitContent) {
+          const content = await target.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            let bottom = r.top;
+            for (const child of el.querySelectorAll('*')) {
+              if (child.childElementCount > 0 || !child.checkVisibility()) continue;
+              const c = child.getBoundingClientRect();
+              if (c.width > 0 && c.height > 0) bottom = Math.max(bottom, c.bottom);
+            }
+            return { bottom };
+          });
+          box = { ...box, height: Math.min(box.height, content.bottom - box.y + 12) };
+        }
+
+        const clip = {
+          x: Math.max(0, box.x - shot.pad),
+          y: Math.max(0, box.y - shot.pad - (shot.contextAbove ?? 0)),
+          width: Math.min((shot.viewport ?? { width: 1400 }).width, box.width + shot.pad * 2),
+          height: Math.min(
+            shot.maxHeight ?? 1000,
+            box.height + shot.pad * 2 + (shot.contextAbove ?? 0),
+          ),
+        };
+        await record(shot.name, theme, await steady(page, clip));
         written += 1;
+      } catch (error) {
+        failures.push(`${shot.name}, ${theme}: ${String(error.message ?? error).split('\n')[0]}`);
+        console.log(`FAILED ${failures.at(-1)}`);
+      } finally {
         await context.close();
-        continue;
       }
-
-      if (shot.scrub !== undefined) {
-        const range = page.locator("input[type='range']").first();
-        const box = await range.boundingBox();
-        await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(box.x + box.width * shot.scrub, box.y + box.height / 2, {
-          steps: 12,
-        });
-        await page.mouse.up();
-        await page.locator('.scrub-note').waitFor({ timeout: 10_000 });
-        await page.waitForTimeout(400);
-      }
-
-      const target = page.locator(shot.clip).first();
-      await target.waitFor({ timeout: 10_000 });
-      /* A panel measured in the frame it opens in reports the box it started at, not the one it
-       * settles into, and the clip then cuts its content off. */
-      await page.waitForTimeout(350);
-      let box = await target.boundingBox();
-      if (!box) throw new Error(`${shot.name}: ${shot.clip} has no box`);
-
-      /*
-       * Where a surface is shorter than the pane holding it, clip to what it actually drew. The
-       * union of the boxes that hold nothing else is where its content ends; the element's own box,
-       * and that of a scroller inside it, is where the window ends.
-       */
-      if (shot.fitContent) {
-        const content = await target.evaluate((el) => {
-          const r = el.getBoundingClientRect();
-          let bottom = r.top;
-          for (const child of el.querySelectorAll('*')) {
-            if (child.childElementCount > 0 || !child.checkVisibility()) continue;
-            const c = child.getBoundingClientRect();
-            if (c.width > 0 && c.height > 0) bottom = Math.max(bottom, c.bottom);
-          }
-          return { bottom };
-        });
-        box = { ...box, height: Math.min(box.height, content.bottom - box.y + 12) };
-      }
-
-      const clip = {
-        x: Math.max(0, box.x - shot.pad),
-        y: Math.max(0, box.y - shot.pad - (shot.contextAbove ?? 0)),
-        width: Math.min((shot.viewport ?? { width: 1400 }).width, box.width + shot.pad * 2),
-        height: Math.min(
-          shot.maxHeight ?? 1000,
-          box.height + shot.pad * 2 + (shot.contextAbove ?? 0),
-        ),
-      };
-      await record(shot.name, theme, await steady(page, clip));
-      written += 1;
-      await context.close();
     }
   }
 } finally {
   await browser.close();
   await demo.stop();
+}
+
+if (failures.length) {
+  console.error(`\n${failures.length} capture(s) failed:`);
+  for (const f of failures) console.error(`  ${f}`);
+  process.exit(1);
 }
 
 /* Anything left from a previous run has a name nothing references now. */

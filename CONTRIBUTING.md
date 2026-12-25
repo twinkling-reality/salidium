@@ -22,10 +22,13 @@ history semantics should include replay tests and, when required, a reducer-vers
 
 ### Screenshots
 
-Every image in the README and the documentation is a screenshot of the running product, produced by
-`scripts/capture-demo.mjs`, `scripts/capture-docs.mjs` and `scripts/capture-tour.mjs`. Each boots
-the seeded fixture in `scripts/demo-daemon.mjs`, drives the real interface, and writes into
-`apps/site/public`; given a folder, the first two write there instead. Read
+Every image in the README and the documentation is a screenshot of the running product. `pnpm
+capture` builds the product and takes all of them again, and `pnpm capture FOLDER` puts them into a
+folder instead, to look at first. The site changes only when every picture could be taken.
+
+It runs `scripts/capture-demo.mjs`, `scripts/capture-docs.mjs` and `scripts/capture-tour.mjs`. Each
+boots the seeded fixture in `scripts/demo-daemon.mjs`, drives the real interface, and writes into
+`apps/site/public`, or into the folder it is given. Read
 `scripts/capture-context.mjs` before changing any of them: the fixture's clock, timezone and locale
 are pinned and the shutter refuses a frame until two agree, so two runs of unchanged code produce
 identical bytes. Prove that before committing a capture change, and do not commit churn you cannot
