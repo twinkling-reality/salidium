@@ -20,7 +20,8 @@ import {
 const examples = [
   ...new Map(Object.values(examplePages).map((one) => [one.page.id, one])).values(),
 ];
-const { passed, failed, questions, permission, atWork, heard, changedAfter } = examplePages;
+const { passed, failed, questions, permission, atWork, heard, changedAfter, named, noCheck } =
+  examplePages;
 const say = wordsIn(undefined);
 const NOW = Date.parse(EXAMPLE_NOW);
 const summaries = examples.map(exampleSummary);
@@ -433,7 +434,12 @@ test.describe('beside a session', () => {
     page,
     daemon,
   }) => {
-    for (const one of [passed, failed, questions, heard]) {
+    // In some of these windows a high row stands where the list would begin.
+    const places = [passed, failed, questions, heard, named, noCheck].flatMap((one) =>
+      [720, 900].map((height) => ({ one, height })),
+    );
+    for (const { one, height } of places) {
+      await page.setViewportSize({ width: 1440, height });
       await openList(page, daemon, summaries, { at: one.page.id });
       const list = page.locator('.sp-beside');
       const current = list.locator('[aria-current="true"]');
@@ -446,7 +452,7 @@ test.describe('beside a session', () => {
           .filter(({ place }) => place.top < top && place.bottom > top + 8)
           .map(({ text }) => text);
       });
-      expect(cut, one.page.id).toEqual([]);
+      expect(cut, `${one.page.id} in a window ${height} high`).toEqual([]);
     }
   });
 

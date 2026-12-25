@@ -247,8 +247,10 @@ function bringIntoSight(list: HTMLElement, from: number): void {
         const over = one.matches('h2') ? OVER_TITLE : OVER_ROW;
         return one.getBoundingClientRect().top - zero - over;
       })
-      .filter((start) => start >= least && start <= best);
-    list.scrollTop = Math.max(0, starts.at(-1) ?? Math.max(least, best));
+      .filter((start) => start >= least && start <= Math.min(row.top, last));
+    // Behind a high row none may begin at or over the best place. Then the next one below it does.
+    const start = starts.findLast((one) => one <= best) ?? starts[0];
+    list.scrollTop = Math.max(0, start ?? Math.max(least, best));
   }
   scrolled.put = list.scrollTop;
 }
