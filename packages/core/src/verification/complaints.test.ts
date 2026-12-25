@@ -137,6 +137,7 @@ describe('the step that a complaint is about', () => {
     ['cd "$DIR" && npm test', NO_API, ['cd "$DIR": failed']],
     // The first one went there, and then there was no other one inside.
     ['cd api && ls; cd api && npm test', NO_API, ['cd api: failed']],
+    ['pushd api; pushd api', NO_API.replace('cd', 'pushd'), ['pushd api: failed']],
     ['rm a.ts; rm b.ts', 'rm: b.ts: No such file or directory', ['rm b.ts: failed']],
     ['rm $OLD', 'rm: b.ts: No such file or directory', ['rm $OLD: failed']],
     ['rm -r lib/', 'rm: lib/ro/a.ts: Permission denied', ['rm -r lib/: failed']],
@@ -178,10 +179,25 @@ describe('the step that a complaint is about', () => {
     // A script behind npm says the same words of its own files.
     ['cp a.ts b.ts && npm test', 'cp: dist/x.js: No such file or directory'],
     ['cd web && npm test', '(eval):cd:1: no such file or directory: api'],
-    ['rm $A; rm $B', 'rm: b.ts: No such file or directory'],
     ['npm test', 'rm: b.ts: No such file or directory'],
   ])('nobody: %s', (command, line) => {
     expect(blamed(command, line)).toEqual({ steps: [], lost: false, told: [] });
+  });
+
+  it.each([
+    [
+      'rm $A; rm $B; rm c.ts',
+      ['rm: b.ts: No such file or directory'],
+      ['rm $A: perhaps', 'rm $B: perhaps'],
+    ],
+    // Two rounds said it, or one of them and the step before.
+    [
+      'cd api && ls; for d in web api; do (cd $d && ls); done',
+      [NO_API, NO_API],
+      ['cd api: perhaps', 'cd $d: perhaps'],
+    ],
+  ])('one of several: %s', (command, lines, steps) => {
+    expect(blamed(command, ...lines)).toEqual({ steps, lost: false, told: [] });
   });
 
   it.each([
@@ -198,7 +214,10 @@ describe('the step that a complaint is about', () => {
       'rm a.ts: failed',
       'rm a.ts: failed',
     ]);
-    expect(blamed('rm a.ts; rm a.ts', line).steps).toEqual([]);
+    expect(blamed('rm a.ts; rm a.ts', line).steps).toEqual([
+      'rm a.ts: perhaps',
+      'rm a.ts: perhaps',
+    ]);
   });
 
   it('tells the programs of which nobody else complained', () => {

@@ -411,9 +411,13 @@ class Planner {
   }
 
   /** What a step leaves where it ended well, and where it failed. Without one it cannot have. */
-  private endsOf(plan: Plan, before: Shell): { good?: Shell; bad?: Shell } {
+  private endsOf(plan: Plan, before: Shell): { good?: Shell | undefined; bad?: Shell | undefined } {
     const { shell } = this;
     if (leaves(plan)) return {};
+    if (plan.is === 'not') {
+      const { good, bad } = this.endsOf(plan.body, before);
+      return { good: bad, bad: good };
+    }
     if (plan.is !== 'step') return { good: shell, bad: shell };
     // A `cd` that failed left the folder as it was.
     const bad = { bad: meet(before, shell) };
@@ -641,7 +645,8 @@ class Planner {
     const texts = words.map(({ text }) => text);
     const [program = '', next = ''] = texts.map(plain);
     const isRepeated = this.isRepeated();
-    const hasFailed = this.fates.get(node) === 'failed';
+    const fate = this.fates.get(node);
+    const hasFailed = fate === 'failed';
     const body = this.shell.functions.get(program);
     if (body) return { is: 'call', body: this.called({}, () => this.script(body)) };
     switch (program) {
@@ -712,11 +717,9 @@ class Planner {
     if (check) return this.check(node, check);
     const step = this.other(node, started, texts);
     if (SETS_NAMES.test(program)) this.assign(step, words.slice(1));
-    if (hasFailed) {
-      delete step.loud;
-      // Of several rounds, or of several calls, one failed.
-      if (!isRepeated) step.ends = 'bad';
-    }
+    if (fate) delete step.loud;
+    // Of several rounds, or of several calls, one failed.
+    if (hasFailed && !isRepeated) step.ends = 'bad';
     return step;
   }
 

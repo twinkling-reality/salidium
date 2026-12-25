@@ -148,9 +148,10 @@ function ofGit(line: string, lines: readonly string[], at: number): Found | unde
 
 /**
  * What a complaint means for a step. failed: it ended badly, whether it ran or its program was not
- * there. never: the shell gave it up before it began. ends: the shell itself ended there.
+ * there. perhaps: this one failed, or another one. never: the shell gave it up before it began.
+ * ends: the shell itself ended there.
  */
-export type Fate = 'failed' | 'never' | 'ends';
+export type Fate = 'failed' | 'perhaps' | 'never' | 'ends';
 
 export interface Blame {
   fates: ReadonlyMap<Node, Fate>;
@@ -199,12 +200,16 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
       name.startsWith('=') || node.kind !== 'step' || RUN_BY_ZSH.test(own) || functions.has(own);
     const isNamed = ({ words }: (typeof nodes)[number]) => words.has(name);
     let found: typeof nodes = [];
+    /** Steps that may have said it as well, as `cd $d`. */
+    let others: typeof nodes = [];
     if (about === 'program') {
       const own = nodes.filter((one) => one.program === program);
       found = own.filter(isNamed);
+      const rest = own.filter((one) => !found.includes(one));
       // After `cd a; cd a` it is the second that found nothing.
-      if (program === 'cd') found = found.slice(-times);
-      if (found.length === 0) found = own.filter(({ node }) => mayName(node.words, name));
+      if (/^(?:cd|pushd)$/.test(program)) found = found.slice(-times);
+      if (found.length === 0) found = rest.filter(({ node }) => mayName(node.words, name));
+      else others = rest.filter(({ node }) => node.words.some(({ text }) => UNKNOWN.test(text)));
     } else if (about === 'pattern') {
       found = nodes.filter(isNamed);
       const [first] = found;
@@ -217,9 +222,12 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
           own === name ||
           (/^(?:source|\.|bash|zsh)$/.test(own) && words.has(name)),
       );
-    if (found.length === 0 || found.length > times) {
-      lost ||= about !== 'program';
+    if (found.length === 0 || found.length > times || others.length > 0) {
       told.delete(program);
+      if (about !== 'program') lost = true;
+      else
+        for (const { node } of [...found, ...others])
+          if (!fates.has(node)) fates.set(node, 'perhaps');
       continue;
     }
     for (const one of found) {

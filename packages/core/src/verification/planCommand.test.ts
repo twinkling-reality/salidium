@@ -219,6 +219,7 @@ describe('the folder in which a check runs', () => {
     ['cd api && npm test; cd - && npx eslint .', ['/api', '']],
     ['pushd api && npm test; popd; npx eslint .', ['/api', NOBODY_KNOWS]],
     ['cd api; pushd; npm test', [NOBODY_KNOWS]],
+    ['! cd api 2>/dev/null; npm test', [NOBODY_KNOWS]],
     ['cd api & npm test', ['']],
     ['t() { cd api; }; t; npm test', ['/api']],
     ["bash -c 'cd api && npm test'; npx eslint .", ['/api', '']],
@@ -253,6 +254,15 @@ describe('the folder in which a check runs', () => {
   ])('%s', (command, folders) => {
     const found = planOf(command).checks.map(({ folder }) => folder);
     expect(found).toEqual(folders.map((folder) => (folder === null ? null : ROOT + folder)));
+  });
+
+  it('is not known behind a step that may be the one which found no folder', () => {
+    const others = 'for d in web api; do (cd $d && npm test); done';
+    const line = '(eval):cd:1: no such file or directory: api';
+    const foldersOf = (command: string) =>
+      planOf(`${command}; ${others}`, line).checks.map(({ folder }) => folder);
+    expect(foldersOf('cd api; npm test')).toEqual([null, null]);
+    expect(foldersOf('cd api && npm test')).toEqual([`${ROOT}/api`, null]);
   });
 
   it('is not known where nobody knows the folder of the session', () => {
