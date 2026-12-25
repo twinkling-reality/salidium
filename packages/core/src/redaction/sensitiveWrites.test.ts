@@ -275,6 +275,29 @@ git commit -m "Set the port"`;
     expect(shown(command)).toBe(kept);
   });
 
+  it.each([
+    'grep -v "^OLD_FLAG=" .env > .env.tmp && mv .env.tmp .env',
+    'grep -vE "^(OLD_FLAG|LEGACY)=.*$|^# old" .env > .env.tmp',
+    `awk '!/^OLD_FLAG=/' .env > .env.tmp`,
+    `awk -F= '$1 != "OLD_FLAG" {print $1 "=" $2}' .env > .env.tmp`,
+    `sed '/^OLD_FLAG=/d' .env > .env.tmp`,
+    `sed -i '' '/^OLD_FLAG=/d' .env`,
+  ])('tells in %j which lines go', (command) => {
+    expect(withoutSensitiveWrites(command)).toBe(command);
+  });
+
+  it.each([
+    `grep -v "^${LINE}" .env > .env.tmp`,
+    'grep -v "mango tango" .env > .env.tmp',
+    `awk '{print} END {print "${LINE}"}' .env > .env.tmp`,
+    `awk -v line="${LINE}" '{print} END {print line}' .env > .env.tmp`,
+    `sed '/^${LINE}/d' .env > .env.tmp`,
+    `sed 's/^A=.*/${LINE}/' .env > .env.tmp`,
+    `sed -i '/${LINE}/d' .env`,
+  ])('is left out of %j, which says a value', (command) => {
+    expect(withoutSensitiveWrites(command)).not.toContain('mango');
+  });
+
   it('hides each text for such a file and no other, in commands made of many parts', () => {
     let state = 7;
     const below = (n: number) => {

@@ -390,7 +390,11 @@ const WRITERS = new Set(['echo', 'printf', 'print']);
 const STREAM_EDITORS = /^(?:g?sed|perl|ruby|g?awk)$/;
 const IN_PLACE = /^(?:-[a-zA-Z0-9]*i|--in-place|inplace$)/;
 /** An address and `d`, `p` or `q`, which sets nothing. */
-const ONLY_DELETES = /^(?:[\d$,]*|\/[^/=]*\/)[dpq]$/;
+const ONLY_DELETES = /^(?:[\d$,]*|\/[^/]*\/I?)[dpq]$/;
+/** A value behind the name of a setting, as in `^KEY=abc`. */
+const HAS_VALUE = /[=:]\s*["']?[\w+@!#%-]/;
+/** A name alone, or what stands between a name and its value. */
+const NO_VALUE = /^(?:[A-Z][A-Z0-9_]*|(?:[\s=:,;|#]|\\[nt])*)$/;
 /** Programs that write the file they are given. */
 const FILE_WRITERS = new Set(['tee', 'ed', 'ex', 'vi', 'vim', 'nvim', 'patch', 'dd', 'install']);
 /** Programs whose words are the names of files, apart from their options. */
@@ -440,6 +444,19 @@ function writesNamed(call: Call, isTarget: (name: string) => boolean): boolean {
   return call.args.some((arg) => !isOption(arg) && !scripts.includes(arg) && isTarget(arg.text));
 }
 
+/** Whether a word only says which lines of a file to take, as in `grep -v "^OLD_FLAG="`. */
+function onlyPicks({ executable, args }: Call, word: Word): boolean {
+  const { text } = word;
+  if (/^[efz]?grep$/.test(executable))
+    return !HAS_VALUE.test(text) && (/^\^?#/.test(text) || !/\s/.test(text));
+  if (!/^g?awk$/.test(executable) || word !== args.find((arg) => /[{}/$]/.test(arg.text)))
+    return false;
+  const parts = [...text.matchAll(/"((?:[^"\\]|\\.)*)"|\/((?:[^/\\\n]|\\.)+)\//g)];
+  return parts.every(([, said, pattern = '']) =>
+    said === undefined ? !HAS_VALUE.test(pattern) : NO_VALUE.test(said),
+  );
+}
+
 /** The words of a call that may hold what goes into the file. */
 function textsOf(
   command: string,
@@ -462,16 +479,18 @@ function textsOf(
         : undefined;
       out.push({ from: words[0]?.from ?? word.from, to: word.to, sure: true, fixed: true, parts });
     }
-  } else if (call && editsInPlace(call)) {
+  } else if (call && (editsInPlace(call) || /^g?sed$/.test(call.executable))) {
     for (const { text, from, to } of editScripts(call))
-      if (!ONLY_DELETES.test(text)) out.push({ from, to, text: mark, sure: true, fixed: true });
+      if (!ONLY_DELETES.test(text) || HAS_VALUE.test(text))
+        out.push({ from, to, text: mark, sure: true, fixed: true });
   } else if (!call || !OF_FILES_ONLY.test(call.executable))
     for (const word of stage.words)
       if (
         word.quoted &&
         /[\s=:]/.test(word.text) &&
         !isSensitiveShellWord(word.text) &&
-        !namesFiles(word.text)
+        !namesFiles(word.text) &&
+        !(call && onlyPicks(call, word))
       ) {
         const { from, to } = word;
         const sure = PRINTS_ITS_TEXT.test(call?.executable ?? '') || undefined;
