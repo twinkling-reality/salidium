@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeCodeAdapter } from '@salidium/adapter-claude-code';
@@ -344,6 +344,25 @@ describe.each([
     expect(asked).toHaveLength(2);
   });
 
+  it('that ended while another one was explained waits for its other way too', async () => {
+    const told = provider();
+    registry.ingest(told.id, [...told.ASK, ...told.ask, ...told.found]);
+    registry.ingest(told.id, told.DONE);
+    vi.advanceTimersByTime(OTHER_WAY_MS);
+    // Both ways have told the first end by now, which would be a reason to ask once more.
+    registry.ingest(told.id, told.done);
+    registry.ingest(told.id, told.NEXT_ASK);
+    registry.ingest(told.id, told.NEXT_DONE);
+    await answered();
+    expect(asked).toHaveLength(1);
+    registry.ingest(told.id, [...told.nextAsk, ...told.nextFound, ...told.nextDone]);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain(NEXT_FOUND);
+    await answered();
+    await never();
+    expect(asked).toHaveLength(2);
+  });
+
   it('is what its call is about, also when the next request came right behind it', async () => {
     const told = provider();
     registry.ingest(told.id, [...told.ASK, ...told.ask, ...told.found]);
@@ -476,25 +495,35 @@ describe.each([
     },
   );
 
-  it.each(['before', 'during'])('is one call with a restart %s it', async (when) => {
+  it.each([
+    ['a restart before', undefined],
+    ['a restart during', 'failed'],
+    ['the death of the daemon during', 'failed'],
+  ])('is one call with %s it', async (what, status) => {
     const told = provider();
     registry.ingest(told.id, [...told.ASK, ...told.ask, ...told.found]);
     registry.ingest(told.id, told.done);
-    if (when === 'during') {
+    if (status) {
       vi.advanceTimersByTime(OTHER_WAY_MS);
       expect(asked).toHaveLength(1);
       // Long enough for the row to be written. Then the daemon ends without an answer.
       vi.advanceTimersByTime(1000);
     }
-    registry.close();
+    if (what.startsWith('the death')) {
+      // What it writes when it ends in order is missing in what stood on the disk before.
+      for (const part of ['db', 'db-wal'])
+        copyFileSync(join(home, part), join(home, `left-${part}`));
+      registry.close();
+      store.close();
+      store = new SqliteStore(join(home, 'left-db'));
+    } else registry.close();
     registry = started('turn', at(10.1));
     // No call is under way any more, so nobody may be told to wait for it.
-    const { explanationStatus } = registry.readSession(told.id)?.summary ?? {};
-    expect(explanationStatus).toBe(when === 'during' ? 'failed' : undefined);
+    expect(registry.readSession(told.id)?.summary.explanationStatus).toBe(status);
     registry.ingest(told.id, told.DONE);
     await never();
     expect(asked).toHaveLength(1);
-    if (when === 'before') await answered();
+    if (!status) await answered();
     registry.ingest(told.id, told.NEXT_ASK);
     registry.ingest(told.id, told.NEXT_DONE);
     registry.ingest(told.id, [...told.nextAsk, ...told.nextDone]);
