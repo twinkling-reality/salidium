@@ -279,6 +279,7 @@ export async function runReingestCommand(arg: string | undefined, argv: string[]
   const store = new SqliteStore(db);
   let queued = 0;
   let missing = 0;
+  let named = '';
   try {
     const sources = store.reingestSources();
     let matching = sources;
@@ -297,6 +298,7 @@ export async function runReingestCommand(arg: string | undefined, argv: string[]
         return 1;
       }
       const { id } = pick.session;
+      named = ` of ${sessionLine(pick.session)}`;
       matching = sources.filter((s) => s.sessionId === id);
     }
     if (matching.length === 0) {
@@ -317,7 +319,7 @@ export async function runReingestCommand(arg: string | undefined, argv: string[]
     store.close();
   }
   process.stdout.write(
-    `${queued} session file${queued === 1 ? '' : 's'} queued for durable re-ingestion on the next daemon start.\n`,
+    `${queued} session file${queued === 1 ? '' : 's'}${named} queued for durable re-ingestion on the next daemon start.\n`,
   );
   if (missing > 0)
     process.stdout.write(

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -22,24 +23,25 @@ const { runVerifyCommand } = await import('./verify.ts');
 const LOGIN = 'claude-code:aaaa1111-0000-4000-8000-00000000beef';
 const NOTES = 'codex:aaaa2222-0000-4000-8000-00000000cafe';
 const MENU = 'claude-code:bbbb3333-0000-4000-8000-00000000f00d';
-const SESSIONS = [
+/** One that Salidium does not hold, although another session ran in a folder with its id. */
+const GONE = 'claude-code:dddd5555-0000-4000-8000-000000000bad';
+const SESSIONS: (readonly [id: string, title: string, cwd?: string])[] = [
   [LOGIN, 'Fix the login'],
   [NOTES, 'Tidy the notes'],
   [MENU, 'Widen the menu'],
-] as const;
+];
 const db = join(home, 'salidium.db');
 let output = '';
 
-beforeEach(() => {
-  mkdirSync(home, { recursive: true, mode: 0o700 });
+function record(sessions: typeof SESSIONS): void {
   const store = new SqliteStore(db);
-  for (const [id, title] of SESSIONS) {
+  for (const [id, title, cwd = `/work/${title.split(' ').at(-1)}`] of sessions) {
     const [provider = '', providerSessionId = ''] = id.split(':');
     const b = new EventBuilder(id);
     const events = [
-      b.sessionStarted(`/work/${title.split(' ').at(-1)}`),
+      b.sessionStarted(cwd),
       b.turnStarted(title),
-      ...b.edit(`e-${id}`, `/work/${title.split(' ').at(-1)}/a.ts`, 3, 1),
+      ...b.edit(`e-${id}`, `${cwd}/a.ts`, 3, 1),
       b.turnEnded('Done.'),
       b.sessionEnded(),
     ];
@@ -52,6 +54,11 @@ beforeEach(() => {
     store.upsertSource({ path, sessionId: id, provider, inode: 1, byteOffset: 0, lineNo: 0 });
   }
   store.close();
+}
+
+beforeEach(() => {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  record(SESSIONS);
   output = '';
   for (const stream of [process.stdout, process.stderr])
     vi.spyOn(stream, 'write').mockImplementation((chunk) => {
@@ -89,6 +96,19 @@ const askAgent = (sessionId: string) => {
   output += answer.result.content[0]?.text ?? '';
   return answer.result.isError ? 1 : 0;
 };
+function gitRepository(): string {
+  const repo = join(home, 'repo');
+  mkdirSync(repo);
+  writeFileSync(join(repo, 'a.mjs'), 'export const a = 1;\n');
+  const git = (...args: string[]) =>
+    spawnSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@example.test', ...args], {
+      cwd: repo,
+    });
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-q', '-m', 'first');
+  return repo;
+}
 const check = (named: string) => runCheckSessionCommand(named, ['check-session', named], { home });
 
 /** Every command that takes a session, apart from `show`, which needs a daemon. */
@@ -107,7 +127,7 @@ describe('a session in a command', () => {
       output = '';
       const code = await run(named);
       expect(code, output).toBe(name === 'forget without --yes' ? 2 : 0);
-      if (name !== 'reingest') expect(output).toContain(MENU);
+      expect(output).toContain(MENU);
       if (name === 'forget') break;
     }
   });
@@ -131,6 +151,46 @@ describe('a session in a command', () => {
     expect(await run('dddd4444')).toBe(1);
     expect(output.trimEnd()).toBe('no session matching dddd4444, by id, name, repository or path');
     expect(ids()).toHaveLength(3);
+  });
+
+  it.each(COMMANDS)('%s never takes another session for a whole id', async (_name, run) => {
+    record([
+      ['claude-code:cccc4444-0000-4000-8000-00000000d00d', 'Sort it', `/tmp/${GONE.slice(12)}/pad`],
+    ]);
+    for (const named of [GONE, GONE.slice(12), GONE.slice(12).toUpperCase()]) {
+      output = '';
+      expect(await run(named), output).toBe(1);
+      expect(output).toContain(`no session matching ${named},`);
+    }
+    expect(ids()).toHaveLength(4);
+    expect(read((store) => store.pendingReingestJobs())).toEqual([]);
+  });
+
+  it.each([
+    ['a session that Salidium has not read yet', GONE, GONE],
+    ['a word that another session has in its name', 'widen', 'widen'],
+    ['a part of the id of one it has', 'bbbb3333', MENU],
+  ])('`verify --session` writes its result to %s as that one', async (_what, named, id) => {
+    record([
+      ['claude-code:cccc4444-0000-4000-8000-00000000d00d', 'Sort it', `/tmp/${GONE.slice(12)}/pad`],
+    ]);
+    const repo = gitRepository();
+    output = '';
+    await runVerifyCommand([repo, `--session=${named}`, '--json'], { home, cwd: repo });
+    expect(JSON.parse(output)).toMatchObject({ attribution: { recorded: true, sessionId: id } });
+  });
+
+  it('is not found by the short id of another session that its folder or its name holds', async () => {
+    record([
+      ['claude-code:cccc4444-0000-4000-8000-00000000d00d', `Go on with ${GONE.slice(12)}`],
+      ['claude-code:cccc5555-0000-4000-8000-00000000d00e', 'Sort it', `/tmp/${GONE.slice(12)}/pad`],
+    ]);
+    for (const named of ['dddd5555', '00000bad', '4000-8000']) {
+      output = '';
+      expect(await runPinCommand('pin', named), output).toBe(1);
+      expect(output).toContain(`no session matching ${named},`);
+    }
+    expect(await runPinCommand('pin', 'go on')).toBe(0);
   });
 
   it('is found by an agent by its id alone, without the names of other work', () => {

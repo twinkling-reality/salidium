@@ -41,7 +41,12 @@ import {
   type VerifiedTestRunRecord,
 } from '@salidium/engine';
 import { isTestLikePath, safeRelPath, scrubText } from '@salidium/views';
-import { findStoredSession, sessionNotPicked } from '../showSession.ts';
+import {
+  findStoredSession,
+  type SessionPick,
+  type SessionRow,
+  sessionNotPicked,
+} from '../showSession.ts';
 import type { EngineCliIo, EngineCliOptions } from './engineCli.ts';
 import {
   engineDataDirs,
@@ -164,6 +169,15 @@ function getFlagValue(argv: readonly string[], name: string): string | undefined
     if (token === name && i + 1 < argv.length) return argv[i + 1];
   }
   return undefined;
+}
+
+function sessionInStore(db: string, wanted: string): SessionPick<SessionRow> {
+  const store = new SqliteStore(db, { readOnly: true });
+  try {
+    return findStoredSession(store, wanted);
+  } finally {
+    store.close();
+  }
 }
 
 function positionalVerifyArgs(argv: readonly string[]): string[] {
@@ -764,19 +778,17 @@ export async function runVerifyCommand(
 
   const { db } = daemonPaths(home);
   if (namedSession && existsSync(db)) {
-    const store = new SqliteStore(db, { readOnly: true });
-    try {
-      const pick = findStoredSession(store, namedSession);
+    const pick = sessionInStore(db, namedSession);
+    // An agent may name the session it is in before Salidium has read anything of it, so what fits
+    // no id stays as it is.
+    if (pick.kind !== 'none' && pick.by !== 'words') {
       if (pick.kind === 'several') {
         const msg = sessionNotPicked(namedSession, pick).trimEnd();
         if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
         else io.err(`${msg}\n`);
         return 2;
       }
-      // An agent may name the session it is in before Salidium has read anything of it.
-      if (pick.kind === 'one') sessionFlag = pick.session.id;
-    } finally {
-      store.close();
+      sessionFlag = pick.session.id;
     }
   }
 

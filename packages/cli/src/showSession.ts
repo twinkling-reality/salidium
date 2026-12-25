@@ -34,10 +34,12 @@ export function providerDisplayName(
 
 /** The shortest text that is read as a part of an id. Git reads a commit the same way. */
 const SHORTEST_ID_PART = 4;
+/** An id of Claude Code or Codex. It can stand in the name or the folder of another session too. */
+const ID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 const LISTED = 5;
 
 export type SessionRow = Pick<SessionSummary, 'id'> &
-  Partial<Pick<SessionSummary, 'title' | 'cwd'>>;
+  Partial<Pick<SessionSummary, 'title' | 'cwd' | 'repoRoot'>>;
 
 export type SessionPick<T extends SessionRow> =
   | { kind: 'one'; session: T; by: 'id' | 'words' }
@@ -48,7 +50,8 @@ export type SessionPick<T extends SessionRow> =
 /**
  * Which session a person named, out of the rows a search for that text returned, newest first. An id
  * wins, whole or its start or end, because that is what a page or another command shows. Only then do
- * the words count that the search found in the name, the repository or the path.
+ * the words count that the search found in the name, the repository or the path. An id in there is not
+ * of that session but of another, which may be forgotten or not read yet, so it is no word.
  */
 export function pickSession<T extends SessionRow>(
   found: readonly T[],
@@ -63,12 +66,18 @@ export function pickSession<T extends SessionRow>(
     part.length < SHORTEST_ID_PART
       ? []
       : rows.filter((row) => own(row).startsWith(part) || own(row).endsWith(part));
+  const words = provider ? [] : rows.filter((row) => hasWords(row, part));
   const byId = whole.length > 0 ? whole : partly;
-  const sessions = byId.length > 0 ? byId : rows;
+  const sessions = byId.length > 0 ? byId : words;
   const by = byId.length > 0 ? 'id' : 'words';
   const [session] = sessions;
   if (!session) return { kind: 'none' };
   return sessions.length === 1 ? { kind: 'one', session, by } : { kind: 'several', sessions, by };
+}
+
+function hasWords({ title, repoRoot, cwd }: SessionRow, wanted: string): boolean {
+  const text = [title, repoRoot, cwd].join(' ').replace(ID, ' ').toLowerCase();
+  return wanted.split(/\s+/).every((word) => text.includes(word));
 }
 
 /** The same search as `salidium show`, for a command that reads the store itself. */

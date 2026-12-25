@@ -66,7 +66,16 @@ describe('which session a person named', () => {
   it('uses the words only when no id fits, and says so', () => {
     expect(pickSession([second], 'notes')).toEqual({ kind: 'one', session: second, by: 'words' });
     // Three letters are a word. An id that happens to start with them is not what was meant.
-    expect(pickSession(rows, 'aaa')).toEqual({ kind: 'several', sessions: rows, by: 'words' });
+    expect(pickSession(rows, 'aaa')).toEqual({ kind: 'one', session: second, by: 'words' });
+  });
+
+  it('never reads a whole id as words, although another session has it in its name or path', () => {
+    for (const text of [
+      'dddd5555-0000-4000-8000-000000000bad',
+      'claude-code:dddd5555-0000-4000-8000-000000000bad',
+      'claude-code:notes',
+    ])
+      expect(pickSession([first], text), text).toEqual({ kind: 'none' });
   });
 
   it('never takes the session of another agent for the one that was named', () => {
