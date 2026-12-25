@@ -227,9 +227,17 @@ export interface Apart {
 export interface Facts {
   /**
    * 'waits': no check ran, and one waits for a permission. 'unanswered': one did, and no answer is
-   * recorded. 'refused': one was not permitted.
+   * recorded. 'refused': one was not permitted. 'blocked': a hook kept it from beginning.
    */
-  known: 'runs' | 'waits' | 'unanswered' | 'refused' | 'no-check' | 'no-command' | 'nothing';
+  known:
+    | 'runs'
+    | 'waits'
+    | 'unanswered'
+    | 'refused'
+    | 'blocked'
+    | 'no-check'
+    | 'no-command'
+    | 'nothing';
   /** The last run of each check, failed ones first. */
   runs: Run[];
   more: number;
@@ -573,12 +581,13 @@ export interface WayStep {
   name?: string;
   command?: string;
   path?: string;
-  /** 'maybe-refused': as in `Why`. */
+  /** 'blocked': by a hook. 'maybe-refused': as in `Why`. */
   how:
     | 'done'
     | 'failed'
     | 'interrupted'
     | 'refused'
+    | 'blocked'
     | 'maybe-refused'
     | 'not-applied'
     | 'open'

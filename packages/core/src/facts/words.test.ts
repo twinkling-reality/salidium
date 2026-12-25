@@ -395,7 +395,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'Salidium could not determine the result of this run, npm test at 08:44.',
       'No tests ran.',
       'The command exceeded its time limit.',
-      'The command was interrupted before it finished.',
+      'The command was interrupted, and no end of this check is recorded.',
       'The output was not kept, because the command read a file that can hold credentials.',
       'The check did not start. Its script or program was not found.',
     ],
@@ -408,7 +408,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     blind: [
       'The output was not kept, because the command read a file that can hold credentials.',
       'The check did not start. Its script or program was not found.',
-      'The command was interrupted before it finished.',
+      'The command was interrupted, and no end of this check is recorded.',
       'The command exceeded its time limit.',
       'No tests ran.',
       ...Array(2).fill('The command exceeded its time limit.'),
@@ -1065,7 +1065,7 @@ describe('a run', () => {
       say.notes(passed, { ...run, end: 'unknown', counts, why } as Run);
     expect([notes('timeout'), notes('broken'), notes('unread')].flat()).toEqual([
       'The command exceeded its time limit, so these numbers may not be the final result.',
-      'The command was interrupted before it finished, so these numbers may not be the final result.',
+      'The command was interrupted, so these numbers may not be the final result.',
       'The recorded output is incomplete, so these numbers may not be the final result.',
     ]);
     expect(notes('empty', { skipped: 3 })).toEqual(['No tests ran.']);
@@ -1147,7 +1147,7 @@ describe('a run', () => {
   it('counts one further try as once more', () => {
     const again = { times: 1, at: '2026-12-24T09:50:00.000Z', why: 'broken' as const };
     expect(say.again({ ...run, again }, shown(passed))).toBe(
-      'The same check ran once more at 09:50. The command was interrupted before it finished.',
+      'The same check ran once more at 09:50. The command was interrupted, and no end of this check is recorded.',
     );
   });
 

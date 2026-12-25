@@ -93,7 +93,7 @@ const HOW: Record<Activity['status'], WayStep['how']> = {
 };
 
 function howOf(call: Activity, { told, refused }: Seen): WayStep['how'] {
-  if (isRefused(call)) return 'refused';
+  if (isRefused(call)) return call.byHook ? 'blocked' : 'refused';
   if (refused.has(call.callId)) return 'not-applied';
   if (refusesPatch(call)) return 'failed';
   const { status, input, exit, failureCause } = call;

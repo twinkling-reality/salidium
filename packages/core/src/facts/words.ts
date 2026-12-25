@@ -415,7 +415,7 @@ const limitsOf = (run: ShortRun): Limits => {
     why === 'timeout'
       ? 'The command exceeded its time limit'
       : why === 'broken'
-        ? 'The command was interrupted before it finished'
+        ? 'The command was interrupted'
         : 'The recorded output is incomplete';
   const partly = `${over}, so these numbers may not be the final result.`;
   const contrary = 'The records of this run contradict each other.';
@@ -553,7 +553,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       case 'timeout':
         return 'The command exceeded its time limit.';
       case 'broken':
-        return 'The command was interrupted before it finished.';
+        return 'The command was interrupted, and no end of this check is recorded.';
       case 'maybe-refused':
         return 'The command was interrupted or not permitted. The record does not show which.';
       default:
@@ -570,6 +570,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       waits: 'A check is waiting for your permission. None has run yet.',
       unanswered: 'A check was waiting for your permission. No run is recorded.',
       refused: 'A check was not permitted. None has run.',
+      blocked: 'A check was blocked by a hook. None has run.',
       'no-check': 'Salidium recognizes none of the recorded commands as a test or other check.',
       'no-command': 'No commands are recorded.',
       nothing: 'No commands and no changes are recorded.',
@@ -1301,6 +1302,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           failed: exit && !runs.length ? undefined : 'failed',
           interrupted: 'interrupted',
           refused: 'not permitted',
+          blocked: 'blocked by a hook',
           'maybe-refused': 'interrupted or not permitted; the record does not show which',
           'not-applied': 'not applied',
           open: paused

@@ -52,7 +52,7 @@ const NOT_FINAL = 'so these numbers may not be the final result.';
 describe('a run that printed failed tests and did not come to its end', () => {
   it.each<[string, Partial<CommandResult>, string]>([
     ['hit its time limit', { timedOut: true }, 'The command exceeded its time limit'],
-    ['was interrupted', { interrupted: true }, 'The command was interrupted before it finished'],
+    ['was interrupted', { interrupted: true }, 'The command was interrupted'],
   ])('is the last run when it %s, and not an older one that passed', (_, how, why) => {
     const { group, line, runs } = told((b) => [
       b.command('c1', RUN, PASSED, { exitCode: 0 }),

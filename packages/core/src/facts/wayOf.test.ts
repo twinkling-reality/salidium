@@ -1,6 +1,7 @@
 import type {
   PageWay,
   StoredEvent,
+  StoredEventOf,
   ToolFailureCause,
   WayEntry,
   WayHelper,
@@ -196,7 +197,8 @@ describe('a report that two versions of Salidium stored', () => {
 
 describe('how a step ended', () => {
   it('is what is recorded about it', () => {
-    const failed = (cause: ToolFailureCause, code?: number) =>
+    type More = Partial<Pick<StoredEventOf<'tool.failed'>, 'maybeRefused' | 'byHook' | 'exit'>>;
+    const failed = (cause: ToolFailureCause, more: More = {}) =>
       onlyStep((b) => [
         b.turnStarted('x'),
         b.toolCalled('c1', 'Bash', { kind: 'command', command: 'rm -r build' }),
@@ -207,7 +209,7 @@ describe('how a step ended', () => {
           toolName: 'Bash',
           errorExcerpt: 'No',
           cause,
-          ...(code ? { exit: { code, observation: 'explicit' } } : {}),
+          ...more,
           interrupted: false,
           turnId: 'p1',
         }),
@@ -217,8 +219,12 @@ describe('how a step ended', () => {
       'refused',
       'failed',
     ]);
-    const codes = [undefined, 137, 3].map((code) => failed('interrupted', code));
+    const codes = [undefined, 137, 3].map((code) =>
+      failed('interrupted', code ? { exit: { code, observation: 'explicit' } } : {}),
+    );
     expect(codes).toEqual(['interrupted', 'interrupted', 'failed']);
+    expect(failed('denied', { byHook: true })).toBe('blocked');
+    expect(failed('interrupted', { maybeRefused: true })).toBe('maybe-refused');
     const open = onlyStep((b) => [
       b.turnStarted('x'),
       b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run dev' }),

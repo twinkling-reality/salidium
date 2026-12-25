@@ -1199,10 +1199,12 @@ function cameAfter(
   others: ReturnType<typeof theirsOf>,
   size: Size,
 ): After {
-  const { is } = run;
+  const { is, why, counts } = run;
   const { pauses = [], perhapsPaused = [] } = around;
+  // Nobody knows how far a command came that was interrupted, unless this check printed its numbers.
+  const isCutShort = !counts && (why === 'broken' || why === 'maybe-refused');
   // Where nobody knows which step failed, the run is all of the command, and none came later.
-  const ends = run.among ? Number.POSITIVE_INFINITY : (is.place ?? 0);
+  const ends = run.among || isCutShort ? Number.POSITIVE_INFINITY : (is.place ?? 0);
   const later = work.sure.filter((file) => !beganAfter(is, file));
   const unread = work.unread.filter((one) =>
     one.callId === is.callId
@@ -1213,7 +1215,11 @@ function cameAfter(
   const guessed = most(
     [
       ...work.sure.filter((file) => told.has(file.path) && beganAfter(is, file)),
-      ...work.perhaps.filter((file) => told.has(file.path) || !beganAfter(is, file)),
+      ...work.perhaps.filter(
+        (file) =>
+          (told.has(file.path) || !beganAfter(is, file)) &&
+          !(isCutShort && file.lastCallId === is.callId),
+      ),
     ],
     size.list,
   );

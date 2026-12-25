@@ -379,6 +379,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     return command === undefined ? [] : [{ isCut: !isKnown && isCut(command) }];
   });
   const hasRun = last.length > 0;
+  const refused = hasRun ? [] : calls.filter((call) => isRefused(call) && checkIn(state, call));
   const changed = new Map(sure.map((file) => [pathIn(state, file.path), file.lastChangedAt]));
   const taken = theirsOf(hasRun ? [] : (around.others ?? []), work.own)(
     n,
@@ -401,8 +402,10 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
           ? status === 'waits'
             ? 'waits'
             : 'unanswered'
-          : calls.some((call) => isRefused(call) && checkIn(state, call))
-            ? 'refused'
+          : refused.length
+            ? refused.every(({ byHook }) => byHook)
+              ? 'blocked'
+              : 'refused'
             : commands.length
               ? 'no-check'
               : calls.length || sure.length

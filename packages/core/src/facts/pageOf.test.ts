@@ -387,7 +387,7 @@ describe('a check that did not run', () => {
     b.command('c0', 'ls', '', { exitCode: 0 }),
     b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npx vitest run' }, 'Run the tests'),
   ];
-  const refused = (cause: 'rejected' | 'denied') =>
+  const refused = (cause: 'rejected' | 'denied', more: { byHook?: true } = {}) =>
     sessionFrom(
       doing((b) => [
         ...calls(b),
@@ -398,6 +398,7 @@ describe('a check that did not run', () => {
           toolName: 'Bash',
           errorExcerpt: 'No',
           cause,
+          ...more,
           interrupted: false,
           turnId: 'p1',
         }),
@@ -410,6 +411,13 @@ describe('a check that did not run', () => {
     expect(say.none(session.page.facts)).toBe('A check was not permitted. None has run.');
     expect(session.row.started).toBeUndefined();
     expect(say.fact(session.row, LATER)).toBe('A check was not permitted. None has run.');
+  });
+
+  it('says that a hook blocked it, and nobody else', () => {
+    const { page, row } = refused('denied', { byHook: true });
+    expect(page.facts).toMatchObject({ known: 'blocked', runs: [], started: [] });
+    const text = 'A check was blocked by a hook. None has run.';
+    expect([say.none(page.facts), say.fact(row, LATER)]).toEqual([text, text]);
   });
 
   it('waits when it needs a permission', () => {
@@ -717,6 +725,25 @@ describe('the last run of each check', () => {
     expect(why({ exit: code, outputExcerpt: 'No test files found, exiting with code 0' })).toBe(
       'empty',
     );
+  });
+
+  it('says of a stopped check that it was perhaps refused, unless the hooks tell otherwise', () => {
+    /** A record of a stopped call that reads the same for one that was refused. */
+    const why = (hooked: boolean, ...asked: string[]) =>
+      pageFrom(
+        doing((b) => {
+          const call = b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm test' }, 'Test');
+          const source = { provider: 'claude-code', channel: 'hook' } as const;
+          const requests = asked.map((title) => b.permission('Bash', title));
+          const end = { ...b.toolFailed('c1', 'Bash', '', undefined, true), maybeRefused: true };
+          return [hooked ? { ...call, source } : call, ...requests, end as StoredEvent];
+        }),
+      ).facts.runs[0]?.why;
+    expect(why(false)).toBe('maybe-refused');
+    expect(why(true)).toBe('broken');
+    expect(why(true, 'Test')).toBe('maybe-refused');
+    // A hook of the person can change the words of a call before anybody is asked.
+    expect(why(true, 'Test, as a hook has changed it')).toBe('maybe-refused');
   });
 
   it('does not say that a run was broken off when two records contradict each other', () => {
@@ -2694,7 +2721,9 @@ describe('what goes on in the background', () => {
     expect(page.facts.started).toEqual([]);
     expect(page.facts.runs).toMatchObject([{ check: 'npm test', end: 'unknown', why: 'broken' }]);
     const [run] = page.facts.runs;
-    expect(run && say.why(page, run)).toBe('The command was interrupted before it finished.');
+    expect(run && say.why(page, run)).toBe(
+      'The command was interrupted, and no end of this check is recorded.',
+    );
   });
 
   it('is named short, and what stands elsewhere is not named twice', () => {
