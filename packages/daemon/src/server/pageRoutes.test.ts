@@ -546,22 +546,30 @@ describe('the search over HTTP', () => {
 
   it('looks into as many words at once in a large store as in a small one', async () => {
     const words = 'one line of what an agent said and did\n'.repeat(400);
-    const cost = async (sessions: number) => {
+    const fill = (sessions: number) => {
       add('s', sessions, DAY);
       store.transaction(() => {
         for (let i = 0; i < sessions; i += 1) store.pages.writeWords(`s${i}`, { seq: 3, words });
       });
+    };
+    const cost = async () => {
       const times = [];
       for (let i = 0; i < 5; i += 1) {
-        const before = process.cpuUsage();
+        const before = process.threadCpuUsage();
         expect(await find('anchor')).toMatchObject({ of: 250, waiting: 0 });
-        const { user, system } = process.cpuUsage(before);
+        const { user, system } = process.threadCpuUsage(before);
         times.push(user + system);
       }
       return Math.min(...times);
     };
-    const small = await cost(300);
-    expect((await cost(3_000)) / small).toBeLessThan(4);
+    fill(300);
+    const small = await cost();
+    fill(3_000);
+    // A look into all words costs ten times as much each time, a busy machine makes one round long.
+    let grown = Number.POSITIVE_INFINITY;
+    for (let round = 0; round < 3 && grown >= 3; round += 1)
+      grown = Math.min(grown, (await cost()) / small);
+    expect(grown).toBeLessThan(3);
   });
 
   it('tells the truth of a session that changes while the search goes on', async () => {
