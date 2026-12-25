@@ -521,6 +521,56 @@ describe('when it is not offered', () => {
     expect(reason({ folder: '/tmp' })).toBe('wide-folder');
   });
 
+  it('keeps out of the conversations in every other folder that Salidium reads', () => {
+    const at = (path: string, more: object) => {
+      mkdirSync(path, { recursive: true });
+      return reason(
+        { folder: path },
+        {},
+        { environment: { ...hands.computer.environment, ...more } },
+      );
+    };
+    const data = join(folder, 'data');
+    const store = join(data, 'opencode', 'opencode.db');
+    for (const dir of [join(data, 'opencode'), join(data, 'claude', 'projects')])
+      mkdirSync(dir, { recursive: true });
+    writeFileSync(store, '');
+    mkdirSync(join(data, 'codex'));
+    for (const more of [
+      { SALIDIUM_EXTRA_CODEX_HOMES: join(data, 'codex') },
+      { SALIDIUM_EXTRA_CLAUDE_DIRS: join(data, 'claude', 'projects') },
+      { SALIDIUM_EXTRA_OPENCODE_STORES: store },
+      { XDG_DATA_HOME: data },
+    ])
+      expect([more, at(folder, more)]).toEqual([more, 'wide-folder']);
+    const codex = { SALIDIUM_EXTRA_CODEX_HOMES: join(data, 'codex') };
+    expect(at(join(data, 'codex', 'archived_sessions'), codex)).toBe('wide-folder');
+    expect(at(join(data, 'codex', 'worktrees', '1'), codex)).toBeUndefined();
+  });
+
+  it('is offered only where the other agent has the login of the session', () => {
+    const { userHome, environment } = hands.computer;
+    const work = join(userHome, '.claude-work');
+    mkdirSync(join(work, 'projects'), { recursive: true });
+    const own = join(userHome, '.claude');
+    const extra = {
+      environment: { ...environment, SALIDIUM_EXTRA_CLAUDE_DIRS: join(work, 'projects') },
+    };
+    expect(reason({ claudeFolder: own })).toBeUndefined();
+    expect(reason({ claudeFolder: own }, {}, extra)).toBeUndefined();
+    expect(reason({ claudeFolder: work }, {}, extra)).toBe('other-service');
+    expect(reason({}, {}, extra)).toBe('other-service');
+    // A gateway there counts as well.
+    writeFileSync(join(work, 'settings.json'), '{"apiKeyHelper":"/bin/key"}');
+    expect(reason({ claudeFolder: own }, {}, extra)).toBe('other-service');
+  });
+
+  it.runIf(existsSync('/System/Volumes/Data/Users'))('knows a folder by its long name', () => {
+    expect(reason({ folder: join('/System/Volumes/Data', hands.computer.userHome) })).toBe(
+      'wide-folder',
+    );
+  });
+
   it('says that the program opens nothing below a folder with such a name', () => {
     const named = (...names: string[]) => {
       const path = join(root, 'work', ...names);

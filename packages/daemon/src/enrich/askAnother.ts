@@ -4,7 +4,9 @@ import { open } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { claudeCodeConfigDir, extraClaudeDirs } from '@salidium/adapter-claude-code';
+import { codexHomes } from '@salidium/adapter-codex';
 import { resolveTrustedExecutable } from '@salidium/adapter-kit';
+import { openCodeStorePaths } from '@salidium/adapter-opencode';
 import { createRedactor, isRefusedRead, refusedReads } from '@salidium/core';
 import { inOneLine, visible, wordsIn } from '@salidium/core/facts';
 import type { Ask, Heard, PageTurn, SessionPage, StoredEvent } from '@salidium/protocol';
@@ -91,6 +93,8 @@ export interface AskedSession {
   folder?: string;
   /** The folder in which it was started, when that is another one. */
   startedIn?: string;
+  /** The folder of Claude Code with its record, such as `~/.claude`. Each has a login of its own. */
+  claudeFolder?: string;
   /** The model it named last, as it is recorded. */
   model?: string;
   /** Whether anything of the conversation is recorded. */
@@ -116,9 +120,10 @@ function fileMark(path: string): string {
 const askProgram = (environment: NodeJS.ProcessEnv, folder: string) =>
   resolveTrustedExecutable(PROGRAM, { environment, untrustedRoots: [process.cwd(), folder] });
 
+/** The same folder has the same name, also when macOS names it from the volume on. */
 function realPath(path: string): string {
   try {
-    return realpathSync.native(path);
+    return realpathSync.native(path).replace(/^\/System\/Volumes\/Data(?=\/)/, '');
   } catch {
     return resolve(path);
   }
@@ -136,18 +141,36 @@ function wayInto(folder: string, path: string): string | undefined {
  */
 const HELD_BACK = /~\d|[. ](?:\/|$)|(?:^|\/)[^/]*\.(?:con|prn|aux|nul|com\d|lpt\d)(?:\/|$)/i;
 
+/** The daemon's own folder of Claude Code, then the extra ones. Those can be named by `projects`. */
+const claudeFolders = ({ userHome, environment }: Computer): [string, ...string[]] => [
+  claudeCodeConfigDir(userHome, environment),
+  ...extraClaudeDirs(environment).map((dir) => dir.replace(/\/projects\/*$/, '')),
+];
+
+/** Whether its record lies where the other agent would sign in. */
+function hasOwnLogin({ claudeFolder }: AskedSession, computer: Computer): boolean {
+  const [own, ...extra] = claudeFolders(computer);
+  return claudeFolder ? realPath(claudeFolder) === realPath(own) : extra.length === 0;
+}
+
 /** The lock opens the whole folder, so none may hold the home folder or other conversations. */
-function isWide(folder: string, { userHome, home, environment }: Computer): boolean {
-  const claude = [claudeCodeConfigDir(userHome, environment), ...extraClaudeDirs(environment)];
-  const codex = environment.CODEX_HOME || join(userHome, '.codex');
-  const records = [home, join(codex, 'sessions'), ...claude.map((dir) => join(dir, 'projects'))];
+function isWide(folder: string, computer: Computer): boolean {
+  const { userHome, home, environment } = computer;
+  const claude = claudeFolders(computer);
+  const codex = codexHomes(userHome, environment);
+  const records = [
+    home,
+    ...claude.map((dir) => join(dir, 'projects')),
+    ...codex.flatMap((dir) => [join(dir, 'sessions'), join(dir, 'archived_sessions')]),
+    ...openCodeStorePaths(userHome, environment),
+  ];
   // Where Claude Code keeps what the commands of every project printed. Projects lie in it as well.
   const temporary = ['/tmp', environment.CLAUDE_CODE_TMPDIR ?? '/tmp'].map((dir) =>
     join(realPath(dir), `claude-${userInfo().uid}`),
   );
   const real = realPath(folder);
   return (
-    [userHome, codex, ...claude, ...temporary, ...records].some(
+    [userHome, ...codex, ...claude, ...temporary, ...records].some(
       (path) => wayInto(real, realPath(path)) !== undefined,
     ) || records.some((path) => wayInto(realPath(path), real) !== undefined)
   );
@@ -211,13 +234,14 @@ function filesIn(folder: string): string[] {
  * Every file from which Claude Code takes settings here. The lock leaves out those of the person and
  * of the project. Those of a company still apply, also the hooks of its plugins.
  */
-function settingsFiles(folders: string[], { userHome, environment }: Computer): string[] {
+function settingsFiles(folders: string[], computer: Computer): string[] {
   const managed = '/Library/Application Support/ClaudeCode';
   const profile = 'com.anthropic.claudecode.plist';
   return [
-    ...[claudeCodeConfigDir(userHome, environment), ...extraClaudeDirs(environment)].flatMap(
-      (dir) => [join(dir, 'settings.json'), join(dir, 'remote-settings.json')],
-    ),
+    ...claudeFolders(computer).flatMap((dir) => [
+      join(dir, 'settings.json'),
+      join(dir, 'remote-settings.json'),
+    ]),
     ...folders.flatMap((folder) => [
       join(folder, '.claude', 'settings.json'),
       join(folder, '.claude', 'settings.local.json'),
@@ -231,10 +255,11 @@ function settingsFiles(folders: string[], { userHome, environment }: Computer): 
 
 /** The reason why no other agent is started for this session, or nothing. */
 export function notOffered(
-  { provider, folder, startedIn = folder, model, recorded }: AskedSession,
+  session: AskedSession,
   computer: Computer,
   asked: { paired?: boolean; localOnly?: boolean } = {},
 ): NotOffered | undefined {
+  const { provider, folder, startedIn = folder, model, recorded } = session;
   if (asked.paired) return 'paired';
   if (provider !== 'claude-code') return 'not-this-program';
   if (computer.platform !== 'darwin') return 'not-here';
@@ -247,6 +272,7 @@ export function notOffered(
   if (!program) return 'no-program';
   if (withoutLock.has(fileMark(program))) return 'no-lock';
   if (
+    !hasOwnLogin(session, computer) ||
     isOfOtherService(model) ||
     leadsElsewhere(computer.environment) ||
     settingsFiles([folder, startedIn ?? folder], computer).some(choosesService)
