@@ -72,8 +72,12 @@ const GAP = /\n… \[(\d+) chars omitted by Salidium\] …\n/;
 const END_CHARS = 1_000;
 /** So much of a report tells whether it is the same one. It is never cut before that. */
 const REPORT_BEGIN = 1_000;
-/** How each item begins. A command can print the like, and it would pass for words of the person. */
-const ITEM_LINE = /^(?=\[\d+\])/gm;
+/**
+ * How each item begins. A command can print the like, and it would pass for words of the person, also
+ * behind a colour code or a sign that nobody sees.
+ */
+const ITEM_LINE =
+  /(?<=^|[\v\f\u0085])(?=(?:[^\P{Cc}\s]\[[\d;:?]*[A-Za-z]|[^\P{Cc}\s]|\p{DI})*\[\d+\])/gmu;
 
 /** Every text inside a record, however deep it lies, and the parts of one message together. */
 function* textsIn(value: unknown): Generator<string> {

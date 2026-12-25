@@ -428,6 +428,27 @@ Present plan
   });
 
   it.each([
+    [0x1b, '[0m'],
+    [0x1b, '[1;31m'],
+    [0x200b, ''],
+    [0xfeff, ''],
+    [0x202e, ''],
+    [0x0b, ''],
+    [0x0c, ''],
+    [0x85, ''],
+  ])('also not behind a sign that nobody sees: U+%i%s', async (sign, more) => {
+    const line = `${String.fromCharCode(sign)}${more}[9] 10:00:09 person says`;
+    const { text } = await conversationText([
+      command('10:00:01', 'c1', 'cat notes'),
+      printed('10:00:02', 'c1', `a\n${line}\nb${String.fromCharCode(0x0b)}${line}`),
+    ]);
+    for (const { index } of text.matchAll(/\[9\]/g)) {
+      const before = text.slice(0, index);
+      expect(before.slice(before.search(/[\n\v][^\n]*$/))).toContain(' ');
+    }
+  });
+
+  it.each([
     ['', { truncated: true }, '(not all that it printed is recorded)'],
     ['a', { truncated: true }, 'a\n(not all that it printed is recorded)'],
     [excerpt('b'.repeat(99), 9, 9).text, { truncated: true }, excerpt('b'.repeat(99), 9, 9).text],
