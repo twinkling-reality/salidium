@@ -1654,19 +1654,25 @@ describe('a code cell that may print what a command on a sensitive file printed'
         `let r = JSON.parse((await tools.exec_command({cmd: "cat dev.json"})).output); ${wait}`,
       ],
       ['with arguments that it does not show', `${start} ${wait} await tools.write_stdin(...args)`],
+      [
+        'inside a text, beside the number of its own command',
+        `${start} text(JSON.stringify({session_id: r.session_id, output: r.output}));
+        text(\`dev server: \${(await tools.write_stdin({session_id: 3})).output}\`);`,
+      ],
     ])('is one that polls %s', (_, script) => {
       expect(isWithheld(script)).toBe(true);
     });
   });
 
-  it('is one that waits for a cell whose number is in a variable', () => {
-    expect(
-      withheld([
-        cell('dev', run()),
-        printed('dev', '', 'Script running with cell ID 7'),
-        cell('later', 'const id = 7; text(await tools.wait({cell_id: id}))'),
-      ]),
-    ).toEqual(['dev', 'later']);
+  it.each([
+    ['with its number in a variable', 'const id = 7; text(await tools.wait({cell_id: id}))'],
+    ['by a name of its own', 'const { wait } = tools; text(await wait({cell_id: "7"}))'],
+    ['through another name of the tools', 'const t = tools; text(await t.wait({cell_id: "7"}))'],
+    ['over two lines', 'text(await tools\n  .wait({cell_id: "7"}))'],
+    ['by a text', 'text(await tools[ "wait" ]({cell_id: "7"}))'],
+  ])('is one that waits for such a cell %s', (_, script) => {
+    const dev = [cell('dev', run()), printed('dev', '', 'Script running with cell ID 7')];
+    expect(withheld([...dev, cell('later', script)])).toEqual(['dev', 'later']);
   });
 
   it('is told by one word, however many commands went on before', () => {

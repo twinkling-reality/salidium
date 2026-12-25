@@ -135,11 +135,20 @@ const NUMBER =
  * `session_id: r.session_id`. Each script runs on its own, so it got that result itself.
  */
 export function polledHandles(script: string): RunningHandle[] | undefined {
-  const polls = script.match(POLL)?.length ?? 0;
+  // Only a wait for a cell names one, however the script writes the wait itself.
+  const polls = Math.max(
+    script.match(POLL)?.length ?? 0,
+    script.match(/\bcell_id\b/g)?.length ?? 0,
+  );
   if (polls === 0) return [];
   const code = script.replace(TEXT_LITERAL, (text) =>
-    /^.(?:(?:session|cell)_id|\d+).$/.test(text) ? text.slice(1, -1) : ' ',
+    /^.(?:(?:session|cell)_id|\d+|write_stdin|wait).$/.test(text) ? text.slice(1, -1) : ' ',
   );
+  // A text can hold code of its own, `${await tools.write_stdin(...)}`. What that polls is not told.
+  if (
+    (script.match(/\bwrite_stdin\b/g)?.length ?? 0) > (code.match(/\bwrite_stdin\b/g)?.length ?? 0)
+  )
+    return undefined;
   // Only the store of all scripts, or a text that is taken apart, can hold a result of another.
   if (/\b(?:load|parse|eval|Function|globalThis)\b/.test(code)) return undefined;
   const written: RunningHandle[] = [];
