@@ -615,6 +615,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     log,
     isLive: (sessionId) => registry.peek(sessionId) !== undefined,
     makeRow: (state) => pages.renewRow(state),
+    makeLiveRow: (sessionId) => pages.renewRowLater(sessionId),
     onUnreadable: (sessionId) => registry.setUnreadable(sessionId),
     isPaused: updateHasToWait,
   });

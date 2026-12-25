@@ -154,8 +154,16 @@ describe('what today’s rules withhold', () => {
     planted();
     const hasRead = await start();
     expect(await page()).toContain(WORD);
+    // An open page asks again when it hears of its session.
+    const asked: Promise<string>[] = [];
+    daemon?.registry.subscribeAnnouncements(({ id }) => {
+      if (id === ID) asked.push(page());
+    });
     hasRead();
     await isGone();
+    const shown = await Promise.all(asked);
+    expect(shown.at(-1)).toContain('Tests');
+    expect(shown.at(-1)).not.toContain(WORD);
   }, 20_000);
 
   it('is gone after a stop before the cleaning began', async () => {

@@ -481,9 +481,54 @@ describe('the rows of the session list', () => {
     store.close();
   });
 
+  it('are made by the pages for a session that somebody opened meanwhile', async () => {
+    const { store, registry, pages, make } = seeded();
+    const [, open = ''] = ALL;
+    registry.get(open);
+    pages.follow();
+    const handed = vi.fn((id: string) => pages.renewRowLater(id));
+    const w = make({
+      isLive: (id) => registry.peek(id) !== undefined,
+      makeLiveRow: handed,
+      sessionsAtOnce: 1,
+    });
+    w.start();
+    await w.settled();
+    expect(handed.mock.calls).toEqual([[open]]);
+    await expect.poll(() => withRow(store)).toEqual(ALL);
+    pages.close();
+    registry.close();
+    store.close();
+  });
+
+  it('wait, as the renewal does, while another program holds the store', async () => {
+    const { store, registry, make } = seeded();
+    const locked = () => {
+      throw Object.assign(new Error('database is locked'), { errcode: 5 });
+    };
+    vi.spyOn(store as Required<SalidiumStore>, 'saveReplayedSession').mockImplementationOnce(
+      locked,
+    );
+    vi.spyOn(store.pages, 'writeRow').mockImplementationOnce(locked);
+    const warned = vi.fn();
+    const w = make({
+      onUnreadable: (id) => registry.setUnreadable(id),
+      log: { ...quiet, warn: warned } as unknown as Logger,
+    });
+    w.start();
+    await w.settled();
+    expect(store.countSessionsNeedingReplay?.(REDUCER_VERSION)).toBe(0);
+    expect(withRow(store)).toEqual(ALL);
+    expect(ALL.filter((id) => registry.isUnreadable(id))).toEqual([]);
+    expect(warned).not.toHaveBeenCalled();
+    store.close();
+  });
+
   it('say of a session that its record cannot be read, and do not count it as waiting', async () => {
     const [damaged = ''] = ALL.slice(1);
+    let events: StoredEvent[] = [];
     const { store, registry, make } = seeded((own) => {
+      events = own.eventsAfter(damaged, -1);
       const { db } = own as unknown as { db: DatabaseSync };
       db.prepare('UPDATE events SET json = ? WHERE session_id = ?').run('{', damaged);
     });
@@ -494,6 +539,12 @@ describe('the rows of the session list', () => {
     expect(registry.countUnread()).toBe(0);
     expect(ALL.filter((id) => registry.isUnreadable(id))).toEqual([damaged]);
     expect(withRow(store)).toEqual(ALL.filter((id) => id !== damaged));
+    // Repaired since. It opens, and then nothing says any more that it cannot be read.
+    const { db } = store as unknown as { db: DatabaseSync };
+    db.prepare('DELETE FROM events WHERE session_id = ?').run(damaged);
+    store.insertEvents(events);
+    registry.readSession(damaged);
+    expect(registry.isUnreadable(damaged)).toBe(false);
     registry.close();
     store.close();
   });

@@ -8,7 +8,7 @@ import {
 import { type ProviderId, ROW_VERSION, type SemanticChange } from '@salidium/protocol';
 import type { Logger } from '../logging/logger.ts';
 import type { SalidiumStore, SessionNeedingReplay } from '../storage/salidiumStore.ts';
-import { diskIsFull } from '../storage/writeFailure.ts';
+import { diskIsFull, storeIsLocked } from '../storage/writeFailure.ts';
 import { FULL_DISK_POLL_MS, rest } from './rest.ts';
 import { explanationIsCurrent } from './sessionCoordinator.ts';
 
@@ -28,6 +28,8 @@ export interface HistoryWarmupOptions {
   isLive: (sessionId: string) => boolean;
   /** Makes the row of the list out of a state. Without it no rows are made. */
   makeRow?: (state: RunState) => void;
+  /** Has the row made of a session that a coordinator holds, which is not read here. */
+  makeLiveRow?: (sessionId: string) => void;
   /** The record of a session cannot be read. */
   onUnreadable?: (sessionId: string) => void;
   /** Collection pause or maintenance: no work until it ends. */
@@ -68,17 +70,17 @@ const RECENT_MS = 60_000;
  * Progress is durable without a separate cursor: a session that has a checkpoint at the current
  * version is done, so after a restart the work continues with what remains. A session the person
  * opens meanwhile is replayed by that open, as before, and then counts as done. One whose replay
- * fails is left to its first open and not retried in this process. A full disk is no such failure:
- * the work waits until there is room.
+ * fails is left to its first open and not retried in this process. A full disk is no such failure,
+ * and neither is another program that holds the store: the work waits until it can go on.
  */
 export class HistoryWarmup {
   private readonly opts: Required<
     Omit<
       HistoryWarmupOptions,
-      'yieldToLoop' | 'makeRow' | 'onUnreadable' | 'now' | 'reducerVersion'
+      'yieldToLoop' | 'makeRow' | 'makeLiveRow' | 'onUnreadable' | 'now' | 'reducerVersion'
     >
   > &
-    Pick<HistoryWarmupOptions, 'yieldToLoop' | 'makeRow' | 'onUnreadable'> & {
+    Pick<HistoryWarmupOptions, 'yieldToLoop' | 'makeRow' | 'makeLiveRow' | 'onUnreadable'> & {
       now: () => number;
       reducerVersion: string;
     };
@@ -90,7 +92,7 @@ export class HistoryWarmup {
   private running: Promise<void> | undefined;
   private total = 0;
   private remaining = 0;
-  private diskWasFull = false;
+  private isWaiting = false;
   private finished = false;
 
   constructor(options: HistoryWarmupOptions) {
@@ -148,7 +150,7 @@ export class HistoryWarmup {
   progress(): HistoryWarmupProgress | null {
     if (this.finished || this.remaining === 0) return null;
     return {
-      state: this.diskWasFull || this.opts.isPaused() ? 'paused' : 'running',
+      state: this.isWaiting || this.opts.isPaused() ? 'paused' : 'running',
       updated: Math.max(0, this.total - this.remaining),
       total: this.total,
       reducerVersion: this.opts.reducerVersion,
@@ -176,7 +178,7 @@ export class HistoryWarmup {
         await this.rest(this.opts.pausePollMs);
         continue;
       }
-      this.diskWasFull = false;
+      this.isWaiting = false;
       if (isOver()) break;
       const next = this.next();
       // Nothing left but sessions a coordinator holds, which write their own checkpoints, and
@@ -215,7 +217,7 @@ export class HistoryWarmup {
 
   /** The rows of sessions that are up to date and have none, or one of another version. */
   private async makeRows(isOver: () => boolean, since?: string): Promise<void> {
-    const { store, reducerVersion, isLive, isPaused, pausePollMs, sessionsAtOnce } = this.opts;
+    const { store, reducerVersion, isPaused, pausePollMs, sessionsAtOnce } = this.opts;
     if (!this.opts.makeRow) return;
     let ids: string[] = [];
     for (let limit = sessionsAtOnce; !this.stopped; ) {
@@ -226,31 +228,48 @@ export class HistoryWarmup {
       if (isOver()) return;
       const id = ids.shift();
       if (id !== undefined) {
-        if (isLive(id) || this.withRow.has(id)) continue;
-        this.makeRow(id, () => this.storedState(id));
-        await this.yieldToLoop();
+        if (this.withRow.has(id)) continue;
+        const wait = this.makeRow(id, () => this.storedState(id));
+        if (wait) await this.rest(wait);
+        else await this.yieldToLoop();
         continue;
       }
       const found = store.pages.withoutRow(ROW_VERSION, reducerVersion, limit, since);
-      ids = found.filter((one) => !this.withRow.has(one) && !isLive(one));
+      ids = found.filter((one) => !this.withRow.has(one));
       if (ids.length) continue;
       if (found.length < limit) return;
       limit *= 4;
     }
   }
 
-  private makeRow(sessionId: string, stateOf: () => RunState | undefined): void {
+  /** Gives the time to wait when the store takes no writes now. The row is then still to be made. */
+  private makeRow(sessionId: string, stateOf: () => RunState | undefined): number | undefined {
     this.withRow.add(sessionId);
-    if (this.opts.isLive(sessionId)) return;
     try {
+      if (this.opts.isLive(sessionId)) {
+        this.opts.makeLiveRow?.(sessionId);
+        return undefined;
+      }
       const state = stateOf();
       if (state) this.opts.makeRow?.(state);
     } catch (error) {
+      const wait = this.waitAfter(error);
+      if (wait) {
+        this.withRow.delete(sessionId);
+        return wait;
+      }
       this.opts.log.warn('a row of the session list was not made', {
         sessionId,
         err: String(error),
       });
     }
+    return undefined;
+  }
+
+  /** So long until a write is tried again. Nothing for a failure that does not pass by itself. */
+  private waitAfter(error: unknown): number | undefined {
+    if (diskIsFull(error)) return this.opts.fullPollMs;
+    return storeIsLocked(error) ? this.opts.pausePollMs : undefined;
   }
 
   /** As the checkpoint holds it. Only what came after that is read, which is as a rule nothing. */
@@ -288,7 +307,7 @@ export class HistoryWarmup {
     try {
       this.total = store.replayTotal?.(reducerVersion, this.remaining) ?? this.remaining;
     } catch (error) {
-      if (!diskIsFull(error)) throw error;
+      if (!this.waitAfter(error)) throw error;
       this.total = Math.max(this.total, this.remaining);
     }
   }
@@ -342,21 +361,23 @@ export class HistoryWarmup {
     }
     for (;;) {
       const saved = this.save(session, state, changes);
-      if (saved !== 'full') return saved === 'saved' ? state : undefined;
-      this.diskWasFull = true;
-      await this.rest(this.opts.fullPollMs);
+      if (typeof saved !== 'number') return saved === 'saved' ? state : undefined;
+      this.isWaiting = true;
+      await this.rest(saved);
       if (this.stopped) return undefined;
     }
   }
 
   /**
-   * Stores what was replayed, unless the session is no longer ours or the disk is full. Written in the same turn of the event loop as the checks, so no event or load can come between.
+   * Stores what was replayed, unless the session is no longer ours. Gives the time to wait when the
+   * store takes no writes now. Written in the same turn of the event loop as the checks, so no event
+   * or load can come between.
    */
   private save(
     session: SessionNeedingReplay,
     state: RunState,
     changes: SemanticChange[],
-  ): 'saved' | 'left' | 'full' {
+  ): 'saved' | 'left' | number {
     const { store, reducerVersion, now } = this.opts;
     if (this.opts.isLive(session.sessionId)) return 'left';
     // Grew; the next pass redoes it.
@@ -375,8 +396,9 @@ export class HistoryWarmup {
       store.saveReplayedSession?.(summary, reducerVersion, state, changes);
       return 'saved';
     } catch (error) {
-      if (!diskIsFull(error)) throw error;
-      return 'full';
+      const wait = this.waitAfter(error);
+      if (!wait) throw error;
+      return wait;
     }
   }
 

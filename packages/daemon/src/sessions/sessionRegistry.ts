@@ -236,6 +236,7 @@ export class SessionRegistry {
       });
       c.onError = (err) => this.onPersistError?.(sessionId, err);
       this.live.set(sessionId, c);
+      this.unreadable.delete(sessionId);
     }
     this.lastTouched.set(sessionId, Date.now());
     return c;
@@ -289,6 +290,7 @@ export class SessionRegistry {
         replayEvents(state, page);
         cursor = page[page.length - 1]?.seq ?? latest;
       }
+      this.unreadable.delete(sessionId);
     }
     if (keep) {
       this.readCache.delete(sessionId);
