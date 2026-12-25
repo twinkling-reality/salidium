@@ -187,9 +187,10 @@ export class CodexRolloutParser implements RecordParser {
   private readonly helperStates = new Map<string, string>();
   /** Helpers of the older kind of which an end was told. A later end has an id of its own. */
   private readonly endedHelpers = new Set<string>();
-  /** The turn in which a review ended, and what was told there of its result. */
+  /** The turn in which a review ended. */
   private reviewedIn: string | undefined;
-  private review: string | undefined;
+  /** What a turn came to that ends without a last message: the result of a review, or a plan. */
+  private outcome: { turnId: string | undefined; text: string } | undefined;
   private lastProposedPlanSignature: string | undefined;
   /** Processes left running that may print a sensitive file, by handle key, and those that do not. */
   private readonly sensitive = new Set<string>();
@@ -389,9 +390,8 @@ export class CodexRolloutParser implements RecordParser {
         const turnId = asString(p.turn_id) ?? this.currentTurnId;
         this.openTurnId = undefined;
         if (!turnId) return [];
-        // The end of a review names no last message.
-        const last =
-          asString(p.last_agent_message) ?? (turnId === this.reviewedIn ? this.review : undefined);
+        const outcome = this.outcome?.turnId === turnId ? this.outcome.text : undefined;
+        const last = asString(p.last_agent_message) || outcome;
         const err = asObject(p.error);
         return [
           {
@@ -877,7 +877,8 @@ export class CodexRolloutParser implements RecordParser {
         if (id && !/^item-\d+$/.test(id)) this.itemBased = true;
         return this.asked(requestInItem(item), turnId ?? this.currentTurnId, ITEM, base, name);
       case 'AgentMessage':
-        if (turnId && turnId === this.reviewedIn) this.review = outputText(item.content);
+        if (turnId && turnId === this.reviewedIn)
+          this.outcome = { turnId, text: outputText(item.content) };
         return each(textsOf(item.content), (text, as) =>
           this.said(text, item.phase, ITEM, base, as),
         );
@@ -898,7 +899,13 @@ export class CodexRolloutParser implements RecordParser {
         return [];
       case 'Plan':
       case 'plan':
-        return this.planItem(item, base, id ?? `item-${lineNo}`, lineNo);
+        return this.planItem(
+          item,
+          turnId ?? this.currentTurnId,
+          base,
+          id ?? `item-${lineNo}`,
+          lineNo,
+        );
       case 'CommandExecution': {
         if (id?.startsWith('exec-')) this.itemBased = true;
         const code = this.exitCode(item, turnId);
@@ -948,12 +955,14 @@ export class CodexRolloutParser implements RecordParser {
 
   private planItem(
     item: Record<string, unknown>,
+    turnId: string | undefined,
     base: BaseFn,
     planId: string,
     lineNo: LineName,
   ): CanonicalEvent[] {
     const rawText = asString(item.text) ?? outputText(item.content);
     if (!rawText.trim()) return [];
+    this.outcome = { turnId, text: rawText };
     const parsed = parseMarkdownPlan(rawText, 'plan');
     if (!parsed || parsed.items.length === 0) return [];
     const sig = JSON.stringify(parsed);

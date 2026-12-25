@@ -567,6 +567,29 @@ describe('a question to the person', () => {
   });
 });
 
+describe('a turn that ends without a last message', () => {
+  const complete = (turn_id: string) => ({
+    type: 'task_complete',
+    turn_id,
+    last_agent_message: null,
+  });
+
+  it('was answered with the plan that the agent made in it, and only then', () => {
+    const lines = recorded('codex-0.151-question-and-plan');
+    const plan = '# Repair the sum\n\n1. Multiply the price by the count in src/cart.mjs\n';
+    expect(parse(lines).at(-1)).toMatchObject({
+      kind: 'turn.ended',
+      outcome: 'completed',
+      lastMessage: `${plan}2. Run the tests\n`,
+    });
+    const next = written(begin('t2'), item('t2', asks('u2', text('Go on.'))), complete('t2'));
+    expect(parse([...lines, ...next.slice(1)]).at(-1)).toMatchObject({
+      turnId: 't2',
+      lastMessage: undefined,
+    });
+  });
+});
+
 describe('a process that still ran when Codex ended', () => {
   const results = (lines: string[]) =>
     parse(lines).flatMap((e) =>
