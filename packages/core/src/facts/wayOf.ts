@@ -9,8 +9,10 @@ import type {
   Words,
 } from '@salidium/protocol';
 import { isSensitivePath } from '../redaction/sensitivePaths.ts';
+import { unnumbered } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, RunState, SubagentState } from '../state/runState.ts';
+import { keptReport } from '../state/subagentRounds.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
 import { cut, inOneLine } from './answerText.ts';
 import { onlyCalled } from './background.ts';
@@ -172,10 +174,15 @@ function saidIn(events: readonly StoredEvent[], ends: readonly Words[]): Array<W
 }
 
 /**
- * The report of another agent, as whole as an event holds it. The state keeps 600 characters of it,
- * and the last words of that agent are the same report when they begin like that.
+ * The report of another agent, as whole as an event holds it. The state keeps the beginning of it and
+ * the event that told it. An earlier report of that agent can begin with the same words, and the last
+ * words of that agent are the report too.
  */
-function reportOf({ id, lastMessage }: SubagentState, events: readonly StoredEvent[]) {
+function reportOf(
+  { id, lastMessage, eventId }: SubagentState,
+  events: readonly StoredEvent[],
+): { report?: Words } {
+  if (!lastMessage) return {};
   const texts = events.flatMap((event): Array<[text: string, raw: string]> => {
     if (event.kind === 'subagent.ended' && event.subagentId === id && event.lastMessage)
       return [[event.lastMessage.trim(), event.id]];
@@ -186,17 +193,18 @@ function reportOf({ id, lastMessage }: SubagentState, events: readonly StoredEve
       return [[result.summaryExcerpt.trim(), event.id]];
     return [];
   });
-  const kept = lastMessage?.trim().replace(/…$/, '');
-  const begins = (kept ?? '').replace(/\s+/g, ' ').slice(0, 80);
-  if (!kept) return {};
-  const [longest] = texts
-    .filter(([text]) => text.replace(/\s+/g, ' ').startsWith(begins))
-    .sort(([a], [b]) => b.length - a.length);
-  if (longest && longest[0].length >= kept.length)
-    return { report: wordsOf(longest[0], longest[1]) };
-  const isCut = lastMessage?.trim().endsWith('…');
+  const kept = lastMessage.replace(/…$/, '');
+  const same = texts.filter(
+    ([text]) =>
+      text.length >= kept.length && unnumbered(keptReport(text)) === unnumbered(lastMessage),
+  );
+  const whole =
+    same.find(([text, raw]) => raw === eventId && !wordsOf(text).gap) ??
+    same.sort(([a], [b]) => b.length - a.length)[0];
+  if (whole) return { report: wordsOf(...whole) };
   const words = wordsOf(kept);
-  return { report: isCut && !words.gap ? { ...words, gap: { at: kept.length, n: 0 } } : words };
+  const isCut = kept !== lastMessage && !words.gap;
+  return { report: isCut ? { ...words, gap: { at: kept.length, n: 0 } } : words };
 }
 
 /** Where an entry stands among those of the same moment. It does not leave this file. */
