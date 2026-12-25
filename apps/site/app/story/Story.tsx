@@ -2,6 +2,7 @@ import SHOTS from "../docs/shots.json";
 import { CliCommandPill } from "../Showcase";
 import { Stills } from "./Stills";
 import { StoryStage } from "./StoryStage";
+import { SAYS_IF_IT_MOVES } from "./moves";
 import "./story.css";
 import "./stills.css";
 import "./stage.css";
@@ -24,6 +25,7 @@ export function Story() {
       </section>
 
       <section className="story site-frame" id="story" aria-label="One session, from its code to its claim">
+        <script dangerouslySetInnerHTML={{ __html: SAYS_IF_IT_MOVES }} />
         <StoryStage />
         <Stills />
       </section>

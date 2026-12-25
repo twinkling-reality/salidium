@@ -192,17 +192,15 @@
 }
 
 /* The ring that asks for a press goes out twice and is gone. */
-.story-ask {
-  width: 54px;
-  height: 32px;
+.story-stage .story-ask {
+  inset: 6px 0;
   border: 1.5px solid var(--site-ink);
   border-radius: 99px;
   corner-shape: round;
   opacity: 0;
-  pointer-events: none;
 }
 
-.is-asking .story-ask {
+.story-stage.is-asking .story-ask {
   animation: story-ask 1.9s ease-out 2;
 }
 

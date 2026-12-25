@@ -13,6 +13,16 @@
   position: relative;
 }
 
+/* What the stage shows, for a reader who does not see it. */
+.story-told {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .story-line {
   margin: 0;
   color: var(--site-ink);
@@ -146,6 +156,11 @@
   border-radius: 99px;
   background-color: var(--site-bg);
   box-shadow: 0 0 24px 34px var(--site-bg);
+}
+
+/* Over the soft edge of the command under it. */
+:root[data-motion] .ending-top .story-line {
+  position: relative;
 }
 
 /* As wide as the page: the ink of the word is 3.456 times its size. */
