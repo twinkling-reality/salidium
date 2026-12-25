@@ -114,6 +114,25 @@ describe('the reader of an answer', () => {
     expect(rows('| a | b | c | d |')).toEqual([['a', 'b', 'c', 'd']]);
   });
 
+  it('takes stars inside a word, a sum or a path for no mark', () => {
+    for (const text of [
+      'The limit is 2**10 = 1024 and not 2**20.',
+      'It reads src/**/*.ts and tests/**/*.ts now.',
+      'f(**kw) and g(**kw)',
+    ])
+      expect(textParts(text)).toEqual([{ kind: 'plain', text }]);
+    // Chinese and Japanese have no space between words.
+    expect(textParts('这是**粗体**字').map((part) => part.kind)).toEqual([
+      'plain',
+      'bold',
+      'plain',
+    ]);
+    expect(textParts('(**not** done), **2**!').filter((part) => part.kind === 'bold')).toEqual([
+      { kind: 'bold', text: 'not' },
+      { kind: 'bold', text: '2' },
+    ]);
+  });
+
   it('keeps an empty line of a quote empty', () => {
     expect(textBlocks('> Shall I push?\n>\n> Or wait?')).toEqual([
       { kind: 'quote', text: 'Shall I push?\n\nOr wait?' },

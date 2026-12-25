@@ -119,7 +119,7 @@ export type TextPart =
 
 /** Right behind a letter, a digit or a bracket, `[name](event)` is code and no link. */
 const INLINE =
-  /(`+)(?!`)(.+?)(?<!`)\1(?!`)|\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<![\w)\]])\[([^\]\n]+)\]\(([^()\s]+)\)/gs;
+  /(`+)(?!`)(.+?)(?<!`)\1(?!`)|(?<![\w/])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\w/])|(?<![\w)\]])\[([^\]\n]+)\]\(([^()\s]+)\)/gs;
 
 /** The parts of one passage: code, bold words and links, and what stands between them. */
 export function textParts(text: string): TextPart[] {
