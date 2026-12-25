@@ -369,8 +369,9 @@ What is written to a sensitive file is withheld as well: the arguments of an MCP
 a failed edit, which quotes the lines it looked for, and the text a command sends into the file. That
 is the text of an `echo`, a `printf`, a here-document or a here-string, also through `tee`, a group or
 a loop, an edit by `sed -i` or `perl -pi`, a patch, and a script of Python or Node that names the
-file. It is read inside `bash -c` and `ssh` too, and a name given to a variable in the same command
-is followed.
+file. It is read inside `bash -c` and `ssh` too. The name of the file is found in a variable, a list,
+a `for` loop, a default such as `${ENV_FILE:-.env}`, the argument of a function and behind `find
+-exec` and `xargs`; `.env.$STAGE` counts as sensitive whatever the stage is.
 
 Only the text of the one statement that writes the file goes, with what it takes in from a variable,
 a loop, the argument of a function or of its script. Every other statement stays letter for letter,
@@ -386,6 +387,13 @@ from what is left. The decision uses the whole command and, for a hook, the call
 itself repeats, so it does not depend on which hook came first. A command result from a hook that
 names no command is withheld. The raw view asks about the whole provider record: when any event of a record is
 withheld, or a patch in it names a sensitive file, the record is.
+
+A script of Python or Node that writes several files is read more closely: each of its texts is
+followed through variables, lists, loops and its own functions to the file it is written into
+(`packages/core/src/shell/scriptFlow.ts`), and only those that go into the sensitive file are
+withheld. Nothing is run, so a text that cannot be followed, or whose file is not known, is withheld
+as well. In a script of Ruby, Perl or PHP that writes the file no text is followed, and all of them
+are withheld. `packages/core/src/redaction/oneWriteInScript.test.ts` asks this of made-up scripts.
 
 What is withheld never changes what a session says was done. Which files a command changed, which
 checks it ran and how they ended are read from the original command and from what is left, and where

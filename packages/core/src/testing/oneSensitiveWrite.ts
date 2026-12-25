@@ -72,6 +72,12 @@ export function oneSensitiveWrite(seed: number, bodies: readonly Body[]): OneWri
       () => `tee -a ${to} <<< "ROUTE=${a}"`,
       () => `mytool --set "ROUTE=${a}" --quiet > ${to}`,
       () => `ROUTE="${a}"\ncat > ${to} <<${end}\nROUTE=$ROUTE\n${end}`,
+      () => `for f in ${to} api/.env; do echo "ROUTE=${a}" >> "$f"; done`,
+      () => `TO=${to}\necho "ROUTE=${a}" >> "$TO"`,
+      () => `put() { local k="$1" v="$2"; echo "$k=$v" >> ${to}; }\nput ROUTE "${a}"`,
+      () => `ALL=("ROUTE=${a}" "PLACE=${value()}")\nprintf '%s\\n' "\${ALL[@]}" > ${to}`,
+      () => `P="${a}"\nURL="http://box/$P"\necho "URL=$URL" >> ${to}`,
+      () => `ROUTE="${a}" envsubst < .env.template > ${to}`,
       () => `sh -c 'echo "$1" >> .env' _ "ROUTE=${a}"`,
       () => `awk -v r="${a}" '/^ROUTE=/ {print "ROUTE=" r; next} {print}' .env.example > ${to}`,
       () =>
@@ -121,6 +127,10 @@ export function oneSensitiveWrite(seed: number, bodies: readonly Body[]): OneWri
       () => `sed -i '/^OLD_FLAG=/d' .env`,
       () =>
         `python3 - <<'${end}'\ntext = open('.gitignore').read()\nfor line in ['.env', 'node_modules']:\n    if line not in text:\n        text += line + '\\n'\nopen('.gitignore', 'w').write(text + '# made here')\n${end}`,
+      () => `for f in "a b" "c d"; do echo "it is $f"; done`,
+      () => `P="a b"\necho "it is $P"`,
+      () => `while read -r line; do echo "$line"; done <<'${end}'\nPORT=80 is read\n${end}`,
+      () => `ALL=("a b" "c d")\necho "\${ALL[0]}"`,
       () => 'npm test 2>&1 | tail -20',
       () => 'cat .env.example',
       () => 'mkdir -p dist',
