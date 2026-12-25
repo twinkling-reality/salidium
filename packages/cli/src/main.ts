@@ -76,6 +76,7 @@ import { runUninstallCommand } from './commands/uninstall.ts';
 import { runVerifyCommand } from './commands/verify.ts';
 import { runConsumerCommand } from './consumerCommand.ts';
 import { explanationMode } from './explanationMode.ts';
+import { nearestCommands } from './nearestCommands.ts';
 import { clearsPauseOnRun, startsDaemon } from './pauseOnRun.ts';
 import { namedSession } from './showSession.ts';
 
@@ -634,9 +635,15 @@ async function main(argv: string[]): Promise<number> {
         dryRun: argv.includes('--dry-run'),
         output: argv.find((value) => value.startsWith('--output='))?.slice(9),
       });
-    default:
-      process.stderr.write(`unknown command: ${cmd}\n\n${HELP}`);
+    default: {
+      // The error comes last. In front of the whole help it scrolled out of the window.
+      const near = nearestCommands(cmd, HELP).map((name) => `\`npx salidium ${name}\``);
+      if (near.length > 0) process.stderr.write(`Nearest: ${near.join(', ')}\n`);
+      process.stderr.write(
+        `unknown command: ${cmd}. See all of them with \`npx salidium help\`.\n`,
+      );
       return 2;
+    }
   }
 }
 
