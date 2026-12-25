@@ -1457,6 +1457,19 @@ describe('a code cell that may print what a command on a sensitive file printed'
     ).toEqual(['command', 'parts']);
   });
 
+  it('is not one whose script writes out a text that is too long for a path', () => {
+    const lines = 'export const one = 1;\n'.repeat(250);
+    const write = `cat > src/ones.ts <<'EOF'\n${lines}EOF`;
+    const patch = `*** Begin Patch\n*** Add File: src/ones.ts\n${lines.replaceAll(/^/gm, '+')}`;
+    expect(
+      withheld([
+        cell('command', `await tools.exec_command({cmd: ${JSON.stringify(write)}})`),
+        cell('patch', `text(await tools.apply_patch(${JSON.stringify(patch)}))`),
+        cell('dump', `await tools.exec_command({cmd: ${JSON.stringify(`${write}\ncat .env`)}})`),
+      ]),
+    ).toEqual(['dump']);
+  });
+
   it('is one that fetches from such a command, also beside others', () => {
     expect(
       withheld([

@@ -303,9 +303,12 @@ export function codeCellTexts(script: string): string[] {
   return [...texts];
 }
 
+/** The rule for paths takes a longer one for sensitive, but a longer text in a script is none. */
+const MAX_PATH_CHARS = 4096;
+
 /** Whether a command, or a text of a script, reads or names a sensitive file. */
 export const namesSensitiveFile = (text: string): boolean =>
-  isCredentialDumpCommand(text) || isSensitivePath(text);
+  isCredentialDumpCommand(text) || (text.length <= MAX_PATH_CHARS && isSensitivePath(text));
 
 function decodeLiteral(lit: string): string {
   const q = lit[0];
