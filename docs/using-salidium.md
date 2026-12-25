@@ -269,8 +269,8 @@ From top to bottom, the page shows:
 Shaded boxes hold what Salidium recorded. Text that you or an agent wrote names its author. Words that
 not everybody knows, such as "flaky test", are explained below the answer.
 
-Salidium does not decide whether the work is complete or correct. The page says so: "Neither the
-recorded facts nor passing tests establish whether your request was completed in full."
+Salidium does not decide whether the work is complete or correct. The page says so: "Neither
+this page nor passing tests show whether something you asked for is missing."
 
 While you read, the page does not jump. A new request of yours is announced, and you choose when to go
 to it.

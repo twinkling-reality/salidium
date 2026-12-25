@@ -71,7 +71,7 @@ export const CORE_PAGES: RawPage[] = [
       ),
       h("Is anything missing"),
       p(
-        "Salidium cannot tell. An agent can rename 3 of 30 names, run the tests, which pass, and write that it is done. Each recorded fact is then correct, and the work is still incomplete. The page says: Neither the recorded facts nor passing tests establish whether your request was completed in full.",
+        "Salidium cannot tell. An agent can rename 3 of 30 names, run the tests, which pass, and write that it is done. Each recorded fact is then correct, and the work is still incomplete. The page says: Neither this page nor passing tests show whether something you asked for is missing.",
       ),
       p(
         "Another agent can compare. Choose Copy the question and paste the text into a new chat in the folder of the project. The agent there holds the files against each part of your request.",

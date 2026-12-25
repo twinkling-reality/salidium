@@ -31,7 +31,7 @@ Three problems led to this decision:
 2. **Salidium states what is recorded and gives no verdict.** The page names the last run of each check,
    its result, what limits that result, and what changed after it. There is no "verified", no
    percentage and no color for success. Only a failure has a color. The page says that neither the
-   recorded facts nor passing tests establish whether the request was completed.
+   page nor passing tests show whether something in the request is missing.
 3. **The page names its sources.** Recorded facts stand in shaded boxes. Text that the person, an agent
    or a model wrote names its author.
 4. **Completeness is a question for an agent.** The page gives the person a fixed question for another

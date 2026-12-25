@@ -240,7 +240,7 @@ test("the docs keep the facts readers rely on", async () => {
   assert.match(await read("update"), /verdict[\s\S]*Overview[\s\S]*Evidence[\s\S]*History[\s\S]*Rewind[\s\S]*Personalize/);
 
   const reports = await read("session-reports");
-  assert.match(reports, /Neither the recorded facts nor passing tests establish/, "hides the limit");
+  assert.match(reports, /Neither this page nor passing tests show/, "hides the limit");
   assert.doesNotMatch(reports, /with the diff/i, "claims the session report shows a raw diff");
   assert.doesNotMatch(reports, /ran on a subset/i, "mis-defines a partial outcome");
   assert.doesNotMatch(await read("limits"), /live updates during a run do not/i);
