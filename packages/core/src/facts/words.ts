@@ -139,6 +139,7 @@ const labels = {
   copyQuestion: 'Copy the question',
   copyAnswer: 'Copy the answer',
   copyFailure: 'Copy the failure',
+  copySetup: 'Copy the setup request',
   copied: 'Copied',
   close: 'Do not show this again',
   find: 'Search all sessions',
@@ -149,6 +150,7 @@ const labels = {
   skip: 'Skip to the session',
   loading: 'Loading session',
   loadingList: 'Loading sessions',
+  noSessions: 'No sessions yet',
   /** The mark of a paired device. */
   readOnly: 'Companion, read-only',
   // Said to those who hear the page instead of seeing it
@@ -1348,6 +1350,16 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       }[what];
       return s(`${cause}, so ${effect}.`);
     },
+    /** Before the first session: what will stand here. */
+    begin: () =>
+      s(
+        'Start a session in Claude Code or Codex. It appears here with your requests, the agent’s answers, the checks that ran and the files that changed.',
+      ),
+    /** Over the press that copies the request to the agent. */
+    connect: () =>
+      s(
+        'If a session does not appear, the agent may not be connected to Salidium. This request asks it to check the setup.',
+      ),
     found: ({ word, of, hits: { length }, more }: Found) =>
       s(
         length
@@ -1357,6 +1369,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** While a search over many sessions goes on. */
     searching: (done: number, all: number) =>
       done < all ? s(`${num(done)} of ${many(all, 'session')} searched so far.`) : undefined,
+    /** Behind a search that failed, so that nobody takes the list for its result. */
+    unfound: (here: number, all: number) =>
+      s(
+        here < all
+          ? `The list shows the ${num(here)} most recent of ${many(all, 'session')}.`
+          : all === 1
+            ? 'The list shows the only session.'
+            : `The list shows all ${many(all, 'session')}.`,
+      ),
     /** What the search did not reach. */
     unsearched: ({ part, waiting }: Found) =>
       maybe(

@@ -219,6 +219,9 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'notDone',
   'found',
   'searching',
+  'unfound',
+  'begin',
+  'connect',
   'unsearched',
   'busy',
   'stillLooking',
@@ -1449,6 +1452,19 @@ describe('small texts', () => {
     expect(say.help(true, false)).toEqual(say.help(true).slice(0, 2));
   });
 
+  it('tells before the first session what will stand there, and what helps when none comes', () => {
+    expect([LABELS.noSessions, LABELS.copySetup]).toEqual([
+      'No sessions yet',
+      'Copy the setup request',
+    ]);
+    expect(say.begin()).toBe(
+      'Start a session in Claude Code or Codex. It appears here with your requests, the agent’s answers, the checks that ran and the files that changed.',
+    );
+    expect(say.connect()).toBe(
+      'If a session does not appear, the agent may not be connected to Salidium. This request asks it to check the setup.',
+    );
+  });
+
   it('answers a press', () => {
     expect(say.putAway('Add a limit')).toBe(
       'Archived: “Add a limit”. Nothing is deleted. The session returns to the list when new activity is recorded.',
@@ -1484,6 +1500,11 @@ describe('small texts', () => {
     expect(say.found({ ...found, hits: [] })).toBe(
       '“limit” occurs in none of 8 sessions. The search covered names, projects, requests, answers, steps, commands, results, files and changed lines.',
     );
+    expect([say.unfound(28, 28), say.unfound(1, 1), say.unfound(500, 5_000)]).toEqual([
+      'The list shows all 28 sessions.',
+      'The list shows the only session.',
+      'The list shows the 500 most recent of 5,000 sessions.',
+    ]);
   });
 
   it('explains a word only where it stands as a word, not in a path or a file name', () => {
@@ -1716,6 +1737,9 @@ describe('no sentence', () => {
     say.searching(1, 2) ?? '',
     say.putAway(''),
     say.found({ word: '', of: 1, hits: [], part: 0, waiting: 0 }),
+    say.unfound(1, 2),
+    say.begin(),
+    say.connect(),
     say.offline(),
     say.deleted(),
     ...(
