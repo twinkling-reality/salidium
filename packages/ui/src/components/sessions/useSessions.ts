@@ -84,20 +84,32 @@ function take(changed: Told, ids?: readonly string[]): void {
 const GATHER = 50;
 /** After an answer that is not the last word, the next question comes so much later. */
 const READING = 5_000;
+/** A window that nobody sees any more keeps its stream so long, for a quick look at another one. */
+const UNSEEN = 10_000;
 
 /**
  * Follows the list. The stream tells each session that changes, and at each connection the daemon
  * says what else changed since the last answer, and which sessions there are.
+ *
+ * A browser opens at most six connections to one address, over all its windows, and a stream holds
+ * one of them. So only a window that somebody sees has one. The others say nothing of it: when they
+ * are seen again, they ask what changed.
  */
-export function followLines(from: {
-  rows(have?: string): Promise<SessionLines | undefined>;
-  stream(
-    path: string,
-    onMessage: (message: StreamMessage) => void,
-    onStatus: (status: ConnectionStatus) => void,
-  ): () => void;
-}): () => void {
+export function followLines(
+  from: {
+    rows(have?: string): Promise<SessionLines | undefined>;
+    stream(
+      path: string,
+      onMessage: (message: StreamMessage) => void,
+      onStatus: (status: ConnectionStatus) => void,
+    ): () => void;
+  },
+  seen: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'> = document,
+): () => void {
   let stopped = false;
+  /** Closes the stream, while there is one. */
+  let close: (() => void) | undefined;
+  let leaving: ReturnType<typeof setTimeout> | undefined;
   let version: string | undefined;
   let question = 0;
   let gathering: ReturnType<typeof setTimeout> | undefined;
@@ -141,7 +153,7 @@ export function followLines(from: {
         message: err instanceof Error ? err.message : String(err),
         unreachable: err instanceof ApiError && err.status === 0,
       });
-      reading = setTimeout(() => void ask(), READING);
+      askLater();
       return;
     }
     if (stopped || mine !== question) return;
@@ -153,25 +165,51 @@ export function followLines(from: {
       useList.setState({ waiting, hidden: Math.max(0, total - ids.length) });
     }
     useAppStore.getState().setDaemonError(undefined);
-    if (useList.getState().waiting > 0) reading = setTimeout(() => void ask(), READING);
+    if (useList.getState().waiting > 0) askLater();
+  };
+  const askLater = () => {
+    if (close) reading = setTimeout(() => void ask(), READING);
   };
 
-  const stop = from.stream(
-    '/api/stream?rows=1',
-    (message) => {
-      if (message.type === 'session') tell(message.summary.id, message.summary);
-      if (message.type === 'sessionRemoved') tell(message.id, undefined);
-    },
-    (status) => {
-      useAppStore.getState().setListConnection(status);
-      if (status === 'open') void ask();
-    },
-  );
+  const connect = () => {
+    let isOver = false;
+    const stop = from.stream(
+      '/api/stream?rows=1',
+      (message) => {
+        if (isOver) return;
+        if (message.type === 'session') tell(message.summary.id, message.summary);
+        if (message.type === 'sessionRemoved') tell(message.id, undefined);
+      },
+      (status) => {
+        // That it was closed here is no lost connection.
+        if (isOver) return;
+        useAppStore.getState().setListConnection(status);
+        if (status === 'open') void ask();
+      },
+    );
+    close = () => {
+      close = undefined;
+      isOver = true;
+      clearTimeout(reading);
+      stop();
+    };
+  };
+  const look = () => {
+    clearTimeout(leaving);
+    if (seen.visibilityState === 'hidden') leaving = setTimeout(() => close?.(), UNSEEN);
+    else if (!close) connect();
+  };
+  look();
+  // Opened behind another window it reads the list once, so that it stands there when it is seen.
+  if (!close) void ask();
+  seen.addEventListener('visibilitychange', look);
   return () => {
     stopped = true;
+    seen.removeEventListener('visibilitychange', look);
+    clearTimeout(leaving);
     clearTimeout(gathering);
     clearTimeout(reading);
-    stop();
+    close?.();
   };
 }
 

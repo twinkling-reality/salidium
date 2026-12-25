@@ -8,7 +8,7 @@ import {
 } from '@salidium/core/testing/examplePages';
 import type { Found, SessionLines, SessionSummary, StreamMessage } from '@salidium/protocol';
 import { act } from 'react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiClient } from '../../api/client.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { sortIds } from '../../store/sessionStoreHelpers.ts';
@@ -166,6 +166,16 @@ const example = (id: string, more: Partial<SessionSummary> = {}): SessionSummary
   id,
   ...more,
 });
+
+/** The part of a document that says whether somebody sees the window. */
+function windowThatIs(is: DocumentVisibilityState) {
+  const seen = Object.assign(new EventTarget(), { visibilityState: is });
+  const turn = (to: DocumentVisibilityState) => {
+    seen.visibilityState = to;
+    seen.dispatchEvent(new Event('visibilitychange'));
+  };
+  return { seen: seen as unknown as Document, turn };
+}
 
 describe('the list of sessions', () => {
   it('shows first what needs the person, then the days, then what was archived', async () => {
@@ -411,14 +421,17 @@ describe('how the list follows the daemon', () => {
     const [gone, changed, later] = ['gone', 'changed', 'later'].map((id) => example(id));
     if (!gone || !changed || !later) throw new Error('three sessions');
     const newer = { ...changed, title: 'Its new title' };
-    const stop = followLines({
-      rows: () => new Promise((done) => (answer = done)),
-      stream: (_, onMessage, onStatus) => {
-        tell = onMessage;
-        onStatus('open');
-        return () => undefined;
+    const stop = followLines(
+      {
+        rows: () => new Promise((done) => (answer = done)),
+        stream: (_, onMessage, onStatus) => {
+          tell = onMessage;
+          onStatus('open');
+          return () => undefined;
+        },
       },
-    });
+      windowThatIs('visible').seen,
+    );
     // The daemon wrote its answer before these three, and it arrives after them.
     tell({ type: 'sessionRemoved', id: gone.id });
     tell({ type: 'session', summary: newer });
@@ -429,6 +442,99 @@ describe('how the list follows the daemon', () => {
     await vi.waitFor(() => expect(useAppStore.getState().sessionsLoaded).toBe(true));
     expect(useAppStore.getState().sessions).toEqual({ changed: newer, later });
     stop();
+  });
+
+  describe('in a window that nobody sees', () => {
+    const second = 1_000;
+    /** The list in a window, with what it asked and how often it opened and closed its stream. */
+    function follow(is: DocumentVisibilityState, waiting = 0) {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const window = windowThatIs(is);
+      const did = { asked: [] as Array<string | undefined>, opened: 0, closed: 0 };
+      const said: string[] = [];
+      const unsubscribe = useAppStore.subscribe(({ listConnection }) => said.push(listConnection));
+      const stop = followLines(
+        {
+          rows: async (have) => {
+            did.asked.push(have);
+            return { version: `${did.asked.length}`, total: 0, waiting, ids: [], sessions: [] };
+          },
+          stream: (_, __, onStatus) => {
+            did.opened += 1;
+            onStatus('connecting');
+            onStatus('open');
+            return () => {
+              did.closed += 1;
+              onStatus('closed');
+            };
+          },
+        },
+        window.seen,
+      );
+      onTestFinished(() => {
+        stop();
+        unsubscribe();
+        vi.useRealTimers();
+      });
+      return { ...window, did, said, stop };
+    }
+
+    it('keeps its stream for ten seconds, and asks what changed when it is seen again', async () => {
+      const { did, said, turn } = follow('visible');
+      turn('hidden');
+      await vi.advanceTimersByTimeAsync(9 * second);
+      expect(did).toEqual({ asked: [undefined], opened: 1, closed: 0 });
+      await vi.advanceTimersByTimeAsync(2 * second);
+      expect(did).toEqual({ asked: [undefined], opened: 1, closed: 1 });
+      await vi.advanceTimersByTimeAsync(3_600 * second);
+      turn('visible');
+      await vi.advanceTimersByTimeAsync(second);
+      expect(did).toEqual({ asked: [undefined, '1'], opened: 2, closed: 1 });
+      // Nobody is told that a connection was lost.
+      expect(said).not.toContain('closed');
+      expect(said).not.toContain('reconnecting');
+    });
+
+    it('changes nothing after a quick look at another window', async () => {
+      const { did, turn } = follow('visible');
+      for (const _ of [1, 2, 3]) {
+        turn('hidden');
+        await vi.advanceTimersByTimeAsync(6 * second);
+        turn('visible');
+      }
+      await vi.advanceTimersByTimeAsync(60 * second);
+      expect(did).toEqual({ asked: [undefined], opened: 1, closed: 0 });
+    });
+
+    it('reads the list once when it is opened behind another, and follows it when it is seen', async () => {
+      const { did, turn } = follow('hidden', 3);
+      await vi.advanceTimersByTimeAsync(60 * second);
+      expect(did).toEqual({ asked: [undefined], opened: 0, closed: 0 });
+      expect(useAppStore.getState().sessionsLoaded).toBe(true);
+      turn('visible');
+      await vi.advanceTimersByTimeAsync(second);
+      expect(did).toEqual({ asked: [undefined, '1'], opened: 1, closed: 0 });
+    });
+
+    it('asks no more for older sessions that are still being read', async () => {
+      const { did, turn } = follow('visible', 3);
+      await vi.advanceTimersByTimeAsync(6 * second);
+      expect(did.asked).toHaveLength(2);
+      turn('hidden');
+      await vi.advanceTimersByTimeAsync(11 * second);
+      const { length } = did.asked;
+      await vi.advanceTimersByTimeAsync(60 * second);
+      expect(did.asked).toHaveLength(length);
+    });
+
+    it('opens nothing any more after the list was left', async () => {
+      const { did, turn, stop } = follow('visible');
+      turn('hidden');
+      stop();
+      turn('visible');
+      await vi.advanceTimersByTimeAsync(60 * second);
+      expect(did).toEqual({ asked: [undefined], opened: 1, closed: 1 });
+    });
   });
 
   it('asks again while older sessions are still being read', async () => {
