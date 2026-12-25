@@ -233,6 +233,8 @@ export function putBack(
   const back = new Map<string, PutBack>();
   for (const file of files) {
     const { path, made, lastCallId, lastChangeSeq, lastChangePlace = -1, changeCount } = file;
+    // As the names in commands are read: /private/tmp is /tmp.
+    const where = resolveFolder(null, path) ?? path;
     let by: (typeof steps)[number] | undefined;
     for (const step of steps) {
       const { does, callId, place, seq, names, from, fresh } = step;
@@ -240,7 +242,7 @@ export function putBack(
         callId !== lastCallId
           ? seq > lastChangeSeq
           : place > lastChangePlace || (place === lastChangePlace && changeCount > 1);
-      if (!isLater || !step.isMeant(path)) continue;
+      if (!isLater || !step.isMeant(where)) continue;
       const isCommitted = commits.some(
         (one) => one.seq >= lastChangeSeq && one.seq <= (by ?? step).seq,
       );
@@ -255,7 +257,7 @@ export function putBack(
       } else {
         // What is committed goes only with that commit, and what Git does not know stays.
         const isSafe = isCommitted ? !from || LAST.test(from) : made && !fresh;
-        const isNamed = names !== undefined && step.isNamed(path);
+        const isNamed = names !== undefined && step.isNamed(where);
         if (!(fresh === 'only' && !made) && (isNamed || !isSafe)) by = step;
       }
     }

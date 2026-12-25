@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { EventBuilder } from '../testing/eventBuilders.ts';
-import { sessionFrom } from '../testing/examplePagesBuilder.ts';
+import { EventBuilder } from '../testing/eventBuilders.ts';
+import { LOOKED_AT, sessionFrom, stateOf, toldOf } from '../testing/examplePagesBuilder.ts';
+import { pageOf } from './pageOf.ts';
 import { wordsIn } from './words.ts';
 
 // What Git puts back as it was is no change any more, and only the words of the command tell it.
@@ -121,6 +122,19 @@ describe('a file that Git may have put back', () => {
     });
     // A stash brings back only what it took.
     expect(after('git checkout -- src/label.mjs', 'git stash pop').back).toEqual(ONE);
+  });
+
+  it('is known also below a folder that the system calls by another name', () => {
+    const [cwd, b] = ['/private/tmp/app', new EventBuilder()];
+    const events = [
+      b.sessionStarted(cwd),
+      b.turnStarted('Make the labels longer'),
+      b.edit('e1', `${cwd}/src/label.mjs`, 1, 1),
+      b.command('c1', 'git checkout -- src/label.mjs', '', { exitCode: 0 }),
+    ].flat();
+    const state = stateOf(events, { id: b.sessionId, program: 'claude-code', cwd });
+    const page = pageOf(state, LOOKED_AT, toldOf(state, events));
+    expect(page.files.list).toMatchObject([{ path: 'src/label.mjs', back: 'c1' }]);
   });
 
   it('is changed for sure when it was edited once more', () => {
