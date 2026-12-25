@@ -14,6 +14,7 @@ import {
   type SessionSummary,
 } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sessionFrom, type Tell } from '../../../core/src/testing/examplePagesBuilder.ts';
 import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { PageRoutes } from '../server/pageRoutes.ts';
@@ -232,6 +233,105 @@ describe('the page of a session', () => {
     other.pages.another = agent();
     expect(other.pages.page(id)).toEqual(page);
   });
+
+  const bash = (command: string) => ({ kind: 'command', command }) as const;
+  const hook = { provider: 'claude-code', channel: 'hook' } as const;
+  const writes =
+    (path: string): Tell =>
+    (b) => [
+      b.toolCalled('w1', 'Write', { kind: 'fileWrite', path }),
+      b.toolCompleted('w1', 'Write', {
+        kind: 'fileChanges',
+        changes: [{ path, change: 'add', linesAdded: 5, linesRemoved: 0, applied: true }],
+      }),
+    ];
+  const SECOND = 1_000;
+  const DAY = 24 * 60 * 60 * SECOND;
+  /** What happens, how long after it somebody looks, and what is then on the page and in the row. */
+  const said: Record<string, { tell: Tell; after?: number; page?: object; row?: object }> = {
+    'the command that runs now': {
+      tell: (b) => [
+        b.turnStarted('Measure it'),
+        { ...b.toolCalled('c1', 'Bash', bash('npm run bench')), source: hook },
+      ],
+      page: { state: 'works', now: { command: 'npm run bench', since: expect.any(String) } },
+    },
+    'a check that is only called': {
+      tell: (b) => [b.turnStarted('Test it'), b.toolCalled('c1', 'Bash', bash('npx vitest run'))],
+      page: { facts: { started: [{ called: true }] } },
+      row: { started: { called: true } },
+    },
+    'the program that was closed': {
+      tell: (b) => [b.turnStarted('Go'), b.turnEnded('Done.'), b.sessionEnded()],
+      page: { closed: expect.any(String) },
+    },
+    'the kind of a subagent': {
+      tell: (b) => [
+        b.turnStarted('Look for it'),
+        b.raw({ id: 'h1', kind: 'subagent.started', subagentId: 'h1', agentType: 'Explore' }),
+      ],
+    },
+    'a new file that a command may have taken away': {
+      tell: (b) => [
+        b.turnStarted('Try it'),
+        ...b.command('t1', 'npx vitest run', 'Tests  2 passed (2)', { exitCode: 0 }),
+        ...writes('/repo/app/src/new.ts')(b),
+        ...b.command('g1', 'git clean -fd', '', { exitCode: 0 }),
+        b.turnEnded('Done.'),
+      ],
+      page: { files: { sum: { lost: 1 }, list: [{ path: 'src/new.ts', lost: true }] } },
+      row: { late: { lost: 'all' } },
+    },
+    'a file of the program of the agent': {
+      tell: (b) => [
+        b.turnStarted('Plan it'),
+        ...writes('/Users/me/.claude/plans/later.md')(b),
+        b.turnEnded('It is planned.'),
+      ],
+      row: { own: [{ program: 'claude-code', files: 1 }] },
+    },
+    'a permission that nobody gave': {
+      tell: (b) => [
+        b.turnStarted('Test it'),
+        b.toolCalled('c1', 'Bash', bash('npx vitest run'), 'Run the tests'),
+        b.permission('Bash', 'Run the tests'),
+      ],
+      after: 3 * DAY + 1,
+      page: { state: 'ended', facts: { known: 'unanswered' } },
+      row: { state: 'ended', waits: { for: 'permission' } },
+    },
+  };
+
+  it.each(Object.entries(said))(
+    'says out of the store what it says while the session is open: %s',
+    (_what, { tell, after = 30 * SECOND, page: onPage = {}, row: inRow = {} }) => {
+      const { events, state } = sessionFrom(tell);
+      const id = state.sessionId;
+      const options = {
+        now: () => Date.parse(state.lastEventAt ?? '') + after,
+        computerStartedAt: 0,
+      };
+      const live = open(false, options);
+      // Somebody looks from the beginning on, so each entry is added to what was told before.
+      for (const { seq: _, ...one } of events) {
+        live.registry.ingest(id, [one as CanonicalEvent]);
+        live.pages.page(id);
+      }
+      const page = must(live.pages.page(id));
+      expect(page).toMatchObject(onPage);
+      const row = storedRow(page, must(live.registry.readSession(id)).state.latestSeq);
+      expect(JSON.parse(row.json)).toMatchObject(inRow);
+      const way = live.pages.steps(id, { turn: 'p1' });
+      live.registry.flushAll();
+
+      const stored = open(true, options);
+      expect(stored.pages.page(id)).toEqual(page);
+      expect(stored.pages.steps(id, { turn: 'p1' })).toEqual(way);
+      const renewed = open(false, options);
+      renewed.pages.renewRow(must(renewed.registry.readSession(id, { keep: false })).state);
+      expect(renewed.registry.pages.row(id)).toEqual(row);
+    },
+  );
 });
 
 const A = 'claude-code:a';

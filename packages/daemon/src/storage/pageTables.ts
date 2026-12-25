@@ -131,14 +131,15 @@ export class PageTables {
   }
 
   /**
-   * What was asked, said and called in a session up to an entry, and on which branches it was. What
-   * the calls gave back is left out: that is most of a record, and it is not decoded for this.
+   * What was asked, said and called in a session up to an entry, on which branches it was and when
+   * its program began and ended. What the calls gave back is left out: that is most of a record, and
+   * it is not decoded for this.
    */
   said(sessionId: string, untilSeq: number): StoredEvent[] {
     return this.events(
       `SELECT json FROM events WHERE session_id = ? AND seq <= ?
-         AND kind IN ('session.started', 'session.updated', 'turn.started', 'turn.ended',
-                      'agent.message', 'tool.called') ORDER BY seq`,
+         AND kind IN ('session.started', 'session.updated', 'session.ended', 'turn.started',
+                      'turn.ended', 'agent.message', 'tool.called') ORDER BY seq`,
       sessionId,
       untilSeq,
     );
