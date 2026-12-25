@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexAdapter } from '@salidium/adapter-codex';
 import type { CanonicalEvent } from '@salidium/protocol';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import { SqliteStore } from '../storage/sqliteStore.ts';
 
 /** Lines of a `.env` file that no text rule takes for a secret. */
 const WORDS = 'CLIENT_ROUTE=mango-tango-1';
@@ -23,7 +24,16 @@ beforeAll(async () => {
     historyDays: 0,
     logLevel: 'silent',
   });
-});
+  // The pass over stored history at the start knows no command of a result that came without its call.
+  await vi.waitFor(() => expect(cleaningPhase()).toBe('done'), { timeout: 20_000, interval: 50 });
+}, 30_000);
+
+function cleaningPhase(): string | undefined {
+  const store = new SqliteStore(join(tmp, 'salidium', 'salidium.db'));
+  const phase = store.historyCleaning()?.phase;
+  store.close();
+  return phase;
+}
 
 afterAll(async () => {
   await daemon.stop();
