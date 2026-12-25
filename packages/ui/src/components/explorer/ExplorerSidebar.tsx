@@ -1,10 +1,9 @@
 /**
  * Adaptive Left Workspace Sidebar for Explorer mode.
  *
- * Lives inside the exact same `.side` rail (`--bg-subtle`) as `SessionList`, adapting
- * cleanly when switching `[Sessions | Explorer]` so Repositories, Workspace views
- * (`Structure map`, `Local edits`, `Repo health`, `History`, `Compare`), and sessions
- * touching the active repository all feel like one unified app.
+ * Lives inside the `.side` rail (`--bg-subtle`) of the frame, with the repositories, the views of
+ * the workspace (`Structure map`, `Local edits`, `Repo health`, `History`, `Compare`), and the
+ * sessions that touched the active repository.
  */
 import { type FormEvent, useMemo, useState } from 'react';
 import '../../styles/explorer.css';
