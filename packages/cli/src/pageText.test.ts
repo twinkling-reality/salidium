@@ -83,6 +83,13 @@ describe('a session as text', () => {
     expect(state).toContain(`  ${page.waits?.command}`);
   });
 
+  it('says how much of a long command that waits is left out', () => {
+    const { page } = examplePages.permission;
+    const waits = { ...page.waits, left: 1_052 } as SessionPage['waits'] & object;
+    expect(text({ ...page, waits })).toContain(say.notAll(waits));
+    expect(text(page)).not.toContain('left out');
+  });
+
   it('lets no hidden sign and no forged line of a session through', () => {
     const { page: failed } = examplePages.failed;
     const [run] = failed.facts.runs;

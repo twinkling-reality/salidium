@@ -145,6 +145,7 @@ function stateLines(say: Say, page: SessionPage, turn: PageTurn | undefined, wid
             .split('\n')
             .map((line) => ({ command: IN + line }))
         : []),
+      say.notAll(waits),
       say.andMore(waits.more ?? 0, 'question'),
       say.there(page),
     ];

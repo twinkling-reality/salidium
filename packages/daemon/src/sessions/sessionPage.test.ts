@@ -393,6 +393,18 @@ describe('the question for another agent', () => {
 });
 
 describe('what stands beside the entries', () => {
+  it('knows that the session was on another branch before, also out of the store', () => {
+    const on = (at: number, gitBranch: string) =>
+      event(A, minute(at), { kind: 'session.updated', gitBranch });
+    registry.ingest(A, [
+      ...[starts(A, 0, HOME, { gitBranch: 'main' }), asks(A, 1, 't1')],
+      ...[...runs(A, 2, 't1', 'c1'), on(3, 'later'), ends(A, 4, 't1')],
+    ]);
+    expect(must(pages.page(A))).toMatchObject({ branch: 'later', switched: true });
+    registry.flushAll();
+    expect(must(open(true).pages.page(A))).toMatchObject({ branch: 'later', switched: true });
+  });
+
   it('counts the changed files in the project that another agent cannot open', () => {
     const paths = [
       `${HOME}/src/mail.ts`,
@@ -590,7 +602,7 @@ describe('other sessions of the same project', () => {
     late.pages.page(A);
     await late.pages.settled();
     const { after, uncompared } = must(late.pages.page(A)).facts;
-    expect([after[0]?.others.length, uncompared]).toEqual([40, 5]);
+    expect([after[0]?.otherSum?.sessions, uncompared]).toEqual([40, 5]);
   });
 
   it('looks behind the last run of a check in each folder', async () => {
@@ -622,7 +634,7 @@ describe('other sessions of the same project', () => {
       registry.announce(id);
       expect(summary.lastEventAt).toBe(minute(at));
       const page = must(pages.page(A));
-      expect(page.facts.after[0]?.others[0]).toMatchObject({ path, at: minute(at) });
+      expect(page.facts.after[0]?.others.at(-1)).toMatchObject({ path, at: minute(at) });
       expect(page.version).not.toBe(version);
       ({ version } = page);
     }
@@ -661,8 +673,9 @@ describe('other sessions of the same project', () => {
     const { uncompared, after } = must(pages.page(A)).facts;
     expect(uncompared).toBe(3);
     expect(after[0]?.others.map(({ session }) => session)).toEqual(
-      Array.from({ length: 40 }, (_, n) => other(42 - n)),
+      Array.from({ length: 5 }, (_, n) => other(42 - n)),
     );
+    expect(after[0]).toMatchObject({ less: { others: 35 }, otherSum: { sessions: 40 } });
   });
 
   it('goes on with the others when a page cannot be announced', async () => {
