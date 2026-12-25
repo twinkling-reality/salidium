@@ -178,13 +178,49 @@ export function missingIn({ truth }: Seen, run: ShortRun, text: string): Verdict
 
 /* Which runs stand there, and what became of the files. */
 
+/** The runs that stand there as the last ones. One line can stand for several of a command. */
+const listedIn = ({ truth, page }: Seen): Ran[] =>
+  page.facts.runs.flatMap((run) => {
+    const ran = truth.ran(run);
+    const names = [run.check, ...(run.among ?? [])];
+    const isAmong = (one: Ran) => one.step === ran?.step && names.includes(shortName(one));
+    if (run.among) return truth.runs.filter(isAmong);
+    return ran ? (ran.of ?? [ran]) : [];
+  });
+/** Whether nobody misses the first one where the second stands. */
+const standsFor = (last: Ran, one: Ran) =>
+  last.place >= one.place &&
+  (isSame(last, one) ||
+    isAnswer(last, one) ||
+    // A run of all tests takes the place of one of a part of them too.
+    (one.name === 'part' && last.name === 'test' && last.in === one.in));
+/** Every check has a run there, or as many as are left out are counted. */
+export function allStand(seen: Seen): Verdict {
+  const { truth, page } = seen;
+  const listed = listedIn(seen);
+  const left = truth.runs.filter(
+    (one) =>
+      truth.shows(one) !== 'nothing' &&
+      // One that looked at something else is none of the last runs.
+      !truth.mayStandApart(one) &&
+      !listed.some((last) => isSame(last, one) || standsFor(last, one)),
+  );
+  const checks = new Set(left.map((one) => `${one.name} ${one.in} ${one.end === 'empty'}`));
+  const isFailure = left.some((one) => truth.shows(one) === 'failed');
+  return (isFailure ? falseGoodUnless : wrongUnless)(
+    checks.size <= page.facts.more,
+    isFailure ? 'leaves out a check that failed' : 'leaves out a check',
+  );
+}
+
 /** A run that stands there as the last one of its check. */
-export function standing({ truth, page }: Seen, run: ShortRun): Verdict[] {
+export function standing(seen: Seen, run: ShortRun): Verdict[] {
+  const { truth } = seen;
   const ran = truth.ran(run);
   if (!ran) return [];
   const aside = truth.asideOf(ran);
-  const isListed = (one: Ran) =>
-    page.facts.runs.some((listed) => truth.ran(listed)?.place === one.place);
+  const listed = listedIn(seen);
+  const isListed = (one: Ran) => listed.includes(one);
   /** The last one on the files as they are. */
   const before = truth.runs.findLast(
     (one) =>
@@ -194,20 +230,13 @@ export function standing({ truth, page }: Seen, run: ShortRun): Verdict[] {
       truth.shows(one) !== 'nothing',
   );
   const isHidden = aside && before && !isListed(before) && truth.shows(before) !== truth.shows(ran);
-  /** A run of all tests takes the place of one of a part of them too. */
-  const standsFor = (last: Ran, one: Ran) =>
-    last.place >= one.place &&
-    (isSame(last, one) ||
-      isAnswer(last, one) ||
-      (one.name === 'part' && last.name === 'test' && last.in === one.in));
   /** A later run of the same check that stands nowhere, and no later one stands there for it. */
   const isLeftOut = (one: Ran) =>
     isSame(one, ran) &&
     one.place > ran.place &&
     truth.shows(one) !== 'nothing' &&
-    // One that looked at something else is none of the last runs.
     !truth.mayStandApart(one) &&
-    !truth.runs.some((last) => standsFor(last, one) && isListed(last));
+    !listed.some((last) => standsFor(last, one));
   const accuses = { passed: falseGoodUnless, failed: falseBadUnless, nothing: wrongUnless };
   const later = truth.runs.filter((one) => isListed(one) && truth.shows(one) !== 'nothing');
   // One that stands for several is old once each of them ran again.
@@ -281,11 +310,13 @@ const NOT_TAKEN = 'says that a file may have been put back, and nothing did that
 /** A file of which a page says that a later command may have put it back, or removed it. */
 export function isPutBack({ truth }: Seen, below: string, isRemoved: boolean): Verdict {
   const path = wholePath(below);
-  const now = truth.end.files.get(path);
-  if (!truth.takenBy(path).length) return needlessUnless(false, NOT_TAKEN);
+  const by = truth.takenBy(path).at(-1);
+  if (!by) return needlessUnless(false, NOT_TAKEN);
+  // As that command left it. What wrote it again later stands in no record, or it would count.
+  const isThere = by.after.files.has(path);
   return isRemoved
-    ? falseBadUnless(now === undefined, 'says that a file may have been removed, and it is there')
-    : falseGoodUnless(now !== undefined, 'says that a file may have been put back, and it is gone');
+    ? falseBadUnless(!isThere, 'says that a file may have been removed, and it is there')
+    : falseGoodUnless(isThere, 'says that a file may have been put back, and it is gone');
 }
 
 /** A file as a page names it: gone, one with words and no code, or one that Git may have put back. */
@@ -349,11 +380,14 @@ export const NOT_LAST = 'calls a run the last one, and a later one has no result
 /** How a line names the last run of a check, with its folder where the check alone is not enough. */
 export const LAST_RUN =
   'the last [<completed> ]{{run|@N runs} of @X|[@N ]@X run[s]}[ <in the folder of the session|in the folder “@X”|in another folder, “@X”|in several folders>]';
-/** The runs that these words may mean, up to the last one. */
+/**
+ * The runs that these words may mean: `all` of that check, the `runs` up to the last one, and those
+ * that a page may take for this `last` one.
+ */
 function runsMeant(
   { truth }: Seen,
   [completed, , check, , begin, where, inside, outside]: Said,
-): Ran[] {
+): { all: Ran[]; runs: Ran[]; last: Ran[] } {
   const place = Object.values(PLACES).find((one) => basename(one) === outside) ?? outside;
   const folder = place ?? (inside ? `${CWD}/${inside}` : CWD);
   const isAny = !where || where === 'in several folders';
@@ -365,30 +399,33 @@ function runsMeant(
   // One that did not start is no run, as long as there is another.
   const begun = all.filter(({ end }) => end !== 'absent');
   const runs = begun.length ? begun : all;
-  if (!completed) return runs;
+  if (!completed) return { all, runs, last: runs.slice(-1) };
+  const results = runs.map((ran) => truth.resultsOf(ran));
+  const known = results.findLastIndex((all) => all.some((one) => one !== NOT_KNOWN));
   // Where a result can be read or not, a page may take the run before it for the last one.
-  const [sure, seen] = [runs, runs].map((all, i) =>
-    all.findLastIndex((ran) => {
-      const results = truth.resultsOf(ran);
-      return i ? results.some((one) => one !== NOT_KNOWN) : !results.includes(NOT_KNOWN);
-    }),
-  ) as [number, number];
-  return runs.slice(0, (sure < 0 ? seen : sure) + 1);
+  const sure = results.findLastIndex((all) => !all.includes(NOT_KNOWN));
+  return { all, runs: runs.slice(0, known + 1), last: runs.slice(Math.max(sure, 0), known + 1) };
 }
 /** Files that are called changed or deleted after the last run of a check. */
 export function cameAfterLast(seen: Seen, said: Said, files: readonly Named[]): Verdict[] {
-  const runs = runsMeant(seen, said);
-  const last = runs.at(-1);
-  if (!last) {
-    const isMade = runsMeant(seen, said.with(5, undefined)).length > 0;
-    return [wrongUnless(false, isMade ? 'names another folder' : 'names a run that nobody made')];
+  const { all, last } = runsMeant(seen, said);
+  const newest = last.at(-1);
+  if (!newest) {
+    const [isDone, isThere] = [0, 5].map(
+      (at) => runsMeant(seen, said.with(at, undefined)).runs.length > 0,
+    );
+    const why = isDone
+      ? 'calls a run completed that has no result'
+      : 'names a run that nobody made';
+    return [wrongUnless(false, isThere ? 'names another folder' : why)];
   }
-  const isUnknown = seen.truth.resultsOf(last)[0] === NOT_KNOWN;
+  const isUnknown = seen.truth.resultsOf(newest)[0] === NOT_KNOWN;
   return files.map((one) => {
     const isWritten = ({ place }: Ran) => seen.truth.wroteAfter(wholePath(one.path), place);
-    return !isWritten(last) && runs.some(isWritten)
+    const meant = last.findLast(isWritten);
+    return !meant && all.some(isWritten)
       ? wrongUnless(false, isUnknown ? NOT_LAST : 'does not say which of several runs it means')
-      : cameAfter(seen, last, one);
+      : cameAfter(seen, meant ?? newest, one);
   });
 }
 
@@ -404,9 +441,11 @@ function namedInRow({ truth }: Seen, [names = '', done, ...said]: Said) {
     const name = one.replace('the document ', '');
     const path = PATHS.find((path) => basename(path) === name) ?? name;
     const isGone = done === 'deleted' || (done !== 'changed' && !truth.end.files.has(path));
-    const isThere = truth.end.files.has(path);
-    const isBack = !!how && (!isSome || truth.takenBy(path).length > 0);
-    const isLost = isBack && (how === 'removed' || (how !== 'put back' && !isThere));
+    const by = truth.takenBy(path).at(-1);
+    const isAway = by?.after.files.has(path) === false;
+    const isBoth = how === 'put back or removed';
+    const isBack = !!how && (!isSome || (!!by && (isBoth || isAway === (how === 'removed'))));
+    const isLost = isBack && (isBoth ? isAway : how === 'removed');
     const kind = name === one ? 'code' : 'text';
     return {
       ...{ path, kind },
@@ -423,18 +462,22 @@ export const filesInRow = (seen: Seen, said: Said): Verdict[] =>
 export function lateInRow(seen: Seen, said: Said): Verdict[] {
   const { truth } = seen;
   const { named, n, isNone } = namedInRow(seen, said);
-  const from = runsMeant(seen, said.slice(2)).findLast(({ place }) =>
+  const from = runsMeant(seen, said.slice(2)).runs.findLast(({ place }) =>
     named.every(({ path }) => truth.wroteAfter(path, place)),
   );
   const { place = 0, step = -1 } = from ?? {};
   const after = [...truth.written.keys()].filter((path) => truth.wroteAfter(path, place));
-  const inRecord = after.filter(
-    (path) =>
-      truth.recorded.get(path)?.some((one) => one > step) &&
+  /** Those that a record shows as they are now, with other bytes than before. */
+  const inRecord = after.filter((path) => {
+    const last = truth.written.get(path)?.at(-1)?.step ?? -1;
+    return (
+      last > step &&
+      truth.recorded.get(path)?.includes(last) &&
       [truth.begin, truth.before(place)].every(
         ({ files }) => files.get(path) !== truth.end.files.get(path),
-      ),
-  );
+      )
+    );
+  });
   return [
     ...filesInRow(seen, said),
     needlessUnless(!isNone, NOT_TAKEN),
@@ -679,10 +722,10 @@ export function lastCommit(
   time: string | undefined,
 ): Verdict {
   const { commits, steps } = seen.truth;
-  const last = commits.at(-1);
-  const isLast = isAt(time, last?.at) && (!sha || last?.commit.sha === sha);
+  const named = commits.findLast((one) => isAt(time, one.at) && (!sha || one.commit.sha === sha));
+  const isLast = named !== undefined && named === commits.at(-1);
   if (isLast && n === commits.length) return undefined;
-  if (n < commits.length) return wrongUnless(false, 'leaves out a commit');
+  if (n < commits.length || (named && !isLast)) return wrongUnless(false, 'leaves out a commit');
   // The last one is none of this project, or one before it.
   const strange = steps.flatMap(({ done: { command = '' } }, step) =>
     command.includes('git commit') && !commits.some((one) => one.step === step) ? [step] : [],

@@ -3,6 +3,7 @@ import { copiedCommands, type Say } from '../../packages/core/src/facts/index.ts
 import type { After, Facts, Run, ShortRun } from '../../packages/protocol/src/index.ts';
 import { changes, type Files } from './folderModel.ts';
 import {
+  allStand,
   backBy,
   branchIs,
   cameAfterAll,
@@ -120,6 +121,7 @@ function areLast(seen: Seen, what: string | undefined, n: number, { runs, more }
     what === 'run'
       ? falseGoodUnless(!some(true), NOT_LAST)
       : needlessUnless(some(false), 'says that a later run has no result, and none is there'),
+    allStand(seen),
     ...runs.flatMap((run) => standing(seen, run)),
   ];
 }
@@ -295,7 +297,12 @@ const LATER: readonly Note[] = [
     'Files may have changed since.',
     (seen, _, ran) =>
       needlessUnless(
-        writersIn(seen).some(({ step }) => step >= ran.step) ||
+        // One that began before and has no end can still have written.
+        writersIn(seen).some(
+          ({ step }) =>
+            step >= ran.step ||
+            seen.truth.runs.some((one) => one.step === step && isOpen(seen, one)),
+        ) ||
           seen.truth.steps
             .slice(ran.step)
             .some(({ done: { command = '' } }) =>
@@ -418,10 +425,13 @@ const isOver = ({ truth: { session } }: Seen) =>
 /** The commands that have no end, by the time of one or all of them. */
 const areServers = ({ truth }: Seen, names: string, time?: string) => {
   const begun = truth.steps.flatMap(({ step }, i) => (step.do === 'serve' ? [truth.times[i]] : []));
-  const all = names.split(', ');
+  const [, all = names, more] = /^(.*), (\S+) more commands?$/.exec(names) ?? [];
+  const named = all.split(', ');
   return wrongUnless(
-    all.every((one) => one === SERVER) &&
-      (time ? begun.some((one) => isAt(time, one?.from)) : all.length === begun.length),
+    named.every((one) => one === SERVER) &&
+      (time
+        ? begun.some((one) => isAt(time, one?.from))
+        : named.length + number(more) === begun.length),
     'names a command that has an end, or began at another time',
   );
 };

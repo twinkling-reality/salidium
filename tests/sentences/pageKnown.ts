@@ -55,6 +55,35 @@ export const KNOWN = {
    */
   T2c: {
     'names another folder': session(run('testA', 'pass', { and: [{ run: 'testB', end: 'pass' }] })),
+    // The run of all tests counts as one of that folder, and the next one there takes its place.
+    'leaves out a check that failed': session(
+      run('testA', 'pass', { and: [{ run: 'test', end: 'fail' }] }),
+      run('testA'),
+    ),
+    'leaves out a check': session(
+      run('testA', 'pass', { and: [{ run: 'test', end: 'pass' }] }),
+      run('testA'),
+    ),
+    'leaves out a later run of the same check': session(
+      run('test'),
+      run('testA', 'pass', { and: [{ run: 'test', end: 'fail' }] }),
+      run('testA'),
+    ),
+    'counts more files than changed after the run': session(
+      run('part', 'fail'),
+      edit('guide'),
+      run('testA', 'hiddenPass', { and: [{ run: 'part', end: 'hiddenPass' }] }),
+      edit('cart'),
+      edit('pay'),
+    ),
+    // Two that ran in different folders have none, and a run without one counts as one of the
+    // folder of the session.
+    'counts fewer files than changed after the run': session(
+      run('test'),
+      edit('cart'),
+      run('testA', 'hiddenFail', { and: [{ run: 'testB', end: 'hiddenFail' }] }),
+      edit('pay'),
+    ),
     'counts other runs than the command had': session(
       run('test', 'fail', { and: [{ run: 'testA', end: 'pass' }] }),
     ),
@@ -191,6 +220,11 @@ export const KNOWN = {
     // Its first printed line says that the time was over. The new judge looks only for `timeout`.
     'says failed of a run that was cut off': inCodex(run('test', 'timeout')),
     'calls a check failed that was cut off': inCodex(run('test', 'timeout')),
+    'calls a run completed that has no result': inCodex(
+      run('test', 'timeout'),
+      run('test', 'hiddenPass'),
+      edit('pay'),
+    ),
     'says that the command reported an error, and a time limit ended it': inCodex(
       run('test', 'hung'),
     ),
@@ -207,6 +241,32 @@ export const KNOWN = {
       edit('pay'),
       commit(),
       restore('pay'),
+    ),
+    // The commit has it as deleted, so for Git it was a new one.
+    'says that a file may have been put back, and it is gone': session(
+      remove('pay'),
+      commit(),
+      edit('pay'),
+      stash('new'),
+    ),
+    // The list of files says it, and the words at a run do not.
+    'calls a file deleted that is there: Git put it back': session(
+      run('test'),
+      edit('pay'),
+      remove('pay'),
+      restore('pay'),
+    ),
+    // The list of that command names the file, so it counts as changed by it.
+    'calls a file changed that is as the run saw it: Git put it back': listed(
+      run('test'),
+      theirs('pay'),
+      restore('pay'),
+    ),
+    'calls a file deleted that is there: its change was put aside and came back': session(
+      edit('pay'),
+      stash(),
+      remove('pay'),
+      pop,
     ),
     // At the first step stands that the list has the lines of the last change.
     'sends to the list of files for lines that are not recorded': session(
@@ -228,11 +288,20 @@ export const KNOWN = {
       edit('pay'),
     ),
     'counts more changes than there were': session(sed('pay', false), edit('pay')),
+    // A request that deletes the file of an earlier one says nothing of it.
     'counts fewer files than were changed': session(
       make('fresh'),
       edit('pay'),
       turn,
       remove('fresh'),
+    ),
+    'does not say that a file was deleted': listed(
+      make('fresh'),
+      turn,
+      remove('fresh'),
+      edit('pay'),
+      undo('pay'),
+      turn,
     ),
     'does not say that a command may have changed more files': session(
       edit('pay'),

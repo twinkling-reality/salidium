@@ -53,6 +53,7 @@
   "does not say that the run looked at files that changed after it | results": 1,
   "does not say which of several runs it means | changedAfter": 1,
   "does not say which of several runs it means | late": 3,
+  "leaves out a check | lastRun": 3,
   "leaves out a commit | commits": 3,
   "leaves out a failure of the files as they are, for a run on another commit | lastRun": 2,
   "leaves out a failure of the files as they are, for a run on files whose changes were put aside for a while | fact": 2,
