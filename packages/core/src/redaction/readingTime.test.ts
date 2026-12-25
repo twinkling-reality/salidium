@@ -9,10 +9,10 @@ import { patchesSensitiveFile, withoutSensitiveWrites } from './sensitiveWrites.
 
 const END = '-----END PRIVATE KEY-----';
 
-/** Milliseconds of processor time for the best of five runs, since others use this machine too. */
+/** Milliseconds of processor time for the best of three runs, since others use this machine too. */
 function best(run: () => void): number {
   let least = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     const from = process.threadCpuUsage();
     run();
     const { user, system } = process.threadCpuUsage(from);
@@ -98,13 +98,6 @@ describe('the time a rule takes grows with the text and not with its square', ()
         ),
     ],
     [
-      'a text that a function of a script collects',
-      (n) =>
-        withoutSensitiveWrites(
-          `node <<'A'\nlet a = '';\nfunction f(p, v) { ${'a += v; '.repeat(n / 60)}fs.writeFileSync(p, a); }\n${"f('.env', 'b c');\n".repeat(n / 60)}A`,
-        ),
-    ],
-    [
       'names of a script that are given a value in one line',
       (n) =>
         withoutSensitiveWrites(
@@ -150,17 +143,31 @@ describe('the time a rule takes grows with the text and not with its square', ()
   ])(
     'for %s',
     (_name, read) => {
-      // In proportion is about 4, the square about 16.
+      // In proportion is about 8, the square about 64, and about 35 where it only begins to show.
       const grown = growth(
-        10,
+        18,
         () => read(20_000),
-        () => read(80_000),
+        () => read(160_000),
       );
-      expect(grown).toBeLessThan(10);
+      expect(grown).toBeLessThan(18);
     },
     60_000,
   );
 });
+
+// Each addition is read for each call, up to the steps that one command may take.
+it('a text that a function of a script collects is no more than twice as slow as in proportion', () => {
+  const read = (n: number) =>
+    withoutSensitiveWrites(
+      `node <<'A'\nlet a = '';\nfunction f(p, v) { ${'a += v; '.repeat(n / 60)}fs.writeFileSync(p, a); }\n${"f('.env', 'b c');\n".repeat(n / 60)}A`,
+    );
+  const grown = growth(
+    8,
+    () => read(20_000),
+    () => read(80_000),
+  );
+  expect(grown).toBeLessThan(8);
+}, 60_000);
 
 it('a name of stars takes no more time than one of letters', () => {
   const script = (letter: string) =>

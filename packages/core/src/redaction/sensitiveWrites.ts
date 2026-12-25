@@ -1634,18 +1634,20 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
       const { reader, by = '' } = readerOf(k, text);
       // As in `python3 - "A=1" <<E` and `bash -s -- "A=1" <<E`.
       const args = stage.words.slice(stage.words.findIndex(({ text }) => /^-s?$/.test(text)) + 1);
-      const own = {
+      // Only of a script that writes: a text without an end goes up to the end of the command.
+      const own = (uses: string[]): OwnScript => ({
         at: k,
+        uses,
         expanded: expanded(expands ? text : ''),
         args: args.length < stage.words.length ? args : [],
-      };
+      });
       if (reader === 'script') {
         const inner = given(text, from, by, depth, intoAt(k, text));
         out.push(...inner.edits);
-        if (inner.writes) scripts.push({ ...own, uses: inner.uses });
+        if (inner.writes) scripts.push(own(inner.uses));
       } else if (reader !== 'nothing' && ended) {
         const inner = edits(text, depth + 1);
-        if (inner.writes && reader === 'shell') scripts.push({ ...own, uses: inner.uses });
+        if (inner.writes && reader === 'shell') scripts.push(own(inner.uses));
         out.push(...moved(surely(inner.edits, reader), from));
         texts.push(...inner.texts.map((one) => ({ from: one.from + from, to: one.to + from })));
       }
