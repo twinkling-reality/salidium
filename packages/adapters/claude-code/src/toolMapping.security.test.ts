@@ -17,6 +17,14 @@ describe('MCP path metadata', () => {
     if (mapped.input.kind !== 'mcp') throw new Error('expected MCP input');
     expect(mapped.input.argsExcerpt).not.toContain('.env.production');
   });
+
+  it('withholds a command for a sensitive file that is cut before it names it', () => {
+    const command = `ROUTE=mango; npm run ${'x'.repeat(400)}; echo "ROUTE=$ROUTE" >> .env`;
+    const { input } = mapToolInput('mcp__shell__run_command', { command });
+    expect(JSON.stringify(input)).not.toContain('mango');
+    const kept = mapToolInput('mcp__shell__run_command', { command: 'echo mango' });
+    expect(JSON.stringify(kept.input)).toContain('mango');
+  });
 });
 
 describe('encoded sensitive paths', () => {

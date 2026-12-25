@@ -7,6 +7,7 @@ import {
   inputMark,
   pathArgumentMetadata,
 } from '@salidium/adapter-kit';
+import { givesSensitiveCommand, SUPPRESSED } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -339,7 +340,9 @@ export function mapCodexToolInput(
         pathArgs: pathMetadata.paths.length ? pathMetadata.paths : undefined,
         pathArgsTruncated: pathMetadata.truncated || undefined,
         pathArgsUndecodable: pathMetadata.undecodable || undefined,
-        argsExcerpt: excerpt(JSON.stringify(input), 300, 0).text,
+        argsExcerpt: givesSensitiveCommand(input)
+          ? SUPPRESSED
+          : excerpt(JSON.stringify(input), 300, 0).text,
       },
       title: `${mcp[1]}: ${mcp[2]}`,
     };

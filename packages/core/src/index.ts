@@ -101,6 +101,7 @@ export {
   hasBlockingStructuralFindings,
   hasStructuralFindings,
 } from './query/structuralSummary.ts';
+export { givesSensitiveCommand } from './redaction/givenCommands.ts';
 export {
   isOwnSummary,
   isOwnText,

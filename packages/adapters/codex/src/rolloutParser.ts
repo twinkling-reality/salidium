@@ -11,7 +11,7 @@ import {
   pathArgumentMetadata,
   safeJson,
 } from '@salidium/adapter-kit';
-import { touchesSensitiveText } from '@salidium/core';
+import { givesSensitiveCommand, SUPPRESSED, touchesSensitiveText } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -381,7 +381,9 @@ export class CodexRolloutParser implements RecordParser {
               pathArgs: pathMetadata.paths.length ? pathMetadata.paths : undefined,
               pathArgsTruncated: pathMetadata.truncated || undefined,
               pathArgsUndecodable: pathMetadata.undecodable || undefined,
-              argsExcerpt: excerpt(JSON.stringify(invocationArgs), 300, 0).text,
+              argsExcerpt: givesSensitiveCommand(invocationArgs)
+                ? SUPPRESSED
+                : excerpt(JSON.stringify(invocationArgs), 300, 0).text,
             },
             title: `${server}: ${tool}`,
           });
@@ -1221,7 +1223,9 @@ export class CodexRolloutParser implements RecordParser {
               pathArgs: pathMetadata?.paths.length ? pathMetadata.paths : undefined,
               pathArgsTruncated: pathMetadata?.truncated || undefined,
               pathArgsUndecodable: pathMetadata?.undecodable || undefined,
-              argsExcerpt: excerpt(JSON.stringify(args), 300, 0).text,
+              argsExcerpt: givesSensitiveCommand(args)
+                ? SUPPRESSED
+                : excerpt(JSON.stringify(args), 300, 0).text,
             }
           : { kind: 'other', summary: name };
         remember(name, input);

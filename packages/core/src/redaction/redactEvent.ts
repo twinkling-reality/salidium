@@ -1,5 +1,6 @@
 import type { CanonicalEvent, FileChange, ToolInput } from '@salidium/protocol';
 import { factsOfCommand, mostThatKeeps, resultReader, sameFacts } from './facts.ts';
+import { runsOnSensitiveFile } from './givenCommands.ts';
 import type { Redactor } from './redactText.ts';
 import {
   isCredentialDumpCommand,
@@ -21,14 +22,17 @@ export interface RedactionContext {
   isWithheld?: (callId: string) => boolean;
 }
 
+const hidesArguments = (input: ToolInput & { kind: 'mcp' }): boolean =>
+  namesSensitiveMcpFile(input) || runsOnSensitiveFile(input);
+
 /**
  * Whether a call touches a sensitive file, whatever shape its result takes: a native read, an MCP
- * filesystem read, a search inside one (Grep over `.env` returns its lines), or a change, whose
+ * filesystem read or command, a search inside one (Grep over `.env` returns its lines), or a change, whose
  * failure quotes the lines it looked for.
  */
 function touchesSensitiveFile(input: ToolInput | undefined): boolean {
   if (input?.kind === 'other') return input.sensitive === true;
-  if (input?.kind === 'mcp') return isSensitiveMcpFileRead(input) || namesSensitiveMcpFile(input);
+  if (input?.kind === 'mcp') return isSensitiveMcpFileRead(input) || hidesArguments(input);
   if (
     input?.kind === 'fileRead' ||
     input?.kind === 'fileEdit' ||
@@ -268,7 +272,7 @@ export function redactEvent(
                 ...input,
                 ...(input.pathArgs ? { pathArgs: input.pathArgs.map(r) } : {}),
                 argsExcerpt:
-                  input.argsExcerpt !== undefined && namesSensitiveMcpFile(input)
+                  input.argsExcerpt !== undefined && hidesArguments(input)
                     ? SUPPRESSED
                     : opt(input.argsExcerpt),
               },

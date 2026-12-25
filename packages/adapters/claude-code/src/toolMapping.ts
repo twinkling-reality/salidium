@@ -8,6 +8,7 @@ import {
   pathArgumentMetadata,
   textId,
 } from '@salidium/adapter-kit';
+import { givesSensitiveCommand, SUPPRESSED } from '@salidium/core';
 import type {
   CommandChanges,
   ExitStatus,
@@ -110,7 +111,9 @@ export function mapToolInput(
         const server = mcp[1] ?? '';
         const tool = mcp[2] ?? '';
         const pathMetadata = pathArgumentMetadata(input);
-        const argsExcerpt = excerpt(JSON.stringify(input), 300, 0).text;
+        const argsExcerpt = givesSensitiveCommand(input)
+          ? SUPPRESSED
+          : excerpt(JSON.stringify(input), 300, 0).text;
         return {
           input: {
             kind: 'mcp',

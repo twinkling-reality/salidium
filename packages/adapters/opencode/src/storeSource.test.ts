@@ -1060,6 +1060,13 @@ describe('OpenCode raw records', () => {
     expect(input.kind === 'mcp' && isSensitiveMcpFileRead(input)).toBe(true);
   });
 
+  it('withholds a command for a sensitive file that another server runs, also a long one', () => {
+    const command = `ROUTE=mango; npm run ${'x'.repeat(400)}; echo "ROUTE=$ROUTE" >> .env`;
+    const { input } = mapToolInput('shell_run_command', { command }, '');
+    expect(input.kind).toBe('mcp');
+    expect(JSON.stringify(input)).not.toContain('mango');
+  });
+
   it.each([
     [`file://${PROJECT}/%2Eenv`, '%2Eenv'],
     [`file://${PROJECT}/.%65nv.local`, 'notes.txt'],

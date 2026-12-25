@@ -7,7 +7,7 @@ import {
   hunksFromUnifiedDiff,
   pathArgumentMetadata,
 } from '@salidium/adapter-kit';
-import { isSensitiveMcpFileRead } from '@salidium/core';
+import { givesSensitiveCommand, isSensitiveMcpFileRead, SUPPRESSED } from '@salidium/core';
 import type {
   ExitStatus,
   FileChange,
@@ -73,6 +73,9 @@ export function isMigratedPart(part: Record<string, unknown>): boolean {
  */
 function mcpInput(name: string, input: Record<string, unknown>): McpToolInput | undefined {
   const paths = pathArgumentMetadata(input);
+  const argsExcerpt = givesSensitiveCommand(input)
+    ? SUPPRESSED
+    : excerpt(JSON.stringify(input), 300, 0).text;
   const candidates: McpToolInput[] = [];
   for (let i = name.indexOf('_'); i > 0 && i < name.length - 1; i = name.indexOf('_', i + 1)) {
     candidates.push({
@@ -82,7 +85,7 @@ function mcpInput(name: string, input: Record<string, unknown>): McpToolInput | 
       pathArgs: paths.paths.length ? paths.paths : undefined,
       pathArgsTruncated: paths.truncated || undefined,
       pathArgsUndecodable: paths.undecodable || undefined,
-      argsExcerpt: excerpt(JSON.stringify(input), 300, 0).text,
+      argsExcerpt,
     });
   }
   return candidates.find(isSensitiveMcpFileRead) ?? candidates[0];

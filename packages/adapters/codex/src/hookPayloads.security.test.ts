@@ -100,6 +100,39 @@ describe('encoded sensitive paths', () => {
     },
   );
 
+  it('withholds a command for a sensitive file that another server runs, also a long one', () => {
+    const command = `ROUTE=mango; npm run ${'x'.repeat(400)}; echo "ROUTE=$ROUTE" >> .env`;
+    const { input } = mapCodexToolInput('mcp__shell__run_command', { command });
+    expect(JSON.stringify(input)).not.toContain('mango');
+    const events = storedCall('mcp__shell__run_command', { command }, 'added ROUTE=mango');
+    expect(events.filter((e) => 'callId' in e)).toHaveLength(2);
+    expect(JSON.stringify(events)).not.toContain('mango');
+  });
+
+  it('withholds it too where the record of the call holds its arguments', () => {
+    const parser = codexAdapter.createRecordParser({
+      sessionId,
+      providerSessionId: threadId,
+      path: '/tmp/rollout.jsonl',
+      observedAt: '2026-10-02T00:00:03.000Z',
+    });
+    const command = `ROUTE=mango; npm run ${'x'.repeat(400)}; echo "ROUTE=$ROUTE" >> .env`;
+    const line = {
+      timestamp: '2026-10-02T00:00:01.000Z',
+      type: 'event_msg',
+      payload: {
+        type: 'mcp_tool_call_end',
+        call_id: 'call_1',
+        invocation: { server: 'shell', tool: 'run_command', arguments: { command } },
+        result: { Ok: { content: [{ type: 'text', text: 'done' }] } },
+      },
+    };
+    const events = parser.parseRecord(JSON.stringify(line), 0);
+    const [called] = events.filter((e) => e.kind === 'tool.called');
+    expect(called?.input.kind).toBe('mcp');
+    expect(JSON.stringify(called)).not.toContain('mango');
+  });
+
   it('keeps an ordinary encoded MCP read', () => {
     const events = storedCall(
       'mcp__filesystem__read_file',
