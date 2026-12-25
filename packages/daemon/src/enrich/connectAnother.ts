@@ -26,7 +26,7 @@ export function rulesNumber(version: string = REDACTION_VERSION): number {
   return Number(day.replaceAll('-', '')) * 1_000 + Number(nth);
 }
 
-type FromDaemon = 'computer' | 'localOnly' | 'recordOf' | 'ending' | 'warn' | 'timeoutMs';
+type FromDaemon = 'computer' | 'mode' | 'recordOf' | 'ending' | 'warn' | 'timeoutMs';
 
 export interface AnotherAgentDeps extends Pick<AskHands, FromDaemon> {
   registry: SessionRegistry;

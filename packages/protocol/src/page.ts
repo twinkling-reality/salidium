@@ -349,6 +349,7 @@ export interface Ask {
     | 'no-lock'
     | 'wide-folder'
     | 'no-folder'
+    | 'no-calls'
     | 'local-only'
     | 'paired'
     | 'not-this-program'

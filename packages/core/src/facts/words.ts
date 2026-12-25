@@ -272,6 +272,8 @@ const because = ({ because, file }: SessionPage['ask']): string => {
       return 'The session worked in your home folder or above it, so no other agent is started there.';
     case 'no-folder':
       return 'The folder of this session was not found, so no other agent can be started there.';
+    case 'no-calls':
+      return 'Salidium is set to make no model calls, so no other agent is started from here.';
     case 'local-only':
       return 'Salidium is set to use local models only, so no other agent is started from here.';
     case 'not-this-program':

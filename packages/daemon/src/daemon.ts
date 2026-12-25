@@ -49,7 +49,7 @@ import {
   writeConsumerDiscovery,
 } from './consumer/discovery.ts';
 import { createConsumerRoutes } from './consumer/routes.ts';
-import { emptyAsked } from './enrich/askAnother.ts';
+import { type BarringMode, emptyAsked } from './enrich/askAnother.ts';
 import { type AskSessionAttempt, askSessionWithBackend } from './enrich/askSession.ts';
 import {
   type AnotherAgentDeps,
@@ -468,10 +468,12 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     platform: process.platform,
     ...overrides.askAnother,
   };
-  /** The mode of that name makes no call to a model, and one on this computer cannot read files. */
-  const localOnly = () =>
-    effectiveCadence(stored.explainerCadence, computer.environment) === 'off' ||
-    effectiveExplainerMode(stored.explainerBackend, computer.environment) === 'ollama';
+  const barringMode = (): BarringMode | undefined => {
+    if (effectiveCadence(stored.explainerCadence, computer.environment) === 'off')
+      return 'no-calls';
+    const writer = effectiveExplainerMode(stored.explainerBackend, computer.environment);
+    return writer === 'ollama' ? 'local-only' : undefined;
+  };
   const explainerSettings = (): ExplainerSettings => {
     const active = activeExplainer();
     const usage = registry.explainerUsage();
@@ -836,7 +838,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     store.agreeRetentionPolicy(effective.values.retention.days.value, stamp);
     const nextSettings = readSettings(config.home);
     Object.assign(stored, nextSettings);
-    if (localOnly()) pages.another?.stop();
+    if (barringMode()) pages.another?.stop();
     registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));
     pages.askAgain();
     // A timer already waiting on the old cadence cannot observe a shorter live interval until it
@@ -1251,7 +1253,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           abortAskCalls();
           abortPersonalization();
         }
-        if (localOnly()) pages.another?.stop();
+        if (barringMode()) pages.another?.stop();
         // The environment still outranks the choice; it is the choice that was stored, not the
         // effect. A reader who unsets the variable and restarts gets the stop they picked.
         registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));
@@ -1365,7 +1367,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       pages,
       store,
       computer,
-      localOnly,
+      mode: barringMode,
       recordOf: (event) => records.recordOf(event),
       ending: askingEnds.signal,
       warn: (what) => log.warn(what),

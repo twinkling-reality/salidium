@@ -687,6 +687,7 @@ describe('the question to another agent', () => {
       'no-lock',
       'wide-folder',
       'no-folder',
+      'no-calls',
       'local-only',
       'paired',
       'not-this-program',

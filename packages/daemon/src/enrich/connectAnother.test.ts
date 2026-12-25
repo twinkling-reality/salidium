@@ -477,7 +477,7 @@ describe('a press on "Ask another agent"', () => {
     expect(chosen.status).toBe(200);
     await isGone(calls()[0]);
     const { ask } = await until(ONE, (page) => page.ask.state === 'failed');
-    expect(ask).toMatchObject({ can: 'copy', because: 'local-only', failed: 'stopped' });
+    expect(ask).toMatchObject({ can: 'copy', because: 'no-calls', failed: 'stopped' });
   });
 
   it('is not offered in the mode "Local only", which also ends a question', async () => {
@@ -491,10 +491,17 @@ describe('a press on "Ask another agent"', () => {
     expect((await choose('off')).status).toBe(200);
     await isGone(calls()[0]);
     const { ask } = await until(ONE, (page) => page.ask.state === 'failed');
-    expect(ask).toMatchObject({ can: 'copy', because: 'local-only', failed: 'stopped' });
-    expect(await press(ONE)).toEqual([409, 'local-only']);
+    expect(ask).toMatchObject({ can: 'copy', because: 'no-calls', failed: 'stopped' });
+    expect(await press(ONE)).toEqual([409, 'no-calls']);
     expect((await choose('turn')).status).toBe(200);
     expect((await pageOf(ONE))?.ask.can).toBe('start');
+    // A model on this computer is called, so the first reason would be untrue.
+    const local = { backend: 'ollama', model: 'made-up:1b' };
+    expect((await call('/api/settings/explainer', 'PUT', local)).status).toBe(200);
+    expect((await pageOf(ONE))?.ask).toMatchObject({ can: 'copy', because: 'local-only' });
+    expect(await press(ONE)).toEqual([409, 'local-only']);
+    await choose('off');
+    expect((await pageOf(ONE))?.ask).toMatchObject({ can: 'copy', because: 'no-calls' });
     expect(calls()).toHaveLength(1);
   });
 

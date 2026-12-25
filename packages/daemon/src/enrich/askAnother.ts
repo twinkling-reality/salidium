@@ -30,6 +30,8 @@ import { type HelperEnd, helperEnvironment, startHelper } from './explainerBacke
 
 /** Why no other agent is started from here. */
 export type NotOffered = NonNullable<Ask['because']>;
+/** No model at all is called, or only one on this computer, which cannot read files. */
+export type BarringMode = Extract<NotOffered, 'no-calls' | 'local-only'>;
 /** Why no answer came. */
 export type AskFailure = NonNullable<Ask['failed']>;
 
@@ -282,13 +284,13 @@ function settingsFiles(folders: string[], computer: Computer): string[] {
 export function notOffered(
   session: AskedSession,
   computer: Computer,
-  asked: { paired?: boolean; localOnly?: boolean } = {},
+  asked: { paired?: boolean; mode?: BarringMode | undefined } = {},
 ): NotOffered | undefined {
   const { provider, folder, startedIn = folder, model, recorded } = session;
   if (asked.paired) return 'paired';
   if (provider !== 'claude-code') return 'not-this-program';
   if (computer.platform !== 'darwin') return 'not-here';
-  if (asked.localOnly) return 'local-only';
+  if (asked.mode) return asked.mode;
   if (!recorded) return 'no-file';
   if (!folder || !lookAt(folder)?.isDirectory()) return 'no-folder';
   if (isWide(folder, computer)) return 'wide-folder';
@@ -434,8 +436,8 @@ export interface AskMaterial {
 /** What it needs from the store, the registry and the settings. */
 export interface AskHands {
   computer: Computer;
-  /** Whether the person lets only local models look at their work. */
-  localOnly(): boolean;
+  /** The mode the person chose, when it lets no other agent look at their work. */
+  mode(): BarringMode | undefined;
   /** Undefined when there is no such session any more. */
   session(sessionId: string): AskedSession | undefined;
   material(sessionId: string): AskMaterial | Promise<AskMaterial>;
@@ -487,7 +489,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
   let current: Run | undefined;
 
   const reasonFor = (session: AskedSession) =>
-    notOffered(session, computer, { localOnly: hands.localOnly() });
+    notOffered(session, computer, { mode: hands.mode() });
   const warn = (what: string, error: unknown) =>
     hands.warn?.(`${what}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).name}`);
 

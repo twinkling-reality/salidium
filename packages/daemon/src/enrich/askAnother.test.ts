@@ -126,7 +126,7 @@ beforeEach(() => {
       environment: { PATH: join(root, 'bin'), NOTES: join(root, 'notes') },
       platform: 'darwin',
     },
-    localOnly: () => false,
+    mode: () => undefined,
     session: (id) => ({ ...SESSION(), id }),
     material: (id) => ({ page: page(id), seq: 5, changedFiles: [] }),
     markHelper: (id) => helpers.push(id),
@@ -396,11 +396,11 @@ describe('asking', () => {
   });
 
   it('says what the page cannot offer, and leaves a page without an answer alone', () => {
-    hands.localOnly = () => true;
+    hands.mode = () => 'no-calls';
     const asker = createAnotherAgent(hands);
     expect(asker.ask(page())).toEqual({
       can: 'copy',
-      because: 'local-only',
+      because: 'no-calls',
       file: '/the/original.jsonl',
     });
     expect(asker.ask({ ...page(), ask: { can: 'none' } })).toEqual({ can: 'none' });
@@ -474,7 +474,7 @@ describe('asking', () => {
       const given = ${JSON.stringify({ computer: hands.computer, session: SESSION(), page: page() })};
       given.computer.environment.STAND_IN = 'slow';
       const none = () => {};
-      await createAnotherAgent({ computer: given.computer, localOnly: () => false, session: () => given.session,
+      await createAnotherAgent({ computer: given.computer, mode: () => undefined, session: () => given.session,
         material: () => ({ page: given.page, seq: 5, changedFiles: [] }), markHelper: none, eventsAfter: () => [],
         writeAnswer: none, announce: none,
         subscribeRemovals: none, ending: new AbortController().signal }).start('s1');`,
@@ -505,7 +505,8 @@ describe('when it is not offered', () => {
   it('names the reason', () => {
     expect(reason()).toBeUndefined();
     expect(reason({}, { paired: true })).toBe('paired');
-    expect(reason({}, { localOnly: true })).toBe('local-only');
+    expect(reason({}, { mode: 'no-calls' })).toBe('no-calls');
+    expect(reason({}, { mode: 'local-only' })).toBe('local-only');
     expect(reason({ provider: 'codex' })).toBe('not-this-program');
     expect(reason({}, {}, { platform: 'linux' })).toBe('not-here');
     expect(reason({ recorded: false })).toBe('no-file');
