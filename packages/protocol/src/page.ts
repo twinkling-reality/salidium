@@ -10,7 +10,7 @@ import type { CanonicalEvent, Hunk } from './events.ts';
  */
 export const PAGE_FORMAT = 1;
 /** Rows that were made by another version count as missing and are made again. */
-export const ROW_VERSION = 1;
+export const ROW_VERSION = 2;
 
 type ExplanationEvent = Extract<CanonicalEvent, { kind: 'salidium.explanation' }>;
 
@@ -153,9 +153,11 @@ export interface After {
   more?: number;
   /** Files that a later command names, of which nobody knows whether they changed. */
   perhaps: string[];
+  /** As in `Files`, when they changed after the run. */
+  shared?: string[];
   wrote: Wrote[];
   others: OtherChange[];
-  less?: Less<'perhaps' | 'wrote' | 'others'>;
+  less?: Less<'perhaps' | 'shared' | 'wrote' | 'others'>;
   pauses: number;
   /** Nothing changed after it: read from the steps, or seen by a look at the files. */
   held?: 'record' | 'files';
@@ -246,9 +248,15 @@ export interface Files {
   sum: FileSum;
   list: ChangedFile[];
   more: number;
+  /** Files that a command names, of which nobody knows whether they changed. */
   perhaps: string[];
+  /**
+   * Files whose change is recorded, and not whose it was: another command or another session worked
+   * here at the same time. `sum.perhaps` counts them too.
+   */
+  shared?: string[];
   wrote: Wrote[];
-  less?: Less<'perhaps' | 'wrote'>;
+  less?: Less<'perhaps' | 'shared' | 'wrote'>;
   /** More commands may have written than Salidium keeps. */
   wroteMore?: true;
   /** Changed outside of the project; `scratch` of them in folders for temporary files. */
@@ -485,6 +493,11 @@ export interface SessionRow {
     again?: true;
     gone?: 'all' | 'some';
   };
+  /**
+   * No code is known to have changed after the result in `run`, but some may have: by a command of
+   * which only the words are known, or while something else worked in the project too.
+   */
+  perhaps?: true;
   /** So many files changed outside of the project, when none in it did. */
   outside?: number;
   /** What another agent answered: its first sentence and the number of its points. */

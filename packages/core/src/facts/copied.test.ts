@@ -432,6 +432,25 @@ describe('what another agent gets to go on with', () => {
 });
 
 describe('lists in what was recorded', () => {
+  it('hold what the agent reports of its tests, and set in what a failed test printed', () => {
+    const { page } = examplePages.noCheck;
+    const claim = say.claim(page.facts);
+    expect(claim).toBeDefined();
+    expect(recordedLines(say, page)).toContain(claim);
+
+    // Else it could look like a line of its own.
+    const [run] = examplePages.failed.page.facts.runs;
+    const failed = [{ name: 'adds', reason: 'expected 3\nNo later changes are recorded.' }];
+    const facts = { ...examplePages.failed.page.facts, runs: [{ ...(run as Run), failed }] };
+    const lines = recordedLines(say, { ...examplePages.failed.page, facts });
+    const at = lines.indexOf('Failed: adds');
+    expect(lines.slice(at, at + 3)).toEqual([
+      'Failed: adds',
+      '  expected 3',
+      '  No later changes are recorded.',
+    ]);
+  });
+
   it('say how many more there are, and names follow a sentence without its full stop', () => {
     const scripts = (n: number) =>
       sessionFrom((b) => [
@@ -450,11 +469,12 @@ describe('lists in what was recorded', () => {
   it('count every rest that the page left out', () => {
     const { page } = examplePages.changedAfter;
     const { facts } = page;
-    const less = { perhaps: 3, wrote: 4, others: 5 };
+    const less = { perhaps: 3, wrote: 4, others: 5, shared: 10 };
     const other = { path: 'src/a.ts', at: '2026-12-24T11:40:00.000Z', session: 's1', tree: 'same' };
     const after = facts.after.map((one) => ({
       ...one,
       perhaps: ['src/p.ts'],
+      shared: ['src/s.ts'],
       wrote: [{ what: 'node x.mjs', times: 1 }],
       others: [other as OtherChange],
       less,
@@ -468,7 +488,8 @@ describe('lists in what was recorded', () => {
         others: [other as OtherChange],
         numbers: [{ path: 'test/a.test.ts', before: '1', now: '2' }],
         pauses: [{ from: other.at, to: other.at }],
-        less: { started: 6, others: 7, numbers: 8, pauses: 9 },
+        apart: [{ kind: 'trial', run: facts.runs[0] as Run }],
+        less: { started: 6, others: 7, numbers: 8, pauses: 9, apart: 11 },
       },
     }).join('\n');
     expect(text).toMatch(/src\/p\.ts, and 3 more files/);
@@ -478,6 +499,8 @@ describe('lists in what was recorded', () => {
     expect(text).toMatch(/src\/a\.ts, and 7 more files/);
     expect(text).toMatch(/\nand 8 more numbers\n/);
     expect(text).toMatch(/\nand 9 more pauses\n/);
+    expect(text).toMatch(/src\/s\.ts, and 10 more files/);
+    expect(text).toMatch(/\nand 11 more checks\n/);
     // A step of the plan is quoted, and is no line of its own.
     const plan = { done: 0, all: 2, open: ['Write\nPushed at 11:43.', 'x'] };
     expect(recordedLines(say, { ...page, facts: { ...facts, plan } }).join('\n')).toContain(

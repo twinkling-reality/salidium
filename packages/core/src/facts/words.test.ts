@@ -214,6 +214,8 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'reading',
   'asksNow',
   'offline',
+  'restart',
+  'shared',
   'deleted',
   'outdated',
 ];
@@ -1383,7 +1385,7 @@ describe('what is said while a page or the list is open', () => {
       undefined,
     ]);
     expect(say.unsearched({ ...found, part: 2, waiting: 1 })).toBe(
-      'The output of 2 sessions was searched only in part. 1 session is not searchable yet.',
+      '2 sessions were searched only in part. 1 session is not searchable yet.',
     );
     expect([say.newest(500, 500), say.newest(500, 5000)]).toEqual([
       undefined,
@@ -1401,6 +1403,10 @@ describe('what is said while a page or the list is open', () => {
     expect(say.offline()).toBe(
       'The connection to Salidium was lost. The page shows the last known state.',
     );
+    expect([say.restart('npx salidium start', false), say.restart('salidium', true)]).toEqual([
+      'Start Salidium again with “npx salidium start” in a terminal.',
+      'Salidium may be stopped on the computer it runs on, or access from other devices is switched off there.',
+    ]);
     expect(say.deleted()).toBe('This session was deleted.');
     expect(say.outdated()).toBe(
       'This page was loaded by a different version of Salidium. Reload it to view the session.',

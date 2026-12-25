@@ -109,6 +109,8 @@ function stateOf(state: RunState, now: number, answered: boolean): State {
 }
 
 const WAITS = { permission: 'permission', question: 'answer', input: 'person' } as const;
+/** What Claude Code writes in the place of a model at the messages that it made itself. */
+const NO_MODEL = '<synthetic>';
 
 /** What the agent waits for. The question itself is answered in the program where it runs. */
 function waitsFor({ state, around }: Read): Pick<SessionPage, 'waits'> {
@@ -328,23 +330,26 @@ function listed({ state, work, late, ranked }: Read, from: number, size: Size): 
 
 function filesOf(from: Read, size: Size): Files {
   const { state, work, ranked, around } = from;
-  const { sure, perhaps, beyond } = work;
-  const named = most(
-    perhaps.map((file) => pathIn(state, file.path)),
-    size.list,
-  );
+  const { sure, perhaps, shared, beyond } = work;
+  const namesOf = (files: Work['sure']) =>
+    most(
+      files.map((file) => pathIn(state, file.path)),
+      size.list,
+    );
+  const [named, both] = [namesOf(perhaps), namesOf(shared)];
   const wrote = most(writers(state, work.unread, around), size.list);
   const isMore = (state.counters.unreadChanges ?? 0) > (state.unreadChanges?.length ?? 0);
   return {
     sum: sumOf(
       sure.map((file) => ({ ...file, ...linesOf(file) })),
-      perhaps.length,
+      perhaps.length + shared.length,
     ),
     list: listed(from, 0, size),
     more: Math.max(0, ranked.length - size.files),
     perhaps: named.list,
+    ...(both.list.length ? { shared: both.list } : {}),
     wrote: wrote.list,
-    ...lessOf({ perhaps: named.left, wrote: wrote.left }),
+    ...lessOf({ perhaps: named.left, shared: both.left, wrote: wrote.left }),
     ...(isMore ? { wroteMore: true as const } : {}),
     ...(beyond.files ? { outside: { ...beyond, paths: beyond.paths.slice(0, size.list) } } : {}),
     ...(around.closed ? { closed: around.closed } : {}),
@@ -406,7 +411,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     ...(branch ? { branch } : {}),
     program: state.provider,
     ...(state.entrypoint ? { app: state.entrypoint } : {}),
-    ...(state.model ? { model: state.model } : {}),
+    ...(state.model && state.model !== NO_MODEL ? { model: state.model } : {}),
     ...(state.startedAt ? { from: state.startedAt } : {}),
     ...(state.lastEventAt ? { to: state.lastEventAt, last: state.lastEventAt } : {}),
     state: status,

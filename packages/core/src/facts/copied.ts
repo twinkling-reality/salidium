@@ -95,7 +95,13 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
   const run = (one: Run) => [
     `${inOneLine(one.command)}, ${say.moment(one.at, shown)}: ${say.result(one)}`,
     ...say.notes(page, one),
-    ...(one.failed ?? []).flatMap((test) => say.copyTest(test).split('\n')),
+    // What a test printed is set in, so that it does not look like a line of its own.
+    ...(one.failed ?? []).flatMap((test) =>
+      say
+        .copyTest(test)
+        .split('\n')
+        .map((line, at) => (at ? `  ${line}` : line)),
+    ),
     ...[say.again(one, shown)].flatMap((text) => text ?? []),
   ];
   const later = (after: After, runs: number) => [
@@ -114,6 +120,11 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       say.andMore(after.less?.perhaps ?? 0, 'file'),
     ),
     ...named(
+      say.shared(after.shared, true),
+      after.shared ?? [],
+      say.andMore(after.less?.shared ?? 0, 'file'),
+    ),
+    ...named(
       say.wrote(after.wrote, true),
       after.wrote.map((one) => near(one.what, page)),
       say.andMore(after.less?.wrote ?? 0, after.wrote.some((one) => one.tool) ? 'step' : 'command'),
@@ -129,7 +140,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     say.recorded(page),
     ...facts.pauses.map((one) => say.hole(page, one)),
     ...andMore(facts.less?.pauses ?? 0, 'pause'),
-    ...[say.none(facts), say.lastRun(facts)].flatMap((text) => text ?? []),
+    ...[say.none(facts), say.claim(facts), say.lastRun(facts)].flatMap((text) => text ?? []),
     ...runGroups(facts).flatMap((group) => [
       ...group.runs.flatMap(run),
       ...later(group.after, group.runs.length),
@@ -138,6 +149,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     ...facts.started.map((one) => `${inOneLine(one.label)}: ${say.started(page, one)}`),
     ...andMore(facts.less?.started ?? 0, 'check'),
     ...facts.apart.map((one) => say.tried(one, shown)),
+    ...andMore(facts.less?.apart ?? 0, 'check'),
     ...theirs(facts.others, facts.less?.others),
     ...[say.uncompared(facts)].flatMap((text) => text ?? []),
     ...[say.cutOff(facts)].flatMap((text) => text ?? []),

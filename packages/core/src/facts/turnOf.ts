@@ -154,7 +154,8 @@ function brokenOff(
 }
 
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
-function changedIn(state: RunState, request: Request, { sure, perhaps, changes }: Work): FileSum {
+function changedIn(state: RunState, request: Request, work: Work): FileSum {
+  const { sure, perhaps, shared, changes } = work;
   const own = idsOf(request);
   const allOf = (file: FileState) => changes.get(pathIn(state, file.path)) ?? [];
   // The state names neither what came before all turns, nor the turn whose command moved or deleted
@@ -168,7 +169,7 @@ function changedIn(state: RunState, request: Request, { sure, perhaps, changes }
     return [...(isEarly ? [NO_TURN] : []), ...file.turnIds, ...lastOf(file)];
   };
   const isMine = (file: FileState) => turnsOf(file).some((id) => own.has(id));
-  const guessed = perhaps.filter(isMine).length;
+  const guessed = [...perhaps, ...shared].filter(isMine).length;
   const lines = sure.filter(isMine).map((file) => {
     if (turnsOf(file).every((id) => own.has(id))) return { ...file, ...linesOf(file) };
     const list = allOf(file).flatMap(({ turnId, change }) =>

@@ -130,6 +130,17 @@ function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
   };
 }
 
+/**
+ * Whether files may have changed after the run that stands in the row. Its page says which. A pause
+ * of Salidium is not in it, because the daemon makes the row of a stored session without them.
+ */
+function mayBeLate({ facts }: SessionPage): Pick<SessionRow, 'perhaps'> {
+  const after = facts.after[facts.runs[0]?.after ?? -1];
+  if (!after || after.changed.some(({ kind }) => kind === 'code')) return {};
+  const { perhaps, shared = [], wrote } = after;
+  return perhaps.length || shared.length || wrote.length ? { perhaps: true } : {};
+}
+
 function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
   const { facts, files, state, requests, waits, name, first } = page;
   const last = page.turns.at(-1);
@@ -174,6 +185,7 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     ...(!run && started ? { started: { label: cut(started.label, 60), at: started.at } } : {}),
     ...(!run && !started && apart ? { apart } : {}),
     ...lateIn(page),
+    ...mayBeLate(page),
     ...(files.outside && !files.sum.files ? { outside: files.outside.files } : {}),
     ...(last ? heardIn(last, cutOff) : {}),
   };

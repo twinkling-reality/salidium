@@ -649,6 +649,8 @@ export interface Work {
   sure: FileState[];
   /** Of these only the words of a command tell. */
   perhaps: FileState[];
+  /** These changed while another command or session worked here too. */
+  shared: FileState[];
   /** Changed outside of the project, `scratch` of them in folders for temporary files. */
   beyond: { files: number; scratch: number; paths: string[] };
   /** Commands and tools that may have written more. With a path: that file. */
@@ -755,7 +757,8 @@ export function workOf(state: RunState): Work {
   });
   return {
     sure,
-    perhaps: kept.filter((file) => file.inferred),
+    perhaps: kept.filter((file) => file.inferred && !file.shared),
+    shared: kept.filter((file) => file.shared),
     beyond: {
       files: beyond.length,
       scratch: beyond.filter((file) => scratch.has(file.path)).length,
@@ -906,6 +909,10 @@ function cameAfter(
     ],
     size.list,
   );
+  const shared = most(
+    work.shared.filter((file) => !beganAfter(is, file)),
+    size.list,
+  );
   // Code first, because a text says nothing against the run. Then in their order again.
   const kinds = new Map(later.map((file) => [file, kindOf(state, file)]));
   const changed = most(
@@ -932,9 +939,15 @@ function cameAfter(
       })),
     ...(changed.left ? { more: changed.left } : {}),
     perhaps: guessed.list.map((file) => pathIn(state, file.path)),
+    ...(shared.list.length ? { shared: shared.list.map((file) => pathIn(state, file.path)) } : {}),
     wrote: wrote.list,
     others: theirs.list,
-    ...lessOf({ perhaps: guessed.left, wrote: wrote.left, others: theirs.left }),
+    ...lessOf({
+      perhaps: guessed.left,
+      shared: shared.left,
+      wrote: wrote.left,
+      others: theirs.left,
+    }),
     pauses: pauses.filter((one) => one.to > is.at).length,
   };
 }

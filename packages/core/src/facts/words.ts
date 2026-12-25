@@ -519,11 +519,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
    * A run in one line: its result with all that limits it, or why it has none. The pieces are one
    * text. They stand apart because a failed number has a colour.
    */
-  const brief = (run: ShortRun, working: boolean, shown?: Shown): Mark[] => {
+  const brief = (run: ShortRun, working: boolean, shown?: Shown, perhaps = false): Mark[] => {
     const reason = why(run, working, shown);
     const limits = Object.values<Limit | undefined>(limitsOf(run));
     const pick = (as: Limit['as']) => limits.flatMap((one) => (one?.as === as ? [one.line] : []));
-    const after = pick('after').join(' ');
+    // Where there is no result, nothing says less because files changed.
+    const doubt = perhaps && !reason ? ['Files may have changed since.'] : [];
+    const after = [...pick('after'), ...doubt].join(' ');
     // Without a result, or where nobody knows whose it is, only its folder is left to say.
     const first = reason ?? among(run);
     if (first) return [{ text: s([first, place(run), after].filter(Boolean).join(' ')) }];
@@ -538,7 +540,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     const { run, started: begun, apart, known, state, outside } = row;
     const [working, shown] = [state === 'works', last as Shown];
     if (run) {
-      const line = brief(run, working, shown);
+      const line = brief(run, working, shown, row.perhaps);
       // A reason alone does not say which check it is about.
       return why(run, working) ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
     }
@@ -731,6 +733,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
             `Referenced by ${later ? 'a later command' : 'commands'}. Whether ${length === 1 ? 'it was' : 'they were'} changed is not recorded.`,
           )
         : undefined,
+    /** Files whose change is recorded, and not who made it. After a run, or for the session. */
+    shared: ({ length }: readonly string[] = [], later: boolean) =>
+      length
+        ? s(
+            `Changed ${later ? 'later, ' : ''}while another command or session was also at work. Which of them changed ${length === 1 ? 'it' : 'them'} is not recorded.`,
+          )
+        : undefined,
     wrote: ({ length }: readonly Wrote[], later: boolean) =>
       length
         ? s(later ? 'Executed later and may have modified files.' : 'May have modified files.')
@@ -756,22 +765,22 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
      * that stands on the page. `some` of its `checks` have a command that is known.
      */
     repeat(
-      { changed, perhaps, wrote }: After,
+      { changed, perhaps, shared = [], wrote }: After,
       {
         entire = false,
         some = 1,
         checks = some,
       }: { entire?: boolean; some?: number; checks?: number } = {},
     ) {
-      if (!(changed.some((one) => one.kind === 'code') || perhaps.length || wrote.length))
-        return undefined;
+      const doubts = perhaps.length + shared.length + wrote.length;
+      if (!(doubts || changed.some((one) => one.kind === 'code'))) return undefined;
       const what = `Copy the ${entire ? 'entire ' : ''}command`;
       if (checks === 1) return s(`${what} to run it again`);
       const these = `${some < checks ? `${num(some)} of ` : ''}these ${num(checks)} checks`;
       return s(`${what}${some > 1 ? 's' : ''} to run ${these} again`);
     },
-    held: ({ held, changed, perhaps, wrote, others, pauses }: After) =>
-      held && !(changed.length + perhaps.length + wrote.length + others.length + pauses)
+    held: ({ held, changed, perhaps, shared = [], wrote, others, pauses }: After) =>
+      held && ![changed, perhaps, shared, wrote, others].some((list) => list.length) && !pauses
         ? s('No later changes are recorded in this session.')
         : undefined,
 
@@ -1180,6 +1189,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     // What happens while a page is open
     asksNow: (at: string) => s(`You made a new request at ${clock(at)}.`),
     offline: () => s('The connection to Salidium was lost. The page shows the last known state.'),
+    /** How to go on then. `command`: what starts the daemon again. A paired device cannot run it. */
+    restart: (command: string, paired: boolean) =>
+      s(
+        paired
+          ? 'Salidium may be stopped on the computer it runs on, or access from other devices is switched off there.'
+          : `Start Salidium again with “${command}” in a terminal.`,
+      ),
     deleted: () => s('This session was deleted.'),
     /** The daemon was exchanged under an open page, and answers in a form that this page cannot read. */
     outdated: () =>
@@ -1280,7 +1296,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     unsearched: ({ part, waiting }: Found) =>
       maybe(
         [
-          part && `The output of ${many(part, 'session')} was searched only in part.`,
+          part && `${many(part, 'session')} ${part === 1 ? 'was' : 'were'} searched only in part.`,
           waiting &&
             `${many(waiting, 'session')} ${waiting === 1 ? 'is' : 'are'} not searchable yet.`,
         ]

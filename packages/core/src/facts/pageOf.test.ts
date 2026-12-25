@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
+import { recordedLines } from './copied.ts';
 import { type Around, moreFiles, moreTurns, pageOf, wholeTurn } from './pageOf.ts';
 import { rowGroup, rowOf } from './rowOf.ts';
 import { bytesOf } from './size.ts';
@@ -151,6 +152,36 @@ describe('a finished request', () => {
 });
 
 describe('what the judges of today say', () => {
+  it('leaves open whether a check failed when the judge cannot say it', () => {
+    const { state, events } = checks(['npm test; npm run lint', '', 1]);
+    const [run] = Object.values(state.verifications);
+    if (!run) throw new Error('no run');
+    // Today's judge has no such answer. The one after it gives it, and so may a stored state.
+    Object.assign(run, {
+      outcome: 'unknown',
+      caveats: ['failure-not-attributed'],
+      others: undefined,
+    });
+    const page = pageOf({ ...state, verifications: [run] }, Date.parse(LATER), toldIn(events));
+    expect(page.facts.runs).toMatchObject([{ end: 'failed', among: [], amongStep: true }]);
+    expect(page.facts.runs[0]?.why).toBeUndefined();
+    const row = rowOf(page);
+    expect(rowGroup(row, page.last, Date.parse(LATER))).toBe('day');
+    expect(say.fact(row, page.last ?? '')).toBe(
+      `The command failed. The record does not show whether ${page.facts.runs[0]?.check} or another step of it failed.`,
+    );
+  });
+
+  it('names no model that is none', () => {
+    const named = (model: string) =>
+      pageFrom((b) => [b.raw({ id: 'm', kind: 'session.updated', model }), b.turnStarted('Do it')])
+        .model;
+    expect([named('claude-opus-5-6'), named('<synthetic>')]).toEqual([
+      'claude-opus-5-6',
+      undefined,
+    ]);
+  });
+
   it('names the other checks of a command that failed as a whole', () => {
     const all = 'npm run lint && npm run typecheck && npm test';
     const session = checks([all, '', 1]);
@@ -581,7 +612,7 @@ describe('the last run of each check', () => {
     expect(session.row.run?.broke).toBe(broke);
     expect(groupOf(session)).toBe(group);
     expect(say.fact(session.row, LATER)).toMatch(
-      /^11\u00a0passed.*, but the command reported an error$/,
+      /^11\u00a0passed.*, but the command reported an error(?:\.|$)/,
     );
     // With a second step that may have failed all of the command stands there.
     if (broke === 'command') expect(run?.command).toBe(command);
@@ -816,6 +847,79 @@ describe('after the last run', () => {
     ).facts;
     expect(after).toHaveLength(2);
     expect(runs.map((run) => after[run.after]?.changed.length)).toEqual([1, 0, 1]);
+  });
+});
+
+describe('files that changed while something else worked here too', () => {
+  const at = '/repo/app/src/a.ts';
+  const change = { path: at, change: 'update', applied: true, linesAdded: 0, linesRemoved: 0 };
+  /** A run that passed, and then a build beside which others worked. */
+  const { page, row } = sessionFrom(
+    doing((b) => [
+      b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
+      began(b, 'c2', 'npm run build'),
+      b.toolCompleted(
+        'c2',
+        'Bash',
+        result({
+          exit: { code: 0, observation: 'explicit' },
+          changed: { files: [change as FileChange], shared: true },
+        }),
+      ),
+    ]),
+  );
+
+  it('are told as changed, by whom is not known, and not as named by a command', () => {
+    expect(page.files).toMatchObject({ list: [], perhaps: [], shared: ['src/a.ts'] });
+    expect(page.files.sum).toMatchObject({ files: 0, perhaps: 1 });
+    expect(page.turns[0]?.did.files).toMatchObject({ files: 0, perhaps: 1 });
+    expect(page.facts.after[0]).toMatchObject({ changed: [], perhaps: [], shared: ['src/a.ts'] });
+    expect(say.shared(page.files.shared, false)).toBe(
+      'Changed while another command or session was also at work. Which of them changed it is not recorded.',
+    );
+  });
+
+  it('make the run before them doubtful, and offer it again', () => {
+    const [after] = page.facts.after;
+    expect(row.perhaps).toBe(true);
+    expect(say.fact(row, page.last ?? '')).toBe('11\u00a0passed. Files may have changed since.');
+    expect(after && say.repeat(after)).toBe('Copy the command to run it again');
+    expect(after && say.held({ ...after, wrote: [], held: 'record' })).toBeUndefined();
+    expect(recordedLines(say, page)).toContain(
+      'Changed later, while another command or session was also at work. Which of them changed it is not recorded: src/a.ts',
+    );
+  });
+});
+
+describe('a line of the list', () => {
+  const line = (tell: Tell) => {
+    const session = sessionFrom(doing(tell));
+    return { group: groupOf(session), text: say.fact(session.row, session.page.last ?? '') };
+  };
+  const passes = (b: EventBuilder) => b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 });
+
+  it('is as doubtful as the page, when files may have changed after the run', () => {
+    const doubt = { group: 'day', text: '11\u00a0passed. Files may have changed since.' };
+    expect(line((b) => [passes(b)])).toEqual({ group: 'day', text: '11\u00a0passed' });
+    expect(line((b) => [passes(b), b.command('c2', 'node scripts/fmt.mjs', '', {})])).toEqual(
+      doubt,
+    );
+    // Where a change of code is known, the line over it names the file.
+    const known = line((b) => [
+      passes(b),
+      b.command('c2', 'node scripts/fmt.mjs', '', {}),
+      b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+    ]);
+    expect(known).toEqual({ group: 'behindRun', text: '11\u00a0passed' });
+  });
+
+  it('does not doubt a run that has no result', () => {
+    const { text } = line((b) => [
+      began(b, 'c1', 'npx vitest run'),
+      b.toolCompleted('c1', 'Bash', result({ timedOut: true })),
+      b.command('c2', 'node scripts/fmt.mjs', '', {}),
+    ]);
+    expect(text).toBe('npx vitest run: The command exceeded its time limit.');
   });
 });
 

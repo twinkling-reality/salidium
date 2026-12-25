@@ -50,7 +50,7 @@ const factsOf = ({ command, check, among, where, half, ...facts }: ShortRun) => 
   inside: where?.inside,
 });
 /** The same without what only the page adds to a short run. */
-const shortOf = ({ step, raw, rerun, failed, printed, after, ...short }: Run) => short;
+const shortOf = ({ step, raw, began, rerun, failed, printed, after, ...short }: Run) => short;
 
 /**
  * What a run holds that its line does not say: without it, the line would be the same. The command
@@ -98,6 +98,21 @@ describe.each(sessions)('the session %s', (_name, { page, row, ways, now }) => {
       expect(files.list.filter((one) => one.late).map(({ path }) => path)).toEqual(
         files.list.filter(({ path }) => known.has(path)).map(({ path }) => path),
       );
+  });
+
+  it('says in the list that files may have changed after its run, when the page does', () => {
+    const after = facts.after[first?.after ?? -1];
+    const isKnown = after?.changed.some(({ kind }) => kind === 'code');
+    const told = after && [
+      say.perhaps(after.perhaps, true),
+      say.shared(after.shared, true),
+      say.wrote(after.wrote, true),
+    ];
+    const isOpen = !isKnown && Boolean(told?.some(Boolean));
+    expect(Boolean(row.perhaps)).toBe(isOpen);
+    if (!first || (first.why && !first.counts)) return;
+    const line = say.fact(row, last) ?? '';
+    expect(line.endsWith('Files may have changed since.')).toBe(isOpen);
   });
 
   it('stands among the quiet ones only when nothing on its page asks for a look', () => {

@@ -236,7 +236,7 @@ describe('a command that ended with an error after all its tests had passed', ()
   ])('is no failed check when another step behind it may have failed: %s', (step) => {
     const { group, line, page } = ran(`${RUN} && ${step}`, PASSED);
     expect(group).toBe('day');
-    expect(line).toBe('11 passed, but the command reported an error');
+    expect(line).toMatch(/^11 passed, but the command reported an error(?:\.|$)/);
     expect(page.facts.runs[0]).toMatchObject({ broke: 'command' });
   });
 
