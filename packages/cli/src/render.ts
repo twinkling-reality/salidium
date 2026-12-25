@@ -335,7 +335,10 @@ function requestLines(title: string, text: string, width: number): string[] {
   if (text.replace(/\s+/g, ' ').trim().length <= most) return box(title, [text], width, asWritten);
   return [
     ...box(title, [clip(text, most)], width),
-    ...wrap('The whole request is on the page: npx salidium open', width),
+    ...wrap(
+      `The ${text.includes('chars omitted by Salidium') ? 'page shows more of the request' : 'whole request is on the page'}: npx salidium open`,
+      width,
+    ),
   ];
 }
 

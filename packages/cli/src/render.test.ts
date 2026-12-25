@@ -240,6 +240,10 @@ describe('renderReport control characters', () => {
         expect(out).not.toContain('Say what you did not test.');
         expect(out).toContain('The whole request is on the page: npx salidium open');
       }
+      const cut = said(ANSWER, 0, `${REQUEST}\n… [9000 chars omitted by Salidium] …\nThanks.`);
+      for (const out of [renderReport(cut, opts), shown(cut)]) {
+        expect(out).toContain('The page shows more of the request: npx salidium open');
+      }
       expect(words(shown(long))).toContain('Not tested: refunds.');
     });
   });
