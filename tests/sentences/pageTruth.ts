@@ -18,6 +18,7 @@ import {
   type End,
   FILES,
   looksAt,
+  NO_TESTS,
   type Part,
   type Place,
   type Session,
@@ -103,8 +104,9 @@ interface Named {
   command?: string;
 }
 
-/** The name of a check, as a page has it. */
-export const shortName = ({ command }: Check) => command.replace(/^(?:cd \S+ && )?(?:npx )?/, '');
+/** The name of the check that ran, as a page has it. */
+export const shortName = ({ check, end }: Pick<Ran, 'check' | 'end'>) =>
+  `${check.command.replace(/^(?:cd \S+ && )?(?:npx )?/, '')}${end === 'empty' ? NO_TESTS : ''}`;
 
 export const NOT_KNOWN = 'no result recorded';
 const isInProject = (path: string) => path.startsWith(`${CWD}/`);
@@ -117,6 +119,8 @@ export class PageTruth {
   readonly theirs: Recorded['others'];
   /** When something of the session was recorded last. What Salidium looks up itself is not of it. */
   readonly last: string;
+  /** When the first step began, and when the last one was over. */
+  readonly work: { from?: string; to?: string };
   readonly begin: Moment;
   readonly end: Moment;
   readonly line: readonly Moved[];
@@ -134,6 +138,14 @@ export class PageTruth {
     this.times = times;
     this.theirs = others;
     this.last = events.findLast(({ kind }) => kind !== 'git.snapshot')?.ts ?? '';
+    const calls = events.flatMap((one) => (one.kind === 'tool.called' ? [one] : []));
+    const ends = calls.map(({ callId, ts }) => {
+      const own = events.findLast((one) => 'callId' in one && one.callId === callId);
+      // One without an end is over with its turn.
+      const over = events.find((one) => one.kind === 'turn.ended' && one.ts > ts);
+      return (own?.kind === 'tool.called' ? over?.ts : own?.ts) ?? ts;
+    });
+    this.work = { from: calls[0]?.ts, to: ends.sort().at(-1) };
     this.steps = played(session);
     this.begin = this.steps[0]?.before ?? new Folder(session.ahead).now;
     this.end = this.steps.at(-1)?.after ?? this.begin;
@@ -211,7 +223,7 @@ export class PageTruth {
     );
     return (
       all.find((one) => one.check.command.endsWith(check)) ??
-      all.findLast((one) => `${check} ${command}`.includes(shortName(one.check))) ??
+      all.findLast((one) => `${check} ${command}`.includes(shortName(one))) ??
       (all.length === 1 ? all[0] : undefined)
     );
   }

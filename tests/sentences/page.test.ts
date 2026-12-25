@@ -4,9 +4,18 @@ import { holdToCeilings, readCeilings } from '../../packages/core/src/testing/ce
 import type { SessionPage } from '../../packages/protocol/src/index.ts';
 import { describe as inWords } from './folderModel.ts';
 import { madeUp, smallest } from './madeUp.ts';
-import { isSame, standing } from './pageJudge.ts';
+import { isSame, number, standing } from './pageJudge.ts';
 import { KNOWN } from './pageKnown.ts';
-import { DOUBTED, FORMS, faultsIn, LABELS_THAT_TELL, REACHED, ROWS, UNSAID } from './pageRows.ts';
+import {
+  DOUBTED,
+  FORMS,
+  faultsIn,
+  formOf,
+  LABELS_THAT_TELL,
+  REACHED,
+  ROWS,
+  UNSAID,
+} from './pageRows.ts';
 import { type Judged, judged } from './pageSurface.ts';
 import type { PageTruth, Way } from './pageTruth.ts';
 import {
@@ -46,8 +55,9 @@ import {
  * `pageSurface.ts` collects the sentences, and `pageRows.ts` says when each of them is true.
  *
  * `pageKnown.ts` has what the page is known to say that is not so, and `pageCeilings.json` how many of
- * the sessions here show it. A new false sentence, one that shows more often and a sentence without a
- * row all fail here. One that shows less often fails until the lower number is written down:
+ * the sessions here show it. A new false sentence, one that shows more often, a sentence without a row
+ * and a number that its row does not compare all fail here. One that shows less often fails until the
+ * lower number is written down:
  *
  *   LOWER=1 npx vitest run tests/sentences/page.test.ts
  *
@@ -106,14 +116,19 @@ const RARE: readonly Session[] = [
   session(copy('copy'), run('test', 'pass', { in: 'copy' }), run('types', 'pass', { in: 'copy' })),
   session(run('part'), run('script')),
   session(together(run('test', 'fail'), print)),
+  session(together(print, run('test', 'fail'))),
   ...ANSWERS.filter(({ asks, ends }) => asks || ends).map(({ text }) => session(say(text))),
 ];
 
 /* Sentences that a person judged. Many are none of the page, or not yet. */
 
 const HELD = 'No later changes are recorded in this session.';
-const TRIED = 'Temporary change 08:05 in src/pay.ts, reverted afterwards: 1 failed.';
-const PUT_ASIDE = 'vitest run ran 08:06 while the changes were stashed (git stash): 1 failed.';
+const failedWith = (passed: number) => `${passed}\u00a0passed, 1\u00a0failed`;
+const tried = (time: string, passed: number, lines = '') =>
+  `Temporary change at ${time} in src/pay.ts, reverted afterwards${lines}: ${failedWith(passed)}.`;
+const aside = (time: string, passed: number) =>
+  `vitest run ran at ${time} while the changes were stashed (git stash): ${failedWith(passed)}.`;
+const [OLD, NEW] = ['“export const amount = 1;”', '“export const amount = 101;”'];
 const CUT = 'says that a run was cut off, and it was not';
 const firstRun = ({ facts }: SessionPage) => [facts.runs[0]];
 const itsNotes = (page: SessionPage) => [page, page.facts.runs[0]];
@@ -142,28 +157,55 @@ const EXAMPLES: ReadonlyArray<
     itsAfter,
     'says that nothing changed later, and a file did',
   ],
-  [session(together(sed('pay'), failed, undo('pay'))), 'tried', TRIED, asApart],
-  [session(edit('pay'), failed, restore('pay')), 'tried', TRIED, asApart],
+  [session(together(sed('pay'), failed, undo('pay'))), 'tried', tried('08:04', 10), asApart],
+  [session(edit('pay'), failed, restore('pay')), 'tried', tried('08:06', 11), asApart],
   // It stays true when the file changes once more.
-  [session(together(sed('pay'), failed, undo('pay')), edit('pay')), 'tried', TRIED, asApart],
+  [
+    session(together(sed('pay'), failed, undo('pay')), edit('pay')),
+    'tried',
+    tried('08:04', 10, `. With ${NEW} instead of ${OLD}`),
+    asApart,
+  ],
+  [
+    session(together(sed('pay'), failed, undo('pay'))),
+    'tried',
+    tried('08:04', 10, `. With ${OLD} instead of ${NEW}`),
+    asApart,
+    'quotes other lines than the run and the session have',
+  ],
+  [
+    session(together(sed('pay'), failed, undo('pay'))),
+    'tried',
+    tried('08:05', 10),
+    asApart,
+    'names another time',
+  ],
   [
     session(sed('pay'), failed),
     'tried',
-    TRIED,
+    tried('08:06', 11),
     asApart,
     'the run did not see a change that is gone',
   ],
-  [session(edit('pay'), stash(), failed, pop), 'tried', PUT_ASIDE, asApart],
-  [session(edit('pay'), stash(), failed), 'tried', PUT_ASIDE, asApart],
-  [session(edit('pay'), stash(), failed, pop, edit('pay')), 'fact', PUT_ASIDE, rowApart],
+  [session(edit('pay'), stash(), failed, pop), 'tried', aside('08:08', 12), asApart],
+  [session(edit('pay'), stash(), failed), 'tried', aside('08:08', 12), asApart],
+  [session(edit('pay'), stash(), failed, pop, edit('pay')), 'fact', aside('08:08', 12), rowApart],
+  [
+    session(edit('pay'), stash(), failed, pop),
+    'tried',
+    aside('08:07', 12),
+    asApart,
+    'names another run',
+  ],
   [
     session(edit('pay'), stash(), pop, failed),
     'tried',
-    PUT_ASIDE,
+    aside('08:10', 13),
     asApart,
     'nothing was put aside when it ran',
   ],
-  [session(failed), 'result', '10\u00a0passed, 1\u00a0failed', firstRun],
+  [session(failed), 'result', failedWith(10), firstRun],
+  [session(failed), 'result', failedWith(9), firstRun, 'gives other numbers than were printed'],
   [session(failed), 'result', '11\u00a0passed', firstRun, 'says passed of a run that failed'],
   [session(failed), 'result', 'It looks fine.', firstRun, 'no form has these words'],
   [
@@ -254,6 +296,14 @@ const EXAMPLES: ReadonlyArray<
   ],
 ];
 
+/** The same sentence with another number, time or quoted name, once for each that it has. */
+const exchanged = (text: string): string[] =>
+  [...text.matchAll(/\d\d:\d\d|\d[\d,]*|“[^”]+”/g)].map(({ 0: said, index }) => {
+    const more = said.includes(':') ? '23:59' : String(number(said) + 40);
+    const other = said.startsWith('“') ? '“something else”' : more;
+    return text.slice(0, index) + other + text.slice(index + said.length);
+  });
+
 describe('what the page of a session says is true', () => {
   const kinds = new Map<string, { sessions: number; least: Session }>();
   const groups = new Map<string, number>();
@@ -261,6 +311,8 @@ describe('what the page of a session says is true', () => {
   const strange = new Set<string>();
   const parts = new Set<string>();
   const shapes = new Set<string>();
+  /** Each number, time and name of a form, and whether its row compares it. */
+  const compared = new Map<string, boolean>();
   const rare: string[] = [];
   let said: ReadonlySet<string> = new Set();
   let answers: string[][] = [];
@@ -288,6 +340,21 @@ describe('what the page of a session says is true', () => {
     for (const sentence of sentences) faultsIn({ ...seen, truth }, sentence);
   };
 
+  const compare = ({ seen, faults, sentences }: Judged) => {
+    for (const sentence of sentences) {
+      const { name, text } = sentence;
+      const form = formOf(name, text);
+      if (!form || faults.some((one) => one.sentence === sentence)) continue;
+      // Where the form has no words of its own, those of the sentence say which one it is.
+      const words = form === '@X' ? text.replace(/\d\d:\d\d|\d[\d,]*|“[^”]+”/g, '@') : form;
+      for (const [i, other] of exchanged(text).entries()) {
+        const place = `${name}: ${words} (${i + 1})`;
+        if (!compared.get(place))
+          compared.set(place, faultsIn(seen, { ...sentence, text: other }).length > 0);
+      }
+    }
+  };
+
   beforeAll(
     () => {
       let last: Judged | undefined;
@@ -295,6 +362,7 @@ describe('what the page of a session says is true', () => {
         const made = madeUp(SEED + i);
         const found = judged(made);
         count(made, found);
+        compare(found);
         if (last) mistake(last, found.seen.truth);
         last = found;
       }
@@ -352,6 +420,10 @@ describe('what the page of a session says is true', () => {
       /\b(?:chang|check|commit|delet|fail|new\b|pass|push|result|test|verif)/i.test(text),
     );
     expect(tells.map(([name]) => name).sort()).toEqual(Object.keys(LABELS_THAT_TELL).sort());
+  });
+
+  it('and its row compares each number, time and quoted name of it', () => {
+    expect([...compared].filter(([, isIt]) => !isIt).map(([place]) => place)).toEqual([]);
   });
 
   it('and nothing else stands in the terminal, in the answer for agents and in the copies', () => {

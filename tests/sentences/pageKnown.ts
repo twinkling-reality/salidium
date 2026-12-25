@@ -198,6 +198,11 @@ export const KNOWN = {
       script('cart'),
       turn,
     ),
+    // The later one stands below as started.
+    'calls a run the last one, and a later one has no result': session(
+      run('build'),
+      run('build', 'open'),
+    ),
     'does not say which of several runs it means': session(
       run('test', 'hiddenPass', { and: [{ run: 'lint', end: 'hiddenFail' }] }),
       edit('cart'),

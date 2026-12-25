@@ -34,8 +34,13 @@ export const ASKED_AGAIN = 'Go on';
 export const SAID = 'Done.';
 export const FAILED = 'API error';
 
+/** A step in the plan of the agent, counted from 0. */
+export const planned = (n: number) => `Step ${n + 1} of the plan`;
+
 /** Each event has a minute of its own, so that a time in a sentence names one event. */
 const BEGIN = Date.parse('2026-08-16T08:00:00.000Z');
+/** Nothing here lasts longer than this day, so no sentence may name another one. */
+export const DAY = '16 August';
 const minute = (n: number) => new Date(BEGIN + n * 60_000).toISOString();
 
 export interface Recorded {
@@ -275,7 +280,7 @@ export function record(session: Session): Recorded {
           b.plan(
             Array.from({ length: step.all }, (_, n) => ({
               id: `todo:${n}`,
-              text: `Step ${n + 1} of the plan`,
+              text: planned(n),
               status: n < step.done ? 'completed' : 'pending',
             })),
           ),

@@ -1,7 +1,7 @@
 import { basename } from 'node:path/posix';
 import { copiedCommands, type Say } from '../../packages/core/src/facts/index.ts';
-import type { After, Run, ShortRun } from '../../packages/protocol/src/index.ts';
-import { changes } from './folderModel.ts';
+import type { After, Facts, Run, ShortRun } from '../../packages/protocol/src/index.ts';
+import { changes, type Files } from './folderModel.ts';
 import {
   backBy,
   branchIs,
@@ -12,18 +12,22 @@ import {
   type Fault,
   falseBadUnless,
   falseGoodUnless,
+  filesInRow,
   folderOf,
   isAnswer,
   isAt,
   isCutOff,
   isLike,
   isSaidIn,
+  LAST_RUN,
   LOOKED,
   lastCommit,
   lateInRow,
   linesOf,
   missingIn,
+  NOT_LAST,
   namesFile,
+  namesRuns,
   namesTheirs,
   needlessUnless,
   number,
@@ -31,29 +35,31 @@ import {
   playedAt,
   resultOf,
   runsWith,
+  type Said,
   type Seen,
   saidOf,
   silentOn,
   standing,
   UNREAD,
+  unseenIn,
   type Verdict,
   wholePath,
   writersIn,
   wrongUnless,
 } from './pageJudge.ts';
 import { NOT_KNOWN, type Ran, shortName } from './pageTruth.ts';
-import { stepOf } from './record.ts';
+import { planned, stepOf } from './record.ts';
 import { CHECKS, CWD, FILES, output, PLACES, type Step } from './session.ts';
 
 /*
  * Every sentence that `packages/core/src/facts/words.ts` can make, with what has to hold for it. The
  * name of a row is the name of its function there. In a form `@N` is a number, `@T` a time, `@W` a
  * word and `@X` any words. What stands in square brackets may be missing, and of words in curly ones
- * one stands there. A function that needs no row has the reason instead. What its words claim is
- * said once, here, and `pageJudge.ts` knows whether it holds.
+ * one stands there. The row gets what stands at these signs, and between `<` and `>`. A function that
+ * needs no row has the reason instead. What its words claim is said once, here, and `pageJudge.ts`
+ * knows whether it holds.
  */
 
-type Said = ReadonlyArray<string | undefined>;
 type From<Name extends keyof Say> = Parameters<Say[Name]>;
 type Form<Name extends keyof Say> = readonly [
   says: string,
@@ -83,6 +89,12 @@ const began = (seen: Seen, ran: Ran, clock: string | undefined) =>
     isOpen(seen, ran) && isAt(clock, ran.from),
     'says that a run has no end, and it has one',
   );
+/** What has no end yet goes on as long as the agent works. Later nobody knows it. */
+const goesOn = ({ truth: { session } }: Seen, says: boolean) =>
+  wrongUnless(
+    (session.end === 'working') === says,
+    says ? 'says that it goes on, and the agent does not work' : 'does not say that it goes on',
+  );
 const cutOff = (ran: Ran, end: string) =>
   needlessUnless(ran.end === end, 'says that a run was cut off, and it was not');
 const unknown = ({ truth }: Seen, ran: Ran) =>
@@ -90,6 +102,24 @@ const unknown = ({ truth }: Seen, ran: Ran) =>
     truth.resultsOf(ran).includes(NOT_KNOWN),
     'says that no result is known, and the record shows one',
   );
+/** Whether a later run of the same check came to no result: surely, or as far as one can see. */
+const hasLater = ({ truth }: Seen, ran: Ran | undefined, isSure: boolean) =>
+  truth.runs.some((one) => {
+    const results = truth.resultsOf(one);
+    const isIt = isSure ? results[0] === NOT_KNOWN : results.includes(NOT_KNOWN);
+    return !!ran && isAnswer(one, ran) && isIt;
+  });
+/** The title over the runs of a page. */
+function areLast(seen: Seen, what: string | undefined, n: number, { runs, more }: Facts) {
+  const some = (isSure: boolean) => runs.some((run) => hasLater(seen, seen.truth.ran(run), isSure));
+  return [
+    wrongUnless(n === runs.length + more, 'counts other checks than it lists'),
+    what === 'run'
+      ? falseGoodUnless(!some(true), NOT_LAST)
+      : needlessUnless(some(false), 'says that a later run has no result, and none is there'),
+    ...runs.flatMap((run) => standing(seen, run)),
+  ];
+}
 /** The last check of a command that ran. Behind `&&` it is the one that failed. */
 const lastOf = ({ truth }: Seen, ran: Ran) =>
   truth.runs.findLast(({ step }) => step === ran.step) ?? ran;
@@ -99,7 +129,7 @@ const AMONG: readonly Note[] = [
     'One of these checks failed: @X. The record does not show which one.',
     (seen, [names = ''], ran) =>
       falseBadUnless(
-        ran.code !== 0 && ran.isChained && names.includes(shortName(lastOf(seen, ran).check)),
+        ran.code !== 0 && ran.isChained && names.includes(shortName(lastOf(seen, ran))),
         'names checks of which none failed',
       ),
   ],
@@ -175,8 +205,11 @@ const PLACE: readonly Note[] = [
   ],
 ];
 const WHY: readonly Note[] = [
-  ['Running since @T.', (seen, [time], ran) => began(seen, ran, time)],
-  ['Started @T. No completion is recorded.', (seen, [time], ran) => began(seen, ran, time)],
+  ['Running since @T.', (seen, [time], ran) => began(seen, ran, time) ?? goesOn(seen, true)],
+  [
+    'Started @T. No completion is recorded.',
+    (seen, [time], ran) => began(seen, ran, time) ?? goesOn(seen, false),
+  ],
   ['No tests ran.', (_, __, ran) => falseBadUnless(ran.end === 'empty', 'tests ran')],
   [
     'The check did not start. Its script or program was not found.',
@@ -225,11 +258,7 @@ const LATER: readonly Note[] = [
   ],
   [
     'A later run has no result.',
-    ({ truth }, _, ran) =>
-      falseBadUnless(
-        truth.runs.some((one) => isAnswer(one, ran) && truth.resultsOf(one).includes(NOT_KNOWN)),
-        'every later run has a result',
-      ),
+    (seen, _, ran) => falseBadUnless(hasLater(seen, ran, false), 'every later run has a result'),
   ],
 ];
 const NOTES = [AMONG, SUM, PARTLY, PART, BROKE, CONFLICT, PLACE, WHY, LATER].flat();
@@ -311,21 +340,35 @@ const RESULTS = [
 
 /* What the agent is at. */
 
-const isWaiting = ({ truth: { session } }: Seen) =>
-  wrongUnless(session.end === 'waiting' || session.end === 'asks', 'nothing waits for the person');
-const isWorking = ({ truth: { session } }: Seen) =>
-  wrongUnless(session.end === 'working', 'the agent does not work');
+/** Nothing here waits for anything else than a permission. */
+const isWaiting = ({ truth: { session, last } }: Seen, [what, time]: Said) =>
+  wrongUnless(
+    (session.end === 'waiting' || session.end === 'asks') &&
+      /^permission/i.test(what ?? 'permission') &&
+      (!time || isAt(time, last)),
+    'nothing waits for the person, or for something else',
+  );
+const isWorking = ({ truth: { session, last } }: Seen, [time]: Said) =>
+  wrongUnless(session.end === 'working' && (!time || isAt(time, last)), 'the agent does not work');
 const isOver = ({ truth: { session } }: Seen) =>
   wrongUnless(['failed', 'stopped', 'silent'].includes(session.end), 'the agent gave an answer');
 const ENDED = [
   [
     'The agent stopped with an error[ @T].',
-    ({ truth: { session } }: Seen) =>
-      wrongUnless(session.end === 'failed', 'the agent did not end with an error'),
+    ({ truth: { session, last } }: Seen, [time]: Said) =>
+      wrongUnless(
+        session.end === 'failed' && (!time || isAt(time, last)),
+        'the agent did not end with an error then',
+      ),
   ],
   [
-    '{You stopped the agent|The agent was stopped}[ @T].',
-    ({ truth: { session } }: Seen) => wrongUnless(session.end === 'stopped', 'nobody stopped it'),
+    '<You stopped the agent|The agent was stopped>[ @T].',
+    // Only the person stops it here.
+    ({ truth: { session, last } }: Seen, [who, time]: Said) =>
+      wrongUnless(
+        session.end === 'stopped' && /^You/.test(who ?? '') && (!time || isAt(time, last)),
+        'the person did not stop it then',
+      ),
   ],
   [
     'The last recorded activity was @T.',
@@ -352,11 +395,27 @@ const endsWithResult = ({ truth }: Seen, _: Said, run: Run) => {
     'ends with what another step printed',
   );
 };
+/** `Output` begins with the first line of its command, and all other words say that more was before. */
+const beginsSo = ({ truth }: Seen, what: string | undefined, run: Run) => {
+  const [first = ''] = run.printed?.text.trim().split('\n') ?? [];
+  const whole = truth.steps[truth.ran(run)?.step ?? -1]?.done.text.trim();
+  return wrongUnless(
+    !whole || whole.startsWith(first) === (what === 'Output'),
+    'does not say whether more was printed before it',
+  );
+};
 
-/** The last plan of the agent. */
-const hasPlan = ({ truth }: Seen, done: number, all: number) => {
+/** The last plan of the agent. `left`: the names of the steps that are not done. */
+const hasPlan = ({ truth }: Seen, done: number, all: number, left = '') => {
   const last = truth.session.steps.findLast((step) => step.do === 'plan');
-  const isIt = last?.do === 'plan' && last.done === done && last.all === all;
+  const names = [...left.matchAll(/“([^”]+)”/g)].map(([, name]) => name);
+  const more = number(/(\d+) more$/.exec(left)?.[1]);
+  const isIt =
+    last?.do === 'plan' &&
+    last.done === done &&
+    last.all === all &&
+    names.length + more === all - done &&
+    names.every((name, i) => name === planned(done + i));
   return wrongUnless(isIt, 'the plan says something else');
 };
 
@@ -366,24 +425,18 @@ const isNew = ({ truth }: Seen, path: string) =>
 /** An edit that found no such lines. */
 const isInVain = (step: Step | undefined) => step?.do === 'edit' && step.fails === true;
 
-/** The steps from which on a line about later commands counts: that of each run it is about. */
-function stepsAfter(
-  seen: Seen,
-  isLater: boolean,
-  name: 'perhaps' | 'wrote',
-  list: readonly unknown[],
-  since: string | undefined,
-): number[] {
-  if (!isLater) return [0];
-  const isIt = ({ after, since: own }: { after: After; since?: string }) =>
+/** The runs under which a line stands that has such a list. */
+const withList =
+  (name: 'perhaps' | 'shared' | 'wrote' | 'others', list: readonly unknown[], since?: string) =>
+  ({ after, since: own }: { after: After; since?: string }) =>
     isLike(after[name], list) && own === since;
-  return runsWith(seen, isIt).map(({ step }) => step);
-}
+/** The steps from which on a line about later commands counts: that of each run it is about. */
+const stepsAfter = (seen: Seen, isLater: boolean, isIt: ReturnType<typeof withList>) =>
+  isLater ? runsWith(seen, isIt).map(({ step }) => step) : [0];
 
-/* The words by which a line names runs and their folders. */
+/* The words by which a line names the runs above it. */
 const SINCE = '{after this run|after these @N runs|after the run @T}';
 const OR_LATER = '{later|after these @N runs|after the run @T}';
-const IN = '{in the folder of the session|in the folder “@X”|in another folder, “@X”}';
 
 /* Why a function needs no row. */
 const TIME = 'gives a time its form, and the rows of what stands beside it compare the time';
@@ -393,6 +446,8 @@ const PRESS = 'answers a press in the interface';
 const LIST = 'is about the list and not about a session';
 const QUOTED = 'says how much of a quoted text is there';
 const WRITTEN = 'is about the explanation that a model wrote';
+
+const IN_ROW = `@X <changed or deleted|changed|deleted> after ${LAST_RUN}`;
 
 export const ROWS: Rows = {
   clock: TIME,
@@ -417,18 +472,16 @@ export const ROWS: Rows = {
   agent: 'names the program and the model of the record',
 
   notAll: 'counts what is left out of a very long command that waits',
-  waits: [['The agent has been waiting for your {permission|answer|input} since @T', isWaiting]],
+  waits: [['The agent has been waiting for your <permission|answer|input> since @T', isWaiting]],
   works: [['The agent is working.[ The last recorded activity was @T.]', isWorking]],
   silent: [['No answer is recorded.', isOver]],
   ended: ENDED,
 
   lastRun: [
+    ['Last <run|run with a result>', (seen, [what], facts) => areLast(seen, what, 1, facts)],
     [
-      '{Last run[ with a result]|Last {run|result} of each of these @N commands}',
-      (seen, [n], { runs, more }) => [
-        wrongUnless(number(n ?? '1') === runs.length + more, 'counts other checks than it lists'),
-        ...runs.flatMap((run) => standing(seen, run)),
-      ],
+      'Last <run|result> of each of these @N commands',
+      (seen, [what, n], facts) => areLast(seen, what, number(n), facts),
     ],
   ],
   result: RESULTS,
@@ -451,10 +504,10 @@ export const ROWS: Rows = {
       ],
     ],
     [
-      `These @N [passed ]runs took place ${IN}.`,
-      (seen, [n], runs) => [
+      'These @N [passed ]runs took place <in the folder “@X”|in another folder, “@X”>.',
+      (seen, [n, place], runs) => [
         wrongUnless(number(n) === runs.length, 'counts other runs than it stands under'),
-        ...runs.flatMap((run) => notesIn(seen, seen.say.place(run) ?? '', run)),
+        ...runs.flatMap((run) => notesIn(seen, `Run ${place}.`, run)),
       ],
     ],
   ],
@@ -485,13 +538,19 @@ export const ROWS: Rows = {
     ],
   ],
   output: [
-    ['{Output|End of the output} of {@X}', isOwn],
-    ['{Output|Last lines of the output} up to this result', endsWithResult],
+    [
+      '<Output|End of the output> of @X',
+      (seen, [what, whose], run) => [isOwn(seen, [whose], run), beginsSo(seen, what, run)],
+    ],
+    [
+      '<Output|Last lines of the output> up to this result',
+      (seen, [what], run) => [endsWithResult(seen, [], run), beginsSo(seen, what, run)],
+    ],
   ],
   tried: [
     [
       'Temporary change @T in @X, reverted afterwards[. With “@X” instead of “@X”]: @X.',
-      (seen, [, file = '', , , result = ''], { run }) => {
+      (seen, [time, file = '', now, was, result = ''], { run }) => {
         const { truth } = seen;
         const ran = truth.ran(run);
         const path = wholePath(file);
@@ -499,18 +558,27 @@ export const ROWS: Rows = {
           ran &&
           (truth.isTried(ran, path) ||
             /^(?:undone|restored)$/.test(truth.others(ran).get(path) ?? ''));
+        const hasLine = (files: Files | undefined, line: string | undefined) =>
+          !line || !!files?.get(path)?.split('\n').includes(line);
+        const usual = [truth.steps[ran?.step ?? -1]?.before.files, truth.end.files];
         return [
           wrongUnless(!!isGone, 'the run did not see a change that is gone'),
+          wrongUnless(isAt(time, ran?.to), 'names another time'),
+          wrongUnless(
+            hasLine(ran?.saw, now) && usual.some((files) => hasLine(files, was)),
+            'quotes other lines than the run and the session have',
+          ),
           resultOf(seen, run, result),
         ];
       },
     ],
     [
       '@X ran @T while the changes were stashed (git stash): @X.',
-      (seen, [, , result = ''], { run }) => {
+      (seen, [check, time, result = ''], { run }) => {
         const ran = seen.truth.ran(run);
         return [
           wrongUnless(!!ran && seen.truth.isWithout(ran), 'nothing was put aside when it ran'),
+          wrongUnless(!!ran && isAt(time, ran.to) && check === shortName(ran), 'names another run'),
           resultOf(seen, run, result),
         ];
       },
@@ -585,9 +653,10 @@ export const ROWS: Rows = {
   after: [
     [
       `Changed ${SINCE}`,
-      (seen, _, after, since) =>
+      (seen, said, after, since) =>
         cameAfterAll(
           seen,
+          said,
           { after, since },
           after.changed.filter((one) => !one.gone),
         ),
@@ -596,9 +665,10 @@ export const ROWS: Rows = {
   gone: [
     [
       `Deleted ${SINCE}`,
-      (seen, _, after, since) =>
+      (seen, said, after, since) =>
         cameAfterAll(
           seen,
+          said,
           { after, since },
           after.changed.filter((one) => one.gone),
         ),
@@ -608,8 +678,9 @@ export const ROWS: Rows = {
   perhaps: [
     [
       'Referenced by {commands|a later command|a command {after these @N runs|after the run @T}}. Whether {it was|they were} changed is not recorded.',
-      (seen, _, list, isLater, since) =>
-        stepsAfter(seen, isLater, 'perhaps', list, since).flatMap((from) =>
+      (seen, said, list, isLater, since) => [
+        namesRuns(seen, withList('perhaps', list, since), said),
+        ...stepsAfter(seen, isLater, withList('perhaps', list, since)).flatMap((from) =>
           list.map((path) =>
             wrongUnless(
               seen.truth.steps
@@ -619,15 +690,17 @@ export const ROWS: Rows = {
             ),
           ),
         ),
+      ],
     ],
   ],
   shared: [
     [
       `Changed [${OR_LATER}, ]while another command or session was also at work. Which of them changed {it|them} is not recorded.`,
-      ({ truth }, _, list = []) =>
-        list.map((path) =>
+      (seen, said, list = [], _, since) => [
+        namesRuns(seen, withList('shared', list, since), said),
+        ...list.map((path) =>
           needlessUnless(
-            truth.line.some(
+            seen.truth.line.some(
               ({ part }) =>
                 part.do === 'check' &&
                 part.whose === 'theirs' &&
@@ -636,17 +709,19 @@ export const ROWS: Rows = {
             'nobody else was at work when the file changed',
           ),
         ),
+      ],
     ],
   ],
   wrote: [
     [
       `{Executed ${OR_LATER} and may|May} have modified files.`,
-      (seen, _, list, isLater, since) => {
+      (seen, said, list, isLater, since) => {
+        const isIt = withList('wrote', list, since);
         /** A command without an end may still write. */
         const goesOn = (step: number) =>
           seen.truth.runs.some((ran) => ran.step === step && isOpen(seen, ran));
         const writers = writersIn(seen).map(({ step }) => step);
-        return stepsAfter(seen, isLater, 'wrote', list, since).flatMap((from) =>
+        const verdicts = stepsAfter(seen, isLater, isIt).flatMap((from) =>
           list.map((one) => {
             const step = stepOf(one.step);
             return one.step === 'waits'
@@ -657,18 +732,21 @@ export const ROWS: Rows = {
                 );
           }),
         );
+        return [namesRuns(seen, isIt, said), ...verdicts];
       },
     ],
   ],
   other: [
     [
       `Changed ${OR_LATER} by {another session|@N other sessions} in this folder, most recently @T.`,
-      (seen, [, , , time], list, _, __, since) => {
+      (seen, [n, at, by = '1', time], list, _, __, since) => {
         const { theirs } = seen.truth;
-        const runs = runsWith(seen, (one) => isLike(one.after.others, list) && one.since === since);
+        const runs = runsWith(seen, withList('others', list, since));
         const named = theirs.filter((one) => list.some(({ path }) => path === one.path));
         const last = named.map(({ at }) => at).sort();
         return [
+          namesRuns(seen, withList('others', list, since), [n, at]),
+          wrongUnless(number(by) === 1, 'counts more other sessions than the one there is'),
           wrongUnless(isAt(time, last.at(-1)), 'names another time'),
           ...list.map(({ path, at }) =>
             wrongUnless(
@@ -682,14 +760,16 @@ export const ROWS: Rows = {
   ],
   repeat: [
     [
-      'Copy the [@N ][oldest ][entire ]command[s] to run {it|them|[@N of ]{these|the} @N [oldest ]checks} again',
-      (seen, _, { checks, oldest, entire }) => {
+      'Copy the [@N ][<oldest> ][entire ]command[s] to run {it|them|[@N of ]{these|the} @N [<oldest> ]checks} again',
+      (seen, [commands = '1', old, some, checks = commands, oldest = old], { entire }) => {
         const { truth, page } = seen;
         const { runs } = page.facts;
         const { text = '' } = copiedCommands(seen.say, page.facts) ?? {};
+        const lines = text.split('\n').filter((line) => !/^[()]$/.test(line));
         const isCopied = ({ rerun }: Run) => !rerun || text.includes(rerun.command);
         // Two of one command have one time.
         const inTime = truth.runs.flatMap((ran) => runs.filter((run) => truth.ran(run) === ran));
+        const named = inTime.slice(0, number(checks));
         const others = Object.values(CHECKS)
           .map(({ command }) => command)
           .filter((command) => truth.steps.some(({ done }) => done.command?.includes(command)))
@@ -697,8 +777,16 @@ export const ROWS: Rows = {
           .reduce((rest, command) => rest.replaceAll(command, ''), text)
           .replace(/cd \S+|> \/dev\/null 2>&1|--passWithNoTests|&&|[()\s]/g, '');
         return [
-          wrongUnless(oldest || checks === runs.length, 'counts other checks than it stands under'),
-          wrongUnless(inTime.slice(0, checks).every(isCopied), 'calls other checks the oldest'),
+          wrongUnless(number(commands) === lines.length, 'counts other commands than it copies'),
+          wrongUnless(
+            oldest ? number(checks) < runs.length : number(checks) === runs.length,
+            'counts other checks than it stands under',
+          ),
+          wrongUnless(
+            number(some ?? checks) === named.filter(({ rerun }) => rerun).length,
+            'counts other checks than it copies',
+          ),
+          wrongUnless(named.every(isCopied), 'calls other checks the oldest'),
           wrongUnless(!others || !!entire, 'copies something beside the checks of this session'),
           // What this session changed after a run that is not among them.
           ...runs
@@ -757,11 +845,11 @@ export const ROWS: Rows = {
   atLine: 'gives the place of quoted lines out of the record',
   files: [
     [
-      '{@N file[s][, [@N ]new][, [@N ]deleted][, possibly @N more]|possibly @N file[s]}',
-      (seen, [n], sum) => {
-        const { files } = seen.page;
-        const isHinted = sum.perhaps > 0 || (sum === files.sum && files.wrote.length > 0);
-        return countOf(seen, number(n), sum, isHinted);
+      '{@N file[s][, <[@N ]new>][, <[@N ]deleted>][, possibly @N more]|possibly @N file[s]}',
+      (seen, [n, isMade, made = '1', isGone, gone = '1', more, only], sum) => {
+        // Of a single file it says only the word.
+        const counted = { made: isMade ? number(made) : 0, gone: isGone ? number(gone) : 0 };
+        return countOf(seen, { n: number(n), ...counted, more: number(more ?? only) }, sum);
       },
     ],
   ],
@@ -779,13 +867,14 @@ export const ROWS: Rows = {
   movedFrom: 'names the old path out of the record, and no step here moves a file',
   noFiles: [
     [
-      'No file changes [in the project ]are recorded.',
-      ({ truth }) =>
+      'No file changes [<in the project> ]are recorded.',
+      ({ truth }, [isInside]) =>
         falseGoodUnless(
-          ![...truth.recorded].some(([path, steps]) => {
-            const last = truth.written.get(path)?.at(-1);
-            return last && steps.includes(last.step) && truth.linesOf(path).added > 0;
-          }),
+          (!!isInside || !truth.outside.length) &&
+            ![...truth.recorded].some(([path, steps]) => {
+              const last = truth.written.get(path)?.at(-1);
+              return last && steps.includes(last.step) && truth.linesOf(path).added > 0;
+            }),
           'says that no change is recorded, and one is',
         ),
     ],
@@ -796,23 +885,32 @@ export const ROWS: Rows = {
   maybe: [
     [
       '[At least ]@N {command|step}[s] may have modified more files.',
-      (seen, [n]) =>
+      (seen, [n]) => [
         wrongUnless(
           number(n) <= writersIn(seen).length,
           seen.page.files.wrote.some(({ step }) => step === 'waits')
             ? WAITS
             : 'counts more commands than can write files',
         ),
+        falseGoodUnless(
+          number(n) >= unseenIn(seen).length,
+          'counts fewer commands than changed files unseen',
+        ),
+      ],
     ],
   ],
   times: [
     [
       '{ran|used} @N times',
-      (seen, [n], { what }) =>
-        wrongUnless(
-          number(n) <= writersIn(seen).filter(({ command }) => command.includes(what)).length,
+      (seen, [n], { what }) => {
+        // A script is named without its program. Where the output goes stands there or not.
+        const nameOf = (command: string) => command.replace(/^python3 | >.*/g, '');
+        const same = writersIn(seen).filter(({ command }) => nameOf(command) === nameOf(what));
+        return wrongUnless(
+          number(n) <= same.length,
           'counts more runs of the command than there were',
-        ),
+        );
+      },
     ],
   ],
   branch: [['Branch @X.', ({ truth }, [name]) => branchIs(name, truth.end.branch)]],
@@ -827,7 +925,7 @@ export const ROWS: Rows = {
       ({ truth }) => wrongUnless(truth.commits.length === 0, 'leaves out a commit'),
     ],
   ],
-  commit: [['{Commit @W|A commit}, @T.', (seen, [, time]) => commitAt(seen, time)]],
+  commit: [['{Commit @W|A commit}, @T.', (seen, [sha, time]) => commitAt(seen, sha, time)]],
   behind: [
     [
       '@N file[s] changed after {this|the last} commit.',
@@ -865,8 +963,14 @@ export const ROWS: Rows = {
     [
       'Pushed @T.',
       ({ truth }, [time]) => {
-        const { server, head } = truth.steps[truth.stepAt(time)]?.after ?? {};
-        return falseGoodUnless(server === head, 'says pushed, and the server has no such commit');
+        const { done, after } = truth.steps[truth.stepAt(time)] ?? {};
+        return (
+          wrongUnless(!!done?.command?.includes('git push'), 'names a time without a push') ??
+          falseGoodUnless(
+            after?.server === after?.head,
+            'says pushed, and the server has no such commit',
+          )
+        );
       },
     ],
   ],
@@ -874,12 +978,12 @@ export const ROWS: Rows = {
   plan: [
     [
       'The agent marked @N of the @N steps in its plan as complete.[ Not marked: @X.]',
-      (seen, [done, all]) => hasPlan(seen, number(done), number(all)),
+      (seen, [done, all, left]) => hasPlan(seen, number(done), number(all), left),
     ],
     ['The agent marked the only step in its plan as complete.', (seen) => hasPlan(seen, 1, 1)],
     [
       'The agent did not mark the only step in its plan as complete.[ Not marked: @X.]',
-      (seen) => hasPlan(seen, 0, 1),
+      (seen, [left]) => hasPlan(seen, 0, 1, left),
     ],
   ],
 
@@ -911,12 +1015,14 @@ export const ROWS: Rows = {
 
   late: [
     [
-      `Changed after the last [completed ]{run of @X|@X run}[ ${IN}]`,
-      (seen, _, { late: check, lateWhere: where }) =>
+      `Changed after ${LAST_RUN}`,
+      (seen, said, { late, lateWhere }) =>
         cameAfterLast(
           seen,
-          { check, where },
-          seen.page.files.list.filter((one) => one.late === check && isLike(one.lateWhere, where)),
+          said,
+          seen.page.files.list.filter(
+            (one) => one.late === late && isLike(one.lateWhere, lateWhere),
+          ),
         ),
     ],
   ],
@@ -936,9 +1042,13 @@ export const ROWS: Rows = {
   yours: 'says what the record says of the person, and no step here is an edit by hand',
   outside: [
     [
-      '@N file[s] outside the project[, [@N of them ]in temporary folders]',
-      ({ truth }, [n]) =>
-        wrongUnless(number(n) === truth.outside.length, 'counts other files outside the project'),
+      '@N file[s] outside the project[, <[@N of them ]in temporary folders>]',
+      ({ truth: { outside } }, [n, isIn, some = n]) =>
+        wrongUnless(
+          number(n) === outside.length &&
+            (isIn ? number(some) : 0) <= outside.filter((path) => path.startsWith('/tmp/')).length,
+          'counts other files outside the project',
+        ),
     ],
   ],
   noLines: [
@@ -972,18 +1082,23 @@ export const ROWS: Rows = {
   lastOf: [
     [
       'The last of @N changes',
-      ({ truth }, [n], { path }) =>
+      ({ truth }, [n], { path }) => [
         wrongUnless(
           number(n) <= (truth.written.get(wholePath(path))?.length ?? 0),
           'counts more changes than there were',
         ),
+        wrongUnless(
+          number(n) >= new Set(truth.recorded.get(wholePath(path))).size,
+          'counts fewer changes than are recorded',
+        ),
+      ],
     ],
   ],
   batch: 'counts the files that the interface puts together',
   way: [
     [
       '@N step[s], @T[ to @T]',
-      ({ truth }, [n]) => {
+      ({ truth }, [n, from, to = from]) => {
         const isTool = (step: string) => ['edit', 'make', 'undo'].includes(step);
         const steps = truth.steps.reduce(
           (sum, { step, done }) => {
@@ -994,7 +1109,13 @@ export const ROWS: Rows = {
           },
           Number(truth.session.end === 'asks' || truth.session.end === 'waiting'),
         );
-        return wrongUnless(number(n) === steps, 'counts other steps than there were');
+        return [
+          wrongUnless(number(n) === steps, 'counts other steps than there were'),
+          wrongUnless(
+            isAt(from, truth.work.from) && isAt(to, truth.work.to),
+            'names another time than that of the first and the last step',
+          ),
+        ];
       },
     ],
   ],
@@ -1004,8 +1125,11 @@ export const ROWS: Rows = {
     [
       '@N file[s]',
       ({ truth }, [n], { id }) => {
-        const own = [...truth.written.values(), ...[...truth.recorded.values()]].filter((by) =>
-          by.some((one) => (typeof one === 'number' ? one : one.step) === stepOf(id)),
+        const isIt = (step: number) => step === stepOf(id);
+        const own = [...new Set([...truth.written.keys(), ...truth.recorded.keys()])].filter(
+          (path) =>
+            truth.written.get(path)?.some(({ step }) => isIt(step)) ||
+            truth.recorded.get(path)?.some(isIt),
         );
         return wrongUnless(number(n) <= own.length, 'counts more files than the step changed');
       },
@@ -1048,10 +1172,13 @@ export const ROWS: Rows = {
         falseBadUnless(isInVain(playedAt(seen, id)?.step), 'the change was applied'),
     ],
     [
-      '{running|no completion recorded}',
-      (seen, _, { id, at }) => {
+      '<running|no completion recorded>',
+      (seen, [how], { id, at }) => {
         const ran = seen.truth.ran({ step: id, at });
-        return falseBadUnless(id === 'waits' || (!!ran && isOpen(seen, ran)), 'the step has ended');
+        return (
+          falseBadUnless(id === 'waits' || (!!ran && isOpen(seen, ran)), 'the step has ended') ??
+          goesOn(seen, how === 'running')
+        );
       },
     ],
   ],
@@ -1090,7 +1217,8 @@ export const ROWS: Rows = {
     [
       'Files changed after a check',
       (seen) => {
-        const [first, ...others] = lateInRow(seen);
+        const behind = patternOf(IN_ROW).exec(seen.say.changedAfter(seen.row) ?? '');
+        const [first, ...others] = filesInRow(seen, behind?.slice(1) ?? []);
         // It names no file and no check, so it holds as soon as one file changed.
         const isAsSeen = (one: Verdict) => one?.group === 'falseBad';
         return isAsSeen(first) && others.every(isAsSeen) ? first : undefined;
@@ -1099,14 +1227,9 @@ export const ROWS: Rows = {
     ['Working', isWorking],
     ['Archived, nothing is deleted', () => wrongUnless(false, 'nobody put the session away')],
   ],
-  needs: [['{Permission request|Question|Waiting for your input}:', isWaiting]],
+  needs: [['<Permission request|Question|Waiting for your input>:', isWaiting]],
   rowEnded: ENDED,
-  changedAfter: [
-    [
-      `@X {changed|deleted|changed or deleted} after the last [completed ]{run of @X|@X run}[ ${IN}]`,
-      lateInRow,
-    ],
-  ],
+  changedAfter: [[IN_ROW, lateInRow]],
   latest: [
     [
       '@N requests, most recently:',
@@ -1162,13 +1285,16 @@ export const ROWS: Rows = {
             ),
           ];
         if (started && reason && isNamed(started.label)) return notesIn(seen, reason, started, WHY);
-        const outside = /^(.*) @N files? changed outside the project\.$/;
-        const line = outside.exec(text.replace(/[\d,]+(?= files? changed outside)/, '@N'))?.[1];
+        const [, line = text, outside] =
+          /^(.*) ([\d,]+) files? changed outside the project\.$/.exec(text) ?? [];
         return [
           ...(apart
-            ? judge(seen, 'tried', line ?? text, [apart])
-            : judge(seen, 'none', line ?? text, [page.facts])),
-          wrongUnless(!line || row.outside === truth.outside.length, 'counts other files outside'),
+            ? judge(seen, 'tried', line, [apart])
+            : judge(seen, 'none', line, [page.facts])),
+          wrongUnless(
+            !outside || number(outside) === truth.outside.length,
+            'counts other files outside the project',
+          ),
         ];
       },
     ],
@@ -1193,8 +1319,8 @@ export const ROWS: Rows = {
 
   copyFailed: [
     [
-      'This {check|command} failed in @X[, on branch @W], @T:',
-      ({ truth }, [place, branch, time], _, run) => {
+      'This <check|command> failed in @X[, on branch @W], @T:',
+      ({ truth }, [what, place, branch, time], _, run) => {
         const ran = truth.ran(run);
         if (!ran) return undefined;
         const folder = folderOf(ran);
@@ -1202,6 +1328,10 @@ export const ROWS: Rows = {
           ? `the folder “${basename(PLACES[ran.in])}”, outside ${CWD}`
           : `the folder “${folder.slice(CWD.length + 1)}” of ${CWD}`;
         return [
+          falseBadUnless(
+            what === 'check' ? truth.shows(ran) === 'failed' : ran.code !== 0,
+            isCutOff(ran.end) ? 'says failed of a run that was cut off' : 'it did not fail',
+          ),
           wrongUnless(place === (folder === CWD ? CWD : name), 'names another folder'),
           wrongUnless(isAt(time, ran.to), 'names another time'),
           branch ? branchIs(branch, truth.before(ran.place).branch) : undefined,
@@ -1211,10 +1341,13 @@ export const ROWS: Rows = {
   ],
   copyTest: [['Failed: @X', () => wrongUnless(false, 'no check here prints the name of a test')]],
   copyText: [
-    ['{Output|End of the output} of {@X}[, as far as it was recorded]:', isOwn],
     [
-      '{Output|Last lines of the output} up to this result[, as far as it was recorded]:',
-      endsWithResult,
+      '<Output|End of the output> of {<this run|the entire command>|the command}[, as far as it was recorded]:',
+      (seen, [what, whose], run) => [isOwn(seen, [whose], run), beginsSo(seen, what, run)],
+    ],
+    [
+      '<Output|Last lines of the output> up to this result[, as far as it was recorded]:',
+      (seen, [what], run) => [endsWithResult(seen, [], run), beginsSo(seen, what, run)],
     ],
   ],
   forAgent: [
@@ -1227,6 +1360,13 @@ export const ROWS: Rows = {
     ],
   ],
 };
+
+/** The form that a sentence has. */
+export function formOf(name: keyof Say, text: string): string | undefined {
+  const row = ROWS[name];
+  if (typeof row === 'string') return undefined;
+  return row.map(([says]) => says).find((says) => patternOf(says).test(text));
+}
 
 /** What is not true of a sentence. The first form that fits decides. */
 function judge<Name extends keyof Say>(

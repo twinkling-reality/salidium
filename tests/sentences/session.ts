@@ -74,6 +74,8 @@ export const looksAt = ({ scope, folder }: Check, path: string): boolean =>
  * did not start.
  */
 export type End = 'pass' | 'fail' | 'hiddenPass' | 'hiddenFail' | 'odd' | 'empty' | 'absent';
+/** With these words behind its command a check that found no tests has not failed. */
+export const NO_TESTS = ' --passWithNoTests';
 /**
  * These never came to their end: ended at a time limit, the same after it had printed its result,
  * stopped by the person, gone on unwatched. One that was `refused` never began.

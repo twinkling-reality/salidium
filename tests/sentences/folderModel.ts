@@ -7,6 +7,7 @@ import {
   FILES,
   type FileName,
   LONG_TEXT,
+  NO_TESTS,
   OTHER,
   output,
   type Part,
@@ -388,7 +389,7 @@ export class Folder {
       part.end === 'hiddenPass' || part.end === 'hiddenFail'
         ? `${command} > /dev/null 2>&1; echo done`
         : part.end === 'empty'
-          ? `${command} --passWithNoTests`
+          ? `${command}${NO_TESTS}`
           : command;
     const inPlace = !part.in
       ? words

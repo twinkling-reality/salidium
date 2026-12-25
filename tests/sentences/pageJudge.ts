@@ -6,15 +6,14 @@ import type {
   FileSum,
   PageWay,
   Run,
-  RunFolder,
   SessionPage,
   SessionRow,
   ShortRun,
 } from '../../packages/protocol/src/index.ts';
-import type { Files } from './folderModel.ts';
-import { NOT_KNOWN, type PageTruth, type Ran, type Way } from './pageTruth.ts';
-import { stepOf } from './record.ts';
-import { CWD, FILES, OTHER, PLACES } from './session.ts';
+import { changes, type Files } from './folderModel.ts';
+import { NOT_KNOWN, type PageTruth, type Ran, shortName, type Way } from './pageTruth.ts';
+import { DAY, stepOf } from './record.ts';
+import { CWD, FILES, OTHER, PLACES, UNSEEN } from './session.ts';
 
 /* What the rows of `pageRows.ts` ask: whether something that a page says holds, and if not, why. */
 
@@ -53,15 +52,19 @@ export const UNREAD: Fault = { group: 'unread', why: 'no form has these words' }
 
 /* The words of a form. */
 
+/** What a sentence has at the signs of its form. */
+export type Said = ReadonlyArray<string | undefined>;
 const SIGNS: Record<string, string> = {
   '@N': '(\\d[\\d,]*)',
-  '@T': '(?:(?:at|on) )?(?:\\d{1,2} \\w+(?: \\d{4})?, )?(\\d\\d:\\d\\d)',
+  '@T': `(?:(?:at|on) )?(?:${DAY}, )?(\\d\\d:\\d\\d)`,
   '@W': '(\\S+?)',
   '@X': '([^\\n]+?)',
   '[': '(?:',
   ']': ')?',
   '{': '(?:',
   '}': ')',
+  '<': '(',
+  '>': ')',
 };
 const patterns = new Map<string, RegExp>();
 /** `isBegin`: more may follow behind these words. */
@@ -69,7 +72,7 @@ export function patternOf(form: string, isBegin = false): RegExp {
   const key = `${isBegin} ${form}`;
   const words = form
     .replace(/[.*+?^$()\\]/g, '\\$&')
-    .replace(/@[NTWX]|[[\]{}]/g, (sign) => SIGNS[sign] ?? sign);
+    .replace(/@[NTWX]|[[\]{}<>]/g, (sign) => SIGNS[sign] ?? sign);
   const pattern = patterns.get(key) ?? new RegExp(`^${words}${isBegin ? '(?: |$)' : '$'}`);
   patterns.set(key, pattern);
   return pattern;
@@ -119,6 +122,7 @@ export const isAnswer = (later: Ran, ran: Ran) => {
     later.place > ran.place &&
     later.in === ran.in &&
     own === other &&
+    (later.end === 'empty') === (ran.end === 'empty') &&
     `${ran.check.folder}/`.startsWith(`${later.check.folder}/`)
   );
 };
@@ -140,10 +144,10 @@ export function resultOf({ truth }: Seen, run: ShortRun, text: string): Verdict 
   const shows = truth.shows(ran);
   if (shows === 'nothing')
     return (isBad ? falseBadUnless : falseGoodUnless)(false, 'gives a result that no record shows');
-  if (isBad) return falseBadUnless(shows === 'failed', 'says failed of a run that passed');
-  return shows === 'failed'
-    ? falseGoodUnless(false, 'says passed of a run that failed')
-    : wrongUnless(false, 'gives other numbers than were printed');
+  if (isBad && shows === 'passed') return falseBadUnless(false, 'says failed of a run that passed');
+  if (!isBad && shows === 'failed')
+    return falseGoodUnless(false, 'says passed of a run that failed');
+  return wrongUnless(false, 'gives other numbers than were printed');
 }
 
 /** What has to stand beside a result, wherever it is told. `text`: the result and all beside it. */
@@ -281,55 +285,116 @@ interface Later {
   after: After;
   since?: string;
 }
-/** The runs that a line about what came later is about. */
-export const runsWith = ({ groups, truth }: Seen, isIt: (one: Later) => boolean): Ran[] => {
-  const all = groups.flatMap(({ shown, rest, all }) => [...shown, ...rest, ...(all ? [all] : [])]);
-  const runs = new Set(all.filter(isIt).flatMap((one) => one.runs));
-  return [...runs].flatMap((run) => truth.ran(run) ?? []);
+type IsLater = (one: Later) => boolean;
+/** The groups of runs under which a line about what came later stands. */
+const groupsWith = ({ groups }: Seen, isIt: IsLater) =>
+  groups.flatMap(({ shown, rest, all }) => [...shown, ...rest, ...(all ? [all] : [])]).filter(isIt);
+/** The runs that such a line is about. */
+export const runsWith = (seen: Seen, isIt: IsLater): Ran[] => {
+  const runs = new Set(groupsWith(seen, isIt).flatMap((one) => one.runs));
+  return [...runs].flatMap((run) => seen.truth.ran(run) ?? []);
 };
+/** Whether such a line names them: so many of them, or the one by its time. */
+export const namesRuns = (seen: Seen, isIt: IsLater, [n, time]: Said): Verdict =>
+  wrongUnless(
+    groupsWith(seen, isIt).every(
+      ({ runs: [run, ...others] }) =>
+        (!n || number(n) === others.length + 1) &&
+        (!time || isAt(time, run && seen.truth.ran(run)?.to)),
+    ),
+    'names other runs than it stands under',
+  );
 /** A text makes its groups anew, so what they hold is compared. */
 export const isLike = (one: unknown, other: unknown) =>
   JSON.stringify(one) === JSON.stringify(other);
 /** The same for all runs that a line names. */
-export const cameAfterAll = (seen: Seen, later: Later, files: readonly Named[]) =>
-  runsWith(seen, (one) => isLike(one.after, later.after) && one.since === later.since).flatMap(
-    (ran) => files.map((one) => cameAfter(seen, ran, one)),
+export function cameAfterAll(seen: Seen, said: Said, later: Later, files: readonly Named[]) {
+  const isIt: IsLater = (one) => isLike(one.after, later.after) && one.since === later.since;
+  const verdicts = runsWith(seen, isIt).flatMap((ran) =>
+    files.map((one) => cameAfter(seen, ran, one)),
   );
-
-/** A run as a line names it: by its check, and by its folder where that alone is not enough. */
-interface Meant {
-  check?: string;
-  where?: RunFolder;
+  return [namesRuns(seen, isIt, said), ...verdicts];
 }
-const HERE: RunFolder = { name: '', inside: true };
-/** Files that are called changed after the last run of a check. */
-export function cameAfterLast(
-  seen: Seen,
-  { check = '', where }: Meant,
-  files: readonly Named[],
-): Verdict[] {
-  const { truth, page } = seen;
-  const runs = page.facts.runs
-    .filter((run) => run.check === check && (!where || isLike(run.where ?? HERE, where)))
-    .flatMap((run) => truth.ran(run) ?? [])
-    .sort((a, b) => a.place - b.place);
-  // One that did not start is no run.
-  const last = runs.findLast(({ end }) => end !== 'absent') ?? runs.at(-1);
-  if (!last) return [wrongUnless(false, 'names a check that is not listed')];
+
+/** Of a page that does not say `completed` or `with a result`. */
+export const NOT_LAST = 'calls a run the last one, and a later one has no result';
+/** How a line names the last run of a check, with its folder where the check alone is not enough. */
+export const LAST_RUN =
+  'the last [<completed> ]{run of @X|@X run}[ <in the folder of the session|in the folder “@X”|in another folder, “@X”>]';
+/** The runs that these words may mean, up to the last one. */
+function runsMeant(
+  { truth }: Seen,
+  [completed, check, begin, where, inside, outside]: Said,
+): Ran[] {
+  const place = Object.values(PLACES).find((one) => basename(one) === outside) ?? outside;
+  const folder = place ?? (inside ? `${CWD}/${inside}` : CWD);
+  // Several test runs of one command stand there as one.
+  const names = (check ?? `${begin} run`).split(' + ');
+  const all = truth.runs.filter(
+    (ran) => names.includes(shortName(ran)) && (!where || folderOf(ran) === folder),
+  );
+  // One that did not start is no run, as long as there is another.
+  const begun = all.filter(({ end }) => end !== 'absent');
+  const runs = begun.length ? begun : all;
+  if (!completed) return runs;
+  // Where a result can be read or not, a page may take the run before it for the last one.
+  const [sure, seen] = [runs, runs].map((all, i) =>
+    all.findLastIndex((ran) => {
+      const results = truth.resultsOf(ran);
+      return i ? results.some((one) => one !== NOT_KNOWN) : !results.includes(NOT_KNOWN);
+    }),
+  ) as [number, number];
+  return runs.slice(0, (sure < 0 ? seen : sure) + 1);
+}
+/** Files that are called changed or deleted after the last run of a check. */
+export function cameAfterLast(seen: Seen, said: Said, files: readonly Named[]): Verdict[] {
+  const runs = runsMeant(seen, said);
+  const last = runs.at(-1);
+  if (!last) return [wrongUnless(false, 'names a run that nobody made')];
+  const isUnknown = seen.truth.resultsOf(last)[0] === NOT_KNOWN;
   return files.map((one) => {
-    const isWritten = ({ place }: Ran) => truth.wroteAfter(wholePath(one.path), place);
+    const isWritten = ({ place }: Ran) => seen.truth.wroteAfter(wholePath(one.path), place);
     return !isWritten(last) && runs.some(isWritten)
-      ? wrongUnless(false, 'does not say which of several runs it means')
+      ? wrongUnless(false, isUnknown ? NOT_LAST : 'does not say which of several runs it means')
       : cameAfter(seen, last, one);
   });
 }
-/** The files that a row of the list names behind its result. */
-export function lateInRow(seen: Seen): Verdict[] {
-  const { late } = seen.row;
-  const named = seen.page.files.list.filter(({ path }) =>
-    late?.names.some(({ name }) => name === basename(path)),
+
+const PATHS: readonly string[] = [...Object.values(FILES), UNSEEN];
+/** The files that a row of the list names behind its result, and how many more it counts. */
+function namedInRow({ truth }: Seen, [names = '', done]: Said) {
+  const all = names.split(/, | and /);
+  const more = number(/^(\S+) more$/.exec(all.at(-1) ?? '')?.[1]);
+  const named = (more ? all.slice(0, -1) : all).map((one) => {
+    const name = one.replace('the document ', '');
+    const path = PATHS.find((path) => basename(path) === name) ?? name;
+    const isGone = done === 'deleted' || (done !== 'changed' && !truth.end.files.has(path));
+    return { path, kind: name === one ? 'code' : 'text', gone: isGone || undefined } as const;
+  });
+  return { named, n: named.length + more };
+}
+export const filesInRow = (seen: Seen, said: Said): Verdict[] =>
+  cameAfterLast(seen, said.slice(2), namedInRow(seen, said).named);
+export function lateInRow(seen: Seen, said: Said): Verdict[] {
+  const { truth } = seen;
+  const { named, n } = namedInRow(seen, said);
+  const from = runsMeant(seen, said.slice(2)).findLast(({ place }) =>
+    named.every(({ path }) => truth.wroteAfter(path, place)),
   );
-  return cameAfterLast(seen, { ...late }, named);
+  const { place = 0, step = -1 } = from ?? {};
+  const after = [...truth.written.keys()].filter((path) => truth.wroteAfter(path, place));
+  const inRecord = after.filter(
+    (path) =>
+      truth.recorded.get(path)?.some((one) => one > step) &&
+      [truth.begin, truth.before(place)].every(
+        ({ files }) => files.get(path) !== truth.end.files.get(path),
+      ),
+  );
+  return [
+    ...filesInRow(seen, said),
+    wrongUnless(n <= after.length, 'counts more files than changed after the run'),
+    falseGoodUnless(!from || n >= inRecord.length, 'counts fewer files than changed after the run'),
+  ];
 }
 
 /* Commands. */
@@ -347,6 +412,14 @@ export const writersIn = ({ truth }: Seen) =>
       .filter((one) => MAY_WRITE.test(one))
       .map((one) => ({ step, command: one })),
   );
+
+/** The scripts that changed a file of which no record says it. Nobody can read that in their words. */
+export const unseenIn = ({ truth }: Seen) =>
+  truth.line.filter(({ step, part }, place) => {
+    if (part.do !== 'script' || !part.hit) return false;
+    const files = changes(truth.before(place).files, truth.line[place]?.after.files ?? new Map());
+    return files.some(({ path }) => !truth.recorded.get(path)?.includes(step));
+  });
 
 /* What changed. */
 
@@ -375,6 +448,34 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
   );
   const hasTheirs = namesTheirs(truth, isIn);
   const [was, is] = [(from ?? truth.begin).files, (to ?? truth.end).files];
+  /** Those that a command names, or that another session changed while one ran. */
+  const inCommands = PATHS.filter((path) =>
+    truth.line.some(
+      ({ step, part }) =>
+        isIn({ step }) &&
+        (namesFile(truth.steps[step]?.done.command ?? '', path) ||
+          (part.do === 'check' && !!part.whose && FILES[part.during ?? 'pay'] === path)),
+    ),
+  );
+  /** Those that a step made, or deleted. */
+  const [made, gone] = [true, false].map((isMade) =>
+    written.filter((path) =>
+      truth.written
+        .get(path)
+        ?.some(
+          (one) =>
+            isIn(one) &&
+            one.after.files.has(path) === isMade &&
+            truth.before(truth.line.indexOf(one)).files.has(path) !== isMade,
+        ),
+    ),
+  ) as [string[], string[]];
+  /** Of the deleted ones those of which the record shows it. */
+  const goneInRecord = gone.filter((path) => {
+    const last = truth.recorded.get(path)?.findLast((step) => isIn({ step }));
+    const left = truth.steps[last ?? -1]?.after.files;
+    return was.has(path) && !is.has(path) && !!left && !left.has(path);
+  });
   /** The request, or the session, left it as it was, and no commit says otherwise. */
   const isAsBefore = (path: string) =>
     was.get(path) === is.get(path) &&
@@ -387,12 +488,24 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
     const last = truth.written.get(path)?.findLast(isIn);
     return !!last && !last.after.files.has(path) && is.has(path);
   };
-  return { isAll, written, known, named, hasTheirs, isAsBefore, isOver, was, is };
+  const own = { written, known, named, inCommands, made, gone, goneInRecord };
+  return { ...own, isAll, hasTheirs, isAsBefore, isOver, was, is };
 }
 
-/** How many files changed. `isHinted`: something beside the number says that there may be more. */
-export function countOf(seen: Seen, n: number, sum: FileSum, isHinted: boolean): Verdict[] {
-  const { isAll, written, named, hasTheirs, isAsBefore } = rangeOf(seen, sum);
+/** The numbers of a sum: all files, the new and the deleted ones of them, and possibly more. */
+interface Counted {
+  n: number;
+  made: number;
+  gone: number;
+  more: number;
+}
+/** How many files changed. */
+export function countOf(seen: Seen, { n, made, gone, more }: Counted, sum: FileSum): Verdict[] {
+  const range = rangeOf(seen, sum);
+  const { isAll, written, named, hasTheirs, isAsBefore, is } = range;
+  const back = range.gone.filter((path) => is.has(path));
+  // Something beside the number says that there may be more.
+  const isHinted = more > 0 || (sum === seen.page.files.sum && seen.page.files.wrote.length > 0);
   const [left, leftNamed] = [written, named].map(
     (paths) => paths.filter((path) => !isAsBefore(path)).length,
   ) as [number, number];
@@ -414,6 +527,17 @@ export function countOf(seen: Seen, n: number, sum: FileSum, isHinted: boolean):
       n >= left || n < leftNamed || isHinted,
       'does not say that a command may have changed more files',
     ),
+    wrongUnless(made <= range.made.length, 'counts more new files than were made'),
+    wrongUnless(gone <= range.gone.length, 'counts more deleted files than were deleted'),
+    falseBadUnless(
+      gone <= range.gone.length - back.length || gone > range.gone.length,
+      `calls a file deleted that is there: ${backBy(seen.truth, back[0] ?? '')}`,
+    ),
+    falseGoodUnless(
+      gone >= range.goneInRecord.length || n < leftNamed,
+      'does not say that a file was deleted',
+    ),
+    wrongUnless(more <= range.inCommands.length, 'counts more files than the commands name'),
   ];
 }
 
@@ -485,8 +609,8 @@ function strangeCommit({ truth }: Seen, step: number): Verdict {
   );
 }
 
-export const commitAt = (seen: Seen, time: string | undefined): Verdict =>
-  seen.truth.commits.some(({ at }) => isAt(time, at))
+export const commitAt = (seen: Seen, sha: string | undefined, time: string | undefined): Verdict =>
+  seen.truth.commits.some(({ at, commit }) => isAt(time, at) && (!sha || commit.sha === sha))
     ? undefined
     : strangeCommit(seen, seen.truth.stepAt(time));
 
