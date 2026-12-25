@@ -42,8 +42,11 @@ function useListKeys(main: RefObject<HTMLElement | null>, groups: readonly Group
   const latest = useRef({ groups, putAway });
   latest.current = { groups, putAway };
   useEffect(() => {
+    // The rows in a fold can still be there after it was closed, and then none takes the keyboard.
     const links = () =>
-      Array.from(main.current?.querySelectorAll<HTMLElement>('[data-session] > a') ?? []);
+      Array.from(main.current?.querySelectorAll<HTMLElement>('[data-session] > a') ?? []).filter(
+        (one) => !one.closest('details:not([open])'),
+      );
     const placeOf = (all: HTMLElement[]) => all.findIndex((one) => one.matches(':focus'));
     const idOf = (link?: HTMLElement) => link?.parentElement?.dataset.session;
     const go = (link?: HTMLElement) => {

@@ -266,6 +266,30 @@ test('the keys go through the rows, open one, and stay out of the search field',
   await expect.poll(() => new URL(page.url()).hash).toBe(`#/s/${encodeURIComponent(id ?? '')}`);
 });
 
+test('the keys go past a fold that was closed again', async ({ page, daemon }) => {
+  const blank = exampleSummary(examplePages.blank);
+  await openList(page, daemon, [
+    session('a', 1),
+    { ...blank, id: 'another' },
+    blank,
+    session('z', 2, { away: '2026-07-01T09:00:00.000Z' }),
+  ]);
+  const fold = page.locator('.sp-others');
+  await fold.locator('summary').click();
+  await link(page, blank.id).click();
+  await expect(page.locator('main.sp-session')).toBeVisible();
+  await page.goBack();
+  // The session one comes from is inside, so its fold is open.
+  await expect(link(page, blank.id)).toBeFocused();
+  await fold.locator('summary').click();
+  await expect(link(page, blank.id)).toBeHidden();
+  await link(page, 'a').focus();
+  await page.keyboard.press('j');
+  await expect(link(page, 'z')).toBeFocused();
+  await page.keyboard.press('k');
+  await expect(link(page, 'a')).toBeFocused();
+});
+
 test('no single key does anything once they are turned off', async ({ page, daemon }) => {
   const answers = await openList(page, daemon, summaries);
   await press(page, LABELS.more).click();
