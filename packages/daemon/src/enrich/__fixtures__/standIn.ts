@@ -20,6 +20,7 @@ const wait = () => setInterval(() => {}, 1000);
 const modes = {
   answers: () => end(report(), 0),
   slow: () => { process.on('SIGTERM', () => { note('term'); process.exit(143); }); note('waits'); wait(); },
+  late: () => { process.on('SIGTERM', () => setTimeout(() => process.exit(143), 200)); note('waits'); wait(); },
   deaf: () => { process.on('SIGTERM', () => note('term')); note('waits'); wait(); },
   children: () => {
     const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); process.stdout.write(' '); setInterval(() => {}, 1000)"], { stdio: ['ignore', 'pipe', 'inherit'] });

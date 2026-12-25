@@ -381,11 +381,15 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   });
   let logRetryTimer: NodeJS.Timeout | undefined;
   let eraseRetryTimer: NodeJS.Timeout | undefined;
-  try {
-    emptyAsked(config.home);
-  } catch (err) {
-    log.warn('a conversation written for another agent was not removed', { err: String(err) });
-  }
+  /** At the start for a daemon that was killed, at the end for a question that was still open. */
+  const removeAsked = () => {
+    try {
+      emptyAsked(config.home);
+    } catch (err) {
+      log.warn('a conversation written for another agent was not removed', { err: String(err) });
+    }
+  };
+  removeAsked();
   try {
     const copies = removeStaleStoreCopies(paths.db);
     if (copies > 0)
@@ -1436,6 +1440,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     registry.close();
     // Whatever Salidium started ends with it.
     await endHelpers();
+    removeAsked();
     historyCleaning.leave();
     store.close();
     forgetToken();

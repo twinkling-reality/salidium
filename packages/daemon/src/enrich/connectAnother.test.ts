@@ -86,6 +86,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await daemon?.stop();
   daemon = undefined;
   vi.unstubAllEnvs();
@@ -112,10 +113,14 @@ async function start(more: Parameters<typeof startDaemon>[0] = {}): Promise<void
   });
 }
 
-function call(path: string, method = 'GET', body?: object): Promise<Response> {
+function call(path: string, method = 'GET', body?: object, more = {}): Promise<Response> {
   return fetch(`http://127.0.0.1:${daemon?.port}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${daemon?.token}`, 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${daemon?.token}`,
+      'Content-Type': 'application/json',
+      ...more,
+    },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
 }
@@ -408,6 +413,64 @@ describe('a press on "Ask another agent"', () => {
     await start();
     expect(asked()).toEqual([]);
     expect((await until(ONE, isAnswered(1))).ask).toEqual({ can: 'start', file: fileOf(ONE) });
+  });
+
+  it.each(['late', 'deaf'])(
+    'leaves no text when the daemon stops and the agent is %s',
+    async (mode) => {
+      works(ONE, 'p1', 'Request number 1');
+      await start();
+      await until(ONE, isAnswered(1));
+      environment.STAND_IN = mode;
+      await press(ONE);
+      await noted('waits');
+      expect(asked()).toHaveLength(1);
+      // Whether the question has removed its own text by then is chance. This one nobody removes.
+      writeFileSync(join(home, 'asked', 'left-over'), 'Rename every key.');
+      await daemon?.stop();
+      expect(runs(calls()[0]?.pid)).toBe(false);
+      expect(asked()).toEqual([]);
+    },
+  );
+
+  it('starts no agent when the daemon stops while the conversation is being written', async () => {
+    works(ONE, 'p1', 'Request number 1');
+    await start();
+    await until(ONE, isAnswered(1));
+    const registry = daemon?.registry as DaemonHandle['registry'];
+    const { eventsAfter } = registry;
+    let stopped: Promise<void> | undefined;
+    vi.spyOn(registry, 'eventsAfter').mockImplementation((...which) => {
+      if (asked().length) stopped ??= daemon?.stop();
+      return eventsAfter.apply(registry, which);
+    });
+    await press(ONE);
+    await vi.waitFor(() => expect(stopped).toBeDefined(), WAIT);
+    await stopped;
+    expect(calls()).toEqual([]);
+    expect(asked()).toEqual([]);
+  });
+
+  it('ends when "Local only" is chosen among the settings of the operation', async () => {
+    works(ONE, 'p1', 'Request number 1');
+    await start();
+    await until(ONE, isAnswered(1));
+    environment.STAND_IN = 'slow';
+    await press(ONE);
+    await noted('waits');
+    const { config } = (await (await call('/api/operations')).json()) as {
+      config: { revision: number };
+    };
+    const chosen = await call(
+      '/api/operations/config',
+      'PUT',
+      { explainer: { cadence: 'off' } },
+      { 'If-Match': String(config.revision) },
+    );
+    expect(chosen.status).toBe(200);
+    await isGone(calls()[0]);
+    const { ask } = await until(ONE, (page) => page.ask.state === 'failed');
+    expect(ask).toMatchObject({ can: 'copy', because: 'local-only', failed: 'stopped' });
   });
 
   it('is not offered in the mode "Local only", which also ends a question', async () => {
