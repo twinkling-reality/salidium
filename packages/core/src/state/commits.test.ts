@@ -1,25 +1,33 @@
-import type { GitOperation, StoredEvent } from '@salidium/protocol';
+import type { GitOperation, StoredEvent, ToolResult } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
 
+type CommandResult = Extract<ToolResult, { kind: 'command' }>;
+
+const ran = (output: string, more: Partial<CommandResult> = {}): CommandResult => ({
+  ...{ kind: 'command', exit: { code: 0, observation: 'explicit' } },
+  ...{ outputExcerpt: output, outputChars: output.length, truncated: false, ...more },
+});
+
+function gitOf(events: StoredEvent[]) {
+  const [sessionId, providerSessionId] = ['claude-code:t', 't'];
+  const state = createInitialState({ sessionId, provider: 'claude-code', providerSessionId });
+  state.cwd = '/repo/app';
+  for (const event of events) applyEvent(state, event);
+  return state.git;
+}
+
 /** What the state keeps of commits and pushes after these commands, each with what it printed. */
 function gitAfter(...commands: Array<[command: string, printed?: string, op?: GitOperation]>) {
   const b = new EventBuilder();
-  const events: StoredEvent[] = [b.sessionStarted('/repo/app'), b.turnStarted('Commit it')];
-  for (const [index, [command, printed = '', gitOperation]] of commands.entries())
-    events.push(
+  return gitOf(
+    commands.flatMap(([command, printed = '', gitOperation], index) => [
       b.toolCalled(`c${index}`, 'Bash', { kind: 'command', command }),
-      b.toolCompleted(`c${index}`, 'Bash', {
-        ...{ kind: 'command', exit: { code: 0, observation: 'explicit' } },
-        ...{ outputExcerpt: printed, outputChars: printed.length, truncated: false, gitOperation },
-      }),
-    );
-  const [sessionId, providerSessionId] = ['claude-code:t', 't'];
-  const state = createInitialState({ sessionId, provider: 'claude-code', providerSessionId });
-  for (const event of events) applyEvent(state, event);
-  return state.git;
+      b.toolCompleted(`c${index}`, 'Bash', ran(printed, { gitOperation })),
+    ]),
+  );
 }
 
 describe('the branch of a commit', () => {
@@ -66,4 +74,21 @@ describe('the branch of a push', () => {
     const { pushes, unsure } = gitAfter(['git pull origin main; git push; git status', printed]);
     expect([pushes, unsure?.map(({ what }) => what)]).toEqual([[], ['push']]);
   });
+});
+
+it('counts a commit once when it was amended before a better record of it came', () => {
+  const b = new EventBuilder();
+  const called = (id: string, command: string) =>
+    b.toolCalled(id, 'Bash', { kind: 'command', command });
+  const ended = (id: string, exit: CommandResult['exit']) =>
+    b.toolCompleted(id, 'Bash', ran('', { exit }));
+  const [first, better] = [
+    { observation: 'inferred-success' },
+    { code: 0, observation: 'explicit' },
+  ] as const;
+  const { commits } = gitOf([
+    ...[called('c1', 'git commit -qm x'), ended('c1', first)],
+    ...[called('c2', 'git commit -q --amend -m y'), ended('c2', first), ended('c1', better)],
+  ]);
+  expect(commits.map(({ callId }) => callId)).toEqual(['c2']);
 });
