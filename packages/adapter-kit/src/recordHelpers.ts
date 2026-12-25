@@ -26,28 +26,36 @@ export function normalizeProviderTimestamp(value: unknown): string | undefined {
 /** How far a cut moves at most: with a small rest, the line with the result would be gone. */
 const reach = (kept: number) => Math.min(500, Math.floor(kept / 4));
 
+/** A token, or a private key on one line, is not longer. What is longer is cut like any text. */
+const LONGEST_WORD = 4000;
+
 /** The end of the first `kept` letters, moved to where a line ends, or else a word. */
 function headEnd(text: string, kept: number): number {
-  const from = kept - reach(kept);
-  const near = text.slice(from, kept + 1);
-  const line = near.lastIndexOf('\n');
-  const end = line >= 0 ? line : near.search(/[\s"'`,;|<>(){}[\]][^\s"'`,;|<>(){}[\]]*$/);
-  return end >= 0 ? from + end : kept;
+  const line = text.slice(kept - reach(kept), kept + 1).lastIndexOf('\n');
+  if (line >= 0) return kept - reach(kept) + line;
+  const from = Math.max(0, kept - LONGEST_WORD);
+  const word = text.slice(from, kept + 1).search(/[\s"'`,;|<>(){}[\]][^\s"'`,;|<>(){}[\]]*$/);
+  if (word >= 0) return from + word;
+  return from === 0 ? 0 : kept;
 }
 
-/** The beginning of the last `kept` letters, moved to where a line begins, or else a word. */
+/** The beginning of the last `kept` letters, moved to where a line begins, or a pair, or a word. */
 function tailBegin(text: string, kept: number): number {
   const at = text.length - kept;
   const near = text.slice(at - 1, at + reach(kept));
   const line = near.indexOf('\n');
-  const end = line >= 0 ? line : near.search(/[\s"'`,;|<>(){}[\]]/);
-  return end >= 0 ? at + end : at;
+  const next = line >= 0 ? line : near.search(/[,;}\]]/);
+  if (next >= 0) return at + next;
+  const word = text.slice(at - 1, at + LONGEST_WORD).search(/[\s"'`,;|<>(){}[\]]/);
+  if (word >= 0) return at + word;
+  return kept <= LONGEST_WORD ? text.length : at;
 }
 
 /**
  * Head + tail excerpt that always preserves the tail (test summaries live there). What is cut here is
  * searched for secrets only afterwards, and half a secret is not known as one. So no word is cut in
- * two, and no line where one ends near, because a password is known by the name in front of it.
+ * two, however long, and no line where one ends near, because a password is known by the name in
+ * front of it. In one long line the end begins behind the next pair for the same reason.
  */
 export function excerpt(
   text: string,

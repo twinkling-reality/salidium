@@ -80,6 +80,29 @@ describe('excerpt', () => {
     }
   });
 
+  it.each([
+    [600, 200],
+    [4000, 1000],
+    [6000, 6000],
+  ])('leaves no part of a long token or of a key on one line (%i, %i)', (head, tail) => {
+    const token = 'eyJhbGciOi.Zm9vYmFy_-'.repeat(75);
+    for (let shift = -token.length - 20; shift < 20; shift += 37) {
+      for (const at of [head + shift, 20_000 - tail + shift]) {
+        const text = `${filled(at)} ${token} ${filled(20_000 - at)}`;
+        const { text: kept } = excerpt(text, head, tail);
+        expect(kept.includes('eyJhbG')).toBe(kept.includes(token));
+      }
+    }
+  });
+
+  it('keeps no value of one long line whose name was left out', () => {
+    for (let after = 940; after < 1010; after++) {
+      const json = `{"rows":[${'[1, 2], '.repeat(1000)}"db_password": "hunter2horse", "note": "${'x '.repeat(after / 2)}"]}`;
+      const { text } = excerpt(json, 4000, 1000);
+      expect(text.includes('hunter2')).toBe(text.includes('db_password'));
+    }
+  });
+
   it('cuts at the limit where there is no blank', () => {
     const { text } = excerpt('x'.repeat(20_000));
     expect(text).toBe(
