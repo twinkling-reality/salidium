@@ -43,7 +43,7 @@ interface Subagent {
   endsAt: number;
   reports: string[];
   calls: number;
-  /** Rounds that ended by themselves or were killed, and those of them that nobody waited for. */
+  /** Rounds that ended or were killed, and those that ended by themselves with nobody waiting. */
   ends: number;
   alone: number;
   rounds: number;
@@ -106,13 +106,13 @@ function story(chance: Chance) {
     one.isStopped = isStopped;
     if (isStopped) return undefined;
     one.ends += 1;
-    if (!one.isWaitedFor) one.alone += 1;
     const isKilled = !one.isWaitedFor && chance.of(0.25);
     const report =
       isKilled || chance.of(0.1) ? undefined : `Report ${chance.of(0.5) ? 1 : ++count}.`;
     if (report) one.reports.push(report);
     const end = { subagentId: one.id, lastMessage: report };
     const n = ++count;
+    if (!isKilled && !one.isWaitedFor) one.alone += 1;
     if (!isKilled)
       tell('hook', one.endsAt, 'subagent.ended', `subagent:${one.id}:end:hook:${n}`, end);
     if (!one.isWaitedFor)
@@ -287,9 +287,10 @@ it.each([
       const start = lane?.startedAt ?? '';
       if (start < (least ?? '') || start > ((ways.length > 1 ? most : least) ?? ''))
         wrong.push(`${seed} ${one.id} startedAt: ${start}, not ${least} to ${most}`);
-      // Whoever waited has the line of the call.
+      // Whoever waited has the line of the call, and of one that was killed the line can come after
+      // the next start.
       const lines = log.filter((line) => line === `Subagent finished: ${one.id}`).length;
-      if (name === 'told at once' && (lines < one.alone || lines > one.ends))
+      if (lines > one.ends || (name === 'told at once' && lines < one.alone))
         wrong.push(`${seed} ${one.id} lines: ${lines}, not ${one.alone} to ${one.ends}`);
     }
   }
