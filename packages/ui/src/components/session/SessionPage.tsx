@@ -28,7 +28,6 @@ import {
   Printed,
   placeOf,
   Recorded,
-  Soft,
   say,
   useAround,
   Who,
@@ -376,11 +375,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
           {next && (
             <a href={to(next.id)} className="sp-next">
               {LABELS.next}
-              {next.title && (
-                <span {...written(next.title)}>
-                  : <Soft text={next.title} />
-                </span>
-              )}
+              {next.title && <span {...written(next.title)}>: {inOneLine(next.title)}</span>}
             </a>
           )}
         </Bar>

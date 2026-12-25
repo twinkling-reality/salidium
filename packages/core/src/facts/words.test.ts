@@ -317,6 +317,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   lastRun: {
     not: [
       'talk',
+      'link',
       'questions',
       'permission',
       'question',
@@ -339,6 +340,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   result: {
     not: [
       'talk',
+      'link',
       'questions',
       'permission',
       'question',
@@ -420,6 +422,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   none: {
     talk: 'No commands and no changes are recorded.',
+    link: 'No commands and no changes are recorded.',
     error: 'No commands and no changes are recorded.',
     blank: 'No commands and no changes are recorded.',
     questions: 'Salidium recognizes none of the recorded commands as a test or other check.',
@@ -490,6 +493,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   files: {
     not: [
       'talk',
+      'link',
       'permission',
       'question',
       'waitsAgain',
@@ -515,6 +519,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   lines: {
     not: [
       'talk',
+      'link',
       'permission',
       'question',
       'waitsAgain',
@@ -540,6 +545,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   commits: {
     not: [
       'talk',
+      'link',
       'permission',
       'question',
       'waitsAgain',
@@ -659,7 +665,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   movedFrom: { numbers: 'Moved from src/cents.ts' },
   times: { numbers: 'ran 2 times' },
   noSteps: {
-    ...{ talk: NO_STEPS, error: NO_STEPS, blank: NO_STEPS },
+    ...{ talk: NO_STEPS, link: NO_STEPS, error: NO_STEPS, blank: NO_STEPS },
     requests: Array.from({ length: 16 }, () => NO_STEPS),
   },
   outside: { numbers: '3 files outside the project, 2 of them in temporary folders' },
@@ -685,11 +691,11 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   lastOf: { changedAfter: 'The last of 3 changes' },
   way: {
-    not: ['talk', 'error', 'blank'],
+    not: ['talk', 'link', 'error', 'blank'],
     on: { passed: '5 steps, 09:42 to 09:52', permission: '2 steps, 15:44 to 15:52' },
   },
   whose: {
-    not: ['talk', 'error', 'blank'],
+    not: ['talk', 'link', 'error', 'blank'],
     on: {
       passed:
         'Comments and the titles of commands are the agent’s own words. The rest was recorded by Salidium.',
@@ -703,7 +709,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     ]),
   ),
   seen: {
-    not: ['talk', 'permission', 'question', 'waitsAgain', 'error', 'silent', 'blank'],
+    not: ['talk', 'link', 'permission', 'question', 'waitsAgain', 'error', 'silent', 'blank'],
     on: { passed: ['1 file', '1 file', '48 passed', 'commit 4f2c1ab'] },
   },
   how: {
@@ -795,6 +801,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     not: [
       ...([
         'talk',
+        'link',
         'questions',
         'permission',
         'question',

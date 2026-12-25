@@ -659,6 +659,27 @@ const talk: Sketch = {
   },
 };
 
+const LINK =
+  'https://tracker.example.com/projects/ledger/issues/2481-half-cents-of-foreign-currencies#comment-19';
+const link: Sketch = {
+  shows: 'A request that begins with a long link. In the places of one line it is cut, not broken.',
+  id: 'link',
+  project: 'ledger',
+  span: ['23 16:20', '23 16:21'],
+  turns: [
+    {
+      at: at('23 16:20'),
+      asked: `${LINK} Is our export affected by this?`,
+      answer: {
+        at: at('23 16:21'),
+        text: 'No. The export holds no foreign currencies, so it never rounds half cents.',
+      },
+    },
+  ],
+  ask: { can: 'copy', because: 'no-program', file: `${HOME}/.claude/projects/ledger/link.jsonl` },
+  row: { first: `${LINK} Is our export affected by this?` },
+};
+
 const questions: Sketch = {
   shows: 'An answer that holds questions. For whom they are meant, no rule can know.',
   id: 'questions',
@@ -1940,6 +1961,7 @@ export const examplePages = {
   failed: example(failed),
   changedAfter: example(changedAfter),
   talk: example(talk),
+  link: example(link),
   questions: example(questions),
   permission: example(permission),
   question: example(question),
