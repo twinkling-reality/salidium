@@ -87,6 +87,20 @@ export const onOneLine = (text: string): string =>
     .replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ')
     .trim();
 
+/** The home folder with which a path begins, on a Mac, on Linux and on Windows. */
+const HOME = /^(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]Users[\\/])[^\\/]+/;
+
+/** The home folder that holds one of these folders. */
+export const homeOf = (...folders: Array<string | null | undefined>): string | undefined =>
+  folders.flatMap((folder) => HOME.exec(folder ?? '')?.[0] ?? [])[0];
+
+/**
+ * A text with this home folder in short, as the page shows it. It stands in front of nearly every path,
+ * so in full "user" and the name of the person would find each session.
+ */
+export const shortHome = (text: string, home: string | undefined): string =>
+  home ? text.replaceAll(`${home}/`, '~/').replaceAll(`${home}\\`, '~\\') : text;
+
 const LETTERS = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 /** More signs than that are no letter of any language, though a chain of emoji can go on forever. */
@@ -238,6 +252,7 @@ export function sessionWords(state: RunState): StoredWords {
   const texts = textsOf(state, () => {
     isPart = true;
   });
+  const home = homeOf(state.cwd, state.repoRoot, state.worktree?.mainRoot);
   // Without the signs between the sections and the one in front.
   let left = MOST_BYTES - ORDER.length;
   // What stands in an earlier section is found there, so it is not kept a second time.
@@ -245,7 +260,7 @@ export function sessionWords(state: RunState): StoredWords {
   const sections = ORDER.map((section) => {
     const out: string[] = [];
     for (const text of texts[section]()) {
-      const pieces = inPieces(text);
+      const pieces = inPieces(shortHome(text, home));
       if (pieces.length > 1) isPart = true;
       for (const piece of pieces) {
         if (!piece || kept.has(piece)) continue;
