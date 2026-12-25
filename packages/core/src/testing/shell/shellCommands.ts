@@ -129,6 +129,9 @@ const MISLEADING: ReadonlyArray<(a: string) => string> = [
   (a) => `${a} 2>&1 | grep -i fail`,
   (a) => `${a} > out.log 2>&1 && grep -c passed out.log`,
 
+  // How it ended is that of `tee`.
+  (a) => `${a} 2>&1 | tee out.log`,
+
   // Long ones.
   (a) => `cat > notes.md <<'EOF'\n${LONG.join('\n')}\nEOF\n${a}`,
   (a) => `${a}\ncat > notes.md <<'EOF'\n${LONG.join('\n')}\nEOF`,
