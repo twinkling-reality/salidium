@@ -111,11 +111,11 @@ function quoted(say: Say, words: Words, width: number, most: number) {
   const shown = isWhole ? rows : rows.slice(0, most);
   const letters = (list: typeof rows) => list.reduce((sum, { row }) => sum + row.trim().length, 0);
   const rest = left + letters(rows) - letters(shown);
+  const lines = shown.map(({ row }) => (row ? IN + row : ''));
   return {
-    lines: [
-      ...shown.map(({ row }) => (row ? IN + row : '')),
-      ...(rest > 0 ? [IN + missing(rest)] : []),
-    ],
+    rows: lines,
+    /** With what is missing below them. */
+    lines: [...lines, ...(rest > 0 ? [IN + missing(rest)] : [])],
     /** The same words in the lines in which they were written. */
     shown: shown
       .map(({ at, part, row }) => (part ? ` ${row.trim()}` : at ? `\n${row}` : row))
@@ -160,7 +160,11 @@ function requestLines(
     const start = most === Number.POSITIVE_INFINITY ? undefined : beginning(words.text);
     if (!start) return quoted(say, words, width, most).lines;
     const text = near(plain(start), page).replace(/\s+/g, ' ');
-    return [...quoted(say, { text }, width, most).lines, `${IN}${say.whole(words)}: ${WHOLE}`];
+    return [
+      ...quoted(say, { text }, width, most).rows,
+      `${IN}${say.whole(words)}: ${WHOLE}`,
+      words.gap && IN + say.gap(words.gap),
+    ];
   };
   return [
     who || undefined,

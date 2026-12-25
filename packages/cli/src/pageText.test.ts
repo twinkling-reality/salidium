@@ -172,6 +172,20 @@ describe('a session as text', () => {
       expect(text(page)).toContain(`  ${say.whole(asked)}: npx salidium open`);
       expect(text(page, { detail: 2 })).not.toContain(`${say.whole(asked)}`);
     });
+
+    it('of a request with a hole says so, and gives no other number for what is missing', () => {
+      const log = Array.from({ length: 300 }, (_, n) => `npm warn line ${n}`).join('\n');
+      const asked = { text: log, gap: { at: 4000, n: 18_998 }, at };
+      const printed = text(withTurn({ asked }));
+      expect(printed).toContain(
+        [
+          `  ${say.whole(asked)}: npx salidium open`,
+          '  18,998 characters are missing here in the record.\n',
+        ].join('\n'),
+      );
+      expect(printed).toContain('  Recorded part of the request, ');
+      expect(printed).not.toMatch(/Full request|more characters/);
+    });
   });
 
   it('keeps the lines of an answer, the indent of a list and a command in one piece', () => {

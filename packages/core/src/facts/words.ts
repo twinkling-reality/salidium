@@ -948,9 +948,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       ),
 
     // Looking things up
-    whole(asked: Words) {
-      const n = countWords(asked.text);
-      return n > LONG_REQUEST ? s(`Full request, ${num(n)} words`) : undefined;
+    /** Only the words that are here can be counted. */
+    whole({ text, gap, left }: Words) {
+      const n = countWords(text);
+      const what = gap || left ? 'Recorded part of the request' : 'Full request';
+      return n > LONG_REQUEST ? s(`${what}, ${num(n)} words`) : undefined;
     },
     older: (n: number) => (n > 0 ? s(many(n, 'earlier request')) : undefined),
     /** At an earlier answer that has more than its first part. */
