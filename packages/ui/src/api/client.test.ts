@@ -1,4 +1,3 @@
-import type { StreamResnapshotRequired } from '@salidium/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiClient,
@@ -17,33 +16,6 @@ afterEach(() => {
 });
 
 describe('ApiClient.stream', () => {
-  it('recognizes the typed pre-SSE refusal and asks its owner for a fresh snapshot', async () => {
-    const refusal: StreamResnapshotRequired = {
-      error: 'resnapshot-required',
-      reason: 'backlog-exceeded',
-      sessionId: 'codex:s1',
-      after: 4,
-      latestSeq: 50_005,
-    };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(JSON.stringify(refusal), { status: 409 })),
-    );
-    const client = new ApiClient('token');
-    const states: string[] = [];
-    await new Promise<void>((resolve) => {
-      client.stream(
-        '/api/sessions/codex%3As1/stream?after=4',
-        () => undefined,
-        (status) => states.push(status),
-        resolve,
-      );
-    });
-
-    expect(states).toEqual(['connecting', 'closed']);
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
   it('goes past the cache, where Firefox lets a second window wait for the end of an equal stream', () => {
     const fetch = vi.fn((_path: string, _init?: RequestInit) => new Promise<Response>(() => {}));
     vi.stubGlobal('fetch', fetch);
@@ -56,61 +28,35 @@ describe('ApiClient.stream', () => {
     stop();
   });
 
-  it('resolves the stream URL again with the newest received cursor on reconnect', async () => {
+  it('hands on what the stream tells, and opens it again when it has ended', async () => {
     vi.useFakeTimers();
-    const paths: string[] = [];
-    let resolveFirstMessage: () => void = () => undefined;
-    const firstMessage = new Promise<void>((resolve) => {
-      resolveFirstMessage = resolve;
-    });
-    let resolveSecondFetch: () => void = () => undefined;
+    const removed = { type: 'sessionRemoved', id: 'codex:s1' };
+    let again: () => void = () => undefined;
     const secondFetch = new Promise<void>((resolve) => {
-      resolveSecondFetch = resolve;
+      again = resolve;
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (path: string | URL | Request, init?: RequestInit) => {
-        paths.push(String(path));
-        if (paths.length === 1) {
-          const event = {
-            type: 'event',
-            event: {
-              id: 'codex:s1#notice',
-              sessionId: 'codex:s1',
-              seq: 5,
-              ts: '2026-08-19T12:34:56.000Z',
-              tsSource: 'ingest',
-              source: { provider: 'codex', channel: 'salidium' },
-              kind: 'notification',
-              message: 'hello',
-            },
-          };
-          return new Response(`data: ${JSON.stringify(event)}\n\n`, { status: 200 });
-        }
-        resolveSecondFetch();
-        return await new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted')));
-        });
-      }),
-    );
-    const client = new ApiClient('token');
-    let after = 4;
-    const stop = client.stream(
-      () => `/api/sessions/codex%3As1/stream?after=${after}`,
-      (message) => {
-        if (message.type === 'event') after = message.event.seq;
-        resolveFirstMessage();
-      },
-      () => undefined,
+    const paths: string[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      paths.push(path);
+      if (paths.length === 1) return new Response(`data: ${JSON.stringify(removed)}\n\n`);
+      again();
+      return await new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('aborted')));
+      });
+    });
+    const told: unknown[] = [];
+    const states: string[] = [];
+    const stop = new ApiClient('token').stream(
+      '/api/stream?rows=1',
+      (message) => told.push(message),
+      (status) => states.push(status),
     );
 
-    await firstMessage;
+    await vi.waitFor(() => expect(told).toEqual([removed]));
     await vi.advanceTimersByTimeAsync(1000);
     await secondFetch;
-    expect(paths).toEqual([
-      '/api/sessions/codex%3As1/stream?after=4',
-      '/api/sessions/codex%3As1/stream?after=5',
-    ]);
+    expect(paths).toEqual(['/api/stream?rows=1', '/api/stream?rows=1']);
+    expect(states).toEqual(['connecting', 'open', 'reconnecting']);
     stop();
   });
 });
