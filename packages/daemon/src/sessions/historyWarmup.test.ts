@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { applyEvent, createInitialState, REDUCER_VERSION, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
-import type { SemanticChange, StoredEvent } from '@salidium/protocol';
+import { ROW_VERSION, type SemanticChange, type StoredEvent } from '@salidium/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Logger } from '../logging/logger.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import { createSqliteStore } from '../storage/sqliteStore.ts';
 import { HistoryWarmup } from './historyWarmup.ts';
+import { SessionPages } from './sessionPage.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
 
 const OLD = '1.0.0-old';
@@ -323,6 +324,176 @@ describe('session history warm-up and live sessions', () => {
     // The open session is its coordinator's to checkpoint; the work ends rather than waiting on it.
     expect(store.countSessionsNeedingReplay?.(REDUCER_VERSION)).toBe(1);
     expect(w.progress()).toBeNull();
+    store.close();
+  });
+});
+
+describe('the rows of the session list', () => {
+  const NOW = Date.parse('2026-09-21T10:00:00.000Z');
+  const ALL = ['newest', 'recent', 'old', 'oldest'].map((name) => `claude-code:${name}`);
+
+  /** Two sessions of the last 14 days and two from before. */
+  function seeded(before?: (store: SalidiumStore) => void) {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'oldest', 2, '2026-07-01T10:00:00.000Z');
+    seedOldSession(store, 'old', 2, '2026-08-01T10:00:00.000Z');
+    seedOldSession(store, 'recent', 2, '2026-09-10T10:00:00.000Z');
+    seedOldSession(store, 'newest', 2, '2026-09-20T10:00:00.000Z');
+    before?.(store);
+    const registry = new SessionRegistry(store, { now: () => NOW });
+    const pages = new SessionPages(registry, { now: () => NOW });
+    const make = (more: Parameters<typeof warmup>[1] = {}) =>
+      warmup(store, { now: () => NOW, makeRow: (state) => pages.renewRow(state), ...more });
+    return { store, registry, pages, make };
+  }
+  const withRow = (store: SalidiumStore) =>
+    ALL.filter((id) => store.pages.row(id)?.v === ROW_VERSION);
+
+  it('come first for the last 14 days, and for all others when the work begins again', async () => {
+    const { store, make } = seeded();
+    const w = make();
+    await w.startRecent();
+    expect(withRow(store)).toEqual(ALL.slice(0, 2));
+    expect(store.countSessionsNeedingReplay?.(REDUCER_VERSION)).toBe(2);
+    expect(w.progress()).toMatchObject({ updated: 2, total: 4 });
+    w.start();
+    await w.settled();
+    expect(withRow(store)).toEqual(ALL);
+    expect(w.progress()).toBeNull();
+    const { json, seq } = store.pages.row(ALL[0] ?? '') ?? {};
+    expect(seq).toBe(store.latestSeq(ALL[0] ?? ''));
+    expect(JSON.parse(json ?? '{}')).toMatchObject({ state: 'answered', known: 'runs' });
+    store.close();
+  });
+
+  it('take a minute at most of the time before the other work, and not while that is paused', async () => {
+    const { store, make } = seeded();
+    let time = NOW;
+    let paused = 3;
+    const w = make({
+      now: () => time,
+      // Pauses do not count, and each session takes most of a minute.
+      isPaused: () => {
+        if (paused > 0) time += 10 * 60_000;
+        return paused-- > 0;
+      },
+      makeRow: ({ sessionId, latestSeq }) => {
+        time += 61_000;
+        store.pages.writeRow(sessionId, { v: ROW_VERSION, seq: latestSeq, json: '{}' });
+      },
+    });
+    await w.startRecent();
+    expect(withRow(store)).toEqual(ALL.slice(0, 1));
+    store.close();
+  });
+
+  it('are made again for another version of the row, and no entry is read for it', async () => {
+    const { store, make } = seeded();
+    const first = make();
+    first.start();
+    await first.settled();
+    const rows = ALL.map((id) => store.pages.row(id));
+    for (const id of ALL)
+      store.pages.writeRow(id, { v: ROW_VERSION + 1, seq: store.latestSeq(id), json: '{}' });
+    const read = vi.spyOn(store, 'eventsAfter');
+    const said = vi.spyOn(store.pages, 'said');
+    const again = make();
+    again.start();
+    await again.settled();
+    expect(ALL.map((id) => store.pages.row(id))).toEqual(rows);
+    expect(read).not.toHaveBeenCalled();
+    expect(said).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it('are made again when the session knows more, with only the entries that came since', async () => {
+    const { store, make } = seeded();
+    const first = make();
+    first.start();
+    await first.settled();
+    const [id = ''] = ALL;
+    const b = new EventBuilder(id, '2026-09-20T12:00:00.000Z');
+    const seq = store.latestSeq(id) + 1;
+    b.turnStarted('Work');
+    const later = { ...b.turnStarted('One more thing'), seq };
+    store.insertEvents([later]);
+    const summary = store.getSession(id);
+    if (summary) store.upsertSession({ ...summary, latestSeq: seq, lastEventAt: later.ts });
+    const read = vi.spyOn(store, 'eventsAfter');
+    const again = make();
+    again.start();
+    await again.settled();
+    expect(store.pages.row(id)?.seq).toBe(seq);
+    expect(JSON.parse(store.pages.row(id)?.json ?? '{}')).toMatchObject({ requests: 2 });
+    expect(read.mock.calls).toEqual([[id, seq - 1]]);
+    store.close();
+  });
+
+  it('come one at a time, and never together with the renewal of a session', async () => {
+    const { store, pages, make } = seeded();
+    const slices: string[][] = [[]];
+    const note = (what: string) => slices.at(-1)?.push(what);
+    const save = store.saveReplayedSession?.bind(store);
+    vi.spyOn(store as Required<SalidiumStore>, 'saveReplayedSession').mockImplementation(
+      (...given) => {
+        note('save');
+        save?.(...given);
+      },
+    );
+    const options = {
+      yieldToLoop: async () => {
+        slices.push([]);
+      },
+      makeRow: (state: Parameters<SessionPages['renewRow']>[0]) => {
+        note('row');
+        pages.renewRow(state);
+      },
+    };
+    const first = make(options);
+    first.start();
+    await first.settled();
+    for (const id of ALL) store.pages.writeRow(id, { v: ROW_VERSION + 1, seq: 99, json: '{}' });
+    const again = make(options);
+    again.start();
+    await again.settled();
+    const work = slices.filter((slice) => slice.length > 0);
+    expect(work.flat().sort()).toEqual([...Array(8).fill('row'), ...Array(4).fill('save')]);
+    expect(work.every((slice) => slice.length === 1)).toBe(true);
+    store.close();
+  });
+
+  it('are left to a session that somebody works in, and end when nothing more can be made', async () => {
+    const { store, make } = seeded();
+    const warned = vi.fn();
+    const w = make({
+      isLive: (id) => id === ALL[0],
+      log: { ...quiet, warn: warned } as unknown as Logger,
+      makeRow: () => {
+        throw new Error('no row');
+      },
+      sessionsAtOnce: 1,
+    });
+    w.start();
+    await w.settled();
+    expect(withRow(store)).toEqual([]);
+    expect(warned).toHaveBeenCalledTimes(3);
+    store.close();
+  });
+
+  it('say of a session that its record cannot be read, and do not count it as waiting', async () => {
+    const [damaged = ''] = ALL.slice(1);
+    const { store, registry, make } = seeded((own) => {
+      const { db } = own as unknown as { db: DatabaseSync };
+      db.prepare('UPDATE events SET json = ? WHERE session_id = ?').run('{', damaged);
+    });
+    expect(registry.countUnread()).toBe(4);
+    const w = make({ onUnreadable: (id) => registry.setUnreadable(id) });
+    w.start();
+    await w.settled();
+    expect(registry.countUnread()).toBe(0);
+    expect(ALL.filter((id) => registry.isUnreadable(id))).toEqual([damaged]);
+    expect(withRow(store)).toEqual(ALL.filter((id) => id !== damaged));
+    registry.close();
     store.close();
   });
 });

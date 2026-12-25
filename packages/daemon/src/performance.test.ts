@@ -5,6 +5,7 @@ import { EventBuilder } from '@salidium/core/testing';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from './daemon.ts';
+import { SessionPages, storedRow } from './sessions/sessionPage.ts';
 
 /**
  * Long-session behaviour: a synthetic session with tens of thousands of events must ingest at
@@ -159,5 +160,99 @@ describe('long sessions', () => {
     expect(snapshotMs).toBeLessThan(scrubMs);
     expect(scrubMs).toBeLessThan(5000);
     expect(dbBytes).toBeLessThan(200 * 1024 * 1024);
+  }, 120_000);
+});
+
+describe('the page of a long session', () => {
+  const text = (n: number, length: number) =>
+    `Request ${n}. ${'All of it, please. '.repeat(500)}`.slice(0, length);
+
+  /** `turns` requests with 20 runs of a check each, and a change before each run. */
+  function work(id: string, turns: number, files = 40, root = '/repo/perf'): CanonicalEvent[] {
+    const b = new EventBuilder(id, '2026-08-16T08:00:00.000Z');
+    const events: CanonicalEvent[] = [b.sessionStarted(root)];
+    for (let t = 0; t < turns; t++) {
+      events.push(b.turnStarted(text(t, 5_000)));
+      for (let i = 0; i < 20; i++) {
+        const file = `${root}/src/part${(t * 20 + i) % files}/index.ts`;
+        events.push(...b.edit(`e${t}-${i}`, file, 3, 1));
+        const command = `npx vitest run src/part${t}/case${i}.test.ts`;
+        events.push(...b.command(`c${t}-${i}`, command, ' Tests  1 passed (1)', { exitCode: 0 }));
+      }
+      events.push(b.turnEnded(text(t, 8_000)));
+    }
+    return events;
+  }
+  function put(id: string, events: CanonicalEvent[]): void {
+    const coordinator = daemon.registry.get(id);
+    for (let i = 0; i < events.length; i += 500) coordinator.ingest(events.slice(i, i + 500));
+    coordinator.flush();
+  }
+
+  /*
+   * The time of the processor and not of the clock, and the least of several: on a busy machine
+   * the others hold how long this program had to wait. The bound is a ratio, so the machine
+   * cancels out. Work that grows with the square of the runs comes out at 4.
+   */
+  it('costs at most 2.5 times as much for twice the runs', () => {
+    const [half, whole] = ['claude-code:half', 'claude-code:whole'];
+    put(half, work(half, 20));
+    put(whole, work(whole, 40));
+    const costOf = (id: string) => {
+      const pages = new SessionPages(daemon.registry);
+      const before = process.cpuUsage();
+      const page = pages.page(id);
+      const { user, system } = process.cpuUsage(before);
+      pages.close();
+      expect(page?.facts.runs).toHaveLength(40);
+      return user + system;
+    };
+    const costs = { half: [] as number[], whole: [] as number[] };
+    for (let i = 0; i < 15; i++) {
+      costs.half.push(costOf(half));
+      costs.whole.push(costOf(whole));
+    }
+    const least = { half: Math.min(...costs.half), whole: Math.min(...costs.whole) };
+    process.stdout.write(`page ${JSON.stringify(least)} us\n`);
+    expect(least.whole / least.half).toBeLessThanOrEqual(2.5);
+  }, 120_000);
+
+  it('stays below 256 KB and its row below 1.5 KB, with all that can stand in them', async () => {
+    const { registry } = daemon;
+    const id = 'claude-code:full';
+    const root = '/repo/full';
+    put(id, work(id, 60, 1_200, root));
+    const { state } = registry.readSession(id) ?? {};
+    if (!state) throw new Error('no session');
+    for (const turn of state.turns)
+      registry.pages.writeAnswer(id, {
+        turnId: turn.id,
+        seq: 1,
+        at: turn.startedAt,
+        seconds: 40,
+        program: 'claude',
+        text: text(1, 8_000),
+        rules: 1,
+      });
+    for (let n = 0; n < 45; n++) {
+      const other = `claude-code:other-${n}`;
+      const b = new EventBuilder(other, `2026-08-17T08:${10 + n}:00.000Z`);
+      const events = [b.sessionStarted(root), b.turnStarted('Work beside it')];
+      for (let i = 0; i < 30; i++)
+        events.push(...b.edit(`x${i}`, `${root}/src/part${i}/index.ts`, 1, 1));
+      put(other, [...events, b.turnEnded('Done.')]);
+    }
+    const pages = new SessionPages(registry);
+    pages.page(id);
+    await pages.settled();
+    const page = pages.page(id);
+    pages.close();
+    if (!page) throw new Error('no page');
+    expect(page.facts.uncompared).toBe(5);
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(256 * 1024);
+    expect(Buffer.byteLength(storedRow(page, 1).json)).toBeLessThanOrEqual(1_536);
+    expect([page.turns.length, page.requests]).toEqual([20, 60]);
+    expect(page.files.list.length + page.files.more).toBe(1_200);
+    expect(page.facts.runs.length + page.facts.more).toBe(1_200);
   }, 120_000);
 });

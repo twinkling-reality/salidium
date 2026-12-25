@@ -193,8 +193,7 @@ export class HistoryWarmup {
           this.makeRow(next.sessionId, () => state);
         }
       } catch (error) {
-        this.failed.add(next.sessionId);
-        this.opts.onUnreadable?.(next.sessionId);
+        this.cannotRead(next.sessionId);
         this.opts.log.warn('session history update skipped a session', {
           sessionId: next.sessionId,
           err: String(error),
@@ -263,6 +262,11 @@ export class HistoryWarmup {
     if (seq < store.latestSeq(sessionId))
       for (const event of store.eventsAfter(sessionId, seq)) applyEvent(state, event);
     return state;
+  }
+
+  private cannotRead(sessionId: string): void {
+    this.failed.add(sessionId);
+    this.opts.onUnreadable?.(sessionId);
   }
 
   /** Asks for many at once, because the search walks past every session that is done. */
@@ -359,7 +363,7 @@ export class HistoryWarmup {
     if (store.latestSeq(session.sessionId) !== state.latestSeq) return 'left';
     if (state.latestSeq < 0) {
       // A row without its events, from a damaged store. Nothing can be written that ends its turn here.
-      this.failed.add(session.sessionId);
+      this.cannotRead(session.sessionId);
       return 'left';
     }
     // The list reads this row, so it has to say what the page of the session says.
