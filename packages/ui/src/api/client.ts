@@ -561,7 +561,10 @@ export class ApiClient {
           } else {
             const controller = new AbortController();
             abortCurrent = () => controller.abort();
+            // Firefox lets a request wait for an equal one that it could take from its cache. A stream
+            // has no end, so in a second window it would wait for ever.
             const res = await fetch(url, {
+              cache: 'no-store',
               headers: this.headers(),
               signal: controller.signal,
             });

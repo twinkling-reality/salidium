@@ -962,8 +962,10 @@ export class ExplorerClient {
 
     const run = async () => {
       try {
+        // Past the cache, as `ApiClient.stream`: else a second window waits for the first one's end.
         const res = await fetch(`/api/explorer/events?${qs.toString()}`, {
           method: 'GET',
+          cache: 'no-store',
           headers: {
             Authorization: `Bearer ${this.token}`,
             Accept: 'text/event-stream',

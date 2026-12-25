@@ -78,6 +78,14 @@ describe('ExplorerClient', () => {
     await expect(client.listRepos()).resolves.toEqual({ repos: [] });
   });
 
+  it('goes past the cache with its stream, so that a second window does not wait for the first', () => {
+    const fetch = vi.fn((_path: string, _init?: RequestInit) => new Promise<Response>(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    const stop = new ExplorerClient('token').subscribeEvents('repo123', {});
+    expect(fetch.mock.calls.map(([, init]) => init?.cache)).toEqual(['no-store']);
+    stop();
+  });
+
   it('reports explorer-unavailable from subscribeEvents when HTML fallback is returned', async () => {
     vi.stubGlobal(
       'fetch',

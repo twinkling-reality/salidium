@@ -44,6 +44,18 @@ describe('ApiClient.stream', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('goes past the cache, where Firefox lets a second window wait for the end of an equal stream', () => {
+    const fetch = vi.fn((_path: string, _init?: RequestInit) => new Promise<Response>(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    const stop = new ApiClient('token').stream(
+      '/api/stream?rows=1',
+      () => undefined,
+      () => undefined,
+    );
+    expect(fetch.mock.calls.map(([, init]) => init?.cache)).toEqual(['no-store']);
+    stop();
+  });
+
   it('resolves the stream URL again with the newest received cursor on reconnect', async () => {
     vi.useFakeTimers();
     const paths: string[] = [];
