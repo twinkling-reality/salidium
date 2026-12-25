@@ -513,6 +513,9 @@ export class SqliteStore implements SalidiumStore {
         'SELECT COUNT(*) AS n FROM changes WHERE session_id = ? AND (reducer_version IS NULL OR reducer_version <> ?)',
       ),
       hasChanges: this.db.prepare('SELECT 1 AS yes FROM changes WHERE session_id = ? LIMIT 1'),
+      sessionsUpTo: this.db.prepare(
+        'SELECT COUNT(CASE WHEN id <= ? THEN 1 END) AS upTo, COUNT(*) AS total FROM sessions',
+      ),
       sessionAfter: this.db.prepare(
         `SELECT id, internal, title FROM sessions
           WHERE id > ? AND (updated_at >= ? OR id IN (SELECT value FROM json_each(?)))
@@ -1995,6 +1998,11 @@ export class SqliteStore implements SalidiumStore {
 
   saveHistoryCleaning(record: HistoryCleaningRecord): void {
     this.stmts.setMeta.run(HISTORY_CLEANING_KEY, JSON.stringify(record));
+  }
+
+  sessionsUpTo(id: string): { upTo: number; total: number } {
+    const row = this.stmts.sessionsUpTo.get(id) as { upTo: number; total: number };
+    return { upTo: row.upTo, total: row.total };
   }
 
   sessionToClean(

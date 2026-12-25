@@ -88,6 +88,9 @@ export class HistoryCleaning {
   private stopped = false;
   private running: Promise<void> | undefined;
   private sliceStart = 0;
+  /** The last session that is done, while every one is gone over. */
+  private reached: string | undefined;
+  private diskWasFull = false;
   private readonly sessionsCleaned: Promise<void>;
   private markSessionsCleaned: () => void = () => {};
 
@@ -114,7 +117,10 @@ export class HistoryCleaning {
           err: String(error),
         });
       })
-      .finally(() => this.markSessionsCleaned());
+      .finally(() => {
+        this.reached = undefined;
+        this.markSessionsCleaned();
+      });
   }
 
   async stop(): Promise<void> {
@@ -125,6 +131,14 @@ export class HistoryCleaning {
   /** Resolves when the work is done or stopped. */
   settled(): Promise<void> {
     return this.running ?? Promise.resolve();
+  }
+
+  /** Null when not every session is gone over, or no longer. */
+  progress(): { checked: number; total: number; diskIsFull: boolean } | null {
+    const place = this.reached === undefined ? null : this.opts.store.sessionsUpTo?.(this.reached);
+    return place?.total
+      ? { checked: place.upTo, total: place.total, diskIsFull: this.diskWasFull }
+      : null;
   }
 
   /** Resolves when no session changes any more, before the files are done. */
@@ -142,6 +156,7 @@ export class HistoryCleaning {
     this.sliceStart = this.opts.now();
     if (record.phase === 'sessions') {
       for (;;) {
+        this.reached = record.since === undefined ? record.afterSession : undefined;
         if (!(await this.breathe())) return;
         const next = store.sessionToClean(record.afterSession, record.since, record.retry);
         if (!next) {
@@ -173,6 +188,7 @@ export class HistoryCleaning {
       const pages = record;
       if (!(await this.whenFree(() => store.saveHistoryCleaning(pages)))) return;
     }
+    this.reached = undefined;
     this.markSessionsCleaned();
     for (let done = false; !done; ) {
       if (!(await this.breathe())) return;
@@ -419,9 +435,11 @@ export class HistoryCleaning {
     while (!this.stopped) {
       try {
         write();
+        this.diskWasFull = false;
         return true;
       } catch (error) {
-        if (diskIsFull(error)) await this.rest(this.opts.fullPollMs);
+        this.diskWasFull = diskIsFull(error);
+        if (this.diskWasFull) await this.rest(this.opts.fullPollMs);
         else if (isBusy(error)) await this.rest(this.opts.pausePollMs);
         else throw error;
         this.sliceStart = this.opts.now();

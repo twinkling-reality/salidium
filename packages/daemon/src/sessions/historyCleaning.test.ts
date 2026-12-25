@@ -261,11 +261,19 @@ describe('cleaning stored history with the current redaction rules', () => {
 
     const store = new SqliteStore(path);
     const changed: string[] = [];
-    const cleaning = clean(store, { onChanged: (id) => changed.push(id) });
+    const checked: (number | undefined)[] = [];
+    const cleaning = clean(store, {
+      onChanged: (id) => {
+        changed.push(id);
+        checked.push(cleaning.progress()?.checked);
+      },
+    });
     cleaning.start();
     await cleaning.settled();
 
     expect(changed).toEqual(IDS);
+    expect(checked).toEqual([0, 1, 2]);
+    expect(cleaning.progress()).toBeNull();
     expect(store.historyCleaning()).toMatchObject({
       redactionVersion: REDACTION_VERSION,
       phase: 'done',

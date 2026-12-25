@@ -9,7 +9,7 @@ import { codexProvider } from '@salidium/adapter-codex';
 import { type ProviderDescriptor, ProviderRegistry } from '@salidium/adapter-kit';
 import { openCodeProvider } from '@salidium/adapter-opencode';
 import type { ExperimentalContractEntry } from '@salidium/consumer-contract';
-import { type RunState, redactAlways } from '@salidium/core';
+import { REDUCER_VERSION, type RunState, redactAlways } from '@salidium/core';
 import { projectMapContractEntry } from '@salidium/project-map';
 import {
   type CollectionStatus,
@@ -19,6 +19,7 @@ import {
   type ExplainerCadence,
   type ExplainerSettings,
   type ExplainerSettingsRequest,
+  type HistoryUpdate,
   type OllamaModels,
   OPERATIONS_CONTRACT_VERSION,
   type OperationalConfigPatch,
@@ -593,6 +594,28 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       }
     },
   });
+  const sessionsToRenew = store.countSessionsNeedingReplay?.(REDUCER_VERSION) ?? 0;
+  let wasCleanedToo = false;
+  /** An update that goes over the sessions twice is half done after the first time. */
+  const historyUpdate = (): HistoryUpdate | null => {
+    const cleaning = historyCleaning.progress();
+    if (cleaning) {
+      wasCleanedToo = true;
+      const all = sessionsToRenew || cleaning.total;
+      const share = cleaning.checked / cleaning.total / (sessionsToRenew ? 2 : 1);
+      return {
+        state: cleaning.diskIsFull || backgroundWorkIsPaused() ? 'paused' : 'running',
+        sessionsUpdated: Math.floor(all * share),
+        sessionsTotal: all,
+        reducerVersion: REDUCER_VERSION,
+      };
+    }
+    const renewal = historyWarmup.progress();
+    if (!renewal) return null;
+    const { state, updated, total, reducerVersion } = renewal;
+    const sessionsUpdated = wasCleanedToo ? Math.floor((total + updated) / 2) : updated;
+    return { state, sessionsUpdated, sessionsTotal: total, reducerVersion };
+  };
   const locations = new FileLocationEnricher(registry, log);
   const sharedFolders = new SharedFolderEnricher(registry, log);
   const token = randomBytes(32).toString('hex');
@@ -714,17 +737,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         trust: provider.hookTrust ?? 'unknown',
       })),
       maintenance: readMaintenanceState(config.home, now),
-      historyUpdate: (() => {
-        const progress = historyWarmup.progress();
-        return progress
-          ? {
-              state: progress.state,
-              sessionsUpdated: progress.updated,
-              sessionsTotal: progress.total,
-              reducerVersion: progress.reducerVersion,
-            }
-          : null;
-      })(),
+      historyUpdate: historyUpdate(),
       config: effective,
       history: store.healthSamples(cutoff, sampleLimit),
       schemaVersion: storeLayout.schemaVersion,

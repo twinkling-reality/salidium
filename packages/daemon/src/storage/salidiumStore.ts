@@ -245,6 +245,8 @@ export interface SalidiumStore {
   ): void;
   historyCleaning?(): HistoryCleaningRecord | undefined;
   saveHistoryCleaning?(record: HistoryCleaningRecord): void;
+  /** How many sessions there are up to this id, and in all. */
+  sessionsUpTo?(id: string): { upTo: number; total: number };
   /** The next session in id order, of all or of those written since a time or named in a list. */
   sessionToClean?(
     after: string,

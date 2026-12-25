@@ -28,8 +28,9 @@ The browser tab is a control panel, not the background service. Closing it does 
 or collection. Run `salidium open` to return to the same local service, `salidium status` to see its
 process ID, loopback address, state directory, queue, store size, and alerts, or
 `salidium status --watch` for a live terminal view. After an upgrade that changes how sessions are
-read, status also shows "Updating session history: n of m" while Salidium brings stored sessions
-up to date in the background. Pause, resume, drain, restart, and stop remain
+read or what is hidden as a secret, status also shows "Updating session history: n of m" while
+Salidium goes over the stored sessions in the background. That can take minutes with a history of
+several gigabytes. You can use Salidium meanwhile, and a stop or a restart loses nothing. Pause, resume, drain, restart, and stop remain
 available from the CLI without a browser window.
 
 ### Always-on mode on macOS

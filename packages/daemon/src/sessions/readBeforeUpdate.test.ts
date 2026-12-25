@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventBuilder } from '@salidium/core/testing';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -30,6 +31,9 @@ it('reads the new work of the agents before it works through the stored history'
   registry.ingest(id, [b.sessionStarted(), b.turnStarted('Work'), b.turnEnded('Done.')]);
   registry.close();
   store.close();
+  const db = new DatabaseSync(join(home, 'salidium.db'));
+  db.exec("UPDATE checkpoints SET reducer_version = '1.15.0'");
+  db.close();
 
   let hasRead = () => {};
   vi.spyOn(TranscriptTailer.prototype, 'start').mockReturnValue(
@@ -49,9 +53,12 @@ it('reads the new work of the agents before it works through the stored history'
   ({ store } = daemon.registry as unknown as { store: SqliteStore });
   await sleep(300);
   expect(store.historyCleaning()).toMatchObject({ phase: 'sessions', afterSession: '' });
+  const update = () => daemon?.operationsSnapshot().historyUpdate;
+  expect(update()).toMatchObject({ state: 'running', sessionsUpdated: 0, sessionsTotal: 1 });
 
   hasRead();
   await expect
     .poll(() => store.historyCleaning()?.afterSession, { timeout: 10_000, interval: 50 })
     .toBe(id);
+  await expect.poll(update, { timeout: 10_000, interval: 50 }).toBeNull();
 }, 20_000);
