@@ -169,6 +169,41 @@ describe('the record of a long request that a hook delivered', () => {
   });
 });
 
+it('gives no record of an output with a word that a shell quoted from a sensitive file', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const said = (type: string, uuid: string, content: object[], more = {}) =>
+    JSON.stringify({ type, uuid, sessionId: 's', timestamp: AT, message: { content }, ...more });
+  const input = { command: 'source .env; npm test' };
+  const stderr = '.env: line 3: quiet-herons: command not found';
+  const lines = [
+    said('assistant', 'a1', [{ type: 'tool_use', id: 't1', name: 'Bash', input }]),
+    said('user', 'u1', [{ type: 'tool_result', tool_use_id: 't1', content: stderr }], {
+      toolUseResult: { stdout: '', stderr },
+    }),
+  ];
+  const path = file('s.jsonl', lines);
+  const parser = claudeCodeAdapter.createRecordParser({
+    sessionId: 'claude-code:s',
+    providerSessionId: 's',
+    path,
+    observedAt: AT,
+  });
+  const events = lines.flatMap((line, i) => parser.parseRecord(line, i));
+  registry.ingest('claude-code:s', events);
+  registry.flush('claude-code:s');
+  const result = events.find(({ kind }) => kind === 'tool.completed' || kind === 'tool.failed');
+  const found = await records.read('claude-code:s', result?.id ?? '');
+  expect(JSON.stringify(found?.event)).toContain('.env: line 3: [contents suppressed] command not');
+  expect(found).toMatchObject({
+    raw: null,
+    reason: 'suppressed: sensitive file contents or credential dump',
+  });
+  registry.close();
+  store.close();
+});
+
 it('gives the whole record of such a request, cleaned, and none that is not of this session', async () => {
   const store = new SqliteStore(join(dir, 'salidium.db'));
   const registry = new SessionRegistry(store);

@@ -11,7 +11,6 @@ import {
   patchesSensitiveFile,
   recordsSensitiveCommand,
   redactEvent,
-  SUPPRESSED,
 } from '@salidium/core';
 import type { CanonicalEvent, EventSource, StoredEvent } from '@salidium/protocol';
 import { MAX_INGEST_PAYLOAD_BYTES } from '../ingest/limits.ts';
@@ -48,6 +47,8 @@ export interface RawRecord {
 
 const WITHHELD = 'suppressed: sensitive file contents or credential dump';
 const CHANGED = 'provider record changed since ingestion';
+/** How each mark begins, for a whole text and for a part of a line. */
+const MARK = '[contents suppressed';
 
 /** The records of the programs behind the stored events, read from their files when asked for. */
 export class RawRecords {
@@ -210,7 +211,7 @@ function providerRecordId(line: string): string | undefined {
  */
 function isSuppressedRecord(event: CanonicalEvent): boolean {
   // Whatever ingest withheld, in any field: a command that writes `.env`, a failed edit of it.
-  if (JSON.stringify(event).includes(SUPPRESSED)) return true;
+  if (JSON.stringify(event).includes(MARK)) return true;
   if (event.kind === 'tool.called') {
     const i = event.input;
     if (
@@ -224,12 +225,9 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
     if (i.kind === 'search' && i.path !== undefined && isSensitivePath(i.path)) return true;
     return false;
   }
-  if (event.kind === 'tool.failed') return event.errorExcerpt.startsWith('[contents suppressed');
   if (event.kind === 'tool.completed') {
     const r = event.result;
     if (r.kind === 'fileRead' && (r.suppressed || isSensitivePath(r.path))) return true;
-    if (r.kind === 'command' && r.outputExcerpt.startsWith('[contents suppressed')) return true;
-    if (r.kind === 'generic' && r.excerpt?.startsWith('[contents suppressed')) return true;
     if (r.kind !== 'fileChanges') return false;
     return r.changes.some(
       (c) => isSensitivePath(c.path) || (c.movedFrom !== undefined && isSensitivePath(c.movedFrom)),
