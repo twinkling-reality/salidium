@@ -74,6 +74,8 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
 
   const isOver = turn.answer !== undefined || turn.end !== undefined;
   const wasOver = useRef(isOver);
+  const isLast = turn.n === page.requests;
+  const wasLast = useRef(isLast);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new version may hold new steps.
   useEffect(() => {
     if (!wanted) return;
@@ -81,6 +83,9 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
     if (!known.length) void ask(0);
     const isOverNow = isOver && !wasOver.current;
     wasOver.current = isOver;
+    // Nothing new comes to a request that lies behind, except what belongs to its very end.
+    const mayGrow = isLast || wasLast.current;
+    wasLast.current = isLast;
     if (isOverNow && known.length > 1) {
       // What was recorded late stands at its time, also in a part that seemed complete.
       void (async () => {
@@ -89,9 +94,9 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
       return;
     }
     known.forEach((chunk, at) => {
-      if (at === known.length - 1 || chunk.entries.some(isRunning)) void ask(at);
+      if ((mayGrow && at === known.length - 1) || chunk.entries.some(isRunning)) void ask(at);
     });
-  }, [wanted, ask, version, isOver]);
+  }, [wanted, ask, version, isOver, isLast]);
 
   const seen = new Set<string>();
   const entries = chunks
