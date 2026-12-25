@@ -102,7 +102,8 @@ export const PAUSE_POLICY = {
  * queue nothing drains, and it is not stale while the daemon is down: it is doing its job. Only a
  * command that starts the daemon again ends it, because that restores what the pause stood in for. A
  * pause a person set before that stop goes on (`implicitlyResumeCollection`). Asking for the status of
- * a stopped Salidium leaves it stopped.
+ * a stopped Salidium leaves it stopped. The hold that storage work sets for itself (`manualFrom` is
+ * null) ends the same way, because one that was killed leaves it behind, also beside a daemon.
  *
  * `--no-resume` is for a caller whose surface cannot show that recovery happened.
  */
@@ -110,7 +111,7 @@ export function clearsPauseOnRun(
   command: string,
   argument: string | undefined,
   argv: readonly string[],
-  pause: Pick<CollectionPause, 'reason' | 'expiresAt'> | undefined,
+  pause: Pick<CollectionPause, 'reason' | 'expiresAt' | 'manualFrom'> | undefined,
   now = new Date(),
 ): boolean {
   if (argv.includes('--no-resume')) return false;
@@ -124,7 +125,9 @@ export function clearsPauseOnRun(
   )
     return false;
   if (!pause) return true;
-  if (pause.reason === 'stop') return policy === 'starts-daemon';
+  if (policy === 'starts-daemon' && (pause.reason === 'stop' || pause.manualFrom === null))
+    return true;
+  if (pause.reason === 'stop') return false;
   return Date.parse(pause.expiresAt) <= now.getTime();
 }
 

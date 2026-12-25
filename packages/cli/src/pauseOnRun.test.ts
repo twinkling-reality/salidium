@@ -11,6 +11,7 @@ const HOUR = 3_600_000;
 const pause = (reason: 'manual' | 'stop', endsIn: number) => ({
   reason,
   expiresAt: new Date(Date.now() + endsIn).toISOString(),
+  manualFrom: reason === 'manual' ? new Date().toISOString() : null,
 });
 const manual = pause('manual', HOUR);
 const stop = pause('stop', HOUR);
@@ -86,6 +87,12 @@ describe('which commands clear a pause', () => {
   it('never lets a private worker entrypoint resume collection', () => {
     expect(clearsPauseOnRun('__usage-backfill', '/tmp/store.db', [], manual)).toBe(false);
     expect(clearsPauseOnRun('__storage-composition', '/tmp/store.db', [], manual)).toBe(false);
+  });
+
+  it('ends the hold that killed storage work left when a command starts Salidium', () => {
+    const hold = { ...manual, manualFrom: null };
+    expect(clearsPauseOnRun('start', undefined, ['start'], hold)).toBe(true);
+    expect(clearsPauseOnRun('status', undefined, ['status'], hold)).toBe(false);
   });
 
   it('honours --no-resume for a caller that has already seen the daemon answer', () => {

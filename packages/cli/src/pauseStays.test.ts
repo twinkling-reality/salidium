@@ -127,4 +127,17 @@ describe('a pause a person set', () => {
       `Your pause goes on until ${manualUntil}. End it with \`npx salidium resume\`.\n`,
     );
   }, 90_000);
+
+  it('is not read out of the hold that storage work left when it was killed', () => {
+    pauseCollection(home, 'maintenance');
+    expect(run('status').stdout).toContain(
+      'Collection: On hold for storage work, until Salidium starts\n',
+    );
+    expect(run('doctor').stdout).toContain('on hold for storage work');
+    // Killed before it stopped the daemon, which goes on beside the hold.
+    expect(run('start').status).toBe(0);
+    pauseCollection(home, 'maintenance');
+    expect(run('start').status).toBe(0);
+    expect(paused()).toBe(false);
+  }, 60_000);
 });

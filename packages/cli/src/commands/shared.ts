@@ -340,6 +340,9 @@ export function collectionStatusLabel(status: CollectionStatus): string {
   const until = personalPauseUntil();
   if (status.pause.reason === 'stop')
     return `On hold until Salidium starts${until ? `. Your pause goes on until ${until}` : ''}`;
+  // Storage work sets one while it holds the store, and leaves it when it is killed.
+  if (readCollectionPause(salidiumHome)?.manualFrom === null)
+    return 'On hold for storage work, until Salidium starts';
   return `Paused until ${status.pause.expiresAt}, or until \`npx salidium resume\``;
 }
 
