@@ -23,6 +23,8 @@ export type Ink = Record<Tone | "muted" | "paper", Colour> & {
   shadow: Colour;
   /** How dark a shadow has to be to be seen on this ground. */
   depth: number;
+  /** How strong the edge of a white thing is. */
+  rim: number;
   /** How strong the ground behind a new line is. */
   tint: number;
   /** A lane is a groove: its edge, its floor, and the light on its lower lip. */
@@ -40,9 +42,10 @@ export function readInk(g: CanvasRenderingContext2D): Ink {
     onTone: dark ? [9, 11, 15] : [255, 255, 255],
     shadow: dark ? [0, 0, 0] : [17, 20, 24],
     depth: dark ? 2.6 : 1,
+    rim: dark ? 0.2 : 0.1,
     tint: dark ? 0.1 : 0.045,
     groove: dark
-      ? [[4, 5, 8], [22, 27, 36], "rgba(255,255,255,.07)"]
+      ? [[4, 5, 8], [27, 32, 43], "rgba(255,255,255,.12)"]
       : [[213, 219, 227], [231, 235, 240], "rgba(255,255,255,.95)"],
   };
 }
@@ -95,6 +98,27 @@ export function pill(g: CanvasRenderingContext2D, x: number, y: number, w: numbe
   g.roundRect(x, y, w, h, Math.min(w, h) / 2);
   g.fillStyle = colour;
   g.fill();
+}
+
+export type Shadow = { of: Ink; density: number; image: HTMLCanvasElement; size: number };
+
+/** The soft shadow of a round, painted once and then copied. `last` is the one from before. */
+export function roundShadow(ink: Ink, radius: number, density: number, last: Shadow | null): Shadow {
+  if (last && last.of === ink && last.density === density) return last;
+  const blur = radius * 0.9;
+  const size = 2 * (radius + 2 * blur);
+  const image = document.createElement("canvas");
+  image.width = image.height = Math.ceil(size * density);
+  const g = image.getContext("2d")!;
+  // The round itself stands beside the picture, only its shadow falls into it.
+  const away = image.width * 2;
+  g.shadowColor = paint(ink.shadow, Math.min(0.9, 0.24 * ink.depth));
+  g.shadowBlur = blur * density;
+  g.shadowOffsetX = away;
+  g.beginPath();
+  g.arc(image.width / 2 - away, image.width / 2, radius * density, 0, 7);
+  g.fill();
+  return { of: ink, density, image, size };
 }
 
 /** A shadow out of gradients, four corners and four edges. Far cheaper than a blur of this size. */

@@ -1,4 +1,5 @@
-import { between, type Colour, paint } from "./ink.ts";
+import { density } from "./cutType.ts";
+import { between, type Colour, paint, roundShadow, type Shadow } from "./ink.ts";
 import { type Card, cardAt, laneIn, laneOut, type Lanes, lanesAt, orderAt, place } from "./lanesLayout.ts";
 import { type Spring, spring } from "./motion.ts";
 import { between as during, clamp, mix, part, settle, smooth } from "./numbers.ts";
@@ -38,6 +39,7 @@ export function createOrders(scene: Scene) {
   let due: number | null = null;
   let twice: number | null = null;
   let flash = 0;
+  let shadow: Shadow | null = null;
   const joined = spring();
   const press = spring();
   const nudge = spring();
@@ -162,17 +164,13 @@ export function createOrders(scene: Scene) {
     g.globalAlpha = alpha;
     g.translate(x, y);
     g.scale(size * (1 - squash), size * (1 + squash));
-    for (const [r, down, dark] of [[ROUND + 9, 8, 0.05], [ROUND + 5, 6, 0.07], [ROUND + 1, 3, 0.09]]) {
-      g.beginPath();
-      g.arc(0, down, r, 0, 7);
-      g.fillStyle = paint(ink.shadow, dark * ink.depth);
-      g.fill();
-    }
+    shadow = roundShadow(ink, ROUND, density(), shadow);
+    g.drawImage(shadow.image, -shadow.size / 2, 7 - shadow.size / 2, shadow.size, shadow.size);
     circle(ROUND);
     g.fillStyle = paint(ink.paper, 1);
     g.fill();
     g.lineWidth = 1;
-    g.strokeStyle = paint(ink.ink, 0.1);
+    g.strokeStyle = paint(ink.ink, ink.rim);
     g.stroke();
     const filled = since < 0 ? 0 : clamp(since / 0.26);
     if (filled) {

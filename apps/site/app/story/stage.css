@@ -188,7 +188,7 @@
 }
 
 :root[data-theme="dark"] {
-  --story-paper: #1a202b;
+  --story-paper: #2b3444;
   --story-switch: rgba(255, 255, 255, 0.34);
   --story-warn: var(--warn);
 }
