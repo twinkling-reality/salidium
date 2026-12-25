@@ -30,8 +30,8 @@ function numbers(seed: number): (below: number) => number {
 }
 
 /**
- * How it was worked out before each run was taken in by itself: every failure against every pass
- * and against every newer failure. Too slow for a long session, and short enough to be believed.
+ * The same answer without any shortcut: every failure against every pass and against every newer
+ * failure. Too slow for a long session, and short enough to be believed.
  */
 const plain = {
   repeats(later: JudgedRun, earlier: JudgedRun): boolean {
