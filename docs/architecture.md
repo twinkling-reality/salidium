@@ -392,7 +392,7 @@ A script of Python or Node that writes several files is read more closely: each 
 followed through variables, lists, loops and its own functions to the file it is written into
 (`packages/core/src/shell/scriptFlow.ts`), and only those that go into the sensitive file are
 withheld. Nothing is run, so a text that cannot be followed, or whose file is not known, is withheld
-as well. In a script of Ruby, Perl or PHP that writes the file no text is followed, and all of them
+as well. The types of TypeScript are left out for this. In a script of Ruby, Perl or PHP that writes the file no text is followed, and all of them
 are withheld. `packages/core/src/redaction/oneWriteInScript.test.ts` asks this of made-up scripts.
 
 What is withheld never changes what a session says was done. Which files a command changed, which
@@ -403,7 +403,11 @@ the file gets goes in any case. A `tee` into a file of settings beside other com
 keeps the output, without the value of each `NAME=value` line.
 `packages/core/src/redaction/keepsFacts.test.ts` asks this of made-up commands.
 
-Known limits: Windows 8.3 short names are not recognized; a recursive read of a directory that
+Known limits: a value written into a sensitive file stays readable when the way there is not
+followed: an output changed for all later commands (`exec > .env`), a script saved to a file and run
+afterwards, a file name put together from pieces, a library or a tool that opens the file itself
+(`dotenvx set`, `sd`, `patch .env`), and files with names that are not known, such as `prod.env`;
+Windows 8.3 short names are not recognized; a recursive read of a directory that
 merely contains a sensitive file (`grep -r KEY .`) is not caught; output is suppressed per command,
 not filtered line by line where a prefix such as `path:` names a sensitive file; a name reached by
 indirection (`f=.env; cat "$f"`, `cat $(echo .env)`, a `for` list, a here-string) is not followed
