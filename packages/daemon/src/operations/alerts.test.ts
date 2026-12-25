@@ -204,6 +204,39 @@ describe('local alert policy transitions', () => {
     expect(sink.alerts.filter((alert) => alert.state === 'active')).toHaveLength(1);
   });
 
+  it('tells the end only of what was told, and what was held back when it still stands', async () => {
+    const dir = home();
+    const config = resolveOperationalConfig(dir, { environment: {} });
+    expect(config.values.alerts.cooldownMinutes.value).toBe(30);
+    const told: string[] = [];
+    const look = async (minute: number, oldestAt: string | null) => {
+      const now = new Date(Date.parse('2026-09-04T12:00:00.000Z') + minute * 60_000);
+      const seen = snapshot(now.toISOString());
+      seen.queue = { ...seen.queue, oldestAt };
+      const { active } = await evaluateLocalAlerts(dir, seen, config, {
+        now,
+        sink: { publish: ({ state }) => void told.push(`${minute}: ${state}`) },
+      });
+      return active[0]?.id ?? '';
+    };
+    const aging = '2026-09-04T11:00:00.000Z';
+    for (const minute of [0, 2, 4]) {
+      await look(minute, aging);
+      await look(minute + 1, null);
+    }
+    expect(told).toEqual(['0: active', '1: recovered']);
+
+    for (const minute of [6, 29, 30, 31]) await look(minute, aging);
+    await look(32, null);
+    expect(told.slice(2)).toEqual(['30: active', '32: recovered']);
+
+    // Somebody has seen this one, so it is no news any more.
+    acknowledgeLocalAlert(dir, await look(33, aging));
+    await look(90, aging);
+    await look(91, null);
+    expect(told).toHaveLength(4);
+  });
+
   it('does not warn about a pause a person asked for, or again about a gap judged before', async () => {
     const dir = home();
     const config = resolveOperationalConfig(dir, { environment: {} });

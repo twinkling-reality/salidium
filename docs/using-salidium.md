@@ -509,8 +509,9 @@ first made before version 0.4.0, `storage compact` when a tenth of it is free sp
 take the most. An alert carries wording for both of its edges, so a recovery is announced in its own words rather than in
 the ones that raised it. Choose **Dismiss**
 there, or run `salidium maintenance acknowledge ALERT_ID`. The alert then stays away until
-recovery, or until a warning has become critical; repeated samples do not create repeated alerts,
-and cooldown applies before a later new episode can notify again.
+recovery, or until a warning has become critical; repeated samples do not create repeated alerts. An
+episode that begins within the cooldown notifies when that is over and it still stands. When it ended
+before, its end does not notify either.
 
 Native desktop notifications are opt-in because notification previews can appear on a lock screen.
 Enable them under **Retention & alerts** or with
