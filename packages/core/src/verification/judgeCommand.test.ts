@@ -13,6 +13,8 @@ import { type CheckedRun, judgeCommand, REASONS } from './judgeCommand.ts';
 interface Recorded {
   output?: string;
   codex?: true;
+  /** What Claude Code says of an end that is an answer: 1 it was one, 0 it was none. */
+  answer?: 0 | 1;
   /** Of the output only a part was recorded. */
   cut?: true;
   interrupted?: true;
@@ -27,7 +29,10 @@ function judge(command: string, end: number | undefined, record: Recorded = {}) 
       ? { observation: 'unknown' }
       : record.codex || end > 0
         ? { observation: 'explicit', code: end }
-        : { observation: 'inferred-success' };
+        : {
+            observation: 'inferred-success',
+            ...(record.answer === undefined ? {} : { answer: record.answer }),
+          };
   const activity: Activity = {
     callId: 'one',
     toolName: 'Bash',
@@ -104,6 +109,35 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['npx tsc --noEmit && git status', 0, {}, 'tsc --noEmit: pass'],
   ],
   [
+    'A1: it is known where Claude Code said whether that end was an answer',
+    ['npx tsc --noEmit && grep -q x a.ts', 0, { answer: 0 }, 'tsc --noEmit: pass'],
+    ['npx vitest run > /dev/null && git diff --stat', 0, { answer: 0 }, 'vitest run: pass'],
+    // The 1 can be that of the check, and nobody says that the command failed.
+    ['npx tsc --noEmit && grep -q x a.ts', 0, { answer: 1 }, 'tsc --noEmit: unknown (exit-hidden)'],
+    [
+      'npm test && grep -q x a.ts',
+      0,
+      { answer: 1, output: vitest(3) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    // It is that of the check for sure: `git diff` alone never ends so, and nothing asked `grep`.
+    ['npx tsc --noEmit && git diff', 0, { answer: 1 }, 'tsc --noEmit: fail'],
+    [
+      'npm test && git diff',
+      0,
+      { answer: 1, output: vitest(3) },
+      'npm test: partial (exit-summary-mismatch) 3/0 broke by check',
+    ],
+    ['npx tsc --noEmit || grep -q x a.ts', 0, { answer: 1 }, 'tsc --noEmit: fail'],
+    [
+      'npm test && npm run lint || grep -q x a.ts',
+      0,
+      { answer: 1 },
+      'npm test: unknown (exit-hidden)',
+      'npm run lint: unknown (exit-hidden)',
+    ],
+  ],
+  [
     'A2: what was stopped, ran out of time or did not start did not fail',
     ['npx vitest run', 130, {}, 'vitest run: unknown (interrupted)'],
     ['npx vitest run', 143, { output: vitest(3) }, 'vitest run: unknown (interrupted) 3/0'],
@@ -117,6 +151,62 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'eslint .: unknown (not-started)',
     ],
     ['eslint .', 2, { output: 'Oops! Something went wrong!' }, 'eslint .: fail (failure-printed)'],
+    [
+      'npx vitest run && timeout 5 ./serve.sh',
+      124,
+      { output: vitest(3) },
+      'vitest run: pass 3/0 broke by command',
+    ],
+    ['npx tsc --noEmit && timeout 5 ./serve.sh', 124, {}, 'tsc --noEmit: unknown (timed-out)'],
+    [
+      'npm test && npm run lint',
+      137,
+      {},
+      'npm test: unknown (interrupted)',
+      'npm run lint: unknown (interrupted)',
+    ],
+    ['npx vitest run', 137, { output: vitest(3, 1) }, 'vitest run: fail 3/1'],
+  ],
+  [
+    'A2: the same holds for a number that the command prints itself',
+    [
+      'timeout 60 npm test > /dev/null 2>&1; echo "exit=$?"',
+      0,
+      { output: 'exit=124' },
+      'npm test: unknown (timed-out)',
+    ],
+    ['npm test > /dev/null 2>&1; echo "exit=$?"', 0, { output: 'exit=124' }, 'npm test: fail'],
+    ['npm test > /dev/null 2>&1; echo "exit=$?"', 0, { output: 'exit=1' }, 'npm test: fail'],
+    [
+      'npm test > /dev/null 2>&1; code=$?; ls; echo "exit=$code"',
+      0,
+      { output: lines('src', 'exit=143') },
+      'npm test: unknown (interrupted)',
+    ],
+    [
+      'timeout 60 npx vitest run; echo "exit=$?"',
+      0,
+      { output: `${vitest(3)}exit=124` },
+      'vitest run: unknown (timed-out) 3/0',
+    ],
+    [
+      'timeout 3 npm test; echo "code $?"',
+      0,
+      { output: lines('zsh:1: command not found: timeout', 'code 127') },
+      'npm test: unknown (not-started)',
+    ],
+    [
+      'npm test; echo "code $?"',
+      0,
+      { output: lines('sh: vitest: command not found', 'code 127') },
+      'npm test: unknown (program-absent)',
+    ],
+    [
+      'npm test; timeout 3 ./serve.sh; echo "code $?"',
+      0,
+      { output: lines('zsh:1: command not found: timeout', 'code 127') },
+      'npm test: unknown (exit-hidden)',
+    ],
   ],
   [
     'A3: a result that no step can have printed shows that the end was not understood',
@@ -178,6 +268,53 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: lines(vitest(3), TSC) },
       'vitest run: pass 3/0',
       'tsc --noEmit: fail 0/1',
+    ],
+  ],
+  [
+    'A6: where a check runs again only until it passes, its last run is the result',
+    [
+      'until npx vitest run; do sleep 1; done',
+      0,
+      { output: vitest(23, 1) + vitest(24) },
+      'vitest run: pass 24/0',
+    ],
+    [
+      'for i in 1 2 3; do npx vitest run && break; done',
+      0,
+      { output: vitest(23, 1) + vitest(24) },
+      'vitest run: pass 24/0',
+    ],
+    [
+      'for i in 1 2 3; do npx vitest run && break; done',
+      1,
+      { output: vitest(23, 1) + vitest(22, 2) },
+      'vitest run: fail 22/2',
+    ],
+    [
+      'while true; do if npx vitest run; then break; fi; sleep 5; done',
+      0,
+      { output: vitest(23, 1) + vitest(24) },
+      'vitest run: pass 24/0',
+    ],
+    [
+      'while ! npx vitest run; do sleep 5; done',
+      0,
+      { output: vitest(23, 1) + vitest(24) },
+      'vitest run: pass 24/0',
+    ],
+    ['until npx tsc --noEmit; do sleep 1; done', 0, { output: TSC }, 'tsc --noEmit: pass'],
+    // Here it runs again after a pass, once for each of the words.
+    [
+      'for p in api web; do npx vitest run $p; done',
+      0,
+      { output: vitest(23, 1) + vitest(24) },
+      'vitest run $p: fail 47/1 in 2 runs',
+    ],
+    [
+      'for p in api web; do npx vitest run $p || break; done',
+      1,
+      { output: vitest(24) + vitest(23, 1) },
+      'vitest run $p: fail 47/1 in 2 runs',
     ],
   ],
   [
@@ -442,8 +579,8 @@ describe('the rules of the judge', () => {
 
 describe('each row', () => {
   const all = RULES.flatMap(([, ...rows]) =>
-    rows.flatMap(([command, end, record]) =>
-      judge(command, end, record).runs.map((run) => ({ command, end, run })),
+    rows.flatMap(([command, end = 0, record]) =>
+      judge(command, end, record).runs.map((run) => ({ command, end, record, run })),
     ),
   );
 
@@ -454,9 +591,10 @@ describe('each row', () => {
   });
 
   it('says that the command failed only when it did', () => {
-    for (const { command, end = 0, run } of all)
-      if (run.broke || run.caveats.includes('failure-not-attributed'))
+    for (const { command, end, record, run } of all)
+      if (run.broke === 'command' || run.caveats.includes('failure-not-attributed'))
         expect(end, command).toBeGreaterThan(0);
+      else if (run.broke) expect(record.answer ?? end, command).toBeGreaterThan(0);
   });
 });
 

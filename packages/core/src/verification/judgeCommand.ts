@@ -56,7 +56,7 @@ export const REASONS = [
   'part-hidden',
   /** This check printed the result, or another step. */
   'result-shared',
-  /** This check printed the failure, or another step. */
+  /** It failed, or another step did. */
   'failure-shared',
   /** Its script goes on behind the tests that passed. */
   'script-goes-on',
@@ -118,10 +118,15 @@ export interface JudgedCommand {
 /** What stands in an output where the program of the agent, or Salidium, cut it. */
 const CUT =
   /^<persisted-output>|^\.\.\. \[[\d,]+ (?:characters|chars|lines) truncated\] \.\.\.$|^… \[\d+ chars omitted by Salidium\] …$/m;
-/** Codes of a command that a signal ended: somebody stopped it, or the system did. */
-const STOPPED = new Set([130, 137, 143]);
+/** What Claude Code says beside an end of 1 that is an answer: 1 it was one, 0 it was none. */
+type Exit = ExitStatus & { answer?: 0 | 1 };
+
+/** The number of a run that a signal ended: somebody stopped it, or the system did. */
+const STOPPED: ReadonlySet<number | undefined> = new Set([130, 137, 143]);
 /** `timeout` ends so when the time was over. */
 const OUT_OF_TIME = 124;
+/** A shell ends so when it did not find a program, or could not start it. */
+const NOT_FOUND: ReadonlySet<number | undefined> = new Set([126, 127]);
 
 /** Holds a command against its record. `from` is the session's folder. */
 export function judgeCommand(
@@ -132,7 +137,7 @@ export function judgeCommand(
   const input = activity.input.kind === 'command' ? activity.input : undefined;
   const { command = '', cwd = from } = input ?? {};
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
-  const exit: ExitStatus = activity.exit ?? result?.exit ?? { observation: 'unknown' };
+  const exit: Exit = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = stripAnsi(result?.outputExcerpt ?? activity.errorExcerpt ?? '');
   // A line that redaction took out is of nobody.
   const lines = output.split(/\r?\n/).filter((line) => !line.includes(SUPPRESSED));
@@ -140,17 +145,19 @@ export function judgeCommand(
   const plan = activity.plan
     ? { ...activity.plan, ...(complaints.length > 0 ? { lost: true as const } : {}) }
     : planCommand(command, cwd, complaints);
-  const open = whyOpen(activity, command, exit, output);
+  const open = whyOpen(activity, exit, output);
   const isTaken = output.includes(SUPPRESSED);
   const isKnown = open === undefined && exit.observation !== 'unknown';
   const fails =
     exit.observation === 'inferred-failure' ||
     (exit.observation === 'explicit' && (exit.code ?? 0) !== 0);
   // Claude Code tells an end of 1 of these programs like a success.
-  const isHidden = plan.quiet === true && !fails && provider !== 'codex';
+  const isHidden =
+    plan.quiet === true && exit.answer === undefined && !fails && provider !== 'codex';
+  const code = exit.answer || (exit.observation === 'explicit' && exit.code) || undefined;
   const ending: Ending = {
-    ...(isKnown && !isHidden ? { ends: fails ? ('bad' as const) : ('ok' as const) } : {}),
-    ...(isKnown && exit.observation === 'explicit' && exit.code ? { code: exit.code } : {}),
+    ...(isKnown && !isHidden ? { ends: fails || code ? ('bad' as const) : ('ok' as const) } : {}),
+    ...(isKnown && code ? { code } : {}),
     lines,
     // What redaction took out may have been any number of lines.
     complete: open === undefined && result?.truncated !== true && !CUT.test(output) && !isTaken,
@@ -158,7 +165,11 @@ export function judgeCommand(
   };
   const judged = { plan, exit, output, ...(open ? { open } : {}) };
   if (plan.checks.length + plan.works.length === 0) return { runs: [], works: [], ...judged };
-  const known = holdAgainst(plan, ending, output, exit.observation !== 'unknown');
+  const known = holdAgainst(plan, ending, output, {
+    command,
+    isEnded: exit.observation !== 'unknown',
+    isAnswer: exit.answer === 1,
+  });
   const runs = rowsOf(known).map((row) =>
     open ? leftOpen(row, open) : isTaken ? withoutOutput(row) : row,
   );
@@ -168,7 +179,6 @@ export function judgeCommand(
 /** Why nobody saw the command come to its own end. */
 function whyOpen(
   { status, input, result }: Activity,
-  command: string,
   exit: ExitStatus,
   output: string,
 ): Reason | undefined {
@@ -179,9 +189,7 @@ function whyOpen(
     /^Command running in background/i.test(output);
   if (inBackground && exit.observation !== 'explicit') return 'background';
   if (result?.kind === 'command' && result.interrupted) return 'interrupted';
-  if (result?.kind === 'command' && result.timedOut) return 'timed-out';
-  if (exit.code === OUT_OF_TIME && /\bg?timeout\s/.test(command)) return 'timed-out';
-  return STOPPED.has(exit.code ?? 0) ? 'interrupted' : undefined;
+  return result?.kind === 'command' && result.timedOut ? 'timed-out' : undefined;
 }
 
 /** A row of a command that nobody saw end. What its checks printed may not be all. */
@@ -203,8 +211,17 @@ const withoutOutput = (row: CheckedRun): CheckedRun =>
     ? { ...row, caveats: ['withheld'] }
     : row;
 
+/** What the record says beside the lines and the end. */
+interface Recorded {
+  command: string;
+  /** An end was recorded, although it may not tell anything. */
+  isEnded: boolean;
+  /** The command ended with 1, and that was the answer of its last program and no error. */
+  isAnswer: boolean;
+}
+
 /** All that is known of a command before its rows are written. */
-interface Known {
+interface Known extends Recorded {
   plan: CommandPlan;
   ending: Ending;
   /** How each check can have gone by the end alone, and with what the checks said. */
@@ -214,12 +231,11 @@ interface Known {
   /** A script or a program is not there. `missing`: the check that it belongs to, or -1. */
   isAbsent: boolean;
   missing: number;
-  /** An end was recorded, although it may not tell anything, and it was an error. */
-  isEnded: boolean;
+  /** It ended with an error. */
   hasFailed: boolean;
 }
 
-function holdAgainst(plan: CommandPlan, ending: Ending, output: string, isEnded: boolean): Known {
+function holdAgainst(plan: CommandPlan, ending: Ending, output: string, record: Recorded): Known {
   const { lines, complete } = ending;
   const first = concludeChecks(plan, ending) ?? nothingFollows(plan);
   // Then its shell did not do what its words say (`setopt pipefail` in the settings of a person). So
@@ -227,10 +243,10 @@ function holdAgainst(plan: CommandPlan, ending: Ending, output: string, isEnded:
   const isStrange = isPrintedByNobody(plan, first, output);
   return {
     ...(isStrange
-      ? whatFollows(plan, { lines, complete }, nothingFollows(plan), output)
-      : whatFollows(plan, ending, first, output)),
-    isEnded,
-    hasFailed: ending.ends === 'bad',
+      ? whatFollows(plan, { lines, complete }, nothingFollows(plan), output, record)
+      : whatFollows(plan, ending, first, output, record)),
+    ...record,
+    hasFailed: ending.ends === 'bad' && !record.isAnswer,
   };
 }
 
@@ -240,15 +256,21 @@ function whatFollows(
   ending: Ending,
   first: Conclusion,
   output: string,
-): Omit<Known, 'isEnded' | 'hasFailed'> {
+  { command }: Recorded,
+): Omit<Known, keyof Recorded | 'hasFailed'> {
   const { checks } = plan;
   const printed = printedBy(plan, first, ending);
   const { said } = printed;
   // The script or the program that is not there checked nothing, so it did not fail.
-  const absent = ending.ends === 'bad' ? absentProgram(output, ending.code) : undefined;
+  const code =
+    ending.ends === 'bad'
+      ? ending.code
+      : first.checks.find((one) => one.fail && NOT_FOUND.has(one.code))?.code;
+  const absent =
+    ending.ends === 'bad' || code !== undefined ? absentProgram(output, code) : undefined;
   const { name } = absent ?? {};
   const missing =
-    name === undefined ? -1 : checks.findIndex(({ check }) => namesProgram(check, name));
+    name === undefined ? -1 : checks.findIndex((check) => namesProgram(check, name, command));
   if (missing >= 0) {
     const line = ending.lines.findLastIndex((text) => text.includes(name ?? ''));
     said.set(missing, { end: 'bad', ...(first.own.includes(line) ? {} : { line }) });
@@ -296,10 +318,21 @@ function isPrintedByNobody({ checks }: CommandPlan, { checks: can }: Conclusion,
   );
 }
 
-/** Whether a check is run by this program, or is this script. */
-function namesProgram(check: string, name: string): boolean {
+/** Whether a check is run by this program, or is this script. The program may only start it. */
+function namesProgram({ check, place }: PlannedCheck, name: string, command: string): boolean {
   const base = (word: string) => word.replace(/^.*\//, '');
-  return check.split(/\s+/).some((word) => base(word) === base(name));
+  const starts = command
+    .slice(place)
+    .split(/\s+/)
+    .find((word) => !/^\w+=/.test(word));
+  return [...check.split(/\s+/), starts ?? ''].some((word) => base(word) === base(name));
+}
+
+/** A run that was ended from outside did not fail, although a number says so. */
+function cutOff({ command }: Known, { fail, code }: Open): Reason | undefined {
+  if (!fail) return undefined;
+  if (STOPPED.has(code)) return 'interrupted';
+  return code === OUT_OF_TIME && /\bg?timeout\s/.test(command) ? 'timed-out' : undefined;
 }
 
 function rowsOf(known: Known): CheckedRun[] {
@@ -308,7 +341,10 @@ function rowsOf(known: Known): CheckedRun[] {
   const candidates = checks.flatMap(({ script }, index) =>
     conclusion.checks[index]?.fail && !script ? [index] : [],
   );
-  const { someFailed, suspects } = candidates.length > 0 ? conclusion.whoFailed() : NOBODY;
+  // An answer is no failure of anything, and neither is an end from outside.
+  const isAsked = !known.isAnswer && !conclusion.checks.some((open) => cutOff(known, open));
+  const { someFailed, suspects } =
+    isAsked && candidates.length > 0 ? conclusion.whoFailed() : NOBODY;
   const failures = { someFailed: someFailed && !known.isAbsent, suspects };
   const { rows, told } = rowsOfSeveral(known, candidates, failures);
   /** Checks that may have failed, or another step of the command did. */
@@ -347,7 +383,7 @@ type Row = Omit<CheckedRun, 'checks' | 'place'>;
 
 /** The rows of checks of which one failed, or may have, by what the output says. */
 function rowsOfSeveral(
-  { plan: { checks }, ending, conclusion: { checks: can }, printed }: Known,
+  { plan: { checks }, conclusion: { checks: can }, printed, hasFailed: isError }: Known,
   candidates: readonly number[],
   { someFailed }: Failures,
 ): { rows: CheckedRun[]; told: ReadonlySet<number> } {
@@ -358,12 +394,11 @@ function rowsOfSeveral(
   const isSure = (index: number) => canFail(index) && !can[index]?.pass && !can[index]?.skip;
   const add = (indices: readonly number[], row: Row) => {
     // Of a command that ended well nobody can say that it failed. There each has its own row.
-    const isOne = ending.ends === 'bad';
-    for (const group of isOne ? [indices] : indices.map((index) => [index]))
+    for (const group of isError ? [indices] : indices.map((index) => [index]))
       rows.push({
         checks: group.flatMap((index) => checks[index] ?? []),
         place: group.at(-1) ?? 0,
-        ...(isOne ? row : { ...row, end: 'unknown', caveats: ['failure-shared'] }),
+        ...(isError ? row : { ...row, end: 'unknown', caveats: ['failure-shared'] }),
       });
     for (const index of indices) if (!results.has(index)) told.add(index);
   };
@@ -409,13 +444,14 @@ function rowsOfSeveral(
 
 /** How a check went that printed a result of its own. */
 function byItsResult(
-  { ending, first, printed, missing }: Known,
+  known: Known,
   index: number,
   check: PlannedCheck,
-  { pass, fail, why }: Open,
+  open: Open,
   { sum, ...summary }: RunnerSummary & { sum?: number },
   tells: boolean,
 ): Row {
+  const { ending, first, printed, missing } = known;
   const row = (end: VerificationOutcome, ...caveats: Caveat[]): Row => ({
     ...{ end, caveats, summary },
     ...(sum ? { sum } : {}),
@@ -424,9 +460,11 @@ function byItsResult(
   if (summary.outcome === 'unknown') return row('unknown', 'no-tests-ran');
   if (summary.outcome === 'fail')
     return first.checks[index]?.fail === false ? row('fail', 'exit-masked') : row('fail');
-  if (!pass || printed.said.get(index)?.end === 'bad')
+  const cut = cutOff(known, open);
+  if (cut) return row('unknown', cut);
+  if (!open.pass || printed.said.get(index)?.end === 'bad')
     return { ...row('partial', 'exit-summary-mismatch'), broke: 'check' };
-  if (!fail) return row('pass');
+  if (!open.fail) return row('pass');
   // Its end is hidden, so its results stand alone. A failure may have been printed where a part is
   // missing: by another package, by an earlier round, or in a line that did not come through.
   const isPart =
@@ -435,7 +473,7 @@ function byItsResult(
     (!summary.addsUp && !isSureToShow(check, summary.runner, ending.lines, tells));
   if (isPart) return row('unknown', 'part-hidden');
   if (printed.goesOn.has(index)) return row('unknown', 'script-goes-on');
-  return row('pass', 'exit-hidden', ...hiddenBy(why));
+  return row('pass', 'exit-hidden', ...hiddenBy(open.why));
 }
 
 /**
@@ -443,13 +481,15 @@ function byItsResult(
  * command did, and nothing shows whose failure it was.
  */
 function byTheEnd(
-  { ending, printed, isAbsent, missing, isEnded }: Known,
+  known: Known,
   index: number,
   check: PlannedCheck,
-  { pass, fail, skip, why }: Open,
+  open: Open,
   isFailed: boolean,
   suspects: readonly number[],
 ): Row | 'maybe failed' | undefined {
+  const { ending, printed, hasFailed } = known;
+  const { pass, fail, skip, why } = open;
   // Numbers that this check printed, or another step.
   const likely = printed.perhaps.get(index);
   const group = printed.shared.find(({ checks }) => checks.includes(index))?.summary;
@@ -462,7 +502,7 @@ function byTheEnd(
       ...(isShown ? { summary: likely } : {}),
     };
   };
-  if (index === missing) return row('unknown', 'not-started');
+  if (index === known.missing) return row('unknown', 'not-started');
   if (!pass && !fail) return undefined;
   if (pass && !fail && !skip) {
     if (isLeftOut(check, ending.lines)) return row('unknown', 'maybe-skipped');
@@ -470,15 +510,19 @@ function byTheEnd(
     const isDoubted = !ending.complete && (likely ?? group)?.outcome === 'fail';
     return isDoubted ? row('unknown', 'failure-shared') : row('pass');
   }
-  if (isAbsent && fail) return row('unknown', 'program-absent');
+  if (known.isAbsent && fail && (hasFailed || NOT_FOUND.has(open.code)))
+    return row('unknown', 'program-absent');
+  const cut = cutOff(known, open);
+  if (cut) return row('unknown', cut);
   if (fail && ((!pass && !skip) || isFailed))
     return printed.said.get(index)?.end === 'bad' ? row('fail', 'failure-printed') : row('fail');
-  if (suspects.includes(index)) return 'maybe failed';
+  if (suspects.includes(index))
+    return hasFailed ? 'maybe failed' : row('unknown', 'failure-shared');
   if (likely || group) return row('unknown', 'result-shared');
   if (why === 'background') return row('unknown', 'background');
   if (!fail) return row('unknown', 'maybe-skipped');
-  if (!isEnded) return row('unknown', 'not-finished');
-  if (ending.ends === 'bad' && !why) return 'maybe failed';
+  if (!known.isEnded) return row('unknown', 'not-finished');
+  if (hasFailed && !why) return 'maybe failed';
   return row('unknown', 'exit-hidden', ...(ending.ends ? hiddenBy(why) : []));
 }
 

@@ -293,6 +293,9 @@ function readPiece(
     );
   const byRunner = summariesIn(text);
   let summaries = [...byRunner.values()].flat();
+  const [only = 0] = group;
+  if (can[only]?.untilPassed && group.length === 1)
+    summaries = lastOf(summaries, checks[only], can[only]);
   if (others && summaries.length > 0) {
     const mine = byOrder(summaries, group.length, byRunner.size === 1, others);
     const read = { checks, can, group, text };
@@ -312,7 +315,6 @@ function readPiece(
   }
 
   const summary = addSummaries(summaries);
-  const [only = 0] = group;
   const isEach =
     group.length === 1 ||
     (summaries.length === group.length &&
@@ -360,6 +362,21 @@ function readPiece(
     // When the exit code shows that it passed, a test printed these words.
     if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad' });
   }
+}
+
+/**
+ * The result of a check that ran again until it passed is that of its last run. After a failure one
+ * may have come that printed nothing, or nothing that is shown.
+ */
+function lastOf(
+  summaries: readonly RunnerSummary[],
+  check: PlannedCheck | undefined,
+  { pass, fail }: Open,
+): RunnerSummary[] {
+  const last = summaries.at(-1);
+  if (!last) return [];
+  const isShown = fail && check?.shown === 'all' && ALWAYS_SAYS.test(last.runner);
+  return last.outcome === 'fail' && pass && !isShown ? [] : [last];
 }
 
 /**
