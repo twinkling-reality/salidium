@@ -657,21 +657,14 @@ export type OllamaModels = z.infer<typeof OllamaModelsSchema>;
 export const ExplainerCadenceRequestSchema = ExplainerSettingsRequestSchema;
 export type ExplainerCadenceRequest = ExplainerSettingsRequest;
 
-/**
- * The small, explicit profile a reader can ask Salidium to use for one personalized rendering.
- *
- * This is presentation guidance, not a second system prompt. One bounded note keeps the exact data
- * leaving the local process inspectable without making the reader classify their own experience.
- */
+/** Terms of the person's own, in which version 0.9.0 could explain. Nothing explains in them any more. */
 export const PersonalizationProfileSchema = z
   .object({
-    /** Reader-authored presentation guidance. It is never treated as session evidence. */
     guidance: z.string().trim().max(800),
   })
   .strict();
-export type PersonalizationProfile = z.infer<typeof PersonalizationProfileSchema>;
 
-/** The daemon-owned profile, including the revision that invalidates ephemeral renderings. */
+/** Whether such terms are still stored: `revision` is `none` or `saved`. They are never handed out. */
 export const PersonalizationSettingsSchema = z
   .object({
     version: z.literal(2),
