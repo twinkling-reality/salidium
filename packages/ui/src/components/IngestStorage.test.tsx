@@ -1,6 +1,7 @@
+import { TriadStatusSchema } from '@salidium/protocol';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { LedgerSection } from './IngestStorage.tsx';
+import { LedgerSection, ToolsSection } from './IngestStorage.tsx';
 import { DeletionWords } from './StorageComposition.tsx';
 
 const textOf = (html: string) =>
@@ -71,5 +72,23 @@ describe('the gaps in what was recorded', () => {
 
   it('are called recovered when Salidium lost some events under load', () => {
     expect(gap('hook-pressure')).toContain('Capture gap recovered');
+  });
+});
+
+describe('the tools on this machine', () => {
+  const shown = (seorak: object) => {
+    const none = { discovered: false, mcpConfigured: false };
+    const triad = TriadStatusSchema.parse({ seorak, palate: none, noru: none });
+    return textOf(renderToStaticMarkup(<ToolsSection triad={triad} />));
+  };
+
+  it('stand in Settings with what they recorded', () => {
+    expect(shown({ discovered: true, reachable: true, totalCostUsd: 12.5 })).toBe(
+      'Tools on this machineSeorak$12.50 spent',
+    );
+  });
+
+  it('are not named for being installed alone', () => {
+    expect(shown({ discovered: true, reachable: true })).toBe('');
   });
 });
