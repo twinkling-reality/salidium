@@ -149,8 +149,9 @@ const until = (session: string, isThere: (page: SessionPage) => unknown) =>
     expect(page && isThere(page)).toBeTruthy();
     return page as SessionPage;
   }, WAIT);
+/** With its file: a hook can be faster than that, and the store learns its name after its entries. */
 const isAnswered = (requests: number) => (page: SessionPage) =>
-  page.state === 'answered' && page.requests === requests;
+  page.state === 'answered' && page.requests === requests && page.ask.file !== undefined;
 const lines = async () =>
   ((await (await call('/api/sessions/rows')).json()) as { sessions: SessionSummary[] }).sessions;
 
