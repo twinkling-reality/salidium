@@ -444,6 +444,62 @@ describe('how the list follows the daemon', () => {
     stop();
   });
 
+  it('keeps its rows when the daemon does not answer, and asks again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const lines = (...ids: string[]): SessionLines => {
+      const sessions = ids.map((id) => example(id));
+      return { version: String(ids.length), total: ids.length, waiting: 0, ids, sessions };
+    };
+    const listed = () => useAppStore.getState().sessionOrder.toSorted();
+    const rows = vi.fn(async () => lines('gone', 'stays'));
+    let connect: () => void = () => undefined;
+    const stop = followLines(
+      {
+        rows,
+        stream: (_, _onMessage, onStatus) => {
+          connect = () => onStatus('open');
+          connect();
+          return () => undefined;
+        },
+      },
+      windowThatIs('visible').seen,
+    );
+    onTestFinished(stop);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listed()).toEqual(['gone', 'stays']);
+
+    rows.mockRejectedValueOnce(new Error('no answer'));
+    connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listed()).toEqual(['gone', 'stays']);
+    expect(useAppStore.getState().daemonError?.message).toBe('no answer');
+
+    rows.mockResolvedValueOnce(lines('stays'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(listed()).toEqual(['stays']);
+    expect(useAppStore.getState().daemonError).toBeUndefined();
+  });
+
+  it('takes no answer any more once nobody follows it', async () => {
+    let answer: (lines: SessionLines) => void = () => undefined;
+    const stop = followLines(
+      {
+        rows: () => new Promise((done) => (answer = done)),
+        stream: (_, _onMessage, onStatus) => {
+          onStatus('open');
+          return () => undefined;
+        },
+      },
+      windowThatIs('visible').seen,
+    );
+    stop();
+    answer({ version: '1', total: 1, waiting: 0, ids: ['other'], sessions: [example('other')] });
+    await new Promise<void>((done) => queueMicrotask(done));
+    expect(useAppStore.getState().sessionOrder).toEqual([]);
+    expect(useAppStore.getState().sessionsLoaded).toBe(false);
+  });
+
   describe('in a window that nobody sees', () => {
     const second = 1_000;
     /** The list in a window, with what it asked and how often it opened and closed its stream. */
