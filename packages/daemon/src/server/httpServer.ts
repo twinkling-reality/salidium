@@ -1272,6 +1272,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       // A tab that stayed open over an update asks for a part by its old name. The page itself in its
       // place would be no script, and the tab could not say what is missing.
       if (normalized.startsWith(`assets${sep}`)) {
+        // While an update is written, a file can be gone and come back under the same name.
+        res.setHeader('Cache-Control', 'no-store');
         json(res, 404, { error: 'not found' });
         return;
       }

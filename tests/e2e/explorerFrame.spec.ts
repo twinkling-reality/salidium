@@ -47,7 +47,9 @@ for (const gone of ['program', 'styles'] as const)
   }) => {
     // A new version gives this file another name. A page that stayed open asks for the old one.
     const file = gone === 'program' ? /\/ExplorerFrame-[^/]*\.js$/ : /\/ExplorerFrame-[^/]*\.css$/;
-    await page.route(file, (route) => route.fulfill({ status: 404, body: '' }));
+    await page.route(file, (route) =>
+      route.fulfill({ status: 404, headers: { 'cache-control': 'no-store' }, body: '' }),
+    );
     await openAddress(page, `${daemon.url}/#/explore?token=${daemon.token}`);
     const reload = page.getByRole('button', { name: LABELS.reload, exact: true });
     await expect(reload).toBeVisible();

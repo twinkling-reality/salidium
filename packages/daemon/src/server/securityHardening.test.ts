@@ -111,6 +111,7 @@ describe('Daemon security hardening: static boundary, companion privilege isolat
       const gone = await fetch(`${base}/assets/Explorer-old123.js`);
       expect(gone.status).toBe(404);
       expect(gone.headers.get('content-type')).toContain('application/json');
+      expect(gone.headers.get('cache-control')).toBe('no-store');
       expect((await fetch(`${base}/some/address`)).headers.get('content-type')).toContain('html');
     } finally {
       await daemon.stop();
