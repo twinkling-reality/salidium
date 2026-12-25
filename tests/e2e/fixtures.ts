@@ -16,8 +16,11 @@ export interface BrowserDaemon {
   salidiumHome: string;
   primarySession: string;
   appendEdit(path: string): void;
-  /** Records something new in a session, so that a page that shows it asks again. */
-  touch(session: string): void;
+  /**
+   * Records something new in a session, so that a page that shows it asks again. The session, with
+   * `asked` as its request, is older than the others of the daemon, which other tests open first.
+   */
+  touch(session: string, asked?: string): void;
 }
 
 type WorkerFixtures = {
@@ -179,14 +182,16 @@ export const test = base.extend<object, WorkerFixtures>({
             );
             handle?.registry.flush(PRIMARY_SESSION);
           },
-          touch(session: string) {
+          touch(session: string, asked = '') {
             const known = touched.get(session);
-            const events = known ?? new EventBuilder(session, new Date().toISOString());
+            const events = known ?? new EventBuilder(session, '2026-08-19T06:00:00.000Z');
             touched.set(session, events);
             handle?.registry.ingest(
               session,
               [
-                ...(known ? [] : [events.sessionStarted('/repo/example')]),
+                ...(known
+                  ? []
+                  : [events.sessionStarted('/repo/example'), events.turnStarted(asked)]),
                 events.message('Something new.'),
               ],
               { cwd: '/repo/example' },
@@ -286,12 +291,12 @@ export async function answerWith(
         ...example,
         page: { ...example.page, version: String(version) },
       });
-      daemon.touch(example.page.id);
+      daemon.touch(example.page.id, example.page.first);
     },
-    remove({ page: { id } }) {
+    remove({ page: { id, first } }) {
       version += 1;
       answers.delete(id);
-      daemon.touch(id);
+      daemon.touch(id, first);
     },
   };
 }
