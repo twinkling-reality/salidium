@@ -275,6 +275,8 @@ export interface SalidiumStore {
   ): void;
   historyCleaning?(): HistoryCleaningRecord | undefined;
   saveHistoryCleaning?(record: HistoryCleaningRecord): void;
+  /** Whether nothing is recorded, not even entries without their session. */
+  isEmpty?(): boolean;
   /** How many sessions there are up to this id, and in all. */
   sessionsUpTo?(id: string): { upTo: number; total: number };
   /** The next session in id order, of all or of those written since a time or named in a list. */

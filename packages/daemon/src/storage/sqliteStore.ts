@@ -2107,6 +2107,11 @@ export class SqliteStore implements SalidiumStore {
     return { upTo: row.upTo, total: row.total };
   }
 
+  isEmpty(): boolean {
+    if (this.sessionToClean('')) return false;
+    return !this.db.prepare('SELECT 1 AS yes FROM events LIMIT 1').get();
+  }
+
   sessionToClean(
     after: string,
     since = '',

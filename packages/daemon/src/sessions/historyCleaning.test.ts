@@ -643,6 +643,20 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
   });
 
+  it('goes over a session whose entries stood in the store without it', async () => {
+    const store = new SqliteStore(oldStore(newHome(), []));
+    const id = IDS[0] ?? '';
+    store.insertEvents(sessionEvents(id));
+    let isPaused = true;
+    const work = clean(store, { isPaused: () => isPaused, pausePollMs: 1 });
+    work.start();
+    store.upsertSession(blank(id));
+    isPaused = false;
+    await work.settled();
+    expect(left(JSON.stringify(store.eventsAfter(id, -1)))).toEqual([]);
+    store.close();
+  });
+
   it('tries again at the next start what failed, and nothing else', async () => {
     const store = new SqliteStore(oldStore(newHome()));
     const rewrite = store.rewriteEvents.bind(store);
