@@ -277,7 +277,6 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           isError ||
           (typeof structured === 'string' && /^(Error:|<tool_use_error>)/.test(structured))
         ) {
-          const f = parseFailure(typeof structured === 'string' ? structured : text);
           events.push({
             ...this.base(makeEventId(this.ctx.sessionId, 'tool', callId, 'failed'), ts, source),
             agentId,
@@ -285,10 +284,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             kind: 'tool.failed',
             callId,
             toolName,
-            errorExcerpt: f.errorExcerpt,
-            cause: f.cause,
-            exit: f.exit,
-            interrupted: f.interrupted,
+            ...parseFailure(typeof structured === 'string' ? structured : text, toolName, record),
             durationMs,
           });
         } else {

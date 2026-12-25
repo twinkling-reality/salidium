@@ -151,7 +151,52 @@ it.each([
   ['Exit code 137\n[Request interrupted by user for tool use]', 'interrupted'],
   ['Error: Permission for this action was denied by the Claude Code auto mode', 'denied'],
   ['Error: Permission to use Bash with command rm a has been denied.', 'denied'],
-  ["The user doesn't want to proceed with this tool use.", 'rejected'],
 ])('takes no word that a command printed for a refusal of the command: %s', (text, cause) => {
-  expect(parseFailure(text).cause).toBe(cause);
+  expect(parseFailure(text, 'Bash').cause).toBe(cause);
+});
+
+const NOT_WANTED = "Error: The user doesn't want to proceed with this tool use. The tool use was";
+const either = { cause: 'interrupted', maybeRefused: true };
+
+it.each([
+  ['User rejected tool use', either],
+  [`${NOT_WANTED} rejected.`, either],
+  [`${NOT_WANTED} rejected. To tell you how to proceed, the user said:\nno`, { cause: 'rejected' }],
+  ['Error: This command requires approval', { cause: 'denied' }],
+  ['Error: PreToolUse:Bash hook error: [./rule.sh]: not here', { cause: 'denied', byHook: true }],
+  ['[Tool call interrupted: the session ended before', { cause: 'interrupted' }],
+])('reads as far as the sentence alone tells it how a call ended: %s', (text, end) => {
+  const { cause, maybeRefused, byHook } = parseFailure(text, 'Bash');
+  expect({ cause, maybeRefused, byHook }).toEqual(end);
+});
+
+it.each([
+  [{ toolCallEnded: 'stopped_during_run' }, { cause: 'interrupted' }],
+  [{ toolDenialBeforeRun: true }, { cause: 'rejected' }],
+  [{ toolCallEnded: 'stopped_before_run', toolDenialBeforeRun: true }, { cause: 'rejected' }],
+  [{ permissionDecision: { decision: 'reject', source: 'user_reject' } }, { cause: 'rejected' }],
+  [{ permissionDecision: { decision: 'reject', source: 'config' } }, { cause: 'denied' }],
+  [
+    { permissionDecision: { decision: 'reject', source: 'hook' } },
+    { cause: 'denied', byHook: true },
+  ],
+  [{}, either],
+])('believes the fields of a line before its sentence: %j', (fields, end) => {
+  const line = { toolDenialKind: 'user-rejected', ...fields };
+  const { cause, maybeRefused, byHook } = parseFailure('User rejected tool use', 'Bash', line);
+  expect({ cause, maybeRefused, byHook }).toEqual(end);
+});
+
+it('knows that a question and a plan only wait, so that ending one refuses it', () => {
+  for (const tool of ['AskUserQuestion', 'ExitPlanMode'])
+    expect(parseFailure('User rejected tool use', tool)).toMatchObject({ cause: 'rejected' });
+});
+
+it("quotes a hook and the person, and not the program's own words for a stopped call", () => {
+  const quoted = (text: string) => parseFailure(text, 'Bash').errorExcerpt;
+  expect(quoted('User rejected tool use')).toBe('');
+  expect(quoted(`${NOT_WANTED} rejected. The words: the user said:\nThe README first`)).toContain(
+    'README',
+  );
+  expect(quoted('Error: PreToolUse:Bash hook error: [a]: not here')).toContain('not here');
 });

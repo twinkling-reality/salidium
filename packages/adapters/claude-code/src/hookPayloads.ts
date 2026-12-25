@@ -169,7 +169,7 @@ export function parseClaudeCodeHookPayload(
       const callId = asString(p.tool_use_id);
       const toolName = asString(p.tool_name) ?? 'unknown';
       if (!callId) return [];
-      const f = parseFailure(asString(p.error) ?? 'error');
+      const f = parseFailure(asString(p.error) ?? 'error', toolName);
       const durationMs = typeof p.duration_ms === 'number' ? Math.round(p.duration_ms) : undefined;
       return [
         {
@@ -177,10 +177,8 @@ export function parseClaudeCodeHookPayload(
           kind: 'tool.failed',
           callId,
           toolName,
-          errorExcerpt: f.errorExcerpt,
-          cause: p.is_interrupt === true ? 'interrupted' : f.cause,
-          exit: f.exit,
-          interrupted: p.is_interrupt === true || f.interrupted,
+          ...f,
+          ...(p.is_interrupt === true ? { cause: 'interrupted', interrupted: true } : {}),
           durationMs,
         },
       ];

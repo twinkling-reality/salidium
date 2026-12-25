@@ -17,6 +17,7 @@ import type {
   GitOperation,
   Hunk,
   PlanItem,
+  ToolFailureCause,
   ToolInput,
   ToolResult,
 } from '@salidium/protocol';
@@ -407,47 +408,90 @@ function mapGitOperation(v: unknown): GitOperation | undefined {
   return Object.keys(out).length ? (out as GitOperation) : undefined;
 }
 
+/** Why a call has no result of its own. */
+interface Unfinished {
+  cause: ToolFailureCause;
+  maybeRefused?: true;
+  byHook?: true;
+}
+
+const EITHER: Unfinished = { cause: 'interrupted', maybeRefused: true };
+
+/**
+ * What the line of a result says itself of a call that did not run to its end. The sentence in it is
+ * the same for a command that the person stopped and for one that they refused, and only newer
+ * versions tell the two apart beside it.
+ */
+function unfinishedBy(line: Record<string, unknown>): Unfinished | undefined {
+  const kind = asString(line.toolDenialKind);
+  if (kind === 'interrupted' || line.toolCallEnded === 'stopped_during_run')
+    return { cause: 'interrupted' };
+  const decision = asObject(line.permissionDecision);
+  if (decision?.decision === 'reject') {
+    const source = asString(decision.source) ?? '';
+    if (source.startsWith('user_')) return { cause: 'rejected' };
+    return source === 'hook' ? { cause: 'denied', byHook: true } : { cause: 'denied' };
+  }
+  if (kind === 'permission-rule') return { cause: 'denied' };
+  if (line.toolDenialBeforeRun === true) return { cause: 'rejected' };
+  return kind === 'user-rejected' ? EITHER : undefined;
+}
+
+/** The same as far as the sentence tells it. */
+function unfinishedIn(body: string): Unfinished | undefined {
+  if (/^User rejected|user doesn't want to proceed|The user doesn't want/i.test(body))
+    // Only somebody who was asked could answer with words.
+    return /the user said:/.test(body) ? { cause: 'rejected' } : EITHER;
+  if (/^PreToolUse:\S+ hook error: |hook blocked|blocked by hook/i.test(body))
+    return { cause: 'denied', byHook: true };
+  if (
+    /^This command requires approval$|Permission (for this action was |to use .* )?denied|denied by the Claude Code|Blocked by classifier/i.test(
+      body,
+    )
+  )
+    return { cause: 'denied' };
+  return body.startsWith('[Tool call interrupted: ') ? { cause: 'interrupted' } : undefined;
+}
+
+/** These two only wait for the person, so whoever ended one has refused it. */
+const ONLY_WAITS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
 /**
  * Parses the failure string Claude Code stores for a failed tool call ("Error: Exit code 1\n…",
- * "User rejected tool use", "Error: Permission for this action was denied…").
+ * "User rejected tool use", "Error: Permission for this action was denied…"), with the line of the
+ * record that holds it.
  */
-export function parseFailure(text: string): {
-  errorExcerpt: string;
-  cause: 'error' | 'rejected' | 'denied' | 'interrupted' | 'timeout';
-  exit?: ExitStatus;
-  interrupted: boolean;
-} {
+export function parseFailure(
+  text: string,
+  toolName: string,
+  line: Record<string, unknown> = {},
+): Unfinished & { errorExcerpt: string; exit?: ExitStatus; interrupted: boolean } {
   const body = text
     .replace(/^Error:\s*/, '')
     .replace(/^<tool_use_error>/, '')
     .replace(/<\/tool_use_error>$/, '');
   const m = /^Exit code (\d+)/.exec(body);
-  const timeout = /Command timed out/i.test(body);
-  const interrupted = /interrupted by user|\[Request interrupted/i.test(body);
   // A command with an exit code ran. Whatever stands below it is what the command printed.
-  const rejected =
-    !m && /^User rejected|user doesn't want to proceed|The user doesn't want/i.test(body);
-  const denied =
-    !m &&
-    /Permission (for this action was |to use .* )?denied|denied by the Claude Code|Blocked by classifier|hook blocked|blocked by hook/i.test(
-      body,
-    );
-  const cause = rejected
-    ? 'rejected'
-    : denied
-      ? 'denied'
-      : interrupted
-        ? 'interrupted'
-        : timeout
-          ? 'timeout'
-          : 'error';
-  const ex = excerpt(body, 3000, 3000);
+  const told = unfinishedBy(line) ?? (m ? undefined : unfinishedIn(body));
+  const unfinished: Unfinished | undefined =
+    told?.maybeRefused && ONLY_WAITS.has(toolName) ? { cause: 'rejected' } : told;
+  const interrupted = /interrupted by user|\[Request interrupted/i.test(body);
+  const timeout = /Command timed out/i.test(body);
+  const cause = unfinished?.cause ?? (interrupted ? 'interrupted' : timeout ? 'timeout' : 'error');
+  // The program's own words for a call that was interrupted are no output of it.
+  const ex = excerpt(unfinished?.cause === 'interrupted' ? '' : body, 3000, 3000);
   const exit: ExitStatus | undefined = m
     ? { code: Number(m[1]), observation: 'explicit' }
     : cause === 'error'
       ? { observation: 'inferred-failure' }
       : undefined;
-  return { errorExcerpt: ex.text, cause, exit, interrupted };
+  return {
+    ...unfinished,
+    errorExcerpt: ex.text,
+    cause,
+    exit,
+    interrupted: interrupted || cause === 'interrupted',
+  };
 }
 
 /**
