@@ -20,7 +20,7 @@ const say = wordsIn('UTC');
 type Said = string | undefined;
 type Place = (example: ExamplePage) => Said[];
 
-const shown = (page: SessionPage) => page.turns.at(-1)?.at;
+const { shown } = say;
 const words = ({ turns }: SessionPage): Words[] =>
   turns.flatMap(({ asked, added, answer, later, spoke }) =>
     [asked, ...added, answer, ...later, spoke].filter((one) => one !== undefined),
@@ -169,6 +169,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'clock',
   'day',
   'moment',
+  'shown',
   'many',
   'goesOn',
   'results',
@@ -217,7 +218,11 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   answered: {
     not: ['permission', 'question', 'atWork', 'atWorkLater', 'stopped', 'error', 'silent', 'blank'],
-    on: { passed: 'The agent answered at 09:53', newRequest: 'The agent answered at 09:53' },
+    on: {
+      passed: 'The agent answered at 09:53',
+      newRequest: 'The agent answered at 09:53',
+      named: 'The agent answered on 24 December, 11:58',
+    },
   },
   addedLater: { spokeLater: 'The agent added at 13:21' },
   waits: {
@@ -246,7 +251,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     stopped: 'You stopped the agent at 12:14.',
     error: 'The agent stopped with an error at 12:32.',
     silent: 'The last recorded activity was at 12:04.',
-    blank: 'The last recorded activity was at 08:00.',
+    // No words of a request stand there, and so no day.
+    blank: 'The last recorded activity was on 22 December, 08:00.',
     // The last entry of the session says nothing about an earlier request.
     requests: 'You stopped the agent at 15:52.',
   },
@@ -530,7 +536,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     requests: '1 file changed after this commit.',
   },
   pushed: { numbers: 'Pushed at 11:43.' },
-  hole: { named: 'You paused recording: 11:46 to 11:55.' },
+  hole: { named: 'You paused recording: 24 December, 11:46 to 11:55.' },
   plan: {
     atWork:
       'The agent marked 2 of the 5 steps in its plan as complete. Not marked: “Split the check”, “Split the writing” and “Run it once”.',
@@ -775,6 +781,24 @@ describe('times', () => {
     expect(say.moment('2026-12-23T10:31:00.000Z', asked)).toBe('23 December, 10:31');
     expect(say.moment('2026-12-23T10:31:00.000Z')).toBe('23 December, 10:31');
     expect(say.day('2026-12-24T10:31:00.000Z')).toBe('Thursday 24 December');
+  });
+
+  it('names the day where no request with words stands over it', () => {
+    const turn = {
+      ...{ id: 'a', n: 1, at: '2026-12-24T09:41:00.000Z', did: passed.turns[0]?.did },
+      ...{ added: [], later: [], answer: { at: '2026-12-24T09:53:00.000Z', text: 'Done.' } },
+    } as PageTurn;
+    const more = { at: '2026-12-24T09:55:00.000Z', text: 'One thing more.' };
+    const asked = { ...turn, asked: { text: 'Round the price.' } };
+    expect(say.shown({ ...passed, turns: [asked] })).toBe(turn.at);
+    expect(say.shown({ ...passed, turns: [turn] })).toBeUndefined();
+    expect(say.answered(asked)).toBe('The agent answered at 09:53');
+    expect(say.answered(turn)).toBe('The agent answered on 24 December, 09:53');
+    expect(say.added(turn, more)).toBe('You added on 24 December, 09:55');
+    expect(say.addedLater(turn, more)).toBe('The agent added on 24 December, 09:55');
+    expect(say.spoke({ ...turn, answer: undefined, spoke: { id: 'b', ...more } })).toBe(
+      'The agent wrote on 24 December, 09:55',
+    );
   });
 
   it('goes by the clock of the reader', () => {

@@ -273,8 +273,10 @@ export function wordsIn(zone: string | undefined) {
       ? moment(from, shown)
       : `${moment(from, shown)} to ${clock(to)}`;
   };
+  /** The day of a request stands over its words. Where it has none, no day stands there. */
+  const dayOf = (turn: PageTurn | undefined) => (turn?.asked ? turn.at : undefined);
   /** The page shows the day of its last request. */
-  const shownOn = (page: SessionPage) => page.turns.at(-1)?.at;
+  const shownOn = (page: SessionPage) => dayOf(page.turns.at(-1));
 
   const started = (since: string, working: boolean, shown?: string) =>
     working
@@ -371,6 +373,8 @@ export function wordsIn(zone: string | undefined) {
     clock: (iso: string) => s(clock(iso)),
     day: (iso: string) => s(weekday(iso)),
     moment: (iso: string, shown?: string) => s(moment(iso, shown)),
+    /** The day that the page shows already, for all that take `shown`. */
+    shown: shownOn,
     many: (n: number, one: 'step' | 'point' | 'time' | 'session' | 'file') => s(many(n, one)),
 
     // Who speaks
@@ -381,14 +385,14 @@ export function wordsIn(zone: string | undefined) {
       return s(turn.at ? `You asked ${at(turn.at, shown)}` : 'You asked');
     },
     /** The person wrote more while the agent was at work on this request. */
-    added: (turn: PageTurn, one: Said) => s(`You added ${at(one.at, turn.at)}`),
+    added: (turn: PageTurn, one: Said) => s(`You added ${at(one.at, dayOf(turn))}`),
     /** In the place of a request, and of a title, that has no words of the person. */
     noRequest: (words: unknown) => (words ? undefined : s('No request is recorded.')),
     nth: (page: SessionPage, turn: PageTurn) =>
       page.requests > 1 ? s(`request ${turn.n} of ${page.requests}`) : undefined,
-    answered: ({ answer, at: asked }: PageTurn) =>
-      answer && s(`The agent answered ${at(answer.at, asked)}`),
-    addedLater: (turn: PageTurn, one: Said) => s(`The agent added ${at(one.at, turn.at)}`),
+    answered: (turn: PageTurn) =>
+      turn.answer && s(`The agent answered ${at(turn.answer.at, dayOf(turn))}`),
+    addedLater: (turn: PageTurn, one: Said) => s(`The agent added ${at(one.at, dayOf(turn))}`),
     /** On a phone, over the parts of the answer that stand below the recorded facts. */
     goesOn: (parts: number) => (parts ? s('The answer continues') : undefined),
     waits(page: SessionPage) {
@@ -412,9 +416,12 @@ export function wordsIn(zone: string | undefined) {
     silent: ({ end }: PageTurn) => end && s('No answer is recorded.'),
     /** How it ended without an answer. An error is quoted beside it. */
     ended: (page: SessionPage, turn: PageTurn) =>
-      turn.end && maybe(ended(turn.end, turn.at, turn.n === page.requests ? page.last : undefined)),
-    spoke: ({ spoke, answer, at: asked }: PageTurn) =>
-      spoke && !answer ? s(`The agent wrote ${at(spoke.at, asked)}`) : undefined,
+      turn.end &&
+      maybe(ended(turn.end, dayOf(turn), turn.n === page.requests ? page.last : undefined)),
+    spoke: (turn: PageTurn) =>
+      turn.spoke && !turn.answer
+        ? s(`The agent wrote ${at(turn.spoke.at, dayOf(turn))}`)
+        : undefined,
     recorded(page: SessionPage) {
       const { from, to, state } = page;
       if (!from || !to) return s('Recorded by Salidium');
@@ -725,7 +732,7 @@ export function wordsIn(zone: string | undefined) {
     },
     noLines: ({ hunks }: ChangedFile) => (hunks ? undefined : s('changed lines not recorded')),
     lastOf: ({ changes, hunks }: ChangedFile) =>
-      hunks && changes > 1 ? s(`The last of ${changes} changes`) : undefined,
+      hunks?.length && changes > 1 ? s(`The last of ${changes} changes`) : undefined,
     /** Files of one folder that one command changed by the same number of lines. */
     batch: (files: number) => (files > 3 ? s(`${files} files, changed by one command`) : undefined),
     way(page: SessionPage) {
