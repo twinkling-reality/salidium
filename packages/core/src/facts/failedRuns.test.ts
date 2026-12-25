@@ -348,7 +348,7 @@ describe('what stands behind a check and cannot have failed in its place', () =>
     const { group, line } = ran(command, 'Error: total is 3, expected 4\n');
     expect([group, line]).toEqual([
       'red',
-      expect.stringMatching(/^failed( in the folder “web”| \(partial run\))?$/),
+      expect.stringMatching(/^failed( in the folder “web”| \(possibly partial\))?$/),
     ]);
   });
 

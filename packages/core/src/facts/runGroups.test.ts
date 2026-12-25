@@ -40,7 +40,7 @@ describe('what came after the runs', () => {
       'Changed after this run: src/cart.ts',
       'npm test, 10:30: no result recorded',
       expect.stringContaining('Salidium could not determine the result'),
-      'These 2 passed runs covered only a part of the tests.',
+      'These 2 passed runs may have covered only a part of the tests.',
       'Executed after these 3 runs and may have modified files: bin/parcel.js',
     ]);
   });
@@ -160,7 +160,7 @@ describe('what came after the runs', () => {
     expect(runGroups(say, page).all).toBeUndefined();
     expect(linesOf(page)).toEqual([
       'npx vitest run src/a.test.ts, 10:30: 11 passed',
-      'This run covered only a part of the tests.',
+      'This run may have covered only a part of the tests.',
       'Changed after this run: src/cart.ts',
     ]);
   });
@@ -174,7 +174,7 @@ describe('what limits several runs that passed', () => {
     ]);
     const lines = linesOf(page);
     expect(lines.filter((line) => line.includes('a part of the tests'))).toEqual([
-      'These 14 runs covered only a part of the tests.',
+      'These 14 runs may have covered only a part of the tests.',
     ]);
     expect(lines).toHaveLength(15 + 1);
     const [group] = runGroups(say, page).shown;
@@ -205,8 +205,8 @@ describe('what limits several runs that passed', () => {
       b.command('c3', 'npx vitest run src/c.test.ts', passed(5), { exitCode: 1 }),
     ]);
     const lines = linesOf(page);
-    expect(lines).toContain('These 2 runs covered only a part of the tests.');
-    expect(lines).toContain('This run covered only a part of the tests.');
+    expect(lines).toContain('These 2 runs may have covered only a part of the tests.');
+    expect(lines).toContain('This run may have covered only a part of the tests.');
   });
 });
 

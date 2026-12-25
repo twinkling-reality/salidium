@@ -94,7 +94,10 @@ export interface ShortRun {
   broke?: 'check' | 'command';
   /** The records of this run contradict each other. */
   conflict?: true;
-  /** Its command names only a part of the tests. */
+  /**
+   * Its command names files or tests, or it is a script of the project. Whether it covered all tests
+   * is not recorded.
+   */
   part?: true;
   /** The numbers of so many runs are added up. 1: of several, and nobody knows how many. */
   sum?: number;

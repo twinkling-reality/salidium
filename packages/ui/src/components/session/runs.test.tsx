@@ -59,7 +59,7 @@ describe('what came after several groups of runs', () => {
       'Changed after this run',
       'cart.ts',
       'npm test',
-      'These 2 passed runs covered only a part of the tests.',
+      'These 2 passed runs may have covered only a part of the tests.',
       'Executed after these 3 runs and may have modified files.',
       'bin/parcel.js',
       'Copy the 3 commands to run them again',
@@ -102,7 +102,7 @@ describe('runs that passed', () => {
     });
     expect(lines.filter((line) => /^src\/part\d+\.test\.ts$/.test(line))).toHaveLength(3);
     expect(lines.filter((line) => line.includes('a part of the tests'))).toEqual([
-      'These 14 runs covered only a part of the tests.',
+      'These 14 runs may have covered only a part of the tests.',
     ]);
   });
 });

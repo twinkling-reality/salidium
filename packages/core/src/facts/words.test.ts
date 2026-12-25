@@ -373,7 +373,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     whichFailed:
       'One of these checks failed: npm run lint, npm run typecheck and npm test. The record does not show which one.',
   },
-  part: { odd: 'This run covered only a part of the tests.' },
+  part: { odd: 'This run may have covered only a part of the tests.' },
   conflict: { odd: 'The records of this run contradict each other.' },
   sum: { odd: 'Combined numbers of 3 runs.' },
   partly: {
@@ -848,7 +848,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       odd: [
         '120 passed, 2 skipped, but the command reported an error',
         '210 passed (3 runs combined)',
-        '6 passed (partial run) in the folder “tools”',
+        '6 passed (possibly partial) in the folder “tools”',
       ],
     },
   },
@@ -1112,8 +1112,8 @@ describe('a run', () => {
     ]).toEqual([
       '48 passed',
       '48 passed, but the command reported an error',
-      '48 passed (partial run)',
-      '48 passed (partial run, 3 runs combined) in the folder “web”',
+      '48 passed (possibly partial)',
+      '48 passed (possibly partial, 3 runs combined) in the folder “web”',
       '48 passed in another folder, “api”, but the command reported an error',
       '48 passed in a folder that is not recorded',
       '48 passed. The records of this run contradict each other.',
@@ -1123,7 +1123,7 @@ describe('a run', () => {
     ]);
     const failed = say.brief({ ...run, counts: { failed: 2, passed: 9 }, part: true }, false);
     expect(failed.filter(({ bad }) => bad).map(({ text }) => plain(text))).toEqual(['2 failed']);
-    expect(plain(inOne(failed))).toBe('9 passed, 2 failed (partial run)');
+    expect(plain(inOne(failed))).toBe('9 passed, 2 failed (possibly partial)');
     // Without a result there is only the reason.
     expect(line({ counts: undefined, end: 'unknown', why: 'timeout', part: true })).toBe(
       say.whyShort({ ...run, counts: undefined, end: 'unknown', why: 'timeout' }, false),

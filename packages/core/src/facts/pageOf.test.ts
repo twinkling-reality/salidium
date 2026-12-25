@@ -644,11 +644,33 @@ describe('the last run of each check', () => {
     expect(runs.map(({ step }) => step)).toEqual(['c1', 'c2']);
   });
 
-  it('says of a run of a part of the tests that it was one, also in the list', () => {
-    const session = checks(['npx vitest run src/a.test.ts', PASSED]);
-    expect(session.page.facts.runs).toMatchObject([{ part: true }]);
-    expect(say.fact(session.row, LATER)).toBe('11\u00a0passed (partial run)');
-  });
+  // A pattern or a script of the project may take all tests, and nothing records which there are.
+  it.each([
+    'npx vitest run src/a.test.ts',
+    'npx vitest run "src/**/*.test.ts"',
+    'npm run test:unit',
+    'bash scripts/test.sh',
+  ])(
+    'says that a run may have covered only a part of the tests, also in the list: %s',
+    (command) => {
+      const { page, row } = checks([command, PASSED]);
+      const [run] = page.facts.runs;
+      expect(run && say.notes(page, run)).toEqual([
+        'This run may have covered only a part of the tests.',
+      ]);
+      expect(say.fact(row, LATER)).toBe('11\u00a0passed (possibly partial)');
+    },
+  );
+
+  it.each(['npx vitest run', 'npm test', 'npm run test:ci'])(
+    'says nothing of a part when the command is one for all tests: %s',
+    (command) => {
+      const { page, row } = checks([command, PASSED]);
+      const [run] = page.facts.runs;
+      expect(run && say.notes(page, run)).toEqual([]);
+      expect(say.fact(row, LATER)).toBe('11\u00a0passed');
+    },
+  );
 
   it('knows each run of a command that checks two folders', () => {
     const passed = (n: number) => ` Test Files  1 passed (1)\n      Tests  ${n} passed (${n})\n`;

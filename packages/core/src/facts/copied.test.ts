@@ -109,7 +109,9 @@ describe('a failed run', () => {
       `${cases.join('')}${FAILED}`,
       1,
     );
-    expect(result).toBe('9\u00a0passed, 2\u00a0failed\nThis run covered only a part of the tests.');
+    expect(result).toBe(
+      '9\u00a0passed, 2\u00a0failed\nThis run may have covered only a part of the tests.',
+    );
     expect(printed).toMatch(/^End of the output of this run:\n FAIL/);
     const again = { times: 1, at: '2026-12-24T17:09:00.000Z', why: 'timeout' as const };
     expect(copiedFailure(say, page, { ...run, again })).toContain(

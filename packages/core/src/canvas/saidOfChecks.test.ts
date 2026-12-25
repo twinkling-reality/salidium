@@ -81,7 +81,7 @@ describe('what the page says of the checks of a session', () => {
   const TESTED = 'npx vitest run: 12 passed';
   const BROKEN = 'npx vitest run: 10 passed, 2 failed';
   const LINTED = 'npx eslint .: passed';
-  const PART = 'This run covered only a part of the tests.';
+  const PART = 'This run may have covered only a part of the tests.';
   const LATER = 'Executed later and may have modified files: ';
   const NAMED = 'Referenced by a later command. Whether it was changed is not recorded: ';
 

@@ -418,9 +418,10 @@ const limitsOf = (run: ShortRun): Limits => {
   const partly = `${over}, so these numbers may not be the final result.`;
   const contrary = 'The records of this run contradict each other.';
   return {
+    // Which tests there are is not recorded: a pattern or a script may well take all of them.
     part: part && {
-      page: 'This run covered only a part of the tests.',
-      line: 'partial run',
+      page: 'This run may have covered only a part of the tests.',
+      line: 'possibly partial',
       as: 'note',
     },
     sum:
@@ -785,7 +786,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const [run] = runs;
       const these = `These ${num(runs.length)} ${mixed ? 'passed ' : ''}runs`;
       return [
-        run?.part && `${these} covered only a part of the tests.`,
+        run?.part && `${these} may have covered only a part of the tests.`,
         run?.where && `${these} took place ${inFolder(run.where)}.`,
       ].flatMap((one) => (one ? s(one) : []));
     },
