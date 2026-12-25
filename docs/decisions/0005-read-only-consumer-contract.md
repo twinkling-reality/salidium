@@ -95,6 +95,7 @@ Salidium's findings, not the session's content:
 | short attributed statements the agent made: classified sentences and the opening line of its final report | command lines and command output excerpts, including a running command's title |
 | the fragment that is a review finding, such as a destructive command segment, clipped | tool inputs, turn and activity lists, event ids, provider file paths and line references |
 | the optional generated explanation, labelled as generated | anything a raw-record drill-through would open |
+| what a waiting session waits for: the step it asks permission to run, or its question | |
 
 Exclusion is structural: there is no contract field for any item in the right column, and the
 mapping from the private projection is written field by field. Text that crosses passes the

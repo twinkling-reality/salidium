@@ -687,12 +687,18 @@ describe('consumer documents', () => {
       model: null,
       content: null,
     });
-    expect(report.waiting).toMatchObject({ kind: 'permission' });
-    expect(report.waiting).toMatchObject({ kind: 'permission', provenance: 'observed' });
+    // The step that waits for a permission is what the person has to decide on, so it crosses. The
+    // guides of the contract name it as one of the two pieces of a command that do.
+    expect(report.waiting).toMatchObject({
+      kind: 'permission',
+      provenance: 'observed',
+      summary: 'Run: git push origin fix/cdn-prefix',
+    });
     expect(report.verdict).toMatchObject({
       tone: 'attention',
       headline: 'Asked for your permission',
       provenance: 'observed',
+      because: 'No result yet: Run: git push origin fix/cdn-prefix',
     });
     expect(report.verification.runs[0]).toMatchObject({
       outcome: 'fail',

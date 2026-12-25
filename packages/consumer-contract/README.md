@@ -88,9 +88,11 @@ request, notification, or question tool call, `reported` when it read the questi
 message. The verdict's provenance follows it.
 
 The report carries findings, not the session's content. There are no prompts, full agent messages,
-command lines, command output, or raw records, and the session title is present only when the
-provider supplied one. Text fields are short, redacted, and still untrusted input: escape them when
-rendering.
+command output, or raw records, and the session title is present only when the provider supplied
+one. Of command lines only two things cross: the fragment that a review finding is about, such as
+`rm -rf dist`, and, while a session waits for the person, the step it asks permission to run, in
+`waiting.summary` and in the verdict's `because`. Text fields are short, redacted, and still
+untrusted input: escape them when rendering.
 
 ## What 1.1 adds
 

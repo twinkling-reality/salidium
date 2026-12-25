@@ -543,7 +543,9 @@ Since contract version 1.1 it also says which commit the session started from an
 its latest turn, and which Git working tree holds each changed file, including a worktree outside
 the directory the session started in. Salidium reads that from Git's own files while the change
 happens, without running git or reading file contents, and only when Git observation is on. It does
-not carry your prompts, the agent's full messages, command lines, command output, or raw records.
+not carry your prompts, the agent's full messages, command output, or raw records. Of command lines
+it carries only two things: the piece that a warning is about, such as `rm -rf dist`, and, while the
+agent waits for your permission, the step it wants to run.
 
 While Salidium runs, the tool finds it through `~/.salidium/consumer.json`, which contains no
 secret. That file also lists the agents this Salidium watches, so the tool knows which sessions it

@@ -556,7 +556,9 @@ records the decision; this is the durable shape.
   attributed statements, review finding fragments, and the optional generated explanation, each with
   its provenance class. Prompts, full messages, command lines, output, tool inputs, event ids, and
   provider file references have no field; a working session is described by the kind of work, not
-  its command. Text is redacted again at the boundary.
+  its command. Two pieces of a command do cross, as text of a finding: the fragment that a review
+  finding is about, and the step for which a waiting session asks permission. Text is redacted
+  again at the boundary.
 - **No side effects.** Consumer reads never load a session coordinator, write a checkpoint, count a
   session as loaded for retention, or schedule an explanation.
 - **Discovery.** The daemon writes `consumer.json` beside `daemon.json`, listing every major
