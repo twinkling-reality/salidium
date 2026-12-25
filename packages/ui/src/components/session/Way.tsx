@@ -9,6 +9,7 @@ import type {
 } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
+import { useAppStore } from '../../store/appStore.ts';
 import { Told } from './Answer.tsx';
 import type { Requests } from './Earlier.tsx';
 import { Fold, goTo, notDone, placeOf, Recorded, Soft, say, Time, useAround } from './parts.tsx';
@@ -38,14 +39,18 @@ const isRunning = (entry: WayEntry): boolean =>
 /**
  * The steps of a request, once somebody asked for them, a part at a time. With each new page the
  * parts in which something can have changed come again: the last one, and those that still run.
+ * `opened`: how often somebody opened all of it.
  */
-function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
+function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean, opened: number) {
   const { client } = useAround();
+  const isThere = useAppStore((s) => s.listConnection === 'open');
   const [chunks, setChunks] = useState<Chunk[]>([]);
-  /** Why a part did not come. */
-  const [lost, setLost] = useState<string>();
+  /** The part that did not come, and why. */
+  const [lost, setLost] = useState<{ at: number; why: string }>();
   const latest = useRef(chunks);
   latest.current = chunks;
+  const missing = useRef<number>(undefined);
+  missing.current = lost?.at;
   /** How often each part was asked for. Only the answer to the last question counts. */
   const asked = useRef<number[]>([]);
   const { id, version } = page;
@@ -64,13 +69,23 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
         setChunks(latest.current);
       } catch (error) {
         if (asked.current[at] !== mine) return;
-        if (!isGone(error) || at === 0 || again) return setLost(notDone('part', error));
+        if (!isGone(error) || at === 0 || again)
+          return setLost({ at, why: notDone('part', error) });
         await ask(at - 1);
         await ask(at, true);
       }
     },
     [client, id, turn.id],
   );
+
+  // The first part, and one that did not come: again with each new page, once Salidium answers again,
+  // and when somebody opens it once more.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each of them is a reason to ask again.
+  useEffect(() => {
+    if (!wanted) return;
+    const at = missing.current ?? (latest.current.length ? undefined : 0);
+    if (at !== undefined) void ask(at);
+  }, [wanted, ask, version, isThere, opened]);
 
   const isOver = turn.answer !== undefined || turn.end !== undefined;
   const wasOver = useRef(isOver);
@@ -80,7 +95,6 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
   useEffect(() => {
     if (!wanted) return;
     const known = latest.current;
-    if (!known.length) void ask(0);
     const isOverNow = isOver && !wasOver.current;
     wasOver.current = isOver;
     // Nothing new comes to a request that lies behind, except what belongs to its very end.
@@ -106,7 +120,7 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
     entries,
     more: chunks.at(-1)?.more ?? 0,
     none: chunks.length ? say.noSteps({ turn: turn.id, entries, more: 0 }) : undefined,
-    lost,
+    lost: lost?.why,
     load: () => ask(latest.current.length),
   };
 }
@@ -191,14 +205,16 @@ function Steps({
   turn,
   day,
   wanted,
+  opened,
 }: {
   page: SessionPage;
   turn: PageTurn;
   /** The day that already stands over these steps. */
   day: string;
   wanted: boolean;
+  opened: number;
 }) {
-  const { entries, more, none, lost, load } = useSteps(page, turn, wanted);
+  const { entries, more, none, lost, load } = useSteps(page, turn, wanted, opened);
   const target = useWanted((s) => (s.turn === turn.id ? s.step : undefined));
   const working = page.state === 'works' && turn.n === page.requests;
   // What the person opened stays where it is: in its line, or in the line that joins it with others.
@@ -276,11 +292,13 @@ function Request({
   turn,
   day,
   wanted,
+  opened,
 }: {
   page: SessionPage;
   turn: PageTurn;
   day?: string;
   wanted: boolean;
+  opened: number;
 }) {
   const last = turn.n === page.requests;
   const [open, setOpen] = useState(last);
@@ -307,7 +325,7 @@ function Request({
           </span>
           <span className="sp-is">{say.many(turn.did.steps, 'step')}</span>
         </summary>
-        <Steps page={page} turn={turn} day={own ?? ''} wanted={isOpen} />
+        <Steps page={page} turn={turn} day={own ?? ''} wanted={isOpen} opened={opened} />
       </details>
     </>
   );
@@ -316,7 +334,8 @@ function Request({
 /** The way from the request to the answer, by request. */
 export function Way({ page, requests }: { page: SessionPage; requests: Requests }) {
   const { client } = useAround();
-  const [open, setOpen] = useState(false);
+  /** How often somebody opened it. What was asked for once stays. */
+  const [opened, setOpened] = useState(0);
   const { step, turn } = useWanted();
   const { turns, older, load } = requests;
 
@@ -347,11 +366,12 @@ export function Way({ page, requests }: { page: SessionPage; requests: Requests 
   const what = say.way(page);
   if (!what) return null;
   const [only] = turns;
+  const wanted = opened > 0 || step !== undefined;
   return (
     <section id={placeOf.way}>
       <Fold
         className="sp-way"
-        onOpen={() => setOpen(true)}
+        onOpen={() => setOpened((n) => n + 1)}
         summary={
           <>
             <h2>{LABELS.way}</h2> <span className="sp-note">{what}</span>
@@ -364,7 +384,8 @@ export function Way({ page, requests }: { page: SessionPage; requests: Requests 
             page={page}
             turn={only}
             day={only.at ? say.day(only.at) : ''}
-            wanted={open || step !== undefined}
+            wanted={wanted}
+            opened={opened}
           />
         ) : (
           <>
@@ -381,7 +402,8 @@ export function Way({ page, requests }: { page: SessionPage; requests: Requests 
                   page={page}
                   turn={one}
                   day={before && say.day(before)}
-                  wanted={open || step !== undefined}
+                  wanted={wanted}
+                  opened={opened}
                 />
               );
             })}

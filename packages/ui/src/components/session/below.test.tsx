@@ -160,6 +160,10 @@ async function open({ page: first, ways, more }: ExamplePage) {
   };
 }
 
+/** The first step of an example. */
+const stepIn = ({ ways }: ExamplePage): string =>
+  ways[0]?.entries.find((one) => one.is === 'step')?.id ?? 'none';
+
 const wayFold = (shown: Awaited<ReturnType<typeof open>>) =>
   shown.place(placeOf.way)?.findAll((node) => node.tagName === 'DETAILS')[0];
 
@@ -752,6 +756,58 @@ describe('Activity', () => {
     shown.daemon.broken = false;
     await shown.change({});
     expect(shown.text()).not.toContain(say.notDone('part', 'error'));
+  });
+
+  describe('that did not come', () => {
+    const lost = say.notDone('part', 'error');
+    /** The daemon went away before somebody opened it. */
+    const openLost = async (example: ExamplePage) => {
+      useAppStore.setState({ listConnection: 'reconnecting' });
+      const shown = await open(example);
+      shown.daemon.broken = true;
+      await shown.toggle(wayFold(shown));
+      expect(shown.text()).toContain(lost);
+      return shown;
+    };
+    const answers = async (shown: Awaited<ReturnType<typeof open>>) => {
+      shown.daemon.broken = false;
+      await act(async () => useAppStore.setState({ listConnection: 'open' }));
+      await shown.settle();
+    };
+    afterEach(() => useAppStore.setState({ listConnection: 'connecting' }));
+
+    it('comes when the daemon answers again', async () => {
+      const shown = await openLost(passed);
+      await answers(shown);
+      expect(shown.text()).not.toContain(lost);
+      expect(shown.place(placeOf.step(stepIn(passed)))).toBeDefined();
+    });
+
+    it('comes when somebody opens it once more', async () => {
+      const shown = await openLost(passed);
+      await shown.toggle(wayFold(shown));
+      shown.daemon.broken = false;
+      await shown.toggle(wayFold(shown));
+      expect(shown.text()).not.toContain(lost);
+      expect(shown.place(placeOf.step(stepIn(passed)))).toBeDefined();
+    });
+
+    it('comes also when it was a further part', async () => {
+      const [way] = passed.ways;
+      const at = way?.entries.findIndex((one) => one.id === stepIn(passed)) ?? -1;
+      if (!way || at < 0) throw new Error('no step');
+      const next = { ...(way.entries[at] as WayStep), id: 'later-1' };
+      const first = { ...way, entries: way.entries.slice(0, at + 1), more: 1 };
+      const shown = await open({ ...passed, ways: [first] });
+      await shown.toggle(wayFold(shown));
+      shown.daemon.broken = true;
+      await shown.press(say.andMore(1, 'step') ?? '');
+      expect(shown.text()).toContain(lost);
+      shown.daemon.ways = [{ ...first, entries: [...first.entries, next], more: 0 }];
+      await answers(shown);
+      expect(shown.text()).not.toContain(lost);
+      expect(shown.place(placeOf.step('later-1'))).toBeDefined();
+    });
   });
 
   it('shows the beginning and the end of a long output, and the rest of it on a press', async () => {
