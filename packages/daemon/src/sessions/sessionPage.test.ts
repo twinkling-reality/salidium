@@ -1293,13 +1293,13 @@ describe('what time alone changes', () => {
   };
 
   /** Salidium as it runs. Its time of day goes on with the timers of the test. */
-  function running() {
+  function running(computerStartedAt = 0) {
     const own = new SqliteStore(join(dir, 'test.db'));
     const list = new SessionRegistry(own, { now: () => Date.now() });
     const made = new SessionPages(list, {
       now: () => Date.now(),
       clock: () => Date.now(),
-      computerStartedAt: 0,
+      computerStartedAt,
     });
     const routes = new PageRoutes(list, () => Date.now(), made);
     const told = new Map<string, SessionSummary[]>();
@@ -1360,6 +1360,52 @@ describe('what time alone changes', () => {
     expect(row(B)).toBeUndefined();
     vi.advanceTimersByTime(2 * MINUTE);
     expect(row(B)?.state).toBe('ended');
+  });
+
+  /** A session whose agent has asked for a permission a moment ago. */
+  const waits = (id: string) => [
+    ...works(id),
+    event(id, new Date(Date.now()).toISOString(), {
+      kind: 'permission.requested',
+      turnId: 't1',
+      toolName: 'Bash',
+      summary: 'Run the tests',
+    }),
+  ];
+
+  it('is said in the list and on an open page when a wait for the person is three days old', async () => {
+    const { list, pages: own, row, told } = running();
+    list.ingest(A, waits(A));
+    vi.advanceTimersByTime(3 * 24 * HOUR - MINUTE);
+    expect(row(A)).toMatchObject({ state: 'waits', waits: { for: 'permission' } });
+    const page = (await own.answer(A, undefined)) as SessionPage;
+    expect(page).toMatchObject({ state: 'waits', facts: { known: 'waits' } });
+    const before = told.get(A)?.length ?? 0;
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(told.get(A)?.length).toBeGreaterThan(before);
+    expect(row(A)).toMatchObject({ state: 'ended', waits: { for: 'permission' } });
+    const later = (await own.answer(A, page.version)) as SessionPage;
+    expect(later).toMatchObject({ state: 'ended', facts: { known: 'unanswered' } });
+  });
+
+  it('ends a wait when the computer was started again, and not when only Salidium was', () => {
+    const first = running();
+    first.list.ingest(A, waits(A));
+    vi.advanceTimersByTime(MINUTE);
+    expect(first.row(A)?.state).toBe('waits');
+    first.end();
+    vi.advanceTimersByTime(HOUR);
+
+    const again = running();
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(JSON.parse(must(store.pages.row(A)).json)).toMatchObject({ state: 'waits' });
+    again.end();
+    vi.advanceTimersByTime(HOUR);
+
+    // Nobody opens the session, and no entry comes.
+    const { row } = running(Date.now() - MINUTE);
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(row(A)).toMatchObject({ state: 'ended', waits: { for: 'permission' } });
   });
 
   it('leaves the record of a session alone that has to be read whole again first', () => {
