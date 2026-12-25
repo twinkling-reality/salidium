@@ -1,0 +1,60 @@
+name: macOS always-on mode
+
+# Walks through the login service and the menu bar program on a Mac that is thrown away afterwards:
+# install, update from the last release, a crash, a login, off and out. Nobody can do that on a Mac
+# that is in use, and the unit tests play launchctl and the Swift compiler. It takes minutes and
+# needs the npm registry, so it is no part of the checks that a pull request or a release waits for.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 7 * * *"
+  # GitHub starts a workflow by hand only once it is on the default branch. Until then, and to try a
+  # change of the walk, push to a branch with this name.
+  push:
+    branches: ["walk-macos-service"]
+
+concurrency:
+  group: macos-service-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  walk:
+    name: Install, update, crash, login and removal
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm build
+
+      - name: Pack this version
+        run: pnpm --filter salidium exec npm pack --pack-destination "$RUNNER_TEMP"
+
+      - name: Walk through always-on mode
+        run: >-
+          node scripts/walk-macos-service.mjs
+          --to "$(ls "$RUNNER_TEMP"/salidium-*.tgz)"
+          --out "$RUNNER_TEMP/walk"
+
+      - name: Upload the pictures of the menu bar
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-service-${{ github.run_id }}
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: ignore
+          retention-days: 7
