@@ -42,6 +42,8 @@ export function typedLine(
   const command = typedCommand(text);
   if (command !== undefined)
     return { command, words: `!${typedCommand(withoutProgramValues(text))}` };
+  // Without its end, a text would be tried once for each place where the first part can be over.
+  if (!text.endsWith('</bash-stderr>')) return undefined;
   const [, out, err] =
     /^<bash-stdout>([\s\S]*)<\/bash-stdout><bash-stderr>([\s\S]*)<\/bash-stderr>$/.exec(text) ?? [];
   if (out === undefined || err === undefined) return undefined;
