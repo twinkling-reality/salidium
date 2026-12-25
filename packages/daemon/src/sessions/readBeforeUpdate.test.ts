@@ -159,11 +159,28 @@ describe('what today’s rules withhold', () => {
     daemon?.registry.subscribeAnnouncements(({ id }) => {
       if (id === ID) asked.push(page());
     });
+    const [events, session] = [
+      vi.spyOn(store(), 'rewriteEvents'),
+      vi.spyOn(store(), 'rewriteSessionText'),
+    ];
+    const heard: number[] = [];
+    for (const [spy, write] of [
+      [events, SqliteStore.prototype.rewriteEvents],
+      [session, SqliteStore.prototype.rewriteSessionText],
+    ] as const)
+      spy.mockImplementation((...of: unknown[]) => {
+        heard.push(asked.length);
+        (write as (...of: unknown[]) => void).apply(store(), of);
+      });
     hasRead();
     await isGone();
-    const shown = await Promise.all(asked);
-    expect(shown.at(-1)).toContain('Tests');
-    expect(shown.at(-1)).not.toContain(WORD);
+    // It hears of it at the cleaning and not only when the session is renewed after all others.
+    const [before = 0, after = 0] = [heard[0], heard.at(-1)];
+    expect(after).toBe(before + 1);
+    for (const shown of await Promise.all(asked.slice(before))) {
+      expect(shown).toContain('Tests');
+      expect(shown).not.toContain(WORD);
+    }
   }, 20_000);
 
   it('is gone after a stop before the cleaning began', async () => {

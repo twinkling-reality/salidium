@@ -639,6 +639,15 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           err: String(err),
         });
       }
+      try {
+        // An open page asks again, and gets the cleaned texts.
+        registry.announce(sessionId);
+      } catch (err) {
+        log.warn('an open page was not told that its session is cleaned', {
+          sessionId,
+          err: String(err),
+        });
+      }
     },
   });
   /** An update that goes over the sessions twice is half done after the first time. */
