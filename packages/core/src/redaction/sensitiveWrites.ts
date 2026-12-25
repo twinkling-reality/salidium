@@ -65,7 +65,7 @@ interface Statement {
 
 /** Nothing is written into a file without one of these. */
 const MAY_WRITE =
-  />|\btee\b|\s-\w*i|--in-place|\*\*\* |\+\+\+ |write|append|put_contents|open|\b(?:mv|cp|dd|ed|ex|vim?|install)\b/i;
+  />|\btee\b|\s-\w*i|--in-place|\*\*\* |\+\+\+ |write|append|put_contents|dump|save|open|\b(?:mv|cp|dd|ed|ex|vim?|install)\b/i;
 const MAX_NESTED = 4;
 const OPENS = new Set(['if', 'for', 'while', 'until', 'case', 'select', '{']);
 const CLOSES = new Set(['fi', 'done', 'esac', '}']);
