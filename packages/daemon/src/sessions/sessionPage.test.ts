@@ -16,6 +16,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionFrom, type Tell } from '../../../core/src/testing/examplePagesBuilder.ts';
 import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
+import { computerStartedAt } from '../computerStart.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { PageRoutes } from '../server/pageRoutes.ts';
 import { PageTables } from '../storage/pageTables.ts';
@@ -1542,8 +1543,9 @@ describe('in a running daemon', () => {
     const id = `claude-code:${session}`;
     const file = join(project, `${session}.jsonl`);
 
-    // Now, because a session at work is one whose last entry is not long ago.
-    let time = Date.now() - 60_000;
+    // Now, because a session at work is one whose last entry is not long ago, and not from before the
+    // computer was started, which is less than a minute ago where GitHub runs this.
+    let time = Math.max(Date.now() - 60_000, computerStartedAt());
     let line = 0;
     const record = (more: object) => {
       time += 1_000;
