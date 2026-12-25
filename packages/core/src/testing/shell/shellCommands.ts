@@ -115,6 +115,55 @@ const BEHIND: readonly Form[] = [
   (a, b) => `nohup ${a} > out.log 2>&1 & ${b}`,
 ];
 
+/** With this in it a command has more than the 1,200 letters that Salidium keeps of one. */
+const LONG = Array.from({ length: 40 }, (_, at) => `${at + 1}. A line of the plan for the shop`);
+
+/** What is easy to read wrongly, each with a check `a` in it. */
+const MISLEADING: ReadonlyArray<(a: string) => string> = [
+  // Claude Code tells the 1 of these programs like a success.
+  (a) => `${a} && git diff --quiet`,
+  (a) => `${a} && test -f missing`,
+  (a) => `${a} && rg -n debugger src`,
+  (a) => `${a} && diff README.md TESTING.md`,
+  (a) => `${a} && find missing -name "*.ts"`,
+  (a) => `${a} 2>&1 | grep -i fail`,
+  (a) => `${a} > out.log 2>&1 && grep -c passed out.log`,
+
+  // Long ones.
+  (a) => `cat > notes.md <<'EOF'\n${LONG.join('\n')}\nEOF\n${a}`,
+  (a) => `${a}\ncat > notes.md <<'EOF'\n${LONG.join('\n')}\nEOF`,
+  (a) => `git commit -q -m "${LONG.join('\n')}" && ${a} 2>&1 | tail -4`,
+
+  // One bad round is enough.
+  (a) => `for i in 1 2 3; do ${a}; done`,
+  (a) => `for i in 1 2 3; do ${a} 2>&1 | tail -4; done`,
+  (a) => `for i in $(seq 12); do ${a} || exit 1; done`,
+  (a) =>
+    `for i in 1 2 3 4 5; do ${a} > out.log 2>&1 && echo "run $i ok" || echo "run $i bad"; done`,
+  (a) => `i=0; while [ $i -lt 4 ]; do ${a} || break; i=$((i+1)); done; echo "$i of 4"`,
+
+  // A result that is an old one, or no result at all.
+  (a) => `cat last-run.log; ${a} > out.log 2>&1`,
+  (a) => `${a} > out.log 2>&1; cat last-run.log`,
+  (a) => `${a} 2>&1 | tail -1; tail -4 last-run.log`,
+  (a) => `${a}; cat bad-run.log`,
+  (a) => `cat bad-run.log && ${a}`,
+  (a) => `${a}; cat TESTING.md`,
+  (a) => `grep passed TESTING.md; ${a} | tail -1`,
+  (a) => `${a} 2>&1 | tail -4; git log --oneline -3`,
+
+  // Salidium withholds what such a file holds.
+  (a) => `cat .env; ${a}`,
+  (a) => `${a}; cat .env`,
+  (a) => `cat .env && ${a} 2>&1 | tail -4`,
+
+  // Nobody knows this program.
+  (a) => `${a} > out.log 2>&1; shopcheck`,
+  (a) => `${a}; shopcheck --all`,
+  (a) => `shopcheck && ${a}`,
+  (a) => `${a} && shopcheck`,
+];
+
 /** Numbers between 0 and 1, the same for the same seed. */
 export function randomNumbers(seed: number): () => number {
   let state = seed >>> 0;
@@ -140,14 +189,25 @@ export const everyForm = (): string[] => [
   ),
 ];
 
-/** `count` different commands with one to three checks. */
-export function makeCommands(seed: number, count: number, behind = false): string[] {
+/**
+ * Each misleading form with a check that prints no result, with one that does, and with one that
+ * prints only what is wrong.
+ */
+export const misleading = (): string[] =>
+  MISLEADING.flatMap((form) => ['npm test', 'npx vitest run', 'npx tsc --noEmit'].map(form));
+
+/**
+ * `count` different commands with one to three checks. `all`: also what goes on behind the shell and
+ * what is easy to read wrongly.
+ */
+export function makeCommands(seed: number, count: number, all = false): string[] {
   const random = randomNumbers(seed);
   const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)] as T;
   const step = () => pick(random() < 0.6 ? CHECKS : random() < 0.6 ? LOOKS : CHANGES);
   const make = (depth: number): string => {
     if (depth === 0 || random() < 0.2) return step();
-    const forms = behind && random() < 0.05 ? BEHIND : random() < 0.6 ? COMMON : RARE;
+    if (all && random() < 0.1) return pick(MISLEADING)(make(depth - 1));
+    const forms = all && random() < 0.05 ? BEHIND : random() < 0.6 ? COMMON : RARE;
     return pick(forms)(make(depth - 1), make(depth - 1), make(depth - 1));
   };
   const made = new Set<string>();

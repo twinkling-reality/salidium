@@ -33,7 +33,8 @@ const lines = (...all: string[]) => `${all.join('\n')}\n`;
 const script = (name: string) => lines('', `> shop@1.0.0 ${name}`, `> run ${name}`, '');
 
 const took = ['   Start at  15:35:50', '   Duration  293ms (tests 5ms)', ''];
-const VITEST = {
+/** What vitest prints, by how it ends. */
+export const VITEST = {
   pass: lines(' Test Files  1 passed (1)', '      Tests  12 passed (12)', ...took),
   fail: lines(' Test Files  1 failed (1)', '      Tests  1 failed | 11 passed (12)', ...took),
   limit: lines('ERROR: Coverage for lines (41%) does not meet global threshold (80%)'),
@@ -263,6 +264,20 @@ export const STAND_INS: readonly StandIn[] = [
       quiet,
     },
   },
+  // The words of a commit that sound like a result.
+  { calls: ['git log*'], ends: { ok: { exit: 0, out: lines('1a2b3c4 Repair 2 failed tests') } } },
+  // A program that nobody knows, with a result of its own.
+  {
+    calls: ['shopcheck*'],
+    ends: {
+      ok: { exit: 0, out: lines('12 passed') },
+      fail: { exit: 1, out: lines('1 failed, 11 passed') },
+    },
+  },
+  {
+    calls: ['rg *'],
+    ends: { found: { exit: 0, out: lines('src/a.ts:1:one') }, nothing: { exit: 1 } },
+  },
   // Steps around the checks. A script in the command itself does what its words say.
   ...['src/a.ts', 'src/b.ts'].map((file) => ({
     calls: ['python* -[c ]*', 'node -*'].flatMap((script) => [
@@ -294,7 +309,7 @@ export const STAND_INS: readonly StandIn[] = [
 
 /** The names under which the one program below stands in the first folder of PATH. */
 export const NAMES =
-  'npm npx pnpm yarn bun bunx node deno turbo vitest jest playwright pytest python python3 unittest go cargo tsc mypy eslint biome make mvn gradle gradlew git docker ssh gofmt prettier timeout sudo gen.sh check.sh'.split(
+  'npm npx pnpm yarn bun bunx node deno turbo vitest jest playwright pytest python python3 unittest go cargo tsc mypy eslint biome make mvn gradle gradlew git docker ssh gofmt prettier timeout sudo gen.sh check.sh rg shopcheck'.split(
     ' ',
   );
 

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { holdToCeilings } from '../ceilings.ts';
 import { KNOWN_FAULTS, knownFaultOf } from './knownFaults.ts';
-import { everyForm, makeCommands } from './shellCommands.ts';
+import { everyForm, makeCommands, misleading } from './shellCommands.ts';
 import { Machine, type Way } from './shellRuns.ts';
 import { type Finding, judge } from './shellTruth.ts';
 
@@ -58,7 +58,7 @@ describe.skipIf(process.platform !== 'darwin')(
 
     // What goes on behind a shell comes in another order now and then, on a Mac with much to do.
     it('says nothing false that is new, and nothing more often than it did', { retry: 2 }, () => {
-      const others = [...everyForm(), ...makeCommands(1, 60)];
+      const others = [...everyForm(), ...makeCommands(1, 60), ...misleading()];
       const list: Array<readonly [string, Way]> = [
         ...KNOWN_FAULTS.map(({ command, way }) => [command, way ?? 'claude in zsh'] as const),
         ...others.map(

@@ -14,7 +14,15 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { type Ending, NAMES, PROGRAM, SOURCES, STAND_INS, type StandIn } from './standIns.ts';
+import {
+  type Ending,
+  NAMES,
+  PROGRAM,
+  SOURCES,
+  STAND_INS,
+  type StandIn,
+  VITEST,
+} from './standIns.ts';
 
 /** The project as a command and the record name it. The folder it really runs in stands behind it. */
 export const PROJECT = '/repo/shop';
@@ -81,10 +89,20 @@ const goesOnIn = (command: string) => BEHIND.test(command) || /[<>]\(/.test(comm
 /** What `time` measures. It is never the same twice, and says nothing about a check. */
 const MEASURED = /[\d.]+s user [\d.]+s system \d+% cpu [\d.:]+ total|\d+m[\d.]+s$/gm;
 
-/** The project: scripts that start their stand-in, and files with one line. */
+/** The project: scripts that start their stand-in, and files. */
 const FOLDERS = ['src', 'api', 'scripts'];
 const SCRIPTS = ['gradlew', 'scripts/gen.sh', 'scripts/check.sh'];
-const FILES = { 'src/a.ts': 'one\n', 'src/b.ts': 'two\n', 'README.md': 'shop\n' };
+const FILES = {
+  'src/a.ts': 'one\n',
+  'src/b.ts': 'two\n',
+  'README.md': 'shop\n',
+  // Results of another day, and words that sound like one.
+  'last-run.log': VITEST.pass,
+  'bad-run.log': VITEST.fail,
+  'TESTING.md': 'A good run ends with "12 passed". Last week 2 tests failed.\n',
+  // Made up. Salidium withholds what a command prints of such a file.
+  '.env': 'SHOP_KEY=made-up-0123456789abcdef\n',
+};
 
 const only = (folder: string) =>
   `(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users"))

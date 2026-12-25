@@ -78,6 +78,21 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
       form.startsWith('claude') && toldByClaude(command, run.exit) !== run.exit,
   },
   {
+    name: 'an old pass that stands in a file is that of the check',
+    group: 'falseGood',
+    about: 'check',
+    command: 'npm test > out.log 2>&1; cat last-run.log',
+    when: /last-run\.log|TESTING\.md/,
+  },
+  {
+    name: 'what a program that nobody knows prints is the pass of a check',
+    group: 'falseGood',
+    about: 'check',
+    command: 'npm test; shopcheck --all',
+    when: /shopcheck/,
+    and: (finding) => !ended(finding).includes('limit'),
+  },
+  {
     name: 'a limit for coverage that was missed is cut from the output',
     group: 'falseGood',
     about: 'check',
@@ -232,6 +247,13 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     way: 'codex in bash',
     when: /cd /,
     and: ({ run }) => /line \d+: cd: /.test(run.output) && run.calls.length === 0,
+  },
+  {
+    name: 'an old failure that stands in a file is that of the check',
+    group: 'falseBad',
+    about: 'check',
+    command: 'npm test; cat bad-run.log',
+    when: /bad-run\.log/,
   },
   {
     name: 'a printed failure is that of a check that Salidium does not see',
