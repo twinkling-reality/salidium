@@ -100,6 +100,8 @@ function forget(isGone: (hit: Found['hits'][number]) => boolean): void {
 const GATHER = 50;
 /** After an answer that is not the last word, the next question comes so much later. */
 const READING = 5_000;
+/** And so long after a session came or went that the list had left out, because many can do so at once. */
+const COUNTING = 1_000;
 /** A window that nobody sees any more keeps its stream so long, for a quick look at another one. */
 const UNSEEN = 10_000;
 /**
@@ -159,6 +161,13 @@ export function followLines(
         if (one && !sessions[id] && (lastOf(one) ?? '') < (lastOf(oldest) ?? '')) told.delete(id);
     order();
     take(told);
+    const { sessions: now } = useAppStore.getState();
+    const strange = [...told].filter(([id, one]) => !sessions[id] && (!one || now[id])).length;
+    if (useList.getState().hidden > 0 && strange > 0) {
+      // Most of them are among those that the list left out, and only the daemon knows about a new one.
+      useList.setState(({ hidden }) => ({ hidden: Math.max(0, hidden - strange) }));
+      askLater(COUNTING);
+    }
     forget(({ id }) => told.has(id) && !told.get(id));
     told = new Map();
   };
@@ -170,8 +179,9 @@ export function followLines(
   const ask = async () => {
     question += 1;
     const mine = question;
-    clearTimeout(reading);
     show();
+    clearTimeout(reading);
+    reading = undefined;
     since = new Map();
     let lines: SessionLines | undefined;
     try {
@@ -205,8 +215,8 @@ export function followLines(
     useAppStore.getState().setDaemonError(undefined);
     if (useList.getState().waiting > 0) askLater();
   };
-  const askLater = () => {
-    if (close) reading = setTimeout(() => void ask(), READING);
+  const askLater = (after = READING) => {
+    if (close) reading ??= setTimeout(() => void ask(), after);
   };
 
   const connect = () => {
@@ -229,6 +239,7 @@ export function followLines(
       close = undefined;
       isOver = true;
       clearTimeout(reading);
+      reading = undefined;
       stop();
     };
   };

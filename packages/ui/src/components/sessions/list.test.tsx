@@ -724,6 +724,27 @@ describe('how the list follows the daemon', () => {
     expect(useAppStore.getState().sessions.old).toBeUndefined();
   });
 
+  it('says the right number when one that it leaves out goes on, or is deleted', async () => {
+    const page = await open([exampleSummary(passed), exampleSummary(failed)], { total: 561 });
+    const says = (n: number) => textOf(page.html()).includes(say.many(n, 'session'));
+    expect(says(561)).toBe(true);
+    // At once, and also after the next answer. A new one counts with that.
+    await act(async () => page.daemon.change(example('old', { lastEventAt: EXAMPLE_NOW })));
+    await page.until(() => 'old' in useAppStore.getState().sessions);
+    expect(says(561)).toBe(true);
+    expect(page.daemon.asked).toHaveLength(1);
+    page.daemon.total = 562;
+    await act(async () => page.daemon.change(example('new', { lastEventAt: EXAMPLE_NOW })));
+    await page.until(() => says(562));
+    expect(page.daemon.asked).toHaveLength(2);
+    page.daemon.total = 561;
+    await act(async () => page.daemon.remove('one that it leaves out'));
+    await page.until(() => says(561));
+    expect(page.daemon.asked).toHaveLength(2);
+    await page.until(() => page.daemon.asked.length === 3);
+    expect(says(561)).toBe(true);
+  });
+
   it('moves a session at work only when its group changes', async () => {
     const works = (id: string, minutes: number): SessionSummary => ({
       ...exampleSummary(atWork),
