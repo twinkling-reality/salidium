@@ -34,13 +34,19 @@ export function Story() {
       </section>
 
       <section className="products site-frame" aria-label="Products">
+        <p className="products-note">
+          <span className="is-moving">The animation above illustrates</span>
+          <span className="is-still">The pictures above illustrate</span> one example session. For your own sessions,
+          Salidium lists the changed files with their lines, the checks that ran, and what changed after them. Written
+          explanations are optional and use a model you choose.
+        </p>
         <article className="product">
           <span className="product-picture">
             {(["light", "dark"] as const).map((theme) => (
               <img
                 className={`shot shot-${theme}`}
                 src={`/docs/${sessions[theme]}`}
-                alt="Salidium Sessions: the list of sessions beside the report of one"
+                alt="The page of one session in Salidium: the request, and the first sentence of what the agent answered"
                 width={sessions.width}
                 height={sessions.height}
                 loading="lazy"
@@ -60,7 +66,7 @@ export function Story() {
           <span className="product-picture product-picture--live">
             <img
               src="/live-hud-static.png"
-              alt="Salidium Live over a code editor"
+              alt="Salidium Live: a question about the code, the answer, and the code it speaks of"
               width={1040}
               height={780}
               loading="lazy"

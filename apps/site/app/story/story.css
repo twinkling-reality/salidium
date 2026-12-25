@@ -70,6 +70,21 @@
   pointer-events: none;
 }
 
+.products-note {
+  grid-column: 1 / -1;
+  max-width: 46rem;
+  margin: 0 0 24px;
+  color: var(--site-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+:root:not([data-motion]) .products-note .is-moving,
+:root[data-motion] .products-note .is-still {
+  display: none;
+}
+
 .product {
   padding: 10px 10px 14px;
   border: 1px solid var(--dock-border);
@@ -155,7 +170,8 @@
   font-weight: 400;
 }
 
-:root[data-motion] .ending-top > * {
+/* The lines fall past what is said here, and leave it room. */
+:root[data-motion] :is(.products-note, .ending-top > *) {
   border-radius: 99px;
   background-color: var(--site-bg);
   box-shadow: 0 0 24px 34px var(--site-bg);

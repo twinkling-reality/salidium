@@ -16,7 +16,7 @@ const card = {
   url: "/card.png",
   width: 2400,
   height: 1260,
-  alt: "A Salidium report for Fix double charges on checkout retry. The verdict reads 4 files changed, unverified, with two files changed after the last passing check, and two things to review.",
+  alt: "The page of one session in Salidium, Fix double charges on checkout retry: the request, the answer of the agent, and what Salidium recorded.",
 };
 
 export const metadata: Metadata = {
