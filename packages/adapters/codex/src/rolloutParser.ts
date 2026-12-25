@@ -148,6 +148,8 @@ export class CodexRolloutParser implements RecordParser {
    * older rollouts.
    */
   private itemBased = false;
+  /** Code cells stored as commands whose script works on a sensitive file. */
+  private readonly withheldCells = new Set<string>();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -609,9 +611,13 @@ export class CodexRolloutParser implements RecordParser {
             });
             return [];
           }
+          // A script can put a value into a name first and build its command from that.
+          const isWithheld =
+            cmds.length === 0 && codeCellTexts(input).some((text) => touchesSensitiveText(text));
+          if (isWithheld) this.withheldCells.add(callId);
           const command = cmds.length
             ? cmds.join(' && ')
-            : (input.trim().split('\n')[0] ?? 'code cell');
+            : ((isWithheld ? undefined : input.trim().split('\n')[0]) ?? 'code cell');
           const call: ToolInput = {
             kind: 'command',
             command,
@@ -1285,7 +1291,7 @@ export class CodexRolloutParser implements RecordParser {
       result: {
         kind: 'command',
         exit: parsed.exit,
-        outputExcerpt: ex.text,
+        outputExcerpt: this.withheldCells.has(callId) ? SUPPRESSED : ex.text,
         outputChars: parsed.body.length,
         truncated: ex.truncated || parsed.truncated,
       },

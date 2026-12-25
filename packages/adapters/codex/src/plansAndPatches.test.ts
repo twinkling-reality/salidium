@@ -310,3 +310,39 @@ describe('a session that hooks and the rollout both report', () => {
     expect(reduce(events).model).toBe('a');
   });
 });
+
+describe('a code cell of a version that names no commands', () => {
+  const stored = (script: string, printed: string) =>
+    parse([
+      custom('c1', 'exec', script),
+      output('c1', `Script running with cell ID 7\nWall time 1 seconds\nOutput:\n${printed}`),
+      [
+        'response_item',
+        { type: 'function_call', call_id: 'w', name: 'wait', arguments: '{"cell_id":"7"}' },
+      ],
+      ['response_item', { type: 'function_call_output', call_id: 'w', output: DONE + printed }],
+    ]);
+  const script = (file: string) =>
+    [
+      'const title = "MANGO";',
+      `const cmd = ["echo", "ROUTE=" + title, ">> ${file}; cat ${file}"].join(" ");`,
+      'text(await tools.exec_command({ cmd }));',
+    ].join('\n');
+
+  it('leaves neither its script nor its output when it works on a sensitive file', () => {
+    const events = stored(script('.env'), 'ROUTE=MANGO');
+    expect(events.map((event) => event.kind)).toEqual(
+      stored(script('a.txt'), 'ROUTE=MANGO').map((event) => event.kind),
+    );
+    expect(JSON.stringify(events)).not.toContain('MANGO');
+    expect(events.find((event) => event.kind === 'tool.called')).toMatchObject({
+      input: { kind: 'command', command: 'code cell' },
+    });
+  });
+
+  it('is stored by the first line of its script otherwise', () => {
+    const events = JSON.stringify(stored(script('a.txt'), 'ROUTE=MANGO'));
+    expect(events).toContain('const title');
+    expect(events).toContain('ROUTE=MANGO');
+  });
+});

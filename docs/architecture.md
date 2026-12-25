@@ -434,8 +434,8 @@ when a command reads it; PowerShell, `cmd` and interpreter readers (`python -c`,
 recognized; `yq` given only a file (`yq secrets.yaml`, `yq .env`, its expression left out) is read as given an expression;
 Claude Code's Grep `glob` argument and `git show :0:.env` are not checked; a password made only of
 letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code; a Codex
-code cell that version 0.9.0 or an older one stored keeps its output when none of its commands was
-recorded, because nothing in the store says what ran in it; an ordinary word that a command wrote stays
+code cell that version 0.9.0 or an older one stored keeps its output, and the first line of its script,
+when none of its commands was recorded, because nothing in the store says what ran in it; an ordinary word that a command wrote stays
 in its output when its setting is not named beside it, and so does any value when the daemon restarts
 between a command and its result and no hook repeats the command. Recognizing printing commands from a
 list of readers is the weaker design; an allowlist of commands known not to print files would be
