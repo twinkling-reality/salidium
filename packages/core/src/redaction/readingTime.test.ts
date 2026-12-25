@@ -95,7 +95,7 @@ describe('the time a rule takes grows with the text and not with its square', ()
       'parts of a name in a script',
       (n) =>
         withoutSensitiveWrites(
-          `node <<'A'\nx${'.b'.repeat(n / 2)} = 1;\nfs.writeFileSync('.env', x);\nA`,
+          `node <<'A'\nx${'.b'.repeat(n / 2)} = 1;\nfs.writeFileSync('.env', 'a b');\nA`,
         ),
     ],
     ['open brackets', (n) => withoutSensitiveWrites(`${'echo "$('.repeat(n / 8)}> .env`)],
