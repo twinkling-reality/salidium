@@ -76,9 +76,11 @@ export const saidAtEnd = ({ turns }: Request, { ends }: Told): Said[] =>
 /** How a request ended whose last work has no answer. */
 function endOf(last: Turn | undefined): PageTurn['end'] {
   const over = last?.endedAt && !last.endInferred ? { at: last.endedAt } : {};
-  if (last?.outcome === 'interrupted' && !last.endInferred) return { how: 'stopped', ...over };
-  if (last?.outcome === 'failed')
-    return { how: 'error', ...over, ...(last.error ? { error: last.error } : {}) };
+  const error = last?.error ? { error: last.error } : {};
+  // Codex calls an ordinary stop so. Any other reason is not the person.
+  if (last?.outcome === 'interrupted' && !last.endInferred)
+    return { how: 'stopped', ...over, ...(last.error === 'interrupted' ? {} : error) };
+  if (last?.outcome === 'failed') return { how: 'error', ...over, ...error };
   return { how: 'silent', ...over };
 }
 

@@ -79,7 +79,7 @@ const grouped = new Intl.NumberFormat('en-GB');
 /** A number of things, as it is read: 5,000. */
 const num = (n: number) => grouped.format(n);
 /** `vitest run` says itself that it is a run. */
-const runOf = (check: string) => cut(check.endsWith(' run') ? check : `run of ${check}`, 38);
+const runOf = (check: string) => `${check.endsWith(' run') ? '' : 'run of '}${cut(check, 60)}`;
 const many = (n: number, one: string) => `${num(n)} ${n === 1 ? one : `${one}s`}`;
 const both = (list: readonly string[]) =>
   list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list.join('');
@@ -182,11 +182,14 @@ export const LABELS = labels as { readonly [name in keyof typeof labels]: Senten
 /** Its first sentence when nothing is missing. The question asks for these words. */
 const CALM = 'I found nothing missing from what you asked for.';
 
-/** Words that not everybody knows, each with the forms in which it is written. */
+/**
+ * Words that not everybody knows. Each is explained only in the forms and beside the words that make its meaning certain. Where
+ * another meaning is possible, as in a skipped file or a commit of a database, it stays unexplained.
+ */
 const EXPLAINED: Array<[word: string, forms: string, meaning: string]> = [
   [
     'idempotency key',
-    'idempotency key',
+    'idempotency keys?',
     'A unique value sent with a request, so that a repeated request takes effect only once.',
   ],
   [
@@ -197,7 +200,7 @@ const EXPLAINED: Array<[word: string, forms: string, meaning: string]> = [
   ['dedup', 'dedup\\w*', 'Deduplication: removing repeated copies of the same data.'],
   [
     'compaction',
-    'compact(?:ion|ed|ing)',
+    'compaction',
     'Rewriting stored data so that it contains only what is still needed.',
   ],
   [
@@ -205,33 +208,48 @@ const EXPLAINED: Array<[word: string, forms: string, meaning: string]> = [
     'stderr',
     'Standard error: the stream to which a program writes warnings and errors, separate from its results.',
   ],
-  ['mock', 'mocks?', 'A simulated replacement for a real component, used in tests.'],
   [
-    'snapshot',
-    'snapshots?',
-    'A stored output that a test compares with the current one. The test fails when they differ.',
+    'snapshot test',
+    'snapshot tests?',
+    'A test that compares an output with a stored one. It fails when they differ.',
   ],
   [
-    'flaky',
-    'flak[ey]\\w*',
+    'flaky test',
+    'flak(?:y|ey) (?:\\w+ )?tests?|tests? (?:is|are|was|were) flak(?:y|ey)',
     'A test that passes in some runs and fails in others although nothing was changed.',
   ],
-  ['skipped', 'skipped', 'A test that was excluded from the run. It neither passed nor failed.'],
-  ['baseline', 'baseline', 'The result measured before a change, used for comparison.'],
-  ['end-to-end', 'end-to-end', 'Tests that exercise the complete system the way a user would.'],
-  ['float', 'floats?', 'A floating-point number: a decimal that is stored only approximately.'],
+  [
+    'skipped',
+    '\\d+ passed[^.\\n]{0,40} \\d+ skipped|\\d+ (?:skipped tests?|tests? (?:(?:is|are|was|were) )?skipped)',
+    'A test that was excluded from the run. It neither passed nor failed.',
+  ],
+  [
+    'baseline',
+    'baseline (?:results?|runs?|measurements?)|(?:against|compared (?:with|to)) (?:the |a )?baseline',
+    'The result measured before a change, used for comparison.',
+  ],
+  [
+    'end-to-end test',
+    'end-to-end tests?',
+    'A test that exercises the complete system the way a user would.',
+  ],
   [
     'gitignored',
     'gitignored?',
     'Excluded from Git by a rule in .gitignore, so it is not part of any commit.',
   ],
   ['changelog', 'changelog', 'The list of changes in each version.'],
-  ['dependencies', 'dependenc(?:y|ies)', 'External packages that the project needs.'],
   ['JSON', 'JSON', 'A text format for structured data that programs exchange.'],
   ['CSV', 'CSV', 'A text format for tables, with one line for each row.'],
   [
     'commit',
-    'commit(?:ted|s)?',
+    [
+      '(?:git|an?|the|this|one|each|every|no|last|first|\\d+) commits?(?! (?:an?|the|of) )',
+      'commit [0-9a-f]{7,40}',
+      'uncommitted (?:changes?|files?|work)',
+      '(?:changes?|work|fix(?:es)?|code|files?|nothing|everything) (?:is|are|was|were|has been|have been) (?:(?:not|now|also|all|already) )*committed',
+      'committed (?:and|or) pushed',
+    ].join('|'),
     'A saved state of the project in Git, with a message. Before a commit, a change exists only in the files.',
   ],
 ];
@@ -614,7 +632,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     lastRun({ runs, more }: Facts) {
       const n = runs.length + more;
       if (!n) return undefined;
-      return s(n === 1 ? 'Last run' : `Last run of each of these ${num(n)} commands`);
+      // A later one without a result stands below, so what is here is not the last.
+      const isLast = !runs.some((run) => run.again);
+      if (n === 1) return s(isLast ? 'Last run' : 'Last run with a result');
+      return s(`Last ${isLast ? 'run' : 'result'} of each of these ${num(n)} commands`);
     },
     /** The numbers of a run, or how it ended, or that no result is recorded. */
     result,
@@ -656,7 +677,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     claim: ({ claim }: Facts) =>
       claim &&
       s(
-        `The agent reports passing tests: “${claim.quote}” No passing run is recorded in this session.`,
+        `The agent reports passing tests: “${inOneLine(claim.quote)}” No passing run is recorded in this session.`,
       ),
     cutOff: ({ cut: n }: Facts) =>
       n
@@ -720,7 +741,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         list.some((one) => one.tree === 'other') && 'in another working tree of this repository',
       ];
       const where = [here, there].filter(Boolean).join(' and ');
-      return s(`Changed later by another session ${where}, most recently ${at(last, shown)}.`);
+      const by = new Set(list.map((one) => one.session)).size;
+      return s(
+        `Changed later by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where}, most recently ${at(last, shown)}.`,
+      );
     },
     /**
      * On the press that copies what runs the checks of one group again. `entire`: more than the piece
@@ -821,9 +845,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     plan({ plan }: Facts) {
       if (!plan) return undefined;
       const left = plan.all - plan.done - plan.open.length;
-      const open = [...plan.open.map((one) => `“${one}”`), ...(left > 0 ? [`${left} more`] : [])];
+      const open = [
+        ...plan.open.map((one) => `“${inOneLine(one)}”`),
+        ...(left > 0 ? [`${num(left)} more`] : []),
+      ];
+      const rest = open.length ? ` Not marked: ${both(open)}.` : '';
+      if (plan.all === 1)
+        return s(
+          `The agent ${plan.done ? 'marked' : 'did not mark'} the only step in its plan as complete.${rest}`,
+        );
       return s(
-        `The agent marked ${plan.done} of the ${many(plan.all, 'step')} in its plan as complete.${open.length ? ` Not marked: ${both(open)}.` : ''}`,
+        `The agent marked ${num(plan.done)} of the ${num(plan.all)} steps in its plan as complete.${rest}`,
       );
     },
 
@@ -894,7 +926,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     came: ({ heard }: PageTurn) =>
       heard &&
       s(
-        `Another agent answered after ${heard.seconds} seconds${heard.model ? `, ${heard.model}` : ''}`,
+        `Another agent answered after ${many(heard.seconds, 'second')}${heard.model ? `, ${heard.model}` : ''}`,
       ),
     /** Over every answer to the question, before its first word. */
     limit: ({ heard }: PageTurn) =>
@@ -927,7 +959,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** At the place where a recorded text has a hole. */
     gap: ({ n }: { n: number }) => s(missing(n)),
     /** The rest of a text that the page did not take along, on a press. */
-    left: ({ left }: Words) => (left ? s(`Show ${num(left)} more characters`) : undefined),
+    left: ({ left }: Words) => (left ? s(`Show ${many(left, 'more character')}`) : undefined),
     /** Over the other changed files, when some stand under the title above. */
     earlier: (files: readonly ChangedFile[]) =>
       files.some((one) => one.late) && files.some((one) => !one.late)
@@ -1048,7 +1080,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         {
           waiting: 'Waiting for you',
           holds: 'The answer contains a question',
-          unanswered: 'Ended without an answer',
+          // Some gave a first account and broke off later.
+          unanswered: 'No final answer recorded',
           red: 'A check failed',
           behindRun: 'Files changed after a check',
           atWork: 'Working',
@@ -1152,10 +1185,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ? s(`${printed(text)}${text.tail ? '' : ', as far as it was recorded'}:`)
         : undefined,
     /** Over what another agent gets to go on with. It orders nothing. */
-    forAgent: ({ cwd, branch }: SessionPage) =>
-      s(
-        `An AI agent worked in ${cwd}${branch ? `, on branch ${branch}` : ''}. Below are the last request, its answer and what Salidium recorded.`,
-      ),
+    forAgent({ cwd, branch, turns }: SessionPage) {
+      const last = turns.at(-1);
+      const below = [
+        ...(last?.asked || last?.added.length ? ['the last request'] : []),
+        ...(last?.answer ? [last.asked ? 'its answer' : 'the last answer'] : []),
+        'what Salidium recorded',
+      ];
+      return s(
+        `An AI agent worked in ${inOneLine(cwd)}${branch ? `, on branch ${branch}` : ''}. Below ${below.length > 1 ? 'are' : 'is'} ${both(below)}.`,
+      );
+    },
     /**
      * The question to another agent, word for word the one that was measured. Only when the
      * conversation is not kept in a file, the second sentence is another one, and the requests and

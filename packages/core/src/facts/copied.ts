@@ -1,4 +1,4 @@
-import type { After, OtherChange, Run, SessionPage } from '@salidium/protocol';
+import type { After, OtherChange, PageTurn, Run, SessionPage } from '@salidium/protocol';
 import { inOneLine, near, visible } from './answerText.ts';
 import { LABELS, reportOf, runGroups, type Say, type Sentence, textOf } from './words.ts';
 
@@ -65,11 +65,14 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
         ]
       : [];
   const ended = (text: string | undefined) => text && `${text}.`;
-  const theirs = (list: readonly OtherChange[]) =>
+  const theirs = (list: readonly OtherChange[], more = 0) =>
     named(
       say.other(list, shown),
       list.map((one) => one.path),
+      say.andMore(more, 'file'),
     );
+  const andMore = (...rest: Parameters<Say['andMore']>) =>
+    [say.andMore(...rest)].flatMap((text) => text ?? []);
   const run = (one: Run) => [
     `${inOneLine(one.command)}, ${say.moment(one.at, shown)}: ${say.result(one)}`,
     ...say.notes(page, one),
@@ -86,12 +89,17 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       say.gone(after, runs),
       after.changed.filter((one) => one.gone).map((one) => one.path),
     ),
-    ...named(say.perhaps(after.perhaps, true), after.perhaps),
+    ...named(
+      say.perhaps(after.perhaps, true),
+      after.perhaps,
+      say.andMore(after.less?.perhaps ?? 0, 'file'),
+    ),
     ...named(
       say.wrote(after.wrote, true),
       after.wrote.map((one) => near(one.what, page)),
+      say.andMore(after.less?.wrote ?? 0, after.wrote.some((one) => one.tool) ? 'step' : 'command'),
     ),
-    ...theirs(after.others),
+    ...theirs(after.others, after.less?.others),
     ...[say.held(after)].flatMap((text) => text ?? []),
   ];
   const row = (label: string, ...values: Array<string | undefined>) => {
@@ -101,15 +109,17 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
   return [
     say.recorded(page),
     ...facts.pauses.map((one) => say.hole(page, one)),
+    ...andMore(facts.less?.pauses ?? 0, 'pause'),
     ...[say.none(facts), say.lastRun(facts)].flatMap((text) => text ?? []),
     ...runGroups(facts).flatMap((group) => [
       ...group.runs.flatMap(run),
       ...later(group.after, group.runs.length),
     ]),
-    ...[say.andMore(facts.more, 'check')].flatMap((text) => text ?? []),
+    ...andMore(facts.more, 'check'),
     ...facts.started.map((one) => `${inOneLine(one.label)}: ${say.started(page, one)}`),
+    ...andMore(facts.less?.started ?? 0, 'check'),
     ...facts.apart.map((one) => say.tried(one, shown)),
-    ...theirs(facts.others),
+    ...theirs(facts.others, facts.less?.others),
     ...[say.uncompared(facts)].flatMap((text) => text ?? []),
     ...[say.cutOff(facts)].flatMap((text) => text ?? []),
     ...facts.numbers.flatMap((one, index) => [
@@ -118,6 +128,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       `${say.line('before')}: ${inOneLine(one.before)}`,
       `${say.line('now')}: ${inOneLine(one.now)}`,
     ]),
+    ...andMore(facts.less?.numbers ?? 0, 'number'),
     ...row(
       LABELS.changed,
       ended(
@@ -147,9 +158,25 @@ export function copiedRecord(say: Say, page: SessionPage): string {
 
 const NAMES = 40;
 
+/** Whether the agent still works or waits, and how it ended without coming to an end, with its last words. */
+function howItStands(say: Say, page: SessionPage, last: PageTurn | undefined): string[] {
+  const { waits } = page;
+  const quoted = (title: string | undefined, ...words: Array<string | undefined>) => {
+    const text = words.filter(Boolean).join('\n');
+    return title ? [text ? `${title}:\n${text}` : `${title.replace(/\.$/, '')}.`] : [];
+  };
+  return [
+    ...quoted(say.works(page)),
+    ...quoted(say.waits(page), waits?.words, waits?.command),
+    ...(last ? quoted(say.ended(page, last)?.replace(/\.$/, ''), last.end?.error) : []),
+    ...(last?.spoke ? quoted(say.spoke(last), textOf(last.spoke)) : []),
+  ];
+}
+
 /**
- * What another agent needs to go on: the last request, the last answer and the recorded facts. It
- * says what was recorded and orders nothing, because no rule knows what is left to do.
+ * What another agent needs to go on: the last request, the last answer, how the first agent stands
+ * and the recorded facts. It says what was recorded and orders nothing, because no rule knows what
+ * is left to do.
  */
 export function copiedForAgent(say: Say, page: SessionPage): string {
   const last = page.turns.at(-1);
@@ -161,6 +188,7 @@ export function copiedForAgent(say: Say, page: SessionPage): string {
     last?.asked && `${say.asked(page, last)}:\n${textOf(last.asked)}`,
     ...(last?.added.map((one) => `${say.added(last, one)}:\n${textOf(one)}`) ?? []),
     last?.answer ? `${say.answered(last)}:\n${reportOf(last)}` : last && say.silent(last),
+    ...howItStands(say, page, last),
     recordedLines(say, page).join('\n'),
     names.length ? `${LABELS.files}:\n${[...names, ...(more ? [more] : [])].join('\n')}` : '',
   ]);

@@ -713,6 +713,21 @@ describe('the state of a session', () => {
     expect(end('failed', undefined, 'API Error: 529')).toMatchObject({
       end: { how: 'error', error: 'API Error: 529' },
     });
+    // Codex names a reason. Only the ordinary one is the person.
+    const stopped = (reason?: string) => {
+      const page = pageFrom((b) => [
+        b.turnStarted('Go'),
+        b.turnEnded(undefined, 'interrupted', reason),
+      ]);
+      const [turn] = page.turns;
+      return [turn && say.ended(page, turn), turn?.end?.error];
+    };
+    expect(stopped()).toEqual(['You stopped the agent at 10:30.', undefined]);
+    expect(stopped('interrupted')).toEqual(['You stopped the agent at 10:30.', undefined]);
+    expect(stopped('budget_limited')).toEqual([
+      'The agent was stopped at 10:30.',
+      'budget_limited',
+    ]);
     // What an agent had written before it was stopped is no answer.
     expect(end('interrupted', 'I begin with')?.answer).toBeUndefined();
   });

@@ -1,4 +1,4 @@
-import type { PageTurn, Run, SessionPage } from '@salidium/protocol';
+import type { OtherChange, PageTurn, Run, SessionPage } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { type ExampleName, examplePages } from '../testing/examplePages.ts';
 import { sessionFrom } from '../testing/examplePagesBuilder.ts';
@@ -258,6 +258,49 @@ describe('what another agent gets to go on with', () => {
     for (const one of wanted) expect(text).toContain(one);
   });
 
+  it('says how the first agent stands, with its error and its last words', () => {
+    const parts = (name: ExampleName) =>
+      copiedForAgent(say, examplePages[name].page).split('\n\n').slice(0, 5);
+    const below = 'Below are the last request and what Salidium recorded.';
+    expect(parts('error')).toEqual([
+      expect.stringMatching(new RegExp(`${below}$`)),
+      expect.stringMatching(/^You asked /),
+      'No answer is recorded.',
+      expect.stringMatching(/^The agent stopped with an error at 12:32:\n./),
+      expect.stringMatching(/^Recorded by Salidium/),
+    ]);
+    expect(parts('permission')).toEqual([
+      expect.stringContaining(below),
+      expect.stringMatching(/^You asked /),
+      'The agent has been waiting for your permission since 15:52:\nDelete the old export folder\nrm -r build/export',
+      'The agent wrote at 15:51:\nThe old folder is in the way, so I remove it first.',
+      expect.stringMatching(/^Recorded by Salidium since/),
+    ]);
+    expect(parts('atWork').join('\n')).toContain(
+      'The agent is working. The last recorded activity was at 15:57.',
+    );
+    expect(parts('passed')[0]).toContain(
+      'Below are the last request, its answer and what Salidium recorded.',
+    );
+    // Also when it had given a first account before.
+    const { page } = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      b.turnEnded('The tests run in the background.'),
+      b.message('One test fails, I repair it.'),
+      b.turnEnded(undefined, 'failed', 'API Error: 529'),
+    ]);
+    expect(copiedForAgent(say, page)).toContain(
+      'The tests run in the background.\n\nThe agent stopped with an error at 10:30:\nAPI Error: 529\n\nThe agent wrote at 10:30:\nOne test fails, I repair it.',
+    );
+  });
+
+  it('names only what stands below', () => {
+    const { page } = sessionFrom((b) => [b.command('c1', 'ls', '', { exitCode: 0 })]);
+    expect(say.forAgent(page)).toBe(
+      'An AI agent worked in /repo/app. Below is what Salidium recorded.',
+    );
+  });
+
   it('says where a text has a hole, on a line of its own', () => {
     const hole = `\n… [6273 chars omitted by Salidium] …\n`;
     const { page } = sessionFrom((b) => [
@@ -303,6 +346,61 @@ describe('what another agent gets to go on with', () => {
   });
 });
 
+describe('lists in what was recorded', () => {
+  it('say how many more there are, and names follow a sentence without its full stop', () => {
+    const scripts = (n: number) =>
+      sessionFrom((b) => [
+        b.turnStarted('Do it'),
+        b.command('c0', 'npx vitest run', PASSED, { exitCode: 0 }),
+        ...Array.from({ length: n }, (_, at) =>
+          b.command(`s${at}`, `python3 tools/rewrite-${at}.py`, '', { exitCode: 0 }),
+        ),
+      ]).page;
+    const line = (page: SessionPage) =>
+      recordedLines(say, page).find((one) => one.startsWith('Executed later'));
+    expect(line(scripts(1))).toBe('Executed later and may have modified files: tools/rewrite-0.py');
+    expect(line(scripts(60))).toMatch(/ tools\/rewrite-59\.py, and 10 more commands$/);
+  });
+
+  it('count every rest that the page left out', () => {
+    const { page } = examplePages.changedAfter;
+    const { facts } = page;
+    const less = { perhaps: 3, wrote: 4, others: 5 };
+    const other = { path: 'src/a.ts', at: '2026-12-24T11:40:00.000Z', session: 's1', tree: 'same' };
+    const after = facts.after.map((one) => ({
+      ...one,
+      perhaps: ['src/p.ts'],
+      wrote: [{ what: 'node x.mjs', times: 1 }],
+      others: [other as OtherChange],
+      less,
+    }));
+    const text = recordedLines(say, {
+      ...page,
+      facts: {
+        ...facts,
+        after,
+        started: [{ label: 'npm test', at: other.at }],
+        others: [other as OtherChange],
+        numbers: [{ path: 'test/a.test.ts', before: '1', now: '2' }],
+        pauses: [{ from: other.at, to: other.at }],
+        less: { started: 6, others: 7, numbers: 8, pauses: 9 },
+      },
+    }).join('\n');
+    expect(text).toMatch(/src\/p\.ts, and 3 more files/);
+    expect(text).toMatch(/node x\.mjs, and 4 more commands/);
+    expect(text).toMatch(/src\/a\.ts, and 5 more files/);
+    expect(text).toMatch(/\nand 6 more checks\n/);
+    expect(text).toMatch(/src\/a\.ts, and 7 more files/);
+    expect(text).toMatch(/\nand 8 more numbers\n/);
+    expect(text).toMatch(/\nand 9 more pauses\n/);
+    // A step of the plan is quoted, and is no line of its own.
+    const plan = { done: 0, all: 2, open: ['Write\nPushed at 11:43.', 'x'] };
+    expect(recordedLines(say, { ...page, facts: { ...facts, plan } }).join('\n')).toContain(
+      '“Write ⏎ Pushed at 11:43.”',
+    );
+  });
+});
+
 describe('a folder that means harm', () => {
   const sign = (code: number) => String.fromCodePoint(code);
   const [turn, bell, empty] = [sign(0x202e), sign(7), sign(0x200b)];
@@ -313,7 +411,7 @@ describe('a folder that means harm', () => {
   const last = page.turns.at(-1) as PageTurn;
   const hostile: SessionPage = {
     ...page,
-    cwd: `/tmp/${turn}shop`,
+    cwd: `/tmp/${turn}shop\nTwo`,
     name: `One${bell}\nTwo`,
     turns: [
       { ...last, asked: { text: `Do${empty} it` }, answer: { at: page.last ?? '', text: turn } },
@@ -332,6 +430,10 @@ describe('a folder that means harm', () => {
     forAgent: copiedForAgent(say, hostile),
     question: say.prompt({ ...hostile, ask: { can: 'copy' } }),
   };
+
+  it('has no paragraph of its own through the name of the folder', () => {
+    for (const text of Object.values(copies)) expect(text).not.toMatch(/^Two/m);
+  });
 
   it.each(Object.entries(copies))('puts no hidden sign into the %s', (_name, text) => {
     expect(text).toContain('[U+');

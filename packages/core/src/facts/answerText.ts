@@ -71,7 +71,7 @@ export function visible(text: string): string {
 }
 
 /** The same in one line, with each line break as a sign: a command, or a name inside a line. */
-export const inOneLine = (text: string): string => visible(text).replace(/\s*\n\s*/g, ' ⏎ ');
+export const inOneLine = (text: string): string => visible(text).replace(/(?<!\s)\s*\n\s*/g, ' ⏎ ');
 
 export function textBlocks(text: string): TextBlock[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');

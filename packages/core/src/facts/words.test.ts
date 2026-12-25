@@ -444,7 +444,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   other: {
     changedAfter:
-      'Changed later by another session in this folder and in another working tree of this repository, most recently at 11:40.',
+      'Changed later by 2 other sessions in this folder and in another working tree of this repository, most recently at 11:40.',
     questions: 'Changed later by another session in this folder, most recently at 16:40.',
   },
   uncompared: { changedAfter: '12 later sessions of this project were not compared.' },
@@ -728,7 +728,6 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     passed: 'commit',
     changedAfter: 'idempotency key',
     newRequest: 'commit',
-    numbers: 'snapshot',
     heard: 'commit',
     looking: 'commit',
     askFailed: 'commit',
@@ -975,6 +974,24 @@ describe('a run', () => {
     expect(notes('empty', { skipped: 3 })).toEqual(['No tests ran.']);
   });
 
+  it('calls no run the last one when a later one has no result', () => {
+    const again = { times: 1, at: '2026-12-24T09:50:00.000Z', why: 'timeout' as const };
+    const over = (...list: Run[]) => say.lastRun({ ...passed.facts, runs: list });
+    expect([
+      over(run),
+      over({ ...run, again }),
+      over(run, run),
+      over(run, { ...run, again }),
+      over(),
+    ]).toEqual([
+      'Last run',
+      'Last run with a result',
+      'Last run of each of these 2 commands',
+      'Last result of each of these 2 commands',
+      undefined,
+    ]);
+  });
+
   it('calls a run failed also when it counted no failed test', () => {
     const failed = { ...run, end: 'failed' as const, counts: { passed: 11 } };
     expect(plain(say.result(failed))).toBe('failed, 11 passed');
@@ -1091,6 +1108,16 @@ describe('after a run', () => {
   });
 });
 
+it('counts one of a thing as one', () => {
+  const [heard] = examplePages.heard.page.turns.flatMap((one) => (one.heard ? [one] : []));
+  if (!heard?.heard) throw new Error('No answer of another agent');
+  expect(
+    say.came({ ...heard, heard: { ...heard.heard, seconds: 1, model: 'claude-opus-5' } }),
+  ).toBe('Another agent answered after 1 second, claude-opus-5');
+  expect(say.left({ text: '', left: 1 })).toBe('Show 1 more character');
+  expect(say.gap({ n: 1 })).toBe('1 character is missing here in the record.');
+});
+
 describe('what was done', () => {
   const sum = passed.files.sum;
 
@@ -1125,8 +1152,11 @@ describe('what was done', () => {
     expect(say.plan({ ...passed.facts, plan })).toBe(
       'The agent marked 1 of the 7 steps in its plan as complete. Not marked: “a”, “b”, “c” and 3 more.',
     );
+    expect(say.plan({ ...passed.facts, plan: { done: 0, all: 1, open: ['Look\nPushed'] } })).toBe(
+      'The agent did not mark the only step in its plan as complete. Not marked: “Look ⏎ Pushed”.',
+    );
     expect(say.plan({ ...passed.facts, plan: { done: 1, all: 1, open: [] } })).toBe(
-      'The agent marked 1 of the 1 step in its plan as complete.',
+      'The agent marked the only step in its plan as complete.',
     );
   });
 
@@ -1183,6 +1213,22 @@ describe('the list', () => {
     ).toBe('a.ts deleted after the last run of vitest');
   });
 
+  it('keeps the beginning of a long name of a check', () => {
+    const { row } = examplePages.changedAfter;
+    const after = (check: string) =>
+      say.changedAfter({
+        ...row,
+        late: { names: [{ name: 'a.ts', kind: 'code' }], more: 0, check },
+      });
+    expect(after('pnpm --filter @acme/storefront-web run test:unit')).toBe(
+      'a.ts changed after the last run of pnpm --filter @acme/storefront-web run test:unit',
+    );
+    expect(after(`./scripts/check-${'x'.repeat(80)}.sh`)).toBe(
+      `a.ts changed after the last run of ./scripts/check-${'x'.repeat(44)}…`,
+    );
+    expect(after('npx vitest run')).toBe('a.ts changed after the last npx vitest run');
+  });
+
   it('gives the first sentence of the other agent, and a number of points only when there is one', () => {
     const { row } = examplePages.heard;
     const asked = { first: 'Two of three are done.', points: 1 };
@@ -1202,7 +1248,7 @@ describe('the list', () => {
     ).toEqual([
       'Waiting for you',
       'The answer contains a question',
-      'Ended without an answer',
+      'No final answer recorded',
       'A check failed',
       'Files changed after a check',
       'Working',
@@ -1282,8 +1328,8 @@ describe('small texts', () => {
       say
         .words({ ...passed, turns: [{ ...turn, answer: { at: '', text }, later: [] }] })
         ?.list.map((one) => one.word);
-    expect(with_('Two mocks went, and the test is flaky.')).toEqual(['mock', 'flaky']);
-    expect(with_('See `src/mock.ts`, mock/server and package.json.')).toBeUndefined();
+    expect(with_('I read the CSV again, and the test is flaky.')).toEqual(['flaky test', 'CSV']);
+    expect(with_('See `src/csv.ts`, csv/reader and package.json.')).toBeUndefined();
   });
 });
 
@@ -1428,17 +1474,53 @@ describe('the question to another agent', () => {
   });
 });
 
-const TERMS =
-  'idempotency key, EDI, dedup, compaction, stderr, mock, snapshot, flaky, skipped, baseline, end-to-end, float, gitignored, changelog, dependencies, JSON, CSV, commit';
+const TERMS = [
+  ['idempotency key', 'Each charge has an idempotency key.'],
+  ['EDI', 'The order comes in by EDI.'],
+  ['dedup', 'The dedup runs before the import.'],
+  ['compaction', 'The compaction takes a second.'],
+  ['stderr', 'The warning goes to stderr.'],
+  ['snapshot test', 'Two snapshot tests fail.'],
+  ['flaky test', 'It was a flaky test.'],
+  ['skipped', '318 passed, 2 skipped.'],
+  ['skipped', '2 tests are skipped.'],
+  ['baseline', 'It is 4% faster than before, compared with the baseline.'],
+  ['end-to-end test', 'The end-to-end tests pass.'],
+  ['gitignored', 'The folder is gitignored.'],
+  ['changelog', 'It stands in the changelog.'],
+  ['JSON', 'The answer is JSON.'],
+  ['CSV', 'The export is a CSV.'],
+  ['commit', 'All tests pass and the change is committed.'],
+  ['commit', 'Nothing is committed or pushed.'],
+  ['commit', 'There is no commit yet.'],
+  ['commit', 'It is in commit 4f1c2aa.'],
+] satisfies Array<[term: string, answer: string]>;
 
-it('explains eighteen terms', () => {
-  const page = { ...passed, turns: [{ ...turn, answer: { at: '', text: TERMS } }] };
-  expect(
+describe('a term', () => {
+  const termsIn = (text: string) =>
     say
-      .words(page)
-      ?.list.map((one) => one.word)
-      .join(', '),
-  ).toBe(TERMS);
+      .words({ ...passed, turns: [{ ...turn, answer: { at: '', text }, later: [] }] })
+      ?.list.map((one) => one.word) ?? [];
+
+  it.each(TERMS)('is explained where its meaning is certain: %s', (word, text) => {
+    expect(termsIn(text)).toEqual([word]);
+  });
+
+  it.each([
+    'I skipped the config file.',
+    'I left 2 skipped files alone.',
+    'Transactions are committed at the end, and the worker commits the offset.',
+    'The card has float: right.',
+    'I restored a snapshot of the machine.',
+    'The dependencies of the callback are complete.',
+    'The mock on the first screen is gone.',
+    'The network is flaky, and flake8 is silent.',
+    'The traffic has end-to-end encryption.',
+    'The text sits on the baseline.',
+    'I compacted the layout.',
+  ])('is not explained where it can mean something else: %s', (text) => {
+    expect(termsIn(text)).toEqual([]);
+  });
 });
 
 describe('no sentence', () => {
@@ -1458,7 +1540,10 @@ describe('no sentence', () => {
     say.offline(),
     say.deleted(),
     ...(
-      say.words({ ...passed, turns: [{ ...turn, answer: { at: '', text: TERMS } }] })?.list ?? []
+      say.words({
+        ...passed,
+        turns: [{ ...turn, answer: { at: '', text: TERMS.map(([, one]) => one).join('\n') } }],
+      })?.list ?? []
     ).map((one) => one.meaning),
   ];
 
