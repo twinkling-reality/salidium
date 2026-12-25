@@ -87,6 +87,7 @@ describe('a long record', () => {
       'npx vitest run; npx tsc --noEmit; echo "== $a"; cat notes.md',
       (n) => 'error: no such account: a\n'.repeat(n),
     ],
+    ['letters in the name of a package', 'npm test; ls', (n) => `> ${'a@'.repeat(n * 20)}`],
   ])('with twice the %s takes at most two and a half times as long', (_, command, output) => {
     const ask = (n: number) => {
       const text = output(n);
