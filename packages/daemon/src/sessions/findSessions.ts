@@ -178,7 +178,7 @@ function* namesOf(session: SearchedSession, ways: Typed[][]): Generator<Place> {
       };
   // With the program in front only when more than that was typed: it begins the id of each of its
   // sessions.
-  const isWhole = typed.some(({ word }) => /:./.test(word) && fold(id).startsWith(word));
+  const isWhole = typed.some(({ word }) => word.includes(':') && fold(id).startsWith(word));
   const own = fold(providerSessionId);
   if (isWhole) yield { in: 'id', text: id };
   else if (typed.some(({ word }) => word.length >= SHORTEST_OF_ID && own.includes(word)))
@@ -280,17 +280,16 @@ async function isStoppedMeanwhile(signal: AbortSignal | undefined): Promise<bool
 interface Looked {
   /** All words that its names do not hold. */
   isFound: boolean;
-  /** Where they stand and in which words that was found, for as many as can be shown. */
+  /** Where they stand and in which words that was found, for as many as one answer can show. */
   hit?: { place: Place; words: string } | undefined;
   isPart: boolean;
   seq: number;
 }
 
-/** Looks into the words of these sessions, and finds the place for so many of them. */
+/** Looks into the words of these sessions. */
 async function lookInto(
   store: SearchedStore,
   sessions: readonly Compared[],
-  places: number,
   signal: AbortSignal | undefined,
 ): Promise<Map<string, Looked> | undefined> {
   const looked = new Map<string, Looked>();
@@ -307,7 +306,7 @@ async function lookInto(
       const { words, seq } = own;
       const folded = fold(words);
       const held = missing.find((way) => way.every(({ word }) => folded.includes(word)));
-      const place = held && found < places ? bestOf(piecesOf(words), held) : undefined;
+      const place = held && found < MOST_HITS ? bestOf(piecesOf(words), held) : undefined;
       if (place) found += 1;
       looked.set(session.id, {
         isFound: held !== undefined,
@@ -385,7 +384,7 @@ export async function findSessions(
   // Names alone can fill an answer. Then the words begin in the next one, or their newest hits would
   // only be counted while older ones are listed.
   const now = named.length < MOST_HITS ? rest.slice(0, MOST_SESSIONS) : [];
-  const looked = await lookInto(store, now, MOST_HITS - named.length, signal);
+  const looked = await lookInto(store, now, signal);
   if (!looked || (await isStoppedMeanwhile(signal))) return undefined;
 
   // Meanwhile a session can have been deleted, and the cleaning can have taken a word out of its title

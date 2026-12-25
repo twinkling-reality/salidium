@@ -155,6 +155,7 @@ describe('the letters of a search', () => {
     ['محمد', 'مُحَمَّد'],
     ['احمد', 'أَحْمَد'],
     ['سلام', 'ســـلام'],
+    ['هذا', 'ه\u0670ذا'],
     ['שלום', 'שָׁלוֹם'],
     ['צה"ל', 'צה״ל'],
     ['일본', '\u110b\u1175\u11af\u1107\u1169\u11ab'],
@@ -168,6 +169,7 @@ describe('the letters of a search', () => {
     ['it\u00b4s', "it's"],
     ['"total"', 'the “total” is'],
     ['well-known', 'a well\u2011known one'],
+    ['בית-ספר', 'בית\u05beספר'],
     ['1-3', 'lines 1\u20133'],
     ['-1', 'by \u22121'],
     ["r'n'b", 'r\u201bn\u201ab'],
@@ -310,11 +312,16 @@ describe('what was typed', () => {
     expect((await find([session], ' the\n cents ')).word).toBe('the cents');
     const family = '👨‍👩‍👧‍👦';
     const { word, hits } = await find(
-      [{ id: 'one', texts: { request: `${family.repeat(40)} and more` } }],
-      `${family.repeat(40)} but not this`,
+      [{ id: 'one', texts: { request: `${family.repeat(20)} and more` } }],
+      `${family.repeat(20)} but not this`,
     );
     expect(word).toBe(family.repeat(18));
     expect(hits).toHaveLength(1);
+  });
+
+  it('is read without a mark that is opened in its beginning and closed behind that', async () => {
+    const typed = `${'a '.repeat(90)}**rounded ${'b '.repeat(40)}end**`;
+    expect((await find([{ id: 'one', texts: { answer: typed } }], typed)).hits).toHaveLength(1);
   });
 });
 
@@ -376,7 +383,8 @@ describe('the text around a hit', () => {
   });
 
   it('is looked up without comparing a long text again and again', async () => {
-    const long = `${'word '.repeat(11_000)}mango`;
+    // A text with such a letter is normalized twice in each comparison, and one without it never.
+    const long = `${'wörd '.repeat(9_000)}mango`;
     const made = Array.from({ length: 5 }, (_, i) => ({ id: `s${i}`, texts: { request: long } }));
     const { store } = storeOf(made);
     const compared = vi.spyOn(String.prototype, 'normalize');
@@ -385,7 +393,7 @@ describe('the text around a hit', () => {
     for (const text of compared.mock.contexts) letters += String(text).length;
     compared.mockRestore();
     expect(found?.hits.map((hit) => hit.text.endsWith('mango'))).toEqual(made.map(() => true));
-    expect(letters / (5 * long.length)).toBeLessThan(5);
+    expect(letters / (2 * 5 * long.length)).toBeLessThan(5);
   });
 
   it('holds a hit to its end when its letters have marks that nobody sees', async () => {
@@ -494,6 +502,9 @@ describe('the place that is named', () => {
     expect(phrase).toMatchObject({ in: 'command', text: 'search total' });
     const [near] = (await find([{ id: 'one', texts }], 'search of total')).hits;
     expect(near).toMatchObject({ in: 'answer', text: 'It is the total of the search' });
+    // As the page writes a text of which it shows only a part.
+    const [part] = (await find([{ id: 'one', texts }], '…search total')).hits;
+    expect(part).toMatchObject({ in: 'command' });
   });
 
   it('shows all words that stand together, wherever they stand in the text', async () => {
@@ -559,6 +570,7 @@ describe('the id of a session', () => {
 
   it('is not meant by every word with such a sign', async () => {
     expect((await find(made, 'src:12')).hits).toMatchObject([{ in: 'request' }, { in: 'request' }]);
+    expect((await find(made, 'code:77')).hits).toEqual([]);
   });
 
   const own = '1f404cad-ad12-4b7e-9db8-52c0ffee12ad';
@@ -616,6 +628,7 @@ describe('the home folder', () => {
   it.each([
     [file, ['shop', 'elsewhere']],
     ['~/dev/shop/src/total.ts', ['shop', 'elsewhere']],
+    ['~/', ['shop', 'notes', 'server', 'home', 'tree', 'link']],
     [`cd ${HOME}/dev/shop && pnpm test`, ['shop']],
     [`[total.ts](${file}:3)`, ['shop']],
     [`${HOME}/dev/`, ['shop', 'notes', 'tree', 'link', 'elsewhere']],
@@ -723,6 +736,7 @@ describe('the numbers of an answer', () => {
         { id: 'not read yet' },
         { id: 'unreadable' },
         { id: 'without an entry', latestSeq: -1 },
+        { id: 'without one too', latestSeq: -1 },
       ],
       ['unreadable'],
     );
@@ -732,7 +746,7 @@ describe('the numbers of an answer', () => {
       'found',
       'found in a part',
     ]);
-    expect({ ...found, hits: 3 }).toEqual({ word: 'mango', of: 8, hits: 3, part: 3, waiting: 1 });
+    expect({ ...found, hits: 3 }).toEqual({ word: 'mango', of: 9, hits: 3, part: 3, waiting: 1 });
   });
 
   it('count what is found and not listed', async () => {
@@ -773,7 +787,8 @@ const away: Change = (one, _, list) => list.splice(list.indexOf(one), 1);
 describe('an answer that goes on', () => {
   const at = (i: number) =>
     i > 580 ? '' : new Date(Date.UTC(2026, 7, 1) - (i >> 2)).toISOString();
-  const id = (i: number) => `s${String(999 - i)}`;
+  /** In the order of the list only where the time is the same. */
+  const id = (i: number) => `s${i > 580 ? '' : 100 + (((i >> 2) * 37) % 151)}-${999 - i}`;
   /** Of each kind some, and four at a time have the same time. */
   const made: Made[] = Array.from({ length: 620 }, (_, i) => ({
     id: id(i),
@@ -810,9 +825,46 @@ describe('an answer that goes on', () => {
       // Also behind a session that is gone.
       const less = made.filter(({ id }) => !forgotten.endsWith(`!${id}`));
       expect(less).toHaveLength(made.length - (i > 0 ? 1 : 0));
-      const others = await findAll(storeOf(less).store, 'mango', forgotten);
-      expect(said(others)).toEqual(said(answers.slice(i + 1)));
+      for (const list of [made, less]) {
+        const others = await findAll(storeOf(list).store, 'mango', forgotten);
+        expect(said(others)).toEqual(said(answers.slice(i + 1)));
+      }
     }
+  });
+
+  it('counts none twice after a restart, also when only a newer one had been left', async () => {
+    const list = Array.from({ length: 10 }, (_, i) => ({
+      id: `s${i}`,
+      texts: { request: 'mango' },
+    }));
+    const { store, keep } = storeOf(list);
+    let times = 0;
+    const changing = meanwhile(store, () => {
+      times += 1;
+      keep('s0', { request: `mango ${times}` });
+    });
+    const first = await findSessions(changing, 'mango');
+    const second = await findSessions(changing, 'mango', { after: first?.next });
+    expect([first?.of, second?.of]).toEqual([9, 0]);
+    const forgotten = second?.next?.replace(/^[^!]*/, 'before');
+    expect(forgotten).toBeDefined();
+    expect(await findSessions(store, 'mango', { after: forgotten })).toMatchObject({ of: 0 });
+  });
+
+  it('is not mixed up with another search that has come as far', async () => {
+    const list: Made[] = Array.from({ length: 300 }, (_, i) => ({
+      id: `s${i}`,
+      texts: { request: 'pear' },
+      ...(i === 290 ? { title: 'Mango' } : {}),
+    }));
+    const { store } = storeOf(list);
+    const first = await findSessions(store, 'mango');
+    const other = await findSessions(store, 'apple');
+    if (!first || !other) throw new Error('stopped');
+    const answers = [first, ...(await findAll(store, 'mango', first.next))];
+    const others = [other, ...(await findAll(store, 'apple', other.next))];
+    expect([idsOf(answers), idsOf(others)]).toEqual([['s290'], []]);
+    expect([answers, others].map((some) => sum(some, ({ of }) => of))).toEqual([300, 300]);
   });
 
   it.each<[string, number, Texts | undefined, Change]>([
@@ -896,16 +948,34 @@ describe('a session that changes while an answer is made', () => {
     }
   });
 
-  it('is found by a name that it gets meanwhile', async () => {
+  it.each<[string, Partial<Made>, string]>([
+    ['title', { title: 'Mango' }, 'name'],
+    ['main folder', { mainRoot: '/dev/mango' }, 'project'],
+    ['top folder', { repoRoot: '/dev/mango' }, 'project'],
+    ['folder', { cwd: '/dev/mango' }, 'project'],
+  ])('is found by a name that it gets meanwhile, its %s', async (_, name, part) => {
     const list: Made[] = Array.from({ length: 12 }, (_, i) => ({
       id: `s${i}`,
       texts: { request: 'apple' },
     }));
     const { store } = storeOf(list);
-    const changing = meanwhile(store, () => Object.assign(list[1] ?? {}, { title: 'Mango' }));
+    const changing = meanwhile(store, () => Object.assign(list[1] ?? {}, name));
     const found = await findSessions(changing, 'mango');
-    expect(found).toMatchObject({ of: 12, hits: [{ id: 's1', in: 'name', title: 'Mango' }] });
+    expect(found).toMatchObject({ of: 12, hits: [{ id: 's1', in: part }] });
     expect(found?.next).toBeUndefined();
+  });
+
+  it('is not found any more when it loses the name that held one of the words', async () => {
+    const list: Made[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `s${i}`,
+      title: 'Old',
+      texts: { request: 'mango' },
+    }));
+    const { store } = storeOf(list);
+    const changing = meanwhile(store, () => Object.assign(list[1] ?? {}, { title: 'New' }));
+    const answers = await findAll(changing, 'old mango');
+    expect(idsOf(answers)).toEqual(list.map(({ id }) => id).filter((id) => id !== 's1'));
+    expect(sum(answers, ({ of }) => of)).toBe(12);
   });
 
   it('is told as it is, whatever happens to many of them', async () => {
@@ -1061,6 +1131,9 @@ describe('the store that is searched', () => {
       { id: 'claude-code:tree', latestSeq: -1, mainRoot, repoRoot: root, cwd: `${root}/src` },
       { id: 'claude-code:later', latestSeq: 3, title: null },
     ]);
+    const [, old] = searched.sessions();
+    expect(searched.sessions(['claude-code:old', 'claude-code:own', 'nobody'])).toEqual([old]);
+    expect(searched.sessions([])).toEqual([]);
     expect(searched.withWords()).toEqual(new Set(['claude-code:new', 'claude-code:old']));
     const found = await findSessions(searched, 'mango');
     expect(ids(found)).toEqual(['tree', 'new', 'old']);
