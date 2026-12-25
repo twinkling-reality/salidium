@@ -60,6 +60,16 @@ const eslint: StandIn['ends'] = {
   fail: { exit: 1, out: lines('src/a.ts', '  3:1  error  x', '✖ 1 problem (1 error, 0 warnings)') },
   quiet,
 };
+const cargo: StandIn['ends'] = {
+  pass: { exit: 0, err: lines('    Finished `dev` profile [unoptimized] target(s) in 0.52s') },
+  fail: {
+    exit: 101,
+    err: lines(
+      'error[E0425]: cannot find value `x` in this scope',
+      'error: could not compile `shop`',
+    ),
+  },
+};
 const unreadable = (name: string): StandIn['ends'] => ({
   pass: { exit: 0, out: script(name) },
   fail: { exit: 1, out: script(name) },
@@ -259,7 +269,7 @@ export const STAND_INS: readonly StandIn[] = [
     },
   })),
   {
-    calls: ['go build*', 'go vet*', 'cargo build*', 'cargo check*'],
+    calls: ['go build*', 'go vet*'],
     checks: 'build',
     ends: {
       pass: { exit: 0 },
@@ -267,11 +277,8 @@ export const STAND_INS: readonly StandIn[] = [
       quiet,
     },
   },
-  {
-    calls: ['cargo clippy*'],
-    checks: 'lint',
-    ends: { pass: { exit: 0 }, fail: { exit: 101, err: lines('error: could not compile `shop`') } },
-  },
+  { calls: ['cargo build*', 'cargo check*'], checks: 'build', ends: cargo },
+  { calls: ['cargo clippy*'], checks: 'lint', ends: cargo },
   // The words of a commit that sound like a result.
   { calls: ['git log*'], ends: { ok: { exit: 0, out: lines('1a2b3c4 Repair 2 failed tests') } } },
   // A program that nobody knows, with a result of its own.
@@ -304,7 +311,7 @@ export const STAND_INS: readonly StandIn[] = [
   },
   {
     calls:
-      'git diff --quiet*|git diff --exit-code*|git commit*|git push*|npm ci*|gofmt*|prettier*'.split(
+      'git diff --quiet*|git diff --exit-code*|git commit*|git push*|npm ci*|gofmt*|cargo fmt*|prettier*'.split(
         '|',
       ),
     ends: { ok: { exit: 0 }, fail: { exit: 1 } },
