@@ -305,6 +305,21 @@ export const findSessionId = (
 export const loadRunState = (home: string, id: string): RunState | undefined =>
   readStore(home, (store) => rehydrateRunStateFromOpenStore(store, id));
 
+/**
+ * A stored session for an answer in words: its state, and the page that was made of the same state.
+ * When an old entry is damaged there is no page. The state needs only the newest checkpoint and the
+ * entries after it, so the reasons are still found.
+ */
+export async function stateAndPage(
+  home: string,
+  id: string,
+): Promise<{ state: RunState; page?: SessionPage } | undefined> {
+  const read = await storedPage(home, id).catch(() => undefined);
+  if (read) return read;
+  const state = loadRunState(home, id);
+  return state && { state };
+}
+
 export function safeListOptedInRepositories(home: string): OptedInRepoRecord[] {
   try {
     return listOptedInRepositories(home);
@@ -1144,7 +1159,7 @@ export async function runCheckSessionCommand(
   try {
     const id = findSessionId(home, requestedId, { cwd });
     if (id && jsonOutput) state = loadRunState(home, id);
-    else if (id) ({ state, page } = (await storedPage(home, id)) ?? {});
+    else if (id) ({ state, page } = (await stateAndPage(home, id)) ?? {});
   } catch (error) {
     if (!(error instanceof SeveralSessionsError)) throw error;
     io.err(`${error.message}\n`);

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { applyEvent, createInitialState, projectSession, summarizeSession } from '@salidium/core';
 import { recordedLines, rowOf, wordsIn } from '@salidium/core/facts';
 import { EventBuilder } from '@salidium/core/testing';
@@ -352,6 +353,25 @@ describe('check-session', () => {
     expect(text).toContain('10 passed, 2 failed');
     expect(text).toContain('This check failed and has not passed since: npx vitest run');
     expect(text).not.toContain('found none of these');
+  });
+
+  it.each(READERS)('keeps its reasons when an old entry is damaged: %s', async (name, ask) => {
+    const id = `claude-code:damaged ${name}`;
+    const b = new EventBuilder(id);
+    const events = [b.sessionStarted(root), b.turnStarted('Add it'), ...A(b), ...FAILED(b)];
+    record(id, events);
+    const read = loadRunState(home, id);
+    if (!read) throw new Error('not stored');
+    store.saveCheckpoint(id, read.latestSeq, read.reducerVersion, read);
+    const db = new DatabaseSync(daemonPaths(home).db);
+    db.prepare("UPDATE events SET json = '{broken' WHERE session_id = ? AND seq = 1").run(id);
+    db.close();
+    const lines = (await ask(id)).split('\n');
+    expect(lines.slice(0, 2)).toEqual([
+      `Session ${id}`,
+      'What is recorded of this session could not be read.',
+    ]);
+    expect(lines).toContainEqual(expect.stringContaining('This check failed and has not passed'));
   });
 
   it('prints no control and no direction character of a session', async () => {

@@ -7,7 +7,6 @@ import {
   daemonPaths,
   readHeadCommit,
   SqliteStore,
-  storedPage,
 } from '@salidium/daemon';
 import {
   FILE_EDGE_KINDS,
@@ -34,6 +33,7 @@ import {
   resolveLocalSessionUnderstanding,
   SeveralSessionsError,
   safeListOptedInRepositories,
+  stateAndPage,
 } from './checkSession.ts';
 import { checkText } from './checkText.ts';
 import { ENGINE_MCP_TOOL_NAMES, ENGINE_MCP_TOOLS, handleEngineMcpToolCall } from './mcpEngine.ts';
@@ -824,7 +824,7 @@ async function answerCheckSession(req: JsonRpcRequest, home: string, options: Ha
   const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
   const asked = sessionAskedFor(rawArgs, home, folderOf(rawArgs, options));
   if ('missing' in asked) return notFound(req, asked.missing);
-  const read = await storedPage(home, asked.id);
+  const read = await stateAndPage(home, asked.id);
   if (!read) return notFound(req, asked.none);
   const { state, page } = read;
   const { links } = resolveLocalSessionUnderstanding(home, state);

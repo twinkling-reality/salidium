@@ -98,7 +98,10 @@ export function checkText(
   ];
   const others = result.concurrentCollisions ?? [];
   const sections = [
-    [`Session ${result.sessionId}`, ...(page ? factLines(say, page) : [])],
+    [
+      `Session ${result.sessionId}`,
+      ...(page ? factLines(say, page) : ['What is recorded of this session could not be read.']),
+    ],
     reasons.length
       ? [
           `${outcome.drift}, for ${reasons.length === 1 ? 'this reason' : 'these reasons'}:`,
