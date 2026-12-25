@@ -161,6 +161,7 @@
 /* Over the soft edge of the command under it. */
 :root[data-motion] .ending-top .story-line {
   position: relative;
+  z-index: 1;
 }
 
 /* As wide as the page: the ink of the word is 3.456 times its size. */
