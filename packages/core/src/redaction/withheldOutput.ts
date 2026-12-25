@@ -1,4 +1,4 @@
-import { ASKS } from '../state/didWrite.ts';
+import { questionsOf } from '../state/didWrite.ts';
 import { type Facts, mostThatKeeps, sameFacts } from './facts.ts';
 import { SUPPRESSED, withoutValues } from './sensitivePaths.ts';
 
@@ -79,7 +79,7 @@ function onlyWhatTells(lines: string[], read: (output: string) => Facts, command
       tries -= 1;
       return sameFacts(facts, read(lines.with(i, part).join('\n')));
     };
-    const question = ASKS.exec(line)?.[0] ?? '';
+    const question = questionsOf(line);
     const asked = `${question}${PART}`;
     if (question && (line === asked || keeps(asked))) {
       lines[i] = asked;

@@ -13,6 +13,26 @@ function judge(command: string, prints: string, code = 1): DidWrite[] {
 }
 
 const NO_FILE = 'No such file or directory';
+
+describe('two questions on one line, of which nobody saw the answers', () => {
+  const asks = (file: string, does = 'rm: remove regular file') => `${does} '${file}'? `;
+  it.each([
+    ['rm src/a.ts src/b.ts; ls', asks('src/a.ts') + asks('src/b.ts'), 'src'],
+    ['rm src/a.ts; rm src/b.ts', asks('src/a.ts') + asks('src/b.ts'), ''],
+    [
+      'mv x.ts src/a.ts; mv y.ts src/b.ts; ls',
+      asks('src/a.ts', 'mv: overwrite') + asks('src/b.ts', 'mv: overwrite'),
+      'src',
+    ],
+  ])('say nothing of either file: %s', (command, questions, rest) => {
+    expect(judge(command, `${questions}${rest}`, 0)).toEqual(['open', 'open']);
+  });
+
+  it('leave a complaint behind them readable', () => {
+    const said = `${asks('src/a.ts')}${asks('src/b.ts')}rm: cannot remove 'src/b.ts': Permission denied`;
+    expect(judge('rm src/a.ts src/b.ts', said)).toEqual(['yes', 'no']);
+  });
+});
 /** Said by the last step of a command that ends with `ls no`. */
 const NO = `\nls: no: ${NO_FILE}`;
 

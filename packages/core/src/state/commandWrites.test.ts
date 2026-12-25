@@ -523,6 +523,12 @@ describe('a file of the session that a command moves or removes', () => {
     [`yes | rm -i ${TOTAL}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
     [`rm -i ${TOTAL} 2>/dev/null`, '', 0, 'open'],
     [`rm src/a.ts && ${REMOVE}; ls`, `remove src/a.ts? remove ${TOTAL}? src`, 0, 'open'],
+    [
+      `rm src/a.ts ${TOTAL}; ls`,
+      `rm: remove regular file 'src/a.ts'? rm: remove regular file '${TOTAL}'? src`,
+      0,
+      'open',
+    ],
     // What the shell says of no step can be about any of them, or about none.
     [
       'rm src/b.ts; rm src/pay/*.ts; ls',

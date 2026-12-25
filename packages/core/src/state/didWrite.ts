@@ -238,8 +238,9 @@ function readOutput(judged: readonly Judged[], { lines }: End): void {
       const [step, another] = meant(removed ? [nameKey(removed)] : [], by).steps;
       if (step && !another && !step.inBlock) worked.add(step);
     }
-    const text = line.slice(0, 1000).replace(ASKS, '');
-    if (ASKS.test(line))
+    const asked = questionsOf(line.slice(0, 1000));
+    const text = line.slice(asked.length, 1000);
+    if (asked !== '')
       for (const step of judged)
         if (/^(?:rm|mv|cp)$/.test(step.program)) Object.assign(step, { maybe: true, fails: true });
     const alone = readComplaint(text);
@@ -273,7 +274,17 @@ function readOutput(judged: readonly Judged[], { lines }: End): void {
 }
 
 /** Some shells call `rm -i` for `rm`. It asks, and what it was told is not in the record. */
-export const ASKS = /^(?:\w+: )?(?:remove|overwrite|override|replace) .+?\? /;
+const ASKS = /^(?:\w+: )?(?:remove|overwrite|override|replace) .+?\? /;
+
+/** The questions that a line begins with. What was typed is not there, so the next stands behind. */
+export function questionsOf(line: string): string {
+  let asked = 0;
+  for (let one = ASKS.exec(line); one; one = ASKS.exec(line.slice(asked))) {
+    spend(line.length);
+    asked += one[0].length;
+  }
+  return line.slice(0, asked);
+}
 
 /** Git tells each file that it removes, and the commit it made. */
 const GIT_DID = /^rm '(.+)'$|^\[[\w./-]+(?: \(root-commit\))? ([0-9a-f]{7,40})\] /;
