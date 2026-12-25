@@ -486,6 +486,9 @@ describe('a file of the session that a command moves or removes', () => {
       'open',
     ],
     // A later step may have made the file again.
+    [`${REMOVE}; cp old/*.ts src/pay/; ls`, 'src', 0, 'open'],
+    [`${REMOVE}; mv old/* src/pay; ls`, 'src', 0, 'open'],
+    [`${REMOVE} && ln -s ../b.ts ${TOTAL}; ls`, 'src', 0, 'open'],
     [`${REMOVE} && npm run gen`, '', 0, 'open'],
     [`git rm -q ${TOTAL}; git reset --hard; ls`, 'src', 0, 'open'],
     [`${REMOVE} && npm run build`, '', 0, 'gone'],
@@ -496,6 +499,13 @@ describe('a file of the session that a command moves or removes', () => {
     [`yes | rm -i ${TOTAL}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
     [`rm -i ${TOTAL} 2>/dev/null`, '', 0, 'open'],
     [`rm src/a.ts && ${REMOVE}; ls`, `remove src/a.ts? remove ${TOTAL}? src`, 0, 'open'],
+    // What the shell says of no step can be about any of them, or about none.
+    [
+      'rm src/b.ts; rm src/pay/*.ts; ls',
+      '(eval):1: nice(5) failed: operation not permitted\nsrc',
+      0,
+      'open',
+    ],
     // It passes without having removed it.
     [`git rm -q --ignore-unmatch ${TOTAL}; ls`, 'src', 0, 'open'],
     [`rm() { echo "no $*"; }; ${REMOVE}`, `no ${TOTAL}`, 0, 'open'],
@@ -520,6 +530,37 @@ describe('a file of the session that a command moves or removes', () => {
     expect(told(open, TESTS)).toBe('A command may have moved or removed total.ts.');
     expect(told(open, { edit: TOTAL }, TESTS)).toBeUndefined();
     expect(told({ run: `mv src/b.ts ${TOTAL} 2>/dev/null; ls` }, TESTS)).toBeUndefined();
+  });
+
+  it.each<[string, string, boolean]>([
+    [`cp no ${TOTAL}`, 'cp: no: No such file or directory\nsrc', true],
+    [`mv no ${TOTAL}`, 'mv: no: No such file or directory\nsrc', true],
+    [`mv src/b.ts ${TOTAL} 2>/dev/null`, 'src', true],
+    [`test -d no && touch ${TOTAL}`, 'src', true],
+    [`touch ${TOTAL}`, 'src', false],
+    [`mv src/b.ts ${TOTAL}`, 'src', false],
+    [`cat > ${TOTAL} <<'E'\nx\nE`, 'src', false],
+  ])('is only there again when a later step put it there for sure: %s', (again, prints, isGone) => {
+    const said = (name: string) => {
+      const run = `rm ${name}\n${again.replaceAll(TOTAL, name)}\nls`;
+      const step = { run, prints: prints.replaceAll(TOTAL, name) };
+      const rows = view(PAY, step, TESTS).changes.files;
+      return rows.find(({ path }) => path === `${ROOT}/${name}`);
+    };
+    const [known, other] = [said(TOTAL), said('src/other.ts')];
+    const isSaid = (row?: typeof known) =>
+      row?.kinds.includes('delete') || row?.mayHaveChanged !== undefined;
+    expect([isSaid(known), isSaid(other)]).toEqual([isGone, isGone]);
+  });
+
+  it('keeps its word of doubt when a later command says the same of another one many times', () => {
+    const open = { run: `${REMOVE} 2>/dev/null; ls` };
+    const often = { run: `${'rm b.ts; cp no b.ts 2>/dev/null; '.repeat(60)}ls` };
+    const { changes } = view(PAY, { edit: 'b.ts' }, open, often, TESTS);
+    expect(changes.files.map(({ mayHaveChanged }) => mayHaveChanged)).toEqual([
+      'A command may have moved or removed b.ts.',
+      'A command may have moved or removed total.ts.',
+    ]);
   });
 
   it('may be there when a command removes it that goes on in the background', () => {

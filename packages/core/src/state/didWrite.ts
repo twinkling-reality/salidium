@@ -25,6 +25,8 @@ export function judgeCommand(
   did: (write: CommandWrite) => DidWrite;
   /** Whether the step at this place can have done anything. */
   mayWrite: (place: number) => boolean;
+  /** Whether it ran and passed for sure. */
+  hasPassed: (place: number) => boolean;
   strayed: Strayed;
 } {
   const end = endOf(e, steps);
@@ -39,9 +41,11 @@ export function judgeCommand(
     end.ran === 'open' ||
     !at.has(place) ||
     (end.ran === 'yes' && asks(place, (step, isGood) => isGood || !didNothing(step)) !== 'no');
+  const passed = (place: number) => asks(place, (_, isGood) => isGood);
+  const hasPassed = (place: number) => end.ran === 'yes' && passed(place) === 'yes';
   const strayed = new Map<number, 'no' | 'open'>();
   for (const { program, place } of judged) {
-    const went = GOES.test(program) ? asks(place, (_, isGood) => isGood) : 'yes';
+    const went = GOES.test(program) ? passed(place) : 'yes';
     if (went !== 'yes') strayed.set(place, went === 'open' ? 'open' : 'no');
   }
   const did = (write: CommandWrite): DidWrite => {
@@ -66,7 +70,7 @@ export function judgeCommand(
     if (end.ran === 'yes') return answer;
     return answer === 'yes' ? 'open' : answer === 'no' ? 'missing' : answer;
   };
-  return { did, mayWrite, strayed };
+  return { did, mayWrite, hasPassed, strayed };
 }
 
 const isTestFor = ({ program, words: [, option, of = ''], not }: CommandStep, name: string) =>
@@ -244,14 +248,16 @@ function readOutput(judged: readonly Judged[], { lines }: End): void {
     complaints.set(key, { ...complaint, ...about, isForeign });
   }
   for (const complaint of complaints.values()) {
-    const { by, text, steps } = complaint;
+    const { by, text, isNamed } = complaint;
     const isPattern = text.startsWith('no matches found');
+    const isOfAll = by === 'shell' && !isPattern && !OF_A_STEP.test(text);
+    // `fork failed: resource temporarily unavailable` can be about any step.
+    const steps = isOfAll && !isNamed ? judged : complaint.steps;
     const isSure = steps.length === 1 && !complaint.isForeign;
     for (const step of steps) {
       step.fails = true;
       step[isSure ? 'denied' : 'doubted'].push(complaint);
-      if (by === 'shell' && (isPattern ? OF_THE_SHELL.test(step.program) : !OF_A_STEP.test(text)))
-        step.ends = true;
+      if (isOfAll || (isPattern && OF_THE_SHELL.test(step.program))) step.ends = true;
       if (isSure && !step.inBlock) Object.assign(step, { passes: false, ran: true });
     }
   }

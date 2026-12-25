@@ -114,21 +114,23 @@ export function applyCommandWrites(
   for (const one of named)
     if (named.some((back) => back.movedFrom === one.path && back.path === one.movedFrom))
       one.did = 'open';
-  // Another file may have taken the place of one that was removed.
-  const isTaken = ({ change, path, place }: Judged) =>
-    change === 'delete' &&
-    named.some(
-      (one) => one.movedFrom && one.path === path && one.place > place && one.did !== 'missing',
+  // What was removed is there again when a later step put a file in its place for sure.
+  const madeAgain = ({ change, path, place }: Judged) =>
+    named.filter(
+      (one) =>
+        change === 'delete' && one.change !== change && one.path === path && one.place > place,
     );
-  named = named.filter((write) => !isTaken(write));
+  const isMade = ({ movedFrom, did, place }: Judged) =>
+    movedFrom ? did === 'yes' : judged?.hasPassed(place) === true;
+  named = named.filter((write) => !madeAgain(write).some(isMade));
   let open = (writes?.unread ?? []).filter(ran).filter(mayWrite);
   // A step behind it may have made the file again, as an install does with its lock file.
   const makes = (a.writes?.unread ?? []).filter(mayWrite);
   for (const write of named) {
     const mayUndo = ({ what }: UnreadWrite) =>
       write.movedFrom ? BY_GIT.test(what) : write.change === 'delete' && !MAKES_NOTHING.test(what);
-    if (write.did === 'yes' && makes.some((one) => one.place > write.place && mayUndo(one)))
-      write.did = 'open';
+    const isUndone = makes.some((one) => one.place > write.place && mayUndo(one));
+    if (write.did === 'yes' && (isUndone || madeAgain(write).length > 0)) write.did = 'open';
   }
   named = named.flatMap((write) => {
     const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
@@ -203,6 +205,7 @@ export function applyCommandWrites(
         continue;
       }
       if (write.did === 'missing') continue;
+      if (!from) maybe.push({ what: 'a command', path, place: write.place, goes: true });
     } else if (isUndecided) a.openWrites?.push(write);
     const moved = write.did === 'yes';
     const recorded = moved && from && from !== path && isRecorded(from);
@@ -300,7 +303,8 @@ export function applyCommandWrites(
     const check = checks.findLast(({ place }) => place <= at);
     return check && !/[;&|\n]/.test(command.slice(check.place, at)) ? check.place - 1 : at;
   };
-  const unread = [...open, ...maybe].map(
+  const last = new Map(maybe.map((one) => [`${one.goes ?? ''} ${one.path}`, one]));
+  const unread = [...open, ...last.values()].map(
     (one): UnreadChange => ({
       what: one.what,
       ...('path' in one ? { path: one.path } : {}),

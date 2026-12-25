@@ -1133,7 +1133,7 @@ function unreadAfter(state: RunState, run: Verification, only?: string): string 
 /** Whether a file is still there is not told by a check that passes without it. */
 function mayBeGone(state: RunState, file: FileState): string | undefined {
   const isOpen = state.unreadChanges?.some(
-    ({ path, goes, seq }) => goes && path === file.path && seq > file.lastChangeSeq,
+    ({ path, goes, seq }) => goes && path === file.path && seq >= file.lastChangeSeq,
   );
   return isOpen ? `A command may have moved or removed ${basename(file.path)}.` : undefined;
 }
