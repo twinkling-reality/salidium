@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import { TOLD_KINDS } from '@salidium/core/facts';
 import type { StoredEvent } from '@salidium/protocol';
 import { decodeEventJson, type EncodedJson } from './sqliteEncoding.ts';
 import { storeIsLocked, writeFailure } from './writeFailure.ts';
@@ -138,8 +139,7 @@ export class PageTables {
   said(sessionId: string, untilSeq: number): StoredEvent[] {
     return this.events(
       `SELECT json FROM events WHERE session_id = ? AND seq <= ?
-         AND kind IN ('session.started', 'session.updated', 'session.ended', 'turn.started',
-                      'turn.ended', 'agent.message', 'tool.called') ORDER BY seq`,
+         AND kind IN (${TOLD_KINDS.map((kind) => `'${kind}'`).join(', ')}) ORDER BY seq`,
       sessionId,
       untilSeq,
     );

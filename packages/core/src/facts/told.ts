@@ -1,4 +1,4 @@
-import type { Run, Said, StoredEvent, ToolResult, Words } from '@salidium/protocol';
+import type { Run, Said, StoredEvent, StoredEventOf, ToolResult, Words } from '@salidium/protocol';
 import { SUPPRESSED, UNTOLD } from '../redaction/sensitivePaths.ts';
 import { maxTs } from '../state/fidelity.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
@@ -12,6 +12,15 @@ export interface Named {
   from: string;
   left?: true;
 }
+
+/** The kinds of entries that `toldIn` reads. The daemon takes no others out of its store for it. */
+export const TOLD_KINDS = [
+  ...(['session.started', 'session.updated', 'session.ended'] as const),
+  ...(['turn.started', 'turn.ended', 'agent.message', 'tool.called'] as const),
+] satisfies Array<StoredEvent['kind']>;
+type ToldKind = (typeof TOLD_KINDS)[number];
+const isTold = (event: StoredEvent): event is StoredEventOf<ToldKind> =>
+  (TOLD_KINDS as readonly string[]).includes(event.kind);
 
 /** What the events tell beyond the state. The daemon reads them once and then only the new ones. */
 export interface Told {
@@ -190,6 +199,8 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
   told.branches ??= [];
   told.models ??= new Set();
   for (const event of events) {
+    // A kind that is missing in the list does not compile below.
+    if (!isTold(event)) continue;
     if (event.kind === 'tool.called') {
       const { input, callId } = event;
       if (input.kind === 'command' && input.command.length > KEPT)
