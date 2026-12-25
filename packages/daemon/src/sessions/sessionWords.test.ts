@@ -374,6 +374,52 @@ describe('the words of a session', () => {
     expect(listed(words)).toEqual([`file: ${path}`, `file: ${movedFrom}`]);
   });
 
+  it('hold the home folder in short, as the page shows it, and that of somebody else as it is', () => {
+    const wordsIn = (cwd: string, home: string, by: (path: string) => string = (path) => path) => {
+      const b = new EventBuilder();
+      const [provider, providerSessionId] = ['claude-code' as const, 'test-session'];
+      const state = createInitialState({ sessionId: b.sessionId, provider, providerSessionId });
+      const path = by(`${home}/dev/shop/a.ts`);
+      const events = [
+        b.sessionStarted(by(cwd)),
+        b.turnStarted(`Look at ${path}, ${by(`${home}2/b.ts`)} and /home/deploy/app.`),
+        b.edit('e', path, 1, 0, [`+import '${path}';`]),
+        b.command('c', `cat ${path} ${path}`, `${path}:3: no`),
+        b.turnEnded(`It is [there](${path}).`),
+      ];
+      return listed(sessionWords(replayEvents(state, events.flat()).state).words);
+    };
+    const inShort = [
+      'request: Look at ~/dev/shop/a.ts, /Users/mia2/b.ts and /home/deploy/app.',
+      'answer: It is there (~/dev/shop/a.ts).',
+      'file: ~/dev/shop/a.ts',
+      'command: cat ~/dev/shop/a.ts ~/dev/shop/a.ts',
+      "line: import '~/dev/shop/a.ts';",
+      'printed: ~/dev/shop/a.ts:3: no',
+    ];
+    expect(wordsIn('/Users/mia/dev/shop', '/Users/mia')).toEqual(inShort);
+    expect(wordsIn('/Users/mia', '/Users/mia')).toEqual(inShort);
+    expect(wordsIn('/home/mia/dev/shop', '/home/mia')).toEqual(
+      inShort.map((text) => text.replace('/Users/mia2', '/home/mia2')),
+    );
+    const windows = (path: string) => path.replaceAll('/', '\\').replace(/^/, 'C:');
+    expect(wordsIn('/Users/mia/dev/shop', '/Users/mia', windows)).toContain(
+      'command: cat ~\\dev\\shop\\a.ts ~\\dev\\shop\\a.ts',
+    );
+    expect(wordsIn('/srv/app', '/Users/mia')).toContain('file: /Users/mia/dev/shop/a.ts');
+  });
+
+  it('know the home folder also when the session ran in a worktree elsewhere', () => {
+    const state = stateOf((b) => [b.edit('e', '/Users/mia/dev/shop/a.ts', 1, 0, ['+one'])]);
+    const file = () => listed(sessionWords(state).words)[0];
+    expect(file()).toBe('file: /Users/mia/dev/shop/a.ts');
+    state.repoRoot = '/Users/mia/dev/shop';
+    expect(file()).toBe('file: ~/dev/shop/a.ts');
+    state.repoRoot = '/tmp/trees/shop';
+    state.worktree = { root: '/tmp/trees/shop', mainRoot: '/Users/mia/dev/shop', name: 'shop' };
+    expect(file()).toBe('file: ~/dev/shop/a.ts');
+  });
+
   it('are nothing for a session in which nothing happened yet', () => {
     const words = wordsOf(() => []);
     expect(piecesOf(words)).toEqual([]);

@@ -7,10 +7,12 @@ import {
   bare,
   cleanCut,
   cutAt,
+  homeOf,
   isOnlyAPart,
   letterAt,
   onOneLine,
   piecesOf,
+  shortHome,
   shownAnswer,
   withHidden,
 } from './sessionWords.ts';
@@ -136,10 +138,11 @@ const fold = (text: string): string =>
     : text.toUpperCase();
 
 /**
- * The page and a terminal write a folder in short: ~/dev, …/shop, ./src. The whole path is recorded.
- * The page also puts … where it left out what stands before.
+ * The page and a terminal write a folder in short: ~/dev, …/shop, ./src. What is kept can hold more of
+ * the path. The page also puts … where it left out what stands before.
  */
 const SHORT = /^(?:…\/?|[~.]\/)(?=.)/;
+const LEFT_OUT = /^…\/?(?=.)/;
 
 /** A word that was typed, as it is compared. */
 interface Typed {
@@ -152,7 +155,7 @@ interface Typed {
 const wordsIn = (typed: string): Typed[] =>
   typed.split(' ').flatMap((one) => {
     const word = fold(bare(one).replace(SHORT, '')).trim();
-    return word ? { word, whole: fold(one.replace(SHORT, '')).trim() } : [];
+    return word ? { word, whole: fold(one.replace(LEFT_OUT, '')).trim() } : [];
   });
 
 /**
@@ -161,10 +164,12 @@ const wordsIn = (typed: string): Typed[] =>
  * letter: in Chinese that is often a whole word.
  *
  * A text can be copied from where an agent wrote it, with marks that the page does not show and that
- * are not kept. Then its words without them count as well.
+ * are not kept. Then its words without them count as well. These home folders are kept in short, so
+ * they are also read in short.
  */
-function waysToRead(line: string): Typed[][] {
-  const read = (text: string) => wordsIn(text.slice(0, letterAt(text, MOST_TYPED).index));
+function waysToRead(line: string, homes: readonly string[] = []): Typed[][] {
+  const read = (text: string) =>
+    wordsIn(homes.reduce(shortHome, text.slice(0, letterAt(text, MOST_TYPED).index)));
   // A mark that is opened in the first letters can be closed behind them.
   const shown = shownAnswer(withHidden(line.slice(0, 2 * MOST_TYPED)));
   const without = onOneLine(shown.join(' '));
@@ -179,6 +184,9 @@ interface Place {
   text: string;
 }
 
+const homeOfSession = ({ cwd, repoRoot, mainRoot }: SearchedSession): string | undefined =>
+  homeOf(cwd, repoRoot, mainRoot);
+
 /**
  * A title as the rules for secrets of today leave it. An older Salidium, which knew fewer of them, can
  * have stored it, and the cleaning of the history comes to it only by and by.
@@ -190,12 +198,18 @@ const cleanTitle = (title: string): string =>
 function* namesOf(session: SearchedSession, ways: Typed[][]): Generator<Place> {
   const { id, providerSessionId, title, mainRoot, repoRoot, cwd } = session;
   const typed = ways.flat();
-  const name = fold(onOneLine(title ?? ''));
+  const home = homeOfSession(session);
+  const name = fold(onOneLine(shortHome(title ?? '', home)));
   // Only a title that holds one is cleaned, because the rules take their time.
   if (title && typed.some(({ word }) => name.includes(word)))
-    yield { in: 'name', text: onOneLine(cleanTitle(title)) };
+    yield { in: 'name', text: onOneLine(shortHome(cleanTitle(title), home)) };
+  // The home folder itself is a project with a name, as any other.
   for (const folder of [mainRoot, repoRoot, cwd])
-    if (folder) yield { in: 'project', text: onOneLine(folder) };
+    if (folder)
+      yield {
+        in: 'project',
+        text: onOneLine(folder === home ? basename(folder) : shortHome(folder, home)),
+      };
   // With the program in front only when more than that was typed: it begins the id of each of its
   // sessions.
   const isWhole = typed.some(({ word }) => /:./.test(word) && fold(id).startsWith(word));
@@ -379,9 +393,8 @@ export async function findSessions(
   if (signal?.aborted) return undefined;
   const line = onOneLine(typed);
   const word = line.slice(0, letterAt(line, MOST_TYPED).index);
-  const ways = waysToRead(line);
   const found: Found = { word, of: 0, hits: [], part: 0, waiting: 0 };
-  if (ways.length === 0) return found;
+  if (waysToRead(line).length === 0) return found;
 
   /** Whether its words can still come. One of which they never will is searched only by its names. */
   const waits = ({ id, latestSeq }: SearchedSession) => latestSeq >= 0 && !store.isUnreadable(id);
@@ -390,7 +403,10 @@ export async function findSessions(
   let place = after ? after.slice(after.indexOf('!') + 1) : BEFORE_ALL;
   const [named, rest]: [Compared[], Compared[]] = [[], []];
   const withWords = store.withWords();
-  for (const [i, session] of store.sessions().entries()) {
+  const sessions = store.sessions();
+  const homes = new Set(sessions.flatMap((session) => homeOfSession(session) ?? []));
+  const ways = waysToRead(line, [...homes]);
+  for (const [i, session] of sessions.entries()) {
     if (i % NAMES_AT_ONCE === 0 && (await isStoppedMeanwhile(signal))) return undefined;
     if (done.has(session.id)) continue;
     const one = compare(session, ways);
