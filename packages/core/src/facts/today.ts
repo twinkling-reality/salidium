@@ -33,6 +33,7 @@ import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
 import { PRINTED } from './outputs.ts';
+import { putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
@@ -773,6 +774,8 @@ export interface Work {
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
   >;
+  /** The later commands that may have put files back, by the path that the state has. */
+  back: ReturnType<typeof putBack>;
   /** By the path that a file has now: its changes, and the path that it had first. */
   changes: Map<string, Listed[]>;
   from: Map<string, string>;
@@ -919,6 +922,11 @@ export function workOf(state: RunState, told: Told): Work {
       paths: beyond.map((file) => file.path),
     },
     unread: [...unread, ...unseen],
+    back: putBack(state, sure, (callId) => {
+      const call = state.activities[callId];
+      const command = call && commandOf(call, told);
+      return command === undefined ? undefined : { command, output: printedText(call) };
+    }),
     ...historyOf(state),
   };
 }
@@ -936,16 +944,19 @@ export function sumOf(
   files: ReadonlyArray<{
     made?: boolean;
     gone?: boolean;
+    back?: boolean;
     added: number;
     removed: number;
     least?: true;
   }>,
   perhaps: number,
 ): FileSum {
+  const back = files.filter((one) => one.back).length;
   return {
     files: files.length,
     made: files.filter((one) => one.made && !one.gone).length,
     gone: files.filter((one) => one.gone).length,
+    ...(back ? { back } : {}),
     perhaps,
     added: files.reduce((sum, one) => sum + one.added, 0),
     removed: files.reduce((sum, one) => sum + one.removed, 0),
@@ -987,7 +998,7 @@ type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere' | 'lateRuns'>;
 export function changedFile(
   state: RunState,
   file: FileState,
-  work: Pick<Work, 'changes' | 'from'>,
+  work: Pick<Work, 'changes' | 'from' | 'back'>,
   late?: Late,
 ): ChangedFile {
   const call = state.activities[file.lastCallId];
@@ -996,6 +1007,7 @@ export function changedFile(
   const changes = work.changes.get(path) ?? [];
   // A new file has no earlier place, and one that another file replaced did not come from there.
   const from = file.kinds.includes('move') && !file.made ? work.from.get(path) : undefined;
+  const back = work.back.get(file.path);
   const isSecret = isSensitivePath(file.path);
   const lines = isSecret ? {} : lastLines(file, changes);
   const isMade = file.made && !file.gone;
@@ -1009,6 +1021,7 @@ export function changedFile(
     ...(raw ? { raw } : {}),
     ...(isMade ? { made: true } : {}),
     ...(file.gone ? { gone: true } : {}),
+    ...(back ? { back } : {}),
     ...(from ? { from } : {}),
     ...linesOf(file),
     changes: Math.max(1, file.changeCount - changes.filter(hasOnlyMoved).length),
@@ -1092,6 +1105,7 @@ function cameAfter(
         at: file.lastChangedAt,
         kind: kinds.get(file) ?? 'code',
         ...(file.gone ? { gone: true as const } : {}),
+        ...(work.back.has(file.path) ? { back: true as const } : {}),
       })),
     ...(changed.left ? { more: changed.left } : {}),
     perhaps: guessed.list.map((file) => pathIn(state, file.path)),

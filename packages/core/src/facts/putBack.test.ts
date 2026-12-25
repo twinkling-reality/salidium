@@ -1,0 +1,253 @@
+import { describe, expect, it } from 'vitest';
+import type { EventBuilder } from '../testing/eventBuilders.ts';
+import { sessionFrom } from '../testing/examplePagesBuilder.ts';
+import { wordsIn } from './words.ts';
+
+// What Git puts back as it was is no change any more, and only the words of the command tell it.
+
+const say = wordsIn('UTC');
+const LABEL = '/repo/app/src/label.mjs';
+const OTHER = '/repo/app/src/other.mjs';
+const PASSED = ' Test Files  1 passed (1)\n      Tests  7 passed (7)\n';
+
+type Told = (b: EventBuilder) => ReturnType<EventBuilder['command']>;
+
+/** A session that changed two files and then ran these commands, and what its page says. */
+function after(...told: Array<string | Told>) {
+  const { page, row } = sessionFrom((b) => [
+    b.turnStarted('Make the labels longer'),
+    b.edit('e1', OTHER, 1, 1),
+    b.edit('e2', LABEL, 1, 1),
+    ...told.map((one, n) =>
+      typeof one === 'string' ? b.command(`c${n + 1}`, one, '', { exitCode: 0 }) : one(b),
+    ),
+    b.turnEnded('Done.'),
+  ]);
+  const { list, sum } = page.files;
+  const back = Object.fromEntries(list.flatMap((one) => (one.back ? [[one.path, one.back]] : [])));
+  return { page, row, list, back, sum: say.files(sum) };
+}
+
+const ONE = { 'src/label.mjs': 'c1' };
+const BOTH = { ...ONE, 'src/other.mjs': 'c1' };
+
+describe('a file that Git may have put back', () => {
+  it('says so at the file, with the way to the command, and in the sum', () => {
+    const { list, back, sum, page } = after('git checkout -- src/label.mjs');
+    expect(back).toEqual(ONE);
+    expect(sum).toBe('2 files, 1 possibly put back');
+    expect(list.map(say.newOrGone)).toEqual([undefined, 'possibly put back']);
+    expect(list.map(say.putBack)).toEqual([undefined, 'Possibly put back by a later command.']);
+    expect(page.turns[0]?.did.files.back).toBe(1);
+  });
+
+  it.each([
+    'git checkout src/label.mjs',
+    'git checkout HEAD src/label.mjs',
+    'git checkout HEAD~1 -- src/label.mjs test/a.test.mjs',
+    'git restore src/label.mjs',
+    'git restore --source HEAD~1 src/label.mjs',
+    'git restore --staged --worktree src/label.mjs',
+    'git -C src restore label.mjs',
+    'cd src && git checkout -- label.mjs',
+    'f=src/label.mjs; git checkout -- $f',
+    'git restore "src/l*.mjs"',
+    'git stash push -m "a trial" -- src/label.mjs',
+    'git stash push src/label.mjs',
+    'npx vitest run || git checkout -- src/label.mjs',
+    'if [ -f old ]; then git checkout -- src/label.mjs; fi',
+  ])('is the one that the command names: %s', (command) => {
+    expect(after(command).back).toEqual(ONE);
+  });
+
+  it.each([
+    'git checkout .',
+    'git checkout -- .',
+    'git checkout -- src',
+    'git checkout HEAD -- src/',
+    'git restore .',
+    'git restore src',
+    'cd src && git restore .',
+    'git restore "*.mjs"',
+    'git stash',
+    'git stash -uq',
+    '(git stash)',
+    'git stash push -m "src/other.mjs"',
+    'git stash save "src/other.mjs"',
+    'cd test && git stash',
+    'git reset --hard',
+    'git reset --hard HEAD~1',
+    'git checkout -f main',
+    'git switch --discard-changes main',
+    'git fetch && git reset --hard origin/main',
+  ])('is every file where the command names a folder or none: %s', (command) => {
+    expect(after(command).back).toEqual(BOTH);
+  });
+
+  it.each([
+    'git checkout main',
+    'git checkout -b label',
+    'git switch main',
+    'git restore --staged src/label.mjs',
+    'git reset src/label.mjs',
+    'git reset --soft HEAD~1',
+    'git reset --keep HEAD~1',
+    'git checkout -- src/label.test.mjs',
+    'git restore test',
+    'git restore "src/*.css"',
+    'cd web && git restore .',
+    'cd /tmp/other && git reset --hard',
+    'cd $FOLDER && git checkout .',
+    'git -C ../other stash',
+    'git stash list',
+    'git stash show -p',
+    'git commit -m "git stash"',
+    'echo "git checkout -- src/label.mjs"',
+    'git clean -fd',
+    'git diff -- src/label.mjs',
+    'cat src/label.mjs',
+  ])('is no file after %s', (command) => {
+    const { back, sum } = after(command);
+    expect(back).toEqual({});
+    expect(sum).toMatch(/^2 files(?:, possibly 1 more)?$/);
+  });
+
+  it('is there again when the same files were brought back', () => {
+    expect(after('git stash', 'npx vitest run', 'git stash pop').back).toEqual({});
+    expect(after('git stash && npx vitest run; git stash pop').back).toEqual({});
+    expect(after('git stash', 'git stash apply').back).toEqual({});
+    expect(after('git stash', 'git checkout stash@{0} -- src/label.mjs').back).toEqual({
+      'src/other.mjs': 'c1',
+    });
+    // A stash brings back only what it took.
+    expect(after('git checkout -- src/label.mjs', 'git stash pop').back).toEqual(ONE);
+  });
+
+  it('is changed for sure when it was edited once more', () => {
+    const { back, sum } = after('git stash', (b) => b.edit('e3', LABEL, 2, 1));
+    expect(back).toEqual({ 'src/other.mjs': 'c1' });
+    expect(sum).toBe('2 files, 1 possibly put back');
+  });
+
+  it('is not one that was committed, unless the command goes behind that commit or names it', () => {
+    const commit: Told = (b) =>
+      b.command('g', 'git commit -am "Longer"', '[main 1a2b3c4] Longer\n', { exitCode: 0 });
+    for (const command of [
+      'git stash',
+      'git reset --hard',
+      'git reset --hard HEAD',
+      'git restore .',
+    ])
+      expect(after(commit, command).back).toEqual({});
+    expect(after(commit, 'git reset --hard HEAD~1').back).toEqual({
+      'src/label.mjs': 'c2',
+      'src/other.mjs': 'c2',
+    });
+    expect(after(commit, 'git checkout -- src/label.mjs').back).toEqual({ 'src/label.mjs': 'c2' });
+    const inOne = (command: string): Told => {
+      return (b) => b.command('c1', command, '[main 1a2b3c4] Longer\n', { exitCode: 0 });
+    };
+    expect(after(inOne('git commit -am "Longer" && git restore .')).back).toEqual({});
+  });
+
+  it('is one whose lines the program listed again when the command had put them back', () => {
+    const listed = (command: string, ...paths: string[]): Told => {
+      const files = paths.map((path) => ({
+        ...{ path, change: 'update' as const, applied: true },
+        ...{ linesAdded: 1, linesRemoved: 1 },
+      }));
+      return (b) => [
+        b.toolCalled('c1', 'Bash', { kind: 'command', command }),
+        b.toolCompleted('c1', 'Bash', {
+          ...{ kind: 'command', exit: { code: 0, observation: 'explicit' } },
+          ...{ outputExcerpt: '', outputChars: 0, truncated: false },
+          changed: { files, complete: true },
+        }),
+      ];
+    };
+    const { back, sum, list } = after(listed('git checkout -- src/label.mjs', LABEL));
+    expect([back, sum]).toEqual([ONE, '2 files, 1 possibly put back']);
+    expect(list.map(({ added, removed }) => [added, removed])).toEqual([
+      [1, 1],
+      [2, 2],
+    ]);
+    expect(after(listed('git restore .', LABEL, OTHER)).back).toEqual(BOTH);
+    expect(
+      after(listed('git restore . && sed -i s/a/b/ src/label.mjs', LABEL, OTHER)).back,
+    ).toEqual({
+      'src/other.mjs': 'c1',
+    });
+    // What the session did not change before is changed by that command alone.
+    const first = after(listed('git checkout main~3 -- src/third.mjs', '/repo/app/src/third.mjs'));
+    expect(first.back).toEqual({});
+  });
+
+  it('is none when the command failed there or had nothing to put back', () => {
+    const ended = (command: string, output: string, exitCode: number): Told => {
+      return (b) => b.command('c1', command, output, { exitCode });
+    };
+    const unknown = "error: pathspec 'src/label.mjs' did not match any file(s) known to git\n";
+    expect(after(ended('git checkout -- src/label.mjs', unknown, 1)).back).toEqual({});
+    expect(after(ended('git checkout -- src/label.mjs; ls', unknown, 0)).back).toEqual({});
+    expect(after(ended('npm run build && git stash', 'Error\n', 1)).back).toEqual({});
+    expect(after(ended('(cd src && git stash)', 'Error\n', 1)).back).toEqual({});
+    expect(after(ended('git stash', 'No local changes to save\n', 0)).back).toEqual({});
+    expect(after(ended('git restore src/label.mjs && npm run build', 'Error\n', 1)).back).toEqual(
+      ONE,
+    );
+  });
+
+  it('is a new one only when the command reaches files that Git does not know', () => {
+    const path = '/repo/app/src/new.mjs';
+    const change = { path, change: 'add' as const, linesAdded: 5, linesRemoved: 0, applied: true };
+    const made: Told = (b) => [
+      b.toolCalled('n1', 'Write', { kind: 'fileWrite', path }),
+      b.toolCompleted('n1', 'Write', { kind: 'fileChanges', changes: [change] }),
+    ];
+    const of = (command: string) => after(made, command);
+    const last = (command: string) => of(command).back['src/new.mjs'];
+    expect(['git stash', 'git reset --hard', 'git restore .'].map(last)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(['git stash -u', 'git stash push --include-untracked'].map(last)).toEqual(['c2', 'c2']);
+    expect(['git clean -fd', 'git clean -fd src', 'git clean -fd test'].map(last)).toEqual([
+      'c2',
+      'c2',
+      undefined,
+    ]);
+    expect(of('git restore . && git clean -fd').sum).toBe('3 files, 1 new, 3 possibly put back');
+  });
+});
+
+describe('a file that changed after a check and may have been put back', () => {
+  const run: Told = (b) => b.command('t1', 'npx vitest run', PASSED, { exitCode: 0 });
+  const edit = (id: string, path: string): Told => {
+    return (b) => b.edit(id, path, 2, 1);
+  };
+
+  it('is named with that doubt at the run and in the row', () => {
+    const { page, row } = after(run, edit('e3', LABEL), 'git checkout -- src/label.mjs');
+    const [came] = page.facts.after;
+    expect(came?.changed.map(({ path, back }) => [path, back])).toEqual([['src/label.mjs', true]]);
+    expect(came && say.after(came)).toBe('Changed after this run and possibly put back');
+    expect(say.changedAfter(row)).toBe(
+      'label.mjs changed after the last vitest run and may have been put back',
+    );
+  });
+
+  it('says how many of several they are', () => {
+    const { page, row } = after(
+      run,
+      edit('e3', LABEL),
+      edit('e4', OTHER),
+      'git restore src/label.mjs',
+    );
+    const [came] = page.facts.after;
+    expect(came && say.after(came)).toBe('Changed after this run, 1 of them possibly put back');
+    expect(say.changedAfter(row)).toBe(
+      'other.mjs and label.mjs changed after the last vitest run, and some of them may have been put back',
+    );
+  });
+});

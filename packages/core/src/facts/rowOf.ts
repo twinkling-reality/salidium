@@ -121,6 +121,7 @@ function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
   const { changed, more = 0 } = after;
   const where = folderAmong(facts.runs, run);
   const gone = changed.filter((one) => one.gone).length;
+  const back = changed.filter((one) => one.back).length;
   const order = changed.toSorted((a, b) => Number(a.kind === 'text') - Number(b.kind === 'text'));
   return {
     late: {
@@ -130,6 +131,7 @@ function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
       ...(where ? { where: { ...where, name: cut(where.name, 40) } } : {}),
       ...(run.runs ? { runs: run.runs } : {}),
       ...(run.again ? { again: true } : {}),
+      ...(back ? { back: !more && back === changed.length ? 'all' : 'some' } : {}),
       ...(gone ? { gone: !more && gone === changed.length ? 'all' : 'some' } : {}),
     },
   };

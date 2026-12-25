@@ -387,7 +387,7 @@ function filesOf(from: Read, size: Size): Files {
   const isMore = (state.counters.unreadChanges ?? 0) > (state.unreadChanges?.length ?? 0);
   return {
     sum: sumOf(
-      sure.map((file) => ({ ...file, ...linesOf(file) })),
+      sure.map((file) => ({ ...file, ...linesOf(file), back: work.back.has(file.path) })),
       perhaps.length + shared.length,
     ),
     list: listed(from, 0, size),

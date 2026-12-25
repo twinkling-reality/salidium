@@ -177,7 +177,7 @@ function brokenOff(
 
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
 function changedIn(state: RunState, request: Request, work: Work): FileSum {
-  const { sure, named, shared, changes } = work;
+  const { sure, named, shared, changes, back: later } = work;
   const own = idsOf(request);
   const allOf = (file: FileState) => changes.get(pathIn(state, file.path)) ?? [];
   // The state names neither what came before all turns, nor the turn whose command moved or deleted
@@ -193,7 +193,10 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
   const isMine = (file: FileState) => turnsOf(file).some((id) => own.has(id));
   const guessed = [...named, ...shared].filter(isMine).length;
   const lines = sure.filter(isMine).map((file) => {
-    if (turnsOf(file).every((id) => own.has(id))) return { ...file, ...linesOf(file) };
+    // A later request that puts it back changes nothing of what this one did.
+    const by = state.activities[later.get(file.path) ?? ''];
+    const back = by !== undefined && own.has(by.turnId ?? NO_TURN);
+    if (turnsOf(file).every((id) => own.has(id))) return { ...file, ...linesOf(file), back };
     const list = allOf(file).flatMap(({ turnId, change }) =>
       own.has(turnId ?? NO_TURN) ? [change] : [],
     );
@@ -204,6 +207,7 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
     const isFloor = !list.length || list.some((one) => one.linesUnknown || one.linesRemovedUnknown);
     return {
       made,
+      back,
       gone:
         list.at(-1)?.change === 'delete' ||
         (file.gone === true && lastOf(file).some((id) => own.has(id))),

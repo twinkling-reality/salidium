@@ -216,6 +216,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'forAgent',
   'prompt',
   'putAway',
+  'putBack',
   'notCopied',
   'notDone',
   'found',

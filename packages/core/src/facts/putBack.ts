@@ -1,0 +1,206 @@
+import { commandWrites } from '../shell/commandWrites.ts';
+import { looksLikeFile } from '../shell/scriptWrites.ts';
+import type { FileState, RunState } from '../state/runState.ts';
+import { isWithinFolder, resolveFolder } from '../verification/folders.ts';
+
+// Which files a later command of Git may have put back as they were. Its words say which files it is
+// about, and no record says what became of them.
+
+/** What a step of Git does with the files that were changed before it. */
+interface Does {
+  /** 'aside': until a later step brings them back. */
+  does: 'back' | 'aside' | 'brings';
+  /** The files and folders that it names. Absent: all of the repository. */
+  names?: readonly string[];
+  /** The commit that it takes them from. Absent: the last one. */
+  from?: string | undefined;
+  /** It takes files that Git does not know yet: those too, or no others. */
+  fresh?: 'too' | 'only';
+}
+
+interface GitStep extends Does {
+  place: number;
+  folder: string;
+  isLast: boolean;
+}
+
+/** The words that are neither options nor the values of these options. */
+const namesIn = (words: readonly string[], ...valued: string[]) =>
+  words.filter((word, n) => !/^-./.test(word) && !valued.includes(words[n - 1] ?? ''));
+const has = (words: readonly string[], option: RegExp) => words.some((word) => option.test(word));
+const isPath = (word = '') => looksLikeFile(word) || /^\.{1,2}(?:\/|$)|\/$/.test(word);
+
+/** From a stash comes what was put aside, and from a commit what it holds. */
+const taken = (from: string | undefined, names: readonly string[]): Does | undefined =>
+  names.length ? { does: from?.startsWith('stash') ? 'brings' : 'back', names, from } : undefined;
+
+/** By the words behind the name of the command. */
+const DOES: Record<string, (words: readonly string[]) => Does | undefined> = {
+  checkout(words) {
+    const end = words.indexOf('--');
+    const names = namesIn(end < 0 ? words : words.slice(0, end));
+    // Without the two dashes the first name can be a commit, and alone it is a branch.
+    const from = end < 0 && isPath(names[0]) ? undefined : names.shift();
+    const found = taken(from, end < 0 ? names : words.slice(end + 1));
+    return found ?? (has(words, /^(?:-f|--force)$/) ? { does: 'back' } : undefined);
+  },
+  switch: (words) =>
+    has(words, /^(?:-f|--force|--discard-changes)$/) ? { does: 'back' } : undefined,
+  restore(words) {
+    const at = words.findIndex((word) => /^(?:-s|--source)(?:=|$)/.test(word));
+    const from = at < 0 ? undefined : (words[at]?.split('=')[1] ?? words[at + 1]);
+    return taken(from, namesIn(words, '-s', '--source'));
+  },
+  // With "--keep" it stops where a change would be lost.
+  reset: (words) =>
+    has(words, /^--keep$/) ? undefined : { does: 'back', from: namesIn(words)[0] },
+  clean(words) {
+    const names = namesIn(words, '-e', '--exclude');
+    return { does: 'back', names: names.length ? names : ['.'], fresh: 'only' };
+  },
+  stash(words) {
+    const [first = ''] = words;
+    const verb = /^\w/.test(first) ? first : 'push';
+    if (/^(?:pop|apply|branch)$/.test(verb)) return { does: 'brings' };
+    if (verb !== 'push' && verb !== 'save') return undefined;
+    // The words behind "save" are a message.
+    const names = verb === 'save' ? [] : namesIn(words, '-m', '--message');
+    if (names[0] === 'push') names.shift();
+    return {
+      does: 'aside',
+      ...(names.length ? { names } : {}),
+      ...(has(words, /^(?:-\w*[ua]\w*|--include-untracked|--all)$/) ? { fresh: 'too' } : {}),
+    };
+  },
+};
+
+/** A longer command is not read again, and of others so many steps and names. */
+const LONGEST = 20_000;
+const STEPS = 20;
+const NAMES = 200;
+
+/**
+ * The steps of Git at these places of a command that put files back, each with the folder in which it
+ * runs. One more step that writes a file is put before each of them. So the reader hands out the words
+ * of all steps, and says where that file is.
+ */
+function stepsAt(command: string, all: readonly number[], from: string): GitStep[] {
+  if (!command.includes('git') || command.length > LONGEST) return [];
+  const places = all.filter((place) => place < command.length).slice(-STEPS);
+  const marked = places.map((at, n) => `touch .at${n}; ${command.slice(at, places[n + 1])}`);
+  const { files, steps = [] } = commandWrites(
+    `cd .; ${command.slice(0, places[0])}${marked.join('')}`,
+    from,
+  );
+  const folders = new Map(files.map(({ path }) => [path.replace(/^.*\//, ''), path] as const));
+  const last = steps.findLastIndex(({ program }) => program);
+  return steps.flatMap(({ program, words }, n) => {
+    const mark = steps[n - 1]?.words[1] ?? '';
+    const [place, file] = [places[Number(mark.slice(3))], folders.get(mark)];
+    const name = program.slice('git '.length);
+    const at = words.indexOf(name, 1);
+    const does = program.startsWith('git ') && DOES[name]?.(words.slice(at + 1));
+    if (!does || place === undefined || !file) return [];
+    const other = words.indexOf('-C') + 1;
+    const here = file.slice(0, -mark.length - 1);
+    const folder = other && other < at ? resolveFolder(here, words[other] ?? '') : here;
+    return folder ? [{ ...does, place, folder, isLast: n === last }] : [];
+  });
+}
+
+/** Whether names in a command are a file or a folder over it. Of a pattern both ends count. */
+function reachOf(folder: string, names: readonly string[]) {
+  const whole = new Set<string | null>();
+  const patterns: Array<[start: string, end: string]> = [];
+  for (const name of names.slice(0, NAMES)) {
+    const pieces = name.split(/[*?[\]]/);
+    const [start = '', end] = [pieces[0], pieces.at(-1)];
+    const path = resolveFolder(folder, start || '.');
+    if (pieces.length === 1) whole.add(path);
+    else patterns.push([`${path}${!start || start.endsWith('/') ? '/' : ''}`, end ?? '']);
+  }
+  return {
+    isNamed: (path: string) => whole.has(path),
+    isMeant(path: string) {
+      for (let at = path.length; at > 0; at = path.lastIndexOf('/', at - 1)) {
+        const over = path.slice(0, at);
+        if (whole.has(over)) return isWithinFolder(over, path);
+      }
+      return patterns.some(([start, end]) => path.startsWith(start) && path.endsWith(end));
+    },
+  };
+}
+
+/** What Git prints when it left all files as they were. */
+const NOTHING = /^(?:No local changes to save|Updated 0 paths |error: pathspec )/m;
+
+/**
+ * By the path of a file: the call of the command after its last change that may have put it back.
+ * `told`: a command as far as it is recorded, and what it printed.
+ */
+export function putBack(
+  state: RunState,
+  files: readonly FileState[],
+  told: (callId: string) => { command: string; output: string } | undefined,
+): Map<string, string> {
+  // The state knows which steps may have run. One whose changes are listed is the last of its files.
+  const places = new Map<string, Set<number>>();
+  const add = (callId: string, place: number) =>
+    places.set(callId, (places.get(callId) ?? new Set()).add(place));
+  for (const { callId, place, goes } of state.unreadChanges ?? []) if (!goes) add(callId, place);
+  for (const { changeCount, lastCallId, lastChangePlace } of files)
+    if (changeCount > 1 && lastChangePlace !== undefined) add(lastCallId, lastChangePlace);
+  const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
+  const steps = [...places].flatMap(([callId, at]) => {
+    const [call, text] = [state.activities[callId], told(callId)];
+    if (call?.input.kind !== 'command' || !text) return [];
+    const { command, output } = text;
+    const from = call.input.cwd ?? state.cwd;
+    const all = stepsAt(
+      command,
+      [...at].sort((a, b) => a - b),
+      from,
+    );
+    if (all.length === 1 && NOTHING.test(output)) return [];
+    const seq = call.seqCompleted ?? call.seqCalled;
+    return all
+      .filter(({ does, isLast }) => does === 'brings' || !isLast || call.status !== 'failed')
+      .map((step) => {
+        const { names, folder } = step;
+        const all = isWithinFolder(root, folder) ? root : folder;
+        return { ...step, callId, seq, ...reachOf(folder, names ?? [all]) };
+      });
+  });
+  steps.sort((a, b) => a.seq - b.seq || a.place - b.place);
+
+  const commits = state.git.commits.map(
+    ({ callId = '' }) => state.activities[callId]?.seqCompleted ?? 0,
+  );
+  const back = new Map<string, string>();
+  for (const file of files) {
+    const { path, made, lastCallId, lastChangeSeq, lastChangePlace = -1, changeCount } = file;
+    let by: (typeof steps)[number] | undefined;
+    for (const step of steps) {
+      const { does, callId, place, seq, names, from, fresh } = step;
+      if (by?.does === 'back') break;
+      // Only what was put aside can be brought back.
+      if ((does === 'brings') !== (by !== undefined)) continue;
+      const isLater =
+        callId !== lastCallId
+          ? seq > lastChangeSeq
+          : place > lastChangePlace || (place === lastChangePlace && changeCount > 1);
+      if (!isLater || !step.isMeant(path)) continue;
+      if (by) {
+        by = undefined;
+        continue;
+      }
+      const isCommitted = commits.some((one) => one >= lastChangeSeq && one <= seq);
+      // What is committed goes only with that commit, and what Git does not know stays.
+      const isSafe = isCommitted ? !from || /^(?:HEAD|@)$/.test(from) : made && !fresh;
+      const isNamed = names !== undefined && step.isNamed(path);
+      if (!(fresh === 'only' && !made) && (isNamed || !isSafe)) by = step;
+    }
+    if (by) back.set(path, by.callId);
+  }
+  return back;
+}
