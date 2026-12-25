@@ -9,6 +9,7 @@ import {
   redactEvent,
   SUPPRESSED,
   stripAnsi,
+  type Verification,
 } from '@salidium/core';
 import type { CanonicalEvent, FileChange, Found, ToolInput, ToolResult } from '@salidium/protocol';
 import type { StoredWords } from '../storage/pageTables.ts';
@@ -95,6 +96,24 @@ const HOLE = /… \[\d+ chars omitted by Salidium\] …/;
 const inPieces = (text: string): string[] =>
   text.split(SUPPRESSED).flatMap((part) => part.split(HOLE).map(onOneLine));
 
+/** The state ends what it shortens with this sign, and the title of a session can end with it too. */
+const CUT = '…';
+/** A secret has none of these signs, nor a letter of a language that puts no space between words. */
+const IN_A_WORD = '[^\\s"\'`,;|<>(){}[\\]\\u0080-\\uffff]';
+const HALF_WORD = new RegExp(`(?:(?<!${IN_A_WORD})${IN_A_WORD}+)?${CUT}$`);
+const FIRST_WORD = new RegExp(`^${IN_A_WORD}+`);
+
+/**
+ * Cleans a text that can be cut at its end, and then leaves out the word in which it was cut: it can
+ * be the beginning of a secret, which the rules do not know as one. They read the text without the
+ * sign of the cut, or they would take it for a part of what stands before it.
+ */
+export function cleanCut(text: string, clean: (text: string) => string): string {
+  if (!text.endsWith(CUT)) return clean(text);
+  const whole = clean(text.replace(HALF_WORD, '').trimEnd());
+  return whole && `${whole}${CUT}`;
+}
+
 /** As much of the beginning of a piece as has room. */
 function beginning(piece: string, bytes: number): string {
   const room = Buffer.from(piece).subarray(0, Math.max(0, bytes));
@@ -120,8 +139,7 @@ export function sessionWords(state: RunState): StoredWords {
     const out: string[] = [];
     for (const text of texts[part]()) {
       const pieces = inPieces(text);
-      // The state ends what it shortens with this sign.
-      if (pieces.length > 1 || text.endsWith('…')) isPart = true;
+      if (pieces.length > 1) isPart = true;
       for (const piece of pieces) {
         if (!piece || kept.has(piece)) continue;
         kept.add(piece);
@@ -141,11 +159,12 @@ export function sessionWords(state: RunState): StoredWords {
   return { seq: state.latestSeq, words: (isPart ? ONLY_A_PART : '') + parts.join(NEXT_PART) };
 }
 
-/** What a step was given. Its title is worded by Salidium, so its words are not the session's. */
+/**
+ * What a step was given that is no command. Its title is worded by Salidium, so its words are not the
+ * session's.
+ */
 function givenTo(input: ToolInput): Array<string | undefined> {
   switch (input.kind) {
-    case 'command':
-      return [input.command, input.description];
     case 'search':
       return [input.query, input.path];
     case 'webFetch':
@@ -229,13 +248,23 @@ function cleanerOf(state: RunState) {
       cleaned({ ...envelope, kind: 'turn.started', prompt }).prompt,
     input: ({ callId, toolName, title, input }: Activity): ToolInput =>
       cleaned({ ...envelope, kind: 'tool.called', callId, toolName, title, input }).input,
-    /** Undefined: nobody can say that it holds nothing of a sensitive file. */
-    output: (step: Activity | undefined, text: string): string | undefined => {
-      // Only the whole command tells that. Of a long one the state holds the beginning, and a result
-      // can come without its call.
-      if (!step || step.reading || step.callFidelity === 0) return undefined;
-      const { callId, toolName, input } = step;
-      if (withheld.has(callId, toolName, input)) return undefined;
+    command: (command: string): string => {
+      const input = { kind: 'command', command } as const;
+      const own = { callId: '', toolName: '', title: '' };
+      const clean = cleaned({ ...envelope, ...own, kind: 'tool.called', input }).input;
+      return clean.kind === 'command' ? clean.command : '';
+    },
+    /**
+     * Whether what a step printed can be kept. Else nobody can say that it holds nothing of a
+     * sensitive file. Only the whole command tells that. Of a long one the state holds the beginning,
+     * and a result can come without its call.
+     */
+    canPrint: (step: Activity | undefined): step is Activity =>
+      step !== undefined &&
+      !step.reading &&
+      step.callFidelity !== 0 &&
+      !withheld.has(step.callId, step.toolName, step.input),
+    output: ({ callId, toolName, input }: Activity, text: string): string => {
       // The colours of a terminal are signs in the middle of words.
       const errorExcerpt = stripAnsi(text);
       return cleaned(
@@ -264,10 +293,23 @@ function textsOf(
   const steps = stepsOf(state).toReversed();
   const stepOf = (callId: string) => ownEntry(state.activities, callId);
 
-  const printedBy = (step: Activity | undefined, text: string | undefined): string => {
-    const output = text ? clean.output(step, text) : '';
-    if (output === undefined) isMissing();
-    return output ?? '';
+  /** For the texts that the state shortens. Another one can end with that sign and is whole. */
+  const cut = (text = '', by: (text: string) => string = clean.text): string => {
+    if (text.endsWith(CUT)) isMissing();
+    return cleanCut(text, by);
+  };
+  const printedBy = (step: Activity | undefined, text = ''): string => {
+    if (!text) return '';
+    if (clean.canPrint(step)) return cut(text, (whole) => clean.output(step, whole));
+    isMissing();
+    return '';
+  };
+  /** The end of what a failed check printed. The end of a long output begins inside of a word too. */
+  const lastPrinted = ({ callId, failureExcerpt = '' }: Verification): string => {
+    const step = stepOf(callId);
+    const { result } = step ?? {};
+    const isWhole = result?.kind === 'command' && result.outputChars <= failureExcerpt.length;
+    return printedBy(step, isWhole ? failureExcerpt : failureExcerpt.replace(FIRST_WORD, ''));
   };
 
   let read = 0;
@@ -282,9 +324,11 @@ function textsOf(
         lines.push(most);
         read += most.length;
       }
-      for (const [i, line] of clean.lines(lines.map((line) => line.slice(1))).entries())
-        if (/^[+-]/.test(lines[i] ?? ''))
-          yield line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)}…` : line;
+      for (const [i, line] of clean.lines(lines.map((line) => line.slice(1))).entries()) {
+        if (!/^[+-]/.test(lines[i] ?? '')) continue;
+        if (line.length > LONGEST_LINE) isMissing();
+        yield line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)}${CUT}` : line;
+      }
     }
   }
 
@@ -299,7 +343,7 @@ function textsOf(
       for (const { lastMessage, latest, activityIds } of turns) {
         // Of a message that did not end its request the state holds the first line.
         if (!lastMessage && latest) isMissing();
-        yield clean.text(lastMessage || latest);
+        yield lastMessage ? clean.text(lastMessage) : cut(latest);
         for (const callId of activityIds.toReversed()) {
           const input = stepOf(callId)?.input;
           if (input?.kind === 'question') yield* input.questions.map(clean.text);
@@ -315,7 +359,13 @@ function textsOf(
       }
     },
     *command() {
-      for (const step of steps) for (const text of givenTo(clean.input(step))) yield text ?? '';
+      for (const step of steps) {
+        const { input, reading } = step;
+        if (input.kind === 'command') {
+          yield reading ? cut(input.command, clean.command) : clean.command(input.command);
+          yield clean.text(input.description);
+        } else for (const text of givenTo(clean.input(step))) yield text ?? '';
+      }
     },
     *line() {
       for (const file of files) {
@@ -332,10 +382,9 @@ function textsOf(
     *printed() {
       // What went wrong first, then what other agents reported, then all the rest.
       for (const { error } of turns) yield clean.text(error);
-      for (const { callId, failureExcerpt } of state.verifications.toReversed())
-        yield printedBy(stepOf(callId), failureExcerpt);
+      for (const check of state.verifications.toReversed()) yield lastPrinted(check);
       for (const { lastMessage } of Object.values(state.subagents).reverse())
-        yield clean.text(lastMessage);
+        yield cut(lastMessage);
       for (const step of steps) yield printedBy(step, step.errorExcerpt ?? printedIn(step.result));
     },
   };
