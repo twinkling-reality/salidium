@@ -206,6 +206,7 @@ describe('a daemon whose store is written anew', () => {
       const hook = () =>
         ask('/hooks/claude-code', {
           method: 'POST',
+          headers: { ...headers, 'x-salidium-hook': '1-2-cc' },
           body: JSON.stringify({
             hook_event_name: 'UserPromptSubmit',
             session_id: 'three',
