@@ -391,21 +391,31 @@ itself repeats, so it does not depend on which hook came first. A command result
 names no command is withheld. The raw view asks about the whole provider record: when any event of a record is
 withheld, a patch in it names a sensitive file, or a command in it changed one, the record is.
 
-A command that a person types after `!` in Claude Code gets no event of its own, but its record can be
-opened, and versions up to 0.9.0 stored it and its output as two requests. The same rules hold there
-(`packages/core/src/redaction/typedCommands.ts`); an output stays only when the record before it names
-the command.
+A command that a person types after `!` in Claude Code or Codex gets no event of its own, but its record
+can be opened, and versions up to 0.9.0 stored it and its output as two requests for Claude Code. The
+same rules hold there (`packages/core/src/redaction/typedCommands.ts`); an output stays only when the
+record before it names the command. OpenCode's typed commands are stored as a notice with their first
+line, without what that writes into a sensitive file.
 
 The output of such a command can repeat what it wrote: a script says what it set, an interpreter quotes
 the line that it could not run. So the written values are taken out of it too
 (`packages/core/src/redaction/writtenValues.ts`): a value that could be nothing else, wherever it stands,
-and an ordinary word or address such as `production` or `localhost:3000` only behind the name of its
-setting. The command as it ran is held in memory for this and never stored. In stored history both are
-cleaned in one write.
+also within a longer word, and the value of a setting whose name ends in a word such as `PASSWORD`,
+`TOKEN` or `KEY`. An ordinary word, a word with a number, an address or a host name, such as
+`production`, `quiet-heron-52w` or `localhost:3000`, goes only behind the name of its setting. The command
+as it ran is held in memory for this and never stored. In stored history a command and its first result
+are cleaned in one write, unless more than 500 events lie between them. Where a command has two results
+and the cleaning is stopped between them, the second one keeps the value.
+
+Of an output that is withheld, the lines that say how a step ended stay. Of a line that begins with
+something else, such as the last line of a file without a line end, only that part stays.
 
 A tool of another server that runs commands is read by its arguments `command`, `cmd`, `args`, `input`,
-`script` and `code`. When one of them prints or writes a sensitive file, the arguments and the whole
-answer are withheld, since nothing says which part of the answer comes from there.
+`script` and `code`; a command with a list of its arguments is read as one. When one of them prints or
+writes a sensitive file, the arguments and the whole answer are withheld, since nothing says which part
+of the answer comes from there. A quoted word such as `'env'` or `'export'` counts as a command only in a
+script that starts a program. Arguments with other names (`source`, `python_code`) are not read, and
+neither is a second call that fetches what the first one started.
 
 A script of Python or Node that writes several files is read more closely: each of its texts is
 followed through variables, lists, loops and its own functions to the file it is written into
@@ -438,9 +448,13 @@ recognized; `yq` given only a file (`yq secrets.yaml`, `yq .env`, its expression
 Claude Code's Grep `glob` argument and `git show :0:.env` are not checked; a password made only of
 letters is recognized in a web address, in a `.env` line and after `Bearer`, not in code; a Codex
 code cell that version 0.9.0 or an older one stored keeps its output, and the first line of its script,
-when none of its commands was recorded, because nothing in the store says what ran in it; an ordinary word that a command wrote stays
-in its output when its setting is not named beside it, and so does any value when the daemon restarts
-between a command and its result and no hook repeats the command. Recognizing printing commands from a
+when none of its commands was recorded, because nothing in the store says what ran in it; an ordinary
+word that a command wrote stays in its output when its setting is not named beside it, and so does any
+value when the daemon restarts, or the history of the session is cleaned, between a command and its
+result and no hook repeats the command; a value that a command makes itself (`openssl rand`), repeats in a
+harmless step or that a later command prints stays, and so does one that a command in the background
+printed, in the step that fetches that output; the original record of a long output can show a value that
+the stored excerpt leaves out. Recognizing printing commands from a
 list of readers is the weaker design; an allowlist of commands known not to print files would be
 stronger.
 
