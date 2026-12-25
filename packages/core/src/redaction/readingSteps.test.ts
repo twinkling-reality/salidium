@@ -98,7 +98,8 @@ describe('a command that takes too many steps to read', () => {
     );
     const ended = (text: string) => `<summary>Background command "${text}" completed</summary>`;
     expect(withoutProgramValues(ended(pipe))).toBe(ended(SUPPRESSED));
-  });
+    // Five texts that each take all their steps.
+  }, 60_000);
 
   it('shares its steps with all texts of the same call', () => {
     const one = `${'cat a>b|'.repeat(300)}cat`;

@@ -733,52 +733,58 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
   });
 
-  it('withholds what a step printed when a command inside it read a sensitive file', async () => {
-    const id = 'codex:old-step';
-    const printed = 'CLIENT_ROUTE=mango-tango-1';
-    const base = (n: number) => ({
-      id: `${id}#${n}`,
-      sessionId: id,
-      ts: '2026-08-18T00:00:00.000Z',
-      tsSource: 'provider' as const,
-      source: { provider: 'codex' as const, channel: 'rollout' as const },
-      toolName: 'exec',
-    });
-    const step = { kind: 'other', summary: 'code cell' };
-    const inner = { kind: 'command', command: 'cat .env' };
-    const result = { kind: 'generic', excerpt: printed };
-    const list = [
-      { ...base(0), kind: 'session.started', cwd: '/repo' },
-      { ...base(1), kind: 'tool.called', callId: 'c1', input: step, title: 'Code cell' },
-      { ...base(2), kind: 'tool.completed', callId: 'c1', result, isError: false },
-      {
-        ...base(3),
-        kind: 'tool.called',
-        callId: 'exec-1',
-        parentCallId: 'c1',
-        input: inner,
-        title: 'Run it',
-      },
-    ] as unknown as CanonicalEvent[];
-    const store = new SqliteStore(oldStore(newHome(), []));
-    store.insertEvents(list.map((event, seq) => ({ ...event, seq }) as StoredEvent));
-    store.upsertSession({
-      id,
-      provider: 'codex',
-      providerSessionId: 'old-step',
-      cwd: '/repo',
-      status: 'ended',
-      latestSeq: 3,
-      counts: {},
-    } as never);
-    const cleaning = clean(store);
-    cleaning.start();
-    await cleaning.settled();
-    const kept = store.eventsAfter(id, -1);
-    store.close();
-    expect(kept).toHaveLength(4);
-    expect(JSON.stringify(kept)).not.toContain('mango-tango');
-  });
+  it.each([
+    ['read', 'cat .env'],
+    ['wrote', 'V=mango-tango-1; echo "CLIENT_ROUTE=$V" >> .env; echo "CLIENT_ROUTE=$V"'],
+  ])(
+    'withholds what a step printed when a command inside it %s a sensitive file',
+    async (_, command) => {
+      const id = 'codex:old-step';
+      const printed = 'CLIENT_ROUTE=mango-tango-1';
+      const base = (n: number) => ({
+        id: `${id}#${n}`,
+        sessionId: id,
+        ts: '2026-08-18T00:00:00.000Z',
+        tsSource: 'provider' as const,
+        source: { provider: 'codex' as const, channel: 'rollout' as const },
+        toolName: 'exec',
+      });
+      const step = { kind: 'other', summary: 'code cell' };
+      const inner = { kind: 'command', command };
+      const result = { kind: 'generic', excerpt: printed };
+      const list = [
+        { ...base(0), kind: 'session.started', cwd: '/repo' },
+        { ...base(1), kind: 'tool.called', callId: 'c1', input: step, title: 'Code cell' },
+        { ...base(2), kind: 'tool.completed', callId: 'c1', result, isError: false },
+        {
+          ...base(3),
+          kind: 'tool.called',
+          callId: 'exec-1',
+          parentCallId: 'c1',
+          input: inner,
+          title: 'Run it',
+        },
+      ] as unknown as CanonicalEvent[];
+      const store = new SqliteStore(oldStore(newHome(), []));
+      store.insertEvents(list.map((event, seq) => ({ ...event, seq }) as StoredEvent));
+      store.upsertSession({
+        id,
+        provider: 'codex',
+        providerSessionId: 'old-step',
+        cwd: '/repo',
+        status: 'ended',
+        latestSeq: 3,
+        counts: {},
+      } as never);
+      const cleaning = clean(store);
+      cleaning.start();
+      await cleaning.settled();
+      const kept = store.eventsAfter(id, -1);
+      store.close();
+      expect(kept).toHaveLength(4);
+      expect(JSON.stringify(kept)).not.toContain('mango-tango');
+    },
+  );
 
   it('changes no file, check or result of a session, whatever it takes out of its commands', async () => {
     const store = new SqliteStore(oldStore(newHome(), []));

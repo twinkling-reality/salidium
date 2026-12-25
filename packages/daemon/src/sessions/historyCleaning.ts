@@ -1,10 +1,10 @@
 import {
   createRedactor,
-  isCredentialDumpCommand,
   OWN_SESSION_TITLE,
   REDACTION_VERSION,
   type Redactor,
   redactEvent,
+  touchesSensitiveText,
   typedCommand,
   withoutOwnText,
   withoutProgramValues,
@@ -465,7 +465,7 @@ export class HistoryCleaning {
         const known = inputs.get(callId);
         if (known?.kind !== 'other' || !known.sensitive) inputs.set(callId, input);
         // The step around a command prints what the command printed.
-        if (parentCallId && input.kind === 'command' && isCredentialDumpCommand(input.command))
+        if (parentCallId && input.kind === 'command' && touchesSensitiveText(input.command))
           inputs.set(parentCallId, { kind: 'other', sensitive: true });
       }
     }

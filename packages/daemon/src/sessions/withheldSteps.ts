@@ -1,4 +1,9 @@
-import { isCredentialDumpCommand, type RunState, SUPPRESSED } from '@salidium/core';
+import {
+  isCredentialDumpCommand,
+  type RunState,
+  SUPPRESSED,
+  touchesSensitiveText,
+} from '@salidium/core';
 import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
 
 /** Claude Code's tools that return what a command printed while it ran in the background. */
@@ -14,7 +19,7 @@ const OUTPUT_FILE = /[\\/]tasks[\\/][^\\/\s'"]+\.output\b/;
 export class WithheldSteps {
   private readonly openCells = new Set<string>();
   private readonly around = new Set<string>();
-  /** Commands of code cells that read a sensitive file and have no result yet. */
+  /** Commands of code cells that read or wrote a sensitive file and have no result yet. */
   private readonly running = new Set<string>();
   private inBackground = false;
 
@@ -24,14 +29,19 @@ export class WithheldSteps {
     const open = calls.filter((a) => isCell(a.toolName, a.input) && a.seqCompleted === undefined);
     for (const cell of open) this.openCells.add(cell.callId);
     for (const { callId, input, result, seqCalled, seqCompleted, status } of calls) {
-      if (input.kind !== 'command' || result?.kind !== 'command') continue;
-      if (!result.outputExcerpt.startsWith(SUPPRESSED)) continue;
+      if (input.kind !== 'command') continue;
+      const withheld = result?.kind === 'command' && isWithheld(result.outputExcerpt);
+      // What a command wrote stands in the output of its cell, though its own does not show it.
+      if (open.length > 0 && ranInACell(callId))
+        if (withheld || touchesSensitiveText(input.command)) {
+          if (seqCompleted === undefined) this.running.add(callId);
+          for (const cell of open)
+            if (cell.seqCalled < (seqCompleted ?? seqCalled)) this.around.add(cell.callId);
+        }
+      if (!withheld) continue;
       const wentOn =
         status === 'completed' && !result.interrupted && result.exit.observation === 'unknown';
       if (input.background || wentOn) this.inBackground = true;
-      if (ranInACell(callId))
-        for (const cell of open)
-          if (cell.seqCalled < (seqCompleted ?? seqCalled)) this.around.add(cell.callId);
     }
   }
 
@@ -39,7 +49,7 @@ export class WithheldSteps {
   static concern(inputs: readonly ToolInput[]): boolean {
     return (
       inputs.some((input) => input.kind === 'other' || readsOutputFile(input)) &&
-      inputs.some((input) => input.kind === 'command' && isCredentialDumpCommand(input.command))
+      inputs.some((input) => input.kind === 'command' && touchesSensitiveText(input.command))
     );
   }
 
@@ -51,9 +61,9 @@ export class WithheldSteps {
       if (input.kind !== 'command') return;
       const inACell = ranInACell(callId);
       if (!parentCallId && !inACell && !input.background) return;
-      if (!isCredentialDumpCommand(input.command)) return;
+      if (!touchesSensitiveText(input.command)) return;
       if (inACell) this.running.add(callId);
-      if (input.background) this.inBackground = true;
+      if (input.background && isCredentialDumpCommand(input.command)) this.inBackground = true;
       if (parentCallId) this.around.add(parentCallId);
       // The command went on after its cell had ended, so an open one may print what it printed.
       if (parentCallId ? !this.openCells.has(parentCallId) : inACell)
@@ -62,7 +72,7 @@ export class WithheldSteps {
       this.openCells.delete(event.callId);
       // A command can also go to the background while it runs.
       const result = event.kind === 'tool.completed' ? event.result : undefined;
-      const withheld = result?.kind === 'command' && result.outputExcerpt.startsWith(SUPPRESSED);
+      const withheld = result?.kind === 'command' && isWithheld(result.outputExcerpt);
       // Its call can have been read before the cell was, or before a restart.
       if (this.running.delete(event.callId) || (withheld && ranInACell(event.callId)))
         for (const cell of this.openCells) this.around.add(cell);
@@ -77,6 +87,9 @@ export class WithheldSteps {
     return this.inBackground && (FETCHES_OUTPUT.has(toolName) || readsOutputFile(input));
   }
 }
+
+/** The mark as a line of its own. Within a line it stands for one value that the command wrote. */
+const isWithheld = (output: string) => output.split('\n', 1)[0] === SUPPRESSED;
 
 function readsOutputFile(input: ToolInput | undefined): boolean {
   if (input?.kind === 'command') return OUTPUT_FILE.test(input.command);
