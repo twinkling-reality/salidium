@@ -368,8 +368,10 @@ const SESSIONS: Record<string, (n: number) => Step> = {
     n % 2 ? [`npx tsc -b && npx vitest run src/f${n}.test.ts`, true] : ['npx tsc -b', false],
 };
 
-/** Twice as many still name fewer checks than sameCheck.ts keeps read, so both are read alike. */
-const RUNS = 1_000;
+/** Four times as many still name fewer checks than sameCheck.ts keeps read, so both are read alike. */
+const RUNS = 500;
+/** Twice the runs may take 2.5 times as long, and twice again the same. A square would take 16 times. */
+const LIMIT = 2.5 * 2.5;
 
 function runsBy(step: (n: number) => Step, length: number): Verification[] {
   return Array.from({ length }, (_, n) => {
@@ -397,20 +399,24 @@ function costOf(runs: readonly Verification[]): number {
   return user + system;
 }
 
-describe('twice the runs take about twice as long', () => {
+describe('four times the runs take about four times as long', () => {
   it.each(Object.entries(SESSIONS))(
     'in %s',
     (_, step) => {
-      const long = runsBy(step, 2 * RUNS);
-      const half = long.slice(0, RUNS);
-      let [once, twice] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
-      // A busy computer can only slow a round down, so the least of them counts. The short session is
-      // read two times in each, because what takes longer is slowed down more often.
-      for (let round = 0; round < 5 || (round < 12 && twice > 2.5 * once); round += 1) {
-        once = Math.min(once, (costOf(half) + costOf(half)) / 2);
-        twice = Math.min(twice, costOf(long));
+      const long = runsBy(step, 4 * RUNS);
+      const short = long.slice(0, RUNS);
+      const twoShort = () => costOf(short) + costOf(short);
+      const ratios: number[] = [];
+      const middle = () => [...ratios].sort((a, b) => a - b)[Math.floor(ratios.length / 2)] ?? 0;
+      // Where all are compared with all, one round takes seconds, and the first few leave no doubt.
+      const isSlow = () => ratios.length >= 5 && ratios.every((ratio) => ratio > LIMIT);
+      // On a busy computer single rounds are slow, or fast by luck, so the middle one counts. The first ones
+      // get faster and faster, so each reads short sessions before and after the long one.
+      while (ratios.length < 45 && !isSlow() && (ratios.length < 15 || middle() > LIMIT)) {
+        const before = twoShort();
+        ratios.push((4 * costOf(long)) / (before + twoShort()));
       }
-      expect(twice / once).toBeLessThan(2.5);
+      expect(middle()).toBeLessThan(LIMIT);
     },
     120_000,
   );
