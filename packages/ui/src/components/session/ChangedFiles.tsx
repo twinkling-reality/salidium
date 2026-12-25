@@ -1,6 +1,6 @@
 import { LABELS, near } from '@salidium/core/facts';
 import type { ChangedFile, Files, Run, SessionPage, Wrote } from '@salidium/protocol';
-import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FileLines } from './FileLines.tsx';
 import {
   Absent,
@@ -14,7 +14,7 @@ import {
   say,
   useAround,
 } from './parts.tsx';
-import { isGone, isOpen } from './Step.tsx';
+import { isOpen } from './Step.tsx';
 import { openStep } from './Way.tsx';
 
 /** So many lines stand there at once, the rest is one press away. */
@@ -214,15 +214,71 @@ function Outside({ page, outside }: { page: SessionPage; outside: Files['outside
   );
 }
 
+const pathsOf = (files: readonly ChangedFile[]) => new Set(files.map(({ path }) => path));
+
+/**
+ * All files that stand there: those of the page, and the further ones as far as they are wanted. The
+ * newest change comes first, so with every change others can fall out of the list of the page. An
+ * open one stays, and what was loaded is loaded anew, because a later run can have changed what is
+ * said of it. Until that is there, everything stays as it stood.
+ */
+function useFiles({ id, files: { list, more } }: SessionPage) {
+  const { client, tell } = useAround();
+  /** So many of the further files are wanted. */
+  const [wanted, setWanted] = useState({ count: 0 });
+  const [loaded, setLoaded] = useState({ behind: list, files: [] as ChangedFile[], isAll: true });
+  const stood = useRef<readonly ChangedFile[]>([]);
+  const isOfList = loaded.behind === list;
+  const further = isOfList ? loaded.files : [];
+  const own = pathsOf(list);
+  const sure = [...list, ...further.filter(({ path }) => !own.has(path))];
+  const known = pathsOf(sure);
+  const kept = (isOfList && loaded.isAll ? [] : stood.current).filter(
+    ({ path }) => !known.has(path) && (wanted.count > 0 || isOpen(placeOf.file(path))),
+  );
+  const files = [...sure, ...kept];
+  useLayoutEffect(() => {
+    stood.current = files;
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it goes on from what is there when a list or a wish is new.
+  useEffect(() => {
+    let isLate = false;
+    const open = pathsOf(kept.filter(({ path }) => isOpen(placeOf.file(path))));
+    const load = async () => {
+      let [all, left] = [further, more - further.length];
+      while (left > 0 && (all.length < wanted.count || open.size > 0)) {
+        const { files: next = [], more: rest } = await client.more(
+          id,
+          'files',
+          list.length + all.length,
+        );
+        if (isLate) return;
+        for (const { path } of next) open.delete(path);
+        all = [...all, ...next];
+        left = next.length ? rest : 0;
+        setLoaded({ behind: list, files: all, isAll: false });
+      }
+      if (all.length || kept.length) setLoaded({ behind: list, files: all, isAll: true });
+    };
+    load().catch((error) => {
+      if (!isLate) tell({ text: notDone('part', error) });
+    });
+    return () => {
+      isLate = true;
+    };
+  }, [client, id, list, wanted]);
+  return {
+    files,
+    more: Math.max(0, list.length + more - files.length),
+    load: () => setWanted(({ count }) => ({ count: Math.max(count, further.length) + 1 })),
+  };
+}
+
 /** Every changed file with its lines, and at the end what only the words of commands say. */
 export function ChangedFiles({ page }: { page: SessionPage }) {
-  const { client, tell } = useAround();
-  const [loaded, setLoaded] = useState<readonly ChangedFile[]>([]);
   const joined = useRef<ReadonlySet<string>>(new Set());
   const { list, perhaps, shared = [], wrote, less, outside } = page.files;
-  const known = new Set(list.map(({ path }) => path));
-  const files = [...list, ...loaded.filter(({ path }) => !known.has(path))];
-  const more = Math.max(0, list.length + page.files.more - files.length);
+  const { files, more, load } = useFiles(page);
   const rows = rowsOf(page, files, joined.current);
   useLayoutEffect(() => {
     const batches = rows.filter((row) => row.files.length > 1);
@@ -230,14 +286,6 @@ export function ChangedFiles({ page }: { page: SessionPage }) {
   });
   if (![files, perhaps, shared, wrote].some((one) => one.length) && !outside) return null;
 
-  const load = () => {
-    const after = files.at(-1)?.path;
-    if (!more || !after) return;
-    client.more(page.id, 'files', after).then(
-      ({ files: next = [] }) => setLoaded((old) => [...old, ...next]),
-      (error) => (isGone(error) ? setLoaded([]) : tell({ text: notDone('part', error) })),
-    );
-  };
   const shown = rows.filter((row, at) => at < ROWS || staysIn(row));
   const rest = rows.filter((row) => !shown.includes(row));
   const hidden = rest.reduce((sum, row) => sum + row.files.length, 0);
@@ -251,7 +299,7 @@ export function ChangedFiles({ page }: { page: SessionPage }) {
             className="sp-file sp-further"
             summary={say.andMore(hidden + more, 'file')}
             onOpen={() => {
-              if (!loaded.length) load();
+              if (more && files.length === list.length) load();
             }}
           >
             <Rows page={page} rows={rest} before={shown.at(-1)} />

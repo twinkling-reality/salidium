@@ -891,7 +891,7 @@ describe('what comes on a press', () => {
     expect(pages.step(A, 'constructor')).toBeUndefined();
   });
 
-  it('gives older requests and further files behind the last one that is there', () => {
+  it('gives the requests before one, and the files after so many', () => {
     const events = [starts(A, 0, HOME)];
     for (let n = 1; n <= 80; n++)
       events.push(asks(A, n, `t${n}`, `Request ${n}`), ends(A, n, `t${n}`, `Answer ${n}`));
@@ -909,12 +909,20 @@ describe('what comes on a press', () => {
     expect(pages.more(A, 'turns', 'nowhere')).toBe('gone');
 
     expect([page.files.list.length, page.files.more]).toEqual([300, 20]);
-    const rest = pages.more(A, 'files', must(page.files.list.at(-1)).path) as PageMore;
+    const rest = pages.more(A, 'files', '300') as PageMore;
     expect([rest.files?.length, rest.more]).toEqual([20, 0]);
     const known = new Set(page.files.list.map(({ path }) => path));
     expect(rest.files?.some(({ path }) => known.has(path))).toBe(false);
-    expect(pages.more(A, 'files', must(rest.files?.at(-1)).path)).toEqual({ files: [], more: 0 });
-    expect(pages.more(A, 'files', 'nowhere')).toBe('gone');
+    expect(pages.more(A, 'files', '320')).toEqual({ files: [], more: 0 });
+    // One that comes later is the newest, and takes the place of the oldest on the page.
+    registry.ingest(A, [asks(A, 84, 't82'), ...edits(A, 85, 't82', 'f320', `${HOME}/src/new.ts`)]);
+    const { list, more } = must(pages.page(A)).files;
+    const all = [...list, ...((pages.more(A, 'files', '300') as PageMore).files ?? [])];
+    expect([list.at(-1)?.path, more, new Set(all.map(({ path }) => path)).size]).toEqual([
+      'src/new.ts',
+      21,
+      321,
+    ]);
     expect(pages.turn(A, 't5')?.answer?.text).toBe('Answer 5');
     expect(pages.lines(A, 'src/7.ts')).toMatchObject([
       { lines: ['-const a = 1;', '+const a = 2;'] },

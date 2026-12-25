@@ -51,9 +51,9 @@ export class PageClient {
     return page;
   }
 
-  /** Older requests or further files. `after` is the last one that is there already. */
-  more(id: string, of: 'turns' | 'files', after: string): Promise<PageMore> {
-    return this.json(`${encodeURIComponent(id)}/page/more`, { of, after: this.real(after) });
+  /** Older requests than one, or further files after so many that are there already. */
+  more(id: string, ...[of, after]: ['turns', string] | ['files', number]): Promise<PageMore> {
+    return this.json(`${encodeURIComponent(id)}/page/more`, { of, after: `${after}` });
   }
 
   /** One request with its whole texts. */

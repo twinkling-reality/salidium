@@ -143,6 +143,8 @@ export class PageRoutes {
       const of = query.get('of');
       if (!after || (of !== 'turns' && of !== 'files'))
         return refused(400, 'expected of=turns or of=files, and after');
+      if (of === 'files' && !/^\d{1,9}$/.test(after))
+        return refused(400, 'expected in after how many files are there already');
       return found(pages.more(sessionId, of, after), of === 'turns' ? 'request' : 'file');
     }
     if (what === 'steps') {

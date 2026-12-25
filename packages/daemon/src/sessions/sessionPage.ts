@@ -581,7 +581,7 @@ export class SessionPages {
 
   // ---- What comes on a press
 
-  /** What the page left out: the requests before one, or the files behind one. */
+  /** What the page left out: the requests before one, or the files after so many. */
   more(
     sessionId: string,
     of: 'turns' | 'files',
@@ -591,17 +591,10 @@ export class SessionPages {
     if (!seen) return undefined;
     const { state } = seen;
     const around: Around = { ...seen.around, ...this.toldOf(state) };
-    if (of === 'turns') {
-      const last = requestsOf(state, around).find(({ id }) => id === after);
-      return last ? moreTurns(state, last.n, around) : GONE;
-    }
-    for (let skip = 0; ; ) {
-      const { files = [], more } = moreFiles(state, skip, around);
-      const place = files.findIndex(({ path }) => path === after);
-      if (place >= 0) return moreFiles(state, skip + place + 1, around);
-      if (!more || !files.length) return GONE;
-      skip += files.length;
-    }
+    // By their number: the newest change comes first, so with each one others stand behind a file.
+    if (of === 'files') return moreFiles(state, Number(after), around);
+    const last = requestsOf(state, around).find(({ id }) => id === after);
+    return last ? moreTurns(state, last.n, around) : GONE;
   }
 
   /** One request with all of its words. */

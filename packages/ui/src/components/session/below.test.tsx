@@ -73,6 +73,8 @@ async function open({ page: first, ways, more }: ExamplePage) {
   const daemon = {
     ways,
     more: more ?? ({ more: 0 } as PageMore),
+    /** The further files, when what comes depends on how many are there already. */
+    filesAfter: undefined as ((skip: number) => PageMore) | undefined,
     whole: undefined as WayStep | undefined,
     lines: undefined as Hunk[] | undefined,
     asked: [] as string[],
@@ -93,8 +95,12 @@ async function open({ page: first, ways, more }: ExamplePage) {
       (one) => one.id === step || (one.is === 'helper' && one.steps.some(({ id }) => id === step)),
     );
   const client = {
-    more: (_: string, of: string, after: string) =>
-      daemon.gone ? isGone() : ask(`${of} after ${after}`, () => daemon.more),
+    more: (_: string, of: string, after: string | number) =>
+      daemon.gone
+        ? isGone()
+        : ask(`${of} after ${after}`, () =>
+            typeof after === 'number' ? (daemon.filesAfter?.(after) ?? daemon.more) : daemon.more,
+          ),
     turn: (_: string, id: string) => ask(`turn ${id}`, () => wholeOf(shown, id)),
     steps: (_: string, of: { turn: string; after?: string } | { step: string }) => {
       if ('step' in of)
@@ -290,35 +296,88 @@ const isClosedRequest = (node: NonNullable<Found>) =>
   !node.hasAttribute('open');
 
 describe('changed files', () => {
-  /** What of the long example stands behind the press, and the daemon gives two of them at a time. */
+  const { list, more } = long.page.files;
+  /** All files of the long example, the newest first, as the daemon gives them by their number. */
+  const ranked = [...list, ...(long.more?.files ?? [])];
+  const SOME = 5;
+
+  /** The long example, whose further files come five at a time. */
   async function openFurther() {
-    const next = long.more?.files?.slice(0, 2) ?? [];
-    const shown = await open({ ...long, more: { files: next, more: long.page.files.more - 2 } });
+    const shown = await open(long);
+    shown.daemon.filesAfter = (skip) => ({
+      files: ranked.slice(skip, skip + SOME),
+      more: Math.max(0, ranked.length - skip - SOME),
+    });
     const further = shown
       .place('changed')
       ?.findAll((node) => node.getAttribute('class')?.includes('sp-further') ?? false)[0];
-    return { shown, further, next, left: say.andMore(long.page.files.more - 2, 'file') ?? '' };
+    /** How many files stand there, and whether one stands there twice. */
+    const there = () => {
+      const isFile = (id: string | null) => id?.startsWith(placeOf.file('')) ?? false;
+      const found =
+        shown.place('changed')?.findAll((node) => isFile(node.getAttribute('id'))) ?? [];
+      const files = new Set(found.map((node) => node.getAttribute('id'))).size;
+      return { files, isTwice: found.length !== files };
+    };
+    const left = (n: number) => say.andMore(more - n, 'file') ?? '';
+    return { shown, further, there, left };
   }
 
   it('that were left out come on a press, with how many are still missing', async () => {
-    const { shown, further, next, left } = await openFurther();
+    const { shown, further, there, left } = await openFurther();
     await shown.toggle(further);
-    expect(shown.daemon.asked).toEqual([`files after ${long.page.files.list.at(-1)?.path}`]);
-    for (const { path } of next) expect(shown.place(placeOf.file(path)), path).toBeDefined();
-    expect(shown.findButtonByText(left)).toBeDefined();
+    expect(shown.daemon.asked).toEqual([`files after ${list.length}`]);
+    expect(there()).toEqual({ files: list.length + SOME, isTwice: false });
+    await shown.press(left(SOME));
+    expect(shown.daemon.asked.at(-1)).toBe(`files after ${list.length + SOME}`);
+    expect(there()).toEqual({ files: list.length + 2 * SOME, isTwice: false });
+    expect(shown.findButtonByText(left(2 * SOME))).toBeDefined();
   });
 
-  it('begin anew when the last of them is gone, and say when nothing came', async () => {
-    const { shown, further, next, left } = await openFurther();
+  it('that did not come are said to be missing, and come on the next press', async () => {
+    const { shown, further, there, left } = await openFurther();
     await shown.toggle(further);
     shown.daemon.broken = true;
-    await shown.press(left);
+    await shown.press(left(SOME));
     expect(shown.daemon.told).toEqual([say.notDone('part', 'error')]);
-    shown.daemon.gone = true;
-    await shown.press(left);
-    expect(shown.findButtonByText(say.andMore(long.page.files.more, 'file') ?? '')).toBeDefined();
-    for (const { path } of next) expect(shown.place(placeOf.file(path)), path).toBeUndefined();
+    shown.daemon.broken = false;
+    await shown.press(left(SOME));
+    expect(there()).toEqual({ files: list.length + 2 * SOME, isTwice: false });
     expect(shown.daemon.told).toHaveLength(1);
+  });
+
+  /** The agent changes files that nobody saw yet. They are the newest, so others fall out of the page. */
+  function changeOthers(shown: Awaited<ReturnType<typeof open>>) {
+    const [first] = ranked;
+    if (!first) throw new Error('no file');
+    const fresh = Array.from({ length: 3 }, (_, n) => ({ ...first, path: `src/fresh${n}.ts` }));
+    ranked.unshift(...fresh);
+    const files = { ...long.page.files, list: ranked.slice(0, list.length), more: more + 3 };
+    return shown.change({ files });
+  }
+
+  it('that are open stay open when the agent changes others, and none stands there twice', async () => {
+    const { shown, further, there } = await openFurther();
+    await shown.toggle(further);
+    const opened = [list.at(-1), ranked[list.length + 1]].map((file) => file?.path ?? '');
+    for (const path of opened) await shown.toggle(shown.place(placeOf.file(path)));
+    const places = opened.map((path) => shown.place(placeOf.file(path)));
+    await changeOthers(shown);
+    // The same places, not new ones that are closed.
+    const isSame = (path: string, at: number) => shown.place(placeOf.file(path)) === places[at];
+    expect(opened.map(isSame)).toEqual([true, true]);
+    expect(there()).toEqual({ files: list.length + SOME, isTwice: false });
+    ranked.splice(0, 3);
+  });
+
+  it('that are open stay also when no further ones were loaded', async () => {
+    const { shown, there } = await openFurther();
+    const path = list.at(-1)?.path ?? '';
+    await shown.toggle(shown.place(placeOf.file(path)));
+    await changeOthers(shown);
+    expect(shown.place(placeOf.file(path))?.hasAttribute('open')).toBe(true);
+    expect(there().isTwice).toBe(false);
+    ranked.splice(0, 3);
   });
 
   it('that one name in an answer stands for open as names that lead to their lines', async () => {

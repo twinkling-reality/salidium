@@ -702,6 +702,7 @@ describe('the page over HTTP', () => {
     ['page/step?id=c1', { id: 'c1', printed: { text: 'all is well' } }],
     ['page/turn?id=t1', { id: 't1', asked: { text: 'Show the price' } }],
     ['page/more?of=turns&after=t1', { turns: [], more: 0 }],
+    ['page/more?of=files&after=0', { files: [], more: 0 }],
   ])('answers a press: %s', async (path, expected) => {
     const res = await fetch(of(await serve(), path), as(TOKEN));
     expect(res.status).toBe(200);
@@ -715,6 +716,7 @@ describe('the page over HTTP', () => {
     ['page/lines', 400],
     ['page/more?of=turns', 400],
     ['page/more?of=commands&after=t1', 400],
+    ['page/more?of=files&after=src/price.ts', 400],
     ['page/steps?turn=t9', 404],
     ['page/steps?step=c9', 404],
     ['page/step?id=c9', 404],
@@ -723,7 +725,6 @@ describe('the page over HTTP', () => {
     // What stands behind an entry that is gone has to be asked for from the beginning.
     ['page/steps?turn=t1&after=c9', 409],
     ['page/more?of=turns&after=t9', 409],
-    ['page/more?of=files&after=src/price.ts', 409],
     ['page/nothing', 404],
   ])('says why there is no answer: %s, %i', async (path, status) => {
     const base = await serve();
