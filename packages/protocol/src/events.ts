@@ -186,6 +186,7 @@ export const CommandResultSchema = z.object({
   /** Head/tail excerpt of merged output, already redacted. */
   outputExcerpt: z.string(),
   outputChars: z.number().int().nonnegative(),
+  /** The excerpt is not all that was printed: the program or its recorder left something out. */
   truncated: z.boolean(),
   interrupted: z.boolean().optional(),
   timedOut: z.boolean().optional(),
@@ -392,6 +393,8 @@ export const ToolFailedEventSchema = Base.extend({
   callId: z.string(),
   toolName: z.string(),
   errorExcerpt: z.string(),
+  /** Not all of it is here: the program or its recorder left something out. */
+  truncated: z.literal(true).optional(),
   /** error = the tool itself failed; rejected/denied = a human or policy stopped it (not an agent failure). */
   cause: ToolFailureCauseSchema,
   /**

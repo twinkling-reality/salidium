@@ -178,6 +178,9 @@ export function wentOn(structured: Record<string, unknown> | undefined, text: st
   return structured === undefined && GOES_ON.test(text);
 }
 
+/** Claude Code gives the agent the beginning of a long output, and a failed call without its middle. */
+export const CUT = /^(?:<persisted-output>|\.{3} \[\d+ (?:characters|lines) truncated\] \.{3})$/m;
+
 /**
  * Maps a structured tool result. `structured` is the toolUseResult (transcript) or tool_response
  * (hook); `contentText` is the tool_result text the model saw (transcript only).
@@ -213,7 +216,8 @@ export function mapToolResult(
           exit,
           outputExcerpt: ex.text,
           outputChars: merged.length,
-          truncated: ex.truncated,
+          // Beside the first 30,000 characters nothing but the size of all of them tells of the rest.
+          truncated: ex.truncated || CUT.test(merged) || s?.persistedOutputSize !== undefined,
           interrupted,
           timedOut,
           ...(background ? { background } : {}),
@@ -469,7 +473,12 @@ export function parseFailure(
   text: string,
   toolName: string,
   line: Record<string, unknown> = {},
-): Unfinished & { errorExcerpt: string; exit?: ExitStatus; interrupted: boolean } {
+): Unfinished & {
+  errorExcerpt: string;
+  truncated?: true;
+  exit?: ExitStatus;
+  interrupted: boolean;
+} {
   const body = text
     .replace(/^Error:\s*/, '')
     .replace(/^<tool_use_error>/, '')
@@ -492,6 +501,7 @@ export function parseFailure(
   return {
     ...unfinished,
     errorExcerpt: ex.text,
+    ...(ex.truncated || CUT.test(body) ? { truncated: true } : {}),
     cause,
     exit,
     interrupted: interrupted || cause === 'interrupted',

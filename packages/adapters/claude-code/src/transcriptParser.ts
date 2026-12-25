@@ -16,6 +16,7 @@ import {
 } from '@salidium/protocol';
 import { isMachineNotice, promptIn, readTaskNotice, typedLine } from './prompts.ts';
 import {
+  CUT,
   mapPlanUpdate,
   mapToolInput,
   mapToolResult,
@@ -492,7 +493,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           exit: { observation: 'unknown' },
           outputExcerpt: output.text,
           outputChars: printed.text.length,
-          truncated: output.truncated,
+          truncated: output.truncated || CUT.test(printed.text),
         },
         isError: false,
       },
@@ -873,7 +874,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (!callId || !call || notice.exitCode === undefined) return [];
     const base = (id: string) => ({ ...this.base(id, ts, source), turnId: call.turnId });
     this.inBackground.delete(callId);
-    // The notice shows nothing of the output, and its own words can repeat the whole command.
+    // The notice shows nothing of the output, and its own words can repeat the whole command. So
+    // what was printed after the call came back is not known.
     const { printed } = call;
     if (notice.exitCode)
       return [
@@ -886,6 +888,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           errorExcerpt: [printed, `Command failed with exit code ${notice.exitCode}`]
             .filter(Boolean)
             .join('\n'),
+          truncated: true,
           cause: 'error',
           exit: { code: notice.exitCode, observation: 'explicit' },
         },
@@ -902,7 +905,6 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           exit: { code: 0, observation: 'explicit' },
           outputExcerpt: printed,
           outputChars: printed.length,
-          // What it printed after it went on is not known.
           truncated: true,
         },
         isError: false,
