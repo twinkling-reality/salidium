@@ -23,17 +23,17 @@ branch. After stable releases begin, this section will list the supported releas
 
 Salidium is a local application. Its daemon listens on `127.0.0.1`, authenticates requests, and
 stores state under the current operating-system account. It is not a sandbox against another
-process already running as that same account. The optional written explanations, their personalized
-wording and questions about a session may invoke the user's installed provider CLI and therefore may
-contact that provider; `salidium explanations off` disables all three.
+process already running as that same account. The optional written explanations may invoke the user's
+installed provider CLI and therefore may contact that provider; `salidium explanations off` disables
+them.
 
 Nothing else is open to the network until you pair a device with `salidium companion pair`, which
 asks first. That opens a second listener, for paired devices only:
 
 - It is a separate port on one address you agreed to. The owner token does not work there, so
   neither does anything that changes state. A paired device can read everything the interface shows:
-  every session, raw records included, your settings and guidance for explanations, the path of your
-  home folder, and the state of hooks and storage. Without a paired device's key, the port gives out
+  every session, raw records included, your settings, the path of your home folder, and the state of
+  hooks and storage. Without a paired device's key, the port gives out
   the interface's empty page and no session data.
 - It is plain HTTP unless you give a certificate. Anyone who can watch the network can then read
   what the paired device shows, and can copy its key and use it. Use a certificate, or a private

@@ -6,11 +6,8 @@ that Phase 0 already learns or recalls context.
 
 ## Evidence-backed audit
 
-Salidium is built to be the most intelligent and personal surface to understand agentic work. Within
-a session, intelligence comes from deterministic event reduction (`@salidium/core`), static AST
-dependency and blast-radius analysis (`@salidium/project-map`), and adaptive layout composition
-(`salidium.canvas-spec/v1`), paired with personal cognitive and visual controls
-(`salidium.canvas-style/v1`).
+Within a session, what Salidium states comes from deterministic event reduction (`@salidium/core`) and
+from static analysis of imports (`@salidium/project-map`). No model takes part in it.
 
 For cross-session continuity, the public product already has strong raw ingredients. Provider
 adapters create deterministic event identities and preserve source provenance. The reducer
