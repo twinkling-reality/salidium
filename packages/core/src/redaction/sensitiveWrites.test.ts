@@ -145,6 +145,8 @@ describe('text on its way into a sensitive file', () => {
     const patch = `--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-A=1\n+${LINE}`;
     const test = `cat > src/a.test.ts <<'EOF'\nconst patch = \`\n${patch}\n\`;\nEOF`;
     expect(withoutSensitiveWrites(test)).toBe(test);
+    const inside = `ssh box <<'E'\n${test}\nE\ngit commit -m "$(cat <<'E'\nShow\n${patch}\nE\n)"`;
+    expect(withoutSensitiveWrites(inside)).toBe(inside);
     expect(shown(`${test}\ngit apply <<'EOF'\n${patch}\nEOF`)).toBe(
       `${test}\ngit apply <<'EOF'\n--- a/.env\n+++ b/.env\n[-]\nEOF`,
     );

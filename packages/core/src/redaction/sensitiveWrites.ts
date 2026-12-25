@@ -741,24 +741,27 @@ function ofWord(
   depth: number,
   quotes: string,
   prints = false,
-): Omit<Found, 'texts'> {
+): Found {
   // A script in the words of a program that is not known writes for itself if it begins so.
   const isScript = reader === 'shell' || /^\s*(?:sudo\s+)?(?:cat|tee)\b/.test(word.text);
   if (word.joined && reader !== 'nothing') {
     const inner = reader === 'script' ? undefined : edits(word.text, depth + 1, `'"`, prints);
     const kept = inner ? surely(inner.edits, reader) : given(word.text, 0, by, depth, prints);
-    if (kept.length === 0) return { edits: [], writes: isScript && !!inner?.writes };
+    const writes = isScript && !!inner?.writes;
+    if (kept.length === 0) return { edits: [], writes, texts: [] };
     const { from, to } = word;
     const text = `'${apply(word.text, kept).replaceAll("'", "'\\''")}'`;
     const sure = kept.every((edit) => edit.sure) || undefined;
-    return { edits: [{ from, to, text, sure }], writes: isScript && !!inner?.writes };
+    return { edits: [{ from, to, text, sure }], writes, texts: [] };
   }
   const out: Edit[] = [];
+  const texts: Found['texts'] = [];
   let writes = false;
   for (const { from, to } of word.runs) {
     const inner = edits(command.slice(from, to), depth + 1, word.quoted ? "'" : quotes, prints);
     writes ||= inner.writes;
     out.push(...moved(inner.edits, from));
+    texts.push(...inner.texts.map((one) => ({ from: one.from + from, to: one.to + from })));
   }
   for (const { from, to, kind } of word.inner) {
     if (kind === '(' || reader === 'nothing') continue;
@@ -771,7 +774,7 @@ function ofWord(
       out.push(...moved(surely(inner.edits, reader), from));
     }
   }
-  return { edits: out, writes };
+  return { edits: out, writes, texts };
 }
 
 /**
@@ -868,6 +871,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
         const inner = edits(text, depth + 1);
         writes ||= inner.writes && reader === 'shell';
         out.push(...moved(surely(inner.edits, reader), from));
+        texts.push(...inner.texts.map((one) => ({ from: one.from + from, to: one.to + from })));
       }
       if (
         ended &&
@@ -879,6 +883,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
     for (const word of stage.words) {
       const inner = ofWord(command, word, readerOfWord(k, word), depth, quotes);
       out.push(...inner.edits);
+      texts.push(...inner.texts);
       if (inner.writes) nested.add(stage.line);
     }
     for (const { word } of stage.given) {
@@ -1001,7 +1006,8 @@ const triesFor = (command: string): number => Math.max(8, Math.min(200, 400_000 
 export function withoutSensitiveWrites(command: string): string {
   if (!MAY_WRITE.test(command)) return command;
   const found = edits(command);
-  const all = [...found.edits, ...patchedLines(command, found.texts)];
+  const texts = found.texts.sort((a, b) => a.from - b.from);
+  const all = [...found.edits, ...patchedLines(command, texts)];
   if (all.length === 0) return command;
   const facts = factsOfCommand(command);
   const isHidden = ({ from, to, fixed }: Edit) =>
