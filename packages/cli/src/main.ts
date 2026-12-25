@@ -449,10 +449,17 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'resume': {
+      const from = readCollectionPause(salidiumHome)?.manualFrom;
+      // The pause then ends before it began, and what is dated in it cannot be told from later work.
+      const clockSetBack = from != null && Date.parse(from) > Date.now();
       const status = await setCollectionState('resume');
       if (!quiet) {
         if (jsonOutput) process.stdout.write(`${JSON.stringify(status)}\n`);
         else process.stdout.write(`Collection active. ${queueLabel(status)} queued.\n`);
+        if (clockSetBack)
+          process[jsonOutput ? 'stderr' : 'stdout'].write(
+            'The clock of this computer was set back during your pause, so what your agents did in it is recorded all the same.\n',
+          );
       }
       return 0;
     }

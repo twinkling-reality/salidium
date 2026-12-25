@@ -140,4 +140,13 @@ describe('a pause a person set', () => {
     expect(run('start').status).toBe(0);
     expect(paused()).toBe(false);
   }, 60_000);
+
+  it('says so when a clock that was set back kept it from being left out', () => {
+    pauseCollection(home, 'manual', new Date(Date.now() + 60 * 60_000));
+    expect(run('resume').stdout).toContain(
+      'The clock of this computer was set back during your pause, so what your agents did in it is recorded all the same.\n',
+    );
+    pauseCollection(home, 'manual', new Date(Date.now() - 60 * 60_000));
+    expect(run('resume').stdout).not.toContain('clock');
+  }, 60_000);
 });
