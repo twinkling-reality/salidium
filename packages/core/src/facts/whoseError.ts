@@ -109,28 +109,50 @@ export function withoutOthers(whole: string, place: number): string {
 }
 
 /**
- * What a check of each kind prints when it fails, in forms that are no result for the judge. A step
- * behind it prints other words, so these say whose error it was.
+ * What a check of each kind prints when it fails, in forms that are no result for the judge.
+ * `own`: only programs of this kind print it, so it says whose error it was. `common`: others print
+ * it too, so it says that only when none of them ran behind the check.
  */
-const SIGNS: Partial<Record<Verification['method'], RegExp>> = {
-  test: /(?:^|[=,:(|])[ \t]*[1-9]\d* (?:tests? |suites? )?(?:failed|failing|failures?)\b|\b[1-9]\d* errors? in [\d.]+ ?s|\bTest failed\. +See above/im,
-  build:
-    /\bFailed to compile\b|\berror during build\b|^[^\w\n]{0,20}build fail(?:ed|ure)\b|\bwith [1-9]\d* errors?\b|\berror TS\d+:|^\S+\.go:\d+:\d+: /im,
-  typecheck: /\bFound [1-9]\d* (?:type )?errors?\b|\berror TS\d+:/i,
-  lint: /\bFound [1-9]\d* (?:errors?|issues?|problems?)\b|(?:^|\s)[1-9]\d* (?:problems?\b|offenses\b|issues?:)|\bCode style issues\b/i,
+const SIGNS: Partial<Record<Verification['method'], { own: RegExp; common: RegExp }>> = {
+  test: {
+    own: /^[ \t]*(?:Test Suites|Tests): .*\b[1-9]\d* failed\b|\b[1-9]\d* failed, \d+ passed\b|\btests? completed, [1-9]\d* failed\b|\bTest failed\. +See above/im,
+    common:
+      /(?:^|[=,:(|])[ \t]*[1-9]\d* (?:tests? |suites? )?(?:failed|failing|failures?)\b|\b[1-9]\d* errors? in [\d.]+ ?s/im,
+  },
+  build: {
+    own: /\bFailed to compile\b|\berror during build\b|^[^\w\n]{0,20}build fail(?:ed|ure)\b|\bcompiled with [1-9]\d* errors?\b|\berror TS\d+:/im,
+    common: /\bwith [1-9]\d* errors?\b|^\S+\.go:\d+:\d+: /im,
+  },
+  typecheck: {
+    own: /\berror TS\d+:|\bFound [1-9]\d* errors? in [1-9]\d* files? \(checked /i,
+    common: /\bFound [1-9]\d* (?:type )?errors?\b/i,
+  },
+  lint: {
+    own: /(?:^|\s)[1-9]\d* problems? \([1-9]\d* errors?\b|\b[1-9]\d* offenses? detected\b|^\S+:\d+:\d+: [A-Z]{1,4}\d{2,4}\b/im,
+    common:
+      /\bFound [1-9]\d* (?:errors?|issues?|problems?)\b|(?:^|\s)[1-9]\d* (?:problems?\b|offenses\b|issues?:)|\bCode style issues\b/i,
+  },
 };
 /** A script or a target that failed, with its name. */
 const NAMED =
   /^npm (?:ERR!|error) Lifecycle script [`'"]([\w:./-]+)|^g?make(?:\[\d+\])?: \*\*\* \[(?:[^\]\s]+: )?([\w./-]+)\] Error/gim;
+const GIT = /^[\s({]*git\s/;
+/** What stands in an output when a hook of Git failed. A hook runs checks of its own. */
+const HOOK =
+  /\bhusky\b|\blefthook\b|\blint-staged\b|\bhook id: |\bpre-(?:commit|push) (?:hook|script)\b/i;
 
-/** Whether an output says itself that this check failed. */
+/** Whether an output says itself that this check failed. `behind`: the steps that ran after it. */
 export function saysItFailed(
   { method, check = '' }: Pick<Verification, 'method' | 'check'>,
   output: string,
+  behind: readonly string[],
 ): boolean {
   const text = stripAnsi(output);
+  if (HOOK.test(text) && behind.some((step) => GIT.test(step))) return false;
   const names = [...text.matchAll(NAMED)].map(([, script, target]) => script ?? target);
-  return SIGNS[method]?.test(text) || check.split(/\s+/).some((word) => names.includes(word));
+  if (check.split(/\s+/).some((word) => names.includes(word))) return true;
+  const { own, common } = SIGNS[method] ?? {};
+  return own?.test(text) || (behind.every((step) => GIT.test(step)) && common?.test(text)) || false;
 }
 
 /** A folder that a command went to and that is not there. What stands behind that step never ran. */

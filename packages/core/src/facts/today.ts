@@ -271,8 +271,8 @@ const isUnowned = ({ outcome, caveats }: Verification) =>
  * it too: after `&&` it ran because the check passed.
  */
 function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, 'among' | 'broke'> {
-  const { outcome, caveats, callId, place = 0, others = [] } = is;
-  const checks = others.flatMap(({ check }) => (check ? [named(check)] : []));
+  const { outcome, caveats, callId, place = 0 } = is;
+  const checks = (is.others ?? []).flatMap(({ check }) => (check ? [named(check)] : []));
   if (isUnowned(is)) return { among: { checks, step: true } };
   const isSilent = caveats.includes('no-summary-parsed') && !caveats.includes('failure-printed');
   if (outcome !== 'partial' && !(outcome === 'fail' && isSilent)) return {};
@@ -293,19 +293,22 @@ function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, '
   if (!places) return {};
   // The state keeps more of it in one line, and the judge its end with all lines.
   const printed = `${printedText(state.activities[callId])}\n${is.failureExcerpt ?? ''}`;
-  if (wentNowhere(printed)) return { among: { checks, step: true } };
-  if (!caveats.includes('failure-not-attributed') && saysItFailed(is, printed)) return {};
+  const { all, whole } = places;
+  // A script of the check itself can go to a folder too.
+  if (/\b(?:cd|pushd)\b/.test(whole) && wentNowhere(printed))
+    return { among: { checks, step: true } };
+  const behind = stepsBehind(whole, place);
+  const others = behind.filter(({ runs, endsWell }) => runs === 'then' && !endsWell);
+  const after = others.map(({ from, to }) => whole.slice(from, to));
+  if (!caveats.includes('failure-not-attributed') && saysItFailed(is, printed, after)) return {};
   // What stands before a check that passed has passed.
   const passed = state.verifications.findLast(
     (one) => one.callId === callId && one.outcome === 'pass' && (one.place ?? 0) < place,
   );
-  const { all, whole } = places;
   // The judge calls a step that only looks no work, and `ls` ends with an error too.
-  const isOther = ({ from, to, runs, endsWell }: Step) =>
-    runs === 'then' && !endsWell && !all.some((one) => one.place >= from && one.place < to);
+  const isNoCheck = ({ from, to }: Step) => !all.some((one) => one.place >= from && one.place < to);
   const step =
-    doesMore({ all, whole: withoutOthers(whole, place) }, passed?.place) ||
-    stepsBehind(whole, place).some(isOther);
+    doesMore({ all, whole: withoutOthers(whole, place) }, passed?.place) || others.some(isNoCheck);
   return checks.length || step ? { among: { checks, step } } : {};
 }
 /** Where another step of the command may have failed, all of it stands there and has to run again. */
@@ -339,6 +342,8 @@ export function shortRun(
   const places = placesOf(state, is, told);
   const command = isShared(one) ? places?.whole : places && pieceOf(places);
   const [again] = tries;
+  // Of checks in several folders nobody knows in which one it failed.
+  const isApart = among && is.others?.some(({ folder }) => folder !== is.folder);
   return {
     check: nameOfRun(one),
     ...shownCommand(command ?? is.command, longest),
@@ -352,7 +357,7 @@ export function shortRun(
     ...(isContrary(is) ? { conflict: true } : {}),
     // Of a run without any result nobody knows what it covered.
     ...(is.scope === 'partial' && is.method === 'test' && (counts || !why) ? { part: true } : {}),
-    ...whereOf(state, is),
+    ...(isApart ? {} : whereOf(state, is)),
     ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),

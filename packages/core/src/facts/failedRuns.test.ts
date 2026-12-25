@@ -143,7 +143,6 @@ describe('a command that failed, with another step behind its check', () => {
     ['npx jest', 'FAIL src/a.test.ts\nTest Suites: 1 failed, 1 total\nTests:       0 total\n'],
     ['npx jest --silent', 'npm ERR! Test failed.  See above for more details.\n'],
     ['pytest -q', 'F...\n=== FAILURES ===\n1 failed, 3 passed in 0.10s\n'],
-    ['go build ./...', './main.go:5:2: undefined: foo\n'],
     ['ruff check .', 'a.py:1:8: F401 `os` imported but unused\nFound 1 error.\n'],
     ['mypy .', 'a.py:1: error: No\nFound 1 error in 1 file (checked 1 source file)\n'],
     ['./gradlew test', '> Task :test FAILED\n3 tests completed, 1 failed\nBUILD FAILED in 3s\n'],
@@ -158,6 +157,59 @@ describe('a command that failed, with another step behind its check', () => {
       expect(page.facts.runs[0]?.command).toBe(check);
     }
     expect(ran(check, output)).toMatchObject({ group: 'red', line: 'failed' });
+  });
+
+  const PRETTIER =
+    'Checking formatting...\n[warn] src/a.ts\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.\n';
+
+  it.each<[check: string, output: string, other: string]>([
+    ['npm run lint', PRETTIER, 'npm run format:check'],
+    ['npx eslint .', PRETTIER, 'npx prettier --check .'],
+    ['ruff check .', `All checks passed!\n${PRETTIER}`, 'npx prettier --check .'],
+    ['ruff check .', 'Found 2 issues in the schema\n', 'python gen.py'],
+    [
+      'go build ./...',
+      'main.go:5:2: this value of err is never used (SA4006)\n',
+      'staticcheck ./...',
+    ],
+    ['go build ./...', 'cmd/gen/main.go:5:2: undefined: foo\n', 'go run ./cmd/gen'],
+    ['mypy .', 'Found 1 error\n', 'python manage.py check'],
+    ['npm run build', 'Uploaded 12 files with 2 errors\n', 'npm run deploy'],
+    ['npm test', 'Assertions: 3 failed\n', 'npx lighthouse-ci'],
+  ])(
+    'is not blamed on %s for words that the program behind it prints too',
+    (check, output, other) => {
+      const { group, line, page } = ran(`${check} && ${other}`, output);
+      expect(group).toBe('day');
+      expect(line).toMatch(NOBODY_KNOWS);
+      expect(page.facts.runs[0]?.command).toBe(`${check} && ${other}`);
+      // Git prints no such words, and nothing else ran.
+      for (const next of ['git commit -am "Fix"', 'git push && echo ok'])
+        expect(ran(`${check} && ${next}`, output)).toMatchObject({ group: 'red', line: 'failed' });
+      expect(ran(check, output)).toMatchObject({ group: 'red', line: 'failed' });
+    },
+  );
+
+  it.each([
+    'husky - pre-commit script failed (code 1)\n',
+    '✖ lint-staged failed\n',
+    '- hook id: prettier\n- exit code: 1\n',
+  ])('may be that of a check which a hook of Git ran: %s', (mark) => {
+    const { group, line } = ran('npm run lint && git commit -m x', PRETTIER + mark);
+    expect(group).toBe('day');
+    expect(line).toMatch(NOBODY_KNOWS);
+  });
+
+  it('is that of the check when a script of its own did not find a folder', () => {
+    const output = 'sh: line 0: cd: packages/x: No such file or directory\n';
+    expect(ran('npm test --silent', output)).toMatchObject({ group: 'red', line: 'failed' });
+  });
+
+  it('names no folder when nobody knows in which of them a check failed', () => {
+    const { line } = ran('cd web && npm test && cd ../api && npm test', '');
+    expect(line).toMatch(NOBODY_KNOWS);
+    const same = ran('cd web && npm run lint && npm test', '').line;
+    expect(same).toContain('Run in the folder “web”.');
   });
 
   it.each<[command: string, output: string]>([
