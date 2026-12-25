@@ -655,7 +655,8 @@ only by the whole id, because that cannot be undone.
 | --- | --- |
 | `salidium` | Connect detected agents on first run, then start and open Salidium. |
 | `salidium start` / `salidium daemon` | Start in the background or run in the foreground. |
-| `salidium open` | Open the running interface with the current token. |
+| `salidium setup [--companion]` | Connect the agents found here, start Salidium, and pair another device if you ask for it. |
+| `salidium open` | Open the running interface with the current token. `--no-open` prints its address instead. |
 | `salidium install-hooks` | Connect detected agents manually. |
 | `salidium uninstall-hooks` | Remove only Salidium-owned hook entries. |
 | `salidium doctor` | Check the local setup and report problems. |
@@ -672,6 +673,7 @@ only by the whole id, because that cannot be undone.
 | `salidium storage forget --project <path> [--yes]` | Preview or delete every stored session for one project. |
 | `salidium storage forget --all [--yes]` | Preview or delete all stored sessions while keeping settings and hooks. |
 | `salidium storage compact` | Coordinate a brief pause and return reusable SQLite pages to disk. |
+| `salidium check-session [session]` | Say what is still open in a session and what to do next, for a script or an agent. |
 | `salidium config show` / `set` / `reset` | Inspect or change versioned policy with effective-value sources. |
 | `salidium maintenance queue` / `drain` | Inspect bounded queue metadata or drain durable work safely. |
 | `salidium maintenance optimize [--dry-run]` | Preflight or run the coordinated verified storage workflow. |
