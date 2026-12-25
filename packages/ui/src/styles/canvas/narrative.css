@@ -123,39 +123,6 @@
   margin: 0;
 }
 
-.shimmer {
-  background:
-    linear-gradient(
-      90deg,
-      var(--text-tertiary) 0%,
-      var(--text-tertiary) 35%,
-      var(--text) 50%,
-      var(--text-tertiary) 65%,
-      var(--text-tertiary) 100%
-    )
-    0 0 / 300% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  animation: shimmer 2.4s linear infinite;
-}
-
-@keyframes shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .shimmer {
-    background: none;
-    color: var(--text-secondary);
-  }
-}
-
 /* ---------------------------------------------------------- flow diagrams */
 
 /* Restrained architectural diagram lines: neutral graphite for Why, subtle glacier slate for How (zero neon fills) */

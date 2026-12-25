@@ -142,54 +142,6 @@
   font-size: 12px;
 }
 
-.session-cmdk-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--z-drawer) + 10);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: min(14vh, 112px) 16px 24px;
-  background: color-mix(in oklch, var(--bg) 52%, rgba(0, 0, 0, 0.56));
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-  animation: cmdkFadeIn 120ms var(--ease);
-}
-
-@keyframes cmdkFadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.session-cmdk-modal {
-  display: flex;
-  flex-direction: column;
-  width: min(540px, 100%);
-  max-height: min(68vh, 520px);
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-float);
-  color: var(--text);
-  animation: cmdkModalIn 140ms var(--ease-out-expo);
-}
-
-@keyframes cmdkModalIn {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 .session-cmdk-input-row {
   display: flex;
   align-items: center;
@@ -627,57 +579,5 @@
 
   .session-cmdk-trigger-kbd {
     display: none;
-  }
-
-  .session-cmdk-backdrop {
-    padding: 12px;
-  }
-}
-
-/* A question asked over the page. It stands in the box of the command menu. */
-.confirm-dialog {
-  gap: var(--space-3);
-  width: min(420px, 100%);
-  padding: var(--space-4);
-  overflow-y: auto;
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
-.confirm-dialog p {
-  margin: 0;
-  color: var(--text-secondary);
-}
-
-.confirm-dialog p.confirm-dialog-error {
-  color: var(--danger);
-}
-
-.confirm-dialog-title {
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 560;
-}
-
-.confirm-dialog-acts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-.confirm-dialog .btn {
-  border: 1px solid var(--border-strong);
-}
-
-.confirm-dialog .btn.is-confirm {
-  border-color: var(--danger-border);
-  color: var(--danger);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .session-cmdk-backdrop,
-  .session-cmdk-modal {
-    animation: none;
   }
 }

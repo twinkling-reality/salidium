@@ -653,3 +653,144 @@
   margin: 0 var(--space-2);
   background: var(--border);
 }
+
+/* ------------------------------------------------------------------ waiting */
+
+/* The label beside the mark of something that is still coming. */
+.shimmer {
+  background:
+    linear-gradient(
+      90deg,
+      var(--text-tertiary) 0%,
+      var(--text-tertiary) 35%,
+      var(--text) 50%,
+      var(--text-tertiary) 65%,
+      var(--text-tertiary) 100%
+    )
+    0 0 / 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: shimmer 2.4s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    background: none;
+    color: var(--text-secondary);
+  }
+}
+
+/* ------------------------------------------------------------------ modal boxes */
+
+/* One box over a dimmed page: the command menu, and a question that has to be answered first. */
+.session-cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-drawer) + 10);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 112px) 16px 24px;
+  background: color-mix(in oklch, var(--bg) 52%, rgba(0, 0, 0, 0.56));
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  animation: cmdkFadeIn 120ms var(--ease);
+}
+
+@keyframes cmdkFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.session-cmdk-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(540px, 100%);
+  max-height: min(68vh, 520px);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+  animation: cmdkModalIn 140ms var(--ease-out-expo);
+}
+
+@keyframes cmdkModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .session-cmdk-backdrop {
+    padding: 12px;
+  }
+}
+
+/* A question asked over the page. It stands in the box of the command menu. */
+.confirm-dialog {
+  gap: var(--space-3);
+  width: min(420px, 100%);
+  padding: var(--space-4);
+  overflow-y: auto;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.confirm-dialog p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.confirm-dialog p.confirm-dialog-error {
+  color: var(--danger);
+}
+
+.confirm-dialog-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 560;
+}
+
+.confirm-dialog-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.confirm-dialog .btn {
+  border: 1px solid var(--border-strong);
+}
+
+.confirm-dialog .btn.is-confirm {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-cmdk-backdrop,
+  .session-cmdk-modal {
+    animation: none;
+  }
+}
