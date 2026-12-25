@@ -1,3 +1,5 @@
+import type { PlannedCheck } from './checkTable.ts';
+
 /*
  * What runners say at their end besides their numbers.
  *
@@ -21,6 +23,20 @@ export const mayHideLimit = (runner: string, check: string, lines: readonly stri
   saysAbove(runner) &&
   /\bcov(?:erage)?\b/.test(check) &&
   !lines.some((line) => COVERAGE_ENDS.test(line));
+
+/** So many lines at least stand between the numbers of a runner and its end, these among them. */
+const LINES_FROM_RESULT: Readonly<Record<string, number>> = {
+  'node-test': 5,
+  jest: 3,
+  vitest: 3,
+  unittest: 3,
+};
+/** Whether a `tail` of few lines cuts the result of this runner away. */
+export const cutsAway = (runner: string, through: PlannedCheck['through'] = []): boolean =>
+  through.some(({ program, words }) => {
+    const kept = /^(?:-|-n ?|--lines[= ])(\d+)$/.exec(words.join(' '))?.[1];
+    return program === 'tail' && kept !== undefined && +kept < (LINES_FROM_RESULT[runner] ?? 0);
+  });
 
 const either = (...forms: readonly RegExp[]) => forms.map(({ source }) => source).join('|');
 

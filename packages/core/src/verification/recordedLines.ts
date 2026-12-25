@@ -172,7 +172,7 @@ export function readSigns(
   }
 
   if (complete)
-    for (const { step, at } of headersOf(steps, lines)) {
+    for (const { step, at } of headersOf(steps, lines, alwaysRun(plan.body))) {
       if (at !== undefined && printed.has(at)) continue;
       signs.prints.set(step, NONE);
       if (at !== undefined) add(at, { steps: [step] });
@@ -232,6 +232,7 @@ function withoutComplaint(
 function headersOf(
   steps: readonly Step[],
   lines: readonly string[],
+  always: ReadonlySet<Step>,
 ): Array<{ step: Step; at?: number }> {
   const scripts = steps.flatMap((step) => {
     if (!step.begins) return [];
@@ -242,11 +243,30 @@ function headersOf(
   const isMissing = lines.some((line) => /missing script/i.test(line));
   return scripts.flatMap(({ step, found: [at, another] }) => {
     if (at === undefined) return isMissing ? [] : { step };
-    // Only what ran before it can have printed the same line, and it runs no script.
-    const isIts = step.begins?.behind?.every((form) => ranNoScript(form, lines));
+    // Of a step that ran for sure, the only line is its own. Otherwise what ran before it can have
+    // printed the same line, unless it runs no script.
+    const isIts =
+      always.has(step) || step.begins?.behind?.every((form) => ranNoScript(form, lines));
     return isIts && another === undefined ? { step, at } : [];
   });
 }
+
+/** The steps that run whatever became of those before them. */
+function alwaysRun(plan: Plan, found: Set<Step> = new Set()): ReadonlySet<Step> {
+  if (plan.is === 'step') found.add(plan);
+  else if (plan.is === 'pipe') for (const part of plan.parts) alwaysRun(part, found);
+  else if (plan.is === 'shell' || plan.is === 'not') alwaysRun(plan.body, found);
+  if (plan.is !== 'list') return found;
+  let isSure = true;
+  for (const { plan: part, joint, stops } of plan.items) {
+    if (isSure) alwaysRun(part, found);
+    if (stops || mayLeave(part)) break;
+    isSure = joint === ';' || joint === '&';
+  }
+  return found;
+}
+
+const mayLeave = (plan: Plan): boolean => plan.is === 'leave' || partsOf(plan).some(mayLeave);
 
 /** Whether a script ran once, by its header, and its text below that runs no other script. */
 function ranNoScript(form: string, lines: readonly string[]): boolean {

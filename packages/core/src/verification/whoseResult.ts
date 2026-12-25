@@ -15,7 +15,7 @@ import type { CommandPlan } from './planCommand.ts';
 import { NOWHERE, type Said, stepsIn } from './recordedLines.ts';
 import { saysItFailed } from './signsOfFailure.ts';
 import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
-import { mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
+import { cutsAway, mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
 
 /*
  * Which check of a command printed which result.
@@ -95,7 +95,6 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     rule.endsWith('.compile-error') && compilers.some(({ runs }) => runs.test(runner));
   // A script of the shell, of a package manager or of make often runs the tests itself. A file of
   // code that is named after a check has its own work.
-  const runsTests = scripts.some((index) => !CODE_FILE.test(checks[index]?.check ?? ''));
   const families = [...familiesOf(checks, known), ...(scripts.length > 0 ? [scripts] : [])];
   /** Which piece of the output a check ran in, between the lines that steps printed themselves. */
   const pieceOf = (index: number) => {
@@ -105,6 +104,13 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
       ? Math.log2(at)
       : -1;
   };
+  /** Whether no step stands behind these, but for what only passes on what they print. */
+  const isLast = (group: readonly number[]) =>
+    !group.some((index) => checks[index]?.again) &&
+    group.some((index) => {
+      const place = beside.order.get(index) ?? 0;
+      return place + (checks[index]?.through?.length ?? 0) + 1 >= beside.steps;
+    });
   for (const alike of families) {
     const isScripts = alike === scripts;
     const isPlaced = alike.every((index) => pieceOf(index) >= 0);
@@ -114,17 +120,20 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
           ? lines.join('\n')
           : lines.slice(piece > 0 ? (own[piece - 1] ?? -1) + 1 : 0, own[piece]).join('\n');
       const before = out.results.size;
+      /** Scripts that may have run in this piece. */
+      const near = scripts.filter((index) => piece < 0 || [piece, -1].includes(pieceOf(index)));
+      const mayRunTests = (runner: string) =>
+        near.some((index) => {
+          const { check = '', through } = checks[index] ?? {};
+          return !CODE_FILE.test(check) && !cutsAway(runner, through);
+        });
       const places = group.map((index) => beside.order.get(index) ?? 0);
       const isLoop = group.some((index) => checks[index]?.again);
-      /** Where the last of them ends, with what stands behind it in its pipe and only passes on. */
-      const end = Math.max(
-        ...group.map((index, i) => (places[i] ?? 0) + (checks[index]?.through?.length ?? 0)),
-      );
       const others = whereOthersStand(
         places,
         [
           ...beside.tellers,
-          ...(isScripts ? [] : scripts.map((index) => beside.order.get(index) ?? 0)),
+          ...(isScripts ? [] : near.map((index) => beside.order.get(index) ?? 0)),
         ],
         isLoop,
       );
@@ -134,10 +143,9 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         hasText: beside.hasText,
         ...(isScripts
           ? { not: (one) => known.some((index) => mayPrint(checks[index], one)) }
-          : { mayRunTests: runsTests, not: isOfCompiler }),
+          : { mayRunTests, not: isOfCompiler }),
         ...(beside.tellers.length === 0 && !isScripts ? { scripts } : {}),
-        // Any step behind it may have printed a line below its result.
-        isLast: end + 1 >= beside.steps && !isLoop,
+        isLast,
       });
       if (piece < 0 || out.results.size === before) continue;
       for (const index of group) {
@@ -315,14 +323,14 @@ interface Around {
   isAlone: boolean;
   others?: Others;
   hasText: boolean;
-  /** A script beside them may run the same tests. */
-  mayRunTests?: boolean;
+  /** Whether a script beside them may run the same tests and print a result of this runner. */
+  mayRunTests?: (runner: string) => boolean;
   /** Nothing but these scripts, which are checks too, may have printed it instead. */
   scripts?: readonly number[];
   /** Results that other checks of the command may have printed. */
   not?: (one: RunnerSummary) => boolean;
-  /** No step stands behind them. */
-  isLast: boolean;
+  /** No step stands behind them, so what is printed below their results is their own. */
+  isLast: (group: readonly number[]) => boolean;
 }
 
 type ByRunner = ReadonlyMap<string, RunnerSummary[]>;
@@ -332,7 +340,7 @@ function readPiece(
   out: Printed,
   { checks }: CommandPlan,
   can: readonly Open[],
-  group: readonly number[],
+  all: readonly number[],
   text: string,
   ending: Ending,
   around: Around,
@@ -340,10 +348,7 @@ function readPiece(
   const { isAlone, others, not, isLast } = around;
   const summariesIn = (part: string): ByRunner => {
     const byRunner = new Map<string, RunnerSummary[]>();
-    const kinds = Map.groupBy(
-      group,
-      (index) => `${checks[index]?.runner} ${checks[index]?.method}`,
-    );
+    const kinds = Map.groupBy(all, (index) => `${checks[index]?.runner} ${checks[index]?.method}`);
     for (const [index = 0] of kinds.values()) {
       const { runner = '', method = '' } = checks[index] ?? {};
       const found = parseRunnerSummaries(runner, part, method).filter(
@@ -361,6 +366,8 @@ function readPiece(
     new Map([...summariesIn(part)].filter(([, all]) => !all.every(ranNothing)));
   const byRunner = summariesIn(text);
   let summaries = [...byRunner.values()].flat();
+  const [runner = ''] = byRunner.size === 1 ? byRunner.keys() : [];
+  const group = all.filter((index) => !cutsAway(runner, checks[index]?.through));
   // They end well for sure, so a test printed the words of a failure.
   if (group.every((index) => !can[index]?.fail)) summaries = summaries.flatMap(asProven);
   const [only = 0] = group;
@@ -381,7 +388,7 @@ function readPiece(
   for (const index of group) {
     const check = checks[index];
     if (!check || isDirect(check) || summaries.length === 0) continue;
-    if (!restEndsWell(behindLast(text, onlyOf), !isLast)) out.goesOn.add(index);
+    if (!restEndsWell(behindLast(text, onlyOf), !isLast(group))) out.goesOn.add(index);
   }
 
   const summary = addSummaries(summaries);
@@ -480,15 +487,38 @@ function isOwn(
   { hasText, mayRunTests }: Around,
 ): boolean {
   if (!complete) return false;
+  const [{ runner } = { runner: '' }] = mine;
   const isPassShown = group.every((index) => {
     const check = checks[index];
-    return check && isSureToShow(check, mine[0]?.runner ?? '', lines, true, 'pass');
+    return check && isSureToShow(check, runner, lines, true, 'pass');
   });
   if (!isPassShown) return false;
-  if ((hasText || mayRunTests) && group.some((index) => can[index]?.skip)) return false;
-  if (mayRunTests && group.some((index) => !isDirect(checks[index] as PlannedCheck))) return false;
+  const isShared = mayRunTests?.(runner) === true;
+  if ((hasText || isShared) && group.some((index) => can[index]?.skip)) return false;
+  if (isShared && !isOnTop(text, others, group, checks, resultsIn))
+    if (group.some((index) => !isDirect(checks[index] as PlannedCheck))) return false;
   if (mine[0]?.outcome === 'fail' && mine.length === 1) return true;
   return !saysItBroke(whereItWouldSay(text, others, resultsIn));
+}
+
+/**
+ * Whether the first check, of which the last lines are shown, printed nothing but this result. When
+ * it broke, or prints no result that is known here, its own words would stand above.
+ */
+function isOnTop(
+  text: string,
+  others: Others,
+  [only = 0, another]: readonly number[],
+  checks: readonly PlannedCheck[],
+  read: (part: string) => ByRunner,
+): boolean {
+  const { shown, through = [] } = checks[only] ?? {};
+  const isLast = shown === 'all' || through.every(({ program }) => program === 'tail');
+  if (others !== 'after' || another !== undefined || !isLast) return false;
+  const lines = text.split('\n');
+  const first = lines.findIndex((line) => /\w/.test(line));
+  const end = aboveFirst(text, read).split('\n').length + 1;
+  return read(lines.slice(first + 1, end).join('\n')).size === 0;
 }
 
 /** The results of so many checks by their number and their order. */

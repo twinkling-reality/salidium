@@ -105,6 +105,12 @@ const jest = (passed: number) =>
   );
 /** What npm prints before the script of this name. */
 const script = (text: string, name = 'test') => `\n> shop@1.0.0 ${name}\n> ${text}\n\n`;
+/** The end of what `node --test` prints. */
+const node = (passed: number, failed = 0) =>
+  lines(
+    ...[`ℹ tests ${passed + failed}`, 'ℹ suites 0', `ℹ pass ${passed}`, `ℹ fail ${failed}`],
+    ...['ℹ cancelled 0', 'ℹ skipped 0', 'ℹ todo 0', 'ℹ duration_ms 804.73'],
+  );
 const FINISHED = '    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.4s';
 const RUST = lines(
   'error[E0425]: cannot find value `x` in this scope',
@@ -815,6 +821,60 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       },
       'go test ./a: unknown (result-shared)',
       'go test ./b: unknown (result-shared)',
+    ],
+  ],
+  [
+    'B4: a script named after a check may run the tests too, but only where it can have printed this',
+    [
+      // Below the numbers of `node --test` stand more lines than these.
+      'npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)"; npm run check 2>&1 | tail -2',
+      0,
+      { output: lines('ℹ tests 31', 'ℹ pass 31', 'ℹ fail 0', '', 'all in step') },
+      'npm test: pass (exit-hidden) 31/0',
+      'npm run check: unknown (exit-hidden)',
+    ],
+    [
+      'npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)"; npm run check 2>&1 | tail -20',
+      0,
+      { output: lines('ℹ tests 31', 'ℹ pass 31', 'ℹ fail 0', '', 'all in step') },
+      'npm test: unknown (result-shared) 31/0',
+      'npm run check: unknown (exit-hidden)',
+    ],
+    [
+      'npm test 2>&1 | tail -8; npm run test:tz 2>&1 | tail -3',
+      0,
+      { output: lines(node(31), "  operator: 'strictEqual',", "  diff: 'simple'", '}') },
+      'npm test: pass (exit-hidden) 31/0',
+      'npm run test:tz: unknown (exit-hidden)',
+    ],
+    [
+      // Above the line with which npm begins it.
+      'npm test 2>&1 | tail -9; npm run check; git diff',
+      0,
+      { output: lines('a day stays', node(31), script('node check.js', 'check')) },
+      'npm test: pass (exit-hidden) 31/0',
+      'npm run check: unknown (exit-hidden)',
+    ],
+    [
+      // The script of the tests may have run the other one, and that printed this.
+      'npm test 2>&1 | tail -20; test -f a.js && npm run check; ls',
+      0,
+      { output: lines(script('node check.js', 'check'), node(31)) },
+      'npm test: unknown (result-shared) 31/0',
+      'npm run check: unknown (exit-hidden)',
+    ],
+    [
+      // Nothing stands above it, and a run that broke would have said something.
+      'make test 2>&1 | tail -4; bin/check.sh 2026-12',
+      0,
+      { output: lines('-'.repeat(70), 'Ran 12 tests in 0.011s', '', 'OK', 'nothing odd') },
+      'make test: pass (exit-hidden) 12/0',
+    ],
+    [
+      'make test 2>&1 | tail -4; bin/check.sh 2026-12',
+      0,
+      { output: lines('no such month', '', 'Ran 12 tests in 0.011s', '', 'OK') },
+      'make test: unknown (result-shared) 12/0',
     ],
   ],
   [
