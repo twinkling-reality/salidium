@@ -20,11 +20,13 @@ function gitOf(events: StoredEvent[]) {
 }
 
 /** What the state keeps of commits and pushes after these commands, each with what it printed. */
-function gitAfter(...commands: Array<[command: string, printed?: string, op?: GitOperation]>) {
+function gitAfter(
+  ...commands: Array<[command: string, printed?: string, op?: GitOperation, cwd?: string]>
+) {
   const b = new EventBuilder();
   return gitOf(
-    commands.flatMap(([command, printed = '', gitOperation], index) => [
-      b.toolCalled(`c${index}`, 'Bash', { kind: 'command', command }),
+    commands.flatMap(([command, printed = '', gitOperation, cwd], index) => [
+      b.toolCalled(`c${index}`, 'Bash', { kind: 'command', command, ...(cwd ? { cwd } : {}) }),
       b.toolCompleted(`c${index}`, 'Bash', ran(printed, { gitOperation })),
     ]),
   );
@@ -49,6 +51,43 @@ describe('the branch of a commit', () => {
 
   it('is not known of a quiet commit', () => {
     expect(gitAfter(['git commit -qm "Round it"']).commits[0]).not.toHaveProperty('branch');
+  });
+});
+
+describe('the folder of a commit', () => {
+  it('is the one that the command went to, or the one the shell was in', () => {
+    const { commits, pushes } = gitAfter(
+      ['cd ../depot && git commit -qm "Open it" && git push -q'],
+      ['git commit -qm "Round it"', '', undefined, '/repo/app/src'],
+      ['cd "$(mktemp -d)" && git init -q && git commit -qm "Try it"'],
+    );
+    expect(commits.map(({ folder }) => folder)).toEqual(['/repo/depot', '/repo/app/src', null]);
+    expect(pushes.map(({ folder }) => folder)).toEqual(['/repo/depot']);
+  });
+
+  it('decides which commit an amended one takes the place of', () => {
+    const amend = 'git commit -q --amend --no-edit';
+    const folders = (...commands: string[]) =>
+      gitAfter(...commands.map((command): [string] => [command])).commits.map((one) => one.folder);
+    expect(folders('git commit -qm a', `cd src && ${amend}`)).toEqual(['/repo/app/src']);
+    expect(folders('git commit -qm a', 'git -C ../depot commit -qm b', amend)).toEqual([
+      '/repo/depot',
+      '/repo/app',
+    ]);
+    // The one before it was made before the session.
+    expect(folders('git commit -qm a', `cd ../depot && ${amend}`)).toEqual([
+      '/repo/app',
+      '/repo/depot',
+    ]);
+  });
+
+  it('says nothing of the head of the project when it is another one', () => {
+    const [first, second] = ['[main 1234567] Round it', '[main 7654321] Open it'];
+    const { head } = gitAfter(
+      ['git commit -m "Round it"', first],
+      ['cd ../depot && git commit -m "Open it"', second],
+    );
+    expect(head).toBe('1234567');
   });
 });
 

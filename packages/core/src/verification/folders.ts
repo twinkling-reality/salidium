@@ -27,6 +27,20 @@ function cleanPath(path: string): string {
   return root + parts.join('/');
 }
 
+/**
+ * Whether something took place outside of the project of a session, as far as is known. A folder above
+ * that of the session holds the same project. Null: in a folder that nobody can know.
+ */
+export function isElsewhere(
+  { cwd, repoRoot }: { cwd: string; repoRoot?: string },
+  folder: string | null | undefined,
+): boolean {
+  if (!cwd || !folder) return folder === null;
+  const isApart = (place: string) =>
+    !isWithinFolder(place, folder) && !isWithinFolder(folder, place);
+  return isApart(cwd) && (!repoRoot || isApart(repoRoot));
+}
+
 /** `target` seen from `base`, or null when that depends on something the text does not say. */
 export function resolveFolder(base: string | null | undefined, target: string): string | null {
   const home = /^\/(?:Users|home)\/[^/]+/.exec(base ?? '')?.[0];
