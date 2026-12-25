@@ -167,6 +167,13 @@ function factsOfResult(
   ];
 }
 
+/** Whether each check and each change ended the same, whatever else is told of it. */
+export function sameEnds(before: Facts, after: Facts): boolean {
+  const ends = (facts: Facts) =>
+    facts.map(({ is, outcome, did, passed, mayWrite }) => ({ is, outcome, did, passed, mayWrite }));
+  return sameFacts(ends(before), ends(after));
+}
+
 /**
  * What is hidden in a name, with the quotes that a shell needs around it. The name of a check is
  * without what looks like a redirection, which can be the first word of it.

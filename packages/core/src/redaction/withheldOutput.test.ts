@@ -258,6 +258,7 @@ describe('a withheld output', () => {
     const kept = (output: string) => withheld('cat .env; ./check', output, read, same, same);
     expect(kept('PIN=77425 passed')).toBe(SUPPRESSED);
     expect(kept(`PIN=${VALUE} 5 passed`)).toBe(`${SUPPRESSED}\n${PART} 5 passed`);
-    expect(kept('tests=5 passed')).toBe(`${SUPPRESSED}\ntests=5 passed`);
+    // As in a `.env`, where the number is the value.
+    expect(kept('tests=5 passed')).toBe(SUPPRESSED);
   });
 });

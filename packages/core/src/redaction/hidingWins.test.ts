@@ -1,0 +1,158 @@
+import type { CanonicalEvent, ToolResult } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { madeUpCommand } from '../testing/madeUpCommands.ts';
+import { resultReader, sameFacts } from './facts.ts';
+import { redactEvent } from './redactEvent.ts';
+import { createRedactor } from './redactText.ts';
+import { SUPPRESSED } from './sensitivePaths.ts';
+import { USUAL_WORDS } from './withheldOutput.ts';
+
+type Ended = Parameters<ReturnType<typeof resultReader>>[0];
+type Exit = Extract<ToolResult, { kind: 'command' }>['exit'];
+
+const PART = '[contents suppressed]';
+const GLUED = ['N=quietheron', 'quiet-herons ', '482-913-774 ', 'quietheron7packages/'];
+
+const ended = (outputExcerpt: string, exit: Exit) =>
+  ({
+    id: 'a',
+    sessionId: 'claude-code:a',
+    provider: 'claude-code',
+    ts: '2026-01-01T00:00:00.000Z',
+    source: { channel: 'transcript' },
+    kind: 'tool.completed',
+    callId: 'c',
+    toolName: 'Bash',
+    isError: false,
+    result: {
+      kind: 'command',
+      exit,
+      outputExcerpt,
+      outputChars: outputExcerpt.length,
+      truncated: false,
+    },
+  }) as unknown as Ended;
+
+function stored(command: string, output: string, code: number) {
+  const { event } = redactEvent(
+    ended(output, { observation: 'explicit', code }) as CanonicalEvent,
+    createRedactor(),
+    { commandForCall: () => command, inputForCall: () => ({ kind: 'command', command }) },
+  );
+  const { result } = event as unknown as { result: { outputExcerpt: string; exit: Exit } };
+  return { output: result.outputExcerpt, exit: result.exit };
+}
+
+const wordsOf = (text: string) => text.split(/[^\p{L}\p{N}_]+/u).filter((word) => word !== '');
+
+describe('what stays of an output that is withheld', () => {
+  it('is only words of the command, words that programs print, and short numbers', () => {
+    const seeds = Array.from({ length: Number(process.env.COMMANDS ?? 500) }, (_, i) => i);
+    const wrong: unknown[] = [];
+    let left = 0;
+    for (const seed of seeds) {
+      const { command, output: printed, code } = madeUpCommand(9_000_000 + seed);
+      // The file ends without a line end in front of some of the lines.
+      const output = printed
+        .split('\n')
+        .map((line, i) => ((seed + i) % 3 === 0 ? `${GLUED[seed % GLUED.length]}${line}` : line))
+        .join('\n');
+      const kept = stored(command, output, code).output;
+      if (!kept.startsWith(`${SUPPRESSED}\n`)) continue;
+      left += 1;
+      const said = new Set(wordsOf(command));
+      const others = wordsOf(kept.replace(/\[contents suppressed(?:: [^\]]*)?\]/g, ' ')).filter(
+        (word) =>
+          !said.has(word) &&
+          !USUAL_WORDS.has(word.toLowerCase()) &&
+          !/^(?:\d{1,5}|\d{1,4}(?:ms|s|m|h)|TS\d{4,5})$/.test(word),
+      );
+      if (others.length > 0) wrong.push({ seed, command, output, kept, others });
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+    expect(left).toBeGreaterThan(seeds.length / 20);
+  }, 60_000);
+
+  it.each<[message: string, program: string, code: number, before?: string]>([
+    ['zsh:1: command not found: pytest', 'pytest', 127],
+    ['(eval):1: command not found: pytest', 'pytest', 127],
+    ['bash: pytest: command not found', 'pytest', 127],
+    ['/usr/bin/python3: No module named pytest', 'python3 -m pytest', 1],
+    ['✖ 1 problem (1 error, 0 warnings)', 'npx eslint .; true', 0, PART],
+  ])('keeps no word that %s is glued to', (message, program, code, before = '') => {
+    const command = `cat .env; ${program}`;
+    const kept = stored(command, `LICENCE=quiet-heron-7f3kz${message}\n`, code).output;
+    // A rule that looks at how a line begins needs the message alone.
+    expect(kept).toBe(`${SUPPRESSED}\n${before}${message}`);
+    const read = resultReader(command);
+    const exit = { observation: 'explicit', code } as const;
+    const was = ended(`LICENCE=quiet-heron-7f3kz${message}\n`, exit);
+    expect(sameFacts(read(was), read(ended(kept, exit)))).toBe(true);
+    expect(stored(command, kept, code).output).toBe(kept);
+  });
+
+  it('nor the name of a package that stands in front of a line', () => {
+    const output = 'quietheron7packages/api test:  Tests  4 passed (4)\n';
+    expect(stored('tail -1 .env; pnpm -r test', output, 0).output).not.toContain('quiet');
+  });
+
+  it.each([
+    ['482-913-774  10.0.0.5', `${PART} rm: gone.ts: No such file or directory`],
+    ['48291377', `${PART} rm: gone.ts: No such file or directory`],
+    ['K=482', `${PART} rm: gone.ts: No such file or directory`],
+  ])('nor the digits of %s', (digits, left) => {
+    const output = `${digits} rm: gone.ts: No such file or directory\n`;
+    const kept = stored('cut -d= -f2 .env | tr "\\n" " "; rm gone.ts', output, 1).output;
+    expect(kept).toBe(`${SUPPRESSED}\n${left}`);
+  });
+
+  it.each([
+    '=========== 1 failed, 2 passed in 0.31s ===========',
+    'src/a.ts(3,1): error TS2322: Not a number.',
+    'zsh:12: command not found: pytest',
+    'FAILED (failures=1)',
+  ])('and also the numbers as programs print them: %s', (line) => {
+    const command = 'cat .env; npx tsc src/a.ts; python3 -m unittest; pytest';
+    const before = line.startsWith('FAILED') ? 'Ran 3 tests in 0.01s\n\n' : '';
+    const kept = stored(command, `A=quiet-heron\n${before}${line}\n`, 1).output;
+    if (kept !== SUPPRESSED) expect(kept).not.toContain('quiet');
+    expect(kept).toContain(line.split(' ').at(-1));
+  });
+
+  it('is nothing when only a hidden word tells the result, and then the check has none', () => {
+    const command = 'cat .env; ./gradlew test';
+    const output = 'A=quiet-heron\n> Task :quiet-heron:test NO-SOURCE\n';
+    const { output: kept, exit } = stored(command, output, 0);
+    expect({ kept, exit }).toEqual({ kept: SUPPRESSED, exit: { observation: 'unknown' } });
+    const [check] = resultReader(command)(ended(kept, exit));
+    expect(check).toMatchObject({ is: 'result', outcome: 'unknown' });
+  });
+
+  it('and neither has it one where the exit code tells of something else', () => {
+    const command = 'cat .env; make test';
+    const output = "A=quiet-heron\nmake: *** No rule to make target `quiet-heron'.  Stop.\n";
+    const { output: kept, exit } = stored(command, output, 2);
+    expect({ kept, exit }).toEqual({ kept: SUPPRESSED, exit: { observation: 'unknown' } });
+    // Where only the numbers are lost, the exit code says the same as before.
+    const failed = 'Ran 3 tests in 0.1s\n\nFAILED (failures=1, quiet-heron=7)';
+    expect(stored('cat .env; python3 -m unittest', failed, 1)).toEqual({
+      output: SUPPRESSED,
+      exit: { observation: 'explicit', code: 1 },
+    });
+  });
+});
+
+it('gives a check no pass by its exit code when its output takes too many steps to judge', () => {
+  const files = Array.from({ length: 90 }, (_, i) => `src/a${i}.ts`);
+  const command = ['cat .env', ...files.map((file) => `rm ${file}`), 'npm test'].join('\n');
+  const gone = files.map((file) => `rm: ${file}: No such file or directory`).join('\n');
+  const output = `A=quiet-heron\n${gone}\nno test ran\n`;
+  expect(stored(command, output, 0)).toEqual({
+    output: SUPPRESSED,
+    exit: { observation: 'unknown' },
+  });
+  expect(stored(command, output, 1)).toEqual({
+    output: SUPPRESSED,
+    exit: { observation: 'explicit', code: 1 },
+  });
+}, 30_000);

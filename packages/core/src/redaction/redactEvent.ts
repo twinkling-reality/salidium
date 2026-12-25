@@ -1,6 +1,12 @@
-import type { CanonicalEvent, FileChange, ToolInput } from '@salidium/protocol';
+import type {
+  CanonicalEvent,
+  ExitStatus,
+  FileChange,
+  ToolInput,
+  ToolResult,
+} from '@salidium/protocol';
 import { withinSteps } from '../shell/readingSteps.ts';
-import { factsOfCommand, resultReader, sameFacts } from './facts.ts';
+import { factsOfCommand, resultReader, sameEnds, sameFacts } from './facts.ts';
 import { runsOnSensitiveFile } from './givenCommands.ts';
 import type { Redactor } from './redactText.ts';
 import {
@@ -51,6 +57,13 @@ function touchesSensitiveFile(input: ToolInput | undefined): boolean {
 }
 
 const MAX_SPLITS = 20;
+
+const UNKNOWN: ExitStatus = { observation: 'unknown' };
+
+/** Whether the exit code of a command is known and tells of a failure. */
+const saysFailure = (result: ToolResult): boolean =>
+  result.kind === 'command' &&
+  (result.exit.observation === 'inferred-failure' || (result.exit.code ?? 0) !== 0);
 
 /**
  * Redacts each command of a text alone where a secret would take the start of the next one with it,
@@ -205,12 +218,15 @@ export function redactEvent(
           : c,
     );
   const opt = (s: string | undefined): string | undefined => (s === undefined ? undefined : r(s));
+  /** Whether what is left of an output no longer tells how the command ended. */
+  let isUntold = false;
   /** What a command printed. `ended` is this event with another output. */
   const printed = (...given: Parameters<typeof readPrinted>): string => {
     try {
       const [command = '', , output] = given;
       return withinSteps(command.length + output.length, () => readPrinted(...given));
     } catch {
+      isUntold = event.kind === 'tool.completed' && !saysFailure(event.result);
       return SUPPRESSED;
     }
   };
@@ -234,7 +250,9 @@ export function redactEvent(
     const factsWith = (one: string) => read(ended(one));
     if (text !== undefined && sameFacts(factsWith(output), factsWith(text))) return text;
     const told = withoutSensitiveWrites(command);
-    return withheld(told, output, factsWith, (text) => r(unwritten(text) ?? text), r);
+    const kept = withheld(told, output, factsWith, (text) => r(unwritten(text) ?? text), r);
+    isUntold = !sameEnds(factsWith(output), factsWith(kept));
+    return kept;
   };
 
   switch (event.kind) {
@@ -348,7 +366,12 @@ export function redactEvent(
               files: changes(dump ? withoutHunks(changed.files) : changed.files),
             },
           };
-          return { event: { ...event, result: { ...result, outputExcerpt, ...kept } }, findings };
+          // Beside the exit code alone a failed test that a pipe hid would be one that passed.
+          const exit = isUntold ? UNKNOWN : result.exit;
+          return {
+            event: { ...event, result: { ...result, outputExcerpt, exit, ...kept } },
+            findings,
+          };
         }
         case 'fileChanges':
           return {
@@ -405,7 +428,8 @@ export function redactEvent(
         ...event,
         errorExcerpt,
       }));
-      return { event: { ...event, errorExcerpt }, findings };
+      const exit = isUntold ? { exit: UNKNOWN } : {};
+      return { event: { ...event, errorExcerpt, ...exit }, findings };
     }
     case 'subagent.started':
       return { event: { ...event, description: opt(event.description) }, findings };
