@@ -688,6 +688,17 @@ describe('cutAt', () => {
 });
 
 describe('letterAt', () => {
+  it('takes signs that hang together without end one by one, and never half of a pair', () => {
+    const chain = `${'\u{1f468}\u200d'.repeat(40)}!`;
+    expect([0, 1, 2, 3, 4].map((at) => letterAt(chain, at))).toEqual([
+      { index: 0, end: 2 },
+      { index: 0, end: 2 },
+      { index: 2, end: 3 },
+      { index: 3, end: 5 },
+      { index: 3, end: 5 },
+    ]);
+  });
+
   it('gives the whole letter around a place, and the end behind the last one', () => {
     const text = 'a👨‍👩‍👧‍👦e\u0301';
     const family = text.length - 3;
