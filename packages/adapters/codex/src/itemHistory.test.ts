@@ -337,6 +337,35 @@ describe('folders and files that stand as addresses', () => {
     expect(meta).toMatchObject({ cwd: '/Users/me/my shop' });
   });
 
+  it('are whole where a call names only the way from the folder of its turn', () => {
+    const run = (call_id: string, workdir?: string) => ({
+      type: 'function_call',
+      call_id,
+      name: 'exec_command',
+      arguments: JSON.stringify({ cmd: 'npm test', workdir }),
+    });
+    const lines = written(run('1', 'till'), run('2', './till/../src'), run('3', '/tmp'), run('4'));
+    const moved = { turn_id: 't2', cwd: '/Users/me/other' };
+    lines.push(
+      JSON.stringify({
+        timestamp: '2026-12-25T13:00:00.000Z',
+        type: 'turn_context',
+        payload: moved,
+      }),
+      ...written(run('5', 'till')).slice(1),
+    );
+    const folders = parse(lines).flatMap((e) =>
+      e.kind === 'tool.called' && e.input.kind === 'command' ? [e.input.cwd] : [],
+    );
+    expect(folders).toEqual([
+      '/Users/me/shop/till',
+      '/Users/me/shop/src',
+      '/tmp',
+      undefined,
+      '/Users/me/other/till',
+    ]);
+  });
+
   it('are told as paths for every changed file, so that a sensitive one is known', () => {
     const update = { type: 'update', unified_diff: '@@ -1 +1 @@\n-a\n+b\n' };
     const events = parse(

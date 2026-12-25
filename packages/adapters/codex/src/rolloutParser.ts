@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import type { RecordParser, RecordParserContext } from '@salidium/adapter-kit';
 import {
   asObject,
@@ -157,6 +158,8 @@ export class CodexRolloutParser implements RecordParser {
   /** Turns for which a `turn.started` with the canonical id has been emitted. */
   private readonly startedTurns = new Set<string>();
   private currentTurnId: string | undefined;
+  /** The folder in which the turn works. */
+  private folder = '';
   private modelSeen: string | undefined;
   private lastReasoning: string | undefined;
   /** By words of this turn: how much more often the events told them than the items. */
@@ -270,6 +273,7 @@ export class CodexRolloutParser implements RecordParser {
     switch (type) {
       case 'session_meta': {
         const git = asObject(payload.git);
+        this.folder = asString(payload.cwd) ?? this.folder;
         // An older session stays in the older form, also when a new version copies it or goes on.
         this.itemBased =
           payload.history_mode !== 'legacy' && writesCommandItems(payload.cli_version);
@@ -291,6 +295,7 @@ export class CodexRolloutParser implements RecordParser {
       case 'turn_context': {
         const turnId = asString(payload.turn_id);
         if (turnId) this.currentTurnId = turnId;
+        this.folder = asString(payload.cwd) ?? this.folder;
         const model = asString(payload.model);
         const events: CanonicalEvent[] = [];
         if (model && model !== this.modelSeen) {
@@ -1376,6 +1381,12 @@ export class CodexRolloutParser implements RecordParser {
     return short;
   }
 
+  /** A call can name its folder by the way from that of the turn. */
+  private wholeFolder(named: string | undefined): string | undefined {
+    if (!named || !this.folder || /^(?:[\\/]|[a-z]:)/i.test(named)) return named;
+    return posix.join(this.folder, named);
+  }
+
   private functionCall(
     callId: string,
     name: string,
@@ -1394,7 +1405,7 @@ export class CodexRolloutParser implements RecordParser {
         const input: ToolInput = {
           kind: 'command',
           command,
-          cwd: asString(args.workdir) ?? asString(args.cwd),
+          cwd: this.wholeFolder(asString(args.workdir) ?? asString(args.cwd)),
         };
         remember(name, input);
         return [
