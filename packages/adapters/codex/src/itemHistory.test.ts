@@ -588,6 +588,27 @@ describe('a turn that ends without a last message', () => {
       lastMessage: undefined,
     });
   });
+
+  it('is no work of the agent where the person only ran a command after an exclamation mark', () => {
+    expect(said(parse(recorded('codex-0.151-typed-command')))).toEqual([
+      ['d288', 'asked', 'Where is the label?'],
+      ['d288', 'final', 'The label stands in label.mjs.'],
+      ['d288', 'completed', 'The label stands in label.mjs.'],
+    ]);
+    const typed = {
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'input_text', text: '<user_shell_command>\n<command>\nls\n</command>' }],
+    };
+    const stopped = { type: 'turn_aborted', turn_id: 't1', reason: 'interrupted' };
+    for (const end of [complete('t1'), stopped])
+      expect(said(parse(written(begin('t1'), typed, end)))).toEqual([]);
+    const asked = item('t1', asks('u1', text('Go on.')));
+    expect(said(parse(written(begin('t1'), asked, typed, stopped)))).toEqual([
+      ['t1', 'asked', 'Go on.'],
+      ['t1', 'interrupted', undefined],
+    ]);
+  });
 });
 
 describe('a process that still ran when Codex ended', () => {

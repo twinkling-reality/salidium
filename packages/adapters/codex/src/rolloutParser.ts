@@ -191,6 +191,8 @@ export class CodexRolloutParser implements RecordParser {
   private reviewedIn: string | undefined;
   /** What a turn came to that ends without a last message: the result of a review, or a plan. */
   private outcome: { turnId: string | undefined; text: string } | undefined;
+  /** The last turn in which the person ran something themselves, typed after `!`. */
+  private typedIn: string | undefined;
   private lastProposedPlanSignature: string | undefined;
   /** Processes left running that may print a sensitive file, by handle key, and those that do not. */
   private readonly sensitive = new Set<string>();
@@ -393,6 +395,7 @@ export class CodexRolloutParser implements RecordParser {
         const outcome = this.outcome?.turnId === turnId ? this.outcome.text : undefined;
         const last = asString(p.last_agent_message) || outcome;
         const err = asObject(p.error);
+        if (!last && !err && this.isPersonsOwn(turnId)) return [];
         return [
           {
             ...base(makeEventId(sid, 'turn', turnId, 'end')),
@@ -407,7 +410,7 @@ export class CodexRolloutParser implements RecordParser {
       case 'turn_aborted': {
         const turnId = asString(p.turn_id) ?? this.currentTurnId;
         this.openTurnId = undefined;
-        if (!turnId) return [];
+        if (!turnId || this.isPersonsOwn(turnId)) return [];
         return [
           {
             ...base(makeEventId(sid, 'turn', turnId, 'end')),
@@ -487,6 +490,15 @@ export class CodexRolloutParser implements RecordParser {
       default:
         return [];
     }
+  }
+
+  /**
+   * Whether a turn holds only what the person typed after `!`. While the agent rests, Codex gives
+   * each such command a turn of its own. Nobody asked the agent for anything in it, and one that
+   * is stopped is not the agent.
+   */
+  private isPersonsOwn(turnId: string): boolean {
+    return turnId === this.typedIn && !this.startedTurns.has(turnId);
   }
 
   /**
@@ -778,10 +790,12 @@ export class CodexRolloutParser implements RecordParser {
           return this.proposedPlanEvents(outputText(p.content), base, asString(p.id) ?? lineNo);
         }
         // A command typed after `!` is not the agent's work, but the session was used then.
-        if (asString(p.role) === 'user' && /^\s*<user_shell_command>/.test(outputText(p.content)))
+        if (asString(p.role) === 'user' && /^\s*<user_shell_command>/.test(outputText(p.content))) {
+          this.typedIn = this.currentTurnId;
           return [
             { ...base(makeEventId(sid, 'session', 'used', lineNo)), kind: 'session.updated' },
           ];
+        }
         return asString(p.role) === 'user'
           ? this.helperNotice(outputText(p.content), base, asString(p.id) ?? lineNo)
           : [];
