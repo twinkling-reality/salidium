@@ -389,6 +389,21 @@ export const SessionListSchema = z.object({
 });
 export type SessionList = z.infer<typeof SessionListSchema>;
 
+/** GET /api/sessions/rows?have= - the list of the new page: what changed since `have`. */
+export const SessionLinesSchema = z.object({
+  /** The run of the daemon and a number in it. After a restart everything comes again. */
+  version: z.string(),
+  /** So many sessions there are. The list holds `ids.length` of them. */
+  total: z.number().int().nonnegative(),
+  /** Sessions that are not read yet. */
+  waiting: z.number().int().nonnegative(),
+  /** All sessions of the list, the newest first. */
+  ids: z.array(z.string()),
+  /** With `row`, `away` and `unreadable`. All of them at the first time, then only what changed. */
+  sessions: z.array(SessionSummarySchema),
+});
+export type SessionLines = z.infer<typeof SessionLinesSchema>;
+
 export const StoredEventWireSchema = z.intersection(CanonicalEventSchema, StoredEventSchema);
 
 /** GET /api/sessions/:id/snapshot */

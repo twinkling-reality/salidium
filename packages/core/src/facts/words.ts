@@ -20,7 +20,7 @@ import type {
   Words,
   Wrote,
 } from '@salidium/protocol';
-import { type AnswerPart, countWords, cut, LONG_REQUEST, plain } from './answerText.ts';
+import { type AnswerPart, countWords, cut, LONG_REQUEST, plain, visible } from './answerText.ts';
 import type { RowGroup } from './rowOf.ts';
 
 declare const made: unique symbol;
@@ -30,10 +30,11 @@ declare const made: unique symbol;
  * from the person, an agent or a program that ran.
  *
  * Each function looks for itself whether its sentence may stand, and gives nothing when it may not.
- * A sentence says what is recorded. It judges nothing, and it names what is not known.
+ * A sentence says what is recorded. It judges nothing, and it names what is not known. What is
+ * quoted in it can come from a hostile folder, so no sign in it is hidden.
  */
 export type Sentence = string & { readonly [made]: true };
-const s = (text: string) => text as Sentence;
+const s = (text: string) => visible(text) as Sentence;
 
 /** `bad`: a run printed it as failed. It is the only thing on the page that has a colour. */
 export interface Mark {
@@ -103,6 +104,7 @@ const labels = {
   putAway: 'Archive',
   takeBack: 'Restore',
   ask: 'Ask another agent',
+  stop: 'Stop',
   copyQuestion: 'Copy the question',
   copyAnswer: 'Copy the answer',
   copyFailure: 'Copy the failure',
@@ -111,6 +113,8 @@ const labels = {
   find: 'Search all sessions',
   waitsFirst: 'Needs attention first',
   byProject: 'By project',
+  allLines: 'Show all changed lines',
+  reload: 'Reload the page',
   skip: 'Skip to the session',
   // Behind More
   more: 'More',
@@ -467,8 +471,25 @@ export function wordsIn(zone: string | undefined) {
     /** A list is longer than its place. The rest is one press away. */
     andMore: (
       n: number,
-      what: 'check' | 'test' | 'number' | 'file' | 'command' | 'session' | 'question',
+      what:
+        | 'check'
+        | 'test'
+        | 'number'
+        | 'file'
+        | 'command'
+        | 'commit'
+        | 'step'
+        | 'pause'
+        | 'session'
+        | 'question'
+        /** What the person added to a request, or the agent to its answer. */
+        | 'message',
     ) => (n > 0 ? s(`and ${many(n, `more ${what}`)}`) : undefined),
+    /** The daemon looks at the newest of the other sessions only. */
+    uncompared: ({ uncompared: n }: Facts) =>
+      n
+        ? s(`${many(n, 'later session')} of this project ${n === 1 ? 'was' : 'were'} not compared.`)
+        : undefined,
 
     // After the last run. `runs`: so many share these lines.
     after: ({ changed }: After, runs: number) =>
@@ -610,6 +631,11 @@ export function wordsIn(zone: string | undefined) {
         `${because(ask)} Paste the question into a new chat in the folder “${project}”. The agent there compares the files with each part of your request. Its answer can be wrong. ${model} reported problems that did not exist.`,
       );
     },
+    /** At the press, before it is used: that agent reads only inside the project. */
+    unseen: ({ ask, files: { outside } }: SessionPage) =>
+      ask.can === 'start' && !ask.state && outside?.files
+        ? s(`It cannot see ${many(outside.files, 'changed file')} outside the project.`)
+        : undefined,
     /** In the place of the press, while another question is being answered. */
     busy: ({ ask }: SessionPage) =>
       ask.because === 'busy'
@@ -855,6 +881,9 @@ export function wordsIn(zone: string | undefined) {
     asksNow: (at: string) => s(`You made a new request at ${clock(at)}.`),
     offline: () => s('The connection to Salidium was lost. The page shows the last known state.'),
     deleted: () => s('This session was deleted.'),
+    /** The daemon was exchanged under an open page, and answers in a form that this page cannot read. */
+    outdated: () =>
+      s('This page was loaded by a different version of Salidium. Reload it to view the session.'),
 
     // What is copied
     copyFailed: ({ cwd, branch }: SessionPage, run: Run) =>

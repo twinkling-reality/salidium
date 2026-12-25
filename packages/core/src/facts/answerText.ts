@@ -48,6 +48,31 @@ export function withVisibleTurns(text: string): string {
   });
 }
 
+/**
+ * Signs that nobody sees: controls, signs without width, and those that turn the direction of
+ * writing. A line break and a tab stay, and so does one sign that belongs to an emoji or joins two
+ * letters, as Persian and Hindi need it.
+ */
+const HIDDEN =
+  /((?<=[^\p{ASCII}\p{DI}])\p{VS}|\p{VS}(?=\p{Me})|(?<=[^\p{ASCII}\p{DI}]\p{VS}?)\p{Join_C}(?=[^\p{ASCII}\p{DI}])|[\n\t])|[\p{Cc}\p{DI}\p{Zl}\p{Zp}]/gu;
+
+/**
+ * A recorded text with its hidden signs shown. A folder can be hostile: such a sign makes a name pass
+ * for another one, or puts something into a command that nobody sees. For all that is shown or copied.
+ */
+export function visible(text: string): string {
+  return text
+    .replaceAll('\r\n', '\n')
+    .replace(
+      HIDDEN,
+      (sign, kept?: string) =>
+        kept ?? `[U+${(sign.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`,
+    );
+}
+
+/** The same in one line, with each line break as a sign: a command, or a name inside a line. */
+export const inOneLine = (text: string): string => visible(text).replace(/\s*\n\s*/g, ' ⏎ ');
+
 export function textBlocks(text: string): TextBlock[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const blocks: TextBlock[] = [];
@@ -176,7 +201,7 @@ const PIECE =
 
 /** What stands in one passage, in its order. */
 export function pieces(passage: string): Piece[] {
-  const text = withVisibleTurns(passage);
+  const text = visible(passage);
   const out: Piece[] = [];
   let from = 0;
   for (const match of text.matchAll(PIECE)) {
@@ -303,7 +328,7 @@ export function blocks(words: Pick<Words, 'text' | 'gap'>): AnswerBlock[] {
   const whole = gap
     ? `${text.slice(0, gap.at)}\n${GAP}\n${text.slice(gap.at).replace(/^\n/, '')}`
     : text;
-  const all = textBlocks(withVisibleTurns(whole));
+  const all = textBlocks(visible(whole));
   return all.flatMap((block, index): AnswerBlock[] => {
     if (block.kind === 'item') {
       const box = /^\[([ xX])\]\s+/.exec(block.text);

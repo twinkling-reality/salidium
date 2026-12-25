@@ -6,6 +6,7 @@ import {
   contents,
   countWords,
   cut,
+  inOneLine,
   lastTitle,
   near,
   opening,
@@ -18,6 +19,7 @@ import {
   sentences,
   textBlocks,
   textParts,
+  visible,
 } from './answerText.ts';
 
 describe('the reader of an answer', () => {
@@ -225,6 +227,37 @@ describe('quoted words on the page', () => {
     const turn = String.fromCharCode(0x202e);
     expect(plain(`a${turn}b`)).toBe('a[U+202E]b');
     expect(blocks({ text: `a${turn}b` })).toEqual([{ kind: 'text', text: 'a[U+202E]b' }]);
+  });
+
+  const sign = (...codes: number[]) => String.fromCodePoint(...codes);
+
+  it('shows each sign that nobody sees', () => {
+    const controls = [0, 7, 0x0b, 0x0d, 0x1b, 0x7f, 0x9b];
+    const turns = [0x061c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069];
+    const empty = [0xad, 0x034f, 0x115f, 0x200b, 0x200c, 0x200d, 0x2028, 0x2029, 0x2060, 0x3164];
+    for (const code of [...controls, ...turns, ...empty, 0xfe0f, 0xfeff, 0xe0041, 0xe0100])
+      expect(visible(`rm${sign(code)}x`)).toBe(
+        `rm[U+${code.toString(16).toUpperCase().padStart(4, '0')}]x`,
+      );
+  });
+
+  it('leaves what belongs to an emoji or joins two letters, once and not as a hidden text', () => {
+    const [selector, joiner] = [sign(0xfe0f), sign(0x200d)];
+    const heart = sign(0x2764, 0xfe0f, 0x200d, 0x1f525);
+    const coder = sign(0x1f469, 0x200d, 0x1f4bb);
+    const persian = sign(0x645, 0x6cc, 0x200c, 0x62e, 0x648);
+    for (const text of [heart, coder, `1${selector}${sign(0x20e3)}`, persian, `a${sign(0xa0)}b`])
+      expect(visible(text)).toBe(text);
+    expect(visible(`${sign(0x2764)}${selector}${sign(0xe0101)}`)).toBe(
+      `${sign(0x2764)}${selector}[U+E0101]`,
+    );
+    expect(visible(`${sign(0x1f469)}${joiner}${joiner}${sign(0x1f4bb)}`)).toContain('[U+200D]');
+  });
+
+  it('keeps line breaks and tabs, or shows a line break as a sign where one line is wanted', () => {
+    const text = `cd web${sign(13, 10)}\tnpm test\n\nls`;
+    expect(visible(text)).toBe('cd web\n\tnpm test\n\nls');
+    expect(inOneLine(text)).toBe('cd web ⏎ npm test ⏎ ls');
   });
 
   it('shortens only the folder of the project and the home folder', () => {

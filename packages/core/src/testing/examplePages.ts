@@ -561,6 +561,7 @@ const changedAfter: Sketch = {
       },
     ],
     git: { commits: 1, last: { sha: '9be01d4', at: at('11:15'), changedAfter: 3 } },
+    uncompared: 12,
   },
   files: {
     list: cartFiles,

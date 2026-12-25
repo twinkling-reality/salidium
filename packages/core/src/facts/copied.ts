@@ -1,10 +1,12 @@
 import type { After, OtherChange, Run, SessionPage } from '@salidium/protocol';
-import { near } from './answerText.ts';
+import { inOneLine, near, visible } from './answerText.ts';
 import { LABELS, reportOf, runGroups, type Say } from './words.ts';
 
 // What a press copies: quoted words, recorded facts and the sentences of words.ts, nothing else.
+// No hidden sign gets into it, and no recorded name or command can look like a line of its own.
 
-const paragraphs = (list: ReadonlyArray<string | undefined>) => list.filter(Boolean).join('\n\n');
+const paragraphs = (list: ReadonlyArray<string | undefined>) =>
+  visible(list.filter(Boolean).join('\n\n'));
 
 /** A failed run: where and when, its command, its numbers, the failed tests and what was printed. */
 export function copiedFailure(say: Say, page: SessionPage, run: Run): string {
@@ -23,14 +25,14 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
   const { facts, files } = page;
   const shown = page.turns.at(-1)?.at;
   const named = (title: string | undefined, names: readonly string[], more?: string) =>
-    title ? [`${title}: ${[...names, ...(more ? [more] : [])].join(', ')}`] : [];
+    title ? [`${title}: ${[...names.map(inOneLine), ...(more ? [more] : [])].join(', ')}`] : [];
   const theirs = (list: readonly OtherChange[]) =>
     named(
       say.other(list, shown),
       list.map((one) => one.path),
     );
   const run = (one: Run) => [
-    `${one.command}, ${say.moment(one.at, shown)}: ${say.result(one)}`,
+    `${inOneLine(one.command)}, ${say.moment(one.at, shown)}: ${say.result(one)}`,
     ...say.notes(page, one),
     ...(one.failed ?? []).flatMap((test) => say.copyTest(test).split('\n')),
     ...[say.again(one, shown)].flatMap((text) => text ?? []),
@@ -66,15 +68,16 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       ...later(group.after, group.runs.length),
     ]),
     ...[say.andMore(facts.more, 'check')].flatMap((text) => text ?? []),
-    ...facts.started.map((one) => `${one.label}: ${say.started(page, one)}`),
+    ...facts.started.map((one) => `${inOneLine(one.label)}: ${say.started(page, one)}`),
     ...facts.apart.map((one) => say.tried(one, shown)),
     ...theirs(facts.others),
+    ...[say.uncompared(facts)].flatMap((text) => text ?? []),
     ...[say.cutOff(facts)].flatMap((text) => text ?? []),
     ...facts.numbers.flatMap((one, index) => [
       ...(index ? [] : [say.numbers(facts) ?? '']),
-      `${one.path}${one.test ? `, ${one.test}` : ''}`,
-      `${say.line('before')}: ${one.before}`,
-      `${say.line('now')}: ${one.now}`,
+      inOneLine(`${one.path}${one.test ? `, ${one.test}` : ''}`),
+      `${say.line('before')}: ${inOneLine(one.before)}`,
+      `${say.line('now')}: ${inOneLine(one.now)}`,
     ]),
     ...row(
       LABELS.changed,
@@ -94,7 +97,9 @@ export function copiedRecord(say: Say, page: SessionPage): string {
   const last = page.turns.at(-1);
   const title = page.name ?? page.first ?? say.noRequest(undefined);
   return paragraphs([
-    [`${page.project}: ${title}`, last && say.asked(page, last)].filter(Boolean).join('\n'),
+    [inOneLine(`${page.project}: ${title}`), last && say.asked(page, last)]
+      .filter(Boolean)
+      .join('\n'),
     recordedLines(say, page).join('\n'),
   ]);
 }
@@ -108,7 +113,7 @@ const NAMES = 40;
 export function copiedForAgent(say: Say, page: SessionPage): string {
   const last = page.turns.at(-1);
   const { list, sum } = page.files;
-  const names = list.slice(0, NAMES).map((one) => one.path);
+  const names = list.slice(0, NAMES).map((one) => inOneLine(one.path));
   const more = say.andMore(sum.files - names.length, 'file');
   return paragraphs([
     say.forAgent(page),

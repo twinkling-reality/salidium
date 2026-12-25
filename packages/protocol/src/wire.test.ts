@@ -7,6 +7,7 @@ import {
   DaemonInfoSchema,
   SessionFreshnessSchema,
   SessionGroundingSummarySchema,
+  SessionLinesSchema,
   SessionListSchema,
   SessionSummarySchema,
   VerificationProjectionSchema,
@@ -58,6 +59,24 @@ describe('SessionSummarySchema and the row of the new list', () => {
       unreadable: true,
     });
     expect(SessionSummarySchema.safeParse({ ...summary, away: 'today' }).success).toBe(false);
+  });
+});
+
+describe('SessionLinesSchema', () => {
+  const lines = { version: '7f3a:12', total: 740, waiting: 3, ids: ['a', 'claude-code:abc'] };
+
+  it('names all sessions of the list and carries only those that changed', () => {
+    const parsed = SessionLinesSchema.parse({ ...lines, sessions: [{ ...summary, row: null }] });
+    expect(parsed).toMatchObject(lines);
+    expect(parsed.sessions.map(({ id }) => id)).toEqual(['claude-code:abc']);
+    expect(SessionLinesSchema.parse({ ...lines, sessions: [] }).ids).toHaveLength(2);
+  });
+
+  it('refuses an answer that leaves out how many there are, or which', () => {
+    for (const drop of ['version', 'total', 'waiting', 'ids'] as const) {
+      const { [drop]: _gone, ...rest } = lines;
+      expect(SessionLinesSchema.safeParse({ ...rest, sessions: [] }).success).toBe(false);
+    }
   });
 });
 

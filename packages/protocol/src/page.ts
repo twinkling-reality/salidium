@@ -151,6 +151,8 @@ export interface Facts {
   apart: Apart[];
   /** Without any run: files of this session that another one changed later. */
   others: OtherChange[];
+  /** So many later sessions of this project were not compared. */
+  uncompared?: number;
   /** Long commands of which only the beginning is recorded, when another run could stand in the rest. */
   cut: number;
   /** Lines in test files in which only a number changed. */

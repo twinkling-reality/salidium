@@ -100,6 +100,7 @@ const places = {
     ...runGroups(x.facts).map(({ after }) => say.other(after.others, shown(x))),
     say.other(x.facts.others, shown(x)),
   ]),
+  uncompared: page((x) => say.uncompared(x.facts)),
   repeat: later(say.repeat),
   held: later(say.held),
   numbers: page((x) => say.numbers(x.facts)),
@@ -116,6 +117,7 @@ const places = {
   plan: page((x) => say.plan(x.facts)),
   apart: page(say.apart),
   offer: page(say.offer),
+  unseen: page(say.unseen),
   looking: page(say.looking),
   failure: page(say.failure),
   came: turns((_page, turn) => say.came(turn)),
@@ -191,6 +193,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'asksNow',
   'offline',
   'deleted',
+  'outdated',
 ];
 
 const names = Object.keys(examplePages) as ExampleName[];
@@ -413,6 +416,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'Changed later by another session in this folder and in another working tree of this repository, most recently at 11:40.',
     questions: 'Changed later by another session in this folder, most recently at 16:40.',
   },
+  uncompared: { changedAfter: '12 later sessions of this project were not compared.' },
   repeat: {
     changedAfter: 'Copy the command to run it again',
     atWorkLater: 'Copy the command to run it again',
@@ -571,6 +575,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
         'Salidium can start another agent only for sessions of Claude Code. Paste the question into a new chat in the folder “notes”. The agent there compares the files with each part of your request. Its answer can be wrong. Use a large model. In our trials a small one reported problems that did not exist.',
     },
   },
+  unseen: { numbers: 'It cannot see 3 changed files outside the project.' },
   looking: {
     looking:
       'The agent is comparing the files with your request. This can take a minute or longer.',
@@ -996,6 +1001,10 @@ describe('small texts', () => {
       'and 1 more file',
       'and 9 more checks',
     ]);
+    expect([say.andMore(2, 'pause'), say.andMore(3, 'message')]).toEqual([
+      'and 2 more pauses',
+      'and 3 more messages',
+    ]);
     expect([say.goesOn(0), say.goesOn(2)]).toEqual([undefined, 'The answer continues']);
     expect([say.line('before'), say.line('now')]).toEqual(['before', 'now']);
   });
@@ -1055,6 +1064,9 @@ describe('what is said while a page or the list is open', () => {
       'The connection to Salidium was lost. The page shows the last known state.',
     );
     expect(say.deleted()).toBe('This session was deleted.');
+    expect(say.outdated()).toBe(
+      'This page was loaded by a different version of Salidium. Reload it to view the session.',
+    );
   });
 
   it('names the window in which to respond, or else the program', () => {
