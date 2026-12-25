@@ -295,8 +295,9 @@ export async function conversationText(
       }
       case 'tool.failed': {
         const item = calls.get(event.callId);
-        if (item && !(item.result && event.source.channel === 'hook'))
-          item.result = `--- result (${event.cause})\n${event.errorExcerpt || '(nothing)'}`;
+        if (!item || (item.result && event.source.channel === 'hook')) break;
+        item.result = `--- result (${event.cause})\n${event.errorExcerpt || '(nothing)'}`;
+        if (item.kind === 'ExitPlanMode') item.text = '(the plan itself is not recorded)';
         break;
       }
       case 'subagent.started': {
@@ -307,7 +308,7 @@ export async function conversationText(
         break;
       }
       case 'plan.updated':
-        // A plan for the person stands whole in the result of its call, with their answer.
+        // A plan that the person approved stands whole in the result of its call, with their answer.
         if (event.mode === 'replace' && plan && plan.kind !== 'ExitPlanMode')
           plan.text = event.items.map(({ status, text }) => `[${status}] ${text}`).join('\n');
         break;

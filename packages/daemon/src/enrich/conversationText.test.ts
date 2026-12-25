@@ -371,6 +371,26 @@ Then: all are gone
     ]);
   });
 
+  it('says that a plan which the person rejected is not recorded', async () => {
+    const { text } = await conversationText([
+      at('10:00:01', 'tool.called', {
+        callId: 'c1',
+        toolName: 'ExitPlanMode',
+        title: 'Present plan',
+        input: { kind: 'plan' },
+      }),
+      at('10:00:02', 'tool.failed', {
+        callId: 'c1',
+        toolName: 'ExitPlanMode',
+        errorExcerpt: 'Without step 3, please.',
+        cause: 'rejected',
+      }),
+    ]);
+    expect(text).toBe(
+      '[1] 10:00:01 ExitPlanMode\n(the plan itself is not recorded)\n--- result (rejected)\nWithout step 3, please.\n',
+    );
+  });
+
   it('names the steps that the agent wrote down, with what is still open', async () => {
     const call = (callId: string, toolName: string, title: string) =>
       at('10:00:01', 'tool.called', { callId, toolName, title, input: { kind: 'plan' } });
