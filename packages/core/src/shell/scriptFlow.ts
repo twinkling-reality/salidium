@@ -170,6 +170,25 @@ export class ScriptFlow {
     return this.#isWritten ? 'written' : 'unknown';
   }
 
+  /** The variables that a script is given and that can go into a sensitive file, `@` for arguments. */
+  inputs(): string[] {
+    const out = new Set<string>();
+    for (const i of this.#tokens.keys()) {
+      const word = this.#name(i)?.replace(/^\$_?/, '') ?? '';
+      if (!/^(?:environ|getenv|env|server|argv)$/i.test(word)) continue;
+      const isGet = this.#mark(i + 1) === '.' && /^(?:get|fetch)$/.test(this.#name(i + 2) ?? '');
+      const bracket = isGet ? i + 3 : i + 1;
+      const isAsked = /^[[({]$/.test(this.#mark(bracket) ?? '');
+      let name = isAsked ? (this.#text(bracket + 1) ?? this.#name(bracket + 1)) : undefined;
+      let to = isAsked ? this.#closes(bracket) : i;
+      if (/^argv$/i.test(word)) [name, to] = ['@', i];
+      else if (!isAsked && this.#mark(i + 1) === '.') [name, to] = [this.#name(i + 2), i + 2];
+      if (!name || out.has(name)) continue;
+      if (this.#isOther || !this.#ask(this.#valueFrom(i), 'text', to).ok) out.add(name);
+    }
+    return [...out];
+  }
+
   /** The files that a text is written into, or nothing when it can be in a sensitive one. */
   filesOf(at: number): string[] | undefined {
     if (this.#isOther) return undefined;
@@ -190,12 +209,12 @@ export class ScriptFlow {
     return said.some((text) => /^\+?[>wax]|^r\+/.test(text)) ? 'written' : 'named';
   }
 
-  #ask(at: number, aim: Aim): Ends {
+  #ask(at: number, aim: Aim, to = at): Ends {
     this.#asked = [];
     this.#call = undefined;
     this.#isCycle = false;
     const files = new Set<string>();
-    const ok = this.#ends(at, at, aim, 0, files);
+    const ok = this.#ends(at, to, aim, 0, files);
     // What was taken for harmless on the way back to a name that turned out not to be.
     if (!ok || this.#isCycle)
       for (const key of this.#asked) if (this.#known.get(key)?.ok) this.#known.delete(key);

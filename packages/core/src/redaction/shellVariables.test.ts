@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { withoutSensitiveWrites } from './sensitiveWrites.ts';
+
+describe('a value goes where it gets into the sensitive file', () => {
+  it.each([
+    ['as a variable', 'V="mango x"; echo "A=$V" >> .env'],
+    ['as a short one', 'NAME=mango; echo "NAME=$NAME" >> .env'],
+    ['through another variable', 'P="mango x"\nURL="postgres://u:$P@db"\necho "URL=$URL" >> .env'],
+    [
+      'through a part of another variable',
+      'for p in "A=mango x"; do v=${p#*=}; echo "A=$v" >> .env; done',
+    ],
+    [
+      'through the variables of a function',
+      'put() { local k="$1" v="$2"; echo "$k=$v" >> .env; }\nput A "mango x"',
+    ],
+    ['as a short argument behind its name', 'put() { echo "$1=$2" >> .env; }\nput A mango'],
+    [
+      'from a list',
+      'ALL=("A=mango x" "B=mango y")\nfor one in "${ALL[@]}"; do echo "$one" >> .env; done',
+    ],
+    ['from a whole list', 'ALL=("A=mango x" "B=mango y")\nprintf \'%s\\n\' "${ALL[@]}" > .env'],
+    [
+      'from a list with names',
+      'declare -A ALL=([A]="mango x")\nfor k in "${!ALL[@]}"; do echo "$k=${ALL[$k]}" >> .env; done',
+    ],
+    ['from a here-document in a variable', 'V=$(cat <<EOF\nA=mango x\nEOF\n)\necho "$V" > .env'],
+    ['from a command in a variable', 'V=$(echo "mango x" | tr a-z A-Z); echo "A=$V" >> .env'],
+    ['from printf', 'printf -v V \'A=%s\' "mango x"; echo "$V" >> .env'],
+    ['before the command', 'A="mango x" envsubst < .env.template > .env'],
+    ['from all that is exported', 'export A="mango x"\nenvsubst < .env.template > .env'],
+    ['through a script in quotes', 'V="mango x"; ssh host "echo A=$V > .env"'],
+    [
+      'through a script of Python',
+      "export V=\"mango x\"\npython3 -c \"open('.env', 'w').write(os.environ['V'])\"",
+    ],
+    [
+      'as an argument of a script that is given the file, too',
+      'python3 - .env "A=mango x" <<\'E\'\nimport sys\nopen(sys.argv[1], "a").write(sys.argv[2])\nE',
+    ],
+    ['on one of two ways', 'V="mango x"; [ -z "$V" ] && V=other; echo "A=$V" >> .env'],
+    ['set behind the function that uses it', 'put() { echo "A=$V" >> .env; }\nV="mango x"\nput'],
+  ])('%s', (_, command) => {
+    expect(withoutSensitiveWrites(command)).not.toContain('mango');
+  });
+});
+
+describe('a value stays that goes elsewhere', () => {
+  const HIDDEN = '[contents suppressed: sensitive file or credential dump]';
+  it.each([
+    ['in another command', 'V="plum x"; ssh host "echo A=x > .env && docker pull app:$V"'],
+    ['in the same script in quotes', 'V="plum x" bash -c \'echo "$V"; echo "A=x" > .env\''],
+    [
+      'in a here-document for a shell',
+      'IMAGE="plum x"\nssh host <<EOF\ndocker pull $IMAGE\necho "A=x" > .env\nEOF',
+    ],
+    ['before the name is set again', 'V="plum x"; echo "$V"\nV="A=x"; echo "$V" >> .env'],
+    [
+      'in another loop with the same name',
+      'for f in "plum x" "plum y"; do echo "$f"; done\nfor f in web api; do echo "A=x" > "$f/.env"; done',
+    ],
+    [
+      'in another loop that reads',
+      'while read -r l; do echo "$l"; done <<EOF\nplum x\nEOF\nwhile read -r l; do echo "$l" >> .env; done <<EOF\nA=x\nEOF',
+    ],
+    ['as another argument', 'put() { echo "$1"; echo "A=$2" >> .env; }\nput "plum x" "other x"'],
+    [
+      'in a script of Python that prints it',
+      'export V="plum x"\npython3 - <<\'E\'\nopen(".env", "a").write("A=other x")\nprint(os.environ["V"])\nE',
+    ],
+  ])('%s', (_, command) => {
+    const kept = withoutSensitiveWrites(command);
+    expect(kept).toContain(HIDDEN);
+    expect(kept.split('plum')).toHaveLength(command.split('plum').length);
+  });
+});

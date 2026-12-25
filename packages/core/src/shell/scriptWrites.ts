@@ -520,19 +520,25 @@ export interface ScriptText {
   files: () => string[] | undefined;
 }
 
-/** Every text of a script, in order. */
+export interface ScriptTexts {
+  /** Every text of the script, in order. */
+  texts: ScriptText[];
+  /** The variables that it is given and that can go into a sensitive file, `@` for arguments. */
+  inputs: () => string[];
+}
+
 export function scriptTexts(
   script: string,
   language: ScriptLanguage,
   options: FlowOptions,
-): ScriptText[] {
+): ScriptTexts {
   const tokens = tokenize(script, language);
   let flow: ScriptFlow | undefined;
   const asked = () => {
     flow ??= new ScriptFlow(script, tokens, language, options);
     return flow;
   };
-  const out: ScriptText[] = [];
+  const texts: ScriptText[] = [];
   const open = [{ call: '', nth: 0 }];
   for (const [i, token] of tokens.entries()) {
     const around = open.at(-1) ?? { call: '', nth: 0 };
@@ -540,14 +546,14 @@ export function scriptTexts(
       const { from, to, closed } = token;
       const text = script.slice(from, to);
       const use = () => asked().useOf(i);
-      out.push({ text, from, to, closed, ...around, use, files: () => asked().filesOf(i) });
+      texts.push({ text, from, to, closed, ...around, use, files: () => asked().filesOf(i) });
     } else if (token.kind === 'mark' && /^[([{]$/.test(token.text))
       open.push({ call: token.text === '(' ? calleeAt(tokens, i - 1) : '', nth: 0 });
     else if (token.kind === 'mark' && /^[)\]}]$/.test(token.text)) {
       if (open.length > 1) open.pop();
     } else if (token.kind === 'mark' && token.text === ',') around.nth += 1;
   }
-  return out;
+  return { texts, inputs: () => asked().inputs() };
 }
 
 /** The name of a call that ends at `at`, as `os.path.join`, or `.write` behind a bracket. */
