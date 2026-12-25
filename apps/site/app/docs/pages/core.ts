@@ -216,16 +216,16 @@ export const CORE_PAGES: RawPage[] = [
       ),
       h("Records"),
       p(
-        "Open a step in Activity and choose Raw record to see its source. Salidium event is what Salidium stored. Provider record is the line from the agent's own file, with its path and line number.",
+        "Open a step in Activity and choose Raw record to see its source. As Salidium stored it shows the stored entry. As the agent wrote it shows the line from the agent's own file, with its path and line number.",
       ),
       shot(
         "record",
-        "The record drawer in Salidium with the choices Salidium event and Provider record, and the facts of one event.",
+        "The raw record of one entry in Salidium, with a choice between what Salidium stored and the line from the agent's own file.",
       ),
       p("Known kinds of secrets are removed from both. Use the arrow keys for the record before or after."),
-      p("Sometimes there is no provider record. Salidium then says why. The usual reasons are:"),
+      p("Sometimes the agent's own record is missing. Salidium then says why. The usual reasons are:"),
       list(
-        "The event came from a hook, or Salidium worked it out. No file has a line for it.",
+        "The entry came to Salidium directly from the agent, or Salidium worked it out. No file has a line for it.",
         "The agent's file is gone, or the line changed since Salidium read it.",
         "The line holds the contents of a file with credentials.",
       ),
