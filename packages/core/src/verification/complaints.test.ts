@@ -148,6 +148,7 @@ describe('the step that a complaint is about', () => {
     ['source env.sh; ls', 'bash: env.sh: No such file or directory', ['source env.sh: failed']],
     // The shell opens the file before it starts the program.
     ['npm test > a/b.log', '(eval):1: no such file or directory: a/b.log', ['npm test: never']],
+    ['cat < a.txt; ls', 'bash: a.txt: No such file or directory', ['cat: never']],
     ['{ ls; } > a/b.log', '(eval):1: no such file or directory: a/b.log', ['group: never']],
     ['./a > ./a', 'zsh:1: permission denied: ./a', ['./a: never']],
     ['ls *.zzz; npm test', '(eval):1: no matches found: *.zzz', ['ls *.zzz: never']],
@@ -179,7 +180,6 @@ describe('the step that a complaint is about', () => {
   it.each([
     ['ls *.zzz; npx eslint *.zzz', '(eval):1: no matches found: *.zzz'],
     ['ls $A; npm test', '(eval):1: no matches found: *.zzz'],
-    ['cat < a.txt; npm test', 'bash: a.txt: No such file or directory'],
     ['ls; echo )', "bash: -c: line 0: syntax error near unexpected token `)'"],
   ])('of the shell, and nobody knows of which step: %s', (command, line) => {
     expect(blamed(command, line)).toEqual({ steps: [], lost: true, told: [] });

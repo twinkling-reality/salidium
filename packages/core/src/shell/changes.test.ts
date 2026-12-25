@@ -67,6 +67,7 @@ describe('the files that a step names', () => {
       ['update a.ts', 'add b.ts', 'delete c.ts'],
     ],
     [`python3 - <<'E'\nopen('a.md', 'w').write('x')\nE`, ['update a.md']],
+    [`python3 - b.md <<'E'\nopen('a.md', 'w').write('x')\nE`, ['update a.md']],
     [`node -e "require('fs').writeFileSync('a.json', '1')"`, ['update a.json']],
     [
       "cat > /tmp/fix.py <<'E'\nopen('a.md', 'w').write('x')\nE\npython3 /tmp/fix.py",
@@ -227,6 +228,8 @@ describe('a program that may change any file', () => {
     ['npm run codegen', 'npm run codegen?'],
     ['bun run codegen', 'bun run codegen?'],
     ['sh scripts/gen.sh', 'scripts/gen.sh?'],
+    // What stands behind it is no script, but what the script reads.
+    ["python3 gen.py <<'E'\n1,2\nE", 'gen.py?'],
   ])('is called by its name: %s', (command, name) => {
     expect(changesOf(command).unread).toEqual([name]);
   });

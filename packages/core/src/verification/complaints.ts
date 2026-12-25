@@ -21,7 +21,7 @@ export interface Complaint {
    * What did not happen.
    * syntax: the shell could not read the command. Zsh then runs nothing of it, bash the lines before.
    * pattern: no file fits a pattern, so the step with it never ran.
-   * into: the shell could not open a file. The step that prints into it, or runs it, never started.
+   * into: the shell could not open a file. The step that prints into it, reads or runs it never started.
    * program: a step ran and failed, or there is no such program or script.
    */
   about: 'syntax' | 'pattern' | 'into' | 'program';
@@ -198,7 +198,7 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
     else if (about === 'into')
       found = nodes.filter(
         ({ node, words, program: own }) =>
-          printsInto(node, name) ||
+          isOpenedFor(node, name) ||
           own === name ||
           (/^(?:source|\.|bash|zsh)$/.test(own) && words.has(name)),
       );
@@ -210,14 +210,15 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
     for (const { node, program: own } of found) {
       const isOfShell = node.kind !== 'step' || RUN_BY_ZSH.test(own) || functions.has(own);
       if (about === 'pattern') fates.set(node, isOfShell ? 'ends' : 'never');
-      else fates.set(node, about === 'into' && printsInto(node, name) ? 'never' : 'failed');
+      else fates.set(node, about === 'into' && isOpenedFor(node, name) ? 'never' : 'failed');
     }
   }
   return { fates, lost, told: [...told] };
 }
 
-const printsInto = ({ outputs }: Node, name: string) =>
-  outputs.some(({ text }) => plain(text) === name);
+/** Whether the shell opens a file of this name before the step begins. */
+const isOpenedFor = ({ outputs, input }: Node, name: string) =>
+  [...outputs, ...(input ? [input] : [])].some(({ text }) => plain(text) === name);
 
 /** Its value is not in the command, or the shell writes it otherwise. */
 const UNKNOWN = new RegExp(`[${STAR}-${LOST}]|^~`);

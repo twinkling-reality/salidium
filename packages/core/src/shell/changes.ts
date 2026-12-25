@@ -88,6 +88,7 @@ const GENERATED =
   /(?:^|\/)(?:node_modules|\.git|dist|build|out|target|coverage|\.next|\.nuxt|\.cache|\.turbo|__pycache__|\.pytest_cache|\.venv|venv|test-results|playwright-report)(?:\/|$)|\.pyc$|\.DS_Store$/;
 
 const SHELL = /^(?:ba|z|da|k)?sh$/;
+const PYTHON = /^python[\d.]*$/;
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=/;
 const BRACES = new RegExp(`${OPEN}([^${OPEN}${CLOSE}]*${COMMA}[^${OPEN}${CLOSE}]*)${CLOSE}`);
 /** `{1..9}`: how many there are is not worked out. */
@@ -148,6 +149,23 @@ export class Changes {
     this.here = here;
     const [path] = this.pathsOf(file);
     return path && this.scripts.get(path);
+  }
+
+  /**
+   * The text that an interpreter runs, where the command holds it: in its words, in a file that the
+   * command wrote, or in a here-document. Behind any other file that document is only read.
+   */
+  textRunBy(
+    name: string,
+    args: readonly Word[],
+    document: string,
+    here: string | null | undefined,
+  ): string | undefined {
+    const inWords = PYTHON.test(name) ? /^-[a-zA-Z]*c$/ : /^(?:-e|-p|-pe|--eval|--print|eval)$/;
+    const at = args.findIndex(({ raw }) => inWords.test(raw));
+    if (at >= 0) return plain(args[at + 1]?.text ?? '');
+    const file = args.find((arg) => !isOption(arg));
+    return file && file.text !== '-' ? this.scriptIn(file, here) : document || undefined;
   }
 
   /** `name=value`, alone or behind `export`. Before a program it counts for that one only. */
@@ -345,7 +363,7 @@ export class Changes {
       case 'ts-node':
         return this.script(name, 'javascript', args, body);
     }
-    if (/^python[\d.]*$/.test(name)) return this.script(name, 'python', args, body);
+    if (PYTHON.test(name)) return this.script(name, 'python', args, body);
     if (!SHELL.test(name)) return false;
     // The text of a script that stands in the command is read as steps of their own.
     const [file] = names;
@@ -490,15 +508,11 @@ export class Changes {
 
   /** What an interpreter runs: a text in the command, or a script of the project. */
   private script(name: string, language: ScriptLanguage, args: readonly Word[], body: string) {
-    const inWords = language === 'python' ? /^-[a-zA-Z]*c$/ : /^(?:-e|-p|-pe|--eval|--print|eval)$/;
-    const at = args.findIndex(({ raw }) => inWords.test(raw));
-    const names = args.filter((arg) => !isOption(arg));
-    const [file] = names;
-    const text =
-      at >= 0 ? plain(args[at + 1]?.text ?? '') : (file && this.scriptIn(file, this.here)) || body;
+    const text = this.textRunBy(name, args, body, this.here);
     if (!text) {
       // `bun run build`: these have commands of their own.
       if (/^(?:bun|deno)$/.test(name)) return false;
+      const names = args.filter((arg) => !isOption(arg));
       const own = scriptName(names.map((word) => plain(word.text)));
       if (own) this.note(own, true);
       return true;
@@ -507,10 +521,8 @@ export class Changes {
     const { paths, unknown } = scriptWrites(text, language);
     for (const path of paths) this.put(path, 'update', what);
     if (unknown) this.note(what);
-    const whole =
-      at < 0 ? `${name} - <<\n${text}` : [name, ...args.map(({ raw }) => raw)].join(' ');
     const isTold = this.files.length + this.unread.length > 0;
-    if (!isTold && !scriptOnlyReads(whole)) this.note(name, true);
+    if (!isTold && !scriptOnlyReads(`${name} - <<\n${text}`)) this.note(name, true);
     return true;
   }
 }
@@ -536,7 +548,7 @@ function spelledOut(word: Word): Word[] {
 }
 
 /** The program that `find -exec` or `xargs` starts. The files that it gets are in no word. */
-function givenFiles(name: string, args: readonly Word[]): Word[] {
+export function givenFiles(name: string, args: readonly Word[]): Word[] {
   const file: Word = { text: LOST, raw: '', place: 0 };
   const filled = (words: readonly Word[]) =>
     words.map((word) => (plain(word.text).includes('{}') ? file : word));
@@ -561,8 +573,8 @@ const goesInto = (target: string, source: string | undefined): boolean =>
     !/[^/.]\.(?!(?:d|app|bundle|framework|xcodeproj)$)[a-z]\w{0,7}$/i.test(target));
 
 /** The words that are neither options nor their values. */
-function withoutValues(args: readonly Word[], valued: string): Word[] {
-  const options = valued.split(' ');
+export function withoutValues(args: readonly Word[], valued: string): Word[] {
+  const options = valued.split(' ').filter(Boolean);
   const out: Word[] = [];
   for (let at = 0; at < args.length; at += 1) {
     const word = args[at] as Word;

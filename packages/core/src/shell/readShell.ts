@@ -87,6 +87,8 @@ export interface Node {
   words: Word[];
   /** Files into which it prints. */
   outputs: Word[];
+  /** The file that it reads as its input. */
+  input?: Word;
   /** What it prints goes there and not on. */
   noWords?: true;
   /** What it complains of goes there and not on. */
@@ -453,8 +455,10 @@ class Reader {
       return;
     }
     this.blanks(false);
-    const { text, raw, place } = this.word();
-    if (sign === '<<<') node.documents.push({ text: plain(text), place });
+    const word = this.word();
+    const { text, raw, place } = word;
+    if (sign === '<') node.input = word;
+    else if (sign === '<<<') node.documents.push({ text: plain(text), place });
     else if (sign.startsWith('<<'))
       this.waiting.push({
         end: plain(text),
@@ -462,7 +466,7 @@ class Reader {
         isText: /["'\\]/.test(raw),
         node,
       });
-    else if (sign.startsWith('>')) goesTo(node, { text, raw, place }, stream, sign === '>&');
+    else if (sign.startsWith('>')) goesTo(node, word, stream, sign === '>&');
   }
 
   /** One word, with everything that the shell puts in it. */
@@ -647,6 +651,9 @@ export const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]
 /** Puts the signs of the shell back as they were written. */
 export const plain = (text: string): string =>
   text.replace(ANY_MARK, (found) => WRITTEN[found] ?? found);
+
+/** Whether all of a word stands in the command: it holds no variable and no value of `$( )`. */
+export const isToldWhole = (text: string): boolean => !text.includes(VAR) && !text.includes(LOST);
 
 /** All steps and blocks of a command, also those in functions and in `$( )`. */
 export function* nodesOf({ items }: Script): Generator<Node> {

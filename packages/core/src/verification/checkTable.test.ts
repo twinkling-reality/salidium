@@ -164,6 +164,7 @@ describe('a program of the table that checks nothing this time', () => {
     'swift test list',
     'swift build --show-bin-path',
     'npx tsc --version',
+    'command -v vitest',
     'npx playwright test --list',
     'pytest --collect-only',
     'make -n test',
@@ -302,6 +303,7 @@ const DIFFER: Array<[reason: string, command: string, today: string[], now: stri
     ['test script partial: python3 tools/check_links.py'],
   ],
   ...[
+    'command -v vitest',
     'npx tsc -b --clean',
     'ruff check --show-files',
     'go test -c ./pay',

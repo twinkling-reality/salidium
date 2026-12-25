@@ -138,12 +138,13 @@ describe('the tree of a command', () => {
 describe('where the words and the complaints of a step go', () => {
   const streams = (command: string) => {
     const [{ node } = {}] = readShell(command).items;
-    const { noWords, noErrors, joined, outputs = [] } = node ?? {};
+    const { noWords, noErrors, joined, outputs = [], input } = node ?? {};
     return [
       noWords && 'no words',
       noErrors && 'no errors',
       joined && 'joined',
       ...outputs.map(({ text }) => text),
+      input && `reads ${input.text}`,
     ].filter(Boolean);
   };
 
@@ -160,7 +161,10 @@ describe('where the words and the complaints of a step go', () => {
     ['a 2>&1', ['joined']],
     ['a > /dev/stderr', ['/dev/stderr']],
     ['a >&2', []],
-    ['a < b', []],
+    ['a < b', ['reads b']],
+    ['a <b >c', ['no words', 'c', 'reads b']],
+    ['while read i; do a; done < b', ['reads b']],
+    ['a <&3', []],
     ['{ a; } > b', ['no words', 'b']],
     ['for i in 1; do a; done 2> b', ['no errors', 'b']],
     ['a 3> b', ['b']],

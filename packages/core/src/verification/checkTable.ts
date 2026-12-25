@@ -220,7 +220,9 @@ export function startedBy(words: readonly Word[]): Started | undefined {
   for (let round = 0; round < MAX_STARTERS; round += 1) {
     while (ASSIGNMENT.test(at(0))) set();
     const starter = Object.hasOwn(STARTERS, at(0)) ? STARTERS[at(0)] : undefined;
-    if (starter && left.length > 1) {
+    // `command -v vitest` only tells where that program is.
+    const starts = left.length > 1 && !(at(0) === 'command' && /^-[vV]$/.test(at(1)));
+    if (starter && starts) {
       take();
       for (let plain = starter.words; left.length > 0; ) {
         if (at(0).startsWith('-')) {
