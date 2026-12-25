@@ -17,7 +17,8 @@ import { resolveTrustedExecutable } from '@salidium/adapter-kit';
 import { openCodeStorePaths } from '@salidium/adapter-opencode';
 import { createRedactor, isRefusedRead, refusedReads } from '@salidium/core';
 import { inOneLine, visible, wordsIn } from '@salidium/core/facts';
-import type { Ask, Heard, PageTurn, SessionPage, StoredEvent } from '@salidium/protocol';
+import type { Ask, Heard, SessionPage, StoredEvent } from '@salidium/protocol';
+import type { AnotherAgent } from '../sessions/sessionPage.ts';
 import { conversationText, inPieces, orGivenUp, type RecordOf } from './conversationText.ts';
 import { type HelperEnd, helperEnvironment, startHelper } from './explainerBackends.ts';
 
@@ -28,7 +29,7 @@ import { type HelperEnd, helperEnvironment, startHelper } from './explainerBacke
  */
 
 /** Why no other agent is started from here. */
-export type NotOffered = NonNullable<Ask['because']> | 'held-back';
+export type NotOffered = NonNullable<Ask['because']>;
 /** Why no answer came. */
 export type AskFailure = NonNullable<Ask['failed']>;
 
@@ -98,13 +99,13 @@ export interface AskedSession {
   id: string;
   provider: string;
   /** The top of its working tree, else the folder in which it was started. */
-  folder?: string;
+  folder?: string | undefined;
   /** The folder in which it was started, when that is another one. */
-  startedIn?: string;
+  startedIn?: string | undefined;
   /** The folder of Claude Code with its record, such as `~/.claude`. Each has a login of its own. */
-  claudeFolder?: string;
+  claudeFolder?: string | undefined;
   /** The model it named last, as it is recorded. */
-  model?: string;
+  model?: string | undefined;
   /** Whether anything of the conversation is recorded. */
   recorded: boolean;
 }
@@ -284,7 +285,9 @@ export function notOffered(
   if (!recorded) return 'no-file';
   if (!folder || !lookAt(folder)?.isDirectory()) return 'no-folder';
   if (isWide(folder, computer)) return 'wide-folder';
-  if ([folder, computer.home].some((path) => HELD_BACK.test(realPath(path)))) return 'held-back';
+  // The shape of the page does not name this reason yet.
+  if ([folder, computer.home].some((path) => HELD_BACK.test(realPath(path))))
+    return 'held-back' as NotOffered;
   const program = askProgram(computer.environment, folder);
   const mark = program && fileMark(program);
   if (!mark) return 'no-program';
@@ -334,12 +337,11 @@ export function askQuestion(
   page: SessionPage,
   conversationFile: string,
   unseen: readonly string[],
-  turns: readonly PageTurn[] = page.turns,
 ): string {
-  const question = wordsIn(undefined).prompt(
-    { ...page, ask: { ...page.ask, file: conversationFile } },
-    turns,
-  );
+  const question = wordsIn(undefined).prompt({
+    ...page,
+    ask: { ...page.ask, file: conversationFile },
+  });
   if (unseen.length === 0) return question;
   const names = unseen
     .slice(0, MAX_UNSEEN_NAMES)
@@ -400,7 +402,8 @@ export function readAnswer(end: HelperEnd): Reading {
 // ---------------------------------------------------------------------------------------------
 // One question at a time
 
-const askedFolder = (home: string) => join(home, 'asked');
+/** Holds one folder for each question that is being answered. */
+export const askedFolder = (home: string) => join(home, 'asked');
 
 /** Removes what a daemon that was killed left behind. For the start of the daemon. */
 export function emptyAsked(home: string): void {
@@ -410,8 +413,6 @@ export function emptyAsked(home: string): void {
 /** What a question is made of, gathered when it begins. */
 export interface AskMaterial {
   page: SessionPage;
-  /** All requests with their whole words, when the page holds only the newest. */
-  turns?: readonly PageTurn[];
   /** Every file that the session changed, as a full path or from the folder on. */
   changedFiles: readonly string[];
 }
@@ -450,19 +451,6 @@ export interface AskHands {
   timeoutMs?: number;
 }
 
-/** What the page says about the press. */
-export type AskShown = Omit<Ask, 'because'> & { because?: NotOffered };
-
-/** What stands behind "Ask another agent", in the form in which the routes of the page use it. */
-export interface AnotherAgent {
-  /** Whether it can be asked about the last request of this page, or why not, and what goes on. */
-  ask(page: SessionPage): AskShown;
-  /** Begins, or says why not. The answer comes later, through the hands. */
-  start(sessionId: string): Promise<NotOffered | undefined>;
-  /** Ends the one that looks at this session. Nothing happens when none does. */
-  stop(sessionId: string): void;
-}
-
 interface Run {
   sessionId: string;
   since: string;
@@ -491,7 +479,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
   async function look(
     sessionId: string,
     folder: string,
-    { page, turns = page.turns, changedFiles }: AskMaterial,
+    { page, changedFiles }: AskMaterial,
     turnId: string,
     signal: AbortSignal,
   ): Promise<AskFailure | undefined> {
@@ -528,7 +516,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         args: askArguments(helperId, own),
         cwd: folder,
         environment: askEnvironment(computer.environment, folder, own),
-        input: askQuestion(page, file, unseen, turns),
+        input: askQuestion(page, file, unseen),
         timeoutMs,
         maxOutputBytes: MAX_REPORT_BYTES,
         signal,
@@ -592,8 +580,8 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       free(mine);
       return isStopped ? undefined : 'no-file';
     }
-    const { page, turns = page.turns } = material;
-    const turn = turns.at(-1);
+    const { page } = material;
+    const turn = page.turns.at(-1);
     // One that was asked about has its answer on the page, and one that goes on has nothing to compare.
     const isDone = turn?.heard || page.ask.can === 'none';
     if (mine.halt.signal.aborted || !turn || isDone || !session.folder) {
@@ -616,7 +604,11 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
     which.givenUp = true;
     which.halt.abort();
   };
-  hands.ending.addEventListener('abort', () => giveUp(current), { once: true });
+  const end = () => {
+    waiting.clear();
+    giveUp(current);
+  };
+  hands.ending.addEventListener('abort', end, { once: true });
   hands.subscribeRemovals((sessionId) => {
     failures.delete(sessionId);
     waiting.delete(sessionId);
@@ -641,7 +633,8 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       if (because) return { can: 'copy', because, ...shown };
       if (!current) return { can: 'start', ...shown };
       waiting.add(id);
-      return { can: 'start', because: 'busy', ...shown };
+      // With `since` it is a question about an earlier request here, which can be stopped here too.
+      return { can: 'start', because: 'busy', ...shown, ...(looking && { since: looking.since }) };
     },
     async start(sessionId) {
       if (current || hands.ending.aborted) return 'busy';
@@ -661,6 +654,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       current = mine;
       return begin(mine, session);
     },
-    stop: (sessionId) => of(sessionId)?.halt.abort(),
+    stop: (sessionId) => (sessionId === undefined ? current : of(sessionId))?.halt.abort(),
+    isClosed: isRefusedRead,
   };
 }
