@@ -118,9 +118,10 @@ Writes use transactions and WAL mode. An event batch is durable before its sourc
 so a crash can cause replay but should not skip accepted input.
 
 For the search over all sessions it also keeps, for each session, one text of at most 60 KB with the
-words of its requests, answers, commands, files, changed lines and printed output. It is made of the
-stored state, so nothing that the rules for secrets left out is in it. It goes with its session when
-that is deleted, and when a new rule changes the session, it is made again.
+words of its requests, answers, steps, commands, files, changed lines and printed output. It is made
+of the stored state, so nothing that the rules for secrets left out is in it, and it holds the home
+folder in short, as `~`. It goes with its session when that is deleted, and when a new rule changes
+the session, it is made again.
 
 Session roots are rediscovered after startup. This covers a provider directory that appears only
 after onboarding. File watching is a latency optimization; periodic scans remain the recovery path.
