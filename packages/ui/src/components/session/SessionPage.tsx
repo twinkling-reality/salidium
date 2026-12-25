@@ -67,7 +67,7 @@ function Waiting({ page }: { page: Page }) {
   );
 }
 
-/** Whether the agent is at work, or how the request ended without an answer. */
+/** Whether the agent is at work, or how it ended without an answer to the last that it did. */
 function Status({ page, turn }: { page: Page; turn: PageTurn }) {
   const works = say.works(page);
   if (works) return <Who title>{works}</Who>;
@@ -251,7 +251,7 @@ function Keys({ paired }: { paired: boolean }) {
 
 /** The page of one session. */
 export function SessionPage({ id, now }: { id: string; now: number }) {
-  const { client, to, tell } = useAround();
+  const { client, to, at, tell } = useAround();
   const main = useRef<HTMLElement>(null);
   const { page: recorded, fresh, error, show, again } = useSessionPage(id, main);
   const page = useMemo(() => recorded && atNow(recorded, now), [recorded, now]);
@@ -263,7 +263,8 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const toggleList = useAppStore((s) => s.toggleSidebar);
-  const { next, previous } = useNeighbours(id);
+  const neighboursOf = useNeighbours();
+  const { next } = neighboursOf(id);
   /** Once this session is deleted it has no neighbours any more. */
   const after = useRef(next);
   if (next) after.current = next;
@@ -307,13 +308,18 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   };
   const press = () => void putAway().catch(failed(away ? 'restore' : 'archive'));
   usePageKeys(main, {
+    // The next key can come before the page of the last one stands. It goes on from the address,
+    // and nothing is put away that is not shown yet.
     step: (by) => {
-      const one = by === 1 ? next : previous;
+      const around = neighboursOf(at() ?? id);
+      const one = by === 1 ? around.next : around.previous;
       if (one) goTo(one);
     },
     // Where there is no room for the list beside the page, it has a page of its own.
     list: () => (window.matchMedia('(min-width: 1100px)').matches ? toggleList() : goTo(undefined)),
-    putAway: press,
+    putAway: () => {
+      if (at() === id) press();
+    },
     find: () => {
       const field = document.querySelector<HTMLElement>('.sp-beside input[type="search"]');
       if (field?.offsetParent) field.focus();

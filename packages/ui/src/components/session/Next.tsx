@@ -29,6 +29,12 @@ function named(part: string): string {
   }
 }
 
+const sessionIn = (hash: string) => {
+  const session = ADDRESS.exec(hash)?.[1];
+  return session && named(session);
+};
+const at = () => sessionIn(window.location.hash);
+
 /** A word at the edge of the window after a press, with one press beside it. */
 function Told({ notice, close }: { notice?: Notice; close: () => void }) {
   useEscape(notice !== undefined, close);
@@ -70,17 +76,13 @@ function Page({ hash, now }: { hash: string; now: number }) {
       if (current === api) unauthorized();
     };
     const tell = (one: Notice) => setNotice({ ...one, at: window.location.hash });
-    return { client: new PageClient(api.authToken, refused), to, tell };
+    return { client: new PageClient(api.authToken, refused), to, at, tell };
   }, [api]);
   if (!around) return null;
-  const session = ADDRESS.exec(hash)?.[1];
+  const session = sessionIn(hash);
   return (
     <AroundPages value={around}>
-      {session ? (
-        <SessionPage key={session} id={named(session)} now={now} />
-      ) : (
-        <SessionsPage now={now} />
-      )}
+      {session ? <SessionPage key={session} id={session} now={now} /> : <SessionsPage now={now} />}
       <SettingsSheet now={now} canInspectCanvas={false} />
       <RawDrawer />
       <Told notice={notice} close={() => setNotice(undefined)} />
