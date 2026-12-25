@@ -40,11 +40,14 @@ export function cardAt(width: number, height: number): Card {
     // As large as the longest of the three lines allows.
     const font = clamp((width - 60) / 23.9, 9.2, 18);
     const line = font * 2.29;
+    const w = Math.min(width - 28, 500);
+    // On a narrow one the switch stands under the code, otherwise beside its line.
+    const isNarrow = w < 500;
     return {
-      ...box(14, width - 28, line * 6.5, 16, font, line),
+      ...box((width - w) / 2, w, line * (isNarrow ? 6.5 : 5), isNarrow ? 16 : 34, font, line),
       y: height * 0.36,
-      frame: { x: -8, w: width - 44 },
-      lift: line * -0.63,
+      frame: { x: isNarrow ? -8 : -20, w: w - (isNarrow ? 16 : 28) },
+      lift: isNarrow ? line * -0.63 : 0,
     };
   }
   if (width < 1133) return box(width / 2 - 370, 440, 270, 32, 14.5, 54);

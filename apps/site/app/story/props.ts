@@ -80,7 +80,7 @@ export function placeProps(props: Props, scene: Scene, files: Files, orders: Ord
   offer(props.toggle, smooth((poured - 0.82) / 0.18) * (1 - smooth(risen * 5)));
   props.toggle.setAttribute("aria-checked", String(orders.state.key));
   props.stage.classList.toggle("is-asking", orders.asks);
-  const [switchX, switchY] = small
+  const [switchX, switchY] = card.lift
     ? [card.x + card.w - 70, card.y + card.h - 54 + dip]
     : [card.x + card.w - card.pad - 42, card.y + card.h / 2 - 22 + dip * 1.1];
   move(props.toggle, switchX, switchY);
