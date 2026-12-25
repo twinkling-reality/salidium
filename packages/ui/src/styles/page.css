@@ -262,7 +262,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.sp time {
+.sp time,
+.sp-count {
   white-space: nowrap;
 }
 
@@ -1184,9 +1185,13 @@
   }
 
   .sp-facts .sp-go,
-  .sp-names a,
   .sp-who .sp-go {
     padding: 9px 0;
+  }
+
+  .sp-names :is(a, .sp-go) {
+    padding: 8px 0;
+    line-height: 20px;
   }
 
   .sp-facts :is(dl, .sp-note, .sp-cmd) .sp-go,
@@ -1199,7 +1204,6 @@
   }
 
   .sp-facts dl > div {
-    align-items: baseline;
     padding: 4px 0;
   }
 
