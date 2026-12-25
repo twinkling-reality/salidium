@@ -245,6 +245,10 @@ export interface LeftRow {
   refs: string[];
 }
 
+/** Commands that the client answers itself, so the agent never sees them. A skill is a request. */
+const CLIENT_COMMAND =
+  /^\/(?:add-dir|agents|clear|compact|config|context|copy|cost|doctor|effort|exit|export|fast|feedback|help|hooks|ide|login|logout|mcp|memory|model|permissions|plugin|quit|release-notes|rename|resume|rewind|status|statusline|theme|usage|vim)(?:\s|$)/;
+
 export interface TurnRow {
   id: string;
   index: number;
@@ -536,7 +540,12 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   };
   const unneeded = nothingToCheck(fileRows, more);
   // The end of a background task can start a turn nobody asked for: the last request still stands.
-  const asked = state.turns.findLast((turn) => turn.prompt);
+  // So it does while the client answers a command itself, unless there is nothing else.
+  const asked =
+    state.turns.findLast(
+      (turn) =>
+        turn.prompt && (turn.lastMessage || turn.added || !CLIENT_COMMAND.test(turn.prompt)),
+    ) ?? state.turns.findLast((turn) => turn.prompt);
 
   const baseView: Omit<SessionView, 'grounding'> = {
     strip,
