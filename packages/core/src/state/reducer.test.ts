@@ -691,6 +691,41 @@ describe('reducer: the folder of a command as 0.9.0 stored it for Codex', () => 
   });
 });
 
+describe('reducer: a code of -1 as 0.9.0 stored it for Codex', () => {
+  it.each([
+    ['of a run that printed nothing', '', false, 'unknown'],
+    ['told after the request, whatever was printed', '> node --test', true, 'unknown'],
+    ['told within it, with the reason why nothing ran', 'No such file', false, 'fail'],
+  ])('%s', (_, output, isAfter, outcome) => {
+    const b = new EventBuilder();
+    const begin = [
+      b.sessionStarted(),
+      b.turnStarted('Start the tests'),
+      b.toolCalled('c1', 'exec_command', { kind: 'command', command: 'npm test' }),
+    ];
+    const end = () => b.turnEnded('I do not wait for them.');
+    const told = (): StoredEvent => ({
+      ...b.toolCompleted(
+        'c1',
+        'exec_command',
+        {
+          kind: 'command',
+          exit: { code: -1, observation: 'explicit' },
+          outputExcerpt: output,
+          outputChars: output.length,
+          truncated: false,
+        },
+        true,
+      ),
+      source: { provider: 'codex', channel: 'rollout' },
+    });
+    const { state } = run([...begin, ...(isAfter ? [end(), told()] : [told(), end()])]);
+    expect(state.verifications.map((run) => run.outcome)).toEqual([outcome]);
+    expect(state.activities.c1?.status).toBe(outcome === 'fail' ? 'failed' : 'completed');
+    expect(state.counters.toolFailures).toBe(outcome === 'fail' ? 1 : 0);
+  });
+});
+
 describe('reducer: a removed line count that is unknown', () => {
   it('marks the file and the session for good, and never treats the count as exact again', () => {
     const b = new EventBuilder();

@@ -9,7 +9,6 @@ import {
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
-import { nativePath } from '../shell/nativePath.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
@@ -42,6 +41,7 @@ import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
+import { asCodexMeant, wholePath } from './storedByOlder.ts';
 import {
   closeSubagents,
   onSubagentCalled,
@@ -722,28 +722,6 @@ function onAgentUsage(state: RunState, e: StoredEventOf<'agent.usage'>) {
   });
 }
 
-/**
- * Up to 0.9.0 the folder of a Codex command, and the files of a patch that its hook named, were stored
- * as Codex gives them, which can be an address or only the way from the folder of the session.
- */
-function wholePath(given: string, cwd: string): string {
-  const path = nativePath(given);
-  if (!cwd || /^(?:[\\/]|[a-z]:)/i.test(path)) return path;
-  const parts = cwd.split('/').filter(Boolean);
-  for (const part of path.split('/')) {
-    if (part === '..') parts.pop();
-    else if (part !== '.' && part !== '') parts.push(part);
-  }
-  return `/${parts.join('/')}`;
-}
-
-/** The record of the same patch has whole paths, and each file has to be there once. */
-function withWholePaths(e: StoredEventOf<'tool.completed'>, cwd: string): typeof e {
-  if (e.source.provider !== 'codex' || e.result.kind !== 'fileChanges') return e;
-  const changes = e.result.changes.map((one) => ({ ...one, path: wholePath(one.path, cwd) }));
-  return { ...e, result: { ...e.result, changes } };
-}
-
 /** The input as the state keeps it. A long command is cut, so what it checks and writes is read first. */
 function keptInput(given: ToolInput, cwd: string): Pick<Activity, 'input' | 'reading' | 'writes'> {
   if (given.kind !== 'command') return { input: given };
@@ -929,7 +907,7 @@ function awaitResult(state: RunState, a: Activity): void {
 }
 
 function onToolCompleted(state: RunState, given: StoredEventOf<'tool.completed'>, log: ChangeLog) {
-  const e = withWholePaths(given, state.cwd);
+  const e = asCodexMeant(given, state);
   let a = ownEntry(state.activities, e.callId);
   if (!a) {
     const turn = turnFor(state, e);
