@@ -8,6 +8,8 @@ import type { ScriptLanguage, Token } from './scriptWrites.ts';
 /** Calls that only look at a file, or at a text. */
 const LOOKS =
   /(?:^|\.)(?:exists(?:Sync)?|is_?(?:file|dir)|l?stat(?:Sync)?|access(?:Sync)?|getsize|getmtime|readFile(?:Sync)?|createReadStream|file_get_contents|load_dotenv|dotenv_values|loadEnvFile|read_env|starts_?with|ends_?with|includes|has|index_?of|index|count|fnmatch|ignore_patterns|match|fullmatch|search|findall|test)$|^(?:len|any|all|isinstance)$/i;
+/** Calls that give the text of a file. */
+const READS = /^read(?:_text|_bytes|lines|File(?:Sync)?|TextFile(?:Sync)?)?$/;
 /** Calls that take a file away, or change nothing in it. */
 const TOUCHES =
   /(?:^|\.)(?:unlink|remove|rm|rmtree|rmdir|chmod|chown|mkdir|makedirs|touch|utimes)(?:Sync)?$/;
@@ -182,6 +184,7 @@ export class ScriptFlow {
   #call: number | undefined;
   #work = 0;
   #keys: Set<string> | undefined;
+  #drafts: Set<string> | undefined;
   readonly #shared = new Map<string, boolean>();
 
   constructor(
@@ -245,7 +248,29 @@ export class ScriptFlow {
   filesOf(at: number): string[] | undefined {
     if (this.#isOther) return undefined;
     const { ok, files } = this.#ask(at, 'text');
-    return ok ? [...files] : undefined;
+    if (!ok || files.size === 0) return ok ? [] : undefined;
+    this.#drafts ??= this.#readBack();
+    return [...files].some((file) => this.#drafts?.has(file)) ? undefined : [...files];
+  }
+
+  /** The files that the script reads and whose text can go into a sensitive one. */
+  #readBack(): Set<string> {
+    const out = new Set<string>();
+    for (const i of this.#tokens.keys()) {
+      if (!READS.test(this.#name(i) ?? '') || this.#mark(i + 1) !== '(') continue;
+      const from = this.#valueFrom(i);
+      const files = new Set<string>();
+      const isOfPath = this.#mark(i + 2) === ')';
+      const [start, stop] = isOfPath ? [from, i - 2] : this.#firstOf(i + 1);
+      // `function edit(file) { write(file, read(file)...) }` reads another one with each call.
+      const isGiven = (k: number) =>
+        (this.#defs.get(this.#name(k) ?? '') ?? []).some(({ call }) => call !== undefined);
+      if (Array.from({ length: stop - start + 1 }, (_, k) => start + k).some(isGiven)) continue;
+      this.#fileOf(start, stop, 0, files);
+      if (files.size === 0 || [...files].every((file) => out.has(file))) continue;
+      if (!this.#ask(from, 'text', this.#closes(i + 1)).ok) for (const file of files) out.add(file);
+    }
+    return out;
   }
 
   /** The same as far as the call around the name tells it, as `File.exist?(name)` or `-e name`. */
@@ -1262,6 +1287,9 @@ export class ScriptFlow {
       if (aim !== 'text') return true;
       const into = others.find(([a]) => this.#name(a) === 'file' && this.#mark(a + 1) === '=');
       if (this.#name(into?.[1] ?? -1) === 'stderr') return true;
+      // `new Console(createWriteStream(name))` prints into a file.
+      const isOwn = callee.includes('.') && this.#defs.has(this.#name(receiver[0]) ?? '');
+      if (isOwn && this.#fileOf(...receiver, depth + 1, new Set()) === false) return false;
       const isPrinted = !into || this.#name(into[1]) === 'stdout';
       return isPrinted ? !this.#options.prints : isKnown([into[0] + 2, into[1]]);
     }

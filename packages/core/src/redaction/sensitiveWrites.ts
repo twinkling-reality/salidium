@@ -834,6 +834,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
   /** The arguments that go into the file, for each function. */
   const taken = new Map<number, Set<string>>();
   const uses = new Set<string>();
+  let areArgumentsAsked = false;
   const waiting: Array<{ name: string; at: number }> = [];
   const met = new Set<string>();
   const use = (name: string, at: number) => {
@@ -842,12 +843,14 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
     met.add(key);
     uses.add(name);
     if (!IS_ARGUMENT.test(name)) waiting.push({ name, at });
-    else
+    else {
       for (const line of stages[at]?.within ?? [])
         if (calledAt.has(line)) {
           const asked = taken.get(line) ?? new Set();
           taken.set(line, asked.add(shifts.has(line) ? '@' : name));
         }
+      areArgumentsAsked = true;
+    }
   };
   let seen = 0;
   const texts = (k: number): Edit[] => {
@@ -969,6 +972,10 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
         if (feeds.has(bodyOf(k) ?? -1) && reaches(k)) feeds.add(line);
     }
     for (const [k, stage] of stages.entries()) {
+      // `set -- a b` gives the arguments anew.
+      const { executable, args = [] } = calls[k] ?? {};
+      if (areArgumentsAsked && executable === 'set' && args[0]?.text === '--')
+        once(k, () => addAll(argumentsOf(args.slice(1), new Set('@')), k));
       const asked = reaches(k) ? taken.get(bodyOf(k) ?? -1) : undefined;
       if (asked) once(k, () => addAll(argumentsOf(calls[k]?.args ?? [], asked), k));
       const isTaken = feeds.has(stage.line) || stage.within.some((line) => called.has(line));

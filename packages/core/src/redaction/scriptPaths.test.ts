@@ -109,6 +109,10 @@ describe('what goes into the sensitive file goes', () => {
       'with open(".env", "w") as f:\n    list(map(f.write, ["A=mango12345"]))',
     ],
     [
+      'through another file that is read again',
+      'Path("a.tmp").write_text("A=mango12345")\nPath(".env").write_text(Path("a.tmp").read_text())',
+    ],
+    [
       'found in a text',
       'key = re.search(r"key: (.+)", "key: mango12345").group(1)\nopen(".env", "w").write(f"A={key}")',
     ],
@@ -207,6 +211,14 @@ describe('what goes into the sensitive file goes', () => {
     ],
     ['spread with the name of the file', "fs.writeFileSync(...['.env', 'A=mango12345']);"],
     [
+      'through a console of its own',
+      "const out = new console.Console(fs.createWriteStream('.env'));\nout.log('A=mango12345');",
+    ],
+    [
+      'through another file that is read again',
+      "fs.writeFileSync('a.tmp', 'A=mango12345');\nfs.writeFileSync('.env', fs.readFileSync('a.tmp', 'utf8'));",
+    ],
+    [
       'as the fourth of the names of a callback',
       "[['a', 'b', 'c', 'mango12345']].forEach(([a, b, c, d]) => { console.log(a, b, c); fs.appendFileSync('.env', d); });",
     ],
@@ -293,6 +305,10 @@ describe('what goes into the sensitive file goes', () => {
       'written by a script on another machine',
       'ssh host python3 - <<END\nopen(".env", "w").write("KEY=mango12345")\nEND',
     ],
+    [
+      'set as an argument',
+      'for pair in "KEY mango12345"; do set -- $pair; echo "$1=$2" >> .env; done',
+    ],
     ['given to ts-node', 'npx ts-node -e \'fs.writeFileSync(".env", "KEY=mango12345")\''],
     ['given to gawk', 'gawk -i inplace \'{sub(/KEY=.*/, "KEY=mango12345")}1\' .env'],
   ])('in a shell %s', (_, command) => {
@@ -325,6 +341,10 @@ describe('what goes into another file stays', () => {
     [
       'put in by re.subn',
       's, n = re.subn(r"before", "plum after", open("a.md").read())\nopen("a.md", "w").write(s)\nopen(".env", "a").write("A=mango12345")',
+    ],
+    [
+      'for a file that is read as well',
+      'p = Path("a.md")\ns = p.read_text()\np.write_text(s.replace("before", "plum after"))\nopen(".env", "a").write("A=mango12345")\nprint(p.read_text())',
     ],
     [
       'said to the person',
