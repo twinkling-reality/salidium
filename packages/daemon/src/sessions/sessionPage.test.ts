@@ -898,6 +898,39 @@ describe('the row', () => {
     }
   });
 
+  it.each([
+    ['held by another program', { errcode: 5 }],
+    ['full', { errcode: 13 }],
+  ])('is made once more without a new entry after the store was %s', (_, code) => {
+    vi.useFakeTimers();
+    try {
+      const own = new SessionPages(registry, { now: () => NOW, clock: () => Date.now() });
+      own.follow();
+      registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+      vi.advanceTimersByTime(5_000);
+      const isBehind = () => rowOf(A)?.seq !== registry.readSession(A)?.state.latestSeq;
+      expect(isBehind()).toBe(false);
+      const refuse = () => {
+        throw Object.assign(new Error('the store takes nothing'), code);
+      };
+      const taken = [
+        vi.spyOn(store, 'transaction').mockImplementation(refuse),
+        vi.spyOn(store, 'insertEvents').mockImplementation(refuse),
+      ];
+      registry.ingest(A, [asks(A, 3, 't2'), ends(A, 4, 't2', 'One test fails.')]);
+      vi.advanceTimersByTime(20_000);
+      // The older row says nothing of now, and nobody can say when the next one comes.
+      expect([isBehind(), own.isRowDue(A)]).toEqual([true, false]);
+      for (const one of taken) one.mockRestore();
+      vi.advanceTimersByTime(60_000);
+      expect(isBehind()).toBe(false);
+      expect(vi.getTimerCount()).toBeLessThan(5);
+      own.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is written at a stop when it is due, as far as the time allows', () => {
     vi.useFakeTimers();
     try {

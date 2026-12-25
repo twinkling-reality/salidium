@@ -35,6 +35,7 @@ import {
 } from '@salidium/protocol';
 import type { StoredRow } from '../storage/pageTables.ts';
 import type { KnownSession } from '../storage/salidiumStore.ts';
+import { storeIsLocked, writeFailure } from '../storage/writeFailure.ts';
 import { isUserSession, type SessionRegistry } from './sessionRegistry.ts';
 
 /** What stands behind "Ask another agent". Without it the question can only be copied. */
@@ -60,6 +61,8 @@ const SILENT_MS = 15 * 60_000;
 /** So long a row waits while the agent works, and so many times what the last one cost. */
 const ROW_MS = 10_000;
 const ROW_COSTS = 50;
+/** The longest pause before a row is tried again that the store refused. */
+const REFUSED_MS = 60_000;
 /** A stop does not wait longer than this for the rows that are still due. */
 const LAST_ROWS_MS = 1_000;
 
@@ -126,6 +129,8 @@ interface RowKept {
   status?: string;
   due?: number;
   timer?: NodeJS.Timeout;
+  /** So many times in a row the store did not take it. */
+  refused?: number;
 }
 
 /** The file of the program with the conversation itself, not with that of a subagent. */
@@ -672,9 +677,10 @@ export class SessionPages {
     );
   }
 
-  /** Whether the row of a session is made anew in a moment. */
+  /** Whether the row of a session is made anew in a moment. When the store refused it, nobody knows. */
   isRowDue(sessionId: string): boolean {
-    return this.rows.get(sessionId)?.timer !== undefined;
+    const own = this.rows.get(sessionId);
+    return own?.timer !== undefined && !own.refused;
   }
 
   /** After a change that brings no entry, as the answer of another agent. */
@@ -701,19 +707,25 @@ export class SessionPages {
     const own = this.rows.get(sessionId) ?? { madeAt: 0, cost: 0 };
     delete own.timer;
     const began = this.clock();
+    let isStored = true;
     try {
       const read = this.registry.readSession(sessionId);
       if (this.closed || !read) return;
       own.status = read.summary.status;
       // A page that somebody looks at is made anyway. A row needs less, no other session above all.
       const seen = this.kept.has(sessionId) ? this.lookAt(sessionId) : undefined;
-      this.storeRow(read.state, seen ? this.made(seen) : this.bare(read.state));
-    } catch {
-      // A full disk or a record that cannot be read. The next entry tries again, or the next start.
+      isStored = this.storeRow(read.state, seen ? this.made(seen) : this.bare(read.state));
+    } catch (error) {
+      // A record that cannot be read is tried again with its next entry, or at the next start.
+      isStored = !storeIsLocked(error) && !writeFailure(error);
     } finally {
       own.madeAt = this.clock();
       own.cost = own.madeAt - began;
     }
+    own.refused = isStored ? 0 : (own.refused ?? 0) + 1;
+    // Perhaps no entry comes any more, so it does not wait for one.
+    const summary = own.refused ? this.registry.summaryOf(sessionId) : undefined;
+    if (summary) this.rowLater(summary, Math.min(REFUSED_MS, 500 * 2 ** own.refused));
   }
 
   /** The row of a session that is not loaded. No result of a call is read for it. */
@@ -726,18 +738,19 @@ export class SessionPages {
     return pageOf(state, this.now(), { heard, ...this.toldOf(state) });
   }
 
-  /** Announced only when the row says something else. */
-  private storeRow(state: RunState, page: SessionPage): void {
+  /** Announced only when the row says something else. False when the store did not take it. */
+  private storeRow(state: RunState, page: SessionPage): boolean {
     const { sessionId, latestSeq } = state;
     const { pages } = this.registry;
     const before = pages.row(sessionId);
     const isSame = (row: StoredRow) => before?.v === row.v && before.json === row.json;
     let row = storedRow(page, latestSeq);
-    if (isSame(row) && before?.seq === row.seq) return;
+    if (isSame(row) && before?.seq === row.seq) return true;
     // The row goes with its session, so that one has to be in the store first.
-    if (!this.registry.flush(sessionId)) return;
+    if (!this.registry.flush(sessionId)) return false;
     // The page lacks the last words when they could not be stored a moment ago. Now they are there.
     if (this.told.get(state)?.seq !== latestSeq) row = storedRow(this.bare(state), latestSeq);
     if (pages.writeRow(sessionId, row) && !isSame(row)) this.registry.announce(sessionId);
+    return true;
   }
 }
