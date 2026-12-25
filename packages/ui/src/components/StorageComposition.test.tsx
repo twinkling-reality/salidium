@@ -5,7 +5,7 @@ import type { ApiClient } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { StorageCompositionView } from './StorageComposition.tsx';
-import { AroundPages } from './session/parts.tsx';
+import { AroundPages, closeLast } from './session/parts.tsx';
 
 const untouched = useAppStore.getState();
 afterEach(() => {
@@ -26,15 +26,14 @@ const NOT_MEASURED = {
   failure: null,
 };
 
+const counted = (sessions: number) => ({ sessions, bytes: 4096, oldestAt: null, newestAt: null });
+
 /** The part of Settings, with what Salidium answers to the first look at the storage. */
-async function open(answer: () => Response) {
+async function open(answer: () => Response, more: Partial<Record<keyof ApiClient, unknown>> = {}) {
   const api = {
-    previewStorageDeletion: async () => ({
-      sessions: 3,
-      bytes: 4096,
-      oldestAt: null,
-      newestAt: null,
-    }),
+    previewStorageDeletion: async () => counted(3),
+    operations: async () => undefined,
+    ...more,
   } as unknown as ApiClient;
   vi.stubGlobal('fetch', async () => answer());
   useAppStore.setState({ api, sessionsLoaded: true });
@@ -74,6 +73,40 @@ describe('the storage in Settings', () => {
     await press('Clear history…');
     expect(page.html()).not.toContain('Storage action failed.');
     expect(button('Keep sessions') !== undefined).toBe(true);
+    await page.unmount();
+  });
+});
+
+describe('a question about the storage', () => {
+  const look = () => Response.json(NOT_MEASURED);
+
+  it.each([
+    [
+      'deleteStorage',
+      ['Clear history…', 'Delete 3 sessions'],
+      { removedSessions: 3, removedBytes: 4096 },
+      'Deleted 3 sessions',
+    ],
+    [
+      'compactStorage',
+      ['Compact', 'Compact now'],
+      { beforeBytes: 4096, afterBytes: 1024 },
+      'Compacted',
+    ],
+  ])('is not closed by Esc while Salidium does it: %s', async (action, presses, result, said) => {
+    let done: (result: unknown) => void = () => {};
+    const { page, press } = await open(look, {
+      [action]: () =>
+        new Promise((resolve) => {
+          done = resolve;
+        }),
+    });
+    for (const name of presses) await press(name);
+    await act(async () => closeLast());
+    expect(page.findByAttr('role', 'alertdialog') !== undefined).toBe(true);
+    await act(async () => done(result));
+    expect(page.findByAttr('role', 'alertdialog') === undefined).toBe(true);
+    expect(page.html()).toContain(said);
     await page.unmount();
   });
 });

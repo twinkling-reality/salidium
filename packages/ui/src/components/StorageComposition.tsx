@@ -392,7 +392,10 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
       {previewLoading && <Loading label="Counting matching sessions" />}
       {pendingScope && preview && (
         <Question
-          onClose={keep}
+          onClose={() => {
+            // It cannot be taken back any more, so Esc must not look as if it did.
+            if (operationsPending !== 'storage-delete') keep();
+          }}
           text={
             <DeletionWords
               {...(pendingScope.kind === 'project' ? { project: pendingScope.project } : {})}
@@ -410,7 +413,9 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
       )}
       {confirmCompact && (
         <Question
-          onClose={() => setConfirmCompact(false)}
+          onClose={() => {
+            if (operationsPending !== 'storage-compact') setConfirmCompact(false);
+          }}
           text="Compacting gives the space of deleted sessions back to the disk. Salidium does not answer until it is done, and then reads what your agents did meanwhile."
         >
           <Press off={isBusy} act={() => void runCompact()}>
