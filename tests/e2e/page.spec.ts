@@ -430,6 +430,33 @@ test('Archive goes on to the next session, and the line after it takes it back',
   await expect.poll(() => sent).toEqual([`PUT ${id}`, `DELETE ${id}`]);
 });
 
+test('Archive takes nobody along who went somewhere else in the meantime', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [question, failed, numbers]);
+  let answers: Array<() => void> = [];
+  await page.route(/\/put-away$/, async (route) => {
+    await new Promise<void>((resolve) => answers.push(resolve));
+    await route.fulfill({ status: 204 });
+  });
+  const line = page.locator('.sp-notice');
+  const told = say.putAway((failed.page.first ?? '').replace(/\.$/, ''));
+  for (const other of [`#/s/${encodeURIComponent(question.page.id)}`, '#/']) {
+    await openAddress(page, pageAddress(daemon, failed.page.id));
+    await isOpen(page, failed);
+    await press(page, LABELS.putAway).click();
+    await expect.poll(() => answers.length).toBe(1);
+    await page.locator(`:is(.sp-beside, .sp-bar) a[href="${other}"]`).first().click();
+    await expect(page).toHaveURL(`${daemon.url}/${other}`);
+    for (const answer of answers) answer();
+    answers = [];
+    await expect(line).toContainText(told);
+    await expect(page).toHaveURL(`${daemon.url}/${other}`);
+  }
+});
+
 test('j and k go from session to session, e archives, and all three can be switched off', async ({
   page,
   daemon,

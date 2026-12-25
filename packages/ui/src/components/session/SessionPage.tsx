@@ -312,7 +312,8 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
     if (!canPutAway) return;
     await client.putAway(id, !away);
     if (away) return;
-    if (next) goTo(next);
+    // The answer can come after the person went somewhere else.
+    if (next && at() === id) goTo(next);
     tell({
       text: say.putAway((head?.name ?? '').replace(/\.$/, '')),
       act: {
