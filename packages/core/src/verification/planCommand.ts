@@ -1,0 +1,989 @@
+import { Changes, type CommandWrites, isOfShell } from '../shell/changes.ts';
+import {
+  END,
+  isOnlyValues,
+  isToldWhole,
+  type Joint,
+  LOST,
+  literally,
+  type Node,
+  nodesOf,
+  OPEN,
+  plain,
+  readShell,
+  type Script,
+  SET,
+  STAR,
+  TEMPORARY,
+  VAR,
+  type Word,
+} from '../shell/readShell.ts';
+import {
+  checkOf,
+  type GitWork,
+  gitWords,
+  gitWorkOf,
+  isDirect,
+  type PlannedCheck,
+  type Shown,
+  type Started,
+  startedBy,
+} from './checkTable.ts';
+import { blame, type Complaint, complains, type Fate } from './complaints.ts';
+import { resolveFolder } from './folders.ts';
+import { RECORD, type Stream, type Streams, WhereShown } from './whereShown.ts';
+import { mayTell, type Teller } from './whoPrinted.ts';
+
+/*
+ * What a command does, as far as the results of its checks go: its steps, how each of them can end,
+ * and what the shell does then. concludeChecks.ts holds this against what was recorded.
+ *
+ * `npm test || echo FAILED; git status` becomes a list of three steps: a check, `||`, a step that
+ * prints FAILED, `;`, and a step that says so when it fails.
+ *
+ * The planner goes through the tree of readShell.ts in the order in which the shell runs it. What
+ * one step leaves to the next, as a folder or `set -e`, stands in `Shell`. What holds for a part of
+ * the command as a whole, as the pipe behind it, stands in `Around`.
+ *
+ * Where something is not known the plan says less and never guesses. A plan that promises too much
+ * makes a wrong verdict, and one that promises too little only an open one.
+ *
+ * The state keeps the plan of a long command, so a plan is plain data.
+ */
+
+export type Plan = {
+  id?: number;
+  /** Which of the works it is: what it changes itself, or the file into which all of it prints. */
+  work?: number;
+} & (
+  | Step
+  | Leave
+  | { is: 'list'; items: PlanItem[] }
+  /** `anyFails`: `set -o pipefail` holds. */
+  | { is: 'pipe'; parts: Plan[]; anyFails?: true }
+  /** `( )`, `bash -c` and `$( )`. `loose`: a trap may end it otherwise. */
+  | { is: 'shell'; body: Plan; loose?: true }
+  | { is: 'call'; body: Plan }
+  | { is: 'not'; body: Plan }
+  | { is: 'if'; arms: Array<{ test: Plan; body: Plan }>; other?: Plan }
+  /** `once`: it goes round at least once. */
+  | { is: 'loop'; test?: Plan; until?: true; body: Plan; once?: true }
+  /** `all`: one of its arms fits whatever is asked. */
+  | { is: 'case'; arms: Plan[]; all?: true }
+);
+
+export interface PlanItem {
+  plan: Plan;
+  joint: Joint;
+  /** `set -e` ends the shell when this fails. Claude Code starts zsh in a way that makes it do nothing. */
+  stops?: true;
+}
+
+/** The status of what ran before, of a part of the plan, or the one that a step found and kept. */
+export type Status = 'last' | { of: number } | { kept: number };
+
+export interface Step {
+  is: 'step';
+  id?: number;
+  ends: 'any' | 'ok' | 'bad';
+  /** Which of the checks it is. */
+  check?: number;
+  work?: number;
+  /** It waits for what runs beside it. */
+  waits?: true;
+  /**
+   * A line that it prints, as a pattern in which a status stands as a group. `behind`: nobody can
+   * tell when it prints it.
+   */
+  says?: { line: string; status?: Status; shown: Shown; behind?: true };
+  /**
+   * The line with which a package manager begins its script. `behind`: the lines of the scripts that
+   * ran before it, when nothing else can have run one.
+   */
+  begins?: { line: string; behind?: string[] };
+  /** A program that says so whenever it fails, where the record would show it. */
+  loud?: string;
+  /** The status that it keeps in a variable. */
+  keeps?: Status;
+  /** It may print a result that is none of a check of this command. */
+  tells?: Teller;
+  /** The program of such a step. */
+  by?: string;
+  /** `[ $? -eq 0 ]`: it ends well when the status is, or is not, 0. */
+  asks?: { status: Status; zero: boolean };
+}
+
+export interface Leave {
+  is: 'leave';
+  how: 'exit' | 'return' | 'break' | 'continue';
+  code: 'ok' | 'bad' | 'any' | Status;
+  number?: number;
+}
+
+/** A step that changes files, or may, or that commits or pushes. */
+export interface Work extends CommandWrites {
+  git?: GitWork;
+  /** A check prints into it while it runs. */
+  late?: true;
+}
+
+export interface CommandPlan {
+  body: Plan;
+  /** In the order in which they run. */
+  checks: PlannedCheck[];
+  works: Work[];
+  /** The parts whose status a shell ends with: `npm test; code=$?; ls; exit $code`. */
+  handed: number[];
+  /** How many scripts a package manager or make runs that are no check. */
+  scripts: number;
+  /** Not all of it could be read, so nothing follows from it. */
+  damaged: boolean;
+  /** The shell complains of something, and nothing tells of which step. */
+  lost?: true;
+  /** Programs of which each complaint belongs to a step, so that the others did not complain. */
+  told?: string[];
+  /** Claude Code tells an end of 1 like a success, because of the last program. */
+  quiet?: true;
+}
+
+/** `from`: the folder of the session. `complaints`: what the record says did not happen. */
+export function planCommand(
+  command: string,
+  from?: string,
+  complaints: readonly Complaint[] = [],
+): CommandPlan {
+  const tree = readShell(command);
+  const { fates, lost, told } = blame(tree, complaints);
+  const planner = new Planner(command, tree, from || undefined, fates);
+  const planned = planner.all(tree);
+  /** Zsh reads all of a text before it runs the first step of it. */
+  const isUnread =
+    !planner.hasTexts &&
+    complaints.some(({ about, program }) => about === 'syntax' && program === 'zsh');
+  const body: Plan = isUnread ? { is: 'step', ends: 'bad' } : planned;
+  return {
+    body: planner.isTrapped ? { is: 'shell', body, loose: true } : body,
+    checks: planner.checks,
+    works: planner.works,
+    handed: planner.handed,
+    scripts: planner.scripts,
+    damaged: !isUnread && (tree.damaged || planner.isDamaged),
+    ...(lost && !isUnread ? { lost } : {}),
+    ...(told.length > 0 ? { told } : {}),
+    ...(answersWithOne(tree) ? { quiet: true as const } : {}),
+  };
+}
+
+/**
+ * Whether Claude Code takes the last program of a command for one whose end of 1 is an answer and no
+ * failure. It then tells it like a success, whichever step it came from.
+ */
+function answersWithOne({ items }: Script): boolean {
+  const node = items.at(-1)?.node;
+  // In brackets it tells the end as it is.
+  if (!node || /^(?:shell|function)$/.test(node.kind)) return false;
+  const part = node.parts.at(-1);
+  if (node.kind !== 'step') return part !== undefined && answersWithOne(part);
+  const { program = '', args = [] } = startedBy(node.words) ?? {};
+  const name = nameIn(program);
+  if (name === 'git') return /^(?:diff|grep)$/.test(gitWords(args.map(textOf))[0] ?? '');
+  return /^(?:[ef]?grep|rg|find|diff|test|\[)$/.test(name);
+}
+
+const SHELL = /^(?:ba|z|da|k)?sh$/;
+const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=/;
+const ENDS_WELL = /^(?:echo|printf|print|export|unset|local|declare|readonly|typeset|umask)$/;
+const SETS_NAMES = /^(?:export|local|declare|readonly|typeset)$/;
+const RUNS_SCRIPTS = /^(?:npm|pnpm|yarn|bun|g?make)$/;
+/** What stands there was hidden, or cut. */
+const IS_HIDDEN = /\[contents suppressed|\[[A-Z_]+#\d+\]|…/;
+
+const MAX_STEPS = 2000;
+/** Functions that call functions, and shells in shells. */
+const MAX_CALLS = 8;
+/** Behind more scripts nobody asks whether each of them printed its name. */
+const MAX_SCRIPTS = 50;
+/** Of more names the oldest are forgotten, as each step gets a list of its own. */
+const MAX_NAMES = 100;
+/** A longer value is no path, and a longer line of `echo` a text. */
+const MAX_VALUE = 500;
+
+const nameIn = (program: string) => program.slice(program.lastIndexOf('/') + 1);
+const textOf = ({ text }: Word) => plain(text);
+
+/** What a variable stands for: a text, or the status that it keeps. */
+type Value = { text: string } | Exclude<Status, 'last'>;
+
+/** What one step leaves to the next in the same shell. */
+interface Shell {
+  /** Null: the command names a folder that cannot be read. Undefined: that of the session is not known. */
+  here: string | null | undefined;
+  /** The folder before the last `cd`. */
+  back: string | null | undefined;
+  /** `set -e` */
+  stops: boolean;
+  pipefail: boolean;
+  functions: ReadonlyMap<string, Script>;
+  known: ReadonlyMap<string, Value>;
+  /** Variables that hold what a step printed which may tell. */
+  taken: ReadonlyMap<string, Teller>;
+}
+
+/** What holds whichever of the two it is. Undefined: it cannot be that one. */
+function meet(a: Shell, b: Shell | undefined): Shell;
+function meet(a: Shell | undefined, b: Shell | undefined): Shell | undefined;
+function meet(a: Shell | undefined, b: Shell | undefined): Shell | undefined {
+  if (!a || !b || a === b) return a ?? b;
+  return {
+    here: a.here === b.here ? a.here : null,
+    back: a.back === b.back ? a.back : null,
+    stops: a.stops && b.stops,
+    pipefail: a.pipefail && b.pipefail,
+    functions: new Map([...a.functions, ...b.functions]),
+    known: new Map([...a.known].filter(([name, value]) => b.known.get(name) === value)),
+    taken: new Map([...a.taken, ...b.taken]),
+  };
+}
+
+/** What holds for all of a part of the command. */
+interface Around extends Streams {
+  isInLoop: boolean;
+  /** It goes on beside the steps that follow. */
+  isBeside: boolean;
+  /** `&&`, `||`, `if` or `!` wait for its end, so `set -e` does nothing. */
+  isWaited: boolean;
+  calls: number;
+  /** The place of the step that runs a text which stands otherwise in the command. */
+  place: number | undefined;
+}
+
+const NOTHING: Script = { items: [] };
+
+class Planner {
+  readonly checks: PlannedCheck[] = [];
+  readonly works: Work[] = [];
+  readonly handed: number[] = [];
+  scripts = 0;
+  isDamaged = false;
+  /** A trap may end the shell with a number of its own. */
+  isTrapped = false;
+  /** Another shell reads a text in it, so a complaint about the syntax may be about that one. */
+  hasTexts = false;
+
+  private readonly command: string;
+  private readonly from: string | undefined;
+  private readonly fates: ReadonlyMap<Node, Fate>;
+  private readonly changes: Changes;
+  private readonly where: WhereShown;
+  private shell: Shell;
+  private around: Around = {
+    words: RECORD,
+    errors: RECORD,
+    isInLoop: false,
+    isBeside: false,
+    isWaited: false,
+    calls: 0,
+    place: undefined,
+  };
+  private steps = 0;
+  private ids = 0;
+  /** What ran last, for the status of each part of a pipe. */
+  private before: Plan | undefined;
+  /** Steps that may print a result that is none of a check. */
+  private readonly tellers: Array<{ step: Step; tells: Teller; by: string; into: Stream['into'] }> =
+    [];
+  /** What the steps in a `$( )` may tell. */
+  private told: Teller | undefined;
+  /** The lines of the scripts that ran. Undefined: one may have run unseen. */
+  private begun: string[] | undefined = [];
+  constructor(
+    command: string,
+    tree: Script,
+    from: string | undefined,
+    fates: ReadonlyMap<Node, Fate>,
+  ) {
+    this.command = command;
+    this.from = from;
+    this.fates = fates;
+    this.changes = new Changes(from);
+    this.where = new WhereShown(command, tree);
+    this.shell = this.fresh(from);
+  }
+
+  /** Plans the whole command. */
+  all(tree: Script): Plan {
+    const plan = this.script(tree);
+    const { reports } = this.where;
+    // What went into a file or a variable is told by the step that shows it. But where a check
+    // prints there too, nobody can tell the two apart.
+    for (const { step, into, ...teller } of this.tellers)
+      if (into.length === 0 || into.some(({ name }) => reports.has(name)))
+        Object.assign(step, teller);
+    return plan;
+  }
+
+  /** A shell in which nothing ran yet. */
+  private fresh(here: Shell['here']): Shell {
+    const known: Array<[string, Value]> = [
+      ['HOME', { text: '~' }],
+      ['TMPDIR', { text: TEMPORARY }],
+    ];
+    // The top of the repository. The folder of the session is the best that is known.
+    if (this.from) known.push(['TOP', { text: this.from }]);
+    return {
+      here,
+      back: null,
+      stops: false,
+      pipefail: false,
+      functions: new Map(),
+      known: new Map(known),
+      taken: new Map(),
+    };
+  }
+
+  /** Plans a part with other things around it. */
+  private within<T>(changed: Partial<Around>, plan: () => T): T {
+    const { around } = this;
+    this.around = { ...around, ...changed };
+    const planned = plan();
+    this.around = around;
+    return planned;
+  }
+
+  /** Plans the steps of a function, or a text that a shell reads. */
+  private called(changed: Partial<Around>, plan: () => Plan): Plan {
+    const calls = this.around.calls + 1;
+    if (calls <= MAX_CALLS) return this.within({ ...changed, calls }, plan);
+    this.isDamaged = true;
+    return { is: 'step', ends: 'any' };
+  }
+
+  /** Plans what runs in a shell of its own. */
+  private apart<T>(plan: () => T): T {
+    const { shell } = this;
+    const planned = plan();
+    this.shell = shell;
+    return planned;
+  }
+
+  /** The steps of a script, one behind the other. */
+  private script({ items }: Script): Plan {
+    const out: PlanItem[] = [];
+    /** What holds in a chain of `&&` and `||` where it went well so far, and where it did not. */
+    let good: Shell | undefined;
+    let bad: Shell | undefined;
+    let reached: Joint = '';
+    for (const { node, joint } of items) {
+      if (this.steps >= MAX_STEPS) {
+        this.isDamaged = true;
+        break;
+      }
+      const start = reached === '&&' ? good : reached === '||' ? bad : this.shell;
+      const before = start ?? this.shell;
+      this.shell = before;
+      const isWaited = joint === '&&' || joint === '||';
+      const plan =
+        joint === '&'
+          ? this.within({ isBeside: true }, () => this.apart(() => this.node(node)))
+          : this.within(isWaited ? { isWaited } : {}, () => this.node(node));
+      // What only runs where a step failed that would have said so did not run.
+      const ends = start ? this.endsOf(plan, before) : {};
+      good = reached === '||' ? meet(good, ends.good) : ends.good;
+      bad = reached === '&&' ? meet(bad, ends.bad) : ends.bad;
+      if (!isWaited) this.shell = meet(good, bad) ?? this.shell;
+      const stops = this.shell.stops && !this.around.isWaited && !isWaited && mayStop(node, joint);
+      out.push({ plan, joint, ...(stops ? { stops } : {}) });
+      this.before = plan;
+      reached = joint;
+    }
+    const [only] = out;
+    return out.length === 1 && only && !only.stops && only.joint !== '&'
+      ? only.plan
+      : { is: 'list', items: out };
+  }
+
+  /** What a step leaves where it ended well, and where it failed. Without one it cannot have. */
+  private endsOf(plan: Plan, before: Shell): { good?: Shell; bad?: Shell } {
+    const { shell } = this;
+    if (leaves(plan)) return {};
+    if (plan.is !== 'step') return { good: shell, bad: shell };
+    // A `cd` that failed left the folder as it was.
+    const bad = { bad: meet(before, shell) };
+    if (plan.ends === 'bad') return bad;
+    const saysSo = plan.ends === 'ok' || plan.loud !== undefined;
+    return { good: shell, ...(saysSo ? {} : bad) };
+  }
+
+  private node(node: Node): Plan {
+    this.steps += 1;
+    const plan = () => this.within(this.where.of(node, this.around), () => this.planned(node));
+    const fate = this.fates.get(node);
+    if (fate !== 'never' && fate !== 'ends') return plan();
+    // The shell gave it up. Its checks stand in the plan, but no step is one of them.
+    const { length } = this.works;
+    this.apart(plan);
+    this.works.length = length;
+    return fate === 'never'
+      ? { is: 'step', ends: 'bad' }
+      : { is: 'leave', how: 'exit', code: 'bad' };
+  }
+
+  private planned(node: Node): Plan {
+    let plan = node.not ? this.within({ isWaited: true }, () => this.kind(node)) : this.kind(node);
+    if (node.kind !== 'step' && node.outputs.length > 0) plan = this.noteWork(plan, node);
+    return node.not ? { is: 'not', body: plan } : plan;
+  }
+
+  private kind(node: Node): Plan {
+    const [first = NOTHING, second = NOTHING] = node.parts;
+    switch (node.kind) {
+      case 'step':
+        return this.step(node);
+      case 'pipe':
+        return this.pipe(node);
+      case 'group':
+        return this.script(first);
+      case 'shell':
+        return { is: 'shell', body: this.apart(() => this.script(first)) };
+      case 'if':
+        return this.choice(node);
+      case 'while':
+      case 'until':
+        return this.loop(node, second, first);
+      case 'for':
+        return this.loop(node, first);
+      case 'case':
+        return this.arms(node);
+      case 'function': {
+        const [name = ''] = node.words.map(textOf);
+        this.shell = { ...this.shell, functions: noted(this.shell.functions, name, first) };
+        return { is: 'step', ends: 'ok' };
+      }
+    }
+  }
+
+  /** A test sees what the tests before it did, and a body also what its own test did. */
+  private choice({ parts }: Node): Plan {
+    const arms: Array<{ test: Plan; body: Plan }> = [];
+    const ends: Shell[] = [];
+    let at = 0;
+    for (; at + 1 < parts.length; at += 2) {
+      const [test = NOTHING, body = NOTHING] = parts.slice(at);
+      const asked = this.within({ isWaited: true }, () => this.script(test));
+      const { shell } = this;
+      arms.push({ test: asked, body: this.script(body) });
+      ends.push(this.shell);
+      this.shell = shell;
+    }
+    const last = parts[at];
+    const other = last && this.script(last);
+    this.shell = ends.reduce((a, b) => meet(a, b), this.shell);
+    return { is: 'if', arms, ...(other ? { other } : {}) };
+  }
+
+  private arms({ words, parts }: Node): Plan {
+    const { shell } = this;
+    const ends: Shell[] = [];
+    const arms = parts.map((part) => {
+      this.shell = shell;
+      const plan = this.script(part);
+      ends.push(this.shell);
+      return plan;
+    });
+    this.shell = ends.reduce((a, b) => meet(a, b), shell);
+    const isAll = words.slice(1).some((word) => textOf(word) === '*');
+    return { is: 'case', arms, ...(isAll ? { all: true } : {}) };
+  }
+
+  private loop(node: Node, inner: Script, asked?: Script): Plan {
+    if (node.kind === 'for') this.changes.each(node.words);
+    // What a round gives a new value to, the next one finds changed.
+    const known = new Map(this.shell.known);
+    for (const name of namesSetIn(node)) known.delete(name);
+    const start = { ...this.shell, known };
+    this.shell = start;
+    const from = this.checks.length;
+    const [test, body] = this.within({ isInLoop: true }, () => [
+      asked && this.within({ isWaited: true }, () => this.script(asked)),
+      this.script(inner),
+    ]);
+    // The second round begins where the first one ended.
+    if (this.shell.here !== start.here)
+      for (const check of this.checks.slice(from)) check.folder = null;
+    this.shell = meet(start, this.shell);
+    const isOnce = !asked && node.words.slice(2).some(({ text }) => isToldWhole(text));
+    return {
+      is: 'loop',
+      ...(test ? { test } : {}),
+      ...(node.kind === 'until' ? { until: true } : {}),
+      body,
+      ...(isOnce ? { once: true } : {}),
+    };
+  }
+
+  private pipe({ parts }: Node): Plan {
+    const nodes = parts.flatMap(({ items }) => items.map(({ node }) => node));
+    const last = nodes.at(-1);
+    const { words: end } = last ? this.where.of(last, this.around) : this.around;
+    const streams = this.where.ofPipe(nodes, end);
+    const plans = nodes.map((part, index) => {
+      const words = part === last ? this.around.words : (streams[index] ?? end);
+      return this.within({ words }, () => this.apart(() => this.node(part)));
+    });
+    return { is: 'pipe', parts: plans, ...(this.shell.pipefail ? { anyFails: true } : {}) };
+  }
+
+  private step(node: Node): Plan {
+    const { here } = this.shell;
+    const { told } = this;
+    this.told = undefined;
+    const from = node.words.findIndex(({ text }) => !ASSIGNMENT.test(text));
+    const words = from < 0 ? [] : node.words.slice(from);
+    const isSetting = words.length === 0 && node.words.length > 0;
+    const inner = this.valuesOf(node, isSetting);
+    const isCall = this.shell.functions.has(plain(words[0]?.text ?? ''));
+    const step: Step = { is: 'step', ends: 'ok' };
+    if (isSetting) this.assign(step, node.words);
+    const plan = this.noteWork(
+      isSetting ? step : this.run(node, words),
+      // The steps of a function are planned on their own.
+      isCall ? { ...node, words: [], documents: [] } : node,
+      here,
+    );
+    this.told = both(told, this.told);
+    // `x=$(npm test)` ends as its value does.
+    const plans = isSetting && inner.length > 0 ? inner : [...inner, plan];
+    const [only] = plans;
+    if (plans.length === 1 && only) return only;
+    return {
+      is: 'list',
+      items: plans.map((one, i) => ({ plan: one, joint: i < plans.length - 1 ? ';' : '' })),
+    };
+  }
+
+  /** What runs in the `$( )` of a step, before it. What that prints is a value and not yet shown. */
+  private valuesOf({ inside, words }: Node, isSetting: boolean): Plan[] {
+    const { before } = this;
+    const isOnly = isSetting && words.length === 1 && inside.length === 1;
+    const name = isOnly ? ASSIGNMENT.exec(words[0]?.text ?? '')?.[1] : undefined;
+    const plans = inside.map(
+      (script): Plan => ({
+        is: 'shell',
+        body: this.within({ words: this.where.ofValue(script, name) }, () =>
+          this.apart(() => {
+            // Bash does not take `set -e` along into it.
+            this.shell = { ...this.shell, stops: false };
+            return this.script(script);
+          }),
+        ),
+      }),
+    );
+    this.before = before;
+    return plans;
+  }
+
+  /** `name=value`: what the name stands for from here on. */
+  private assign(step: Step, words: readonly Word[]): void {
+    for (const { text } of words) {
+      const [all = '', name = '', isMore] = ASSIGNMENT.exec(text) ?? [];
+      if (!name) continue;
+      const value = isMore ? LOST : text.slice(all.length);
+      const own = this.valueOf(value);
+      let stands: Value | undefined = own === undefined ? undefined : { text: own };
+      const status = this.status(value);
+      if (status === 'last') {
+        step.keeps = status;
+        stands = { kept: this.idOf(step) };
+      } else if (status) stands = status;
+      const teller = value.includes(LOST) ? this.told : undefined;
+      const { known, taken } = this.shell;
+      this.shell = {
+        ...this.shell,
+        known: noted(known, name, stands),
+        taken: teller || !isMore ? noted(taken, name, teller) : taken,
+      };
+    }
+  }
+
+  /** What a word stands for. Undefined: the command does not say it for sure. */
+  private valueOf(text: string): string | undefined {
+    let isKnown = !text.includes(LOST) && text.length <= MAX_VALUE;
+    const value = text.replace(A_VARIABLE, (_, name: string) => {
+      const own = name === 'PWD' ? { text: this.shell.here } : this.shell.known.get(name);
+      if (own && 'text' in own && typeof own.text === 'string') return own.text;
+      isKnown = false;
+      return '';
+    });
+    return isKnown && value.length <= MAX_VALUE ? value : undefined;
+  }
+
+  /** A step that is more than an assignment. `words`: without the variables that are set for it. */
+  private run(node: Node, words: readonly Word[]): Plan {
+    const texts = words.map(({ text }) => text);
+    const [program = '', next = ''] = texts.map(plain);
+    const isRepeated = this.around.isInLoop || this.around.calls > 0;
+    const hasFailed = this.fates.get(node) === 'failed';
+    const body = this.shell.functions.get(program);
+    if (body) return { is: 'call', body: this.called({}, () => this.script(body)) };
+    switch (program) {
+      case '':
+      case ':':
+      case 'true':
+        return { is: 'step', ends: 'ok' };
+      case 'false':
+        return { is: 'step', ends: 'bad' };
+      case 'break':
+      case 'continue':
+        return { is: 'leave', how: program, code: 'ok' };
+      case 'exit':
+        return this.leave(program, texts[1]);
+      case 'return': {
+        // Bash says that it cannot return from here, and goes on.
+        const line = '.*: return: can only .*';
+        return hasFailed && !isRepeated
+          ? { is: 'step', ends: 'bad', says: { line, shown: 'all' } }
+          : this.leave(program, texts[1]);
+      }
+      case 'set':
+        this.set(texts.slice(1).map(plain));
+        return { is: 'step', ends: 'ok' };
+      case 'read':
+        // The lines of a file, or of what stands before it in a pipe.
+        for (const name of texts.slice(1).map(plain)) {
+          const known = noted(this.shell.known, name, undefined);
+          this.shell = { ...this.shell, known, taken: noted(this.shell.taken, name, 'text') };
+        }
+        return { is: 'step', ends: 'any' };
+      case 'trap': {
+        if (/^-|^$/.test(next)) return { is: 'step', ends: 'ok' };
+        this.isTrapped ||= /\b(?:exit|return)\b/.test(next);
+        const plan = this.within({ isBeside: true }, () =>
+          this.apart(() => this.text(texts[1] ?? '', node)),
+        );
+        return {
+          is: 'list',
+          items: [
+            { plan, joint: '&' },
+            { plan: { is: 'step', ends: 'ok' }, joint: '' },
+          ],
+        };
+      }
+      case '[':
+      case '[[':
+      case 'test':
+        return {
+          is: 'step',
+          ends: hasFailed && !isRepeated ? 'bad' : 'any',
+          ...this.asksFor(texts),
+        };
+      case 'cd':
+      case 'pushd':
+      case 'popd':
+        if (!hasFailed) this.move(program, texts.slice(1));
+        else if (isRepeated) this.shell = { ...this.shell, here: null };
+        break;
+      case 'wait':
+        if (words.length === 1) return { is: 'step', ends: 'ok', waits: true };
+        break;
+    }
+    const started = startedBy(node.words) ?? { program, args: [], folders: [], settings: [] };
+    const text = this.textRunBy(started, node, texts);
+    if (text) return text;
+    const check = checkOf(node.words, this.shell.here);
+    if (check) return this.check(node, check);
+    const step = this.other(node, started, texts);
+    if (SETS_NAMES.test(program)) this.assign(step, words.slice(1));
+    if (hasFailed) {
+      delete step.loud;
+      // Of several rounds, or of several calls, one failed.
+      if (!isRepeated) step.ends = 'bad';
+    }
+    return step;
+  }
+
+  private check(node: Node, found: Omit<PlannedCheck, 'place' | 'shown'>): Step {
+    const { isInLoop, place = node.place } = this.around;
+    const again = isInLoop ? { again: true as const } : {};
+    const check: PlannedCheck = { ...found, place, shown: 'all', ...again };
+    this.where.note(check, node.words, this.around);
+    this.checks.push(check);
+    const step: Step = { is: 'step', ends: 'any', check: this.checks.length - 1 };
+    this.noteScript(step, node, !isDirect(check));
+    return step;
+  }
+
+  /** A step that checks nothing. */
+  private other(node: Node, started: Started, texts: readonly string[]): Step {
+    const { words, errors } = this.around;
+    const { program, args } = started;
+    const name = nameIn(program);
+    if (RUNS_SCRIPTS.test(name)) this.scripts += 1;
+    const step: Step = { is: 'step', ends: ENDS_WELL.test(name) ? 'ok' : 'any' };
+    if (errors.shown === 'all' && complains(name, args.map(textOf))) step.loud = name;
+    let mayStart = false;
+    if (words.shown !== 'none') {
+      const says = this.says(node, texts);
+      if (says) step.says = says;
+      this.where.show(node, { ...started, program: name }, this.around);
+      const document = node.documents[0]?.text ?? '';
+      const script = this.changes.textRunBy(name, args, document, this.shell.here);
+      const { reports } = this.where;
+      const tells = mayTell(started, node, { reports, taken: this.shell.taken, script });
+      if (tells) this.tellers.push({ step, tells, by: program, into: words.into });
+      this.told = both(this.told, tells);
+      mayStart = tells === 'program' || (tells !== undefined && script !== undefined);
+    }
+    this.noteScript(step, node, mayStart);
+    return step;
+  }
+
+  /** The plan of a script of the shell that a step runs, where the command holds its text. */
+  private textRunBy(
+    { program, args }: Started,
+    node: Node,
+    texts: readonly string[],
+  ): Plan | undefined {
+    if (texts[0] === 'eval') {
+      const text = texts.slice(1).join(' ');
+      return isOnlyValues(text) ? undefined : this.text(text, node);
+    }
+    const { here } = this.shell;
+    if (!SHELL.test(nameIn(program))) {
+      const own = this.changes.scriptIn({ text: program, raw: program, place: 0 }, here);
+      return own !== undefined && isOfShell(own) ? this.text(own, node, []) : undefined;
+    }
+    const at = args.findIndex(({ raw }) => /^-[a-z]*c$/.test(raw));
+    const options = args.slice(0, at + 1).map(textOf);
+    const file = args.find(({ raw }) => !raw.startsWith('-'));
+    const [document] = node.documents;
+    const text =
+      at >= 0
+        ? args[at + 1]?.text
+        : file
+          ? this.changes.scriptIn(file, here)
+          : // Another shell put the values into it before this one reads it.
+            document?.isFilled && document.text.includes('$')
+            ? document.text + LOST
+            : document?.text;
+    return text === undefined || isOnlyValues(text) ? undefined : this.text(text, node, options);
+  }
+
+  /** What a shell reads that stands in the command as a text. `options`: it is one of its own. */
+  private text(text: string, node: Node, options?: readonly string[]): Plan {
+    this.hasTexts = true;
+    const whole = plain(text).replaceAll(LOST, '');
+    const from = this.command.indexOf(whole, node.place);
+    const at = from < 0 ? this.command.indexOf(whole) : from;
+    const read = readShell(whole, Math.max(at, 0));
+    this.isDamaged ||= read.damaged || !isToldWhole(text);
+    const place = at < 0 ? (this.around.place ?? node.place) : undefined;
+    return this.called({ place }, () => {
+      if (!options) return this.script(read);
+      const body = this.apart(() => {
+        this.shell = this.fresh(this.shell.here);
+        this.set(options);
+        return this.within({ isWaited: false }, () => this.script(read));
+      });
+      return { is: 'shell', body };
+    });
+  }
+
+  /** Notes what a step changes, or the file into which all of a block prints. */
+  private noteWork(plan: Plan, node: Node, here = this.shell.here): Plan {
+    const { files, unread } = this.changes.of(node, here);
+    const git = plan.is === 'step' ? gitWorkOf(node) : undefined;
+    if (files.length + unread.length === 0 && !git) return plan;
+    const isLate = plan.is === 'step' && plan.check !== undefined && node.outputs.length > 0;
+    this.works.push({
+      ...{ files, unread },
+      ...(git ? { git } : {}),
+      ...(isLate ? { late: true } : {}),
+    });
+    const work = this.works.length - 1;
+    // What the only step of a block changes is a work of its own.
+    if (plan.work !== undefined) return { is: 'list', items: [{ plan, joint: '' }], work };
+    plan.work = work;
+    return plan;
+  }
+
+  /**
+   * Notes the header of a script, `> shop@1.0.0 test`: npm and pnpm print it before they run one.
+   * `mayStart`: this step may run scripts that the command does not name.
+   */
+  private noteScript(step: Step, node: Node, mayStart: boolean): void {
+    const { words, isInLoop, isBeside } = this.around;
+    const name = scriptOf(node, step.check !== undefined);
+    if (name !== undefined && words.shown === 'all' && !isInLoop && !isBeside) {
+      // Its own `pretest` runs before `test`. Without a name in package.json there is none in the line.
+      const line = `> (?:\\S*@\\S* )?(?:pre)?${literally(name)}(?: /.*)?`;
+      step.begins = { line, ...(this.begun ? { behind: this.begun } : {}) };
+      if (this.begun && !this.begun.includes(line))
+        this.begun = this.begun.length < MAX_SCRIPTS ? [...this.begun, line] : undefined;
+    } else if (mayStart) this.begun = undefined;
+  }
+
+  private idOf(plan: Plan): number {
+    this.ids += plan.id === undefined ? 1 : 0;
+    plan.id ??= this.ids;
+    return plan.id;
+  }
+
+  /** The status that a word stands for: `$?`, `${PIPESTATUS[0]}`, `$code`. */
+  private status(text: string): Status | undefined {
+    if (!text.startsWith(VAR) || text.indexOf(END) !== text.length - 1) return undefined;
+    const name = text.slice(1, -1);
+    if (name === '?') return 'last';
+    const index = Number(/^pipestatus (\d)$/.exec(name)?.[1]);
+    if (!(index > 0)) {
+      const value = this.shell.known.get(name);
+      return value && !('text' in value) ? value : undefined;
+    }
+    const { before } = this;
+    const plan = before?.is === 'pipe' ? before.parts[index - 1] : index === 1 ? before : undefined;
+    return plan && { of: this.idOf(plan) };
+  }
+
+  private leave(how: 'exit' | 'return', text: string | undefined): Plan {
+    if (text === undefined) return { is: 'leave', how, code: 'last' };
+    if (/^\d+$/.test(text)) {
+      const number = Number(text) % 256;
+      return { is: 'leave', how, code: number === 0 ? 'ok' : 'bad', number };
+    }
+    const code = this.status(text) ?? 'any';
+    if (typeof code === 'string') return { is: 'leave', how, code };
+    // In a loop each round has a status of its own.
+    if (this.around.isInLoop) return { is: 'leave', how, code: 'any' };
+    this.handed.push('of' in code ? code.of : code.kept);
+    return { is: 'leave', how, code };
+  }
+
+  private asksFor([, status = '', sign = '', number, end = '']: readonly string[]): Partial<Step> {
+    const found = number === '0' && /^\]{0,2}$/.test(end) ? this.status(status) : undefined;
+    const zero = /^(?:-eq|==?)$/.test(sign);
+    if (!found || !(zero || /^(?:-ne|!=|-gt)$/.test(sign))) return {};
+    return { asks: { status: found, zero } };
+  }
+
+  private set(words: readonly string[]): void {
+    let { stops, pipefail } = this.shell;
+    for (const [index, word] of words.entries()) {
+      if (!/^[-+][a-z]+$/.test(word)) continue;
+      const isOn = word.startsWith('-');
+      const name = word.endsWith('o') ? words[index + 1] : '';
+      if (word.includes('e') || name === 'errexit') stops = isOn;
+      if (name === 'pipefail') pipefail = isOn;
+    }
+    this.shell = { ...this.shell, stops, pipefail };
+  }
+
+  private move(program: string, texts: readonly string[]): void {
+    const { here, back } = this.shell;
+    const target = texts.find((text) => !/^-./.test(text)) ?? '~';
+    const path = program === 'popd' ? undefined : this.valueOf(target);
+    const folder =
+      target === '-' ? back : path === undefined ? null : resolveFolder(here, plain(path));
+    this.shell = { ...this.shell, here: folder, back: here };
+  }
+
+  /** What `echo` prints, when that is one line. */
+  private says({ inside }: Node, [program, ...texts]: readonly string[]): Step['says'] {
+    const text = lineOf(program ?? '', texts);
+    if (text === undefined || text.trim() === '' || text.length > MAX_VALUE) return undefined;
+    // The shell makes other words of `{a,b}`, and `echo` another letter of `\t`.
+    if (/[\\\n]/.test(text) || text.includes(OPEN) || IS_HIDDEN.test(text)) return undefined;
+    const { words, isBeside } = this.around;
+    let status: Status | undefined;
+    let isMany = false;
+    let hasLetters = false;
+    const pieces = text.split(PIECES).filter(Boolean);
+    const line = pieces.map((piece, index) => {
+      if (piece === LOST || piece === STAR || piece === SET) return '.*?';
+      if (!piece.startsWith(VAR)) {
+        hasLetters ||= piece.trim() !== '';
+        return literally(plain(piece));
+      }
+      let found = this.status(piece);
+      // What runs in `$( )` has a status too, which `$?` behind it stands for.
+      if (found === 'last' && inside.length > 0)
+        found = index <= 1 && this.before ? { of: this.idOf(this.before) } : undefined;
+      if (!found) return '.*?';
+      isMany ||= status !== undefined;
+      status = found;
+      return '(\\d*)';
+    });
+    // Any line could be one that holds nothing but values.
+    const isNumber = pieces.length === 1 && status !== undefined;
+    if (isMany || !(hasLetters || isNumber)) return undefined;
+    return {
+      line: isNumber ? '(\\d+)' : line.join(''),
+      ...(status ? { status } : {}),
+      shown: words.shown,
+      ...(isBeside ? { behind: true } : {}),
+    };
+  }
+}
+
+const A_VARIABLE = new RegExp(`${VAR}([^${END}]*)${END}`, 'g');
+const PIECES = new RegExp(`(${VAR}[^${END}]*${END}|[${LOST}${STAR}${SET}])`);
+/** A text that was written before is the worse one of the two to take for a result. */
+const both = (one: Teller | undefined, other: Teller | undefined) =>
+  one === 'text' ? one : (other ?? one);
+
+/** The names with one more, or without one. */
+function noted<T>(names: ReadonlyMap<string, T>, name: string, value: T | undefined) {
+  if (value === undefined && !names.has(name)) return names;
+  const out = new Map(names);
+  out.delete(name);
+  if (value === undefined) return out;
+  const [oldest] = out.size < MAX_NAMES ? [] : out.keys();
+  if (oldest !== undefined) out.delete(oldest);
+  return out.set(name, value);
+}
+
+/** The names that a loop gives another value in each round. */
+function* namesSetIn(loop: Node): Generator<string> {
+  for (const { kind, words } of nodesOf({ items: [{ node: loop, joint: '' }] })) {
+    if (kind === 'for' && words[0]) yield textOf(words[0]);
+    for (const { text } of words) {
+      const name = ASSIGNMENT.exec(text)?.[1];
+      if (name) yield name;
+    }
+  }
+}
+
+/** Whether nothing behind it runs. */
+const leaves = (plan: Plan): boolean =>
+  plan.is === 'leave' ||
+  (plan.is === 'list' &&
+    plan.items.some(({ plan: one, joint }, i) => {
+      const reached = plan.items[i - 1]?.joint;
+      return joint !== '&' && reached !== '&&' && reached !== '||' && leaves(one);
+    }));
+
+/** `set -e` does not look at what goes on behind the shell, at `!`, or at the end of a block. */
+const mayStop = ({ not, kind }: Node, joint: Joint): boolean =>
+  !not && joint !== '&' && /^(?:step|pipe|shell)$/.test(kind);
+
+/** The script that a package manager runs, if it says so before it begins. */
+function scriptOf({ words }: Node, isCheck: boolean): string | undefined {
+  const { program = '', args = [] } = startedBy(words) ?? {};
+  if (!/^p?npm$/.test(program)) return undefined;
+  if (words.some(({ raw }) => /^(?:-s|--silent|--loglevel(?:=.*)?)$/.test(raw))) return undefined;
+  const [first = '', second] = args.map(textOf);
+  if (/^run(?:-script)?$/.test(first)) return second;
+  // `pnpm lint` runs a script of that name.
+  return first === 'test' || (program === 'pnpm' && isCheck) ? first : undefined;
+}
+
+/** The words of `echo` and `printf` as one line. Undefined: it is none, or another program. */
+function lineOf(program: string, texts: readonly string[]): string | undefined {
+  if (program === 'echo') return /^-\w+$/.test(texts[0] ?? '') ? undefined : texts.join(' ');
+  if (program !== 'printf') return undefined;
+  const [form = '', ...values] = texts;
+  const parts = form.split(/%[sd]/);
+  if (!form.endsWith('\\n') || parts.length - 1 !== values.length) return undefined;
+  return parts
+    .map((part, i) => part + (values[i] ?? ''))
+    .join('')
+    .slice(0, -2);
+}

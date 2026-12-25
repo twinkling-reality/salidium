@@ -161,6 +161,10 @@ export function mayTell(
   return has(words.slice(0, 2), /^logs?$/) ? 'text' : 'program';
 }
 
+/** Whether a program prints the lines of the files that it is given. */
+export const showsLines = (program: string): boolean =>
+  Object.hasOwn(SHOWS_FILES, program) && !/^(?:tee|tr)$/.test(program);
+
 /** `grep` puts a number before each line, or prints none of them. */
 const NUMBERS_LINES = /^-[a-zA-Z]*?[nclLq]|^--(?:line-number|count|files-with|quiet)/;
 /** It puts the name of the file before each line, and with the second it does not. */
@@ -331,6 +335,12 @@ export const letsAllThrough = ({ program, words }: Pick<Filter, 'program' | 'wor
   /^(?:tee|sort|less|more)$/.test(program) ||
   // With an option they number the lines, or leave some out.
   (/^(?:cat|uniq)$/.test(program) && !words.some((word) => /^-./.test(word)));
+
+/** Whether a program lets no line through: it counts them, or only answers. */
+export const letsNoneThrough = ({ program, words }: Pick<Filter, 'program' | 'words'>): boolean =>
+  program === 'wc' ||
+  (/^(?:[ef]?grep|rg)$/.test(program) &&
+    has(words, /^-[a-zA-Z]*[clLq]|^--(?:count|files-with|quiet|silent)/));
 
 /**
  * Whether the end of a check can be read for sure although these programs stand behind it: that it

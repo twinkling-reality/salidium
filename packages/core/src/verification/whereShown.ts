@@ -1,0 +1,248 @@
+import { END, type Node, nodesOf, plain, type Script, VAR, type Word } from '../shell/readShell.ts';
+import {
+  type Filter,
+  isDirect,
+  type PlannedCheck,
+  type Shown,
+  type Started,
+  startedBy,
+} from './checkTable.ts';
+import { letsNoneThrough, nameOfReport, SAYS_BESIDE, showsLines } from './whoPrinted.ts';
+
+/*
+ * Where that goes which the steps of a command print. Of `npm test | tail -5` a part comes into the
+ * record. Of `npm test > out.log` nothing does, until `tail -5 out.log` shows a part of it.
+ */
+
+/** Where a step prints, or where it complains. */
+export interface Stream {
+  shown: Shown;
+  /** The programs behind it in its pipes. */
+  through: readonly Filter[];
+  into: readonly Target[];
+}
+
+/** What a step says, and of what it complains. */
+export interface Streams {
+  words: Stream;
+  errors: Stream;
+}
+
+/** A file or a variable into which a step prints. */
+interface Target {
+  /** The last part of its path, or the variable as the reader writes it. */
+  name: string;
+  /** The programs before it in the pipe. */
+  through: readonly Filter[];
+  /** Only one step prints into it. */
+  alone: boolean;
+}
+
+export const RECORD: Stream = { shown: 'all', through: [], into: [] };
+
+/** Of a longer pipe nobody says what comes through. */
+const MAX_PARTS = 50;
+const NOBODY_KNOWS: Filter = { program: '', words: [], alone: false };
+
+const least = (a: Shown, b: Shown): Shown =>
+  (['none', 'later', 'cut'] as const).find((one) => one === a || one === b) ?? 'all';
+
+export class WhereShown {
+  /** Files and variables into which checks print or report. */
+  readonly reports = new Set<string>();
+
+  private readonly command: string;
+  private readonly tree: Script;
+  /** Where checks print that no step has shown yet. */
+  private waiting: Array<Target & { check: PlannedCheck }> = [];
+  private names: Record<'files' | 'variables' | 'written', ReadonlyMap<string, number>> | undefined;
+
+  constructor(command: string, tree: Script) {
+    this.command = command;
+    this.tree = tree;
+  }
+
+  /** Where a step or a block prints. `around`: where the part of the command prints that holds it. */
+  of(node: Node, around: Streams): Streams {
+    let { words, errors } = around;
+    if (node.joined) errors = words;
+    if (!node.noWords && !node.noErrors) return { words, errors };
+    const names = node.outputs
+      .map(({ text }) => nameOfReport(plain(text)))
+      .filter((name) => !name.startsWith('/dev/'));
+    const shown = names.some((name) => this.isNamedAgain(name)) ? 'later' : 'none';
+    const into = names.map((name) => this.target(name, [], isOneStep(node)));
+    if (node.noWords) words = { shown: least(words.shown, shown), through: [], into };
+    if (node.noErrors) errors = { shown: least(errors.shown, shown), through: [], into };
+    return { words, errors };
+  }
+
+  /** Where each part of a pipe prints. `end`: where the last one does. */
+  ofPipe(nodes: readonly Node[], end: Stream): Stream[] {
+    const filters = nodes.length > MAX_PARTS ? [] : nodes.map(filterOf);
+    return nodes.map((_, index) => {
+      if (index === nodes.length - 1) return end;
+      let alone = true;
+      const behind = filters.slice(index + 1).map((filter, i) => {
+        alone &&= isOneStep(nodes[index + i]);
+        return { ...filter, alone };
+      });
+      return this.through(behind.length > 0 ? behind : [NOBODY_KNOWS], end);
+    });
+  }
+
+  private through(behind: readonly Filter[], end: Stream): Stream {
+    const files = behind.flatMap(({ program, words, alone }, i) =>
+      program === 'tee'
+        ? words
+            .filter((word) => !word.startsWith('-'))
+            .map((word) => this.target(nameOfReport(word), behind.slice(0, i), alone))
+        : [],
+    );
+    // Only these let every line through, and each where it stood.
+    const isWhole = behind.every(
+      ({ program, words }) => program === 'tee' || (program === 'cat' && words.length === 0),
+    );
+    const shown = behind.some(letsNoneThrough)
+      ? 'none'
+      : isWhole
+        ? end.shown
+        : least(end.shown, 'cut');
+    const isLater = shown === 'none' && files.some(({ name }) => this.isNamedAgain(name));
+    return {
+      shown: isLater ? 'later' : shown,
+      through: [...behind, ...end.through],
+      into: [
+        ...files,
+        ...end.into.map((one) => ({ ...one, through: [...behind, ...one.through] })),
+      ],
+    };
+  }
+
+  /** Where the steps in the `$( )` of a step print. `name`: the variable that takes only that. */
+  ofValue(inner: Script, name: string | undefined): Stream {
+    if (name === undefined) return { shown: 'later', through: [], into: [] };
+    const target = { name: `${VAR}${name}${END}`, through: [], alone: isOneStep(inner.items) };
+    // It has another value from here on.
+    this.waiting = this.waiting.filter((one) => one.name !== target.name);
+    return {
+      shown: this.isNamedAgain(name) ? 'later' : 'none',
+      through: [],
+      into: [target],
+    };
+  }
+
+  /** Notes where the result of a check goes that prints there. */
+  note(check: PlannedCheck, words: readonly Word[], streams: Streams): void {
+    const { shown, through, into } = streamOf(check, streams);
+    check.shown = shown;
+    if (through.length > 0) check.through = through;
+    if (shown === 'later') this.waiting.push(...into.map((one) => ({ ...one, check })));
+    for (const { name } of [...streams.words.into, ...streams.errors.into]) this.reports.add(name);
+    for (const name of reportsOf(words)) this.reports.add(name);
+  }
+
+  /** A step that shows the file or the variable of a check shows what that check said. */
+  show({ input }: Node, { program, args }: Started, { words }: Streams): void {
+    const isEcho = /^(?:echo|printf|print)$/.test(program);
+    if (words.shown === 'later' || !(isEcho || showsLines(program))) return;
+    const nameOf = ({ text }: Word) => (isEcho ? text : nameOfReport(plain(text)));
+    const names = new Set([...args, ...(input ? [input] : [])].map(nameOf));
+    const [only, another] = this.waiting.filter(({ name }) => names.has(name));
+    // In a loop each round prints into it anew.
+    if (!only || another || only.check.again) return;
+    const { check, name, alone } = only;
+    const rest = args.filter((word) => nameOf(word) !== name).map(({ text }) => plain(text));
+    const filter: Filter = isEcho
+      ? { program: 'cat', words: [], alone }
+      : { program, words: rest, alone };
+    if (letsNoneThrough(filter)) return;
+    check.through = [...only.through, filter, ...words.through];
+    check.shown = 'cut';
+    this.waiting = this.waiting.filter((one) => one.check !== check);
+  }
+
+  private target(name: string, through: readonly Filter[], isAlone: boolean): Target {
+    return { name, through, alone: isAlone && this.namesIn().written.get(name) === 1 };
+  }
+
+  /** Whether the command names a file or a variable a second time, so that a step may show it. */
+  private isNamedAgain(name: string): boolean {
+    const { files, variables } = this.namesIn();
+    const isVariable = !/\W/.test(name) && (variables.get(name) ?? 0) > 1;
+    return isVariable || (files.get(asWritten(name)) ?? 0) > 1;
+  }
+
+  /** How often each name stands in the command, and how many steps print into it. */
+  private namesIn() {
+    if (this.names) return this.names;
+    const targets = [...nodesOf(this.tree)].flatMap(({ words, outputs }) =>
+      words[0]?.text === 'tee' ? [...outputs, ...words.slice(1)] : outputs,
+    );
+    this.names = {
+      files: countOf((this.command.match(IN_PATHS) ?? []).map(asWritten)),
+      variables: countOf(this.command.match(/[A-Za-z_]\w*/g) ?? []),
+      written: countOf(targets.map(({ text }) => nameOfReport(plain(text)))),
+    };
+    return this.names;
+  }
+}
+
+const A_VARIABLE = new RegExp(`${VAR}([^${END}]*)${END}`, 'g');
+/** The paths in a text, where `$name` and `${name}` belong to them. */
+const IN_PATHS = /(?:\$\{\w+\}|[^\s"'`/;|&<>(){}=])+/g;
+
+/** The last part of a path, with its variables as they are written most of the time. */
+const asWritten = (path: string) =>
+  path
+    .slice(path.lastIndexOf('/') + 1)
+    .replace(A_VARIABLE, '$$$1')
+    .replace(/\$\{(\w+)\}/g, '$$$1');
+
+function countOf(names: readonly string[]): ReadonlyMap<string, number> {
+  const out = new Map<string, number>();
+  for (const name of names) out.set(name, (out.get(name) ?? 0) + 1);
+  return out;
+}
+
+/** Whether only one step prints there. Of a pipe that is the last one. */
+function isOneStep(part: Node | Script['items'] | undefined): boolean {
+  if (!part) return false;
+  if (Array.isArray(part)) return part.length === 1 && isOneStep(part[0]?.node);
+  const { kind, parts } = part;
+  return (
+    kind === 'step' || ((parts.length === 1 || kind === 'pipe') && isOneStep(parts.at(-1)?.items))
+  );
+}
+
+/** A part of a pipe, as what it lets through of the part before it. */
+function filterOf({ kind, words }: Node): Omit<Filter, 'alone'> {
+  const { program = '', args = [] } = (kind === 'step' && startedBy(words)) || {};
+  return {
+    program: program.slice(program.lastIndexOf('/') + 1),
+    words: args.map(({ text }) => plain(text)),
+  };
+}
+
+/** Where the result of a check goes, which is only a part of what it prints. */
+function streamOf(check: PlannedCheck, { words, errors }: Streams): Stream {
+  if (SAYS_BESIDE.test(check.runner)) return errors;
+  if (words.shown !== 'none')
+    // Without its complaints an output is only a part.
+    return { ...words, shown: least(words.shown, errors.shown === 'all' ? 'all' : 'cut') };
+  // Which runner a script starts is not known, and some print their result beside the words.
+  const isHidden = isDirect(check) || errors.shown === 'none';
+  return isHidden ? words : { ...errors, shown: least(errors.shown, 'cut') };
+}
+
+/** Options of runners that name a file for the report. */
+const REPORT =
+  /^--?(?:outputFile(?:\.\w+)?|output-file|junit-?xml|coverprofile|cpuprofile|memprofile|report-file|o)(?:=(.+))?$/i;
+
+function* reportsOf(words: readonly Word[]): Generator<string> {
+  for (const [index, { text }] of words.entries()) {
+    const [all, inline] = REPORT.exec(plain(text)) ?? [];
+    const next = words[index + 1];
+    if (all && (inline || next)) yield nameOfReport(inline ?? plain(next?.text ?? ''));
+  }
+}

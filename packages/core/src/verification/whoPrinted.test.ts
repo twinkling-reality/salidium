@@ -6,10 +6,12 @@ import {
   ALWAYS_SAYS,
   endsWell,
   hasFailures,
+  letsNoneThrough,
   mayTell,
   nameOfReport,
   saysItBroke,
   showsEnd,
+  showsLines,
   type Teller,
 } from './whoPrinted.ts';
 
@@ -328,6 +330,26 @@ describe('whether a failure would have come through', () => {
 it('knows the runners that end every run with a result', () => {
   expect(['vitest', 'go', 'cargo'].every((runner) => ALWAYS_SAYS.test(runner))).toBe(true);
   expect(['tsc', 'eslint', 'biome', 'npm-script'].some((one) => ALWAYS_SAYS.test(one))).toBe(false);
+});
+
+describe('a program that lets no line through', () => {
+  it.each(['wc -l', 'grep -c ok', 'grep -qi "fail 0"', 'rg --count ok', 'grep -El a'])(
+    '%s',
+    (command) => {
+      const [program = '', ...words] = command.split(' ');
+      expect(letsNoneThrough({ program, words })).toBe(true);
+    },
+  );
+
+  it.each(['tail -5', 'grep -i ok', 'cat', 'sort -c', 'grep -A 3 -E fail'])('not %s', (command) => {
+    const [program = '', ...words] = command.split(' ');
+    expect(letsNoneThrough({ program, words })).toBe(false);
+  });
+});
+
+it('knows the programs that print the lines of a file', () => {
+  const programs = ['cat', 'tail', 'grep', 'sed', 'tee', 'tr', 'rm', 'wc', 'node'];
+  expect(programs.filter(showsLines)).toEqual(['cat', 'tail', 'grep', 'sed']);
 });
 
 describe('words that say that a program broke', () => {
