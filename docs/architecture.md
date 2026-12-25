@@ -414,9 +414,13 @@ and the cleaning is stopped between them, the second one keeps the value.
 
 Of an output that is withheld, the lines that say how a step ended stay. Of a line that begins with
 something else, such as the last line of a file without a line end, only that part stays. In what
-stays, every word is hidden that is neither in the command nor usual in such a message, unless it is
-needed to tell how the step ended, because programs quote what they could not use (`export: 'x': not
-a valid identifier`). Where no part of the output tells the same as the whole, nothing of it stays.
+stays, every word is hidden that is neither in the command nor usual in such a message, because
+programs quote what they could not use (`export: 'x': not a valid identifier`). A number stays when it
+stands alone and is short, or in a form that programs print, such as `0.31s` and `(3,1)`. This holds
+also where such a word is needed to tell how the step ended. Then nothing of the output stays, and
+where the exit code alone would tell of another end, it is stored as not known: the output of a failed
+test can stand beside an exit code of 0 that a pipe gave.
+`packages/core/src/redaction/hidingWins.test.ts` asks this of made-up commands.
 A line in which a shell complains of a line of a sensitive file (`.env: line 3: x: command not found`,
 as `source .env` prints it) keeps only such words in every output.
 
@@ -440,8 +444,9 @@ stored as a step without its text and without its output. The steps beside it st
 What is withheld never changes what a session says was done. Which files a command changed, which
 checks it ran and how they ended are read from the original command and from what is left, and where
 they differ, less is hidden: a word of a script stays when it is part of the name of a changed file,
-and so do the lines of a withheld output that say how a check ended. Only a text that is itself what
-the file gets goes in any case. A `tee` into a file of settings beside other commands
+and so do the lines of a withheld output that say how a check ended. Two things go in any case: a text
+that is itself what the file gets, and a word of a withheld output that can come from the file. When a
+check needs such a word, its result is not known. A `tee` into a file of settings beside other commands
 keeps the output, without the value of each `NAME=value` line.
 `packages/core/src/redaction/keepsFacts.test.ts` asks this of made-up commands.
 

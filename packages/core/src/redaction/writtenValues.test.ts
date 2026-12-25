@@ -1,6 +1,6 @@
 import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { resultReader, sameFacts } from './facts.ts';
+import { resultReader, sameEnds } from './facts.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
@@ -334,10 +334,13 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(said(command, output)).toBe(output);
   });
 
-  it('and the counts of a check stay where a value is one of them', () => {
+  it('and where a long value is the count of a check, the count goes and the result stays', () => {
     const command = `echo "PIN=48213377" >> .env && npx vitest run`;
     const output = ' Test Files  1 passed (1)\n      Tests  48213377 passed (48213377)\n';
     const { command: kept, result } = stored(command, ended(output));
-    expect(sameFacts(resultReader(command)(ended(output)), resultReader(kept)(result))).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('48213377');
+    const [before, after] = [resultReader(command)(ended(output)), resultReader(kept)(result)];
+    expect(sameEnds(before, after)).toBe(true);
+    expect(after[0]).toMatchObject({ outcome: 'pass', counts: undefined });
   });
 });

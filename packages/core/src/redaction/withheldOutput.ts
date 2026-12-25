@@ -10,42 +10,77 @@ const PARTS = /\[contents suppressed\](?:\s*\[contents suppressed\])+/g;
  * What programs say in the lines that tell how a command ended. All other words can come out of the
  * file: a shell quotes the word that it could not use, and a failed test the value it compared.
  */
-const USUAL_WORDS = new Set(
-  `a able all already an and any are arguments as assignable at bad bash be by cannot cd change
-  changed changes character code command commit contents context cp create dash deletes deletion
-  deletions did directory does doesn duration empty end error errors eval exist exists exit
-  expected fail failed failing failure failures fatal file files filtered finished for found from
-  git has have identifier ignored in info insertion insertions into invalid is it known ksh line
-  lines long main many master match matches measured missing mode move moved mv name near no not
-  number of ok on only operand operation option or other out overwrite parse pass passed passing
-  path paths pathspec pending permission permitted problem problems ran read regular remove
-  removing rename repository result results rm root run running s same seconds sh skipped
-  snapshots source start stat such suite suites syntax t test tests that the there this time to
-  todo too total tsc type under unexpected unknown unmatched usage use valid version warning
-  warnings was were with xcrun zsh`.split(/\s+/),
+export const USUAL_WORDS = new Set(
+  `a able after all already an and any applied are arguments as assertion assertionerror assertions
+  assignable at available bad bash be before bin biome build built but by cancelled cannot cd
+  change changed changes character checked code command commit compiling complete contents context
+  could couldn coverage cp create created dash deletes deletion deletions denied deselected
+  destination determine did directory does doesn duration e404 elifecycle empty end enotcached
+  enotfound eof err_pnpm_no_script err_pnpm_recursive_exec_first_fail
+  err_pnpm_recursive_run_first_fail error errors eval example examples executable executed exist
+  exists exit exited expected fail failed failing failure failures fatal file files filtered
+  finding finished first fix fixed fixes flaky following for found from git gmake has have head
+  identifier ignored in info insertion insertions into invalid is issue issues it known ksh
+  lifecycle line lines local long main make many master match matches measured meet met missing
+  mode modifications module move moved mv name named near no not nothing npm number of ok on only
+  operand operation option or other out override overwrite package parse pass passed passing path
+  paths pathspec pending permission permitted pnpm problem problems protected python python3 ran
+  read recursive regular remove removing rename renaming replace repository required result
+  results rm root rule run running s same script seconds sh skip skipped snapshots source spawn
+  specification staged start stat succeeded successes such suite suites syntax t target targets test tests
+  that the there this threshold time to todo too total ts tsc type under unexpected unknown
+  unmatched usage use usr valid version warning warnings was were while with write xcrun xfailed
+  xpassed yarn zsh ℹ`.split(/\s+/),
 );
 
-/** Whether a word can stay in a line, since it says nothing of what a sensitive file holds. */
-type IsUsual = (chunk: string) => boolean;
+/** Which words can stay in a line, since they say nothing of what a sensitive file holds. */
+interface Usual {
+  is: (chunk: string) => boolean;
+  /** A longer number: a count when a fact is made of it, else it can be a code from the file. */
+  isCount: (chunk: string) => boolean;
+}
 
-function usualIn(command: string): IsUsual {
-  const said = new Set(command.split(/[^\p{L}\p{N}_]+/u).filter((word) => !/^\d/.test(word)));
-  // Programs count, measure and name lines. A longer number can be a code from the file.
-  return (chunk) =>
-    chunk
-      .split(/[^\p{L}\p{N}_]+/u)
-      .every(
-        (word) =>
-          said.has(word) ||
-          USUAL_WORDS.has(word.toLowerCase()) ||
-          /^(?:\d{0,3}|\d+(?:ms|s))$/.test(word),
-      );
+const ESCAPE = String.fromCharCode(27);
+
+/** A number alone, a time, and a place in a file or a script, as programs print them. */
+const PRINTED_NUMBER =
+  /^[^\p{L}\p{N}'"`]*(?:\d{1,3}(?:\.\d{1,2})?|\d{1,4}(?:\.\d{1,3})?(?:ms|s|m|h|%))[^\p{L}\p{N}'"`]*$/u;
+const PLACE = /(?::\d{1,5}){1,2}:?$|\(\d{1,5},\d{1,5}\):?$|(?<=^TS)\d{4,5}:?$/;
+/** `FAILED (failures=1, errors=2)`. In a `.env` no such line has a bracket. */
+const NAMED_COUNT = /^\(?(?:errors|failures|skipped|successes)=\d{1,4}[,)]+$/;
+const COUNT = /^[^\p{L}\p{N}'"`]*\d{4,5}[^\p{L}\p{N}'"`]*$/u;
+
+/** How a program colours its words, which hides nothing and says nothing. */
+const COLOURS = new RegExp(`${ESCAPE}\\[(?:\\d{1,3};?){0,5}m`, 'g');
+
+function usualIn(command: string): Usual {
+  const said = new Set(command.split(/[^\p{L}\p{N}_]+/u));
+  const bare = (chunk: string) => chunk.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '');
+  const named = new Set(command.split(/\s+/).map(bare));
+  const isWord = (word: string) =>
+    USUAL_WORDS.has(word.toLowerCase()) || (said.has(word) && !/^\d/.test(word));
+  const isUsual = (given: string): boolean => {
+    const chunk = given.replace(COLOURS, '');
+    const words = chunk.split(/[^\p{L}\p{N}_]+/u).filter((word) => word !== '');
+    // Only signs: a line of them, or a mark such as `✓` or `>>>`.
+    if (words.length === 0) return chunk.length < 4 || new Set(chunk).size === 1;
+    if (
+      words.every(isWord) ||
+      named.has(bare(chunk)) ||
+      PRINTED_NUMBER.test(chunk) ||
+      NAMED_COUNT.test(chunk)
+    )
+      return true;
+    const place = PLACE.exec(chunk);
+    return place !== null && (chunk.startsWith('TS') || isUsual(chunk.slice(0, place.index)));
+  };
+  return { is: isUsual, isCount: (chunk) => COUNT.test(chunk.replace(COLOURS, '')) };
 }
 
 /**
  * An output that is withheld. What says how a check or a change of the command ended stays, as little
- * as it takes, or a failed test would be one whose result nobody knows. Where no part of it tells the
- * same, nothing stays.
+ * as it takes, or a failed test would be one whose result nobody knows. A word that can be from the
+ * file never stays, whatever it tells. Where the rest does not tell the same, nothing stays.
  */
 export function withheld(
   /** Without what it writes into a sensitive file. */
@@ -59,15 +94,23 @@ export function withheld(
   const facts = read(output);
   const keeps = (one: string) => sameFacts(facts, read(one));
   if (keeps(SUPPRESSED)) return SUPPRESSED;
-  const isUsual = usualIn(command);
+  const usual = usualIn(command);
   const given = output.replace(SUPPRESSED, '');
   // Last as it was printed: a token that is glued to `rm:` takes this word with it.
   const texts = [redact(given), redactLess(given)].flatMap((text) => [withoutValues(text), text]);
   texts.push(given);
   for (const text of new Set(texts)) {
-    const lines = text.split('\n').filter((line) => line !== '' && line !== SUPPRESSED);
+    let lines: string[] | undefined = text
+      .split('\n')
+      .filter((line) => line !== '' && line !== SUPPRESSED);
     if (!keeps(joined(lines))) continue;
-    const told = joined(shortened(needed(lines, read), read, isUsual));
+    // What one line loses, another one may be needed for no longer.
+    for (let before = ''; lines && before !== joined(lines); ) {
+      before = joined(lines);
+      lines = shortened(needed(lines, read), read, usual);
+    }
+    if (!lines) continue;
+    const told = joined(lines);
     for (const kept of [redact(told), redactLess(told)]) if (keeps(kept)) return kept;
   }
   return SUPPRESSED;
@@ -81,17 +124,17 @@ const LINE_OF_A_FILE = /(?:^|\s)([^\s:]{1,1000}):(?:source:)?(?: line )?\d+: /;
  * `source .env` does. It prints nothing of the file but the words that it could not use.
  */
 export function withoutQuotedLines(command: string, output: string): string {
-  let isUsual: IsUsual | undefined;
+  let usual: Usual | undefined;
   return output
     .split('\n')
     .map((line) => {
       const [found, path = ''] = LINE_OF_A_FILE.exec(line) ?? [];
       if (found === undefined || !isSensitivePath(path)) return line;
-      isUsual ??= usualIn(command);
+      usual ??= usualIn(command);
       const from = line.indexOf(found) + found.length;
       return hide(
         line,
-        unusual(line, isUsual).filter(({ at }) => at >= from),
+        unusual(line, usual).filter(({ at }) => at >= from),
       );
     })
     .join('\n');
@@ -117,19 +160,23 @@ function needed(lines: readonly string[], read: (output: string) => Facts): stri
   }
 }
 
-/** The lines with only that part of each which tells a fact. */
+/**
+ * The lines with only that part of each which tells a fact, and without what can be from the file.
+ * Nothing when they do not tell the same without that.
+ */
 function shortened(
   lines: readonly string[],
   read: (output: string) => Facts,
-  isUsual: IsUsual,
-): string[] {
+  usual: Usual,
+): string[] | undefined {
   const facts = read(joined(lines));
   const keeps = (some: readonly string[]) => sameFacts(facts, read(joined(some)));
   const nothing = read(SUPPRESSED);
   const alone = lines.map((line) => {
     const own = read(joined([line]));
-    const tells = (part: string) => sameFacts(own, read(joined([part])));
-    return sameFacts(own, nothing) ? undefined : shorten(line, tells, isUsual);
+    return sameFacts(own, nothing)
+      ? hide(line, unusual(line, usual))
+      : shorten(line, (part) => sameFacts(own, read(joined([part]))), usual);
   });
   // Most lines tell the same alone. The others are read among all of them.
   const taken = new Set(
@@ -142,48 +189,75 @@ function shortened(
     ),
   );
   const out = lines.map((line, i) => (taken.has(i) ? (alone[i] ?? line) : line));
-  for (const [i, line] of out.entries())
-    if (!taken.has(i)) out[i] = shorten(line, (part) => keeps(out.with(i, part)), isUsual);
-  // What a line needs alone, another one may tell as well.
-  const chunks = out.flatMap((line, i) => unusual(line, isUsual).map((chunk) => ({ i, chunk })));
-  const without = (some: typeof chunks) =>
-    out.map((line, i) =>
-      hide(
-        line,
-        some.filter((one) => one.i === i).map(({ chunk }) => chunk),
-      ),
-    );
-  return without(most(chunks, (some) => keeps(without(some))));
+  for (const [i, line] of out.entries()) {
+    if (taken.has(i)) continue;
+    const short = shorten(line, (part) => keeps(out.with(i, part)), usual);
+    if (short === undefined) return undefined;
+    out[i] = short;
+  }
+  return out;
 }
 
 /** The most that can go, found by halves. Only the steps of the whole command bound it. */
 const most = <T>(items: readonly T[], keeps: (some: T[]) => boolean) =>
   mostThatKeeps(items, keeps, Number.POSITIVE_INFINITY);
 
+/** How far before its end the message of a program is looked for in a line. */
+const MESSAGE_WORDS = 60;
+
 /**
- * The part of a line that tells what the whole line does. A file without a line end, or a question
- * that waits for its answer, has the text of another program on the same line.
+ * The part of a line that tells what the whole line does, or nothing when only words tell it that
+ * can be from the file. A file without a line end, or a question that waits for its answer, has the
+ * text of another program on the same line.
  */
-function shorten(line: string, tells: (part: string) => boolean, isUsual: IsUsual): string {
+function shorten(line: string, tells: (part: string) => boolean, usual: Usual): string | undefined {
   const question = questionsOf(line);
+  const asked = hide(question, unusual(question, usual));
   const rest = line.slice(question.length);
-  const from =
-    question !== '' && rest.trim() !== '' && tells(`${question}${PART}`)
-      ? rest.length
-      : beginOf(rest, (at) => tells(`${question}${cut(rest, at)}`), isUsual);
-  if (from === undefined) return '';
-  const short = `${question}${cut(rest, from)}`;
-  const chunks = unusual(short, isUsual);
-  const hidden = most(chunks, (some) => tells(hide(short, some)));
-  // Of a word that has to stay, what is glued to its end can go.
-  const ends = chunks.flatMap((chunk) => {
-    if (hidden.includes(chunk)) return [];
-    const isNeeded = (at: number) => !tells(hide(short, [...hidden, { at, end: chunk.end }]));
-    const at = last(chunk.at, chunk.end, isNeeded) + 1;
-    return at < chunk.end ? [{ at, end: chunk.end }] : [];
-  });
-  const all = hide(short, [...hidden, ...ends]);
-  return tells(all) ? all : hide(short, hidden);
+  if (question !== '' && tells(asked)) return rest.trim() === '' ? asked : `${asked}${PART}`;
+  for (const isCount of [() => false, usual.isCount]) {
+    const hidden = hide(
+      rest,
+      unusual(rest, usual).filter(({ at, end }) => !isCount(rest.slice(at, end))),
+    );
+    const chunks = [...hidden.matchAll(CHUNK)].map(({ index, 0: chunk }) => ({ index, chunk }));
+    const isWord = (nth: number) =>
+      /\p{L}/u.test(chunks[nth]?.chunk ?? '') && chunks[nth]?.chunk !== PART;
+    const place = (nth: number) => chunks[nth]?.index ?? hidden.length;
+    if (tells(`${asked}${hidden}`)) {
+      let nth = last(0, chunks.length, (at) => tells(`${asked}${cut(hidden, place(at))}`));
+      while (nth > 0 && isWord(nth - 1) && tells(`${asked}${cut(hidden, place(nth - 1))}`))
+        nth -= 1;
+      return `${asked}${cut(hidden, place(nth))}`;
+    }
+    // Here the message is glued to the end of the file, or a rule looks at how the line begins.
+    const begins = [...rest.matchAll(/\S+/g)].slice(-MESSAGE_WORDS).reverse();
+    for (const { index, 0: chunk } of begins) {
+      const from = usual.is(chunk) || isCount(chunk) ? 0 : messageIn(chunk, usual);
+      if (from === undefined) continue;
+      const message = rest.slice(index + from);
+      const part = hide(
+        message,
+        unusual(message, usual).filter(({ at, end }) => !isCount(message.slice(at, end))),
+      );
+      for (const before of index + from > 0 ? [PART, ''] : [''])
+        if (tells(`${asked}${before}${part}`)) return `${asked}${before}${part}`;
+    }
+  }
+  return undefined;
+}
+
+/** `zsh:`, `make[1]:`, `(eval):1:`, `/usr/bin/python3:`, `✖`, and a word in colour. */
+const BEGINS_A_MESSAGE = new RegExp(
+  `(?=[(/✓✔✖✗×${ESCAPE}](?!\\d)|\\p{L}[\\p{L}\\p{N}_]*(?:[:[!]|$))`,
+  'gu',
+);
+
+/** Where in a word that is glued together the part begins that a program printed. */
+function messageIn(chunk: string, usual: Usual): number | undefined {
+  for (const { index } of chunk.matchAll(BEGINS_A_MESSAGE))
+    if (index > 0 && usual.is(chunk.slice(index))) return index;
+  return undefined;
 }
 
 interface Chunk {
@@ -191,11 +265,12 @@ interface Chunk {
   end: number;
 }
 
+const CHUNK = /\[contents suppressed\]|(?:(?!\[contents suppressed\])\S)+/g;
+
 /** The words of a line that may be from a sensitive file. */
-function unusual(line: string, isUsual: IsUsual): Chunk[] {
-  return [...line.matchAll(/\[contents suppressed\]|(?:(?!\[contents suppressed\])\S)+/g)].flatMap(
-    ({ 0: chunk, index }) =>
-      chunk === PART || isUsual(chunk) ? [] : [{ at: index, end: index + chunk.length }],
+function unusual(line: string, usual: Usual): Chunk[] {
+  return [...line.matchAll(CHUNK)].flatMap(({ 0: chunk, index }) =>
+    chunk === PART || usual.is(chunk) ? [] : [{ at: index, end: index + chunk.length }],
   );
 }
 
@@ -208,7 +283,9 @@ const hide = (line: string, chunks: readonly Chunk[]) =>
 
 const cut = (text: string, from: number) => {
   const before = text.slice(0, from);
-  return before.trim() === '' ? text : `${PART}${/\s$/.test(before) ? ' ' : ''}${text.slice(from)}`;
+  return before.trim() === ''
+    ? text
+    : `${PART}${/\s$/.test(before) ? ' ' : ''}${text.slice(from)}`.replace(PARTS, PART);
 };
 
 /** The last place at which something holds, found by halves. It holds at `from`, and not at `to`. */
@@ -220,25 +297,4 @@ function last(from: number, to: number, holds: (at: number) => boolean): number 
     else no = at;
   }
   return yes;
-}
-
-/** Where the part of a line begins that tells what the whole line does. */
-function beginOf(
-  text: string,
-  tells: (from: number) => boolean,
-  isUsual: IsUsual,
-): number | undefined {
-  const chunks = [...text.matchAll(/\S+/g)].map(({ index, 0: chunk }) => ({ index, chunk }));
-  const place = (nth: number) => chunks[nth]?.index ?? text.length;
-  let nth = last(0, chunks.length, (at) => tells(place(at)));
-  const { index, chunk } = chunks[nth] ?? { index: 0, chunk: '' };
-  if (!isUsual(chunk)) {
-    const at = last(index, index + chunk.length, tells);
-    // A number that is glued to a value is not the one that the program printed.
-    if (at > index && /\d/.test(text[at] ?? '') && !isUsual(text.slice(index, at)))
-      return undefined;
-    if (at > index) return at;
-  }
-  while (nth > 0 && isUsual(chunks[nth - 1]?.chunk ?? '')) nth -= 1;
-  return place(nth) === index || tells(place(nth)) ? place(nth) : index;
 }
