@@ -390,6 +390,48 @@ describe('cleaning stored history with the current redaction rules', () => {
     expect(text).toContain('added A=[contents suppressed');
   });
 
+  it('waits for the result of a command, and no longer than 500 events', async () => {
+    const id = 'claude-code:waits';
+    const command = `V=${HUNK}; echo "A=$V" >> .env; ./serve`;
+    const first = { ...(sessionEvents(id, 0)[1] as object), id: `${id}#w`, seq: 0 };
+    const { turnId: _t, prompt: _p, ...common } = first as Record<string, unknown>;
+    const events = [
+      {
+        ...common,
+        kind: 'tool.called',
+        callId: 'w',
+        toolName: 'Bash',
+        input: { kind: 'command', command },
+        title: 'Run it',
+      },
+      ...Array.from({ length: 560 }, (_, i) => ({
+        ...common,
+        id: `${id}#m${i}`,
+        seq: i + 1,
+        kind: 'agent.message',
+        text: `Step ${i}`,
+        phase: 'commentary',
+      })),
+    ] as unknown as StoredEvent[];
+    const store = new SqliteStore(join(newHome(), 'salidium.db'));
+    store.insertEvents(events);
+    store.upsertSession({ ...(blank(id) as object), latestSeq: 560 } as never);
+    const said = () => JSON.stringify(store.eventsAfter(id, -1, 0));
+    const written: number[] = [];
+    const cleaning = clean(store, {
+      sliceMs: -1,
+      yieldToLoop: async () => {
+        const { afterSeq = -1, session } = store.historyCleaning() ?? {};
+        if (session === id && !said().includes(HUNK)) written.push(afterSeq);
+      },
+    });
+    cleaning.start();
+    await cleaning.settled();
+    store.close();
+    expect(written[0]).toBeGreaterThanOrEqual(499);
+    expect(written[0]).toBeLessThan(520);
+  });
+
   it('hides a command that it cannot read, and cleans the rest of its session', async () => {
     const id = 'claude-code:deep';
     const command = (text: string) => ({ kind: 'command' as const, command: text });

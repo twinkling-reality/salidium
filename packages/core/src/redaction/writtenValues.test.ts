@@ -4,6 +4,7 @@ import { resultReader, sameFacts } from './facts.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
+import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
 
 const base = {
@@ -64,6 +65,116 @@ const said = (command: string, output: string, code = 0) => {
 };
 
 const python = `python3 - <<'PY'\ntext = "ROUTE=mango12345"\nopen(".env","a").write(text)\nprint("added", text)\nPY`;
+
+/** One row for each condition of the rule, so that none can go without a red test. */
+describe('what is taken out of an output', () => {
+  const heredoc = (...lines: string[]) => `cat > .env <<'E'\n${lines.join('\n')}\nE`;
+  it.each<[name: string, command: string, output: string, kept: string]>([
+    [
+      'the known part of another address',
+      'echo "DB=postgres://app:mango12345@db:5432/app" >> .env && npm run migrate',
+      'error at redis://x:mango12345@cache:6379',
+      `error at redis://x:${SUPPRESSED}@cache:6379`,
+    ],
+    [
+      'the parts of a password at a slash',
+      'echo "DB_PASSWORD=ab12cd/mangotree" >> .env && ./show',
+      'saw mangotree here',
+      `saw ${SUPPRESSED} here`,
+    ],
+    [
+      'the longest of several phrases with the same start',
+      heredoc('A=four mango', 'B=four mango trees'),
+      'it is four mango trees',
+      `it is ${SUPPRESSED}`,
+    ],
+    [
+      'a phrase behind a second name',
+      heredoc('A=b=two words here'),
+      'b=two words here',
+      `b=${SUPPRESSED}`,
+    ],
+    [
+      'the new value of a replacement, up to its slash',
+      "sed -i '' 's/BANNER=.*/BANNER=two words here/' .env",
+      'two words here',
+      SUPPRESSED,
+    ],
+    [
+      'a password of six letters',
+      'echo "DB_PASSWORD=mangos" >> .env && ./show',
+      'with mangos',
+      `with ${SUPPRESSED}`,
+    ],
+    [
+      'a password whose name goes on behind that word',
+      'echo "DB_PASSWORD_OLD=mangotree" >> .env && ./show',
+      'was mangotree',
+      `was ${SUPPRESSED}`,
+    ],
+    [
+      'a password with the sign at its end',
+      'echo "DB_PASSWORD=mangos" >> .env && ./show',
+      'with mangos!',
+      `with ${SUPPRESSED}!`,
+    ],
+    [
+      'a password of an ordinary word within an address',
+      'echo "DB_PASSWORD=mangotree" >> .env && ./show',
+      'at postgres://app:mangotree@db/x',
+      `at postgres://app:${SUPPRESSED}@db/x`,
+    ],
+    [
+      'a secret made of small letters and a number, also in a longer word',
+      'echo "API_TOKEN=mango-local1" >> .env && ./show',
+      'x-mango-local1-y',
+      `x-${SUPPRESSED}-y`,
+    ],
+    [
+      'an ordinary word behind the name of its setting only',
+      'echo "STAGE=mango" >> .env && ./show',
+      'STAGE: mango, OTHER: mango',
+      `STAGE: ${SUPPRESSED}, OTHER: mango`,
+    ],
+  ])('%s', (_name, command, output, kept) => {
+    expect(withoutWrittenValues(command, output)).toBe(kept);
+  });
+
+  it.each<[name: string, command: string, output: string]>([
+    ['a word that says nothing', 'echo "DB_PASSWORD=changeme" >> .env', 'please changeme now'],
+    [
+      'the name of a variable',
+      'echo "DB_PASSWORD=$OTHER_VAR" >> .env',
+      'missing $OTHER_VAR and ${OTHER_VAR}',
+    ],
+    ['a word with a variable in it', 'echo "ROUTE=x$OTHER-91a" >> .env', 'missing x$OTHER-91a'],
+    [
+      'what a command makes',
+      'echo "DB_PASSWORD=$(openssl rand -hex 4)" >> .env',
+      'ran $(openssl rand -hex 4)',
+    ],
+    ['the name of a setting', heredoc('MY_SETTING1=x'), 'MY_SETTING1 is unset'],
+    [
+      'a word of the command that goes nowhere',
+      'NOTE="two plain words"; echo "ROUTE=mango12345" > .env',
+      'two plain words',
+    ],
+    [
+      'a word that the command still says',
+      'echo "SUITE=mango12345" >> .env && npx vitest run mango12345',
+      'ran mango12345',
+    ],
+    [
+      'the words of the mark, for a command that was stored before',
+      withoutSensitiveWrites('echo "ROUTE=mango12345" >> .env'),
+      `it is ${SUPPRESSED}, a sensitive file or credential dump`,
+    ],
+    ['a short word with a number', 'echo "SITE=mango12" >> .env', 'at mango12'],
+    ['an ordinary word', 'echo "SITE=mangotrees" >> .env', 'at mangotrees'],
+  ])('but not %s', (_name, command, output) => {
+    expect(withoutWrittenValues(command, output)).toBe(output);
+  });
+});
 
 describe('what a command wrote into a sensitive file goes from its own output', () => {
   it.each([
