@@ -18,12 +18,14 @@ import type {
 } from '@salidium/protocol';
 import {
   besideChecks,
+  besidePass,
   checkableFiles,
   type FileRow,
   isUnchecked,
   lineDelta,
   nothingToCheck,
   type SessionView,
+  sourceOf,
   totalLines,
 } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
@@ -1281,9 +1283,23 @@ export function composeCanvasBrief(
     if (passRun) {
       verEpistemic = passRun.epistemic;
       const byIt = checkableFiles(files).filter((f) => coversFile(passRun, f)).length;
+      const beside = unneeded ? besideChecks(files) : besidePass(view, files);
+      const later = files.filter((f) => f.aside && !f.verifiedAfter);
+      // Of what a command may have changed, no record says when it was edited last.
+      const maybe = view.verified.mayHaveChanged || later.some(sourceOf);
+      const last = later.some((f) => !sourceOf(f)) ? 'code change' : 'edit';
       verSegs.push(
         ...(countedCount > 0
-          ? [{ kind: 'text' as const, text: 'Verified after the final edit by ' }]
+          ? [
+              {
+                kind: 'text' as const,
+                text: maybe
+                  ? `Verified after the last recorded ${last} by `
+                  : beside
+                    ? `Verified after the last ${last} by `
+                    : 'Verified after the final edit by ',
+              },
+            ]
           : []),
         {
           kind: 'token',
@@ -1313,7 +1329,6 @@ export function composeCanvasBrief(
       }
       if (byIt < countedCount)
         verSegs.push({ kind: 'text', text: ` Other checks cover ${countedCount - byIt} more.` });
-      const beside = besideChecks(files);
       if (beside) verSegs.push({ kind: 'text', text: ` ${beside}` });
       const more = unneeded && view.changes.unread?.text;
       if (more) verSegs.push({ kind: 'text', text: ` ${more}` });

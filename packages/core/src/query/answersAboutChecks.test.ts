@@ -430,6 +430,34 @@ describe('the brief', () => {
     expect(brief([A, check])).not.toContain(' ran, but ');
   });
 
+  it('says of a pass what changed after it, or may have', () => {
+    const SED = (file: string) => run(`sed -i '' s/a/b/ ${file}`);
+    const README = edit('README.md');
+    const by = '12/12 tests passed (vitest), covering';
+    const maybe = 'A command may have changed pay.ts after this check.';
+    const tax = 'tax.ts: named by a command, and no recorded check covers it.';
+    for (const [work, says] of [
+      [[A, TESTS], `Verified after the final edit by ${by} all 1 modified file.`],
+      [
+        [A, TESTS, SED('src/pay.ts')],
+        `Verified after the last recorded edit by ${by} all 1 modified file. ${maybe}`,
+      ],
+      [
+        [A, TESTS, README],
+        `Verified after the last code change by ${by} 1 of 2 modified files. README.md changed later.`,
+      ],
+      [
+        [A, TESTS, README, SED('src/pay.ts')],
+        `Verified after the last recorded code change by ${by} 1 of 2 modified files. README.md changed later. ${maybe}`,
+      ],
+      [
+        [A, TESTS, SED('src/tax.ts')],
+        `Verified after the last recorded edit by ${by} 1 of 2 known modified files. ${tax}`,
+      ],
+    ] satisfies [Work[], string][])
+      expect(brief(work)).toContain(says);
+  });
+
   it('speaks of callers only when somebody looked for them', () => {
     expect(brief([A, TESTS])).toContain('No open review items remain; start diff review at');
   });
