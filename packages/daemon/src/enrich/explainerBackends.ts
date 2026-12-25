@@ -1,6 +1,7 @@
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { type ChildProcess, type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { resolveTrustedExecutable, trustedPathEntries } from '@salidium/adapter-kit';
 import {
   type ExplainerBackend as ExplainerBackendSelection,
@@ -69,24 +70,145 @@ function explainerCwd(): string {
 }
 
 /** Helper processes that run now. Each leads its own process group. */
-const running = new Set<ChildProcessWithoutNullStreams>();
+const running = new Set<ChildProcess>();
+/** How long a helper has to end by itself. Killed at once, Claude Code leaves a file behind. */
+const GRACE_MS = 2_000;
+
+/** Whether the signal reached the group: a helper and everything it started. */
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
+  if (child.pid === undefined) return false;
+  try {
+    return process.kill(-child.pid, signal);
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Stops a helper and everything it started. An npm install of Codex is a small wrapper around the
- * real program, and killing the wrapper alone leaves the program running with the prompt.
+ * Ends a helper and everything it started. An npm install of Codex is a small wrapper around the
+ * real program, and ending the wrapper alone leaves the program running with the prompt.
  */
-function killGroup(child: ChildProcessWithoutNullStreams): void {
+async function endGroup(child: ChildProcess): Promise<void> {
   if (child.pid === undefined) return;
-  try {
-    process.kill(-child.pid, 'SIGKILL');
-  } catch {
-    child.kill('SIGKILL');
+  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+    signalGroup(child, signal);
+    const last = performance.now() + GRACE_MS;
+    while (performance.now() < last) {
+      const ended = child.exitCode !== null || child.signalCode !== null;
+      if (ended && !signalGroup(child, 0)) return;
+      await sleep(20);
+    }
   }
 }
 
 // A group of its own no longer gets the interrupt of the terminal the daemon was started in.
 process.once('exit', () => {
-  for (const child of running) killGroup(child);
+  for (const child of running) signalGroup(child, 'SIGKILL');
+});
+
+export interface HelperCall {
+  command: string;
+  args: string[];
+  cwd: string;
+  environment: NodeJS.ProcessEnv;
+  input?: string;
+  timeoutMs: number;
+  /** Its output is refused above that, before it can grow memory or reach JSON parsing. */
+  maxOutputBytes: number;
+  signal?: AbortSignal;
+}
+
+export type HelperEnd =
+  | { how: 'exit'; code: number | null; out: string; err: string }
+  | { how: 'time' }
+  | { how: 'canceled' }
+  | { how: 'too much' }
+  | { how: 'not started'; error: Error };
+
+export interface Helper {
+  /** Known as soon as it is decided, also while the program is still being ended. */
+  end: Promise<HelperEnd>;
+  /** Nothing of it runs any more. */
+  gone: Promise<void>;
+}
+
+/** Starts a program that reads one text and prints one, and leaves nothing of it behind. */
+export function startHelper(call: HelperCall): Helper {
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = spawn(call.command, call.args, {
+      cwd: call.cwd,
+      env: call.environment,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: true,
+    });
+  } catch (error) {
+    return {
+      end: Promise.resolve({ how: 'not started', error: error as Error }),
+      gone: Promise.resolve(),
+    };
+  }
+  running.add(child);
+  let ending: Promise<void> | undefined;
+  const { promise: gone, resolve: allGone } = Promise.withResolvers<void>();
+  const stop = () => {
+    if (ending) return;
+    ending = endGroup(child).finally(() => {
+      running.delete(child);
+      allGone();
+    });
+  };
+  const end = new Promise<HelperEnd>((resolve) => {
+    let out = '';
+    let err = '';
+    let outBytes = 0;
+    const settle = (how: HelperEnd) => {
+      clearTimeout(timer);
+      call.signal?.removeEventListener('abort', cancel);
+      stop();
+      resolve(how);
+    };
+    const cancel = () => settle({ how: 'canceled' });
+    const timer = setTimeout(() => settle({ how: 'time' }), call.timeoutMs);
+    call.signal?.addEventListener('abort', cancel, { once: true });
+    if (call.signal?.aborted) cancel();
+    child.stdout.setEncoding('utf8').on('data', (data: string) => {
+      outBytes += Buffer.byteLength(data);
+      if (outBytes > call.maxOutputBytes) settle({ how: 'too much' });
+      else out += data;
+    });
+    child.stderr.setEncoding('utf8').on('data', (data: string) => {
+      // The end says what went wrong; what comes before it can be the whole prompt.
+      err = (err + data).slice(-MAX_FAILURE_TEXT);
+    });
+    child.on('error', (error) => settle({ how: 'not started', error }));
+    // What it left in the background belongs to nobody, and can hold its output open.
+    child.on('exit', stop);
+    child.on('close', (code) => settle({ how: 'exit', code, out, err }));
+    // A helper that ends before it has read everything says why with its exit code.
+    child.stdin.on('error', () => {});
+    child.stdin.end(call.input);
+  });
+  return { end, gone };
+}
+
+/** Ends every helper that still runs. For a daemon that stops: it waits until they are gone. */
+export async function endHelpers(): Promise<void> {
+  await Promise.all([...running].map(endGroup));
+}
+
+/**
+ * What a helper sees of the environment. Both Claude Code and Codex can fire their configured hooks:
+ * the mark keeps this run out of the record. A package runner puts the bins of the project in front
+ * of the path. The program and its children see only the path on which the program was found.
+ */
+export const helperEnvironment = (
+  environment: NodeJS.ProcessEnv = process.env,
+  untrustedRoots?: readonly string[],
+): NodeJS.ProcessEnv => ({
+  ...environment,
+  PATH: trustedPathEntries({ environment, untrustedRoots }).join(delimiter),
+  SALIDIUM_INTERNAL: '1',
 });
 
 /** Room for a prompt at its limit and what the helper says after it. */
@@ -112,94 +234,47 @@ function failureReason(stderr: string, sent: string): string {
   return FAILURE_REASONS.find(([, says]) => says.test(own))?.[0] ?? 'reason not recognized';
 }
 
-function runProcess(
-  invocation: ProcessInvocation,
+/** Why there is no answer, in fixed words only. */
+function helperFailure(end: HelperEnd, call: HelperCall): Error {
+  if (end.how === 'not started') return end.error;
+  if (end.how !== 'exit')
+    return new Error(
+      {
+        time: `explainer timed out after ${call.timeoutMs}ms`,
+        canceled: 'explainer canceled',
+        'too much': `explainer output exceeded ${call.maxOutputBytes} bytes`,
+      }[end.how],
+    );
+  const reason = failureReason(end.err, call.input ?? '');
+  return new Error(`${basename(call.command)} exited ${end.code}: ${reason}`);
+}
+
+async function runProcess(
+  { command, args, input }: ProcessInvocation,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<string> {
-  let release: () => void;
+  const release = acquireExplainerSlot();
   try {
-    release = acquireExplainerSlot();
-  } catch (error) {
-    return Promise.reject(error);
-  }
-  return new Promise((resolve, reject) => {
-    const path = trustedPathEntries().join(delimiter);
-    let child: ChildProcessWithoutNullStreams;
-    try {
-      child = spawn(invocation.command, invocation.args, {
-        cwd: explainerCwd(),
-        // Both Claude Code and Codex can fire their configured hooks. Never ingest this helper run.
-        // A package runner prepends the current project's bins. The absolute provider command and
-        // its child processes must see only the same trusted PATH used to detect the provider.
-        env: { ...process.env, PATH: path, SALIDIUM_INTERNAL: '1' },
-        stdio: ['pipe', 'pipe', 'pipe'],
-        detached: true,
-      });
-      running.add(child);
-    } catch (error) {
-      release();
-      reject(error);
-      return;
-    }
-    let out = '';
-    let err = '';
-    let outBytes = 0;
-    let settled = false;
-    let timer: NodeJS.Timeout | undefined;
-    const cleanup = () => {
-      // Also after an answer: what the helper left in the background belongs to nobody.
-      killGroup(child);
-      if (timer) clearTimeout(timer);
-      running.delete(child);
-      signal?.removeEventListener('abort', abort);
-      release();
-    };
-    const fail = (error: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(error);
-    };
-    const abort = () => fail(new Error('explainer canceled'));
-    signal?.addEventListener('abort', abort, { once: true });
-    if (signal?.aborted) {
-      abort();
-      return;
-    }
-    timer = setTimeout(
-      () => fail(new Error(`explainer timed out after ${timeoutMs}ms`)),
+    const call: HelperCall = {
+      command,
+      args,
+      cwd: explainerCwd(),
+      environment: helperEnvironment(),
+      input,
       timeoutMs,
-    );
-    child.stdout.on('data', (data) => {
-      outBytes += Buffer.byteLength(data);
-      if (outBytes > MAX_EXPLAINER_OUTPUT_BYTES) {
-        fail(new Error(`explainer output exceeded ${MAX_EXPLAINER_OUTPUT_BYTES} bytes`));
-        return;
-      }
-      out += data;
-    });
-    child.stderr.on('data', (data) => {
-      // The end says what went wrong; what comes before it can be the whole prompt.
-      err = (err + String(data)).slice(-MAX_FAILURE_TEXT);
-    });
-    child.on('error', (error) => {
-      fail(error);
-    });
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (code === 0) resolve(out);
-      else {
-        const reason = failureReason(err, invocation.input ?? '');
-        reject(new Error(`${basename(invocation.command)} exited ${code}: ${reason}`));
-      }
-    });
-    // A helper that ends before it has read everything says why with its exit code.
-    child.stdin.on('error', () => {});
-    child.stdin.end(invocation.input);
-  });
+      maxOutputBytes: MAX_EXPLAINER_OUTPUT_BYTES,
+      signal,
+    };
+    const helper = startHelper(call);
+    const end = await helper.end;
+    // Its place is free only when nothing of it runs any more.
+    await helper.gone;
+    if (end.how === 'exit' && end.code === 0) return end.out;
+    throw helperFailure(end, call);
+  } finally {
+    release();
+  }
 }
 
 export function buildClaudeInvocation(
