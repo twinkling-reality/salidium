@@ -316,7 +316,7 @@ function ChangedFile({ file }: { file: FileLink }) {
         <>
           <Path path={file.relativePath ?? file.path} />
           <span className="sp-note">
-            {linked || (total > 0 ? 'imports no file of this repository' : 'no imports found')}
+            {linked || 'no links to other files found'}
             {role && ', probably a test'}
           </span>
         </>

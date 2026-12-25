@@ -215,6 +215,19 @@ describe('WhereItSits', () => {
     expect(out).toContain('Packages: zod');
   });
 
+  it('says of a file without a link only that none was found, since not every import is followed', () => {
+    const links = sample();
+    const [first, ...rest] = links.files;
+    if (!first) throw new Error('fixture');
+    const packages = first.neighbours.filter((one) => one.nodeKind === 'external-package');
+    expect(packages).toHaveLength(1);
+    for (const neighbours of [[], packages]) {
+      const file = { ...first, neighbours, neighboursTotal: neighbours.length };
+      const out = text(render({ ...links, files: [file, ...rest] }));
+      expect(out).toContain('pay.ts packages/core/src no links to other files found');
+    }
+  });
+
   it('names a rule that has no words yet as the map does, and says when it is not committed', () => {
     const links = sample();
     const [first, ...rest] = links.files;
