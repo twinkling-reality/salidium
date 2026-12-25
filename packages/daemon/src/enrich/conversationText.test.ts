@@ -229,6 +229,37 @@ Then: all are gone
 `);
   });
 
+  it('names the steps that the agent wrote down, with what is still open', async () => {
+    const call = (callId: string, toolName: string, title: string) =>
+      at('10:00:01', 'tool.called', { callId, toolName, title, input: { kind: 'plan' } });
+    const steps = (mode: string) =>
+      at('10:00:02', 'plan.updated', {
+        mode,
+        items: [
+          { id: '1', text: 'Convert the modules', status: 'completed' },
+          { id: '2', text: 'Tell the office', status: 'pending' },
+        ],
+      });
+    const { text } = await conversationText([
+      call('c1', 'TodoWrite', 'Update todo list'),
+      steps('replace'),
+      call('c2', 'TaskCreate', 'Task: Tell the office'),
+      steps('merge'),
+      call('c3', 'ExitPlanMode', 'Present plan'),
+      steps('replace'),
+    ]);
+    expect(text).toBe(`[1] 10:00:01 TodoWrite
+[completed] Convert the modules
+[pending] Tell the office
+
+[2] 10:00:01 TaskCreate
+Task: Tell the office
+
+[3] 10:00:01 ExitPlanMode
+Present plan
+`);
+  });
+
   it('counts a step of a helper once that a hook and its record tell', async () => {
     const { text } = await conversationText([
       at('10:00:01', 'subagent.started', { subagentId: 'a1' }, 'hook'),

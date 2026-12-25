@@ -185,6 +185,8 @@ export async function conversationText(
   const calls = new Map<string, Item>();
   /** Calls that asked the person: what they approved or answered belongs to the request. */
   const askedPerson = new Set<string>();
+  /** The call whose list of steps comes next. */
+  let plan: Item | undefined;
   const helpers = new Map<string, { item: Item; steps: Set<string> }>();
   /** Reports that stand there already, most of them as the result of the call. */
   const reports: string[] = [];
@@ -231,6 +233,7 @@ export async function conversationText(
         calls.set(event.callId, item);
         if (event.input.kind === 'plan' || event.input.kind === 'question')
           askedPerson.add(event.callId);
+        if (event.input.kind === 'plan') plan = item;
         items.push(item);
         break;
       }
@@ -256,6 +259,11 @@ export async function conversationText(
         items.push(item);
         break;
       }
+      case 'plan.updated':
+        // A plan for the person stands whole in the result of its call, with their answer.
+        if (event.mode === 'replace' && plan && plan.kind !== 'ExitPlanMode')
+          plan.text = event.items.map(({ status, text }) => `[${status}] ${text}`).join('\n');
+        break;
       case 'subagent.ended':
         if (event.lastMessage)
           items.push({
