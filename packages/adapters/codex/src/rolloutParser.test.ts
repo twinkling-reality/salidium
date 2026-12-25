@@ -1530,6 +1530,37 @@ describe('a code cell that may print what a command on a sensitive file printed'
     expect(withheld(ended)).toEqual(['dev']);
   });
 
+  it.each([
+    ['in a variable', `const cmd = "${command}"; const r = await tools.exec_command({cmd});`],
+    ['in its arguments', `const a = {cmd: "${command}"}; const r = await tools.exec_command(a);`],
+    [
+      'given to a function',
+      `const start = (c) => tools.exec_command({cmd: c}); const r = await start("${command}");`,
+    ],
+  ])(
+    'is one that fetches from a command that is not written into its call, but %s',
+    (_, script) => {
+      const alone = [cell('dev', `${script} text(r.session_id)`), printed('dev', '3')];
+      expect(withheld([...alone, cell('later', poll(3))])).toEqual(['dev', 'later']);
+      const named = [cell('dev', `${script} text(JSON.stringify(r))`), printed('dev', names(3))];
+      const later = [cell('other', poll(4)), cell('later', poll(3))];
+      expect(withheld([...named, ...later])).toEqual(['dev', 'later']);
+    },
+  );
+
+  it('is one that fetches from the one of two commands whose process is not named', () => {
+    const start = (name: string, cmd: string) =>
+      `const ${name} = await tools.exec_command({cmd: "${cmd}"});`;
+    const both = `${start('a', command)} ${start('b', 'pnpm lint')} text(a.session_id); text(JSON.stringify(b));`;
+    expect(
+      withheld([cell('dev', both), printed('dev', `3\n${names(4)}`), cell('later', poll(3))]),
+    ).toEqual(['dev', 'later']);
+  });
+
+  it('is one that fetches from the command of a cell that was cut off', () => {
+    expect(withheld([cell('dev', run()), cell('later', poll(3))])).toEqual(['dev', 'later']);
+  });
+
   describe('while such commands go on', () => {
     // The number of the first is known, that of the second is not.
     const goOn = [

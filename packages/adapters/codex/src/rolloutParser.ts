@@ -45,6 +45,8 @@ interface RememberedCall {
   polls?: RunningHandle;
   /** A code-mode cell in an item-based rollout: a step whose processes are reported as items. */
   codeCell?: boolean;
+  /** How many commands such a cell starts, by the calls that its script writes out. */
+  starts?: number;
   /** What its script sets the plan to. It counts once the script has run to its end. */
   plans?: CellPlans;
 }
@@ -106,8 +108,8 @@ export class CodexRolloutParser implements RecordParser {
   /** Processes left running that may print a sensitive file, by handle key, and those that do not. */
   private readonly sensitive = new Set<string>();
   private readonly harmless = new Set<string>();
-  /** Whether a code cell left one of the first kind running and did not name it. */
-  private sensitiveUnnamed = false;
+  /** Code cells that may have left one of the first kind running without naming it. */
+  private readonly unnamed = new Set<string>();
   /** Plans of code cells that still run, by handle key. */
   private readonly cellPlans = new Map<string, CellPlans>();
   /**
@@ -562,14 +564,7 @@ export class CodexRolloutParser implements RecordParser {
             return [];
           }
           const cmds = extractCodeCellCommands(input);
-          if (this.itemBased) {
-            // What a cell fetches was printed by the command of an earlier one.
-            const sensitive =
-              codeCellTexts(input).some(namesSensitiveFile) || this.fetchesSensitive(input);
-            const called = this.codeCellCalled(callId, cmds, sensitive, base);
-            Object.assign(this.calls.get(callId) ?? {}, plans);
-            return called;
-          }
+          if (this.itemBased) return this.codeCellCalled(callId, input, cmds, plans, base);
           if (
             cmds.length === 0 &&
             updates.length > 0 &&
@@ -847,10 +842,17 @@ export class CodexRolloutParser implements RecordParser {
    */
   private codeCellCalled(
     callId: string,
+    script: string,
     commands: string[],
-    sensitive: boolean,
+    plans: Pick<RememberedCall, 'plans'>,
     base: BaseFn,
   ): CanonicalEvent[] {
+    // What a cell fetches was printed by the command of an earlier one.
+    const sensitive =
+      codeCellTexts(script).some(namesSensitiveFile) || this.fetchesSensitive(script);
+    const starts = script.match(/\bexec_command\b/g)?.length ?? 0;
+    // Its commands may go on, until the record tells that they ended or which processes they are.
+    if (sensitive && starts > 0) this.unnamed.add(callId);
     const input: ToolInput = {
       kind: 'other',
       summary: 'code cell',
@@ -861,6 +863,8 @@ export class CodexRolloutParser implements RecordParser {
       input,
       turnId: this.currentTurnId,
       codeCell: true,
+      starts,
+      ...plans,
     });
     if (commands.length) this.openCells.set(callId, { commands, exits: new Map() });
     return [
@@ -878,18 +882,16 @@ export class CodexRolloutParser implements RecordParser {
   /** The cell's own result: whether its script ran. Its commands' results are their items'. */
   private codeCellCompleted(
     callId: string,
-    { input }: RememberedCall,
+    { input, starts = 0 }: RememberedCall,
     output: string,
     base: BaseFn,
   ): CanonicalEvent[] {
     const parsed = parseExecOutput(output);
     const left = leftRunning(output);
-    const sensitive = input.kind === 'other' && input.sensitive === true;
-    this.leave(left, sensitive);
-    const cell = this.openCells.get(callId);
-    const goesOn = cell && [...cell.exits.values()].flat().length < cell.commands.length;
-    if (sensitive && goesOn && !left.some(({ kind }) => kind === 'session'))
-      this.sensitiveUnnamed = true;
+    this.leave(left, input.kind === 'other' && input.sensitive === true);
+    const ended = [...(this.openCells.get(callId)?.exits.values() ?? [])].flat().length;
+    const named = new Set(left.filter(({ kind }) => kind === 'session').map(({ id }) => id)).size;
+    if (starts <= ended + named) this.unnamed.delete(callId);
     // A cell that yielded keeps its process running; the item that finishes it may come later.
     if (!parsed.running) this.openCells.delete(callId);
     return [
@@ -1265,9 +1267,9 @@ export class CodexRolloutParser implements RecordParser {
   /** Whether a script fetches what a command on a sensitive file may have printed. */
   private fetchesSensitive(script: string): boolean {
     const polled = polledHandles(script)?.map(runningHandleKey);
-    if (!polled) return this.sensitiveUnnamed || this.sensitive.size > 0;
+    if (!polled) return this.unnamed.size + this.sensitive.size > 0;
     return polled.some(
-      (key) => this.sensitive.has(key) || (this.sensitiveUnnamed && !this.harmless.has(key)),
+      (key) => this.sensitive.has(key) || (this.unnamed.size > 0 && !this.harmless.has(key)),
     );
   }
 
