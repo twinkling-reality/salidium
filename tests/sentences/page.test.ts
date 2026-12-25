@@ -1,0 +1,423 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { LABELS, type Say, wordsIn } from '../../packages/core/src/facts/index.ts';
+import { holdToCeilings, readCeilings } from '../../packages/core/src/testing/ceilings.ts';
+import type { SessionPage } from '../../packages/protocol/src/index.ts';
+import { describe as inWords } from './folderModel.ts';
+import { madeUp, smallest } from './madeUp.ts';
+import { isSame } from './pageJudge.ts';
+import { KNOWN } from './pageKnown.ts';
+import { DOUBTED, FORMS, faultsIn, LABELS_THAT_TELL, REACHED, ROWS, UNSAID } from './pageRows.ts';
+import { type Judged, judged } from './pageSurface.ts';
+import type { PageTruth, Way } from './pageTruth.ts';
+import {
+  ANSWERS,
+  commit,
+  copy,
+  edit,
+  FILES,
+  type FileName,
+  goTo,
+  make,
+  pop,
+  remove,
+  run,
+  type Session,
+  type Step,
+  say,
+  script,
+  sed,
+  session,
+  stash,
+  theirs,
+  together,
+  undo,
+} from './session.ts';
+
+/*
+ * Reads every sentence of the page of a session, as the interface, the list, the terminal and the
+ * tool for agents show it, for made-up sessions whose truth is known. `session.ts` has the steps of a
+ * session and `madeUp.ts` puts them together, `folderModel.ts` knows the bytes of each file after each
+ * step, `record.ts` writes down what a program records of it, `pageTruth.ts` says what is true,
+ * `pageSurface.ts` collects the sentences, and `pageRows.ts` says when each of them is true.
+ *
+ * `pageKnown.ts` has what the page is known to say that is not so, and `pageCeilings.json` how many of
+ * the sessions here show it. A new false sentence, one that shows more often and a sentence without a
+ * row all fail here. One that shows less often fails until the lower number is written down:
+ *
+ *   LOWER=1 npx vitest run tests/sentences/page.test.ts
+ *
+ * A longer run, from any seed, prints how many sessions show each false sentence, and fails only for
+ * what is not known. Runs that the page takes for the last ones, and that saw other files than those
+ * of the end, stand there as `takes a run on ... | lastRun`. Runs that it tells apart without a reason
+ * stand there under `tried`:
+ *
+ *   SENTENCES=3000 SEED=1 npx vitest run tests/sentences/page.test.ts --reporter=verbose
+ */
+const LONG = Number(process.env.SENTENCES ?? 0);
+const SEED = Number(process.env.SEED ?? 0);
+const CEILINGS = new URL('./pageCeilings.json', import.meta.url);
+
+const known = Object.entries(KNOWN).flatMap(([by, list]) =>
+  Object.entries<Session>(list).map(([why, shown]) => [why, by, shown] as const),
+);
+const isKnown = (why: string) => known.some(([one]) => one === why);
+/** The name of a kind is why a sentence is false, and which function of `words.ts` said it. */
+const whyOf = (kind: string) => kind.slice(0, kind.lastIndexOf(' | '));
+
+/** The two untrue things in finding 6 of the attack on the page, and what happened there. */
+const FINDING_6: Readonly<Record<string, (truth: PageTruth) => boolean>> = {
+  // A check failed, and it passed while the change was put aside.
+  'leaves out a failure of the files as they are, for a run on files whose changes were put aside for a while':
+    (truth) =>
+      truth.runs.some(
+        (later) =>
+          truth.shows(later) === 'passed' &&
+          truth.asideOf(later) === 'stash' &&
+          truth.runs.some(
+            (one) =>
+              isSame(one, later) &&
+              one.place < later.place &&
+              truth.shows(one) === 'failed' &&
+              truth.others(one).size === 0,
+          ),
+      ),
+  // One command broke something, ran a check and repaired it.
+  'calls a check failed that ran on a change that was taken back': (truth) =>
+    truth.runs.some(
+      (one) => !one.isAlone && truth.shows(one) === 'failed' && truth.asideOf(one) === 'undone',
+    ),
+};
+
+/** For forms that few made-up sessions have, so that no other choice of steps loses them. */
+const RARE: readonly Session[] = [
+  session(),
+  { ...session(), end: 'asks' },
+  { ...session(run('test', 'open')), end: 'working' },
+  session(run('test', 'refused')),
+  session(run('test', 'absent')),
+  session(run('build', 'absent')),
+  session(run('test', 'hung')),
+  session(together(sed('pay'), run('build', 'fail'))),
+  { ...session(run('test', 'pass', { during: 'pay', whose: 'theirs' })), lists: true },
+  { ...session(script('fresh')), lists: true },
+  ...ANSWERS.filter(({ asks, ends }) => asks || ends).map(({ text }) => session(say(text))),
+];
+
+/* Sentences that a person judged. Many are none of the page, or not yet. */
+
+const HELD = 'No later changes are recorded in this session.';
+const TRIED = 'Temporary change 08:05 in src/pay.ts, reverted afterwards: 1 failed.';
+const PUT_ASIDE = 'vitest run ran 08:06 while the changes were stashed (git stash): 1 failed.';
+const CUT = 'says that a run was cut off, and it was not';
+const firstRun = ({ facts }: SessionPage) => [facts.runs[0]];
+const itsNotes = (page: SessionPage) => [page, page.facts.runs[0]];
+const itsAfter = ({ facts }: SessionPage) => [facts.after[0]];
+const asApart = ({ facts }: SessionPage) => [{ run: facts.runs[0] }];
+const firstFile = ({ files }: SessionPage) => [files.list[0]];
+const failed = run('test', 'fail');
+const EXAMPLES: ReadonlyArray<
+  [
+    of: Session,
+    name: keyof Say,
+    text: string,
+    from: (page: SessionPage) => readonly unknown[],
+    why?: string,
+  ]
+> = [
+  [session(edit('pay'), run('test')), 'held', HELD, itsAfter],
+  [
+    session(edit('pay'), run('test'), edit('readme')),
+    'held',
+    HELD,
+    itsAfter,
+    'says that nothing changed later, and a file did',
+  ],
+  [session(together(sed('pay'), failed, undo('pay'))), 'tried', TRIED, asApart],
+  [
+    session(sed('pay'), failed),
+    'tried',
+    TRIED,
+    asApart,
+    'the run did not see a change that is gone',
+  ],
+  [session(edit('pay'), stash(), failed, pop), 'tried', PUT_ASIDE, asApart],
+  [session(edit('pay'), stash(), failed), 'tried', PUT_ASIDE, asApart],
+  [
+    session(edit('pay'), stash(), pop, failed),
+    'tried',
+    PUT_ASIDE,
+    asApart,
+    'nothing was put aside when it ran',
+  ],
+  [session(failed), 'result', '10\u00a0passed, 1\u00a0failed', firstRun],
+  [session(failed), 'result', '11\u00a0passed', firstRun, 'says passed of a run that failed'],
+  [session(failed), 'result', 'It looks fine.', firstRun, 'no form has these words'],
+  [
+    session(run('test')),
+    'sum',
+    'Combined numbers of 2 runs.',
+    firstRun,
+    'says that numbers are added up, and one run printed them',
+  ],
+  [
+    session(run('test')),
+    'conflict',
+    'The records of this run contradict each other.',
+    firstRun,
+    'says that two records differ, and there is one',
+  ],
+  [
+    session(run('test')),
+    'notes',
+    'The command was interrupted before it finished, so these numbers may not be the final result.',
+    itsNotes,
+    CUT,
+  ],
+  [
+    session(run('test')),
+    'notes',
+    'The recorded output is incomplete, so these numbers may not be the final result.',
+    itsNotes,
+    CUT,
+  ],
+  [
+    session(run('test')),
+    'notes',
+    'The folder in which it ran is not recorded.',
+    itsNotes,
+    'says that no folder is recorded, and the command names it',
+  ],
+  [
+    session(run('test')),
+    'notes',
+    'The output was not kept, because the command read a file that can hold credentials.',
+    itsNotes,
+    'the command read no such file',
+  ],
+  [
+    session(failed),
+    'reason',
+    'from the output 08:04',
+    firstRun,
+    'names the step of the run itself',
+  ],
+  [
+    session(failed),
+    'copyTest',
+    'Failed: src/pay.test.ts',
+    firstRun,
+    'no check here prints the name of a test',
+  ],
+  [session(edit('pay')), 'newOrGone', 'new', firstFile, 'calls a file new that was there'],
+  [session(edit('pay')), 'noLines', 'New file', firstFile, 'calls a file new that was there'],
+  [
+    session(edit('pay'), commit(), edit('pay')),
+    'behind',
+    '2 files changed after this commit.',
+    ({ facts }) => [facts],
+    'counts more files than were changed',
+  ],
+  [
+    session(edit('pay')),
+    'open',
+    'Another agent: “I found nothing missing.” It also lists 2 points.',
+    () => [],
+    'the other agent said something else',
+  ],
+  [
+    session(edit('pay')),
+    'group',
+    'Archived, nothing is deleted',
+    () => ['away'],
+    'nobody put the session away',
+  ],
+];
+
+describe('what the page of a session says is true', () => {
+  const kinds = new Map<string, { sessions: number; least: Session }>();
+  const groups = new Map<string, number>();
+  const unread = new Set<string>();
+  const strange = new Set<string>();
+  const parts = new Set<string>();
+  const shapes = new Set<string>();
+  const rare: string[] = [];
+  let said: ReadonlySet<string> = new Set();
+  let answers: string[][] = [];
+
+  const count = (of: Session, { seen, faults, strangers }: Judged) => {
+    for (const words of strangers) strange.add(words);
+    for (const { group, sentence } of faults)
+      if (group === 'unread') unread.add(`${sentence.name}: ${sentence.text}`);
+    for (const group of new Set(faults.map((one) => one.group)))
+      groups.set(group, (groups.get(group) ?? 0) + 1);
+    for (const kind of new Set(faults.map((one) => one.kind))) {
+      const { sessions, least } = kinds.get(kind) ?? { sessions: 0, least: of };
+      const isLess = of.steps.length < least.steps.length;
+      kinds.set(kind, { sessions: sessions + 1, least: isLess ? of : least });
+    }
+    parts.add(of.program);
+    for (const step of of.steps)
+      for (const one of step.do === 'together' ? [step, ...step.steps] : [step]) parts.add(one.do);
+    for (const [why, isThere] of Object.entries(FINDING_6))
+      if (isThere(seen.truth)) shapes.add(why);
+  };
+
+  /** What a page says of one session is mostly not true of another, and each row has to see that. */
+  const mistake = ({ seen, sentences }: Judged, truth: PageTruth) => {
+    for (const sentence of sentences) faultsIn({ ...seen, truth }, sentence);
+  };
+
+  beforeAll(
+    () => {
+      let last: Judged | undefined;
+      for (let i = 0; i < (LONG || 500); i += 1) {
+        const made = madeUp(SEED + i);
+        const found = judged(made);
+        count(made, found);
+        if (last) mistake(last, found.seen.truth);
+        last = found;
+      }
+      const { truth } = judged(session()).seen;
+      for (const one of RARE) {
+        const found = judged(one);
+        rare.push(...found.faults.map(({ why }) => why));
+        mistake(found, truth);
+      }
+      said = new Set(REACHED);
+      answers = EXAMPLES.map(([of, name, text, from]) => {
+        const { seen } = judged(of);
+        return faultsIn(seen, { name, text, from: from(seen.page) }).map((one) => one.why);
+      });
+      if (!LONG) return;
+      console.log([...groups].map(([group, sessions]) => `${sessions} ${group}`).join('\n'));
+      for (const [kind, { sessions, least }] of [...kinds].sort(
+        ([, a], [, b]) => b.sessions - a.sessions,
+      ))
+        console.log(`${sessions} ${kind}\n  ${inWords(least)}`);
+    },
+    LONG ? 3_600_000 : 120_000,
+  );
+
+  it('except the sentences that are known to be false', () => {
+    const counts = new Map([...kinds].map(([kind, { sessions }]) => [kind, sessions]));
+    const { above, below } = LONG
+      ? { above: [...kinds.keys()].filter((kind) => !isKnown(whyOf(kind))), below: [] }
+      : holdToCeilings(CEILINGS, counts);
+    const ceilings = readCeilings(CEILINGS);
+    const news = above.map((kind) => {
+      const { sessions, least } = kinds.get(kind) as { sessions: number; least: Session };
+      const falseIn = (one: Session) => judged(one).faults.find((fault) => fault.kind === kind);
+      const small = smallest(least, (one) => falseIn(one) !== undefined);
+      const more = `${sessions} sessions, and the ceiling is ${ceilings.get(kind) ?? 0}`;
+      return `${kind}\n  ${more}\n  ${inWords(small)}\n  ${falseIn(small)?.sentence.text}`;
+    });
+    expect(news, 'false sentences that are new or show more often').toEqual([]);
+    expect(below, 'shown less often: write the lower numbers down with LOWER=1').toEqual([]);
+    const unnamed = [...[...ceilings.keys()].map(whyOf), ...rare].filter((why) => !isKnown(why));
+    expect(unnamed, 'no line in pageKnown.ts says what repairs them').toEqual([]);
+  });
+
+  it.each(known)('and it still %s (%s)', (why, _, shown) => {
+    const whys = judged(shown).faults.map((one) => one.why);
+    expect(whys, 'repaired: take its line out of pageKnown.ts').toContain(why);
+    expect(whys.filter((one) => !isKnown(one))).toEqual([]);
+  });
+
+  it('and each sentence has a row that knows its words', () => {
+    expect(Object.keys(ROWS).sort()).toEqual(Object.keys(wordsIn('UTC')).sort());
+    expect([...unread]).toEqual([]);
+    const tells = Object.entries(LABELS).filter(([, text]) =>
+      /\b(?:chang|check|commit|delet|fail|new\b|pass|push|result|test|verif)/i.test(text),
+    );
+    expect(tells.map(([name]) => name).sort()).toEqual(Object.keys(LABELS_THAT_TELL).sort());
+  });
+
+  it('and nothing else stands in the terminal, in the answer for agents and in the copies', () => {
+    expect([...strange]).toEqual([]);
+  });
+
+  it('and the sessions here have every sentence, program and step', () => {
+    const missing = FORMS.filter((form) => !said.has(form));
+    expect(LONG ? [] : missing.sort()).toEqual(LONG ? [] : Object.keys(UNSAID).sort());
+    const steps: ReadonlyArray<Session['program'] | Step['do']> = [
+      ...(['claude-code', 'codex', 'opencode'] as const),
+      ...(['edit', 'make', 'remove', 'sed', 'script', 'undo', 'keep', 'bring', 'theirs'] as const),
+      ...(['stash', 'unstash', 'switch', 'restore', 'commit', 'push', 'copy'] as const),
+      ...(['check', 'together', 'plan', 'turn', 'say'] as const),
+    ];
+    expect([...parts].sort()).toEqual([...steps].sort());
+  });
+
+  it('and the made-up sessions have both things of finding 6', () => {
+    expect([...shapes].sort()).toEqual(Object.keys(FINDING_6).sort());
+    // As long as they are known to be false, these sessions show it too.
+    expect([...kinds.keys()].map(whyOf)).toEqual(
+      expect.arrayContaining(Object.keys(FINDING_6).filter(isKnown)),
+    );
+  });
+
+  it('and each row can find a sentence to be false', () => {
+    expect(answers).toEqual(EXAMPLES.map(([, , , , why]) => (why ? [why] : [])));
+    expect(FORMS.filter((form) => !DOUBTED.has(form))).toEqual([]);
+  });
+});
+
+describe('what a run was worth', () => {
+  const names = new Map<string, string>(Object.entries(FILES).map(([name, path]) => [path, name]));
+  it.each<[about: string, of: Session, others: { [name in FileName]?: Way }, aside?: Way]>([
+    ['on the last change', session(edit('pay'), run('test')), {}],
+    ['before an edit', session(run('test'), edit('pay')), { pay: 'later' }],
+    ['while a file was edited', session(run('test', 'pass', { during: 'pay' })), { pay: 'later' }],
+    ['before another session edited', session(run('test'), theirs('pay')), { pay: 'later' }],
+    ['before an edit elsewhere', session(run('testA'), edit('pay'), edit('readme')), {}],
+    [
+      'with a file that is gone',
+      session(make('fresh'), run('test'), remove('fresh')),
+      { fresh: 'deleted' },
+    ],
+    [
+      'on a change that was taken back',
+      session(edit('pay'), run('test'), undo('pay')),
+      { pay: 'undone' },
+      'undone',
+    ],
+    [
+      'without the changes, which came back',
+      session(edit('pay'), stash(), run('test'), pop),
+      { pay: 'stash' },
+      'stash',
+    ],
+    ['before the changes went', session(edit('pay'), run('test'), stash()), { pay: 'aside' }],
+    ['after the changes went', session(edit('pay'), stash(), run('test')), {}],
+    [
+      'on another commit',
+      session(goTo('before'), run('part'), goTo('main')),
+      { cart: 'commit' },
+      'commit',
+    ],
+    [
+      'in a copy with the same files',
+      session(copy('copy'), run('test', 'pass', { in: 'copy' })),
+      {},
+    ],
+    [
+      'in a copy in which one was broken',
+      session(copy('copy', 'pay'), run('test', 'pass', { in: 'copy' })),
+      { pay: 'copy' },
+      'copy',
+    ],
+    [
+      'in a working tree without the last change',
+      session(edit('pay'), copy('tree'), run('test', 'pass', { in: 'tree' })),
+      { pay: 'tree' },
+      'tree',
+    ],
+  ])('%s', (_, of, others, aside) => {
+    const { truth } = judged(of).seen;
+    const [ran] = truth.runs;
+    if (!ran) throw new Error('no run');
+    const seen = [...truth.others(ran)].map(([path, way]) => [names.get(path), way]);
+    expect(Object.fromEntries(seen)).toEqual(others);
+    expect(truth.asideOf(ran)).toBe(aside);
+  });
+});
