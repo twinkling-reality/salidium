@@ -54,6 +54,14 @@ const BEGINS = /^(?:const|let|var|return|yield|throw|raise|case|typeof|delete|as
 /** Between the words of a command that stands in a text. */
 export const BETWEEN_WORDS = /[\s"'`=><|;&()]+/;
 
+/** Leaves out what the condition holds for, as in `if name == ".env": continue`. */
+const SKIPS = /^(?:continue|return|break|raise|throw|next|sys|process)$/;
+/** Does nothing to a file. */
+const IS_IDLE = /^(?:pass|print|console)$/;
+const COMPARES = /(?:^|\.)(?:starts_?with|ends_?with|includes|has|fnmatch|match|fullmatch)$/i;
+/** Stands among the files of a name that others are compared with. */
+const COMPARED = '=';
+
 const MAX_DEPTH = 24;
 const MAX_WORK = 400_000;
 
@@ -87,8 +95,11 @@ interface Ends {
   files: Set<string>;
 }
 
-/** What a script does to a file that it names. */
-export type FileUse = 'named' | 'written' | 'unknown';
+/**
+ * What a script does to a file that it names. `compared`: it looks for that name among others, as in
+ * `if name == ".env"`, so a file that is not known can be this one.
+ */
+export type FileUse = 'named' | 'compared' | 'written' | 'unknown';
 
 export interface FlowOptions {
   isSensitive: (name: string) => boolean;
@@ -154,7 +165,8 @@ export class ScriptFlow {
   useOf(at: number): FileUse {
     if (this.#isOther) return this.#useInCall(at);
     this.#isWritten = false;
-    if (this.#ask(at, 'name').ok) return 'named';
+    const { ok, files } = this.#ask(at, 'name');
+    if (ok) return files.has(COMPARED) ? 'compared' : 'named';
     return this.#isWritten ? 'written' : 'unknown';
   }
 
@@ -720,9 +732,13 @@ export class ScriptFlow {
           known = this.#fileOf(...this.#firstOf(i + 1), depth + 1, files);
           if (known === false) return false;
           i = this.#closes(i + 1);
-        } else if (known !== undefined) {
-          if (OPENS.test(name)) i = this.#closes(i + 1);
-          else if (!KEEPS.test(name)) known = undefined;
+        } else if (OPENS.test(name)) i = this.#closes(i + 1);
+        else if (!KEEPS.test(name)) {
+          // `os.walk(".")` gives names that nobody knows.
+          const close = this.#closes(i + 1);
+          if (this.#fileOf(i + 2, close - 1, depth + 1, files) === false) return false;
+          known = undefined;
+          i = close;
         }
       } else if (isCall && OPENS.test(name)) {
         known = this.#fileOf(...this.#firstOf(i + 1), depth + 1, files);
@@ -824,7 +840,7 @@ export class ScriptFlow {
           to = this.#closes(bracket);
           continue;
         }
-        if (ASKED.test(asked)) return true;
+        if (ASKED.test(asked)) return this.#compares(from, to, aim, files);
         if (aim === 'name' && ASKED_OF_A_FILE.test(asked)) return true;
         if (bracket === undefined) {
           to = point + 1;
@@ -852,12 +868,14 @@ export class ScriptFlow {
         continue;
       }
       if (behind === '(') return false;
-      if (/^(?:in|not|is)$/.test(wordBehind)) return true;
-      if (/^[=!]$/.test(behind ?? '') && this.#mark(to + 2) === '=') return true;
+      if (/^(?:in|not|is)$/.test(wordBehind)) return this.#compares(from, to, aim, files);
+      if (/^[=!]$/.test(behind ?? '') && this.#mark(to + 2) === '=')
+        return this.#compares(from, to, aim, files);
 
       const before = this.#mark(from - 1);
       const word = this.#name(from - 1) ?? '';
-      if (before === '=' && /^[=!<>]$/.test(this.#mark(from - 2) ?? '')) return true;
+      if (before === '=' && /^[=!<>]$/.test(this.#mark(from - 2) ?? ''))
+        return this.#compares(from, to, aim, files);
       const isPart = /^[+/%*|&?:-]$/;
       const goesOn = isPart.test(behind ?? '') && !(behind === ':' && !this.#isTernary(to + 1));
       const cameFrom = isPart.test(before ?? '') && !(before === ':' && !this.#isTernary(from - 1));
@@ -879,7 +897,9 @@ export class ScriptFlow {
         if (!isLoop || !given || this.#around[from] === -1) return given;
         return given;
       }
-      if (word === 'in') return !this.#isInLoopHead(from - 1);
+      if (word === 'in')
+        return !this.#isInLoopHead(from - 1) && this.#compares(from, to, aim, files);
+      if (word === 'case' && !this.#isLeftOut(to + 2)) files.add(COMPARED);
       if (WORDS_BEFORE.test(word)) return true;
       // `lambda name: value`.
       const lambda = before === ':' ? this.#lambdaBefore(from - 1) : undefined;
@@ -953,6 +973,7 @@ export class ScriptFlow {
       return values.length > 1 && (nth === 0 || this.#isFromElsewhere(values[0]));
     // `path.replace(other)` moves a file, `text.replace(a, b)` does not.
     if (last === 'replace' && aim === 'name' && values.length === 1) return false;
+    if (COMPARES.test(callee)) return this.#compares(from, from, aim, files);
     if (TOUCHES.test(callee) || LOOKS.test(callee)) return true;
     if (ADDS.test(last) && callee.includes('.')) {
       const name = this.#name(receiver[0]);
@@ -975,6 +996,31 @@ export class ScriptFlow {
   #holdsText(from: number, to: number): boolean {
     for (let i = from; i <= to; i += 1) if (this.#tokens[i]?.kind === 'string') return true;
     return false;
+  }
+
+  /** Remembers a name that others are compared with, unless those that are the same are left out. */
+  #compares(from: number, to: number, aim: Aim, files: Set<string>): true {
+    if (aim === 'text') return true;
+    let isNot = false;
+    let [start, stop] = [from, to];
+    for (; start > 0 && this.#first[start] !== start; start -= 1) {
+      if (/^(?:if|elif|while)$/.test(this.#name(start) ?? '')) break;
+      isNot ||= this.#mark(start) === '!' || this.#name(start) === 'not';
+    }
+    // The `:` or the bracket behind which that is done.
+    const bracket = this.#js ? this.#closes(start + 1) : this.#tokens.length;
+    while (stop < bracket && this.#first[stop + 1] !== stop + 1 && this.#mark(stop) !== ':') {
+      stop += 1;
+      if (stop - to < 3) isNot ||= this.#mark(stop) === '!' || this.#name(stop) === 'not';
+    }
+    const next = this.#mark(stop + 1) === '{' ? stop + 2 : stop + 1;
+    if (isNot ? SKIPS.test(this.#name(next) ?? '') : !this.#isLeftOut(next)) files.add(COMPARED);
+    return true;
+  }
+
+  #isLeftOut(i: number): boolean {
+    const word = this.#name(i) ?? '';
+    return SKIPS.test(word) || IS_IDLE.test(word);
   }
 
   /** A write that is known as one. */

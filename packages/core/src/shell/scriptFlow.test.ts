@@ -77,3 +77,32 @@ describe('a name in a script can be that of a file that is written', () => {
     expect(looked(script, 'javascript')).toBe(false);
   });
 });
+
+describe('a file that nobody knows can be the one whose name is looked for', () => {
+  const useOf = (script: string, language: ScriptLanguage) =>
+    scriptTexts(script, language, { isSensitive: (name) => /\.env$/.test(name), prints: false })
+      .filter((one) => one.text === '.env')
+      .map((one) => one.use());
+
+  it.each([
+    ['if p.name == ".env":\n    p.write_text(s)', 'compared'],
+    ['if f in {".env", "a.txt"}:\n    open(f, "w")', 'compared'],
+    ['if p.name != ".env":\n    continue\np.write_text(s)', 'compared'],
+    ['found = [p for p in all if p.name == ".env"]', 'compared'],
+    ['if p.name == ".env":\n    continue\np.write_text(s)', 'named'],
+    ['if p.name != ".env":\n    p.write_text(s)', 'named'],
+    ['if f.endswith(".env"):\n    continue', 'named'],
+  ])('in Python: %j is %s', (script, use) => {
+    expect(useOf(script, 'python')).toEqual([use]);
+  });
+
+  it.each([
+    ["for (const f of all) if (f === '.env') fs.writeFileSync(f, s);", 'compared'],
+    ["const found = all.filter((f) => f.endsWith('.env'));", 'compared'],
+    ["switch (f) { case '.env': fs.writeFileSync(f, s); }", 'compared'],
+    ["for (const f of all) { if (f === '.env') continue; fs.writeFileSync(f, s); }", 'named'],
+    ["const others = all.filter((f) => f !== '.env');", 'named'],
+  ])('in JavaScript: %j is %s', (script, use) => {
+    expect(useOf(script, 'javascript')).toEqual([use]);
+  });
+});
