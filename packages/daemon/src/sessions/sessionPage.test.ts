@@ -1196,7 +1196,11 @@ describe('what time alone changes', () => {
   function running() {
     const own = new SqliteStore(join(dir, 'test.db'));
     const list = new SessionRegistry(own, { now: () => Date.now() });
-    const made = new SessionPages(list, { now: () => Date.now(), clock: () => Date.now() });
+    const made = new SessionPages(list, {
+      now: () => Date.now(),
+      clock: () => Date.now(),
+      computerStartedAt: 0,
+    });
     const routes = new PageRoutes(list, () => Date.now(), made);
     const told = new Map<string, SessionSummary[]>();
     made.follow();

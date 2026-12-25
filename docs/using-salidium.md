@@ -230,9 +230,9 @@ Sessions that need your attention come first, in this order:
 | **Files changed after a check** | Code changed after the last run of a check. |
 | **Working** | The agent is at work. Its last activity is less than 15 minutes old. |
 
-The other sessions follow by day. After seven days without activity, every session stands there.
-**By project** groups the list by project instead, and the browser remembers that choice. The list holds the 500 most recent sessions, and more when there are more from
-the last 14 days.
+The other sessions follow by day, and so does every session after seven days without activity.
+**By project** groups the list by project instead, and the browser remembers that choice. The list
+holds the 500 most recent sessions, and more when there are more from the last 14 days.
 
 **Search all sessions** covers every stored session. It looks in names, projects, requests, answers,
 steps, commands, their results, file names and changed lines. For this, Salidium keeps up to 60 KB of text

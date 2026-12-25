@@ -24,7 +24,7 @@ export const CORE_PAGES: RawPage[] = [
         ],
       ),
       p(
-        "The other sessions follow by day. After seven days without activity, every session stands there. Choose By project to group the list by project instead. Your browser remembers the choice.",
+        "The other sessions follow by day, and so does every session after seven days without activity. Choose By project to group the list by project instead. Your browser remembers the choice.",
       ),
       h("What a line says"),
       p(
