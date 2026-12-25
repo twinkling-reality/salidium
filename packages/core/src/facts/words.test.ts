@@ -612,7 +612,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     ],
     on: {
       passed:
-        'Neither the recorded facts nor passing tests establish whether your request was completed in full.',
+        'Neither this page nor passing tests show whether something you asked for is missing.',
     },
   },
   offer: {

@@ -983,9 +983,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     apart({ state, ask, turns }: SessionPage) {
       const open = state === 'answered' && ask.can !== 'none' && !ask.state;
       return open && !turns.at(-1)?.heard
-        ? s(
-            'Neither the recorded facts nor passing tests establish whether your request was completed in full.',
-          )
+        ? s('Neither this page nor passing tests show whether something you asked for is missing.')
         : undefined;
     },
     /** What the press does, or how the question is asked by hand. */
