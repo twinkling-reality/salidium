@@ -254,6 +254,25 @@ describe('the words of a session', () => {
     expect(listed(input)).toEqual(['request: Go', `answer: ${message}`]);
   });
 
+  it('hold the last word of a text that is too short to be shortened', () => {
+    const words = wordsOf((b) => [b.command('c', 'ls', 'Installing…')]);
+    expect(listed(words)).toEqual(['command: ls', 'printed: Installing…']);
+  });
+
+  it('are a part when they hold a long report of Codex, which has no sign where it was cut', () => {
+    const b = new EventBuilder('codex:test');
+    const report = `Two sums are off by one. ${'word '.repeat(140)}`.slice(0, 600);
+    const events = [
+      b.sessionStarted(),
+      b.subagentStarted('a', 'x', 'Look'),
+      b.subagentEnded('a', report),
+    ];
+    const own = { sessionId: b.sessionId, provider: 'codex' as const, providerSessionId: 'test' };
+    const { words } = sessionWords(replayEvents(createInitialState(own), events).state);
+    expect(isOnlyAPart(words)).toBe(true);
+    expect(listed(words).at(-1)).toMatch(/^printed: Two sums .* word…$/);
+  });
+
   it('hold both names of a file that was moved', () => {
     const [path, movedFrom] = ['/repo/app/total.ts', '/repo/app/sum.ts'];
     const change = { path, movedFrom, change: 'move', linesAdded: 0, linesRemoved: 0 } as const;
@@ -351,9 +370,11 @@ describe('the words of an answer', () => {
 describe('a session of which only a part is kept', () => {
   const LEFT_OUT = '… [812 chars omitted by Salidium] …';
   const lines = ['-a', '+b'];
+  const DOTS = `${'Wait and '.repeat(20)}wait…`;
   const cases: Array<[why: string, only: boolean, Happened]> = [
     ['everything in it is short', false, (b) => [b.edit('e', '/a.ts', 1, 1, lines)]],
-    ['a text ends with dots', false, (b) => [b.turnStarted('Wait…'), b.turnEnded('Waited…')]],
+    ['a text ends with dots', false, (b) => [b.turnStarted(DOTS), b.turnEnded(DOTS)]],
+    ['an output ends with dots', false, (b) => [b.command('c', 'ls', 'Installing…')]],
     ['the middle of a request is left out', true, (b) => [b.turnStarted(`a\n${LEFT_OUT}\nb`)]],
     ['something is withheld', true, (b) => [b.command('c', 'cat .env', 'W=1')]],
     ['a result came without its call', true, (b) => b.command('c', 'ls', 'a.ts').slice(1)],
@@ -603,6 +624,16 @@ describe('what Salidium withholds', () => {
       'of the report of a subagent',
       FIRST,
       (b) => [b.subagentStarted('a', 'Explore', 'Look'), b.subagentEnded('a', until(600))],
+    ],
+    [
+      'of what a command is for',
+      FIRST,
+      (b) => [b.command('c', 'ls', '', { description: `${until(500).slice(0, 500)}…` })],
+    ],
+    [
+      'of the task of a subagent',
+      FIRST,
+      (b) => [b.subagentStarted('a', 'Explore', `${until(500).slice(0, 500)}…`)],
     ],
     [
       'of the last lines of a failed check',
