@@ -82,7 +82,7 @@ describe('first-run onboarding', () => {
     expect(first.output()).toMatch(/◆ {2}READY[\s\S]*Setup checks passed/);
     expect(first.output()).toMatch(/Codex: Open \/hooks in Codex/);
     expect(first.output()).toMatch(
-      /◆ {2}EXPLANATIONS[\s\S]*Written Why \+ HowLocal only[\s\S]*Local only · No model calls/,
+      /◆ {2}EXPLANATIONS[\s\S]*made on this machine[\s\S]*Written explanationsLocal only[\s\S]*Local only · No model calls/,
     );
     expect(existsSync(join(context.userHome, '.claude', 'settings.json'))).toBe(true);
     expect(existsSync(join(context.userHome, '.codex', 'hooks.json'))).toBe(true);

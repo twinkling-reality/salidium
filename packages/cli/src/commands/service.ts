@@ -248,7 +248,7 @@ export async function runExplanationsCommand(
     const state = await currentExplanationState(d, presence);
     const mode = explanationMode(state.effective);
     process.stdout.write(
-      `Explanations: ${explanationStateLabel(state)}\n${state.writer ? `Written by: ${state.writer}\n` : ''}${mode.detail}. Reports, evidence, and quantities stay local.\nChange with: npx salidium explanations off|when-done|each-reply\n`,
+      `Explanations: ${explanationStateLabel(state)}\n${state.writer ? `Written by: ${state.writer}\n` : ''}${mode.detail}. The list and the page of each session are made on this machine.\nChange with: npx salidium explanations off|when-done|each-reply\n`,
     );
     return 0;
   }

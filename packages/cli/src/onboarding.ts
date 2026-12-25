@@ -185,13 +185,13 @@ export async function runFirstRunOnboarding(
 
   if (options.firstRun) {
     io.write(ui.section('Explanations'));
-    io.write(ui.copy('Reports, evidence, and quantities stay local.'));
-    io.write(ui.copy('Only the written Why and How can call a model.'));
+    io.write(ui.copy('The list and the page of each session are made on this machine.'));
+    io.write(ui.copy('Only a written explanation of why and how can call a model.'));
     io.write(ui.spacer());
     let selectedIndex = 0;
     if (io.interactive && !options.assumeYes) {
       selectedIndex = await io.select(
-        'Written Why + How',
+        'Written explanations',
         EXPLANATION_MODES.map((mode) => mode.label),
         0,
       );

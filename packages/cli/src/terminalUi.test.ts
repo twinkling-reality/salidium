@@ -17,7 +17,7 @@ describe('terminal UI', () => {
       ui.section('Permission'),
       ui.path('Codex', 'codex', '~/.codex/hooks.json'),
       ui.choice('Connect Codex?', false),
-      ui.choices('Written Why + How', ['Local only', 'When done', 'Each reply'], 0),
+      ui.choices('Written explanations', ['Local only', 'When done', 'Each reply'], 0),
     ].join('');
 
     expect(output).not.toContain('\u001b[');
@@ -25,7 +25,7 @@ describe('terminal UI', () => {
     expect(output).toContain('│  ● Codex');
     expect(output).toContain('│  └─ ~/.codex/hooks.json');
     expect(output).toContain('├─ Connect Codex?  [ No ]  Yes ');
-    expect(output).toContain('├─ Written Why + How  [ Local only ]  When done   Each reply ');
+    expect(output).toContain('├─ Written explanations  [ Local only ]  When done   Each reply ');
   });
 
   it('sends nobody to a menu bar control that a first run does not install', () => {
